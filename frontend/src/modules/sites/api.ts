@@ -40,8 +40,6 @@ export const sitesApi = {
     ),
   syncVhostsNow: (reload = true) =>
     invoke<VhostSyncResult>('SitesAPI', 'SyncVhostsNow', () => wailsSites.SyncVhostsNow(reload)),
-  createSiteScaffold: (name: string, kind: string) =>
-    invoke<Site>('SitesAPI', 'CreateSiteScaffold', () => wailsSites.CreateSiteScaffold(name, kind)),
   quickCreateApp: (req: QuickAppRequest) =>
     invoke<QuickAppResult>('SitesAPI', 'QuickCreateApp', () =>
       wailsSites.QuickCreateApp(req as unknown as wscaffold.Request),

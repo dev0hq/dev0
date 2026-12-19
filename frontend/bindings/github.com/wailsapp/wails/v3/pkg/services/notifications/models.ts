@@ -217,26 +217,6 @@ export class NotificationSchedule {
 }
 
 /**
- * Service represents the notifications service
- */
-export class NotificationService {
-
-    /** Creates a new NotificationService instance. */
-    constructor($$source: Partial<NotificationService> = {}) {
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new NotificationService instance from a string or object.
-     */
-    static createFrom($$source: any = {}): NotificationService {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new NotificationService($$parsedSource as Partial<NotificationService>);
-    }
-}
-
-/**
  * NotificationSound configures audio playback for a notification.
  */
 export class NotificationSound {

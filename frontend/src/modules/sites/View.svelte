@@ -42,16 +42,15 @@
   onRefresh={refreshAll}
   onLog={ctx.pushLog}
   onOpenPaths={() => ctx.selectView('settings')}
-  onJumpTerminal={(path) => {
+  onJumpTerminal={async (path) => {
+    await ctx.selectView('terminal');
     ctx.emit('terminal:open', { cwd: path });
-    void ctx.selectView('terminal');
   }}
-  onJumpHttp={(url) => {
+  onJumpHttp={async (url) => {
+    await ctx.selectView('http');
     ctx.emit('http:prefill', { url });
-    void ctx.selectView('http');
   }}
   onJumpLogs={() => {
-    ctx.emit('shell:navigate', { view: 'logs' });
     void ctx.selectView('logs');
   }}
 />

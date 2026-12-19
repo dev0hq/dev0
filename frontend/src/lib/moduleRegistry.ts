@@ -50,12 +50,20 @@ export function mergeModulesWithManifests(specs: ModuleSpec[], manifests?: Modul
   return sortAndValidateModules(merged);
 }
 
-/** Return enabled modules (always keeping required modules visible). */
-export function getVisibleModules(specs: ModuleSpec[], enabledIds?: string[]): ModuleSpec[] {
-  const enabled =
-    enabledIds && enabledIds.length > 0
-      ? new Set(enabledIds)
-      : new Set(specs.filter((m) => m.defaultEnabled !== false || m.required).map((m) => m.id));
+/** Return enabled modules (preferring opt-out disabledIds so new modules appear automatically). */
+export function getVisibleModules(specs: ModuleSpec[], enabledIds?: string[], disabledIds?: string[]): ModuleSpec[] {
+  let enabled: Set<string>;
+  if (Array.isArray(disabledIds)) {
+    const disabled = new Set(disabledIds);
+    enabled = new Set(
+      specs.filter((m) => (m.defaultEnabled !== false && !disabled.has(m.id)) || m.required).map((m) => m.id),
+    );
+  } else {
+    enabled =
+      enabledIds && enabledIds.length > 0
+        ? new Set(enabledIds)
+        : new Set(specs.filter((m) => m.defaultEnabled !== false || m.required).map((m) => m.id));
+  }
   for (const m of specs) {
     if (m.required) enabled.add(m.id);
   }

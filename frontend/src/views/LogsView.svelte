@@ -113,6 +113,16 @@
     return valid;
   }
 
+  function formatDetails(entry: LogEntry, isJson: boolean): string {
+    const raw = entry.details || '';
+    if (!isJson || !raw) return raw;
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+
   function formatEntry(entry: LogEntry): string {
     return entry.raw || `${entry.ts} [${entry.source}] ${entry.level}: ${entry.message}`;
   }
@@ -578,7 +588,7 @@
                   Copy trace
                 </button>
               </div>
-              <pre class="details">{entry.details}</pre>
+              <pre class="details">{formatDetails(entry, isJson)}</pre>
             </div>
           {/if}
         </div>

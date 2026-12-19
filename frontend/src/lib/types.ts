@@ -165,6 +165,7 @@ export interface Config {
   globalHotkey?: string;
   safeModeDefault: boolean;
   enabledModules: string[];
+  disabledModules?: string[];
   keybindings: Record<string, string>;
   hooks: Record<string, string>;
 }

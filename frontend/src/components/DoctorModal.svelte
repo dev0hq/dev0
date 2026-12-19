@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { runtimeApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { UiDialog } from './ui';
@@ -15,7 +16,15 @@
   let busy = $state(false);
   let errorMsg = $state('');
   let copyNote = $state('');
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let runSeq = 0;
+
+  function clearCopyTimer() {
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+      copyTimer = undefined;
+    }
+  }
 
   const okCount = $derived(report?.checks.filter((c) => c.status === 'ok').length ?? 0);
   const warnCount = $derived(report?.checks.filter((c) => c.status === 'warn').length ?? 0);
@@ -44,8 +53,10 @@
       .join('\n');
     const ok = await copyText(text);
     copyNote = ok ? 'Copied report' : 'Clipboard unavailable';
-    setTimeout(() => {
+    clearCopyTimer();
+    copyTimer = setTimeout(() => {
       copyNote = '';
+      copyTimer = undefined;
     }, 1800);
   }
 
@@ -90,9 +101,12 @@
       report = null;
       errorMsg = '';
       busy = false;
+      clearCopyTimer();
       copyNote = '';
     }
   });
+
+  onDestroy(clearCopyTimer);
 
   function badge(status: string) {
     if (status === 'ok') return 'ok';

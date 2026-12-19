@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, type Component } from 'svelte';
+  import { onMount, tick, type Component } from 'svelte';
   import { Events, JSONStream, type JSONSocket } from '@wailsio/runtime';
   import Icon from './components/Icon.svelte';
   import TitleBar from './components/TitleBar.svelte';
@@ -62,7 +62,7 @@
 
   const allModules = $derived<ModuleSpec[]>(mergeModulesWithManifests(DISCOVERED_MODULES, payload?.modules));
   const keepAliveIds = $derived(getKeepAliveIds(allModules));
-  const visibleModules = $derived(getVisibleModules(allModules, cfg?.enabledModules));
+  const visibleModules = $derived(getVisibleModules(allModules, cfg?.enabledModules, cfg?.disabledModules));
   const rail = $derived(partitionRailModules(visibleModules));
   const allModals = $derived(collectModals(visibleModules));
 
@@ -259,6 +259,7 @@
     activeView = allowed;
     writeLastViewHint(allowed);
     await ensureViewLoaded(allowed);
+    await tick();
     await coreApi.saveLastView(allowed);
   }
 
@@ -270,7 +271,9 @@
   }
 
   function syncKeptAliveModules(nextCfg: Config) {
-    const enabled = new Set(getVisibleModules(allModules, nextCfg.enabledModules).map((m) => m.id));
+    const enabled = new Set(
+      getVisibleModules(allModules, nextCfg.enabledModules, nextCfg.disabledModules).map((m) => m.id),
+    );
     const nextVisited: Record<string, boolean> = {};
     for (const id of Object.keys(visitedKeepAlive)) {
       if (enabled.has(id)) nextVisited[id] = visitedKeepAlive[id];
@@ -315,14 +318,16 @@
     if (!cfg) return;
     const spec = allModules.find((m) => m.id === id);
     if (spec?.required) return;
-    const set = new Set(cfg.enabledModules);
+    const visible = getVisibleModules(allModules, cfg.enabledModules, cfg.disabledModules).map((m) => m.id);
+    const set = new Set(visible);
     if (set.has(id)) {
       if (set.size <= 2) return;
       set.delete(id);
     } else {
       set.add(id);
     }
-    const nextCfg = { ...cfg, enabledModules: Array.from(set) };
+    const disabledModules = allModules.filter((m) => !m.required && !set.has(m.id)).map((m) => m.id);
+    const nextCfg = { ...cfg, enabledModules: Array.from(set), disabledModules };
     cfg = nextCfg;
     syncKeptAliveModules(nextCfg);
   }
@@ -472,8 +477,11 @@
 
   $effect(() => {
     if (windowMode === 'popover') return;
-    const enabled = cfg?.enabledModules;
-    if (keepAliveIds.has(activeView) && (!enabled || enabled.includes(activeView)) && !visitedKeepAlive[activeView]) {
+    if (
+      keepAliveIds.has(activeView) &&
+      visibleModules.some((m) => m.id === activeView) &&
+      !visitedKeepAlive[activeView]
+    ) {
       visitedKeepAlive = { ...visitedKeepAlive, [activeView]: true };
     }
   });
@@ -524,7 +532,7 @@
         moduleData = seedModuleData(boot);
         logStore.replace(boot.logs);
         const merged = mergeModulesWithManifests(DISCOVERED_MODULES, boot.modules);
-        const visible = getVisibleModules(merged, boot.config.enabledModules);
+        const visible = getVisibleModules(merged, boot.config.enabledModules, boot.config.disabledModules);
         if (windowMode === 'module' && popoutModuleId) {
           if (popoutModuleId === 'mailpit') {
             activeView = 'services';

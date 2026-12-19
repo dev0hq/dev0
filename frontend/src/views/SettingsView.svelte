@@ -341,10 +341,18 @@
     }
   }
 
+  function isDraftModuleEnabled(id: string, required?: boolean): boolean {
+    if (required) return true;
+    if (Array.isArray(draft.disabledModules)) {
+      return !draft.disabledModules.includes(id);
+    }
+    return draft.enabledModules.includes(id);
+  }
+
   function stageToggleModule(id: string) {
     const spec = modules.find((m) => m.id === id);
     if (spec?.required) return;
-    const set = new Set(draft.enabledModules);
+    const set = new Set(modules.filter((m) => isDraftModuleEnabled(m.id, m.required)).map((m) => m.id));
     if (set.has(id)) {
       if (set.size <= 2) {
         onLog('config', 'warn', 'At least two modules must remain enabled.');
@@ -355,6 +363,7 @@
       set.add(id);
     }
     draft.enabledModules = Array.from(set);
+    draft.disabledModules = modules.filter((m) => !m.required && !set.has(m.id)).map((m) => m.id);
   }
 
   function resetKeybindings() {
@@ -564,7 +573,7 @@
   async function doImportEncrypted() {
     const pass = cryptoPass;
     const blob = cryptoBlob;
-    if (pass.length < 6 || !blob.trim()) return;
+    if (pass.length < 12 || !blob.trim()) return;
     try {
       const next = await settingsApi.importEncryptedProfile(blob, pass);
       cryptoPass = '';
@@ -1157,7 +1166,7 @@
             <label class="module-toggle">
               <input
                 type="checkbox"
-                checked={Boolean(mod.required) || draft.enabledModules.includes(mod.id)}
+                checked={isDraftModuleEnabled(mod.id, mod.required)}
                 disabled={Boolean(mod.required)}
                 onchange={() => stageToggleModule(mod.id)}
               />

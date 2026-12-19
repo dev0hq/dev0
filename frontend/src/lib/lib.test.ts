@@ -73,6 +73,14 @@ test('mergeModulesWithManifests overlays backend truth and respects required/dis
     rail.bottom.map((m) => m.id),
     ['settings'],
   );
+
+  // Opt-out disabledIds keeps newly added modules visible automatically.
+  const withFuture = sortAndValidateModules([...merged, fakeSpec({ id: 'future', order: 50 })]);
+  const optOutVisible = getVisibleModules(withFuture, ['services', 'settings'], ['ssh']);
+  assert.deepEqual(
+    optOutVisible.map((m) => m.id),
+    ['services', 'future', 'settings'],
+  );
 });
 
 test('collectors aggregate commands, status items, quick actions, and modals cleanly', () => {

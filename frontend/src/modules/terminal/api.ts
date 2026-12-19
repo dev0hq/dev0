@@ -19,8 +19,6 @@ export const terminalApi = {
       () => wailsTerminal.LocalCommandHistory(),
       () => [],
     ),
-  startLocalPTY: (sessionId: string, workDir: string, cols: number, rows: number) =>
-    invoke<void>('TerminalAPI', 'StartLocalPTY', () => wailsTerminal.StartLocalPTY(sessionId, workDir, cols, rows)),
   startLocalPTYWithShell: (sessionId: string, workDir: string, shell: string, cols: number, rows: number) =>
     invoke<void>('TerminalAPI', 'StartLocalPTYWithShell', () =>
       wailsTerminal.StartLocalPTYWithShell(sessionId, workDir, shell, cols, rows),

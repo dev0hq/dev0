@@ -14,7 +14,6 @@ export const sshApi = {
   saveSSHHost: (h: SSHHost, secret: string) =>
     invoke<SSHHost>('SSHAPI', 'SaveSSHHost', () => wailsSSH.SaveSSHHost(h as unknown as wstore.SSHHost, secret)),
   deleteSSHHost: (id: string) => invoke<void>('SSHAPI', 'DeleteSSHHost', () => wailsSSH.DeleteSSHHost(id)),
-  trustSSHHostKey: (line: string) => invoke<void>('SSHAPI', 'TrustSSHHostKey', () => wailsSSH.TrustSSHHostKey(line)),
   trustSSHHostChallenge: (challengeId: string) =>
     invoke<void>('SSHAPI', 'TrustSSHHostChallenge', () => wailsSSH.TrustSSHHostChallenge(challengeId)),
   runSSHCommand: (hostId: string, cmd: string) =>

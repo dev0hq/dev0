@@ -203,15 +203,15 @@
       <button
         class="btn btn-sm"
         type="button"
-        disabled={cryptoPass.length < 6 || !cryptoBlob.trim()}
+        disabled={cryptoPass.length < 12 || !cryptoBlob.trim()}
         onclick={onConfirmImport}
       >
         Import encrypted
       </button>
     </div>
     <div class="hint">
-      Passphrase length: <strong class="mono">{cryptoPass.length}</strong> characters (minimum 12 for export, 6 for legacy
-      import). Passphrase is cleared only after a successful export or import.
+      Passphrase length: <strong class="mono">{cryptoPass.length}</strong> characters (minimum 12 for export and import).
+      Passphrase is cleared only after a successful export or import.
     </div>
     <textarea
       class="readonly-area"

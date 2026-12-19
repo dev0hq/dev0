@@ -1,16 +1,16 @@
-import * as wailsApp from '../../bindings/github.com/dev0hq/dev0/internal/app/app';
+import * as wailsShell from '../../bindings/github.com/dev0hq/dev0/internal/app/shellapi';
 import * as wailsRuntime from '../../bindings/github.com/dev0hq/dev0/internal/app/runtimeapi';
 import type * as wconfig from '../../bindings/github.com/dev0hq/dev0/internal/config/models';
 import type * as wimporter from '../../bindings/github.com/dev0hq/dev0/internal/importer/models';
 import type * as wphp from '../../bindings/github.com/dev0hq/dev0/internal/phpmgr/models';
 import { invoke, isDesktop } from './invoke';
+import { FALLBACK_APP_VERSION } from './version';
 import type {
   BootstrapPayload,
   Config,
   DetectedStack,
   DoctorReport,
   EditorInfo,
-  ModuleManifest,
   PHPIniPatch,
   PHPIniSettings,
   PHPVersion,
@@ -21,190 +21,185 @@ import type {
 } from './types';
 
 export const coreApi = {
-  isDesktop: () => isDesktop('App'),
+  isDesktop: () => isDesktop('ShellAPI'),
   bootstrap: () =>
     invoke<BootstrapPayload>(
-      'App',
+      'ShellAPI',
       'Bootstrap',
-      () => wailsApp.Bootstrap(),
+      () => wailsShell.Bootstrap(),
       () => import('./fallbackBoot').then((m) => structuredClone(m.FALLBACK_BOOT)),
-    ),
-  listModules: () =>
-    invoke<ModuleManifest[]>(
-      'App',
-      'ListModules',
-      () => wailsApp.ListModules(),
-      () => [],
     ),
   saveConfig: (c: Config) =>
     invoke<Config>(
-      'App',
+      'ShellAPI',
       'SaveConfig',
-      () => wailsApp.SaveConfig(c as unknown as wconfig.Config),
+      () => wailsShell.SaveConfig(c as unknown as wconfig.Config),
       () => c,
     ),
   saveLastView: (v: string) =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'SaveLastView',
-      () => wailsApp.SaveLastView(v),
+      () => wailsShell.SaveLastView(v),
       () => undefined,
     ),
   openPath: (target: string) =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'OpenPath',
-      () => wailsApp.OpenPath(target),
+      () => wailsShell.OpenPath(target),
       () => undefined,
     ),
   openAbsoluteDir: (dir: string) =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'OpenAbsoluteDir',
-      () => wailsApp.OpenAbsoluteDir(dir),
+      () => wailsShell.OpenAbsoluteDir(dir),
       () => undefined,
     ),
   pickDirectory: (title: string, defaultDir = '') =>
     invoke<string>(
-      'App',
+      'ShellAPI',
       'PickDirectory',
-      () => wailsApp.PickDirectory(title, defaultDir),
+      () => wailsShell.PickDirectory(title, defaultDir),
       () => '',
     ),
   pickFile: (title: string, filterName = '', pattern = '') =>
     invoke<string>(
-      'App',
+      'ShellAPI',
       'PickFile',
-      () => wailsApp.PickFile(title, filterName, pattern),
+      () => wailsShell.PickFile(title, filterName, pattern),
       () => '',
     ),
   readKnownHosts: () =>
     invoke<string>(
-      'App',
+      'ShellAPI',
       'ReadKnownHosts',
-      () => wailsApp.ReadKnownHosts(),
+      () => wailsShell.ReadKnownHosts(),
       () => '',
     ),
   removeKnownHost: (targetLine: string) =>
-    invoke<string>('App', 'RemoveKnownHost', () => wailsApp.RemoveKnownHost(targetLine)),
+    invoke<string>('ShellAPI', 'RemoveKnownHost', () => wailsShell.RemoveKnownHost(targetLine)),
   getSecretsHealth: () =>
     invoke<string>(
-      'App',
+      'ShellAPI',
       'GetSecretsHealth',
-      () => wailsApp.GetSecretsHealth(),
+      () => wailsShell.GetSecretsHealth(),
       () => 'Browser preview mode',
     ),
   windowMinimize: () =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'WindowMinimize',
-      () => wailsApp.WindowMinimize(),
+      () => wailsShell.WindowMinimize(),
       () => undefined,
     ),
   windowToggleMaximize: () =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'WindowToggleMaximize',
-      () => wailsApp.WindowToggleMaximize(),
+      () => wailsShell.WindowToggleMaximize(),
       () => undefined,
     ),
   windowHideToTray: () =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'WindowHideToTray',
-      () => wailsApp.WindowHideToTray(),
+      () => wailsShell.WindowHideToTray(),
       () => undefined,
     ),
   windowClose: () =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'WindowClose',
-      () => wailsApp.WindowClose(),
+      () => wailsShell.WindowClose(),
       () => undefined,
     ),
   windowControl: (windowName: string, action: 'minimize' | 'toggle-maximize' | 'close') =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'WindowControl',
-      () => wailsApp.WindowControl(windowName, action),
+      () => wailsShell.WindowControl(windowName, action),
       () => undefined,
     ),
   restoreWindow: () =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'RestoreWindow',
-      () => wailsApp.RestoreWindow(),
+      () => wailsShell.RestoreWindow(),
       () => undefined,
     ),
   quitApp: () =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'QuitApp',
-      () => wailsApp.QuitApp(),
+      () => wailsShell.QuitApp(),
       () => undefined,
     ),
   getAutostartStatus: () =>
     invoke<boolean>(
-      'App',
+      'ShellAPI',
       'GetAutostartStatus',
-      () => wailsApp.GetAutostartStatus(),
+      () => wailsShell.GetAutostartStatus(),
       () => false,
     ),
   saveFileWithDialog: (title: string, defaultFilename: string, filterName: string, pattern: string, content: string) =>
     invoke<string>(
-      'App',
+      'ShellAPI',
       'SaveFileWithDialog',
-      () => wailsApp.SaveFileWithDialog(title, defaultFilename, filterName, pattern, content),
+      () => wailsShell.SaveFileWithDialog(title, defaultFilename, filterName, pattern, content),
       () => '',
     ),
   openModuleWindow: (moduleId: string, targetId = '') =>
     invoke<void>(
-      'App',
+      'ShellAPI',
       'OpenModuleWindow',
-      () => wailsApp.OpenModuleWindow(moduleId, targetId),
+      () => wailsShell.OpenModuleWindow(moduleId, targetId),
       () => undefined,
     ),
   getUpdateStatus: () =>
     invoke<UpdateStatus>(
-      'App',
+      'ShellAPI',
       'GetUpdateStatus',
-      () => wailsApp.GetUpdateStatus(),
+      () => wailsShell.GetUpdateStatus(),
       () => ({
         state: 'unconfigured',
-        currentVersion: '1.0.0',
+        currentVersion: FALLBACK_APP_VERSION,
         available: false,
         signed: false,
       }),
     ),
   checkForUpdates: () =>
     invoke<UpdateStatus>(
-      'App',
+      'ShellAPI',
       'CheckForUpdates',
-      () => wailsApp.CheckForUpdates(),
+      () => wailsShell.CheckForUpdates(),
       () => ({
         state: 'unconfigured',
-        currentVersion: '1.0.0',
+        currentVersion: FALLBACK_APP_VERSION,
         available: false,
         signed: false,
       }),
     ),
-  installUpdate: () => invoke<void>('App', 'InstallUpdate', () => wailsApp.InstallUpdate()),
-  restartToUpdate: () => invoke<void>('App', 'RestartToUpdate', () => wailsApp.RestartToUpdate()),
-  sendTestNotification: () => invoke<void>('App', 'SendTestNotification', () => wailsApp.SendTestNotification()),
+  installUpdate: () => invoke<void>('ShellAPI', 'InstallUpdate', () => wailsShell.InstallUpdate()),
+  restartToUpdate: () => invoke<void>('ShellAPI', 'RestartToUpdate', () => wailsShell.RestartToUpdate()),
+  sendTestNotification: () => invoke<void>('ShellAPI', 'SendTestNotification', () => wailsShell.SendTestNotification()),
   openSSHHostContextMenu: (hostId: string, x: number, y: number, windowName = 'main') =>
-    invoke<void>('App', 'OpenSSHHostContextMenu', () => wailsApp.OpenSSHHostContextMenu(hostId, windowName, x, y)),
+    invoke<void>('ShellAPI', 'OpenSSHHostContextMenu', () =>
+      wailsShell.OpenSSHHostContextMenu(hostId, windowName, x, y),
+    ),
   setClipboardText: (text: string) =>
     invoke<boolean>(
-      'App',
+      'ShellAPI',
       'SetClipboardText',
-      () => wailsApp.SetClipboardText(text),
+      () => wailsShell.SetClipboardText(text),
       () => false,
     ),
   getClipboardText: () =>
     invoke<string>(
-      'App',
+      'ShellAPI',
       'GetClipboardText',
-      () => wailsApp.GetClipboardText(),
+      () => wailsShell.GetClipboardText(),
       () => '',
     ),
   openURL: (url: string) => {
@@ -219,9 +214,9 @@ export const coreApi = {
     }
     const safeUrl = parsed.toString();
     return invoke<void>(
-      'App',
+      'ShellAPI',
       'OpenURL',
-      () => wailsApp.OpenURL(safeUrl),
+      () => wailsShell.OpenURL(safeUrl),
       () => {
         window.open(safeUrl, '_blank', 'noopener,noreferrer');
       },

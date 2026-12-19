@@ -137,38 +137,6 @@ export class BootstrapPayload {
 }
 
 /**
- * CLICommand describes one `--cli <name>` subcommand owned by a module.
- */
-export class CLICommand {
-    "Name": string;
-    "Summary": string;
-    "Run": any;
-
-    /** Creates a new CLICommand instance. */
-    constructor($$source: Partial<CLICommand> = {}) {
-        if (!("Name" in $$source)) {
-            this["Name"] = "";
-        }
-        if (!("Summary" in $$source)) {
-            this["Summary"] = "";
-        }
-        if (!("Run" in $$source)) {
-            this["Run"] = null;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new CLICommand instance from a string or object.
-     */
-    static createFrom($$source: any = {}): CLICommand {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new CLICommand($$parsedSource as Partial<CLICommand>);
-    }
-}
-
-/**
  * ModuleManifest is the backend single source of truth describing a feature module.
  */
 export class ModuleManifest {

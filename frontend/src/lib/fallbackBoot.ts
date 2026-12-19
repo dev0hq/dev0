@@ -1,7 +1,8 @@
 import type { BootstrapPayload } from './types';
+import { FALLBACK_APP_VERSION } from './version';
 
 export const FALLBACK_BOOT: BootstrapPayload = {
-  version: '1.0.0',
+  version: FALLBACK_APP_VERSION,
   platform: 'windows/amd64',
   goVersion: 'go1.26.12',
   paths: {
@@ -46,6 +47,7 @@ export const FALLBACK_BOOT: BootstrapPayload = {
       'terminal',
       'settings',
     ],
+    disabledModules: [],
     keybindings: { palette: 'Ctrl+K', logs: 'Ctrl+`' },
     hooks: {},
   },
@@ -160,8 +162,8 @@ export const FALLBACK_BOOT: BootstrapPayload = {
       ts: '12:00:00',
       source: 'app',
       level: 'ok',
-      message: 'dev0 1.0.0 ready (browser preview mode)',
-      raw: 'dev0 1.0.0 ready',
+      message: `dev0 ${FALLBACK_APP_VERSION} ready (browser preview mode)`,
+      raw: `dev0 ${FALLBACK_APP_VERSION} ready`,
     },
   ],
 };
