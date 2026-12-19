@@ -63,7 +63,8 @@ jobs:
           set -euo pipefail
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
-          tag=$(curl -fsSL https://api.github.com/repos/gitleaks/gitleaks/releases/latest | grep -m1 '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+          curl -fsSL https://api.github.com/repos/gitleaks/gitleaks/releases/latest -o "${tmp}/release.json"
+          tag=$(jq -r '.tag_name | ltrimstr("v")' "${tmp}/release.json")
           archive="gitleaks_${tag}_linux_x64.tar.gz"
           checksums="gitleaks_${tag}_checksums.txt"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${tag}/${archive}" -o "${tmp}/${archive}"
