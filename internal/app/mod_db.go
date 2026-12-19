@@ -454,7 +454,8 @@ func (api *DBAPI) SnapshotDB(connID string) (db.BackupInfo, error) {
 	if err != nil {
 		return db.BackupInfo{}, err
 	}
-	snap, err := db.SnapshotSQLite(c, deps.Config().BackupDir)
+	cfg := deps.Config()
+	snap, err := db.SnapshotSQLiteWithRetention(c, cfg.BackupDir, cfg.BackupRetention)
 	if err == nil {
 		deps.Log("backup", "ok", fmt.Sprintf("created snapshot %s", snap.Name))
 	}

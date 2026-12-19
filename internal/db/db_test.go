@@ -251,3 +251,36 @@ func TestDBPoolReuseEvictAndConfigChange(t *testing.T) {
 		t.Fatalf("expected new *sql.DB after EvictPool")
 	}
 }
+
+func TestSnapshotSQLiteOnlineWALBackup(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "live.db")
+	bakDir := filepath.Join(dir, "backups")
+
+	conn := store.DBConnection{ID: "wal-test", Label: "Live WAL", Engine: "sqlite", FilePath: dbPath}
+	mgr := NewManager(nil)
+	if _, err := mgr.RunQuery("wal1", conn, "", "PRAGMA journal_mode=WAL", false, 10, 0); err != nil {
+		t.Fatalf("enable WAL: %v", err)
+	}
+	if _, err := mgr.RunQuery("wal2", conn, "", "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)", true, 10, 0); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if _, err := mgr.RunQuery("wal3", conn, "", "INSERT INTO notes (body) VALUES ('uncheckpointed')", true, 10, 0); err != nil {
+		t.Fatalf("insert row: %v", err)
+	}
+
+	snap, err := SnapshotSQLiteWithRetention(conn, bakDir, 3)
+	if err != nil {
+		t.Fatalf("SnapshotSQLiteWithRetention: %v", err)
+	}
+	snapConn := store.DBConnection{ID: "wal-snap", Label: "Snap", Engine: "sqlite", FilePath: snap.Path, ReadOnly: true}
+	res, err := mgr.RunQuery("wal4", snapConn, "", "SELECT body FROM notes", true, 10, 0)
+	if err != nil {
+		t.Fatalf("query snapshot: %v", err)
+	}
+	if res.RowCount != 1 || res.Rows[0][0] != "uncheckpointed" {
+		t.Fatalf("expected WAL row in online snapshot, got %#v", res.Rows)
+	}
+	EvictPool(conn.ID)
+	EvictPool(snapConn.ID)
+}

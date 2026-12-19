@@ -1,6 +1,10 @@
 package db
 
 import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -22,25 +26,79 @@ type BackupInfo struct {
 
 const defaultBackupKeep = 10
 
-// SnapshotSQLite creates a timestamped backup copy of a local SQLite database file.
+// SnapshotSQLite creates a consistent online backup of a local SQLite database using VACUUM INTO.
 func SnapshotSQLite(conn store.DBConnection, backupsDir string) (BackupInfo, error) {
+	return SnapshotSQLiteWithRetention(conn, backupsDir, defaultBackupKeep)
+}
+
+// SnapshotSQLiteWithRetention creates a consistent online backup of a local SQLite database
+// using VACUUM INTO and prunes snapshots beyond keepCount.
+func SnapshotSQLiteWithRetention(conn store.DBConnection, backupsDir string, keepCount int) (BackupInfo, error) {
 	if strings.ToLower(conn.Engine) != "sqlite" {
 		return BackupInfo{}, fmt.Errorf("direct file snapshot supports sqlite; use CSV/JSON export or mysqldump/pg_dump for %s", conn.Engine)
+	}
+	if strings.TrimSpace(conn.FilePath) == "" {
+		return BackupInfo{}, fmt.Errorf("SQLite connection requires filePath")
+	}
+	if err := verifyRegularFileNoSymlink(conn.FilePath); err != nil {
+		return BackupInfo{}, fmt.Errorf("invalid sqlite source file: %w", err)
 	}
 	if err := os.MkdirAll(backupsDir, 0o755); err != nil {
 		return BackupInfo{}, err
 	}
+	if keepCount < 1 {
+		keepCount = defaultBackupKeep
+	}
 	name := fmt.Sprintf("%s-%s.sqlite.bak", sanitizeFile(conn.Label), time.Now().Format("20060102-150405"))
 	dst := filepath.Join(backupsDir, name)
-	if err := copyFile(conn.FilePath, dst); err != nil {
+	if err := vacuumSQLiteInto(conn.FilePath, dst); err != nil {
 		return BackupInfo{}, err
 	}
 	info, err := os.Stat(dst)
 	if err != nil {
 		return BackupInfo{}, err
 	}
-	_, _ = PruneBackups(backupsDir, defaultBackupKeep)
+	_, _ = PruneBackups(backupsDir, keepCount)
 	return BackupInfo{Name: name, Path: dst, Size: info.Size(), CreatedAt: info.ModTime().Format(time.RFC3339)}, nil
+}
+
+func vacuumSQLiteInto(srcPath, dstPath string) error {
+	dsn, err := buildSQLiteURI(srcPath, false)
+	if err != nil {
+		return err
+	}
+	handle, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return fmt.Errorf("open sqlite for snapshot: %w", err)
+	}
+	handle.SetMaxOpenConns(1)
+	defer func() { _ = handle.Close() }()
+
+	randBuf := make([]byte, 8)
+	if _, err := rand.Read(randBuf); err != nil {
+		return fmt.Errorf("generate snapshot temp name: %w", err)
+	}
+	tmpPath := filepath.Join(filepath.Dir(dstPath), ".bak-"+hex.EncodeToString(randBuf)+".sqlite.tmp")
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, err := handle.ExecContext(ctx, "VACUUM INTO ?", tmpPath); err != nil {
+		return fmt.Errorf("vacuum sqlite snapshot: %w", err)
+	}
+	if err := handle.Close(); err != nil {
+		return fmt.Errorf("close sqlite snapshot source: %w", err)
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return fmt.Errorf("commit sqlite snapshot: %w", err)
+	}
+	cleanup = false
+	return nil
 }
 
 func verifyRegularFileNoSymlink(path string) error {
