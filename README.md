@@ -8,10 +8,13 @@
 **A lightweight, Docker-free local dev workbench for Windows.**  
 Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH/SFTP, SQL databases, Redis keys, HTTP/webhooks, and PR/MR reviews from one native Go + Wails desktop app.
 
-![dev0 Services view in dark mode with sample data](docs/assets/services-dark.png)
+![dev0 preview cycling through Services, Sites, Databases, HTTP & Webhooks, and Light theme](docs/assets/demo.gif)
 
 <details>
-<summary>More screenshots (Sites, Databases, HTTP & Webhooks, Light theme)</summary>
+<summary>Full-size screenshots (Services, Sites, Databases, HTTP & Webhooks, Light theme)</summary>
+
+#### Services (Dark theme)
+![dev0 Services view in dark mode with sample data](docs/assets/services-dark.png)
 
 #### Sites (`.test` discovery, Git badges, TLS, `.env`)
 ![dev0 Sites view in dark mode with sample data](docs/assets/sites-dark.png)
@@ -27,7 +30,7 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 
 </details>
 
-> *Screenshots captured from the real Svelte 5 UI using synthetic sample data.*
+> *Preview captured from the real Svelte 5 UI using synthetic sample data.*
 
 ## Contents
 
@@ -36,11 +39,14 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 - [Performance & Comparison](#performance--comparison)
 - [Install](#install)
 - [First 5 Minutes](#first-5-minutes)
+- [Migrating from Laragon or XAMPP](#migrating-from-laragon-or-xampp)
+- [Safe Mode & Guardrails](#safe-mode--guardrails)
 - [CLI & Helper Flags](#cli--helper-flags)
 - [Per-Project Config (`.dev0.json`)](#per-project-config-dev0json)
 - [Add a Custom Service (`services.d`)](#add-a-custom-service-servicesd)
 - [Desktop Shell & Config Reference](#desktop-shell--config-reference)
 - [Data Layout](#data-layout)
+- [Upgrading & FAQ](#upgrading--faq)
 - [Troubleshooting](#troubleshooting)
 - [Privacy & Network Activity](#privacy--network-activity)
 - [Documentation](#documentation)
@@ -145,7 +151,16 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 Download `dev0-vX.Y.Z-windows-amd64.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
 
-### Option 3: Build from Source
+### Option 3: Scoop / WinGet *(after first tagged release)*
+
+```powershell
+scoop bucket add dev0 https://github.com/dev0hq/scoop-bucket
+scoop install dev0/dev0
+```
+
+WinGet manifests and automation notes live in [packaging/README.md](packaging/README.md).
+
+### Option 4: Build from Source
 
 Until the first tagged release is published, build locally with Go `1.26+`, Node.js `22+`, and Wails v3 CLI (`v3.1.0`):
 
@@ -165,6 +180,25 @@ go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 
 Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go build -tags server -o build/bin/dev0-server.exe .` for headless server mode (binds `127.0.0.1:8080` with no authentication — keep loopback-only). For local AI/UI testing only (never release builds), build with `go build -tags mcp` and configure `WAILS_MCP_HOST` (default `127.0.0.1`). Task shortcuts are also available in [build/Taskfile.yml](build/Taskfile.yml) (`generate:bindings`, `install:frontend:deps`, `build:frontend`, `build:server`, `package`).
 
+### Option 5: Set Up with an AI Agent (Antigravity, etc.)
+
+<details>
+<summary>Copy-paste prompt to install, verify, and prepare <code>dev0</code> automatically</summary>
+
+```text
+Set up dev0 (https://github.com/dev0hq/dev0) on this Windows machine and get everything ready:
+
+1. Check prerequisites: Windows 10/11 x64, Microsoft Edge WebView2 Runtime, Go 1.26+, and Node.js 22+. Report anything missing before installing it.
+2. Check whether a release exists at https://github.com/dev0hq/dev0/releases/latest:
+   - If a release exists: download dev0-vX.Y.Z-windows-amd64-installer.exe and SHA256SUMS.txt, verify the SHA-256 hash matches with Get-FileHash, and tell me before running the installer.
+   - If no release exists yet: install Wails v3 CLI (go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0), clone https://github.com/dev0hq/dev0.git, run `npm ci && npm run build` inside `frontend/`, run `wails3 generate bindings -ts -d frontend/bindings`, and build with `go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .`.
+3. Detect any existing local stacks (C:\laragon, D:\laragon, C:\xampp, D:\xampp, Scoop/Chocolatey PHP, MySQL, Postgres, Redis, Nginx) and note any ports already listening (80, 443, 3306, 5432, 6379, 8025).
+4. Run `dev0.exe --cli doctor` and `dev0.exe --cli sites` (without elevating) and print a short summary of what works, what is missing, and any port conflicts.
+5. Launch `dev0.exe` non-elevated. Do NOT run `--sync-hosts` or `--trust-ca` automatically, do NOT ask for passwords or API tokens in chat, and tell me the exact one-click actions left for me in the UI.
+```
+
+</details>
+
 ## First 5 Minutes
 
 1. **Launch `dev0`** — default config is created automatically under `%AppData%\dev0\config.json` (bound to `127.0.0.1`, TLD `.test`, safe mode **ON**, theme set to **system**).
@@ -180,6 +214,18 @@ Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go bu
 | `Ctrl+K` | Open command palette (`keybindings.palette`) |
 | ``Ctrl+` `` | Toggle bottom system log drawer (`keybindings.logs`) |
 | `Ctrl+R` | Refresh active view (`keybindings.refresh`) |
+
+## Migrating from Laragon or XAMPP
+
+You do not need to reinstall PHP, MySQL, or Apache to try `dev0`. Use the external stack importer in **Settings** (`internal/importer`) to scan standard paths (`C:\laragon`, `D:\laragon`, `C:\xampp`, `D:\xampp`, or any custom directory you select), merge discovered `www`/`htdocs` project roots into `config.json`, and optionally install `services.d/apache.json`.
+
+## Safe Mode & Guardrails
+
+Safe Mode is **enabled by default** (`safeModeDefault: true`) to prevent accidental damage against shared or staging instances:
+
+- **SQL (`internal/db/guard.go`):** Safe Mode blocks `DROP`, `TRUNCATE`, `ALTER`, write `PRAGMA`, and `EXPLAIN ANALYZE`. Marking a connection **Read-only** additionally blocks writes such as `UPDATE` and `DELETE`.
+- **Redis (`internal/redisx/`):** Safe Mode blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT` (use `SCAN` instead of `KEYS`). Read-only connections enforce a strict allowlist.
+- **Secrets (`internal/store/secrets.go`):** API tokens, SSH passwords, and DB credentials are kept in Windows Credential Manager rather than `config.json` or SQLite.
 
 ## CLI & Helper Flags
 
@@ -264,6 +310,12 @@ All user data lives in `%AppData%\dev0\`:
 | `backups/` | Database backups |
 | `certs/` | Local CA and `.test` TLS certificates |
 
+## Upgrading & FAQ
+
+- **Does upgrading wipe my sites, config, or databases?** No. All user state lives under `%AppData%\dev0\` and secrets stay in Windows Credential Manager, separate from the executable or installer directory.
+- **Can I keep using my existing Laragon / XAMPP binaries?** Yes. `dev0` detects existing installs automatically and can run side-by-side without replacing them (just avoid binding two web/DB servers to the same port).
+- **How do I update?** Use the built-in updater check (or **Settings** → `autoCheckUpdates`), download the latest release from GitHub Releases, or run `scoop update dev0` once the first tagged release is published.
+
 ## Troubleshooting
 
 - **Port `80`, `443`, or `3306` already in use:** Open **Services** to inspect which PID owns the port, stop the conflicting process, or assign a free port.
@@ -300,6 +352,7 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, hooks, extension points, CI parity, and PR workflow
 - [DESIGN.md](DESIGN.md) — Warm Graphite Workbench tokens, layout shell, and UI rules
 - [RELEASING.md](RELEASING.md) — Tag-driven releases, installer packaging, and rollback notes
+- [packaging/README.md](packaging/README.md) — Scoop bucket and WinGet manifest templates
 - [SECURITY.md](SECURITY.md) — Private vulnerability reporting and security boundaries
 - [CHANGELOG.md](CHANGELOG.md) — Notable changes by release
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Community standards
