@@ -1,51 +1,42 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import Icon from './components/Icon.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import LogDrawer from './components/LogDrawer.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
-  import DoctorModal from './components/DoctorModal.svelte';
-  import MailpitModal from './components/MailpitModal.svelte';
   import ToastStack from './components/ToastStack.svelte';
-  import { accentInkFor, loadPref, savePref, type ToastItem } from './lib/ui';
-  import ServicesView from './views/ServicesView.svelte';
-  import SitesView from './views/SitesView.svelte';
-  import LogsView from './views/LogsView.svelte';
-  import SshView from './views/SshView.svelte';
-  import DatabaseView from './views/DatabaseView.svelte';
-  import HttpView from './views/HttpView.svelte';
-  import RedisView from './views/RedisView.svelte';
-  import ReviewsView from './views/ReviewsView.svelte';
-  import TerminalView from './views/TerminalView.svelte';
-  import SettingsView from './views/SettingsView.svelte';
-  import { MODULE_REGISTRY, type CommandEntry } from './lib/modules';
-  import { backend } from './lib/backend';
+  import { coreApi } from './lib/coreApi';
+  import { logsApi } from './modules/logs/api';
+  import { DISCOVERED_MODULES } from './lib/moduleLoader';
+  import {
+    collectCommands,
+    collectModals,
+    collectQuickActions,
+    collectStatusItems,
+    getKeepAliveIds,
+    getVisibleModules,
+    mergeModulesWithManifests,
+    partitionRailModules,
+  } from './lib/moduleRegistry';
   import type {
-    BootstrapPayload,
-    Config,
-    LogEntry,
-    ServiceStatus,
-    ShareTunnelInfo,
-    Site,
-    ThemeMode,
-    WatcherStatus,
-  } from './lib/types';
-
-  const KEEP_ALIVE_IDS = new Set(MODULE_REGISTRY.filter((m) => m.keepAlive).map((m) => m.id));
+    CommandEntry,
+    ModuleSpec,
+    ShellContext,
+    ShellEventHandler,
+  } from './lib/moduleTypes';
+  import { accentInkFor, loadPref, savePref, type ToastItem } from './lib/ui';
+  import type { BootstrapPayload, Config, LogEntry, ThemeMode } from './lib/types';
 
   let payload = $state<BootstrapPayload | null>(null);
   let cfg = $state<Config | null>(null);
-  let services = $state<ServiceStatus[]>([]);
-  let sites = $state<Site[]>([]);
-  let watchers = $state<WatcherStatus[]>([]);
-  let shareTunnels = $state<ShareTunnelInfo[]>([]);
-  let mailpitUnread = $state(0);
   let logs = $state<LogEntry[]>([]);
+  let moduleData = $state<Record<string, unknown>>({});
   let activeView = $state('services');
   let visitedKeepAlive = $state<Record<string, boolean>>({});
+  let loadedViews = $state<Record<string, Component<{ ctx: ShellContext }>>>({});
+  let loadedModals = $state<Record<string, Component<{ ctx: ShellContext; onClose: () => void }>>>({});
+  let openModals = $state<Record<string, boolean>>({});
   let paletteOpen = $state(false);
-  let mailpitOpen = $state(false);
-  let doctorOpen = $state(false);
   let logCollapsed = $state(loadPref('logCollapsed', 'true') === 'true');
   let saveState = $state('');
   let loadError = $state('');
@@ -53,14 +44,21 @@
   let toastSeq = 0;
   let localLogSeq = 0;
   let unmounted = false;
-  const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
-  $effect(() => {
-    const enabled = cfg?.enabledModules;
-    if (KEEP_ALIVE_IDS.has(activeView) && (!enabled || enabled.includes(activeView)) && !visitedKeepAlive[activeView]) {
-      visitedKeepAlive = { ...visitedKeepAlive, [activeView]: true };
-    }
-  });
+  const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  const inFlight = new Map<string, Promise<void>>();
+  const eventBus = new Map<string, Set<ShellEventHandler>>();
+  const loadingViewIds = new Set<string>();
+  const loadingModalIds = new Set<string>();
+  const bootedModuleIds = new Set<string>();
+
+  const allModules = $derived<ModuleSpec[]>(
+    mergeModulesWithManifests(DISCOVERED_MODULES, payload?.modules),
+  );
+  const keepAliveIds = $derived(getKeepAliveIds(allModules));
+  const visibleModules = $derived(getVisibleModules(allModules, cfg?.enabledModules));
+  const rail = $derived(partitionRailModules(visibleModules));
+  const allModals = $derived(collectModals(visibleModules));
 
   function clearToastTimer(id: number) {
     const timer = toastTimers.get(id);
@@ -127,45 +125,89 @@
     }
   }
 
-  const visibleModules = $derived.by(() => {
-    const enabled = new Set(cfg?.enabledModules ?? MODULE_REGISTRY.map((m) => m.id));
-    enabled.add('settings');
-    return MODULE_REGISTRY.filter((m) => enabled.has(m.id));
-  });
+  function runDeduped(key: string, task: () => Promise<void>): Promise<void> {
+    const existing = inFlight.get(key);
+    if (existing) return existing;
+    const p = task().finally(() => inFlight.delete(key));
+    inFlight.set(key, p);
+    return p;
+  }
 
-  const topModules = $derived(visibleModules.filter((m) => !m.pinnedBottom));
-  const bottomModules = $derived(visibleModules.filter((m) => m.pinnedBottom));
-  const runningServices = $derived(services.filter((s) => s.status === 'running').length);
-  const conflictServices = $derived(services.filter((s) => s.status === 'conflict').length);
+  function emit(event: string, data?: unknown) {
+    const handlers = eventBus.get(event);
+    if (!handlers) return;
+    for (const handler of handlers) {
+      handler(data);
+    }
+  }
 
-  const commands = $derived.by<CommandEntry[]>(() => {
-    const navCmds = visibleModules.map((m) => ({
-      id: `nav-${m.id}`,
-      label: `Open ${m.label}`,
-      group: 'Module',
-      action: () => selectView(m.id),
-    }));
-    const themeCmds = (['system', 'dark', 'light'] as ThemeMode[]).map((mode) => ({
-      id: `theme-${mode}`,
-      label: `Theme: ${mode[0].toUpperCase() + mode.slice(1)}`,
-      group: 'Appearance',
-      action: () => setTheme(mode),
-    }));
-    return [
-      ...navCmds,
-      ...themeCmds,
-      { id: 'reload-svc', label: 'Reload services.d manifests', group: 'Services', action: () => backend.reloadManifests().then((s) => (services = s)) },
-      { id: 'refresh-sites', label: 'Refresh discovered sites', group: 'Sites', action: refreshSitesState },
-      { id: 'run-doctor', label: 'Run dev0 doctor diagnostics', group: 'Diagnostics', action: () => (doctorOpen = true) },
-      { id: 'open-mailpit', label: 'Open Mailpit inbox viewer', group: 'Tools', action: () => (mailpitOpen = true) },
-      { id: 'open-base', label: 'Open dev0 config folder', group: 'Directory', action: () => backend.openPath('base') },
-      { id: 'open-services', label: 'Open services.d folder', group: 'Directory', action: () => backend.openPath('services') },
-    ];
-  });
+  function on(event: string, handler: ShellEventHandler): () => void {
+    let set = eventBus.get(event);
+    if (!set) {
+      set = new Set();
+      eventBus.set(event, set);
+    }
+    set.add(handler);
+    return () => {
+      set?.delete(handler);
+    };
+  }
+
+  function getData<T>(key: string, fallback: T): T {
+    return key in moduleData ? (moduleData[key] as T) : fallback;
+  }
+
+  function setData<T>(key: string, value: T) {
+    moduleData = { ...moduleData, [key]: value };
+  }
+
+  async function ensureViewLoaded(id: string) {
+    if (loadedViews[id] || loadingViewIds.has(id)) return;
+    const spec = allModules.find((m) => m.id === id);
+    if (!spec) return;
+    loadingViewIds.add(id);
+    try {
+      const mod = await spec.load();
+      if (!unmounted) {
+        loadedViews = { ...loadedViews, [id]: mod.default };
+      }
+    } catch (err) {
+      if (!unmounted) pushLog('shell', 'err', `Failed to load module ${id}: ${String(err)}`);
+    } finally {
+      loadingViewIds.delete(id);
+    }
+  }
+
+  async function openModal(id: string) {
+    openModals = { ...openModals, [id]: true };
+    if (loadedModals[id] || loadingModalIds.has(id)) return;
+    const spec = allModals.find((m) => m.id === id);
+    if (!spec) return;
+    loadingModalIds.add(id);
+    try {
+      const mod = await spec.load();
+      if (!unmounted) {
+        loadedModals = { ...loadedModals, [id]: mod.default };
+      }
+    } catch (err) {
+      if (!unmounted) pushLog('shell', 'err', `Failed to load modal ${id}: ${String(err)}`);
+    } finally {
+      loadingModalIds.delete(id);
+    }
+  }
+
+  function closeModal(id: string) {
+    if (!openModals[id]) return;
+    const next = { ...openModals };
+    delete next[id];
+    openModals = next;
+  }
 
   async function selectView(id: string) {
-    activeView = id;
-    await backend.saveLastView(id);
+    const allowed = visibleModules.some((m) => m.id === id) ? id : (visibleModules[0]?.id ?? 'settings');
+    activeView = allowed;
+    await ensureViewLoaded(allowed);
+    await coreApi.saveLastView(allowed);
   }
 
   async function setTheme(mode: ThemeMode) {
@@ -175,48 +217,52 @@
     await handleSaveConfig(cfg, `Theme set to ${mode}`);
   }
 
-  function sitesConfigChanged(prev: Config | null, next: Config): boolean {
-    if (!prev) return true;
-    if (prev.tld !== next.tld) return true;
-    if (prev.wwwRoots.length !== next.wwwRoots.length) return true;
-    return prev.wwwRoots.some((r, i) => r !== next.wwwRoots[i]);
-  }
-
   function syncKeptAliveModules(nextCfg: Config) {
-    const enabled = new Set(nextCfg.enabledModules);
+    const enabled = new Set(getVisibleModules(allModules, nextCfg.enabledModules).map((m) => m.id));
     const nextVisited: Record<string, boolean> = {};
     for (const id of Object.keys(visitedKeepAlive)) {
       if (enabled.has(id)) nextVisited[id] = visitedKeepAlive[id];
     }
     visitedKeepAlive = nextVisited;
-    if (activeView !== 'settings' && !enabled.has(activeView)) {
-      selectView('services');
+    if (!enabled.has(activeView)) {
+      const fallback = allModules.find((m) => enabled.has(m.id))?.id ?? 'settings';
+      void selectView(fallback);
     }
   }
 
-  async function handleSaveConfig(next: Config, note = 'Settings saved') {
+  async function handleSaveConfig(next: Config, note = 'Settings saved'): Promise<Config | null> {
     saveState = 'Saving';
     const prev = cfg;
     try {
-      const saved = await backend.saveConfig(next);
-      if (unmounted) return;
+      const saved = await coreApi.saveConfig(next);
+      if (unmounted) return null;
       cfg = saved;
       applyAppearance(saved);
       syncKeptAliveModules(saved);
       saveState = note;
       pushLog('config', 'ok', note);
-      if (sitesConfigChanged(prev, saved)) {
-        await refreshSites();
-      }
+      emit('config:saved', { prev, next: saved });
+      return saved;
     } catch (err) {
-      if (unmounted) return;
+      if (unmounted) return null;
       saveState = String(err);
       pushLog('config', 'err', String(err));
+      return null;
     }
   }
 
+  async function handleConfigImported(next: Config) {
+    cfg = next;
+    applyAppearance(next);
+    syncKeptAliveModules(next);
+    emit('services:refresh');
+    emit('sites:refresh');
+  }
+
   function toggleModule(id: string) {
-    if (!cfg || id === 'settings') return;
+    if (!cfg) return;
+    const spec = allModules.find((m) => m.id === id);
+    if (spec?.required) return;
     const set = new Set(cfg.enabledModules);
     if (set.has(id)) {
       if (set.size <= 2) return;
@@ -229,63 +275,103 @@
     syncKeptAliveModules(nextCfg);
   }
 
-  const inFlight = new Map<string, Promise<void>>();
-  function runDeduped(key: string, task: () => Promise<void>): Promise<void> {
-    const existing = inFlight.get(key);
-    if (existing) return existing;
-    const p = task().finally(() => inFlight.delete(key));
-    inFlight.set(key, p);
-    return p;
-  }
-
-  const refreshSites = () =>
-    runDeduped('sites', async () => {
-      try {
-        const next = await backend.listSites();
-        if (!unmounted) sites = next;
-      } catch (err) {
-        if (!unmounted) pushLog('sites', 'err', String(err));
-      }
-    });
-
-  const refreshWatchers = () =>
-    runDeduped('watchers', async () => {
-      try {
-        const next = await backend.listWatchers();
-        if (!unmounted) watchers = next;
-      } catch (err) {
-        if (!unmounted) pushLog('watchers', 'err', String(err));
-      }
-    });
-
-  const refreshTunnels = () =>
-    runDeduped('tunnels', async () => {
-      try {
-        const next = await backend.listShareTunnels();
-        if (!unmounted) shareTunnels = next;
-      } catch (err) {
-        if (!unmounted) pushLog('share', 'err', String(err));
-      }
-    });
-
-  const refreshMailpit = () =>
-    runDeduped('mailpit', async () => {
-      try {
-        const next = await backend.mailpitUnread();
-        if (!unmounted) mailpitUnread = next;
-      } catch {
-        // Mailpit may be stopped; keep the last known count.
-      }
-    });
-
-  async function refreshSitesState() {
-    await Promise.all([refreshSites(), refreshWatchers(), refreshTunnels(), refreshMailpit()]);
-  }
-
   async function clearAllLogs() {
-    await backend.clearLogs();
+    await logsApi.clearLogs();
     logs = [];
   }
+
+  // Seed moduleData map uniformly from both structured moduleData and top-level boot fields.
+  function seedModuleData(boot: BootstrapPayload): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+      services: boot.services,
+      watchers: boot.watchers,
+      mailpitUnread: boot.mailpitUnread,
+      sites: boot.sites,
+      shareTunnels: boot.shareTunnels,
+    };
+    if (boot.moduleData) {
+      for (const value of Object.values(boot.moduleData)) {
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          Object.assign(out, value as Record<string, unknown>);
+        }
+      }
+    }
+    return out;
+  }
+
+  const shellCtx = $derived.by<ShellContext | null>(() => {
+    if (!payload || !cfg) return null;
+    return {
+      version: payload.version,
+      platform: payload.platform,
+      goVersion: payload.goVersion,
+      paths: payload.paths,
+      cfg,
+      saveState,
+      activeView,
+      logs,
+      modules: allModules,
+      moduleData,
+      getData,
+      setData,
+      selectView,
+      setTheme,
+      applyAppearance,
+      saveConfig: handleSaveConfig,
+      onConfigImported: handleConfigImported,
+      toggleModule,
+      pushLog,
+      clearLogs: clearAllLogs,
+      toggleLogs,
+      openModal,
+      closeModal,
+      openPalette: () => (paletteOpen = true),
+      runDeduped,
+      emit,
+      on,
+    };
+  });
+
+  const quickActions = $derived(shellCtx ? collectQuickActions(visibleModules, shellCtx) : []);
+  const statusItems = $derived(shellCtx ? collectStatusItems(visibleModules, shellCtx) : []);
+  const commands = $derived.by<CommandEntry[]>(() => {
+    if (!shellCtx) return [];
+    const themeCmds: CommandEntry[] = (['system', 'dark', 'light'] as ThemeMode[]).map((mode) => ({
+      id: `theme-${mode}`,
+      label: `Theme: ${mode[0].toUpperCase() + mode.slice(1)}`,
+      group: 'Appearance',
+      action: () => setTheme(mode),
+    }));
+    return [...collectCommands(visibleModules, shellCtx), ...themeCmds];
+  });
+
+  const activeSpec = $derived(visibleModules.find((m) => m.id === activeView) ?? null);
+  const keepAliveVisible = $derived(
+    visibleModules.filter((m) => m.keepAlive && visitedKeepAlive[m.id] && loadedViews[m.id]),
+  );
+
+  $effect(() => {
+    const enabled = cfg?.enabledModules;
+    if (keepAliveIds.has(activeView) && (!enabled || enabled.includes(activeView)) && !visitedKeepAlive[activeView]) {
+      visitedKeepAlive = { ...visitedKeepAlive, [activeView]: true };
+    }
+  });
+
+  $effect(() => {
+    if (!shellCtx) return;
+    for (const mod of visibleModules) {
+      if (mod.onBoot && !bootedModuleIds.has(mod.id)) {
+        bootedModuleIds.add(mod.id);
+        void mod.onBoot(shellCtx);
+      }
+    }
+  });
+
+  $effect(() => {
+    if (payload && cfg && activeView) {
+      void ensureViewLoaded(activeView);
+    }
+  });
 
   onMount(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -305,18 +391,20 @@
 
     (async () => {
       try {
-        const boot = await backend.bootstrap();
+        const boot = await coreApi.bootstrap();
         if (unmounted) return;
         payload = boot;
         cfg = boot.config;
-        services = boot.services;
-        sites = boot.sites;
-        watchers = boot.watchers;
-        shareTunnels = boot.shareTunnels;
-        mailpitUnread = boot.mailpitUnread;
+        moduleData = seedModuleData(boot);
         logs = boot.logs;
-        activeView = boot.lastView || 'services';
+        const merged = mergeModulesWithManifests(DISCOVERED_MODULES, boot.modules);
+        const visible = getVisibleModules(merged, boot.config.enabledModules);
+        const initial = visible.some((m) => m.id === boot.lastView)
+          ? boot.lastView
+          : (visible[0]?.id ?? 'settings');
+        activeView = initial;
         applyAppearance(boot.config);
+        await ensureViewLoaded(initial);
       } catch (err) {
         if (unmounted) return;
         loadError = String(err);
@@ -338,16 +426,15 @@
     ready={Boolean(payload)}
     theme={cfg?.theme}
     minimizeToTray={cfg?.minimizeToTray ?? true}
-    onSelectView={selectView}
-    onOpenDoctor={() => (doctorOpen = true)}
-    onToggleLogs={toggleLogs}
+    {quickActions}
+    ctx={shellCtx}
     onOpenPalette={() => (paletteOpen = true)}
     onSetTheme={setTheme}
   />
 
   {#if loadError}
     <div class="fatal"><h1>Startup failed</h1><p>{loadError}</p></div>
-  {:else if !payload || !cfg}
+  {:else if !payload || !cfg || !shellCtx}
     <div class="shell log-collapsed" aria-busy="true" aria-label="Loading dev0">
       <div class="rail">
         {#each [1, 2, 3, 4, 5, 6] as n (n)}
@@ -360,22 +447,9 @@
             <div class="skel" style="height:26px;width:140px;"></div>
             <div class="skel" style="height:14px;width:100%;"></div>
           </div>
-          <div class="actions">
-            <div class="skel" style="height:34px;width:96px;"></div>
-            <div class="skel" style="height:34px;width:88px;"></div>
-          </div>
-        </div>
-        <div class="summary-strip">
-          {#each [1, 2, 3, 4] as n (n)}
-            <div class="metric" style="display:flex;flex-direction:column;gap:8px;">
-              <div class="skel" style="height:12px;width:62%;"></div>
-              <div class="skel" style="height:22px;width:44%;"></div>
-              <div class="skel" style="height:12px;width:78%;"></div>
-            </div>
-          {/each}
         </div>
         <div class="table-wrap" style="padding:14px;display:flex;flex-direction:column;gap:12px;">
-          {#each [1, 2, 3, 4, 5, 6] as n (n)}
+          {#each [1, 2, 3, 4, 5] as n (n)}
             <div class="skel" style="height:24px;width:100%;"></div>
           {/each}
         </div>
@@ -391,7 +465,8 @@
   {:else}
     <div class="shell" class:log-collapsed={logCollapsed}>
       <nav class="rail" aria-label="Primary modules">
-        {#each topModules as mod (mod.id)}
+        {#each rail.top as mod (mod.id)}
+          {@const CustomIcon = mod.iconComponent}
           <button
             class="rail-btn"
             class:active={activeView === mod.id}
@@ -400,11 +475,16 @@
             aria-label={mod.label}
             onclick={() => selectView(mod.id)}
           >
-            <Icon name={mod.icon} size={18} />
+            {#if CustomIcon}
+              <CustomIcon size={18} />
+            {:else}
+              <Icon name={mod.icon} size={18} />
+            {/if}
           </button>
         {/each}
         <div class="rail-spacer"></div>
-        {#each bottomModules as mod (mod.id)}
+        {#each rail.bottom as mod (mod.id)}
+          {@const CustomIcon = mod.iconComponent}
           <button
             class="rail-btn"
             class:active={activeView === mod.id}
@@ -413,65 +493,29 @@
             aria-label={mod.label}
             onclick={() => selectView(mod.id)}
           >
-            <Icon name={mod.icon} size={18} />
+            {#if CustomIcon}
+              <CustomIcon size={18} />
+            {:else}
+              <Icon name={mod.icon} size={18} />
+            {/if}
           </button>
         {/each}
       </nav>
 
       <main class="main">
-        {#if activeView === 'services'}
-          <ServicesView
-            {services}
-            bindAddress={cfg.bindAddress}
-            tld={cfg.tld}
-            safeMode={cfg.safeModeDefault}
-            {mailpitUnread}
-            onUpdate={(next) => (services = next)}
-            onLog={pushLog}
-          />
-        {:else if activeView === 'sites'}
-          <SitesView {sites} {watchers} {shareTunnels} defaultEditor={cfg.defaultEditor} onRefresh={refreshSitesState} onLog={pushLog} onOpenPaths={() => selectView('settings')} />
-        {:else if activeView === 'logs'}
-          <LogsView liveLogs={logs} onClear={clearAllLogs} />
-        {:else if activeView === 'database'}
-          <DatabaseView onLog={pushLog} />
-        {:else if activeView === 'redis'}
-          <RedisView onLog={pushLog} />
-        {:else if activeView === 'http'}
-          <HttpView {sites} onLog={pushLog} />
-        {:else if activeView === 'reviews'}
-          <ReviewsView {sites} onLog={pushLog} />
-        {:else if activeView === 'settings'}
-          <SettingsView
-            {cfg}
-            paths={payload.paths}
-            version={payload.version}
-            platform={payload.platform}
-            goVersion={payload.goVersion}
-            onApplyAppearance={applyAppearance}
-            onSave={(next) => handleSaveConfig(next)}
-            onImported={async (next) => {
-              cfg = next;
-              syncKeptAliveModules(next);
-              services = await backend.listServices();
-              await refreshSitesState();
-            }}
-            onToggleModule={toggleModule}
-            onLog={pushLog}
-            {saveState}
-          />
+        {#if activeSpec && !activeSpec.keepAlive}
+          {@const ActiveView = loadedViews[activeSpec.id]}
+          {#if ActiveView}
+            <ActiveView ctx={shellCtx} />
+          {/if}
         {/if}
 
-        {#if visitedKeepAlive.ssh}
-          <div class="view-keep" class:hidden={activeView !== 'ssh'}>
-            <SshView onLog={pushLog} />
+        {#each keepAliveVisible as mod (mod.id)}
+          {@const KeptView = loadedViews[mod.id]}
+          <div class="view-keep" class:hidden={activeView !== mod.id}>
+            <KeptView ctx={shellCtx} />
           </div>
-        {/if}
-        {#if visitedKeepAlive.terminal}
-          <div class="view-keep" class:hidden={activeView !== 'terminal'}>
-            <TerminalView {sites} />
-          </div>
-        {/if}
+        {/each}
       </main>
 
       <LogDrawer {logs} collapsed={logCollapsed} onOpenLogs={() => selectView('logs')} onToggle={toggleLogs} />
@@ -479,22 +523,51 @@
 
     <footer class="statusbar">
       <div class="status-group">
-        <button class="status-link status-ok" type="button" onclick={() => selectView('services')}>{runningServices}/{services.length} running</button>
-        <button class="status-link" type="button" onclick={() => selectView('sites')}>{sites.length} sites</button>
-        <button class="status-link" type="button" onclick={() => (mailpitOpen = true)}>Mailpit: {mailpitUnread} unread</button>
+        {#each statusItems.filter((i) => (i.order ?? 100) < 80) as item (item.id)}
+          {@const tone = item.tone?.(shellCtx) ?? 'muted'}
+          {#if item.onClick}
+            <button
+              class="status-link"
+              class:status-ok={tone === 'ok'}
+              class:status-warn={tone === 'warn'}
+              type="button"
+              onclick={() => item.onClick?.(shellCtx)}
+            >{item.label(shellCtx)}</button>
+          {:else}
+            <span class:status-ok={tone === 'ok'} class:status-warn={tone === 'warn'}>{item.label(shellCtx)}</span>
+          {/if}
+        {/each}
       </div>
       <div class="status-group">
-        {#if conflictServices > 0}<span class="status-warn">{conflictServices} port conflict</span>{/if}
+        {#each statusItems.filter((i) => (i.order ?? 100) >= 80) as item (item.id)}
+          {@const tone = item.tone?.(shellCtx) ?? 'muted'}
+          {#if item.onClick}
+            <button
+              class="status-link"
+              class:status-ok={tone === 'ok'}
+              class:status-warn={tone === 'warn'}
+              type="button"
+              onclick={() => item.onClick?.(shellCtx)}
+            >{item.label(shellCtx)}</button>
+          {:else}
+            <span class:status-ok={tone === 'ok'} class:status-warn={tone === 'warn'}>{item.label(shellCtx)}</span>
+          {/if}
+        {/each}
         <span>Theme: {cfg.theme}</span>
         <span>{payload.goVersion}</span>
       </div>
     </footer>
+
+    {#each allModals as modal (modal.id)}
+      {#if openModals[modal.id] && loadedModals[modal.id]}
+        {@const ModalComp = loadedModals[modal.id]}
+        <ModalComp ctx={shellCtx} onClose={() => closeModal(modal.id)} />
+      {/if}
+    {/each}
   {/if}
 </div>
 
 <CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
-<MailpitModal open={mailpitOpen} onClose={() => (mailpitOpen = false)} onChanged={refreshMailpit} onLog={pushLog} />
-<DoctorModal open={doctorOpen} onClose={() => (doctorOpen = false)} />
 <ToastStack items={toasts} onDismiss={dismissToast} />
 
 <style>

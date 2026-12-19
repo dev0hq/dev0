@@ -1,0 +1,14 @@
+import * as wailsReviews from '../../../wailsjs/go/app/ReviewsAPI';
+import type { store as wstore } from '../../../wailsjs/go/models';
+import { invoke } from '../../lib/invoke';
+import type { DiffFile, GitAccount, PullRequest } from '../../lib/types';
+
+export const reviewsApi = {
+  listGitAccounts: () => invoke<GitAccount[]>('ReviewsAPI', 'ListGitAccounts', () => wailsReviews.ListGitAccounts(), () => []),
+  saveGitAccount: (acct: GitAccount, pat: string) => invoke<GitAccount>('ReviewsAPI', 'SaveGitAccount', () => wailsReviews.SaveGitAccount(acct as wstore.GitAccount, pat)),
+  deleteGitAccount: (id: string) => invoke<void>('ReviewsAPI', 'DeleteGitAccount', () => wailsReviews.DeleteGitAccount(id)),
+  listPullRequests: (scope: string) => invoke<PullRequest[]>('ReviewsAPI', 'ListPullRequests', () => wailsReviews.ListPullRequests(scope), () => []),
+  getPullRequestDiff: (accountId: string, repo: string, num: number) =>
+    invoke<DiffFile[]>('ReviewsAPI', 'GetPullRequestDiff', () => wailsReviews.GetPullRequestDiff(accountId, repo, num)),
+  checkoutBranch: (dir: string, branch: string) => invoke<string>('ReviewsAPI', 'CheckoutBranch', () => wailsReviews.CheckoutBranch(dir, branch)),
+};

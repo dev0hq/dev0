@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/config"
-	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -66,18 +64,25 @@ func newTestApp(t *testing.T) (*App, string) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	sec := newMemSecrets()
-	sshMgr := ssh.NewManager(filepath.Join(base, "known_hosts"), nil)
-	t.Cleanup(sshMgr.Close)
-	a := &App{
-		ctx:     context.Background(),
-		paths:   paths,
-		cfg:     cfg.Clone(),
-		db:      db,
-		secrets: sec,
-		logBuf:  logs.NewRingBuffer(200),
-		sshMgr:  sshMgr,
+	a, err := newAppWithDeps(paths, cfg, db, sec, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { a.host.CloseAll() })
 	return a, base
+}
+
+func testMod[T any](t *testing.T, a *App, id string) T {
+	t.Helper()
+	m, ok := a.host.Get(id)
+	if !ok {
+		t.Fatalf("module %q not registered", id)
+	}
+	typed, ok := m.(T)
+	if !ok {
+		t.Fatalf("module %q has unexpected type %T", id, m)
+	}
+	return typed
 }
 
 func TestValidateHTTPURL(t *testing.T) {
@@ -116,7 +121,11 @@ func TestValidateSafeBackupDir(t *testing.T) {
 
 func TestSecretRefOwnershipEnforcement(t *testing.T) {
 	a, _ := newTestApp(t)
-	gitAcct, err := a.SaveGitAccount(store.GitAccount{
+	reviews := testMod[*ReviewsModule](t, a, "reviews").api
+	sshAPI := testMod[*SSHModule](t, a, "ssh").api
+	dbAPI := testMod[*DBModule](t, a, "database").api
+
+	gitAcct, err := reviews.SaveGitAccount(store.GitAccount{
 		Provider: "github",
 		Label:    "Work",
 		BaseURL:  "https://api.github.com",
@@ -129,7 +138,7 @@ func TestSecretRefOwnershipEnforcement(t *testing.T) {
 	}
 
 	// Attempt to hijack gitAcct.SecretRef from a new SSH host save.
-	host, err := a.SaveSSHHost(store.SSHHost{
+	host, err := sshAPI.SaveSSHHost(store.SSHHost{
 		Label:     "Evil",
 		Host:      "example.com",
 		Username:  "root",
@@ -147,7 +156,7 @@ func TestSecretRefOwnershipEnforcement(t *testing.T) {
 	}
 
 	// Attempt to hijack gitAcct.SecretRef from a new DB connection save.
-	conn, err := a.SaveDBConnection(store.DBConnection{
+	conn, err := dbAPI.SaveDBConnection(store.DBConnection{
 		Label:     "EvilDB",
 		Engine:    "postgres",
 		Host:      "example.com",
@@ -161,7 +170,7 @@ func TestSecretRefOwnershipEnforcement(t *testing.T) {
 	}
 
 	// Attempt to delete gitAcct.SecretRef via a second git account referencing it.
-	acct2, err := a.SaveGitAccount(store.GitAccount{
+	acct2, err := reviews.SaveGitAccount(store.GitAccount{
 		Provider:  "gitlab",
 		Label:     "Hijack",
 		BaseURL:   "https://gitlab.com",
@@ -173,7 +182,7 @@ func TestSecretRefOwnershipEnforcement(t *testing.T) {
 	if acct2.SecretRef == gitAcct.SecretRef {
 		t.Fatal("SaveGitAccount reused caller-supplied SecretRef")
 	}
-	if err := a.DeleteGitAccount(acct2.ID); err != nil {
+	if err := reviews.DeleteGitAccount(acct2.ID); err != nil {
 		t.Fatalf("DeleteGitAccount: %v", err)
 	}
 	if got, _ := a.secrets.Get(gitAcct.SecretRef); got != "ghp_original_secret_value_1234567890" {
@@ -183,7 +192,8 @@ func TestSecretRefOwnershipEnforcement(t *testing.T) {
 
 func TestSaveGitAccountRejectsInsecureBaseURL(t *testing.T) {
 	a, _ := newTestApp(t)
-	if _, err := a.SaveGitAccount(store.GitAccount{
+	reviews := testMod[*ReviewsModule](t, a, "reviews").api
+	if _, err := reviews.SaveGitAccount(store.GitAccount{
 		Provider: "gitlab",
 		Label:    "Insecure",
 		BaseURL:  "http://gitlab.example.com",
@@ -194,16 +204,17 @@ func TestSaveGitAccountRejectsInsecureBaseURL(t *testing.T) {
 
 func TestCreateSiteScaffoldRejectsTraversalAndInjection(t *testing.T) {
 	a, _ := newTestApp(t)
-	if _, err := a.CreateSiteScaffold("../escape", "php"); err == nil {
+	sitesAPI := testMod[*SitesModule](t, a, "sites").api
+	if _, err := sitesAPI.CreateSiteScaffold("../escape", "php"); err == nil {
 		t.Fatal("expected path traversal name to be rejected")
 	}
-	if _, err := a.CreateSiteScaffold("foo';phpinfo();//", "php"); err == nil {
+	if _, err := sitesAPI.CreateSiteScaffold("foo';phpinfo();//", "php"); err == nil {
 		t.Fatal("expected quote injection name to be rejected")
 	}
-	if _, err := a.CreateSiteScaffold("valid-site", "php';evil"); err == nil {
+	if _, err := sitesAPI.CreateSiteScaffold("valid-site", "php';evil"); err == nil {
 		t.Fatal("expected invalid templateKind to be rejected")
 	}
-	site, err := a.CreateSiteScaffold("valid-site", "php")
+	site, err := sitesAPI.CreateSiteScaffold("valid-site", "php")
 	if err != nil {
 		t.Fatalf("expected valid scaffold to succeed: %v", err)
 	}
@@ -219,25 +230,26 @@ func TestCreateSiteScaffoldRejectsTraversalAndInjection(t *testing.T) {
 
 func TestInstallServiceRuntimeRejectsTraversal(t *testing.T) {
 	a, _ := newTestApp(t)
-	if _, err := a.InstallServiceRuntime("../escape", "https://example.com/a.zip", strings.Repeat("a", 64)); err == nil {
+	if _, err := a.runtimeAPI.InstallServiceRuntime("../escape", "https://example.com/a.zip", strings.Repeat("a", 64)); err == nil {
 		t.Fatal("expected traversal serviceID to be rejected")
 	}
 }
 
 func TestTailLogFileConfinement(t *testing.T) {
 	a, base := newTestApp(t)
+	logsAPI := testMod[*LogsModule](t, a, "logs").api
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.TailLogFile(outside, "plain", 10); err == nil {
+	if _, err := logsAPI.TailLogFile(outside, "plain", 10); err == nil {
 		t.Fatal("expected TailLogFile outside logs/www roots to be rejected")
 	}
 	inside := filepath.Join(base, "logs", "app.log")
 	if err := os.WriteFile(inside, []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := a.TailLogFile(inside, "plain", 10)
+	entries, err := logsAPI.TailLogFile(inside, "plain", 10)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("expected valid log tail to succeed: entries=%d err=%v", len(entries), err)
 	}
@@ -245,7 +257,9 @@ func TestTailLogFileConfinement(t *testing.T) {
 
 func TestEncryptedProfilePreservesSensitiveLocalSettings(t *testing.T) {
 	a, base := newTestApp(t)
-	if _, err := a.SaveSSHHost(store.SSHHost{
+	sshAPI := testMod[*SSHModule](t, a, "ssh").api
+	profiles := testMod[*SettingsModule](t, a, "settings").api
+	if _, err := sshAPI.SaveSSHHost(store.SSHHost{
 		Label:    "Prod",
 		Host:     "prod.example.com",
 		Username: "deploy",
@@ -253,7 +267,7 @@ func TestEncryptedProfilePreservesSensitiveLocalSettings(t *testing.T) {
 	}, "super-secret-password"); err != nil {
 		t.Fatal(err)
 	}
-	blob, err := a.ExportEncryptedProfile("very-strong-passphrase-123")
+	blob, err := profiles.ExportEncryptedProfile("very-strong-passphrase-123")
 	if err != nil {
 		t.Fatalf("ExportEncryptedProfile: %v", err)
 	}
@@ -262,7 +276,9 @@ func TestEncryptedProfilePreservesSensitiveLocalSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecryptProfile: %v", err)
 	}
-	var exported ProfileBundle
+	var exported struct {
+		SSHHosts []store.SSHHost `json:"sshHosts"`
+	}
 	if err := json.Unmarshal(plain, &exported); err != nil {
 		t.Fatal(err)
 	}
@@ -277,8 +293,8 @@ func TestEncryptedProfilePreservesSensitiveLocalSettings(t *testing.T) {
 	localCfg.Hooks = map[string]string{"postStart": "echo local"}
 	a.setConfig(localCfg)
 
-	evilBundle := ProfileBundle{
-		Config: config.Config{
+	evilBundle := map[string]any{
+		"config": config.Config{
 			Theme:           config.ThemeDark,
 			LaunchAtStartup: true,
 			BackupDir:       filepath.Join(t.TempDir(), "evil-backups"),
@@ -291,7 +307,7 @@ func TestEncryptedProfilePreservesSensitiveLocalSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := a.ImportEncryptedProfile(string(evilBlob), "very-strong-passphrase-123")
+	saved, err := profiles.ImportEncryptedProfile(string(evilBlob), "very-strong-passphrase-123")
 	if err != nil {
 		t.Fatalf("ImportEncryptedProfile: %v", err)
 	}

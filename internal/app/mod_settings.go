@@ -1,0 +1,221 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/dev0hq/dev0/internal/config"
+)
+
+// SettingsModule is the required shell settings and profile export/import module.
+type SettingsModule struct {
+	mu   sync.RWMutex
+	deps Deps
+	api  *ProfilesAPI
+}
+
+// NewSettingsModule constructs the required Settings module.
+func NewSettingsModule() *SettingsModule {
+	m := &SettingsModule{}
+	m.api = &ProfilesAPI{m: m}
+	return m
+}
+
+func (m *SettingsModule) Manifest() ModuleManifest {
+	return ModuleManifest{
+		ID:             "settings",
+		Label:          "Settings",
+		Description:    "Theme, density, modules, config.json, services.d manifests, directories",
+		Icon:           "settings",
+		Order:          999,
+		DefaultEnabled: true,
+		PinnedBottom:   true,
+		Required:       true,
+	}
+}
+
+func (m *SettingsModule) Init(deps Deps) error {
+	m.mu.Lock()
+	m.deps = deps
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *SettingsModule) Close() error { return nil }
+
+func (m *SettingsModule) RPC() any { return m.api }
+
+func (m *SettingsModule) CLICommands() []CLICommand {
+	return []CLICommand{
+		{
+			Name:    "doctor",
+			Summary: "Run stack diagnostics and report JSON findings",
+			Run: func(_ []string) (any, error) {
+				deps := m.state()
+				return (&RuntimeAPI{deps: func() Deps { return deps }}).RunDoctor(), nil
+			},
+		},
+	}
+}
+
+func (m *SettingsModule) state() Deps {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.deps
+}
+
+// ProfilesAPI manages stack profiles and secret-free profile bundles delegated to active modules.
+type ProfilesAPI struct {
+	m *SettingsModule
+}
+
+func (api *ProfilesAPI) SaveStackProfile(profile config.StackProfile) (config.Config, error) {
+	deps := api.m.state()
+	name := strings.TrimSpace(profile.Name)
+	if name == "" {
+		return config.Config{}, fmt.Errorf("profile name required")
+	}
+	profile.Name = name
+	next := deps.Config()
+	filtered := make([]config.StackProfile, 0, len(next.Profiles)+1)
+	for _, p := range next.Profiles {
+		if !strings.EqualFold(p.Name, name) {
+			filtered = append(filtered, p)
+		}
+	}
+	next.Profiles = append(filtered, profile)
+	saved, err := deps.SaveConfig(next)
+	if err == nil {
+		deps.Log("profiles", "ok", fmt.Sprintf("saved profile %q", name))
+	}
+	return saved, err
+}
+
+func (api *ProfilesAPI) DeleteStackProfile(name string) (config.Config, error) {
+	deps := api.m.state()
+	next := deps.Config()
+	filtered := make([]config.StackProfile, 0, len(next.Profiles))
+	for _, p := range next.Profiles {
+		if !strings.EqualFold(p.Name, name) {
+			filtered = append(filtered, p)
+		}
+	}
+	next.Profiles = filtered
+	return deps.SaveConfig(next)
+}
+
+func (api *ProfilesAPI) ApplyStackProfile(name string) (config.Config, error) {
+	deps := api.m.state()
+	cfg := deps.Config()
+	var target config.StackProfile
+	found := false
+	for _, p := range cfg.Profiles {
+		if strings.EqualFold(p.Name, name) {
+			target = p
+			found = true
+			break
+		}
+	}
+	if !found {
+		return config.Config{}, fmt.Errorf("profile %q not found", name)
+	}
+	if target.ActivePHP != "" {
+		cfg.ActivePHP = target.ActivePHP
+	}
+	if target.DefaultEditor != "" {
+		cfg.DefaultEditor = target.DefaultEditor
+	}
+	saved, err := deps.SaveConfig(cfg)
+	if err != nil {
+		return config.Config{}, err
+	}
+	if target.ActivePHP != "" && deps.SwitchActivePHP != nil {
+		_ = deps.SwitchActivePHP(target.ActivePHP)
+	}
+	deps.Log("profiles", "ok", fmt.Sprintf("applied profile %q", target.Name))
+	return saved, nil
+}
+
+// ExportProfile returns a secret-free JSON snapshot aggregating all active profile contributors.
+func (api *ProfilesAPI) ExportProfile() (string, error) {
+	deps := api.m.state()
+	sections, err := deps.Host.ExportProfileSections()
+	if err != nil {
+		return "", err
+	}
+	payload := map[string]any{
+		"version": AppVersion,
+		"config":  deps.Config(),
+	}
+	for k, v := range sections {
+		if k == "dbConns" {
+			payload["connections"] = v
+		} else {
+			payload[k] = v
+		}
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func (api *ProfilesAPI) ExportEncryptedProfile(passphrase string) (string, error) {
+	deps := api.m.state()
+	sections, err := deps.Host.ExportProfileSections()
+	if err != nil {
+		return "", err
+	}
+	bundle := map[string]any{
+		"config": deps.Config(),
+	}
+	for k, v := range sections {
+		bundle[k] = v
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		return "", err
+	}
+	enc, err := config.EncryptProfile(raw, passphrase)
+	if err != nil {
+		return "", err
+	}
+	return string(enc), nil
+}
+
+func (api *ProfilesAPI) ImportEncryptedProfile(blob, passphrase string) (config.Config, error) {
+	deps := api.m.state()
+	plain, err := config.DecryptProfile([]byte(strings.TrimSpace(blob)), passphrase)
+	if err != nil {
+		return config.Config{}, err
+	}
+	var sections map[string]json.RawMessage
+	if err := json.Unmarshal(plain, &sections); err != nil {
+		return config.Config{}, fmt.Errorf("invalid decrypted bundle: %w", err)
+	}
+	var cfg config.Config
+	if rawCfg, ok := sections["config"]; ok && len(rawCfg) > 0 {
+		if err := json.Unmarshal(rawCfg, &cfg); err != nil {
+			return config.Config{}, fmt.Errorf("invalid bundle config: %w", err)
+		}
+	}
+	current := deps.Config()
+	cfg.LaunchAtStartup = current.LaunchAtStartup
+	cfg.CustomEditors = current.CustomEditors
+	cfg.Hooks = current.Hooks
+	cfg.BackupDir = current.BackupDir
+	cfg.RuntimeDir = current.RuntimeDir
+	saved, err := deps.SaveConfig(cfg)
+	if err != nil {
+		return config.Config{}, err
+	}
+	delete(sections, "config")
+	if err := deps.Host.ImportProfileSections(sections); err != nil {
+		return config.Config{}, err
+	}
+	deps.Log("profile", "ok", "imported encrypted profile bundle (preserved local startup, editor, hook, and path settings)")
+	return saved, nil
+}

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import Icon from '../components/Icon.svelte';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
+  import ServiceTable from './services/ServiceTable.svelte';
   import { backend } from '../lib/backend';
   import type { PHPIniSettings, PHPVersion, PortOwner, ServiceStatus } from '../lib/types';
 
@@ -21,7 +21,6 @@
   let busy = $state('');
   let portEditId = $state('');
   let portEditVal = $state('');
-  let portInputEl: HTMLInputElement | undefined = $state();
   let portOwners = $state<Record<number, PortOwner>>({});
   let killTarget = $state<{ svcName: string; owner: PortOwner } | null>(null);
 
@@ -44,13 +43,6 @@
     refreshPorts?: boolean;
     refreshPHP?: boolean;
   }
-
-  $effect(() => {
-    if (portEditId && portInputEl) {
-      portInputEl.focus();
-      portInputEl.select();
-    }
-  });
 
   const runningCount = $derived(services.filter((s) => s.status === 'running').length);
   const conflictCount = $derived(services.filter((s) => s.status === 'conflict').length);
@@ -402,161 +394,42 @@
   </div>
 </div>
 
-<div class="table-wrap svc-wrap">
-  <table class="svc-table">
-    <colgroup>
-      <col style="width:24%;" />
-      <col style="width:9%;" />
-      <col style="width:8%;" />
-      <col style="width:9%;" />
-      <col style="width:23%;" />
-      <col style="width:11%;" />
-      <col style="width:16%;" />
-    </colgroup>
-    <thead>
-      <tr>
-        <th>Service</th>
-        <th>Source</th>
-        <th>Version</th>
-        <th>Port</th>
-        <th>Health probe</th>
-        <th>Status</th>
-        <th style="text-align:right;">Control</th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each services as svc, idx (svc.id)}
-        {@const owner = svc.status === 'conflict' ? portOwners[svc.activePort] : undefined}
-        <tr>
-          <td>
-            <strong>{svc.name}</strong>
-            {#if svc.status === 'conflict' && owner && !owner.isSelf}
-              <div class="conflict-bar">
-                <span class="err-hint">Blocked by {owner.processName} (PID {owner.pid})</span>
-                <div class="conflict-btns">
-                  <button class="btn btn-sm" type="button" onclick={() => (killTarget = { svcName: svc.name, owner })}>Stop PID</button>
-                  <button class="btn btn-sm" type="button" onclick={() => assignFreePort(svc)}>Free port</button>
-                </div>
-              </div>
-            {:else if svc.lastError}
-              <div class="err-hint">{svc.lastError}</div>
-              {#if svc.status === 'conflict'}
-                <div class="conflict-btns">
-                  <button class="btn btn-sm" type="button" onclick={() => assignFreePort(svc)}>Free port</button>
-                </div>
-              {/if}
-            {/if}
-          </td>
-          <td class="mono muted">{svc.source}</td>
-          <td class="mono">{svc.version || 'auto'}</td>
-          <td class="port-td">
-            <div class="port-cell">
-              <button
-                class="mono port-link"
-                class:editing={portEditId === svc.id}
-                type="button"
-                title="Change port"
-                onclick={() => {
-                  if (portEditId === svc.id) {
-                    portEditId = '';
-                    return;
-                  }
-                  portEditId = svc.id;
-                  portEditVal = String(svc.activePort || svc.ports[0] || '');
-                }}
-              >
-                {svc.activePort || svc.ports.join(', ')}
-              </button>
-              {#if portEditId === svc.id}
-                <div
-                  class="port-popover"
-                  class:flip={idx >= services.length - 2}
-                  role="dialog"
-                  aria-label="Edit port for {svc.name}"
-                >
-                  <input
-                    bind:this={portInputEl}
-                    class="port-in"
-                    type="number"
-                    min="1"
-                    max="65535"
-                    bind:value={portEditVal}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') savePort(svc.id);
-                      if (e.key === 'Escape') portEditId = '';
-                    }}
-                  />
-                  <button class="btn btn-sm btn-primary" type="button" onclick={() => savePort(svc.id)}>Set</button>
-                  <button class="btn btn-sm" type="button" aria-label="Cancel port edit" onclick={() => (portEditId = '')}><Icon name="close" size={12} /></button>
-                </div>
-              {/if}
-            </div>
-          </td>
-          <td class="mono muted probe-cell">{(svc.healthProbe || 'none').replace(/^http:/, '')}</td>
-          <td><span class="badge {badgeClass(svc.status)}">{svc.status}</span></td>
-          <td style="text-align:right;">
-            <div class="row-actions">
-              {#if svc.candidates && svc.candidates.length > 1}
-                <select
-                  class="ver-pick"
-                  value={svc.binaryPath}
-                  onchange={(e) => {
-                    const val = (e.currentTarget as HTMLSelectElement).value;
-                    act(`bin-${svc.id}`, async () => {
-                      const next = await backend.setServiceBinary(svc.id, val);
-                      onUpdate(next);
-                      return next;
-                    });
-                  }}
-                >
-                  {#each svc.candidates as cand (cand.path)}
-                    <option value={cand.path}>{cand.source} ({cand.version})</option>
-                  {/each}
-                </select>
-              {/if}
-              {#if svc.status === 'running'}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  onclick={() =>
-                    act(`restart-${svc.id}`, async () => {
-                      const next = await backend.restartService(svc.id);
-                      applySingleService(next);
-                      return next;
-                    })}
-                >
-                  Restart
-                </button>
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  onclick={() => act(`stop-${svc.id}`, () => backend.stopService(svc.id), { refreshServices: true })}
-                >
-                  Stop
-                </button>
-              {:else if svc.status === 'missing'}
-                <button class="btn btn-sm btn-primary" type="button" onclick={() => openInstall(svc)}>Install</button>
-              {:else}
-                <button
-                  class="btn btn-sm btn-primary"
-                  type="button"
-                  onclick={() =>
-                    act(`start-${svc.id}`, async () => {
-                      const next = await backend.startService(svc.id);
-                      applySingleService(next);
-                      return next;
-                    })}
-                >
-                  Start
-                </button>
-              {/if}
-            </div>
-          </td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-</div>
+<ServiceTable
+  {services}
+  {portOwners}
+  {portEditId}
+  {portEditVal}
+  {badgeClass}
+  onOpenPortEdit={(svc) => {
+    portEditId = svc.id;
+    portEditVal = String(svc.activePort || svc.ports[0] || '');
+  }}
+  onClosePortEdit={() => (portEditId = '')}
+  onPortValChange={(v) => (portEditVal = v)}
+  onSavePort={savePort}
+  onAssignFreePort={assignFreePort}
+  onRequestKill={(svcName, owner) => (killTarget = { svcName, owner })}
+  onSetBinary={(id, binaryPath) =>
+    act(`bin-${id}`, async () => {
+      const next = await backend.setServiceBinary(id, binaryPath);
+      onUpdate(next);
+      return next;
+    })}
+  onStart={(id) =>
+    act(`start-${id}`, async () => {
+      const next = await backend.startService(id);
+      applySingleService(next);
+      return next;
+    })}
+  onStop={(id) => act(`stop-${id}`, () => backend.stopService(id), { refreshServices: true })}
+  onRestart={(id) =>
+    act(`restart-${id}`, async () => {
+      const next = await backend.restartService(id);
+      applySingleService(next);
+      return next;
+    })}
+  onOpenInstall={openInstall}
+/>
 
 {#if showPHPPanel}
   <PhpIniPanel
@@ -609,34 +482,3 @@
   onClose={closeInstall}
 />
 
-<style>
-  .svc-wrap { overflow: visible; }
-  .svc-table { table-layout: fixed; }
-  .probe-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .err-hint { font-size: 12px; color: var(--red); margin-top: 2px; }
-  .conflict-bar { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
-  .conflict-btns { display: inline-flex; gap: 6px; margin-top: 2px; }
-  .row-actions { display: inline-flex; align-items: center; gap: 6px; }
-  .port-td { overflow: visible; }
-  .port-cell { position: relative; display: inline-block; }
-  .port-link { color: var(--text); text-decoration: underline dotted var(--border-strong); padding: 2px 4px; border-radius: 4px; }
-  .port-link.editing { background: var(--accent-bg); color: var(--accent); text-decoration: none; }
-  .port-popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    z-index: 25;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px;
-    border-radius: 6px;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-sm);
-    white-space: nowrap;
-  }
-  .port-popover.flip { top: auto; bottom: calc(100% + 6px); }
-  .port-in { width: 84px; height: 28px; padding: 0 8px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--bg-deep); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
-  .ver-pick { height: 28px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--bg-deep); color: var(--text); font-size: 12px; }
-</style>

@@ -1,0 +1,107 @@
+import type { Component } from 'svelte';
+import type { Config, LogEntry, Paths, ThemeMode } from './types';
+
+/** Backend module manifest returned inside BootstrapPayload.modules. */
+export interface ModuleManifest {
+  id: string;
+  label: string;
+  description: string;
+  icon: string;
+  order: number;
+  defaultEnabled: boolean;
+  pinnedBottom?: boolean;
+  keepAlive?: boolean;
+  required?: boolean;
+}
+
+export interface CommandEntry {
+  id: string;
+  label: string;
+  group: string;
+  action: () => void | Promise<void>;
+}
+
+export interface StatusItemSpec {
+  id: string;
+  order?: number;
+  label: (ctx: ShellContext) => string;
+  tone?: (ctx: ShellContext) => 'ok' | 'warn' | 'muted';
+  onClick?: (ctx: ShellContext) => void;
+  visible?: (ctx: ShellContext) => boolean;
+}
+
+export interface ModalSpec {
+  id: string;
+  load: () => Promise<{ default: Component<any> }>;
+}
+
+export interface QuickActionSpec {
+  id: string;
+  label: string;
+  order?: number;
+  onClick: (ctx: ShellContext) => void;
+}
+
+export type ShellEventHandler = (payload?: unknown) => void;
+
+/** Core shell context passed to every module view, command, status item, and modal. */
+export interface ShellContext {
+  readonly version: string;
+  readonly platform: string;
+  readonly goVersion: string;
+  readonly paths: Paths;
+  readonly cfg: Config;
+  readonly saveState: string;
+  readonly activeView: string;
+  readonly logs: LogEntry[];
+  readonly modules: ModuleSpec[];
+  readonly moduleData: Record<string, unknown>;
+  getData<T>(key: string, fallback: T): T;
+  setData<T>(key: string, value: T): void;
+  selectView(id: string): Promise<void>;
+  setTheme(mode: ThemeMode): Promise<void>;
+  applyAppearance(cfg: Config): void;
+  saveConfig(next: Config, note?: string): Promise<Config | null>;
+  onConfigImported(next: Config): Promise<void>;
+  toggleModule(id: string): void;
+  pushLog(source: string, level: string, message: string): void;
+  clearLogs(): Promise<void>;
+  toggleLogs(): void;
+  openModal(id: string): void;
+  closeModal(id: string): void;
+  openPalette(): void;
+  runDeduped(key: string, task: () => Promise<void>): Promise<void>;
+  emit(event: string, payload?: unknown): void;
+  on(event: string, handler: ShellEventHandler): () => void;
+}
+
+/**
+ * Self-contained frontend module definition.
+ * Adding a new folder under frontend/src/modules/<id>/index.ts auto-registers it with the shell.
+ */
+export interface ModuleSpec {
+  id: string;
+  label: string;
+  description: string;
+  /** Built-in Icon name, or supply iconComponent so new modules never touch Icon.svelte. */
+  icon: string;
+  /** Optional custom Svelte icon component ({ size?: number }) avoiding Icon.svelte edits. */
+  iconComponent?: Component<{ size?: number }>;
+  order: number;
+  defaultEnabled?: boolean;
+  pinnedBottom?: boolean;
+  keepAlive?: boolean;
+  required?: boolean;
+  /** Lazy dynamic importer for the module root view. */
+  load: () => Promise<{ default: Component<any> }>;
+  /** Optional Ctrl+K commands contributed by this module while enabled. */
+  commands?: (ctx: ShellContext) => CommandEntry[];
+  /** Optional status bar items contributed by this module while enabled. */
+  statusItems?: StatusItemSpec[];
+  /** Optional title bar quick actions contributed by this module while enabled. */
+  quickActions?: QuickActionSpec[];
+  /** Optional shell modals owned by this module, opened via ctx.openModal(modal.id). */
+  modals?: ModalSpec[];
+  /** Optional hook called once on boot (after bootstrap resolves) if this module is enabled. */
+  onBoot?: (ctx: ShellContext) => void | Promise<void>;
+}

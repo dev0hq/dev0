@@ -1,15 +1,15 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import { backend } from '../lib/backend';
+  import { coreApi } from '../lib/coreApi';
+  import type { QuickActionSpec, ShellContext } from '../lib/moduleTypes';
   import type { ThemeMode } from '../lib/types';
 
   interface Props {
     ready: boolean;
     theme?: ThemeMode;
     minimizeToTray?: boolean;
-    onSelectView: (id: string) => void;
-    onOpenDoctor: () => void;
-    onToggleLogs: () => void;
+    quickActions?: QuickActionSpec[];
+    ctx?: ShellContext | null;
     onOpenPalette: () => void;
     onSetTheme: (mode: ThemeMode) => void;
   }
@@ -18,9 +18,8 @@
     ready,
     theme,
     minimizeToTray = true,
-    onSelectView,
-    onOpenDoctor,
-    onToggleLogs,
+    quickActions = [],
+    ctx = null,
     onOpenPalette,
     onSetTheme,
   }: Props = $props();
@@ -30,7 +29,7 @@
     if (target?.closest('button, input, select, a, nav, .theme-seg, .win-controls')) {
       return;
     }
-    backend.windowToggleMaximize();
+    coreApi.windowToggleMaximize();
   }
 </script>
 
@@ -41,13 +40,11 @@
       <div class="brand-mark">d0</div>
       <span>dev0</span>
     </div>
-    {#if ready}
+    {#if ready && ctx && quickActions.length > 0}
       <nav class="title-menus" aria-label="App quick actions">
-        <button class="menu-item" type="button" onclick={() => onSelectView('services')}>Services</button>
-        <button class="menu-item" type="button" onclick={() => onSelectView('sites')}>Sites</button>
-        <button class="menu-item" type="button" onclick={() => onSelectView('settings')}>Settings</button>
-        <button class="menu-item" type="button" onclick={onOpenDoctor}>Doctor</button>
-        <button class="menu-item" type="button" onclick={onToggleLogs}>Logs</button>
+        {#each quickActions as act (act.id)}
+          <button class="menu-item" type="button" onclick={() => act.onClick(ctx!)}>{act.label}</button>
+        {/each}
       </nav>
     {/if}
   </div>
@@ -73,13 +70,13 @@
       </div>
     {/if}
     <div class="win-controls" role="group" aria-label="Window controls">
-      <button class="win-btn" type="button" title="Hide to tray" aria-label="Hide to tray" onclick={() => backend.windowHideToTray()}>
+      <button class="win-btn" type="button" title="Hide to tray" aria-label="Hide to tray" onclick={() => coreApi.windowHideToTray()}>
         <Icon name="tray" size={14} />
       </button>
-      <button class="win-btn" type="button" title="Minimize" aria-label="Minimize" onclick={() => backend.windowMinimize()}>
+      <button class="win-btn" type="button" title="Minimize" aria-label="Minimize" onclick={() => coreApi.windowMinimize()}>
         <Icon name="minimize" size={13} />
       </button>
-      <button class="win-btn" type="button" title="Maximize or restore" aria-label="Maximize" onclick={() => backend.windowToggleMaximize()}>
+      <button class="win-btn" type="button" title="Maximize or restore" aria-label="Maximize" onclick={() => coreApi.windowToggleMaximize()}>
         <Icon name="maximize" size={12} />
       </button>
       <button
@@ -87,7 +84,7 @@
         type="button"
         title={minimizeToTray ? 'Minimize to tray (Exit via tray menu)' : 'Close'}
         aria-label="Close"
-        onclick={() => backend.windowClose()}
+        onclick={() => coreApi.windowClose()}
       >
         <Icon name="close" size={14} />
       </button>

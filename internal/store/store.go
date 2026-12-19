@@ -65,6 +65,12 @@ func (d *DB) Close() error {
 	return d.sql.Close()
 }
 
+// Migration defines one versioned DDL step scoped to the core database or a module.
+type Migration struct {
+	Version int
+	DDL     string
+}
+
 func (d *DB) migrate() error {
 	if _, err := d.sql.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -73,13 +79,10 @@ func (d *DB) migrate() error {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	migrations := []struct {
-		version int
-		ddl     string
-	}{
+	migrations := []Migration{
 		{
-			version: 1,
-			ddl: `
+			Version: 1,
+			DDL: `
 			CREATE TABLE IF NOT EXISTS kv_state (
 				key TEXT PRIMARY KEY,
 				value TEXT NOT NULL,
@@ -150,37 +153,96 @@ func (d *DB) migrate() error {
 			`,
 		},
 		{
-			version: 2,
-			ddl:     `CREATE INDEX IF NOT EXISTS idx_query_history_conn ON query_history(connection_id, id DESC);`,
+			Version: 2,
+			DDL:     `CREATE INDEX IF NOT EXISTS idx_query_history_conn ON query_history(connection_id, id DESC);`,
 		},
 		{
-			version: 3,
-			ddl:     `ALTER TABLE db_connections ADD COLUMN tls_mode TEXT NOT NULL DEFAULT '';`,
+			Version: 3,
+			DDL:     `ALTER TABLE db_connections ADD COLUMN tls_mode TEXT NOT NULL DEFAULT '';`,
+		},
+		{
+			Version: 4,
+			DDL: `CREATE TABLE IF NOT EXISTS module_migrations (
+				module_id TEXT NOT NULL,
+				version INTEGER NOT NULL,
+				applied_at TEXT NOT NULL,
+				PRIMARY KEY (module_id, version)
+			);`,
 		},
 	}
 
 	for _, m := range migrations {
 		var exists int
-		if err := d.sql.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, m.version).Scan(&exists); err != nil {
-			return fmt.Errorf("check migration %d: %w", m.version, err)
+		if err := d.sql.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, m.Version).Scan(&exists); err != nil {
+			return fmt.Errorf("check migration %d: %w", m.Version, err)
 		}
 		if exists > 0 {
 			continue
 		}
 		tx, err := d.sql.Begin()
 		if err != nil {
-			return fmt.Errorf("begin migration %d: %w", m.version, err)
+			return fmt.Errorf("begin migration %d: %w", m.Version, err)
 		}
-		if _, err := tx.Exec(m.ddl); err != nil {
+		if _, err := tx.Exec(m.DDL); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("exec migration %d: %w", m.version, err)
+			return fmt.Errorf("exec migration %d: %w", m.Version, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.version, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.Version, time.Now().UTC().Format(time.RFC3339)); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("record migration %d: %w", m.version, err)
+			return fmt.Errorf("record migration %d: %w", m.Version, err)
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %d: %w", m.version, err)
+			return fmt.Errorf("commit migration %d: %w", m.Version, err)
+		}
+	}
+	return nil
+}
+
+// SQL returns the underlying database handle so self-contained modules can own their own queries.
+func (d *DB) SQL() *sql.DB {
+	if d == nil {
+		return nil
+	}
+	return d.sql
+}
+
+// ApplyModuleMigrations runs versioned DDL scoped strictly to moduleID inside module_migrations.
+func (d *DB) ApplyModuleMigrations(moduleID string, migrations []Migration) error {
+	id := strings.TrimSpace(strings.ToLower(moduleID))
+	if id == "" {
+		return fmt.Errorf("module migration id cannot be empty")
+	}
+	for _, m := range migrations {
+		if m.Version <= 0 {
+			return fmt.Errorf("module %q migration version must be > 0 (got %d)", id, m.Version)
+		}
+		var exists int
+		if err := d.sql.QueryRow(
+			`SELECT COUNT(1) FROM module_migrations WHERE module_id = ? AND version = ?`,
+			id, m.Version,
+		).Scan(&exists); err != nil {
+			return fmt.Errorf("check %s migration %d: %w", id, m.Version, err)
+		}
+		if exists > 0 {
+			continue
+		}
+		tx, err := d.sql.Begin()
+		if err != nil {
+			return fmt.Errorf("begin %s migration %d: %w", id, m.Version, err)
+		}
+		if _, err := tx.Exec(m.DDL); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("exec %s migration %d: %w", id, m.Version, err)
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO module_migrations (module_id, version, applied_at) VALUES (?, ?, ?)`,
+			id, m.Version, time.Now().UTC().Format(time.RFC3339),
+		); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("record %s migration %d: %w", id, m.Version, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit %s migration %d: %w", id, m.Version, err)
 		}
 	}
 	return nil

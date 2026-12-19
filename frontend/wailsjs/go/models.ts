@@ -1,11 +1,41 @@
 export namespace app {
 	
+	export class ModuleManifest {
+	    id: string;
+	    label: string;
+	    description: string;
+	    icon: string;
+	    order: number;
+	    defaultEnabled: boolean;
+	    pinnedBottom?: boolean;
+	    keepAlive?: boolean;
+	    required?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ModuleManifest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.description = source["description"];
+	        this.icon = source["icon"];
+	        this.order = source["order"];
+	        this.defaultEnabled = source["defaultEnabled"];
+	        this.pinnedBottom = source["pinnedBottom"];
+	        this.keepAlive = source["keepAlive"];
+	        this.required = source["required"];
+	    }
+	}
 	export class BootstrapPayload {
 	    version: string;
 	    platform: string;
 	    goVersion: string;
 	    paths: config.Paths;
 	    config: config.Config;
+	    modules: ModuleManifest[];
+	    moduleData: Record<string, any>;
 	    services: services.ServiceStatus[];
 	    sites: vhosts.Site[];
 	    watchers: services.WatcherStatus[];
@@ -25,6 +55,8 @@ export namespace app {
 	        this.goVersion = source["goVersion"];
 	        this.paths = this.convertValues(source["paths"], config.Paths);
 	        this.config = this.convertValues(source["config"], config.Config);
+	        this.modules = this.convertValues(source["modules"], ModuleManifest);
+	        this.moduleData = source["moduleData"];
 	        this.services = this.convertValues(source["services"], services.ServiceStatus);
 	        this.sites = this.convertValues(source["sites"], vhosts.Site);
 	        this.watchers = this.convertValues(source["watchers"], services.WatcherStatus);
@@ -52,6 +84,21 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class CLICommand {
+	    Name: string;
+	    Summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CLICommand(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Name = source["Name"];
+	        this.Summary = source["Summary"];
+	    }
+	}
+	
 	export class WebhookSnapshot {
 	    running: boolean;
 	    port: number;

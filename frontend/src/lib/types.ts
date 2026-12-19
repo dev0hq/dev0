@@ -494,12 +494,18 @@ export interface WebhookSnapshot {
   events: WebhookEvent[];
 }
 
+import type { ModuleManifest } from './moduleTypes';
+
+export type { ModuleManifest };
+
 export interface BootstrapPayload {
   version: string;
   platform: string;
   goVersion: string;
   paths: Paths;
   config: Config;
+  modules?: ModuleManifest[];
+  moduleData?: Record<string, unknown>;
   services: ServiceStatus[];
   sites: Site[];
   watchers: WatcherStatus[];

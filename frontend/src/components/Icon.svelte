@@ -1,30 +1,6 @@
 <script lang="ts">
   interface Props {
-    name:
-      | 'services'
-      | 'sites'
-      | 'logs'
-      | 'ssh'
-      | 'database'
-      | 'redis'
-      | 'http'
-      | 'reviews'
-      | 'terminal'
-      | 'settings'
-      | 'folder'
-      | 'close'
-      | 'edit'
-      | 'play'
-      | 'arrow-up'
-      | 'plus'
-      | 'tray'
-      | 'minimize'
-      | 'maximize'
-      | 'file'
-      | 'code'
-      | 'image'
-      | 'archive'
-      | 'doc';
+    name: string;
     size?: number;
   }
 

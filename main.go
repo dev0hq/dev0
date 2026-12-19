@@ -146,24 +146,20 @@ func main() {
 		if len(os.Args) > 2 {
 			sub = os.Args[2]
 		}
-		switch sub {
-		case "sites":
-			data, _ := json.MarshalIndent(application.ListSites(), "", "  ")
-			fmt.Println(string(data))
-		case "doctor":
-			data, _ := json.MarshalIndent(application.RunDoctor(), "", "  ")
-			fmt.Println(string(data))
-		case "vhosts":
-			res, err := application.SyncVhostsNow(true)
+		if res, ok, err := application.RunCLI(sub, os.Args[min(len(os.Args), 3):]); ok {
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "vhosts error: %v\n", err)
+				fmt.Fprintf(os.Stderr, "%s error: %v\n", sub, err)
 				exitCode = 1
 			} else {
 				data, _ := json.MarshalIndent(res, "", "  ")
 				fmt.Println(string(data))
 			}
-		default:
-			fmt.Println("Usage: dev0.exe --cli [sites|doctor|vhosts]")
+		} else {
+			names := make([]string, 0)
+			for _, cmd := range application.CLICommands() {
+				names = append(names, cmd.Name)
+			}
+			fmt.Printf("Usage: dev0.exe --cli [%s]\n", strings.Join(names, "|"))
 		}
 		application.Shutdown(nil)
 		if exitCode != 0 {
@@ -194,9 +190,7 @@ func main() {
 		OnStartup:        application.Startup,
 		OnBeforeClose:    application.BeforeClose,
 		OnShutdown:       application.Shutdown,
-		Bind: []interface{}{
-			application,
-		},
+		Bind: application.Bindings(),
 		Windows: &windows.Options{
 			Theme:                windows.SystemDefault,
 			WebviewIsTransparent: false,

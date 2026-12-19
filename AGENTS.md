@@ -8,8 +8,8 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 
 ## Directory Map
 
-- `main.go` — Wails bootstrap, embedded `frontend/dist`, elevated CLI flags (`--sync-hosts`, `--trust-ca`), and `--cli [sites|doctor|vhosts]`.
-- `internal/app/` — Domain-split Wails-bound `App` facade (`app.go`, `app_services.go`, `app_sites.go`, `app_runtime.go`, `app_logs_pty.go`, `app_ssh.go`, `app_db.go`, `app_redis.go`, `app_http.go`, `app_githost.go`, `app_profiles.go`, `security.go`) and OS startup helpers. `AppVersion` lives in `internal/app/app.go`.
+- `main.go` — Wails bootstrap (`Bind: application.Bindings()`), embedded `frontend/dist`, elevated CLI flags (`--sync-hosts`, `--trust-ca`), and dynamic `--cli` dispatch via `ModuleHost`.
+- `internal/app/` — Slim shell facade (`app.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `RuntimeAPI` and `App`). `AppVersion` lives in `internal/app/app.go`.
 - `internal/config/` — `config.json` loading/paths (`ResolvePaths`), `Config.Clone()`, encrypted profile sync (`encrypted.go`), and declarative `ServiceManifest` loader (`services.d/*.json`).
 - `internal/registry/` — Generic thread-safe `Registry[T]` shared by extensible subsystems.
 - `internal/winproc/` — Shared Windows process helpers (`ConfigureHiddenWindow`, `ConfigureHiddenProcessGroup`, `JobObject`, `CappedBuffer`) with non-Windows stubs.
@@ -26,11 +26,14 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - `internal/httpclient/` — Local API request tester and webhook catcher/replayer.
 - `internal/share/` — Tunnel provider registry (`cloudflared`, `ngrok`).
 - `internal/pty/` — Local Windows ConPTY shell streaming.
-- `internal/store/` — SQLite metadata store (`modernc.org/sqlite`), models, and keyring secret store (`zalando/go-keyring`).
+- `internal/store/` — SQLite metadata store (`modernc.org/sqlite`) with namespaced `module_migrations` (`ApplyModuleMigrations`, `SQL()`), models, and keyring secret store (`zalando/go-keyring`).
 - `internal/logs/`, `internal/ports/`, `internal/doctor/`, `internal/editors/`, `internal/importer/`, `internal/mailpit/`, `internal/scaffold/`, `internal/tray/` — Focused single-purpose subsystems.
-- `frontend/src/App.svelte` — App shell routing, global appearance/shortcuts, modal orchestration, and `TitleBar` / `LogDrawer` composition.
-- `frontend/src/lib/modules.ts` — Single source of truth for rail tabs, `keepAlive` flags, Settings module toggles, and command palette entries.
-- `frontend/src/lib/backend.ts` — Typed bridge wrapping generated `frontend/wailsjs/go/app/App` bindings with browser preview fallbacks.
+- `frontend/src/App.svelte` — Dynamic shell consuming `DISCOVERED_MODULES`, lazy-loading views/modals, and passing `ShellContext`. Contains zero feature-specific imports.
+- `frontend/src/lib/moduleTypes.ts`, `moduleRegistry.ts`, `moduleLoader.ts` — Module contract, pure Node-testable registry helpers, and Vite `import.meta.glob('../modules/*/index.ts')` auto-discovery.
+- `frontend/src/lib/invoke.ts` & `coreApi.ts` — Multi-binding Wails RPC helper (`window.go.app.<Binding>`) and shell/runtime APIs (`App`, `RuntimeAPI`).
+- `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts).
+- `frontend/src/lib/backend.ts` — Compatibility barrel composing `coreApi` + module `api.ts` exports.
+- `frontend/src/lib/modules.ts` — Compatibility re-export of `moduleTypes.ts` and `moduleRegistry.ts`.
 - `frontend/src/lib/types.ts` — Shared TypeScript interfaces with union narrowing aligned to Go JSON tags.
 - `frontend/src/styles/tokens.css` — All theme tokens (`dark`, `light`, `compact`) and shared utility classes. No Tailwind CSS is used.
 - `frontend/src/views/` & `frontend/src/components/` — Module views (with sub-components under `views/ssh/`, `views/services/`, `views/settings/`, `views/sites/`, `views/database/`) and shared UI modals/components.
@@ -39,8 +42,10 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 
 1. **New local service:** Add a `ServiceManifest` JSON file in `%AppData%\dev0\services.d\` (or edit `BuiltInServices()` in `internal/config/services.go`).
 2. **New DB driver / Git host / share provider:** Register against the package's `registry.Registry[T]` (`internal/db`, `internal/githost`, `internal/share`).
-3. **New UI module:** Add one entry to `MODULE_REGISTRY` in `frontend/src/lib/modules.ts` (set `keepAlive: true` if state must survive tab switches), update the `Icon.svelte` icon union if adding a new icon, add its ID to `DefaultEnabledModules` in `internal/config/config.go` and `FALLBACK_BOOT.config.enabledModules` in `frontend/src/lib/backend.ts`, create a view in `frontend/src/views/`, and route it in `frontend/src/App.svelte`.
-4. **New backend method:** Export a method on `*app.App` in the matching domain file (`app_*.go`), regenerate bindings with `wails generate module`, mirror any new request/response types in `frontend/src/lib/types.ts`, and expose the call in `frontend/src/lib/backend.ts`.
+3. **New full-stack module (2 steps, zero shell edits):**
+   - **Backend:** Add `internal/app/mod_<id>.go` implementing `Module` (plus optional `Migrator`, `Starter`, `Bootstrapper`, `ProfileSection` / `ProfileBundleContributor`, `CLIProvider`, `RPCBinder`, `ConfigAware`), then add its constructor to `builtinModules()` in `internal/app/modules.go` and run `wails generate module`.
+   - **Frontend:** Add `frontend/src/modules/<id>/{index.ts, api.ts, View.svelte}` (using `iconComponent` if adding a custom icon so `Icon.svelte` stays untouched). `moduleLoader.ts` auto-discovers it on build.
+4. **New method on an existing module:** Add the exported method to that module's `<Domain>API` struct in `internal/app/mod_<id>.go`, regenerate bindings with `wails generate module`, mirror types in `frontend/src/lib/types.ts`, and expose the wrapper in `frontend/src/modules/<id>/api.ts`.
 
 ## Conventions & Rules
 

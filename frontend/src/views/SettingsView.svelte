@@ -4,7 +4,7 @@
   import SettingsPathsTab from './settings/SettingsPathsTab.svelte';
   import SettingsSafetyTab from './settings/SettingsSafetyTab.svelte';
   import { backend } from '../lib/backend';
-  import { MODULE_REGISTRY } from '../lib/modules';
+  import type { ModuleSpec } from '../lib/moduleTypes';
   import { loadPref, savePref } from '../lib/ui';
   import type { Config, DetectedStack, EditorInfo, Paths } from '../lib/types';
 
@@ -18,6 +18,7 @@
     version: string;
     platform: string;
     goVersion: string;
+    modules: ModuleSpec[];
     onApplyAppearance: (next: Config) => void;
     onSave: (next: Config) => Promise<void>;
     onImported: (next: Config) => Promise<void>;
@@ -34,7 +35,7 @@
     return (ALLOWED_SETTINGS_TABS as readonly string[]).includes(raw) ? (raw as SettingsTab) : 'general';
   }
 
-  let { cfg, paths, version, platform, goVersion, onApplyAppearance, onSave, onImported, onToggleModule, onLog, saveState }: Props = $props();
+  let { cfg, paths, version, platform, goVersion, modules, onApplyAppearance, onSave, onImported, onToggleModule, onLog, saveState }: Props = $props();
   let tab = $state<SettingsTab>(loadSettingsTab());
   let draft = $state<Config>(untrack(() => cloneConfig(cfg)));
   let lastCfgRef: Config = untrack(() => cfg);
@@ -477,12 +478,12 @@
       <section class="panel">
         <div class="panel-head"><span>Visible modules</span><span class="mono muted">Toggle rail tabs without rebuilding</span></div>
         <div class="panel-body module-grid">
-          {#each MODULE_REGISTRY as mod (mod.id)}
+          {#each modules as mod (mod.id)}
             <label class="module-toggle">
               <input
                 type="checkbox"
-                checked={mod.id === 'settings' || draft.enabledModules.includes(mod.id)}
-                disabled={mod.id === 'settings'}
+                checked={Boolean(mod.required) || draft.enabledModules.includes(mod.id)}
+                disabled={Boolean(mod.required)}
                 onchange={() => onToggleModule(mod.id)}
               />
               <div><strong>{mod.label}</strong><div class="hint">{mod.description}</div></div>

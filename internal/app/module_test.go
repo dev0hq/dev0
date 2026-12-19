@@ -1,0 +1,188 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+type fakeModule struct {
+	manifest ModuleManifest
+	inited   bool
+	started  bool
+	closed   bool
+	migrated bool
+	data     string
+}
+
+func (f *fakeModule) Manifest() ModuleManifest { return f.manifest }
+func (f *fakeModule) Init(deps Deps) error {
+	f.inited = true
+	return nil
+}
+func (f *fakeModule) Close() error {
+	f.closed = true
+	return nil
+}
+func (f *fakeModule) Migrations() []store.Migration {
+	f.migrated = true
+	return []store.Migration{
+		{Version: 1, DDL: `CREATE TABLE IF NOT EXISTS fake_mod_items (id TEXT PRIMARY KEY, val TEXT NOT NULL);`},
+	}
+}
+func (f *fakeModule) Start(ctx context.Context) {
+	f.started = true
+}
+func (f *fakeModule) Bootstrap(ctx context.Context) any {
+	return map[string]any{"ok": true, "id": f.manifest.ID}
+}
+func (f *fakeModule) ProfileKey() string { return f.manifest.ID + "Items" }
+func (f *fakeModule) ExportProfile() (any, error) {
+	return []string{f.data}, nil
+}
+func (f *fakeModule) ImportProfile(raw json.RawMessage) error {
+	var items []string
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return err
+	}
+	if len(items) > 0 {
+		f.data = items[0]
+	}
+	return nil
+}
+func (f *fakeModule) CLICommands() []CLICommand {
+	return []CLICommand{{
+		Name:    "fake",
+		Summary: "Fake test command",
+		Run: func(args []string) (any, error) {
+			return map[string]any{"args": args}, nil
+		},
+	}}
+}
+func (f *fakeModule) OnConfigChanged(prev, next config.Config) {}
+
+func TestModuleHostLifecycleAndCapabilities(t *testing.T) {
+	a, _ := newTestApp(t)
+	host := NewModuleHost(Deps{
+		DB:      a.db,
+		Secrets: a.secrets,
+		Config:  a.getConfig,
+		Log: func(src, lvl, msg string) { a.logBuf.Append(src, lvl, msg) },
+	})
+
+	enabledMod := &fakeModule{
+		manifest: ModuleManifest{ID: "alpha", Label: "Alpha", Order: 20, DefaultEnabled: true},
+		data:     "saved-value",
+	}
+	disabledMod := &fakeModule{
+		manifest: ModuleManifest{ID: "beta", Label: "Beta", Order: 10, DefaultEnabled: true},
+	}
+	reqMod := &fakeModule{
+		manifest: ModuleManifest{ID: "settings", Label: "Settings", Order: 99, Required: true},
+	}
+
+	if err := host.Register(enabledMod); err != nil {
+		t.Fatalf("Register alpha: %v", err)
+	}
+	if err := host.Register(disabledMod); err != nil {
+		t.Fatalf("Register beta: %v", err)
+	}
+	if err := host.Register(reqMod); err != nil {
+		t.Fatalf("Register settings: %v", err)
+	}
+	if err := host.Register(enabledMod); err == nil {
+		t.Fatal("expected duplicate ID registration to fail")
+	}
+
+	manifests := host.Manifests()
+	if len(manifests) != 3 || manifests[0].ID != "beta" || manifests[1].ID != "alpha" || manifests[2].ID != "settings" {
+		t.Fatalf("unexpected manifest ordering: %+v", manifests)
+	}
+
+	if err := host.InitEnabled([]string{"alpha"}); err != nil {
+		t.Fatalf("InitEnabled: %v", err)
+	}
+	if !enabledMod.inited || !enabledMod.migrated {
+		t.Fatal("expected alpha to migrate and init")
+	}
+	if !reqMod.inited {
+		t.Fatal("expected required module to init even when omitted from enabled list")
+	}
+	if disabledMod.inited || disabledMod.migrated {
+		t.Fatal("expected disabled beta module to skip migrate and init")
+	}
+
+	// Verify module_migrations table recorded alpha v1.
+	var count int
+	if err := a.db.SQL().QueryRow(`SELECT COUNT(1) FROM module_migrations WHERE module_id = 'alpha' AND version = 1`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected alpha migration v1 recorded, got count=%d err=%v", count, err)
+	}
+
+	// Verify idempotent module migration re-run.
+	if err := a.db.ApplyModuleMigrations("alpha", enabledMod.Migrations()); err != nil {
+		t.Fatalf("expected idempotent ApplyModuleMigrations: %v", err)
+	}
+
+	host.StartEnabled(context.Background())
+	if !enabledMod.started || disabledMod.started {
+		t.Fatalf("unexpected StartEnabled state: alpha=%v beta=%v", enabledMod.started, disabledMod.started)
+	}
+
+	boot := host.BootstrapEnabled(context.Background())
+	if _, ok := boot["alpha"]; !ok {
+		t.Fatal("expected alpha bootstrap payload")
+	}
+	if _, ok := boot["beta"]; ok {
+		t.Fatal("did not expect disabled beta bootstrap payload")
+	}
+
+	// Profile export & import round-trip.
+	sections, err := host.ExportProfileSections()
+	if err != nil {
+		t.Fatalf("ExportProfileSections: %v", err)
+	}
+	rawSection, err := json.Marshal(sections["alphaItems"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabledMod.data = ""
+	if err := host.ImportProfileSections(map[string]json.RawMessage{"alphaItems": rawSection, "unknown": json.RawMessage(`123`)}); err != nil {
+		t.Fatalf("ImportProfileSections: %v", err)
+	}
+	if enabledMod.data != "saved-value" {
+		t.Fatalf("expected imported profile value, got %q", enabledMod.data)
+	}
+
+	// CLI dispatch works without editing main.go.
+	res, ok, err := host.RunCLI("fake", []string{"--flag"})
+	if !ok || err != nil || res == nil {
+		t.Fatalf("expected fake CLI command to run: ok=%v err=%v res=%v", ok, err, res)
+	}
+
+	// Reconcile dynamically enables beta and disables alpha.
+	if err := host.Reconcile([]string{"beta"}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if !enabledMod.closed || host.IsActive("alpha") {
+		t.Fatal("expected alpha to be closed and inactive")
+	}
+	if !disabledMod.inited || !disabledMod.started || !host.IsActive("beta") {
+		t.Fatal("expected beta to activate and start dynamically")
+	}
+
+	host.CloseAll()
+	if !disabledMod.closed || !reqMod.closed {
+		t.Fatal("expected CloseAll to close remaining active modules")
+	}
+}
+
+func TestModuleDisabledErrorWrapping(t *testing.T) {
+	err := moduleDisabledError("redis")
+	if !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("expected errors.Is(ErrModuleDisabled), got %v", err)
+	}
+}
