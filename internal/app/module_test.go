@@ -231,3 +231,42 @@ func TestBootstrapEnabledRunsConcurrently(t *testing.T) {
 		t.Fatalf("expected concurrent bootstrap payloads, got %+v", got)
 	}
 }
+
+func TestSaveConfigValidatesAndServicesOverridesPersist(t *testing.T) {
+	a, _ := newTestApp(t)
+	bad := a.getConfig()
+	bad.FontSize = 42
+	if _, err := a.SaveConfig(bad); err == nil {
+		t.Fatal("expected SaveConfig to reject fontSize=42")
+	}
+	bad = a.getConfig()
+	bad.BindAddress = "0.0.0.0"
+	if _, err := a.SaveConfig(bad); err == nil {
+		t.Fatal("expected SaveConfig to reject 0.0.0.0 bindAddress")
+	}
+
+	m, ok := a.host.Get("services")
+	if !ok {
+		t.Fatal("services module not registered")
+	}
+	sm, ok := m.(*ServicesModule)
+	if !ok {
+		t.Fatalf("unexpected services module type %T", m)
+	}
+	var _ ConfigAware = sm
+	if err := sm.SetPortOverride("redis", 6388); err != nil {
+		t.Fatalf("SetPortOverride: %v", err)
+	}
+	reloaded, err := config.Load(a.paths)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if reloaded.ServicePorts["redis"] != 6388 {
+		t.Fatalf("expected persisted redis port override 6388, got %+v", reloaded.ServicePorts)
+	}
+	a.setCachedUpdateRelease("1.1.0", "Release notes")
+	st := a.GetUpdateStatus()
+	if st.LatestVersion != "1.1.0" || st.Notes != "Release notes" {
+		t.Fatalf("expected cached update metadata in GetUpdateStatus, got %+v", st)
+	}
+}

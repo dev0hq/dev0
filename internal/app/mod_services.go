@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -43,16 +46,47 @@ func (m *ServicesModule) Init(deps Deps) error {
 	if err != nil {
 		return err
 	}
-	mgr, err := services.NewManager(deps.Paths, deps.Config().BindAddress, manifests, deps.Log)
+	cfg := deps.Config()
+	mgr, err := services.NewManager(deps.Paths, cfg.BindAddress, manifests, deps.Log)
 	if err != nil {
 		return err
 	}
+	mgr.LoadOverrides(cfg.ServicePorts, cfg.ServiceBinaries)
+	mgr.SetOnStateChange(func(id, event, detail string) {
+		if deps.OnServiceStateChanged != nil {
+			deps.OnServiceStateChanged()
+		}
+		if deps.Notify != nil {
+			switch event {
+			case "crashed":
+				deps.Notify("dev0-alert", "Service exited unexpectedly", detail)
+			case "restarted":
+				deps.Notify("dev0-info", "Service auto-restarted", detail)
+			case "restart-exhausted":
+				deps.Notify("dev0-alert", "Service restart failed", detail)
+			}
+		}
+	})
 	m.mu.Lock()
 	m.deps = deps
 	m.svcMgr = mgr
 	m.mu.Unlock()
 	deps.Log("config", "info", fmt.Sprintf("loaded %d service manifests from defaults + services.d", len(manifests)))
 	return nil
+}
+
+// OnConfigChanged keeps the service supervisor aligned with bind address and persisted override changes.
+func (m *ServicesModule) OnConfigChanged(prev, next config.Config) {
+	mgr, deps, err := m.state()
+	if err != nil {
+		return
+	}
+	if prev.BindAddress != next.BindAddress {
+		if err := mgr.SetBindAddress(next.BindAddress); err != nil {
+			deps.Log("services", "warn", fmt.Sprintf("ignored invalid bind address update: %v", err))
+		}
+	}
+	mgr.SyncOverrides(next.ServicePorts, next.ServiceBinaries)
 }
 
 func (m *ServicesModule) Start(ctx context.Context) {
@@ -66,7 +100,7 @@ func (m *ServicesModule) Start(ctx context.Context) {
 }
 
 func (m *ServicesModule) Bootstrap(_ context.Context) any {
-	mgr, _, err := m.state()
+	mgr, deps, err := m.state()
 	if err != nil {
 		return nil
 	}
@@ -78,7 +112,7 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 			if port <= 0 {
 				port = 8025
 			}
-			unread = mailpit.UnreadCount(port)
+			unread = mailpit.UnreadCountForAddr(deps.Config().BindAddress, port)
 			break
 		}
 	}
@@ -190,19 +224,45 @@ func (m *ServicesModule) BinaryPaths() []string {
 }
 
 func (m *ServicesModule) SetBinaryOverride(id, binPath string) error {
-	mgr, _, err := m.state()
+	mgr, deps, err := m.state()
 	if err != nil {
 		return err
 	}
-	return mgr.SetBinaryOverride(id, binPath)
+	if err := mgr.SetBinaryOverride(id, binPath); err != nil {
+		return err
+	}
+	if deps.SaveConfig != nil && deps.Config != nil {
+		next := deps.Config()
+		if next.ServiceBinaries == nil {
+			next.ServiceBinaries = make(map[string]string)
+		}
+		next.ServiceBinaries[id] = binPath
+		if _, serr := deps.SaveConfig(next); serr != nil {
+			deps.Log(id, "warn", fmt.Sprintf("failed to persist binary override: %v", serr))
+		}
+	}
+	return nil
 }
 
 func (m *ServicesModule) SetPortOverride(id string, port int) error {
-	mgr, _, err := m.state()
+	mgr, deps, err := m.state()
 	if err != nil {
 		return err
 	}
-	return mgr.SetPortOverride(id, port)
+	if err := mgr.SetPortOverride(id, port); err != nil {
+		return err
+	}
+	if deps.SaveConfig != nil && deps.Config != nil {
+		next := deps.Config()
+		if next.ServicePorts == nil {
+			next.ServicePorts = make(map[string]int)
+		}
+		next.ServicePorts[id] = port
+		if _, serr := deps.SaveConfig(next); serr != nil {
+			deps.Log(id, "warn", fmt.Sprintf("failed to persist port override: %v", serr))
+		}
+	}
+	return nil
 }
 
 func (m *ServicesModule) Scan() {
@@ -365,22 +425,31 @@ func (m *ServicesModule) mailpitStatus() (running bool, port int) {
 }
 
 func (m *ServicesModule) mailpitBaseURL() (string, error) {
-	if _, _, err := m.state(); err != nil {
+	_, deps, err := m.state()
+	if err != nil {
 		return "", err
 	}
 	_, port := m.mailpitStatus()
 	if port <= 0 {
 		port = 8025
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d", port), nil
+	host := strings.TrimSpace(deps.Config().BindAddress)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("http://%s", net.JoinHostPort(host, strconv.Itoa(port))), nil
 }
 
 func (api *ServicesAPI) MailpitUnread() int {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return 0
+	}
 	running, port := api.m.mailpitStatus()
 	if !running {
 		return 0
 	}
-	return mailpit.UnreadCount(port)
+	return mailpit.UnreadCountForAddr(deps.Config().BindAddress, port)
 }
 
 func (api *ServicesAPI) MailpitListMessages() ([]mailpit.MessageSummary, error) {

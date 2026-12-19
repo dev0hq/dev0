@@ -48,42 +48,45 @@ type BootstrapPayload struct {
 
 // App is the slim Wails v3 shell facade owning config, lifecycle, window controls, and ModuleHost.
 type App struct {
-	wailsApp           *application.App
-	mainWin            *application.WebviewWindow
-	popoverWin         *application.WebviewWindow
-	popoverCreating    atomic.Bool
-	sysTray            *application.SystemTray
-	trayMenu           *application.Menu
-	trayMu             sync.Mutex
-	trayIconState      string
-	trayDirtyCh        chan struct{}
-	trayFullDirty      atomic.Bool
-	trayWorkerOnce     sync.Once
-	trayCacheMu        sync.Mutex
-	traySlowLoaded     bool
-	trayCachedSites    []vhosts.Site
-	trayCachedPHP      []phpmgr.PHPVersion
-	traySitesAt        time.Time
-	trayPHPAt          time.Time
-	trayLastRefreshAt  time.Time
-	notifier           *notifications.NotificationService
-	iconBytes          []byte
-	activeGlobalHotkey string
-	ctxMu              sync.RWMutex
-	paths              config.Paths
-	cfgMu              sync.RWMutex
-	cfg                config.Config
-	db                 *store.DB
-	secrets            store.SecretStore
-	logBuf             *logs.RingBuffer
-	host               *ModuleHost
-	shellAPI           *ShellAPI
-	runtimeAPI         *RuntimeAPI
-	knownHostsFallback sync.RWMutex
-	stopCtx            context.Context
-	stopCancel         context.CancelFunc
-	stopOnce           sync.Once
-	quitting           atomic.Bool
+	wailsApp            *application.App
+	mainWin             *application.WebviewWindow
+	popoverWin          *application.WebviewWindow
+	popoverCreating     atomic.Bool
+	sysTray             *application.SystemTray
+	trayMenu            *application.Menu
+	trayMu              sync.Mutex
+	trayIconState       string
+	trayDirtyCh         chan struct{}
+	trayFullDirty       atomic.Bool
+	trayWorkerOnce      sync.Once
+	trayCacheMu         sync.Mutex
+	traySlowLoaded      bool
+	trayCachedSites     []vhosts.Site
+	trayCachedPHP       []phpmgr.PHPVersion
+	traySitesAt         time.Time
+	trayPHPAt           time.Time
+	trayLastRefreshAt   time.Time
+	notifier            *notifications.NotificationService
+	iconBytes           []byte
+	activeGlobalHotkey  string
+	ctxMu               sync.RWMutex
+	paths               config.Paths
+	cfgMu               sync.RWMutex
+	cfg                 config.Config
+	db                  *store.DB
+	secrets             store.SecretStore
+	logBuf              *logs.RingBuffer
+	host                *ModuleHost
+	shellAPI            *ShellAPI
+	runtimeAPI          *RuntimeAPI
+	knownHostsFallback  sync.RWMutex
+	updaterMu           sync.RWMutex
+	latestUpdateVersion string
+	latestUpdateNotes   string
+	stopCtx             context.Context
+	stopCancel          context.CancelFunc
+	stopOnce            sync.Once
+	quitting            atomic.Bool
 }
 
 // SetIconBytes stores embedded application icon bytes used for the Wails v3 native system tray.
@@ -652,6 +655,9 @@ func (a *App) GetConfig() config.Config { return a.getConfig() }
 
 // SaveConfig validates, persists, reconciles enabled modules, and notifies active modules.
 func (a *App) SaveConfig(next config.Config) (config.Config, error) {
+	if err := config.Validate(next); err != nil {
+		return config.Config{}, err
+	}
 	prev := a.getConfig()
 	normalized := config.Normalize(next, a.paths)
 	if err := validateSafeDir("backup directory", normalized.BackupDir); err != nil {
@@ -675,6 +681,9 @@ func (a *App) SaveConfig(next config.Config) (config.Config, error) {
 	if w, _ := a.getWails(); w != nil {
 		a.syncKeyBindings(w, prev, normalized)
 		a.syncGlobalHotkey(w, prev.GlobalHotkey, normalized.GlobalHotkey)
+	}
+	if normalized.AutoCheckUpdates != prev.AutoCheckUpdates {
+		a.logBuf.Append("updater", "info", "auto-check updates preference saved (applies on next restart)")
 	}
 	if err := a.host.ReconcileConfig(normalized); err != nil {
 		a.logBuf.Append("config", "warn", fmt.Sprintf("module reconcile warning: %v", err))
