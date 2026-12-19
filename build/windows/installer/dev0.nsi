@@ -33,7 +33,36 @@ ManifestDPIAware true
 Page directory
 Page instfiles
 
+Function CheckAppNotRunning
+  check_loop:
+    nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH 2>NUL | find /I "${APP_EXE}" >NUL'
+    Pop $0
+    ${If} $0 == 0
+      ${If} ${Silent}
+        DetailPrint "Error: ${APP_NAME} (${APP_EXE}) is currently running. Close it before continuing."
+        Abort
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} (${APP_EXE}) is currently running.$\r$\n$\r$\nPlease close it (including from the system tray) and click Retry." IDRETRY check_loop
+      Abort
+    ${EndIf}
+FunctionEnd
+
+Function un.CheckAppNotRunning
+  check_loop:
+    nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH 2>NUL | find /I "${APP_EXE}" >NUL'
+    Pop $0
+    ${If} $0 == 0
+      ${If} ${Silent}
+        DetailPrint "Error: ${APP_NAME} (${APP_EXE}) is currently running. Close it before uninstalling."
+        Abort
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} (${APP_EXE}) is currently running.$\r$\n$\r$\nPlease close it (including from the system tray) and click Retry." IDRETRY check_loop
+      Abort
+    ${EndIf}
+FunctionEnd
+
 Section "Install"
+  Call CheckAppNotRunning
   SetRegView 64
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${If} $0 == ""
@@ -64,6 +93,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  Call un.CheckAppNotRunning
   SetRegView 64
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"

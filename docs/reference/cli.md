@@ -25,10 +25,9 @@ The GUI never runs elevated. When triggered from the UI, these flags execute in 
 | Flag | Purpose | Guardrails |
 | --- | --- | --- |
 | `--sync-hosts <payload.json>` | Updates the managed Windows `hosts` block | Regular non-symlink file inside `%AppData%\dev0\`, `<= 1 MiB`, loopback bind addresses only (`127.0.0.1` / `::1`) |
-| `--trust-ca <path>` | Installs the `.test`-constrained local Root CA into the current user's Root store | Path must resolve strictly to `%AppData%\dev0\certs\dev0-root-ca.crt` |
 
 ::: warning Do not run manually unless debugging
-The UI triggers both helpers automatically when you click **Sync hosts** or **Trust CA** in **Sites**.
+The UI triggers `--sync-hosts` automatically when you click **Sync hosts** in **Sites**. **Trust CA** runs non-elevated via `certutil.exe -user -addstore Root` so the `.test`-constrained CA installs into the active user's Root store.
 :::
 
 ## Data Layout (`%AppData%\dev0\`)
@@ -50,5 +49,5 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | Command | Mode | Notes |
 | --- | --- | --- |
 | `go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
-| `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:8080` with **no authentication** — keep loopback-only |
+| `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |

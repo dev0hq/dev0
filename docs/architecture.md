@@ -4,8 +4,8 @@
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli, --sync-hosts, --trust-ca)"]
-    Shell["internal/app (App, RuntimeAPI, ModuleHost, tray, hotkeys, updater, streams)"]
+    Main["main.go (bootstrap, --cli, --sync-hosts)"]
+    Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, tray, hotkeys, updater, streams)"]
     Mods["Backend Modules (mod_services, mod_sites, mod_logs, mod_ssh, mod_db, mod_redis, mod_http, mod_reviews, mod_terminal, mod_settings)"]
     Core["Core & Foundation (config, store, registry, fsutil, winproc)"]
     Sub["Subsystems (services, vhosts, gitlocal, db, redisx, ssh, httpclient, githost, share, pty, downloader, phpmgr, mailpit, doctor, ports, editors, importer, logs, scaffold)"]
@@ -28,7 +28,7 @@ flowchart TD
    - Packages outside `internal/app/` and `main.go` must not import `internal/app`.
    - Foundation packages (`internal/fsutil`, `internal/registry`, `internal/winproc`) must not import other `internal/*` packages.
 2. **Least-privilege separation:**
-   - `--sync-hosts` and `--trust-ca` execute as isolated one-shot processes launched via UAC only when requested (`main.go`, `internal/vhosts/elevate_windows.go`).
+   - `--sync-hosts` executes as an isolated one-shot process launched via UAC only when requested (`main.go`, `internal/vhosts/elevate_windows.go`). Local CA trust runs non-elevated per-user via `certutil -user`.
 3. **OS isolation:**
    - Platform-specific code lives in `*_windows.go` / `*_other.go` pairs so non-Windows compilation stays clean.
 4. **Module discovery:**
@@ -39,7 +39,7 @@ flowchart TD
    - High-throughput bidirectional/live feeds use `HandleStream`: `pty:local`, `pty:ssh`, and `logs:live` ([`internal/app/streams.go`](../internal/app/streams.go)).
 6. **Build modes:**
    - Default desktop app (`-tags production -ldflags "-H windowsgui"`).
-   - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:8080`, no auth).
+   - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:18080`, no auth).
    - Local test automation MCP server (`-tags mcp`, dev/testing only).
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.

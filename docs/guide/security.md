@@ -4,10 +4,11 @@
 
 ## Least-Privilege Execution
 
-The main desktop GUI never runs as Administrator. Privileged operations are isolated into explicit one-shot helper flags in [`main.go`](../../main.go) launched via UAC only when triggered:
+The main desktop GUI never runs as Administrator. Privileged hosts writes are isolated into an explicit one-shot helper flag in [`main.go`](../../main.go) launched via UAC only when triggered:
 
 - `--sync-hosts <payload.json>`: Validates the payload is a regular non-symlink file inside `%AppData%\dev0\`, enforces a `1 MiB` size cap, requires loopback bind addresses (`127.0.0.1` or `::1`), and updates only the managed hosts block.
-- `--trust-ca <path>`: Accepts only `%AppData%\dev0\certs\dev0-root-ca.crt` (checked via `isWithinDir`) and installs the name-constrained local Root CA (restricted to `.test`) into the current user's Windows Root store via `certutil.exe -user -addstore Root`.
+
+Local Root CA trust (**Trust CA** in **Sites**) runs non-elevated via `certutil.exe -user -addstore Root` (displaying Windows' modal confirmation dialog) so the name-constrained `.test` CA always installs into the active user's Root store.
 
 ## Safe Mode & Read-Only Guards
 

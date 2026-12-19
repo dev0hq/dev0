@@ -88,9 +88,9 @@ go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 - **Go module path:** Always use `github.com/dev0hq/dev0/...`.
 - **Platform separation:** Put Windows-only syscalls/APIs in `*_windows.go` with matching stubs in `*_other.go`.
 - **Secrets:** Store tokens, SSH passwords, and DB passwords via `store.SecretStore` (Windows Credential Manager) — never in `config.json`, SQLite, or logs.
-- **Least privilege:** Never elevate the main GUI process. Route privileged one-shot actions through explicit CLI flags in `main.go` (following `--sync-hosts` and `--trust-ca`).
+- **Least privilege:** Never elevate the main GUI process. Route privileged one-shot actions through explicit CLI flags in `main.go` (following `--sync-hosts`).
 - **UI styling & primitives:** Use tokens from `frontend/src/styles/tokens.css`, follow [DESIGN.md](DESIGN.md), and prefer existing `bits-ui` wrappers under `frontend/src/components/ui/` (portals render on `--z-floating`). Check dark, light, and compact modes; `prettier`, `eslint`, and `stylelint` run in both `lefthook.yml` and CI.
-- **Generated files:** Never commit `frontend/dist/` or `build/bin/` (blocked by `.github/workflows/pr-hygiene.yml`).
+- **Generated files:** Never commit `frontend/dist/`, `build/bin/`, or `docs/.vitepress/dist/` (blocked by `.github/workflows/pr-hygiene.yml`).
 
 ## Branch, Commit & PR Hygiene
 

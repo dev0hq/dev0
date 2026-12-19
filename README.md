@@ -65,7 +65,7 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 - **No Docker daemon required** — runs native Windows binaries inside managed Job Objects that clean up cleanly on exit.
 - **Uses what you already have** — auto-detects runtimes from Laragon, Scoop, Chocolatey, or `PATH`, or downloads SHA-256 verified portable archives.
 - **Config-driven by default** — add custom services with a single JSON file in `services.d/`; tweak theme, density, modules, editors, profiles, and hooks in `config.json`.
-- **Least-privilege design** — the main GUI never runs as Administrator. Only one-shot actions (`--sync-hosts` and `--trust-ca`) request UAC elevation.
+- **Least-privilege design** — the main GUI never runs as Administrator. Only the one-shot `--sync-hosts` helper requests UAC elevation.
 - **Secrets stay out of plain text** — API tokens, SSH passwords, and DB credentials are stored in Windows Credential Manager, never in `config.json` or SQLite.
 - **Zero tracking or telemetry** — no analytics, ads, crash reporting, or background phone-home requests (`autoCheckUpdates` defaults to `false`).
 
@@ -94,7 +94,7 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
 | **Binary / stack footprint** | `~32 MB` app binary; downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
-| **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, `--trust-ca`) | Built-in | Manual config | Manual proxy / certs |
+| **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | **Least-privilege GUI** | Never runs GUI as Admin | Often needs Admin for hosts/services | Often needs Admin for services/ports | Privileged backend service |
 
@@ -184,7 +184,7 @@ wails3 generate bindings -ts -d frontend/bindings
 go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 ```
 
-Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go build -tags server -o build/bin/dev0-server.exe .` for headless server mode (binds `127.0.0.1:8080` with no authentication — keep loopback-only). For local AI/UI testing only (never release builds), build with `go build -tags mcp` and configure `WAILS_MCP_HOST` (default `127.0.0.1`). Task shortcuts are also available in [build/Taskfile.yml](build/Taskfile.yml) (`generate:bindings`, `install:frontend:deps`, `build:frontend`, `build:server`, `package`).
+Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go build -tags server -o build/bin/dev0-server.exe .` for headless server mode (binds `127.0.0.1:18080` with no authentication — keep loopback-only). For local AI/UI testing only (never release builds), build with `go build -tags mcp` and configure `WAILS_MCP_HOST` (default `127.0.0.1`). Task shortcuts are also available in [build/Taskfile.yml](build/Taskfile.yml) (`generate:bindings`, `install:frontend:deps`, `build:frontend`, `build:server`, `package`).
 
 ### Option 5: Set Up with an AI Agent (Antigravity, etc.)
 
@@ -198,7 +198,7 @@ Set up dev0 (https://github.com/dev0hq/dev0) on this Windows machine and get eve
 2. Download the latest installer (`dev0-vX.Y.Z-windows-amd64-installer.exe`) and `SHA256SUMS.txt` from https://github.com/dev0hq/dev0/releases/latest (or install via `scoop bucket add dev0 https://github.com/dev0hq/scoop-bucket; scoop install dev0/dev0`). Verify the SHA-256 hash matches with `Get-FileHash`, and tell me before running the installer.
 3. Detect any existing local stacks (C:\laragon, D:\laragon, C:\xampp, D:\xampp, Scoop/Chocolatey PHP, MySQL, Postgres, Redis, Nginx) and note any ports already listening (80, 443, 3306, 5432, 6379, 8025).
 4. Run `dev0.exe --cli doctor` and `dev0.exe --cli sites` (without elevating) and print a short summary of what works, what is missing, and any port conflicts.
-5. Launch `dev0.exe` non-elevated. Do NOT run `--sync-hosts` or `--trust-ca` automatically, do NOT ask for passwords or API tokens in chat, and tell me the exact one-click actions left for me in the UI.
+5. Launch `dev0.exe` non-elevated. Do NOT run `--sync-hosts` automatically, do NOT ask for passwords or API tokens in chat, and tell me the exact one-click actions left for me in the UI.
 ```
 
 </details>
@@ -209,7 +209,7 @@ Set up dev0 (https://github.com/dev0hq/dev0) on this Windows machine and get eve
 2. **Run Doctor** — click **Doctor** in the titlebar (or press `Ctrl+K` -> `Run dev0 doctor diagnostics`) to verify runtimes, ports, and paths.
 3. **Start your stack** — open **Services**. Existing installs are detected automatically; missing runtimes can be downloaded as SHA-256 verified portable archives.
 4. **Point to your projects** — open **Settings** and confirm your project root (defaults to `%UserProfile%\www`). Projects appear automatically under **Sites** as `<folder>.test`.
-5. **Sync hosts & TLS (when needed)** — use the hosts/cert actions in **Sites** to approve one-shot UAC elevation for `--sync-hosts` or `--trust-ca`.
+5. **Sync hosts & TLS (when needed)** — use **Sync hosts** in **Sites** for one-shot UAC elevation (`--sync-hosts`) and **Trust CA** to add the local `.test` Root CA to your current user's certificate store.
 
 ### Keyboard Shortcuts
 
@@ -241,10 +241,11 @@ dev0.exe --cli sites    # List discovered local sites as JSON
 dev0.exe --cli vhosts   # Regenerate Nginx vhost configs and reload
 ```
 
-Privileged one-shot helper flags (invoked via UAC when triggered from the GUI; paths are validated strictly inside `%AppData%\dev0\`):
+Privileged one-shot helper flag (invoked via UAC when triggered from the GUI; paths are validated strictly inside `%AppData%\dev0\`):
 
 - `dev0.exe --sync-hosts <payload.json>` — updates the managed Windows `hosts` block (loopback addresses only, `<= 1 MiB` payload).
-- `dev0.exe --trust-ca <%AppData%\dev0\certs\dev0-root-ca.crt>` — installs the `.test`-constrained local Root CA into the current user's Root store.
+
+Local Root CA trust (**Trust CA** in **Sites**) runs non-elevated via `certutil.exe -user -addstore Root` so the `.test`-constrained CA always installs into the active user's Root store.
 
 ## Per-Project Config (`.dev0.json`)
 
