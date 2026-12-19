@@ -12,8 +12,6 @@ Contains Wails v3 build assets, Taskfiles, Windows metadata, and installer scrip
   - `info.json` — Windows PE version/product metadata used by `wails3 generate syso`.
   - `wails.exe.manifest` — Windows application manifest (DPI awareness, Common Controls v6).
   - `installer/dev0.nsi` — **Canonical** per-user NSIS installer compiled by CI (`.github/workflows/release.yml`) and `task windows:package`.
-  - `installer/project.nsi` & `installer/wails_tools.nsh` — Wails v3 template reference files (not invoked by CI).
-- `darwin/` — Default Wails plist scaffolding (`Info.plist`, `Info.dev.plist`), retained only as template placeholders; macOS builds are not currently targeted.
 
 ## Common Commands
 

@@ -19,4 +19,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Updated `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `RELEASING.md`, `AGENTS.md`, `DESIGN.md`, `build/README.md`, and `.github/` templates to match Wails v3.1.0 and current module layout.
-- Archived historical snapshot reports under `docs/archive/`.
+- Removed unused template scaffolding, leftover Wails v2 files, and superseded snapshot docs.

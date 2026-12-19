@@ -42,4 +42,4 @@ flowchart TD
    - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:8080`, no auth).
    - Local test automation MCP server (`-tags mcp`, dev/testing only).
 
-See [AGENTS.md](../AGENTS.md) for the complete directory map and [docs/archive/](archive/) for historical design/refactor snapshots.
+See [AGENTS.md](../AGENTS.md) for the complete directory map.

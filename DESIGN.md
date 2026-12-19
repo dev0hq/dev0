@@ -159,7 +159,7 @@ components:
 
 <!-- impeccable:design-map -->
 Name: dev0
-Colors: primary: primary #e5a93b; tertiary: teal #57b8a8; neutral: bg #141311; primary: primary-light #835714; tertiary: teal-light #176659; tertiary: red #f0736f; tertiary: red-light #a82824 (+3 more in the sidecar)
+Colors: primary: primary #e5a93b; tertiary: teal #57b8a8; neutral: bg #141311; primary: primary-light #835714; tertiary: teal-light #176659; tertiary: red #f0736f; tertiary: red-light #a82824
 Fonts: Bricolage Grotesque (display, title); IBM Plex Sans (body); JetBrains Mono (mono, metric, label)
 Spacing: row-pad-y-comfortable 10px, row-pad-y-compact 6px, panel-pad-comfortable 14px 16px, panel-pad-compact 10px 12px, control-gap-comfortable 10px, control-gap-compact 6px (+6 more in the frontmatter)
 Radius: xs 3px, sm 4px, md 5px, lg 6px, xl 8px, full 9999px
@@ -193,4 +193,3 @@ Accessibility:
 Windows & Primitives:
 - Use `bits-ui` wrappers under `frontend/src/components/ui/` for menus, selects, dialogs, and popovers instead of ad-hoc DOM overlays.
 - Keep secondary window routes (`/?window=popover`, `/?window=module`) minimal — omit redundant navigation rails and sidebar chrome.
-Full: .impeccable/design-full.md (local-only sidecar, gitignored via `.gitignore`; optional reference)

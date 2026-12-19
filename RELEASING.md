@@ -73,7 +73,7 @@ Get-FileHash build\bin\dev0.exe, build\bin\dev0-amd64-installer.exe -Algorithm S
 
 ## Installer Script Convention
 
-`build/windows/installer/dev0.nsi` is the **canonical** per-user installer compiled by both `release.yml` and `build/windows/Taskfile.yml`. It checks for the WebView2 Evergreen Runtime on Windows 10+, writes `VIProductVersion` / `VIAddVersionKey` metadata, and registers an `HKCU` Uninstall entry without requiring admin rights. `build/windows/installer/project.nsi` (and `wails_tools.nsh`) are kept only as Wails v3 template references.
+`build/windows/installer/dev0.nsi` is the **canonical** per-user installer compiled by both `release.yml` and `build/windows/Taskfile.yml`. It checks for the WebView2 Evergreen Runtime on Windows 10+, writes `VIProductVersion` / `VIAddVersionKey` metadata, and registers an `HKCU` Uninstall entry without requiring admin rights.
 
 ## Recommended Future Upgrades
 

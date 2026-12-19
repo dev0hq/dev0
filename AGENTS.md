@@ -32,7 +32,7 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - `frontend/src/lib/moduleTypes.ts`, `moduleRegistry.ts`, `moduleLoader.ts` — Module contract, pure Node-testable registry helpers, and Vite `import.meta.glob('../modules/*/index.ts')` auto-discovery.
 - `frontend/src/lib/invoke.ts`, `coreApi.ts`, & `fallbackBoot.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection), shell/runtime APIs (`App`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`, and browser-preview fallback boot payload (`FALLBACK_BOOT.version` must track `AppVersion` on releases).
 - `build/Taskfile.yml`, `build/windows/Taskfile.yml`, & `lefthook.yml` — Taskfile build/packaging shortcuts (`generate:bindings`, `build:frontend`, `build:server`, `package`) and local Git hooks mirroring CI & PR hygiene.
-- `docs/` — Extended docs (`configuration.md`, `architecture.md`, and `archive/` holding completed snapshot reports `STRUCTURE_REVIEW.md` and `WAILS_V3_UPGRADES.md`).
+- `docs/` — Extended docs (`configuration.md`, `architecture.md`).
 - `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts).
 - `frontend/src/lib/backend.ts` — Compatibility barrel composing `coreApi` + module `api.ts` exports.
 - `frontend/src/lib/modules.ts` — Compatibility re-export of `moduleTypes.ts` and `moduleRegistry.ts`.
