@@ -52,6 +52,7 @@ func (m *ServicesModule) Init(deps Deps) error {
 		return err
 	}
 	mgr.LoadOverrides(cfg.ServicePorts, cfg.ServiceBinaries)
+	mgr.SetRuntimeBinDirs(deps.RuntimeBinDirs)
 	mgr.SetOnStateChange(func(id, event, detail string) {
 		if deps.OnServiceStateChanged != nil {
 			deps.OnServiceStateChanged()
@@ -132,6 +133,45 @@ func (m *ServicesModule) Close() error {
 		mgr.Close()
 	}
 	return nil
+}
+
+func (m *ServicesModule) CLICommands() []CLICommand {
+	return []CLICommand{
+		{
+			Name:    "services",
+			Summary: "Manage local services: services [list|start|stop|restart] [id]",
+			Run: func(args []string) (any, error) {
+				action := "list"
+				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+					action = strings.ToLower(strings.TrimSpace(args[0]))
+				}
+				switch action {
+				case "list":
+					return m.ListStatuses(), nil
+				case "start":
+					if len(args) < 2 {
+						return nil, fmt.Errorf("usage: services start <id>")
+					}
+					return m.api.StartService(args[1])
+				case "stop":
+					if len(args) < 2 {
+						return nil, fmt.Errorf("usage: services stop <id>")
+					}
+					if err := m.api.StopService(args[1]); err != nil {
+						return nil, err
+					}
+					return map[string]any{"ok": true, "id": args[1]}, nil
+				case "restart":
+					if len(args) < 2 {
+						return nil, fmt.Errorf("usage: services restart <id>")
+					}
+					return m.api.RestartService(args[1])
+				default:
+					return nil, fmt.Errorf("unknown services action %q", action)
+				}
+			},
+		},
+	}
 }
 
 func (m *ServicesModule) Service() application.Service { return application.NewService(m.api) }
@@ -458,6 +498,38 @@ func (api *ServicesAPI) MailpitListMessages() ([]mailpit.MessageSummary, error) 
 		return nil, err
 	}
 	return mailpit.ListMessages(base, 50)
+}
+
+func (api *ServicesAPI) MailpitSearchMessages(query string, start, limit int) (mailpit.MessagePage, error) {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return mailpit.MessagePage{}, err
+	}
+	return mailpit.SearchMessages(base, query, start, limit)
+}
+
+func (api *ServicesAPI) MailpitGetRawMessage(id string) (string, error) {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return "", err
+	}
+	return mailpit.GetRawMessage(base, id)
+}
+
+func (api *ServicesAPI) MailpitMarkRead(id string, read bool) error {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return err
+	}
+	return mailpit.MarkMessageRead(base, id, read)
+}
+
+func (api *ServicesAPI) MailpitMarkAllRead() error {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return err
+	}
+	return mailpit.MarkAllRead(base)
 }
 
 func (api *ServicesAPI) MailpitGetMessage(id string) (mailpit.MessageDetail, error) {

@@ -3,6 +3,7 @@ package logs
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -326,17 +327,30 @@ func (r *RingBuffer) Append(source, level, message string) Entry {
 	return e
 }
 
-// Query filters entries by source, minimum/exact level, and optional regex or substring.
+// levelRank orders severities from most verbose to most severe for minimum-level filtering.
+func levelRank(level string) int {
+	switch normalizeLevel(level) {
+	case "debug":
+		return 0
+	case "info", "ok":
+		return 1
+	case "warn":
+		return 2
+	case "err":
+		return 3
+	default:
+		return 1
+	}
+}
+
+// Query filters entries by source, exact level, and optional regex or substring (including details).
+// Searches longer than maxSearchRegexBytes or invalid regexes fall back safely to substring matching.
 func (r *RingBuffer) Query(source, level, search string, limit int) []Entry {
+	if entries, err := r.QueryWithOptions(source, level, "", search, limit); err == nil {
+		return entries
+	}
 	if limit <= 0 {
 		limit = 200
-	}
-	var re *regexp.Regexp
-	trimmedSearch := strings.TrimSpace(search)
-	if trimmedSearch != "" && len(trimmedSearch) <= maxSearchRegexBytes {
-		if compiled, err := regexp.Compile("(?i)" + trimmedSearch); err == nil {
-			re = compiled
-		}
 	}
 	wantSource := source != "" && source != "all"
 	wantLevel := level != "" && level != "all"
@@ -344,9 +358,54 @@ func (r *RingBuffer) Query(source, level, search string, limit int) []Entry {
 	if wantLevel {
 		targetLevel = normalizeLevel(level)
 	}
-	lowerSearch := ""
-	if search != "" && re == nil {
-		lowerSearch = strings.ToLower(search)
+	lowerSearch := strings.ToLower(search)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Entry, 0, min(limit, r.count))
+	for i := r.count - 1; i >= 0 && len(out) < limit; i-- {
+		e := r.entries[(r.head+i)%r.maxSize]
+		if wantSource && !strings.EqualFold(e.Source, source) {
+			continue
+		}
+		if wantLevel && e.Level != targetLevel {
+			continue
+		}
+		if lowerSearch != "" && !strings.Contains(strings.ToLower(e.Raw), lowerSearch) && !strings.Contains(strings.ToLower(e.Details), lowerSearch) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// QueryWithOptions filters entries by source, exact level or minimum level, and regex/substring
+// across both Raw and Details, returning any invalid regex error instead of silently falling back.
+func (r *RingBuffer) QueryWithOptions(source, level, minLevel, search string, limit int) ([]Entry, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	var re *regexp.Regexp
+	trimmedSearch := strings.TrimSpace(search)
+	if trimmedSearch != "" {
+		if len(trimmedSearch) > maxSearchRegexBytes {
+			return nil, fmt.Errorf("search regex exceeds %d byte limit", maxSearchRegexBytes)
+		}
+		compiled, err := regexp.Compile("(?i)" + trimmedSearch)
+		if err != nil {
+			return nil, fmt.Errorf("invalid search regex: %w", err)
+		}
+		re = compiled
+	}
+	wantSource := source != "" && source != "all"
+	wantLevel := level != "" && level != "all"
+	wantMinLevel := minLevel != "" && minLevel != "all"
+	targetLevel := ""
+	if wantLevel {
+		targetLevel = normalizeLevel(level)
+	}
+	minRank := 0
+	if wantMinLevel {
+		minRank = levelRank(minLevel)
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -359,16 +418,15 @@ func (r *RingBuffer) Query(source, level, search string, limit int) []Entry {
 		if wantLevel && e.Level != targetLevel {
 			continue
 		}
-		if search != "" {
-			if re != nil && !re.MatchString(e.Raw) {
-				continue
-			} else if re == nil && !strings.Contains(strings.ToLower(e.Raw), lowerSearch) {
-				continue
-			}
+		if wantMinLevel && levelRank(e.Level) < minRank {
+			continue
+		}
+		if re != nil && !re.MatchString(e.Raw) && (e.Details == "" || !re.MatchString(e.Details)) {
+			continue
 		}
 		out = append(out, e)
 	}
-	return out
+	return out, nil
 }
 
 // Clear removes all buffered entries and releases references in backing memory.

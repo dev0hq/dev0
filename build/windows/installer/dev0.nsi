@@ -30,6 +30,7 @@ VIAddVersionKey "LegalCopyright"  "Copyright (c) 2026 Bikash Shrestha"
 
 ManifestDPIAware true
 
+Page components
 Page directory
 Page instfiles
 
@@ -61,7 +62,8 @@ Function un.CheckAppNotRunning
     ${EndIf}
 FunctionEnd
 
-Section "Install"
+Section "dev0 (required)" SecMain
+  SectionIn RO
   Call CheckAppNotRunning
   SetRegView 64
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
@@ -81,15 +83,22 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "..\..\bin\${APP_EXE}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
-  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${COMPANY_NAME}"
+  WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://github.com/dev0hq/dev0"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
   WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 24576
+SectionEnd
+
+Section "Desktop shortcut" SecDesktop
+  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 SectionEnd
 
 Section "Uninstall"

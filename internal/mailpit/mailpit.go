@@ -38,28 +38,54 @@ type Address struct {
 	Address string `json:"Address"`
 }
 
-// MessageSummary is one row inside the embedded Mailpit inbox viewer.
-type MessageSummary struct {
-	ID      string    `json:"id"`
-	From    string    `json:"from"`
-	To      string    `json:"to"`
-	Subject string    `json:"subject"`
-	Snippet string    `json:"snippet"`
-	Read    bool      `json:"read"`
-	Created string    `json:"created"`
-	Size    int       `json:"size"`
-	RawTo   []Address `json:"-"`
+// Attachment describes an email attachment returned by Mailpit's API.
+type Attachment struct {
+	PartID      string `json:"partId"`
+	FileName    string `json:"fileName"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
 }
 
-// MessageDetail contains full email body preview.
+// MessageSummary is one row inside the embedded Mailpit inbox viewer.
+type MessageSummary struct {
+	ID          string    `json:"id"`
+	From        string    `json:"from"`
+	To          string    `json:"to"`
+	Cc          string    `json:"cc,omitempty"`
+	Bcc         string    `json:"bcc,omitempty"`
+	ReplyTo     string    `json:"replyTo,omitempty"`
+	Subject     string    `json:"subject"`
+	Snippet     string    `json:"snippet"`
+	Tags        []string  `json:"tags,omitempty"`
+	Attachments int       `json:"attachments,omitempty"`
+	Read        bool      `json:"read"`
+	Created     string    `json:"created"`
+	Size        int       `json:"size"`
+	RawTo       []Address `json:"-"`
+}
+
+// MessagePage holds paginated Mailpit message results and inbox counters.
+type MessagePage struct {
+	Total    int              `json:"total"`
+	Unread   int              `json:"unread"`
+	Start    int              `json:"start"`
+	Messages []MessageSummary `json:"messages"`
+}
+
+// MessageDetail contains full email body preview, headers, tags, and attachment metadata.
 type MessageDetail struct {
-	ID      string `json:"id"`
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Subject string `json:"subject"`
-	Created string `json:"created"`
-	Text    string `json:"text"`
-	HTML    string `json:"html"`
+	ID          string       `json:"id"`
+	From        string       `json:"from"`
+	To          string       `json:"to"`
+	Cc          string       `json:"cc,omitempty"`
+	Bcc         string       `json:"bcc,omitempty"`
+	ReplyTo     string       `json:"replyTo,omitempty"`
+	Subject     string       `json:"subject"`
+	Created     string       `json:"created"`
+	Tags        []string     `json:"tags,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+	Text        string       `json:"text"`
+	HTML        string       `json:"html"`
 }
 
 func validateBaseURL(baseURL string) (string, error) {
@@ -77,62 +103,102 @@ func validateBaseURL(baseURL string) (string, error) {
 	return strings.TrimRight(b, "/"), nil
 }
 
-// ListMessages fetches recent messages from a local Mailpit instance (default port 8025).
-func ListMessages(baseURL string, limit int) ([]MessageSummary, error) {
+func joinAddrs(addrs []Address) string {
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		if a.Address != "" {
+			out = append(out, a.Address)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// SearchMessages fetches a paginated list of messages with optional Mailpit search query.
+func SearchMessages(baseURL, query string, start, limit int) (MessagePage, error) {
 	base, err := validateBaseURL(baseURL)
 	if err != nil {
-		return nil, err
+		return MessagePage{}, err
+	}
+	if start < 0 {
+		start = 0
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	resp, err := mailpitClient.Get(fmt.Sprintf("%s/api/v1/messages?limit=%d", base, limit))
+	endpoint := fmt.Sprintf("%s/api/v1/messages?start=%d&limit=%d", base, start, limit)
+	if q := strings.TrimSpace(query); q != "" {
+		endpoint = fmt.Sprintf("%s/api/v1/search?query=%s&start=%d&limit=%d", base, url.QueryEscape(q), start, limit)
+	}
+	resp, err := mailpitClient.Get(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("mailpit unreachable: %w", err)
+		return MessagePage{}, fmt.Errorf("mailpit unreachable: %w", err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("mailpit HTTP %d", resp.StatusCode)
+		return MessagePage{}, fmt.Errorf("mailpit HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
+		Total    int `json:"total"`
+		Unread   int `json:"unread"`
+		Start    int `json:"start"`
 		Messages []struct {
-			ID      string    `json:"ID"`
-			From    Address   `json:"From"`
-			To      []Address `json:"To"`
-			Subject string    `json:"Subject"`
-			Snippet string    `json:"Snippet"`
-			Read    bool      `json:"Read"`
-			Created string    `json:"Created"`
-			Size    int       `json:"Size"`
+			ID          string    `json:"ID"`
+			From        Address   `json:"From"`
+			To          []Address `json:"To"`
+			Cc          []Address `json:"Cc"`
+			Bcc         []Address `json:"Bcc"`
+			ReplyTo     []Address `json:"ReplyTo"`
+			Subject     string    `json:"Subject"`
+			Snippet     string    `json:"Snippet"`
+			Tags        []string  `json:"Tags"`
+			Attachments int       `json:"Attachments"`
+			Read        bool      `json:"Read"`
+			Created     string    `json:"Created"`
+			Size        int       `json:"Size"`
 		} `json:"messages"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMailpitBodyBytes)).Decode(&payload); err != nil {
-		return nil, err
+		return MessagePage{}, err
 	}
 	out := make([]MessageSummary, 0, len(payload.Messages))
 	for _, m := range payload.Messages {
-		tos := make([]string, 0, len(m.To))
-		for _, t := range m.To {
-			tos = append(tos, t.Address)
-		}
 		out = append(out, MessageSummary{
-			ID:      m.ID,
-			From:    formatAddr(m.From),
-			To:      strings.Join(tos, ", "),
-			Subject: m.Subject,
-			Snippet: m.Snippet,
-			Read:    m.Read,
-			Created: m.Created,
-			Size:    m.Size,
+			ID:          m.ID,
+			From:        formatAddr(m.From),
+			To:          joinAddrs(m.To),
+			Cc:          joinAddrs(m.Cc),
+			Bcc:         joinAddrs(m.Bcc),
+			ReplyTo:     joinAddrs(m.ReplyTo),
+			Subject:     m.Subject,
+			Snippet:     m.Snippet,
+			Tags:        m.Tags,
+			Attachments: m.Attachments,
+			Read:        m.Read,
+			Created:     m.Created,
+			Size:        m.Size,
 		})
 	}
-	return out, nil
+	return MessagePage{
+		Total:    payload.Total,
+		Unread:   payload.Unread,
+		Start:    payload.Start,
+		Messages: out,
+	}, nil
 }
 
-// GetMessage loads the full text/HTML body of a single Mailpit message.
+// ListMessages fetches recent messages from a local Mailpit instance (default port 8025).
+func ListMessages(baseURL string, limit int) ([]MessageSummary, error) {
+	page, err := SearchMessages(baseURL, "", 0, limit)
+	if err != nil {
+		return nil, err
+	}
+	return page.Messages, nil
+}
+
+// GetMessage loads the full text/HTML body and metadata of a single Mailpit message.
 func GetMessage(baseURL, id string) (MessageDetail, error) {
 	base, err := validateBaseURL(baseURL)
 	if err != nil {
@@ -157,30 +223,124 @@ func GetMessage(baseURL, id string) (MessageDetail, error) {
 		return MessageDetail{}, fmt.Errorf("mailpit HTTP %d", resp.StatusCode)
 	}
 	var raw struct {
-		ID      string    `json:"ID"`
-		From    Address   `json:"From"`
-		To      []Address `json:"To"`
-		Subject string    `json:"Subject"`
-		Created string    `json:"Date"`
-		Text    string    `json:"Text"`
-		HTML    string    `json:"HTML"`
+		ID          string    `json:"ID"`
+		From        Address   `json:"From"`
+		To          []Address `json:"To"`
+		Cc          []Address `json:"Cc"`
+		Bcc         []Address `json:"Bcc"`
+		ReplyTo     []Address `json:"ReplyTo"`
+		Subject     string    `json:"Subject"`
+		Created     string    `json:"Date"`
+		Tags        []string  `json:"Tags"`
+		Attachments []struct {
+			PartID      string `json:"PartID"`
+			FileName    string `json:"FileName"`
+			ContentType string `json:"ContentType"`
+			Size        int64  `json:"Size"`
+		} `json:"Attachments"`
+		Text string `json:"Text"`
+		HTML string `json:"HTML"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMailpitBodyBytes)).Decode(&raw); err != nil {
 		return MessageDetail{}, err
 	}
-	tos := make([]string, 0, len(raw.To))
-	for _, t := range raw.To {
-		tos = append(tos, t.Address)
+	atts := make([]Attachment, 0, len(raw.Attachments))
+	for _, a := range raw.Attachments {
+		atts = append(atts, Attachment{PartID: a.PartID, FileName: a.FileName, ContentType: a.ContentType, Size: a.Size})
 	}
 	return MessageDetail{
-		ID:      raw.ID,
-		From:    formatAddr(raw.From),
-		To:      strings.Join(tos, ", "),
-		Subject: raw.Subject,
-		Created: raw.Created,
-		Text:    raw.Text,
-		HTML:    raw.HTML,
+		ID:          raw.ID,
+		From:        formatAddr(raw.From),
+		To:          joinAddrs(raw.To),
+		Cc:          joinAddrs(raw.Cc),
+		Bcc:         joinAddrs(raw.Bcc),
+		ReplyTo:     joinAddrs(raw.ReplyTo),
+		Subject:     raw.Subject,
+		Created:     raw.Created,
+		Tags:        raw.Tags,
+		Attachments: atts,
+		Text:        raw.Text,
+		HTML:        raw.HTML,
 	}, nil
+}
+
+// GetRawMessage retrieves the raw RFC 5322 (.eml) source and headers of a Mailpit message.
+func GetRawMessage(baseURL, id string) (string, error) {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return "", err
+	}
+	trimmedID := strings.TrimSpace(id)
+	if trimmedID == "" || strings.ContainsAny(trimmedID, `/\?#`) || strings.Contains(trimmedID, "..") {
+		return "", fmt.Errorf("invalid message id %q", id)
+	}
+	resp, err := mailpitClient.Get(fmt.Sprintf("%s/api/v1/message/%s/raw", base, url.PathEscape(trimmedID)))
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("mailpit HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMailpitBodyBytes))
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// MarkMessageRead toggles the read status of a single Mailpit message.
+func MarkMessageRead(baseURL, id string, read bool) error {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return err
+	}
+	trimmedID := strings.TrimSpace(id)
+	if trimmedID == "" || strings.ContainsAny(trimmedID, `/\?#`) || strings.Contains(trimmedID, "..") {
+		return fmt.Errorf("invalid message id %q", id)
+	}
+	payload, _ := json.Marshal(map[string]any{"read": read, "ids": []string{trimmedID}})
+	req, err := http.NewRequest(http.MethodPut, base+"/api/v1/messages", strings.NewReader(string(payload)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := mailpitClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("mailpit mark-read HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// MarkAllRead marks every message in the local Mailpit inbox as read.
+func MarkAllRead(baseURL string) error {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPut, base+"/api/v1/messages", strings.NewReader(`{"read":true}`))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := mailpitClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("mailpit mark-all-read HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // DeleteMessage deletes a single message from the local Mailpit inbox.

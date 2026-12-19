@@ -1,4 +1,14 @@
-export const POPOUT_MODULES = ['logs', 'terminal', 'ssh', 'database'] as const;
+export const POPOUT_MODULES = [
+  'services',
+  'sites',
+  'logs',
+  'ssh',
+  'database',
+  'redis',
+  'http',
+  'reviews',
+  'terminal',
+] as const;
 export type PopoutModuleId = (typeof POPOUT_MODULES)[number];
 
 export interface WindowLocation {

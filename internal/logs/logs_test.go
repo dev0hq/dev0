@@ -167,3 +167,23 @@ func TestTailFileMultiChunkReusedBuffer(t *testing.T) {
 		t.Fatalf("unexpected tail range: first=%q last=%q", entries[0].Message, entries[len(entries)-1].Message)
 	}
 }
+
+func TestQueryWithOptionsRegexErrorAndMinLevel(t *testing.T) {
+	rb := NewRingBuffer(16)
+	rb.Append("svc", "debug", "trace message")
+	rb.Append("svc", "info", "info message")
+	rb.Append("svc", "warn", "warning message")
+	rb.Append("svc", "err", "error boom")
+
+	if _, err := rb.QueryWithOptions("all", "all", "all", "[unclosed", 50); err == nil {
+		t.Fatal("expected invalid regex error")
+	}
+
+	got, err := rb.QueryWithOptions("all", "all", "warn", "", 50)
+	if err != nil {
+		t.Fatalf("QueryWithOptions minLevel: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 entries at minLevel=warn, got %d", len(got))
+	}
+}

@@ -1,11 +1,13 @@
 package vhosts
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -98,6 +100,15 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 	}
 
 	// Remove stale generated configs whose domains disappeared.
+	var customTpl *template.Template
+	customTplPath := filepath.Join(nginxDir, "vhost.tmpl")
+	if rawTpl, terr := fsutil.ReadFileCapped(customTplPath, 64<<10); terr == nil && len(rawTpl) > 0 {
+		parsed, perr := template.New("custom-vhost").Parse(string(rawTpl))
+		if perr != nil {
+			return VhostSyncResult{}, fmt.Errorf("parse custom nginx template %s: %w", customTplPath, perr)
+		}
+		customTpl = parsed
+	}
 	keep := make(map[string]bool, len(sites))
 	for _, s := range sites {
 		if err := ValidateDomain(s.Domain); err != nil {
@@ -107,9 +118,40 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		if resolvePHPPort != nil {
 			phpPort = resolvePHPPort(s)
 		}
-		rendered, err := RenderNginxVhost(s, validatedBind, certsDir, phpPort)
-		if err != nil {
-			return VhostSyncResult{}, err
+		var rendered string
+		if customTpl != nil {
+			certFile := filepath.ToSlash(filepath.Join(certsDir, s.Domain+".crt"))
+			keyFile := filepath.ToSlash(filepath.Join(certsDir, s.Domain+".key"))
+			docRoot := filepath.ToSlash(s.DocRoot)
+			if err := validateConfPath(certFile, "certFile"); err != nil {
+				return VhostSyncResult{}, err
+			}
+			if err := validateConfPath(keyFile, "keyFile"); err != nil {
+				return VhostSyncResult{}, err
+			}
+			if err := validateConfPath(docRoot, "docRoot"); err != nil {
+				return VhostSyncResult{}, err
+			}
+			var buf bytes.Buffer
+			if err := customTpl.Execute(&buf, map[string]any{
+				"BindAddr":   formatListenAddr(validatedBind),
+				"Domain":     s.Domain,
+				"TLSEnabled": s.TLSEnabled,
+				"CertFile":   certFile,
+				"KeyFile":    keyFile,
+				"DocRoot":    docRoot,
+				"Runtime":    s.Runtime,
+				"ProxyPort":  s.ProxyPort,
+				"PHPPort":    phpPort,
+			}); err != nil {
+				return VhostSyncResult{}, fmt.Errorf("render custom nginx template for %s: %w", s.Domain, err)
+			}
+			rendered = buf.String()
+		} else {
+			rendered, err = RenderNginxVhost(s, validatedBind, certsDir, phpPort)
+			if err != nil {
+				return VhostSyncResult{}, err
+			}
 		}
 		fileName := s.Domain + ".conf"
 		keep[strings.ToLower(fileName)] = true

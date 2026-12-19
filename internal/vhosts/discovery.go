@@ -18,9 +18,25 @@ import (
 
 const (
 	maxDirEntries     = 500
+	maxNestedDepth    = 2
 	gitInspectWorkers = 4
 	sitesCacheTTL     = 5 * time.Second
 )
+
+var skipNestedDirs = map[string]struct{}{
+	"node_modules": {},
+	"vendor":       {},
+	"dist":         {},
+	"build":        {},
+	"storage":      {},
+	"cache":        {},
+	"target":       {},
+	"__pycache__":  {},
+	"public":       {},
+	"assets":       {},
+	"tmp":          {},
+	"logs":         {},
+}
 
 type sitesCacheEntry struct {
 	sites     []Site
@@ -70,6 +86,7 @@ type Site struct {
 	ProxyPort  int                     `json:"proxyPort"`
 	TLSEnabled bool                    `json:"tlsEnabled"`
 	HasEnv     bool                    `json:"hasEnv"`
+	Manual     bool                    `json:"manual,omitempty"`
 	Git        GitStatus               `json:"git"`
 	Manifest   *config.ProjectManifest `json:"manifest,omitempty"`
 }
@@ -129,50 +146,118 @@ func DiscoverSites(wwwRoots []string, tld, certsDir string) []Site {
 	}
 }
 
+func isProjectDir(dir string) bool {
+	markers := []string{".dev0.json", "composer.json", "package.json", "go.mod", "index.php", "public/index.php", "index.html", ".env"}
+	for _, m := range markers {
+		if _, err := os.Stat(filepath.Join(dir, m)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func scanProjectDirs(root string, depth int, out *[]string) {
+	entries, err := fsutil.ReadDirCapped(root, maxDirEntries)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		if depth > 0 {
+			if _, skip := skipNestedDirs[strings.ToLower(entry.Name())]; skip {
+				continue
+			}
+		}
+		fullPath := filepath.Join(root, entry.Name())
+		if depth == 0 && (isProjectDir(fullPath) || !hasChildDirs(fullPath)) {
+			*out = append(*out, fullPath)
+			continue
+		}
+		if isProjectDir(fullPath) {
+			*out = append(*out, fullPath)
+			continue
+		}
+		if depth+1 < maxNestedDepth {
+			scanProjectDirs(fullPath, depth+1, out)
+		} else if depth == 0 {
+			*out = append(*out, fullPath)
+		}
+	}
+}
+
+func hasChildDirs(dir string) bool {
+	entries, err := fsutil.ReadDirCapped(dir, 50)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			if _, skip := skipNestedDirs[strings.ToLower(e.Name())]; !skip {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// BuildSiteFromPath builds a Site record from an explicit folder path and optional overrides.
+func BuildSiteFromPath(id, domain, fullPath, runtimeOverride string, proxyPortOverride int, tlsOverride bool, tld, certsDir string, manual bool) Site {
+	manifest, _ := config.LoadProjectManifest(fullPath)
+	name := filepath.Base(fullPath)
+	slug := sanitizeSlug(name)
+	if strings.TrimSpace(id) != "" {
+		slug = strings.TrimSpace(id)
+	}
+	cleanDomain := strings.ToLower(strings.TrimSpace(domain))
+	if cleanDomain == "" {
+		cleanDomain = slug + "." + tld
+		if manifest != nil && strings.TrimSpace(manifest.Domain) != "" {
+			cand := strings.ToLower(strings.TrimSpace(manifest.Domain))
+			if ValidateLocalDomain(cand, tld) == nil {
+				cleanDomain = cand
+			}
+		}
+	}
+	rt, docRoot, proxyPort := detectProjectRuntime(fullPath, manifest)
+	if strings.TrimSpace(runtimeOverride) != "" && !strings.EqualFold(runtimeOverride, "auto") {
+		rt = strings.TrimSpace(strings.ToLower(runtimeOverride))
+	}
+	if proxyPortOverride > 0 {
+		proxyPort = proxyPortOverride
+	}
+	_, envErr := os.Stat(filepath.Join(fullPath, ".env"))
+	_, certErr := os.Stat(filepath.Join(certsDir, cleanDomain+".crt"))
+	return Site{
+		ID:         slug,
+		Name:       name,
+		Domain:     cleanDomain,
+		Path:       fullPath,
+		DocRoot:    docRoot,
+		Runtime:    rt,
+		ProxyPort:  proxyPort,
+		TLSEnabled: tlsOverride || certErr == nil,
+		HasEnv:     envErr == nil,
+		Manual:     manual,
+		Manifest:   manifest,
+	}
+}
+
 func discoverSitesUncached(wwwRoots []string, tld, certsDir string) []Site {
 	seen := make(map[string]struct{})
 	sites := make([]Site, 0, 12)
 
 	for _, root := range wwwRoots {
-		entries, err := fsutil.ReadDirCapped(root, maxDirEntries)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		var projectDirs []string
+		scanProjectDirs(root, 0, &projectDirs)
+		for _, fullPath := range projectDirs {
+			s := BuildSiteFromPath("", "", fullPath, "", 0, false, tld, certsDir, false)
+			if _, dup := seen[s.Domain]; dup {
 				continue
 			}
-			fullPath := filepath.Join(root, entry.Name())
-			manifest, _ := config.LoadProjectManifest(fullPath)
-			slug := sanitizeSlug(entry.Name())
-			domain := slug + "." + tld
-			if manifest != nil && strings.TrimSpace(manifest.Domain) != "" {
-				cand := strings.ToLower(strings.TrimSpace(manifest.Domain))
-				if ValidateLocalDomain(cand, tld) == nil {
-					domain = cand
-				}
-			}
-			if _, dup := seen[domain]; dup {
-				continue
-			}
-			seen[domain] = struct{}{}
-
-			rt, docRoot, proxyPort := detectProjectRuntime(fullPath, manifest)
-			_, envErr := os.Stat(filepath.Join(fullPath, ".env"))
-			_, certErr := os.Stat(filepath.Join(certsDir, domain+".crt"))
-
-			sites = append(sites, Site{
-				ID:         slug,
-				Name:       entry.Name(),
-				Domain:     domain,
-				Path:       fullPath,
-				DocRoot:    docRoot,
-				Runtime:    rt,
-				ProxyPort:  proxyPort,
-				TLSEnabled: certErr == nil,
-				HasEnv:     envErr == nil,
-				Manifest:   manifest,
-			})
+			seen[s.Domain] = struct{}{}
+			sites = append(sites, s)
 		}
 	}
 

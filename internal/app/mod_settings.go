@@ -59,6 +59,21 @@ func (m *SettingsModule) CLICommands() []CLICommand {
 				return (&RuntimeAPI{deps: func() Deps { return deps }}).RunDoctor(), nil
 			},
 		},
+		{
+			Name:    "profiles",
+			Summary: "Export secret-free profile JSON: profiles export",
+			Run: func(args []string) (any, error) {
+				raw, err := m.api.ExportProfile()
+				if err != nil {
+					return nil, err
+				}
+				var parsed any
+				if json.Unmarshal([]byte(raw), &parsed) == nil {
+					return parsed, nil
+				}
+				return map[string]any{"profile": raw}, nil
+			},
+		},
 	}
 }
 
