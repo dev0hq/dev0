@@ -54,7 +54,6 @@ type App struct {
 	popoverCreating    atomic.Bool
 	sysTray            *application.SystemTray
 	trayMenu           *application.Menu
-	trayStatusItem     *application.MenuItem
 	trayMu             sync.Mutex
 	trayIconState      string
 	trayDirtyCh        chan struct{}
@@ -412,22 +411,23 @@ func (a *App) Shutdown() {
 			a.stopCancel()
 		}
 	})
+	// Match tray.go lock order (trayMu -> ctxMu) so in-flight tray updates finish before Destroy.
+	a.trayMu.Lock()
 	a.ctxMu.Lock()
 	t := a.sysTray
 	a.sysTray = nil
 	a.trayMenu = nil
 	w := a.wailsApp
 	a.ctxMu.Unlock()
-	a.trayMu.Lock()
+	if t != nil {
+		t.Destroy()
+	}
 	a.trayMu.Unlock()
 	if w != nil && w.GlobalShortcut != nil {
 		_ = w.GlobalShortcut.UnregisterAll()
 	}
 	if w != nil && w.Updater != nil {
 		w.Updater.StopPeriodicCheck()
-	}
-	if t != nil {
-		t.Destroy()
 	}
 	if a.host != nil {
 		a.host.CloseAll()

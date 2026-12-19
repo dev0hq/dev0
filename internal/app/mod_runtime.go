@@ -112,9 +112,7 @@ func (api *RuntimeAPI) InspectServicePorts() map[int]ports.PortOwner {
 		if st.ActivePort > 0 {
 			portList = append(portList, st.ActivePort)
 		}
-		for _, p := range st.Ports {
-			portList = append(portList, p)
-		}
+		portList = append(portList, st.Ports...)
 		if st.PID > 0 {
 			managedPIDs[st.PID] = true
 		}
@@ -151,9 +149,7 @@ func (api *RuntimeAPI) KillPortProcess(pid int) error {
 		if st.ActivePort > 0 {
 			portList = append(portList, st.ActivePort)
 		}
-		for _, p := range st.Ports {
-			portList = append(portList, p)
-		}
+		portList = append(portList, st.Ports...)
 		if st.PID > 0 {
 			managedPIDs[st.PID] = true
 		}

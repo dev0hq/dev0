@@ -665,7 +665,7 @@ func (a *App) refreshTrayNow(forceSlow bool) {
 	}
 	t.SetTooltip("dev0 — " + summary)
 
-	nextState := "partial"
+	var nextState string
 	var dot color.RGBA
 	switch {
 	case conflicts > 0:

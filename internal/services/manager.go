@@ -788,10 +788,3 @@ func (m *Manager) findManifest(id string) (config.ServiceManifest, bool) {
 	}
 	return config.ServiceManifest{}, false
 }
-
-func (m *Manager) setErr(id, msg string) {
-	m.mu.Lock()
-	m.lastErr[id] = msg
-	m.mu.Unlock()
-	m.invalidateStatusCache()
-}

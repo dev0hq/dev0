@@ -202,7 +202,7 @@ func mayContainSecret(s string) bool {
 				ok := true
 				for j := 4; j < 20; j++ {
 					c := s[i+j]
-					if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
+					if (c < '0' || c > '9') && (c < 'A' || c > 'Z') {
 						ok = false
 						break
 					}

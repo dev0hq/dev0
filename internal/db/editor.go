@@ -134,6 +134,7 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
 			ORDER BY m.name, f."id", f."seq"`)
 		if err == nil {
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var e ForeignKeyEdge
 				if err := rows.Scan(&e.FromTable, &e.ToTable, &e.FromColumn, &e.ToColumn); err == nil {
@@ -143,7 +144,6 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			if rows.Err() != nil {
 				edges = nil
 			}
-			_ = rows.Close()
 		}
 	case "mysql":
 		rows, err := handle.QueryContext(ctx, `
@@ -151,6 +151,7 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			FROM information_schema.KEY_COLUMN_USAGE
 			WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL`)
 		if err == nil {
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var e ForeignKeyEdge
 				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
@@ -160,7 +161,6 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			if rows.Err() != nil {
 				edges = nil
 			}
-			_ = rows.Close()
 		}
 	case "postgres":
 		rows, err := handle.QueryContext(ctx, `
@@ -176,6 +176,7 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			WHERE tc.constraint_type = 'FOREIGN KEY'
 			  AND tc.table_schema = current_schema()`)
 		if err == nil {
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var e ForeignKeyEdge
 				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
@@ -185,7 +186,6 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			if rows.Err() != nil {
 				edges = nil
 			}
-			_ = rows.Close()
 		}
 	}
 	return edges, nil
