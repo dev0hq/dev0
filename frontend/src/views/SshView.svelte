@@ -12,12 +12,16 @@
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { sshApi } from '../modules/ssh/api';
   import { copyText, loadPref, savePref } from '../lib/ui';
+  import { makeWindowInstanceTag, shouldHandleWindowEvent } from '../lib/window';
   import type { SFTPEntry, Snippet, SSHHost, SSHTunnelStatus } from '../lib/types';
 
   interface Props {
     onLog: (source: string, level: string, message: string) => void;
     isActive?: boolean;
     fontSize?: number;
+    windowName?: string;
+    initialTargetId?: string;
+    onPopoutTitleChange?: (suffix: string) => void;
     onOpenSafetySettings?: () => void;
   }
 
@@ -33,7 +37,19 @@
     cmdOut: string;
   }
 
-  let { onLog, isActive = true, fontSize = 13, onOpenSafetySettings }: Props = $props();
+  let {
+    onLog,
+    isActive = true,
+    fontSize = 13,
+    windowName = 'main',
+    initialTargetId = '',
+    onPopoutTitleChange,
+    onOpenSafetySettings,
+  }: Props = $props();
+  const currentWindowName = $derived(windowName.trim() || 'main');
+  const isPopout = $derived(currentWindowName !== 'main');
+  const windowInstanceTag = makeWindowInstanceTag('ssh');
+  let targetApplied = false;
   let hosts = $state.raw<SSHHost[]>([]);
   let snippets = $state.raw<Snippet[]>([]);
   let tunnels = $state.raw<SSHTunnelStatus[]>([]);
@@ -236,9 +252,19 @@
       hosts = hList;
       snippets = sList;
       tunnels = tList;
+      if (!targetApplied && initialTargetId && initialTargetId !== 'default') {
+        targetApplied = true;
+        const targetHost = hosts.find((h) => h.id === initialTargetId);
+        if (targetHost) {
+          pickHost(targetHost.id);
+          openSessionTab(targetHost, 'pty');
+          return;
+        }
+        onLog('ssh', 'warn', `Requested SSH host "${initialTargetId}" was not found.`);
+      }
       if (hosts.length > 0 && !hosts.some((h) => h.id === selectedId)) {
         selectedId = hosts[0].id;
-        savePref('sshHostId', selectedId);
+        if (!isPopout) savePref('sshHostId', selectedId);
       }
     } catch (err) {
       const msg = String(err);
@@ -251,7 +277,7 @@
 
   function pickHost(id: string) {
     selectedId = id;
-    savePref('sshHostId', id);
+    if (!isPopout) savePref('sshHostId', id);
   }
 
   function openNewHostModal() {
@@ -340,7 +366,7 @@
       return null;
     }
     pickHost(h.id);
-    const tabId = `ssh-${h.id}-${++tabSeq}`;
+    const tabId = `${windowInstanceTag}-${h.id}-${++tabSeq}`;
     const next: SessionTab = {
       tabId,
       ptySeq: 1,
@@ -783,7 +809,7 @@
     e.preventDefault();
     pickHost(host.id);
     if (coreApi.isDesktop()) {
-      void coreApi.openSSHHostContextMenu(host.id, Math.round(e.clientX), Math.round(e.clientY));
+      void coreApi.openSSHHostContextMenu(host.id, Math.round(e.clientX), Math.round(e.clientY), currentWindowName);
       return;
     }
     ctxMenu = {
@@ -793,12 +819,18 @@
     };
   }
 
+  $effect(() => {
+    if (!isPopout || !onPopoutTitleChange) return;
+    onPopoutTitleChange(activeHost?.label ?? '');
+  });
+
   let offCtxAction: (() => void) | null = null;
   onMount(() => {
     void refresh(true, false);
     if (coreApi.isDesktop()) {
       offCtxAction = Events.On('ssh:ctx-action', (event) => {
-        const payload = (event.data ?? {}) as { action?: string; hostId?: string };
+        const payload = (event.data ?? {}) as { action?: string; hostId?: string; window?: string };
+        if (!shouldHandleWindowEvent(payload.window, currentWindowName)) return;
         const host = hosts.find((h) => h.id === payload.hostId);
         if (!host) return;
         switch (payload.action) {
@@ -930,6 +962,7 @@
         onSearchChange={(val) => (search = val)}
         onSelect={pickHost}
         onConnect={(h) => openSessionTab(h, 'pty')}
+        onPopOutHost={coreApi.isDesktop() ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
         onEdit={openEditHostModal}
         onNew={openNewHostModal}
         onContextMenu={openCtx}
@@ -962,6 +995,7 @@
       onOpenSessionTab={openSessionTab}
       onOpenNewHostModal={openNewHostModal}
       onOpenEditHostModal={openEditHostModal}
+      onPopOutHost={coreApi.isDesktop() ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
       onStartTabPTY={startTabPTY}
       onTabStreamError={handleTabStreamError}
       onTabStatus={(tabId, st) => {
@@ -1030,6 +1064,20 @@
     <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'cmd')}>
       Open Cmd Runner
     </button>
+    {#if coreApi.isDesktop()}
+      <button
+        type="button"
+        role="menuitem"
+        onclick={() => {
+          if (!ctxMenu) return;
+          const hostId = ctxMenu.host.id;
+          ctxMenu = null;
+          void coreApi.openModuleWindow('ssh', hostId);
+        }}
+      >
+        Open in new window
+      </button>
+    {/if}
     <button type="button" role="menuitem" onclick={() => ctxMenu && openEditHostModal(ctxMenu.host)}>
       Edit host details…
     </button>

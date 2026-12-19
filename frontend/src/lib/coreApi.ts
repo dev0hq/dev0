@@ -43,6 +43,8 @@ export const coreApi = {
   windowToggleMaximize: () => invoke<void>('App', 'WindowToggleMaximize', () => wailsApp.WindowToggleMaximize(), () => undefined),
   windowHideToTray: () => invoke<void>('App', 'WindowHideToTray', () => wailsApp.WindowHideToTray(), () => undefined),
   windowClose: () => invoke<void>('App', 'WindowClose', () => wailsApp.WindowClose(), () => undefined),
+  windowControl: (windowName: string, action: 'minimize' | 'toggle-maximize' | 'close') =>
+    invoke<void>('App', 'WindowControl', () => wailsApp.WindowControl(windowName, action), () => undefined),
   restoreWindow: () => invoke<void>('App', 'RestoreWindow', () => wailsApp.RestoreWindow(), () => undefined),
   quitApp: () => invoke<void>('App', 'QuitApp', () => wailsApp.QuitApp(), () => undefined),
   getAutostartStatus: () => invoke<boolean>('App', 'GetAutostartStatus', () => wailsApp.GetAutostartStatus(), () => false),
@@ -72,8 +74,8 @@ export const coreApi = {
   installUpdate: () => invoke<void>('App', 'InstallUpdate', () => wailsApp.InstallUpdate()),
   restartToUpdate: () => invoke<void>('App', 'RestartToUpdate', () => wailsApp.RestartToUpdate()),
   sendTestNotification: () => invoke<void>('App', 'SendTestNotification', () => wailsApp.SendTestNotification()),
-  openSSHHostContextMenu: (hostId: string, x: number, y: number) =>
-    invoke<void>('App', 'OpenSSHHostContextMenu', () => wailsApp.OpenSSHHostContextMenu(hostId, x, y)),
+  openSSHHostContextMenu: (hostId: string, x: number, y: number, windowName = 'main') =>
+    invoke<void>('App', 'OpenSSHHostContextMenu', () => wailsApp.OpenSSHHostContextMenu(hostId, windowName, x, y)),
   setClipboardText: (text: string) =>
     invoke<boolean>('App', 'SetClipboardText', () => wailsApp.SetClipboardText(text), () => false),
   getClipboardText: () => invoke<string>('App', 'GetClipboardText', () => wailsApp.GetClipboardText(), () => ''),

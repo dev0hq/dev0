@@ -137,6 +137,64 @@ func (a *App) setupTrayPopover(w *application.App) *application.WebviewWindow {
 	return popover
 }
 
+func (a *App) resolveWindow(windowName string) application.Window {
+	w, mainWin := a.getWails()
+	if w == nil {
+		return nil
+	}
+	clean := strings.TrimSpace(windowName)
+	if clean == "" || clean == "main" {
+		if mainWin == nil {
+			return nil
+		}
+		return mainWin
+	}
+	if !strings.HasPrefix(clean, "module-") && clean != "tray-popover" {
+		return nil
+	}
+	if win, ok := w.Window.GetByName(clean); ok && win != nil {
+		return win
+	}
+	return nil
+}
+
+// WindowControl routes minimize, maximize-toggle, and close actions to a specific named window
+// without falling back to the primary window for pop-out targets.
+func (a *App) WindowControl(windowName, action string) error {
+	cleanName := strings.TrimSpace(windowName)
+	cleanAction := strings.ToLower(strings.TrimSpace(action))
+	if cleanName == "" || cleanName == "main" {
+		switch cleanAction {
+		case "minimize":
+			a.WindowMinimize()
+			return nil
+		case "toggle-maximize":
+			a.WindowToggleMaximize()
+			return nil
+		case "close":
+			a.WindowClose()
+			return nil
+		default:
+			return fmt.Errorf("unsupported window action %q", cleanAction)
+		}
+	}
+	win := a.resolveWindow(cleanName)
+	if win == nil {
+		return fmt.Errorf("window %q unavailable", cleanName)
+	}
+	switch cleanAction {
+	case "minimize":
+		win.Minimise()
+	case "toggle-maximize":
+		win.ToggleMaximise()
+	case "close":
+		win.Close()
+	default:
+		return fmt.Errorf("unsupported window action %q", cleanAction)
+	}
+	return nil
+}
+
 // OpenModuleWindow pops out a supported dev0 module into an independent Wails v3 window.
 func (a *App) OpenModuleWindow(moduleID, targetID string) error {
 	w, _ := a.getWails()
@@ -169,17 +227,30 @@ func (a *App) OpenModuleWindow(moduleID, targetID string) error {
 		if target == "" {
 			target = "default"
 		}
+		if target != "default" {
+			title = "dev0 — Terminal · " + target
+		}
 		winName = "module-terminal-" + target
 	case "ssh":
 		title, reqW, reqH, minW, minH = "dev0 — SSH", 1040, 640, 680, 420
 		if target == "" {
 			target = "default"
 		}
+		if target != "default" && a.db != nil {
+			if h, ok, _ := a.db.GetSSHHost(target); ok && strings.TrimSpace(h.Label) != "" {
+				title = "dev0 — SSH · " + strings.TrimSpace(h.Label)
+			}
+		}
 		winName = "module-ssh-" + target
 	case "database":
 		title, reqW, reqH, minW, minH = "dev0 — Database", 1080, 680, 720, 460
 		if target == "" {
 			target = "default"
+		}
+		if target != "default" && a.db != nil {
+			if c, ok, _ := a.db.GetDBConnection(target); ok && strings.TrimSpace(c.Label) != "" {
+				title = "dev0 — Database · " + strings.TrimSpace(c.Label)
+			}
 		}
 		winName = "module-database-" + target
 	default:
@@ -196,6 +267,7 @@ func (a *App) OpenModuleWindow(moduleID, targetID string) error {
 	q := url.Values{}
 	q.Set("window", "module")
 	q.Set("id", mod)
+	q.Set("win", winName)
 	if target != "" && !singleton {
 		q.Set("target", target)
 	}

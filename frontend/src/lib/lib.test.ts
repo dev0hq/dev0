@@ -13,6 +13,7 @@ import {
 } from './moduleRegistry.ts';
 import type { ModuleSpec, ShellContext } from './moduleTypes.ts';
 import { accentInkFor, contrastRatio, loadPref, savePref } from './ui.ts';
+import { isPopoutModule, makeWindowInstanceTag, parseWindowLocation, shouldHandleWindowEvent } from './window.ts';
 
 function fakeSpec(partial: Partial<ModuleSpec> & { id: string; order: number }): ModuleSpec {
   return {
@@ -123,4 +124,43 @@ test('accentInkFor returns best WCAG contrast ink including mid-luminance colors
 test('loadPref and savePref degrade gracefully without localStorage', () => {
   assert.equal(loadPref('missing', 'fallback'), 'fallback');
   assert.doesNotThrow(() => savePref('missing', 'val'));
+});
+
+test('window helpers parse query params, scope events, and generate unique PTY tags', () => {
+  assert.deepEqual(parseWindowLocation(''), {
+    mode: 'main',
+    moduleId: '',
+    targetId: '',
+    windowName: 'main',
+  });
+  assert.deepEqual(parseWindowLocation('?window=module&id=database&target=conn-1&win=module-database-conn-1'), {
+    mode: 'module',
+    moduleId: 'database',
+    targetId: 'conn-1',
+    windowName: 'module-database-conn-1',
+  });
+  assert.deepEqual(parseWindowLocation('?window=module&id=ssh&target=host-9'), {
+    mode: 'module',
+    moduleId: 'ssh',
+    targetId: 'host-9',
+    windowName: 'module-ssh-host-9',
+  });
+  assert.deepEqual(parseWindowLocation('?window=module&id=logs'), {
+    mode: 'module',
+    moduleId: 'logs',
+    targetId: '',
+    windowName: 'module-logs',
+  });
+  assert.equal(isPopoutModule('database'), true);
+  assert.equal(isPopoutModule('settings'), false);
+
+  assert.equal(shouldHandleWindowEvent('module-database-conn-1', 'module-database-conn-1'), true);
+  assert.equal(shouldHandleWindowEvent('module-database-conn-1', 'main'), false);
+  assert.equal(shouldHandleWindowEvent(undefined, 'main'), true);
+  assert.equal(shouldHandleWindowEvent(undefined, 'module-ssh-host-1'), false);
+
+  const tagA = makeWindowInstanceTag('ssh');
+  const tagB = makeWindowInstanceTag('ssh');
+  assert.notEqual(tagA, tagB);
+  assert.match(tagA, /^ssh-[a-zA-Z0-9_-]+$/);
 });

@@ -11,6 +11,7 @@
     onSearchChange: (val: string) => void;
     onSelect: (id: string) => void;
     onConnect: (host: SSHHost) => void;
+    onPopOutHost?: (host: SSHHost) => void;
     onEdit: (host: SSHHost) => void;
     onNew: () => void;
     onContextMenu: (e: MouseEvent, host: SSHHost) => void;
@@ -29,6 +30,7 @@
     onSearchChange,
     onSelect,
     onConnect,
+    onPopOutHost,
     onEdit,
     onNew,
     onContextMenu,
@@ -110,6 +112,17 @@
               </span>
             </button>
             <div class="wt-host-acts">
+              {#if onPopOutHost}
+                <button
+                  class="ico-btn"
+                  type="button"
+                  title="Open in new window"
+                  aria-label="Open {h.label} in new window"
+                  onclick={() => onPopOutHost(h)}
+                >
+                  <Icon name="external" size={12} />
+                </button>
+              {/if}
               <button
                 class="ico-btn"
                 type="button"

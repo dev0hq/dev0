@@ -9,6 +9,7 @@
     ready: boolean;
     theme?: ThemeMode;
     minimizeToTray?: boolean;
+    windowName?: string;
     popoutTitle?: string;
     paletteShortcut?: string;
     quickActions?: QuickActionSpec[];
@@ -22,6 +23,7 @@
     ready,
     theme,
     minimizeToTray = true,
+    windowName = 'main',
     popoutTitle = '',
     paletteShortcut = 'Ctrl+K',
     quickActions = [],
@@ -30,6 +32,36 @@
     onSetTheme,
     onPopOut,
   }: Props = $props();
+
+  const isPopout = $derived(Boolean(popoutTitle) || (Boolean(windowName) && windowName !== 'main'));
+
+  function handleMinimize() {
+    if (isPopout && coreApi.isDesktop()) {
+      void coreApi.windowControl(windowName, 'minimize');
+      return;
+    }
+    void coreApi.windowMinimize();
+  }
+
+  function handleToggleMaximize() {
+    if (isPopout && coreApi.isDesktop()) {
+      void coreApi.windowControl(windowName, 'toggle-maximize');
+      return;
+    }
+    void coreApi.windowToggleMaximize();
+  }
+
+  function handleClose() {
+    if (isPopout) {
+      if (coreApi.isDesktop()) {
+        void coreApi.windowControl(windowName, 'close');
+      } else {
+        window.close();
+      }
+      return;
+    }
+    void coreApi.windowClose();
+  }
 
   const compactMenuItems = $derived<UiMenuItem[]>(
     ctx
@@ -46,7 +78,7 @@
     if (target?.closest('button, input, select, a, nav, .theme-seg, .win-controls, .compact-menu')) {
       return;
     }
-    coreApi.windowToggleMaximize();
+    handleToggleMaximize();
   }
 </script>
 
@@ -120,7 +152,7 @@
         type="button"
         title="Minimize"
         aria-label="Minimize"
-        onclick={() => coreApi.windowMinimize()}
+        onclick={handleMinimize}
       >
         <Icon name="minimize" size={13} />
       </button>
@@ -129,7 +161,7 @@
         type="button"
         title="Maximize or restore"
         aria-label="Maximize or restore"
-        onclick={() => coreApi.windowToggleMaximize()}
+        onclick={handleToggleMaximize}
       >
         <Icon name="maximize" size={12} />
       </button>
@@ -138,7 +170,7 @@
         type="button"
         title={!popoutTitle && minimizeToTray ? 'Minimize to tray (Exit via tray menu)' : 'Close'}
         aria-label="Close"
-        onclick={() => (popoutTitle ? window.close() : coreApi.windowClose())}
+        onclick={handleClose}
       >
         <Icon name="close" size={14} />
       </button>

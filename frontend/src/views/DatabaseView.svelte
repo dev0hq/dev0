@@ -8,6 +8,7 @@
   import { focusTrap } from '../lib/focusTrap';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { copyText, loadPref, savePref } from '../lib/ui';
+  import { shouldHandleWindowEvent } from '../lib/window';
   import { databaseApi } from '../modules/database/api';
   import { sshApi } from '../modules/ssh/api';
   import type { QueryHistoryEntry } from '../../bindings/github.com/dev0hq/dev0/internal/store/models';
@@ -30,13 +31,26 @@
   interface Props {
     onLog: (source: string, level: string, message: string) => void;
     safeModeDefault?: boolean;
+    windowName?: string;
+    initialTargetId?: string;
+    onPopoutTitleChange?: (suffix: string) => void;
   }
 
   type PendingSQLImport =
     | { kind: 'path'; filePath: string; fileName: string; sizeBytes?: number }
     | { kind: 'text'; fileName: string; sizeBytes: number; sqlText: string };
 
-  let { onLog, safeModeDefault = true }: Props = $props();
+  let {
+    onLog,
+    safeModeDefault = true,
+    windowName = 'main',
+    initialTargetId = '',
+    onPopoutTitleChange,
+  }: Props = $props();
+
+  const currentWindowName = $derived(windowName.trim() || 'main');
+  const isPopout = $derived(currentWindowName !== 'main');
+  let targetApplied = false;
 
   function emptyConnForm(): DBConnection {
     return {
@@ -274,6 +288,15 @@
       backups = nextBackups;
       if (nextEngines.length > 0) engines = nextEngines;
       const nextSQL = nextConns.filter((c) => c.engine !== 'redis');
+      if (!targetApplied && initialTargetId && initialTargetId !== 'default') {
+        targetApplied = true;
+        const targetConn = nextSQL.find((c) => c.id === initialTargetId);
+        if (targetConn) {
+          await pickConn(targetConn.id);
+          return;
+        }
+        onLog('db', 'warn', `Requested database connection "${initialTargetId}" was not found.`);
+      }
       if (nextSQL.length === 0) {
         selectedId = '';
         tables = [];
@@ -296,7 +319,7 @@
 
   async function pickConn(id: string) {
     selectedId = id;
-    savePref('dbConnId', id);
+    if (!isPopout) savePref('dbConnId', id);
     errorMsg = '';
     dropNotice = '';
     tables = [];
@@ -927,13 +950,19 @@
     }
   }
 
+  $effect(() => {
+    if (!isPopout || !onPopoutTitleChange) return;
+    onPopoutTitleChange(active?.label ?? '');
+  });
+
   let offFileDrop: (() => void) | null = null;
   onMount(() => {
     void refresh(false);
     if (coreApi.isDesktop()) {
       offFileDrop = Events.On('shell:files-dropped', (event) => {
         if (!active) return;
-        const payload = (event.data ?? {}) as { files?: DroppedFileInfo[] };
+        const payload = (event.data ?? {}) as { window?: string; files?: DroppedFileInfo[] };
+        if (!shouldHandleWindowEvent(payload.window, currentWindowName)) return;
         const sqlFile = payload.files?.find((f) => f.kind === 'sql');
         if (!sqlFile) return;
         if (active.readOnly) {
@@ -1025,6 +1054,7 @@
     {testingId}
     formOpen={formOpen || sqlConns.length === 0}
     onPickConn={pickConn}
+    onPopOutConn={coreApi.isDesktop() ? (c) => void coreApi.openModuleWindow('database', c.id) : undefined}
     onEditConn={startEditConn}
     onCancelEdit={cancelEditConn}
     onTestConn={testConn}

@@ -23,12 +23,14 @@
   } from './lib/moduleRegistry';
   import type { CommandEntry, ModuleSpec, ShellContext, ShellEventHandler } from './lib/moduleTypes';
   import { accentInkFor, loadPref, savePref, setClipboardFallback, type ToastItem } from './lib/ui';
+  import { isPopoutModule, parseWindowLocation, POPOUT_MODULES } from './lib/window';
   import type { BootstrapPayload, Config, LogEntry, ServiceStatus, Site, ThemeMode } from './lib/types';
 
-  const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-  const windowMode = urlParams.get('window') ?? 'main';
-  const popoutModuleId = (urlParams.get('id') ?? '').toLowerCase();
-  const POPOUT_MODULES = ['logs', 'terminal', 'ssh', 'database'] as const;
+  const winLoc = parseWindowLocation(typeof window !== 'undefined' ? window.location.search : '');
+  const windowMode = winLoc.mode;
+  const popoutModuleId = winLoc.moduleId;
+  const popoutTargetId = winLoc.targetId;
+  const currentWindowName = winLoc.windowName;
   const popoverModulePromise = windowMode === 'popover' ? import('./components/TrayPopover.svelte') : null;
 
   let payload = $state<BootstrapPayload | null>(null);
@@ -40,6 +42,8 @@
   let loadedModals = $state<Record<string, Component<{ ctx: ShellContext; onClose: () => void }>>>({});
   let openModals = $state<Record<string, boolean>>({});
   let paletteOpen = $state(false);
+  let popoutTitleSuffix = $state('');
+  let railCtxMenu = $state<{ id: string; label: string; x: number; y: number } | null>(null);
   let logCollapsed = $state(loadPref('logCollapsed', 'true') === 'true');
   let logDrawerHeight = $state(Math.min(360, Math.max(96, parseInt(loadPref('logDrawerHeight', '160'), 10) || 160)));
   let saveState = $state('');
@@ -358,6 +362,8 @@
       cfg,
       saveState,
       activeView,
+      windowName: currentWindowName,
+      windowTargetId: popoutTargetId,
       modules: allModules,
       moduleData,
       getData,
@@ -428,9 +434,9 @@
     }));
     const wailsCmds: CommandEntry[] = coreApi.isDesktop()
       ? [
-          ...['logs', 'mailpit', 'terminal', 'ssh', 'database'].map((id) => ({
+          ...[...POPOUT_MODULES, 'mailpit'].map((id) => ({
             id: `popout-${id}`,
-            label: `Pop out ${id[0].toUpperCase() + id.slice(1)} window`,
+            label: `Pop out ${id === 'ssh' ? 'SSH' : id[0].toUpperCase() + id.slice(1)} window`,
             group: 'Windows',
             keywords: ['window', 'detach', 'popout'],
             action: () => {
@@ -547,6 +553,10 @@
     }
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && railCtxMenu) {
+        railCtxMenu = null;
+        return;
+      }
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
         const idx = parseInt(e.key, 10) - 1;
@@ -566,10 +576,20 @@
         toggleLogs();
       }
     };
+    const onDocClick = () => {
+      if (railCtxMenu) railCtxMenu = null;
+    };
     window.addEventListener('keydown', onKey);
+    window.addEventListener('click', onDocClick);
 
     const eventUnsubs: Array<() => void> = [];
     let logStream: JSONSocket | null = null;
+
+    const offPopoutTitle = on('shell:popout-title', (next) => {
+      if (windowMode !== 'module') return;
+      popoutTitleSuffix = typeof next === 'string' ? next.trim() : '';
+    });
+    eventUnsubs.push(offPopoutTitle);
 
     if (coreApi.isDesktop()) {
       eventUnsubs.push(
@@ -626,8 +646,36 @@
       }
       mq.removeEventListener('change', onScheme);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('click', onDocClick);
     };
   });
+
+  function closeCurrentWindow() {
+    if (coreApi.isDesktop() && currentWindowName !== 'main') {
+      void coreApi.windowControl(currentWindowName, 'close');
+    } else {
+      window.close();
+    }
+  }
+
+  function openRailContextMenu(e: MouseEvent, mod: { id: string; label: string }) {
+    if (!coreApi.isDesktop() || !isPopoutModule(mod.id)) return;
+    e.preventDefault();
+    railCtxMenu = {
+      id: mod.id,
+      label: mod.label,
+      x: Math.min(e.clientX, Math.max(8, window.innerWidth - 196)),
+      y: Math.min(e.clientY, Math.max(8, window.innerHeight - 92)),
+    };
+  }
+
+  const popoutBaseTitle = $derived(
+    popoutModuleId === 'ssh'
+      ? 'SSH'
+      : popoutModuleId
+        ? popoutModuleId[0].toUpperCase() + popoutModuleId.slice(1)
+        : '',
+  );
 </script>
 
 {#if windowMode === 'popover' && popoverModulePromise}
@@ -636,11 +684,13 @@
     <Popover />
   {/await}
 {:else if windowMode === 'module' && popoutModuleId}
+<TooltipProvider delayDuration={350} skipDelayDuration={200}>
   <div class="window popout-window">
     <TitleBar
       ready={Boolean(payload)}
       theme={cfg?.theme}
-      popoutTitle={`dev0 — ${popoutModuleId[0].toUpperCase() + popoutModuleId.slice(1)}`}
+      windowName={currentWindowName}
+      popoutTitle={`dev0 — ${popoutBaseTitle}${popoutTitleSuffix ? ` · ${popoutTitleSuffix}` : ''}`}
       onOpenPalette={() => (paletteOpen = true)}
       onSetTheme={setTheme}
     />
@@ -650,7 +700,7 @@
         <p>{loadError}</p>
       </div>
     {:else if payload && cfg && shellCtx}
-      <main class="main" style="height:100%;">
+      <main class="main">
         {#if popoutModuleId !== 'mailpit' && loadedViews[popoutModuleId]}
           {@const PopView = loadedViews[popoutModuleId]}
           <PopView ctx={shellCtx} />
@@ -661,12 +711,13 @@
       {#each allModals as modal (modal.id)}
         {#if openModals[modal.id] && loadedModals[modal.id]}
           {@const ModalComp = loadedModals[modal.id]}
-          <ModalComp ctx={shellCtx} onClose={() => (popoutModuleId === 'mailpit' ? window.close() : closeModal(modal.id))} />
+          <ModalComp ctx={shellCtx} onClose={() => (popoutModuleId === 'mailpit' ? closeCurrentWindow() : closeModal(modal.id))} />
         {/if}
       {/each}
     {/if}
     <ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
   </div>
+</TooltipProvider>
 {:else}
 <TooltipProvider delayDuration={350} skipDelayDuration={200}>
 <div class="window">
@@ -674,12 +725,13 @@
     ready={Boolean(payload)}
     theme={cfg?.theme}
     minimizeToTray={cfg?.minimizeToTray ?? true}
+    windowName={currentWindowName}
     paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
     {quickActions}
     ctx={shellCtx}
     onOpenPalette={() => (paletteOpen = true)}
     onSetTheme={setTheme}
-    onPopOut={coreApi.isDesktop() && (POPOUT_MODULES as readonly string[]).includes(activeView)
+    onPopOut={coreApi.isDesktop() && isPopoutModule(activeView)
       ? () => void coreApi.openModuleWindow(activeView)
       : undefined}
   />
@@ -728,7 +780,7 @@
           {@const railBadge = mod.badge?.(shellCtx) ?? null}
           <UiTooltip
             side="right"
-            content={`${mod.label}${idx < 9 ? ` · Ctrl+${idx + 1}` : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
+            content={`${mod.label}${idx < 9 ? ` · Ctrl+${idx + 1}` : ''}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
           >
             {#snippet child({ props })}
               <button
@@ -739,6 +791,7 @@
                 aria-current={activeView === mod.id ? 'page' : undefined}
                 aria-label={mod.label}
                 onclick={() => selectView(mod.id)}
+                oncontextmenu={(e) => openRailContextMenu(e, mod)}
               >
                 {#if CustomIcon}
                   <CustomIcon size={18} />
@@ -756,7 +809,10 @@
         {#each rail.bottom as mod (mod.id)}
           {@const CustomIcon = mod.iconComponent}
           {@const railBadge = mod.badge?.(shellCtx) ?? null}
-          <UiTooltip side="right" content={mod.label}>
+          <UiTooltip
+            side="right"
+            content={`${mod.label}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}`}
+          >
             {#snippet child({ props })}
               <button
                 {...props}
@@ -766,6 +822,7 @@
                 aria-current={activeView === mod.id ? 'page' : undefined}
                 aria-label={mod.label}
                 onclick={() => selectView(mod.id)}
+                oncontextmenu={(e) => openRailContextMenu(e, mod)}
               >
                 {#if CustomIcon}
                   <CustomIcon size={18} />
@@ -887,6 +944,31 @@
 
 <CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
 <ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
+{#if railCtxMenu}
+  {@const menuItem = railCtxMenu}
+  <div class="rail-ctx-menu" style="left:{menuItem.x}px;top:{menuItem.y}px;" role="menu">
+    <button
+      type="button"
+      role="menuitem"
+      onclick={() => {
+        railCtxMenu = null;
+        void selectView(menuItem.id);
+      }}
+    >
+      Open {menuItem.label}
+    </button>
+    <button
+      type="button"
+      role="menuitem"
+      onclick={() => {
+        railCtxMenu = null;
+        void coreApi.openModuleWindow(menuItem.id);
+      }}
+    >
+      Open in new window
+    </button>
+  </div>
+{/if}
 </TooltipProvider>
 {/if}
 
@@ -901,6 +983,14 @@
   }
   .window.popout-window {
     grid-template-rows: 40px 1fr;
+  }
+  .window.popout-window > :global(.titlebar) {
+    grid-row: 1 / 2;
+  }
+  .window.popout-window > .main,
+  .window.popout-window > .fatal {
+    grid-row: 2 / 3;
+    min-height: 0;
   }
   .shell {
     display: grid;
@@ -1032,6 +1122,29 @@
   .fatal {
     padding: 40px;
     color: var(--text-2);
+  }
+  .rail-ctx-menu {
+    position: fixed;
+    z-index: 90;
+    min-width: 184px;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .rail-ctx-menu button {
+    text-align: left;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    color: var(--text);
+  }
+  .rail-ctx-menu button:hover {
+    background: var(--surface-2);
   }
 
   @media (max-width: 980px) {

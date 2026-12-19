@@ -6,6 +6,7 @@
   import { coreApi } from '../lib/coreApi';
   import { terminalApi } from '../modules/terminal/api';
   import { copyText } from '../lib/ui';
+  import { makeWindowInstanceTag } from '../lib/window';
   import type { ExecResult, ShellOption, Site } from '../lib/types';
 
   interface OpenRequest {
@@ -20,6 +21,7 @@
     fontSize?: number;
     isActive?: boolean;
     openRequest?: OpenRequest | null;
+    initialTargetId?: string;
     onLog?: (source: string, level: string, message: string) => void;
   }
 
@@ -36,7 +38,15 @@
   const MAX_TABS = 12;
   const DEFAULT_SHELLS: ShellOption[] = [{ id: 'powershell', label: 'PowerShell 5.1', path: 'powershell.exe' }];
 
-  let { sites, fontSize = 13, isActive = true, openRequest = null, onLog = () => {} }: Props = $props();
+  let {
+    sites,
+    fontSize = 13,
+    isActive = true,
+    openRequest = null,
+    initialTargetId = '',
+    onLog = () => {},
+  }: Props = $props();
+  const windowInstanceTag = makeWindowInstanceTag('term');
 
   let mode = $state<'interactive' | 'runner'>('interactive');
   let shells = $state.raw<ShellOption[]>(DEFAULT_SHELLS);
@@ -133,7 +143,7 @@
     const sh = shell || activeTab?.shell || shells[0]?.id || 'powershell';
     rememberCustomDir(dir);
     const num = ++tabNumSeq;
-    const id = `local-${++tabIdSeq}`;
+    const id = `${windowInstanceTag}-local-${++tabIdSeq}`;
     const tab: TerminalTab = {
       id,
       title: title?.trim() || defaultTitle(dir, num),
@@ -446,7 +456,12 @@
 
   onMount(() => {
     let cancelled = false;
-    const initialDir = sites.length > 0 ? sites[0].path : '.';
+    const targetKey = initialTargetId.trim();
+    const matchedSite =
+      targetKey && targetKey !== 'default'
+        ? sites.find((s) => s.id === targetKey || s.domain === targetKey || s.name === targetKey)
+        : undefined;
+    const initialDir = matchedSite?.path || (sites.length > 0 ? sites[0].path : '.');
     runnerWorkDir = initialDir;
 
     void terminalApi
@@ -459,7 +474,7 @@
         if (!cancelled) onLog('terminal', 'err', `Failed to list local shells: ${String(err)}`);
       });
 
-    createTab(initialDir, 'powershell');
+    createTab(initialDir, 'powershell', matchedSite?.name);
     initialized = true;
     void loadHistory();
 

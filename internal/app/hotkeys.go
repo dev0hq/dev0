@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -8,6 +9,27 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+type sshCtxMenuPayload struct {
+	HostID string `json:"hostId"`
+	Window string `json:"window"`
+}
+
+func parseSSHCtxMenuData(raw string) (hostID, windowName string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "main"
+	}
+	var payload sshCtxMenuPayload
+	if strings.HasPrefix(trimmed, "{") && json.Unmarshal([]byte(trimmed), &payload) == nil {
+		win := strings.TrimSpace(payload.Window)
+		if win == "" {
+			win = "main"
+		}
+		return strings.TrimSpace(payload.HostID), win
+	}
+	return trimmed, "main"
+}
 
 // syncKeyBindings registers focus-scoped Wails v3 keybindings from config.json so they work across all windows.
 func (a *App) syncKeyBindings(w *application.App, prev, next config.Config) {
@@ -71,48 +93,51 @@ func (a *App) registerContextMenus(w *application.App) {
 		return
 	}
 	sshMenu := application.NewContextMenu("ssh-host")
+	emitSSHAction := func(action string, ctx *application.Context) {
+		hostID, winName := parseSSHCtxMenuData(ctx.ContextMenuData())
+		if hostID == "" {
+			return
+		}
+		a.emitEvent("ssh:ctx-action", map[string]string{
+			"action": action,
+			"hostId": hostID,
+			"window": winName,
+		})
+	}
 	connectItem := sshMenu.Add("Connect (SSH PTY)")
 	connectItem.OnClick(func(ctx *application.Context) {
-		a.emitEvent("ssh:ctx-action", map[string]string{
-			"action": "connect",
-			"hostId": strings.TrimSpace(ctx.ContextMenuData()),
-		})
+		emitSSHAction("connect", ctx)
 	})
 	popoutItem := sshMenu.Add("Open in new window")
 	popoutItem.OnClick(func(ctx *application.Context) {
-		hostID := strings.TrimSpace(ctx.ContextMenuData())
+		hostID, _ := parseSSHCtxMenuData(ctx.ContextMenuData())
 		if hostID != "" {
 			_ = a.OpenModuleWindow("ssh", hostID)
 		}
 	})
 	copyItem := sshMenu.Add("Copy ssh command")
 	copyItem.OnClick(func(ctx *application.Context) {
-		a.emitEvent("ssh:ctx-action", map[string]string{
-			"action": "copy",
-			"hostId": strings.TrimSpace(ctx.ContextMenuData()),
-		})
+		emitSSHAction("copy", ctx)
 	})
 	sshMenu.AddSeparator()
 	editItem := sshMenu.Add("Edit host")
 	editItem.OnClick(func(ctx *application.Context) {
-		a.emitEvent("ssh:ctx-action", map[string]string{
-			"action": "edit",
-			"hostId": strings.TrimSpace(ctx.ContextMenuData()),
-		})
+		emitSSHAction("edit", ctx)
 	})
 	delItem := sshMenu.Add("Delete host")
 	delItem.OnClick(func(ctx *application.Context) {
-		a.emitEvent("ssh:ctx-action", map[string]string{
-			"action": "delete",
-			"hostId": strings.TrimSpace(ctx.ContextMenuData()),
-		})
+		emitSSHAction("delete", ctx)
 	})
 	w.ContextMenu.Add("ssh-host", sshMenu)
 }
 
-// OpenSSHHostContextMenu displays the native OS context menu for an SSH host at cursor coordinates.
-func (a *App) OpenSSHHostContextMenu(hostID string, x, y int) error {
-	_, win := a.getWails()
+// OpenSSHHostContextMenu displays the native OS context menu for an SSH host in the requesting window.
+func (a *App) OpenSSHHostContextMenu(hostID, windowName string, x, y int) error {
+	targetWin := strings.TrimSpace(windowName)
+	if targetWin == "" {
+		targetWin = "main"
+	}
+	win := a.resolveWindow(targetWin)
 	if win == nil {
 		return fmt.Errorf("desktop runtime unavailable")
 	}
@@ -120,9 +145,13 @@ func (a *App) OpenSSHHostContextMenu(hostID string, x, y int) error {
 	if clean == "" {
 		return fmt.Errorf("host id required")
 	}
+	raw, err := json.Marshal(sshCtxMenuPayload{HostID: clean, Window: targetWin})
+	if err != nil {
+		return err
+	}
 	win.OpenContextMenu(&application.ContextMenuData{
 		Id:   "ssh-host",
-		Data: clean,
+		Data: string(raw),
 		X:    x,
 		Y:    y,
 	})

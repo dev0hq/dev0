@@ -5,4 +5,10 @@
   let { ctx }: { ctx: ShellContext } = $props();
 </script>
 
-<DatabaseView onLog={ctx.pushLog} safeModeDefault={ctx.cfg.safeModeDefault} />
+<DatabaseView
+  onLog={ctx.pushLog}
+  safeModeDefault={ctx.cfg.safeModeDefault}
+  windowName={ctx.windowName}
+  initialTargetId={ctx.windowTargetId}
+  onPopoutTitleChange={(suffix) => ctx.emit('shell:popout-title', suffix)}
+/>

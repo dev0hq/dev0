@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../components/Icon.svelte';
   import type { DBConnection, SSHHost } from '../../lib/types';
 
   interface Props {
@@ -14,6 +15,7 @@
     testingId: string;
     formOpen: boolean;
     onPickConn: (id: string) => void;
+    onPopOutConn?: (c: DBConnection) => void;
     onEditConn: (c: DBConnection) => void;
     onCancelEdit: () => void;
     onTestConn: (c: DBConnection) => void;
@@ -37,6 +39,7 @@
     testingId,
     formOpen,
     onPickConn,
+    onPopOutConn,
     onEditConn,
     onCancelEdit,
     onTestConn,
@@ -109,6 +112,17 @@
             </div>
           </button>
           <div class="row-actions">
+            {#if onPopOutConn}
+              <button
+                class="btn btn-sm"
+                type="button"
+                title="Open in new window"
+                aria-label={`Open connection ${c.label} in new window`}
+                onclick={() => onPopOutConn(c)}
+              >
+                <Icon name="external" size={12} />
+              </button>
+            {/if}
             <button
               class="btn btn-sm"
               type="button"

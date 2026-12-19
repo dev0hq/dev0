@@ -39,4 +39,11 @@
   });
 </script>
 
-<TerminalView {sites} fontSize={termFontSize} {isActive} {openRequest} onLog={ctx.pushLog} />
+<TerminalView
+  {sites}
+  fontSize={termFontSize}
+  {isActive}
+  {openRequest}
+  initialTargetId={ctx.windowTargetId}
+  onLog={ctx.pushLog}
+/>

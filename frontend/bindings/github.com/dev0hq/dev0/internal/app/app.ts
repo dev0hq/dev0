@@ -177,10 +177,10 @@ export function OpenPath(target: string): $CancellablePromise<void> {
 }
 
 /**
- * OpenSSHHostContextMenu displays the native OS context menu for an SSH host at cursor coordinates.
+ * OpenSSHHostContextMenu displays the native OS context menu for an SSH host in the requesting window.
  */
-export function OpenSSHHostContextMenu(hostID: string, x: number, y: number): $CancellablePromise<void> {
-    return $Call.ByID(2044387681, hostID, x, y);
+export function OpenSSHHostContextMenu(hostID: string, windowName: string, x: number, y: number): $CancellablePromise<void> {
+    return $Call.ByID(2044387681, hostID, windowName, x, y);
 }
 
 /**
@@ -205,8 +205,9 @@ export function PickFile(title: string, filterName: string, pattern: string): $C
 }
 
 /**
- * PrepareTray creates the hidden popover window and native system tray before wailsApp.Run()
- * so Wails v3 sees custom icon bytes (light + dark), menu, and attached popover before SystemTray.Run().
+ * PrepareTray creates the native system tray before wailsApp.Run() so Wails v3 sees custom
+ * icon bytes (light + dark) and menu before SystemTray.Run(). The tray popover WebView2 window
+ * is created lazily on first left-click to keep startup fast and memory low.
  */
 export function PrepareTray(): $CancellablePromise<void> {
     return $Call.ByID(676697980);
@@ -336,7 +337,8 @@ export function Startup(): $CancellablePromise<void> {
 }
 
 /**
- * UpdateTrayStatus refreshes the native tray tooltip, status-dot icon, and full dynamic context menu.
+ * UpdateTrayStatus queues an async, debounced refresh of the native tray tooltip, status-dot icon,
+ * and dynamic context menu without blocking callers or the Windows UI thread.
  */
 export function UpdateTrayStatus(): $CancellablePromise<void> {
     return $Call.ByID(3753495918);
@@ -347,6 +349,14 @@ export function UpdateTrayStatus(): $CancellablePromise<void> {
  */
 export function WindowClose(): $CancellablePromise<void> {
     return $Call.ByID(2442916299);
+}
+
+/**
+ * WindowControl routes minimize, maximize-toggle, and close actions to a specific named window
+ * without falling back to the primary window for pop-out targets.
+ */
+export function WindowControl(windowName: string, action: string): $CancellablePromise<void> {
+    return $Call.ByID(280000966, windowName, action);
 }
 
 /**

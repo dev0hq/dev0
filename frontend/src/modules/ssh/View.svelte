@@ -18,5 +18,8 @@
   onLog={ctx.pushLog}
   {isActive}
   fontSize={termFontSize}
+  windowName={ctx.windowName}
+  initialTargetId={ctx.windowTargetId}
+  onPopoutTitleChange={(suffix) => ctx.emit('shell:popout-title', suffix)}
   onOpenSafetySettings={openSafetySettings}
 />

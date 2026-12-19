@@ -37,6 +37,7 @@
     onOpenSessionTab: (h: SSHHost, mode: 'pty' | 'cmd') => void;
     onOpenNewHostModal: () => void;
     onOpenEditHostModal: (h: SSHHost) => void;
+    onPopOutHost?: (h: SSHHost) => void;
     onStartTabPTY: (tab: SessionTab, ptySessionId: string, cols: number, rows: number) => Promise<void>;
     onTabStreamError?: (tab: SessionTab, message: string) => void;
     onTabStatus: (tabId: string, status: SessionTab['status']) => void;
@@ -66,6 +67,7 @@
     onOpenSessionTab,
     onOpenNewHostModal,
     onOpenEditHostModal,
+    onPopOutHost,
     onStartTabPTY,
     onTabStreamError,
     onTabStatus,
@@ -146,6 +148,20 @@
       <button class="wt-mode-btn reconnect mono" type="button" onclick={() => onReconnectTab(activeTab)}>
         Reconnect
       </button>
+    {/if}
+    {#if activeTab && onPopOutHost}
+      {@const tabHost = hosts.find((h) => h.id === activeTab.hostId) ?? null}
+      {#if tabHost}
+        <button
+          class="wt-tab-add"
+          type="button"
+          title="Open {activeTab.label} in a new SSH window"
+          aria-label="Open {activeTab.label} in a new SSH window"
+          onclick={() => onPopOutHost(tabHost)}
+        >
+          <Icon name="external" size={12} />
+        </button>
+      {/if}
     {/if}
     {#if activeTab}
       <button

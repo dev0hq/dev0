@@ -62,6 +62,8 @@ export interface ShellContext {
   readonly cfg: Config;
   readonly saveState: string;
   readonly activeView: string;
+  readonly windowName?: string;
+  readonly windowTargetId?: string;
   readonly modules: ModuleSpec[];
   readonly moduleData: Record<string, unknown>;
   getData<T>(key: string, fallback: T): T;
