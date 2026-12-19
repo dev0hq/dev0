@@ -576,10 +576,11 @@ func (api *SitesAPI) StartShareTunnel(site, provider, localURL string) (share.Tu
 	if err != nil {
 		return share.TunnelInfo{}, err
 	}
-	if err := share.ValidateLocalURL(localURL, deps.Config().TLD); err != nil {
+	tld := deps.Config().TLD
+	if err := share.ValidateLocalURL(localURL, tld); err != nil {
 		return share.TunnelInfo{}, err
 	}
-	info, err := sm.Start(site, provider, localURL)
+	info, err := sm.Start(site, provider, localURL, tld)
 	if err == nil {
 		deps.Log("share", "ok", fmt.Sprintf("started %s tunnel for %s", provider, site))
 		if deps.Notify != nil {

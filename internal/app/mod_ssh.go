@@ -86,6 +86,24 @@ func (m *SSHModule) state() (*ssh.Manager, Deps, error) {
 	return m.sshMgr, m.deps, nil
 }
 
+// ReadKnownHosts reads known_hosts under the SSH manager lock.
+func (m *SSHModule) ReadKnownHosts() (string, error) {
+	mgr, _, err := m.state()
+	if err != nil {
+		return "", err
+	}
+	return mgr.ReadKnownHosts()
+}
+
+// RemoveKnownHost removes a single exact entry from known_hosts under the SSH manager lock.
+func (m *SSHModule) RemoveKnownHost(targetLine string) (string, error) {
+	mgr, _, err := m.state()
+	if err != nil {
+		return "", err
+	}
+	return mgr.RemoveKnownHostLine(targetLine)
+}
+
 // Dial exposes SSH jump-host tunneling to DB and Redis modules via Deps.DialSSH.
 func (m *SSHModule) Dial(ctx context.Context, hostID, network, addr string) (net.Conn, error) {
 	mgr, _, err := m.state()
@@ -132,7 +150,9 @@ func (m *SSHModule) ImportProfileSections(sections map[string]json.RawMessage) e
 			if existing, found, gerr := deps.DB.GetSSHHost(h.ID); gerr == nil && found {
 				h.SecretRef = existing.SecretRef
 			}
-			_ = deps.DB.SaveSSHHost(h)
+			if err := deps.DB.SaveSSHHost(h); err != nil {
+				return fmt.Errorf("import ssh host %q: %w", h.Label, err)
+			}
 		}
 	}
 	if raw, ok := sections["snippets"]; ok && len(raw) > 0 {
@@ -141,7 +161,9 @@ func (m *SSHModule) ImportProfileSections(sections map[string]json.RawMessage) e
 			return fmt.Errorf("decode snippets: %w", err)
 		}
 		for _, s := range snips {
-			_ = deps.DB.SaveSnippet(s)
+			if err := deps.DB.SaveSnippet(s); err != nil {
+				return fmt.Errorf("import snippet %q: %w", s.Name, err)
+			}
 		}
 	}
 	return nil

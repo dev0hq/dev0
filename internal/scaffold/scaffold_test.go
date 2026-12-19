@@ -167,6 +167,8 @@ func TestDownloadWPArchiveVerifiesSHA1AndRedirects(t *testing.T) {
 			_, _ = w.Write([]byte(goodSHA1 + "\n"))
 		case "/bad.sha1":
 			_, _ = w.Write([]byte(badSHA1 + "\n"))
+		case "/err.sha1":
+			w.WriteHeader(http.StatusInternalServerError)
 		case "/redir-http":
 			http.Redirect(w, r, "http://example.invalid/wp.zip", http.StatusFound)
 		}
@@ -184,6 +186,9 @@ func TestDownloadWPArchiveVerifiesSHA1AndRedirects(t *testing.T) {
 
 	if _, err := downloadWPArchive(client, srv.URL+"/wp.zip", srv.URL+"/bad.sha1"); err == nil || !strings.Contains(err.Error(), "SHA-1 mismatch") {
 		t.Fatalf("expected SHA-1 mismatch error, got %v", err)
+	}
+	if _, err := downloadWPArchive(client, srv.URL+"/wp.zip", srv.URL+"/err.sha1"); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("expected .sha1 fetch failure to fail closed, got %v", err)
 	}
 	if _, err := downloadWPArchive(client, srv.URL+"/redir-http", ""); err == nil || !strings.Contains(err.Error(), "non-HTTPS") {
 		t.Fatalf("expected non-HTTPS redirect rejection, got %v", err)

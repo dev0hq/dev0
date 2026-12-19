@@ -22,7 +22,7 @@ Auto-discovers local projects under `wwwRoots` and maps them to `<folder>.<tld>`
 - Git branch and dirty badges powered by hardened local Git inspection.
 - Per-site PHP version switching, `.env` editor, and `.dev0.json` manifest editing.
 - Background process watchers (for example `npm run dev` or `php artisan queue:work`).
-- Local TLS certificate generation, one-shot UAC `--sync-hosts` / `--trust-ca`, and share tunnels via `cloudflared` or `ngrok`.
+- Local TLS certificate generation (per-user CA trust via `certutil -user`), one-shot UAC `--sync-hosts`, and share tunnels via `cloudflared` or `ngrok`.
 
 ## 3. Logs
 

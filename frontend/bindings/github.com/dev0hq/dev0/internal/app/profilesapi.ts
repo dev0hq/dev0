@@ -43,6 +43,15 @@ export function ImportEncryptedProfile(blob: string, passphrase: string): $Cance
     });
 }
 
+/**
+ * ImportProfile restores a secret-free JSON profile bundle while preserving local sensitive settings.
+ */
+export function ImportProfile(rawJSON: string): $CancellablePromise<config$0.Config> {
+    return $Call.ByID(2037162300, rawJSON).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 export function SaveStackProfile(profile: config$0.StackProfile): $CancellablePromise<config$0.Config> {
     return $Call.ByID(1830603350, profile).then(($result: any) => {
         return $$createType0($result);

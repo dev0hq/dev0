@@ -48,12 +48,12 @@
       <text x="42" y="194" class="d0-box-title">main.go</text>
       <text x="42" y="214" class="d0-box-sub">Wails v3 bootstrap &amp; CSP</text>
       <text x="42" y="234" class="d0-box-meta">--cli · --sync-hosts</text>
-      <text x="42" y="250" class="d0-box-meta">--trust-ca</text>
+      <text x="42" y="250" class="d0-box-meta">non-elevated GUI</text>
 
       <rect x="304" y="168" width="552" height="98" rx="6" class="d0-box" />
       <text x="322" y="194" class="d0-box-title">internal/app</text>
       <text x="322" y="214" class="d0-box-sub">
-        App, RuntimeAPI, ModuleHost, tray, hotkeys, updater, streams
+        ShellAPI, RuntimeAPI, ModuleHost, tray, hotkeys, updater, streams
       </text>
       <text x="322" y="234" class="d0-box-meta">
         10 modules: services · sites · logs · ssh · db
@@ -93,7 +93,7 @@
 
       <!-- Footer legend -->
       <text x="24" y="446" class="d0-box-meta">
-        Arrows denote import/call direction. Privileged UAC helpers (--sync-hosts, --trust-ca) run in isolated
+        Arrows denote import/call direction. The privileged UAC helper (--sync-hosts) runs in an isolated
       </text>
       <text x="24" y="464" class="d0-box-meta">
         one-shot processes launched only when explicitly requested by the user.

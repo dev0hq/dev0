@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+
+- Extracted a slim `ShellAPI` Wails RPC struct (`internal/app/shell_api.go`) so internal `App` lifecycle/wiring methods are no longer exposed in frontend bindings.
+- Removed the all-zero AES key fallback in `LoadOrCreateInstanceKey`, surfaced Credential Manager read errors in `resolveConn`, and probed the OS keyring in `GetSecretsHealth()`.
+- Serialized `known_hosts` reads/removals through `ssh.Manager`'s lock, validated `BackupDir`/`RuntimeDir`/`ImportSQLDump` with `canonicalPath`, and added `internal/netguard` private/metadata IP blocking to `githost` and WordPress scaffold HTTP clients.
+- Made WordPress archive downloads fail closed when `.sha1` verification fails, and expanded `store.Redact` to cover `REDIS_PASSWORD`, `DB_PASS`, `DB_PASSWORD`, `X-Api-Key`, and JWTs.
+- Removed the dead `--trust-ca` elevated helper flag (`certutil -user` installs per-user and should run non-elevated under the active account).
+- Aligned encrypted profile minimum passphrase length to `12` characters for both export and import.
+
+### Fixed
+
+- Guarded quit requests while database imports/dumps are active (`ShouldQuit` confirmation prompt and `BeginCriticalOp()` in `ImportSQLText`).
+- Fixed Sites → Terminal and Sites → HTTP navigation races by awaiting `selectView()` (including Svelte `tick()`) before emitting payloads.
+- Passed `cfg.TLD` into `share.Manager.Start` so custom-TLD share tunnels succeed.
+- Fixed `ApplyPHPIniPatch` duplicating active directives when a commented line appears above an active one.
+- Generated `mime.types` and included it in Nginx `nginx.conf` so static assets serve with proper `Content-Type` headers.
+- Fixed Wails headless server port collision by moving `ServerOptions.Port` from `8080` to `18080`.
+- Fixed `XTermPane` error state on `ws.onerror`, `LogsView` JSON pretty-printing, `MailpitModal` error vs empty state, `DoctorModal` copy timer cleanup, `theme-init.js` `--accent-ink` flash, `Ctrl+R` (`shell:refresh`) fan-out, and dead `shell:navigate` emit.
+- Added safe full/partial built-in service override support in `services.d/` matching docs, unified profile export/import keys (`dbConns`, plus `ImportProfile` and legacy `"connections"` compatibility), added `disabledModules` opt-out migration so future modules appear automatically, and added running-process checks to `dev0.nsi`.
+
+### Changed
+
+- Removed dead Go helpers (`db.RestoreSQLite`, `ssh.Manager.TrustHostKey`, `pty.LocalShell.History`), unused frontend RPC wrappers (`createSiteScaffold`, `startLocalPTY`, `trustSSHHostKey`, `listModules`), added `docs/.vitepress/dist` to `pr-hygiene.yml` artifact blocking, and added `scripts/bump-version.mjs` with a single `frontend/src/lib/version.ts` constant.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

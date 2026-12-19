@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -341,5 +342,130 @@ func TestEncodeTOFUErrorStructuredJSON(t *testing.T) {
 	}
 	if p.ChallengeID != "abc123" || p.Host != "example.com:22|pipe" {
 		t.Fatalf("unexpected TOFU payload: %+v", p)
+	}
+}
+
+func TestShellAPIDoesNotLeakInternalAppMethods(t *testing.T) {
+	forbidden := []string{
+		"AttachNotifier", "AttachWails", "BeforeClose", "BroadcastConfigChanged",
+		"CLICommands", "ConfirmQuitWithCriticalOps", "HandleSecondInstance",
+		"LogSystem", "Notify", "PrepareTray", "RegisterStreams", "RunCLI",
+		"Services", "SetIconBytes", "Shutdown", "StartMinimized", "Startup", "UpdateTrayStatus",
+	}
+	typ := reflect.TypeOf(&ShellAPI{})
+	for _, name := range forbidden {
+		if _, ok := typ.MethodByName(name); ok {
+			t.Errorf("ShellAPI leaked internal method %s", name)
+		}
+	}
+}
+
+func TestExportAndImportProfileUnifiesDBConnsAndLegacyKey(t *testing.T) {
+	a, _ := newTestApp(t)
+	dbAPI := testMod[*DBModule](t, a, "database").api
+	profiles := testMod[*SettingsModule](t, a, "settings").api
+	if _, err := dbAPI.SaveDBConnection(store.DBConnection{
+		Label:    "LocalSQLite",
+		Engine:   "sqlite",
+		FilePath: filepath.Join(t.TempDir(), "a.db"),
+		Env:      "local",
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := profiles.ExportProfile()
+	if err != nil {
+		t.Fatalf("ExportProfile: %v", err)
+	}
+	var parsed map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("unmarshal export: %v", err)
+	}
+	if _, ok := parsed["dbConns"]; !ok {
+		t.Fatalf("expected dbConns key in plain export, got keys: %v", parsed)
+	}
+	if _, hasOld := parsed["connections"]; hasOld {
+		t.Fatal("did not expect legacy connections key in new export")
+	}
+
+	// Verify ImportProfile accepts legacy "connections" key and preserves local hooks.
+	localCfg := a.getConfig()
+	localCfg.Hooks = map[string]string{"postStart": "echo keep"}
+	a.setConfig(localCfg)
+	legacy := `{"config":{"theme":"dark"},"connections":[{"id":"legacy1","label":"Legacy","engine":"sqlite","filePath":"x.db","env":"local"}]}`
+	saved, err := profiles.ImportProfile(legacy)
+	if err != nil {
+		t.Fatalf("ImportProfile legacy: %v", err)
+	}
+	if saved.Hooks["postStart"] != "echo keep" {
+		t.Fatalf("expected local hooks preserved, got %+v", saved.Hooks)
+	}
+	conns, err := dbAPI.ListDBConnections()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundLegacy := false
+	for _, c := range conns {
+		if c.ID == "legacy1" {
+			foundLegacy = true
+		}
+	}
+	if !foundLegacy {
+		t.Fatalf("expected legacy connection imported, got %+v", conns)
+	}
+}
+
+func TestResolveConnAndSecretsHealthSurfaceErrors(t *testing.T) {
+	a, _ := newTestApp(t)
+	dbAPI := testMod[*DBModule](t, a, "database").api
+	if err := a.db.SaveDBConnection(store.DBConnection{
+		ID:        "broken-secret",
+		Label:     "Broken",
+		Engine:    "postgres",
+		SecretRef: "missing_ref",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.resolveConn("broken-secret"); err == nil {
+		t.Fatal("expected resolveConn to surface missing keyring secret error")
+	}
+	if health := a.GetSecretsHealth(); !strings.Contains(health, "ready") {
+		t.Fatalf("expected ready health status with memSecrets, got %q", health)
+	}
+	_ = dbAPI
+}
+
+func TestValidateRegularFilePathAndRuntimeDir(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "dump.sql")
+	if err := os.WriteFile(f, []byte("SELECT 1;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateRegularFilePath("SQL dump file", f); err != nil {
+		t.Fatalf("expected regular file accepted, got %v", err)
+	}
+	if _, err := validateRegularFilePath("SQL dump file", dir); err == nil {
+		t.Fatal("expected directory rejected")
+	}
+	if _, err := validateRegularFilePath("SQL dump file", `\\evil\share\dump.sql`); err == nil {
+		t.Fatal("expected UNC path rejected")
+	}
+	if err := validateSafeDir("runtime directory", filepath.VolumeName(dir)+string(filepath.Separator)); err == nil {
+		t.Fatal("expected filesystem root rejected for runtime directory")
+	}
+}
+
+func TestRemoveKnownHostViaSSHModule(t *testing.T) {
+	a, base := newTestApp(t)
+	kh := filepath.Join(base, "known_hosts")
+	content := "host1 ssh-ed25519 AAA1\nhost2 ssh-ed25519 AAA2\n"
+	if err := os.WriteFile(kh, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.RemoveKnownHost("host1 ssh-ed25519 AAA1")
+	if err != nil {
+		t.Fatalf("RemoveKnownHost: %v", err)
+	}
+	if strings.Contains(out, "host1") || !strings.Contains(out, "host2") {
+		t.Fatalf("unexpected known_hosts after removal: %q", out)
 	}
 }

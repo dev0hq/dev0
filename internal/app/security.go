@@ -168,39 +168,65 @@ func validateHTTPURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func validateSafeBackupDir(backupDir string, defaultDir string) error {
-	trimmed := strings.TrimSpace(backupDir)
+func validateRegularFilePath(label, p string) (string, error) {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") || isUNCOrDevicePath(trimmed) {
+		return "", fmt.Errorf("invalid %s path", label)
+	}
+	clean := filepath.Clean(trimmed)
+	if err := rejectSymlink(clean); err != nil {
+		return "", err
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s must be a regular file", label)
+	}
+	return canonicalPath(clean)
+}
+
+func validateSafeDir(label, dir string) error {
+	trimmed := strings.TrimSpace(dir)
 	if trimmed == "" {
 		return nil
 	}
 	if strings.ContainsAny(trimmed, "\x00\r\n") || isUNCOrDevicePath(trimmed) {
-		return fmt.Errorf("backup directory cannot be a network or invalid path")
+		return fmt.Errorf("%s cannot be a network or invalid path", label)
 	}
-	abs, err := filepath.Abs(trimmed)
+	canon, err := canonicalPath(trimmed)
 	if err != nil {
-		return fmt.Errorf("invalid backup directory: %w", err)
+		return fmt.Errorf("invalid %s: %w", label, err)
 	}
-	if abs == filepath.Dir(abs) {
-		return fmt.Errorf("backup directory cannot be a filesystem root")
+	if canon == filepath.Dir(canon) {
+		return fmt.Errorf("%s cannot be a filesystem root", label)
 	}
 	if home, herr := os.UserHomeDir(); herr == nil {
-		homeAbs, _ := filepath.Abs(home)
-		if strings.EqualFold(filepath.Clean(abs), filepath.Clean(homeAbs)) {
-			return fmt.Errorf("backup directory cannot be the user home directory")
+		if homeCanon, cerr := canonicalPath(home); cerr == nil && strings.EqualFold(canon, homeCanon) {
+			return fmt.Errorf("%s cannot be the user home directory", label)
 		}
 	}
 	if runtime.GOOS == "windows" {
-		lower := strings.ToLower(filepath.Clean(abs))
+		lower := strings.ToLower(canon)
 		for _, env := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)"} {
-			if base := strings.ToLower(strings.TrimSpace(os.Getenv(env))); base != "" {
+			if rawBase := strings.TrimSpace(os.Getenv(env)); rawBase != "" {
+				base := strings.ToLower(filepath.Clean(rawBase))
+				if baseCanon, cerr := canonicalPath(rawBase); cerr == nil {
+					base = strings.ToLower(baseCanon)
+				}
 				if lower == base || strings.HasPrefix(lower, base+string(filepath.Separator)) {
-					return fmt.Errorf("backup directory cannot be inside %s", env)
+					return fmt.Errorf("%s cannot be inside %s", label, env)
 				}
 			}
 		}
 	}
-	_ = defaultDir
 	return nil
+}
+
+func validateSafeBackupDir(backupDir string, defaultDir string) error {
+	_ = defaultDir
+	return validateSafeDir("backup directory", backupDir)
 }
 
 type tofuPayload struct {

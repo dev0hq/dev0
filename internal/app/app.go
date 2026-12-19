@@ -77,7 +77,9 @@ type App struct {
 	secrets            store.SecretStore
 	logBuf             *logs.RingBuffer
 	host               *ModuleHost
+	shellAPI           *ShellAPI
 	runtimeAPI         *RuntimeAPI
+	knownHostsFallback sync.RWMutex
 	stopCtx            context.Context
 	stopCancel         context.CancelFunc
 	stopOnce           sync.Once
@@ -153,7 +155,10 @@ func (a *App) resolveConn(id string) (store.DBConnection, string, error) {
 	}
 	pw := ""
 	if c.SecretRef != "" {
-		pw, _ = a.secrets.Get(c.SecretRef)
+		pw, err = a.secrets.Get(c.SecretRef)
+		if err != nil {
+			return store.DBConnection{}, "", fmt.Errorf("read password for %q from Credential Manager: %w", c.Label, err)
+		}
 	}
 	return c, pw, nil
 }
@@ -283,6 +288,7 @@ func newAppWithDeps(paths config.Paths, cfg config.Config, metaDB *store.DB, sec
 		trayDirtyCh: make(chan struct{}, 1),
 	}
 	a.host = NewModuleHost(Deps{})
+	a.shellAPI = &ShellAPI{a: a}
 	a.runtimeAPI = &RuntimeAPI{deps: func() Deps { return a.host.deps }}
 	a.host.SetDeps(a.buildDeps())
 
@@ -295,7 +301,7 @@ func newAppWithDeps(paths config.Paths, cfg config.Config, metaDB *store.DB, sec
 			return nil, err
 		}
 	}
-	if err := a.host.InitEnabled(cfg.EnabledModules); err != nil {
+	if err := a.host.InitEnabledConfig(cfg); err != nil {
 		stopCancel()
 		return nil, err
 	}
@@ -326,10 +332,10 @@ func New() (*App, error) {
 	return a, nil
 }
 
-// Services returns the shell facade, core runtime tools, and every registered module Wails v3 service.
+// Services returns the slim shell RPC API, core runtime tools, and every registered module Wails v3 service.
 func (a *App) Services() []application.Service {
 	out := []application.Service{
-		application.NewService(a),
+		application.NewService(a.shellAPI),
 		application.NewService(a.runtimeAPI),
 	}
 	return append(out, a.host.Services()...)
@@ -478,6 +484,30 @@ func (a *App) WindowClose() {
 	a.QuitApp()
 }
 
+// ConfirmQuitWithCriticalOps asks the user before exiting while a DB import or dump is running.
+func (a *App) ConfirmQuitWithCriticalOps() bool {
+	w, win := a.getWails()
+	if w == nil || w.Dialog == nil {
+		return true
+	}
+	confirmed := false
+	dlg := w.Dialog.Question().
+		SetTitle("Operation in progress").
+		SetMessage("A database import or dump is currently running. Quitting now may leave it incomplete.")
+	cancelBtn := dlg.AddButton("Keep running")
+	cancelBtn.SetAsCancel().SetAsDefault()
+	quitBtn := dlg.AddButton("Quit anyway")
+	quitBtn.OnClick(func() { confirmed = true })
+	if win != nil {
+		dlg.AttachToWindow(win)
+	}
+	dlg.Show()
+	if !confirmed {
+		a.quitting.Store(false)
+	}
+	return confirmed
+}
+
 // QuitApp signals shutdown and exits the Wails v3 application.
 func (a *App) QuitApp() {
 	a.quitting.Store(true)
@@ -488,6 +518,18 @@ func (a *App) QuitApp() {
 
 // ReadKnownHosts returns trusted SSH fingerprints for inspection in Settings.
 func (a *App) ReadKnownHosts() string {
+	if a.host != nil {
+		if m, ok := a.host.Get("ssh"); ok {
+			if sm, ok := m.(*SSHModule); ok {
+				if out, err := sm.ReadKnownHosts(); err == nil {
+					return out
+				}
+				return ""
+			}
+		}
+	}
+	a.knownHostsFallback.RLock()
+	defer a.knownHostsFallback.RUnlock()
 	data, err := fsutil.ReadFileCapped(filepath.Join(a.paths.BaseDir, "known_hosts"), 2<<20)
 	if err != nil {
 		return ""
@@ -497,10 +539,26 @@ func (a *App) ReadKnownHosts() string {
 
 // RemoveKnownHost removes a single exact entry line from known_hosts so rotated host keys can be re-verified.
 func (a *App) RemoveKnownHost(targetLine string) (string, error) {
+	if a.host != nil {
+		if m, ok := a.host.Get("ssh"); ok {
+			if sm, ok := m.(*SSHModule); ok {
+				out, err := sm.RemoveKnownHost(targetLine)
+				if err == nil {
+					a.logBuf.Append("ssh", "info", "removed trusted SSH host key entry")
+					return out, nil
+				}
+				if !strings.Contains(err.Error(), moduleDisabledError("ssh").Error()) {
+					return out, err
+				}
+			}
+		}
+	}
 	want := strings.TrimSpace(targetLine)
 	if want == "" {
 		return "", fmt.Errorf("known_hosts entry required")
 	}
+	a.knownHostsFallback.Lock()
+	defer a.knownHostsFallback.Unlock()
 	path := filepath.Join(a.paths.BaseDir, "known_hosts")
 	data, err := fsutil.ReadFileCapped(path, 2<<20)
 	if err != nil {
@@ -596,7 +654,10 @@ func (a *App) GetConfig() config.Config { return a.getConfig() }
 func (a *App) SaveConfig(next config.Config) (config.Config, error) {
 	prev := a.getConfig()
 	normalized := config.Normalize(next, a.paths)
-	if err := validateSafeBackupDir(normalized.BackupDir, a.paths.BackupsDir); err != nil {
+	if err := validateSafeDir("backup directory", normalized.BackupDir); err != nil {
+		return config.Config{}, err
+	}
+	if err := validateSafeDir("runtime directory", normalized.RuntimeDir); err != nil {
 		return config.Config{}, err
 	}
 	if _, err := config.ValidateLoopbackBindAddress(normalized.BindAddress); err != nil {
@@ -615,7 +676,7 @@ func (a *App) SaveConfig(next config.Config) (config.Config, error) {
 		a.syncKeyBindings(w, prev, normalized)
 		a.syncGlobalHotkey(w, prev.GlobalHotkey, normalized.GlobalHotkey)
 	}
-	if err := a.host.Reconcile(normalized.EnabledModules); err != nil {
+	if err := a.host.ReconcileConfig(normalized); err != nil {
 		a.logBuf.Append("config", "warn", fmt.Sprintf("module reconcile warning: %v", err))
 	}
 	a.host.NotifyConfigChanged(prev, normalized)
@@ -685,8 +746,19 @@ func (a *App) SaveLastView(view string) error {
 	return a.db.SetKV("last_view", clean)
 }
 
-// GetSecretsHealth reports the active secret store backend status.
-func (a *App) GetSecretsHealth() string { return "Windows Credential Manager ready" }
+// GetSecretsHealth probes the active OS keyring and reports its status.
+func (a *App) GetSecretsHealth() string {
+	if a.secrets == nil {
+		return "Keyring unavailable: secret store not initialized"
+	}
+	if _, err := a.secrets.Get("dev0_health_probe"); err != nil && !store.IsSecretNotFound(err) {
+		return fmt.Sprintf("Keyring error: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return "Windows Credential Manager ready"
+	}
+	return "OS keyring ready"
+}
 
 // OpenPath opens one of the well-known dev0 data directories in Windows Explorer.
 func (a *App) OpenPath(target string) error {

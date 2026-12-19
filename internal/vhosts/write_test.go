@@ -22,6 +22,14 @@ func TestSyncNginxVhosts(t *testing.T) {
 	if res.SitesCount != 2 {
 		t.Fatalf("expected 2 sites, got %d", res.SitesCount)
 	}
+	nginxConf, err := os.ReadFile(filepath.Join(res.NginxDir, "nginx.conf"))
+	if err != nil || !strings.Contains(string(nginxConf), "include mime.types;") {
+		t.Fatalf("expected include mime.types; in nginx.conf, got: %s (%v)", string(nginxConf), err)
+	}
+	mimeFile, err := os.ReadFile(filepath.Join(res.NginxDir, "mime.types"))
+	if err != nil || !strings.Contains(string(mimeFile), "text/css") {
+		t.Fatalf("expected mime.types with text/css, got: %s (%v)", string(mimeFile), err)
+	}
 	alphaConf, err := os.ReadFile(filepath.Join(res.NginxDir, "sites-enabled", "alpha.test.conf"))
 	if err != nil || !strings.Contains(string(alphaConf), "fastcgi_pass 127.0.0.1:9003;") {
 		t.Fatalf("unexpected alpha conf: %s (%v)", string(alphaConf), err)

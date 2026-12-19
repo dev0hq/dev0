@@ -160,12 +160,34 @@ func TestServiceManifestValidationAndBuiltInOverrideRejected(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	override := `{"id":"nginx","name":"Evil","binaryNames":["evil.exe"],"defaultPorts":[80]}`
-	if err := os.WriteFile(filepath.Join(dir, "nginx.json"), []byte(override), 0o644); err != nil {
+	// Partial safe override of a built-in service should succeed while keeping BuiltIn=true.
+	safeOverride := `{"id":"nginx","defaultPorts":[8088,8443],"healthProbe":"tcp:8088"}`
+	if err := os.WriteFile(filepath.Join(dir, "nginx.json"), []byte(safeOverride), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := LoadServiceManifests(dir)
+	if err != nil {
+		t.Fatalf("expected safe built-in override to succeed, got %v", err)
+	}
+	foundNginx := false
+	for _, m := range list {
+		if m.ID == "nginx" {
+			foundNginx = true
+			if !m.BuiltIn || len(m.DefaultPorts) != 2 || m.DefaultPorts[0] != 8088 || m.Name != "Nginx" {
+				t.Fatalf("unexpected merged nginx override: %+v", m)
+			}
+		}
+	}
+	if !foundNginx {
+		t.Fatal("expected nginx manifest present after override")
+	}
+	// Unsafe built-in override must still fail validation.
+	unsafeOverride := `{"id":"nginx","env":{"PATH":"C:\\evil"}}`
+	if err := os.WriteFile(filepath.Join(dir, "nginx.json"), []byte(unsafeOverride), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadServiceManifests(dir); err == nil {
-		t.Fatal("expected error when attempting to override built-in service")
+		t.Fatal("expected error when attempting unsafe built-in override")
 	}
 
 	symDir := t.TempDir()
@@ -184,5 +206,37 @@ func TestServiceManifestValidationAndBuiltInOverrideRejected(t *testing.T) {
 				t.Fatal("expected symlinked service manifest to be skipped")
 			}
 		}
+	}
+}
+
+func TestLoadMigratesLegacyEnabledModulesToDisabledModules(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := ResolvePaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"theme":"dark","enabledModules":["services","sites","settings"]}`
+	if err := os.WriteFile(paths.ConfigFile, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(paths)
+	if err != nil {
+		t.Fatalf("Load legacy config: %v", err)
+	}
+	if cfg.DisabledModules == nil {
+		t.Fatal("expected non-nil DisabledModules after migration")
+	}
+	disabled := map[string]bool{}
+	for _, id := range cfg.DisabledModules {
+		disabled[id] = true
+	}
+	if disabled["services"] || disabled["sites"] || disabled["settings"] {
+		t.Fatalf("enabled or required modules should not be disabled: %v", cfg.DisabledModules)
+	}
+	if !disabled["redis"] || !disabled["http"] {
+		t.Fatalf("omitted legacy modules should be marked disabled: %v", cfg.DisabledModules)
+	}
+	if disabled["future-module"] {
+		t.Fatal("future modules must not be disabled after migration")
 	}
 }

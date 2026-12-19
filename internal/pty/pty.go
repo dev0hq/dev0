@@ -170,15 +170,6 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 	return res, nil
 }
 
-// History returns recent command executions with capped output copies.
-func (l *LocalShell) History() []ExecResult {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	out := make([]ExecResult, len(l.history))
-	copy(out, l.history)
-	return out
-}
-
 // HistorySummaries returns recent command executions without stored output bodies.
 func (l *LocalShell) HistorySummaries() []ExecResult {
 	l.mu.RLock()

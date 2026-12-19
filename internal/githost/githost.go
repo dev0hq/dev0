@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/netguard"
 	"github.com/dev0hq/dev0/internal/registry"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -225,22 +227,32 @@ func ValidateBaseURL(baseURL string) (string, error) {
 	if u.User != nil {
 		return "", fmt.Errorf("base URL must not embed credentials")
 	}
+	host := strings.TrimSpace(u.Hostname())
+	isLoop := isLoopbackHost(host)
+	if !isLoop {
+		if ip := net.ParseIP(host); ip != nil && netguard.IsDisallowedIP(ip, false) {
+			return "", fmt.Errorf("base URL IP %q is not allowed", host)
+		}
+	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":
 		return trimmed, nil
 	case "http":
-		if isLoopbackHost(u.Hostname()) {
+		if isLoop {
 			return trimmed, nil
 		}
-		return "", fmt.Errorf("base URL must use https:// for non-loopback host %q", u.Hostname())
+		return "", fmt.Errorf("base URL must use https:// for non-loopback host %q", host)
 	default:
 		return "", fmt.Errorf("base URL must use https:// (got scheme %q)", u.Scheme)
 	}
 }
 
 func newProviderClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = netguard.NewDialContext(10*time.Second, 30*time.Second, true)
 	return &http.Client{
-		Timeout: 12 * time.Second,
+		Timeout:   12 * time.Second,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")

@@ -53,7 +53,7 @@ jobs:
 
       - name: Block committed generated artifacts
         run: |
-          tracked=$(git ls-files frontend/dist build/bin)
+          tracked=$(git ls-files frontend/dist build/bin docs/.vitepress/dist)
           if [ -n "$tracked" ]; then
             printf 'Generated build artifacts must not be committed:\n%s\n' "$tracked"
             exit 1

@@ -381,6 +381,7 @@
         if (destroyed) return;
         if (!started) {
           status = 'Stream connection error';
+          connState = 'error';
           onStatus?.('error');
         }
       };

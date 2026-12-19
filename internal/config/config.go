@@ -112,6 +112,7 @@ type Config struct {
 	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
 	SafeModeDefault      bool              `json:"safeModeDefault"`
 	EnabledModules       []string          `json:"enabledModules"`
+	DisabledModules      []string          `json:"disabledModules"`
 	Keybindings          map[string]string `json:"keybindings,omitempty"`
 	Hooks                map[string]string `json:"hooks,omitempty"`
 }
@@ -188,6 +189,7 @@ func Defaults(p Paths) Config {
 		GlobalHotkey:         "",
 		SafeModeDefault:      true,
 		EnabledModules:       slices.Clone(DefaultEnabledModules),
+		DisabledModules:      []string{},
 		Keybindings: map[string]string{
 			"palette": "Ctrl+K",
 			"logs":    "Ctrl+`",
@@ -213,8 +215,25 @@ func Load(p Paths) (Config, error) {
 		}
 		return Config{}, fmt.Errorf("read config %s: %w", p.ConfigFile, err)
 	}
+	var rawKeys map[string]json.RawMessage
+	_ = json.Unmarshal(data, &rawKeys)
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
+	}
+	_, hasDisabled := rawKeys["disabledModules"]
+	_, hasEnabled := rawKeys["enabledModules"]
+	if !hasDisabled && hasEnabled && len(cfg.EnabledModules) > 0 {
+		enabledSet := make(map[string]bool, len(cfg.EnabledModules))
+		for _, id := range cfg.EnabledModules {
+			enabledSet[strings.TrimSpace(strings.ToLower(id))] = true
+		}
+		migrated := make([]string, 0)
+		for _, defID := range DefaultEnabledModules {
+			if defID != "settings" && !enabledSet[defID] {
+				migrated = append(migrated, defID)
+			}
+		}
+		cfg.DisabledModules = migrated
 	}
 	cfg = Normalize(cfg, p)
 	return cfg, nil
@@ -259,8 +278,29 @@ func Normalize(cfg Config, p Paths) Config {
 	default:
 		cfg.BackupSchedule = "off"
 	}
-	if len(cfg.EnabledModules) == 0 {
+	if cfg.DisabledModules != nil {
+		seen := make(map[string]bool, len(cfg.DisabledModules))
+		cleaned := make([]string, 0, len(cfg.DisabledModules))
+		for _, raw := range cfg.DisabledModules {
+			id := strings.TrimSpace(strings.ToLower(raw))
+			if id == "" || id == "settings" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			cleaned = append(cleaned, id)
+		}
+		cfg.DisabledModules = cleaned
+		if len(cfg.EnabledModules) == 0 {
+			cfg.EnabledModules = make([]string, 0, len(DefaultEnabledModules))
+			for _, id := range DefaultEnabledModules {
+				if !seen[id] {
+					cfg.EnabledModules = append(cfg.EnabledModules, id)
+				}
+			}
+		}
+	} else if len(cfg.EnabledModules) == 0 {
 		cfg.EnabledModules = slices.Clone(DefaultEnabledModules)
+		cfg.DisabledModules = []string{}
 	}
 	cfg.GlobalHotkey = strings.TrimSpace(cfg.GlobalHotkey)
 	if len(cfg.GlobalHotkey) > 64 {
@@ -359,6 +399,9 @@ func (c Config) Clone() Config {
 	}
 	if c.EnabledModules != nil {
 		out.EnabledModules = slices.Clone(c.EnabledModules)
+	}
+	if c.DisabledModules != nil {
+		out.DisabledModules = slices.Clone(c.DisabledModules)
 	}
 	if c.CustomEditors != nil {
 		out.CustomEditors = make([]EditorConfig, len(c.CustomEditors))

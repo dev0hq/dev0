@@ -163,7 +163,12 @@
             />
           </div>
         {/if}
-        {#if messages.length === 0}
+        {#if errorMsg && messages.length === 0}
+          <div class="empty-state">
+            <p>Unable to reach Mailpit inbox. Start Mailpit in Services and retry.</p>
+            <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Retry</button>
+          </div>
+        {:else if messages.length === 0}
           <div class="empty-state">
             <p>No captured emails yet. Start Mailpit in Services or send SMTP mail to 127.0.0.1:1025.</p>
             <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Refresh inbox</button>

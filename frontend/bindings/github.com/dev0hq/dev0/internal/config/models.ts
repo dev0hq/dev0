@@ -39,6 +39,7 @@ export class Config {
     "globalHotkey"?: string;
     "safeModeDefault": boolean;
     "enabledModules": string[];
+    "disabledModules": string[];
     "keybindings"?: { [_ in string]?: string };
     "hooks"?: { [_ in string]?: string };
 
@@ -101,6 +102,9 @@ export class Config {
         if (!("enabledModules" in $$source)) {
             this["enabledModules"] = [];
         }
+        if (!("disabledModules" in $$source)) {
+            this["disabledModules"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -113,8 +117,9 @@ export class Config {
         const $$createField13_0 = $$createType2;
         const $$createField14_0 = $$createType4;
         const $$createField25_0 = $$createType0;
-        const $$createField26_0 = $$createType5;
+        const $$createField26_0 = $$createType0;
         const $$createField27_0 = $$createType5;
+        const $$createField28_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField4_0($$parsedSource["wwwRoots"]);
@@ -128,11 +133,14 @@ export class Config {
         if ("enabledModules" in $$parsedSource) {
             $$parsedSource["enabledModules"] = $$createField25_0($$parsedSource["enabledModules"]);
         }
+        if ("disabledModules" in $$parsedSource) {
+            $$parsedSource["disabledModules"] = $$createField26_0($$parsedSource["disabledModules"]);
+        }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField26_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField27_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField27_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField28_0($$parsedSource["hooks"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }

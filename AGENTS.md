@@ -4,12 +4,12 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 
 ## Project Overview
 
-`dev0` is a Windows-first local development workbench built with Go (`1.26.0`), Wails `v3.1.0`, Svelte `5`, and TypeScript. The GUI never runs elevated; `--sync-hosts` and `--trust-ca` in `main.go` handle privileged one-shot operations.
+`dev0` is a Windows-first local development workbench built with Go (`1.26.0`), Wails `v3.1.0`, Svelte `5`, and TypeScript. The GUI never runs elevated; `--sync-hosts` in `main.go` handles privileged hosts file writes, while local CA trust runs non-elevated per-user via `certutil -user`.
 
 ## Directory Map
 
-- `main.go` — Wails v3 bootstrap (`application.New`, `Services: appSvc.Services()`, `AssetFileServerFS`), embedded `frontend/dist`, elevated CLI flags (`--sync-hosts`, `--trust-ca`), and dynamic `--cli` dispatch via `ModuleHost`.
-- `internal/app/` — Slim shell facade (`app.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`, `lifecycle.go`, `hotkeys.go`, `notifications.go`, `single_instance.go`, `streams.go`, `tray.go`, `updater.go`, `windows.go`, plus `arch_test.go`, `module_test.go`, `security_test.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `RuntimeAPI` and `App`). `AppVersion` lives in `internal/app/app.go`.
+- `main.go` — Wails v3 bootstrap (`application.New`, `Services: appSvc.Services()`, `AssetFileServerFS`), embedded `frontend/dist`, elevated CLI flag (`--sync-hosts`), and dynamic `--cli` dispatch via `ModuleHost`.
+- `internal/app/` — Slim shell facade (`app.go`, `shell_api.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`, `lifecycle.go`, `hotkeys.go`, `notifications.go`, `single_instance.go`, `streams.go`, `tray.go`, `updater.go`, `windows.go`, plus `arch_test.go`, `module_test.go`, `security_test.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `ShellAPI` and `RuntimeAPI`). `AppVersion` lives in `internal/app/app.go`.
 - `internal/config/` — `config.json` loading/paths (`ResolvePaths`), `Config.Clone()`, encrypted profile sync (`encrypted.go`), and declarative `ServiceManifest` loader (`services.d/*.json`).
 - `internal/registry/` — Generic thread-safe `Registry[T]` shared by extensible subsystems.
 - `internal/winproc/` — Shared Windows process helpers (`ConfigureHiddenWindow`, `ConfigureHiddenProcessGroup`, `JobObject`, `CappedBuffer`) with non-Windows stubs.
@@ -30,7 +30,7 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - `internal/logs/`, `internal/ports/`, `internal/doctor/`, `internal/editors/`, `internal/importer/`, `internal/mailpit/`, `internal/scaffold/` — Focused single-purpose subsystems.
 - `frontend/src/App.svelte` — Dynamic shell consuming `DISCOVERED_MODULES`, lazy-loading views/modals, and passing `ShellContext`. Contains zero feature-specific imports.
 - `frontend/src/lib/moduleTypes.ts`, `moduleRegistry.ts`, `moduleLoader.ts` — Module contract, pure Node-testable registry helpers, and Vite `import.meta.glob('../modules/*/index.ts')` auto-discovery.
-- `frontend/src/lib/invoke.ts`, `coreApi.ts`, & `fallbackBoot.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection), shell/runtime APIs (`App`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`, and browser-preview fallback boot payload (`FALLBACK_BOOT.version` must track `AppVersion` on releases).
+- `frontend/src/lib/invoke.ts`, `coreApi.ts`, `version.ts`, & `fallbackBoot.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection), shell/runtime APIs (`ShellAPI`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`, single frontend fallback version constant, and browser-preview fallback boot payload.
 - `build/Taskfile.yml`, `build/windows/Taskfile.yml`, & `lefthook.yml` — Taskfile build/packaging shortcuts (`generate:bindings`, `build:frontend`, `build:server`, `package`) and local Git hooks mirroring CI & PR hygiene.
 - `docs/` — Extended docs (`configuration.md`, `architecture.md`).
 - `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts).

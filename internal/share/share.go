@@ -237,8 +237,8 @@ func (m *Manager) removeRecentLocked(site string) {
 }
 
 // Start launches provider against localURL and captures the public HTTPS URL from stdout/stderr.
-func (m *Manager) Start(site, providerName, localURL string) (TunnelInfo, error) {
-	if err := ValidateLocalURL(localURL); err != nil {
+func (m *Manager) Start(site, providerName, localURL string, allowedTLDs ...string) (TunnelInfo, error) {
+	if err := ValidateLocalURL(localURL, allowedTLDs...); err != nil {
 		return TunnelInfo{}, err
 	}
 	spec, ok := providers.Get(providerName)

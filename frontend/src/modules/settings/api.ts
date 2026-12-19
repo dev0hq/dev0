@@ -11,6 +11,8 @@ export const settingsApi = {
       () => wailsProfiles.ExportProfile(),
       () => import('../../lib/fallbackBoot').then((m) => JSON.stringify(m.FALLBACK_BOOT.config, null, 2)),
     ),
+  importProfile: (rawJson: string) =>
+    invoke<Config>('ProfilesAPI', 'ImportProfile', () => wailsProfiles.ImportProfile(rawJson)),
   saveStackProfile: (profile: StackProfile) =>
     invoke<Config>('ProfilesAPI', 'SaveStackProfile', () =>
       wailsProfiles.SaveStackProfile(profile as unknown as wconfig.StackProfile),

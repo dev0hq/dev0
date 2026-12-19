@@ -20,11 +20,10 @@ Prerelease tags containing `-` (e.g., `v1.1.0-rc.1`) are automatically marked as
 
 1. **Choose the next version** (e.g., `v0.1.0` for initial preview, `v1.0.0` for first stable release, `v1.0.1` for fixes).
    - Use `-alpha.1`, `-beta.1`, or `-rc.1` suffixes for prereleases (the workflow automatically marks any `v*-*` tag as a GitHub prerelease).
-2. **Bump version strings** before tagging (CI also injects `internal/app.AppVersion` via `-ldflags -X` and passes `APP_VERSION` / `APP_FILE_VERSION` into `dev0.nsi`):
+2. **Bump version strings** before tagging with `node scripts/bump-version.mjs X.Y.Z` (CI also injects `internal/app.AppVersion` via `-ldflags -X` and passes `APP_VERSION` / `APP_FILE_VERSION` into `dev0.nsi`):
    - `AppVersion` in `internal/app/app.go`
-   - `FALLBACK_BOOT.version` in `frontend/src/lib/fallbackBoot.ts`
-   - Fallback `currentVersion` literals in `frontend/src/lib/coreApi.ts`
-   - Windows exe metadata in `build/windows/info.json`
+   - `FALLBACK_APP_VERSION` in `frontend/src/lib/version.ts` (shared by `coreApi.ts` and `fallbackBoot.ts`)
+   - Windows exe metadata in `build/windows/info.json` and `build/windows/wails.exe.manifest`
    - Default `APP_VERSION` / `APP_FILE_VERSION` defines in `build/windows/installer/dev0.nsi` (for manual local `makensis` runs without `-D` overrides)
 3. **Update [CHANGELOG.md](CHANGELOG.md):** Move entries from `Unreleased` under the new `## [X.Y.Z] - YYYY-MM-DD` section.
 4. **Run local verification:**
@@ -68,7 +67,7 @@ Before announcing a stable release, verify on a clean Windows 10/11 profile:
 - Download both artifacts and confirm `Get-FileHash -Algorithm SHA256` matches `SHA256SUMS.txt`.
 - Run the installer (user-level, no admin prompt); verify Start Menu, Desktop, and Add/Remove Programs entries appear.
 - Launch `dev0` non-elevated, run **Doctor**, start/stop a service, and verify quitting from the tray cleans up managed child processes.
-- Test `--sync-hosts` / `--trust-ca` flows and confirm uninstaller removes binaries, shortcuts, and the `HKCU` Uninstall key cleanly.
+- Test `--sync-hosts` / **Trust CA** flows and confirm uninstaller removes binaries, shortcuts, and the `HKCU` Uninstall key cleanly.
 
 ## Manual Local Release Build
 

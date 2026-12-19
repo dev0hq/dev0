@@ -461,9 +461,10 @@ const metrics = [
           <span class="d0-section-kicker">04 · LEAST-PRIVILEGE BY DEFAULT</span>
           <h2 class="d0-h2">Never runs the GUI as Administrator.</h2>
           <p class="d0-section-sub">
-            Only one-shot helpers (<code>--sync-hosts</code> and <code>--trust-ca</code>) request
-            UAC elevation. Safe Mode blocks destructive SQL and Redis commands out of the box, CSP
-            locks <code>connect-src 'self'</code>, and update checks default to off.
+            Only the one-shot <code>--sync-hosts</code> helper requests UAC elevation (CA trust
+            runs per-user via <code>certutil -user</code>). Safe Mode blocks destructive SQL and
+            Redis commands out of the box, CSP locks <code>connect-src 'self'</code>, and update
+            checks default to off.
           </p>
         </div>
         <div class="d0-cta-links">

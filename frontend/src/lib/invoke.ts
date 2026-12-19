@@ -5,7 +5,7 @@ interface NativeWailsWindow {
 }
 
 /** Reports whether the page is running inside a native Wails v3 WebView rather than a browser preview. */
-export function isDesktop(_binding = 'App'): boolean {
+export function isDesktop(_binding = 'ShellAPI'): boolean {
   if (typeof window === 'undefined') return false;
   const win = window as unknown as NativeWailsWindow;
   return Boolean(

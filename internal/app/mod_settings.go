@@ -152,17 +152,65 @@ func (api *ProfilesAPI) ExportProfile() (string, error) {
 		"config":  deps.Config(),
 	}
 	for k, v := range sections {
-		if k == "dbConns" {
-			payload["connections"] = v
-		} else {
-			payload[k] = v
-		}
+		payload[k] = v
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	return string(data), nil
+}
+
+const maxPlainProfileBytes = 4 << 20 // 4 MiB
+
+func applyProfileBundle(deps Deps, sections map[string]json.RawMessage) (config.Config, error) {
+	// Normalize legacy plain-export key "connections" -> "dbConns".
+	if _, hasDBConns := sections["dbConns"]; !hasDBConns {
+		if legacy, hasLegacy := sections["connections"]; hasLegacy && len(legacy) > 0 {
+			sections["dbConns"] = legacy
+		}
+	}
+	var cfg config.Config
+	if rawCfg, ok := sections["config"]; ok && len(rawCfg) > 0 {
+		if err := json.Unmarshal(rawCfg, &cfg); err != nil {
+			return config.Config{}, fmt.Errorf("invalid bundle config: %w", err)
+		}
+	}
+	current := deps.Config()
+	cfg.LaunchAtStartup = current.LaunchAtStartup
+	cfg.CustomEditors = current.CustomEditors
+	cfg.Hooks = current.Hooks
+	cfg.BackupDir = current.BackupDir
+	cfg.RuntimeDir = current.RuntimeDir
+	saved, err := deps.SaveConfig(cfg)
+	if err != nil {
+		return config.Config{}, err
+	}
+	delete(sections, "config")
+	delete(sections, "version")
+	delete(sections, "connections")
+	if err := deps.Host.ImportProfileSections(sections); err != nil {
+		return config.Config{}, err
+	}
+	return saved, nil
+}
+
+// ImportProfile restores a secret-free JSON profile bundle while preserving local sensitive settings.
+func (api *ProfilesAPI) ImportProfile(rawJSON string) (config.Config, error) {
+	if len(rawJSON) > maxPlainProfileBytes {
+		return config.Config{}, fmt.Errorf("profile exceeds %d MiB limit", maxPlainProfileBytes>>20)
+	}
+	var sections map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(strings.TrimSpace(rawJSON)), &sections); err != nil {
+		return config.Config{}, fmt.Errorf("invalid profile JSON: %w", err)
+	}
+	deps := api.m.state()
+	saved, err := applyProfileBundle(deps, sections)
+	if err != nil {
+		return config.Config{}, err
+	}
+	deps.Log("profile", "ok", "imported profile bundle (preserved local startup, editor, hook, and path settings)")
+	return saved, nil
 }
 
 func (api *ProfilesAPI) ExportEncryptedProfile(passphrase string) (string, error) {
@@ -198,24 +246,8 @@ func (api *ProfilesAPI) ImportEncryptedProfile(blob, passphrase string) (config.
 	if err := json.Unmarshal(plain, &sections); err != nil {
 		return config.Config{}, fmt.Errorf("invalid decrypted bundle: %w", err)
 	}
-	var cfg config.Config
-	if rawCfg, ok := sections["config"]; ok && len(rawCfg) > 0 {
-		if err := json.Unmarshal(rawCfg, &cfg); err != nil {
-			return config.Config{}, fmt.Errorf("invalid bundle config: %w", err)
-		}
-	}
-	current := deps.Config()
-	cfg.LaunchAtStartup = current.LaunchAtStartup
-	cfg.CustomEditors = current.CustomEditors
-	cfg.Hooks = current.Hooks
-	cfg.BackupDir = current.BackupDir
-	cfg.RuntimeDir = current.RuntimeDir
-	saved, err := deps.SaveConfig(cfg)
+	saved, err := applyProfileBundle(deps, sections)
 	if err != nil {
-		return config.Config{}, err
-	}
-	delete(sections, "config")
-	if err := deps.Host.ImportProfileSections(sections); err != nil {
 		return config.Config{}, err
 	}
 	deps.Log("profile", "ok", "imported encrypted profile bundle (preserved local startup, editor, hook, and path settings)")

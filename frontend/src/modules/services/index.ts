@@ -160,6 +160,11 @@ const servicesModule: ModuleSpec = {
       });
     });
     ctx.on('mailpit:refresh', () => refreshMailpit(ctx));
+    ctx.on('shell:refresh', () => {
+      ctx.emit('services:refresh');
+      ctx.emit('watchers:refresh');
+      ctx.emit('mailpit:refresh');
+    });
   },
 };
 

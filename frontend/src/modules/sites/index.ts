@@ -116,6 +116,7 @@ const sitesModule: ModuleSpec = {
   ],
   onBoot: (ctx) => {
     ctx.on('sites:refresh', () => refreshSitesState(ctx));
+    ctx.on('shell:refresh', () => refreshSitesState(ctx));
     ctx.on('config:saved', (payload) => {
       const data = payload as { prev?: Config; next?: Config } | undefined;
       if (data?.next && sitesConfigChanged(data.prev, data.next)) {

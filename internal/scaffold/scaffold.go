@@ -20,6 +20,7 @@ import (
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/fsutil"
+	"github.com/dev0hq/dev0/internal/netguard"
 )
 
 const (
@@ -412,8 +413,11 @@ func writeStaticStub(dir, name string) {
 }
 
 func newWPHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = netguard.NewDialContext(15*time.Second, 30*time.Second, false)
 	return &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:   30 * time.Second,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxWPRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxWPRedirects)
@@ -435,33 +439,36 @@ func downloadWPArchive(client *http.Client, zipURL, sha1URL string) (string, err
 	}
 	var expectedSHA1 string
 	if sha1URL != "" {
-		if sResp, err := client.Get(sha1URL); err == nil {
-			var raw []byte
-			var readErr error
-			statusCode := sResp.StatusCode
-			func() {
-				defer func() { _ = sResp.Body.Close() }()
-				if statusCode == http.StatusOK {
-					raw, readErr = io.ReadAll(io.LimitReader(sResp.Body, 1024))
-					return
-				}
-				_, _ = io.Copy(io.Discard, io.LimitReader(sResp.Body, 4<<10))
-			}()
-			if statusCode == http.StatusOK {
-				if readErr != nil {
-					return "", fmt.Errorf("read wordpress sha1: %w", readErr)
-				}
-				fields := strings.Fields(string(raw))
-				if len(fields) == 0 || len(fields[0]) != 40 {
-					return "", fmt.Errorf("malformed wordpress sha1 checksum")
-				}
-				cand := strings.ToLower(fields[0])
-				if _, derr := hex.DecodeString(cand); derr != nil {
-					return "", fmt.Errorf("invalid wordpress sha1 checksum: %w", derr)
-				}
-				expectedSHA1 = cand
-			}
+		sResp, err := client.Get(sha1URL)
+		if err != nil {
+			return "", fmt.Errorf("fetch wordpress sha1: %w", err)
 		}
+		var raw []byte
+		var readErr error
+		statusCode := sResp.StatusCode
+		func() {
+			defer func() { _ = sResp.Body.Close() }()
+			if statusCode == http.StatusOK {
+				raw, readErr = io.ReadAll(io.LimitReader(sResp.Body, 1024))
+				return
+			}
+			_, _ = io.Copy(io.Discard, io.LimitReader(sResp.Body, 4<<10))
+		}()
+		if statusCode != http.StatusOK {
+			return "", fmt.Errorf("fetch wordpress sha1: HTTP %d", statusCode)
+		}
+		if readErr != nil {
+			return "", fmt.Errorf("read wordpress sha1: %w", readErr)
+		}
+		fields := strings.Fields(string(raw))
+		if len(fields) == 0 || len(fields[0]) != 40 {
+			return "", fmt.Errorf("malformed wordpress sha1 checksum")
+		}
+		cand := strings.ToLower(fields[0])
+		if _, derr := hex.DecodeString(cand); derr != nil {
+			return "", fmt.Errorf("invalid wordpress sha1 checksum: %w", derr)
+		}
+		expectedSHA1 = cand
 	}
 
 	resp, err := client.Get(zipURL)

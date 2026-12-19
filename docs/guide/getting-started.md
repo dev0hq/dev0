@@ -63,7 +63,7 @@ The production executable is written to `build\bin\dev0.exe`.
 2. **Run Doctor.** Click **Doctor** in the titlebar (or press `Ctrl+K` → **Run dev0 doctor diagnostics**) to verify runtimes, ports, and paths.
 3. **Start your stack.** Open **Services**. Existing runtimes from Laragon, Scoop, Chocolatey, or `PATH` are detected automatically; missing runtimes can be downloaded as SHA-256 verified portable archives.
 4. **Confirm project roots.** Open **Settings** and verify `wwwRoots` (defaults to `%UserProfile%\www`). Folders appear under **Sites** as `<folder>.test`.
-5. **Sync hosts and TLS when needed.** Use the hosts/CA actions in **Sites** to approve one-shot UAC elevation for `--sync-hosts` or `--trust-ca`.
+5. **Sync hosts and TLS when needed.** Use **Sync hosts** in **Sites** for one-shot UAC elevation (`--sync-hosts`) and **Trust CA** to add the local `.test` Root CA to your current user's certificate store.
 
 ## Core Keyboard Shortcuts
 

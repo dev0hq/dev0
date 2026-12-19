@@ -135,9 +135,36 @@ func (h *ModuleHost) enabledSet(enabled []string) map[string]bool {
 	return set
 }
 
+func (h *ModuleHost) enabledSetForConfig(cfg config.Config) map[string]bool {
+	if cfg.DisabledModules != nil {
+		disabled := make(map[string]bool, len(cfg.DisabledModules))
+		for _, raw := range cfg.DisabledModules {
+			if id := strings.TrimSpace(strings.ToLower(raw)); id != "" {
+				disabled[id] = true
+			}
+		}
+		set := make(map[string]bool)
+		for _, man := range h.Manifests() {
+			if man.Required || (man.DefaultEnabled && !disabled[man.ID]) {
+				set[man.ID] = true
+			}
+		}
+		return set
+	}
+	return h.enabledSet(cfg.EnabledModules)
+}
+
+// InitEnabledConfig runs module-scoped migrations and Init according to cfg (preferring DisabledModules opt-out).
+func (h *ModuleHost) InitEnabledConfig(cfg config.Config) error {
+	return h.initSet(h.enabledSetForConfig(cfg))
+}
+
 // InitEnabled runs module-scoped migrations and Init only for enabled/required modules.
 func (h *ModuleHost) InitEnabled(enabled []string) error {
-	want := h.enabledSet(enabled)
+	return h.initSet(h.enabledSet(enabled))
+}
+
+func (h *ModuleHost) initSet(want map[string]bool) error {
 	h.mu.RLock()
 	ids := append([]string(nil), h.order...)
 	deps := h.deps
@@ -238,9 +265,17 @@ func (h *ModuleHost) StartEnabled(ctx context.Context) {
 	}
 }
 
+// ReconcileConfig dynamically enables/disables modules using cfg (preferring DisabledModules opt-out).
+func (h *ModuleHost) ReconcileConfig(cfg config.Config) error {
+	return h.reconcileSet(h.enabledSetForConfig(cfg))
+}
+
 // Reconcile dynamically enables newly toggled-on modules and closes newly disabled non-required modules.
 func (h *ModuleHost) Reconcile(enabled []string) error {
-	want := h.enabledSet(enabled)
+	return h.reconcileSet(h.enabledSet(enabled))
+}
+
+func (h *ModuleHost) reconcileSet(want map[string]bool) error {
 	h.mu.RLock()
 	ids := append([]string(nil), h.order...)
 	deps := h.deps
