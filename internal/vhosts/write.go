@@ -30,11 +30,43 @@ events {
     worker_connections 1024;
 }
 http {
+    include mime.types;
     default_type application/octet-stream;
     sendfile on;
     keepalive_timeout 65;
     server_names_hash_bucket_size 64;
     include sites-enabled/*.conf;
+}
+`
+
+const defaultMimeTypes = `types {
+    text/html                             html htm shtml;
+    text/css                              css;
+    text/xml                              xml;
+    text/plain                            txt;
+    text/javascript                       js mjs;
+    application/javascript                js;
+    application/json                      json;
+    application/xml                       xml;
+    application/pdf                       pdf;
+    application/wasm                      wasm;
+    application/zip                       zip;
+    application/octet-stream              bin exe dll;
+    image/gif                             gif;
+    image/jpeg                            jpeg jpg;
+    image/png                             png;
+    image/svg+xml                         svg svgz;
+    image/webp                            webp;
+    image/avif                            avif;
+    image/x-icon                          ico;
+    font/woff                             woff;
+    font/woff2                            woff2;
+    font/ttf                              ttf;
+    font/otf                              otf;
+    audio/mpeg                            mp3;
+    audio/ogg                             ogg;
+    video/mp4                             mp4;
+    video/webm                            webm;
 }
 `
 
@@ -51,6 +83,12 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 	sitesDir := filepath.Join(nginxDir, "sites-enabled")
 	if err := os.MkdirAll(sitesDir, 0o755); err != nil {
 		return VhostSyncResult{}, fmt.Errorf("create nginx sites-enabled: %w", err)
+	}
+	mimeTypesFile := filepath.Join(nginxDir, "mime.types")
+	if _, err := os.Stat(mimeTypesFile); os.IsNotExist(err) {
+		if err := fsutil.WriteAtomicTemp(nginxDir, "mime.types.tmp-*", mimeTypesFile, []byte(defaultMimeTypes), 0o644); err != nil {
+			return VhostSyncResult{}, err
+		}
 	}
 	rootConf := filepath.Join(nginxDir, "nginx.conf")
 	if _, err := os.Stat(rootConf); os.IsNotExist(err) {

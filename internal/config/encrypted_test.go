@@ -30,7 +30,7 @@ func TestEncryptDecryptProfile(t *testing.T) {
 	}
 }
 
-func TestDecryptProfileSupportsLegacySixCharPassphrase(t *testing.T) {
+func TestDecryptProfileEnforcesMinPassphraseLen(t *testing.T) {
 	plain := []byte(`{"theme":"light"}`)
 	pass := "123456"
 	salt := make([]byte, scryptSaltLen)
@@ -59,12 +59,11 @@ func TestDecryptProfileSupportsLegacySixCharPassphrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecryptProfile(blob, pass)
-	if err != nil || string(got) != string(plain) {
-		t.Fatalf("legacy 6-char decrypt failed: %q (%v)", string(got), err)
+	if _, err := DecryptProfile(blob, pass); err == nil {
+		t.Fatal("expected DecryptProfile to reject passphrase shorter than 12 chars")
 	}
-	if _, err := DecryptProfile(blob, "12345"); err == nil {
-		t.Fatal("expected DecryptProfile to reject passphrase shorter than 6 chars")
+	if _, err := DecryptProfile(blob, "short11char"); err == nil {
+		t.Fatal("expected DecryptProfile to reject 11-char passphrase")
 	}
 }
 

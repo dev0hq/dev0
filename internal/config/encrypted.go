@@ -21,7 +21,7 @@ type encryptedEnvelope struct {
 
 const (
 	minEncryptPassphraseLen = 12
-	minDecryptPassphraseLen = 6
+	minDecryptPassphraseLen = minEncryptPassphraseLen
 	maxEncryptedBlobBytes   = 4 << 20 // 4 MiB
 	scryptSaltLen           = 16
 	expectedGCMNonceLen     = 12

@@ -57,19 +57,15 @@ func defaultWindowsHostsPath() string {
 	return filepath.Join(windowsSystemDir(), "System32", "drivers", "etc", "hosts")
 }
 
-// RunElevatedHelper invokes the current dev0.exe with a single-purpose elevated flag
-// (--sync-hosts or --trust-ca) via UAC runas prompt so the main GUI never runs as admin,
-// and waits for completion before returning its exit status.
+// RunElevatedHelper invokes the current dev0.exe with the single-purpose --sync-hosts flag
+// via UAC runas prompt so the main GUI never runs as admin, and waits for completion before
+// returning its exit status.
 func RunElevatedHelper(flag, arg string) error {
 	trimmedFlag := strings.TrimSpace(flag)
 	var showCmd int32
 	switch trimmedFlag {
 	case "--sync-hosts":
-		// Only hide non-interactive --sync-hosts.
 		showCmd = windows.SW_HIDE
-	case "--trust-ca":
-		// Interactive --trust-ca displays certutil's modal confirmation dialog.
-		showCmd = windows.SW_SHOWNORMAL
 	default:
 		return fmt.Errorf("unsupported elevated helper flag %q", flag)
 	}

@@ -338,6 +338,12 @@ func ApplyPHPIniPatch(content string, patch PHPIniPatch) (string, error) {
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	extHandled := make(map[string]bool)
 	dirHandled := make(map[string]bool)
+	activeDirs := make(map[string]bool)
+	for _, line := range lines {
+		if m := dirLineRe.FindStringSubmatch(line); m != nil && m[2] == "" {
+			activeDirs[strings.ToLower(m[3])] = true
+		}
+	}
 
 	for i, line := range lines {
 		if m := extLineRe.FindStringSubmatch(line); m != nil {
@@ -359,7 +365,7 @@ func ApplyPHPIniPatch(content string, patch PHPIniPatch) (string, error) {
 				if clean == "" {
 					continue
 				}
-				if m[2] == "" || !dirHandled[key] {
+				if m[2] == "" || (!activeDirs[key] && !dirHandled[key]) {
 					dirHandled[key] = true
 					lines[i] = fmt.Sprintf("%s%s = %s", m[1], key, clean)
 				}

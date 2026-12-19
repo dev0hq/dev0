@@ -238,7 +238,8 @@ func validateHealthProbe(probe string) error {
 }
 
 // LoadServiceManifests merges built-in manifests with custom *.json manifests placed inside
-// servicesDir. Built-in service IDs cannot be overridden and symlink files are skipped.
+// servicesDir. Validated overrides of built-in service IDs are supported (partial JSON overlays
+// the built-in defaults while preserving validation guardrails), and symlink files are skipped.
 func LoadServiceManifests(servicesDir string) ([]ServiceManifest, error) {
 	byID := make(map[string]ServiceManifest)
 	builtInIDs := make(map[string]struct{})
@@ -283,16 +284,24 @@ func LoadServiceManifests(servicesDir string) ([]ServiceManifest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read service manifest %s: %w", name, err)
 		}
+		var peek struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(data, &peek); err != nil {
+			return nil, fmt.Errorf("parse service manifest %s: %w", name, err)
+		}
+		_, isBuiltIn := builtInIDs[peek.ID]
 		var custom ServiceManifest
+		if isBuiltIn {
+			custom = cloneServiceManifest(byID[peek.ID])
+		}
 		if err := json.Unmarshal(data, &custom); err != nil {
 			return nil, fmt.Errorf("parse service manifest %s: %w", name, err)
 		}
-		custom.BuiltIn = false
+		custom.ID = peek.ID
+		custom.BuiltIn = isBuiltIn
 		if err := custom.Validate(); err != nil {
 			return nil, fmt.Errorf("validate service manifest %s: %w", name, err)
-		}
-		if _, isBuiltIn := builtInIDs[custom.ID]; isBuiltIn {
-			return nil, fmt.Errorf("service manifest %s cannot override built-in service %q", name, custom.ID)
 		}
 		if _, exists := byID[custom.ID]; !exists {
 			order = append(order, custom.ID)
@@ -301,6 +310,32 @@ func LoadServiceManifests(servicesDir string) ([]ServiceManifest, error) {
 	}
 
 	return builtSorted(byID, order), nil
+}
+
+func cloneServiceManifest(m ServiceManifest) ServiceManifest {
+	out := m
+	if m.BinaryNames != nil {
+		out.BinaryNames = append([]string(nil), m.BinaryNames...)
+	}
+	if m.DetectGlobs != nil {
+		out.DetectGlobs = append([]string(nil), m.DetectGlobs...)
+	}
+	if m.DefaultPorts != nil {
+		out.DefaultPorts = append([]int(nil), m.DefaultPorts...)
+	}
+	if m.ArgsTemplate != nil {
+		out.ArgsTemplate = append([]string(nil), m.ArgsTemplate...)
+	}
+	if m.LogPaths != nil {
+		out.LogPaths = append([]string(nil), m.LogPaths...)
+	}
+	if m.Env != nil {
+		out.Env = make(map[string]string, len(m.Env))
+		for k, v := range m.Env {
+			out.Env[k] = v
+		}
+	}
+	return out
 }
 
 func builtSorted(byID map[string]ServiceManifest, order []string) []ServiceManifest {

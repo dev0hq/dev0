@@ -118,25 +118,6 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 2 && os.Args[1] == "--trust-ca" {
-		paths, err := config.ResolvePaths("")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "resolve paths: %v\n", err)
-			os.Exit(1)
-		}
-		expectedCA := filepath.Join(paths.CertsDir, "dev0-root-ca.crt")
-		caReal, ok := isWithinDir(paths.CertsDir, os.Args[2])
-		expectedReal, expOK := isWithinDir(paths.CertsDir, expectedCA)
-		if !ok || !expOK || !strings.EqualFold(caReal, expectedReal) {
-			fmt.Fprintf(os.Stderr, "trust ca: refusing untrusted certificate path\n")
-			os.Exit(1)
-		}
-		if err := vhosts.TrustLocalCA(caReal); err != nil {
-			fmt.Fprintf(os.Stderr, "trust ca: %v\n", err)
-			os.Exit(1)
-		}
-		return
-	}
 	if len(os.Args) > 1 && os.Args[1] == "--cli" {
 		appCLI, err := app.New()
 		if err != nil {
@@ -171,7 +152,11 @@ func main() {
 	}
 
 	var appSvc *app.App
-	instanceKey := app.LoadOrCreateInstanceKey()
+	instanceKey, err := app.LoadOrCreateInstanceKey()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to initialize single-instance key: %v\n", err)
+		os.Exit(1)
+	}
 	wailsApp := application.New(application.Options{
 		Name:        "dev0",
 		Description: "Local stack, SSH & database workbench",
@@ -203,12 +188,14 @@ func main() {
 			}
 		},
 		ShouldQuit: func() bool {
-			if app.HasCriticalOps() {
-				if appSvc != nil {
-					appSvc.LogSystem("warn", "closing while a database import or dump is in progress")
-				}
+			if !app.HasCriticalOps() {
+				return true
 			}
-			return true
+			if appSvc != nil {
+				appSvc.LogSystem("warn", "closing requested while a database import or dump is in progress")
+				return appSvc.ConfirmQuitWithCriticalOps()
+			}
+			return false
 		},
 		OnShutdown: func() {
 			if appSvc != nil {
@@ -220,14 +207,13 @@ func main() {
 		},
 		Server: application.ServerOptions{
 			Host: "127.0.0.1",
-			Port: 8080,
+			Port: 18080,
 		},
 		Windows: application.WindowsOptions{
 			DisableQuitOnLastWindowClosed: true,
 		},
 	})
 
-	var err error
 	appSvc, err = app.New()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to initialize dev0: %v\n", err)

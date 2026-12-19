@@ -13,6 +13,8 @@ import (
 
 	xssh "golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
 func (m *Manager) appendKnownHostsLineLocked(line string) error {
@@ -113,12 +115,54 @@ func (m *Manager) TrustHostChallenge(challengeID string) error {
 	return m.appendKnownHostsLineLocked(ch.line)
 }
 
-// TrustHostKey appends an approved OpenSSH known_hosts line atomically after user confirmation.
-func (m *Manager) TrustHostKey(host string, remote net.Addr, pubKey xssh.PublicKey) error {
-	line := knownhosts.Line([]string{knownhosts.Normalize(host)}, pubKey)
+// ReadKnownHosts returns the contents of known_hosts under the manager lock.
+func (m *Manager) ReadKnownHosts() (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	data, err := fsutil.ReadFileCapped(m.knownHostsPath, 2<<20)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// RemoveKnownHostLine removes a single exact entry line from known_hosts under the manager lock.
+func (m *Manager) RemoveKnownHostLine(targetLine string) (string, error) {
+	want := strings.TrimSpace(targetLine)
+	if want == "" {
+		return "", errors.New("known_hosts entry required")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.appendKnownHostsLineLocked(line)
+	data, err := fsutil.ReadFileCapped(m.knownHostsPath, 2<<20)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	kept := make([]string, 0, len(lines))
+	removed := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if !removed && trimmed == want {
+			removed = true
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if !removed {
+		return string(data), errors.New("entry not found in known_hosts")
+	}
+	out := ""
+	if len(kept) > 0 {
+		out = strings.Join(kept, "\n") + "\n"
+	}
+	if err := fsutil.WriteAtomicTemp(filepath.Dir(m.knownHostsPath), "known_hosts-*.tmp", m.knownHostsPath, []byte(out), 0o600); err != nil {
+		return "", err
+	}
+	return out, nil
 }
 
 // TrustKnownHostsLine validates and appends a single known_hosts line previously returned via ErrHostKeyUnknown.

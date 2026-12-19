@@ -161,10 +161,11 @@ func (m *DBModule) ImportProfile(raw json.RawMessage) error {
 		if existing, found, gerr := deps.DB.GetDBConnection(c.ID); gerr == nil && found {
 			c.SecretRef = existing.SecretRef
 		}
-		if err := deps.DB.SaveDBConnection(c); err == nil {
-			db.EvictPool(c.ID)
-			redisx.EvictPool(c.ID)
+		if err := deps.DB.SaveDBConnection(c); err != nil {
+			return fmt.Errorf("import db connection %q: %w", c.Label, err)
 		}
+		db.EvictPool(c.ID)
+		redisx.EvictPool(c.ID)
 	}
 	return nil
 }
@@ -403,11 +404,15 @@ func (api *DBAPI) ImportSQLDump(connID, filePath string) (db.ImportResult, error
 	if err != nil {
 		return db.ImportResult{}, err
 	}
+	cleanPath, err := validateRegularFilePath("SQL dump file", filePath)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
 	c, pw, err := deps.ResolveConn(connID)
 	if err != nil {
 		return db.ImportResult{}, err
 	}
-	res, err := sqlMgr.ImportSQLFile(c, pw, filePath)
+	res, err := sqlMgr.ImportSQLFile(c, pw, cleanPath)
 	if err == nil {
 		msg := fmt.Sprintf("imported %d statements into %s (%d ms)", res.Statements, c.Label, res.DurationMs)
 		deps.Log("db", "ok", msg)
@@ -423,6 +428,8 @@ func (api *DBAPI) ImportSQLText(connID, fileName, sqlText string) (db.ImportResu
 	if len(sqlText) > maxInlineSQLBytes {
 		return db.ImportResult{}, fmt.Errorf("inline SQL exceeds 16 MiB limit; use the file picker to stream large dumps from disk")
 	}
+	done := BeginCriticalOp()
+	defer done()
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
 		return db.ImportResult{}, err

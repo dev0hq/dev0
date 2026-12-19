@@ -64,6 +64,32 @@ func TestParseAndPatchPHPIni(t *testing.T) {
 	}
 }
 
+func TestApplyPHPIniPatchNoDuplicateWhenCommentedAboveActive(t *testing.T) {
+	raw := strings.Join([]string{
+		"[PHP]",
+		";memory_limit = 128M",
+		"memory_limit = 256M",
+	}, "\n")
+	out, err := ApplyPHPIniPatch(raw, PHPIniPatch{
+		Directives: map[string]string{"memory_limit": "512M"},
+	})
+	if err != nil {
+		t.Fatalf("ApplyPHPIniPatch failed: %v", err)
+	}
+	activeCount := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "memory_limit") {
+			activeCount++
+		}
+	}
+	if activeCount != 1 {
+		t.Fatalf("expected exactly 1 active memory_limit line, got %d:\n%s", activeCount, out)
+	}
+	if !strings.Contains(out, ";memory_limit = 128M") || !strings.Contains(out, "memory_limit = 512M") {
+		t.Fatalf("expected commented template preserved and active updated:\n%s", out)
+	}
+}
+
 func TestApplyPHPIniPatchRejectsInjection(t *testing.T) {
 	_, err := ApplyPHPIniPatch("memory_limit = 128M", PHPIniPatch{
 		Directives: map[string]string{"memory_limit": "512M\nextension=evil"},

@@ -97,11 +97,6 @@ func restoreSQLiteVerified(conn store.DBConnection, backupPath string) error {
 	return nil
 }
 
-// RestoreSQLite restores a snapshot file back onto the SQLite connection's filePath (saving a pre-restore copy).
-func RestoreSQLite(conn store.DBConnection, backupPath string) error {
-	return restoreSQLiteVerified(conn, backupPath)
-}
-
 // RestoreSQLiteFromDir restores backupPath only when it resolves inside backupsDir (rejecting symlinks and traversal).
 func RestoreSQLiteFromDir(conn store.DBConnection, backupPath, backupsDir string) error {
 	if strings.ToLower(conn.Engine) != "sqlite" {

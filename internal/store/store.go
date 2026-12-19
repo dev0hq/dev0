@@ -89,6 +89,7 @@ func (d *DB) migrate() error {
 				value TEXT NOT NULL,
 				updated_at TEXT NOT NULL
 			);
+			-- Reserved for manual site registration (planned for v1.1).
 			CREATE TABLE IF NOT EXISTS sites (
 				id TEXT PRIMARY KEY,
 				domain TEXT NOT NULL UNIQUE,

@@ -206,6 +206,13 @@ func TestManagerRecordsPublicURLOnlyOnce(t *testing.T) {
 	if _, err := m.Start("once.test", name, "http://127.0.0.1:8080"); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	if _, err := m.Start("app.local", name, "http://app.local"); err == nil {
+		t.Fatal("expected custom TLD rejected without allowedTLDs")
+	}
+	if _, err := m.Start("app.local", name, "http://app.local", "local"); err != nil {
+		t.Fatalf("expected custom TLD accepted with allowedTLDs: %v", err)
+	}
+	_ = m.Stop("app.local")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		for _, ti := range m.List() {

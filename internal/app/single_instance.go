@@ -3,6 +3,8 @@ package app
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -13,22 +15,35 @@ import (
 
 const singleInstanceKeySecret = "single_instance_key"
 
+func isAllZeroKey(k [32]byte) bool {
+	var b byte
+	for _, v := range k {
+		b |= v
+	}
+	return b == 0
+}
+
 // LoadOrCreateInstanceKey retrieves or creates a 32-byte AES-256-GCM key in Windows Credential
 // Manager so Wails v3 SingleInstance IPC payloads are encrypted per installation.
-func LoadOrCreateInstanceKey() [32]byte {
+// It never returns an all-zero key.
+func LoadOrCreateInstanceKey() ([32]byte, error) {
 	var key [32]byte
 	secrets := store.NewKeyringStore("dev0")
 	if encoded, err := secrets.Get(singleInstanceKeySecret); err == nil && encoded != "" {
 		if raw, derr := base64.StdEncoding.DecodeString(encoded); derr == nil && len(raw) == len(key) {
 			copy(key[:], raw)
-			return key
+			if !isAllZeroKey(key) {
+				return key, nil
+			}
 		}
 	}
 	if _, err := rand.Read(key[:]); err != nil {
-		return key
+		return [32]byte{}, fmt.Errorf("generate single-instance key: %w", err)
 	}
-	_ = secrets.Set(singleInstanceKeySecret, base64.StdEncoding.EncodeToString(key[:]))
-	return key
+	if err := secrets.Set(singleInstanceKeySecret, base64.StdEncoding.EncodeToString(key[:])); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not persist single-instance key in Credential Manager: %v\n", err)
+	}
+	return key, nil
 }
 
 // HandleSecondInstance restores the main window and forwards any validated CLI arguments or paths.

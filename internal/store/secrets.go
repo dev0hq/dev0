@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
@@ -49,6 +50,11 @@ func (k *KeyringStore) Delete(key string) error {
 	return keyring.Delete(k.service, key)
 }
 
+// IsSecretNotFound reports whether err indicates a missing entry rather than a keyring failure.
+func IsSecretNotFound(err error) bool {
+	return errors.Is(err, keyring.ErrNotFound) || errors.Is(err, os.ErrNotExist)
+}
+
 // NewSecretRef generates an opaque non-secret reference ID suitable for storing in SQLite.
 func NewSecretRef(prefix string) (string, error) {
 	buf := make([]byte, 12)
@@ -72,10 +78,11 @@ var (
 	urlAuthRe  = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+):([^/\s@]+)@`)
 	authHdrRe  = regexp.MustCompile(`(?i)(\bAuthorization["']?\s*:\s*["']?(?:Bearer|Basic)\s+)[^\r\n"',;]+`)
 	privTokRe  = regexp.MustCompile(`(?i)(\bPRIVATE-TOKEN["']?\s*:\s*["']?)[^\r\n"',;]+`)
+	xAPIKeyRe  = regexp.MustCompile(`(?i)(\bX-Api-Key["']?\s*:\s*["']?)[^\r\n"',;]+`)
 	cookieRe   = regexp.MustCompile(`(?i)(\bCookie["']?\s*:\s*)[^\r\n"']+`)
-	jsonKVRe   = regexp.MustCompile(`(?i)("(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|authorization|private-token|cookie)"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	quotedKVRe = regexp.MustCompile(`(?i)(\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
-	plainKVRe  = regexp.MustCompile(`(?i)(\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret)\s*[:=]\s*)[^\s,;'"&]+`)
+	jsonKVRe   = regexp.MustCompile(`(?i)("(?:[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key)|db_pass|private[_-]?key|authorization|private-token|cookie)"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	quotedKVRe = regexp.MustCompile(`(?i)(\b[a-z0-9_-]*(?:password|passwd|db_pass|secret|token|api[_-]?key)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
+	plainKVRe  = regexp.MustCompile(`(?i)(\b[a-z0-9_-]*(?:password|passwd|db_pass|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;'"&]+`)
 )
 
 var secretRules = []redactRule{
@@ -86,6 +93,7 @@ var secretRules = []redactRule{
 	{re: regexp.MustCompile(`glrt-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`gloas-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: func(string) string { return "[REDACTED]" }},
+	{re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), repl: func(string) string { return "[REDACTED]" }},
 }
 
 func eqFoldByte(b, lower byte) bool {
@@ -127,6 +135,10 @@ func hasSensitiveKeywordCI(s string, hasColon bool) bool {
 			b += 'a' - 'A'
 		}
 		switch b {
+		case 'd':
+			if matchFoldAt(s, i, "db_pass") {
+				return true
+			}
 		case 'p':
 			if matchFoldAt(s, i, "passw") {
 				return true
@@ -184,8 +196,11 @@ func mayContainSecret(s string) bool {
 		return false
 	}
 	var hasColon, hasEq, hasAt, hasDash, hasUnder, hasFoldUnicode bool
+	var dotCount int
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
+		case '.':
+			dotCount++
 		case ':':
 			hasColon = true
 		case '=':
@@ -236,6 +251,9 @@ func mayContainSecret(s string) bool {
 			return true
 		}
 	}
+	if dotCount >= 2 && strings.Contains(s, "eyJ") {
+		return true
+	}
 	if hasColon && hasAt && strings.Contains(s, "://") {
 		return true
 	}
@@ -261,6 +279,7 @@ func Redact(input string) string {
 	out = jsonKVRe.ReplaceAllString(out, `${1}"[REDACTED]"`)
 	out = authHdrRe.ReplaceAllString(out, "${1}[REDACTED]")
 	out = privTokRe.ReplaceAllString(out, "${1}[REDACTED]")
+	out = xAPIKeyRe.ReplaceAllString(out, "${1}[REDACTED]")
 	out = cookieRe.ReplaceAllString(out, "${1}[REDACTED]")
 	out = quotedKVRe.ReplaceAllString(out, "${1}[REDACTED]")
 	out = plainKVRe.ReplaceAllString(out, "${1}[REDACTED]")
