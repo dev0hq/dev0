@@ -4,7 +4,9 @@
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
-  import { backend } from '../lib/backend';
+  import { runtimeApi } from '../lib/coreApi';
+  import { cachedFetch, invalidateCache } from '../lib/ttlCache';
+  import { servicesApi } from '../modules/services/api';
   import type { PHPIniSettings, PHPVersion, PortOwner, ServiceStatus } from '../lib/types';
 
   interface Props {
@@ -12,30 +14,52 @@
     bindAddress: string;
     tld: string;
     safeMode: boolean;
+    activePhp?: string;
     mailpitUnread: number;
+    onOpenMailpit: () => void;
     onUpdate: (next: ServiceStatus[]) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  let { services, bindAddress, tld, safeMode, mailpitUnread, onUpdate, onLog }: Props = $props();
+  let {
+    services,
+    bindAddress,
+    tld,
+    safeMode,
+    activePhp = '',
+    mailpitUnread,
+    onOpenMailpit,
+    onUpdate,
+    onLog,
+  }: Props = $props();
+
   let busy = $state('');
+  let initialLoading = $state(false);
   let portEditId = $state('');
   let portEditVal = $state('');
-  let portOwners = $state<Record<number, PortOwner>>({});
+  let portOwners = $state.raw<Record<number, PortOwner>>({});
   let killTarget = $state<{ svcName: string; owner: PortOwner } | null>(null);
+  let confirmStopAll = $state(false);
 
-  let phpVersions = $state<PHPVersion[]>([]);
+  let phpVersions = $state.raw<PHPVersion[]>([]);
   let showPHPPanel = $state(false);
   let selectedPHPDir = $state('');
-  let iniState = $state<PHPIniSettings | null>(null);
-  let extDraft = $state<Record<string, boolean>>({});
-  let dirDraft = $state<Record<string, string>>({});
+  let pendingPHPDir = $state<string | null>(null);
+  let iniState = $state.raw<PHPIniSettings | null>(null);
+  let iniLoading = $state(false);
+  let iniError = $state('');
+  let iniSeq = 0;
+  let extDraft = $state.raw<Record<string, boolean>>({});
+  let dirDraft = $state.raw<Record<string, string>>({});
+  let savedExtSnapshot = $state.raw<Record<string, boolean>>({});
+  let savedDirSnapshot = $state.raw<Record<string, string>>({});
 
   let installSvc = $state<ServiceStatus | null>(null);
   let installURL = $state('');
   let installSHA = $state('');
   let installPage = $state('');
   let installBusy = $state(false);
+  let installPhase = $state<'resolve' | 'install' | ''>('');
   let installSeq = 0;
 
   interface ActOpts {
@@ -44,10 +68,28 @@
     refreshPHP?: boolean;
   }
 
-  const runningCount = $derived(services.filter((s) => s.status === 'running').length);
+  const runningServices = $derived(services.filter((s) => s.status === 'running'));
+  const runningCount = $derived(runningServices.length);
   const conflictCount = $derived(services.filter((s) => s.status === 'conflict').length);
+  const installedServices = $derived(services.filter((s) => s.status !== 'missing' && s.binaryPath !== ''));
   const detectedCount = $derived(services.filter((s) => s.binaryPath !== '').length);
+  const allInstalledRunning = $derived(
+    installedServices.length > 0 && installedServices.every((s) => s.status === 'running'),
+  );
   const hasApache = $derived(services.some((s) => s.id === 'apache'));
+
+  const iniDirtyCount = $derived.by(() => {
+    if (!iniState) return 0;
+    let count = 0;
+    for (const key of Object.keys(extDraft)) {
+      if (Boolean(extDraft[key]) !== Boolean(savedExtSnapshot[key])) count++;
+    }
+    for (const key of Object.keys(dirDraft)) {
+      if ((dirDraft[key] ?? '') !== (savedDirSnapshot[key] ?? '')) count++;
+    }
+    return count;
+  });
+  const iniDirty = $derived(iniDirtyCount > 0);
 
   function isValidHTTPSURL(raw: string): boolean {
     try {
@@ -61,27 +103,44 @@
   const installURLValid = $derived(isValidHTTPSURL(installURL));
   const installSHAValid = $derived(/^[0-9a-fA-F]{64}$/.test(installSHA.trim()));
 
-  async function refreshPortOwners() {
+  async function refreshPortOwners(force = false) {
     try {
-      portOwners = await backend.inspectServicePorts();
-    } catch {
+      portOwners = await cachedFetch('services:ports', 30_000, () => runtimeApi.inspectServicePorts(), force);
+    } catch (err) {
       portOwners = {};
+      onLog('ports', 'warn', `Failed to inspect service ports: ${String(err)}`);
     }
   }
 
-  async function refreshPHPVersions() {
+  async function refreshPHPVersions(force = false) {
     try {
-      phpVersions = await backend.listPHPVersions();
+      phpVersions = await cachedFetch('meta:phpVersions', 30_000, () => runtimeApi.listPHPVersions(), force);
       if (!selectedPHPDir && phpVersions.length > 0) {
         selectedPHPDir = (phpVersions.find((v) => v.iniPath) ?? phpVersions[0]).dir;
+      } else if (selectedPHPDir && !phpVersions.some((v) => v.dir === selectedPHPDir)) {
+        selectedPHPDir = phpVersions.length > 0 ? (phpVersions.find((v) => v.iniPath) ?? phpVersions[0]).dir : '';
+        iniSeq++;
+        iniState = null;
+        extDraft = {};
+        dirDraft = {};
+        savedExtSnapshot = {};
+        savedDirSnapshot = {};
+        iniError = '';
+        iniLoading = false;
       }
-    } catch {
+    } catch (err) {
       phpVersions = [];
+      onLog('php', 'warn', `Failed to list PHP versions: ${String(err)}`);
     }
   }
 
-  async function refreshExtras() {
-    await Promise.all([refreshPortOwners(), refreshPHPVersions()]);
+  async function refreshExtras(force = false) {
+    if (services.length === 0) initialLoading = true;
+    try {
+      await Promise.all([refreshPortOwners(force), refreshPHPVersions(force)]);
+    } finally {
+      initialLoading = false;
+    }
   }
 
   function applySingleService(updated: ServiceStatus) {
@@ -89,21 +148,35 @@
     onUpdate(exists ? services.map((s) => (s.id === updated.id ? updated : s)) : [...services, updated]);
   }
 
+  function resetIniDrafts() {
+    iniState = null;
+    extDraft = {};
+    dirDraft = {};
+    savedExtSnapshot = {};
+    savedDirSnapshot = {};
+  }
+
   async function loadIni(dir: string) {
+    const seq = ++iniSeq;
     selectedPHPDir = dir;
+    iniError = '';
+    resetIniDrafts();
+
     const chosen = phpVersions.find((v) => v.dir === dir);
     const path = chosen?.iniPath ?? '';
     if (!path) {
-      iniState = null;
+      iniLoading = false;
       return;
     }
+
+    iniLoading = true;
     try {
-      const parsed = await backend.readPHPIni(path);
+      const parsed = await runtimeApi.readPHPIni(path);
+      if (seq !== iniSeq) return;
       iniState = parsed;
       const ex: Record<string, boolean> = {};
       for (const e of parsed.extensions) ex[e.name] = e.enabled;
-      extDraft = ex;
-      dirDraft = {
+      const dirs: Record<string, string> = {
         memory_limit: parsed.directives.memory_limit ?? '',
         upload_max_filesize: parsed.directives.upload_max_filesize ?? '',
         post_max_size: parsed.directives.post_max_size ?? '',
@@ -111,23 +184,56 @@
         display_errors: parsed.directives.display_errors ?? '',
         'date.timezone': parsed.directives['date.timezone'] ?? '',
       };
+      extDraft = { ...ex };
+      dirDraft = { ...dirs };
+      savedExtSnapshot = { ...ex };
+      savedDirSnapshot = { ...dirs };
     } catch (err) {
+      if (seq !== iniSeq) return;
+      resetIniDrafts();
+      iniError = String(err);
       onLog('php', 'err', String(err));
+    } finally {
+      if (seq === iniSeq) iniLoading = false;
     }
   }
 
-  async function saveIni() {
+  function requestSelectPHPDir(dir: string) {
+    if (dir === selectedPHPDir) return;
+    if (iniDirty) {
+      pendingPHPDir = dir;
+      return;
+    }
+    void loadIni(dir);
+  }
+
+  async function saveIni(restartPHP = false) {
+    if (iniLoading || !iniState) return;
     const iniPath = phpVersions.find((v) => v.dir === selectedPHPDir)?.iniPath ?? '';
-    if (!iniPath) return;
-    busy = 'php-ini';
+    if (!iniPath || iniState.iniPath !== iniPath) return;
+    const targetDir = selectedPHPDir;
+    busy = restartPHP ? 'php-ini-restart' : 'php-ini';
+    iniError = '';
     try {
-      const bak = await backend.writePHPIni(iniPath, {
+      const bak = await runtimeApi.writePHPIni(iniPath, {
         extensions: extDraft,
         directives: dirDraft,
       });
       onLog('php', 'ok', bak ? `Saved php.ini (backup created)` : 'Saved php.ini');
-      await loadIni(selectedPHPDir);
+      await loadIni(targetDir);
+      if (restartPHP) {
+        const phpSvc = services.find((s) => s.id === 'php' || s.id === 'php-cgi' || s.id.startsWith('php-'));
+        if (phpSvc && phpSvc.status === 'running') {
+          const restarted = await servicesApi.restartService(phpSvc.id);
+          invalidateCache('services:ports');
+          applySingleService(restarted);
+          onLog('php', 'ok', `Restarted ${phpSvc.name}`);
+        } else {
+          onLog('php', 'info', 'Saved php.ini (no running PHP service to restart)');
+        }
+      }
     } catch (err) {
+      iniError = String(err);
       onLog('php', 'err', String(err));
     } finally {
       busy = '';
@@ -136,69 +242,77 @@
 
   async function switchGlobalPHP(ver: string) {
     await act('php-switch', async () => {
-      const updated = await backend.setActivePHP(ver);
+      const updated = await runtimeApi.setActivePHP(ver);
       onUpdate(updated);
       onLog('php', 'ok', `Active PHP set to ${ver}`);
       return updated;
     });
   }
 
-  async function act(label: string, fn: () => Promise<unknown>, opts: ActOpts = {}) {
+  async function act(label: string, fn: () => Promise<unknown>, opts: ActOpts = {}): Promise<boolean> {
     busy = label;
     try {
       const res = await fn();
+      invalidateCache('services:ports');
       if (opts.refreshServices) {
-        onUpdate(await backend.listServices());
+        onUpdate(await servicesApi.listServices());
       }
       const hasConflict =
         (Array.isArray(res) && res.some((s) => (s as ServiceStatus)?.status === 'conflict')) ||
         Boolean(res && typeof res === 'object' && 'status' in res && (res as ServiceStatus).status === 'conflict');
       if (opts.refreshPorts || hasConflict) {
-        await refreshPortOwners();
+        await refreshPortOwners(true);
       }
       if (opts.refreshPHP) {
-        await refreshPHPVersions();
+        await refreshPHPVersions(true);
       }
+      return true;
     } catch (err) {
       onLog('services', 'err', String(err));
+      return false;
     } finally {
       busy = '';
     }
   }
 
-  async function savePort(id: string) {
+  async function savePort(id: string): Promise<boolean> {
     const port = Number(portEditVal);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       onLog('services', 'warn', 'Enter a valid TCP port between 1 and 65535');
-      return;
+      return false;
     }
-    await act(
+    const ok = await act(
       `port-${id}`,
       async () => {
-        const next = await backend.setServicePort(id, port);
+        const next = await servicesApi.setServicePort(id, port);
         onUpdate(next);
         return next;
       },
-      { refreshPorts: true }
+      { refreshPorts: true },
     );
-    portEditId = '';
+    if (ok) {
+      portEditId = '';
+    }
+    return ok;
   }
 
   async function assignFreePort(svc: ServiceStatus) {
     await act(
       `free-${svc.id}`,
       async () => {
-        const free = await backend.assignFreeServicePort(svc.id, svc.activePort || svc.ports[0] || 8080);
+        const free = await runtimeApi.assignFreeServicePort(svc.id, svc.activePort || svc.ports[0] || 8080);
         onLog('ports', 'ok', `Moved ${svc.name} to free port ${free}`);
       },
-      { refreshServices: true, refreshPorts: true }
+      { refreshServices: true, refreshPorts: true },
     );
   }
 
   function closeInstall() {
+    if (installBusy) return;
     installSeq++;
     installSvc = null;
     installBusy = false;
+    installPhase = '';
   }
 
   async function openInstall(svc: ServiceStatus) {
@@ -208,8 +322,9 @@
     installSHA = '';
     installPage = '';
     installBusy = false;
+    installPhase = '';
     try {
-      const pages = await backend.officialDownloadPages();
+      const pages = await runtimeApi.officialDownloadPages();
       if (seq !== installSeq || installSvc?.id !== svc.id) return;
       installPage = pages[svc.id] ?? '';
     } catch {
@@ -219,12 +334,13 @@
   }
 
   async function resolveLatest() {
-    if (!installSvc) return;
+    if (!installSvc || installBusy) return;
     const seq = ++installSeq;
     const svcId = installSvc.id;
     installBusy = true;
+    installPhase = 'resolve';
     try {
-      const asset = await backend.resolveLatestRuntime(svcId);
+      const asset = await runtimeApi.resolveLatestRuntime(svcId);
       if (seq !== installSeq || installSvc?.id !== svcId) return;
       installURL = asset.url;
       installSHA = asset.sha256;
@@ -234,29 +350,50 @@
       if (seq !== installSeq || installSvc?.id !== svcId) return;
       onLog('installer', 'warn', String(err));
     } finally {
-      if (seq === installSeq) installBusy = false;
+      if (seq === installSeq) {
+        installBusy = false;
+        installPhase = '';
+      }
     }
   }
 
   async function runInstall() {
-    if (!installSvc || !installURLValid || !installSHAValid) return;
+    if (!installSvc || installBusy || !installURLValid || !installSHAValid) return;
     const seq = ++installSeq;
     const svcId = installSvc.id;
     const url = installURL.trim();
     const sha = installSHA.trim();
     installBusy = true;
+    installPhase = 'install';
     try {
-      const next = await backend.installServiceRuntime(svcId, url, sha);
+      const next = await runtimeApi.installServiceRuntime(svcId, url, sha);
       if (seq !== installSeq || installSvc?.id !== svcId) return;
+      invalidateCache('services:ports');
+      invalidateCache('meta:phpVersions');
       onUpdate(next);
       installSvc = null;
-      await refreshExtras();
+      await refreshExtras(true);
     } catch (err) {
       if (seq !== installSeq || installSvc?.id !== svcId) return;
       onLog('installer', 'err', String(err));
     } finally {
-      if (seq === installSeq) installBusy = false;
+      if (seq === installSeq) {
+        installBusy = false;
+        installPhase = '';
+      }
     }
+  }
+
+  function scanInstalled() {
+    void act(
+      'scan',
+      async () => {
+        const next = await servicesApi.scanRuntimes();
+        onUpdate(next);
+        return next;
+      },
+      { refreshPorts: true, refreshPHP: true },
+    );
   }
 
   function badgeClass(status: string): string {
@@ -274,21 +411,18 @@
     }
   }
 
-  onMount(refreshExtras);
+  onMount(() => {
+    void refreshExtras(false);
+  });
 </script>
 
-<svelte:window
-  onclick={handleWindowClick}
-  onkeydown={(e) => {
-    if (e.key === 'Escape' && installSvc && !killTarget) closeInstall();
-  }}
-/>
+<svelte:window onclick={handleWindowClick} />
 
 <div class="page-head">
   <div>
     <h1>Services</h1>
     <p class="page-sub">
-      Manifest-driven local daemons bound to {bindAddress} inside a Windows Job Object.
+      Manifest-driven local daemons bound to {bindAddress}. Stops with dev0 · .{tld} · Safe {safeMode ? 'ON' : 'OFF'}.
     </p>
   </div>
   <div class="actions">
@@ -297,7 +431,7 @@
       type="button"
       onclick={async () => {
         showPHPPanel = !showPHPPanel;
-        if (showPHPPanel && selectedPHPDir && !iniState) {
+        if (showPHPPanel && selectedPHPDir && !iniState && !iniLoading) {
           await loadIni(selectedPHPDir);
         }
       }}
@@ -313,53 +447,34 @@
           act(
             'apache',
             async () => {
-              const next = await backend.installApachePreset(8080);
+              const next = await runtimeApi.installApachePreset(8080);
               onUpdate(next);
               return next;
             },
-            { refreshPorts: true }
+            { refreshPorts: true },
           )}
       >
         Add Apache
       </button>
     {/if}
-    <button
-      class="btn"
-      type="button"
-      disabled={busy !== ''}
-      onclick={() =>
-        act(
-          'scan',
-          async () => {
-            const next = await backend.scanRuntimes();
-            onUpdate(next);
-            return next;
-          },
-          { refreshPorts: true, refreshPHP: true }
-        )}
-    >
-      Scan installed
+    <button class="btn" type="button" disabled={busy !== ''} onclick={scanInstalled}>
+      {busy === 'scan' ? 'Scanning…' : 'Scan installed'}
     </button>
     <button
       class="btn"
       type="button"
-      disabled={busy !== ''}
-      onclick={() =>
-        act('stop-all', async () => {
-          const next = await backend.stopAllServices();
-          onUpdate(next);
-          return next;
-        })}
+      disabled={busy !== '' || runningCount === 0}
+      onclick={() => (confirmStopAll = true)}
     >
       Stop all
     </button>
     <button
       class="btn btn-primary"
       type="button"
-      disabled={busy !== ''}
+      disabled={busy !== '' || installedServices.length === 0 || allInstalledRunning}
       onclick={() =>
         act('start-all', async () => {
-          const next = await backend.startAllServices();
+          const next = await servicesApi.startAllServices();
           onUpdate(next);
           return next;
         })}
@@ -373,8 +488,8 @@
   <div class="metric">
     <div class="metric-label">Running</div>
     <div class="metric-val">{runningCount} / {services.length}</div>
-    <div class="metric-note {conflictCount > 0 ? 'warn' : 'ok'}">
-      {conflictCount > 0 ? `${conflictCount} port conflict` : 'All checked ports clear'}
+    <div class="metric-note {conflictCount > 0 ? 'err' : 'ok'}">
+      {conflictCount > 0 ? `${conflictCount} port conflict${conflictCount === 1 ? '' : 's'}` : 'All checked ports clear'}
     </div>
   </div>
   <div class="metric">
@@ -385,13 +500,25 @@
   <div class="metric">
     <div class="metric-label">PHP versions</div>
     <div class="metric-val">{phpVersions.length}</div>
-    <div class="metric-note">{phpVersions.length > 0 ? `Latest ${phpVersions[0].version}` : 'Scan or install PHP'}</div>
+    <div class="metric-note">
+      {activePhp
+        ? `Active ${activePhp}`
+        : phpVersions.length > 0
+          ? `Latest ${phpVersions[0].version}`
+          : 'Scan or install PHP'}
+    </div>
   </div>
-  <div class="metric">
-    <div class="metric-label">Mailpit / Safety</div>
-    <div class="metric-val">{mailpitUnread} unread</div>
-    <div class="metric-note ok">.{tld} · Safe {safeMode ? 'ON' : 'OFF'}</div>
-  </div>
+  <button
+    class="metric metric-btn"
+    type="button"
+    title="Open Mailpit inbox viewer"
+    aria-label="Mailpit: {mailpitUnread} unread. Open inbox."
+    onclick={onOpenMailpit}
+  >
+    <div class="metric-label">Mailpit unread</div>
+    <div class="metric-val">{mailpitUnread}</div>
+    <div class="metric-note {mailpitUnread > 0 ? 'warn' : 'ok'}">Open inbox</div>
+  </button>
 </div>
 
 <ServiceTable
@@ -399,6 +526,8 @@
   {portOwners}
   {portEditId}
   {portEditVal}
+  {busy}
+  loading={initialLoading || (busy === 'scan' && services.length === 0)}
   {badgeClass}
   onOpenPortEdit={(svc) => {
     portEditId = svc.id;
@@ -411,24 +540,27 @@
   onRequestKill={(svcName, owner) => (killTarget = { svcName, owner })}
   onSetBinary={(id, binaryPath) =>
     act(`bin-${id}`, async () => {
-      const next = await backend.setServiceBinary(id, binaryPath);
+      const next = await servicesApi.setServiceBinary(id, binaryPath);
       onUpdate(next);
       return next;
     })}
   onStart={(id) =>
     act(`start-${id}`, async () => {
-      const next = await backend.startService(id);
+      const next = await servicesApi.startService(id);
       applySingleService(next);
       return next;
     })}
-  onStop={(id) => act(`stop-${id}`, () => backend.stopService(id), { refreshServices: true })}
+  onStop={(id) => act(`stop-${id}`, () => servicesApi.stopService(id), { refreshServices: true })}
   onRestart={(id) =>
     act(`restart-${id}`, async () => {
-      const next = await backend.restartService(id);
+      const next = await servicesApi.restartService(id);
       applySingleService(next);
       return next;
     })}
   onOpenInstall={openInstall}
+  {onOpenMailpit}
+  onScan={scanInstalled}
+  {onLog}
 />
 
 {#if showPHPPanel}
@@ -436,16 +568,55 @@
     {phpVersions}
     {selectedPHPDir}
     {iniState}
+    {iniLoading}
+    {iniError}
+    {iniDirtyCount}
     {extDraft}
     {dirDraft}
     {busy}
-    onSelectDir={loadIni}
+    onSelectDir={requestSelectPHPDir}
     onSwitchActive={switchGlobalPHP}
-    onSaveIni={saveIni}
+    onSaveIni={() => saveIni(false)}
+    onSaveAndRestart={() => saveIni(true)}
     onExtChange={(name, val) => (extDraft = { ...extDraft, [name]: val })}
     onDirChange={(key, val) => (dirDraft = { ...dirDraft, [key]: val })}
   />
 {/if}
+
+<ConfirmModal
+  open={confirmStopAll}
+  title="Stop all running services?"
+  message={`Stop ${runningCount} running service${runningCount === 1 ? '' : 's'}?`}
+  detail={runningServices.map((s) => `${s.name}${s.activePort ? ` (:${s.activePort})` : ''}`).join('\n')}
+  confirmLabel="Stop all"
+  danger={true}
+  busy={busy === 'stop-all'}
+  onCancel={() => {
+    if (busy !== 'stop-all') confirmStopAll = false;
+  }}
+  onConfirm={async () => {
+    const ok = await act('stop-all', async () => {
+      const next = await servicesApi.stopAllServices();
+      onUpdate(next);
+      return next;
+    });
+    if (ok) confirmStopAll = false;
+  }}
+/>
+
+<ConfirmModal
+  open={pendingPHPDir !== null}
+  title="Discard unsaved php.ini changes?"
+  message={`Switching PHP versions will discard ${iniDirtyCount} unsaved change${iniDirtyCount === 1 ? '' : 's'}.`}
+  confirmLabel="Discard & switch"
+  danger={true}
+  onCancel={() => (pendingPHPDir = null)}
+  onConfirm={() => {
+    const nextDir = pendingPHPDir;
+    pendingPHPDir = null;
+    if (nextDir) void loadIni(nextDir);
+  }}
+/>
 
 <ConfirmModal
   open={killTarget !== null}
@@ -458,11 +629,10 @@
     const tgt = killTarget;
     killTarget = null;
     if (tgt) {
-      act(
-        `kill-${tgt.owner.pid}`,
-        () => backend.killPortOwner(tgt.owner.port, tgt.owner.pid, tgt.owner.processName),
-        { refreshServices: true, refreshPorts: true }
-      );
+      void act(`kill-${tgt.owner.pid}`, () => runtimeApi.killPortOwner(tgt.owner.port, tgt.owner.pid, tgt.owner.processName), {
+        refreshServices: true,
+        refreshPorts: true,
+      });
     }
   }}
 />
@@ -473,6 +643,7 @@
   {installSHA}
   {installPage}
   {installBusy}
+  {installPhase}
   urlValid={installURLValid}
   shaValid={installSHAValid}
   onURLChange={(v) => (installURL = v)}
@@ -482,3 +653,17 @@
   onClose={closeInstall}
 />
 
+<style>
+  .metric-btn {
+    text-align: left;
+    width: 100%;
+    cursor: pointer;
+    border-right: none;
+  }
+  .metric-btn:hover {
+    background: var(--surface-hover);
+  }
+  .metric-note.err {
+    color: var(--red);
+  }
+</style>

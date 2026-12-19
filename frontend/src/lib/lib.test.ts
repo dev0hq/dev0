@@ -12,7 +12,7 @@ import {
   sortAndValidateModules,
 } from './moduleRegistry.ts';
 import type { ModuleSpec, ShellContext } from './moduleTypes.ts';
-import { accentInkFor, loadPref, savePref } from './ui.ts';
+import { accentInkFor, contrastRatio, loadPref, savePref } from './ui.ts';
 
 function fakeSpec(partial: Partial<ModuleSpec> & { id: string; order: number }): ModuleSpec {
   return {
@@ -45,7 +45,15 @@ test('mergeModulesWithManifests overlays backend truth and respects required/dis
     fakeSpec({ id: 'settings', order: 999, pinnedBottom: true, required: true }),
   ];
   const merged = mergeModulesWithManifests(specs, [
-    { id: 'ssh', label: 'SSH', description: 'SSH tools', icon: 'ssh', order: 20, defaultEnabled: true, keepAlive: true },
+    {
+      id: 'ssh',
+      label: 'SSH',
+      description: 'SSH tools',
+      icon: 'ssh',
+      order: 20,
+      defaultEnabled: true,
+      keepAlive: true,
+    },
   ]);
   assert.equal(merged.find((m) => m.id === 'ssh')?.label, 'SSH');
   assert.equal(getKeepAliveIds(merged).has('ssh'), true);
@@ -56,8 +64,14 @@ test('mergeModulesWithManifests overlays backend truth and respects required/dis
     ['services', 'settings'],
   );
   const rail = partitionRailModules(visible);
-  assert.deepEqual(rail.top.map((m) => m.id), ['services']);
-  assert.deepEqual(rail.bottom.map((m) => m.id), ['settings']);
+  assert.deepEqual(
+    rail.top.map((m) => m.id),
+    ['services'],
+  );
+  assert.deepEqual(
+    rail.bottom.map((m) => m.id),
+    ['settings'],
+  );
 });
 
 test('collectors aggregate commands, status items, quick actions, and modals cleanly', () => {
@@ -81,15 +95,29 @@ test('collectors aggregate commands, status items, quick actions, and modals cle
     }),
   ];
   const ctx = {} as ShellContext;
-  assert.deepEqual(collectCommands(specs, ctx).map((c) => c.id), ['nav-mod-a', 'nav-mod-b', 'cmd-a']);
-  assert.deepEqual(collectStatusItems(specs, ctx).map((s) => s.id), ['st-b', 'st-a']);
-  assert.deepEqual(collectQuickActions(specs, ctx).map((q) => q.id), ['qa-b', 'qa-a']);
-  assert.deepEqual(collectModals(specs).map((m) => m.id), ['modal-a']);
+  assert.deepEqual(
+    collectCommands(specs, ctx).map((c) => c.id),
+    ['nav-mod-a', 'nav-mod-b', 'cmd-a'],
+  );
+  assert.deepEqual(
+    collectStatusItems(specs, ctx).map((s) => s.id),
+    ['st-b', 'st-a'],
+  );
+  assert.deepEqual(
+    collectQuickActions(specs, ctx).map((q) => q.id),
+    ['qa-b', 'qa-a'],
+  );
+  assert.deepEqual(
+    collectModals(specs).map((m) => m.id),
+    ['modal-a'],
+  );
 });
 
-test('accentInkFor returns dark ink on bright accents and light ink on dark accents', () => {
+test('accentInkFor returns best WCAG contrast ink including mid-luminance colors', () => {
   assert.equal(accentInkFor('#e5a93b'), '#16130e');
   assert.equal(accentInkFor('#1e293b'), '#fcfbf8');
+  assert.equal(accentInkFor('#4f9f7d'), '#16130e');
+  assert.ok(contrastRatio('#4f9f7d', '#16130e') > contrastRatio('#4f9f7d', '#fcfbf8'));
 });
 
 test('loadPref and savePref degrade gracefully without localStorage', () => {

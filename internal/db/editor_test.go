@@ -12,6 +12,7 @@ func TestERDiagramAndRowCRUD(t *testing.T) {
 	dbFile := filepath.Join(t.TempDir(), "crud.sqlite")
 	conn := store.DBConnection{ID: "c1", Label: "Local", Engine: "sqlite", FilePath: dbFile}
 	m := NewManager(nil)
+	defer m.ClosePools()
 	_, err := m.ImportSQLText(conn, "", "init.sql", `
 		CREATE TABLE orgs (id INTEGER PRIMARY KEY, name TEXT);
 		CREATE TABLE users (id INTEGER PRIMARY KEY, org_id INTEGER REFERENCES orgs(id), email TEXT);
@@ -53,5 +54,34 @@ func TestERDiagramAndRowCRUD(t *testing.T) {
 	}
 	if sanitizeMermaidIdent("users\nclick x \"javascript:alert(1)\"") == "users\nclick x \"javascript:alert(1)\"" {
 		t.Fatal("expected mermaid identifier sanitized")
+	}
+}
+
+func TestBuildERDiagramMultipleForeignKeysSingleQuery(t *testing.T) {
+	dbFile := filepath.Join(t.TempDir(), "multi_fk.sqlite")
+	conn := store.DBConnection{ID: "fk1", Label: "Local", Engine: "sqlite", FilePath: dbFile}
+	m := NewManager(nil)
+	defer m.ClosePools()
+	_, err := m.ImportSQLText(conn, "", "init.sql", `
+		CREATE TABLE orgs (id INTEGER PRIMARY KEY);
+		CREATE TABLE users (id INTEGER PRIMARY KEY, org_id INTEGER REFERENCES orgs(id));
+		CREATE TABLE items (
+			id INTEGER PRIMARY KEY,
+			org_id INTEGER REFERENCES orgs(id),
+			owner_id INTEGER REFERENCES users(id)
+		);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	er, err := m.BuildERDiagram(conn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(er.Tables) != 3 || len(er.Edges) != 3 {
+		t.Fatalf("expected 3 tables and 3 FK edges, got tables=%d edges=%+v", len(er.Tables), er.Edges)
+	}
+	if er.Edges[0].FromTable != "items" || er.Edges[1].FromTable != "items" || er.Edges[2].FromTable != "users" {
+		t.Fatalf("expected deterministic FK ordering, got %+v", er.Edges)
 	}
 }

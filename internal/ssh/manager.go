@@ -8,6 +8,7 @@ import (
 
 	"github.com/dev0hq/dev0/internal/store"
 
+	"github.com/pkg/sftp"
 	xssh "golang.org/x/crypto/ssh"
 )
 
@@ -56,6 +57,43 @@ type CommandResult struct {
 type clientEntry struct {
 	client *xssh.Client
 	cancel context.CancelFunc
+	sftpMu sync.Mutex
+	sftp   *sftp.Client
+	closed bool
+}
+
+func (e *clientEntry) closeSFTP() {
+	e.sftpMu.Lock()
+	e.closed = true
+	sc := e.sftp
+	e.sftp = nil
+	e.sftpMu.Unlock()
+	if sc != nil {
+		_ = sc.Close()
+	}
+}
+
+func (e *clientEntry) resetSFTP(bad *sftp.Client) {
+	if bad == nil {
+		return
+	}
+	e.sftpMu.Lock()
+	shouldClose := false
+	if e.sftp == bad {
+		e.sftp = nil
+		shouldClose = true
+	}
+	e.sftpMu.Unlock()
+	if shouldClose {
+		_ = bad.Close()
+	}
+}
+
+func (e *clientEntry) close() error {
+	e.cancel()
+	err := e.client.Close()
+	e.closeSFTP()
+	return err
 }
 
 const (
@@ -123,8 +161,7 @@ func (m *Manager) Disconnect(hostID string) error {
 	}
 	m.closePTYsForHost(hostID)
 	if entry != nil {
-		entry.cancel()
-		return entry.client.Close()
+		return entry.close()
 	}
 	return nil
 }
@@ -149,7 +186,6 @@ func (m *Manager) Close() {
 	}
 	m.closeAllPTYs()
 	for _, entry := range clients {
-		entry.cancel()
-		_ = entry.client.Close()
+		_ = entry.close()
 	}
 }

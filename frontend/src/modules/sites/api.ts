@@ -1,5 +1,5 @@
-import * as wailsSites from '../../../wailsjs/go/app/SitesAPI';
-import type { scaffold as wscaffold } from '../../../wailsjs/go/models';
+import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
+import type * as wscaffold from '../../../bindings/github.com/dev0hq/dev0/internal/scaffold/models';
 import { invoke } from '../../lib/invoke';
 import type { QuickAppRequest, QuickAppResult, ShareTunnelInfo, Site, VhostSyncResult } from '../../lib/types';
 
@@ -14,7 +14,7 @@ export const sitesApi = {
   renderSiteNginxVhost: (domain: string) => invoke<string>('SitesAPI', 'RenderSiteNginxVhost', () => wailsSites.RenderSiteNginxVhost(domain), () => ''),
   syncVhostsNow: (reload = true) => invoke<VhostSyncResult>('SitesAPI', 'SyncVhostsNow', () => wailsSites.SyncVhostsNow(reload)),
   createSiteScaffold: (name: string, kind: string) => invoke<Site>('SitesAPI', 'CreateSiteScaffold', () => wailsSites.CreateSiteScaffold(name, kind)),
-  quickCreateApp: (req: QuickAppRequest) => invoke<QuickAppResult>('SitesAPI', 'QuickCreateApp', () => wailsSites.QuickCreateApp(req as wscaffold.Request)),
+  quickCreateApp: (req: QuickAppRequest) => invoke<QuickAppResult>('SitesAPI', 'QuickCreateApp', () => wailsSites.QuickCreateApp(req as unknown as wscaffold.Request)),
   gitDiff: (dir: string) => invoke<string>('SitesAPI', 'GitDiff', () => wailsSites.GitDiff(dir), () => ''),
   gitBranches: (dir: string) => invoke<string[]>('SitesAPI', 'GitBranches', () => wailsSites.GitBranches(dir), () => []),
   gitCheckout: (dir: string, branch: string) => invoke<string>('SitesAPI', 'GitCheckout', () => wailsSites.GitCheckout(dir, branch)),

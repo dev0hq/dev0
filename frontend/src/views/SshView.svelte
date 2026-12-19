@@ -1,20 +1,30 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import Icon from '../components/Icon.svelte';
   import SshSessionSidebar from './ssh/SshSessionSidebar.svelte';
   import SshWorkspacePane from './ssh/SshWorkspacePane.svelte';
   import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
   import HostEditorModal from './ssh/HostEditorModal.svelte';
-  import { backend } from '../lib/backend';
-  import { loadPref, savePref } from '../lib/ui';
+  import { coreApi } from '../lib/coreApi';
+  import { focusTrap } from '../lib/focusTrap';
+  import { cachedFetch, invalidateCache } from '../lib/ttlCache';
+  import { sshApi } from '../modules/ssh/api';
+  import { copyText, loadPref, savePref } from '../lib/ui';
   import type { SFTPEntry, Snippet, SSHHost, SSHTunnelStatus } from '../lib/types';
 
   interface Props {
     onLog: (source: string, level: string, message: string) => void;
+    isActive?: boolean;
+    fontSize?: number;
+    onOpenSafetySettings?: () => void;
   }
 
   interface SessionTab {
     tabId: string;
+    ptySeq: number;
+    ptyMounted: boolean;
     hostId: string;
     label: string;
     env: string;
@@ -23,17 +33,20 @@
     cmdOut: string;
   }
 
-  let { onLog }: Props = $props();
-  let hosts = $state<SSHHost[]>([]);
-  let snippets = $state<Snippet[]>([]);
-  let tunnels = $state<SSHTunnelStatus[]>([]);
+  let { onLog, isActive = true, fontSize = 13, onOpenSafetySettings }: Props = $props();
+  let hosts = $state.raw<SSHHost[]>([]);
+  let snippets = $state.raw<Snippet[]>([]);
+  let tunnels = $state.raw<SSHTunnelStatus[]>([]);
+  let loading = $state(true);
+  let loadError = $state('');
+  let hostKeyChangedMsg = $state('');
   let selectedId = $state(loadPref('sshHostId', ''));
   let search = $state('');
 
   // Multi-pane WindTerm state
   let showSidebar = $state(loadPref('sshSidebar', 'true') === 'true');
   let drawerTab = $state<'none' | 'sftp' | 'tunnels' | 'snippets'>('none');
-  let tabs = $state<SessionTab[]>([]);
+  let tabs = $state.raw<SessionTab[]>([]);
   let activeTabId = $state('');
   let tabSeq = 0;
 
@@ -43,60 +56,114 @@
   // SFTP drawer state
   let sftpHostId = $state('');
   let sftpDir = $state('.');
-  let sftpEntries = $state<SFTPEntry[]>([]);
+  let sftpEntries = $state.raw<SFTPEntry[]>([]);
+  let sftpLoading = $state(false);
+  let sftpError = $state('');
   let sftpFile = $state('');
   let sftpContent = $state('');
+  let sftpSavedContent = $state('');
   let sftpSeq = 0;
+  let lastSyncedSftpHostId = '';
 
   // Tunnels & snippets inputs
   let tunLocal = $state(15432);
   let tunRemote = $state('127.0.0.1:5432');
   let snipName = $state('');
   let snipCmd = $state('');
+  let snipEnvGuard = $state('confirm-prod');
 
   // Host Editor Modal (Create + Edit)
   let editorOpen = $state(false);
   let editingExisting = $state(false);
+  let savingHost = $state(false);
   let hostForm = $state<SSHHost>(emptyHost());
   let hostSecret = $state('');
 
   // Context menu & modals
   let ctxMenu = $state<{ x: number; y: number; host: SSHHost } | null>(null);
-  let confirmState = $state<{ title: string; message: string; detail: string; confirmLabel: string; danger: boolean; run: () => void } | null>(null);
-  let tofuModal = $state<{ challengeId: string; host: string; keyType: string; fp: string; authorized: boolean; tabId: string; pendingCmd: string; isPTY: boolean } | null>(null);
+  let confirmState = $state<{
+    title: string;
+    message: string;
+    detail: string;
+    confirmLabel: string;
+    danger: boolean;
+    run: () => void | Promise<void>;
+  } | null>(null);
+  let tofuModal = $state<{
+    challengeId: string;
+    host: string;
+    keyType: string;
+    fp: string;
+    authorized: boolean;
+    tabId: string;
+    pendingCmd: string;
+    isPTY: boolean;
+  } | null>(null);
 
   function emptyHost(): SSHHost {
-    return { id: '', label: '', host: '', port: 22, username: 'deploy', authType: 'key', keyPath: '', secretRef: '', jumpHostId: '', env: 'staging', folder: '' };
+    return {
+      id: '',
+      label: '',
+      host: '',
+      port: 22,
+      username: 'deploy',
+      authType: 'key',
+      keyPath: '',
+      secretRef: '',
+      jumpHostId: '',
+      env: 'staging',
+      folder: '',
+    };
   }
 
   const selectedHost = $derived(hosts.find((h) => h.id === selectedId) ?? null);
   const activeTab = $derived(tabs.find((t) => t.tabId === activeTabId) ?? null);
-  const activeHost = $derived(activeTab ? hosts.find((h) => h.id === activeTab.hostId) ?? null : selectedHost);
+  const activeHost = $derived(activeTab ? (hosts.find((h) => h.id === activeTab.hostId) ?? null) : selectedHost);
   const sftpMatchesActive = $derived(Boolean(activeHost && sftpHostId && activeHost.id === sftpHostId));
   const sftpTargetHost = $derived(hosts.find((h) => h.id === sftpHostId) ?? null);
+  const editorActiveTabCount = $derived(
+    editingExisting && hostForm.id ? tabs.filter((t) => t.hostId === hostForm.id).length : 0,
+  );
+  const editorActiveTunnelCount = $derived(
+    editingExisting && hostForm.id ? tunnels.filter((t) => t.hostId === hostForm.id).length : 0,
+  );
 
+  // Auto-reset sftpDir = '.' and reload SFTP when switching active host tabs with SFTP open.
   $effect(() => {
     const curId = activeHost?.id ?? '';
+    const isSftpOpen = drawerTab === 'sftp';
     untrack(() => {
       if (sftpHostId && curId !== sftpHostId) {
         sftpSeq++;
         sftpHostId = '';
         sftpDir = '.';
         sftpEntries = [];
+        sftpError = '';
         sftpFile = '';
         sftpContent = '';
+        sftpSavedContent = '';
+      }
+      if (isSftpOpen && curId && curId !== lastSyncedSftpHostId) {
+        lastSyncedSftpHostId = curId;
+        sftpDir = '.';
+        void loadSFTP();
+      } else if (!isSftpOpen) {
+        lastSyncedSftpHostId = '';
+      } else if (!curId) {
+        lastSyncedSftpHostId = '';
       }
     });
   });
 
   const groupedHosts = $derived.by(() => {
     const q = search.trim().toLowerCase();
-    const filtered = hosts.filter((h) =>
-      !q ||
-      h.label.toLowerCase().includes(q) ||
-      h.host.toLowerCase().includes(q) ||
-      h.username.toLowerCase().includes(q) ||
-      (h.folder || '').toLowerCase().includes(q)
+    const filtered = hosts.filter(
+      (h) =>
+        !q ||
+        h.label.toLowerCase().includes(q) ||
+        h.host.toLowerCase().includes(q) ||
+        h.username.toLowerCase().includes(q) ||
+        (h.folder || '').toLowerCase().includes(q),
     );
     const map = new Map<string, SSHHost[]>();
     for (const h of filtered) {
@@ -157,13 +224,28 @@
     return 'ok';
   }
 
-  async function refresh() {
-    hosts = await backend.listSSHHosts();
-    snippets = await backend.listSnippets();
-    tunnels = await backend.listSSHTunnels();
-    if (hosts.length > 0 && !hosts.some((h) => h.id === selectedId)) {
-      selectedId = hosts[0].id;
-      savePref('sshHostId', selectedId);
+  async function refresh(showSpinner = false, force: boolean | 'hosts' | 'snippets' | 'tunnels' = false) {
+    if (showSpinner) loading = true;
+    loadError = '';
+    try {
+      const [hList, sList, tList] = await Promise.all([
+        cachedFetch('ssh:hosts', 45_000, () => sshApi.listSSHHosts(), force === true || force === 'hosts'),
+        cachedFetch('ssh:snippets', 45_000, () => sshApi.listSnippets(), force === true || force === 'snippets'),
+        cachedFetch('ssh:tunnels', 30_000, () => sshApi.listSSHTunnels(), force === true || force === 'tunnels'),
+      ]);
+      hosts = hList;
+      snippets = sList;
+      tunnels = tList;
+      if (hosts.length > 0 && !hosts.some((h) => h.id === selectedId)) {
+        selectedId = hosts[0].id;
+        savePref('sshHostId', selectedId);
+      }
+    } catch (err) {
+      const msg = String(err);
+      loadError = msg;
+      onLog('ssh', 'err', `Failed to load SSH workspace: ${msg}`);
+    } finally {
+      loading = false;
     }
   }
 
@@ -197,18 +279,31 @@
   }
 
   async function saveHost() {
-    if (!hostForm.label.trim() || !hostForm.host.trim()) return;
+    if (savingHost || !hostForm.label.trim() || !hostForm.host.trim()) return;
+    savingHost = true;
     try {
-      const saved = await backend.saveSSHHost(hostForm, hostSecret);
-      // Update any open tab labels/env if renamed.
-      tabs = tabs.map((t) => (t.hostId === saved.id ? { ...t, label: saved.label, env: saved.env } : t));
+      const saved = await sshApi.saveSSHHost(hostForm, hostSecret);
+      invalidateCache('ssh:hosts');
+      // Saving disconnects the host in Go; mark any open tabs closed so users can reconnect cleanly.
+      tabs = tabs.map((t) =>
+        t.hostId === saved.id
+          ? {
+              ...t,
+              label: saved.label,
+              env: saved.env,
+              status: editingExisting && (t.status === 'connected' || t.status === 'connecting') ? 'closed' : t.status,
+            }
+          : t,
+      );
       hostSecret = '';
       editorOpen = false;
       pickHost(saved.id);
       onLog('ssh', 'ok', `${editingExisting ? 'Updated' : 'Saved'} host ${saved.label}`);
-      await refresh();
+      await refresh(false, 'hosts');
     } catch (err) {
       onLog('ssh', 'err', String(err));
+    } finally {
+      savingHost = false;
     }
   }
 
@@ -221,14 +316,19 @@
       confirmLabel: 'Delete host',
       danger: true,
       run: async () => {
-        tabs = tabs.filter((x) => x.hostId !== h.id);
-        if (activeTabId && !tabs.some((x) => x.tabId === activeTabId)) {
-          activeTabId = tabs[0]?.tabId ?? '';
+        try {
+          await sshApi.deleteSSHHost(h.id);
+          invalidateCache('ssh:hosts');
+          tabs = tabs.filter((x) => x.hostId !== h.id);
+          if (activeTabId && !tabs.some((x) => x.tabId === activeTabId)) {
+            activeTabId = tabs[0]?.tabId ?? '';
+          }
+          editorOpen = false;
+          onLog('ssh', 'info', `Deleted host ${h.label}`);
+          await refresh(false, 'hosts');
+        } catch (err) {
+          onLog('ssh', 'err', String(err));
         }
-        await backend.deleteSSHHost(h.id);
-        editorOpen = false;
-        onLog('ssh', 'info', `Deleted host ${h.label}`);
-        await refresh();
       },
     };
   }
@@ -243,6 +343,8 @@
     const tabId = `ssh-${h.id}-${++tabSeq}`;
     const next: SessionTab = {
       tabId,
+      ptySeq: 1,
+      ptyMounted: mode === 'pty',
       hostId: h.id,
       label: h.label,
       env: h.env,
@@ -266,7 +368,32 @@
 
   function toggleTabMode(tab: SessionTab) {
     const nextMode = tab.mode === 'pty' ? 'cmd' : 'pty';
-    tabs = tabs.map((t) => (t.tabId === tab.tabId ? { ...t, mode: nextMode } : t));
+    tabs = tabs.map((t) =>
+      t.tabId === tab.tabId
+        ? {
+            ...t,
+            mode: nextMode,
+            ptyMounted: t.ptyMounted || nextMode === 'pty',
+            status: nextMode === 'pty' && !t.ptyMounted ? 'connecting' : t.status,
+          }
+        : t,
+    );
+  }
+
+  function reconnectTab(tab: SessionTab) {
+    hostKeyChangedMsg = '';
+    tabs = tabs.map((t) =>
+      t.tabId === tab.tabId
+        ? {
+            ...t,
+            mode: 'pty',
+            ptyMounted: true,
+            ptySeq: t.ptySeq + 1,
+            status: 'connecting',
+          }
+        : t,
+    );
+    activeTabId = tab.tabId;
   }
 
   interface TofuPayload {
@@ -305,15 +432,21 @@
     }
   }
 
-  async function startTabPTY(tab: SessionTab, cols: number, rows: number) {
+  function checkHostKeyChanged(msg: string) {
+    if (msg.includes('HOST KEY CHANGED')) {
+      hostKeyChangedMsg = msg;
+    }
+  }
+
+  async function startTabPTY(tab: SessionTab, ptySessId: string, cols: number, rows: number) {
     try {
-      await backend.startSSHPTY(tab.tabId, tab.hostId, cols, rows);
+      await sshApi.startSSHPTY(ptySessId, tab.hostId, cols, rows);
     } catch (err) {
       const msg = String(err);
       if (msg.includes('TOFU_REQUIRED_JSON:')) {
         const tofu = parseTofuError(msg);
         if (!tofu) {
-          throw new Error('Host key verification payload was malformed and could not be parsed.');
+          throw new Error('Host key verification payload was malformed and could not be parsed.', { cause: err });
         }
         tofuModal = {
           challengeId: tofu.challengeId,
@@ -325,15 +458,16 @@
           pendingCmd: '',
           isPTY: true,
         };
-        throw new Error(TOFU_SENTINEL);
+        throw new Error(TOFU_SENTINEL, { cause: err });
       }
+      checkHostKeyChanged(msg);
       throw err;
     }
   }
 
   async function execCmdOnTab(tab: SessionTab, command: string) {
     try {
-      const res = await backend.runSSHCommand(tab.hostId, command);
+      const res = await sshApi.runSSHCommand(tab.hostId, command);
       const out = `$ ${res.command}\n${formatCmdOutput(res.output)}\n[exit ${res.exitCode} in ${res.durationMs} ms]`;
       tabs = tabs.map((t) => (t.tabId === tab.tabId ? { ...t, cmdOut: out } : t));
     } catch (err) {
@@ -358,9 +492,14 @@
         };
         return;
       }
+      checkHostKeyChanged(msg);
       tabs = tabs.map((t) => (t.tabId === tab.tabId ? { ...t, cmdOut: msg } : t));
       onLog('ssh', 'err', msg);
     }
+  }
+
+  function currentPtySessionId(tab: SessionTab): string {
+    return tab.ptySeq > 1 ? `${tab.tabId}-${tab.ptySeq}` : tab.tabId;
   }
 
   function sendCommand(command: string, snippet?: Snippet) {
@@ -373,7 +512,7 @@
     const execute = async () => {
       if (targetTab && targetTab.mode === 'pty') {
         try {
-          await backend.writeSSHPTY(targetTab.tabId, clean + '\r');
+          await sshApi.writeSSHPTY(currentPtySessionId(targetTab), clean + '\r');
           quickCmd = '';
         } catch (err) {
           onLog('ssh', 'err', String(err));
@@ -391,7 +530,8 @@
     };
 
     if (host.env === 'production' || (snippet?.envGuard === 'confirm-prod' && host.env === 'production')) {
-      const guardNote = snippet?.envGuard === 'confirm-prod' ? ` Snippet "${snippet.name}" requires confirmation on production.` : '';
+      const guardNote =
+        snippet?.envGuard === 'confirm-prod' ? ` Snippet "${snippet.name}" requires confirmation on production.` : '';
       confirmState = {
         title: `Run on production (${host.label})?`,
         message: `This host is tagged production. Confirm before sending this command.${guardNote}`,
@@ -402,7 +542,7 @@
       };
       return;
     }
-    execute();
+    void execute();
   }
 
   function cancelTofu() {
@@ -413,20 +553,22 @@
     }
   }
 
+  async function copyTofuFingerprint() {
+    if (!tofuModal) return;
+    const ok = await copyText(tofuModal.fp);
+    onLog('ssh', ok ? 'ok' : 'warn', ok ? 'Copied host key fingerprint.' : 'Clipboard write failed.');
+  }
+
   async function trustAndRetry() {
     if (!tofuModal) return;
     const { challengeId, tabId, pendingCmd, isPTY } = tofuModal;
     try {
-      await backend.trustSSHHostChallenge(challengeId);
+      await sshApi.trustSSHHostChallenge(challengeId);
       tofuModal = null;
+      hostKeyChangedMsg = '';
       if (isPTY) {
-        // Recreate tabId key to force fresh XTermPane mount & connect.
         const old = tabs.find((t) => t.tabId === tabId);
-        if (old) {
-          const nextId = `ssh-${old.hostId}-${++tabSeq}`;
-          tabs = tabs.map((t) => (t.tabId === tabId ? { ...t, tabId: nextId, status: 'connecting' } : t));
-          activeTabId = nextId;
-        }
+        if (old) reconnectTab(old);
       } else {
         const tab = tabs.find((t) => t.tabId === tabId);
         if (tab) await execCmdOnTab(tab, pendingCmd);
@@ -437,8 +579,12 @@
   }
 
   async function pickKeyFile() {
-    const picked = await backend.pickFile('Select SSH private key', 'SSH Keys', '*');
-    if (picked) hostForm.keyPath = picked;
+    try {
+      const picked = await coreApi.pickFile('Select SSH private key', 'SSH Keys', '*');
+      if (picked) hostForm.keyPath = picked;
+    } catch (err) {
+      onLog('ssh', 'err', String(err));
+    }
   }
 
   function toggleSidebar() {
@@ -448,7 +594,10 @@
 
   function toggleDrawer(kind: 'sftp' | 'tunnels' | 'snippets') {
     drawerTab = drawerTab === kind ? 'none' : kind;
-    if (drawerTab === 'sftp' && activeHost) loadSFTP();
+    if (drawerTab === 'sftp' && activeHost) {
+      lastSyncedSftpHostId = activeHost.id;
+      void loadSFTP();
+    }
   }
 
   async function loadSFTP() {
@@ -456,12 +605,15 @@
     const targetHostId = activeHost.id;
     const targetDir = sftpDir;
     const seq = ++sftpSeq;
+    sftpLoading = true;
+    sftpError = '';
     try {
-      const list = await backend.sftpList(targetHostId, targetDir);
+      const list = await sshApi.sftpList(targetHostId, targetDir);
       if (seq !== sftpSeq || activeHost?.id !== targetHostId) return;
       if (sftpHostId !== targetHostId) {
         sftpFile = '';
         sftpContent = '';
+        sftpSavedContent = '';
       }
       sftpHostId = targetHostId;
       sftpEntries = [...list].sort((a, b) => {
@@ -470,7 +622,12 @@
       });
     } catch (err) {
       if (seq !== sftpSeq) return;
-      onLog('sftp', 'err', String(err));
+      const msg = String(err);
+      sftpError = msg;
+      checkHostKeyChanged(msg);
+      onLog('sftp', 'err', msg);
+    } finally {
+      if (seq === sftpSeq) sftpLoading = false;
     }
   }
 
@@ -491,15 +648,19 @@
       return;
     }
     const seq = ++sftpSeq;
+    sftpError = '';
     try {
-      const content = await backend.sftpReadFile(targetHostId, entry.path);
+      const content = await sshApi.sftpReadFile(targetHostId, entry.path);
       if (seq !== sftpSeq || activeHost?.id !== targetHostId) return;
       sftpHostId = targetHostId;
       sftpFile = entry.path;
       sftpContent = content;
+      sftpSavedContent = content;
     } catch (err) {
       if (seq !== sftpSeq) return;
-      onLog('sftp', 'err', String(err));
+      const msg = String(err);
+      sftpError = msg;
+      onLog('sftp', 'err', msg);
     }
   }
 
@@ -511,7 +672,10 @@
     const performWrite = async () => {
       if (sftpHostId !== host.id) return;
       try {
-        await backend.sftpWriteFile(host.id, targetPath, targetContent);
+        await sshApi.sftpWriteFile(host.id, targetPath, targetContent);
+        if (sftpHostId === host.id && sftpFile === targetPath) {
+          sftpSavedContent = targetContent;
+        }
         onLog('sftp', 'ok', `Saved ${targetPath} on ${host.label}`);
       } catch (err) {
         onLog('sftp', 'err', String(err));
@@ -524,9 +688,7 @@
         detail: targetPath,
         confirmLabel: 'Save file',
         danger: true,
-        run: () => {
-          void performWrite();
-        },
+        run: performWrite,
       };
       return;
     }
@@ -535,10 +697,21 @@
 
   async function saveSnippet() {
     if (!snipName.trim() || !snipCmd.trim()) return;
-    await backend.saveSnippet({ id: '', name: snipName.trim(), command: snipCmd.trim(), category: 'deploy', envGuard: 'confirm-prod' });
-    snipName = '';
-    snipCmd = '';
-    await refresh();
+    try {
+      await sshApi.saveSnippet({
+        id: '',
+        name: snipName.trim(),
+        command: snipCmd.trim(),
+        category: 'deploy',
+        envGuard: snipEnvGuard,
+      });
+      invalidateCache('ssh:snippets');
+      snipName = '';
+      snipCmd = '';
+      await refresh(false, 'snippets');
+    } catch (err) {
+      onLog('ssh', 'err', String(err));
+    }
   }
 
   function askDeleteSnippet(s: Snippet) {
@@ -548,36 +721,118 @@
       detail: s.command,
       confirmLabel: 'Delete',
       danger: true,
-      run: () => backend.deleteSnippet(s.id).then(refresh),
+      run: async () => {
+        try {
+          await sshApi.deleteSnippet(s.id);
+          invalidateCache('ssh:snippets');
+          await refresh(false, 'snippets');
+        } catch (err) {
+          onLog('ssh', 'err', String(err));
+        }
+      },
     };
   }
 
   async function startTunnel() {
     if (!activeHost) return;
     try {
-      await backend.startSSHTunnel(`${activeHost.id}-${tunLocal}`, activeHost.id, Number(tunLocal), tunRemote);
-      await refresh();
+      await sshApi.startSSHTunnel(`${activeHost.id}-${tunLocal}`, activeHost.id, Number(tunLocal), tunRemote.trim());
+      invalidateCache('ssh:tunnels');
+      await refresh(false, 'tunnels');
+    } catch (err) {
+      const msg = String(err);
+      checkHostKeyChanged(msg);
+      onLog('ssh', 'err', msg);
+    }
+  }
+
+  async function stopTunnel(id: string) {
+    try {
+      await sshApi.stopSSHTunnel(id);
+      invalidateCache('ssh:tunnels');
+      await refresh(false, 'tunnels');
     } catch (err) {
       onLog('ssh', 'err', String(err));
     }
   }
 
+  function handleTabStreamError(tab: SessionTab, msg: string) {
+    if (msg.includes('TOFU_REQUIRED_JSON:')) {
+      const tofu = parseTofuError(msg);
+      if (!tofu) {
+        onLog('ssh', 'err', 'Host key verification payload was malformed and could not be parsed.');
+        return;
+      }
+      tofuModal = {
+        challengeId: tofu.challengeId,
+        host: tofu.host,
+        keyType: tofu.keyType,
+        fp: tofu.fingerprint,
+        authorized: Boolean(tofu.authorized),
+        tabId: tab.tabId,
+        pendingCmd: '',
+        isPTY: true,
+      };
+      return;
+    }
+    checkHostKeyChanged(msg);
+    onLog('ssh', 'err', msg);
+  }
+
   function openCtx(e: MouseEvent, host: SSHHost) {
     e.preventDefault();
     pickHost(host.id);
-    ctxMenu = { x: Math.min(e.clientX, window.innerWidth - 180), y: Math.min(e.clientY, window.innerHeight - 170), host };
+    if (coreApi.isDesktop()) {
+      void coreApi.openSSHHostContextMenu(host.id, Math.round(e.clientX), Math.round(e.clientY));
+      return;
+    }
+    ctxMenu = {
+      x: Math.min(e.clientX, window.innerWidth - 180),
+      y: Math.min(e.clientY, window.innerHeight - 170),
+      host,
+    };
   }
 
-  onMount(refresh);
+  let offCtxAction: (() => void) | null = null;
+  onMount(() => {
+    void refresh(true, false);
+    if (coreApi.isDesktop()) {
+      offCtxAction = Events.On('ssh:ctx-action', (event) => {
+        const payload = (event.data ?? {}) as { action?: string; hostId?: string };
+        const host = hosts.find((h) => h.id === payload.hostId);
+        if (!host) return;
+        switch (payload.action) {
+          case 'connect':
+            openSessionTab(host, 'pty');
+            break;
+          case 'copy': {
+            const cmd = `ssh ${host.username ? `${host.username}@` : ''}${host.host}${host.port && host.port !== 22 ? ` -p ${host.port}` : ''}`;
+            void copyText(cmd).then((ok) => {
+              onLog('ssh', ok ? 'ok' : 'warn', ok ? `Copied: ${cmd}` : 'Clipboard write failed');
+            });
+            break;
+          }
+          case 'edit':
+            openEditHostModal(host);
+            break;
+          case 'delete':
+            askDeleteHost(host);
+            break;
+        }
+      });
+    }
+  });
+  onDestroy(() => {
+    offCtxAction?.();
+    offCtxAction = null;
+  });
 </script>
 
 <svelte:window
   onclick={() => (ctxMenu = null)}
   onkeydown={(e) => {
-    if (e.key !== 'Escape' || confirmState) return;
+    if (e.key !== 'Escape' || confirmState || tofuModal || editorOpen) return;
     if (ctxMenu) ctxMenu = null;
-    else if (tofuModal) cancelTofu();
-    else if (editorOpen) editorOpen = false;
   }}
 />
 
@@ -585,7 +840,15 @@
   <!-- Compact WindTerm Top Toolbar -->
   <div class="wt-toolbar">
     <div class="wt-tb-left">
-      <button class="wt-btn" class:active={showSidebar} type="button" onclick={toggleSidebar}>Sessions</button>
+      <button
+        class="wt-btn"
+        class:active={showSidebar}
+        type="button"
+        aria-pressed={showSidebar}
+        onclick={toggleSidebar}
+      >
+        Sessions
+      </button>
       <span class="wt-title">SSH</span>
       {#if activeHost}
         {@const activeConn = hostConnState(activeHost.id)}
@@ -597,22 +860,71 @@
       {/if}
     </div>
     <div class="wt-tb-right">
-      <button class="wt-btn primary" type="button" onclick={openNewHostModal}>+ New Host</button>
+      <button class="wt-btn primary" type="button" onclick={openNewHostModal}>
+        <Icon name="plus" size={14} /> New Host
+      </button>
       {#if activeHost}
         <button class="wt-btn" type="button" onclick={() => openEditHostModal(activeHost)}>Edit Host</button>
       {/if}
       <span class="sep"></span>
-      <button class="wt-btn" class:active={drawerTab === 'sftp'} type="button" onclick={() => toggleDrawer('sftp')}>SFTP</button>
-      <button class="wt-btn" class:active={drawerTab === 'tunnels'} type="button" onclick={() => toggleDrawer('tunnels')}>Tunnels ({tunnels.length})</button>
-      <button class="wt-btn" class:active={drawerTab === 'snippets'} type="button" onclick={() => toggleDrawer('snippets')}>Snippets ({snippets.length})</button>
+      <button
+        class="wt-btn"
+        class:active={drawerTab === 'sftp'}
+        type="button"
+        aria-pressed={drawerTab === 'sftp'}
+        onclick={() => toggleDrawer('sftp')}
+      >
+        SFTP
+      </button>
+      <button
+        class="wt-btn"
+        class:active={drawerTab === 'tunnels'}
+        type="button"
+        aria-pressed={drawerTab === 'tunnels'}
+        onclick={() => toggleDrawer('tunnels')}
+      >
+        Tunnels ({tunnels.length})
+      </button>
+      <button
+        class="wt-btn"
+        class:active={drawerTab === 'snippets'}
+        type="button"
+        aria-pressed={drawerTab === 'snippets'}
+        onclick={() => toggleDrawer('snippets')}
+      >
+        Snippets ({snippets.length})
+      </button>
     </div>
   </div>
+
+  {#if loadError}
+    <div class="wt-banner err" role="alert">
+      <span>Could not load SSH data: {loadError}</span>
+      <button class="btn btn-sm" type="button" onclick={() => void refresh(true, true)}>Retry</button>
+    </div>
+  {/if}
+
+  {#if hostKeyChangedMsg}
+    <div class="wt-banner warn" role="alert">
+      <span class="trunc">
+        <strong>HOST KEY CHANGED:</strong> {hostKeyChangedMsg} Verify the change out-of-band before removing the old key.
+      </span>
+      <div class="actions" style="flex:none;">
+        {#if onOpenSafetySettings}
+          <button class="btn btn-sm" type="button" onclick={onOpenSafetySettings}>Settings -> Safety</button>
+        {/if}
+        <button class="btn btn-sm" type="button" onclick={() => (hostKeyChangedMsg = '')}>Dismiss</button>
+      </div>
+    </div>
+  {/if}
 
   <!-- 3-Pane IDE Split -->
   <div class="wt-body">
     {#if showSidebar}
       <SshSessionSidebar
         {groupedHosts}
+        totalHostsCount={hosts.length}
+        {loading}
         {selectedId}
         {search}
         onSearchChange={(val) => (search = val)}
@@ -637,6 +949,8 @@
       {activeHost}
       {snippets}
       {quickCmd}
+      {isActive}
+      {fontSize}
       connStateFor={hostConnState}
       {connDotColor}
       {envBadgeClass}
@@ -644,10 +958,12 @@
       onSelectTab={(id) => (activeTabId = id)}
       onCloseTab={closeTab}
       onToggleTabMode={toggleTabMode}
+      onReconnectTab={reconnectTab}
       onOpenSessionTab={openSessionTab}
       onOpenNewHostModal={openNewHostModal}
       onOpenEditHostModal={openEditHostModal}
       onStartTabPTY={startTabPTY}
+      onTabStreamError={handleTabStreamError}
       onTabStatus={(tabId, st) => {
         tabs = tabs.map((t) => (t.tabId === tabId ? { ...t, status: st } : t));
       }}
@@ -660,11 +976,15 @@
     {#if drawerTab !== 'none'}
       <SshInspectorDrawer
         {drawerTab}
+        {hosts}
         {activeHost}
         {sftpDir}
         {sftpEntries}
+        {sftpLoading}
+        {sftpError}
         {sftpFile}
         {sftpContent}
+        {sftpSavedContent}
         {sftpMatchesActive}
         {sftpTargetHost}
         {tunnels}
@@ -673,6 +993,11 @@
         {snippets}
         {snipName}
         {snipCmd}
+        {snipEnvGuard}
+        connStateFor={hostConnState}
+        {connDotColor}
+        {envBadgeClass}
+        {envShort}
         onClose={() => (drawerTab = 'none')}
         onSftpDirChange={(v) => (sftpDir = v)}
         onSftpContentChange={(v) => (sftpContent = v)}
@@ -683,9 +1008,10 @@
         onTunLocalChange={(v) => (tunLocal = v)}
         onTunRemoteChange={(v) => (tunRemote = v)}
         onStartTunnel={startTunnel}
-        onStopTunnel={(id) => backend.stopSSHTunnel(id).then(refresh)}
+        onStopTunnel={stopTunnel}
         onSnipNameChange={(v) => (snipName = v)}
         onSnipCmdChange={(v) => (snipCmd = v)}
+        onSnipEnvGuardChange={(v) => (snipEnvGuard = v)}
         onSaveSnippet={saveSnippet}
         onRunSnippet={sendCommand}
         onDeleteSnippet={askDeleteSnippet}
@@ -698,11 +1024,19 @@
 <!-- Right-click Context Menu -->
 {#if ctxMenu}
   <div class="ctx-menu" style="left:{ctxMenu.x}px;top:{ctxMenu.y}px;" role="menu">
-    <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'pty')}>Connect (Shell)</button>
-    <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'cmd')}>Open Cmd Runner</button>
-    <button type="button" role="menuitem" onclick={() => ctxMenu && openEditHostModal(ctxMenu.host)}>Edit host details…</button>
+    <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'pty')}>
+      Connect (Shell)
+    </button>
+    <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'cmd')}>
+      Open Cmd Runner
+    </button>
+    <button type="button" role="menuitem" onclick={() => ctxMenu && openEditHostModal(ctxMenu.host)}>
+      Edit host details…
+    </button>
     <button type="button" role="menuitem" onclick={() => ctxMenu && duplicateHost(ctxMenu.host)}>Duplicate host</button>
-    <button type="button" role="menuitem" class="danger" onclick={() => ctxMenu && askDeleteHost(ctxMenu.host)}>Delete host</button>
+    <button type="button" role="menuitem" class="danger" onclick={() => ctxMenu && askDeleteHost(ctxMenu.host)}>
+      Delete host
+    </button>
   </div>
 {/if}
 
@@ -713,7 +1047,12 @@
   {hostForm}
   {hostSecret}
   {hosts}
-  onClose={() => (editorOpen = false)}
+  saving={savingHost}
+  activeTabCount={editorActiveTabCount}
+  activeTunnelCount={editorActiveTunnelCount}
+  onClose={() => {
+    if (!savingHost) editorOpen = false;
+  }}
   onSave={saveHost}
   onDelete={askDeleteHost}
   onPickKey={pickKeyFile}
@@ -722,13 +1061,51 @@
 />
 
 {#if tofuModal}
-  <div class="veil">
-    <div class="modal" role="dialog" aria-modal="true" aria-label="Verify host key">
+  <div
+    class="veil"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) cancelTofu();
+    }}
+  >
+    <div
+      class="modal modal-scroll"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Verify host key"
+      use:focusTrap={{ active: Boolean(tofuModal), initialFocus: '.tofu-cancel', onEscape: cancelTofu }}
+    >
       <h2>Verify host key fingerprint</h2>
-      <p style="margin:0;font-size:13px;">First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint before trusting.</p>
-      <pre class="fp">{tofuModal.fp}</pre>
+      <p style="margin:0;font-size:13px;">
+        First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint out-of-band
+        before trusting.
+      </p>
+      <div class="tofu-warn">
+        Accepting an unverified or unexpected host key can expose credentials to a man-in-the-middle (MITM) attack.
+      </div>
+      <div class="fp-row">
+        <pre class="fp">{tofuModal.fp}</pre>
+        <button class="btn btn-sm" type="button" onclick={() => void copyTofuFingerprint()}>Copy fingerprint</button>
+      </div>
+      <div class="tofu-note">
+        If a previously trusted host rotated keys (<code>HOST KEY CHANGED</code>), revoke the old entry in
+        {#if onOpenSafetySettings}
+          <button
+            class="link-btn"
+            type="button"
+            onclick={() => {
+              cancelTofu();
+              onOpenSafetySettings();
+            }}
+          >
+            Settings -> Safety
+          </button>
+        {:else}
+          Settings -> Safety
+        {/if}.
+      </div>
       <div class="actions" style="justify-content:flex-end;">
-        <button class="btn" type="button" onclick={cancelTofu}>Cancel</button>
+        <button class="btn tofu-cancel" type="button" onclick={cancelTofu}>Cancel</button>
         <button class="btn btn-primary" type="button" onclick={trustAndRetry}>Trust and connect</button>
       </div>
     </div>
@@ -743,35 +1120,251 @@
   confirmLabel={confirmState?.confirmLabel ?? 'Confirm'}
   danger={confirmState?.danger ?? false}
   onCancel={() => (confirmState = null)}
-  onConfirm={() => {
+  onConfirm={async () => {
     const fn = confirmState?.run;
-    confirmState = null;
-    fn?.();
+    try {
+      await fn?.();
+    } finally {
+      confirmState = null;
+    }
   }}
 />
 
 <style>
-  .wt-root { display: flex; flex-direction: column; flex: 1; min-height: 360px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-deep); }
-  .wt-toolbar { height: 38px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; background: var(--bg-ctx); border-bottom: 1px solid var(--border); gap: 8px; }
-  .wt-tb-left, .wt-tb-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .wt-title { font-family: var(--font-display); font-weight: 700; font-size: 13px; margin: 0 4px; }
-  .wt-conn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
-  .wt-btn { height: 26px; padding: 0 9px; border-radius: 4px; font-size: 12px; color: var(--text-2); border: 1px solid transparent; }
-  .wt-btn:hover { background: var(--surface-2); color: var(--text); }
-  .wt-btn.active { background: var(--accent-bg); color: var(--accent); border-color: var(--accent-border); }
-  .wt-btn.primary { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .wt-root {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 220px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--bg-deep);
+  }
+  .wt-toolbar {
+    min-height: 38px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+    overflow-x: auto;
+  }
+  .wt-tb-left,
+  .wt-tb-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .wt-tb-right {
+    flex: none;
+  }
+  .wt-title {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 13px;
+    margin: 0 4px;
+    white-space: nowrap;
+  }
+  .wt-conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .env-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    flex: none;
+  }
+  .env-pill.red {
+    color: var(--red);
+    border-color: var(--banner-prod-border);
+    background: var(--red-bg);
+  }
+  .env-pill.warn {
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-bg);
+  }
+  .env-pill.ok {
+    color: var(--teal);
+    border-color: var(--border);
+  }
+  .sep {
+    width: 1px;
+    height: 18px;
+    background: var(--border);
+    margin: 0 2px;
+    flex: none;
+  }
+  .wt-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--text-2);
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    flex: none;
+  }
+  .wt-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .wt-btn.active {
+    background: var(--accent-bg);
+    color: var(--accent);
+    border-color: var(--accent-border);
+  }
+  .wt-btn.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  .wt-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: var(--list-row-pad);
+    font-size: 12px;
+    flex: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .wt-banner.err {
+    background: var(--red-bg);
+    color: var(--red);
+    border-bottom-color: var(--red-border);
+  }
+  .wt-banner.warn {
+    background: var(--accent-bg);
+    color: var(--banner-warn-fg);
+    border-bottom-color: var(--accent-border);
+  }
+  .trunc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
 
-  .wt-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .wt-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+  }
 
-  .ctx-menu { position: fixed; z-index: 120; width: 174px; padding: 4px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; }
-  .ctx-menu button { text-align: left; padding: 7px 10px; border-radius: 4px; font-size: 12.5px; color: var(--text); }
-  .ctx-menu button:hover { background: var(--surface-2); }
-  .ctx-menu button.danger { color: var(--red); }
+  .ctx-menu {
+    position: fixed;
+    z-index: 120;
+    width: 174px;
+    padding: 4px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+  }
+  .ctx-menu button {
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    color: var(--text);
+  }
+  .ctx-menu button:hover {
+    background: var(--surface-2);
+  }
+  .ctx-menu button.danger {
+    color: var(--red);
+  }
 
-  .veil { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; z-index: 100; }
-  .modal { width: min(520px, 94vw); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow-lg); }
-  .modal h2 { margin: 0; font-family: var(--font-display); font-size: 17px; }
-  .fp { margin: 0; padding: 10px; background: var(--bg-deep); border-radius: 5px; font-family: var(--font-mono); font-size: 13px; }
+  .veil {
+    position: fixed;
+    inset: 0;
+    background: var(--overlay);
+    display: grid;
+    place-items: center;
+    z-index: 100;
+  }
+  .modal {
+    width: min(520px, 94vw);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: var(--shadow-lg);
+  }
+  .modal h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 17px;
+  }
+  .tofu-warn {
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 1px solid var(--red-border);
+    background: var(--red-bg);
+    color: var(--red);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .fp-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .fp {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 10px;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    overflow-x: auto;
+  }
+  .tofu-note {
+    font-size: 12px;
+    color: var(--text-2);
+    line-height: 1.45;
+  }
+  .link-btn {
+    color: var(--accent);
+    text-decoration: underline;
+    font-size: inherit;
+    padding: 0;
+  }
 </style>

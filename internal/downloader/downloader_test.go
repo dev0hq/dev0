@@ -10,8 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/dev0hq/dev0/internal/config"
 )
 
 func TestValidateServiceID(t *testing.T) {
@@ -226,5 +229,34 @@ func TestDownloadAndExtractZipWithClientVerifiesSHA256AndRedirects(t *testing.T)
 	}
 	if _, err := downloadAndExtractZipWithClient(context.Background(), srv.Client(), srv.URL+"/redir-http", validSum, filepath.Join(t.TempDir(), "redir"), maxArchiveBytes, true); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("expected non-HTTPS redirect rejection, got %v", err)
+	}
+}
+
+func TestScanAllIndexesPATHAndPATHEXT(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATHEXT precedence test runs on Windows")
+	}
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	exe1 := filepath.Join(dir1, "faketool.exe")
+	cmd1 := filepath.Join(dir1, "faketool.cmd")
+	exe2 := filepath.Join(dir2, "faketool.exe")
+	_ = os.WriteFile(exe1, []byte("MZ"), 0o755)
+	_ = os.WriteFile(cmd1, []byte("@echo hi"), 0o755)
+	_ = os.WriteFile(exe2, []byte("MZ"), 0o755)
+
+	t.Setenv("PATH", dir1+string(os.PathListSeparator)+dir2)
+	t.Setenv("PATHEXT", ".EXE;.CMD")
+
+	sc := NewScanner(filepath.Join(t.TempDir(), "runtimes"))
+	res := sc.ScanAll([]config.ServiceManifest{
+		{ID: "ft", BinaryNames: []string{"faketool"}},
+		{ID: "empty", BinaryNames: []string{"doesnotexist-xyz"}},
+	})
+	if len(res["ft"]) != 1 || !strings.EqualFold(res["ft"][0].Path, exe1) {
+		t.Fatalf("expected PATH+PATHEXT to resolve %q, got %+v", exe1, res["ft"])
+	}
+	if len(res["empty"]) != 0 {
+		t.Fatalf("expected no matches for missing binary, got %+v", res["empty"])
 	}
 }

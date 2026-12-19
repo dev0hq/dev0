@@ -29,9 +29,7 @@ const settingsModule: ModuleSpec = {
     { id: 'qa-settings', label: 'Settings', order: 30, onClick: (ctx) => ctx.selectView('settings') },
     { id: 'qa-doctor', label: 'Doctor', order: 40, onClick: (ctx) => ctx.openModal('doctor') },
   ],
-  modals: [
-    { id: 'doctor', load: () => import('./DoctorModalHost.svelte') },
-  ],
+  modals: [{ id: 'doctor', load: () => import('./DoctorModalHost.svelte') }],
 };
 
 export default settingsModule;

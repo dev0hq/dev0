@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/store"
@@ -71,7 +72,7 @@ func TestModuleHostLifecycleAndCapabilities(t *testing.T) {
 		DB:      a.db,
 		Secrets: a.secrets,
 		Config:  a.getConfig,
-		Log: func(src, lvl, msg string) { a.logBuf.Append(src, lvl, msg) },
+		Log:     func(src, lvl, msg string) { a.logBuf.Append(src, lvl, msg) },
 	})
 
 	enabledMod := &fakeModule{
@@ -184,5 +185,49 @@ func TestModuleDisabledErrorWrapping(t *testing.T) {
 	err := moduleDisabledError("redis")
 	if !errors.Is(err, ErrModuleDisabled) {
 		t.Fatalf("expected errors.Is(ErrModuleDisabled), got %v", err)
+	}
+}
+
+type barrierBootstrapModule struct {
+	id    string
+	ready chan struct{}
+	wait  chan struct{}
+}
+
+func (b *barrierBootstrapModule) Manifest() ModuleManifest {
+	return ModuleManifest{ID: b.id, Label: b.id, DefaultEnabled: true}
+}
+func (b *barrierBootstrapModule) Init(Deps) error { return nil }
+func (b *barrierBootstrapModule) Close() error    { return nil }
+func (b *barrierBootstrapModule) Bootstrap(context.Context) any {
+	close(b.ready)
+	select {
+	case <-b.wait:
+		return b.id
+	case <-time.After(2 * time.Second):
+		return "timeout"
+	}
+}
+
+func TestBootstrapEnabledRunsConcurrently(t *testing.T) {
+	host := NewModuleHost(Deps{})
+	m1 := &barrierBootstrapModule{id: "b1", ready: make(chan struct{}), wait: make(chan struct{})}
+	m2 := &barrierBootstrapModule{id: "b2", ready: make(chan struct{}), wait: make(chan struct{})}
+	// Cross-wire: each waits for the other to enter Bootstrap.
+	m1.wait = m2.ready
+	m2.wait = m1.ready
+
+	if err := host.Register(m1); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Register(m2); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.InitEnabled([]string{"b1", "b2"}); err != nil {
+		t.Fatal(err)
+	}
+	got := host.BootstrapEnabled(context.Background())
+	if got["b1"] != "b1" || got["b2"] != "b2" {
+		t.Fatalf("expected concurrent bootstrap payloads, got %+v", got)
 	}
 }

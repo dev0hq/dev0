@@ -1,0 +1,94 @@
+# Local git hooks mirroring .github/workflows/ci.yml and pr-hygiene.yml.
+# Enable once with: lefthook install
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: |
+        subject=$(head -n 1 "{1}" | tr -d '\r')
+        case "$subject" in
+          "Merge "*|"Revert "*|"fixup! "*|"squash! "*) exit 0 ;;
+        esac
+        if ! printf '%s\n' "$subject" | grep -Eq '^(feat|fix|docs|refactor|chore|test|perf|build|ci|revert)(\([a-z0-9-]+\))?!?: .{1,72}$'; then
+          printf 'Invalid commit message:\n  %s\n' "$subject"
+          printf 'Expected: <type>(optional-scope): <summary <= 72 chars>\n'
+          printf 'Types: feat, fix, docs, refactor, chore, test, perf, build, ci, revert\n'
+          exit 1
+        fi
+
+pre-commit:
+  parallel: true
+  commands:
+    gofmt:
+      glob: '*.go'
+      run: |
+        unformatted=$(gofmt -l {staged_files})
+        if [ -n "$unformatted" ]; then
+          printf 'Unformatted Go files:\n%s\n' "$unformatted"
+          exit 1
+        fi
+    go-vet:
+      glob: '*.go'
+      run: go vet ./...
+    golangci-lint:
+      glob: '*.go'
+      run: golangci-lint run --new-from-rev=HEAD --timeout=2m
+    gitleaks:
+      run: gitleaks protect --staged --redact --no-banner --config=.gitleaks.toml
+    prettier:
+      root: frontend/
+      glob: '**/*.{ts,js,mjs,cjs,svelte,css,json}'
+      exclude:
+        - 'bindings/**'
+        - 'dist/**'
+        - 'package-lock.json'
+      run: npx prettier --check {staged_files}
+    eslint:
+      root: frontend/
+      glob: '**/*.{ts,js,svelte}'
+      exclude:
+        - 'bindings/**'
+        - 'dist/**'
+      run: npx eslint {staged_files}
+    stylelint:
+      root: frontend/
+      glob: '**/*.{css,svelte}'
+      exclude:
+        - 'bindings/**'
+        - 'dist/**'
+      run: npx stylelint {staged_files}
+
+pre-push:
+  parallel: true
+  commands:
+    branch-name:
+      run: |
+        branch=$(git rev-parse --abbrev-ref HEAD)
+        if [ "$branch" = "HEAD" ]; then exit 0; fi
+        if ! printf '%s\n' "$branch" | grep -Eq '^(main|(feat|fix|docs|refactor|chore|test|perf|ci)/[a-z0-9._-]+)$'; then
+          printf 'Invalid branch name: %s\n' "$branch"
+          printf 'Expected: main or <type>/<slug> (e.g. feat/caddy-manifest, fix/hosts-backup)\n'
+          exit 1
+        fi
+    signed-commits:
+      run: |
+        if git rev-parse --verify --quiet '@{u}' >/dev/null; then
+          range='@{u}..HEAD'
+        elif git rev-parse --verify --quiet origin/main >/dev/null; then
+          range='origin/main..HEAD'
+        else
+          exit 0
+        fi
+        bad=$(git log --format='%h %G? %s' "$range" | grep -E '^[0-9a-f]+ [NBR] ' || true)
+        if [ -n "$bad" ]; then
+          printf 'Unsigned, revoked, or invalidly signed commits (commit.gpgsign=true required):\n%s\n' "$bad"
+          exit 1
+        fi
+    go-test:
+      run: go test ./...
+    fe-check:
+      root: frontend/
+      run: npm run check
+    fe-test:
+      root: frontend/
+      run: npm test

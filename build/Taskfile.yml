@@ -1,0 +1,43 @@
+version: '3'
+
+includes:
+  windows:
+    taskfile: ./windows/Taskfile.yml
+    optional: true
+
+vars:
+  APP_NAME: dev0
+  BIN_DIR: build/bin
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "1.0.0"
+
+tasks:
+  generate:bindings:
+    summary: Generate TypeScript bindings for Wails v3 services
+    cmds:
+      - wails3 generate bindings -ts -d frontend/bindings
+
+  install:frontend:deps:
+    summary: Install frontend dependencies
+    dir: frontend
+    cmds:
+      - npm ci
+
+  build:frontend:
+    summary: Type-check, test, and build the Svelte 5 frontend
+    dir: frontend
+    cmds:
+      - npm run check
+      - npm test
+      - npm run build
+
+  build:server:
+    summary: Build headless Wails v3 server binary (-tags server)
+    deps: [build:frontend]
+    cmds:
+      - go build -tags "production,server" -ldflags "-X github.com/dev0hq/dev0/internal/app.AppVersion={{.VERSION}}" -o {{.BIN_DIR}}/{{.APP_NAME}}-server.exe .
+
+  package:
+    summary: Build release binary and platform installer
+    cmds:
+      - task: windows:package

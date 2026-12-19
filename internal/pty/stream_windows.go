@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,16 +24,36 @@ const (
 	maxPTYRows        = 200
 )
 
-func resolvePowerShellPath() string {
-	winDir, err := windows.GetSystemWindowsDirectory()
-	if err != nil || strings.TrimSpace(winDir) == "" {
-		if env := strings.TrimSpace(os.Getenv("SystemRoot")); env != "" {
-			winDir = env
-		} else {
-			winDir = `C:\Windows`
+var (
+	sysWinDirOnce sync.Once
+	sysWinDir     string
+	shellOnce     sync.Once
+	cachedShells  []ShellOption
+	cachedExec    map[string]shellExecSpec
+)
+
+type shellExecSpec struct {
+	exe  string
+	args string
+}
+
+func systemWindowsDirectory() string {
+	sysWinDirOnce.Do(func() {
+		winDir, err := windows.GetSystemWindowsDirectory()
+		if err != nil || strings.TrimSpace(winDir) == "" {
+			if env := strings.TrimSpace(os.Getenv("SystemRoot")); env != "" {
+				winDir = env
+			} else {
+				winDir = `C:\Windows`
+			}
 		}
-	}
-	return filepath.Join(winDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		sysWinDir = winDir
+	})
+	return sysWinDir
+}
+
+func resolvePowerShellPath() string {
+	return filepath.Join(systemWindowsDirectory(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 }
 
 func clampPTYDimensions(cols, rows int) (int, int) {
@@ -115,8 +136,84 @@ func NewStreamManager() *StreamManager {
 	return &StreamManager{sessions: make(map[string]*ptySession)}
 }
 
+// ShellOption describes a selectable local shell executable for Windows ConPTY tabs.
+type ShellOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
+func initShellCache() {
+	shellOnce.Do(func() {
+		psExe := resolvePowerShellPath()
+		execMap := map[string]shellExecSpec{
+			"powershell": {exe: psExe, args: "-NoLogo"},
+		}
+		out := []ShellOption{
+			{ID: "powershell", Label: "PowerShell 5.1", Path: psExe},
+		}
+		for _, cand := range []string{`C:\Program Files\PowerShell\7\pwsh.exe`, `C:\Program Files (x86)\PowerShell\7\pwsh.exe`} {
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				out = append(out, ShellOption{ID: "pwsh", Label: "PowerShell 7", Path: cand})
+				execMap["pwsh"] = shellExecSpec{exe: cand, args: "-NoLogo"}
+				break
+			}
+		}
+		cmdExe := filepath.Join(systemWindowsDirectory(), "System32", "cmd.exe")
+		if st, err := os.Stat(cmdExe); err == nil && !st.IsDir() {
+			out = append(out, ShellOption{ID: "cmd", Label: "Command Prompt", Path: cmdExe})
+			execMap["cmd"] = shellExecSpec{exe: cmdExe, args: ""}
+		}
+		for _, cand := range []string{`C:\Program Files\Git\bin\bash.exe`, `C:\Program Files (x86)\Git\bin\bash.exe`} {
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				out = append(out, ShellOption{ID: "gitbash", Label: "Git Bash", Path: cand})
+				execMap["gitbash"] = shellExecSpec{exe: cand, args: "--login -i"}
+				break
+			}
+		}
+		cachedShells = out
+		cachedExec = execMap
+	})
+}
+
+func resolveShellExecutable(shellID string) (string, string) {
+	initShellCache()
+	if spec, ok := cachedExec[strings.ToLower(strings.TrimSpace(shellID))]; ok {
+		return spec.exe, spec.args
+	}
+	spec := cachedExec["powershell"]
+	return spec.exe, spec.args
+}
+
+// AvailableShells returns installed local shell options for interactive ConPTY sessions.
+func AvailableShells() []ShellOption {
+	initShellCache()
+	return slices.Clone(cachedShells)
+}
+
 // Start opens a PowerShell ConPTY rooted at workDir with custom PATH/env and streams bytes via onData.
 func (s *StreamManager) Start(id, workDir string, env []string, cols, rows int, onData func(string), onExit func(uint32, error)) error {
+	return s.StartWithShell(id, workDir, "powershell", env, cols, rows, onData, onExit)
+}
+
+// StartBytes opens a PowerShell ConPTY and delivers transient read slices without an intermediate string copy.
+// The slice passed to onData is reused after onData returns.
+func (s *StreamManager) StartBytes(id, workDir string, env []string, cols, rows int, onData func([]byte), onExit func(uint32, error)) error {
+	return s.StartWithShellBytes(id, workDir, "powershell", env, cols, rows, onData, onExit)
+}
+
+// StartWithShell opens a ConPTY for the selected shellID (powershell, pwsh, cmd, gitbash).
+func (s *StreamManager) StartWithShell(id, workDir, shellID string, env []string, cols, rows int, onData func(string), onExit func(uint32, error)) error {
+	var onBytes func([]byte)
+	if onData != nil {
+		onBytes = func(b []byte) { onData(string(b)) }
+	}
+	return s.StartWithShellBytes(id, workDir, shellID, env, cols, rows, onBytes, onExit)
+}
+
+// StartWithShellBytes opens a ConPTY for shellID and passes read buffer slices directly to onData.
+// The slice passed to onData is only valid during the callback.
+func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []string, cols, rows int, onData func([]byte), onExit func(uint32, error)) error {
 	if !conpty.IsConPtyAvailable() {
 		return conpty.ErrConPtyUnsupported
 	}
@@ -142,10 +239,13 @@ func (s *StreamManager) Start(id, workDir string, env []string, cols, rows int, 
 	if len(env) == 0 {
 		env = os.Environ()
 	}
-	psExe := resolvePowerShellPath()
-	cmdLine := psExe + " -NoLogo"
-	if strings.ContainsAny(psExe, " \t") {
-		cmdLine = `"` + psExe + `" -NoLogo`
+	shellExe, shellArgs := resolveShellExecutable(shellID)
+	cmdLine := shellExe
+	if strings.ContainsAny(shellExe, " \t") {
+		cmdLine = `"` + shellExe + `"`
+	}
+	if shellArgs != "" {
+		cmdLine += " " + shellArgs
 	}
 
 	cpty, err := conpty.Start(
@@ -178,7 +278,7 @@ func (s *StreamManager) Start(id, workDir string, env []string, cols, rows int, 
 		for {
 			n, rerr := cpty.Read(buf)
 			if n > 0 && onData != nil {
-				onData(string(buf[:n]))
+				onData(buf[:n])
 			}
 			if rerr != nil {
 				break

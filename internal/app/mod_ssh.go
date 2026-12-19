@@ -11,6 +11,8 @@ import (
 
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // SSHModule owns SSH hosts, TOFU verification, tunnels, SFTP, snippets, and interactive SSH PTY sessions.
@@ -73,7 +75,7 @@ func (m *SSHModule) Close() error {
 	return nil
 }
 
-func (m *SSHModule) RPC() any { return m.api }
+func (m *SSHModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *SSHModule) state() (*ssh.Manager, Deps, error) {
 	m.mu.RLock()
@@ -208,13 +210,8 @@ func (api *SSHAPI) DeleteSSHHost(id string) error {
 		return err
 	}
 	_ = mgr.Disconnect(id)
-	if hosts, err := deps.DB.ListSSHHosts(); err == nil {
-		for _, h := range hosts {
-			if h.ID == id && h.SecretRef != "" {
-				_ = deps.Secrets.Delete(h.SecretRef)
-				break
-			}
-		}
+	if h, ok, err := deps.DB.GetSSHHost(id); err == nil && ok && h.SecretRef != "" {
+		_ = deps.Secrets.Delete(h.SecretRef)
 	}
 	return deps.DB.DeleteSSHHost(id)
 }

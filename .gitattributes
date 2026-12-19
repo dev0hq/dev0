@@ -1,0 +1,9 @@
+* text=auto eol=lf
+
+*.go text eol=lf
+*.{ps1,bat,cmd,nsi} text eol=crlf
+
+*.{png,jpg,jpeg,gif,ico,icns,webp,woff,woff2,ttf,exe,dll,syso} binary
+
+go.sum -diff linguist-generated=true
+frontend/package-lock.json -diff linguist-generated=true

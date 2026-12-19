@@ -1,4 +1,4 @@
-import * as wailsRedis from '../../../wailsjs/go/app/RedisAPI';
+import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/app/redisapi';
 import { invoke } from '../../lib/invoke';
 import type { RedisKeyDetail, RedisScanResult } from '../../lib/types';
 

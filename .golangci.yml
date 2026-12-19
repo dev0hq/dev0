@@ -1,0 +1,62 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - depguard
+    - errorlint
+    - rowserrcheck
+    - sqlclosecheck
+    # Follow-up (requires auditing existing call sites with golangci-lint locally):
+    # - gosec (21 exec.Command sites in internal/ to review for G204/G304)
+    # - noctx (13 existing http.NewRequest / exec.Command sites)
+
+  settings:
+    depguard:
+      rules:
+        no-internal-app-from-subsystems:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/app/**"
+            - "!**/main.go"
+          deny:
+            - pkg: github.com/dev0hq/dev0/internal/app
+              desc: "Subsystems must not depend on internal/app (keeps the internal DAG acyclic)."
+        foundation-pure:
+          list-mode: lax
+          files:
+            - "**/internal/fsutil/**"
+            - "**/internal/registry/**"
+            - "**/internal/winproc/**"
+          deny:
+            - pkg: github.com/dev0hq/dev0/internal
+              desc: "Foundation packages (fsutil, registry, winproc) must not import other internal packages."
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    rowserrcheck:
+      packages:
+        - github.com/dev0hq/dev0/internal/db
+        - github.com/dev0hq/dev0/internal/store
+
+  exclusions:
+    presets:
+      - std-error-handling
+    paths:
+      - frontend
+      - build
+
+formatters:
+  enable:
+    - gofmt
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

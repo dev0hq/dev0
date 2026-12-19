@@ -87,10 +87,14 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 
 // Connect returns an existing healthy SSH client or dials a new one (supporting jump hosts).
 func (m *Manager) Connect(hostID string) (*xssh.Client, error) {
-	return m.connect(hostID, make(map[string]bool))
+	entry, err := m.connectEntry(hostID, make(map[string]bool))
+	if err != nil {
+		return nil, err
+	}
+	return entry.client, nil
 }
 
-func (m *Manager) connect(hostID string, visited map[string]bool) (*xssh.Client, error) {
+func (m *Manager) connectEntry(hostID string, visited map[string]bool) (*clientEntry, error) {
 	if visited[hostID] {
 		return nil, fmt.Errorf("SSH jump host cycle detected at %q", hostID)
 	}
@@ -98,7 +102,7 @@ func (m *Manager) connect(hostID string, visited map[string]bool) (*xssh.Client,
 	existing := m.clients[hostID]
 	m.mu.RUnlock()
 	if existing != nil {
-		return existing.client, nil
+		return existing, nil
 	}
 	visited[hostID] = true
 	defer delete(visited, hostID)
@@ -114,11 +118,11 @@ func (m *Manager) connect(hostID string, visited map[string]bool) (*xssh.Client,
 	addr := net.JoinHostPort(h.Host, strconv.Itoa(h.Port))
 	var client *xssh.Client
 	if h.JumpHostID != "" {
-		jumpClient, err := m.connect(h.JumpHostID, visited)
+		jumpEntry, err := m.connectEntry(h.JumpHostID, visited)
 		if err != nil {
 			return nil, fmt.Errorf("connect jump host %s: %w", h.JumpHostID, err)
 		}
-		conn, err := jumpClient.Dial("tcp", addr)
+		conn, err := jumpEntry.client.Dial("tcp", addr)
 		if err != nil {
 			return nil, fmt.Errorf("dial through jump host to %s: %w", addr, err)
 		}
@@ -140,14 +144,14 @@ func (m *Manager) connect(hostID string, visited map[string]bool) (*xssh.Client,
 	if winner := m.clients[hostID]; winner != nil {
 		m.mu.Unlock()
 		_ = client.Close()
-		return winner.client, nil
+		return winner, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	entry := &clientEntry{client: client, cancel: cancel}
 	m.clients[hostID] = entry
 	m.mu.Unlock()
 	go m.runKeepalive(ctx, hostID, entry)
-	return client, nil
+	return entry, nil
 }
 
 func (m *Manager) runKeepalive(ctx context.Context, hostID string, entry *clientEntry) {
@@ -187,8 +191,7 @@ func (m *Manager) evictClient(hostID string, entry *clientEntry) {
 	}
 	delete(m.clients, hostID)
 	m.mu.Unlock()
-	entry.cancel()
-	_ = entry.client.Close()
+	_ = entry.close()
 }
 
 // Dial opens a TCP connection through an active (or newly established) SSH client.

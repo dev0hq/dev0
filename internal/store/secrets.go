@@ -88,8 +88,171 @@ var secretRules = []redactRule{
 	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: func(string) string { return "[REDACTED]" }},
 }
 
+func eqFoldByte(b, lower byte) bool {
+	if b >= 'A' && b <= 'Z' {
+		b += 'a' - 'A'
+	}
+	return b == lower
+}
+
+func matchFoldAt(s string, i int, lower string) bool {
+	if i+len(lower) > len(s) {
+		return false
+	}
+	for j := 0; j < len(lower); j++ {
+		if !eqFoldByte(s[i+j], lower[j]) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasGHPrefixToken(s string) bool {
+	// Matches gh[pousr]_[A-Za-z0-9_]{20,} (minimum length 24).
+	for i := 0; i+24 <= len(s); i++ {
+		if s[i] == 'g' && s[i+1] == 'h' && s[i+3] == '_' {
+			switch s[i+2] {
+			case 'p', 'o', 'u', 's', 'r':
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasSensitiveKeywordCI(s string, hasColon bool) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		switch b {
+		case 'p':
+			if matchFoldAt(s, i, "passw") {
+				return true
+			}
+			if hasColon && matchFoldAt(s, i, "private") {
+				if i+10 <= len(s) {
+					next := s[i+7]
+					if next == '_' || next == '-' {
+						if matchFoldAt(s, i+8, "key") || matchFoldAt(s, i+8, "token") {
+							return true
+						}
+					} else if matchFoldAt(s, i+7, "key") {
+						return true
+					}
+				}
+			}
+		case 's':
+			if matchFoldAt(s, i, "secret") {
+				return true
+			}
+		case 't':
+			if matchFoldAt(s, i, "token") {
+				return true
+			}
+		case 'a':
+			if matchFoldAt(s, i, "api") {
+				if i+6 <= len(s) {
+					next := s[i+3]
+					if next == '_' || next == '-' {
+						if matchFoldAt(s, i+4, "key") {
+							return true
+						}
+					} else if matchFoldAt(s, i+3, "key") {
+						return true
+					}
+				}
+			}
+			if hasColon && matchFoldAt(s, i, "authorization") {
+				return true
+			}
+		case 'c':
+			if hasColon && matchFoldAt(s, i, "cookie") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mayContainSecret is a zero-alloc conservative pre-filter for every regex in Redact.
+// It returns false only when no rule can possibly match input.
+func mayContainSecret(s string) bool {
+	// Shortest possible match across all rules is 7 bytes ("token=x").
+	if len(s) < 7 {
+		return false
+	}
+	var hasColon, hasEq, hasAt, hasDash, hasUnder, hasFoldUnicode bool
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ':':
+			hasColon = true
+		case '=':
+			hasEq = true
+		case '@':
+			hasAt = true
+		case '-':
+			hasDash = true
+		case '_':
+			hasUnder = true
+		case 'A':
+			// \bAKIA[0-9A-Z]{16}\b (minimum length 20).
+			if i+20 <= len(s) && s[i+1] == 'K' && s[i+2] == 'I' && s[i+3] == 'A' {
+				ok := true
+				for j := 4; j < 20; j++ {
+					c := s[i+j]
+					if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					return true
+				}
+			}
+		case 0xC5:
+			// UTF-8 Latin small letter long s (U+017F) folds with ASCII 's'/'S' under (?i).
+			if i+1 < len(s) && s[i+1] == 0xBF {
+				hasFoldUnicode = true
+			}
+		case 0xE2:
+			// UTF-8 Kelvin sign (U+212A) folds with ASCII 'k'/'K' under (?i).
+			if i+2 < len(s) && s[i+1] == 0x84 && s[i+2] == 0xAA {
+				hasFoldUnicode = true
+			}
+		}
+	}
+	if hasDash {
+		if strings.Contains(s, "-----BEGIN ") ||
+			strings.Contains(s, "glpat-") ||
+			strings.Contains(s, "glrt-") ||
+			strings.Contains(s, "gloas-") {
+			return true
+		}
+	}
+	if hasUnder {
+		if strings.Contains(s, "github_pat_") || hasGHPrefixToken(s) {
+			return true
+		}
+	}
+	if hasColon && hasAt && strings.Contains(s, "://") {
+		return true
+	}
+	if hasColon || hasEq {
+		if hasFoldUnicode {
+			return true
+		}
+		return hasSensitiveKeywordCI(s, hasColon)
+	}
+	return false
+}
+
 // Redact scrubs common tokens, PATs, PEM private keys, URL credentials, auth headers, and key=value secrets.
 func Redact(input string) string {
+	if !mayContainSecret(input) {
+		return input
+	}
 	out := input
 	for _, r := range secretRules {
 		out = r.re.ReplaceAllStringFunc(out, r.repl)

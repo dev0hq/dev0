@@ -7,4 +7,4 @@
   const sites = $derived(ctx.getData<Site[]>('sites', []));
 </script>
 
-<ReviewsView {sites} onLog={ctx.pushLog} />
+<ReviewsView {sites} onLog={ctx.pushLog} onSitesChanged={() => ctx.emit('sites:refresh')} />

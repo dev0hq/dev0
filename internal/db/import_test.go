@@ -53,6 +53,7 @@ INSERT INTO users VALUES (2, 'Bob');
 	}
 	conn := store.DBConnection{ID: "c1", Label: "Local", Engine: "sqlite", FilePath: dbFile}
 	mgr := NewManager(nil)
+	defer mgr.ClosePools()
 	res, err := mgr.ImportSQLFile(conn, "", sqlFile)
 	if err != nil {
 		t.Fatalf("ImportSQLFile failed: %v", err)
@@ -71,5 +72,33 @@ INSERT INTO users VALUES (2, 'Bob');
 	}
 	if _, err := mgr.ImportSQLFile(conn, "", tmp); err == nil {
 		t.Fatal("expected directory rejected in ImportSQLFile")
+	}
+}
+
+func TestIsBatchableMySQLDML(t *testing.T) {
+	for _, stmt := range []string{
+		"INSERT INTO users VALUES (1, 'a')",
+		"/* c */ insert ignore into users values (2, 'b')",
+		"UPDATE users SET name = 'c' WHERE id = 1",
+		"DELETE FROM users WHERE id = 1",
+	} {
+		if !isBatchableMySQLDML(stmt) {
+			t.Fatalf("expected %q batchable DML", stmt)
+		}
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE users (id INT)",
+		"ALTER TABLE users ADD COLUMN x INT",
+		"DROP TABLE users",
+		"SET FOREIGN_KEY_CHECKS = 0",
+		"LOCK TABLES users WRITE",
+		"UNLOCK TABLES",
+		"START TRANSACTION",
+		"COMMIT",
+		"USE mydb",
+	} {
+		if isBatchableMySQLDML(stmt) {
+			t.Fatalf("expected %q non-batchable outside DML tx", stmt)
+		}
 	}
 }

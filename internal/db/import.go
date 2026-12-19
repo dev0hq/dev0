@@ -3,6 +3,8 @@ package db
 import (
 	"bufio"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,7 +18,17 @@ import (
 const (
 	maxSQLStatementBytes = 16 << 20 // 16 MiB per statement
 	maxImportFileBytes   = 64 << 20 // 64 MiB total import file cap
+	mysqlImportBatchSize = 250
 )
+
+func isBatchableMySQLDML(stmt string) bool {
+	switch firstSQLVerb(stmt) {
+	case "INSERT", "UPDATE", "DELETE":
+		return true
+	default:
+		return false
+	}
+}
 
 // ImportResult summarizes a .sql dump import.
 type ImportResult struct {
@@ -84,7 +96,7 @@ func splitSQLStream(r *bufio.Reader, emit func(stmt string) error) error {
 	for {
 		ch, err := readByteNorm(r)
 		if err != nil {
-			if err != io.EOF {
+			if !errors.Is(err, io.EOF) {
 				return err
 			}
 			break
@@ -127,7 +139,7 @@ func splitSQLStream(r *bufio.Reader, emit func(stmt string) error) error {
 						for {
 							lb, lerr := readByteNorm(r)
 							if lerr != nil {
-								if lerr != io.EOF {
+								if !errors.Is(lerr, io.EOF) {
 									return lerr
 								}
 								break
@@ -203,7 +215,7 @@ func splitSQLStream(r *bufio.Reader, emit func(stmt string) error) error {
 				atLineStart = next == '\n'
 				continue
 			}
-			if nerr != io.EOF {
+			if !errors.Is(nerr, io.EOF) {
 				return nerr
 			}
 		}
@@ -295,51 +307,128 @@ func (m *Manager) importSQLReader(conn store.DBConnection, password, sourceLabel
 	defer cancel()
 
 	start := time.Now()
-	useTx := strings.EqualFold(conn.Engine, "sqlite") || strings.EqualFold(conn.Engine, "postgres")
+	engine := strings.ToLower(conn.Engine)
+	useTx := engine == "sqlite" || engine == "postgres"
+	useMySQLBatch := engine == "mysql"
 	var (
-		handle interface{ Close() error }
-		execFn func(stmt string) error
-		txRoll func()
-		txComm func() error
-		count  int
+		dbHandle     *sql.DB
+		tx           *sql.Tx
+		txCount      int
+		tablesLocked bool
+		inManualTx   bool
+		count        int
 	)
-	defer func() {
-		if txRoll != nil {
-			txRoll()
+	commitTx := func() error {
+		if tx == nil {
+			return nil
 		}
-		if handle != nil {
-			_ = handle.Close()
+		cur := tx
+		tx = nil
+		txCount = 0
+		return cur.Commit()
+	}
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+		if dbHandle != nil {
+			_ = dbHandle.Close()
 		}
 	}()
 
 	reader := bufio.NewReaderSize(src, 64*1024)
 	err := splitSQLStream(reader, func(stmt string) error {
-		if handle == nil {
-			dbHandle, err := m.open(conn, password)
+		if dbHandle == nil {
+			h, err := m.open(conn, password)
 			if err != nil {
 				return err
 			}
-			handle = dbHandle
+			// Keep session-scoped import statements (SET, LOCK TABLES, USE) on a single connection.
+			h.SetMaxOpenConns(1)
+			dbHandle = h
 			if useTx {
-				tx, err := dbHandle.BeginTx(ctx, nil)
+				openedTx, err := dbHandle.BeginTx(ctx, nil)
 				if err != nil {
 					return err
 				}
-				txRoll = func() { _ = tx.Rollback() }
-				txComm = tx.Commit
-				execFn = func(s string) error {
-					_, err := tx.ExecContext(ctx, s)
-					return err
-				}
-			} else {
-				execFn = func(s string) error {
-					_, err := dbHandle.ExecContext(ctx, s)
-					return err
-				}
+				tx = openedTx
 			}
 		}
 		count++
-		if err := execFn(stmt); err != nil {
+		if useMySQLBatch {
+			verb := firstSQLVerb(stmt)
+			switch verb {
+			case "LOCK":
+				if err := commitTx(); err != nil {
+					return fmt.Errorf("commit before statement %d: %w", count, err)
+				}
+				tablesLocked = true
+				if _, err := dbHandle.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("statement %d failed: %w", count, err)
+				}
+				return nil
+			case "UNLOCK":
+				if err := commitTx(); err != nil {
+					return fmt.Errorf("commit before statement %d: %w", count, err)
+				}
+				tablesLocked = false
+				if _, err := dbHandle.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("statement %d failed: %w", count, err)
+				}
+				return nil
+			case "BEGIN", "START":
+				if err := commitTx(); err != nil {
+					return fmt.Errorf("commit before statement %d: %w", count, err)
+				}
+				inManualTx = true
+				if _, err := dbHandle.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("statement %d failed: %w", count, err)
+				}
+				return nil
+			case "COMMIT", "ROLLBACK":
+				if err := commitTx(); err != nil {
+					return fmt.Errorf("commit before statement %d: %w", count, err)
+				}
+				inManualTx = false
+				if _, err := dbHandle.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("statement %d failed: %w", count, err)
+				}
+				return nil
+			}
+			if !tablesLocked && !inManualTx && isBatchableMySQLDML(stmt) {
+				if tx == nil {
+					openedTx, err := dbHandle.BeginTx(ctx, nil)
+					if err != nil {
+						return fmt.Errorf("statement %d begin batch: %w", count, err)
+					}
+					tx = openedTx
+				}
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("statement %d failed: %w", count, err)
+				}
+				txCount++
+				if txCount >= mysqlImportBatchSize {
+					if err := commitTx(); err != nil {
+						return fmt.Errorf("commit batch at statement %d: %w", count, err)
+					}
+				}
+				return nil
+			}
+			if err := commitTx(); err != nil {
+				return fmt.Errorf("commit before statement %d: %w", count, err)
+			}
+			if _, err := dbHandle.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("statement %d failed: %w", count, err)
+			}
+			return nil
+		}
+		if tx != nil {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("statement %d failed: %w", count, err)
+			}
+			return nil
+		}
+		if _, err := dbHandle.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("statement %d failed: %w", count, err)
 		}
 		return nil
@@ -347,11 +436,8 @@ func (m *Manager) importSQLReader(conn store.DBConnection, password, sourceLabel
 	if err != nil {
 		return ImportResult{}, err
 	}
-	if txComm != nil {
-		if err := txComm(); err != nil {
-			return ImportResult{}, err
-		}
-		txRoll = nil
+	if err := commitTx(); err != nil {
+		return ImportResult{}, err
 	}
 	return ImportResult{
 		FilePath:   sourceLabel,

@@ -1,11 +1,11 @@
-import * as wailsSSH from '../../../wailsjs/go/app/SSHAPI';
-import type { store as wstore } from '../../../wailsjs/go/models';
+import * as wailsSSH from '../../../bindings/github.com/dev0hq/dev0/internal/app/sshapi';
+import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
 import type { SFTPEntry, Snippet, SSHCommandResult, SSHHost, SSHTunnelStatus } from '../../lib/types';
 
 export const sshApi = {
   listSSHHosts: () => invoke<SSHHost[]>('SSHAPI', 'ListSSHHosts', () => wailsSSH.ListSSHHosts(), () => []),
-  saveSSHHost: (h: SSHHost, secret: string) => invoke<SSHHost>('SSHAPI', 'SaveSSHHost', () => wailsSSH.SaveSSHHost(h as wstore.SSHHost, secret)),
+  saveSSHHost: (h: SSHHost, secret: string) => invoke<SSHHost>('SSHAPI', 'SaveSSHHost', () => wailsSSH.SaveSSHHost(h as unknown as wstore.SSHHost, secret)),
   deleteSSHHost: (id: string) => invoke<void>('SSHAPI', 'DeleteSSHHost', () => wailsSSH.DeleteSSHHost(id)),
   trustSSHHostKey: (line: string) => invoke<void>('SSHAPI', 'TrustSSHHostKey', () => wailsSSH.TrustSSHHostKey(line)),
   trustSSHHostChallenge: (challengeId: string) => invoke<void>('SSHAPI', 'TrustSSHHostChallenge', () => wailsSSH.TrustSSHHostChallenge(challengeId)),
@@ -19,7 +19,7 @@ export const sshApi = {
   sftpWriteFile: (hostId: string, path: string, content: string) =>
     invoke<void>('SSHAPI', 'SFTPWriteFile', () => wailsSSH.SFTPWriteFile(hostId, path, content)),
   listSnippets: () => invoke<Snippet[]>('SSHAPI', 'ListSnippets', () => wailsSSH.ListSnippets(), () => []),
-  saveSnippet: (s: Snippet) => invoke<Snippet>('SSHAPI', 'SaveSnippet', () => wailsSSH.SaveSnippet(s as wstore.Snippet)),
+  saveSnippet: (s: Snippet) => invoke<Snippet>('SSHAPI', 'SaveSnippet', () => wailsSSH.SaveSnippet(s as unknown as wstore.Snippet)),
   deleteSnippet: (id: string) => invoke<void>('SSHAPI', 'DeleteSnippet', () => wailsSSH.DeleteSnippet(id)),
   startSSHPTY: (sessionId: string, hostId: string, cols: number, rows: number) =>
     invoke<void>('SSHAPI', 'StartSSHPTY', () => wailsSSH.StartSSHPTY(sessionId, hostId, cols, rows)),

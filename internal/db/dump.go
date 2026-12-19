@@ -279,7 +279,7 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 			errText = strings.ReplaceAll(errText, password, "[REDACTED]")
 		}
 		errText = store.Redact(errText)
-		return BackupInfo{}, fmt.Errorf("%s failed: %v %s", filepath.Base(tool), runErr, errText)
+		return BackupInfo{}, fmt.Errorf("%s failed: %w %s", filepath.Base(tool), runErr, errText)
 	}
 	if closeErr != nil {
 		_ = os.Remove(outPath)

@@ -118,3 +118,52 @@ func TestRingBufferWrapAndClear(t *testing.T) {
 		}
 	}
 }
+
+func TestRingBufferSubscribeCopyOnWrite(t *testing.T) {
+	rb := NewRingBuffer(16)
+	var got1, got2 []string
+	u1 := rb.Subscribe(func(e Entry) { got1 = append(got1, e.Message) })
+	u2 := rb.Subscribe(func(e Entry) { got2 = append(got2, e.Message) })
+	rb.Append("app", "info", "first")
+	u1()
+	u1() // idempotent unsubscribe
+	rb.Append("app", "info", "second")
+	u2()
+	rb.Append("app", "info", "third")
+
+	if len(got1) != 1 || got1[0] != "first" {
+		t.Fatalf("unexpected sub1 messages: %#v", got1)
+	}
+	if len(got2) != 2 || got2[0] != "first" || got2[1] != "second" {
+		t.Fatalf("unexpected sub2 messages: %#v", got2)
+	}
+	if rb.subSnap != nil {
+		t.Fatalf("expected subSnap cleared after all unsubscribed, got len=%d", len(rb.subSnap))
+	}
+}
+
+func TestTailFileMultiChunkReusedBuffer(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "multichunk.log")
+	var b strings.Builder
+	// > 192 KiB so TailFile reads at least 3 backward 64 KiB chunks.
+	const totalLines = 2500
+	pad := strings.Repeat("z", 80)
+	for i := 1; i <= totalLines; i++ {
+		fmt.Fprintf(&b, "line-%04d %s\n", i, pad)
+	}
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatalf("write multichunk log: %v", err)
+	}
+	entries, err := TailFile(p, "plain", 1500)
+	if err != nil {
+		t.Fatalf("TailFile: %v", err)
+	}
+	if len(entries) != 1500 {
+		t.Fatalf("expected 1500 entries, got %d", len(entries))
+	}
+	wantFirst := fmt.Sprintf("line-%04d %s", totalLines-1500+1, pad)
+	wantLast := fmt.Sprintf("line-%04d %s", totalLines, pad)
+	if entries[0].Message != wantFirst || entries[len(entries)-1].Message != wantLast {
+		t.Fatalf("unexpected tail range: first=%q last=%q", entries[0].Message, entries[len(entries)-1].Message)
+	}
+}

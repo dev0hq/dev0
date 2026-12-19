@@ -5,7 +5,8 @@
 /main.go @bikash-izaki
 /go.mod @bikash-izaki
 /go.sum @bikash-izaki
-/wails.json @bikash-izaki
+/build/Taskfile.yml @bikash-izaki
+/build/windows/Taskfile.yml @bikash-izaki
 /.github/ @bikash-izaki
 /internal/vhosts/ @bikash-izaki
 /internal/store/ @bikash-izaki

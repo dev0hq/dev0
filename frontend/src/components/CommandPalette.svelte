@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { UiDialog } from './ui';
   import type { CommandEntry } from '../lib/modules';
 
   interface Props {
@@ -17,18 +18,15 @@
     commands.filter((cmd) => {
       const q = query.trim().toLowerCase();
       if (!q) return true;
-      return (
-        cmd.label.toLowerCase().includes(q) ||
-        cmd.group.toLowerCase().includes(q)
-      );
-    })
+      const hay = [cmd.label, cmd.group, ...(cmd.keywords ?? [])].join(' ').toLowerCase();
+      return q.split(/\s+/).every((part) => hay.includes(part));
+    }),
   );
 
   $effect(() => {
     if (open) {
       query = '';
       activeIdx = 0;
-      queueMicrotask(() => inputEl?.focus());
     }
   });
 
@@ -45,6 +43,7 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      e.preventDefault();
       onClose();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -59,80 +58,87 @@
         itemEls[activeIdx]?.scrollIntoView({ block: 'nearest' });
       }
     } else if (e.key === 'Enter' && filtered.length > 0) {
+      e.preventDefault();
       run(filtered[activeIdx] ?? filtered[0]);
     }
   }
 </script>
 
-{#if open}
-  <div
-    class="backdrop"
-    role="presentation"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}
-  >
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
-      <input
-        bind:this={inputEl}
-        bind:value={query}
-        type="text"
-        aria-label="Filter commands"
-        placeholder="Jump to module, theme, or directory"
-        oninput={() => (activeIdx = 0)}
-        onkeydown={handleKeydown}
-      />
-      <div class="results" role="listbox">
-        {#if filtered.length === 0}
-          <div class="empty-state">
-            <p>No command matches "{query.trim()}".</p>
-            <button class="btn btn-sm" type="button" onclick={() => { query = ''; inputEl?.focus(); }}>Clear search</button>
-          </div>
-        {:else}
-          {#each filtered as cmd, idx (cmd.id)}
-            <button
-              bind:this={itemEls[idx]}
-              class="item"
-              class:sel={idx === activeIdx}
-              role="option"
-              aria-selected={idx === activeIdx}
-              type="button"
-              onmouseenter={() => (activeIdx = idx)}
-              onclick={() => run(cmd)}
-            >
-              <span>{cmd.label}</span>
-              <span class="group">{cmd.group}</span>
-            </button>
-          {/each}
-        {/if}
+<UiDialog
+  {open}
+  {onClose}
+  ariaLabel="Command palette"
+  level="palette"
+  align="top"
+  width="580px"
+  padding="0"
+  overflow="hidden"
+  initialFocus="input"
+>
+  <input
+    bind:this={inputEl}
+    bind:value={query}
+    type="text"
+    aria-label="Filter commands"
+    aria-controls="cmd-listbox"
+    aria-activedescendant={filtered[activeIdx] ? `cmd-opt-${activeIdx}` : undefined}
+    placeholder="Jump to module, site, server, service, or command"
+    spellcheck="false"
+    autocomplete="off"
+    oninput={() => (activeIdx = 0)}
+    onkeydown={handleKeydown}
+  />
+  <div class="results" id="cmd-listbox" role="listbox">
+    {#if filtered.length === 0}
+      <div class="empty-state">
+        <p>No command matches "{query.trim()}".</p>
+        <button
+          class="btn btn-sm"
+          type="button"
+          onclick={() => {
+            query = '';
+            inputEl?.focus();
+          }}
+        >
+          Clear search
+        </button>
       </div>
-    </div>
+    {:else}
+      {#each filtered as cmd, idx (cmd.id)}
+        {#if idx === 0 || filtered[idx - 1].group !== cmd.group}
+          <div class="group-head">{cmd.group}</div>
+        {/if}
+        <button
+          bind:this={itemEls[idx]}
+          id={`cmd-opt-${idx}`}
+          class="item"
+          class:sel={idx === activeIdx}
+          role="option"
+          aria-selected={idx === activeIdx}
+          type="button"
+          onmouseenter={() => (activeIdx = idx)}
+          onclick={() => run(cmd)}
+        >
+          <span class="label">{cmd.label}</span>
+          <span class="meta">
+            {#if cmd.shortcut}<span class="kbd">{cmd.shortcut}</span>{/if}
+          </span>
+        </button>
+      {/each}
+    {/if}
   </div>
-{/if}
+  <div class="foot mono muted">
+    <span>Up/Down navigate</span>
+    <span>Enter run</span>
+    <span>Esc close</span>
+    <span class="count">{filtered.length}</span>
+  </div>
+</UiDialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--overlay);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 112px;
-    z-index: 50;
-  }
-  .palette {
-    width: 560px;
-    max-width: 92vw;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    overflow: hidden;
-    box-shadow: var(--shadow-lg);
-  }
   input {
     width: 100%;
-    padding: 14px 16px;
+    padding: 13px 16px;
     background: var(--bg-deep);
     border: none;
     border-bottom: 1px solid var(--border);
@@ -144,8 +150,18 @@
     border-bottom-color: var(--accent);
   }
   .results {
-    max-height: 360px;
+    max-height: min(360px, 56vh);
     overflow-y: auto;
+  }
+  .group-head {
+    padding: 6px 16px 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
   }
   .item {
     width: 100%;
@@ -153,8 +169,8 @@
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    padding: 11px 16px;
-    font-size: 14px;
+    padding: 9px 16px;
+    font-size: 13px;
     border-bottom: 1px solid var(--border);
     color: var(--text-2);
     text-align: left;
@@ -162,15 +178,43 @@
   .item:last-child {
     border-bottom: none;
   }
+  .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    color: var(--muted);
+  }
   .item:hover,
   .item.sel {
     background: var(--accent-bg);
     color: var(--text);
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent-border);
   }
-  .group {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--muted);
+  .foot {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 7px 14px;
+    background: var(--bg-ctx);
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+  }
+  .count {
+    margin-left: auto;
   }
 </style>

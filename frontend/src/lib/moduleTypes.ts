@@ -1,5 +1,5 @@
 import type { Component } from 'svelte';
-import type { Config, LogEntry, Paths, ThemeMode } from './types';
+import type { Config, Paths, ThemeMode } from './types';
 
 /** Backend module manifest returned inside BootstrapPayload.modules. */
 export interface ModuleManifest {
@@ -18,6 +18,8 @@ export interface CommandEntry {
   id: string;
   label: string;
   group: string;
+  shortcut?: string;
+  keywords?: string[];
   action: () => void | Promise<void>;
 }
 
@@ -25,14 +27,21 @@ export interface StatusItemSpec {
   id: string;
   order?: number;
   label: (ctx: ShellContext) => string;
-  tone?: (ctx: ShellContext) => 'ok' | 'warn' | 'muted';
+  tooltip?: (ctx: ShellContext) => string;
+  tone?: (ctx: ShellContext) => 'ok' | 'warn' | 'err' | 'muted';
   onClick?: (ctx: ShellContext) => void;
   visible?: (ctx: ShellContext) => boolean;
 }
 
+export interface RailBadge {
+  text?: string;
+  tone: 'ok' | 'warn' | 'err';
+  title?: string;
+}
+
 export interface ModalSpec {
   id: string;
-  load: () => Promise<{ default: Component<any> }>;
+  load: () => Promise<{ default: Component<{ ctx: ShellContext; onClose: () => void }> }>;
 }
 
 export interface QuickActionSpec {
@@ -53,14 +62,13 @@ export interface ShellContext {
   readonly cfg: Config;
   readonly saveState: string;
   readonly activeView: string;
-  readonly logs: LogEntry[];
   readonly modules: ModuleSpec[];
   readonly moduleData: Record<string, unknown>;
   getData<T>(key: string, fallback: T): T;
   setData<T>(key: string, value: T): void;
   selectView(id: string): Promise<void>;
   setTheme(mode: ThemeMode): Promise<void>;
-  applyAppearance(cfg: Config): void;
+  applyAppearance(cfg: Pick<Config, 'theme' | 'density' | 'fontSize' | 'accentOverride'>): void;
   saveConfig(next: Config, note?: string): Promise<Config | null>;
   onConfigImported(next: Config): Promise<void>;
   toggleModule(id: string): void;
@@ -93,7 +101,7 @@ export interface ModuleSpec {
   keepAlive?: boolean;
   required?: boolean;
   /** Lazy dynamic importer for the module root view. */
-  load: () => Promise<{ default: Component<any> }>;
+  load: () => Promise<{ default: Component<{ ctx: ShellContext }> }>;
   /** Optional Ctrl+K commands contributed by this module while enabled. */
   commands?: (ctx: ShellContext) => CommandEntry[];
   /** Optional status bar items contributed by this module while enabled. */
@@ -102,6 +110,8 @@ export interface ModuleSpec {
   quickActions?: QuickActionSpec[];
   /** Optional shell modals owned by this module, opened via ctx.openModal(modal.id). */
   modals?: ModalSpec[];
+  /** Optional live status dot/count rendered on the rail button. */
+  badge?: (ctx: ShellContext) => RailBadge | null;
   /** Optional hook called once on boot (after bootstrap resolves) if this module is enabled. */
   onBoot?: (ctx: ShellContext) => void | Promise<void>;
 }

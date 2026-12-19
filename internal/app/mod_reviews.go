@@ -10,6 +10,8 @@ import (
 	"github.com/dev0hq/dev0/internal/githost"
 	"github.com/dev0hq/dev0/internal/gitlocal"
 	"github.com/dev0hq/dev0/internal/store"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ReviewsModule owns read-only GitHub/GitLab PR/MR accounts and branch checkout.
@@ -53,7 +55,7 @@ func (m *ReviewsModule) Close() error {
 	return nil
 }
 
-func (m *ReviewsModule) RPC() any { return m.api }
+func (m *ReviewsModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *ReviewsModule) state() (Deps, error) {
 	m.mu.RLock()
@@ -147,11 +149,8 @@ func (api *ReviewsAPI) DeleteGitAccount(id string) error {
 	if err != nil {
 		return err
 	}
-	list, _ := deps.DB.ListGitAccounts()
-	for _, g := range list {
-		if g.ID == id && g.SecretRef != "" {
-			_ = deps.Secrets.Delete(g.SecretRef)
-		}
+	if g, ok, err := deps.DB.GetGitAccount(id); err == nil && ok && g.SecretRef != "" {
+		_ = deps.Secrets.Delete(g.SecretRef)
 	}
 	githost.EvictAccount(id)
 	return deps.DB.DeleteGitAccount(id)
@@ -201,22 +200,20 @@ func (api *ReviewsAPI) GetPullRequestDiff(accountID, repo string, number int) ([
 	if err != nil {
 		return nil, err
 	}
-	accts, err := deps.DB.ListGitAccounts()
+	acct, ok, err := deps.DB.GetGitAccount(accountID)
 	if err != nil {
 		return nil, err
 	}
-	for _, acct := range accts {
-		if acct.ID == accountID {
-			tok, err := deps.Secrets.Get(acct.SecretRef)
-			if err != nil {
-				return nil, err
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			return githost.GetPullRequestDiff(ctx, acct, tok, repo, number)
-		}
+	if !ok {
+		return nil, fmt.Errorf("git account %q not found", accountID)
 	}
-	return nil, fmt.Errorf("git account %q not found", accountID)
+	tok, err := deps.Secrets.Get(acct.SecretRef)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return githost.GetPullRequestDiff(ctx, acct, tok, repo, number)
 }
 
 // CheckoutBranch fetches branch from origin and switches a local site directory onto it.

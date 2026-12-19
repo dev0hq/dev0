@@ -4,11 +4,11 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 
 ## Project Overview
 
-`dev0` is a Windows-first local development workbench built with Go (`1.26.0`), Wails `v2.13.0`, Svelte `5`, and TypeScript. The GUI never runs elevated; `--sync-hosts` and `--trust-ca` in `main.go` handle privileged one-shot operations.
+`dev0` is a Windows-first local development workbench built with Go (`1.26.0`), Wails `v3.1.0`, Svelte `5`, and TypeScript. The GUI never runs elevated; `--sync-hosts` and `--trust-ca` in `main.go` handle privileged one-shot operations.
 
 ## Directory Map
 
-- `main.go` — Wails bootstrap (`Bind: application.Bindings()`), embedded `frontend/dist`, elevated CLI flags (`--sync-hosts`, `--trust-ca`), and dynamic `--cli` dispatch via `ModuleHost`.
+- `main.go` — Wails v3 bootstrap (`application.New`, `Services: appSvc.Services()`, `AssetFileServerFS`), embedded `frontend/dist`, elevated CLI flags (`--sync-hosts`, `--trust-ca`), and dynamic `--cli` dispatch via `ModuleHost`.
 - `internal/app/` — Slim shell facade (`app.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `RuntimeAPI` and `App`). `AppVersion` lives in `internal/app/app.go`.
 - `internal/config/` — `config.json` loading/paths (`ResolvePaths`), `Config.Clone()`, encrypted profile sync (`encrypted.go`), and declarative `ServiceManifest` loader (`services.d/*.json`).
 - `internal/registry/` — Generic thread-safe `Registry[T]` shared by extensible subsystems.
@@ -27,10 +27,10 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - `internal/share/` — Tunnel provider registry (`cloudflared`, `ngrok`).
 - `internal/pty/` — Local Windows ConPTY shell streaming.
 - `internal/store/` — SQLite metadata store (`modernc.org/sqlite`) with namespaced `module_migrations` (`ApplyModuleMigrations`, `SQL()`), models, and keyring secret store (`zalando/go-keyring`).
-- `internal/logs/`, `internal/ports/`, `internal/doctor/`, `internal/editors/`, `internal/importer/`, `internal/mailpit/`, `internal/scaffold/`, `internal/tray/` — Focused single-purpose subsystems.
+- `internal/logs/`, `internal/ports/`, `internal/doctor/`, `internal/editors/`, `internal/importer/`, `internal/mailpit/`, `internal/scaffold/` — Focused single-purpose subsystems.
 - `frontend/src/App.svelte` — Dynamic shell consuming `DISCOVERED_MODULES`, lazy-loading views/modals, and passing `ShellContext`. Contains zero feature-specific imports.
 - `frontend/src/lib/moduleTypes.ts`, `moduleRegistry.ts`, `moduleLoader.ts` — Module contract, pure Node-testable registry helpers, and Vite `import.meta.glob('../modules/*/index.ts')` auto-discovery.
-- `frontend/src/lib/invoke.ts` & `coreApi.ts` — Multi-binding Wails RPC helper (`window.go.app.<Binding>`) and shell/runtime APIs (`App`, `RuntimeAPI`).
+- `frontend/src/lib/invoke.ts` & `coreApi.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection) and shell/runtime APIs (`App`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`.
 - `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts).
 - `frontend/src/lib/backend.ts` — Compatibility barrel composing `coreApi` + module `api.ts` exports.
 - `frontend/src/lib/modules.ts` — Compatibility re-export of `moduleTypes.ts` and `moduleRegistry.ts`.
@@ -43,9 +43,9 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 1. **New local service:** Add a `ServiceManifest` JSON file in `%AppData%\dev0\services.d\` (or edit `BuiltInServices()` in `internal/config/services.go`).
 2. **New DB driver / Git host / share provider:** Register against the package's `registry.Registry[T]` (`internal/db`, `internal/githost`, `internal/share`).
 3. **New full-stack module (2 steps, zero shell edits):**
-   - **Backend:** Add `internal/app/mod_<id>.go` implementing `Module` (plus optional `Migrator`, `Starter`, `Bootstrapper`, `ProfileSection` / `ProfileBundleContributor`, `CLIProvider`, `RPCBinder`, `ConfigAware`), then add its constructor to `builtinModules()` in `internal/app/modules.go` and run `wails generate module`.
+   - **Backend:** Add `internal/app/mod_<id>.go` implementing `Module` (plus optional `Migrator`, `Starter`, `Bootstrapper`, `ProfileSection` / `ProfileBundleContributor`, `CLIProvider`, `RPCBinder`, `ConfigAware`), then add its constructor to `builtinModules()` in `internal/app/modules.go` and run `wails3 generate bindings -ts -d frontend/bindings`.
    - **Frontend:** Add `frontend/src/modules/<id>/{index.ts, api.ts, View.svelte}` (using `iconComponent` if adding a custom icon so `Icon.svelte` stays untouched). `moduleLoader.ts` auto-discovers it on build.
-4. **New method on an existing module:** Add the exported method to that module's `<Domain>API` struct in `internal/app/mod_<id>.go`, regenerate bindings with `wails generate module`, mirror types in `frontend/src/lib/types.ts`, and expose the wrapper in `frontend/src/modules/<id>/api.ts`.
+4. **New method on an existing module:** Add the exported method to that module's `<Domain>API` struct in `internal/app/mod_<id>.go`, regenerate bindings with `wails3 generate bindings -ts -d frontend/bindings`, mirror types in `frontend/src/lib/types.ts`, and expose the wrapper in `frontend/src/modules/<id>/api.ts`.
 
 ## Conventions & Rules
 
@@ -71,8 +71,11 @@ npm test
 npm run build
 cd ..
 
-# Full desktop build (requires Wails CLI)
-wails build
+# Regenerate Wails v3 TypeScript bindings
+wails3 generate bindings -ts -d frontend/bindings
+
+# Full desktop build (production, no console window)
+go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 ```
 
 Always run `go test ./...` for Go changes and `npm run check && npm run build` inside `frontend/` for frontend changes before reporting completion.

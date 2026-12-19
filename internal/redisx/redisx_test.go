@@ -58,3 +58,45 @@ func TestOpenValidatesDBIndexAndTLS(t *testing.T) {
 		t.Fatalf("expected nil TLSConfig when TLSMode=disable")
 	}
 }
+
+func TestRedisPoolReuseEvictAndConfigChange(t *testing.T) {
+	c := NewClient(nil)
+	defer c.ClosePools()
+
+	conn := store.DBConnection{ID: "redis-p1", Engine: "redis", Host: "127.0.0.1", Port: 6379, DatabaseName: "0"}
+	rc1, rel1, err := c.acquire(conn, "pw1")
+	if err != nil {
+		t.Fatalf("acquire 1: %v", err)
+	}
+	rel1()
+	rc2, rel2, err := c.acquire(conn, "pw1")
+	if err != nil {
+		t.Fatalf("acquire 2: %v", err)
+	}
+	rel2()
+	if rc1 != rc2 {
+		t.Fatalf("expected pooled *redis.Client reused for identical (connID, configHash)")
+	}
+	if rc1.Options().ConnMaxIdleTime != redisPoolIdleTTL {
+		t.Fatalf("expected ConnMaxIdleTime=%s, got %s", redisPoolIdleTTL, rc1.Options().ConnMaxIdleTime)
+	}
+
+	rc3, rel3, err := c.acquire(conn, "pw2")
+	if err != nil {
+		t.Fatalf("acquire changed password: %v", err)
+	}
+	rel3()
+	if rc3 == rc1 {
+		t.Fatalf("expected new *redis.Client after password change")
+	}
+
+	EvictPool(conn.ID)
+	rc4, rel4, err := c.acquire(conn, "pw2")
+	if err != nil {
+		t.Fatalf("acquire after EvictPool: %v", err)
+	}
+	rel4()
+	if rc4 == rc3 {
+		t.Fatalf("expected new *redis.Client after EvictPool")
+	}
+}

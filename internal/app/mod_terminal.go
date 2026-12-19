@@ -8,6 +8,8 @@ import (
 
 	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/pty"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ptyBatchEmitter coalesces high-frequency PTY output chunks (~16 ms window) to prevent Wails IPC floods.
@@ -33,6 +35,23 @@ func (b *ptyBatchEmitter) Push(chunk string) {
 		return
 	}
 	b.buf.WriteString(chunk)
+	b.afterWriteLocked()
+}
+
+func (b *ptyBatchEmitter) PushBytes(chunk []byte) {
+	if len(chunk) == 0 {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.buf.Write(chunk)
+	b.afterWriteLocked()
+}
+
+func (b *ptyBatchEmitter) afterWriteLocked() {
 	if b.buf.Len() >= 32*1024 {
 		data := b.buf.String()
 		b.buf.Reset()
@@ -137,7 +156,7 @@ func (m *TerminalModule) Close() error {
 	return nil
 }
 
-func (m *TerminalModule) RPC() any { return m.api }
+func (m *TerminalModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *TerminalModule) state() (*pty.LocalShell, *pty.StreamManager, Deps, error) {
 	m.mu.RLock()
@@ -169,7 +188,15 @@ func (api *TerminalAPI) LocalCommandHistory() []pty.ExecResult {
 	return sh.HistorySummaries()
 }
 
+func (api *TerminalAPI) ListShells() []pty.ShellOption {
+	return pty.AvailableShells()
+}
+
 func (api *TerminalAPI) StartLocalPTY(sessionID, workDir string, cols, rows int) error {
+	return api.StartLocalPTYWithShell(sessionID, workDir, "powershell", cols, rows)
+}
+
+func (api *TerminalAPI) StartLocalPTYWithShell(sessionID, workDir, shell string, cols, rows int) error {
 	_, stream, deps, err := api.m.state()
 	if err != nil {
 		return err
@@ -184,13 +211,14 @@ func (api *TerminalAPI) StartLocalPTY(sessionID, workDir string, cols, rows int)
 			deps.EventsEmit("pty:data:"+sessionID, chunk)
 		}
 	})
-	err = stream.Start(
+	err = stream.StartWithShellBytes(
 		sessionID,
 		workDir,
+		shell,
 		env,
 		cols,
 		rows,
-		batch.Push,
+		batch.PushBytes,
 		func(code uint32, exitErr error) {
 			batch.Close()
 			if deps.EventsEmit != nil {

@@ -159,10 +159,30 @@ export interface Config {
   autoStartServices: boolean;
   autoStartTray: boolean;
   minimizeToTray: boolean;
+  notificationsEnabled?: boolean;
+  autoCheckUpdates?: boolean;
+  translucentBackdrop?: boolean;
+  globalHotkey?: string;
   safeModeDefault: boolean;
   enabledModules: string[];
   keybindings: Record<string, string>;
   hooks: Record<string, string>;
+}
+
+export interface UpdateStatus {
+  state: string;
+  currentVersion: string;
+  latestVersion?: string;
+  notes?: string;
+  available: boolean;
+  signed: boolean;
+  error?: string;
+}
+
+export interface DroppedFileInfo {
+  path: string;
+  name: string;
+  kind: 'sql' | 'dir' | 'key' | 'file' | string;
 }
 
 export interface Paths {
@@ -435,6 +455,12 @@ export interface ExecResult {
   output: string;
   exitCode: number;
   durationMs: number;
+}
+
+export interface ShellOption {
+  id: string;
+  label: string;
+  path: string;
 }
 
 export interface VhostSyncResult {

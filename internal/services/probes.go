@@ -10,9 +10,75 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 )
+
+const (
+	maxProbeClientProfiles = 16
+	maxArgTemplateCache    = 256
+)
+
+var (
+	probeTransport = http.DefaultTransport.(*http.Transport).Clone()
+
+	probeClientsMu sync.RWMutex
+	probeClients   = make(map[time.Duration]*http.Client)
+
+	argTemplatesMu sync.RWMutex
+	argTemplates   = make(map[string]*template.Template)
+)
+
+func noRedirectProbe(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func probeHTTPClient(timeout time.Duration) *http.Client {
+	probeClientsMu.RLock()
+	if c, ok := probeClients[timeout]; ok {
+		probeClientsMu.RUnlock()
+		return c
+	}
+	probeClientsMu.RUnlock()
+
+	c := &http.Client{
+		Timeout:       timeout,
+		Transport:     probeTransport,
+		CheckRedirect: noRedirectProbe,
+	}
+	probeClientsMu.Lock()
+	if existing, ok := probeClients[timeout]; ok {
+		probeClientsMu.Unlock()
+		return existing
+	}
+	if len(probeClients) < maxProbeClientProfiles {
+		probeClients[timeout] = c
+	}
+	probeClientsMu.Unlock()
+	return c
+}
+
+func compiledArgTemplate(raw string) (*template.Template, error) {
+	argTemplatesMu.RLock()
+	if tpl, ok := argTemplates[raw]; ok {
+		argTemplatesMu.RUnlock()
+		return tpl, nil
+	}
+	argTemplatesMu.RUnlock()
+
+	tpl, err := template.New("arg").Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse arg template %q: %w", raw, err)
+	}
+	argTemplatesMu.Lock()
+	if len(argTemplates) >= maxArgTemplateCache {
+		clear(argTemplates)
+	}
+	argTemplates[raw] = tpl
+	argTemplatesMu.Unlock()
+	return tpl, nil
+}
 
 // ProbeHealth executes a tcp:<port> or http:<url> probe.
 func ProbeHealth(probe, bindAddr string, timeout time.Duration) bool {
@@ -49,13 +115,7 @@ func ProbeHealth(probe, bindAddr string, timeout time.Duration) bool {
 		if err != nil {
 			return false
 		}
-		client := &http.Client{
-			Timeout: timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-		resp, err := client.Do(req)
+		resp, err := probeHTTPClient(timeout).Do(req)
 		if err != nil {
 			return false
 		}
@@ -81,9 +141,13 @@ func IsPortOpen(host string, port int, timeout time.Duration) bool {
 func RenderArgs(tmplArgs []string, vars map[string]string) ([]string, error) {
 	out := make([]string, 0, len(tmplArgs))
 	for _, raw := range tmplArgs {
-		tpl, err := template.New("arg").Parse(raw)
+		if !strings.Contains(raw, "{{") {
+			out = append(out, raw)
+			continue
+		}
+		tpl, err := compiledArgTemplate(raw)
 		if err != nil {
-			return nil, fmt.Errorf("parse arg template %q: %w", raw, err)
+			return nil, err
 		}
 		var buf bytes.Buffer
 		if err := tpl.Execute(&buf, vars); err != nil {

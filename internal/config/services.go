@@ -39,21 +39,21 @@ var (
 // ServiceManifest declares a managed local service so new daemons (Caddy, Meilisearch,
 // MinIO, MongoDB, etc.) can be added by dropping a single JSON file in services.d/.
 type ServiceManifest struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Category      string            `json:"category"` // web, runtime, database, cache, mail, search, custom
-	BinaryNames   []string          `json:"binaryNames"`
-	DetectGlobs   []string          `json:"detectGlobs,omitempty"`
-	DefaultPorts  []int             `json:"defaultPorts"`
-	ArgsTemplate  []string          `json:"argsTemplate,omitempty"`
-	Env           map[string]string `json:"env,omitempty"`
-	LogPaths      []string          `json:"logPaths,omitempty"`
-	HealthProbe   string            `json:"healthProbe,omitempty"` // tcp:<port> or http:<url>
-	DownloadURL   string            `json:"downloadUrl,omitempty"`
-	DownloadSHA256 string           `json:"downloadSha256,omitempty"`
-	Version       string            `json:"version,omitempty"`
-	Enabled       bool              `json:"enabled"`
-	BuiltIn       bool              `json:"builtIn"`
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Category       string            `json:"category"` // web, runtime, database, cache, mail, search, custom
+	BinaryNames    []string          `json:"binaryNames"`
+	DetectGlobs    []string          `json:"detectGlobs,omitempty"`
+	DefaultPorts   []int             `json:"defaultPorts"`
+	ArgsTemplate   []string          `json:"argsTemplate,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	LogPaths       []string          `json:"logPaths,omitempty"`
+	HealthProbe    string            `json:"healthProbe,omitempty"` // tcp:<port> or http:<url>
+	DownloadURL    string            `json:"downloadUrl,omitempty"`
+	DownloadSHA256 string            `json:"downloadSha256,omitempty"`
+	Version        string            `json:"version,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	BuiltIn        bool              `json:"builtIn"`
 }
 
 // BuiltInServices returns the 6 Phase 1 manifests shipped with dev0.

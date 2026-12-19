@@ -1,7 +1,10 @@
 package ports
 
 import (
+	"net"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +78,49 @@ func TestFindFreePort(t *testing.T) {
 	p, err := FindFreePort("127.0.0.1", 49100)
 	if err != nil || p <= 49100 {
 		t.Fatalf("expected free port > 49100, got %d (%v)", p, err)
+	}
+}
+
+func TestListeningTCPPortsAndInspectPortsWin32(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Win32 TCP table check runs on Windows")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp4: %v", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	listening, err := ListeningTCPPorts()
+	if err != nil {
+		t.Fatalf("ListeningTCPPorts: %v", err)
+	}
+	if !listening[port] {
+		t.Fatalf("expected ListeningTCPPorts to contain tcp4 port %d", port)
+	}
+
+	owners := InspectPorts([]int{port}, nil)
+	owner, ok := owners[port]
+	if !ok {
+		t.Fatalf("expected InspectPorts to find tcp4 port %d", port)
+	}
+	if owner.PID != os.Getpid() || !owner.IsSelf {
+		t.Fatalf("expected self owner PID %d, got %+v", os.Getpid(), owner)
+	}
+	if owner.ProcessName == "" || strings.HasPrefix(owner.ProcessName, "PID ") {
+		t.Fatalf("expected resolved executable name via QueryFullProcessImageName, got %q", owner.ProcessName)
+	}
+
+	if ln6, err6 := net.Listen("tcp6", "[::1]:0"); err6 == nil {
+		defer ln6.Close()
+		port6 := ln6.Addr().(*net.TCPAddr).Port
+		listening6, err := ListeningTCPPorts()
+		if err != nil {
+			t.Fatalf("ListeningTCPPorts (tcp6): %v", err)
+		}
+		if !listening6[port6] {
+			t.Fatalf("expected ListeningTCPPorts to contain tcp6 port %d", port6)
+		}
 	}
 }

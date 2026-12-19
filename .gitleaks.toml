@@ -1,0 +1,33 @@
+title = "dev0 gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "dev0-hardcoded-dsn-password"
+description = "Hardcoded database or Redis password inside a connection URI (use store.SecretStore instead)."
+regex = '''(?i)\b(?:mysql|postgres(?:ql)?|rediss?)://[a-z0-9._-]*:[^@\s"'`$]{6,}@'''
+tags = ["secret", "dev0"]
+
+[[rules]]
+id = "dev0-json-secret-value"
+description = "Possible plaintext secret stored in JSON config (use Windows Credential Manager via store.SecretStore)."
+regex = '''"(?i)(?:password|passwd|apiKey|api_key|accessToken|access_token|secretToken|privateKey)"\s*:\s*"[^<\[$\s"]{10,}"'''
+tags = ["secret", "dev0"]
+
+[allowlist]
+description = "Ignore tests, generated bindings, build outputs, and dependencies."
+paths = [
+  '''_test\.go$''',
+  '''\.test\.ts$''',
+  '''^frontend/bindings/''',
+  '''^frontend/dist/''',
+  '''^frontend/node_modules/''',
+  '''^build/''',
+]
+stopwords = [
+  "REDACTED",
+  "changeme",
+  "example",
+  "placeholder",
+]

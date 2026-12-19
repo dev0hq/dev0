@@ -7,7 +7,17 @@ const databaseModule: ModuleSpec = {
   icon: 'database',
   order: 50,
   defaultEnabled: true,
+  keepAlive: true,
   load: () => import('./View.svelte'),
+  commands: (ctx) => [
+    {
+      id: 'open-database',
+      label: 'Open Databases',
+      group: 'Navigation',
+      keywords: ['db', 'sql', 'sqlite', 'postgres', 'mysql', 'query'],
+      action: () => ctx.selectView('database'),
+    },
+  ],
 };
 
 export default databaseModule;

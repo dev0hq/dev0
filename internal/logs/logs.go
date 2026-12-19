@@ -2,10 +2,12 @@ package logs
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -83,9 +85,9 @@ type Entry struct {
 type Parser func(source, raw string) Entry
 
 var (
-	parsers     = registry.New[Parser]()
-	laravelRe   = regexp.MustCompile(`^\[(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})\]\s+[^.]+\.([A-Z]+):\s*(.*)$`)
-	nginxErrRe  = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[([a-z]+)\]`)
+	parsers    = registry.New[Parser]()
+	laravelRe  = regexp.MustCompile(`^\[(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})\]\s+[^.]+\.([A-Z]+):\s*(.*)$`)
+	nginxErrRe = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[([a-z]+)\]`)
 )
 
 func init() {
@@ -161,9 +163,11 @@ func parseJSON(source, raw string) Entry {
 	}
 	// Redact after JSON decoding so \uXXXX-escaped keys or values cannot bypass regex redaction.
 	redactedObj, _ := redactJSONValue(obj, 0).(map[string]any)
-	clean := store.Redact(trimmed)
+	var clean string
 	if compact, err := json.Marshal(redactedObj); err == nil {
 		clean = string(compact)
+	} else {
+		clean = store.Redact(trimmed)
 	}
 	lvl := "info"
 	if v, ok := redactedObj["level"].(string); ok {
@@ -244,6 +248,21 @@ type RingBuffer struct {
 	entries []Entry
 	head    int
 	count   int
+	subSeq  int64
+	subs    map[int64]func(Entry)
+	subSnap []func(Entry)
+}
+
+func (r *RingBuffer) rebuildSubSnapLocked() {
+	if len(r.subs) == 0 {
+		r.subSnap = nil
+		return
+	}
+	snap := make([]func(Entry), 0, len(r.subs))
+	for _, fn := range r.subs {
+		snap = append(snap, fn)
+	}
+	r.subSnap = snap
 }
 
 // NewRingBuffer creates a bounded in-memory log store.
@@ -254,11 +273,35 @@ func NewRingBuffer(maxSize int) *RingBuffer {
 	return &RingBuffer{maxSize: maxSize, entries: make([]Entry, maxSize)}
 }
 
+// Subscribe registers a listener invoked whenever a new entry is appended.
+// The callback runs outside RingBuffer's lock and must not block.
+func (r *RingBuffer) Subscribe(fn func(Entry)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	r.mu.Lock()
+	if r.subs == nil {
+		r.subs = make(map[int64]func(Entry))
+	}
+	r.subSeq++
+	id := r.subSeq
+	r.subs[id] = fn
+	r.rebuildSubSnapLocked()
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		if _, ok := r.subs[id]; ok {
+			delete(r.subs, id)
+			r.rebuildSubSnapLocked()
+		}
+		r.mu.Unlock()
+	}
+}
+
 // Append adds a structured entry with secret redaction.
 func (r *RingBuffer) Append(source, level, message string) Entry {
 	redacted := store.Redact(truncateLogString(message, maxLogMessageBytes))
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.nextID++
 	e := Entry{
 		ID:      r.nextID,
@@ -275,6 +318,11 @@ func (r *RingBuffer) Append(source, level, message string) Entry {
 		r.entries[r.head] = e
 		r.head = (r.head + 1) % r.maxSize
 	}
+	listeners := r.subSnap
+	r.mu.Unlock()
+	for _, fn := range listeners {
+		fn(e)
+	}
 	return e
 }
 
@@ -290,21 +338,31 @@ func (r *RingBuffer) Query(source, level, search string, limit int) []Entry {
 			re = compiled
 		}
 	}
+	wantSource := source != "" && source != "all"
+	wantLevel := level != "" && level != "all"
+	targetLevel := ""
+	if wantLevel {
+		targetLevel = normalizeLevel(level)
+	}
+	lowerSearch := ""
+	if search != "" && re == nil {
+		lowerSearch = strings.ToLower(search)
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]Entry, 0, min(limit, r.count))
 	for i := r.count - 1; i >= 0 && len(out) < limit; i-- {
 		e := r.entries[(r.head+i)%r.maxSize]
-		if source != "" && source != "all" && !strings.EqualFold(e.Source, source) {
+		if wantSource && !strings.EqualFold(e.Source, source) {
 			continue
 		}
-		if level != "" && level != "all" && e.Level != normalizeLevel(level) {
+		if wantLevel && e.Level != targetLevel {
 			continue
 		}
 		if search != "" {
 			if re != nil && !re.MatchString(e.Raw) {
 				continue
-			} else if re == nil && !strings.Contains(strings.ToLower(e.Raw), strings.ToLower(search)) {
+			} else if re == nil && !strings.Contains(strings.ToLower(e.Raw), lowerSearch) {
 				continue
 			}
 		}
@@ -345,20 +403,26 @@ func TailFile(path, parserName string, maxLines int) ([]Entry, error) {
 		return nil, nil
 	}
 
+	readBufSize := tailChunkSize
+	if size < int64(readBufSize) {
+		readBufSize = int(size)
+	}
+	readBuf := make([]byte, readBufSize)
 	var (
-		chunks    [][]byte
+		buf       []byte
+		acc       []byte
 		totalSize int
 		newlines  int
 	)
 	pos := size
 	for pos > 0 && totalSize < maxTailReadBytes {
-		readSize := int64(tailChunkSize)
+		readSize := int64(len(readBuf))
 		if readSize > pos {
 			readSize = pos
 		}
 		pos -= readSize
-		chunk := make([]byte, readSize)
-		if _, err := f.ReadAt(chunk, pos); err != nil && err != io.EOF {
+		chunk := readBuf[:readSize]
+		if _, err := f.ReadAt(chunk, pos); err != nil && !errors.Is(err, io.EOF) {
 			return nil, err
 		}
 		endIdx := len(chunk) - 1
@@ -375,19 +439,25 @@ func TailFile(path, parserName string, maxLines int) ([]Entry, error) {
 				}
 			}
 		}
+		slice := chunk
 		if cut >= 0 {
-			slice := chunk[cut:]
-			chunks = append(chunks, slice)
-			totalSize += len(slice)
+			slice = chunk[cut:]
+		}
+		if len(acc) == 0 && (cut >= 0 || pos == 0) {
+			buf = slice
 			break
 		}
-		chunks = append(chunks, chunk)
-		totalSize += len(chunk)
+		slices.Reverse(slice)
+		acc = append(acc, slice...)
+		totalSize += len(slice)
+		if cut >= 0 {
+			break
+		}
 	}
 
-	buf := make([]byte, 0, totalSize)
-	for i := len(chunks) - 1; i >= 0; i-- {
-		buf = append(buf, chunks[i]...)
+	if len(acc) > 0 {
+		slices.Reverse(acc)
+		buf = acc
 	}
 	if len(buf) > 0 && buf[len(buf)-1] == '\n' {
 		buf = buf[:len(buf)-1]
@@ -403,10 +473,10 @@ func TailFile(path, parserName string, maxLines int) ([]Entry, error) {
 	}
 	source := filepath.Base(path)
 	var (
-		entries        []Entry
-		detailBuilder  strings.Builder
-		detailDirty    bool
-		detailCapped   bool
+		entries       []Entry
+		detailBuilder strings.Builder
+		detailDirty   bool
+		detailCapped  bool
 	)
 	flushDetails := func() {
 		if detailDirty && len(entries) > 0 {

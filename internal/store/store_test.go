@@ -68,6 +68,80 @@ func TestRedactScrubsTokensAndPasswords(t *testing.T) {
 	}
 }
 
+func TestRedactFastPathAndAllPatterns(t *testing.T) {
+	// Benign lines containing punctuation (: = - _ @ A) should pass through unchanged with zero allocs.
+	benign := []string{
+		"",
+		"ok",
+		"[2026-12-19 12:04:05] local.INFO: GET /api/users status=200 duration_ms=14",
+		"https://example.com/path?foo=bar&baz=1",
+		"user@example.com action=login retries=0",
+		"bypass=true monkey=1 cooking=fast author=alice",
+		"App started with AKIA_SHORT_VALUE and gh_invalid",
+		"private-mode=enabled api_version=2",
+	}
+	for _, s := range benign {
+		if mayContainSecret(s) {
+			t.Fatalf("expected mayContainSecret(%q) = false", s)
+		}
+		if got := Redact(s); got != s {
+			t.Fatalf("expected clean string unchanged, got %q want %q", got, s)
+		}
+	}
+	sample := "[2026-12-19 12:04:05] local.INFO: GET /api/users status=200 duration_ms=14"
+	if allocs := testing.AllocsPerRun(100, func() { _ = Redact(sample) }); allocs != 0 {
+		t.Fatalf("expected 0 allocs on clean Redact fast path, got %v", allocs)
+	}
+
+	// Every single regex pattern in secrets.go must bypass the fast path and redact.
+	cases := []struct {
+		name   string
+		input  string
+		secret string
+	}{
+		{"pem-closed", "-----BEGIN EC PRIVATE KEY-----\nABC\n-----END EC PRIVATE KEY-----", "ABC"},
+		{"pem-unclosed", "-----BEGIN OPENSSH PRIVATE KEY-----\ntruncatedsecret", "truncatedsecret"},
+		{"ghp", "ghp_1234567890abcdefghij", "1234567890abcdefghij"},
+		{"gho", "gho_1234567890abcdefghij", "1234567890abcdefghij"},
+		{"ghu", "ghu_1234567890abcdefghij", "1234567890abcdefghij"},
+		{"ghs", "ghs_1234567890abcdefghij", "1234567890abcdefghij"},
+		{"ghr", "ghr_1234567890abcdefghij", "1234567890abcdefghij"},
+		{"github-pat", "github_pat_1234567890abcdefghij", "1234567890abcdefghij"},
+		{"glpat", "glpat-1234567890abcdef", "1234567890abcdef"},
+		{"glrt", "glrt-1234567890abcdef", "1234567890abcdef"},
+		{"gloas", "gloas-1234567890abcdef", "1234567890abcdef"},
+		{"akia", "key AKIAIOSFODNN7EXAMPLE here", "AKIAIOSFODNN7EXAMPLE"},
+		{"url-auth", "mysql://root:myurlpass@127.0.0.1:3306/app", "myurlpass"},
+		{"auth-bearer", "Authorization: Bearer myjwtsecret", "myjwtsecret"},
+		{"auth-basic", "authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"},
+		{"private-token", "PRIVATE-TOKEN: glheadersecret", "glheadersecret"},
+		{"cookie", "Cookie: sid=cooksecret", "cooksecret"},
+		{"json-api-key", `{"api-key":"jsonapisecret"}`, "jsonapisecret"},
+		{"json-private-key", `{"private_key":"jsonprivsecret"}`, "jsonprivsecret"},
+		{"json-client-secret", `{"client_secret":"jsonclientsecret"}`, "jsonclientsecret"},
+		{"quoted-single", `api_key='singleqsecret'`, "singleqsecret"},
+		{"quoted-double", `passwd="doubleqsecret"`, "doubleqsecret"},
+		{"plain-kv", `token=x`, "token=x"},
+		{"unicode-long-s", "pa\u017f\u017fword=longssecret", "longssecret"},
+		{"unicode-kelvin", "api_\u212aey=kelvinsecret", "kelvinsecret"},
+	}
+	for _, tc := range cases {
+		if !mayContainSecret(tc.input) {
+			t.Fatalf("%s: fast path skipped secret input %q", tc.name, tc.input)
+		}
+		got := Redact(tc.input)
+		if tc.name == "plain-kv" {
+			if got != "token=[REDACTED]" {
+				t.Fatalf("%s: got %q want token=[REDACTED]", tc.name, got)
+			}
+			continue
+		}
+		if strings.Contains(got, tc.secret) {
+			t.Fatalf("%s: expected %q scrubbed, got %q", tc.name, tc.secret, got)
+		}
+	}
+}
+
 func TestOpenSpecialCharsAndGettersAndTLSModeMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dev0 #1 %20 test.db")
 	db, err := Open(path)

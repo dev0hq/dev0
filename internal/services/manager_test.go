@@ -112,3 +112,41 @@ func TestProbeHealthEnforcesLoopbackAndNoRedirect(t *testing.T) {
 		t.Fatal("expected ProbeHealth not to follow redirects")
 	}
 }
+
+func TestListStatusesDetectsConflictAndInvalidatesOnOverride(t *testing.T) {
+	tmp := t.TempDir()
+	paths := config.Paths{BaseDir: tmp, RuntimesDir: filepath.Join(tmp, "runtimes"), LogsDir: filepath.Join(tmp, "logs")}
+	exeFile := filepath.Join(tmp, "dummy.exe")
+	_ = os.WriteFile(exeFile, []byte("MZ"), 0o755)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	busyPort := ln.Addr().(*net.TCPAddr).Port
+
+	mf := config.ServiceManifest{ID: "dummy", Name: "Dummy", DefaultPorts: []int{49222}, Enabled: true}
+	mgr, err := NewManager(paths, "127.0.0.1", []config.ServiceManifest{mf}, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	if err := mgr.SetBinaryOverride("dummy", exeFile); err != nil {
+		t.Fatalf("SetBinaryOverride: %v", err)
+	}
+	// Prime cache with stopped/free port.
+	first := mgr.ListStatuses()
+	if len(first) != 1 || first[0].Status != "stopped" {
+		t.Fatalf("expected stopped status on free port, got %+v", first)
+	}
+	// Override to busy port must immediately invalidate the cache.
+	if err := mgr.SetPortOverride("dummy", busyPort); err != nil {
+		t.Fatalf("SetPortOverride: %v", err)
+	}
+	second := mgr.ListStatuses()
+	if len(second) != 1 || second[0].Status != "conflict" {
+		t.Fatalf("expected conflict status on busy port %d, got %+v", busyPort, second)
+	}
+}

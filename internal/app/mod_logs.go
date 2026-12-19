@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/logs"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // LogsModule exposes the unified ring buffer and confined file tailer.
@@ -50,7 +52,7 @@ func (m *LogsModule) Close() error {
 	return nil
 }
 
-func (m *LogsModule) RPC() any { return m.api }
+func (m *LogsModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *LogsModule) state() (*logs.RingBuffer, Deps, error) {
 	m.mu.RLock()

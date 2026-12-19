@@ -3,6 +3,7 @@ package doctor
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/vhosts"
@@ -41,5 +42,18 @@ func TestParseHostsSetAndDirSize(t *testing.T) {
 	}
 	if got := dirSize(filepath.Join(dir, "missing")); got != 0 {
 		t.Fatalf("expected dirSize 0 for missing dir, got %d", got)
+	}
+}
+
+func TestIsRootCATrustedWin32(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Win32 cert store check runs on Windows")
+	}
+	trusted, err := isRootCATrusted("dev0-nonexistent-test-ca-9f8e7d")
+	if err != nil {
+		t.Fatalf("isRootCATrusted failed: %v", err)
+	}
+	if trusted {
+		t.Fatal("expected nonexistent CA not to be reported as trusted")
 	}
 }

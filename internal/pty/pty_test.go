@@ -30,5 +30,15 @@ func TestRunRejectsUNCAndRedactsHistory(t *testing.T) {
 		if !strings.HasSuffix(strings.ToLower(ps), `\system32\windowspowershell\v1.0\powershell.exe`) {
 			t.Fatalf("unexpected resolved PowerShell path: %q", ps)
 		}
+		shells1 := AvailableShells()
+		if len(shells1) == 0 {
+			t.Fatal("expected at least one shell option")
+		}
+		origID := shells1[0].ID
+		shells1[0].ID = "mutated"
+		shells2 := AvailableShells()
+		if shells2[0].ID != origID {
+			t.Fatalf("expected cached AvailableShells clone, got %q want %q", shells2[0].ID, origID)
+		}
 	}
 }

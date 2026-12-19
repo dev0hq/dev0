@@ -1,29 +1,141 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { backend } from '../lib/backend';
+  import ConfirmModal from '../components/ConfirmModal.svelte';
+  import { logsApi } from '../modules/logs/api';
+  import { cachedFetch } from '../lib/ttlCache';
+  import { copyText } from '../lib/ui';
   import type { LogEntry } from '../lib/types';
 
   interface Props {
     liveLogs: LogEntry[];
-    onClear: () => void;
+    onClear: () => void | Promise<void>;
+    onLog?: (source: string, level: string, message: string) => void;
   }
 
-  let { liveLogs, onClear }: Props = $props();
+  let { liveLogs, onClear, onLog }: Props = $props();
+
   let mode = $state<'buffer' | 'file'>('buffer');
   let source = $state('all');
   let level = $state('all');
   let search = $state('');
   let debouncedSearch = $state('');
   let useRegex = $state(false);
-  let files = $state<string[]>([]);
-  let parsers = $state<string[]>(['plain', 'nginx', 'laravel', 'json']);
+  let paused = $state(false);
+  let pausedSnapshot = $state.raw<LogEntry[]>([]);
+
+  let files = $state.raw<string[]>([]);
+  let parsers = $state.raw<string[]>(['plain', 'nginx', 'laravel', 'json']);
   let selectedFile = $state('');
   let selectedParser = $state('plain');
-  let fileEntries = $state<LogEntry[]>([]);
-  let fileErr = $state('');
+  let lineCap = $state(300);
+  let autoTail = $state(false);
+  let fileEntries = $state.raw<LogEntry[]>([]);
+  let loadingFile = $state(false);
+  let listErr = $state('');
+  let tailErr = $state('');
   let expandedKey = $state<string | null>(null);
+  let confirmClear = $state(false);
+  let copyHint = $state('');
+
+  let searchEl: HTMLInputElement | undefined = $state();
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let tailTimer: ReturnType<typeof setInterval> | undefined;
   let loadFileSeq = 0;
+
+  const MAX_REGEX_LEN = 256;
+
+  function hashString(input: string): string {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function fileBasename(p: string): string {
+    return p.split(/[\\/]/).pop() || p;
+  }
+
+  interface EntryMeta {
+    rawText: string;
+    lowerText: string;
+    hashKey?: string;
+    isJson?: boolean;
+  }
+
+  const entryMetaCache = new WeakMap<LogEntry, EntryMeta>();
+
+  function getEntryMeta(e: LogEntry): EntryMeta {
+    let meta = entryMetaCache.get(e);
+    if (!meta) {
+      const rawText = e.raw || e.message;
+      meta = {
+        rawText,
+        lowerText: rawText.toLowerCase(),
+      };
+      entryMetaCache.set(e, meta);
+    }
+    return meta;
+  }
+
+  function getEntryHashKey(e: LogEntry, meta: EntryMeta): string {
+    if (!meta.hashKey) {
+      meta.hashKey = `h-${hashString(`${e.id}|${e.ts}|${e.source}|${e.level}|${meta.rawText}|${e.details || ''}`)}`;
+    }
+    return meta.hashKey;
+  }
+
+  function looksLikeJson(details: string): boolean {
+    let i = 0;
+    while (i < details.length && details.charCodeAt(i) <= 32) i++;
+    if (i >= details.length) return false;
+    const ch = details[i];
+    return ch === '{' || ch === '[';
+  }
+
+  function isJsonDetails(e: LogEntry): boolean {
+    const details = e.details;
+    if (!details) return false;
+    const meta = getEntryMeta(e);
+    if (meta.isJson !== undefined) return meta.isJson;
+    let valid = false;
+    if (looksLikeJson(details)) {
+      try {
+        JSON.parse(details);
+        valid = true;
+      } catch {
+        valid = false;
+      }
+    }
+    meta.isJson = valid;
+    return valid;
+  }
+
+  function formatEntry(entry: LogEntry): string {
+    return entry.raw || `${entry.ts} [${entry.source}] ${entry.level}: ${entry.message}`;
+  }
+
+  function flashCopyHint(msg: string) {
+    copyHint = msg;
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copyHint = '';
+      copyTimer = undefined;
+    }, 2000);
+  }
+
+  async function copyContent(text: string, label: string) {
+    const ok = await copyText(text);
+    if (ok) {
+      flashCopyHint(`Copied ${label}`);
+      onLog?.('logs', 'ok', `Copied ${label}`);
+    } else {
+      flashCopyHint('Copy failed');
+      onLog?.('logs', 'err', `Failed to copy ${label}`);
+    }
+  }
 
   function onSearchInput() {
     if (searchTimer) clearTimeout(searchTimer);
@@ -33,12 +145,46 @@
     }, 180);
   }
 
-  const MAX_REGEX_LEN = 256;
+  function clearSearch() {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = undefined;
+    }
+    search = '';
+    debouncedSearch = '';
+    searchEl?.focus();
+  }
+
+  function togglePause() {
+    if (paused) {
+      paused = false;
+      pausedSnapshot = [];
+    } else {
+      pausedSnapshot = [...liveLogs];
+      paused = true;
+    }
+  }
+
+  const activeBuffer = $derived(paused ? pausedSnapshot : liveLogs);
+  const baseEntries = $derived(mode === 'file' ? fileEntries : activeBuffer);
+
+  const availableSources = $derived.by(() => {
+    const set = new Set<string>();
+    for (const e of liveLogs) {
+      if (e.source) set.add(e.source);
+    }
+    for (const e of pausedSnapshot) {
+      if (e.source) set.add(e.source);
+    }
+    if (source !== 'all') set.add(source);
+    return Array.from(set).sort();
+  });
 
   const compiledFilter = $derived.by(() => {
     const q = debouncedSearch.trim();
     if (!q) return { q: '', lower: '', re: null as RegExp | null, invalidRegex: false, regexTooLong: false };
-    if (!useRegex) return { q, lower: q.toLowerCase(), re: null as RegExp | null, invalidRegex: false, regexTooLong: false };
+    if (!useRegex)
+      return { q, lower: q.toLowerCase(), re: null as RegExp | null, invalidRegex: false, regexTooLong: false };
     if (q.length > MAX_REGEX_LEN) {
       return { q, lower: q.toLowerCase(), re: null as RegExp | null, invalidRegex: false, regexTooLong: true };
     }
@@ -49,30 +195,74 @@
     }
   });
 
-  const displayed = $derived.by(() => {
-    const base = mode === 'file' ? fileEntries : liveLogs;
+  const displayedRows = $derived.by(() => {
     const { q, lower, re } = compiledFilter;
-    return base.filter((e) => {
-      if (mode === 'buffer' && source !== 'all' && e.source !== source) return false;
-      if (level !== 'all' && e.level !== level) return false;
+    const seen = new Map<string, number>();
+    const out: { entry: LogEntry; key: string }[] = [];
+    for (const e of baseEntries) {
+      if (mode === 'buffer' && source !== 'all' && e.source !== source) continue;
+      if (level !== 'all' && e.level !== level) continue;
+      const meta = getEntryMeta(e);
       if (q) {
-        const text = e.raw || e.message;
         if (re) {
-          if (!re.test(text)) return false;
-        } else if (!text.toLowerCase().includes(lower)) {
-          return false;
+          if (!re.test(meta.rawText)) continue;
+        } else if (!meta.lowerText.includes(lower)) {
+          continue;
         }
       }
-      return true;
-    });
+      const baseKey = mode === 'buffer' && e.id ? `id-${e.id}` : getEntryHashKey(e, meta);
+      const count = (seen.get(baseKey) ?? 0) + 1;
+      seen.set(baseKey, count);
+      const key = count === 1 ? baseKey : `${baseKey}-${count}`;
+      out.push({ entry: e, key });
+    }
+    return out;
+  });
+
+  const hasActiveFilter = $derived(
+    Boolean(search || (mode === 'buffer' && source !== 'all') || level !== 'all' || useRegex),
+  );
+
+  function stopAutoTail() {
+    if (tailTimer) {
+      clearInterval(tailTimer);
+      tailTimer = undefined;
+    }
+  }
+
+  $effect(() => {
+    stopAutoTail();
+    if (mode === 'file' && autoTail && selectedFile) {
+      tailTimer = setInterval(() => {
+        void loadFile(true);
+      }, 3000);
+    }
+    return stopAutoTail;
   });
 
   function switchToBuffer() {
     loadFileSeq++;
     mode = 'buffer';
+    autoTail = false;
+    loadingFile = false;
+    tailErr = '';
     fileEntries = [];
-    fileErr = '';
     expandedKey = null;
+  }
+
+  async function switchToFile() {
+    mode = 'file';
+    expandedKey = null;
+    tailErr = '';
+    if (files.length === 0) {
+      await refreshFiles();
+    }
+    if (selectedFile) {
+      await loadFile(false);
+    } else {
+      fileEntries = [];
+      loadingFile = false;
+    }
   }
 
   function clearFilters() {
@@ -84,84 +274,172 @@
     debouncedSearch = '';
     source = 'all';
     level = 'all';
+    useRegex = false;
   }
 
-  async function refreshFiles() {
+  async function refreshFiles(force = false) {
+    listErr = '';
     try {
-      files = await backend.listLogFiles();
-      parsers = await backend.listLogParsers();
-      if (!selectedFile && files.length > 0) selectedFile = files[0];
+      const [nextFiles, nextParsers] = await Promise.all([
+        cachedFetch('logs:files', 10_000, () => logsApi.listLogFiles(), force),
+        cachedFetch('logs:parsers', 60_000, () => logsApi.listLogParsers(), force),
+      ]);
+      files = nextFiles;
+      if (nextParsers.length > 0) parsers = nextParsers;
+      if (!selectedFile && files.length > 0) {
+        selectedFile = files[0];
+      } else if (selectedFile && files.length > 0 && !files.includes(selectedFile)) {
+        selectedFile = files[0];
+      }
     } catch (err) {
-      fileErr = String(err);
+      listErr = String(err);
     }
   }
 
-  async function loadFile() {
-    if (!selectedFile) return;
+  async function loadFile(quiet = false) {
+    mode = 'file';
+    if (!selectedFile) {
+      fileEntries = [];
+      loadingFile = false;
+      return;
+    }
     const seq = ++loadFileSeq;
     const targetFile = selectedFile;
     const targetParser = selectedParser;
-    mode = 'file';
-    fileErr = '';
-    expandedKey = null;
+    const targetCap = lineCap;
+    tailErr = '';
+    if (!quiet) {
+      loadingFile = true;
+      expandedKey = null;
+    }
     try {
-      const next = await backend.tailLogFile(targetFile, targetParser, 300);
+      const next = await logsApi.tailLogFile(targetFile, targetParser, targetCap);
       if (seq !== loadFileSeq || mode !== 'file') return;
       fileEntries = next;
     } catch (err) {
       if (seq !== loadFileSeq || mode !== 'file') return;
-      fileEntries = [];
-      fileErr = String(err);
+      if (!quiet) fileEntries = [];
+      tailErr = String(err);
+    } finally {
+      if (seq === loadFileSeq && !quiet) loadingFile = false;
     }
   }
 
-  onMount(refreshFiles);
+  async function refreshCurrent() {
+    if (mode === 'file') {
+      await refreshFiles(true);
+      if (selectedFile) await loadFile(false);
+    } else {
+      await refreshFiles(true);
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if (!confirmClear && searchEl) {
+        e.preventDefault();
+        searchEl.focus();
+        searchEl.select();
+      }
+    }
+  }
+
+  onMount(() => {
+    void refreshFiles(false);
+  });
   onDestroy(() => {
     if (searchTimer) clearTimeout(searchTimer);
+    if (copyTimer) clearTimeout(copyTimer);
+    stopAutoTail();
   });
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="page-head">
   <div>
     <h1>Logs</h1>
-    <p class="page-sub">Searchable multi-source viewer with optional regex filter, JSON pretty-print, and folded stack traces.</p>
+    <p class="page-sub">
+      Searchable multi-source viewer with optional regex filter, JSON pretty-print, and folded stack traces.
+    </p>
   </div>
   <div class="actions">
-    <button class="btn {mode === 'buffer' ? 'btn-primary' : ''}" type="button" onclick={switchToBuffer}>App events</button>
-    <button class="btn {mode === 'file' ? 'btn-primary' : ''}" type="button" onclick={loadFile}>Log file</button>
-    <button class="btn" type="button" onclick={onClear}>Clear buffer</button>
+    <button
+      class="btn {mode === 'buffer' ? 'btn-primary' : ''}"
+      type="button"
+      aria-pressed={mode === 'buffer'}
+      onclick={switchToBuffer}
+    >
+      App events
+    </button>
+    <button
+      class="btn {mode === 'file' ? 'btn-primary' : ''}"
+      type="button"
+      aria-pressed={mode === 'file'}
+      onclick={switchToFile}
+    >
+      Log file
+    </button>
+    {#if mode === 'buffer'}
+      <button class="btn" type="button" aria-pressed={paused} onclick={togglePause}>
+        {paused ? 'Resume' : 'Pause'}
+      </button>
+    {:else}
+      <button class="btn" type="button" disabled={loadingFile} onclick={refreshCurrent}>Refresh</button>
+    {/if}
+    <button
+      class="btn"
+      type="button"
+      disabled={displayedRows.length === 0}
+      onclick={() =>
+        void copyContent(
+          displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
+          `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
+        )}
+    >
+      Copy visible
+    </button>
+    {#if mode === 'buffer'}
+      <button class="btn" type="button" disabled={liveLogs.length === 0} onclick={() => (confirmClear = true)}>
+        Clear buffer
+      </button>
+    {/if}
   </div>
 </div>
 
 <div class="filter-bar">
   {#if mode === 'buffer'}
-    <select bind:value={source}>
+    <select aria-label="Filter by source" bind:value={source}>
       <option value="all">All sources</option>
-      <option value="app">app</option>
-      <option value="config">config</option>
-      <option value="services">services</option>
-      <option value="sites">sites</option>
-      <option value="ssh">ssh</option>
-      <option value="tls">tls</option>
-      <option value="backup">backup</option>
-      <option value="reviews">reviews</option>
+      {#each availableSources as src (src)}
+        <option value={src}>{src}</option>
+      {/each}
     </select>
   {:else}
-    <select bind:value={selectedFile} onchange={loadFile}>
+    <select aria-label="Select log file" bind:value={selectedFile} onchange={() => void loadFile(false)}>
       {#if files.length === 0}
         <option value="">No log files yet</option>
       {/if}
       {#each files as f (f)}
-        <option value={f}>{f}</option>
+        <option value={f} title={f}>{fileBasename(f)}</option>
       {/each}
     </select>
-    <select bind:value={selectedParser} onchange={loadFile}>
+    <select aria-label="Select log parser" bind:value={selectedParser} onchange={() => void loadFile(false)}>
       {#each parsers as p (p)}
         <option value={p}>{p} parser</option>
       {/each}
     </select>
+    <select aria-label="Log line limit" bind:value={lineCap} onchange={() => void loadFile(false)}>
+      <option value={100}>100 lines</option>
+      <option value={300}>300 lines</option>
+      <option value={1000}>1000 lines</option>
+    </select>
+    <label class="toggle-chip" title="Refresh log file every 3 seconds">
+      <input type="checkbox" bind:checked={autoTail} disabled={!selectedFile} />
+      <span>Auto-tail</span>
+    </label>
   {/if}
-  <select bind:value={level}>
+  <select aria-label="Filter by level" bind:value={level}>
     <option value="all">All levels</option>
     <option value="err">error</option>
     <option value="warn">warn</option>
@@ -169,63 +447,139 @@
     <option value="info">info</option>
     <option value="debug">debug</option>
   </select>
-  <input
-    type="text"
-    placeholder={useRegex ? 'Regex filter (e.g. port|FATAL)' : 'Search logs...'}
-    style="flex:1;"
-    bind:value={search}
-    oninput={onSearchInput}
-  />
-  <label class="regex-toggle" title="Toggle regular expression matching">
+  <div class="search-wrap">
+    <input
+      bind:this={searchEl}
+      type="text"
+      aria-label="Search logs"
+      placeholder={useRegex ? 'Regex filter (e.g. port|FATAL)' : 'Search logs… (Ctrl+F)'}
+      bind:value={search}
+      oninput={onSearchInput}
+    />
+    {#if search}
+      <button class="search-clear" type="button" aria-label="Clear search" onclick={clearSearch}>×</button>
+    {/if}
+  </div>
+  <label class="toggle-chip" title="Toggle regular expression matching">
     <input type="checkbox" bind:checked={useRegex} />
     <span>Regex</span>
   </label>
 </div>
 
 {#if compiledFilter.regexTooLong}
-  <div class="filter-note">Regex exceeds 256 characters — falling back to plain substring match.</div>
+  <div class="filter-note" role="alert">Regex exceeds 256 characters — falling back to plain substring match.</div>
 {:else if compiledFilter.invalidRegex}
-  <div class="filter-note">Invalid regex — falling back to plain substring match.</div>
+  <div class="filter-note" role="alert">Invalid regex — falling back to plain substring match.</div>
 {/if}
-{#if mode === 'file' && fileErr}
-  <div class="err-box">{fileErr}</div>
+{#if mode === 'file' && listErr}
+  <div class="err-box" role="alert">Failed to list log files: {listErr}</div>
+{/if}
+{#if mode === 'file' && tailErr}
+  <div class="err-box" role="alert">{tailErr}</div>
 {/if}
 
-<div class="panel">
+<div class="panel logs-panel">
   <div class="panel-head">
-    <span>{mode === 'file' ? (selectedFile || 'Select log file') : 'Live event stream'}</span>
-    <span class="mono muted">{displayed.length} lines</span>
+    <span class="head-title" title={mode === 'file' ? selectedFile : ''}>
+      {mode === 'file' ? (selectedFile ? fileBasename(selectedFile) : 'Select log file') : 'App events stream'}
+    </span>
+    <div class="actions">
+      {#if copyHint}
+        <span class="mono muted" role="status" style="font-size:12px;">{copyHint}</span>
+      {/if}
+      {#if mode === 'buffer' && paused}
+        <span class="badge warn">Paused</span>
+      {/if}
+      <span class="mono muted" style="font-size:12px;">{displayedRows.length} / {baseEntries.length} lines</span>
+    </div>
   </div>
   <div class="log-list">
-    {#if displayed.length === 0}
+    {#if mode === 'file' && loadingFile}
+      {#each [1, 2, 3, 4, 5, 6] as n (n)}
+        <div class="entry">
+          <div class="row">
+            <div class="skel" style="height:12px;width:64px;flex:none;"></div>
+            <div class="skel" style="height:12px;width:72px;flex:none;"></div>
+            <div class="skel" style="height:16px;width:44px;flex:none;"></div>
+            <div class="skel" style="height:12px;flex:1;"></div>
+          </div>
+        </div>
+      {/each}
+    {:else if displayedRows.length === 0}
       <div class="empty-state">
-        <p>{search || source !== 'all' || level !== 'all' ? 'No log lines match the active filters.' : mode === 'file' ? 'No log file loaded yet.' : 'No app events recorded yet.'}</p>
+        <p>
+          {hasActiveFilter
+            ? 'No log lines match the active filters.'
+            : mode === 'file'
+              ? files.length === 0
+                ? 'No log files found yet.'
+                : 'No lines in the selected log file.'
+              : 'No app events recorded yet.'}
+        </p>
         <div class="actions">
-          {#if search || source !== 'all' || level !== 'all'}
+          {#if hasActiveFilter}
             <button class="btn btn-sm" type="button" onclick={clearFilters}>Clear filters</button>
           {/if}
           {#if mode === 'file'}
-            <button class="btn btn-sm" type="button" onclick={switchToBuffer}>View live events</button>
+            <button class="btn btn-sm" type="button" onclick={switchToBuffer}>View app events</button>
           {/if}
         </div>
       </div>
     {:else}
-      {#each displayed as entry, idx (`${idx}-${entry.id}-${entry.ts}`)}
-        {@const rowKey = `${idx}-${entry.id}-${entry.ts}`}
+      {#each displayedRows as { entry, key } (key)}
+        {@const isExpanded = expandedKey === key}
+        {@const isJson = entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false}
         <div class="entry">
           <div class="row">
             <span class="mono muted ts">{entry.ts}</span>
             <span class="mono src">{entry.source}</span>
-            <span class="badge {entry.level === 'err' ? 'red' : entry.level === 'warn' ? 'warn' : entry.level === 'ok' ? 'ok' : 'off'}">{entry.level}</span>
+            <span
+              class="badge {entry.level === 'err'
+                ? 'red'
+                : entry.level === 'warn'
+                  ? 'warn'
+                  : entry.level === 'ok'
+                    ? 'ok'
+                    : 'off'}"
+            >
+              {entry.level}
+            </span>
             <span class="mono msg">{entry.message}</span>
-            {#if entry.details}
-              <button class="btn btn-sm" type="button" onclick={() => (expandedKey = expandedKey === rowKey ? null : rowKey)}>
-                {expandedKey === rowKey ? 'Hide trace' : 'Details'}
+            <div class="row-btns">
+              <button
+                class="btn btn-sm"
+                type="button"
+                aria-label="Copy log line"
+                onclick={() => void copyContent(formatEntry(entry), 'line')}
+              >
+                Copy
               </button>
-            {/if}
+              {#if entry.details}
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onclick={() => (expandedKey = isExpanded ? null : key)}
+                >
+                  {isExpanded ? (isJson ? 'Hide JSON' : 'Hide trace') : isJson ? 'JSON' : 'Trace'}
+                </button>
+              {/if}
+            </div>
           </div>
-          {#if entry.details && expandedKey === rowKey}
-            <pre class="details">{entry.details}</pre>
+          {#if entry.details && isExpanded}
+            <div class="details-wrap">
+              <div class="details-head">
+                <span class="mono muted">{isJson ? 'JSON payload' : 'Stack trace / details'}</span>
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  onclick={() => void copyContent(entry.details || '', isJson ? 'JSON' : 'trace')}
+                >
+                  Copy trace
+                </button>
+              </div>
+              <pre class="details">{entry.details}</pre>
+            </div>
           {/if}
         </div>
       {/each}
@@ -233,20 +587,164 @@
   </div>
 </div>
 
+<ConfirmModal
+  open={confirmClear}
+  title="Clear app events buffer?"
+  message={`Clear ${liveLogs.length} buffered app event${liveLogs.length === 1 ? '' : 's'}?`}
+  confirmLabel="Clear buffer"
+  danger={true}
+  onCancel={() => (confirmClear = false)}
+  onConfirm={async () => {
+    confirmClear = false;
+    paused = false;
+    pausedSnapshot = [];
+    expandedKey = null;
+    await onClear();
+  }}
+/>
+
 <style>
-  .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .filter-bar select, .filter-bar input[type='text'] {
-    padding: 8px 10px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--bg-deep); color: var(--text); font-size: 13px;
+  .filter-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
   }
-  .regex-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; height: 34px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--bg-deep); color: var(--text-2); font-size: 13px; cursor: pointer; }
-  .filter-note { font-size: 12px; color: var(--banner-warn-fg); }
-  .err-box { padding: 10px 14px; border-radius: 5px; background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); font-size: 13px; }
-  .log-list { max-height: 520px; overflow-y: auto; }
-  .entry { padding: 8px 14px; border-bottom: 1px solid var(--border); }
-  .entry:last-child { border-bottom: none; }
-  .row { display: flex; align-items: center; gap: 10px; }
-  .ts { width: 74px; flex: none; }
-  .src { width: 84px; flex: none; color: var(--text-2); }
-  .msg { flex: 1; word-break: break-word; }
-  .details { margin: 8px 0 2px; padding: 10px 12px; background: var(--bg-deep); border: 1px solid var(--border); border-radius: 4px; font-family: var(--font-mono); font-size: 12px; overflow-x: auto; white-space: pre-wrap; color: var(--text-2); }
+  .filter-bar select,
+  .filter-bar input[type='text'] {
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-deep);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 180px;
+  }
+  .search-wrap input {
+    width: 100%;
+    padding-right: 30px;
+  }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    color: var(--muted);
+    display: grid;
+    place-items: center;
+    font-size: 15px;
+    line-height: 1;
+  }
+  .search-clear:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .toggle-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    height: 34px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-deep);
+    color: var(--text-2);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .filter-note {
+    font-size: 12px;
+    color: var(--banner-warn-fg);
+  }
+  .err-box {
+    padding: 10px 14px;
+    border-radius: 5px;
+    background: var(--red-bg);
+    color: var(--red);
+    border: 1px solid var(--red-border);
+    font-size: 13px;
+  }
+  .logs-panel {
+    flex: 1;
+    min-height: 180px;
+  }
+  .head-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .log-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .entry {
+    padding: var(--list-row-pad);
+    border-bottom: 1px solid var(--border);
+    content-visibility: auto;
+    contain-intrinsic-size: 0 36px;
+  }
+  .entry:last-child {
+    border-bottom: none;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--control-gap);
+  }
+  .row-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .ts {
+    width: 74px;
+    flex: none;
+  }
+  .src {
+    width: 84px;
+    flex: none;
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .msg {
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+  }
+  .details-wrap {
+    margin: var(--row-pad-y) 0 2px;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .details-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+    font-size: 11px;
+  }
+  .details {
+    margin: 0;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    color: var(--text-2);
+  }
 </style>

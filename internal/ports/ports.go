@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -79,7 +80,7 @@ func parseTasklistCSVFiltered(output string, wanted map[int]struct{}) map[int]st
 	r.FieldsPerRecord = -1
 	for {
 		rec, err := r.Read()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -105,6 +106,39 @@ func parseTasklistCSVFiltered(output string, wanted map[int]struct{}) map[int]st
 	return out
 }
 
+// ListeningTCPPorts returns the set of TCP ports currently in the LISTENING state on the local host.
+func ListeningTCPPorts() (map[int]bool, error) {
+	if runtime.GOOS != "windows" {
+		return nil, errors.New("unsupported platform")
+	}
+	owners, err := listeningTCPPortOwners()
+	if err != nil {
+		owners, err = netstatPortOwners(nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := make(map[int]bool, len(owners))
+	for port := range owners {
+		out[port] = true
+	}
+	return out, nil
+}
+
+func netstatPortOwners(targets map[int]bool) (map[int]int, error) {
+	nsCtx, nsCancel := context.WithTimeout(context.Background(), portCmdTimeout)
+	defer nsCancel()
+	nsOut := winproc.NewCappedBuffer(maxPortCmdBytes)
+	cmd := exec.CommandContext(nsCtx, systemExe("netstat.exe"), "-ano", "-p", "tcp")
+	cmd.WaitDelay = portWaitDelay
+	winproc.ConfigureHiddenWindow(cmd)
+	cmd.Stdout = nsOut
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	return ParseNetstatOutput(nsOut.String(), targets), nil
+}
+
 // InspectPorts returns process ownership info for each requested TCP port that is currently listening.
 func InspectPorts(ports []int, managedPIDs map[int]bool) map[int]PortOwner {
 	result := make(map[int]PortOwner)
@@ -117,44 +151,62 @@ func InspectPorts(ports []int, managedPIDs map[int]bool) map[int]PortOwner {
 			targets[p] = true
 		}
 	}
-	nsCtx, nsCancel := context.WithTimeout(context.Background(), portCmdTimeout)
-	defer nsCancel()
-	nsOut := winproc.NewCappedBuffer(maxPortCmdBytes)
-	cmd := exec.CommandContext(nsCtx, systemExe("netstat.exe"), "-ano", "-p", "tcp")
-	cmd.WaitDelay = portWaitDelay
-	winproc.ConfigureHiddenWindow(cmd)
-	cmd.Stdout = nsOut
-	if err := cmd.Run(); err != nil {
-		return result
+
+	var pidByPort map[int]int
+	if allOwners, err := listeningTCPPortOwners(); err == nil {
+		pidByPort = make(map[int]int, len(targets))
+		for port := range targets {
+			if pid, ok := allOwners[port]; ok && pid > 0 {
+				pidByPort[port] = pid
+			}
+		}
+	} else {
+		fallback, ferr := netstatPortOwners(targets)
+		if ferr != nil {
+			return result
+		}
+		pidByPort = fallback
 	}
-	pidByPort := ParseNetstatOutput(nsOut.String(), targets)
 	if len(pidByPort) == 0 {
 		return result
 	}
 
-	wantedPIDs := make(map[int]struct{}, len(pidByPort))
+	names := make(map[int]string, len(pidByPort))
+	var unresolved map[int]struct{}
 	var onlyPID int
 	for _, pid := range pidByPort {
-		wantedPIDs[pid] = struct{}{}
+		if _, done := names[pid]; done {
+			continue
+		}
+		if name := lookupProcessNamePlatform(pid); name != "" {
+			names[pid] = name
+			continue
+		}
+		if unresolved == nil {
+			unresolved = make(map[int]struct{})
+		}
+		unresolved[pid] = struct{}{}
 		onlyPID = pid
 	}
 
-	// Windows tasklist ANDs multiple /FI flags, so filter via /FI only for a single unique PID;
-	// for multiple PIDs, stream the single CSV response and keep only wanted PIDs.
-	tlArgs := []string{"/FO", "CSV", "/NH"}
-	if len(wantedPIDs) == 1 {
-		tlArgs = append(tlArgs, "/FI", fmt.Sprintf("PID eq %d", onlyPID))
-	}
-	tlCtx, tlCancel := context.WithTimeout(context.Background(), portCmdTimeout)
-	defer tlCancel()
-	tlOut := winproc.NewCappedBuffer(maxPortCmdBytes)
-	tl := exec.CommandContext(tlCtx, systemExe("tasklist.exe"), tlArgs...)
-	tl.WaitDelay = portWaitDelay
-	winproc.ConfigureHiddenWindow(tl)
-	tl.Stdout = tlOut
-	names := make(map[int]string, len(wantedPIDs))
-	if err := tl.Run(); err == nil {
-		names = parseTasklistCSVFiltered(tlOut.String(), wantedPIDs)
+	// Fall back to tasklist.exe only for PIDs that OpenProcess/QueryFullProcessImageName could not inspect.
+	if len(unresolved) > 0 {
+		tlArgs := []string{"/FO", "CSV", "/NH"}
+		if len(unresolved) == 1 {
+			tlArgs = append(tlArgs, "/FI", fmt.Sprintf("PID eq %d", onlyPID))
+		}
+		tlCtx, tlCancel := context.WithTimeout(context.Background(), portCmdTimeout)
+		defer tlCancel()
+		tlOut := winproc.NewCappedBuffer(maxPortCmdBytes)
+		tl := exec.CommandContext(tlCtx, systemExe("tasklist.exe"), tlArgs...)
+		tl.WaitDelay = portWaitDelay
+		winproc.ConfigureHiddenWindow(tl)
+		tl.Stdout = tlOut
+		if err := tl.Run(); err == nil {
+			for pid, name := range parseTasklistCSVFiltered(tlOut.String(), unresolved) {
+				names[pid] = name
+			}
+		}
 	}
 
 	selfPID := os.Getpid()
@@ -215,6 +267,9 @@ func lookupProcessName(pid int) string {
 	if pid <= 0 || runtime.GOOS != "windows" {
 		return ""
 	}
+	if name := lookupProcessNamePlatform(pid); name != "" {
+		return name
+	}
 	tlCtx, tlCancel := context.WithTimeout(context.Background(), portCmdTimeout)
 	defer tlCancel()
 	tlOut := winproc.NewCappedBuffer(maxPortCmdBytes)
@@ -261,7 +316,7 @@ func KillPortOwner(port, expectedPID int, expectedName string, protectedPIDs map
 	if isCriticalProcessName(owner.ProcessName) {
 		return fmt.Errorf("refusing to terminate critical Windows process %q", owner.ProcessName)
 	}
-	return KillPID(owner.PID, protectedPIDs)
+	return killPIDWithName(owner.PID, owner.ProcessName, protectedPIDs)
 }
 
 // KillPID terminates a conflicting process with strict guardrails against system, critical, or self PIDs.
@@ -272,7 +327,17 @@ func KillPID(pid int, protectedPIDs map[int]bool) error {
 	if pid == os.Getpid() || protectedPIDs[pid] {
 		return fmt.Errorf("refusing to terminate dev0-managed PID %d", pid)
 	}
-	if name := lookupProcessName(pid); name != "" && isCriticalProcessName(name) {
+	return killPIDWithName(pid, lookupProcessName(pid), protectedPIDs)
+}
+
+func killPIDWithName(pid int, name string, protectedPIDs map[int]bool) error {
+	if pid <= 4 {
+		return fmt.Errorf("refusing to terminate protected system PID %d", pid)
+	}
+	if pid == os.Getpid() || protectedPIDs[pid] {
+		return fmt.Errorf("refusing to terminate dev0-managed PID %d", pid)
+	}
+	if name != "" && isCriticalProcessName(name) {
 		return fmt.Errorf("refusing to terminate critical Windows process %q (PID %d)", name, pid)
 	}
 	proc, err := os.FindProcess(pid)

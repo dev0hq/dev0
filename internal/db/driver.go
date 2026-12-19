@@ -3,10 +3,12 @@ package db
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -41,7 +43,22 @@ const (
 	maxQueryBytes  = 16 << 20 // 16 MiB total result bytes
 	maxCellBytes   = 64 << 10 // 64 KiB per cell
 	maxExportBytes = 16 << 20 // 16 MiB CSV/JSON export cap
+	maxDBPools     = 16
+	dbPoolIdleTTL  = 2 * time.Minute
 )
+
+var (
+	sysCertPoolOnce sync.Once
+	sysCertPool     *x509.CertPool
+	sysCertPoolErr  error
+)
+
+func systemCertPool() (*x509.CertPool, error) {
+	sysCertPoolOnce.Do(func() {
+		sysCertPool, sysCertPoolErr = x509.SystemCertPool()
+	})
+	return sysCertPool, sysCertPoolErr
+}
 
 // QueryResult holds paginated rows returned by an executed query.
 type QueryResult struct {
@@ -115,7 +132,7 @@ func resolveDBTLS(conn store.DBConnection, host string) (*tls.Config, error) {
 				if len(cs.PeerCertificates) == 0 {
 					return fmt.Errorf("server presented no TLS certificate")
 				}
-				roots, err := x509.SystemCertPool()
+				roots, err := systemCertPool()
 				if err != nil {
 					return fmt.Errorf("load system CA pool: %w", err)
 				}
@@ -165,9 +182,9 @@ func buildSQLiteURI(filePath string, readOnly bool) (string, error) {
 	if !strings.HasPrefix(slash, "/") {
 		slash = "/" + slash
 	}
-	rawQuery := ""
+	rawQuery := "_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
 	if readOnly {
-		rawQuery = "mode=ro&_pragma=query_only(ON)"
+		rawQuery = "mode=ro&_pragma=query_only(ON)&" + rawQuery
 	}
 	u := url.URL{
 		Scheme:   "file",
@@ -182,7 +199,12 @@ func openSQLite(conn store.DBConnection, _ string, _ DialFunc) (*sql.DB, error) 
 	if err != nil {
 		return nil, err
 	}
-	return sql.Open("sqlite", dsn)
+	h, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	h.SetMaxOpenConns(1)
+	return h, nil
 }
 
 func openMySQL(conn store.DBConnection, password string, dial DialFunc) (*sql.DB, error) {
@@ -293,6 +315,203 @@ func NewManager(dial DialFunc) *Manager {
 	}
 }
 
+type dbPoolKey struct {
+	mgr    *Manager
+	connID string
+}
+
+type dbPoolEntry struct {
+	configHash string
+	db         *sql.DB
+	lastUsed   time.Time
+}
+
+var (
+	dbPoolMu      sync.Mutex
+	dbPools       = make(map[dbPoolKey]*dbPoolEntry)
+	dbReaperArmed bool
+)
+
+func hashDBConfig(conn store.DBConnection, password string) string {
+	h := sha256.New()
+	writeField := func(s string) {
+		fmt.Fprintf(h, "%d:%s|", len(s), s)
+	}
+	writeField(strings.ToLower(conn.Engine))
+	writeField(conn.Host)
+	writeField(strconv.Itoa(conn.Port))
+	writeField(conn.Username)
+	writeField(conn.DatabaseName)
+	writeField(conn.FilePath)
+	writeField(conn.SSHHostID)
+	writeField(strconv.FormatBool(conn.ReadOnly))
+	writeField(strings.ToLower(strings.TrimSpace(conn.TLSMode)))
+	writeField(password)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func armDBPoolReaperLocked() {
+	if dbReaperArmed || len(dbPools) == 0 {
+		return
+	}
+	dbReaperArmed = true
+	time.AfterFunc(30*time.Second, reapIdleDBPools)
+}
+
+func reapIdleDBPools() {
+	now := time.Now()
+	var stale []*sql.DB
+	dbPoolMu.Lock()
+	dbReaperArmed = false
+	for k, e := range dbPools {
+		if now.Sub(e.lastUsed) >= dbPoolIdleTTL {
+			stale = append(stale, e.db)
+			delete(dbPools, k)
+		}
+	}
+	armDBPoolReaperLocked()
+	dbPoolMu.Unlock()
+	for _, h := range stale {
+		_ = h.Close()
+	}
+}
+
+// EvictPool closes and removes any pooled *sql.DB handle cached for connID.
+func EvictPool(connID string) {
+	if connID == "" {
+		return
+	}
+	var closed []*sql.DB
+	dbPoolMu.Lock()
+	for k, e := range dbPools {
+		if k.connID == connID {
+			closed = append(closed, e.db)
+			delete(dbPools, k)
+		}
+	}
+	dbPoolMu.Unlock()
+	for _, h := range closed {
+		_ = h.Close()
+	}
+}
+
+// ClosePools closes and removes every pooled *sql.DB handle across all managers.
+func ClosePools() {
+	var closed []*sql.DB
+	dbPoolMu.Lock()
+	for k, e := range dbPools {
+		closed = append(closed, e.db)
+		delete(dbPools, k)
+	}
+	dbPoolMu.Unlock()
+	for _, h := range closed {
+		_ = h.Close()
+	}
+}
+
+// ClosePools closes all pooled *sql.DB handles created by this Manager.
+func (m *Manager) ClosePools() {
+	var closed []*sql.DB
+	dbPoolMu.Lock()
+	for k, e := range dbPools {
+		if k.mgr == m {
+			closed = append(closed, e.db)
+			delete(dbPools, k)
+		}
+	}
+	dbPoolMu.Unlock()
+	for _, h := range closed {
+		_ = h.Close()
+	}
+}
+
+func (m *Manager) acquire(conn store.DBConnection, password string) (*sql.DB, func(), error) {
+	if conn.ID == "" {
+		h, err := m.open(conn, password)
+		if err != nil {
+			return nil, nil, err
+		}
+		return h, func() { _ = h.Close() }, nil
+	}
+
+	key := dbPoolKey{mgr: m, connID: conn.ID}
+	cfgHash := hashDBConfig(conn, password)
+	now := time.Now()
+
+	dbPoolMu.Lock()
+	if existing, ok := dbPools[key]; ok {
+		if existing.configHash == cfgHash {
+			existing.lastUsed = now
+			h := existing.db
+			dbPoolMu.Unlock()
+			return h, func() {}, nil
+		}
+		delete(dbPools, key)
+		old := existing.db
+		dbPoolMu.Unlock()
+		_ = old.Close()
+	} else {
+		dbPoolMu.Unlock()
+	}
+
+	fresh, err := m.open(conn, password)
+	if err != nil {
+		return nil, nil, err
+	}
+	fresh.SetConnMaxIdleTime(dbPoolIdleTTL)
+	if strings.EqualFold(conn.Engine, "sqlite") {
+		fresh.SetMaxOpenConns(1)
+		fresh.SetMaxIdleConns(1)
+	} else {
+		fresh.SetMaxOpenConns(4)
+		fresh.SetMaxIdleConns(2)
+	}
+
+	var evicted []*sql.DB
+	dbPoolMu.Lock()
+	if winner, ok := dbPools[key]; ok && winner.configHash == cfgHash {
+		winner.lastUsed = time.Now()
+		h := winner.db
+		dbPoolMu.Unlock()
+		_ = fresh.Close()
+		return h, func() {}, nil
+	} else if ok {
+		evicted = append(evicted, winner.db)
+		delete(dbPools, key)
+	}
+	for len(dbPools) >= maxDBPools {
+		var (
+			oldestKey dbPoolKey
+			oldestAt  time.Time
+			found     bool
+		)
+		for k, e := range dbPools {
+			if !found || e.lastUsed.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = e.lastUsed
+				found = true
+			}
+		}
+		if !found {
+			break
+		}
+		evicted = append(evicted, dbPools[oldestKey].db)
+		delete(dbPools, oldestKey)
+	}
+	dbPools[key] = &dbPoolEntry{
+		configHash: cfgHash,
+		db:         fresh,
+		lastUsed:   time.Now(),
+	}
+	armDBPoolReaperLocked()
+	dbPoolMu.Unlock()
+
+	for _, h := range evicted {
+		go func(old *sql.DB) { _ = old.Close() }(h)
+	}
+	return fresh, func() {}, nil
+}
+
 func (m *Manager) open(conn store.DBConnection, password string) (*sql.DB, error) {
 	factory, ok := drivers.Get(strings.ToLower(conn.Engine))
 	if !ok {
@@ -344,11 +563,11 @@ func listTablesWithHandle(ctx context.Context, handle *sql.DB, engine string) ([
 
 // ListTables returns table names for sqlite, mysql, or postgres.
 func (m *Manager) ListTables(conn store.DBConnection, password string) ([]string, error) {
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	return listTablesWithHandle(ctx, handle, conn.Engine)
@@ -428,17 +647,73 @@ func describeTableWithHandle(ctx context.Context, handle *sql.DB, engine, table 
 
 // DescribeTable returns column definitions for one table.
 func (m *Manager) DescribeTable(conn store.DBConnection, password, table string) ([]ColumnInfo, error) {
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	return describeTableWithHandle(ctx, handle, conn.Engine, table)
 }
 
 func loadSchemaMapWithHandle(ctx context.Context, handle *sql.DB, engine string) (map[string][]ColumnInfo, error) {
+	switch strings.ToLower(engine) {
+	case "mysql":
+		rows, err := handle.QueryContext(ctx,
+			`SELECT table_name, column_name, column_type, is_nullable, column_key, COALESCE(column_default, '')
+			 FROM information_schema.columns
+			 WHERE table_schema = DATABASE()
+			 ORDER BY table_name, ordinal_position`)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		res := make(map[string][]ColumnInfo)
+		for rows.Next() {
+			var tbl, name, typ, nullable, key, dflt string
+			if err := rows.Scan(&tbl, &name, &typ, &nullable, &key, &dflt); err != nil {
+				return nil, err
+			}
+			res[tbl] = append(res[tbl], ColumnInfo{Name: name, Type: typ, Nullable: nullable == "YES", PrimaryKey: key == "PRI", Default: dflt})
+		}
+		return res, rows.Err()
+	case "postgres":
+		rows, err := handle.QueryContext(ctx,
+			`SELECT c.table_name, c.column_name, c.data_type, c.is_nullable, COALESCE(c.column_default, ''),
+			        (pk.column_name IS NOT NULL) AS is_pk
+			 FROM information_schema.columns c
+			 LEFT JOIN (
+			   SELECT DISTINCT kcu.table_schema, kcu.table_name, kcu.column_name
+			   FROM information_schema.table_constraints tc
+			   JOIN information_schema.key_column_usage kcu
+			     ON tc.constraint_name = kcu.constraint_name
+			    AND tc.table_schema = kcu.table_schema
+			    AND tc.table_name = kcu.table_name
+			   WHERE tc.constraint_type = 'PRIMARY KEY'
+			     AND tc.table_schema = 'public'
+			 ) pk
+			   ON pk.table_schema = c.table_schema
+			  AND pk.table_name = c.table_name
+			  AND pk.column_name = c.column_name
+			 WHERE c.table_schema = 'public'
+			 ORDER BY c.table_name, c.ordinal_position`)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		res := make(map[string][]ColumnInfo)
+		for rows.Next() {
+			var tbl, name, typ, nullable, dflt string
+			var isPK bool
+			if err := rows.Scan(&tbl, &name, &typ, &nullable, &dflt, &isPK); err != nil {
+				return nil, err
+			}
+			res[tbl] = append(res[tbl], ColumnInfo{Name: name, Type: typ, Nullable: nullable == "YES", PrimaryKey: isPK, Default: dflt})
+		}
+		return res, rows.Err()
+	}
+
 	tables, err := listTablesWithHandle(ctx, handle, engine)
 	if err != nil {
 		return nil, err
@@ -456,11 +731,11 @@ func loadSchemaMapWithHandle(ctx context.Context, handle *sql.DB, engine string)
 
 // LoadSchemaMap fetches every table and its columns (used by Schema Diff).
 func (m *Manager) LoadSchemaMap(conn store.DBConnection, password string) (map[string][]ColumnInfo, error) {
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return loadSchemaMapWithHandle(ctx, handle, conn.Engine)
@@ -501,11 +776,11 @@ func (m *Manager) RunQuery(queryID string, conn store.DBConnection, password, sq
 		return QueryResult{}, err
 	}
 	execSQL := InjectPagination(sqlText, limit, offset)
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	if queryID != "" {

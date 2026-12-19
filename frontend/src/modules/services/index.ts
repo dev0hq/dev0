@@ -1,12 +1,14 @@
 import type { ModuleSpec, ShellContext } from '../../lib/moduleTypes';
 import type { ServiceStatus } from '../../lib/types';
 import { coreApi } from '../../lib/coreApi';
-import { servicesApi } from './api';
+
+const loadServicesApi = () => import('./api').then((m) => m.servicesApi);
 
 async function refreshMailpit(ctx: ShellContext) {
   await ctx.runDeduped('mailpit', async () => {
     try {
-      ctx.setData('mailpitUnread', await servicesApi.mailpitUnread());
+      const api = await loadServicesApi();
+      ctx.setData('mailpitUnread', await api.mailpitUnread());
     } catch {
       // Mailpit may be stopped; keep last count.
     }
@@ -21,13 +23,77 @@ const servicesModule: ModuleSpec = {
   order: 10,
   defaultEnabled: true,
   load: () => import('./View.svelte'),
+  badge: (ctx) => {
+    const list = ctx.getData<ServiceStatus[]>('services', []);
+    const conflicts = list.filter((s) => s.status === 'conflict').length;
+    if (conflicts > 0) {
+      return {
+        tone: 'err',
+        title: `${conflicts} port conflict${conflicts === 1 ? '' : 's'}`,
+      };
+    }
+    const unread = ctx.getData<number>('mailpitUnread', 0);
+    if (unread > 0) {
+      return {
+        tone: 'warn',
+        title: `${unread} unread Mailpit message${unread === 1 ? '' : 's'}`,
+      };
+    }
+    return null;
+  },
   commands: (ctx) => [
+    {
+      id: 'start-all-services',
+      label: 'Start all services',
+      group: 'Services',
+      keywords: ['start', 'all', 'daemons', 'run'],
+      action: async () => {
+        try {
+          const api = await loadServicesApi();
+          ctx.setData('services', await api.startAllServices());
+          ctx.pushLog('services', 'ok', 'Started all services');
+        } catch (err) {
+          ctx.pushLog('services', 'err', String(err));
+        }
+      },
+    },
+    {
+      id: 'stop-all-services',
+      label: 'Stop all services',
+      group: 'Services',
+      keywords: ['stop', 'all', 'daemons', 'halt'],
+      action: async () => {
+        try {
+          const api = await loadServicesApi();
+          ctx.setData('services', await api.stopAllServices());
+          ctx.pushLog('services', 'ok', 'Stopped all services');
+        } catch (err) {
+          ctx.pushLog('services', 'err', String(err));
+        }
+      },
+    },
+    {
+      id: 'scan-runtimes',
+      label: 'Scan installed runtimes',
+      group: 'Services',
+      keywords: ['scan', 'detect', 'php', 'nginx', 'mysql', 'binaries'],
+      action: async () => {
+        try {
+          const api = await loadServicesApi();
+          ctx.setData('services', await api.scanRuntimes());
+          ctx.pushLog('services', 'ok', 'Scanned installed runtimes');
+        } catch (err) {
+          ctx.pushLog('services', 'err', String(err));
+        }
+      },
+    },
     {
       id: 'reload-svc',
       label: 'Reload services.d manifests',
       group: 'Services',
       action: async () => {
-        ctx.setData('services', await servicesApi.reloadManifests());
+        const api = await loadServicesApi();
+        ctx.setData('services', await api.reloadManifests());
       },
     },
     {
@@ -43,9 +109,7 @@ const servicesModule: ModuleSpec = {
       action: () => coreApi.openPath('services'),
     },
   ],
-  quickActions: [
-    { id: 'qa-services', label: 'Services', order: 10, onClick: (ctx) => ctx.selectView('services') },
-  ],
+  quickActions: [{ id: 'qa-services', label: 'Services', order: 10, onClick: (ctx) => ctx.selectView('services') }],
   statusItems: [
     {
       id: 'services-running',
@@ -67,27 +131,29 @@ const servicesModule: ModuleSpec = {
     {
       id: 'services-conflicts',
       order: 90,
-      tone: () => 'warn',
+      tone: () => 'err',
       visible: (ctx) => ctx.getData<ServiceStatus[]>('services', []).some((s) => s.status === 'conflict'),
+      tooltip: () => 'Jump to Services to resolve port conflicts',
       label: (ctx) => {
         const n = ctx.getData<ServiceStatus[]>('services', []).filter((s) => s.status === 'conflict').length;
-        return `${n} port conflict`;
+        return `${n} port conflict${n === 1 ? '' : 's'}`;
       },
+      onClick: (ctx) => ctx.selectView('services'),
     },
   ],
-  modals: [
-    { id: 'mailpit', load: () => import('./MailpitModalHost.svelte') },
-  ],
+  modals: [{ id: 'mailpit', load: () => import('./MailpitModalHost.svelte') }],
   onBoot: (ctx) => {
     ctx.on('services:refresh', async () => {
       await ctx.runDeduped('services', async () => {
-        ctx.setData('services', await servicesApi.listServices());
+        const api = await loadServicesApi();
+        ctx.setData('services', await api.listServices());
       });
     });
     ctx.on('watchers:refresh', async () => {
       await ctx.runDeduped('watchers', async () => {
         try {
-          ctx.setData('watchers', await servicesApi.listWatchers());
+          const api = await loadServicesApi();
+          ctx.setData('watchers', await api.listWatchers());
         } catch (err) {
           ctx.pushLog('watchers', 'err', String(err));
         }

@@ -91,3 +91,41 @@ func TestInspectAndListBranchesOnTempRepo(t *testing.T) {
 		t.Fatalf("expected worktree dir %q: %v", wt, err)
 	}
 }
+
+func TestReadOriginURLFromConfig(t *testing.T) {
+	writeCfg := func(t *testing.T, body string) string {
+		t.Helper()
+		gitDir := filepath.Join(t.TempDir(), ".git")
+		if err := os.MkdirAll(gitDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return gitDir
+	}
+
+	g1 := writeCfg(t, "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/dev0hq/dev0.git # comment\n")
+	if url, ok := readOriginURLFromConfig(g1, true); !ok || url != "https://github.com/dev0hq/dev0.git" {
+		t.Fatalf("unexpected origin url: %q ok=%v", url, ok)
+	}
+	// Worktree (.git is a file) falls back.
+	if _, ok := readOriginURLFromConfig(g1, false); ok {
+		t.Fatal("expected worktree fallback when isDir=false")
+	}
+	// includeIf falls back.
+	g2 := writeCfg(t, "[remote \"origin\"]\n\turl = https://example.com/a.git\n[includeIf \"gitdir:~/work/\"]\n\tpath = ~/.gitconfig-work\n")
+	if _, ok := readOriginURLFromConfig(g2, true); ok {
+		t.Fatal("expected includeIf config to fall back")
+	}
+	// url insteadOf section falls back.
+	g3 := writeCfg(t, "[url \"ssh://git@github.com/\"]\n\tinsteadOf = https://github.com/\n[remote \"origin\"]\n\turl = https://github.com/a/b.git\n")
+	if _, ok := readOriginURLFromConfig(g3, true); ok {
+		t.Fatal("expected url rewrite config to fall back")
+	}
+	// Missing origin falls back.
+	g4 := writeCfg(t, "[core]\n\tbare = false\n")
+	if _, ok := readOriginURLFromConfig(g4, true); ok {
+		t.Fatal("expected missing origin to fall back")
+	}
+}

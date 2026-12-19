@@ -5,4 +5,4 @@
   let { ctx }: { ctx: ShellContext } = $props();
 </script>
 
-<RedisView onLog={ctx.pushLog} />
+<RedisView onLog={ctx.pushLog} safeModeDefault={ctx.cfg.safeModeDefault} />

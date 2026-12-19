@@ -14,7 +14,9 @@
   bindAddress={ctx.cfg.bindAddress}
   tld={ctx.cfg.tld}
   safeMode={ctx.cfg.safeModeDefault}
+  activePhp={ctx.cfg.activePhp ?? ''}
   {mailpitUnread}
+  onOpenMailpit={() => ctx.openModal('mailpit')}
   onUpdate={(next) => ctx.setData('services', next)}
   onLog={ctx.pushLog}
 />

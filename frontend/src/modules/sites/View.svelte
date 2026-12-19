@@ -37,7 +37,21 @@
   {watchers}
   {shareTunnels}
   defaultEditor={ctx.cfg.defaultEditor}
+  tld={ctx.cfg.tld}
+  wwwRoot={ctx.cfg.wwwRoots[0] ?? ''}
   onRefresh={refreshAll}
   onLog={ctx.pushLog}
   onOpenPaths={() => ctx.selectView('settings')}
+  onJumpTerminal={(path) => {
+    ctx.emit('terminal:open', { cwd: path });
+    void ctx.selectView('terminal');
+  }}
+  onJumpHttp={(url) => {
+    ctx.emit('http:prefill', { url });
+    void ctx.selectView('http');
+  }}
+  onJumpLogs={() => {
+    ctx.emit('shell:navigate', { view: 'logs' });
+    void ctx.selectView('logs');
+  }}
 />

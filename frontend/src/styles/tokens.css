@@ -60,11 +60,40 @@
   --overlay: rgba(8, 7, 6, 0.72);
   --shadow-sm: 0 8px 24px rgba(10, 9, 7, 0.42);
   --shadow-lg: 0 18px 44px rgba(10, 9, 7, 0.56);
+  --scroll-thumb: color-mix(in srgb, var(--border-strong) 84%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--muted) 72%, transparent);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-full: 9999px;
+  --btn-h: 34px;
+  --btn-h-sm: 28px;
+  --input-h: 32px;
+  --input-h-sm: 28px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --z-base: 1;
+  --z-sticky: 5;
+  --z-popover: 25;
+  --z-palette: 50;
+  --z-menu: 60;
+  --z-modal: 85;
+  --z-dialog: 90;
+  --z-dialog-top: 95;
+  --z-alert: 100;
+  --z-floating: 115;
+  --z-tooltip: 120;
+  --z-toast: 130;
   --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
   --font-ui: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
   --ui-font-size: 14px;
   --row-pad-y: 10px;
+  --panel-pad: 14px 16px;
+  --control-gap: 10px;
+  --list-row-pad: 8px 12px;
 }
 
 :root[data-resolved-theme='light'] {
@@ -102,16 +131,50 @@
   --overlay: rgba(26, 24, 21, 0.42);
   --shadow-sm: 0 8px 24px rgba(26, 24, 21, 0.14);
   --shadow-lg: 0 18px 44px rgba(26, 24, 21, 0.22);
+  --scroll-thumb: color-mix(in srgb, var(--border-strong) 80%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--muted) 70%, transparent);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 :root[data-density='compact'] {
   --row-pad-y: 6px;
+  --panel-pad: 10px 12px;
+  --control-gap: 6px;
+  --list-row-pad: 5px 10px;
 }
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-thumb-hover);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
 }
 
 html,
@@ -137,6 +200,12 @@ textarea {
   color: inherit;
 }
 
+input,
+textarea,
+[contenteditable] {
+  caret-color: var(--accent);
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -152,6 +221,11 @@ button {
 a {
   color: var(--accent);
   text-decoration: none;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  text-decoration: underline;
 }
 
 .mono {
@@ -160,9 +234,9 @@ a {
 }
 
 .btn {
-  height: 34px;
+  height: var(--btn-h);
   padding: 0 14px;
-  border-radius: 5px;
+  border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 500;
   display: inline-flex;
@@ -172,10 +246,12 @@ a {
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
+  white-space: nowrap;
 }
 
 .btn:hover:not(:disabled) {
   background: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--border-strong) 72%, var(--text));
 }
 
 .btn:active:not(:disabled) {
@@ -199,10 +275,99 @@ a {
   border-color: var(--accent-hover);
 }
 
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--text);
+}
+
 .btn-sm {
-  height: 28px;
+  height: var(--btn-h-sm);
   padding: 0 10px;
   font-size: 12px;
+  border-radius: var(--radius-sm);
+}
+
+.btn-danger {
+  background: var(--red-bg);
+  border-color: var(--red-border);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red-bg) 86%, var(--red));
+  border-color: var(--red);
+}
+
+.ui-input,
+.ui-select,
+.ui-textarea {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-deep);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.ui-input,
+.ui-select {
+  height: var(--input-h);
+  padding: 0 10px;
+}
+
+.ui-textarea {
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+
+.ui-input::placeholder,
+.ui-textarea::placeholder {
+  color: var(--muted);
+}
+
+.ui-input:hover:not(:disabled),
+.ui-select:hover:not(:disabled),
+.ui-textarea:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--border-strong) 72%, var(--text));
+}
+
+.ui-input:focus-visible,
+.ui-select:focus-visible,
+.ui-textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.ui-input:disabled,
+.ui-select:disabled,
+.ui-textarea:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.modal-scroll {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 
 .badge {
@@ -210,10 +375,11 @@ a {
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.3;
 }
 
 .badge.ok {
@@ -275,7 +441,7 @@ a {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -322,7 +488,7 @@ a {
 
 .table-wrap {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   padding: 6px 10px;
   overflow-x: auto;
@@ -339,9 +505,11 @@ th {
   padding: 10px 12px;
   font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--muted);
   background: var(--bg-ctx);
   border-bottom: 1px solid var(--border);
+  user-select: none;
 }
 
 td {
@@ -356,7 +524,7 @@ tr:last-child td {
 
 .panel {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   overflow: hidden;
   display: flex;
@@ -377,11 +545,11 @@ tr:last-child td {
 }
 
 .panel-body {
-  padding: 14px 16px;
+  padding: var(--panel-pad);
 }
 
 .skel {
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
 
@@ -399,18 +567,161 @@ tr:last-child td {
   margin: 0;
 }
 
+/* Shared headless primitive overlay, dialog, and floating surface styles */
+.ui-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  z-index: var(--z-dialog);
+}
+
+.ui-dialog {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-dialog);
+  color: var(--text);
+}
+
+.ui-dialog:focus-visible {
+  outline: none;
+}
+
+.ui-floating {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  padding: 4px;
+  z-index: var(--z-floating);
+}
+
+.ui-floating:focus-visible {
+  outline: none;
+}
+
+.ui-floating-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+.ui-floating-item[data-highlighted] {
+  background: var(--accent-bg);
+  color: var(--text);
+}
+
+.ui-floating-item[data-disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-tooltip {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.3;
+  z-index: var(--z-tooltip);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .btn,
+  .ui-input,
+  .ui-select,
+  .ui-textarea,
+  .ui-floating-item,
   .rail-btn,
   .menu-item,
   .stab,
   .wt-btn {
-    transition: transform 90ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    transition:
+      transform 90ms var(--ease-out),
+      background-color 120ms ease,
+      color 120ms ease,
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  @keyframes uiOverlayIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes uiDialogIn {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -48%) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+  }
+
+  @keyframes uiPopIn {
+    from {
+      opacity: 0;
+      transform: translateY(-2px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .ui-overlay[data-state='open'] {
+    animation: uiOverlayIn 140ms var(--ease-out);
+  }
+
+  .ui-dialog[data-state='open'] {
+    animation: uiDialogIn 160ms var(--ease-out);
+  }
+
+  .ui-floating[data-state='open'],
+  .ui-tooltip[data-state='delayed-open'],
+  .ui-tooltip[data-state='instant-open'] {
+    animation: uiPopIn 120ms var(--ease-out);
   }
 
   @keyframes skelPulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.45; }
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.45;
+    }
   }
 
   .skel {
@@ -422,4 +733,15 @@ tr:last-child td {
   .summary-strip {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+/* Wails v3 NonClientRegionSupport native titlebar hit-testing */
+header.titlebar {
+  app-region: drag;
+}
+header.titlebar .title-menus,
+header.titlebar .compact-menu,
+header.titlebar .search-trigger,
+header.titlebar .top-right {
+  app-region: no-drag;
 }

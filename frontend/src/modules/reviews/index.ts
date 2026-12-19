@@ -7,6 +7,7 @@ const reviewsModule: ModuleSpec = {
   icon: 'reviews',
   order: 80,
   defaultEnabled: true,
+  keepAlive: true,
   load: () => import('./View.svelte'),
 };
 

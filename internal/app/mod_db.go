@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/redisx"
 	"github.com/dev0hq/dev0/internal/store"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // DBModule owns SQL database connections, query execution, schema diff, ER diagram, imports, and scheduled backups.
@@ -98,13 +101,17 @@ func (m *DBModule) Start(ctx context.Context) {
 
 func (m *DBModule) Close() error {
 	m.mu.Lock()
+	sqlMgr := m.sqlMgr
 	m.sqlMgr = nil
 	m.mu.Unlock()
 	m.bgWG.Wait()
+	if sqlMgr != nil {
+		sqlMgr.ClosePools()
+	}
 	return nil
 }
 
-func (m *DBModule) RPC() any { return m.api }
+func (m *DBModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *DBModule) state() (*db.Manager, Deps, error) {
 	m.mu.RLock()
@@ -154,7 +161,10 @@ func (m *DBModule) ImportProfile(raw json.RawMessage) error {
 		if existing, found, gerr := deps.DB.GetDBConnection(c.ID); gerr == nil && found {
 			c.SecretRef = existing.SecretRef
 		}
-		_ = deps.DB.SaveDBConnection(c)
+		if err := deps.DB.SaveDBConnection(c); err == nil {
+			db.EvictPool(c.ID)
+			redisx.EvictPool(c.ID)
+		}
 	}
 	return nil
 }
@@ -211,6 +221,8 @@ func (api *DBAPI) SaveDBConnection(c store.DBConnection, password string) (store
 		}
 		return store.DBConnection{}, err
 	}
+	db.EvictPool(c.ID)
+	redisx.EvictPool(c.ID)
 	return c, nil
 }
 
@@ -219,14 +231,11 @@ func (api *DBAPI) DeleteDBConnection(id string) error {
 	if err != nil {
 		return err
 	}
-	if conns, err := deps.DB.ListDBConnections(); err == nil {
-		for _, c := range conns {
-			if c.ID == id && c.SecretRef != "" {
-				_ = deps.Secrets.Delete(c.SecretRef)
-				break
-			}
-		}
+	if c, ok, err := deps.DB.GetDBConnection(id); err == nil && ok && c.SecretRef != "" {
+		_ = deps.Secrets.Delete(c.SecretRef)
 	}
+	db.EvictPool(id)
+	redisx.EvictPool(id)
 	return deps.DB.DeleteDBConnection(id)
 }
 
@@ -388,6 +397,8 @@ func (api *DBAPI) InsertDBRow(connID, table string, values map[string]any) error
 }
 
 func (api *DBAPI) ImportSQLDump(connID, filePath string) (db.ImportResult, error) {
+	done := BeginCriticalOp()
+	defer done()
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
 		return db.ImportResult{}, err
@@ -398,7 +409,11 @@ func (api *DBAPI) ImportSQLDump(connID, filePath string) (db.ImportResult, error
 	}
 	res, err := sqlMgr.ImportSQLFile(c, pw, filePath)
 	if err == nil {
-		deps.Log("db", "ok", fmt.Sprintf("imported %d statements into %s (%d ms)", res.Statements, c.Label, res.DurationMs))
+		msg := fmt.Sprintf("imported %d statements into %s (%d ms)", res.Statements, c.Label, res.DurationMs)
+		deps.Log("db", "ok", msg)
+		if deps.Notify != nil {
+			deps.Notify("dev0-alert", "SQL import complete", msg)
+		}
 	}
 	return res, err
 }
@@ -448,6 +463,7 @@ func (api *DBAPI) RestoreDB(connID, backupPath string) error {
 	if err != nil {
 		return err
 	}
+	db.EvictPool(connID)
 	return db.RestoreSQLiteFromDir(c, backupPath, deps.Config().BackupDir)
 }
 
@@ -462,6 +478,8 @@ func (api *DBAPI) ListDBBackups() ([]db.BackupInfo, error) {
 func (api *DBAPI) RegisteredDBEngines() []string { return db.RegisteredEngines() }
 
 func (api *DBAPI) DumpDatabaseNow(connID string) (db.BackupInfo, error) {
+	done := BeginCriticalOp()
+	defer done()
 	_, deps, err := api.m.state()
 	if err != nil {
 		return db.BackupInfo{}, err
@@ -481,7 +499,11 @@ func (api *DBAPI) DumpDatabaseNow(connID string) (db.BackupInfo, error) {
 		return db.BackupInfo{}, err
 	}
 	_, _ = db.PruneBackups(cfg.BackupDir, cfg.BackupRetention)
-	deps.Log("backup", "ok", fmt.Sprintf("dumped %s -> %s", c.Label, info.Name))
+	msg := fmt.Sprintf("dumped %s -> %s", c.Label, info.Name)
+	deps.Log("backup", "ok", msg)
+	if deps.Notify != nil {
+		deps.Notify("dev0-alert", "Database backup complete", msg)
+	}
 	return info, nil
 }
 

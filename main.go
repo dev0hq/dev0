@@ -14,10 +14,9 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/vhosts"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 const (
@@ -64,6 +63,9 @@ func isWithinDir(baseDir, candidate string) (string, bool) {
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed build/windows/icon.ico
+var appIcon []byte
 
 func main() {
 	// Single-purpose elevated helper commands (main GUI never runs as admin).
@@ -136,7 +138,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--cli" {
-		application, err := app.New()
+		appCLI, err := app.New()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "init error: %v\n", err)
 			os.Exit(1)
@@ -146,7 +148,7 @@ func main() {
 		if len(os.Args) > 2 {
 			sub = os.Args[2]
 		}
-		if res, ok, err := application.RunCLI(sub, os.Args[min(len(os.Args), 3):]); ok {
+		if res, ok, err := appCLI.RunCLI(sub, os.Args[min(len(os.Args), 3):]); ok {
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "%s error: %v\n", sub, err)
 				exitCode = 1
@@ -156,50 +158,130 @@ func main() {
 			}
 		} else {
 			names := make([]string, 0)
-			for _, cmd := range application.CLICommands() {
+			for _, cmd := range appCLI.CLICommands() {
 				names = append(names, cmd.Name)
 			}
 			fmt.Printf("Usage: dev0.exe --cli [%s]\n", strings.Join(names, "|"))
 		}
-		application.Shutdown(nil)
+		appCLI.Shutdown()
 		if exitCode != 0 {
 			os.Exit(exitCode)
 		}
 		return
 	}
 
-	application, err := app.New()
+	var appSvc *app.App
+	instanceKey := app.LoadOrCreateInstanceKey()
+	wailsApp := application.New(application.Options{
+		Name:        "dev0",
+		Description: "Local stack, SSH & database workbench",
+		Icon:        appIcon,
+		Logger:      app.NewWailsLogger(func() *app.App { return appSvc }),
+		Assets: application.AssetOptions{
+			Handler:    application.AssetFileServerFS(assets),
+			Middleware: securityHeadersMiddleware,
+		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:      "com.dev0hq.dev0",
+			ExitCode:      0,
+			EncryptionKey: instanceKey,
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				if appSvc != nil {
+					appSvc.HandleSecondInstance(data)
+				}
+			},
+		},
+		PanicHandler: app.WriteCrashReport,
+		WarningHandler: func(msg string) {
+			if appSvc != nil {
+				appSvc.LogSystem("warn", msg)
+			}
+		},
+		ErrorHandler: func(err error) {
+			if appSvc != nil && err != nil {
+				appSvc.LogSystem("err", err.Error())
+			}
+		},
+		ShouldQuit: func() bool {
+			if app.HasCriticalOps() {
+				if appSvc != nil {
+					appSvc.LogSystem("warn", "closing while a database import or dump is in progress")
+				}
+			}
+			return true
+		},
+		OnShutdown: func() {
+			if appSvc != nil {
+				appSvc.Shutdown()
+			}
+		},
+		PostShutdown: func() {
+			// Framework teardown finished cleanly.
+		},
+		Server: application.ServerOptions{
+			Host: "127.0.0.1",
+			Port: 8080,
+		},
+		Windows: application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: true,
+		},
+	})
+
+	var err error
+	appSvc, err = app.New()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to initialize dev0: %v\n", err)
 		os.Exit(1)
 	}
+	appSvc.SetIconBytes(appIcon)
+	for _, svc := range appSvc.Services() {
+		wailsApp.RegisterService(svc)
+	}
+	notifSvc := notifications.New()
+	wailsApp.RegisterService(application.NewService(notifSvc))
+	appSvc.AttachNotifier(notifSvc)
+	appSvc.RegisterStreams(wailsApp)
 
-	err = wails.Run(&options.App{
+	bgType := application.BackgroundTypeSolid
+	winOpts := application.WindowsWindow{
+		Theme:                  application.SystemDefault,
+		NonClientRegionSupport: true,
+	}
+	if appSvc.GetConfig().TranslucentBackdrop {
+		bgType = application.BackgroundTypeTranslucent
+		winOpts.BackdropType = application.Mica
+	}
+	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "main",
 		Title:            "dev0",
 		Width:            1120,
 		Height:           660,
 		MinWidth:         860,
 		MinHeight:        520,
-		WindowStartState: options.Normal,
+		StartState:       application.WindowStateNormal,
 		Frameless:        true,
-		AssetServer: &assetserver.Options{
-			Assets:     assets,
-			Middleware: securityHeadersMiddleware,
-		},
-		BackgroundColour: &options.RGBA{R: 20, G: 19, B: 17, A: 1},
-		OnStartup:        application.Startup,
-		OnBeforeClose:    application.BeforeClose,
-		OnShutdown:       application.Shutdown,
-		Bind: application.Bindings(),
-		Windows: &windows.Options{
-			Theme:                windows.SystemDefault,
-			WebviewIsTransparent: false,
-			WindowIsTranslucent:  false,
-			DisablePinchZoom:     true,
-		},
+		EnableFileDrop:   true,
+		Hidden:           appSvc.StartMinimized(),
+		BackgroundType:   bgType,
+		BackgroundColour: application.NewRGB(20, 19, 17),
+		Windows:          winOpts,
 	})
-	if err != nil {
-		application.Shutdown(nil)
+
+	appSvc.AttachWails(wailsApp, mainWin)
+	appSvc.PrepareTray()
+
+	mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if appSvc.BeforeClose() {
+			e.Cancel()
+		}
+	})
+
+	wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
+		appSvc.Startup()
+	})
+
+	if err := wailsApp.Run(); err != nil {
+		appSvc.Shutdown()
 		fmt.Fprintf(os.Stderr, "Wails error: %v\n", err)
 		os.Exit(1)
 	}

@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/fsutil"
@@ -17,9 +19,42 @@ import (
 const (
 	maxDirEntries     = 500
 	gitInspectWorkers = 4
+	sitesCacheTTL     = 5 * time.Second
 )
 
-var validDomainRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+type sitesCacheEntry struct {
+	sites     []Site
+	expiresAt time.Time
+	gen       uint64
+}
+
+type sitesFlight struct {
+	done  chan struct{}
+	sites []Site
+}
+
+var (
+	validDomainRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+	sitesCacheGen atomic.Uint64
+	sitesCacheMu  sync.Mutex
+	sitesCache    = make(map[string]sitesCacheEntry)
+	sitesFlights  = make(map[string]*sitesFlight)
+)
+
+// InvalidateSitesCache drops cached DiscoverSites results so the next lookup rescans disk.
+func InvalidateSitesCache() {
+	sitesCacheGen.Add(1)
+	sitesCacheMu.Lock()
+	clear(sitesCache)
+	sitesCacheMu.Unlock()
+}
+
+func cloneSites(in []Site) []Site {
+	out := make([]Site, len(in))
+	copy(out, in)
+	return out
+}
 
 // GitStatus aliases gitlocal.Status so site payloads stay backwards-compatible.
 type GitStatus = gitlocal.Status
@@ -41,11 +76,60 @@ type Site struct {
 
 // DiscoverSites scans all configured wwwRoots for project folders and enriches them with
 // .dev0.json manifests, runtime detection, Git badges, and TLS cert state.
+// Results are cached briefly and concurrent scans for the same inputs are coalesced.
 func DiscoverSites(wwwRoots []string, tld, certsDir string) []Site {
 	tld = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(tld)), ".")
 	if tld == "" {
 		tld = "test"
 	}
+	cacheKey := tld + "\x00" + certsDir + "\x00" + strings.Join(wwwRoots, "\x00")
+	for {
+		now := time.Now()
+		gen := sitesCacheGen.Load()
+		sitesCacheMu.Lock()
+		if entry, ok := sitesCache[cacheKey]; ok && entry.gen == gen && now.Before(entry.expiresAt) {
+			out := cloneSites(entry.sites)
+			sitesCacheMu.Unlock()
+			return out
+		}
+		if f, ok := sitesFlights[cacheKey]; ok {
+			sitesCacheMu.Unlock()
+			<-f.done
+			if sitesCacheGen.Load() == gen {
+				return cloneSites(f.sites)
+			}
+			continue
+		}
+		f := &sitesFlight{done: make(chan struct{})}
+		sitesFlights[cacheKey] = f
+		sitesCacheMu.Unlock()
+
+		sites := discoverSitesUncached(wwwRoots, tld, certsDir)
+
+		sitesCacheMu.Lock()
+		if sitesCacheGen.Load() == gen {
+			if len(sitesCache) > 32 {
+				for k, v := range sitesCache {
+					if now.After(v.expiresAt) {
+						delete(sitesCache, k)
+					}
+				}
+			}
+			sitesCache[cacheKey] = sitesCacheEntry{
+				sites:     sites,
+				expiresAt: time.Now().Add(sitesCacheTTL),
+				gen:       gen,
+			}
+		}
+		f.sites = sites
+		delete(sitesFlights, cacheKey)
+		close(f.done)
+		sitesCacheMu.Unlock()
+		return cloneSites(sites)
+	}
+}
+
+func discoverSitesUncached(wwwRoots []string, tld, certsDir string) []Site {
 	seen := make(map[string]struct{})
 	sites := make([]Site, 0, 12)
 

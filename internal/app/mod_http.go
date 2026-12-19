@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/httpclient"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // WebhookSnapshot represents the live state of the local webhook catcher.
@@ -59,7 +61,7 @@ func (m *HTTPModule) Close() error {
 	return nil
 }
 
-func (m *HTTPModule) RPC() any { return m.api }
+func (m *HTTPModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *HTTPModule) server() (*httpclient.WebhookServer, Deps, error) {
 	m.mu.RLock()

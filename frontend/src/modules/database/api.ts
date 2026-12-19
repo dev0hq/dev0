@@ -1,21 +1,24 @@
-import * as wailsDB from '../../../wailsjs/go/app/DBAPI';
-import type { db as wdb, store as wstore } from '../../../wailsjs/go/models';
+import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
+import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
+import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
 import type { BackupInfo, ColumnInfo, DBConnection, ERDiagram, ImportResult, QueryResult, SchemaDiff } from '../../lib/types';
 
 export const databaseApi = {
   listDBConnections: () => invoke<DBConnection[]>('DBAPI', 'ListDBConnections', () => wailsDB.ListDBConnections(), () => []),
-  saveDBConnection: (c: DBConnection, pw: string) => invoke<DBConnection>('DBAPI', 'SaveDBConnection', () => wailsDB.SaveDBConnection(c as wstore.DBConnection, pw)),
+  saveDBConnection: (c: DBConnection, pw: string) => invoke<DBConnection>('DBAPI', 'SaveDBConnection', () => wailsDB.SaveDBConnection(c as unknown as wstore.DBConnection, pw)),
   deleteDBConnection: (id: string) => invoke<void>('DBAPI', 'DeleteDBConnection', () => wailsDB.DeleteDBConnection(id)),
   testDBConnection: (id: string) => invoke<void>('DBAPI', 'TestDBConnection', () => wailsDB.TestDBConnection(id)),
   listDBTables: (id: string) => invoke<string[]>('DBAPI', 'ListDBTables', () => wailsDB.ListDBTables(id), () => []),
+  listQueryHistory: (connId: string) =>
+    invoke<wstore.QueryHistoryEntry[]>('DBAPI', 'ListQueryHistory', () => wailsDB.ListQueryHistory(connId), () => []),
   describeDBTable: (id: string, table: string) => invoke<ColumnInfo[]>('DBAPI', 'DescribeDBTable', () => wailsDB.DescribeDBTable(id, table), () => []),
   previewDBTable: (connId: string, table: string, limit: number, offset: number) =>
     invoke<QueryResult>('DBAPI', 'PreviewDBTable', () => wailsDB.PreviewDBTable(connId, table, limit, offset)),
   runDBQuery: (queryId: string, connId: string, sql: string, limit: number, offset: number) =>
     invoke<QueryResult>('DBAPI', 'RunDBQuery', () => wailsDB.RunDBQuery(queryId, connId, sql, limit, offset)),
   cancelDBQuery: (queryId: string) => invoke<void>('DBAPI', 'CancelDBQuery', () => wailsDB.CancelDBQuery(queryId), () => undefined),
-  exportQuery: (res: QueryResult, format: 'csv' | 'json') => invoke<string>('DBAPI', 'ExportQuery', () => wailsDB.ExportQuery(res as wdb.QueryResult, format)),
+  exportQuery: (res: QueryResult, format: 'csv' | 'json') => invoke<string>('DBAPI', 'ExportQuery', () => wailsDB.ExportQuery(res as unknown as wdb.QueryResult, format)),
   diffDBSchemas: (srcId: string, tgtId: string) => invoke<SchemaDiff>('DBAPI', 'DiffDBSchemas', () => wailsDB.DiffDBSchemas(srcId, tgtId)),
   snapshotDB: (connId: string) => invoke<BackupInfo>('DBAPI', 'SnapshotDB', () => wailsDB.SnapshotDB(connId)),
   restoreDB: (connId: string, path: string) => invoke<void>('DBAPI', 'RestoreDB', () => wailsDB.RestoreDB(connId, path)),

@@ -15,6 +15,21 @@ const (
 	maxMailpitDrainBytes = 64 << 10 // 64 KiB drain before close
 )
 
+var (
+	mailpitClient = &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	mailpitUnreadClient = &http.Client{
+		Timeout: 350 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+)
+
 // Address represents a sender or recipient returned by Mailpit's API.
 type Address struct {
 	Name    string `json:"Name"`
@@ -69,12 +84,14 @@ func ListMessages(baseURL string, limit int) ([]MessageSummary, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("%s/api/v1/messages?limit=%d", base, limit))
+	resp, err := mailpitClient.Get(fmt.Sprintf("%s/api/v1/messages?limit=%d", base, limit))
 	if err != nil {
 		return nil, fmt.Errorf("mailpit unreachable: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("mailpit HTTP %d", resp.StatusCode)
 	}
@@ -126,12 +143,14 @@ func GetMessage(baseURL, id string) (MessageDetail, error) {
 	if strings.ContainsAny(trimmedID, `/\?#`) || strings.Contains(trimmedID, "..") {
 		return MessageDetail{}, fmt.Errorf("invalid message id %q", id)
 	}
-	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("%s/api/v1/message/%s", base, url.PathEscape(trimmedID)))
+	resp, err := mailpitClient.Get(fmt.Sprintf("%s/api/v1/message/%s", base, url.PathEscape(trimmedID)))
 	if err != nil {
 		return MessageDetail{}, err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return MessageDetail{}, fmt.Errorf("mailpit HTTP %d", resp.StatusCode)
 	}
@@ -162,6 +181,37 @@ func GetMessage(baseURL, id string) (MessageDetail, error) {
 	}, nil
 }
 
+// DeleteMessage deletes a single message from the local Mailpit inbox.
+func DeleteMessage(baseURL, id string) error {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return err
+	}
+	trimmedID := strings.TrimSpace(id)
+	if trimmedID == "" {
+		return fmt.Errorf("message id required")
+	}
+	if strings.ContainsAny(trimmedID, `/\?#`) || strings.Contains(trimmedID, "..") {
+		return fmt.Errorf("invalid message id %q", id)
+	}
+	body := strings.NewReader(fmt.Sprintf(`{"ids":[%q]}`, trimmedID))
+	req, err := http.NewRequest(http.MethodDelete, base+"/api/v1/messages", body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := mailpitClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("mailpit delete HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // DeleteAll clears the local Mailpit inbox.
 func DeleteAll(baseURL string) error {
 	base, err := validateBaseURL(baseURL)
@@ -172,13 +222,7 @@ func DeleteAll(baseURL string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Do(req)
+	resp, err := mailpitClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -198,17 +242,14 @@ func UnreadCount(port int) int {
 	if port > 65535 {
 		return 0
 	}
-	client := &http.Client{
-		Timeout: 350 * time.Millisecond,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/messages?limit=1", port))
+	resp, err := mailpitUnreadClient.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/messages?limit=1", port))
 	if err != nil {
 		return 0
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+		_ = resp.Body.Close()
+	}()
 	var payload struct {
 		Unread int `json:"unread"`
 	}

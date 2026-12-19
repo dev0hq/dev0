@@ -1,10 +1,10 @@
-import * as wailsHTTP from '../../../wailsjs/go/app/HTTPAPI';
-import type { httpclient as whttp } from '../../../wailsjs/go/models';
+import * as wailsHTTP from '../../../bindings/github.com/dev0hq/dev0/internal/app/httpapi';
+import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
 import { invoke } from '../../lib/invoke';
 import type { HTTPRequestSpec, HTTPResponseSpec, WebhookEvent, WebhookSnapshot } from '../../lib/types';
 
 export const httpApi = {
-  sendHTTPRequest: (req: HTTPRequestSpec) => invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequest', () => wailsHTTP.SendHTTPRequest(req as whttp.Request)),
+  sendHTTPRequest: (req: HTTPRequestSpec) => invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequest', () => wailsHTTP.SendHTTPRequest(req as unknown as whttp.Request)),
   startWebhookCatcher: (port = 4040) => invoke<void>('HTTPAPI', 'StartWebhookCatcher', () => wailsHTTP.StartWebhookCatcher(port)),
   stopWebhookCatcher: () => invoke<void>('HTTPAPI', 'StopWebhookCatcher', () => wailsHTTP.StopWebhookCatcher(), () => undefined),
   webhookStatus: () => invoke<WebhookSnapshot>('HTTPAPI', 'WebhookStatus', () => wailsHTTP.WebhookStatus(), () => ({ running: false, port: 4040, events: [] })),

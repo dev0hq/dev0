@@ -70,16 +70,20 @@ func Run(cfg config.Config, paths config.Paths, sites []vhosts.Site, phpIniPath 
 	if _, err := os.Stat(caPath); err != nil {
 		checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Not generated yet", Detail: "Enable TLS on any site or click Trust Root CA in Sites."})
 	} else if runtime.GOOS == "windows" {
-		ctx, cancel := context.WithTimeout(context.Background(), certutilTimeout)
-		defer cancel()
-		out := winproc.NewCappedBuffer(maxCertutilOutBytes)
-		cmd := exec.CommandContext(ctx, systemCertutilExe(), "-user", "-store", "Root", "dev0 Local Development CA")
-		cmd.WaitDelay = certutilWaitDelay
-		winproc.ConfigureHiddenWindow(cmd)
-		cmd.Stdout = out
-		cmd.Stderr = out
-		err := cmd.Run()
-		if err == nil && strings.Contains(out.String(), "dev0 Local Development CA") {
+		trusted, checkErr := isRootCATrusted("dev0 Local Development CA")
+		if checkErr != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), certutilTimeout)
+			defer cancel()
+			out := winproc.NewCappedBuffer(maxCertutilOutBytes)
+			cmd := exec.CommandContext(ctx, systemCertutilExe(), "-user", "-store", "Root", "dev0 Local Development CA")
+			cmd.WaitDelay = certutilWaitDelay
+			winproc.ConfigureHiddenWindow(cmd)
+			cmd.Stdout = out
+			cmd.Stderr = out
+			err := cmd.Run()
+			trusted = err == nil && strings.Contains(out.String(), "dev0 Local Development CA")
+		}
+		if trusted {
 			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "ok", Summary: "Trusted in Windows User Root store"})
 		} else {
 			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: "Click Trust Root CA in Sites."})

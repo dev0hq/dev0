@@ -18,6 +18,8 @@ import (
 	"github.com/dev0hq/dev0/internal/share"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // SitesModule owns site discovery, .env, TLS, hosts sync, Nginx vhosts, scaffolding, Git actions, and share tunnels.
@@ -95,7 +97,7 @@ func (m *SitesModule) CLICommands() []CLICommand {
 	}
 }
 
-func (m *SitesModule) RPC() any { return m.api }
+func (m *SitesModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *SitesModule) state() (*share.Manager, Deps, error) {
 	m.mu.RLock()
@@ -121,6 +123,18 @@ func (m *SitesModule) ListShareTunnels() []share.TunnelInfo {
 		return sm.List()
 	}
 	return []share.TunnelInfo{}
+}
+
+func (m *SitesModule) StopShareTunnel(site string) error {
+	sm, _, err := m.state()
+	if err != nil {
+		return err
+	}
+	return sm.Stop(site)
+}
+
+func (m *SitesModule) SyncHostsElevated() error {
+	return m.api.SyncHostsElevated()
 }
 
 // SitesAPI exposes site management, scaffolding, local Git, and share tunnel RPC methods to Wails.
@@ -153,6 +167,7 @@ func (api *SitesAPI) WriteSiteEnv(projectDir, content string) (string, error) {
 	}
 	bak, err := vhosts.WriteEnv(clean, content)
 	if err == nil {
+		vhosts.InvalidateSitesCache()
 		deps.Log("sites", "ok", fmt.Sprintf("saved .env in %s", filepath.Base(clean)))
 	}
 	return bak, err
@@ -168,6 +183,7 @@ func (api *SitesAPI) EnableSiteTLS(domain string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	vhosts.InvalidateSitesCache()
 	deps.Log("tls", "ok", fmt.Sprintf("generated local cert for %s", domain))
 	return crt, nil
 }
@@ -371,6 +387,7 @@ func (api *SitesAPI) CreateSiteScaffold(name, templateKind string) (vhosts.Site,
 	if err := os.WriteFile(filepath.Join(dir, ".dev0.json"), manifestBytes, 0o644); err != nil {
 		return vhosts.Site{}, err
 	}
+	vhosts.InvalidateSitesCache()
 	deps.Log("sites", "ok", fmt.Sprintf("scaffolded %s (%s)", clean, kind))
 	for _, s := range api.ListSites() {
 		if s.Path == dir {
@@ -458,6 +475,7 @@ func (api *SitesAPI) QuickCreateApp(req scaffold.Request) (scaffold.Result, erro
 			}
 		}
 	}
+	vhosts.InvalidateSitesCache()
 	deps.Log("sites", "ok", fmt.Sprintf("quick-created %s (%s)", res.Domain, req.Template))
 	return res, nil
 }
@@ -496,7 +514,9 @@ func (api *SitesAPI) GitCheckout(dir, branch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return gitlocal.Checkout(clean, branch)
+	out, err := gitlocal.Checkout(clean, branch)
+	vhosts.InvalidateSitesCache()
+	return out, err
 }
 
 func (api *SitesAPI) GitPull(dir string) (string, error) {
@@ -508,7 +528,9 @@ func (api *SitesAPI) GitPull(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return gitlocal.Pull(clean)
+	out, err := gitlocal.Pull(clean)
+	vhosts.InvalidateSitesCache()
+	return out, err
 }
 
 func (api *SitesAPI) GitStash(dir, action string) (string, error) {
@@ -520,7 +542,9 @@ func (api *SitesAPI) GitStash(dir, action string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return gitlocal.Stash(clean, action)
+	out, err := gitlocal.Stash(clean, action)
+	vhosts.InvalidateSitesCache()
+	return out, err
 }
 
 func (api *SitesAPI) GitCreateWorktree(repoDir, branch string) (string, error) {
@@ -538,6 +562,7 @@ func (api *SitesAPI) GitCreateWorktree(repoDir, branch string) (string, error) {
 	}
 	target, err := gitlocal.AddWorktree(clean, branch, cfg.WWWRoots[0])
 	if err == nil {
+		vhosts.InvalidateSitesCache()
 		deps.Log("git", "ok", fmt.Sprintf("created worktree %s", target))
 	}
 	return target, err
@@ -557,16 +582,26 @@ func (api *SitesAPI) StartShareTunnel(site, provider, localURL string) (share.Tu
 	info, err := sm.Start(site, provider, localURL)
 	if err == nil {
 		deps.Log("share", "ok", fmt.Sprintf("started %s tunnel for %s", provider, site))
+		if deps.Notify != nil {
+			deps.Notify("dev0-alert", fmt.Sprintf("Share tunnel live: %s", site), info.PublicURL)
+		}
+		if deps.OnServiceStateChanged != nil {
+			deps.OnServiceStateChanged()
+		}
 	}
 	return info, err
 }
 
 func (api *SitesAPI) StopShareTunnel(site string) error {
-	sm, _, err := api.m.state()
+	sm, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	return sm.Stop(site)
+	err = sm.Stop(site)
+	if err == nil && deps.OnServiceStateChanged != nil {
+		deps.OnServiceStateChanged()
+	}
+	return err
 }
 
 func (api *SitesAPI) ListShareTunnels() []share.TunnelInfo { return api.m.ListShareTunnels() }

@@ -80,6 +80,10 @@
     <line x1="5" y1="12" x2="19" y2="12" />
   {:else if name === 'maximize'}
     <rect x="5" y="5" width="14" height="14" rx="1" />
+  {:else if name === 'external'}
+    <path d="M14 4h6v6" />
+    <line x1="10" y1="14" x2="20" y2="4" />
+    <path d="M19 14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
   {:else if name === 'code'}
     <polyline points="8 7 3 12 8 17" />
     <polyline points="16 7 21 12 16 17" />
@@ -100,6 +104,10 @@
   {:else if name === 'file'}
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
     <polyline points="14 2 14 8 20 8" />
+  {:else if name === 'chevron-down'}
+    <polyline points="6 9 12 15 18 9" />
+  {:else if name === 'check'}
+    <polyline points="20 6 9 17 4 12" />
   {:else}
     <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
   {/if}

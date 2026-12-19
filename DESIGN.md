@@ -1,106 +1,187 @@
-# DESIGN.md
+---
+name: dev0
+description: "Warm Graphite Workbench — high-density Windows desktop cockpit for local services, sites, logs, SSH, databases, and Redis."
+colors:
+  primary: "#e5a93b"
+  primary-light: "#835714"
+  accent-ink: "#16130e"
+  accent-ink-light: "#fcfbf8"
+  teal: "#57b8a8"
+  teal-bg: "#142724"
+  teal-light: "#176659"
+  teal-bg-light: "#dcece8"
+  red: "#f0736f"
+  red-bg: "#2c1716"
+  red-border: "#6b2d2a"
+  red-light: "#a82824"
+  red-bg-light: "#f7dfde"
+  red-border-light: "#d69b99"
+  bg: "#141311"
+  bg-deep: "#0f0e0c"
+  bg-ctx: "#181613"
+  surface: "#1c1a17"
+  surface-2: "#24211d"
+  surface-hover: "#292520"
+  border: "#2f2b25"
+  border-strong: "#433d34"
+  text: "#f2ede4"
+  text-2: "#c2b9ac"
+  muted: "#a2988a"
+  bg-light: "#f3f0ea"
+  bg-deep-light: "#e8e4dc"
+  bg-ctx-light: "#ece9e2"
+  surface-light: "#fcfbf8"
+  surface-2-light: "#edeae3"
+  surface-hover-light: "#e5e1d8"
+  border-light: "#d4cfc5"
+  border-strong-light: "#b6afa3"
+  text-light: "#1a1815"
+  text-2-light: "#464037"
+  muted-light: "#5c554b"
+  term-bg: "#11100e"
+  term-fg: "#e6dfd3"
+  term-bg-light: "#f7f4ee"
+  term-fg-light: "#1e1b17"
+typography:
+  display:
+    fontFamily: "'Bricolage Grotesque', system-ui, sans-serif"
+    fontSize: "26px"
+    fontWeight: 700
+    lineHeight: 1.15
+    letterSpacing: "-0.025em"
+  title:
+    fontFamily: "'Bricolage Grotesque', system-ui, sans-serif"
+    fontSize: "18px"
+    fontWeight: 700
+    lineHeight: 1.25
+  body:
+    fontFamily: "'IBM Plex Sans', system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.45
+  mono:
+    fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.45
+  metric:
+    fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace"
+    fontSize: "20px"
+    fontWeight: 700
+    lineHeight: 1.2
+    letterSpacing: "-0.02em"
+  label:
+    fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace"
+    fontSize: "12px"
+    fontWeight: 500
+    lineHeight: 1.3
+rounded:
+  xs: "3px"
+  sm: "4px"
+  md: "5px"
+  lg: "6px"
+  xl: "8px"
+  full: "9999px"
+spacing:
+  row-pad-y-comfortable: "10px"
+  row-pad-y-compact: "6px"
+  panel-pad-comfortable: "14px 16px"
+  panel-pad-compact: "10px 12px"
+  control-gap-comfortable: "10px"
+  control-gap-compact: "6px"
+  list-row-pad-comfortable: "8px 12px"
+  list-row-pad-compact: "5px 10px"
+  btn-h: "34px"
+  btn-h-sm: "28px"
+  input-h: "32px"
+  input-h-sm: "28px"
+components:
+  button-default:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    height: "{spacing.btn-h}"
+    padding: "0 14px"
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.accent-ink}"
+    rounded: "{rounded.md}"
+    height: "{spacing.btn-h}"
+    padding: "0 14px"
+  button-primary-hover:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.accent-ink}"
+  button-danger:
+    backgroundColor: "{colors.red-bg}"
+    textColor: "{colors.red}"
+    rounded: "{rounded.md}"
+    height: "{spacing.btn-h}"
+    padding: "0 14px"
+  button-ghost:
+    textColor: "{colors.text-2}"
+    rounded: "{rounded.md}"
+    height: "{spacing.btn-h}"
+    padding: "0 14px"
+  button-sm:
+    rounded: "{rounded.sm}"
+    height: "{spacing.btn-h-sm}"
+    padding: "0 10px"
+  input:
+    backgroundColor: "{colors.bg-deep}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    height: "{spacing.input-h}"
+    padding: "0 10px"
+  badge-ok:
+    backgroundColor: "{colors.teal-bg}"
+    textColor: "{colors.teal}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sm}"
+    padding: "2px 8px"
+  badge-red:
+    backgroundColor: "{colors.red-bg}"
+    textColor: "{colors.red}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sm}"
+    padding: "2px 8px"
+  panel:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.lg}"
+    padding: "{spacing.panel-pad-comfortable}"
+  tooltip:
+    backgroundColor: "{colors.surface-2}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.sm}"
+    padding: "4px 8px"
+---
 
-Design system and UX contract for `dev0`, derived from `frontend/src/styles/tokens.css`, `frontend/src/App.svelte`, and the approved **Warm Graphite Workbench** direction.
+# Design System: dev0
 
-## Dials
-
-`VARIANCE: 3 | MOTION: 3 | DENSITY: 8` — calm, symmetric data cockpit tuned for multi-hour desktop scanning; minimal motion strictly under `prefers-reduced-motion`; monospace on numbers, metrics, ports, PIDs, paths, and status metadata.
-
-## Signature Element
-
-**Warm-brass active rail tile paired with the clickable live statusbar ratio bar** — the single recurring accent thread anchoring every view (`rail-btn.active` amber tint + full border, plus bottom statusbar `running/total`, site count, and unread Mailpit links that jump straight to each module).
-
-## Product Tone & Audience
-
-Full-stack Windows developers who keep `dev0` open beside an editor and browser for hours. Favor fast scanning, calm contrast, and keyboard-first navigation over decorative flourish.
-
-### Copy Rules
-
-- Use plain, direct developer tool labels: `Services`, `Sites`, `Logs`, `SSH`, `Databases`, `Redis`, `Reviews`, `Terminal`, `Settings`, `hosts`, `.env`.
-- Avoid marketing or AI-style labels (no "Command Workbench", "Unified Control Plane", "Intelligent Ops Hub", "Elevate", "Seamless", "Unleash", "Next-Gen").
-- Keep empty states, errors, and warnings concrete (name the missing binary, busy port, or failing path) and include a next action where applicable.
-
-### Explicit Bans
-
-- No `Inter`, serif UI text, pure `#000000`, pure-black shadows, neon/purple glows, or saturation above `80%` on brand accents.
-- No emojis, clipart, Unicode icon glyphs (`✎`, `▶`, `↑`, `×`) in place of `Icon.svelte`, or mixed icon stroke widths (use `1.75` globally).
-- No generic placeholder names (`John Doe`, `Acme`, `Nexus`) or fabricated round metrics.
-- No un-tokenized modal backdrops or hardcoded terminal hex values; derive tints from CSS custom properties.
-- Desktop workbench waiver: compact desktop hit targets (`34px` / `28px` buttons) are intentional for pointer/keyboard density and documented here in place of `44px` mobile tap targets.
-
-## Window & Shell Layout
-
-- **Minimum window:** `860 × 520` (default launch `1120 × 660`, frameless window via Wails).
-- **Vertical grid:** `40px` draggable titlebar / `1fr` shell / `28px` status bar (`height: 100dvh`).
-- **Shell grid:** `60px` icon rail (`56px` at `<= 980px`) + fluid `main` canvas + collapsible bottom log drawer (`40px` collapsed, `148px` expanded).
-- **Titlebar:** `d0` amber monogram + `dev0` wordmark, quick menu (`Services`, `Sites`, `Settings`, `Doctor`, `Logs`), `Ctrl+K` command-palette trigger, `System / Dark / Light` theme switcher, and tray/window controls.
-- **Status bar:** Running service ratio, site count, Mailpit unread count (clickable), port-conflict indicator, active theme mode, and Go runtime version.
-- **Keyboard shortcuts:** `Ctrl+K` toggles the command palette (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`); ``Ctrl+` `` toggles the bottom log drawer; `Escape` closes every modal and menu.
-
-## Theme System
-
-Theme modes: **`system` (default)**, **`dark`**, and **`light`**, persisted in `config.json` and mirrored to `localStorage` (`dev0-theme`) to prevent flash before hydration. Users can also set `accentOverride` (`#RRGGBB`) in Settings; `--accent-bg`, `--accent-border`, and `--accent-hover` derive automatically via `color-mix()`, and `--accent-ink` flips for WCAG contrast.
-
-### Color Tokens (`frontend/src/styles/tokens.css`)
-
-| Token | Dark (`data-resolved-theme='dark'`) | Light (`data-resolved-theme='light'`) | Usage |
-| --- | --- | --- | --- |
-| `--bg` | `#141311` | `#f3f0ea` | Main canvas ground |
-| `--bg-deep` | `#0f0e0c` | `#e8e4dc` | Titlebar, rail, log drawer, status bar |
-| `--bg-ctx` | `#181613` | `#ece9e2` | Panel headers, table headers, log bar |
-| `--surface` | `#1c1a17` | `#fcfbf8` | Cards, tables, inputs, default buttons |
-| `--surface-2` | `#24211d` | `#edeae3` | Active toggles, neutral badges, keycaps |
-| `--surface-hover` | `#292520` | `#e5e1d8` | Hover fill |
-| `--border` | `#2f2b25` | `#d4cfc5` | Default 1px structural dividers |
-| `--border-strong` | `#433d34` | `#b6afa3` | Button outlines, keycaps, emphasized edges |
-| `--text` | `#f2ede4` | `#1a1815` | Primary ink |
-| `--text-2` | `#c2b9ac` | `#464037` | Secondary text, menu links |
-| `--muted` | `#a2988a` | `#5c554b` | Metadata, table headers, timestamps |
-| `--accent` | `#e5a93b` (76.6% sat) | `#835714` (73.5% sat) | Primary action, active rail mark, warnings |
-| `--accent-bg` | `color-mix` 16% on `--bg` | `color-mix` 14% on `--surface` | Active rail fill, warn badge fill |
-| `--accent-border` | `color-mix` 38% on `--border` | `color-mix` 40% on `--border` | Active rail border |
-| `--accent-ink` | `#16130e` | `#fcfbf8` | Text on `--accent` |
-| `--accent-hover` | `color-mix` 88% w/ `#f2ede4` | `color-mix` 84% w/ `#1a1815` | Primary button hover |
-| `--teal` / `--teal-bg` | `#57b8a8` / `#142724` | `#176659` / `#dcece8` | Healthy, running, connected, `ok` logs |
-| `--red` / `--red-bg` | `#f0736f` / `#2c1716` | `#a82824` / `#f7dfde` | Errors, destructive actions, production guards |
-| `--term-bg` / `--term-fg` | `#11100e` / `#e6dfd3` | `#f7f4ee` / `#1e1b17` | ConPTY / SSH PTY surfaces and active tabs |
-| `--shadow-sm` / `--shadow-lg` | Warm charcoal alpha | Warm stone alpha | Popovers, toasts, modals |
-
-Use CSS variables exclusively for colors, typography, and spacing so custom themes and `accentOverride` keep working.
-
-## Typography & Density
-
-Self-hosted variable WOFF2 files live in `frontend/src/assets/fonts/` (no external font CDN dependency).
-
-- **Display (`--font-display`):** `'Bricolage Grotesque', system-ui, sans-serif` — page titles (`26px`, `700`, `-0.025em`), wordmark.
-- **UI / Body (`--font-ui`):** `'IBM Plex Sans', system-ui, sans-serif` — default `--ui-font-size: 14px`, line height `1.45`, `font-variant-numeric: tabular-nums`.
-- **Mono (`--font-mono`):** `'JetBrains Mono', ui-monospace, Consolas, monospace` — metric values (`20px`, `700`), ports, PIDs, paths, logs, badges, keycaps, status bar, terminal text.
-- **Floor:** Keep labels and metadata at `>= 11px` (`12px` for standard badges and metadata).
-- **Density (`data-density`):**
-  - `comfortable` (default): `--row-pad-y: 10px`
-  - `compact`: `--row-pad-y: 6px`
-
-## Component Primitives
-
-Defined globally in `frontend/src/styles/tokens.css`:
-
-- **Buttons:** `.btn` (`34px` height, `5px` radius, `1px solid var(--border-strong)`, tactile `:active` scale `0.98`), `.btn-primary` (accent fill), `.btn-sm` (`28px` height).
-- **Badges:** `.badge` (`4px` radius, mono `12px`) with semantic modifiers `.ok`, `.warn`, `.off`, `.red`.
-- **Focus & Motion:** Global `:focus-visible` outline (`2px solid var(--accent)`, `2px` offset). Transitions only animate `transform`/`opacity` (and subtle surface color feedback) under `@media (prefers-reduced-motion: no-preference)`.
-- **Loaders:** Layout-shaped skeletons (`.skel`) instead of plain text or spinners.
-- **Page header:** `.page-head` (`h1` + `.page-sub` + `.actions`) separated by `1px solid var(--border)`.
-- **Summary strip:** `.summary-strip` (4-column bordered metric strip; collapses to 2 columns at `<= 980px`).
-- **Tables & Panels:** `.table-wrap` and `.panel` (`6px` radius, `--surface` body, `--bg-ctx` header).
-
-## Safety & Guardrail Patterns
-
-- Surface **production / read-only** state unmistakably in database and Redis views using `--banner-prod-fg`, `--banner-prod-border`, and `--red-bg`.
-- Confirm destructive actions via `ConfirmModal.svelte` before deleting data or killing processes.
-- Keep dangerous operations gated behind Safe Mode defaults (`safeModeDefault: true`).
-- Show non-blocking action results in `ToastStack.svelte` (auto-dismiss after `3.2s`, max 4 visible) and mirror `ok` / `warn` / `err` events to the system log buffer.
-
-## Adding or Editing Views
-
-1. Register modules in `frontend/src/lib/modules.ts` (single source of truth for rail, Settings toggles, and `Ctrl+K`).
-2. Reuse `.page-head`, `.summary-strip`, `.table-wrap`, `.panel`, `.btn`, `.badge`, and `Icon.svelte` before inventing one-off styles.
-3. Verify every changed screen in both **dark** and **light** themes and in **compact** density.
+<!-- impeccable:design-map -->
+Name: dev0
+Colors: primary: primary #e5a93b; tertiary: teal #57b8a8; neutral: bg #141311; primary: primary-light #835714; tertiary: teal-light #176659; tertiary: red #f0736f; tertiary: red-light #a82824 (+3 more in the sidecar)
+Fonts: Bricolage Grotesque (display, title); IBM Plex Sans (body); JetBrains Mono (mono, metric, label)
+Spacing: row-pad-y-comfortable 10px, row-pad-y-compact 6px, panel-pad-comfortable 14px 16px, panel-pad-compact 10px 12px, control-gap-comfortable 10px, control-gap-compact 6px (+6 more in the frontmatter)
+Radius: xs 3px, sm 4px, md 5px, lg 6px, xl 8px, full 9999px
+North Star: "Warm Graphite Workbench"
+Rules:
+- The Token-Only Color Rule. Reference colors, radii, shadows, and layers exclusively via CSS custom properties from `frontend/src/styles/tokens.css` so dark/light switching and `accentOverride` remain intact.
+- The Tabular Measurement Rule. Keep monospace reserved for code, data, ports, PIDs, metrics, paths, and keycaps — never as decoration on prose.
+- The Layered Portal Rule. Portaled `bits-ui` menus, selects, and popovers always render on `--z-floating` (`115`), strictly above dialogs (`85–95`) and alert dialogs (`100`).
+Elevation:
+- Subtle lift (--shadow-sm): Dark 0 8px 24px rgba(10, 9, 7, 0.42), light 0 8px 24px rgba(26, 24, 21, 0.14) — popovers, tooltips, and toast notifications.
+- Z-index scale: --z-base: 1
+- (+1 more)
+Don't:
+- Don't use `Inter`, serif UI text, pure `#000000`, pure-black shadows, neon/purple glows, or brand accent saturation above `80%`.
+- Don't use emojis, clipart, or Unicode glyphs in place of `Icon.svelte` (keep `stroke-width="1.75"` globally).
+- Don't introduce Tailwind CSS or Flowbite styling layers that bypass `tokens.css`.
+- Don't add un-tokenized modal backdrops, hardcoded hex colors outside `tokens.css`, or fonts smaller than `11px`.
+- Don't use one-sided inset accent bars on rounded rows or cards; use a full border (`--accent-border`) or tint (`--accent-bg`).
+- Don't use placeholder names (`John Doe`, `Acme`, `Nexus`) or marketing copy ("Command Workbench", "Elevate", "Seamless", "Next-Gen").
+Map: frontend/src/styles/tokens.css
+Map: frontend/src/components/ui/
+Map: frontend/.stylelintrc.json
+Map: frontend/src/lib/modules.ts
+Map: frontend/src/modules/
+Full: .impeccable/design-full.md (read a section when you need its detail)

@@ -96,6 +96,7 @@ func TestSQLiteRoundTripDiffExportAndBackup(t *testing.T) {
 	dbFile := filepath.Join(dir, "app.db")
 	conn := store.DBConnection{ID: "c1", Label: "Local SQLite", Engine: "sqlite", FilePath: dbFile, Env: "local"}
 	mgr := NewManager(nil)
+	defer mgr.ClosePools()
 
 	if _, err := mgr.RunQuery("q1", conn, "", `CREATE TABLE invoices (id INTEGER PRIMARY KEY, account TEXT, total INTEGER)`, true, 200, 0); err != nil {
 		t.Fatalf("create table: %v", err)
@@ -180,6 +181,7 @@ func TestSQLiteRoundTripDiffExportAndBackup(t *testing.T) {
 	if err := RestoreSQLiteFromDir(roConn, snap.Path, bakDir); err == nil {
 		t.Fatal("expected RestoreSQLiteFromDir to reject read-only connection")
 	}
+	EvictPool(conn.ID)
 	if err := RestoreSQLiteFromDir(conn, snap.Path, bakDir); err != nil {
 		t.Fatalf("RestoreSQLiteFromDir: %v", err)
 	}
@@ -199,5 +201,53 @@ func TestCompareSchemasSanitizesCommentsAndQuotesIdents(t *testing.T) {
 	}
 	if !strings.Contains(diff.PatchPreview, `""1"`) {
 		t.Fatalf("expected double-quotes escaped in PatchPreview, got %q", diff.PatchPreview)
+	}
+}
+
+func TestDBPoolReuseEvictAndConfigChange(t *testing.T) {
+	dir := t.TempDir()
+	db1 := filepath.Join(dir, "one.db")
+	db2 := filepath.Join(dir, "two.db")
+	conn := store.DBConnection{ID: "pool-c1", Label: "One", Engine: "sqlite", FilePath: db1}
+	mgr := NewManager(nil)
+	defer mgr.ClosePools()
+
+	h1, rel1, err := mgr.acquire(conn, "")
+	if err != nil {
+		t.Fatalf("acquire 1: %v", err)
+	}
+	rel1()
+	h2, rel2, err := mgr.acquire(conn, "")
+	if err != nil {
+		t.Fatalf("acquire 2: %v", err)
+	}
+	rel2()
+	if h1 != h2 {
+		t.Fatalf("expected pooled *sql.DB reused for identical (connID, configHash)")
+	}
+	if h1.Stats().MaxOpenConnections != 1 {
+		t.Fatalf("expected SQLite MaxOpenConns=1, got %d", h1.Stats().MaxOpenConnections)
+	}
+
+	// Changing FilePath changes configHash and replaces the pooled handle.
+	conn2 := conn
+	conn2.FilePath = db2
+	h3, rel3, err := mgr.acquire(conn2, "")
+	if err != nil {
+		t.Fatalf("acquire changed config: %v", err)
+	}
+	rel3()
+	if h3 == h1 {
+		t.Fatalf("expected new *sql.DB after config change")
+	}
+
+	EvictPool(conn.ID)
+	h4, rel4, err := mgr.acquire(conn2, "")
+	if err != nil {
+		t.Fatalf("acquire after EvictPool: %v", err)
+	}
+	rel4()
+	if h4 == h3 {
+		t.Fatalf("expected new *sql.DB after EvictPool")
 	}
 }

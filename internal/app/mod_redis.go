@@ -4,6 +4,8 @@ import (
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/redisx"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // RedisModule owns the cursor-based Redis explorer and safe-mode console.
@@ -42,12 +44,16 @@ func (m *RedisModule) Init(deps Deps) error {
 
 func (m *RedisModule) Close() error {
 	m.mu.Lock()
+	client := m.client
 	m.client = nil
 	m.mu.Unlock()
+	if client != nil {
+		client.ClosePools()
+	}
 	return nil
 }
 
-func (m *RedisModule) RPC() any { return m.api }
+func (m *RedisModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *RedisModule) state() (*redisx.Client, Deps, error) {
 	m.mu.RLock()

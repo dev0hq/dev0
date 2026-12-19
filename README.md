@@ -106,21 +106,23 @@ Download `dev0-vX.Y.Z-windows-amd64.exe` from [**GitHub Releases**](https://gith
 
 ### Option 3: Build from Source
 
-Until the first tagged release is published, build locally with Go `1.26+`, Node.js `22+`, and Wails CLI `v2.13.0`:
+Until the first tagged release is published, build locally with Go `1.26+`, Node.js `22+`, and Wails v3 CLI (`v3.1.0`):
 
 ```powershell
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 git clone https://github.com/dev0hq/dev0.git
 cd dev0
 
 cd frontend
 npm ci
+npm run build
 cd ..
 
-wails build -platform windows/amd64
+wails3 generate bindings -ts -d frontend/bindings
+go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 ```
 
-Output binary: `build\bin\dev0.exe`. Run `wails dev` instead for live hot-reload development.
+Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go build -tags server -o build/bin/dev0-server.exe .` for headless server mode. For local AI/UI testing, build with `go build -tags mcp` and configure `WAILS_MCP_HOST` (default `127.0.0.1`).
 
 ## First 5 Minutes
 
@@ -173,7 +175,7 @@ All user data lives in `%AppData%\dev0\`:
 
 ## Tech Stack
 
-- **Backend:** Go `1.26`, Wails `v2.13`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
+- **Backend:** Go `1.26`, Wails `v3.1.0`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
 - **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `7`, `@xterm/xterm`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
 
 ## Documentation

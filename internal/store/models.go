@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -121,7 +122,7 @@ func (d *DB) GetSSHHost(id string) (SSHHost, bool, error) {
 	var h SSHHost
 	err := d.sql.QueryRow(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, created_at FROM ssh_hosts WHERE id = ?`, id).
 		Scan(&h.ID, &h.Label, &h.Host, &h.Port, &h.Username, &h.AuthType, &h.KeyPath, &h.SecretRef, &h.JumpHostID, &h.Env, &h.Folder, &h.CreatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return SSHHost{}, false, nil
 	}
 	if err != nil {
@@ -170,7 +171,7 @@ func (d *DB) GetDBConnection(id string) (DBConnection, bool, error) {
 	var ro int
 	err := d.sql.QueryRow(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, created_at FROM db_connections WHERE id = ?`, id).
 		Scan(&c.ID, &c.Label, &c.Engine, &c.Host, &c.Port, &c.Username, &c.DatabaseName, &c.FilePath, &c.SecretRef, &c.SSHHostID, &c.Env, &ro, &c.TLSMode, &c.CreatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return DBConnection{}, false, nil
 	}
 	if err != nil {
@@ -291,7 +292,7 @@ func (d *DB) GetGitAccount(id string) (GitAccount, bool, error) {
 	var en int
 	err := d.sql.QueryRow(`SELECT id, provider, label, base_url, secret_ref, enabled, created_at FROM git_accounts WHERE id = ?`, id).
 		Scan(&g.ID, &g.Provider, &g.Label, &g.BaseURL, &g.SecretRef, &en, &g.CreatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return GitAccount{}, false, nil
 	}
 	if err != nil {

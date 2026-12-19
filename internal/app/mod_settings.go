@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/config"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // SettingsModule is the required shell settings and profile export/import module.
@@ -45,7 +47,7 @@ func (m *SettingsModule) Init(deps Deps) error {
 
 func (m *SettingsModule) Close() error { return nil }
 
-func (m *SettingsModule) RPC() any { return m.api }
+func (m *SettingsModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *SettingsModule) CLICommands() []CLICommand {
 	return []CLICommand{

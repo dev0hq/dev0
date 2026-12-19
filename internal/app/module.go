@@ -12,6 +12,8 @@ import (
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ErrModuleDisabled is returned when an RPC or cross-module hook targets a disabled module.
@@ -83,9 +85,9 @@ type CLIProvider interface {
 	CLICommands() []CLICommand
 }
 
-// RPCBinder exposes a concrete domain struct for Wails binding generation.
+// RPCBinder exposes a concrete Wails v3 service via application.NewService for static binding generation.
 type RPCBinder interface {
-	RPC() any
+	Service() application.Service
 }
 
 // ConfigAware notifies active modules whenever config.json is saved.
@@ -95,17 +97,19 @@ type ConfigAware interface {
 
 // Deps bundles core infrastructure and narrow cross-module callbacks supplied to modules.
 type Deps struct {
-	Ctx              func() context.Context
-	StopCtx          context.Context
-	Paths            config.Paths
-	Config           func() config.Config
-	SaveConfig       func(config.Config) (config.Config, error)
-	DB               *store.DB
-	Secrets          store.SecretStore
-	Log              func(source, level, message string)
-	EventsEmit       func(event string, data ...any)
-	ResolveConn      func(id string) (store.DBConnection, string, error)
-	DialSSH          func(ctx context.Context, hostID, network, addr string) (net.Conn, error)
+	Ctx                 func() context.Context
+	StopCtx             context.Context
+	Paths               config.Paths
+	Config              func() config.Config
+	SaveConfig          func(config.Config) (config.Config, error)
+	DB                  *store.DB
+	Secrets             store.SecretStore
+	Log                   func(source, level, message string)
+	EventsEmit            func(event string, data ...any)
+	Notify                func(category, title, body string)
+	OnServiceStateChanged func()
+	ResolveConn           func(id string) (store.DBConnection, string, error)
+	DialSSH             func(ctx context.Context, hostID, network, addr string) (net.Conn, error)
 	ListSites           func() []vhosts.Site
 	ListPHPVersions     func() []phpmgr.PHPVersion
 	ListServiceStatuses func() []services.ServiceStatus

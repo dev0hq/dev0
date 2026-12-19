@@ -3,12 +3,15 @@ package redisx
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
@@ -21,6 +24,8 @@ const (
 	maxRedisPrettyBytes = 64 << 10  // skip JSON pretty-print above 64 KiB
 	maxRedisOutputBytes = 128 << 10 // 128 KiB formatted output cap
 	maxRedisScanItems   = 200       // max hash fields / set members loaded
+	maxRedisPools       = 16
+	redisPoolIdleTTL    = 2 * time.Minute
 )
 
 // DialFunc opens a TCP stream (optionally via an in-process SSH tunnel).
@@ -80,6 +85,191 @@ func resolveRedisTLS(conn store.DBConnection, host string) *tls.Config {
 	return cfg
 }
 
+type redisPoolKey struct {
+	client *Client
+	connID string
+}
+
+type redisPoolEntry struct {
+	configHash string
+	rc         *redis.Client
+	lastUsed   time.Time
+}
+
+var (
+	redisPoolMu      sync.Mutex
+	redisPools       = make(map[redisPoolKey]*redisPoolEntry)
+	redisReaperArmed bool
+)
+
+func hashRedisConfig(conn store.DBConnection, password string) string {
+	h := sha256.New()
+	writeField := func(s string) {
+		fmt.Fprintf(h, "%d:%s|", len(s), s)
+	}
+	writeField(conn.Host)
+	writeField(strconv.Itoa(conn.Port))
+	writeField(strings.TrimSpace(conn.DatabaseName))
+	writeField(conn.SSHHostID)
+	writeField(strings.ToLower(strings.TrimSpace(conn.TLSMode)))
+	writeField(password)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func armRedisPoolReaperLocked() {
+	if redisReaperArmed || len(redisPools) == 0 {
+		return
+	}
+	redisReaperArmed = true
+	time.AfterFunc(30*time.Second, reapIdleRedisPools)
+}
+
+func reapIdleRedisPools() {
+	now := time.Now()
+	var stale []*redis.Client
+	redisPoolMu.Lock()
+	redisReaperArmed = false
+	for k, e := range redisPools {
+		if now.Sub(e.lastUsed) >= redisPoolIdleTTL {
+			stale = append(stale, e.rc)
+			delete(redisPools, k)
+		}
+	}
+	armRedisPoolReaperLocked()
+	redisPoolMu.Unlock()
+	for _, rc := range stale {
+		_ = rc.Close()
+	}
+}
+
+// EvictPool closes and removes any pooled *redis.Client cached for connID.
+func EvictPool(connID string) {
+	if connID == "" {
+		return
+	}
+	var closed []*redis.Client
+	redisPoolMu.Lock()
+	for k, e := range redisPools {
+		if k.connID == connID {
+			closed = append(closed, e.rc)
+			delete(redisPools, k)
+		}
+	}
+	redisPoolMu.Unlock()
+	for _, rc := range closed {
+		_ = rc.Close()
+	}
+}
+
+// ClosePools closes and removes every pooled *redis.Client across all clients.
+func ClosePools() {
+	var closed []*redis.Client
+	redisPoolMu.Lock()
+	for k, e := range redisPools {
+		closed = append(closed, e.rc)
+		delete(redisPools, k)
+	}
+	redisPoolMu.Unlock()
+	for _, rc := range closed {
+		_ = rc.Close()
+	}
+}
+
+// ClosePools closes all pooled *redis.Client handles created by this Client.
+func (c *Client) ClosePools() {
+	var closed []*redis.Client
+	redisPoolMu.Lock()
+	for k, e := range redisPools {
+		if k.client == c {
+			closed = append(closed, e.rc)
+			delete(redisPools, k)
+		}
+	}
+	redisPoolMu.Unlock()
+	for _, rc := range closed {
+		_ = rc.Close()
+	}
+}
+
+func (c *Client) acquire(conn store.DBConnection, password string) (*redis.Client, func(), error) {
+	if conn.ID == "" {
+		rc, err := c.open(conn, password)
+		if err != nil {
+			return nil, nil, err
+		}
+		return rc, func() { _ = rc.Close() }, nil
+	}
+
+	key := redisPoolKey{client: c, connID: conn.ID}
+	cfgHash := hashRedisConfig(conn, password)
+	now := time.Now()
+
+	redisPoolMu.Lock()
+	if existing, ok := redisPools[key]; ok {
+		if existing.configHash == cfgHash {
+			existing.lastUsed = now
+			rc := existing.rc
+			redisPoolMu.Unlock()
+			return rc, func() {}, nil
+		}
+		delete(redisPools, key)
+		old := existing.rc
+		redisPoolMu.Unlock()
+		_ = old.Close()
+	} else {
+		redisPoolMu.Unlock()
+	}
+
+	fresh, err := c.open(conn, password)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var evicted []*redis.Client
+	redisPoolMu.Lock()
+	if winner, ok := redisPools[key]; ok && winner.configHash == cfgHash {
+		winner.lastUsed = time.Now()
+		rc := winner.rc
+		redisPoolMu.Unlock()
+		_ = fresh.Close()
+		return rc, func() {}, nil
+	} else if ok {
+		evicted = append(evicted, winner.rc)
+		delete(redisPools, key)
+	}
+	for len(redisPools) >= maxRedisPools {
+		var (
+			oldestKey redisPoolKey
+			oldestAt  time.Time
+			found     bool
+		)
+		for k, e := range redisPools {
+			if !found || e.lastUsed.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = e.lastUsed
+				found = true
+			}
+		}
+		if !found {
+			break
+		}
+		evicted = append(evicted, redisPools[oldestKey].rc)
+		delete(redisPools, oldestKey)
+	}
+	redisPools[key] = &redisPoolEntry{
+		configHash: cfgHash,
+		rc:         fresh,
+		lastUsed:   time.Now(),
+	}
+	armRedisPoolReaperLocked()
+	redisPoolMu.Unlock()
+
+	for _, rc := range evicted {
+		go func(old *redis.Client) { _ = old.Close() }(rc)
+	}
+	return fresh, func() {}, nil
+}
+
 func (c *Client) open(conn store.DBConnection, password string) (*redis.Client, error) {
 	port := conn.Port
 	if port <= 0 {
@@ -98,18 +288,20 @@ func (c *Client) open(conn store.DBConnection, password string) (*redis.Client, 
 		dbIndex = parsed
 	}
 	opts := &redis.Options{
-		Addr:         net.JoinHostPort(host, strconv.Itoa(port)),
-		Password:     password,
-		DB:           dbIndex,
-		PoolSize:     2,
-		DialTimeout:  6 * time.Second,
-		ReadTimeout:  6 * time.Second,
-		WriteTimeout: 6 * time.Second,
-		TLSConfig:    resolveRedisTLS(conn, host),
+		Addr:            net.JoinHostPort(host, strconv.Itoa(port)),
+		Password:        password,
+		DB:              dbIndex,
+		PoolSize:        2,
+		ConnMaxIdleTime: redisPoolIdleTTL,
+		DialTimeout:     6 * time.Second,
+		ReadTimeout:     6 * time.Second,
+		WriteTimeout:    6 * time.Second,
+		TLSConfig:       resolveRedisTLS(conn, host),
 	}
 	if conn.SSHHostID != "" && c.dial != nil {
+		sshHostID := conn.SSHHostID
 		opts.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return c.dial(ctx, conn.SSHHostID, network, addr)
+			return c.dial(ctx, sshHostID, network, addr)
 		}
 	}
 	return redis.NewClient(opts), nil
@@ -219,11 +411,11 @@ func (c *Client) Scan(conn store.DBConnection, password, pattern string, cursor 
 	if count <= 0 || count > 500 {
 		count = 100
 	}
-	rc, err := c.open(conn, password)
+	rc, release, err := c.acquire(conn, password)
 	if err != nil {
 		return ScanResult{}, err
 	}
-	defer func() { _ = rc.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
@@ -286,11 +478,11 @@ func formatRedisJSON(v any, truncatedNote string) string {
 
 // GetKey inspects any Redis string, hash, list, set, or zset value cleanly formatted as JSON/text.
 func (c *Client) GetKey(conn store.DBConnection, password, key string) (KeyDetail, error) {
-	rc, err := c.open(conn, password)
+	rc, release, err := c.acquire(conn, password)
 	if err != nil {
 		return KeyDetail{}, err
 	}
-	defer func() { _ = rc.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
@@ -412,11 +604,11 @@ func (c *Client) Exec(conn store.DBConnection, password, commandLine string, saf
 	for i, p := range parts {
 		args[i] = p
 	}
-	rc, err := c.open(conn, password)
+	rc, release, err := c.acquire(conn, password)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = rc.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	res, err := rc.Do(ctx, args...).Result()

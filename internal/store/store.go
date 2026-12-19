@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -36,7 +37,7 @@ func sqliteFileURI(path string, query string) (string, error) {
 
 // Open initializes SQLite with WAL mode, foreign keys, and schema migrations.
 func Open(path string) (*DB, error) {
-	dsn, err := sqliteFileURI(path, "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	dsn, err := sqliteFileURI(path, "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)&_pragma=mmap_size(67108864)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
@@ -262,7 +263,7 @@ func (d *DB) SetKV(key, value string) error {
 func (d *DB) GetKV(key string) (string, bool, error) {
 	var val string
 	err := d.sql.QueryRow(`SELECT value FROM kv_state WHERE key = ?`, key).Scan(&val)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
 	if err != nil {

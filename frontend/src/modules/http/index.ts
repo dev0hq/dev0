@@ -7,6 +7,7 @@ const httpModule: ModuleSpec = {
   icon: 'http',
   order: 70,
   defaultEnabled: true,
+  keepAlive: true,
   load: () => import('./View.svelte'),
 };
 

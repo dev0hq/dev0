@@ -10,6 +10,8 @@ import (
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/registry"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ModuleHost manages registration, migrations, lazy lifecycle, CLI dispatch, and bindings for modules.
@@ -286,22 +288,44 @@ func (h *ModuleHost) NotifyConfigChanged(prev, next config.Config) {
 	}
 }
 
-// BootstrapEnabled collects initial payloads from all active Bootstrapper modules.
+// BootstrapEnabled collects initial payloads from all active Bootstrapper modules concurrently.
 func (h *ModuleHost) BootstrapEnabled(ctx context.Context) map[string]any {
 	h.mu.RLock()
 	ids := append([]string(nil), h.order...)
 	h.mu.RUnlock()
-	out := make(map[string]any)
+
+	type activeBoot struct {
+		id string
+		b  Bootstrapper
+	}
+	targets := make([]activeBoot, 0, len(ids))
 	for _, id := range ids {
 		if !h.IsActive(id) {
 			continue
 		}
 		if m, ok := h.reg.Get(id); ok {
 			if b, ok := m.(Bootstrapper); ok {
-				if val := b.Bootstrap(ctx); val != nil {
-					out[id] = val
-				}
+				targets = append(targets, activeBoot{id: id, b: b})
 			}
+		}
+	}
+	out := make(map[string]any, len(targets))
+	if len(targets) == 0 {
+		return out
+	}
+	results := make([]any, len(targets))
+	var wg sync.WaitGroup
+	wg.Add(len(targets))
+	for i, t := range targets {
+		go func(idx int, b Bootstrapper) {
+			defer wg.Done()
+			results[idx] = b.Bootstrap(ctx)
+		}(i, t.b)
+	}
+	wg.Wait()
+	for i, t := range targets {
+		if results[i] != nil {
+			out[t.id] = results[i]
 		}
 	}
 	return out
@@ -371,19 +395,17 @@ func (h *ModuleHost) ImportProfileSections(sections map[string]json.RawMessage) 
 	return nil
 }
 
-// Bindings returns all registered RPC structs for Wails binding generation.
-// All RPC structs are bound regardless of EnabledModules so Wails bindings remain deterministic.
-func (h *ModuleHost) Bindings() []any {
+// Services returns all registered Wails v3 services for binding generation.
+// All services are registered regardless of EnabledModules so bindings remain deterministic.
+func (h *ModuleHost) Services() []application.Service {
 	h.mu.RLock()
 	ids := append([]string(nil), h.order...)
 	h.mu.RUnlock()
-	var out []any
+	var out []application.Service
 	for _, id := range ids {
 		if m, ok := h.reg.Get(id); ok {
 			if b, ok := m.(RPCBinder); ok {
-				if rpc := b.RPC(); rpc != nil {
-					out = append(out, rpc)
-				}
+				out = append(out, b.Service())
 			}
 		}
 	}

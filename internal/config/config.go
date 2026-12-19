@@ -101,12 +101,16 @@ type Config struct {
 	DefaultEditor     string            `json:"defaultEditor,omitempty"`
 	CustomEditors     []EditorConfig    `json:"customEditors,omitempty"`
 	Profiles          []StackProfile    `json:"profiles,omitempty"`
-	LaunchAtStartup   bool              `json:"launchAtStartup"`
-	StartMinimized    bool              `json:"startMinimized"`
-	AutoStartServices bool              `json:"autoStartServices"`
-	AutoStartTray     bool              `json:"autoStartTray"`
-	MinimizeToTray    bool              `json:"minimizeToTray"`
-	SafeModeDefault   bool              `json:"safeModeDefault"`
+	LaunchAtStartup      bool              `json:"launchAtStartup"`
+	StartMinimized       bool              `json:"startMinimized"`
+	AutoStartServices    bool              `json:"autoStartServices"`
+	AutoStartTray        bool              `json:"autoStartTray"`
+	MinimizeToTray       bool              `json:"minimizeToTray"`
+	NotificationsEnabled bool              `json:"notificationsEnabled"`
+	AutoCheckUpdates     bool              `json:"autoCheckUpdates"`
+	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
+	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
+	SafeModeDefault      bool              `json:"safeModeDefault"`
 	EnabledModules    []string          `json:"enabledModules"`
 	Keybindings       map[string]string `json:"keybindings,omitempty"`
 	Hooks             map[string]string `json:"hooks,omitempty"`
@@ -164,22 +168,26 @@ func Defaults(p Paths) Config {
 		defaultWWW = `D:\www`
 	}
 	return Config{
-		Theme:           ThemeSystem,
-		Density:         DensityComfortable,
-		FontSize:        14,
-		WWWRoots:        []string{defaultWWW},
-		TLD:             "test",
-		BindAddress:     "127.0.0.1",
+		Theme:             ThemeSystem,
+		Density:           DensityComfortable,
+		FontSize:          14,
+		WWWRoots:          []string{defaultWWW},
+		TLD:               "test",
+		BindAddress:       "127.0.0.1",
 		RuntimeDir:        p.RuntimesDir,
 		BackupDir:         p.BackupsDir,
 		BackupRetention:   10,
-		LaunchAtStartup:   false,
-		StartMinimized:    false,
-		AutoStartServices: false,
-		AutoStartTray:     false,
-		MinimizeToTray:    true,
-		SafeModeDefault:   true,
-		EnabledModules:  slices.Clone(DefaultEnabledModules),
+		LaunchAtStartup:      false,
+		StartMinimized:       false,
+		AutoStartServices:    false,
+		AutoStartTray:        false,
+		MinimizeToTray:       true,
+		NotificationsEnabled: true,
+		AutoCheckUpdates:     false,
+		TranslucentBackdrop:  false,
+		GlobalHotkey:         "",
+		SafeModeDefault:      true,
+		EnabledModules:    slices.Clone(DefaultEnabledModules),
 		Keybindings: map[string]string{
 			"palette": "Ctrl+K",
 			"logs":    "Ctrl+`",
@@ -253,6 +261,10 @@ func Normalize(cfg Config, p Paths) Config {
 	}
 	if len(cfg.EnabledModules) == 0 {
 		cfg.EnabledModules = slices.Clone(DefaultEnabledModules)
+	}
+	cfg.GlobalHotkey = strings.TrimSpace(cfg.GlobalHotkey)
+	if len(cfg.GlobalHotkey) > 64 {
+		cfg.GlobalHotkey = ""
 	}
 	if cfg.Keybindings == nil {
 		cfg.Keybindings = map[string]string{}

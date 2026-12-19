@@ -1,12 +1,29 @@
-import * as wailsServices from '../../../wailsjs/go/app/ServicesAPI';
-import { FALLBACK_BOOT } from '../../lib/coreApi';
+import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi';
 import { invoke } from '../../lib/invoke';
 import type { MailpitMessageDetail, MailpitMessageSummary, ServiceStatus, WatcherStatus } from '../../lib/types';
 
 export const servicesApi = {
-  listServices: () => invoke<ServiceStatus[]>('ServicesAPI', 'ListServices', () => wailsServices.ListServices(), () => FALLBACK_BOOT.services),
-  scanRuntimes: () => invoke<ServiceStatus[]>('ServicesAPI', 'ScanRuntimes', () => wailsServices.ScanRuntimes(), () => FALLBACK_BOOT.services),
-  reloadManifests: () => invoke<ServiceStatus[]>('ServicesAPI', 'ReloadManifests', () => wailsServices.ReloadManifests(), () => FALLBACK_BOOT.services),
+  listServices: () =>
+    invoke<ServiceStatus[]>(
+      'ServicesAPI',
+      'ListServices',
+      () => wailsServices.ListServices(),
+      () => import('../../lib/fallbackBoot').then((m) => m.FALLBACK_BOOT.services),
+    ),
+  scanRuntimes: () =>
+    invoke<ServiceStatus[]>(
+      'ServicesAPI',
+      'ScanRuntimes',
+      () => wailsServices.ScanRuntimes(),
+      () => import('../../lib/fallbackBoot').then((m) => m.FALLBACK_BOOT.services),
+    ),
+  reloadManifests: () =>
+    invoke<ServiceStatus[]>(
+      'ServicesAPI',
+      'ReloadManifests',
+      () => wailsServices.ReloadManifests(),
+      () => import('../../lib/fallbackBoot').then((m) => m.FALLBACK_BOOT.services),
+    ),
   startService: (id: string) => invoke<ServiceStatus>('ServicesAPI', 'StartService', () => wailsServices.StartService(id)),
   stopService: (id: string) => invoke<void>('ServicesAPI', 'StopService', () => wailsServices.StopService(id)),
   restartService: (id: string) => invoke<ServiceStatus>('ServicesAPI', 'RestartService', () => wailsServices.RestartService(id)),
@@ -21,5 +38,6 @@ export const servicesApi = {
   mailpitUnread: () => invoke<number>('ServicesAPI', 'MailpitUnread', () => wailsServices.MailpitUnread(), () => 0),
   mailpitListMessages: () => invoke<MailpitMessageSummary[]>('ServicesAPI', 'MailpitListMessages', () => wailsServices.MailpitListMessages(), () => []),
   mailpitGetMessage: (id: string) => invoke<MailpitMessageDetail>('ServicesAPI', 'MailpitGetMessage', () => wailsServices.MailpitGetMessage(id)),
+  mailpitDeleteMessage: (id: string) => invoke<void>('ServicesAPI', 'MailpitDeleteMessage', () => wailsServices.MailpitDeleteMessage(id)),
   mailpitDeleteAll: () => invoke<void>('ServicesAPI', 'MailpitDeleteAll', () => wailsServices.MailpitDeleteAll()),
 };

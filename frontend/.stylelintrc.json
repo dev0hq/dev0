@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json.schemastore.org/stylelintrc.json",
+  "ignoreFiles": ["dist/**", "bindings/**", "node_modules/**"],
+  "defaultSeverity": "error",
+  "overrides": [
+    {
+      "files": ["**/*.svelte"],
+      "customSyntax": "postcss-html"
+    },
+    {
+      "files": ["src/styles/tokens.css"],
+      "rules": {
+        "color-no-hex": null
+      }
+    }
+  ],
+  "rules": {
+    "no-duplicate-selectors": true,
+    "color-no-invalid-hex": true,
+    "color-no-hex": [
+      true,
+      {
+        "message": "Use CSS custom properties from src/styles/tokens.css instead of hardcoded hex colors."
+      }
+    ],
+    "color-named": [
+      "never",
+      {
+        "ignore": ["inside-function"],
+        "message": "Use CSS custom properties from src/styles/tokens.css instead of named colors."
+      }
+    ],
+    "declaration-property-value-disallowed-list": [
+      {
+        "/^font(-family)?$/": ["/\\bInter\\b/i"],
+        "/^font-size$/": ["/^(?:[0-9]|10)(?:\\.\\d+)?px$/"],
+        "/^(color|background(-color)?|border(-[a-z]+)*-color|outline-color|fill|stroke|box-shadow)$/": [
+          "/#000(?:000)?\\b/i",
+          "/rgba?\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\b/i"
+        ]
+      },
+      {
+        "message": "DESIGN.md violation: no Inter font, no font-size < 11px, and no pure black (#000 / rgb(0,0,0))."
+      }
+    ]
+  }
+}

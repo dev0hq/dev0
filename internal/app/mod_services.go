@@ -8,6 +8,8 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/mailpit"
 	"github.com/dev0hq/dev0/internal/services"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // ServicesModule owns local service daemon supervision, site watchers, and Mailpit inbox RPCs.
@@ -68,10 +70,22 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 	if err != nil {
 		return nil
 	}
+	statuses := mgr.ListStatuses()
+	unread := 0
+	for _, st := range statuses {
+		if st.ID == "mailpit" && st.Status == "running" {
+			port := st.ActivePort
+			if port <= 0 {
+				port = 8025
+			}
+			unread = mailpit.UnreadCount(port)
+			break
+		}
+	}
 	return map[string]any{
-		"services":      mgr.ListStatuses(),
+		"services":      statuses,
 		"watchers":      mgr.ListWatchers(),
-		"mailpitUnread": mailpit.UnreadCount(8025),
+		"mailpitUnread": unread,
 	}
 }
 
@@ -86,7 +100,7 @@ func (m *ServicesModule) Close() error {
 	return nil
 }
 
-func (m *ServicesModule) RPC() any { return m.api }
+func (m *ServicesModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *ServicesModule) state() (*services.Manager, Deps, error) {
 	m.mu.RLock()
@@ -107,6 +121,50 @@ func (m *ServicesModule) StartAll() {
 func (m *ServicesModule) StopAll() {
 	if mgr, _, err := m.state(); err == nil {
 		mgr.StopAll()
+	}
+}
+
+func (m *ServicesModule) StartService(id string) error {
+	mgr, deps, err := m.state()
+	if err != nil {
+		return err
+	}
+	_, err = mgr.Start(id)
+	if err != nil && deps.Notify != nil {
+		deps.Notify("dev0-alert", "Service start failed", fmt.Sprintf("%s: %v", id, err))
+	}
+	return err
+}
+
+func (m *ServicesModule) StopService(id string) error {
+	mgr, _, err := m.state()
+	if err != nil {
+		return err
+	}
+	return mgr.Stop(id)
+}
+
+func (m *ServicesModule) RestartService(id string) error {
+	mgr, deps, err := m.state()
+	if err != nil {
+		return err
+	}
+	_, err = mgr.Restart(id)
+	if err != nil && deps.Notify != nil {
+		deps.Notify("dev0-alert", "Service restart failed", fmt.Sprintf("%s: %v", id, err))
+	}
+	return err
+}
+
+func (m *ServicesModule) RestartRunning() {
+	mgr, _, err := m.state()
+	if err != nil {
+		return
+	}
+	for _, st := range mgr.ListStatuses() {
+		if st.Status == "running" {
+			_, _ = mgr.Restart(st.ID)
+		}
 	}
 }
 
@@ -191,44 +249,70 @@ func (api *ServicesAPI) ReloadManifests() ([]services.ServiceStatus, error) {
 }
 
 func (api *ServicesAPI) StartService(id string) (services.ServiceStatus, error) {
-	mgr, _, err := api.m.state()
+	mgr, deps, err := api.m.state()
 	if err != nil {
 		return services.ServiceStatus{}, err
 	}
-	return mgr.Start(id)
+	st, err := mgr.Start(id)
+	if deps.OnServiceStateChanged != nil {
+		deps.OnServiceStateChanged()
+	}
+	if err != nil && deps.Notify != nil {
+		deps.Notify("dev0-alert", "Service start failed", fmt.Sprintf("%s: %v", id, err))
+	}
+	return st, err
 }
 
 func (api *ServicesAPI) StopService(id string) error {
-	mgr, _, err := api.m.state()
+	mgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	return mgr.Stop(id)
+	err = mgr.Stop(id)
+	if deps.OnServiceStateChanged != nil {
+		deps.OnServiceStateChanged()
+	}
+	return err
 }
 
 func (api *ServicesAPI) RestartService(id string) (services.ServiceStatus, error) {
-	mgr, _, err := api.m.state()
+	mgr, deps, err := api.m.state()
 	if err != nil {
 		return services.ServiceStatus{}, err
 	}
-	return mgr.Restart(id)
+	st, err := mgr.Restart(id)
+	if deps.OnServiceStateChanged != nil {
+		deps.OnServiceStateChanged()
+	}
+	if err != nil && deps.Notify != nil {
+		deps.Notify("dev0-alert", "Service restart failed", fmt.Sprintf("%s: %v", id, err))
+	}
+	return st, err
 }
 
 func (api *ServicesAPI) StartAllServices() []services.ServiceStatus {
-	mgr, _, err := api.m.state()
+	mgr, deps, err := api.m.state()
 	if err != nil {
 		return []services.ServiceStatus{}
 	}
-	return mgr.StartAll()
+	list := mgr.StartAll()
+	if deps.OnServiceStateChanged != nil {
+		deps.OnServiceStateChanged()
+	}
+	return list
 }
 
 func (api *ServicesAPI) StopAllServices() []services.ServiceStatus {
-	mgr, _, err := api.m.state()
+	mgr, deps, err := api.m.state()
 	if err != nil {
 		return []services.ServiceStatus{}
 	}
 	mgr.StopAll()
-	return mgr.ListStatuses()
+	list := mgr.ListStatuses()
+	if deps.OnServiceStateChanged != nil {
+		deps.OnServiceStateChanged()
+	}
+	return list
 }
 
 func (api *ServicesAPI) SetServicePort(id string, port int) ([]services.ServiceStatus, error) {
@@ -263,25 +347,72 @@ func (api *ServicesAPI) StopWatcher(id string) error {
 
 func (api *ServicesAPI) ListWatchers() []services.WatcherStatus { return api.m.ListWatchers() }
 
+func (m *ServicesModule) mailpitStatus() (running bool, port int) {
+	mgr, _, err := m.state()
+	if err != nil {
+		return false, 0
+	}
+	for _, st := range mgr.ListStatuses() {
+		if st.ID == "mailpit" {
+			p := st.ActivePort
+			if p <= 0 {
+				p = 8025
+			}
+			return st.Status == "running", p
+		}
+	}
+	return false, 8025
+}
+
+func (m *ServicesModule) mailpitBaseURL() (string, error) {
+	if _, _, err := m.state(); err != nil {
+		return "", err
+	}
+	_, port := m.mailpitStatus()
+	if port <= 0 {
+		port = 8025
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", port), nil
+}
+
 func (api *ServicesAPI) MailpitUnread() int {
-	if _, _, err := api.m.state(); err != nil {
+	running, port := api.m.mailpitStatus()
+	if !running {
 		return 0
 	}
-	return mailpit.UnreadCount(8025)
+	return mailpit.UnreadCount(port)
 }
 
 func (api *ServicesAPI) MailpitListMessages() ([]mailpit.MessageSummary, error) {
-	if _, _, err := api.m.state(); err != nil {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
 		return nil, err
 	}
-	return mailpit.ListMessages("http://127.0.0.1:8025", 50)
+	return mailpit.ListMessages(base, 50)
 }
 
 func (api *ServicesAPI) MailpitGetMessage(id string) (mailpit.MessageDetail, error) {
-	if _, _, err := api.m.state(); err != nil {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
 		return mailpit.MessageDetail{}, err
 	}
-	return mailpit.GetMessage("http://127.0.0.1:8025", id)
+	return mailpit.GetMessage(base, id)
+}
+
+func (api *ServicesAPI) MailpitDeleteMessage(id string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return err
+	}
+	if err := mailpit.DeleteMessage(base, id); err != nil {
+		return err
+	}
+	deps.Log("mailpit", "info", "deleted Mailpit message")
+	return nil
 }
 
 func (api *ServicesAPI) MailpitDeleteAll() error {
@@ -289,7 +420,11 @@ func (api *ServicesAPI) MailpitDeleteAll() error {
 	if err != nil {
 		return err
 	}
-	if err := mailpit.DeleteAll("http://127.0.0.1:8025"); err != nil {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return err
+	}
+	if err := mailpit.DeleteAll(base); err != nil {
 		return err
 	}
 	deps.Log("mailpit", "info", "cleared Mailpit inbox")

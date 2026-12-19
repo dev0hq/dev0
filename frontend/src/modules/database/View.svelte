@@ -5,4 +5,4 @@
   let { ctx }: { ctx: ShellContext } = $props();
 </script>
 
-<DatabaseView onLog={ctx.pushLog} />
+<DatabaseView onLog={ctx.pushLog} safeModeDefault={ctx.cfg.safeModeDefault} />

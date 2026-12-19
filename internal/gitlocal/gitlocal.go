@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +23,7 @@ const (
 	gitInspectTimeout = 2500 * time.Millisecond
 	gitLocalTimeout   = 10 * time.Second
 	gitPullTimeout    = 45 * time.Second
-	gitCacheTTL       = 3 * time.Second
+	gitCacheTTL       = 15 * time.Second
 )
 
 var (
@@ -32,6 +33,12 @@ var (
 	}
 	safeGitConfigArgs     = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath="}
 	readOnlyGitConfigArgs = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=", "-c", "core.pager=cat"}
+
+	gitExeOnce sync.Once
+	gitExePath = "git"
+
+	gitEnvOnce sync.Once
+	gitBaseEnv []string
 
 	gitCacheMu sync.Mutex
 	gitCache   = make(map[string]gitCacheEntry)
@@ -73,13 +80,141 @@ func statStamp(path string) fileStamp {
 	}
 }
 
+func resolveGitExe() string {
+	gitExeOnce.Do(func() {
+		if p, err := exec.LookPath("git"); err == nil && p != "" {
+			gitExePath = p
+		}
+	})
+	return gitExePath
+}
+
+func nonInteractiveEnv() []string {
+	gitEnvOnce.Do(func() {
+		base := os.Environ()
+		env := make([]string, 0, len(base)+len(nonInteractiveGitEnv))
+		env = append(env, base...)
+		env = append(env, nonInteractiveGitEnv...)
+		gitBaseEnv = env
+	})
+	return gitBaseEnv
+}
+
+// Invalidate drops the cached status for dir so the next Inspect refreshes immediately.
+func Invalidate(dir string) {
+	cleanDir, err := validateDir(dir)
+	if err != nil {
+		return
+	}
+	gitCacheMu.Lock()
+	delete(gitCache, cleanDir)
+	gitCacheMu.Unlock()
+}
+
+func readOriginURLFromConfig(gitDir string, isDir bool) (string, bool) {
+	if !isDir {
+		return "", false
+	}
+	f, err := os.Open(filepath.Join(gitDir, "config"))
+	if err != nil {
+		return "", false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxGitMetaBytes+1))
+	_ = f.Close()
+	if err != nil || len(raw) > maxGitMetaBytes {
+		return "", false
+	}
+	inOrigin := false
+	originURL := ""
+	for _, rawLine := range strings.Split(string(raw), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			end := strings.IndexByte(line, ']')
+			if end < 0 {
+				return "", false
+			}
+			header := strings.TrimSpace(line[1:end])
+			lowerHeader := strings.ToLower(header)
+			if lowerHeader == "include" || strings.HasPrefix(lowerHeader, "includeif ") || strings.HasPrefix(lowerHeader, "includeif\t") || strings.HasPrefix(lowerHeader, "url ") || strings.HasPrefix(lowerHeader, "url\t") {
+				return "", false
+			}
+			inOrigin = isRemoteOriginSection(header)
+			continue
+		}
+		if !inOrigin {
+			continue
+		}
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:eq]))
+		if key != "url" {
+			continue
+		}
+		val := stripConfigComment(strings.TrimSpace(line[eq+1:]))
+		val = strings.TrimSpace(val)
+		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
+		if val != "" {
+			originURL = val
+		}
+	}
+	if originURL == "" {
+		return "", false
+	}
+	return originURL, true
+}
+
+func isRemoteOriginSection(header string) bool {
+	if len(header) < len("remote") {
+		return false
+	}
+	if !strings.EqualFold(header[:6], "remote") {
+		return false
+	}
+	rest := strings.TrimSpace(header[6:])
+	if len(rest) < 2 || rest[0] != '"' || rest[len(rest)-1] != '"' {
+		return false
+	}
+	return rest[1:len(rest)-1] == "origin"
+}
+
+func stripConfigComment(val string) string {
+	inQuote := false
+	escaped := false
+	for i := 0; i < len(val); i++ {
+		ch := val[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inQuote {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if !inQuote && (ch == '#' || ch == ';') {
+			return val[:i]
+		}
+	}
+	return val
+}
+
 func runGit(timeout time.Duration, maxBytes int, args ...string) ([]byte, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, resolveGitExe(), args...)
 	cmd.WaitDelay = cmdWaitDelay
 	winproc.ConfigureHiddenWindow(cmd)
-	cmd.Env = append(os.Environ(), nonInteractiveGitEnv...)
+	cmd.Env = nonInteractiveEnv()
 	out := winproc.NewCappedBuffer(maxBytes)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -90,10 +225,10 @@ func runGit(timeout time.Duration, maxBytes int, args ...string) ([]byte, bool, 
 func runGitSplit(timeout time.Duration, maxBytes int, args ...string) (stdout, stderr []byte, truncated bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, resolveGitExe(), args...)
 	cmd.WaitDelay = cmdWaitDelay
 	winproc.ConfigureHiddenWindow(cmd)
-	cmd.Env = append(os.Environ(), nonInteractiveGitEnv...)
+	cmd.Env = nonInteractiveEnv()
 	outBuf := winproc.NewCappedBuffer(maxBytes)
 	errBuf := winproc.NewCappedBuffer(maxBytes)
 	cmd.Stdout = outBuf
@@ -150,9 +285,11 @@ func Inspect(dir string) Status {
 		return Status{}
 	}
 	gitDir := filepath.Join(cleanDir, ".git")
-	if _, err := os.Stat(gitDir); err != nil {
+	gitInfo, err := os.Stat(gitDir)
+	if err != nil {
 		return Status{}
 	}
+	isGitDir := gitInfo.IsDir()
 	headStamp := statStamp(filepath.Join(gitDir, "HEAD"))
 	indexStamp := statStamp(filepath.Join(gitDir, "index"))
 	now := time.Now()
@@ -192,12 +329,16 @@ func Inspect(dir string) Status {
 			gs.Dirty++
 		}
 	}
-	remoteArgs := make([]string, 0, len(readOnlyGitConfigArgs)+6)
-	remoteArgs = append(remoteArgs, "--no-optional-locks")
-	remoteArgs = append(remoteArgs, readOnlyGitConfigArgs...)
-	remoteArgs = append(remoteArgs, "-C", cleanDir, "remote", "get-url", "origin")
-	if rOut, _, _, err := runGitSplit(gitInspectTimeout, maxGitMetaBytes, remoteArgs...); err == nil {
-		gs.Remote = strings.TrimSpace(string(rOut))
+	if remoteURL, ok := readOriginURLFromConfig(gitDir, isGitDir); ok {
+		gs.Remote = remoteURL
+	} else {
+		remoteArgs := make([]string, 0, len(readOnlyGitConfigArgs)+6)
+		remoteArgs = append(remoteArgs, "--no-optional-locks")
+		remoteArgs = append(remoteArgs, readOnlyGitConfigArgs...)
+		remoteArgs = append(remoteArgs, "-C", cleanDir, "remote", "get-url", "origin")
+		if rOut, _, _, err := runGitSplit(gitInspectTimeout, maxGitMetaBytes, remoteArgs...); err == nil {
+			gs.Remote = strings.TrimSpace(string(rOut))
+		}
 	}
 	if gs.Dirty == 0 && gs.Ahead == 0 && gs.Behind == 0 {
 		gs.Summary = "clean"
@@ -294,6 +435,7 @@ func Checkout(dir, branch string) (string, error) {
 	args = append(args, safeGitConfigArgs...)
 	args = append(args, "-C", cleanDir, "checkout", cleanBranch, "--")
 	out, truncated, err := runGit(gitLocalTimeout, maxGitMetaBytes, args...)
+	Invalidate(cleanDir)
 	return formatOutput(out, truncated, "[output truncated]"), err
 }
 
@@ -318,6 +460,7 @@ func FetchAndCheckout(dir, branch string) (string, error) {
 	coArgs = append(coArgs, safeGitConfigArgs...)
 	coArgs = append(coArgs, "-C", cleanDir, "checkout", cleanBranch, "--")
 	out2, trunc2, err2 := runGit(gitLocalTimeout, maxGitMetaBytes, coArgs...)
+	Invalidate(cleanDir)
 	return formatOutput(out, trunc, "[output truncated]") + "\n" + formatOutput(out2, trunc2, "[output truncated]"), err2
 }
 
@@ -331,6 +474,7 @@ func Pull(dir string) (string, error) {
 	args = append(args, safeGitConfigArgs...)
 	args = append(args, "-C", cleanDir, "pull", "--ff-only")
 	out, truncated, err := runGit(gitPullTimeout, maxGitMetaBytes, args...)
+	Invalidate(cleanDir)
 	return formatOutput(out, truncated, "[output truncated]"), err
 }
 
@@ -348,6 +492,7 @@ func Stash(dir, action string) (string, error) {
 		args = append(args, "-C", cleanDir, "stash", "push", "-u")
 	}
 	out, truncated, err := runGit(gitLocalTimeout, maxGitMetaBytes, args...)
+	Invalidate(cleanDir)
 	return formatOutput(out, truncated, "[output truncated]"), err
 }
 
@@ -391,6 +536,8 @@ func AddWorktree(repoDir, branch, wwwRoot string) (string, error) {
 			return "", &worktreeErr{msg: strings.TrimSpace(msg1 + "\n" + msg2)}
 		}
 	}
+	Invalidate(cleanRepo)
+	Invalidate(target)
 	return target, nil
 }
 

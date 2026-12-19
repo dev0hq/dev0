@@ -8,9 +8,24 @@ const logsModule: ModuleSpec = {
   order: 30,
   defaultEnabled: true,
   load: () => import('./View.svelte'),
-  quickActions: [
-    { id: 'qa-logs', label: 'Logs', order: 50, onClick: (ctx) => ctx.toggleLogs() },
+  commands: (ctx) => [
+    {
+      id: 'open-logs',
+      label: 'Open Logs',
+      group: 'Logs',
+      keywords: ['logs', 'events', 'tail', 'errors'],
+      action: () => ctx.selectView('logs'),
+    },
+    {
+      id: 'toggle-log-drawer',
+      label: 'Toggle system log drawer',
+      group: 'Logs',
+      shortcut: 'Ctrl+`',
+      keywords: ['drawer', 'console', 'output', 'logs'],
+      action: () => ctx.toggleLogs(),
+    },
   ],
+  quickActions: [{ id: 'qa-logs', label: 'Logs', order: 50, onClick: (ctx) => ctx.selectView('logs') }],
 };
 
 export default logsModule;

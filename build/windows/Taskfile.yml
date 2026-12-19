@@ -1,0 +1,33 @@
+version: '3'
+
+vars:
+  APP_NAME: dev0
+  BIN_DIR: build/bin
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "1.0.0"
+
+tasks:
+  generate:syso:
+    summary: Generate Windows resource object (.syso) embedding d0 icon and manifest
+    dir: ../..
+    cmds:
+      - wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out dev0.syso
+
+  build:
+    summary: Build production Windows GUI binary (no console window)
+    deps: [generate:syso]
+    cmds:
+      - go build -tags production -ldflags "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion={{.VERSION}}" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+
+  build:mcp:
+    summary: Build development Windows binary with Wails v3 MCP server enabled (-tags mcp)
+    deps: [generate:syso]
+    cmds:
+      - go build -tags mcp -o {{.BIN_DIR}}/{{.APP_NAME}}-mcp.exe .
+
+  package:
+    summary: Build NSIS installer using build/windows/installer/dev0.nsi
+    deps: [build]
+    dir: build/windows/installer
+    cmds:
+      - makensis dev0.nsi

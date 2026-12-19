@@ -3,6 +3,7 @@ package pty
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -134,14 +135,15 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 	err = cmd.Run()
 	exitCode := 0
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
 			exitCode = ee.ExitCode()
 		} else {
 			exitCode = -1
 		}
 	}
 	output := outBuf.String()
-	if ctx.Err() == context.DeadlineExceeded {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		if exitCode == 0 {
 			exitCode = -1
 		}

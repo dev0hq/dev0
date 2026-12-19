@@ -73,11 +73,11 @@ func sanitizeMermaidLabel(raw string) string {
 
 // BuildERDiagram introspects tables, columns, and foreign keys and emits Mermaid ER syntax.
 func (m *Manager) BuildERDiagram(conn store.DBConnection, password string) (ERDiagram, error) {
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return ERDiagram{}, err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -127,21 +127,21 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 	var edges []ForeignKeyEdge
 	switch strings.ToLower(engine) {
 	case "sqlite":
-		for _, tbl := range tables {
-			qTbl, err := quoteIdent("sqlite", tbl)
-			if err != nil {
-				continue
-			}
-			rows, err := handle.QueryContext(ctx, fmt.Sprintf(`PRAGMA foreign_key_list(%s)`, qTbl))
-			if err != nil {
-				continue
-			}
+		rows, err := handle.QueryContext(ctx, `
+			SELECT m.name, f."table", f."from", f."to"
+			FROM sqlite_master m
+			JOIN pragma_foreign_key_list(m.name) f
+			WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+			ORDER BY m.name, f."id", f."seq"`)
+		if err == nil {
 			for rows.Next() {
-				var id, seq int
-				var toTbl, fromCol, toCol, onUpd, onDel, match string
-				if err := rows.Scan(&id, &seq, &toTbl, &fromCol, &toCol, &onUpd, &onDel, &match); err == nil {
-					edges = append(edges, ForeignKeyEdge{FromTable: tbl, FromColumn: fromCol, ToTable: toTbl, ToColumn: toCol})
+				var e ForeignKeyEdge
+				if err := rows.Scan(&e.FromTable, &e.ToTable, &e.FromColumn, &e.ToColumn); err == nil {
+					edges = append(edges, e)
 				}
+			}
+			if rows.Err() != nil {
+				edges = nil
 			}
 			_ = rows.Close()
 		}
@@ -156,6 +156,9 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
 					edges = append(edges, e)
 				}
+			}
+			if rows.Err() != nil {
+				edges = nil
 			}
 			_ = rows.Close()
 		}
@@ -178,6 +181,9 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
 					edges = append(edges, e)
 				}
+			}
+			if rows.Err() != nil {
+				edges = nil
 			}
 			_ = rows.Close()
 		}
@@ -224,11 +230,11 @@ func (m *Manager) DeleteRow(conn store.DBConnection, password, table, pkCol stri
 }
 
 func (m *Manager) execSingleRowByPK(conn store.DBConnection, password, table, pkCol, query string, args ...any) error {
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -302,11 +308,11 @@ func (m *Manager) InsertRow(conn store.DBConnection, password, table string, val
 }
 
 func (m *Manager) execParam(conn store.DBConnection, password, query string, args ...any) error {
-	handle, err := m.open(conn, password)
+	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = handle.Close() }()
+	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_, err = handle.ExecContext(ctx, query, args...)
