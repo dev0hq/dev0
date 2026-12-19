@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-19
+
 ### Added
 
 - Modular `ModuleHost` backend (`internal/app/mod_*.go`) and lazy-loaded frontend modules (`frontend/src/modules/*/`).
