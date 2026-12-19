@@ -3,20 +3,18 @@ updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
     groups:
       go-minor-and-patch:
         update-types:
           - minor
           - patch
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
 
   - package-ecosystem: npm
     directory: /frontend
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
     groups:
       frontend-vite:
         patterns:
@@ -33,11 +31,14 @@ updates:
       # stylelint@18 requires Node >=22.22.2 (local dev is Node 22.17.1).
       - dependency-name: stylelint
         update-types: ['version-update:semver-major']
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 2
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 3
+      interval: monthly
+    groups:
+      actions-all:
+        patterns:
+          - '*'
+    open-pull-requests-limit: 1
