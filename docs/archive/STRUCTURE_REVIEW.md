@@ -1,3 +1,5 @@
+> **Archived snapshot:** This pre-refactor review is kept for historical context only. Steps 1–7 were completed; see [`../../AGENTS.md`](../../AGENTS.md) and [`../architecture.md`](../architecture.md) for current structure.
+
 # dev0 Project Structure Review
 
 > Snapshot review of `github.com/dev0hq/dev0` (`d:\Go\dev-deck`) covering Go backend packages, Wails bindings, Svelte 5 frontend, build/CI, and repository documentation.

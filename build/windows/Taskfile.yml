@@ -30,4 +30,4 @@ tasks:
     deps: [build]
     dir: build/windows/installer
     cmds:
-      - makensis dev0.nsi
+      - makensis -DAPP_VERSION={{.VERSION}} dev0.nsi

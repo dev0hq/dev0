@@ -1,35 +1,33 @@
 # Build Directory
 
-The build directory is used to house all the build files and assets for your application. 
+Contains Wails v3 build assets, Taskfiles, Windows metadata, and installer scripts for `dev0`.
 
-The structure is:
+## Layout
 
-* bin - Output directory
-* darwin - macOS specific files
-* windows - Windows specific files
+- `bin/` — Build output directory (gitignored; never commit binaries here).
+- `Taskfile.yml` — Shared Wails v3 tasks (`generate:bindings`, `install:frontend:deps`, `build:frontend`, `build:server`, `package`).
+- `windows/` — Primary target packaging assets:
+  - `Taskfile.yml` — Windows tasks (`generate:syso`, `build`, `build:mcp`, `package`).
+  - `icon.ico` — Application icon embedded in `dev0.exe` and `dev0.syso`.
+  - `info.json` — Windows PE version/product metadata used by `wails3 generate syso`.
+  - `wails.exe.manifest` — Windows application manifest (DPI awareness, Common Controls v6).
+  - `installer/dev0.nsi` — **Canonical** per-user NSIS installer compiled by CI (`.github/workflows/release.yml`) and `task windows:package`.
+  - `installer/project.nsi` & `installer/wails_tools.nsh` — Wails v3 template reference files (not invoked by CI).
+- `darwin/` — Default Wails plist scaffolding (`Info.plist`, `Info.dev.plist`), retained only as template placeholders; macOS builds are not currently targeted.
 
-## Mac
+## Common Commands
 
-The `darwin` directory holds files specific to Mac builds.
-These may be customised and used as part of the build. To return these files to the default state, simply delete them
-and
-build with `wails build`.
+```powershell
+# Regenerate Wails v3 TypeScript bindings
+task generate:bindings
 
-The directory contains the following files:
+# Build production Windows binary and NSIS installer (via Taskfile)
+task package
 
-- `Info.plist` - the main plist file used for Mac builds. It is used when building using `wails build`.
-- `Info.dev.plist` - same as the main plist file but used when building using `wails dev`.
+# Or invoke makensis manually with explicit version defines
+Push-Location build/windows/installer
+makensis -DAPP_VERSION=1.0.0 -DAPP_FILE_VERSION=1.0.0.0 dev0.nsi
+Pop-Location
+```
 
-## Windows
-
-The `windows` directory contains the manifest and rc files used when building with `wails build`.
-These may be customised for your application. To return these files to the default state, simply delete them and
-build with `wails build`.
-
-- `icon.ico` - The icon used for the application. This is used when building using `wails build`. If you wish to
-  use a different icon, simply replace this file with your own. If it is missing, a new `icon.ico` file
-  will be created using the `appicon.png` file in the build directory.
-- `installer/*` - The files used to create the Windows installer. These are used when building using `wails build`.
-- `info.json` - Application details used for Windows builds. The data here will be used by the Windows installer,
-  as well as the application itself (right click the exe -> properties -> details)
-- `wails.exe.manifest` - The main application manifest file.
+See [RELEASING.md](../RELEASING.md) for the full tag-driven release pipeline.

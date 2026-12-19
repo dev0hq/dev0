@@ -37,6 +37,45 @@ body:
     validations:
       required: true
 
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - Windows installer (.exe)
+        - Portable executable
+        - Built from source (desktop)
+        - Headless server mode (-tags server)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected area
+      options:
+        - Shell / Tray / Updater
+        - Services
+        - Sites / Hosts / TLS
+        - Logs
+        - SSH & SFTP
+        - Databases
+        - Redis
+        - HTTP & Webhooks
+        - Reviews
+        - Terminal
+        - Settings / Profiles
+        - Doctor / Mailpit
+        - Installer / Build
+    validations:
+      required: false
+
+  - type: input
+    id: webview2
+    attributes:
+      label: WebView2 version (optional)
+      placeholder: e.g. 131.0.2903.86
+
   - type: textarea
     id: doctor
     attributes:

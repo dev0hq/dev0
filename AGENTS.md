@@ -9,7 +9,7 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 ## Directory Map
 
 - `main.go` — Wails v3 bootstrap (`application.New`, `Services: appSvc.Services()`, `AssetFileServerFS`), embedded `frontend/dist`, elevated CLI flags (`--sync-hosts`, `--trust-ca`), and dynamic `--cli` dispatch via `ModuleHost`.
-- `internal/app/` — Slim shell facade (`app.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `RuntimeAPI` and `App`). `AppVersion` lives in `internal/app/app.go`.
+- `internal/app/` — Slim shell facade (`app.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`, `lifecycle.go`, `hotkeys.go`, `notifications.go`, `single_instance.go`, `streams.go`, `tray.go`, `updater.go`, `windows.go`, plus `arch_test.go`, `module_test.go`, `security_test.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `RuntimeAPI` and `App`). `AppVersion` lives in `internal/app/app.go`.
 - `internal/config/` — `config.json` loading/paths (`ResolvePaths`), `Config.Clone()`, encrypted profile sync (`encrypted.go`), and declarative `ServiceManifest` loader (`services.d/*.json`).
 - `internal/registry/` — Generic thread-safe `Registry[T]` shared by extensible subsystems.
 - `internal/winproc/` — Shared Windows process helpers (`ConfigureHiddenWindow`, `ConfigureHiddenProcessGroup`, `JobObject`, `CappedBuffer`) with non-Windows stubs.
@@ -30,7 +30,9 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - `internal/logs/`, `internal/ports/`, `internal/doctor/`, `internal/editors/`, `internal/importer/`, `internal/mailpit/`, `internal/scaffold/` — Focused single-purpose subsystems.
 - `frontend/src/App.svelte` — Dynamic shell consuming `DISCOVERED_MODULES`, lazy-loading views/modals, and passing `ShellContext`. Contains zero feature-specific imports.
 - `frontend/src/lib/moduleTypes.ts`, `moduleRegistry.ts`, `moduleLoader.ts` — Module contract, pure Node-testable registry helpers, and Vite `import.meta.glob('../modules/*/index.ts')` auto-discovery.
-- `frontend/src/lib/invoke.ts` & `coreApi.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection) and shell/runtime APIs (`App`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`.
+- `frontend/src/lib/invoke.ts`, `coreApi.ts`, & `fallbackBoot.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection), shell/runtime APIs (`App`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`, and browser-preview fallback boot payload (`FALLBACK_BOOT.version` must track `AppVersion` on releases).
+- `build/Taskfile.yml`, `build/windows/Taskfile.yml`, & `lefthook.yml` — Taskfile build/packaging shortcuts (`generate:bindings`, `build:frontend`, `build:server`, `package`) and local Git hooks mirroring CI & PR hygiene.
+- `docs/` — Extended docs (`configuration.md`, `architecture.md`, and `archive/` holding completed snapshot reports `STRUCTURE_REVIEW.md` and `WAILS_V3_UPGRADES.md`).
 - `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts).
 - `frontend/src/lib/backend.ts` — Compatibility barrel composing `coreApi` + module `api.ts` exports.
 - `frontend/src/lib/modules.ts` — Compatibility re-export of `moduleTypes.ts` and `moduleRegistry.ts`.
@@ -54,18 +56,25 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - Never store tokens, SSH passwords, or DB passwords in `config.json` or SQLite; use `store.SecretStore` (Windows Credential Manager).
 - Never elevate the main GUI process; isolate privileged actions into explicit one-shot CLI flags in `main.go`.
 - Respect `DESIGN.md`: use CSS custom properties from `frontend/src/styles/tokens.css`, keep labels plain and developer-focused, and support `system` / `dark` / `light` themes plus `compact` / `comfortable` density.
+- Respect `.golangci.yml` `depguard` rules: subsystems must not import `internal/app`, and foundation packages (`internal/fsutil`, `internal/registry`, `internal/winproc`) must not import other `internal/*` packages.
 - Do not modify `frontend/dist/` or `build/bin/` by hand; both are generated and gitignored.
-- Do not add a `LICENSE` file or alter copyright/author metadata without explicit user instruction.
+- Do not alter copyright/author metadata or relicense `LICENSE` without explicit user instruction.
 
 ## Verification Commands
 
 ```powershell
-# Go vet & tests
+# Go format, vet, lint, tests & headless server compile
+gofmt -l .
 go vet ./...
+golangci-lint run --timeout=5m
 go test ./...
+go build -tags server -o build/bin/dev0-server-ci.exe .
 
-# Frontend type-check, tests & production build
+# Frontend format, lint, type-check, tests & production build
 cd frontend
+npm run format:check
+npm run lint
+npm run lint:css
 npm run check
 npm test
 npm run build

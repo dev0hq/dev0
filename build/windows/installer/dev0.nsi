@@ -1,25 +1,74 @@
-; NSIS installer template for dev0 (compile with makensis when NSIS is installed).
+; Canonical per-user NSIS installer for dev0 (compile with makensis).
+Unicode true
+!include "LogicLib.nsh"
+
+!ifndef APP_VERSION
+  !define APP_VERSION "1.0.0"
+!endif
+!ifndef APP_FILE_VERSION
+  !define APP_FILE_VERSION "1.0.0.0"
+!endif
+
 !define APP_NAME "dev0"
+!define COMPANY_NAME "dev0hq"
 !define APP_EXE "dev0.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\dev0"
+
+Name "${APP_NAME} ${APP_VERSION}"
 OutFile "..\..\bin\dev0-amd64-installer.exe"
 InstallDir "$LOCALAPPDATA\Programs\dev0"
 RequestExecutionLevel user
+
+VIProductVersion "${APP_FILE_VERSION}"
+VIFileVersion    "${APP_FILE_VERSION}"
+VIAddVersionKey "ProductName"     "${APP_NAME}"
+VIAddVersionKey "CompanyName"     "${COMPANY_NAME}"
+VIAddVersionKey "FileDescription" "${APP_NAME} Installer"
+VIAddVersionKey "ProductVersion"  "${APP_VERSION}"
+VIAddVersionKey "FileVersion"     "${APP_FILE_VERSION}"
+VIAddVersionKey "LegalCopyright"  "Copyright (c) 2026 Bikash Shrestha"
+
+ManifestDPIAware true
 
 Page directory
 Page instfiles
 
 Section "Install"
+  SetRegView 64
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+    DetailPrint "Warning: Microsoft Edge WebView2 Runtime was not detected."
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Microsoft Edge WebView2 Runtime was not detected.$\r$\n$\r$\nPlease install the Evergreen Runtime before launching ${APP_NAME}:$\r$\nhttps://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+    ${EndIf}
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
   File "..\..\bin\${APP_EXE}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${COMPANY_NAME}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
+  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+  WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
 SectionEnd
 
 Section "Uninstall"
+  SetRegView 64
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd

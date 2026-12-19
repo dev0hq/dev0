@@ -1,0 +1,113 @@
+# Configuration Reference
+
+`dev0` uses three JSON configuration surfaces:
+
+1. Global workbench config: `%AppData%\dev0\config.json`
+2. Optional per-project manifest: `<project>\.dev0.json`
+3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json`
+
+Secrets (API tokens, SSH passwords, DB passwords) are **never** stored in these files — they live in Windows Credential Manager (`internal/store/secrets.go`).
+
+---
+
+## 1. Global Config (`%AppData%\dev0\config.json`)
+
+Schema source: [`internal/config/config.go`](../internal/config/config.go). Missing files are generated automatically with safe defaults.
+
+| Key | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `theme` | `"system" \| "dark" \| "light"` | `"system"` | UI appearance mode |
+| `accentOverride` | `string` | `""` | Optional accent color override |
+| `density` | `"compact" \| "comfortable"` | `"comfortable"` | Table and row vertical spacing |
+| `fontSize` | `int` | `14` | Clamped to `12`–`18` |
+| `wwwRoots` | `string[]` | `["%UserProfile%\\www"]` | Directories scanned for `.test` projects |
+| `tld` | `string` | `"test"` | Normalized lowercase hostname label |
+| `bindAddress` | `string` | `"127.0.0.1"` | Strictly loopback (`127.0.0.1` or `::1`) |
+| `runtimeDir` | `string` | `%AppData%\dev0\runtimes` | Downloaded portable runtimes |
+| `backupDir` | `string` | `%AppData%\dev0\backups` | Database backup directory |
+| `backupRetention` | `int` | `10` | Max backups retained per schedule |
+| `backupSchedule` | `string` | `""` | `off` \| `hourly` \| `daily` |
+| `activePhp` | `string` | `""` | Active PHP version ID |
+| `defaultEditor` | `string` | `""` | Editor ID used by open-in-editor actions |
+| `customEditors` | `EditorConfig[]` | `[]` | `{ id, name, path, args? }` |
+| `profiles` | `StackProfile[]` | `[]` | `{ name, activePhp?, defaultEditor?, enabledServices? }` |
+| `launchAtStartup` | `bool` | `false` | OS autostart registration |
+| `startMinimized` | `bool` | `false` | Start hidden to tray |
+| `autoStartServices` | `bool` | `false` | Start enabled services on launch |
+| `autoStartTray` | `bool` | `false` | Keep tray active on startup |
+| `minimizeToTray` | `bool` | `true` | Hide `main` window to tray on close |
+| `notificationsEnabled` | `bool` | `true` | Native Windows Toast notifications |
+| `autoCheckUpdates` | `bool` | `false` | Periodic GitHub Releases check |
+| `translucentBackdrop` | `bool` | `false` | Optional Windows 11 Mica backdrop |
+| `globalHotkey` | `string` | `""` | System-wide shortcut accelerator |
+| `safeModeDefault` | `bool` | `true` | Default Redis/DB safe mode state |
+| `enabledModules` | `string[]` | all 10 built-ins | `services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings` |
+| `keybindings` | `Record<string, string>` | `{ palette: "Ctrl+K", logs: "Ctrl+\`", refresh: "Ctrl+R" }` | In-app shortcut accelerators |
+| `hooks` | `Record<string, string>` | `{}` | Optional global lifecycle commands |
+
+---
+
+## 2. Per-Project Manifest (`.dev0.json`)
+
+Schema source: `ProjectManifest` and `WatcherSpec` in [`internal/config/config.go`](../internal/config/config.go).
+
+| Key | Type | Purpose |
+| --- | --- | --- |
+| `name` | `string` | Display name override |
+| `domain` | `string` | Domain override (e.g., `myapp.test`) |
+| `runtime` | `string` | Runtime override (`php`, `node`, etc.) |
+| `phpVersion` | `string` | Project-specific PHP version |
+| `editor` | `string` | Project-specific editor ID |
+| `proxyPort` | `int` | Reverse-proxy target port |
+| `docRoot` | `string` | Relative document root (e.g., `public`) |
+| `services` | `string[]` | Service IDs required by this site |
+| `watchers` | `WatcherSpec[]` | `{ name, command, workDir?, autoStart? }` |
+| `logFiles` | `string[]` | Extra log files tailed for this site |
+| `env` | `Record<string, string>` | Non-secret environment hints |
+| `hooks` | `Record<string, string>` | Per-site lifecycle commands |
+
+Example:
+
+```json
+{
+  "name": "My App",
+  "domain": "myapp.test",
+  "runtime": "php",
+  "phpVersion": "8.3",
+  "docRoot": "public",
+  "services": ["nginx", "php", "mysql", "redis"],
+  "watchers": [
+    { "name": "vite", "command": "npm run dev", "autoStart": true },
+    { "name": "queue", "command": "php artisan queue:work" }
+  ],
+  "logFiles": ["storage/logs/laravel.log"]
+}
+```
+
+---
+
+## 3. Service Manifest (`%AppData%\dev0\services.d\*.json`)
+
+Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go). Use a built-in ID (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) to override defaults, or a new lowercase ID matching `^[a-z0-9][a-z0-9_-]*$`.
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `id` | `string` | Required unique identifier |
+| `name` | `string` | Display name |
+| `category` | `string` | `web`, `runtime`, `database`, `cache`, `mail`, `search`, or `custom` |
+| `binaryNames` | `string[]` | Executable names to locate |
+| `detectGlobs` | `string[]` | Optional glob paths for auto-detection |
+| `defaultPorts` | `int[]` | Ports managed and inspected |
+| `argsTemplate` | `string[]` | Startup arguments (supports `{{.ConfigFile}}`, `{{.LogsDir}}`, etc.) |
+| `env` | `Record<string, string>` | Non-protected env vars |
+| `logPaths` | `string[]` | Daemon log files to tail |
+| `healthProbe` | `string` | `tcp:<port>` or `http:<url>` |
+| `downloadUrl` | `string` | Optional portable archive URL |
+| `downloadSha256` | `string` | SHA-256 digest for archive verification |
+| `version` | `string` | Optional version label |
+| `enabled` | `bool` | Whether the service is active |
+
+### Guardrails
+
+- Max manifest size: `512 KiB` per file (`200` manifest files max).
+- Blocked `env` keys: `PATH`, `COMSPEC`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `APPDATA`, `USERPROFILE`, `HOME`, `PHPRC`, `PHP_INI_SCAN_DIR`.

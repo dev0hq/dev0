@@ -1,15 +1,19 @@
 # Sensitive paths auto-assigned to the maintainer for review.
-# Enable "require_code_owner_review": true in .github/rulesets/main-protection.json
-# once a second maintainer joins or PR review enforcement is turned on.
+# Code owner review is enforced via .github/rulesets/main-protection.json.
 
 /main.go @bikash-izaki
 /go.mod @bikash-izaki
 /go.sum @bikash-izaki
 /build/Taskfile.yml @bikash-izaki
 /build/windows/Taskfile.yml @bikash-izaki
+/build/windows/installer/ @bikash-izaki
 /.github/ @bikash-izaki
+/.gitleaks.toml @bikash-izaki
+/internal/app/security.go @bikash-izaki
+/internal/config/ @bikash-izaki
 /internal/vhosts/ @bikash-izaki
 /internal/store/ @bikash-izaki
 /internal/downloader/ @bikash-izaki
 /internal/db/guard.go @bikash-izaki
+/frontend/src/lib/invoke.ts @bikash-izaki
 /SECURITY.md @bikash-izaki

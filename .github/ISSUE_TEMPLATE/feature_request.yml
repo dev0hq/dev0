@@ -22,3 +22,29 @@ body:
     id: alternatives
     attributes:
       label: Alternatives considered (optional)
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area or module (optional)
+      options:
+        - New services.d manifest
+        - Services
+        - Sites / Hosts / TLS
+        - Logs
+        - SSH & SFTP
+        - Databases
+        - Redis
+        - HTTP & Webhooks
+        - Reviews
+        - Terminal
+        - Settings / Profiles
+        - Shell / Tray / CLI
+
+  - type: checkboxes
+    id: alignment
+    attributes:
+      label: Scope check
+      options:
+        - label: This works without running the main GUI as Administrator or requiring Docker/WSL 2.
+          required: false

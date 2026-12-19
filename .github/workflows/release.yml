@@ -68,9 +68,15 @@ jobs:
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
+          DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag format: $env:TAG"
+          }
           $version = $env:TAG.TrimStart('v')
+          $baseVer = ($version -split '-', 2)[0]
+          $fileVersion = "$baseVer.0"
           $ldflags = "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=$version"
           if ($env:DEV0_UPDATER_PUBKEY) {
             $ldflags += " -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=$env:DEV0_UPDATER_PUBKEY"
@@ -80,7 +86,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location build\windows\installer
           try {
-            makensis dev0.nsi
+            makensis "-DAPP_VERSION=$version" "-DAPP_FILE_VERSION=$fileVersion" dev0.nsi
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location

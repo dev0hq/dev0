@@ -1,3 +1,5 @@
+> **Archived snapshot:** This Wails v3.1.0 roadmap is kept for historical context only. Most planned items (release migration, native tray, `Autostart`, `HandleStream`, multi-window pop-outs, updater, notifications, hotkeys, encrypted single-instance IPC, file drop, and Mica backdrop) are now implemented; see [`../../AGENTS.md`](../../AGENTS.md) and [`../architecture.md`](../architecture.md) for current architecture.
+
 # Wails v3.1.0 Upgrade Roadmap for `dev0`
 
 This document catalogs every concrete upgrade `dev0` can make by fully adopting the Wails `v3.1.0` runtime already declared in `go.mod` (`github.com/wailsapp/wails/v3 v3.1.0`) and `frontend/package.json` (`@wailsio/runtime ^3.1.0`).

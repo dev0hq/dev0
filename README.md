@@ -3,9 +3,29 @@
 [![CI](https://github.com/dev0hq/dev0/actions/workflows/ci.yml/badge.svg)](https://github.com/dev0hq/dev0/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-1f6feb)
 ![Go](https://img.shields.io/badge/go-1.26+-00ADD8)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 **A lightweight, Docker-free local dev workbench for Windows.**  
-Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH/SFTP, SQL databases, Redis keys, and PR/MR reviews from one native Go + Wails desktop app.
+Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH/SFTP, SQL databases, Redis keys, HTTP/webhooks, and PR/MR reviews from one native Go + Wails desktop app.
+
+> **Visual preview:** Screenshots/demo GIF will live under `docs/assets/` once captured for the first tagged release.
+
+## Contents
+
+- [Why dev0?](#why-dev0)
+- [What's Inside](#whats-inside)
+- [Performance & Comparison](#performance--comparison)
+- [Install](#install)
+- [First 5 Minutes](#first-5-minutes)
+- [CLI & Helper Flags](#cli--helper-flags)
+- [Per-Project Config (`.dev0.json`)](#per-project-config-dev0json)
+- [Add a Custom Service (`services.d`)](#add-a-custom-service-servicesd)
+- [Desktop Shell & Config Reference](#desktop-shell--config-reference)
+- [Data Layout](#data-layout)
+- [Troubleshooting](#troubleshooting)
+- [Privacy & Network Activity](#privacy--network-activity)
+- [Documentation](#documentation)
+- [License](#license)
 
 ---
 
@@ -16,6 +36,7 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 - **Config-driven by default** — add custom services with a single JSON file in `services.d/`; tweak theme, density, modules, editors, profiles, and hooks in `config.json`.
 - **Least-privilege design** — the main GUI never runs as Administrator. Only one-shot actions (`--sync-hosts` and `--trust-ca`) request UAC elevation.
 - **Secrets stay out of plain text** — API tokens, SSH passwords, and DB credentials are stored in Windows Credential Manager, never in `config.json` or SQLite.
+- **Zero tracking or telemetry** — no analytics, ads, crash reporting, or background phone-home requests (`autoCheckUpdates` defaults to `false`).
 
 ## What's Inside
 
@@ -27,6 +48,7 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, SFTP file browser, port-forward tunnels, and reusable deploy snippets. |
 | **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with backups, dumps, imports, schema diff, and read-only production guards. |
 | **Redis** | Cursor-based `SCAN` namespace browser, TTL editor, and safe-mode console. |
+| **HTTP & Webhooks** | Send API requests, run a local webhook catcher, inspect captured payloads, and replay webhooks against local `.test` targets. |
 | **Reviews** | Read-only GitHub and GitLab PR/MR inbox using PATs from Windows Credential Manager. |
 | **Terminal** | Local Windows ConPTY tabs rooted at any project directory. |
 | **Doctor & Mailpit** | Built-in environment diagnostics modal and Mailpit inbox viewer accessible from the titlebar and status bar. |
@@ -87,7 +109,7 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ## Install
 
-> Requires **Windows 10/11 (x64)** with Microsoft Edge **WebView2 Runtime** (preinstalled on Windows 11; the NSIS installer checks for it on Windows 10).
+> Requires **Windows 10/11 (x64)** with Microsoft Edge **WebView2 Runtime** (preinstalled on Windows 11; the NSIS installer checks for it on Windows 10 and prompts you to install the Evergreen Runtime if missing).
 
 ### Option 1: Windows Installer *(Recommended)*
 
@@ -122,7 +144,7 @@ wails3 generate bindings -ts -d frontend/bindings
 go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 ```
 
-Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go build -tags server -o build/bin/dev0-server.exe .` for headless server mode. For local AI/UI testing, build with `go build -tags mcp` and configure `WAILS_MCP_HOST` (default `127.0.0.1`).
+Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go build -tags server -o build/bin/dev0-server.exe .` for headless server mode (binds `127.0.0.1:8080` with no authentication — keep loopback-only). For local AI/UI testing only (never release builds), build with `go build -tags mcp` and configure `WAILS_MCP_HOST` (default `127.0.0.1`). Task shortcuts are also available in [build/Taskfile.yml](build/Taskfile.yml) (`generate:bindings`, `install:frontend:deps`, `build:frontend`, `build:server`, `package`).
 
 ## First 5 Minutes
 
@@ -136,8 +158,49 @@ Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go bu
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+K` | Open command palette |
-| ``Ctrl+` `` | Toggle bottom system log drawer |
+| `Ctrl+K` | Open command palette (`keybindings.palette`) |
+| ``Ctrl+` `` | Toggle bottom system log drawer (`keybindings.logs`) |
+| `Ctrl+R` | Refresh active view (`keybindings.refresh`) |
+
+## CLI & Helper Flags
+
+`dev0.exe` exposes JSON-output `--cli` commands without starting the GUI or single-instance lock:
+
+```powershell
+dev0.exe --cli doctor   # Run stack diagnostics and print JSON findings
+dev0.exe --cli sites    # List discovered local sites as JSON
+dev0.exe --cli vhosts   # Regenerate Nginx vhost configs and reload
+```
+
+Privileged one-shot helper flags (invoked via UAC when triggered from the GUI; paths are validated strictly inside `%AppData%\dev0\`):
+
+- `dev0.exe --sync-hosts <payload.json>` — updates the managed Windows `hosts` block (loopback addresses only, `<= 1 MiB` payload).
+- `dev0.exe --trust-ca <%AppData%\dev0\certs\dev0-root-ca.crt>` — installs the `.test`-constrained local Root CA into the current user's Root store.
+
+## Per-Project Config (`.dev0.json`)
+
+Check an optional `.dev0.json` file into any project root to override discovery defaults and define site watchers:
+
+```json
+{
+  "name": "My App",
+  "domain": "myapp.test",
+  "runtime": "php",
+  "phpVersion": "8.3",
+  "editor": "vscode",
+  "docRoot": "public",
+  "services": ["nginx", "php", "mysql", "redis"],
+  "watchers": [
+    { "name": "vite", "command": "npm run dev", "autoStart": true },
+    { "name": "queue", "command": "php artisan queue:work" }
+  ],
+  "logFiles": ["storage/logs/laravel.log"],
+  "env": { "APP_ENV": "local" },
+  "hooks": { "afterStart": "echo started" }
+}
+```
+
+`proxyPort` is also supported for reverse-proxied apps. Full field details live in [docs/configuration.md](docs/configuration.md).
 
 ## Add a Custom Service (`services.d`)
 
@@ -157,7 +220,16 @@ Drop a JSON file into `%AppData%\dev0\services.d\` (for example, `caddy.json`), 
 }
 ```
 
-Use an existing ID (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) to override a built-in manifest.
+Use an existing ID (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) to override a built-in manifest. Optional fields include `detectGlobs`, `env`, `downloadUrl`, `downloadSha256`, and `version`. Manifests are capped at `512 KiB` (`200` files max), and protected environment keys (`PATH`, `COMSPEC`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `APPDATA`, `USERPROFILE`, `HOME`, `PHPRC`, `PHP_INI_SCAN_DIR`) are rejected.
+
+## Desktop Shell & Config Reference
+
+- **Tray & popover:** Live status dot, quick start/stop actions, and a tray-anchored popover (`autoStartTray`, `minimizeToTray`, `startMinimized`).
+- **Windows integration:** Optional launch at startup (`launchAtStartup`), native Windows Toast notifications (`notificationsEnabled`), system-wide hotkey (`globalHotkey`), drag-and-drop file targets, single-instance handoff with encrypted IPC, and optional Windows 11 Mica backdrop (`translucentBackdrop`).
+- **Multi-window & updates:** Pop-out module windows (`/?window=module`) and a built-in GitHub Releases updater (`autoCheckUpdates`).
+- **Profiles & hooks:** Switchable stack presets, encrypted/secret-free profile export/import, and per-lifecycle shell hooks.
+
+See [docs/configuration.md](docs/configuration.md) for the full `config.json` key table.
 
 ## Data Layout
 
@@ -165,27 +237,55 @@ All user data lives in `%AppData%\dev0\`:
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Theme (`system`/`dark`/`light`), density, font size, `wwwRoots`, TLD, bind address, modules, keybindings, hooks, profiles |
-| `dev0.db` | Local SQLite store (sites, SSH hosts, DB connections, snippets, Git accounts) |
+| `config.json` | Theme (`system`/`dark`/`light`), `accentOverride`, density, font size, `wwwRoots`, TLD, loopback `bindAddress`, `backupSchedule`, modules, keybindings, hooks, profiles, tray/hotkey/update flags |
+| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `services.d/` | Custom or overridden `ServiceManifest` JSON files |
 | `runtimes/` | Downloaded portable runtime binaries |
 | `logs/` | Managed daemon logs |
 | `backups/` | Database backups |
 | `certs/` | Local CA and `.test` TLS certificates |
 
+## Troubleshooting
+
+- **Port `80`, `443`, or `3306` already in use:** Open **Services** to inspect which PID owns the port, stop the conflicting process, or assign a free port.
+- **Blank window or missing WebView2 on Windows 10:** Install the Microsoft Edge WebView2 Evergreen Runtime and relaunch `dev0.exe`.
+- **SmartScreen warning:** Releases are currently unsigned. Verify the SHA-256 hash against `SHA256SUMS.txt`, then click **More info** -> **Run anyway**.
+- **HTTPS warning on `.test` sites:** Trigger **Trust CA** from **Sites** and approve the Windows Root certificate confirmation dialog (constrained to `.test`).
+- **Reset / full uninstall:** Stop all services, quit `dev0` from the tray, uninstall the app (or delete the portable `.exe`), delete `%AppData%\dev0\`, and remove saved `dev0` entries in Windows Credential Manager.
+
+## Privacy & Network Activity
+
+`dev0` collects **no telemetry, analytics, usage metrics, or automatic crash reports**, and requires no account or cloud sync. The WebView CSP enforces `connect-src 'self'`, so the UI cannot contact external hosts directly.
+
+Outbound connections happen only for actions you explicitly enable or trigger:
+
+- **Update checks** — anonymous GitHub Releases checks when you click check or enable `autoCheckUpdates` (default: `false`).
+- **Downloads & scaffolding** — official runtime archives (`downloader`) or WordPress archives (`scaffold`) when you install/scaffold them.
+- **Developer integrations** — GitHub/GitLab APIs in **Reviews**, SSH/SFTP/remote DBs, share tunnels (`cloudflared` / `ngrok`), and URLs you send in **HTTP & Webhooks**.
+
+## Scope & Known Limitations
+
+- Windows 10/11 (x64) is the primary supported platform; macOS/Linux compile stubs exist only to keep packages clean.
+- Release binaries are currently unsigned (SmartScreen prompt until Authenticode signing is enabled).
+- PR/MR Reviews are read-only; no Docker/WSL container orchestration is included.
+
 ## Tech Stack
 
-- **Backend:** Go `1.26`, Wails `v3.1.0`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
-- **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `7`, `@xterm/xterm`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
+- **Backend:** Go `1.26`, Wails `v3.1.0` (desktop RPC, `HandleStream` for `pty:local` / `pty:ssh` / `logs:live`, tray, notifications, updater), `UserExistsError/conpty`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
+- **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `7`, `bits-ui`, `@xterm/xterm`, `@xterm/addon-fit`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
 
 ## Documentation
 
-- [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, extension points, checks, and PR workflow
+- [docs/configuration.md](docs/configuration.md) — `config.json`, `.dev0.json`, and `services.d/*.json` schemas
+- [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, and Wails v3 streaming overview
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, hooks, extension points, CI parity, and PR workflow
 - [DESIGN.md](DESIGN.md) — Warm Graphite Workbench tokens, layout shell, and UI rules
-- [RELEASING.md](RELEASING.md) — Tag-driven releases, installer packaging, and future Scoop/winget channels
+- [RELEASING.md](RELEASING.md) — Tag-driven releases, installer packaging, and rollback notes
 - [SECURITY.md](SECURITY.md) — Private vulnerability reporting and security boundaries
+- [CHANGELOG.md](CHANGELOG.md) — Notable changes by release
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Community standards
 - [AGENTS.md](AGENTS.md) — Codebase map and guardrails for AI coding agents
 
 ## License
 
-License TBD. No license is currently granted to use, copy, modify, or distribute this repository until a `LICENSE` file is added.
+[MIT](LICENSE) — © 2026 Bikash Shrestha.

@@ -1,53 +1,81 @@
 # Releasing dev0
 
-`dev0` uses [Semantic Versioning](https://semver.org/) (`vMAJOR.MINOR.PATCH`) and automated tag-driven GitHub Releases.
+`dev0` uses [Semantic Versioning](https://semver.org/) (`vMAJOR.MINOR.PATCH`) and automated tag-driven GitHub Releases. Release tag rules are defined in [`.github/rulesets/release-tags.json`](.github/rulesets/release-tags.json).
 
 ## Release Checklist
 
 1. **Choose the next version** (e.g., `v0.1.0` for initial preview, `v1.0.0` for first stable release, `v1.0.1` for fixes).
-   - Use `-alpha.1`, `-beta.1`, or `-rc.1` suffixes for prereleases (the workflow flags them automatically via GitHub's prerelease setting when using `v*-*`).
-2. **Bump version strings** before tagging (CI also injects `internal/app.AppVersion` via `-ldflags -X`):
+   - Use `-alpha.1`, `-beta.1`, or `-rc.1` suffixes for prereleases (the workflow automatically marks any `v*-*` tag as a GitHub prerelease).
+2. **Bump version strings** before tagging (CI also injects `internal/app.AppVersion` via `-ldflags -X` and passes `APP_VERSION` / `APP_FILE_VERSION` into `dev0.nsi`):
    - `AppVersion` in `internal/app/app.go`
-   - `FALLBACK_BOOT.version` in `frontend/src/lib/coreApi.ts`
-   - Windows exe/installer metadata in `build/windows/info.json` and `build/windows/installer/dev0.nsi`
-3. **Run local verification:**
+   - `FALLBACK_BOOT.version` in `frontend/src/lib/fallbackBoot.ts`
+   - Fallback `currentVersion` literals in `frontend/src/lib/coreApi.ts`
+   - Windows exe metadata in `build/windows/info.json`
+   - Default `APP_VERSION` / `APP_FILE_VERSION` defines in `build/windows/installer/dev0.nsi` (for manual local `makensis` runs without `-D` overrides)
+3. **Update [CHANGELOG.md](CHANGELOG.md):** Move entries from `Unreleased` under the new `## [X.Y.Z] - YYYY-MM-DD` section.
+4. **Run local verification:**
    ```powershell
+   gofmt -l .
    go vet ./...
+   golangci-lint run --timeout=5m
    go test ./...
    cd frontend
    npm ci
+   npm run format:check
+   npm run lint
+   npm run lint:css
    npm run check
+   npm test
    npm run build
    cd ..
    ```
-4. **Update release notes** (commit a short summary or edit the generated GitHub Release notes after upload).
-5. **Commit, tag, and push:**
+5. **Commit (signed), tag, and push:**
    ```powershell
-   git commit -am "chore: release vX.Y.Z"
+   git commit -S -am "chore: release vX.Y.Z"
    git tag -a vX.Y.Z -m "dev0 vX.Y.Z"
    git push origin main --tags
    ```
 
 Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which:
 
-1. Runs `go vet ./...`, `go test ./...`, and frontend `check` + `build` on `windows-latest`.
+1. Runs `go vet ./...`, `go test ./...`, `govulncheck`, `npm audit --audit-level=high`, and frontend `check` + `build` on `windows-latest`.
 2. Installs Wails v3 CLI `v3.1.0` and NSIS.
-3. Generates Wails v3 bindings (`wails3 generate bindings -ts -d frontend/bindings`), builds `build/bin/dev0.exe` (`-tags production -ldflags -X`), and compiles `build/windows/installer/dev0.nsi`.
+3. Generates Wails v3 bindings (`wails3 generate bindings -ts -d frontend/bindings`), builds `build/bin/dev0.exe` (`-trimpath -tags production -ldflags -X`), and compiles `build/windows/installer/dev0.nsi` with `-DAPP_VERSION` and `-DAPP_FILE_VERSION`.
 4. Copies artifacts to versioned names (`dev0-vX.Y.Z-windows-amd64.exe` and `dev0-vX.Y.Z-windows-amd64-installer.exe`).
 5. Computes `SHA256SUMS.txt`.
 6. Creates a GitHub Release with auto-generated notes and attaches all three files.
+
+> **Release gate note:** `govulncheck` and `npm audit --audit-level=high` run only in `release.yml` (not `ci.yml`), so a newly disclosed vulnerability can block a tag build even when `main` CI is green.
+
+## Post-Build Smoke Test Checklist
+
+Before announcing a stable release, verify on a clean Windows 10/11 profile:
+
+- Download both artifacts and confirm `Get-FileHash -Algorithm SHA256` matches `SHA256SUMS.txt`.
+- Run the installer (user-level, no admin prompt); verify Start Menu, Desktop, and Add/Remove Programs entries appear.
+- Launch `dev0` non-elevated, run **Doctor**, start/stop a service, and verify quitting from the tray cleans up managed child processes.
+- Test `--sync-hosts` / `--trust-ca` flows and confirm uninstaller removes binaries, shortcuts, and the `HKCU` Uninstall key cleanly.
 
 ## Manual Local Release Build
 
 ```powershell
 wails3 generate bindings -ts -d frontend/bindings
 cd frontend; npm run build; cd ..
-go build -tags production -ldflags "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=1.0.0" -o build/bin/dev0.exe .
-Push-Location build/windows/installer; makensis dev0.nsi; Pop-Location
+go build -trimpath -tags production -ldflags "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=1.0.0" -o build/bin/dev0.exe .
+Push-Location build/windows/installer; makensis -DAPP_VERSION=1.0.0 -DAPP_FILE_VERSION=1.0.0.0 dev0.nsi; Pop-Location
 Get-FileHash build\bin\dev0.exe, build\bin\dev0-amd64-installer.exe -Algorithm SHA256
 ```
 
+## Rollback / Bad Release
+
+- Never force-push or reuse a published `v*` tag.
+- If a published release has a critical issue: mark it as a prerelease (or draft) on GitHub Releases, note the regression in its body, fix the issue on `main`, and cut a new patch tag (`vX.Y.(Z+1)`).
+
+## Installer Script Convention
+
+`build/windows/installer/dev0.nsi` is the **canonical** per-user installer compiled by both `release.yml` and `build/windows/Taskfile.yml`. It checks for the WebView2 Evergreen Runtime on Windows 10+, writes `VIProductVersion` / `VIAddVersionKey` metadata, and registers an `HKCU` Uninstall entry without requiring admin rights. `build/windows/installer/project.nsi` (and `wails_tools.nsh`) are kept only as Wails v3 template references.
+
 ## Recommended Future Upgrades
 
-1. **Windows code signing & updater public key:** Sign both the binary and NSIS installer (e.g., Azure Trusted Signing or an OV/EV certificate via `signtool`), and pass `DEV0_UPDATER_PUBKEY` (base64 Ed25519/ECDSA/RSA public key) to `-ldflags -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=...` so the built-in Wails v3 updater enforces signatures (fail-closed).
+1. **Windows code signing & updater public key:** Sign both the binary and NSIS installer (e.g., Azure Trusted Signing or an OV/EV certificate via `signtool`). Configure repository secret `DEV0_UPDATER_PUBKEY` (base64-encoded Ed25519/ECDSA/RSA public key), which [`.github/workflows/release.yml`](.github/workflows/release.yml) maps into `-ldflags -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=...` so the built-in Wails v3 updater enforces signatures (fail-closed).
 2. **Distribution channels:** Publish a companion `github.com/dev0hq/scoop-bucket` manifest and/or `winget` PR pointing to the release installer URL + SHA-256 checksum.

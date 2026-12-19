@@ -182,6 +182,15 @@ Don't:
 Map: frontend/src/styles/tokens.css
 Map: frontend/src/components/ui/
 Map: frontend/.stylelintrc.json
-Map: frontend/src/lib/modules.ts
+Map: frontend/src/lib/moduleTypes.ts
+Map: frontend/src/lib/moduleRegistry.ts
+Map: frontend/src/lib/moduleLoader.ts
 Map: frontend/src/modules/
-Full: .impeccable/design-full.md (read a section when you need its detail)
+Accessibility:
+- Keep visible focus rings on keyboard-focusable controls and ensure Escape closes dialogs/popovers.
+- Preserve readable foreground contrast when `accentOverride` is customized (avoid low-contrast light-on-light or dark-on-dark pairs).
+- Respect `prefers-reduced-motion` for transitions and spinners.
+Windows & Primitives:
+- Use `bits-ui` wrappers under `frontend/src/components/ui/` for menus, selects, dialogs, and popovers instead of ad-hoc DOM overlays.
+- Keep secondary window routes (`/?window=popover`, `/?window=module`) minimal — omit redundant navigation rails and sidebar chrome.
+Full: .impeccable/design-full.md (local-only sidecar, gitignored via `.gitignore`; optional reference)
