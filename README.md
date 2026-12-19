@@ -343,7 +343,7 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 ## Tech Stack
 
 - **Backend:** Go `1.26`, Wails `v3.1.0` (desktop RPC, `HandleStream` for `pty:local` / `pty:ssh` / `logs:live`, tray, notifications, updater), `UserExistsError/conpty`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
-- **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `7`, `bits-ui`, `@xterm/xterm`, `@xterm/addon-fit`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
+- **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `8`, `bits-ui`, `@xterm/xterm`, `@xterm/addon-fit`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
 
 ## Documentation
 

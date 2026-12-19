@@ -18,10 +18,21 @@ updates:
       interval: weekly
       day: monday
     groups:
+      frontend-vite:
+        patterns:
+          - vite
+          - '@sveltejs/vite-plugin-svelte'
       frontend-minor-and-patch:
         update-types:
           - minor
           - patch
+    ignore:
+      # typescript-eslint@8 requires typescript <6.1.0; revisit when TS 7 support ships.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      # stylelint@18 requires Node >=22.22.2 (local dev is Node 22.17.1).
+      - dependency-name: stylelint
+        update-types: ['version-update:semver-major']
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
