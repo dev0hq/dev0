@@ -318,3 +318,279 @@ func (m *Manager) execParam(conn store.DBConnection, password, query string, arg
 	_, err = handle.ExecContext(ctx, query, args...)
 	return err
 }
+
+// RowEdit describes a single staged table mutation applied atomically inside ApplyBatchEdits.
+type RowEdit struct {
+	Op        string         `json:"op"` // update | delete | insert
+	Key       map[string]any `json:"key,omitempty"`
+	TargetCol string         `json:"targetCol,omitempty"`
+	NewVal    any            `json:"newVal,omitempty"`
+	Values    map[string]any `json:"values,omitempty"`
+}
+
+// TableDetails holds DDL, indexes, triggers, and approximate/exact row count for one table.
+type TableDetails struct {
+	Table    string   `json:"table"`
+	DDL      string   `json:"ddl"`
+	Indexes  []string `json:"indexes"`
+	Triggers []string `json:"triggers"`
+	RowCount int64    `json:"rowCount"`
+}
+
+func buildPKWhereClause(engine string, cols []ColumnInfo, pkValues map[string]any, startIdx int) (string, []any, error) {
+	if len(pkValues) == 0 {
+		return "", nil, fmt.Errorf("primary key values required")
+	}
+	pkAllowed := make(map[string]bool)
+	for _, c := range cols {
+		if c.PrimaryKey {
+			pkAllowed[strings.ToLower(c.Name)] = true
+		}
+	}
+	allowRowID := strings.EqualFold(engine, "sqlite") && len(pkAllowed) == 0
+	keys := make([]string, 0, len(pkValues))
+	for k := range pkValues {
+		lower := strings.ToLower(k)
+		if allowRowID && lower == "rowid" {
+			keys = append(keys, k)
+			continue
+		}
+		if !pkAllowed[lower] {
+			return "", nil, fmt.Errorf("column %q is not part of the primary key", k)
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys))
+	for i, k := range keys {
+		var qk string
+		if allowRowID && strings.EqualFold(k, "rowid") {
+			qk = "rowid"
+		} else {
+			var err error
+			qk, err = quoteIdent(engine, k)
+			if err != nil {
+				return "", nil, err
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s = %s", qk, placeholder(engine, startIdx+i)))
+		args = append(args, pkValues[k])
+	}
+	return strings.Join(parts, " AND "), args, nil
+}
+
+// UpdateRowByKey updates a single cell using composite primary keys or SQLite rowid.
+func (m *Manager) UpdateRowByKey(conn store.DBConnection, password, table string, pkValues map[string]any, targetCol string, newVal any) error {
+	return m.ApplyBatchEdits(conn, password, table, []RowEdit{{Op: "update", Key: pkValues, TargetCol: targetCol, NewVal: newVal}})
+}
+
+// DeleteRowByKey deletes a single row using composite primary keys or SQLite rowid.
+func (m *Manager) DeleteRowByKey(conn store.DBConnection, password, table string, pkValues map[string]any) error {
+	return m.ApplyBatchEdits(conn, password, table, []RowEdit{{Op: "delete", Key: pkValues}})
+}
+
+// ApplyBatchEdits applies staged row updates, deletes, and inserts atomically inside one transaction.
+func (m *Manager) ApplyBatchEdits(conn store.DBConnection, password, table string, edits []RowEdit) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	if len(edits) == 0 {
+		return nil
+	}
+	qTbl, err := quoteIdent(conn.Engine, table)
+	if err != nil {
+		return err
+	}
+	handle, release, err := m.acquire(conn, password)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cols, err := describeTableWithHandle(ctx, handle, conn.Engine, table)
+	if err != nil {
+		return err
+	}
+	tx, err := handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, e := range edits {
+		switch strings.ToLower(strings.TrimSpace(e.Op)) {
+		case "update":
+			qCol, err := quoteIdent(conn.Engine, e.TargetCol)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			where, pkArgs, err := buildPKWhereClause(conn.Engine, cols, e.Key, 2)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			stmt := fmt.Sprintf("UPDATE %s SET %s = %s WHERE %s", qTbl, qCol, placeholder(conn.Engine, 1), where)
+			args := append([]any{e.NewVal}, pkArgs...)
+			res, err := tx.ExecContext(ctx, stmt, args...)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if aff, _ := res.RowsAffected(); aff != 1 {
+				_ = tx.Rollback()
+				return fmt.Errorf("update expected exactly 1 affected row, got %d (rolled back)", aff)
+			}
+		case "delete":
+			where, pkArgs, err := buildPKWhereClause(conn.Engine, cols, e.Key, 1)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			stmt := fmt.Sprintf("DELETE FROM %s WHERE %s", qTbl, where)
+			res, err := tx.ExecContext(ctx, stmt, pkArgs...)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if aff, _ := res.RowsAffected(); aff != 1 {
+				_ = tx.Rollback()
+				return fmt.Errorf("delete expected exactly 1 affected row, got %d (rolled back)", aff)
+			}
+		case "insert":
+			if len(e.Values) == 0 {
+				_ = tx.Rollback()
+				return fmt.Errorf("insert edit requires values")
+			}
+			keys := make([]string, 0, len(e.Values))
+			for k := range e.Values {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			qCols := make([]string, 0, len(keys))
+			ph := make([]string, 0, len(keys))
+			args := make([]any, 0, len(keys))
+			for i, k := range keys {
+				qk, err := quoteIdent(conn.Engine, k)
+				if err != nil {
+					_ = tx.Rollback()
+					return err
+				}
+				qCols = append(qCols, qk)
+				ph = append(ph, placeholder(conn.Engine, i+1))
+				args = append(args, e.Values[k])
+			}
+			stmt := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qTbl, strings.Join(qCols, ", "), strings.Join(ph, ", "))
+			if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		default:
+			_ = tx.Rollback()
+			return fmt.Errorf("unsupported batch edit op %q", e.Op)
+		}
+	}
+	return tx.Commit()
+}
+
+// GetTableDetails returns CREATE DDL, indexes, triggers, and row count for one table.
+func (m *Manager) GetTableDetails(conn store.DBConnection, password, table string) (TableDetails, error) {
+	qTbl, err := quoteIdent(conn.Engine, table)
+	if err != nil {
+		return TableDetails{}, err
+	}
+	handle, release, err := m.acquire(conn, password)
+	if err != nil {
+		return TableDetails{}, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	out := TableDetails{Table: table, Indexes: []string{}, Triggers: []string{}}
+	_ = handle.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s", qTbl)).Scan(&out.RowCount)
+
+	switch strings.ToLower(conn.Engine) {
+	case "sqlite":
+		_ = handle.QueryRowContext(ctx, `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&out.DDL)
+		if rows, err := handle.QueryContext(ctx, `SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name`, table); err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var name, ddl string
+				if rows.Scan(&name, &ddl) == nil {
+					if ddl != "" {
+						out.Indexes = append(out.Indexes, ddl)
+					} else {
+						out.Indexes = append(out.Indexes, name)
+					}
+				}
+			}
+		}
+		if rows, err := handle.QueryContext(ctx, `SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name`, table); err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var name, ddl string
+				if rows.Scan(&name, &ddl) == nil {
+					if ddl != "" {
+						out.Triggers = append(out.Triggers, ddl)
+					} else {
+						out.Triggers = append(out.Triggers, name)
+					}
+				}
+			}
+		}
+	case "mysql":
+		var tblName, createDDL string
+		if handle.QueryRowContext(ctx, "SHOW CREATE TABLE "+qTbl).Scan(&tblName, &createDDL) == nil {
+			out.DDL = createDDL
+		}
+		if rows, err := handle.QueryContext(ctx, "SHOW INDEX FROM "+qTbl); err == nil {
+			defer func() { _ = rows.Close() }()
+			cols, _ := rows.Columns()
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			seen := map[string]bool{}
+			for rows.Next() {
+				if rows.Scan(ptrs...) == nil && len(vals) >= 3 {
+					idx := fmt.Sprint(vals[2])
+					if !seen[idx] {
+						seen[idx] = true
+						out.Indexes = append(out.Indexes, idx)
+					}
+				}
+			}
+		}
+		if rows, err := handle.QueryContext(ctx, `SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ?`, table); err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var name string
+				if rows.Scan(&name) == nil {
+					out.Triggers = append(out.Triggers, name)
+				}
+			}
+		}
+	case "postgres":
+		if rows, err := handle.QueryContext(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 ORDER BY indexname`, table); err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var def string
+				if rows.Scan(&def) == nil {
+					out.Indexes = append(out.Indexes, def)
+				}
+			}
+		}
+		if rows, err := handle.QueryContext(ctx, `SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = current_schema() AND event_object_table = $1 ORDER BY trigger_name`, table); err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var name string
+				if rows.Scan(&name) == nil {
+					out.Triggers = append(out.Triggers, name)
+				}
+			}
+		}
+	}
+	return out, nil
+}

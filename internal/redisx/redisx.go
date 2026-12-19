@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -67,6 +68,14 @@ func isLoopbackHost(host string) bool {
 	return h == "127.0.0.1" || h == "::1" || h == "localhost"
 }
 
+// SlowLogEntry represents a single entry returned by Redis SLOWLOG GET.
+type SlowLogEntry struct {
+	ID         int64    `json:"id"`
+	Time       string   `json:"time"`
+	DurationUs int64    `json:"durationUs"`
+	Args       []string `json:"args"`
+}
+
 func resolveRedisTLS(conn store.DBConnection, host string) *tls.Config {
 	mode := strings.ToLower(strings.TrimSpace(conn.TLSMode))
 	if mode == "disable" {
@@ -79,8 +88,25 @@ func resolveRedisTLS(conn store.DBConnection, host string) *tls.Config {
 		MinVersion: tls.VersionTLS12,
 		ServerName: host,
 	}
-	if mode == "require" {
+	switch mode {
+	case "require":
 		cfg.InsecureSkipVerify = true
+	case "verify-ca":
+		// Verify CA chain without requiring SAN/hostname match.
+		cfg.InsecureSkipVerify = true
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return fmt.Errorf("server presented no TLS certificates")
+			}
+			intermediates := x509.NewCertPool()
+			for _, cert := range cs.PeerCertificates[1:] {
+				intermediates.AddCert(cert)
+			}
+			_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{
+				Intermediates: intermediates,
+			})
+			return err
+		}
 	}
 	return cfg
 }
@@ -109,6 +135,7 @@ func hashRedisConfig(conn store.DBConnection, password string) string {
 	}
 	writeField(conn.Host)
 	writeField(strconv.Itoa(conn.Port))
+	writeField(strings.TrimSpace(conn.Username))
 	writeField(strings.TrimSpace(conn.DatabaseName))
 	writeField(conn.SSHHostID)
 	writeField(strings.ToLower(strings.TrimSpace(conn.TLSMode)))
@@ -289,6 +316,7 @@ func (c *Client) open(conn store.DBConnection, password string) (*redis.Client, 
 	}
 	opts := &redis.Options{
 		Addr:            net.JoinHostPort(host, strconv.Itoa(port)),
+		Username:        strings.TrimSpace(conn.Username),
 		Password:        password,
 		DB:              dbIndex,
 		PoolSize:        2,
@@ -336,60 +364,144 @@ var safeModeBlockedCommands = map[string]bool{
 }
 
 var readOnlyAllowedCommands = map[string]bool{
-	"GET":           true,
-	"MGET":          true,
-	"EXISTS":        true,
-	"TYPE":          true,
-	"TTL":           true,
-	"PTTL":          true,
-	"STRLEN":        true,
-	"GETRANGE":      true,
-	"SUBSTR":        true,
-	"HGET":          true,
-	"HMGET":         true,
-	"HGETALL":       true,
-	"HKEYS":         true,
-	"HVALS":         true,
-	"HLEN":          true,
-	"HEXISTS":       true,
-	"HSTRLEN":       true,
-	"LLEN":          true,
-	"LRANGE":        true,
-	"LINDEX":        true,
-	"SCARD":         true,
-	"SMEMBERS":      true,
-	"SISMEMBER":     true,
-	"SMISMEMBER":    true,
-	"ZCARD":         true,
-	"ZRANGE":        true,
-	"ZREVRANGE":     true,
-	"ZRANGEBYSCORE": true,
-	"ZSCORE":        true,
-	"ZCOUNT":        true,
-	"ZRANK":         true,
-	"ZREVRANK":      true,
-	"SCAN":          true,
-	"HSCAN":         true,
-	"SSCAN":         true,
-	"ZSCAN":         true,
-	"DBSIZE":        true,
-	"INFO":          true,
-	"PING":          true,
-	"TIME":          true,
-	"OBJECT":        true,
-	"ECHO":          true,
-	"COMMAND":       true,
-	"PFCOUNT":       true,
-	"GEOPOS":        true,
-	"GEODIST":       true,
-	"XLEN":          true,
-	"XRANGE":        true,
-	"XREVRANGE":     true,
+	"GET":              true,
+	"MGET":             true,
+	"EXISTS":           true,
+	"TYPE":             true,
+	"TTL":              true,
+	"PTTL":             true,
+	"STRLEN":           true,
+	"GETRANGE":         true,
+	"SUBSTR":           true,
+	"HGET":             true,
+	"HMGET":            true,
+	"HGETALL":          true,
+	"HKEYS":            true,
+	"HVALS":            true,
+	"HLEN":             true,
+	"HEXISTS":          true,
+	"HSTRLEN":          true,
+	"LLEN":             true,
+	"LRANGE":           true,
+	"LINDEX":           true,
+	"SCARD":            true,
+	"SMEMBERS":         true,
+	"SISMEMBER":        true,
+	"SMISMEMBER":       true,
+	"ZCARD":            true,
+	"ZRANGE":           true,
+	"ZREVRANGE":        true,
+	"ZRANGEBYSCORE":    true,
+	"ZSCORE":           true,
+	"ZCOUNT":           true,
+	"ZRANK":            true,
+	"ZREVRANK":         true,
+	"SCAN":             true,
+	"HSCAN":            true,
+	"SSCAN":            true,
+	"ZSCAN":            true,
+	"DBSIZE":           true,
+	"INFO":             true,
+	"PING":             true,
+	"TIME":             true,
+	"OBJECT":           true,
+	"ECHO":             true,
+	"COMMAND":          true,
+	"PFCOUNT":          true,
+	"GEOPOS":           true,
+	"GEODIST":          true,
+	"XLEN":             true,
+	"XRANGE":           true,
+	"XREVRANGE":        true,
+	"XINFO":            true,
+	"XREAD":            true,
+	"BITCOUNT":         true,
+	"BITPOS":           true,
+	"GETBIT":           true,
+	"GEOHASH":          true,
+	"GEOSEARCH":        true,
+	"ZLEXCOUNT":        true,
+	"ZRANGEBYLEX":      true,
+	"ZREVRANGEBYSCORE": true,
+	"ZREVRANGEBYLEX":   true,
+	"ZMSCORE":          true,
+	"HRANDFIELD":       true,
+	"SRANDMEMBER":      true,
+	"RANDOMKEY":        true,
+	"MEMORY":           true,
+	"SLOWLOG":          true,
+	"LATENCY":          true,
+}
+
+// TokenizeCommand splits a Redis CLI command line supporting single/double quotes and backslash escapes.
+func TokenizeCommand(commandLine string) ([]string, error) {
+	var (
+		args  []string
+		cur   strings.Builder
+		quote byte
+		inTok bool
+	)
+	for i := 0; i < len(commandLine); i++ {
+		ch := commandLine[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(commandLine) {
+				i++
+				switch commandLine[i] {
+				case 'n':
+					cur.WriteByte('\n')
+				case 'r':
+					cur.WriteByte('\r')
+				case 't':
+					cur.WriteByte('\t')
+				default:
+					cur.WriteByte(commandLine[i])
+				}
+				continue
+			}
+			if ch == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			if inTok {
+				args = append(args, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			inTok = true
+			continue
+		}
+		if ch == '\\' && i+1 < len(commandLine) {
+			i++
+			cur.WriteByte(commandLine[i])
+			inTok = true
+			continue
+		}
+		cur.WriteByte(ch)
+		inTok = true
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unterminated quoted argument")
+	}
+	if inTok {
+		args = append(args, cur.String())
+	}
+	return args, nil
 }
 
 // ValidateCommand blocks destructive Redis commands under Safe Mode and enforces a strict allowlist when read-only.
 func ValidateCommand(commandLine string, readOnly, safeMode bool) error {
-	parts := strings.Fields(strings.TrimSpace(commandLine))
+	parts, err := TokenizeCommand(strings.TrimSpace(commandLine))
+	if err != nil {
+		return err
+	}
 	if len(parts) == 0 {
 		return fmt.Errorf("command is empty")
 	}
@@ -594,12 +706,138 @@ func (c *Client) GetKey(conn store.DBConnection, password, key string) (KeyDetai
 	return KeyDetail{Key: key, Type: typ, TTLMs: ttl.Milliseconds(), Value: val}, nil
 }
 
+// SetKey writes a Redis string value with optional TTL (seconds; <= 0 keeps no expiry).
+func (c *Client) SetKey(conn store.DBConnection, password, key, value string, ttlSeconds int64) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	if strings.TrimSpace(key) == "" {
+		return fmt.Errorf("key is required")
+	}
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var exp time.Duration
+	if ttlSeconds > 0 {
+		exp = time.Duration(ttlSeconds) * time.Second
+	}
+	return rc.Set(ctx, key, value, exp).Err()
+}
+
+// DeleteKeys removes one or more Redis keys.
+func (c *Client) DeleteKeys(conn store.DBConnection, password string, keys []string) (int64, error) {
+	if conn.ReadOnly {
+		return 0, fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	if len(keys) == 0 {
+		return 0, nil
+	}
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return rc.Del(ctx, keys...).Result()
+}
+
+// RenameKey renames a Redis key atomically.
+func (c *Client) RenameKey(conn store.DBConnection, password, oldKey, newKey string) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	if strings.TrimSpace(oldKey) == "" || strings.TrimSpace(newKey) == "" {
+		return fmt.Errorf("old and new key names are required")
+	}
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return rc.Rename(ctx, oldKey, newKey).Err()
+}
+
+// SetTTL updates expiration for key in seconds (<= 0 persists the key permanently).
+func (c *Client) SetTTL(conn store.DBConnection, password, key string, ttlSeconds int64) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	if strings.TrimSpace(key) == "" {
+		return fmt.Errorf("key is required")
+	}
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if ttlSeconds <= 0 {
+		return rc.Persist(ctx, key).Err()
+	}
+	return rc.Expire(ctx, key, time.Duration(ttlSeconds)*time.Second).Err()
+}
+
+// GetInfo returns Redis INFO output (optionally filtered to a section like "memory" or "keyspace").
+func (c *Client) GetInfo(conn store.DBConnection, password, section string) (string, error) {
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	sec := strings.TrimSpace(section)
+	if sec == "" {
+		return rc.Info(ctx).Result()
+	}
+	return rc.Info(ctx, sec).Result()
+}
+
+// GetSlowLog returns recent Redis SLOWLOG entries.
+func (c *Client) GetSlowLog(conn store.DBConnection, password string, limit int64) ([]SlowLogEntry, error) {
+	if limit <= 0 || limit > 128 {
+		limit = 32
+	}
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	raw, err := rc.SlowLogGet(ctx, limit).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SlowLogEntry, 0, len(raw))
+	for _, entry := range raw {
+		out = append(out, SlowLogEntry{
+			ID:         entry.ID,
+			Time:       entry.Time.UTC().Format(time.RFC3339),
+			DurationUs: entry.Duration.Microseconds(),
+			Args:       entry.Args,
+		})
+	}
+	return out, nil
+}
+
 // Exec runs a safe-mode validated Redis command line.
 func (c *Client) Exec(conn store.DBConnection, password, commandLine string, safeMode bool) (string, error) {
 	if err := ValidateCommand(commandLine, conn.ReadOnly, safeMode); err != nil {
 		return "", err
 	}
-	parts := strings.Fields(commandLine)
+	parts, err := TokenizeCommand(commandLine)
+	if err != nil {
+		return "", err
+	}
 	args := make([]any, len(parts))
 	for i, p := range parts {
 		args[i] = p

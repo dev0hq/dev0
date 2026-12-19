@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,15 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// QueryBookmark stores a user-saved SQL snippet attached to a connection or global scope.
+type QueryBookmark struct {
+	ID           string `json:"id"`
+	ConnectionID string `json:"connectionId"`
+	Name         string `json:"name"`
+	Statement    string `json:"statement"`
+	CreatedAt    string `json:"createdAt"`
+}
 
 // DBModule owns SQL database connections, query execution, schema diff, ER diagram, imports, and scheduled backups.
 type DBModule struct {
@@ -42,6 +53,69 @@ func (m *DBModule) Manifest() ModuleManifest {
 	}
 }
 
+func (m *DBModule) Migrations() []store.Migration {
+	return []store.Migration{
+		{
+			Version: 1,
+			DDL: `CREATE TABLE IF NOT EXISTS db_query_bookmarks (
+				id TEXT PRIMARY KEY,
+				connection_id TEXT NOT NULL DEFAULT '',
+				name TEXT NOT NULL,
+				statement TEXT NOT NULL,
+				created_at TEXT NOT NULL
+			);`,
+		},
+	}
+}
+
+func (m *DBModule) CLICommands() []CLICommand {
+	return []CLICommand{
+		{
+			Name:    "db",
+			Summary: "List configured database connections",
+			Run: func(_ []string) (any, error) {
+				_, deps, err := m.state()
+				if err != nil {
+					return nil, err
+				}
+				return deps.DB.ListDBConnections()
+			},
+		},
+		{
+			Name:    "backups",
+			Summary: "Manage DB backups: backups [list|prune] [keep]",
+			Run: func(args []string) (any, error) {
+				action := "list"
+				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+					action = strings.ToLower(strings.TrimSpace(args[0]))
+				}
+				switch action {
+				case "list":
+					return m.api.ListDBBackups()
+				case "prune":
+					_, deps, err := m.state()
+					if err != nil {
+						return nil, err
+					}
+					keep := deps.Config().BackupRetention
+					if len(args) > 1 {
+						if n, nerr := strconv.Atoi(args[1]); nerr == nil && n > 0 {
+							keep = n
+						}
+					}
+					removed, err := db.PruneBackups(deps.Config().BackupDir, keep)
+					if err != nil {
+						return nil, err
+					}
+					return map[string]any{"removed": removed, "keep": keep}, nil
+				default:
+					return nil, fmt.Errorf("unknown backups action %q", action)
+				}
+			},
+		},
+	}
+}
+
 func (m *DBModule) Init(deps Deps) error {
 	m.mu.Lock()
 	m.deps = deps
@@ -57,6 +131,13 @@ func (m *DBModule) Start(ctx context.Context) {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		var lastDaily time.Time
+		if _, deps, err := m.state(); err == nil && deps.DB != nil {
+			if raw, ok, _ := deps.DB.GetKV("backup_last_daily"); ok {
+				if parsed, perr := time.Parse(time.RFC3339, raw); perr == nil {
+					lastDaily = parsed
+				}
+			}
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -93,6 +174,7 @@ func (m *DBModule) Start(ctx context.Context) {
 				}
 				if sched == "daily" && dumped > 0 {
 					lastDaily = now
+					_ = deps.DB.SetKV("backup_last_daily", now.UTC().Format(time.RFC3339))
 				}
 			}
 		}
@@ -315,7 +397,117 @@ func (api *DBAPI) ListQueryHistory(connID string) ([]store.QueryHistoryEntry, er
 	if err != nil {
 		return nil, err
 	}
-	return deps.DB.ListQueryHistory(connID, 30)
+	return deps.DB.ListQueryHistory(connID, 200)
+}
+
+func (api *DBAPI) SearchQueryHistory(connID, search string, limit int) ([]store.QueryHistoryEntry, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	all, err := deps.DB.ListQueryHistory(connID, 200)
+	if err != nil {
+		return nil, err
+	}
+	q := strings.ToLower(strings.TrimSpace(search))
+	if q == "" {
+		return all[:min(len(all), limit)], nil
+	}
+	out := make([]store.QueryHistoryEntry, 0)
+	for _, entry := range all {
+		if strings.Contains(strings.ToLower(entry.Statement), q) {
+			out = append(out, entry)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (api *DBAPI) DeleteQueryHistoryEntry(id int64) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	_, err = deps.DB.SQL().Exec(`DELETE FROM query_history WHERE id = ?`, id)
+	return err
+}
+
+func (api *DBAPI) ClearQueryHistory(connID string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(connID) == "" {
+		_, err = deps.DB.SQL().Exec(`DELETE FROM query_history`)
+		return err
+	}
+	_, err = deps.DB.SQL().Exec(`DELETE FROM query_history WHERE connection_id = ?`, connID)
+	return err
+}
+
+func (api *DBAPI) ListQueryBookmarks(connID string) ([]QueryBookmark, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := deps.DB.SQL().Query(
+		`SELECT id, connection_id, name, statement, created_at FROM db_query_bookmarks WHERE connection_id = ? OR connection_id = '' ORDER BY name`,
+		strings.TrimSpace(connID),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]QueryBookmark, 0)
+	for rows.Next() {
+		var b QueryBookmark
+		if err := rows.Scan(&b.ID, &b.ConnectionID, &b.Name, &b.Statement, &b.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (api *DBAPI) SaveQueryBookmark(b QueryBookmark) (QueryBookmark, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return QueryBookmark{}, err
+	}
+	if strings.TrimSpace(b.Name) == "" || strings.TrimSpace(b.Statement) == "" {
+		return QueryBookmark{}, fmt.Errorf("bookmark name and SQL statement are required")
+	}
+	if strings.TrimSpace(b.ID) == "" {
+		id, err := store.NewSecretRef("qbm")
+		if err != nil {
+			return QueryBookmark{}, err
+		}
+		b.ID = id
+	}
+	if b.CreatedAt == "" {
+		b.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	_, err = deps.DB.SQL().Exec(
+		`INSERT INTO db_query_bookmarks (id, connection_id, name, statement, created_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, statement=excluded.statement, connection_id=excluded.connection_id`,
+		b.ID, strings.TrimSpace(b.ConnectionID), strings.TrimSpace(b.Name), b.Statement, b.CreatedAt,
+	)
+	return b, err
+}
+
+func (api *DBAPI) DeleteQueryBookmark(id string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	_, err = deps.DB.SQL().Exec(`DELETE FROM db_query_bookmarks WHERE id = ?`, id)
+	return err
 }
 
 func (api *DBAPI) ExportQuery(res db.QueryResult, format string) (string, error) {
@@ -346,7 +538,55 @@ func (api *DBAPI) DiffDBSchemas(sourceConnID, targetConnID string) (db.SchemaDif
 	if err != nil {
 		return db.SchemaDiff{}, err
 	}
-	return db.CompareSchemas(src, tgt), nil
+	return db.CompareSchemasForEngine(src, tgt, sc.Engine), nil
+}
+
+func (api *DBAPI) GetDBTableDetails(connID, table string) (db.TableDetails, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.TableDetails{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.TableDetails{}, err
+	}
+	return sqlMgr.GetTableDetails(c, pw, table)
+}
+
+func (api *DBAPI) UpdateDBRowByKey(connID, table string, pkValues map[string]any, targetCol string, newVal any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.UpdateRowByKey(c, pw, table, pkValues, targetCol, newVal)
+}
+
+func (api *DBAPI) DeleteDBRowByKey(connID, table string, pkValues map[string]any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.DeleteRowByKey(c, pw, table, pkValues)
+}
+
+func (api *DBAPI) ApplyDBBatchEdits(connID, table string, edits []db.RowEdit) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.ApplyBatchEdits(c, pw, table, edits)
 }
 
 func (api *DBAPI) GetDBERDiagram(connID string) (db.ERDiagram, error) {
@@ -485,7 +725,32 @@ func (api *DBAPI) ListDBBackups() ([]db.BackupInfo, error) {
 
 func (api *DBAPI) RegisteredDBEngines() []string { return db.RegisteredEngines() }
 
+func (api *DBAPI) DeleteDBBackup(backupPath string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	backupsDir := deps.Config().BackupDir
+	clean, err := validateRegularFilePath("backup file", backupPath)
+	if err != nil {
+		return err
+	}
+	ok, err := isPathWithin(backupsDir, clean)
+	if err != nil || !ok {
+		return fmt.Errorf("backup file is outside configured backups directory")
+	}
+	return os.Remove(clean)
+}
+
+func (api *DBAPI) RestoreSQLDump(connID, backupPath string) (db.ImportResult, error) {
+	return api.ImportSQLDump(connID, backupPath)
+}
+
 func (api *DBAPI) DumpDatabaseNow(connID string) (db.BackupInfo, error) {
+	return api.DumpDatabaseAdvanced(connID, false, nil)
+}
+
+func (api *DBAPI) DumpDatabaseAdvanced(connID string, gzipOut bool, tables []string) (db.BackupInfo, error) {
 	done := BeginCriticalOp()
 	defer done()
 	_, deps, err := api.m.state()
@@ -501,7 +766,11 @@ func (api *DBAPI) DumpDatabaseNow(connID string) (db.BackupInfo, error) {
 	if deps.RuntimeBinDirs != nil {
 		binDirs = deps.RuntimeBinDirs()
 	}
-	info, err := db.DumpDatabase(c, pw, cfg.BackupDir, binDirs)
+	info, err := db.DumpDatabaseWithOptions(c, pw, cfg.BackupDir, binDirs, db.DumpOptions{
+		DialSSH: deps.DialSSH,
+		Gzip:    gzipOut,
+		Tables:  tables,
+	})
 	if err != nil {
 		deps.Log("backup", "err", fmt.Sprintf("dump %s failed: %v", c.Label, err))
 		return db.BackupInfo{}, err

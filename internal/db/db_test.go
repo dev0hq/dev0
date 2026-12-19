@@ -125,7 +125,7 @@ func TestSQLiteRoundTripDiffExportAndBackup(t *testing.T) {
 
 	srcSchema, _ := mgr.LoadSchemaMap(conn, "")
 	tgtSchema := map[string][]ColumnInfo{
-		"invoices": {{Name: "id", Type: "INTEGER"}, {Name: "account", Type: "TEXT"}},
+		"invoices": {{Name: "id", Type: "INTEGER", Nullable: true, PrimaryKey: true}, {Name: "account", Type: "TEXT", Nullable: true}},
 	}
 	diff := CompareSchemas(srcSchema, tgtSchema)
 	if len(diff.ColumnDiffs) != 1 || !strings.Contains(diff.PatchPreview, `ADD COLUMN "total"`) {

@@ -69,6 +69,7 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 	}
 
 	inSingle := false
+	inSingleEscape := false
 	inDouble := false
 	inBacktick := false
 	inLineComment := false
@@ -103,7 +104,7 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 			continue
 		}
 		if inSingle {
-			if ch == '\\' && next != 0 {
+			if inSingleEscape && ch == '\\' && next != 0 {
 				i++
 				continue
 			}
@@ -112,16 +113,13 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 					i++
 				} else {
 					inSingle = false
+					inSingleEscape = false
 					prevSym = '\''
 				}
 			}
 			continue
 		}
 		if inDouble {
-			if ch == '\\' && next != 0 {
-				i++
-				continue
-			}
 			if ch == '"' {
 				if next == '"' {
 					i++
@@ -162,8 +160,15 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 			i++
 			continue
 		}
+		if (ch == 'E' || ch == 'e') && next == '\'' && prevSym != 'A' {
+			inSingle = true
+			inSingleEscape = true
+			i++
+			continue
+		}
 		if ch == '\'' {
 			inSingle = true
+			inSingleEscape = false
 			continue
 		}
 		if ch == '"' {
@@ -562,7 +567,7 @@ func InjectPagination(sqlText string, limit, offset int) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(sqlText), ";")
 	verb := firstSQLVerb(trimmed)
 	switch verb {
-	case "SHOW", "PRAGMA", "EXPLAIN":
+	case "SHOW", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC", "TABLE", "VALUES":
 		return sqlText
 	case "SELECT", "WITH":
 	default:

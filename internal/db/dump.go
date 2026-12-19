@@ -2,8 +2,11 @@ package db
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +16,13 @@ import (
 
 	"github.com/dev0hq/dev0/internal/store"
 )
+
+// DumpOptions configures SSH tunneling, gzip compression, and table filtering for database dumps.
+type DumpOptions struct {
+	DialSSH DialFunc
+	Gzip    bool
+	Tables  []string
+}
 
 // FindDumpTool locates mysqldump or pg_dump near known runtime binaries or on PATH.
 func FindDumpTool(engine string, extraBinDirs []string) (string, error) {
@@ -128,11 +138,48 @@ func escapePGPassField(s string) (string, error) {
 
 // DumpDatabase writes a .sql backup using mysqldump or pg_dump (supports SQLite via SnapshotSQLite).
 func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinDirs []string) (BackupInfo, error) {
+	return DumpDatabaseWithOptions(conn, password, backupDir, extraBinDirs, DumpOptions{})
+}
+
+func startEphemeralSSHTunnel(ctx context.Context, dial DialFunc, sshHostID, remoteAddr string) (string, int, func(), error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", 0, nil, fmt.Errorf("listen ephemeral dump tunnel: %w", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			localConn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(lc net.Conn) {
+				defer func() { _ = lc.Close() }()
+				remoteConn, derr := dial(ctx, sshHostID, "tcp", remoteAddr)
+				if derr != nil {
+					return
+				}
+				defer func() { _ = remoteConn.Close() }()
+				copyDone := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(remoteConn, lc); copyDone <- struct{}{} }()
+				go func() { _, _ = io.Copy(lc, remoteConn); copyDone <- struct{}{} }()
+				<-copyDone
+			}(localConn)
+		}
+	}()
+	addr := ln.Addr().(*net.TCPAddr)
+	cleanup := func() {
+		_ = ln.Close()
+		<-done
+	}
+	return "127.0.0.1", addr.Port, cleanup, nil
+}
+
+// DumpDatabaseWithOptions writes a .sql (or .sql.gz) backup supporting SSH tunneling and table filters.
+func DumpDatabaseWithOptions(conn store.DBConnection, password, backupDir string, extraBinDirs []string, opts DumpOptions) (BackupInfo, error) {
 	if strings.EqualFold(conn.Engine, "sqlite") {
 		return SnapshotSQLite(conn, backupDir)
-	}
-	if strings.TrimSpace(conn.SSHHostID) != "" {
-		return BackupInfo{}, fmt.Errorf("SSH-tunneled database dump is not supported yet; refusing direct unencrypted connection")
 	}
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return BackupInfo{}, fmt.Errorf("create backup dir: %w", err)
@@ -142,13 +189,37 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 		return BackupInfo{}, err
 	}
 
+	safeTables := make([]string, 0, len(opts.Tables))
+	for _, t := range opts.Tables {
+		clean := strings.TrimSpace(t)
+		if clean == "" {
+			continue
+		}
+		if !identRe.MatchString(clean) {
+			return BackupInfo{}, fmt.Errorf("invalid table filter %q", t)
+		}
+		safeTables = append(safeTables, clean)
+	}
+
 	safeLabel := sanitizeBackupName(conn.Label)
 	stamp := time.Now().Format("20060102-150405")
-	outPath := filepath.Join(backupDir, fmt.Sprintf("%s-%s-%s.sql", safeLabel, strings.ToLower(conn.Engine), stamp))
+	ext := ".sql"
+	if opts.Gzip {
+		ext = ".sql.gz"
+	}
+	outPath := filepath.Join(backupDir, fmt.Sprintf("%s-%s-%s%s", safeLabel, strings.ToLower(conn.Engine), stamp, ext))
 
 	host := conn.Host
 	if host == "" {
 		host = "127.0.0.1"
+	}
+	port := conn.Port
+	if port <= 0 {
+		if strings.EqualFold(conn.Engine, "postgres") {
+			port = 5432
+		} else {
+			port = 3306
+		}
 	}
 	if err := validateDumpArg("host", host, false); err != nil {
 		return BackupInfo{}, err
@@ -163,6 +234,22 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+
+	dumpHost := host
+	dumpPort := port
+	if strings.TrimSpace(conn.SSHHostID) != "" {
+		if opts.DialSSH == nil {
+			return BackupInfo{}, fmt.Errorf("SSH-tunneled database dump requires an active SSH dialer")
+		}
+		remoteAddr := net.JoinHostPort(host, strconv.Itoa(port))
+		tHost, tPort, closeTunnel, terr := startEphemeralSSHTunnel(ctx, opts.DialSSH, conn.SSHHostID, remoteAddr)
+		if terr != nil {
+			return BackupInfo{}, terr
+		}
+		defer closeTunnel()
+		dumpHost = tHost
+		dumpPort = tPort
+	}
 
 	var (
 		cmd        *exec.Cmd
@@ -179,10 +266,6 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 		if conn.DatabaseName == "" {
 			return BackupInfo{}, fmt.Errorf("MySQL dump requires an explicit databaseName (refusing implicit --all-databases)")
 		}
-		port := conn.Port
-		if port <= 0 {
-			port = 3306
-		}
 		var args []string
 		if password != "" {
 			escaped, err := escapeMySQLOptionValue(password)
@@ -196,8 +279,8 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 			args = append(args, "--defaults-extra-file="+secretFile)
 		}
 		args = append(args,
-			"--host="+host,
-			"--port="+strconv.Itoa(port),
+			"--host="+dumpHost,
+			"--port="+strconv.Itoa(dumpPort),
 			"--single-transaction",
 			"--routines",
 			"--triggers",
@@ -206,28 +289,28 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 			args = append(args, "--user="+conn.Username)
 		}
 		args = append(args, "--", conn.DatabaseName)
+		args = append(args, safeTables...)
 		cmd = exec.CommandContext(ctx, tool, args...)
 		cmd.Env = minimalDumpEnv()
 	case "postgres":
-		port := conn.Port
-		if port <= 0 {
-			port = 5432
-		}
 		args := []string{
-			"-h", host,
-			"-p", strconv.Itoa(port),
+			"-h", dumpHost,
+			"-p", strconv.Itoa(dumpPort),
 			"--no-owner",
 			"--no-privileges",
 		}
 		if conn.Username != "" {
 			args = append(args, "-U", conn.Username)
 		}
+		for _, t := range safeTables {
+			args = append(args, "-t", t)
+		}
 		if conn.DatabaseName != "" {
 			args = append(args, "--", conn.DatabaseName)
 		}
 		var extraEnv []string
 		if password != "" {
-			eHost, err := escapePGPassField(host)
+			eHost, err := escapePGPassField(dumpHost)
 			if err != nil {
 				return BackupInfo{}, err
 			}
@@ -249,7 +332,7 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 			if err != nil {
 				return BackupInfo{}, err
 			}
-			line := fmt.Sprintf("%s:%d:%s:%s:%s\n", eHost, port, eDB, eUser, ePass)
+			line := fmt.Sprintf("%s:%d:%s:%s:%s\n", eHost, dumpPort, eDB, eUser, ePass)
 			secretFile, err = writeSecretTempFile("dev0-pg-*.pgpass", line)
 			if err != nil {
 				return BackupInfo{}, fmt.Errorf("create Postgres credential file: %w", err)
@@ -267,10 +350,20 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 		return BackupInfo{}, err
 	}
 	stderr := &cappedBuffer{limit: 64 << 10}
-	cmd.Stdout = outFile
+	var gzWriter *gzip.Writer
+	if opts.Gzip {
+		gzWriter = gzip.NewWriter(outFile)
+		cmd.Stdout = gzWriter
+	} else {
+		cmd.Stdout = outFile
+	}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 3 * time.Second
 	runErr := cmd.Run()
+	var gzCloseErr error
+	if gzWriter != nil {
+		gzCloseErr = gzWriter.Close()
+	}
 	closeErr := outFile.Close()
 	if runErr != nil {
 		_ = os.Remove(outPath)
@@ -280,6 +373,10 @@ func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinD
 		}
 		errText = store.Redact(errText)
 		return BackupInfo{}, fmt.Errorf("%s failed: %w %s", filepath.Base(tool), runErr, errText)
+	}
+	if gzCloseErr != nil {
+		_ = os.Remove(outPath)
+		return BackupInfo{}, fmt.Errorf("finalize gzip dump: %w", gzCloseErr)
 	}
 	if closeErr != nil {
 		_ = os.Remove(outPath)
