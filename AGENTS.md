@@ -88,3 +88,7 @@ go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .
 ```
 
 Always run `go test ./...` for Go changes and `npm run check && npm run build` inside `frontend/` for frontend changes before reporting completion.
+
+## End-to-End Delivery Workflow
+
+Follow [`.agents/skills/dev0-ship/SKILL.md`](.agents/skills/dev0-ship/SKILL.md) for the full branch → implement → verify → signed commit → PR → release runbook (and [`RELEASING.md`](RELEASING.md) for release cadence and tag rules).

@@ -5,6 +5,7 @@
 # dev0
 
 [![CI](https://github.com/dev0hq/dev0/actions/workflows/ci.yml/badge.svg)](https://github.com/dev0hq/dev0/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/dev0hq/dev0?color=57b8a8)](https://github.com/dev0hq/dev0/releases/latest)
 [![Docs](https://img.shields.io/badge/docs-dev0hq.github.io%2Fdev0-e5a93b)](https://dev0hq.github.io/dev0/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-1f6feb)
 ![Go](https://img.shields.io/badge/go-1.26+-00ADD8)
@@ -143,10 +144,10 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-vX.Y.Z-windows-amd64-installer.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v1.0.0-windows-amd64-installer.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-vX.Y.Z-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v1.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and Desktop shortcuts.
 
@@ -154,9 +155,9 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 2: Portable Executable
 
-Download `dev0-vX.Y.Z-windows-amd64.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+Download `dev0-v1.0.0-windows-amd64.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
 
-### Option 3: Scoop / WinGet *(after first tagged release)*
+### Option 3: Scoop / WinGet
 
 ```powershell
 scoop bucket add dev0 https://github.com/dev0hq/scoop-bucket
@@ -167,7 +168,7 @@ WinGet manifests and automation notes live in [packaging/README.md](packaging/RE
 
 ### Option 4: Build from Source
 
-Until the first tagged release is published, build locally with Go `1.26+`, Node.js `22+`, and Wails v3 CLI (`v3.1.0`):
+Build locally with Go `1.26+`, Node.js `22+`, and Wails v3 CLI (`v3.1.0`):
 
 ```powershell
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
@@ -194,9 +195,7 @@ Output binary: `build\bin\dev0.exe`. Run `wails3 run` for development, or `go bu
 Set up dev0 (https://github.com/dev0hq/dev0) on this Windows machine and get everything ready:
 
 1. Check prerequisites: Windows 10/11 x64, Microsoft Edge WebView2 Runtime, Go 1.26+, and Node.js 22+. Report anything missing before installing it.
-2. Check whether a release exists at https://github.com/dev0hq/dev0/releases/latest:
-   - If a release exists: download dev0-vX.Y.Z-windows-amd64-installer.exe and SHA256SUMS.txt, verify the SHA-256 hash matches with Get-FileHash, and tell me before running the installer.
-   - If no release exists yet: install Wails v3 CLI (go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0), clone https://github.com/dev0hq/dev0.git, run `npm ci && npm run build` inside `frontend/`, run `wails3 generate bindings -ts -d frontend/bindings`, and build with `go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .`.
+2. Download the latest installer (`dev0-vX.Y.Z-windows-amd64-installer.exe`) and `SHA256SUMS.txt` from https://github.com/dev0hq/dev0/releases/latest (or install via `scoop bucket add dev0 https://github.com/dev0hq/scoop-bucket; scoop install dev0/dev0`). Verify the SHA-256 hash matches with `Get-FileHash`, and tell me before running the installer.
 3. Detect any existing local stacks (C:\laragon, D:\laragon, C:\xampp, D:\xampp, Scoop/Chocolatey PHP, MySQL, Postgres, Redis, Nginx) and note any ports already listening (80, 443, 3306, 5432, 6379, 8025).
 4. Run `dev0.exe --cli doctor` and `dev0.exe --cli sites` (without elevating) and print a short summary of what works, what is missing, and any port conflicts.
 5. Launch `dev0.exe` non-elevated. Do NOT run `--sync-hosts` or `--trust-ca` automatically, do NOT ask for passwords or API tokens in chat, and tell me the exact one-click actions left for me in the UI.
@@ -319,7 +318,7 @@ All user data lives in `%AppData%\dev0\`:
 
 - **Does upgrading wipe my sites, config, or databases?** No. All user state lives under `%AppData%\dev0\` and secrets stay in Windows Credential Manager, separate from the executable or installer directory.
 - **Can I keep using my existing Laragon / XAMPP binaries?** Yes. `dev0` detects existing installs automatically and can run side-by-side without replacing them (just avoid binding two web/DB servers to the same port).
-- **How do I update?** Use the built-in updater check (or **Settings** → `autoCheckUpdates`), download the latest release from GitHub Releases, or run `scoop update dev0` once the first tagged release is published.
+- **How do I update?** Use the built-in updater check (or **Settings** → `autoCheckUpdates`), download the latest release from GitHub Releases, or run `scoop update dev0`.
 
 ## Troubleshooting
 

@@ -2,6 +2,20 @@
 
 `dev0` uses [Semantic Versioning](https://semver.org/) (`vMAJOR.MINOR.PATCH`) and automated tag-driven GitHub Releases. Release tag rules are defined in [`.github/rulesets/release-tags.json`](.github/rulesets/release-tags.json).
 
+## Release Cadence
+
+Because binaries are currently unsigned (each new `.exe` triggers a fresh Windows SmartScreen prompt), prefer intentional batches over tagging every commit:
+
+| Change type | Cadence | Tag / Channel |
+| --- | --- | --- |
+| **Docs & GitHub Pages** (`docs/**`) | Continuous | Auto-deployed on merge to `main` via `.github/workflows/pages.yml` (no tag) |
+| **Security hotfixes** (CVEs, `govulncheck`, advisories) | Immediate (`24–48h`) | Patch `vX.Y.(Z+1)` |
+| **Bug fixes** (`v1.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
+| **New features** (`v1.x.0`) | Every `2–4 weeks` once Windows smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/Wails/TLS changes) |
+| **Breaking changes** (`v2.0.0`) | Rare, planned | Major `(X+1).0.0` with migration notes |
+
+Prerelease tags containing `-` (e.g., `v1.1.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop auto-updates.
+
 ## Release Checklist
 
 1. **Choose the next version** (e.g., `v0.1.0` for initial preview, `v1.0.0` for first stable release, `v1.0.1` for fixes).
