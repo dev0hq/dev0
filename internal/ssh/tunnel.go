@@ -2,6 +2,8 @@ package ssh
 
 import (
 	"context"
+	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -67,6 +69,7 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 		status: TunnelStatus{
 			ID:         id,
 			HostID:     hostID,
+			Kind:       "local",
 			LocalAddr:  ln.Addr().String(),
 			RemoteAddr: remoteAddr,
 			Active:     true,
@@ -124,6 +127,228 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 		}
 	}()
 	return at.status, nil
+}
+
+// StartRemoteTunnel binds a remote loopback listener (-R) forwarding to localAddr on this machine.
+func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr string) (TunnelStatus, error) {
+	if remotePort < 1 || remotePort > 65535 {
+		return TunnelStatus{}, fmt.Errorf("invalid remote port %d", remotePort)
+	}
+	client, err := m.Connect(hostID)
+	if err != nil {
+		return TunnelStatus{}, err
+	}
+	_ = m.StopTunnel(id)
+
+	remoteBind := net.JoinHostPort("127.0.0.1", strconv.Itoa(remotePort))
+	ln, err := client.Listen("tcp", remoteBind)
+	if err != nil {
+		return TunnelStatus{}, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	at := &activeTunnel{
+		status: TunnelStatus{
+			ID:         id,
+			HostID:     hostID,
+			Kind:       "remote",
+			LocalAddr:  localAddr,
+			RemoteAddr: ln.Addr().String(),
+			Active:     true,
+			StartedAt:  time.Now().UTC().Format(time.RFC3339),
+		},
+		ln:     ln,
+		ctx:    ctx,
+		cancel: cancel,
+		conns:  make(map[net.Conn]struct{}),
+	}
+	m.mu.Lock()
+	prev := m.tunnels[id]
+	m.tunnels[id] = at
+	m.mu.Unlock()
+	if prev != nil {
+		_ = prev.closeAll()
+	}
+
+	go func() {
+		defer func() { _ = ln.Close() }()
+		for {
+			remoteConn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(rc net.Conn) {
+				if !at.addConn(rc) {
+					_ = rc.Close()
+					return
+				}
+				defer func() {
+					at.removeConn(rc)
+					_ = rc.Close()
+				}()
+				var d net.Dialer
+				lc, err := d.DialContext(at.ctx, "tcp", localAddr)
+				if err != nil {
+					return
+				}
+				if !at.addConn(lc) {
+					_ = lc.Close()
+					return
+				}
+				defer func() {
+					at.removeConn(lc)
+					_ = lc.Close()
+				}()
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(lc, rc); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(rc, lc); done <- struct{}{} }()
+				select {
+				case <-done:
+				case <-at.ctx.Done():
+				}
+			}(remoteConn)
+		}
+	}()
+	return at.status, nil
+}
+
+// StartSOCKSTunnel opens a local SOCKS5 dynamic proxy (-D) forwarding CONNECT traffic over SSH.
+func (m *Manager) StartSOCKSTunnel(id, hostID string, localPort int) (TunnelStatus, error) {
+	if _, err := m.Connect(hostID); err != nil {
+		return TunnelStatus{}, err
+	}
+	_ = m.StopTunnel(id)
+
+	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+	ln, err := net.Listen("tcp", localAddr)
+	if err != nil {
+		return TunnelStatus{}, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	at := &activeTunnel{
+		status: TunnelStatus{
+			ID:         id,
+			HostID:     hostID,
+			Kind:       "socks",
+			LocalAddr:  ln.Addr().String(),
+			RemoteAddr: "SOCKS5",
+			Active:     true,
+			StartedAt:  time.Now().UTC().Format(time.RFC3339),
+		},
+		ln:     ln,
+		ctx:    ctx,
+		cancel: cancel,
+		conns:  make(map[net.Conn]struct{}),
+	}
+	m.mu.Lock()
+	prev := m.tunnels[id]
+	m.tunnels[id] = at
+	m.mu.Unlock()
+	if prev != nil {
+		_ = prev.closeAll()
+	}
+
+	go func() {
+		defer func() { _ = ln.Close() }()
+		for {
+			lc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				if !at.addConn(c) {
+					_ = c.Close()
+					return
+				}
+				defer func() {
+					at.removeConn(c)
+					_ = c.Close()
+				}()
+				target, ok := negotiateSOCKS5(c)
+				if !ok {
+					return
+				}
+				rc, err := m.Dial(at.ctx, hostID, "tcp", target)
+				if err != nil {
+					_, _ = c.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+					return
+				}
+				if !at.addConn(rc) {
+					_ = rc.Close()
+					return
+				}
+				defer func() {
+					at.removeConn(rc)
+					_ = rc.Close()
+				}()
+				if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
+					return
+				}
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(rc, c); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(c, rc); done <- struct{}{} }()
+				select {
+				case <-done:
+				case <-at.ctx.Done():
+				}
+			}(lc)
+		}
+	}()
+	return at.status, nil
+}
+
+func negotiateSOCKS5(c net.Conn) (string, bool) {
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = c.SetDeadline(time.Time{}) }()
+	var hdr [2]byte
+	if _, err := io.ReadFull(c, hdr[:]); err != nil || hdr[0] != 0x05 {
+		return "", false
+	}
+	methods := make([]byte, hdr[1])
+	if _, err := io.ReadFull(c, methods); err != nil {
+		return "", false
+	}
+	// Accept NO AUTH (0x00).
+	if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
+		return "", false
+	}
+	var req [4]byte
+	if _, err := io.ReadFull(c, req[:]); err != nil || req[0] != 0x05 || req[1] != 0x01 {
+		_, _ = c.Write([]byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return "", false
+	}
+	var host string
+	switch req[3] {
+	case 0x01: // IPv4
+		var b [4]byte
+		if _, err := io.ReadFull(c, b[:]); err != nil {
+			return "", false
+		}
+		host = net.IP(b[:]).String()
+	case 0x03: // Domain
+		var l [1]byte
+		if _, err := io.ReadFull(c, l[:]); err != nil {
+			return "", false
+		}
+		d := make([]byte, l[0])
+		if _, err := io.ReadFull(c, d); err != nil {
+			return "", false
+		}
+		host = string(d)
+	case 0x04: // IPv6
+		var b [16]byte
+		if _, err := io.ReadFull(c, b[:]); err != nil {
+			return "", false
+		}
+		host = net.IP(b[:]).String()
+	default:
+		return "", false
+	}
+	var portBuf [2]byte
+	if _, err := io.ReadFull(c, portBuf[:]); err != nil {
+		return "", false
+	}
+	port := binary.BigEndian.Uint16(portBuf[:])
+	return net.JoinHostPort(host, strconv.Itoa(int(port))), true
 }
 
 // StopTunnel closes an active port-forward tunnel and all active forwarded connections.

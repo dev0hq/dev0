@@ -23,6 +23,7 @@ type ptyControlMsg struct {
 	Type      string `json:"type"`
 	SessionID string `json:"sessionId,omitempty"`
 	WorkDir   string `json:"workDir,omitempty"`
+	ShellID   string `json:"shellId,omitempty"`
 	HostID    string `json:"hostId,omitempty"`
 	Cols      int    `json:"cols,omitempty"`
 	Rows      int    `json:"rows,omitempty"`
@@ -108,9 +109,10 @@ func (a *App) handleLocalPTYStream(conn *application.StreamConn) {
 	defer stopPTY()
 
 	var writeMu sync.Mutex
-	err = stream.StartBytes(
+	err = stream.StartWithShellBytes(
 		sessionID,
 		openMsg.WorkDir,
+		openMsg.ShellID,
 		env,
 		openMsg.Cols,
 		openMsg.Rows,

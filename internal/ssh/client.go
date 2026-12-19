@@ -16,6 +16,7 @@ import (
 	"github.com/dev0hq/dev0/internal/winproc"
 
 	xssh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 func readBoundedSSHKey(keyPath string) ([]byte, error) {
@@ -49,6 +50,29 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 	switch strings.ToLower(h.AuthType) {
 	case "password":
 		auths = append(auths, xssh.Password(secret))
+		auths = append(auths, xssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+			answers := make([]string, len(questions))
+			for i := range questions {
+				answers[i] = secret
+			}
+			return answers, nil
+		}))
+	case "agent":
+		agentConn, err := dialSSHAgent()
+		if err != nil {
+			return nil, err
+		}
+		ag := agent.NewClient(agentConn)
+		signers, serr := ag.Signers()
+		if serr != nil {
+			_ = agentConn.Close()
+			return nil, fmt.Errorf("list SSH agent keys: %w", serr)
+		}
+		if len(signers) == 0 {
+			_ = agentConn.Close()
+			return nil, errors.New("SSH agent has no loaded keys")
+		}
+		auths = append(auths, xssh.PublicKeysCallback(ag.Signers))
 	case "key":
 		keyPath := h.KeyPath
 		if keyPath == "" {
@@ -67,6 +91,25 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 		}
 		if err != nil {
 			return nil, fmt.Errorf("parse SSH key: %w", err)
+		}
+		// Automatically attach sibling OpenSSH certificate (<key>-cert.pub) when present.
+		certPath := strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + "-cert.pub"
+		if certRaw, cerr := readBoundedSSHKey(certPath); cerr == nil {
+			if pub, _, _, _, perr := xssh.ParseAuthorizedKey(certRaw); perr == nil {
+				if cert, ok := pub.(*xssh.Certificate); ok {
+					if cs, serr := xssh.NewCertSigner(cert, signer); serr == nil {
+						signer = cs
+					}
+				}
+			}
+		} else if certRaw, cerr := readBoundedSSHKey(keyPath + "-cert.pub"); cerr == nil {
+			if pub, _, _, _, perr := xssh.ParseAuthorizedKey(certRaw); perr == nil {
+				if cert, ok := pub.(*xssh.Certificate); ok {
+					if cs, serr := xssh.NewCertSigner(cert, signer); serr == nil {
+						signer = cs
+					}
+				}
+			}
 		}
 		auths = append(auths, xssh.PublicKeys(signer))
 	default:

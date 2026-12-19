@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,5 +155,36 @@ func TestTOFUVerificationAndExecAndMismatchReject(t *testing.T) {
 	_, err = badMgr.Connect("loopback2")
 	if err == nil {
 		t.Fatalf("expected unknown host key error for fresh port")
+	}
+}
+
+func TestParseSSHConfigSkipsWildcardsAndMatch(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config")
+	raw := `
+Host *
+  User globaluser
+
+Host prod-web
+  HostName 203.0.113.10
+  Port 2222
+  User deploy
+  IdentityFile ~/.ssh/id_ed25519
+
+Match host *.internal
+  User ignored
+`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	hosts, err := ParseSSHConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("ParseSSHConfig: %v", err)
+	}
+	if len(hosts) != 1 {
+		t.Fatalf("expected 1 host, got %d (%+v)", len(hosts), hosts)
+	}
+	h := hosts[0]
+	if h.Label != "prod-web" || h.Host != "203.0.113.10" || h.Port != 2222 || h.Username != "deploy" || h.AuthType != "key" {
+		t.Fatalf("unexpected parsed host: %+v", h)
 	}
 }

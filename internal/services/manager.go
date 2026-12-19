@@ -106,31 +106,32 @@ type StateCallback func(id, event, detail string)
 
 // Manager supervises manifest-driven services and per-site watchers inside Windows Job Objects.
 type Manager struct {
-	mu            sync.RWMutex
-	wg            sync.WaitGroup
-	stopCh        chan struct{}
-	closed        bool
-	paths         config.Paths
-	bindAddr      string
-	manifests     []config.ServiceManifest
-	scanner       *downloader.Scanner
-	job           *winproc.JobObject
-	procs         map[string]*procEntry
-	watchers      map[string]*watcherEntry
-	portOvrs      map[string]int
-	binOvrs       map[string]string
-	lastErr       map[string]string
-	stopGen       map[string]uint64
-	restarts      map[string]int
-	candidates    map[string][]downloader.DetectedBinary
-	onLog         LogSink
-	onState       StateCallback
-	statusGen     atomic.Uint64
-	statusCacheMu sync.Mutex
-	statusCache   []ServiceStatus
-	statusCacheAt time.Time
-	statusCacheG  uint64
-	statusFlight  *statusFlight
+	mu             sync.RWMutex
+	wg             sync.WaitGroup
+	stopCh         chan struct{}
+	closed         bool
+	paths          config.Paths
+	bindAddr       string
+	manifests      []config.ServiceManifest
+	scanner        *downloader.Scanner
+	job            *winproc.JobObject
+	procs          map[string]*procEntry
+	watchers       map[string]*watcherEntry
+	portOvrs       map[string]int
+	binOvrs        map[string]string
+	lastErr        map[string]string
+	stopGen        map[string]uint64
+	restarts       map[string]int
+	candidates     map[string][]downloader.DetectedBinary
+	onLog          LogSink
+	onState        StateCallback
+	runtimeBinDirs func() []string
+	statusGen      atomic.Uint64
+	statusCacheMu  sync.Mutex
+	statusCache    []ServiceStatus
+	statusCacheAt  time.Time
+	statusCacheG   uint64
+	statusFlight   *statusFlight
 }
 
 // NewManager initializes the service supervisor and Windows Job Object.

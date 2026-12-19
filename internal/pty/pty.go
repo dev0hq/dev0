@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -102,6 +103,9 @@ func validateWorkDir(workDir string) (string, error) {
 	dir := filepath.Clean(raw)
 	if strings.HasPrefix(dir, `\\`) || strings.HasPrefix(dir, "//") {
 		return "", fmt.Errorf("UNC or device workDir %q is not allowed", workDir)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("workDir %q is not an accessible directory", workDir)
 	}
 	return dir, nil
 }

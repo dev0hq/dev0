@@ -9,10 +9,13 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/pkg/sftp"
 )
+
+const maxSFTPTransferBytes = 256 << 20 // 256 MiB binary transfer cap
 
 func isSFTPConnectionError(err error) bool {
 	if err == nil {
@@ -186,6 +189,157 @@ func (m *Manager) SFTPWriteFile(hostID, remotePath, content string) error {
 				return rerr
 			}
 		}
+		return nil
+	})
+}
+
+// SFTPMkdir creates remoteDir (including parents).
+func (m *Manager) SFTPMkdir(hostID, remoteDir string) error {
+	cleanDir := path.Clean(strings.TrimSpace(remoteDir))
+	if cleanDir == "" || cleanDir == "." {
+		return fmt.Errorf("directory path is required")
+	}
+	return m.withSFTP(hostID, func(sc *sftp.Client) error {
+		return sc.MkdirAll(cleanDir)
+	})
+}
+
+// SFTPRename renames or moves a remote file or directory.
+func (m *Manager) SFTPRename(hostID, oldPath, newPath string) error {
+	oldClean := path.Clean(strings.TrimSpace(oldPath))
+	newClean := path.Clean(strings.TrimSpace(newPath))
+	if oldClean == "" || newClean == "" || oldClean == "/" || newClean == "/" {
+		return fmt.Errorf("valid source and destination paths are required")
+	}
+	return m.withSFTP(hostID, func(sc *sftp.Client) error {
+		if err := sc.PosixRename(oldClean, newClean); err != nil {
+			return sc.Rename(oldClean, newClean)
+		}
+		return nil
+	})
+}
+
+// SFTPDelete deletes a remote file or empty directory.
+func (m *Manager) SFTPDelete(hostID, remotePath string, isDir bool) error {
+	cleanPath := path.Clean(strings.TrimSpace(remotePath))
+	if cleanPath == "" || cleanPath == "/" || cleanPath == "." {
+		return fmt.Errorf("refusing to delete root or empty path")
+	}
+	return m.withSFTP(hostID, func(sc *sftp.Client) error {
+		if isDir {
+			return sc.RemoveDirectory(cleanPath)
+		}
+		return sc.Remove(cleanPath)
+	})
+}
+
+// SFTPChmod updates POSIX permission bits on a remote path.
+func (m *Manager) SFTPChmod(hostID, remotePath string, mode uint32) error {
+	cleanPath := path.Clean(strings.TrimSpace(remotePath))
+	if cleanPath == "" || cleanPath == "." {
+		return fmt.Errorf("remote path is required")
+	}
+	return m.withSFTP(hostID, func(sc *sftp.Client) error {
+		return sc.Chmod(cleanPath, os.FileMode(mode&0o7777))
+	})
+}
+
+// SFTPUploadLocalFile streams a local regular file (capped at 256 MiB) to remotePath atomically.
+func (m *Manager) SFTPUploadLocalFile(hostID, localPath, remotePath string) error {
+	info, err := os.Lstat(localPath)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("local upload source must be a regular file")
+	}
+	if info.Size() > maxSFTPTransferBytes {
+		return fmt.Errorf("upload exceeds %d MiB limit", maxSFTPTransferBytes>>20)
+	}
+	in, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+
+	cleanRemote := path.Clean(strings.TrimSpace(remotePath))
+	return m.withSFTP(hostID, func(sc *sftp.Client) error {
+		if _, serr := in.Seek(0, io.SeekStart); serr != nil {
+			return serr
+		}
+		randBuf := make([]byte, 8)
+		_, _ = rand.Read(randBuf)
+		tmpPath := path.Join(path.Dir(cleanRemote), ".dev0-up-"+hex.EncodeToString(randBuf))
+		out, err := sc.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+		if err != nil {
+			return err
+		}
+		_, cerr := io.Copy(out, io.LimitReader(in, maxSFTPTransferBytes))
+		clErr := out.Close()
+		if cerr != nil {
+			_ = sc.Remove(tmpPath)
+			return cerr
+		}
+		if clErr != nil {
+			_ = sc.Remove(tmpPath)
+			return clErr
+		}
+		if err := sc.PosixRename(tmpPath, cleanRemote); err != nil {
+			if rerr := sc.Rename(tmpPath, cleanRemote); rerr != nil {
+				_ = sc.Remove(tmpPath)
+				return rerr
+			}
+		}
+		return nil
+	})
+}
+
+// SFTPDownloadToLocalFile streams a remote regular file (capped at 256 MiB) to localPath atomically.
+func (m *Manager) SFTPDownloadToLocalFile(hostID, remotePath, localPath string) error {
+	cleanRemote := path.Clean(strings.TrimSpace(remotePath))
+	return m.withSFTP(hostID, func(sc *sftp.Client) error {
+		info, err := sc.Lstat(cleanRemote)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("remote path %q is not a regular file", cleanRemote)
+		}
+		if info.Size() > maxSFTPTransferBytes {
+			return fmt.Errorf("download exceeds %d MiB limit", maxSFTPTransferBytes>>20)
+		}
+		in, err := sc.Open(cleanRemote)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = in.Close() }()
+
+		tmp, err := os.CreateTemp(filepath.Dir(localPath), ".dev0-dl-*.tmp")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		cleanup := true
+		defer func() {
+			if cleanup {
+				_ = os.Remove(tmpName)
+			}
+		}()
+		if _, err := io.Copy(tmp, io.LimitReader(in, maxSFTPTransferBytes)); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		if err := os.Rename(tmpName, localPath); err != nil {
+			return err
+		}
+		cleanup = false
 		return nil
 	})
 }
