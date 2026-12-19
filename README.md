@@ -5,6 +5,7 @@
 # dev0
 
 [![CI](https://github.com/dev0hq/dev0/actions/workflows/ci.yml/badge.svg)](https://github.com/dev0hq/dev0/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-dev0hq.github.io%2Fdev0-e5a93b)](https://dev0hq.github.io/dev0/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-1f6feb)
 ![Go](https://img.shields.io/badge/go-1.26+-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
@@ -351,6 +352,7 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 
 ## Documentation
 
+- [Documentation Site (GitHub Pages)](https://dev0hq.github.io/dev0/) — Guides, module walkthrough, CLI reference, benchmarks, and troubleshooting
 - [docs/configuration.md](docs/configuration.md) — `config.json`, `.dev0.json`, and `services.d/*.json` schemas
 - [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, and Wails v3 streaming overview
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, hooks, extension points, CI parity, and PR workflow

@@ -42,7 +42,7 @@ Schema source: [`internal/config/config.go`](../internal/config/config.go). Miss
 | `globalHotkey` | `string` | `""` | System-wide shortcut accelerator |
 | `safeModeDefault` | `bool` | `true` | Default Redis/DB safe mode state |
 | `enabledModules` | `string[]` | all 10 built-ins | `services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings` |
-| `keybindings` | `Record<string, string>` | `{ palette: "Ctrl+K", logs: "Ctrl+\`", refresh: "Ctrl+R" }` | In-app shortcut accelerators |
+| `keybindings` | `Record<string, string>` | ``{ palette: "Ctrl+K", logs: "Ctrl+`", refresh: "Ctrl+R" }`` | In-app shortcut accelerators |
 | `hooks` | `Record<string, string>` | `{}` | Optional global lifecycle commands |
 
 ---

@@ -1,5 +1,7 @@
 build/bin
 node_modules
 frontend/dist
+docs/.vitepress/dist
+docs/.vitepress/cache
 .impeccable/
 frontend/package.json.md5
