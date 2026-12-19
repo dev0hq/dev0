@@ -3,7 +3,7 @@ import type { BootstrapPayload } from './types';
 export const FALLBACK_BOOT: BootstrapPayload = {
   version: '1.0.0',
   platform: 'windows/amd64',
-  goVersion: 'go1.26.0',
+  goVersion: 'go1.26.12',
   paths: {
     baseDir: '%AppData%\\dev0',
     configFile: '%AppData%\\dev0\\config.json',

@@ -63,12 +63,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITLEAKS_VERSION: '8.30.1'
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
-          curl -fsSL https://api.github.com/repos/gitleaks/gitleaks/releases/latest -o "${tmp}/release.json"
-          tag=$(jq -r '.tag_name | ltrimstr("v")' "${tmp}/release.json")
+          tag="${GITLEAKS_VERSION}"
           archive="gitleaks_${tag}_linux_x64.tar.gz"
           checksums="gitleaks_${tag}_checksums.txt"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${tag}/${archive}" -o "${tmp}/${archive}"
