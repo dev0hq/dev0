@@ -1,0 +1,314 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+// ForeignKeyEdge links a table.column to a referenced table.column for ER diagrams.
+type ForeignKeyEdge struct {
+	FromTable  string `json:"fromTable"`
+	FromColumn string `json:"fromColumn"`
+	ToTable    string `json:"toTable"`
+	ToColumn   string `json:"toColumn"`
+}
+
+// ERTable describes one table node inside an ER diagram.
+type ERTable struct {
+	Name    string       `json:"name"`
+	Columns []ColumnInfo `json:"columns"`
+}
+
+// ERDiagram holds tables, relationships, and Mermaid ER syntax.
+type ERDiagram struct {
+	Tables  []ERTable        `json:"tables"`
+	Edges   []ForeignKeyEdge `json:"edges"`
+	Mermaid string           `json:"mermaid"`
+}
+
+var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+func quoteIdent(engine, ident string) (string, error) {
+	if !identRe.MatchString(ident) {
+		return "", fmt.Errorf("unsafe identifier %q", ident)
+	}
+	if strings.EqualFold(engine, "mysql") {
+		return "`" + ident + "`", nil
+	}
+	return `"` + ident + `"`, nil
+}
+
+func placeholder(engine string, idx int) string {
+	if strings.EqualFold(engine, "postgres") {
+		return fmt.Sprintf("$%d", idx)
+	}
+	return "?"
+}
+
+var mermaidSafeRe = regexp.MustCompile(`[^a-zA-Z0-9_]`)
+
+func sanitizeMermaidIdent(raw string) string {
+	s := mermaidSafeRe.ReplaceAllString(raw, "_")
+	s = strings.Trim(s, "_")
+	if s == "" {
+		return "entity"
+	}
+	if s[0] >= '0' && s[0] <= '9' {
+		s = "e_" + s
+	}
+	return s
+}
+
+func sanitizeMermaidLabel(raw string) string {
+	s := strings.NewReplacer("\r", " ", "\n", " ", `"`, "'", "%", "_", "{", "(", "}", ")").Replace(raw)
+	return strings.TrimSpace(s)
+}
+
+// BuildERDiagram introspects tables, columns, and foreign keys and emits Mermaid ER syntax.
+func (m *Manager) BuildERDiagram(conn store.DBConnection, password string) (ERDiagram, error) {
+	handle, err := m.open(conn, password)
+	if err != nil {
+		return ERDiagram{}, err
+	}
+	defer func() { _ = handle.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	schema, err := loadSchemaMapWithHandle(ctx, handle, conn.Engine)
+	if err != nil {
+		return ERDiagram{}, err
+	}
+	names := make([]string, 0, len(schema))
+	for k := range schema {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+
+	tables := make([]ERTable, 0, len(names))
+	for _, n := range names {
+		tables = append(tables, ERTable{Name: n, Columns: schema[n]})
+	}
+	edges, _ := listForeignKeysWithHandle(ctx, handle, conn.Engine, names)
+
+	var sb strings.Builder
+	sb.WriteString("erDiagram\n")
+	for _, t := range tables {
+		fmt.Fprintf(&sb, "    %s {\n", sanitizeMermaidIdent(t.Name))
+		for _, c := range t.Columns {
+			typ := sanitizeMermaidIdent(c.Type)
+			if typ == "" || typ == "entity" {
+				if strings.TrimSpace(c.Type) == "" {
+					typ = "TEXT"
+				}
+			}
+			pk := ""
+			if c.PrimaryKey {
+				pk = " PK"
+			}
+			fmt.Fprintf(&sb, "        %s %s%s\n", typ, sanitizeMermaidIdent(c.Name), pk)
+		}
+		sb.WriteString("    }\n")
+	}
+	for _, e := range edges {
+		fmt.Fprintf(&sb, "    %s ||--o{ %s : \"%s\"\n", sanitizeMermaidIdent(e.ToTable), sanitizeMermaidIdent(e.FromTable), sanitizeMermaidLabel(e.FromColumn))
+	}
+
+	return ERDiagram{Tables: tables, Edges: edges, Mermaid: sb.String()}, nil
+}
+
+func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine string, tables []string) ([]ForeignKeyEdge, error) {
+	var edges []ForeignKeyEdge
+	switch strings.ToLower(engine) {
+	case "sqlite":
+		for _, tbl := range tables {
+			qTbl, err := quoteIdent("sqlite", tbl)
+			if err != nil {
+				continue
+			}
+			rows, err := handle.QueryContext(ctx, fmt.Sprintf(`PRAGMA foreign_key_list(%s)`, qTbl))
+			if err != nil {
+				continue
+			}
+			for rows.Next() {
+				var id, seq int
+				var toTbl, fromCol, toCol, onUpd, onDel, match string
+				if err := rows.Scan(&id, &seq, &toTbl, &fromCol, &toCol, &onUpd, &onDel, &match); err == nil {
+					edges = append(edges, ForeignKeyEdge{FromTable: tbl, FromColumn: fromCol, ToTable: toTbl, ToColumn: toCol})
+				}
+			}
+			_ = rows.Close()
+		}
+	case "mysql":
+		rows, err := handle.QueryContext(ctx, `
+			SELECT table_name, column_name, referenced_table_name, referenced_column_name
+			FROM information_schema.KEY_COLUMN_USAGE
+			WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL`)
+		if err == nil {
+			for rows.Next() {
+				var e ForeignKeyEdge
+				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
+					edges = append(edges, e)
+				}
+			}
+			_ = rows.Close()
+		}
+	case "postgres":
+		rows, err := handle.QueryContext(ctx, `
+			SELECT tc.table_name, kcu.column_name, ccu.table_name, ccu.column_name
+			FROM information_schema.table_constraints tc
+			JOIN information_schema.key_column_usage kcu
+			  ON tc.constraint_name = kcu.constraint_name
+			 AND tc.table_schema = kcu.table_schema
+			 AND tc.table_name = kcu.table_name
+			JOIN information_schema.constraint_column_usage ccu
+			  ON ccu.constraint_name = tc.constraint_name
+			 AND tc.constraint_schema = ccu.constraint_schema
+			WHERE tc.constraint_type = 'FOREIGN KEY'
+			  AND tc.table_schema = current_schema()`)
+		if err == nil {
+			for rows.Next() {
+				var e ForeignKeyEdge
+				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
+					edges = append(edges, e)
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+	return edges, nil
+}
+
+// UpdateRow updates a single cell value by verified primary key inside a transaction, requiring exactly 1 affected row.
+func (m *Manager) UpdateRow(conn store.DBConnection, password, table, pkCol string, pkVal any, targetCol string, newVal any) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	qTbl, err := quoteIdent(conn.Engine, table)
+	if err != nil {
+		return err
+	}
+	qCol, err := quoteIdent(conn.Engine, targetCol)
+	if err != nil {
+		return err
+	}
+	qPK, err := quoteIdent(conn.Engine, pkCol)
+	if err != nil {
+		return err
+	}
+	stmt := fmt.Sprintf("UPDATE %s SET %s = %s WHERE %s = %s", qTbl, qCol, placeholder(conn.Engine, 1), qPK, placeholder(conn.Engine, 2))
+	return m.execSingleRowByPK(conn, password, table, pkCol, stmt, newVal, pkVal)
+}
+
+// DeleteRow removes one row identified by verified primary key inside a transaction, requiring exactly 1 affected row.
+func (m *Manager) DeleteRow(conn store.DBConnection, password, table, pkCol string, pkVal any) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	qTbl, err := quoteIdent(conn.Engine, table)
+	if err != nil {
+		return err
+	}
+	qPK, err := quoteIdent(conn.Engine, pkCol)
+	if err != nil {
+		return err
+	}
+	stmt := fmt.Sprintf("DELETE FROM %s WHERE %s = %s", qTbl, qPK, placeholder(conn.Engine, 1))
+	return m.execSingleRowByPK(conn, password, table, pkCol, stmt, pkVal)
+}
+
+func (m *Manager) execSingleRowByPK(conn store.DBConnection, password, table, pkCol, query string, args ...any) error {
+	handle, err := m.open(conn, password)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cols, err := describeTableWithHandle(ctx, handle, conn.Engine, table)
+	if err != nil {
+		return err
+	}
+	isPK := false
+	for _, c := range cols {
+		if strings.EqualFold(c.Name, pkCol) && c.PrimaryKey {
+			isPK = true
+			break
+		}
+	}
+	if !isPK {
+		return fmt.Errorf("column %q is not a primary key on table %q", pkCol, table)
+	}
+
+	tx, err := handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if affected != 1 {
+		_ = tx.Rollback()
+		return fmt.Errorf("expected exactly 1 affected row, got %d (rolled back)", affected)
+	}
+	return tx.Commit()
+}
+
+// InsertRow inserts a row using parameterized values.
+func (m *Manager) InsertRow(conn store.DBConnection, password, table string, values map[string]any) error {
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	if len(values) == 0 {
+		return fmt.Errorf("no columns supplied")
+	}
+	qTbl, err := quoteIdent(conn.Engine, table)
+	if err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	cols := make([]string, 0, len(keys))
+	ph := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys))
+	for i, k := range keys {
+		qk, err := quoteIdent(conn.Engine, k)
+		if err != nil {
+			return err
+		}
+		cols = append(cols, qk)
+		ph = append(ph, placeholder(conn.Engine, i+1))
+		args = append(args, values[k])
+	}
+	stmt := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qTbl, strings.Join(cols, ", "), strings.Join(ph, ", "))
+	return m.execParam(conn, password, stmt, args...)
+}
+
+func (m *Manager) execParam(conn store.DBConnection, password, query string, args ...any) error {
+	handle, err := m.open(conn, password)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, err = handle.ExecContext(ctx, query, args...)
+	return err
+}

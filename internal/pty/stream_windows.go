@@ -1,0 +1,264 @@
+//go:build windows
+
+package pty
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/UserExistsError/conpty"
+	"golang.org/x/sys/windows"
+)
+
+const (
+	maxConPTYSessions = 16
+	minPTYCols        = 20
+	maxPTYCols        = 500
+	minPTYRows        = 5
+	maxPTYRows        = 200
+)
+
+func resolvePowerShellPath() string {
+	winDir, err := windows.GetSystemWindowsDirectory()
+	if err != nil || strings.TrimSpace(winDir) == "" {
+		if env := strings.TrimSpace(os.Getenv("SystemRoot")); env != "" {
+			winDir = env
+		} else {
+			winDir = `C:\Windows`
+		}
+	}
+	return filepath.Join(winDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+}
+
+func clampPTYDimensions(cols, rows int) (int, int) {
+	if cols <= 0 {
+		cols = 100
+	} else if cols < minPTYCols {
+		cols = minPTYCols
+	} else if cols > maxPTYCols {
+		cols = maxPTYCols
+	}
+	if rows <= 0 {
+		rows = 28
+	} else if rows < minPTYRows {
+		rows = minPTYRows
+	} else if rows > maxPTYRows {
+		rows = maxPTYRows
+	}
+	return cols, rows
+}
+
+type ptySession struct {
+	cpty      *conpty.ConPty
+	cancel    context.CancelFunc
+	waitDone  chan struct{}
+	closeOnce sync.Once
+	opMu      sync.RWMutex
+	closed    bool
+	closing   atomic.Bool
+}
+
+func (ps *ptySession) closeHandles() {
+	ps.closing.Store(true)
+	ps.closeOnce.Do(func() {
+		ps.opMu.Lock()
+		ps.closed = true
+		_ = ps.cpty.Close()
+		ps.opMu.Unlock()
+	})
+}
+
+func (ps *ptySession) closeExternal() {
+	ps.closing.Store(true)
+	ps.cancel()
+	<-ps.waitDone
+	ps.closeHandles()
+}
+
+func (ps *ptySession) write(p []byte) (int, error) {
+	if ps.closing.Load() {
+		return 0, fmt.Errorf("terminal session closed")
+	}
+	ps.opMu.Lock()
+	defer ps.opMu.Unlock()
+	if ps.closed {
+		return 0, fmt.Errorf("terminal session closed")
+	}
+	return ps.cpty.Write(p)
+}
+
+func (ps *ptySession) resize(cols, rows int) error {
+	if ps.closing.Load() {
+		return nil
+	}
+	ps.opMu.Lock()
+	defer ps.opMu.Unlock()
+	if ps.closed {
+		return nil
+	}
+	return ps.cpty.Resize(cols, rows)
+}
+
+// StreamManager owns live Windows ConPTY sessions bridged to xterm.js via Wails events.
+type StreamManager struct {
+	mu       sync.Mutex
+	sessions map[string]*ptySession
+}
+
+// NewStreamManager constructs a ConPTY session manager.
+func NewStreamManager() *StreamManager {
+	return &StreamManager{sessions: make(map[string]*ptySession)}
+}
+
+// Start opens a PowerShell ConPTY rooted at workDir with custom PATH/env and streams bytes via onData.
+func (s *StreamManager) Start(id, workDir string, env []string, cols, rows int, onData func(string), onExit func(uint32, error)) error {
+	if !conpty.IsConPtyAvailable() {
+		return conpty.ErrConPtyUnsupported
+	}
+	cols, rows = clampPTYDimensions(cols, rows)
+	dir := ""
+	if strings.TrimSpace(workDir) == "" {
+		dir, _ = os.Getwd()
+	} else {
+		var err error
+		dir, err = validateWorkDir(workDir)
+		if err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	_, replacing := s.sessions[id]
+	if !replacing && len(s.sessions) >= maxConPTYSessions {
+		s.mu.Unlock()
+		return fmt.Errorf("maximum active ConPTY sessions (%d) reached", maxConPTYSessions)
+	}
+	s.mu.Unlock()
+
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	psExe := resolvePowerShellPath()
+	cmdLine := psExe + " -NoLogo"
+	if strings.ContainsAny(psExe, " \t") {
+		cmdLine = `"` + psExe + `" -NoLogo`
+	}
+
+	cpty, err := conpty.Start(
+		cmdLine,
+		conpty.ConPtyDimensions(cols, rows),
+		conpty.ConPtyWorkDir(dir),
+		conpty.ConPtyEnv(env),
+	)
+	if err != nil {
+		return err
+	}
+
+	waitCtx, cancel := context.WithCancel(context.Background())
+	sess := &ptySession{
+		cpty:     cpty,
+		cancel:   cancel,
+		waitDone: make(chan struct{}),
+	}
+
+	s.mu.Lock()
+	old := s.sessions[id]
+	s.sessions[id] = sess
+	s.mu.Unlock()
+	if old != nil {
+		old.closeExternal()
+	}
+
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, rerr := cpty.Read(buf)
+			if n > 0 && onData != nil {
+				onData(string(buf[:n]))
+			}
+			if rerr != nil {
+				break
+			}
+		}
+	}()
+
+	go func() {
+		code, werr := cpty.Wait(waitCtx)
+		s.mu.Lock()
+		if s.sessions[id] == sess {
+			delete(s.sessions, id)
+		}
+		s.mu.Unlock()
+		sess.closeHandles()
+		close(sess.waitDone)
+		if onExit != nil {
+			onExit(code, werr)
+		}
+	}()
+	return nil
+}
+
+// Write forwards raw terminal input bytes into the active ConPTY.
+func (s *StreamManager) Write(id, data string) error {
+	s.mu.Lock()
+	sess := s.sessions[id]
+	s.mu.Unlock()
+	if sess == nil {
+		return fmt.Errorf("terminal session %q not active", id)
+	}
+	_, err := sess.write([]byte(data))
+	return err
+}
+
+// Resize updates ConPTY dimensions to match xterm.js FitAddon.
+func (s *StreamManager) Resize(id string, cols, rows int) error {
+	s.mu.Lock()
+	sess := s.sessions[id]
+	s.mu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	cols, rows = clampPTYDimensions(cols, rows)
+	return sess.resize(cols, rows)
+}
+
+// Close shuts down one ConPTY session.
+func (s *StreamManager) Close(id string) {
+	s.mu.Lock()
+	sess := s.sessions[id]
+	delete(s.sessions, id)
+	s.mu.Unlock()
+	if sess != nil {
+		sess.closeExternal()
+	}
+}
+
+// CloseAll terminates every open ConPTY session on shutdown.
+func (s *StreamManager) CloseAll() {
+	s.mu.Lock()
+	list := make([]*ptySession, 0, len(s.sessions))
+	for k, v := range s.sessions {
+		list = append(list, v)
+		delete(s.sessions, k)
+	}
+	s.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, sess := range list {
+		wg.Add(1)
+		go func(ps *ptySession) {
+			defer wg.Done()
+			ps.closeExternal()
+		}(sess)
+	}
+	wg.Wait()
+}

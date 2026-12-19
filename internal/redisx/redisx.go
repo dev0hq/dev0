@@ -1,0 +1,427 @@
+package redisx
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
+
+	"github.com/redis/go-redis/v9"
+)
+
+const (
+	maxRedisStringBytes = 64 << 10  // 64 KiB string value read cap
+	maxRedisPrettyBytes = 64 << 10  // skip JSON pretty-print above 64 KiB
+	maxRedisOutputBytes = 128 << 10 // 128 KiB formatted output cap
+	maxRedisScanItems   = 200       // max hash fields / set members loaded
+)
+
+// DialFunc opens a TCP stream (optionally via an in-process SSH tunnel).
+type DialFunc func(ctx context.Context, sshHostID, network, addr string) (net.Conn, error)
+
+// KeyInfo describes one Redis key returned by cursor-based SCAN.
+type KeyInfo struct {
+	Key   string `json:"key"`
+	Type  string `json:"type"`
+	TTLMs int64  `json:"ttlMs"`
+}
+
+// KeyDetail holds the typed value and TTL of a selected Redis key.
+type KeyDetail struct {
+	Key   string `json:"key"`
+	Type  string `json:"type"`
+	TTLMs int64  `json:"ttlMs"`
+	Value string `json:"value"`
+}
+
+// ScanResult holds one page of SCAN results (never uses blocking KEYS *).
+type ScanResult struct {
+	Keys   []KeyInfo `json:"keys"`
+	Cursor uint64    `json:"cursor"`
+}
+
+// Client wraps go-redis with optional SSH dialing and Safe Mode guards.
+type Client struct {
+	dial DialFunc
+}
+
+// NewClient constructs a Redis explorer service.
+func NewClient(dial DialFunc) *Client {
+	return &Client{dial: dial}
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	return h == "127.0.0.1" || h == "::1" || h == "localhost"
+}
+
+func resolveRedisTLS(conn store.DBConnection, host string) *tls.Config {
+	mode := strings.ToLower(strings.TrimSpace(conn.TLSMode))
+	if mode == "disable" {
+		return nil
+	}
+	if mode == "" && (conn.SSHHostID != "" || isLoopbackHost(host)) {
+		return nil
+	}
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		ServerName: host,
+	}
+	if mode == "require" {
+		cfg.InsecureSkipVerify = true
+	}
+	return cfg
+}
+
+func (c *Client) open(conn store.DBConnection, password string) (*redis.Client, error) {
+	port := conn.Port
+	if port <= 0 {
+		port = 6379
+	}
+	host := conn.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	dbIndex := 0
+	if rawDB := strings.TrimSpace(conn.DatabaseName); rawDB != "" {
+		parsed, err := strconv.Atoi(rawDB)
+		if err != nil || parsed < 0 {
+			return nil, fmt.Errorf("invalid Redis database index %q (must be a non-negative integer)", conn.DatabaseName)
+		}
+		dbIndex = parsed
+	}
+	opts := &redis.Options{
+		Addr:         net.JoinHostPort(host, strconv.Itoa(port)),
+		Password:     password,
+		DB:           dbIndex,
+		PoolSize:     2,
+		DialTimeout:  6 * time.Second,
+		ReadTimeout:  6 * time.Second,
+		WriteTimeout: 6 * time.Second,
+		TLSConfig:    resolveRedisTLS(conn, host),
+	}
+	if conn.SSHHostID != "" && c.dial != nil {
+		opts.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return c.dial(ctx, conn.SSHHostID, network, addr)
+		}
+	}
+	return redis.NewClient(opts), nil
+}
+
+var safeModeBlockedCommands = map[string]bool{
+	"EVAL":         true,
+	"EVALSHA":      true,
+	"FUNCTION":     true,
+	"FCALL":        true,
+	"SCRIPT":       true,
+	"MODULE":       true,
+	"CONFIG":       true,
+	"SLAVEOF":      true,
+	"REPLICAOF":    true,
+	"ACL":          true,
+	"SWAPDB":       true,
+	"RESTORE":      true,
+	"MIGRATE":      true,
+	"SAVE":         true,
+	"BGSAVE":       true,
+	"BGREWRITEAOF": true,
+	"CLIENT":       true,
+	"CLUSTER":      true,
+	"FAILOVER":     true,
+	"MONITOR":      true,
+	"KEYS":         true,
+	"DEBUG":        true,
+	"SHUTDOWN":     true,
+	"FLUSHDB":      true,
+	"FLUSHALL":     true,
+}
+
+var readOnlyAllowedCommands = map[string]bool{
+	"GET":           true,
+	"MGET":          true,
+	"EXISTS":        true,
+	"TYPE":          true,
+	"TTL":           true,
+	"PTTL":          true,
+	"STRLEN":        true,
+	"GETRANGE":      true,
+	"SUBSTR":        true,
+	"HGET":          true,
+	"HMGET":         true,
+	"HGETALL":       true,
+	"HKEYS":         true,
+	"HVALS":         true,
+	"HLEN":          true,
+	"HEXISTS":       true,
+	"HSTRLEN":       true,
+	"LLEN":          true,
+	"LRANGE":        true,
+	"LINDEX":        true,
+	"SCARD":         true,
+	"SMEMBERS":      true,
+	"SISMEMBER":     true,
+	"SMISMEMBER":    true,
+	"ZCARD":         true,
+	"ZRANGE":        true,
+	"ZREVRANGE":     true,
+	"ZRANGEBYSCORE": true,
+	"ZSCORE":        true,
+	"ZCOUNT":        true,
+	"ZRANK":         true,
+	"ZREVRANK":      true,
+	"SCAN":          true,
+	"HSCAN":         true,
+	"SSCAN":         true,
+	"ZSCAN":         true,
+	"DBSIZE":        true,
+	"INFO":          true,
+	"PING":          true,
+	"TIME":          true,
+	"OBJECT":        true,
+	"ECHO":          true,
+	"COMMAND":       true,
+	"PFCOUNT":       true,
+	"GEOPOS":        true,
+	"GEODIST":       true,
+	"XLEN":          true,
+	"XRANGE":        true,
+	"XREVRANGE":     true,
+}
+
+// ValidateCommand blocks destructive Redis commands under Safe Mode and enforces a strict allowlist when read-only.
+func ValidateCommand(commandLine string, readOnly, safeMode bool) error {
+	parts := strings.Fields(strings.TrimSpace(commandLine))
+	if len(parts) == 0 {
+		return fmt.Errorf("command is empty")
+	}
+	op := strings.ToUpper(parts[0])
+	if safeMode && safeModeBlockedCommands[op] {
+		return fmt.Errorf("blocked by Safe Mode: %s is disabled (use SCAN instead of KEYS)", op)
+	}
+	if readOnly && !readOnlyAllowedCommands[op] {
+		return fmt.Errorf("blocked by read-only lock: %s is not in the read-only command allowlist", op)
+	}
+	return nil
+}
+
+// Scan lists keys matching pattern using non-blocking cursor SCAN.
+func (c *Client) Scan(conn store.DBConnection, password, pattern string, cursor uint64, count int64) (ScanResult, error) {
+	if pattern == "" {
+		pattern = "*"
+	}
+	if count <= 0 || count > 500 {
+		count = 100
+	}
+	rc, err := c.open(conn, password)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	defer func() { _ = rc.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	keys, next, err := rc.Scan(ctx, cursor, pattern, count).Result()
+	if err != nil {
+		return ScanResult{}, err
+	}
+	pipe := rc.Pipeline()
+	typeCmds := make([]*redis.StatusCmd, len(keys))
+	ttlCmds := make([]*redis.DurationCmd, len(keys))
+	for i, k := range keys {
+		typeCmds[i] = pipe.Type(ctx, k)
+		ttlCmds[i] = pipe.PTTL(ctx, k)
+	}
+	if len(keys) > 0 {
+		_, _ = pipe.Exec(ctx)
+	}
+	out := make([]KeyInfo, 0, len(keys))
+	for i, k := range keys {
+		typ, _ := typeCmds[i].Result()
+		ttl, _ := ttlCmds[i].Result()
+		out = append(out, KeyInfo{Key: k, Type: typ, TTLMs: ttl.Milliseconds()})
+	}
+	return ScanResult{Keys: out, Cursor: next}, nil
+}
+
+func truncateRedisText(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	return s[:maxBytes] + "\n... [truncated]"
+}
+
+func formatRedisJSON(v any, truncatedNote string) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		out := truncateRedisText(fmt.Sprint(v), maxRedisOutputBytes)
+		if truncatedNote != "" {
+			return out + truncatedNote
+		}
+		return out
+	}
+	var out string
+	if len(raw) <= maxRedisPrettyBytes {
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, raw, "", "  ") == nil {
+			out = pretty.String()
+		} else {
+			out = string(raw)
+		}
+	} else {
+		out = string(raw)
+	}
+	out = truncateRedisText(out, maxRedisOutputBytes)
+	if truncatedNote != "" && !strings.HasSuffix(out, "... [truncated]") {
+		out += truncatedNote
+	}
+	return out
+}
+
+// GetKey inspects any Redis string, hash, list, set, or zset value cleanly formatted as JSON/text.
+func (c *Client) GetKey(conn store.DBConnection, password, key string) (KeyDetail, error) {
+	rc, err := c.open(conn, password)
+	if err != nil {
+		return KeyDetail{}, err
+	}
+	defer func() { _ = rc.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	typ, err := rc.Type(ctx, key).Result()
+	if err != nil {
+		return KeyDetail{}, err
+	}
+	ttl, _ := rc.PTTL(ctx, key).Result()
+	var val string
+	switch typ {
+	case "string":
+		strLen, err := rc.StrLen(ctx, key).Result()
+		if err != nil {
+			return KeyDetail{}, err
+		}
+		s, err := rc.GetRange(ctx, key, 0, maxRedisStringBytes-1).Result()
+		if err != nil {
+			return KeyDetail{}, err
+		}
+		if strLen > maxRedisStringBytes {
+			val = fmt.Sprintf("%s\n... [truncated: %d bytes total]", s, strLen)
+		} else if len(s) <= maxRedisPrettyBytes && json.Valid([]byte(s)) {
+			var pretty bytes.Buffer
+			if json.Indent(&pretty, []byte(s), "", "  ") == nil {
+				val = truncateRedisText(pretty.String(), maxRedisOutputBytes)
+			} else {
+				val = s
+			}
+		} else {
+			val = truncateRedisText(s, maxRedisOutputBytes)
+		}
+	case "hash":
+		var (
+			cur       uint64
+			truncated bool
+		)
+		m := make(map[string]string)
+		for {
+			fields, next, err := rc.HScan(ctx, key, cur, "*", 100).Result()
+			if err != nil {
+				return KeyDetail{}, err
+			}
+			for i := 0; i+1 < len(fields); i += 2 {
+				if len(m) >= maxRedisScanItems {
+					truncated = true
+					break
+				}
+				m[fields[i]] = fields[i+1]
+			}
+			if truncated || next == 0 {
+				if next != 0 {
+					truncated = true
+				}
+				break
+			}
+			cur = next
+		}
+		note := ""
+		if truncated {
+			note = fmt.Sprintf("\n... [truncated: showing first %d fields]", maxRedisScanItems)
+		}
+		val = formatRedisJSON(m, note)
+	case "list":
+		l, err := rc.LRange(ctx, key, 0, maxRedisScanItems-1).Result()
+		if err != nil {
+			return KeyDetail{}, err
+		}
+		val = formatRedisJSON(l, "")
+	case "set":
+		var (
+			cur       uint64
+			truncated bool
+		)
+		members := make([]string, 0)
+		for {
+			batch, next, err := rc.SScan(ctx, key, cur, "*", 100).Result()
+			if err != nil {
+				return KeyDetail{}, err
+			}
+			for _, member := range batch {
+				if len(members) >= maxRedisScanItems {
+					truncated = true
+					break
+				}
+				members = append(members, member)
+			}
+			if truncated || next == 0 {
+				if next != 0 {
+					truncated = true
+				}
+				break
+			}
+			cur = next
+		}
+		note := ""
+		if truncated {
+			note = fmt.Sprintf("\n... [truncated: showing first %d members]", maxRedisScanItems)
+		}
+		val = formatRedisJSON(members, note)
+	case "zset":
+		z, err := rc.ZRangeWithScores(ctx, key, 0, maxRedisScanItems-1).Result()
+		if err != nil {
+			return KeyDetail{}, err
+		}
+		val = formatRedisJSON(z, "")
+	default:
+		val = fmt.Sprintf("(%s)", typ)
+	}
+	return KeyDetail{Key: key, Type: typ, TTLMs: ttl.Milliseconds(), Value: val}, nil
+}
+
+// Exec runs a safe-mode validated Redis command line.
+func (c *Client) Exec(conn store.DBConnection, password, commandLine string, safeMode bool) (string, error) {
+	if err := ValidateCommand(commandLine, conn.ReadOnly, safeMode); err != nil {
+		return "", err
+	}
+	parts := strings.Fields(commandLine)
+	args := make([]any, len(parts))
+	for i, p := range parts {
+		args[i] = p
+	}
+	rc, err := c.open(conn, password)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rc.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	res, err := rc.Do(ctx, args...).Result()
+	if err != nil {
+		return "", err
+	}
+	return formatRedisJSON(res, ""), nil
+}

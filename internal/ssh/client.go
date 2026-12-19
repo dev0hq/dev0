@@ -1,0 +1,277 @@
+package ssh
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/winproc"
+
+	xssh "golang.org/x/crypto/ssh"
+)
+
+func readBoundedSSHKey(keyPath string) ([]byte, error) {
+	f, err := os.Open(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("SSH key path %s is not a regular file", keyPath)
+	}
+	if info.Size() > maxSSHKeyBytes {
+		return nil, fmt.Errorf("SSH key file %s exceeds %d KiB limit", keyPath, maxSSHKeyBytes>>10)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSSHKeyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxSSHKeyBytes {
+		return nil, fmt.Errorf("SSH key file %s exceeds %d KiB limit", keyPath, maxSSHKeyBytes>>10)
+	}
+	return raw, nil
+}
+
+func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) (*xssh.ClientConfig, error) {
+	var auths []xssh.AuthMethod
+	switch strings.ToLower(h.AuthType) {
+	case "password":
+		auths = append(auths, xssh.Password(secret))
+	case "key":
+		keyPath := h.KeyPath
+		if keyPath == "" {
+			home, _ := os.UserHomeDir()
+			keyPath = filepath.Join(home, ".ssh", "id_ed25519")
+		}
+		raw, err := readBoundedSSHKey(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("read SSH key %s: %w", keyPath, err)
+		}
+		var signer xssh.Signer
+		if secret != "" {
+			signer, err = xssh.ParsePrivateKeyWithPassphrase(raw, []byte(secret))
+		} else {
+			signer, err = xssh.ParsePrivateKey(raw)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parse SSH key: %w", err)
+		}
+		auths = append(auths, xssh.PublicKeys(signer))
+	default:
+		if secret != "" {
+			auths = append(auths, xssh.Password(secret))
+		}
+	}
+	if len(auths) == 0 {
+		return nil, errors.New("no SSH auth method configured")
+	}
+	return &xssh.ClientConfig{
+		User:            h.Username,
+		Auth:            auths,
+		HostKeyCallback: cb,
+		Timeout:         12 * time.Second,
+	}, nil
+}
+
+// Connect returns an existing healthy SSH client or dials a new one (supporting jump hosts).
+func (m *Manager) Connect(hostID string) (*xssh.Client, error) {
+	return m.connect(hostID, make(map[string]bool))
+}
+
+func (m *Manager) connect(hostID string, visited map[string]bool) (*xssh.Client, error) {
+	if visited[hostID] {
+		return nil, fmt.Errorf("SSH jump host cycle detected at %q", hostID)
+	}
+	m.mu.RLock()
+	existing := m.clients[hostID]
+	m.mu.RUnlock()
+	if existing != nil {
+		return existing.client, nil
+	}
+	visited[hostID] = true
+	defer delete(visited, hostID)
+
+	h, secret, err := m.lookup(hostID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := buildClientConfig(h, secret, m.hostKeyCallback())
+	if err != nil {
+		return nil, err
+	}
+	addr := net.JoinHostPort(h.Host, strconv.Itoa(h.Port))
+	var client *xssh.Client
+	if h.JumpHostID != "" {
+		jumpClient, err := m.connect(h.JumpHostID, visited)
+		if err != nil {
+			return nil, fmt.Errorf("connect jump host %s: %w", h.JumpHostID, err)
+		}
+		conn, err := jumpClient.Dial("tcp", addr)
+		if err != nil {
+			return nil, fmt.Errorf("dial through jump host to %s: %w", addr, err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+		ncc, chans, reqs, err := xssh.NewClientConn(conn, addr, cfg)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		_ = conn.SetDeadline(time.Time{})
+		client = xssh.NewClient(ncc, chans, reqs)
+	} else {
+		client, err = xssh.Dial("tcp", addr, cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	if winner := m.clients[hostID]; winner != nil {
+		m.mu.Unlock()
+		_ = client.Close()
+		return winner.client, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	entry := &clientEntry{client: client, cancel: cancel}
+	m.clients[hostID] = entry
+	m.mu.Unlock()
+	go m.runKeepalive(ctx, hostID, entry)
+	return client, nil
+}
+
+func (m *Manager) runKeepalive(ctx context.Context, hostID string, entry *clientEntry) {
+	ticker := time.NewTicker(keepaliveInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := entry.client.SendRequest("keepalive@openssh.com", true, nil)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					m.evictClient(hostID, entry)
+					return
+				}
+			case <-ctx.Done():
+				return
+			case <-time.After(keepaliveTimeout):
+				m.evictClient(hostID, entry)
+				return
+			}
+		}
+	}
+}
+
+func (m *Manager) evictClient(hostID string, entry *clientEntry) {
+	m.mu.Lock()
+	if m.clients[hostID] != entry {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.clients, hostID)
+	m.mu.Unlock()
+	entry.cancel()
+	_ = entry.client.Close()
+}
+
+// Dial opens a TCP connection through an active (or newly established) SSH client.
+func (m *Manager) Dial(ctx context.Context, hostID, network, addr string) (net.Conn, error) {
+	client, err := m.Connect(hostID)
+	if err != nil {
+		return nil, err
+	}
+	type res struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan res)
+	go func() {
+		c, e := client.Dial(network, addr)
+		select {
+		case ch <- res{c, e}:
+		case <-ctx.Done():
+			if c != nil {
+				_ = c.Close()
+			}
+		}
+	}()
+	select {
+	case r := <-ch:
+		return r.c, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// RunCommand executes a shell command or deploy snippet over SSH with secret redaction.
+func (m *Manager) RunCommand(hostID, command string) (CommandResult, error) {
+	client, err := m.Connect(hostID)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return CommandResult{}, err
+	}
+	defer func() { _ = session.Close() }()
+
+	buf := winproc.NewCappedBuffer(maxCommandOutputBytes)
+	session.Stdout = buf
+	session.Stderr = buf
+
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = session.Close()
+		case <-done:
+		}
+	}()
+
+	start := time.Now()
+	runErr := session.Run(command)
+	code := 0
+	if runErr != nil {
+		var exitErr *xssh.ExitError
+		if errors.As(runErr, &exitErr) {
+			code = exitErr.ExitStatus()
+		} else {
+			code = -1
+		}
+	}
+	output := buf.String()
+	if buf.Truncated() {
+		output += "\n... [output truncated at 512 KiB]"
+	}
+	res := CommandResult{
+		HostID:     hostID,
+		Command:    store.Redact(command),
+		Output:     store.Redact(output),
+		ExitCode:   code,
+		DurationMs: time.Since(start).Milliseconds(),
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return res, fmt.Errorf("SSH command timed out after %s", commandTimeout)
+	}
+	return res, nil
+}

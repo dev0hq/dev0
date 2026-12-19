@@ -1,0 +1,510 @@
+export type ThemeMode = 'system' | 'dark' | 'light';
+export type Density = 'compact' | 'comfortable';
+
+export interface EditorConfig {
+  id: string;
+  name: string;
+  path: string;
+  args?: string[];
+}
+
+export interface EditorInfo {
+  id: string;
+  name: string;
+  path: string;
+  args: string[];
+  source: 'detected' | 'custom' | string;
+  found: boolean;
+}
+
+export interface PHPVersion {
+  version: string;
+  dir: string;
+  phpExe: string;
+  cgiExe: string;
+  iniPath: string;
+  source: string;
+  port: number;
+}
+
+export interface PHPExtension {
+  name: string;
+  enabled: boolean;
+  lineKind: string;
+  present: boolean;
+}
+
+export interface PHPIniSettings {
+  iniPath: string;
+  extensions: PHPExtension[];
+  directives: Record<string, string>;
+}
+
+export interface PHPIniPatch {
+  extensions: Record<string, boolean>;
+  directives: Record<string, string>;
+}
+
+export interface PortOwner {
+  port: number;
+  pid: number;
+  processName: string;
+  isSelf: boolean;
+}
+
+export interface QuickAppRequest {
+  name: string;
+  template: string;
+  wwwRoot?: string;
+  tld?: string;
+  phpVersion?: string;
+  editor?: string;
+  createDb?: boolean;
+  dbName?: string;
+  enableTls?: boolean;
+  dbEngine?: string;
+}
+
+export interface QuickAppResult {
+  name: string;
+  dir: string;
+  domain: string;
+  dbName?: string;
+  notes?: string;
+}
+
+export interface ImportResult {
+  filePath: string;
+  statements: number;
+  durationMs: number;
+}
+
+export interface DetectedStack {
+  kind: string;
+  rootDir: string;
+  wwwRoots: string[];
+  services: Record<string, string>;
+  phpVersions: string[];
+  siteCount: number;
+}
+
+export interface StackProfile {
+  name: string;
+  activePhp?: string;
+  defaultEditor?: string;
+  enabledServices?: string[];
+}
+
+export interface ReleaseAsset {
+  serviceId: string;
+  version: string;
+  url: string;
+  sha256: string;
+  pageUrl: string;
+}
+
+export interface MailpitMessageSummary {
+  id: string;
+  from: string;
+  to: string;
+  subject: string;
+  snippet: string;
+  read: boolean;
+  created: string;
+  size: number;
+}
+
+export interface MailpitMessageDetail {
+  id: string;
+  from: string;
+  to: string;
+  subject: string;
+  created: string;
+  text: string;
+  html: string;
+}
+
+export interface DoctorCheck {
+  id: string;
+  title: string;
+  status: 'ok' | 'warn' | 'err' | string;
+  summary: string;
+  detail?: string;
+}
+
+export interface DoctorReport {
+  checks: DoctorCheck[];
+  logsBytes: number;
+  backupsBytes: number;
+}
+
+export interface Config {
+  theme: ThemeMode;
+  accentOverride?: string;
+  density: Density;
+  fontSize: number;
+  wwwRoots: string[];
+  tld: string;
+  bindAddress: string;
+  runtimeDir: string;
+  backupDir: string;
+  backupRetention: number;
+  backupSchedule?: 'off' | 'hourly' | 'daily' | string;
+  activePhp?: string;
+  defaultEditor?: string;
+  customEditors?: EditorConfig[];
+  profiles?: StackProfile[];
+  launchAtStartup: boolean;
+  startMinimized: boolean;
+  autoStartServices: boolean;
+  autoStartTray: boolean;
+  minimizeToTray: boolean;
+  safeModeDefault: boolean;
+  enabledModules: string[];
+  keybindings: Record<string, string>;
+  hooks: Record<string, string>;
+}
+
+export interface Paths {
+  baseDir: string;
+  configFile: string;
+  database: string;
+  servicesDir: string;
+  logsDir: string;
+  runtimesDir: string;
+  backupsDir: string;
+  certsDir: string;
+}
+
+export interface DetectedBinary {
+  serviceId: string;
+  source: string;
+  path: string;
+  version: string;
+}
+
+export interface ServiceStatus {
+  id: string;
+  name: string;
+  category: string;
+  version: string;
+  source: string;
+  binaryPath: string;
+  ports: number[];
+  activePort: number;
+  status: 'running' | 'stopped' | 'conflict' | 'missing' | 'error';
+  pid: number;
+  startedAt?: string;
+  lastError?: string;
+  builtIn: boolean;
+  enabled: boolean;
+  healthProbe?: string;
+  downloadUrl?: string;
+  candidates: DetectedBinary[];
+}
+
+export interface WatcherSpec {
+  name: string;
+  command: string;
+  workDir?: string;
+  autoStart?: boolean;
+}
+
+export interface ProjectManifest {
+  name?: string;
+  domain?: string;
+  runtime?: string;
+  phpVersion?: string;
+  editor?: string;
+  proxyPort?: number;
+  docRoot?: string;
+  services?: string[];
+  watchers?: WatcherSpec[];
+  logFiles?: string[];
+  env?: Record<string, string>;
+}
+
+export interface GitStatus {
+  isRepo: boolean;
+  branch: string;
+  dirty: number;
+  ahead: number;
+  behind: number;
+  remote: string;
+  summary: string;
+}
+
+export interface Site {
+  id: string;
+  name: string;
+  domain: string;
+  path: string;
+  docRoot: string;
+  runtime: string;
+  proxyPort: number;
+  tlsEnabled: boolean;
+  hasEnv: boolean;
+  git: GitStatus;
+  manifest?: ProjectManifest | null;
+}
+
+export interface WatcherStatus {
+  id: string;
+  site: string;
+  name: string;
+  command: string;
+  workDir: string;
+  status: string;
+  pid: number;
+  lastError?: string;
+}
+
+export interface ShareTunnelInfo {
+  site: string;
+  provider: string;
+  localUrl: string;
+  publicUrl: string;
+  pid: number;
+  startedAt: string;
+  status: string;
+  lastError?: string;
+}
+
+export interface LogEntry {
+  id: number;
+  ts: string;
+  source: string;
+  level: string;
+  message: string;
+  raw: string;
+  details?: string;
+}
+
+export interface SSHHost {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: string;
+  keyPath: string;
+  secretRef: string;
+  jumpHostId: string;
+  env: 'local' | 'staging' | 'production' | string;
+  folder: string;
+  createdAt?: string;
+}
+
+export interface SSHCommandResult {
+  hostId: string;
+  command: string;
+  output: string;
+  exitCode: number;
+  durationMs: number;
+}
+
+export interface SSHTunnelStatus {
+  id: string;
+  hostId: string;
+  localAddr: string;
+  remoteAddr: string;
+  active: boolean;
+  startedAt: string;
+}
+
+export interface SFTPEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  mode: string;
+  modTime: string;
+}
+
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+  category: string;
+  envGuard: string;
+  createdAt?: string;
+}
+
+export interface DBConnection {
+  id: string;
+  label: string;
+  engine: 'mysql' | 'postgres' | 'sqlite' | 'redis' | string;
+  host: string;
+  port: number;
+  username: string;
+  databaseName: string;
+  filePath: string;
+  secretRef: string;
+  sshHostId: string;
+  env: string;
+  readOnly: boolean;
+  tlsMode?: string;
+  createdAt?: string;
+}
+
+export interface ColumnInfo {
+  name: string;
+  type: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  default?: string;
+}
+
+export interface QueryResult {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  affectedRows: number;
+  durationMs: number;
+  executedSql: string;
+}
+
+export interface SchemaDiff {
+  missingInTarget: string[];
+  missingInSource: string[];
+  columnDiffs: string[];
+  patchPreview: string;
+}
+
+export interface BackupInfo {
+  name: string;
+  path: string;
+  size: number;
+  createdAt: string;
+}
+
+export interface RedisKeyInfo {
+  key: string;
+  type: string;
+  ttlMs: number;
+}
+
+export interface RedisScanResult {
+  keys: RedisKeyInfo[];
+  cursor: number;
+}
+
+export interface RedisKeyDetail {
+  key: string;
+  type: string;
+  ttlMs: number;
+  value: string;
+}
+
+export interface GitAccount {
+  id: string;
+  provider: 'github' | 'gitlab' | string;
+  label: string;
+  baseUrl: string;
+  secretRef?: string;
+  enabled: boolean;
+  createdAt?: string;
+}
+
+export interface PullRequest {
+  id: string;
+  number: number;
+  title: string;
+  repo: string;
+  author: string;
+  state: string;
+  draft: boolean;
+  headBranch: string;
+  baseBranch: string;
+  ciStatus: string;
+  webUrl: string;
+  updatedAt: string;
+  accountId: string;
+  provider: string;
+  scope: string;
+}
+
+export interface DiffFile {
+  path: string;
+  patch: string;
+}
+
+export interface ExecResult {
+  command: string;
+  workDir: string;
+  output: string;
+  exitCode: number;
+  durationMs: number;
+}
+
+export interface VhostSyncResult {
+  nginxDir: string;
+  apacheFile: string;
+  sitesCount: number;
+  validated: boolean;
+  reloaded: boolean;
+  testOutput?: string;
+}
+
+export interface ForeignKeyEdge {
+  fromTable: string;
+  fromColumn: string;
+  toTable: string;
+  toColumn: string;
+}
+
+export interface ERTable {
+  name: string;
+  columns: ColumnInfo[];
+}
+
+export interface ERDiagram {
+  tables: ERTable[];
+  edges: ForeignKeyEdge[];
+  mermaid: string;
+}
+
+export interface HTTPRequestSpec {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface HTTPResponseSpec {
+  status: number;
+  statusText: string;
+  durationMs: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface WebhookEvent {
+  id: string;
+  time: string;
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface WebhookSnapshot {
+  running: boolean;
+  port: number;
+  events: WebhookEvent[];
+}
+
+export interface BootstrapPayload {
+  version: string;
+  platform: string;
+  goVersion: string;
+  paths: Paths;
+  config: Config;
+  services: ServiceStatus[];
+  sites: Site[];
+  watchers: WatcherStatus[];
+  shareTunnels: ShareTunnelInfo[];
+  mailpitUnread: number;
+  lastView: string;
+  logs: LogEntry[];
+}

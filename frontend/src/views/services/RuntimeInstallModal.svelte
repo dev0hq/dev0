@@ -1,0 +1,77 @@
+<script lang="ts">
+  import { backend } from '../../lib/backend';
+  import type { ServiceStatus } from '../../lib/types';
+
+  interface Props {
+    service: ServiceStatus | null;
+    installURL: string;
+    installSHA: string;
+    installPage: string;
+    installBusy: boolean;
+    urlValid: boolean;
+    shaValid: boolean;
+    onURLChange: (v: string) => void;
+    onSHAChange: (v: string) => void;
+    onResolveLatest: () => void;
+    onInstall: () => void;
+    onClose: () => void;
+  }
+
+  let {
+    service,
+    installURL,
+    installSHA,
+    installPage,
+    installBusy,
+    urlValid,
+    shaValid,
+    onURLChange,
+    onSHAChange,
+    onResolveLatest,
+    onInstall,
+    onClose,
+  }: Props = $props();
+</script>
+
+{#if service}
+  <div class="inst-veil" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div class="inst-modal" role="dialog" aria-modal="true" aria-label="Install {service.name}">
+      <h3>Install {service.name}</h3>
+      <p class="muted" style="margin:0;font-size:13px;">Downloads an HTTPS Windows .zip archive into your managed runtimes folder with zip-slip protection and required SHA-256 verification.</p>
+      <div class="actions">
+        <button class="btn btn-sm" type="button" disabled={installBusy} onclick={onResolveLatest}>Fetch latest release</button>
+        {#if installPage}
+          <button class="btn btn-sm" type="button" onclick={() => backend.openURL(installPage)}>Official page</button>
+        {/if}
+      </div>
+      <label class="dir-field">
+        <span class="mono muted">HTTPS zip URL</span>
+        <input type="text" placeholder="https://..." value={installURL} oninput={(e) => onURLChange((e.currentTarget as HTMLInputElement).value)} />
+      </label>
+      <label class="dir-field">
+        <span class="mono muted">Expected SHA-256 (required)</span>
+        <input type="text" placeholder="64-char hex checksum" value={installSHA} oninput={(e) => onSHAChange((e.currentTarget as HTMLInputElement).value)} />
+      </label>
+      {#if !urlValid}
+        <div class="err-hint">Enter a valid https:// archive URL.</div>
+      {:else if !shaValid}
+        <div class="err-hint">Enter a valid 64-character hex SHA-256 checksum to enable install.</div>
+      {/if}
+      <div class="actions" style="justify-content:flex-end;">
+        <button class="btn" type="button" onclick={onClose}>Cancel</button>
+        <button class="btn btn-primary" type="button" disabled={installBusy || !urlValid || !shaValid} onclick={onInstall}>
+          {installBusy ? 'Installing…' : 'Download & extract'}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .inst-veil { position: fixed; inset: 0; z-index: 80; background: var(--overlay); display: grid; place-items: center; }
+  .inst-modal { width: min(520px, 92vw); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow-lg); }
+  .inst-modal h3 { margin: 0; font-size: 16px; }
+  .dir-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+  .dir-field input { height: 30px; padding: 0 8px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--bg-deep); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
+  .err-hint { font-size: 12px; color: var(--red); margin-top: 2px; }
+</style>

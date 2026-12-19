@@ -1,0 +1,345 @@
+package db
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+// FindDumpTool locates mysqldump or pg_dump near known runtime binaries or on PATH.
+func FindDumpTool(engine string, extraBinDirs []string) (string, error) {
+	var names []string
+	switch strings.ToLower(engine) {
+	case "mysql":
+		names = []string{"mysqldump.exe", "mysqldump", "mariadb-dump.exe"}
+	case "postgres":
+		names = []string{"pg_dump.exe", "pg_dump"}
+	default:
+		return "", fmt.Errorf("dump tool not used for engine %q", engine)
+	}
+
+	for _, dir := range extraBinDirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		for _, name := range names {
+			cand := filepath.Join(dir, name)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				return cand, nil
+			}
+		}
+	}
+	for _, pat := range []string{
+		`C:\laragon\bin\mysql\*\bin\mysqldump.exe`,
+		`D:\laragon\bin\mysql\*\bin\mysqldump.exe`,
+		`C:\xampp\mysql\bin\mysqldump.exe`,
+		`C:\Program Files\PostgreSQL\*\bin\pg_dump.exe`,
+	} {
+		if (strings.EqualFold(engine, "mysql") && strings.Contains(pat, "mysql")) ||
+			(strings.EqualFold(engine, "postgres") && strings.Contains(pat, "pg_dump")) {
+			if matches, err := filepath.Glob(pat); err == nil && len(matches) > 0 {
+				return matches[len(matches)-1], nil
+			}
+		}
+	}
+	for _, name := range names {
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%s binary not found (checked service folders, Laragon, XAMPP, Program Files, PATH)", names[0])
+}
+
+func validateDumpArg(field, val string, isPostgresDB bool) error {
+	if val == "" {
+		return nil
+	}
+	if strings.HasPrefix(val, "-") {
+		return fmt.Errorf("invalid %s: must not start with '-'", field)
+	}
+	for _, r := range val {
+		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return fmt.Errorf("invalid %s: contains whitespace or control characters", field)
+		}
+	}
+	if isPostgresDB && (strings.Contains(val, "=") || strings.Contains(val, "://")) {
+		return fmt.Errorf("invalid %s: must be a database name, not a connection string", field)
+	}
+	return nil
+}
+
+func minimalDumpEnv(extra ...string) []string {
+	allow := []string{"SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "HOME", "USERPROFILE"}
+	env := make([]string, 0, len(allow)+len(extra))
+	for _, key := range allow {
+		if v, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+v)
+		}
+	}
+	return append(env, extra...)
+}
+
+func writeSecretTempFile(pattern, content string) (string, error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", err
+	}
+	path := f.Name()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+func escapeMySQLOptionValue(s string) (string, error) {
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", fmt.Errorf("password contains invalid control characters")
+	}
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+	return `"` + r.Replace(s) + `"`, nil
+}
+
+func escapePGPassField(s string) (string, error) {
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", fmt.Errorf("pgpass field contains invalid control characters")
+	}
+	r := strings.NewReplacer(`\`, `\\`, `:`, `\:`)
+	return r.Replace(s), nil
+}
+
+// DumpDatabase writes a .sql backup using mysqldump or pg_dump (supports SQLite via SnapshotSQLite).
+func DumpDatabase(conn store.DBConnection, password, backupDir string, extraBinDirs []string) (BackupInfo, error) {
+	if strings.EqualFold(conn.Engine, "sqlite") {
+		return SnapshotSQLite(conn, backupDir)
+	}
+	if strings.TrimSpace(conn.SSHHostID) != "" {
+		return BackupInfo{}, fmt.Errorf("SSH-tunneled database dump is not supported yet; refusing direct unencrypted connection")
+	}
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return BackupInfo{}, fmt.Errorf("create backup dir: %w", err)
+	}
+	tool, err := FindDumpTool(conn.Engine, extraBinDirs)
+	if err != nil {
+		return BackupInfo{}, err
+	}
+
+	safeLabel := sanitizeBackupName(conn.Label)
+	stamp := time.Now().Format("20060102-150405")
+	outPath := filepath.Join(backupDir, fmt.Sprintf("%s-%s-%s.sql", safeLabel, strings.ToLower(conn.Engine), stamp))
+
+	host := conn.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if err := validateDumpArg("host", host, false); err != nil {
+		return BackupInfo{}, err
+	}
+	if err := validateDumpArg("username", conn.Username, false); err != nil {
+		return BackupInfo{}, err
+	}
+	isPG := strings.EqualFold(conn.Engine, "postgres")
+	if err := validateDumpArg("databaseName", conn.DatabaseName, isPG); err != nil {
+		return BackupInfo{}, err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	var (
+		cmd        *exec.Cmd
+		secretFile string
+	)
+	defer func() {
+		if secretFile != "" {
+			_ = os.Remove(secretFile)
+		}
+	}()
+
+	switch strings.ToLower(conn.Engine) {
+	case "mysql":
+		if conn.DatabaseName == "" {
+			return BackupInfo{}, fmt.Errorf("MySQL dump requires an explicit databaseName (refusing implicit --all-databases)")
+		}
+		port := conn.Port
+		if port <= 0 {
+			port = 3306
+		}
+		var args []string
+		if password != "" {
+			escaped, err := escapeMySQLOptionValue(password)
+			if err != nil {
+				return BackupInfo{}, err
+			}
+			secretFile, err = writeSecretTempFile("dev0-my-*.cnf", "[client]\npassword="+escaped+"\n")
+			if err != nil {
+				return BackupInfo{}, fmt.Errorf("create MySQL credential file: %w", err)
+			}
+			args = append(args, "--defaults-extra-file="+secretFile)
+		}
+		args = append(args,
+			"--host="+host,
+			"--port="+strconv.Itoa(port),
+			"--single-transaction",
+			"--routines",
+			"--triggers",
+		)
+		if conn.Username != "" {
+			args = append(args, "--user="+conn.Username)
+		}
+		args = append(args, "--", conn.DatabaseName)
+		cmd = exec.CommandContext(ctx, tool, args...)
+		cmd.Env = minimalDumpEnv()
+	case "postgres":
+		port := conn.Port
+		if port <= 0 {
+			port = 5432
+		}
+		args := []string{
+			"-h", host,
+			"-p", strconv.Itoa(port),
+			"--no-owner",
+			"--no-privileges",
+		}
+		if conn.Username != "" {
+			args = append(args, "-U", conn.Username)
+		}
+		if conn.DatabaseName != "" {
+			args = append(args, "--", conn.DatabaseName)
+		}
+		var extraEnv []string
+		if password != "" {
+			eHost, err := escapePGPassField(host)
+			if err != nil {
+				return BackupInfo{}, err
+			}
+			eDB := "*"
+			if conn.DatabaseName != "" {
+				eDB, err = escapePGPassField(conn.DatabaseName)
+				if err != nil {
+					return BackupInfo{}, err
+				}
+			}
+			eUser := "*"
+			if conn.Username != "" {
+				eUser, err = escapePGPassField(conn.Username)
+				if err != nil {
+					return BackupInfo{}, err
+				}
+			}
+			ePass, err := escapePGPassField(password)
+			if err != nil {
+				return BackupInfo{}, err
+			}
+			line := fmt.Sprintf("%s:%d:%s:%s:%s\n", eHost, port, eDB, eUser, ePass)
+			secretFile, err = writeSecretTempFile("dev0-pg-*.pgpass", line)
+			if err != nil {
+				return BackupInfo{}, fmt.Errorf("create Postgres credential file: %w", err)
+			}
+			extraEnv = append(extraEnv, "PGPASSFILE="+secretFile)
+		}
+		cmd = exec.CommandContext(ctx, tool, args...)
+		cmd.Env = minimalDumpEnv(extraEnv...)
+	default:
+		return BackupInfo{}, fmt.Errorf("unsupported dump engine %q", conn.Engine)
+	}
+
+	outFile, err := os.OpenFile(outPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return BackupInfo{}, err
+	}
+	stderr := &cappedBuffer{limit: 64 << 10}
+	cmd.Stdout = outFile
+	cmd.Stderr = stderr
+	cmd.WaitDelay = 3 * time.Second
+	runErr := cmd.Run()
+	closeErr := outFile.Close()
+	if runErr != nil {
+		_ = os.Remove(outPath)
+		errText := stderr.String()
+		if password != "" {
+			errText = strings.ReplaceAll(errText, password, "[REDACTED]")
+		}
+		errText = store.Redact(errText)
+		return BackupInfo{}, fmt.Errorf("%s failed: %v %s", filepath.Base(tool), runErr, errText)
+	}
+	if closeErr != nil {
+		_ = os.Remove(outPath)
+		return BackupInfo{}, fmt.Errorf("close dump file: %w", closeErr)
+	}
+	info, err := os.Stat(outPath)
+	if err != nil {
+		_ = os.Remove(outPath)
+		return BackupInfo{}, err
+	}
+	return BackupInfo{
+		Name:      filepath.Base(outPath),
+		Path:      outPath,
+		Size:      info.Size(),
+		CreatedAt: info.ModTime().Format(time.RFC3339),
+	}, nil
+}
+
+type cappedBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	origLen := len(p)
+	if c.buf.Len() < c.limit {
+		rem := c.limit - c.buf.Len()
+		if len(p) > rem {
+			p = p[:rem]
+			c.truncated = true
+		}
+		_, _ = c.buf.Write(p)
+	} else {
+		c.truncated = true
+	}
+	return origLen, nil
+}
+
+func (c *cappedBuffer) String() string {
+	s := strings.TrimSpace(c.buf.String())
+	if c.truncated {
+		return s + " ...[stderr truncated]"
+	}
+	return s
+}
+
+func sanitizeBackupName(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	res := strings.Trim(b.String(), "-")
+	if res == "" {
+		return "database"
+	}
+	return res
+}
