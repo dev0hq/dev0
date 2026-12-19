@@ -139,3 +139,67 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist-release/*
+
+  publish-scoop:
+    needs: [windows-release, publish]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: dist-release
+
+      - name: Update dev0hq/scoop-bucket manifest
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:SCOOP_BUCKET_TOKEN) {
+            Write-Output '::notice::SCOOP_BUCKET_TOKEN is not configured; skipping dev0hq/scoop-bucket update.'
+            exit 0
+          }
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Unexpected stable release tag format: $env:TAG"
+          }
+          $tag = $env:TAG
+          $version = $tag.TrimStart('v')
+          $exeName = "dev0-$tag-windows-amd64.exe"
+          $line = Get-Content dist-release/SHA256SUMS.txt | Where-Object { $_ -match "\s+$([regex]::Escape($exeName))$" } | Select-Object -First 1
+          if (-not $line) {
+            throw "Checksum for $exeName not found in SHA256SUMS.txt"
+          }
+          $sha256 = ($line -split '\s+')[0].ToLowerInvariant()
+          $manifest = (Get-Content -Raw packaging/scoop/dev0.json.tmpl).Replace('__VERSION__', $version).Replace('__SHA256__', $sha256)
+          $contentB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($manifest))
+          $headers = @{
+            Authorization = "Bearer $env:SCOOP_BUCKET_TOKEN"
+            Accept        = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $apiUrl = 'https://api.github.com/repos/dev0hq/scoop-bucket/contents/bucket/dev0.json'
+          $existingSha = $null
+          try {
+            $existing = Invoke-RestMethod -Method Get -Uri $apiUrl -Headers $headers
+            $existingSha = $existing.sha
+          } catch {
+            if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
+          }
+          $body = @{
+            message = "chore(dev0): update to $tag"
+            content = $contentB64
+            branch  = 'main'
+          }
+          if ($existingSha) { $body.sha = $existingSha }
+          Invoke-RestMethod -Method Put -Uri $apiUrl -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json) | Out-Null
+          Write-Output "Updated dev0hq/scoop-bucket bucket/dev0.json to $tag"

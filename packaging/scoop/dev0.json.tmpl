@@ -1,0 +1,31 @@
+{
+  "version": "__VERSION__",
+  "description": "Lightweight, Docker-free local dev workbench for Windows (Nginx, PHP, MySQL, Postgres, Redis, Mailpit, SSH/SFTP, DB, HTTP & PR/MR inbox).",
+  "homepage": "https://github.com/dev0hq/dev0",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-amd64.exe#/dev0.exe",
+      "hash": "__SHA256__"
+    }
+  },
+  "bin": "dev0.exe",
+  "shortcuts": [
+    [
+      "dev0.exe",
+      "dev0"
+    ]
+  ],
+  "notes": "All user data is stored in %AppData%\\dev0\\. Requires Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).",
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/dev0hq/dev0/releases/download/v$version/dev0-v$version-windows-amd64.exe#/dev0.exe"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
+}
