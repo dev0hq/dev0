@@ -11,15 +11,11 @@
 
 ### Option 1: Windows Installer (Recommended)
 
-::: info Release status
-Binary releases are published to [GitHub Releases](https://github.com/dev0hq/dev0/releases) when a release workflow completes. If `releases/latest` has no assets yet, use [Option 4: Build from Source](#option-4-build-from-source).
-:::
-
-1. Download `dev0-vX.Y.Z-windows-amd64-installer.exe` from [GitHub Releases](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v1.0.0-windows-amd64-installer.exe` from [GitHub Releases](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the SHA-256 checksum against `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\dev0-vX.Y.Z-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v1.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 
 3. Run the per-user installer. No Administrator prompt is required; it adds Start Menu, Desktop, and Add/Remove Programs entries under `HKCU`.
@@ -30,11 +26,9 @@ Releases are currently unsigned. After confirming the SHA-256 hash matches `SHA2
 
 ### Option 2: Portable Executable
 
-Download `dev0-vX.Y.Z-windows-amd64.exe`, place it in any folder (for example `C:\Tools\dev0\`), and launch it directly. All state lives under `%AppData%\dev0\`.
+Download `dev0-v1.0.0-windows-amd64.exe`, place it in any folder (for example `C:\Tools\dev0\`), and launch it directly. All state lives under `%AppData%\dev0\`.
 
 ### Option 3: Scoop / WinGet
-
-Once a stable GitHub Release is published:
 
 ```powershell
 scoop bucket add dev0 https://github.com/dev0hq/scoop-bucket

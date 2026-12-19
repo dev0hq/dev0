@@ -19,7 +19,7 @@ Windows 11 includes Microsoft Edge WebView2 by default. On Windows 10, install t
 Release binaries are currently unsigned. Verify the file checksum against `SHA256SUMS.txt` first:
 
 ```powershell
-Get-FileHash .\dev0-vX.Y.Z-windows-amd64-installer.exe -Algorithm SHA256
+Get-FileHash .\dev0-v1.0.0-windows-amd64-installer.exe -Algorithm SHA256
 ```
 
 Once verified, click **More info** → **Run anyway**.
@@ -48,7 +48,7 @@ Yes. `dev0` detects existing installations automatically and runs side-by-side. 
 
 ### How do I update `dev0`?
 
-Use the built-in updater check (or enable `autoCheckUpdates` in **Settings**), download the latest release from [GitHub Releases](https://github.com/dev0hq/dev0/releases), or run `scoop update dev0` once Scoop publishing is active.
+Use the built-in updater check (or enable `autoCheckUpdates` in **Settings**), download the latest release from [GitHub Releases](https://github.com/dev0hq/dev0/releases), or run `scoop update dev0`.
 
 ### Is `dev0` available on macOS or Linux?
 
