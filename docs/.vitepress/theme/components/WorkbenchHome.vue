@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import { withBase } from 'vitepress';
 import servicesDark from '../../../assets/services-dark.png';
 import sitesDark from '../../../assets/sites-dark.png';
@@ -16,6 +16,8 @@ interface Shot {
   src: string;
   alt: string;
   caption: string;
+  width: number;
+  height: number;
 }
 
 const shots: Shot[] = [
@@ -26,6 +28,8 @@ const shots: Shot[] = [
     src: servicesDark,
     alt: 'dev0 Services view in dark theme showing managed local daemons with sample data',
     caption: 'Start, stop, restart, and health-probe Nginx, PHP, MySQL, PostgreSQL, Redis, Mailpit, and custom services.d manifests.',
+    width: 1553,
+    height: 915,
   },
   {
     id: 'sites',
@@ -34,6 +38,8 @@ const shots: Shot[] = [
     src: sitesDark,
     alt: 'dev0 Sites view showing discovered .test projects, Git badges, TLS, and .env controls',
     caption: 'Auto-discovers .test projects with Git branch/dirty badges, PHP switching, .env editing, watchers, and local TLS.',
+    width: 1553,
+    height: 915,
   },
   {
     id: 'database',
@@ -42,6 +48,8 @@ const shots: Shot[] = [
     src: databaseDark,
     alt: 'dev0 Databases view showing MySQL, PostgreSQL, and SQLite explorer with Safe Mode enabled',
     caption: 'MySQL, PostgreSQL, and SQLite explorer (including over SSH) with backups, schema diff, and read-only Safe Mode guards.',
+    width: 1240,
+    height: 760,
   },
   {
     id: 'http',
@@ -50,6 +58,8 @@ const shots: Shot[] = [
     src: httpDark,
     alt: 'dev0 HTTP and Webhooks view showing local API client and webhook catcher',
     caption: 'Send local API requests, capture incoming webhooks, inspect payloads, and replay them against .test targets.',
+    width: 1240,
+    height: 760,
   },
   {
     id: 'light',
@@ -58,11 +68,12 @@ const shots: Shot[] = [
     src: servicesLight,
     alt: 'dev0 Services view in light theme with warm parchment surface tokens',
     caption: 'Same Warm Graphite token set tuned for warm parchment light mode and compact or comfortable density.',
+    width: 1553,
+    height: 915,
   },
 ];
 
 const activeShotId = ref<ShotId>('services');
-const activeShot = computed(() => shots.find((s) => s.id === activeShotId.value) ?? shots[0]);
 
 const moduleRows = [
   {
@@ -268,7 +279,17 @@ const metrics = [
           <div class="d0-frame-bar">
             <div class="d0-frame-route">
               <span class="d0-dot d0-dot-sm" aria-hidden="true"></span>
-              <span>{{ activeShot.route }}</span>
+              <span class="d0-frame-route-stack">
+                <span
+                  v-for="shot in shots"
+                  :key="shot.id"
+                  class="d0-route-item"
+                  :class="{ 'is-active': shot.id === activeShotId }"
+                  :aria-hidden="shot.id !== activeShotId"
+                >
+                  {{ shot.route }}
+                </span>
+              </span>
             </div>
             <div class="d0-frame-tabs" role="tablist" aria-label="dev0 interface preview">
               <button
@@ -287,17 +308,32 @@ const metrics = [
           </div>
           <div class="d0-frame-body">
             <img
-              :key="activeShot.id"
-              :src="activeShot.src"
-              :alt="activeShot.alt"
+              v-for="shot in shots"
+              :key="shot.id"
+              :src="shot.src"
+              :alt="shot.alt"
+              :width="shot.width"
+              :height="shot.height"
+              :fetchpriority="shot.id === 'services' ? 'high' : 'auto'"
+              :aria-hidden="shot.id !== activeShotId"
               class="d0-frame-img"
+              :class="{ 'is-active': shot.id === activeShotId }"
               loading="eager"
+              decoding="async"
             />
           </div>
-          <p class="d0-frame-caption">
-            {{ activeShot.caption }}
+          <div class="d0-frame-caption">
+            <p
+              v-for="shot in shots"
+              :key="shot.id"
+              class="d0-caption-item"
+              :class="{ 'is-active': shot.id === activeShotId }"
+              :aria-hidden="shot.id !== activeShotId"
+            >
+              {{ shot.caption }}
+            </p>
             <span class="d0-frame-note">Captured from the real Svelte 5 UI with sample data.</span>
-          </p>
+          </div>
         </div>
       </div>
     </section>
@@ -632,6 +668,21 @@ const metrics = [
   font-family: var(--d0-font-mono);
   font-size: 12px;
   color: var(--d0-muted);
+  white-space: nowrap;
+}
+
+.d0-frame-route-stack {
+  display: inline-grid;
+}
+
+.d0-route-item {
+  grid-area: 1 / 1;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.d0-route-item.is-active {
+  opacity: 1;
 }
 
 .d0-frame-tabs,
@@ -669,31 +720,34 @@ const metrics = [
 }
 
 .d0-frame-body {
+  display: grid;
+  aspect-ratio: 1240 / 760;
   background: var(--d0-term-bg);
   overflow: hidden;
 }
 
 .d0-frame-img {
+  grid-area: 1 / 1;
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
+  object-position: top center;
   border: 0;
   border-radius: 0;
-  animation: d0-fade 180ms ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
 }
 
-@keyframes d0-fade {
-  from {
-    opacity: 0.4;
-    transform: translateY(2px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.d0-frame-img.is-active {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .d0-frame-caption {
+  display: grid;
+  gap: 4px;
   margin: 0;
   padding: 12px 14px;
   font-size: 13px;
@@ -703,9 +757,19 @@ const metrics = [
   background: var(--d0-bg-ctx);
 }
 
+.d0-caption-item {
+  grid-area: 1 / 1;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.d0-caption-item.is-active {
+  opacity: 1;
+}
+
 .d0-frame-note {
   display: block;
-  margin-top: 4px;
   font-family: var(--d0-font-mono);
   font-size: 11px;
   color: var(--d0-muted);
