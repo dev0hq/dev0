@@ -13,7 +13,56 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          if [ -z "$changed" ]; then
+            echo "No changed files detected; running full CI."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          code=false
+          while IFS= read -r file; do
+            case "$file" in
+              docs/*|*.md|.github/workflows/pages.yml)
+                ;;
+              *)
+                echo "Code/build path changed: $file"
+                code=true
+                break
+                ;;
+            esac
+          done <<< "$changed"
+
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   frontend:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -63,8 +112,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  verify:
-    needs: frontend
+  verify-windows:
+    needs: [changes, frontend]
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -106,3 +156,37 @@ jobs:
 
       - name: Verify headless server build
         run: go build -tags server -o build/bin/dev0-server-ci.exe .
+
+  # Required status check in .github/rulesets/main-protection.json.
+  # Always runs so docs/Pages-only PRs pass quickly instead of hanging on a skipped workflow.
+  verify:
+    needs: [changes, frontend, verify-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check required CI results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          WINDOWS_RESULT: ${{ needs.verify-windows.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "changes job did not succeed ($CHANGES_RESULT)."
+            exit 1
+          fi
+          if [ "$CODE_CHANGED" = "false" ]; then
+            echo "Docs/Pages-only change; skipped frontend and Windows Go checks."
+            exit 0
+          fi
+          if [ "$CODE_CHANGED" != "true" ]; then
+            echo "Unexpected code change output: '$CODE_CHANGED'."
+            exit 1
+          fi
+          if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ]; then
+            echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT)."
+            exit 1
+          fi
+          echo "All required CI jobs succeeded."
