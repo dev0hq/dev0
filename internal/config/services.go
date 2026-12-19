@@ -54,6 +54,12 @@ type ServiceManifest struct {
 	Version        string            `json:"version,omitempty"`
 	Enabled        bool              `json:"enabled"`
 	BuiltIn        bool              `json:"builtIn"`
+	DependsOn      []string          `json:"dependsOn,omitempty"`
+	RestartPolicy  string            `json:"restartPolicy,omitempty"` // never | on-failure | always
+	AutoStart      *bool             `json:"autoStart,omitempty"`
+	StopBinary     string            `json:"stopBinary,omitempty"`
+	StopArgs       []string          `json:"stopArgs,omitempty"`
+	StopTimeoutSec int               `json:"stopTimeoutSec,omitempty"`
 }
 
 // BuiltInServices returns the 6 Phase 1 manifests shipped with dev0.
@@ -72,6 +78,7 @@ func BuiltInServices() []ServiceManifest {
 			Version:      "1.27",
 			Enabled:      true,
 			BuiltIn:      true,
+			StopArgs:     []string{"-p", "{{.ConfigDir}}", "-c", "{{.ConfigFile}}", "-s", "quit"},
 		},
 		{
 			ID:           "php",
@@ -80,7 +87,7 @@ func BuiltInServices() []ServiceManifest {
 			BinaryNames:  []string{"php-cgi.exe", "php.exe"},
 			DetectGlobs:  []string{`C:\laragon\bin\php\*\php-cgi.exe`, `D:\laragon\bin\php\*\php-cgi.exe`},
 			DefaultPorts: []int{9000},
-			ArgsTemplate: []string{"-b", "127.0.0.1:{{.Port}}"},
+			ArgsTemplate: []string{"-b", "{{.ListenHost}}:{{.Port}}"},
 			LogPaths:     []string{"{{.LogsDir}}/php-error.log"},
 			HealthProbe:  "tcp:9000",
 			Version:      "8.3",
@@ -94,7 +101,7 @@ func BuiltInServices() []ServiceManifest {
 			BinaryNames:  []string{"mysqld.exe", "mariadbd.exe"},
 			DetectGlobs:  []string{`C:\laragon\bin\mysql\*\bin\mysqld.exe`, `D:\laragon\bin\mysql\*\bin\mysqld.exe`},
 			DefaultPorts: []int{3306},
-			ArgsTemplate: []string{"--bind-address=127.0.0.1", "--port={{.Port}}", "--console"},
+			ArgsTemplate: []string{"--bind-address={{.BindAddr}}", "--port={{.Port}}", "--console"},
 			LogPaths:     []string{"{{.LogsDir}}/mysql-error.log"},
 			HealthProbe:  "tcp:3306",
 			Version:      "8.4",
@@ -108,12 +115,14 @@ func BuiltInServices() []ServiceManifest {
 			BinaryNames:  []string{"postgres.exe"},
 			DetectGlobs:  []string{`C:\Program Files\PostgreSQL\*\bin\postgres.exe`},
 			DefaultPorts: []int{5432},
-			ArgsTemplate: []string{"-D", "{{.DataDir}}", "-p", "{{.Port}}", "-h", "127.0.0.1"},
+			ArgsTemplate: []string{"-D", "{{.DataDir}}", "-p", "{{.Port}}", "-h", "{{.BindAddr}}"},
 			LogPaths:     []string{"{{.LogsDir}}/postgres.log"},
 			HealthProbe:  "tcp:5432",
 			Version:      "17",
 			Enabled:      true,
 			BuiltIn:      true,
+			StopBinary:   "pg_ctl.exe",
+			StopArgs:     []string{"-D", "{{.DataDir}}", "stop", "-m", "fast"},
 		},
 		{
 			ID:           "redis",
@@ -122,12 +131,14 @@ func BuiltInServices() []ServiceManifest {
 			BinaryNames:  []string{"redis-server.exe"},
 			DetectGlobs:  []string{`C:\laragon\bin\redis\*\redis-server.exe`, `D:\laragon\bin\redis\*\redis-server.exe`},
 			DefaultPorts: []int{6379},
-			ArgsTemplate: []string{"--bind", "127.0.0.1", "--port", "{{.Port}}"},
+			ArgsTemplate: []string{"--bind", "{{.BindAddr}}", "--port", "{{.Port}}"},
 			LogPaths:     []string{"{{.LogsDir}}/redis.log"},
 			HealthProbe:  "tcp:6379",
 			Version:      "7.4",
 			Enabled:      true,
 			BuiltIn:      true,
+			StopBinary:   "redis-cli.exe",
+			StopArgs:     []string{"-h", "{{.BindAddr}}", "-p", "{{.Port}}", "shutdown"},
 		},
 		{
 			ID:           "mailpit",
@@ -136,9 +147,9 @@ func BuiltInServices() []ServiceManifest {
 			BinaryNames:  []string{"mailpit.exe"},
 			DetectGlobs:  []string{},
 			DefaultPorts: []int{8025, 1025},
-			ArgsTemplate: []string{"--listen", "127.0.0.1:8025", "--smtp", "127.0.0.1:1025"},
+			ArgsTemplate: []string{"--listen", "{{.ListenHost}}:{{.Port}}", "--smtp", "{{.ListenHost}}:{{.Port2}}"},
 			LogPaths:     []string{"{{.LogsDir}}/mailpit.log"},
-			HealthProbe:  "http:http://127.0.0.1:8025/api/v1/messages",
+			HealthProbe:  "http:http://{{.ListenHost}}:{{.Port}}/api/v1/messages",
 			Version:      "1.21",
 			Enabled:      true,
 			BuiltIn:      true,
@@ -189,6 +200,24 @@ func (m ServiceManifest) Validate() error {
 	if err := validateHealthProbe(m.HealthProbe); err != nil {
 		return fmt.Errorf("service %q: %w", m.ID, err)
 	}
+	for _, dep := range m.DependsOn {
+		if !serviceIDPattern.MatchString(dep) || dep == m.ID {
+			return fmt.Errorf("service %q has invalid dependsOn entry %q", m.ID, dep)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(m.RestartPolicy)) {
+	case "", "never", "on-failure", "always":
+	default:
+		return fmt.Errorf("service %q has invalid restartPolicy %q (use never, on-failure, or always)", m.ID, m.RestartPolicy)
+	}
+	if m.StopTimeoutSec < 0 || m.StopTimeoutSec > 30 {
+		return fmt.Errorf("service %q stopTimeoutSec must be between 0 and 30 (got %d)", m.ID, m.StopTimeoutSec)
+	}
+	if sb := strings.TrimSpace(m.StopBinary); sb != "" {
+		if strings.ContainsAny(sb, `/\`) || strings.Contains(sb, "..") || hasControlChars(sb) {
+			return fmt.Errorf("service %q has invalid stopBinary %q", m.ID, m.StopBinary)
+		}
+	}
 	return nil
 }
 
@@ -209,6 +238,9 @@ func validateHealthProbe(probe string) error {
 	switch {
 	case strings.HasPrefix(clean, "tcp:"):
 		portStr := strings.TrimPrefix(clean, "tcp:")
+		if portStr == "{{.Port}}" || portStr == "{{.Port2}}" {
+			return nil
+		}
 		port, err := strconv.Atoi(portStr)
 		if err != nil || port < 1 || port > 65535 {
 			return fmt.Errorf("invalid tcp healthProbe %q", probe)
@@ -216,7 +248,13 @@ func validateHealthProbe(probe string) error {
 		return nil
 	case strings.HasPrefix(clean, "http:"):
 		rawURL := strings.TrimPrefix(clean, "http:")
-		u, err := url.Parse(rawURL)
+		normalized := strings.NewReplacer(
+			"{{.ListenHost}}", "127.0.0.1",
+			"{{.BindAddr}}", "127.0.0.1",
+			"{{.Port}}", "8080",
+			"{{.Port2}}", "8081",
+		).Replace(rawURL)
+		u, err := url.Parse(normalized)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("invalid http healthProbe %q", probe)
 		}
@@ -334,6 +372,16 @@ func cloneServiceManifest(m ServiceManifest) ServiceManifest {
 		for k, v := range m.Env {
 			out.Env[k] = v
 		}
+	}
+	if m.DependsOn != nil {
+		out.DependsOn = append([]string(nil), m.DependsOn...)
+	}
+	if m.StopArgs != nil {
+		out.StopArgs = append([]string(nil), m.StopArgs...)
+	}
+	if m.AutoStart != nil {
+		v := *m.AutoStart
+		out.AutoStart = &v
 	}
 	return out
 }

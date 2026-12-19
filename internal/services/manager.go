@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,23 +21,27 @@ import (
 
 // ServiceStatus describes the live state of one managed service manifest.
 type ServiceStatus struct {
-	ID          string                      `json:"id"`
-	Name        string                      `json:"name"`
-	Category    string                      `json:"category"`
-	Version     string                      `json:"version"`
-	Source      string                      `json:"source"`
-	BinaryPath  string                      `json:"binaryPath"`
-	Ports       []int                       `json:"ports"`
-	ActivePort  int                         `json:"activePort"`
-	Status      string                      `json:"status"` // running, stopped, conflict, missing, error
-	PID         int                         `json:"pid"`
-	StartedAt   string                      `json:"startedAt,omitempty"`
-	LastError   string                      `json:"lastError,omitempty"`
-	BuiltIn     bool                        `json:"builtIn"`
-	Enabled     bool                        `json:"enabled"`
-	HealthProbe string                      `json:"healthProbe,omitempty"`
-	DownloadURL string                      `json:"downloadUrl,omitempty"`
-	Candidates  []downloader.DetectedBinary `json:"candidates"`
+	ID            string                      `json:"id"`
+	Name          string                      `json:"name"`
+	Category      string                      `json:"category"`
+	Version       string                      `json:"version"`
+	Source        string                      `json:"source"`
+	BinaryPath    string                      `json:"binaryPath"`
+	Ports         []int                       `json:"ports"`
+	ActivePort    int                         `json:"activePort"`
+	Status        string                      `json:"status"` // running, stopped, conflict, missing, error
+	PID           int                         `json:"pid"`
+	StartedAt     string                      `json:"startedAt,omitempty"`
+	LastError     string                      `json:"lastError,omitempty"`
+	BuiltIn       bool                        `json:"builtIn"`
+	Enabled       bool                        `json:"enabled"`
+	HealthProbe   string                      `json:"healthProbe,omitempty"`
+	Healthy       *bool                       `json:"healthy,omitempty"`
+	DependsOn     []string                    `json:"dependsOn,omitempty"`
+	RestartPolicy string                      `json:"restartPolicy,omitempty"`
+	AutoStart     *bool                       `json:"autoStart,omitempty"`
+	DownloadURL   string                      `json:"downloadUrl,omitempty"`
+	Candidates    []downloader.DetectedBinary `json:"candidates"`
 }
 
 // WatcherStatus describes a per-site background command (queue:work, vite dev, air, etc.).
@@ -52,11 +57,16 @@ type WatcherStatus struct {
 }
 
 const (
-	maxServiceLogBytes = 10 * 1024 * 1024
-	maxStoppedWatchers = 50
-	statusCacheTTL     = 1500 * time.Millisecond
-	statusProbeWorkers = 8
+	maxServiceLogBytes  = 10 * 1024 * 1024
+	maxStoppedWatchers  = 50
+	statusCacheTTL      = 1500 * time.Millisecond
+	statusProbeWorkers  = 8
+	defaultStopTimeout  = 5 * time.Second
+	maxAutoRestarts     = 5
+	stableRunResetAfter = 60 * time.Second
 )
+
+var restartBackoffBase = time.Second
 
 type statusFlight struct {
 	done chan struct{}
@@ -68,10 +78,13 @@ type procEntry struct {
 	job       *winproc.JobObject
 	done      chan struct{}
 	starting  bool
+	stopping  bool
 	startedAt time.Time
 	port      int
+	port2     int
 	binary    string
 	source    string
+	gen       uint64
 }
 
 type watcherEntry struct {
@@ -88,10 +101,14 @@ type watcherEntry struct {
 // LogSink receives lifecycle messages emitted by services and watchers.
 type LogSink func(source, level, message string)
 
+// StateCallback receives asynchronous service lifecycle transitions (crashed, restarted, restart-exhausted).
+type StateCallback func(id, event, detail string)
+
 // Manager supervises manifest-driven services and per-site watchers inside Windows Job Objects.
 type Manager struct {
 	mu            sync.RWMutex
 	wg            sync.WaitGroup
+	stopCh        chan struct{}
 	closed        bool
 	paths         config.Paths
 	bindAddr      string
@@ -103,8 +120,11 @@ type Manager struct {
 	portOvrs      map[string]int
 	binOvrs       map[string]string
 	lastErr       map[string]string
+	stopGen       map[string]uint64
+	restarts      map[string]int
 	candidates    map[string][]downloader.DetectedBinary
 	onLog         LogSink
+	onState       StateCallback
 	statusGen     atomic.Uint64
 	statusCacheMu sync.Mutex
 	statusCache   []ServiceStatus
@@ -123,6 +143,7 @@ func NewManager(paths config.Paths, bindAddr string, manifests []config.ServiceM
 		bindAddr = "127.0.0.1"
 	}
 	m := &Manager{
+		stopCh:     make(chan struct{}),
 		paths:      paths,
 		bindAddr:   bindAddr,
 		manifests:  manifests,
@@ -133,11 +154,105 @@ func NewManager(paths config.Paths, bindAddr string, manifests []config.ServiceM
 		portOvrs:   make(map[string]int),
 		binOvrs:    make(map[string]string),
 		lastErr:    make(map[string]string),
+		stopGen:    make(map[string]uint64),
+		restarts:   make(map[string]int),
 		candidates: make(map[string][]downloader.DetectedBinary),
 		onLog:      onLog,
 	}
 	m.ScanRuntimes()
 	return m, nil
+}
+
+// SetOnStateChange registers a callback invoked on unexpected exits and auto-restarts.
+func (m *Manager) SetOnStateChange(fn StateCallback) {
+	m.mu.Lock()
+	m.onState = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyState(id, event, detail string) {
+	m.mu.RLock()
+	fn := m.onState
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(id, event, detail)
+	}
+}
+
+// SetBindAddress updates the loopback address used when rendering service args and probing ports.
+func (m *Manager) SetBindAddress(bindAddr string) error {
+	validated, err := config.ValidateLoopbackBindAddress(bindAddr)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	changed := m.bindAddr != validated
+	m.bindAddr = validated
+	m.mu.Unlock()
+	if changed {
+		m.invalidateStatusCache()
+		m.log("services", "info", fmt.Sprintf("bind address updated to %s (restart running services to apply)", validated))
+	}
+	return nil
+}
+
+// LoadOverrides applies persisted port and binary overrides during initialization,
+// logging warnings for binaries that are no longer accessible instead of failing startup.
+func (m *Manager) LoadOverrides(ports map[string]int, binaries map[string]string) {
+	for id, port := range ports {
+		if port >= 1 && port <= 65535 {
+			m.mu.Lock()
+			m.portOvrs[id] = port
+			m.mu.Unlock()
+		}
+	}
+	for id, bin := range binaries {
+		if err := m.SetBinaryOverride(id, bin); err != nil {
+			m.log(id, "warn", fmt.Sprintf("ignored persisted binary override %q: %v", bin, err))
+		}
+	}
+	m.invalidateStatusCache()
+}
+
+// SyncOverrides reconciles manager overrides with an updated config snapshot without noisy duplicate logs.
+func (m *Manager) SyncOverrides(ports map[string]int, binaries map[string]string) {
+	m.mu.Lock()
+	changed := false
+	for id := range m.portOvrs {
+		if _, keep := ports[id]; !keep {
+			delete(m.portOvrs, id)
+			changed = true
+		}
+	}
+	for id, port := range ports {
+		if port >= 1 && port <= 65535 && m.portOvrs[id] != port {
+			m.portOvrs[id] = port
+			changed = true
+		}
+	}
+	for id := range m.binOvrs {
+		if _, keep := binaries[id]; !keep {
+			delete(m.binOvrs, id)
+			changed = true
+		}
+	}
+	m.mu.Unlock()
+	for id, bin := range binaries {
+		m.mu.RLock()
+		cur := m.binOvrs[id]
+		m.mu.RUnlock()
+		if filepath.Clean(cur) == filepath.Clean(bin) {
+			continue
+		}
+		if err := m.SetBinaryOverride(id, bin); err != nil {
+			m.log(id, "warn", fmt.Sprintf("ignored binary override %q: %v", bin, err))
+		} else {
+			changed = true
+		}
+	}
+	if changed {
+		m.invalidateStatusCache()
+	}
 }
 
 func (m *Manager) log(src, lvl, msg string) {
@@ -159,6 +274,17 @@ func cloneServiceStatuses(in []ServiceStatus) []ServiceStatus {
 		}
 		if len(out[i].Candidates) > 0 {
 			out[i].Candidates = append([]downloader.DetectedBinary(nil), out[i].Candidates...)
+		}
+		if len(out[i].DependsOn) > 0 {
+			out[i].DependsOn = append([]string(nil), out[i].DependsOn...)
+		}
+		if out[i].AutoStart != nil {
+			v := *out[i].AutoStart
+			out[i].AutoStart = &v
+		}
+		if out[i].Healthy != nil {
+			v := *out[i].Healthy
+			out[i].Healthy = &v
 		}
 	}
 	return out
@@ -305,9 +431,15 @@ func (m *Manager) ListStatuses() []ServiceStatus {
 }
 
 func (m *Manager) computeStatuses() []ServiceStatus {
+	type healthTarget struct {
+		idx   int
+		probe string
+	}
 	m.mu.RLock()
+	bindAddr := m.bindAddr
 	out := make([]ServiceStatus, 0, len(m.manifests))
 	var toProbe []int
+	var toHealth []healthTarget
 	for _, mf := range m.manifests {
 		st, proc := m.serviceMetaLocked(mf)
 		if proc != nil {
@@ -326,6 +458,12 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 				st.ActivePort = proc.port
 				st.BinaryPath = proc.binary
 				st.Source = proc.source
+				if mf.HealthProbe != "" {
+					vars := m.templateVars(mf, proc.port, bindAddr)
+					rendered := renderProbe(mf.HealthProbe, vars)
+					st.HealthProbe = rendered
+					toHealth = append(toHealth, healthTarget{idx: len(out), probe: rendered})
+				}
 				out = append(out, st)
 				continue
 			}
@@ -340,8 +478,28 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 		}
 		out = append(out, st)
 	}
-	bindAddr := m.bindAddr
 	m.mu.RUnlock()
+
+	if len(toHealth) > 0 {
+		workers := min(len(toHealth), statusProbeWorkers)
+		jobs := make(chan healthTarget, len(toHealth))
+		for _, ht := range toHealth {
+			jobs <- ht
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for ht := range jobs {
+					ok := ProbeHealth(ht.probe, bindAddr, 150*time.Millisecond)
+					out[ht.idx].Healthy = &ok
+				}
+			}()
+		}
+		wg.Wait()
+	}
 
 	if len(toProbe) > 0 {
 		openByIdx := make([]bool, len(out))
@@ -419,22 +577,124 @@ func (m *Manager) serviceMetaLocked(mf config.ServiceManifest) (ServiceStatus, *
 	}
 
 	st := ServiceStatus{
-		ID:          mf.ID,
-		Name:        mf.Name,
-		Category:    mf.Category,
-		Version:     ver,
-		Source:      source,
-		BinaryPath:  binPath,
-		Ports:       mf.DefaultPorts,
-		ActivePort:  port,
-		BuiltIn:     mf.BuiltIn,
-		Enabled:     mf.Enabled,
-		HealthProbe: mf.HealthProbe,
-		DownloadURL: mf.DownloadURL,
-		Candidates:  cands,
-		LastError:   errMsg,
+		ID:            mf.ID,
+		Name:          mf.Name,
+		Category:      mf.Category,
+		Version:       ver,
+		Source:        source,
+		BinaryPath:    binPath,
+		Ports:         mf.DefaultPorts,
+		ActivePort:    port,
+		BuiltIn:       mf.BuiltIn,
+		Enabled:       mf.Enabled,
+		HealthProbe:   renderProbe(mf.HealthProbe, m.templateVars(mf, port, m.bindAddr)),
+		DependsOn:     append([]string(nil), mf.DependsOn...),
+		RestartPolicy: mf.RestartPolicy,
+		DownloadURL:   mf.DownloadURL,
+		Candidates:    cands,
+		LastError:     errMsg,
+	}
+	if mf.AutoStart != nil {
+		v := *mf.AutoStart
+		st.AutoStart = &v
 	}
 	return st, proc
+}
+
+func formatListenHost(bindAddr string) string {
+	if strings.Contains(bindAddr, ":") {
+		return "[" + bindAddr + "]"
+	}
+	return bindAddr
+}
+
+func (m *Manager) templateVars(mf config.ServiceManifest, port int, bindAddr string) map[string]string {
+	if strings.TrimSpace(bindAddr) == "" {
+		bindAddr = "127.0.0.1"
+	}
+	port2 := 0
+	if len(mf.DefaultPorts) > 1 {
+		port2 = mf.DefaultPorts[1]
+	}
+	dataDir := filepath.Join(m.paths.RuntimesDir, mf.ID, "data")
+	cfgDir := filepath.Join(m.paths.BaseDir, "conf", mf.ID)
+	return map[string]string{
+		"Port":       strconv.Itoa(port),
+		"Port2":      strconv.Itoa(port2),
+		"BindAddr":   bindAddr,
+		"ListenHost": formatListenHost(bindAddr),
+		"DataDir":    dataDir,
+		"ConfigDir":  cfgDir,
+		"ConfigFile": filepath.Join(cfgDir, mf.ID+".conf"),
+		"LogsDir":    m.paths.LogsDir,
+	}
+}
+
+func renderProbe(probe string, vars map[string]string) string {
+	if probe == "" || !strings.Contains(probe, "{{") {
+		return probe
+	}
+	return strings.NewReplacer(
+		"{{.ListenHost}}", vars["ListenHost"],
+		"{{.BindAddr}}", vars["BindAddr"],
+		"{{.Port}}", vars["Port"],
+		"{{.Port2}}", vars["Port2"],
+	).Replace(probe)
+}
+
+func shouldAutoStart(mf config.ServiceManifest) bool {
+	if mf.AutoStart != nil {
+		return *mf.AutoStart
+	}
+	return mf.Enabled
+}
+
+// topologicalOrder sorts manifests so dependencies appear before dependents using deterministic Kahn ordering.
+func topologicalOrder(manifests []config.ServiceManifest) ([]config.ServiceManifest, error) {
+	if len(manifests) <= 1 {
+		return append([]config.ServiceManifest(nil), manifests...), nil
+	}
+	idxByID := make(map[string]int, len(manifests))
+	for i, mf := range manifests {
+		idxByID[mf.ID] = i
+	}
+	indegree := make([]int, len(manifests))
+	dependents := make([][]int, len(manifests))
+	for i, mf := range manifests {
+		seen := make(map[string]struct{}, len(mf.DependsOn))
+		for _, depID := range mf.DependsOn {
+			depIdx, ok := idxByID[depID]
+			if !ok || depIdx == i {
+				continue
+			}
+			if _, dup := seen[depID]; dup {
+				continue
+			}
+			seen[depID] = struct{}{}
+			indegree[i]++
+			dependents[depIdx] = append(dependents[depIdx], i)
+		}
+	}
+	placed := make([]bool, len(manifests))
+	out := make([]config.ServiceManifest, 0, len(manifests))
+	for len(out) < len(manifests) {
+		pick := -1
+		for i := range manifests {
+			if !placed[i] && indegree[i] == 0 {
+				pick = i
+				break
+			}
+		}
+		if pick == -1 {
+			return append([]config.ServiceManifest(nil), manifests...), fmt.Errorf("cyclic dependsOn detected among services")
+		}
+		placed[pick] = true
+		out = append(out, manifests[pick])
+		for _, nextIdx := range dependents[pick] {
+			indegree[nextIdx]--
+		}
+	}
+	return out, nil
 }
 
 func openServiceLog(logPath string) (*os.File, error) {
@@ -459,15 +719,33 @@ func (m *Manager) Start(id string) (ServiceStatus, error) {
 	if !ok {
 		return ServiceStatus{}, fmt.Errorf("unknown service %q", id)
 	}
-	return m.startManifest(mf)
+	m.mu.Lock()
+	m.stopGen[id]++
+	gen := m.stopGen[id]
+	m.restarts[id] = 0
+	m.mu.Unlock()
+	return m.startManifestWithGen(mf, gen, true)
 }
 
 func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error) {
+	m.mu.Lock()
+	m.stopGen[mf.ID]++
+	gen := m.stopGen[mf.ID]
+	m.restarts[mf.ID] = 0
+	m.mu.Unlock()
+	return m.startManifestWithGen(mf, gen, true)
+}
+
+func (m *Manager) startManifestWithGen(mf config.ServiceManifest, gen uint64, manual bool) (ServiceStatus, error) {
 	id := mf.ID
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return ServiceStatus{}, fmt.Errorf("service manager is closed")
+	}
+	if !manual && m.stopGen[id] != gen {
+		m.mu.Unlock()
+		return ServiceStatus{ID: id, Status: "stopped"}, nil
 	}
 	st, existing := m.serviceMetaLocked(mf)
 	if existing != nil {
@@ -498,12 +776,19 @@ func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error
 		m.mu.Unlock()
 		return st, err
 	}
+	bindAddr := m.bindAddr
+	port2 := 0
+	if len(mf.DefaultPorts) > 1 {
+		port2 = mf.DefaultPorts[1]
+	}
 	entry := &procEntry{
 		starting: true,
 		done:     make(chan struct{}),
 		port:     st.ActivePort,
+		port2:    port2,
 		binary:   st.BinaryPath,
 		source:   st.Source,
+		gen:      gen,
 	}
 	m.procs[id] = entry
 	fallbackJob := m.job
@@ -524,25 +809,16 @@ func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error
 		return st, err
 	}
 
-	if st.ActivePort > 0 && IsPortOpen(m.bindAddr, st.ActivePort, 150*time.Millisecond) {
-		err := fmt.Errorf("port %d already occupied on %s", st.ActivePort, m.bindAddr)
+	if st.ActivePort > 0 && IsPortOpen(bindAddr, st.ActivePort, 150*time.Millisecond) {
+		err := fmt.Errorf("port %d already occupied on %s", st.ActivePort, bindAddr)
 		m.log(id, "warn", err.Error())
 		return fail("conflict", err)
 	}
 
-	dataDir := filepath.Join(m.paths.RuntimesDir, id, "data")
-	cfgDir := filepath.Join(m.paths.BaseDir, "conf", id)
-	_ = os.MkdirAll(dataDir, 0o755)
-	_ = os.MkdirAll(cfgDir, 0o755)
+	ctxVars := m.templateVars(mf, st.ActivePort, bindAddr)
+	_ = os.MkdirAll(ctxVars["DataDir"], 0o755)
+	_ = os.MkdirAll(ctxVars["ConfigDir"], 0o755)
 
-	ctxVars := map[string]string{
-		"Port":       strconv.Itoa(st.ActivePort),
-		"BindAddr":   m.bindAddr,
-		"DataDir":    dataDir,
-		"ConfigDir":  cfgDir,
-		"ConfigFile": filepath.Join(cfgDir, id+".conf"),
-		"LogsDir":    m.paths.LogsDir,
-	}
 	args, err := RenderArgs(mf.ArgsTemplate, ctxVars)
 	if err != nil {
 		return fail("error", err)
@@ -621,19 +897,58 @@ func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error
 	m.mu.Unlock()
 	m.invalidateStatusCache()
 
-	m.log(id, "ok", fmt.Sprintf("started %s (PID %d) on %s:%d", mf.Name, pid, m.bindAddr, st.ActivePort))
+	m.log(id, "ok", fmt.Sprintf("started %s (PID %d) on %s:%d", mf.Name, pid, bindAddr, st.ActivePort))
 
 	go func() {
 		defer m.wg.Done()
 		defer close(entry.done)
 		waitErr := cmd.Wait()
+		ranFor := time.Since(startedAt)
+
+		var (
+			job            *winproc.JobObject
+			wasStopping    bool
+			isClosed       bool
+			shouldRestart  bool
+			exhausted      bool
+			attempt        int
+			backoff        time.Duration
+			latestManifest config.ServiceManifest
+		)
 		m.mu.Lock()
-		job := entry.job
+		job = entry.job
 		entry.job = nil
+		wasStopping = entry.stopping
+		isClosed = m.closed
 		if m.procs[id] == entry {
 			delete(m.procs, id)
-			if waitErr != nil {
+			if waitErr != nil && !wasStopping {
 				m.lastErr[id] = waitErr.Error()
+			}
+		}
+		if !isClosed && !wasStopping && m.stopGen[id] == entry.gen {
+			latestManifest = mf
+			for _, cur := range m.manifests {
+				if cur.ID == id {
+					latestManifest = cur
+					break
+				}
+			}
+			policy := strings.ToLower(strings.TrimSpace(latestManifest.RestartPolicy))
+			wantsRestart := policy == "always" || (policy == "on-failure" && waitErr != nil)
+			if ranFor >= stableRunResetAfter {
+				m.restarts[id] = 0
+			}
+			if wantsRestart {
+				if m.restarts[id] < maxAutoRestarts {
+					m.restarts[id]++
+					attempt = m.restarts[id]
+					backoff = min(30*time.Second, restartBackoffBase*time.Duration(1<<uint(attempt-1)))
+					shouldRestart = true
+					m.wg.Add(1)
+				} else {
+					exhausted = true
+				}
 			}
 		}
 		m.mu.Unlock()
@@ -641,10 +956,47 @@ func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error
 		if job != nil {
 			_ = job.Close()
 		}
-		if waitErr != nil {
-			m.log(id, "warn", fmt.Sprintf("%s exited: %v", mf.Name, waitErr))
+		if waitErr != nil && !wasStopping {
+			m.log(id, "warn", fmt.Sprintf("%s exited unexpectedly: %v", mf.Name, waitErr))
+			if !isClosed {
+				m.notifyState(id, "crashed", fmt.Sprintf("%s exited unexpectedly: %v", mf.Name, waitErr))
+			}
+		} else if waitErr != nil {
+			m.log(id, "info", fmt.Sprintf("%s stopped (%v)", mf.Name, waitErr))
 		} else {
 			m.log(id, "info", fmt.Sprintf("%s stopped", mf.Name))
+			if !wasStopping && !isClosed {
+				m.notifyState(id, "crashed", fmt.Sprintf("%s exited unexpectedly", mf.Name))
+			}
+		}
+		if exhausted {
+			m.log(id, "err", fmt.Sprintf("%s reached max auto-restarts (%d); giving up", mf.Name, maxAutoRestarts))
+			m.notifyState(id, "restart-exhausted", fmt.Sprintf("%s stopped after %d restart attempts", mf.Name, maxAutoRestarts))
+		}
+		if shouldRestart {
+			m.log(id, "info", fmt.Sprintf("scheduling auto-restart for %s (attempt %d/%d in %s)", mf.Name, attempt, maxAutoRestarts, backoff))
+			gen := entry.gen
+			go func() {
+				defer m.wg.Done()
+				timer := time.NewTimer(backoff)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-m.stopCh:
+					return
+				}
+				m.mu.RLock()
+				cancelled := m.closed || m.stopGen[id] != gen
+				m.mu.RUnlock()
+				if cancelled {
+					return
+				}
+				if _, err := m.startManifestWithGen(latestManifest, gen, false); err != nil {
+					m.log(id, "err", fmt.Sprintf("auto-restart failed for %s: %v", mf.Name, err))
+					return
+				}
+				m.notifyState(id, "restarted", fmt.Sprintf("%s auto-restarted (attempt %d/%d)", mf.Name, attempt, maxAutoRestarts))
+			}()
 		}
 	}()
 
@@ -655,37 +1007,115 @@ func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error
 	return st, nil
 }
 
-// Stop terminates a running managed service and its Job Object process tree cleanly.
+// Stop gracefully stops a running managed service before falling back to Job Object termination.
 func (m *Manager) Stop(id string) error {
 	_, err := m.stopAndDone(id)
 	return err
 }
 
+func (m *Manager) stopTimeoutFor(mf config.ServiceManifest) time.Duration {
+	if mf.StopTimeoutSec > 0 && mf.StopTimeoutSec <= 30 {
+		return time.Duration(mf.StopTimeoutSec) * time.Second
+	}
+	return defaultStopTimeout
+}
+
+func (m *Manager) runGracefulStop(mf config.ServiceManifest, binaryPath string, port int, bindAddr string, timeout time.Duration) bool {
+	if len(mf.StopArgs) == 0 {
+		return false
+	}
+	stopExe := binaryPath
+	if sb := strings.TrimSpace(mf.StopBinary); sb != "" {
+		cand := filepath.Join(filepath.Dir(binaryPath), sb)
+		if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
+			stopExe = cand
+		} else {
+			return false
+		}
+	}
+	vars := m.templateVars(mf, port, bindAddr)
+	args, err := RenderArgs(mf.StopArgs, vars)
+	if err != nil {
+		m.log(mf.ID, "warn", fmt.Sprintf("stopArgs render failed for %s: %v", mf.Name, err))
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	stopCmd := exec.CommandContext(ctx, stopExe, args...)
+	winproc.ConfigureHiddenWindow(stopCmd)
+	stopCmd.Dir = filepath.Dir(stopExe)
+	if err := stopCmd.Run(); err != nil {
+		m.log(mf.ID, "warn", fmt.Sprintf("graceful stop command for %s failed (%v); falling back to terminate", mf.Name, err))
+		return false
+	}
+	return true
+}
+
 func (m *Manager) stopAndDone(id string) (<-chan struct{}, error) {
 	m.mu.Lock()
+	m.stopGen[id]++
+	m.restarts[id] = 0
 	entry := m.procs[id]
-	delete(m.procs, id)
-	var (
-		cmd  *exec.Cmd
-		job  *winproc.JobObject
-		done chan struct{}
-		pid  int
-	)
-	if entry != nil {
-		cmd = entry.cmd
-		job = entry.job
-		done = entry.done
-		entry.cmd = nil
-		entry.job = nil
-		if cmd != nil && cmd.Process != nil {
-			pid = cmd.Process.Pid
+	if entry == nil {
+		m.mu.Unlock()
+		return nil, nil
+	}
+	done := entry.done
+	alreadyStopping := entry.stopping
+	entry.stopping = true
+	cmd := entry.cmd
+	binary := entry.binary
+	port := entry.port
+	bindAddr := m.bindAddr
+	var mf config.ServiceManifest
+	for _, cur := range m.manifests {
+		if cur.ID == id {
+			mf = cur
+			break
 		}
 	}
 	m.mu.Unlock()
-	if entry == nil {
-		return nil, nil
+
+	if alreadyStopping {
+		return done, nil
 	}
+
+	timeout := m.stopTimeoutFor(mf)
+	gracefulSent := false
+	if cmd != nil && cmd.Process != nil {
+		gracefulSent = m.runGracefulStop(mf, binary, port, bindAddr, timeout)
+		if !gracefulSent {
+			gracefulSent = winproc.SendGracefulStop(cmd)
+		}
+	}
+	if gracefulSent {
+		select {
+		case <-done:
+			m.invalidateStatusCache()
+			return done, nil
+		case <-time.After(timeout):
+			m.log(id, "warn", fmt.Sprintf("%s did not exit within %s after graceful stop; terminating", id, timeout))
+		}
+	}
+
+	m.mu.Lock()
+	var (
+		job *winproc.JobObject
+		pid int
+	)
+	if m.procs[id] == entry {
+		delete(m.procs, id)
+	}
+	job = entry.job
+	entry.job = nil
+	cmd = entry.cmd
+	entry.cmd = nil
+	if cmd != nil && cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
+	m.mu.Unlock()
 	m.invalidateStatusCache()
+
 	var err error
 	if job != nil {
 		err = job.Close()
@@ -713,14 +1143,18 @@ func (m *Manager) Restart(id string) (ServiceStatus, error) {
 	return m.Start(id)
 }
 
-// StartAll starts all enabled services that have detected binaries and free ports.
+// StartAll starts all auto-start services in topological dependsOn order.
 func (m *Manager) StartAll() []ServiceStatus {
 	m.mu.RLock()
 	manifests := append([]config.ServiceManifest(nil), m.manifests...)
 	m.mu.RUnlock()
 
-	for _, mf := range manifests {
-		if !mf.Enabled {
+	ordered, err := topologicalOrder(manifests)
+	if err != nil {
+		m.log("services", "warn", fmt.Sprintf("%v; using manifest order", err))
+	}
+	for _, mf := range ordered {
+		if !shouldAutoStart(mf) {
 			continue
 		}
 		m.mu.RLock()
@@ -734,30 +1168,51 @@ func (m *Manager) StartAll() []ServiceStatus {
 	return m.ListStatuses()
 }
 
-// StopAll stops all running services and watchers.
+// StopAll stops all running services in reverse dependency order, then stops watchers.
 func (m *Manager) StopAll() {
 	m.mu.RLock()
-	ids := make([]string, 0, len(m.procs))
+	manifests := append([]config.ServiceManifest(nil), m.manifests...)
+	running := make(map[string]bool, len(m.procs))
 	for id := range m.procs {
-		ids = append(ids, id)
+		running[id] = true
 	}
 	wIDs := make([]string, 0, len(m.watchers))
 	for id := range m.watchers {
 		wIDs = append(wIDs, id)
 	}
 	m.mu.RUnlock()
-	for _, id := range ids {
-		_ = m.Stop(id)
+
+	ordered, _ := topologicalOrder(manifests)
+	handled := make(map[string]bool, len(running))
+	for i := len(ordered) - 1; i >= 0; i-- {
+		id := ordered[i].ID
+		if running[id] {
+			handled[id] = true
+			_ = m.Stop(id)
+		}
+	}
+	for id := range running {
+		if !handled[id] {
+			_ = m.Stop(id)
+		}
 	}
 	for _, id := range wIDs {
 		_ = m.StopWatcher(id)
 	}
 }
 
-// Close shuts down every managed daemon, releases Job Objects, and waits for wait goroutines.
+// Close shuts down every managed daemon, cancels pending restarts, releases Job Objects, and waits.
 func (m *Manager) Close() {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
 	m.closed = true
+	close(m.stopCh)
+	for id := range m.stopGen {
+		m.stopGen[id]++
+	}
 	job := m.job
 	m.job = nil
 	m.mu.Unlock()

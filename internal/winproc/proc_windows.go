@@ -83,6 +83,10 @@ func (j *JobObject) Assign(cmd *exec.Cmd) error {
 	return nil
 }
 
+// SendGracefulStop returns false on Windows because GUI processes have no shared console
+// for GenerateConsoleCtrlEvent; callers should run manifest StopArgs or fall back to JobObject.Close.
+func SendGracefulStop(_ *exec.Cmd) bool { return false }
+
 // Close releases the job handle, terminating any assigned child processes.
 func (j *JobObject) Close() error {
 	if j == nil {

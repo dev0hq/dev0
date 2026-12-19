@@ -16,7 +16,10 @@ import (
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
-var tldPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	tldPattern    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	accentPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+)
 
 // ValidateLoopbackBindAddress ensures addr parses strictly as a loopback IP literal (127.0.0.1 or ::1).
 func ValidateLoopbackBindAddress(addr string) (string, error) {
@@ -115,6 +118,8 @@ type Config struct {
 	DisabledModules      []string          `json:"disabledModules"`
 	Keybindings          map[string]string `json:"keybindings,omitempty"`
 	Hooks                map[string]string `json:"hooks,omitempty"`
+	ServicePorts         map[string]int    `json:"servicePorts,omitempty"`
+	ServiceBinaries      map[string]string `json:"serviceBinaries,omitempty"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -239,6 +244,73 @@ func Load(p Paths) (Config, error) {
 	return cfg, nil
 }
 
+// Validate rejects invalid user-supplied configuration values before persistence.
+// Empty/zero values for optional fields are accepted and filled by Normalize.
+func Validate(cfg Config) error {
+	if cfg.Theme != "" && cfg.Theme != ThemeSystem && cfg.Theme != ThemeDark && cfg.Theme != ThemeLight {
+		return fmt.Errorf("invalid theme %q (use system, dark, or light)", cfg.Theme)
+	}
+	if cfg.Density != "" && cfg.Density != DensityCompact && cfg.Density != DensityComfortable {
+		return fmt.Errorf("invalid density %q (use compact or comfortable)", cfg.Density)
+	}
+	if cfg.FontSize != 0 && (cfg.FontSize < 12 || cfg.FontSize > 18) {
+		return fmt.Errorf("fontSize must be between 12 and 18 (got %d)", cfg.FontSize)
+	}
+	if accent := strings.TrimSpace(cfg.AccentOverride); accent != "" && !accentPattern.MatchString(accent) {
+		return fmt.Errorf("accentOverride must be a #RRGGBB hex color (got %q)", cfg.AccentOverride)
+	}
+	if tld := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cfg.TLD)), "."); tld != "" && !tldPattern.MatchString(tld) {
+		return fmt.Errorf("invalid local TLD %q", cfg.TLD)
+	}
+	if addr := strings.TrimSpace(cfg.BindAddress); addr != "" {
+		if _, err := ValidateLoopbackBindAddress(addr); err != nil {
+			return err
+		}
+	}
+	if cfg.BackupRetention != 0 && (cfg.BackupRetention < 1 || cfg.BackupRetention > 100) {
+		return fmt.Errorf("backupRetention must be between 1 and 100 (got %d)", cfg.BackupRetention)
+	}
+	if sched := strings.ToLower(strings.TrimSpace(cfg.BackupSchedule)); sched != "" && sched != "off" && sched != "hourly" && sched != "daily" {
+		return fmt.Errorf("invalid backupSchedule %q (use off, hourly, or daily)", cfg.BackupSchedule)
+	}
+	hotkey := strings.TrimSpace(cfg.GlobalHotkey)
+	if len(hotkey) > 64 || hasControlChars(hotkey) {
+		return fmt.Errorf("invalid globalHotkey")
+	}
+	for _, root := range cfg.WWWRoots {
+		trimmed := strings.TrimSpace(root)
+		if hasControlChars(trimmed) || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, `//`) {
+			return fmt.Errorf("invalid wwwRoot %q", root)
+		}
+	}
+	for _, ed := range cfg.CustomEditors {
+		if strings.TrimSpace(ed.ID) == "" || strings.TrimSpace(ed.Path) == "" {
+			return fmt.Errorf("custom editor entries require id and path")
+		}
+		if hasControlChars(ed.ID) || hasControlChars(ed.Name) || hasControlChars(ed.Path) {
+			return fmt.Errorf("custom editor %q contains invalid control characters", ed.ID)
+		}
+	}
+	for id, port := range cfg.ServicePorts {
+		if !serviceIDPattern.MatchString(id) {
+			return fmt.Errorf("invalid servicePorts key %q", id)
+		}
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("invalid override port %d for service %q", port, id)
+		}
+	}
+	for id, bin := range cfg.ServiceBinaries {
+		if !serviceIDPattern.MatchString(id) {
+			return fmt.Errorf("invalid serviceBinaries key %q", id)
+		}
+		trimmed := strings.TrimSpace(bin)
+		if trimmed == "" || hasControlChars(trimmed) || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, `//`) {
+			return fmt.Errorf("invalid override binary %q for service %q", bin, id)
+		}
+	}
+	return nil
+}
+
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
 func Normalize(cfg Config, p Paths) Config {
 	switch cfg.Theme {
@@ -312,10 +384,41 @@ func Normalize(cfg Config, p Paths) Config {
 	if cfg.Hooks == nil {
 		cfg.Hooks = map[string]string{}
 	}
+	if len(cfg.ServicePorts) > 0 {
+		cleaned := make(map[string]int, len(cfg.ServicePorts))
+		for id, port := range cfg.ServicePorts {
+			if serviceIDPattern.MatchString(id) && port >= 1 && port <= 65535 {
+				cleaned[id] = port
+			}
+		}
+		if len(cleaned) > 0 {
+			cfg.ServicePorts = cleaned
+		} else {
+			cfg.ServicePorts = nil
+		}
+	} else {
+		cfg.ServicePorts = nil
+	}
+	if len(cfg.ServiceBinaries) > 0 {
+		cleaned := make(map[string]string, len(cfg.ServiceBinaries))
+		for id, bin := range cfg.ServiceBinaries {
+			trimmed := strings.TrimSpace(bin)
+			if serviceIDPattern.MatchString(id) && trimmed != "" && !hasControlChars(trimmed) && !strings.HasPrefix(trimmed, `\\`) && !strings.HasPrefix(trimmed, `//`) {
+				cleaned[id] = trimmed
+			}
+		}
+		if len(cleaned) > 0 {
+			cfg.ServiceBinaries = cleaned
+		} else {
+			cfg.ServiceBinaries = nil
+		}
+	} else {
+		cfg.ServiceBinaries = nil
+	}
 	return cfg
 }
 
-// Save writes config.json atomically via temp file + rename.
+// Save writes config.json atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
@@ -325,28 +428,9 @@ func Save(p Paths, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
-	tmpFile, err := os.CreateTemp(filepath.Dir(p.ConfigFile), "config-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp config: %w", err)
-	}
-	tmp := tmpFile.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("write temp config: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temp config: %w", err)
-	}
-	if err := os.Rename(tmp, p.ConfigFile); err != nil {
+	if err := fsutil.WriteAtomicTemp(filepath.Dir(p.ConfigFile), "config-*.tmp", p.ConfigFile, data, 0o600); err != nil {
 		return fmt.Errorf("commit config: %w", err)
 	}
-	cleanup = false
 	return nil
 }
 
@@ -431,6 +515,18 @@ func (c Config) Clone() Config {
 		out.Hooks = make(map[string]string, len(c.Hooks))
 		for k, v := range c.Hooks {
 			out.Hooks[k] = v
+		}
+	}
+	if c.ServicePorts != nil {
+		out.ServicePorts = make(map[string]int, len(c.ServicePorts))
+		for k, v := range c.ServicePorts {
+			out.ServicePorts[k] = v
+		}
+	}
+	if c.ServiceBinaries != nil {
+		out.ServiceBinaries = make(map[string]string, len(c.ServiceBinaries))
+		for k, v := range c.ServiceBinaries {
+			out.ServiceBinaries[k] = v
 		}
 	}
 	return out

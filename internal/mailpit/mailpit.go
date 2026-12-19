@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -234,15 +236,24 @@ func DeleteAll(baseURL string) error {
 	return nil
 }
 
-// UnreadCount queries Mailpit's local API for unread messages; returns 0 if offline.
+// UnreadCount queries Mailpit's local API on 127.0.0.1 for unread messages; returns 0 if offline.
 func UnreadCount(port int) int {
+	return UnreadCountForAddr("127.0.0.1", port)
+}
+
+// UnreadCountForAddr queries Mailpit's local API on bindAddr:port (supporting ::1) for unread messages.
+func UnreadCountForAddr(bindAddr string, port int) int {
+	host := strings.TrimSpace(bindAddr)
+	if host == "" {
+		host = "127.0.0.1"
+	}
 	if port <= 0 {
 		port = 8025
 	}
 	if port > 65535 {
 		return 0
 	}
-	resp, err := mailpitUnreadClient.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/messages?limit=1", port))
+	resp, err := mailpitUnreadClient.Get(fmt.Sprintf("http://%s/api/v1/messages?limit=1", net.JoinHostPort(host, strconv.Itoa(port))))
 	if err != nil {
 		return 0
 	}

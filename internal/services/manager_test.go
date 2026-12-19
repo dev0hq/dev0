@@ -150,3 +150,130 @@ func TestListStatusesDetectsConflictAndInvalidatesOnOverride(t *testing.T) {
 		t.Fatalf("expected conflict status on busy port %d, got %+v", busyPort, second)
 	}
 }
+
+func TestTopologicalOrderAndCycleDetection(t *testing.T) {
+	list := []config.ServiceManifest{
+		{ID: "nginx", DependsOn: []string{"php", "missing"}},
+		{ID: "php", DependsOn: []string{"mysql"}},
+		{ID: "mysql"},
+		{ID: "redis"},
+	}
+	ordered, err := topologicalOrder(list)
+	if err != nil {
+		t.Fatalf("topologicalOrder: %v", err)
+	}
+	pos := map[string]int{}
+	for i, m := range ordered {
+		pos[m.ID] = i
+	}
+	if !(pos["mysql"] < pos["php"] && pos["php"] < pos["nginx"]) {
+		t.Fatalf("unexpected dependency order: %+v", pos)
+	}
+
+	cyclic := []config.ServiceManifest{
+		{ID: "a", DependsOn: []string{"b"}},
+		{ID: "b", DependsOn: []string{"a"}},
+	}
+	if _, err := topologicalOrder(cyclic); err == nil {
+		t.Fatal("expected cycle error")
+	}
+}
+
+func TestRenderProbeAndOverridesSync(t *testing.T) {
+	vars := map[string]string{
+		"BindAddr":   "::1",
+		"ListenHost": "[::1]",
+		"Port":       "8125",
+		"Port2":      "1125",
+	}
+	got := renderProbe("http:http://{{.ListenHost}}:{{.Port}}/api/v1/messages", vars)
+	if got != "http:http://[::1]:8125/api/v1/messages" {
+		t.Fatalf("unexpected rendered probe: %q", got)
+	}
+
+	tmp := t.TempDir()
+	paths := config.Paths{BaseDir: tmp, RuntimesDir: filepath.Join(tmp, "runtimes"), LogsDir: filepath.Join(tmp, "logs")}
+	exeFile := filepath.Join(tmp, "svc.exe")
+	_ = os.WriteFile(exeFile, []byte("MZ"), 0o755)
+	mf := config.ServiceManifest{ID: "svc", Name: "Svc", DefaultPorts: []int{49223}, Enabled: true}
+	mgr, err := NewManager(paths, "127.0.0.1", []config.ServiceManifest{mf}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	mgr.LoadOverrides(map[string]int{"svc": 49224}, map[string]string{"svc": exeFile, "ghost": filepath.Join(tmp, "missing.exe")})
+	st := mgr.ListStatuses()
+	if len(st) != 1 || st[0].ActivePort != 49224 || st[0].BinaryPath != exeFile {
+		t.Fatalf("persisted overrides not loaded: %+v", st)
+	}
+	if err := mgr.SetBindAddress("0.0.0.0"); err == nil {
+		t.Fatal("expected non-loopback bind rejection")
+	}
+	if err := mgr.SetBindAddress("::1"); err != nil {
+		t.Fatalf("expected ::1 accepted, got %v", err)
+	}
+	mgr.SyncOverrides(map[string]int{}, map[string]string{})
+	st = mgr.ListStatuses()
+	if st[0].ActivePort != 49223 || st[0].BinaryPath != "" {
+		t.Fatalf("expected overrides cleared by SyncOverrides, got %+v", st)
+	}
+}
+
+func TestAutoRestartOnFailureAndStopCancels(t *testing.T) {
+	prevBackoff := restartBackoffBase
+	restartBackoffBase = 5 * time.Millisecond
+	t.Cleanup(func() { restartBackoffBase = prevBackoff })
+
+	tmp := t.TempDir()
+	paths := config.Paths{BaseDir: tmp, RuntimesDir: filepath.Join(tmp, "runtimes"), LogsDir: filepath.Join(tmp, "logs")}
+	binPath := systemCmdExe()
+	mf := config.ServiceManifest{
+		ID:            "flaky",
+		Name:          "Flaky",
+		BinaryNames:   []string{filepath.Base(binPath)},
+		ArgsTemplate:  []string{"/c", "exit", "1"},
+		RestartPolicy: "on-failure",
+		Enabled:       true,
+	}
+	mgr, err := NewManager(paths, "127.0.0.1", []config.ServiceManifest{mf}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	events := make(chan string, 16)
+	mgr.SetOnStateChange(func(id, event, detail string) {
+		if id == "flaky" {
+			events <- event
+		}
+	})
+	if _, err := os.Stat(binPath); err != nil {
+		t.Skipf("cmd.exe unavailable: %v", err)
+	}
+	if err := mgr.SetBinaryOverride("flaky", binPath); err != nil {
+		t.Fatalf("SetBinaryOverride: %v", err)
+	}
+	if _, err := mgr.Start("flaky"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	deadline := time.After(5 * time.Second)
+	seenRestart := false
+	seenExhausted := false
+	for !seenExhausted {
+		select {
+		case ev := <-events:
+			if ev == "restarted" {
+				seenRestart = true
+			}
+			if ev == "restart-exhausted" {
+				seenExhausted = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for restart-exhausted (seenRestart=%v)", seenRestart)
+		}
+	}
+	if !seenRestart {
+		t.Fatal("expected at least one restarted event before restart-exhausted")
+	}
+}
