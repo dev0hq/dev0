@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-19
+
 ### Security
 
 - Extracted a slim `ShellAPI` Wails RPC struct (`internal/app/shell_api.go`) so internal `App` lifecycle/wiring methods are no longer exposed in frontend bindings.
