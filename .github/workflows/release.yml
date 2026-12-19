@@ -33,8 +33,25 @@ jobs:
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
       - name: Install NSIS
+        shell: pwsh
         # TODO: Pin choco package version (e.g. --version=<x.y.z>) once verified for the runner image.
-        run: choco install nsis --no-progress -y
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install nsis --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nsisDir = @(
+            'C:\Program Files (x86)\NSIS',
+            'C:\Program Files\NSIS'
+          ) | Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } | Select-Object -First 1
+          if (-not $nsisDir) {
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { $nsisDir = Split-Path -Parent $cmd.Source }
+          }
+          if (-not $nsisDir) {
+            throw 'NSIS installed, but makensis.exe was not found on PATH or in Program Files.'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
 
       - name: Install frontend dependencies
         working-directory: frontend
