@@ -32,6 +32,10 @@ export class ServiceStatus {
     "builtIn": boolean;
     "enabled": boolean;
     "healthProbe"?: string;
+    "healthy"?: boolean | null;
+    "dependsOn"?: string[];
+    "restartPolicy"?: string;
+    "autoStart"?: boolean | null;
     "downloadUrl"?: string;
     "candidates": downloader$0.DetectedBinary[];
 
@@ -85,13 +89,17 @@ export class ServiceStatus {
      */
     static createFrom($$source: any = {}): ServiceStatus {
         const $$createField6_0 = $$createType0;
-        const $$createField16_0 = $$createType2;
+        const $$createField16_0 = $$createType1;
+        const $$createField20_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField6_0($$parsedSource["ports"]);
         }
+        if ("dependsOn" in $$parsedSource) {
+            $$parsedSource["dependsOn"] = $$createField16_0($$parsedSource["dependsOn"]);
+        }
         if ("candidates" in $$parsedSource) {
-            $$parsedSource["candidates"] = $$createField16_0($$parsedSource["candidates"]);
+            $$parsedSource["candidates"] = $$createField20_0($$parsedSource["candidates"]);
         }
         return new ServiceStatus($$parsedSource as Partial<ServiceStatus>);
     }
@@ -152,5 +160,6 @@ export class WatcherStatus {
 
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = downloader$0.DetectedBinary.createFrom;
-const $$createType2 = $Create.Array($$createType1);
+const $$createType1 = $Create.Array($Create.Any);
+const $$createType2 = downloader$0.DetectedBinary.createFrom;
+const $$createType3 = $Create.Array($$createType2);

@@ -168,6 +168,8 @@ export interface Config {
   disabledModules?: string[];
   keybindings: Record<string, string>;
   hooks: Record<string, string>;
+  servicePorts?: Record<string, number>;
+  serviceBinaries?: Record<string, string>;
 }
 
 export interface UpdateStatus {
@@ -220,6 +222,10 @@ export interface ServiceStatus {
   builtIn: boolean;
   enabled: boolean;
   healthProbe?: string;
+  healthy?: boolean;
+  dependsOn?: string[];
+  restartPolicy?: string;
+  autoStart?: boolean;
   downloadUrl?: string;
   candidates: DetectedBinary[];
 }

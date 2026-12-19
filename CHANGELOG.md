@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Service lifecycle upgrades: `dependsOn` topological start/reverse stop ordering, `restartPolicy` (`never` / `on-failure` / `always`) with capped exponential backoff and crash/restart toast alerts, `autoStart`, graceful shutdown via `stopBinary`/`stopArgs`/`stopTimeoutSec` (with Job Object fallback), and live `ProbeHealth` status checks on running services.
+- Config validation (`config.Validate`) invoked before normalization in `SaveConfig`, persistent `servicePorts` and `serviceBinaries` overrides in `config.json`, and `ServicesModule` `ConfigAware` syncing for live bind-address and override updates.
+- Nginx vhost upgrades: HTTP → HTTPS `301` redirect, `http2 on;`, `client_max_body_size 100m;`, WebSocket `Upgrade`/`Connection` proxy headers, and bracketed IPv6 (`[::1]`) FastCGI/proxy upstream support.
+- Periodic update checking (`CheckInterval` = 6h when `autoCheckUpdates` is enabled), cached `LatestVersion`/`Notes` in `GetUpdateStatus()`, and frontend listeners for `shell:update-available`, `shell:update-progress`, `shell:update-error`, and `dev0://` single-instance navigation URIs.
+
+### Fixed
+
+- Upgraded `SnapshotSQLite` to consistent online `VACUUM INTO` backups (`SnapshotSQLiteWithRetention`) respecting `cfg.backupRetention`, and switched `config.Save` to `fsutil.WriteAtomicTemp` with fsync.
+- Updated built-in service templates and Mailpit unread polling (`UnreadCountForAddr`) to honor `{{.BindAddr}}`/`{{.ListenHost}}` (including `::1`) and port overrides.
+
 ## [1.0.1] - 2026-12-19
 
 ### Security

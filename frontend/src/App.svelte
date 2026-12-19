@@ -625,8 +625,49 @@
           invalidateCache();
           emit('shell:refresh');
         }),
+        Events.On('shell:update-available', (event) => {
+          const data = event.data as { version?: string; notes?: string } | undefined;
+          const ver = data?.version?.trim() ?? '';
+          if (ver) {
+            showToast('info', `Update available: v${ver}`);
+          }
+          emit('updater:status', data);
+        }),
+        Events.On('shell:update-progress', (event) => {
+          emit('updater:progress', event.data);
+        }),
+        Events.On('shell:update-error', (event) => {
+          const data = event.data as { message?: string } | string | undefined;
+          const msg = typeof data === 'string' ? data : data?.message || 'Update check failed';
+          pushLog('updater', 'warn', msg);
+          emit('updater:error', data);
+        }),
         Events.On('shell:update-ready', () => {
           showToast('info', 'Update staged — restart dev0 from Settings to apply.');
+        }),
+        Events.On('shell:second-instance', (event) => {
+          if (windowMode !== 'main') return;
+          const payloadData = event.data as { args?: string[] } | undefined;
+          const args = Array.isArray(payloadData?.args) ? payloadData.args : [];
+          for (const raw of args) {
+            if (typeof raw !== 'string') continue;
+            if (!raw.toLowerCase().startsWith('dev0://')) continue;
+            try {
+              const parsed = new URL(raw);
+              if (parsed.protocol !== 'dev0:') continue;
+              const target = parsed.hostname.trim().toLowerCase();
+              const sub = parsed.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+              if (target === 'modal' && sub && allModals.some((m) => m.id === sub)) {
+                void openModal(sub);
+                continue;
+              }
+              if (target && visibleModules.some((m) => m.id === target)) {
+                void selectView(target);
+              }
+            } catch {
+              pushLog('app', 'warn', `Ignored malformed URI: ${raw}`);
+            }
+          }
         }),
       );
 
