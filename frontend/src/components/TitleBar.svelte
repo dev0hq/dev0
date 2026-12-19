@@ -198,7 +198,7 @@
     gap: 8px;
     font-family: var(--font-display);
     font-weight: 700;
-    font-size: 14px;
+    font-size: 1rem;
     white-space: nowrap;
   }
   .brand-mark {
@@ -211,7 +211,7 @@
     place-items: center;
     font-family: var(--font-mono);
     font-weight: 600;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .title-menus {
     display: flex;
@@ -228,7 +228,7 @@
     height: 26px;
     padding: 0 9px;
     border-radius: var(--radius-sm);
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--text-2);
     white-space: nowrap;
     display: inline-flex;
@@ -255,7 +255,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .search-label {
     min-width: 0;
@@ -269,7 +269,7 @@
   }
   .kbd {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     padding: 0 6px;
     border-radius: 3px;
     background: var(--surface-2);
@@ -298,7 +298,7 @@
     padding: 0 7px;
     border-radius: 3px;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     color: var(--muted);
   }
   .theme-opt:hover {

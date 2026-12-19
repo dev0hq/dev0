@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -376,8 +377,25 @@ func (a *App) Startup() {
 			prefH := int(float64(scr.Size.Height) * 0.78)
 			width, height = a.fitWindowBounds(w, min(prefW, 1220), min(prefH, 740), 860, 520)
 		}
+		restoredMax := false
+		if a.db != nil {
+			if raw, ok, _ := a.db.GetKV("window_bounds"); ok {
+				var wb struct {
+					Width     int  `json:"width"`
+					Height    int  `json:"height"`
+					Maximized bool `json:"maximized"`
+				}
+				if json.Unmarshal([]byte(raw), &wb) == nil && wb.Width >= 860 && wb.Height >= 520 {
+					width, height = a.fitWindowBounds(w, wb.Width, wb.Height, 860, 520)
+					restoredMax = wb.Maximized
+				}
+			}
+		}
 		win.SetSize(width, height)
 		win.Center()
+		if restoredMax {
+			win.Maximise()
+		}
 		a.attachFileDropHandler(win)
 	}
 
@@ -402,8 +420,28 @@ func (a *App) Startup() {
 	a.UpdateTrayStatus()
 }
 
+func (a *App) persistWindowBounds() {
+	_, win := a.getWails()
+	if win == nil || a.db == nil {
+		return
+	}
+	w, h := win.Size()
+	if w < 860 || h < 520 {
+		return
+	}
+	raw, err := json.Marshal(map[string]any{
+		"width":     w,
+		"height":    h,
+		"maximized": win.IsMaximised(),
+	})
+	if err == nil {
+		_ = a.db.SetKV("window_bounds", string(raw))
+	}
+}
+
 // BeforeClose hides the window to the system tray when MinimizeToTray is enabled.
 func (a *App) BeforeClose() bool {
+	a.persistWindowBounds()
 	if a.quitting.Load() || !a.getConfig().MinimizeToTray {
 		return false
 	}
@@ -415,6 +453,7 @@ func (a *App) BeforeClose() bool {
 
 // Shutdown cleanly stops global hotkeys, tray, active modules in reverse order, and SQLite.
 func (a *App) Shutdown() {
+	a.persistWindowBounds()
 	a.stopOnce.Do(func() {
 		if a.stopCancel != nil {
 			a.stopCancel()
@@ -755,18 +794,22 @@ func (a *App) SaveLastView(view string) error {
 	return a.db.SetKV("last_view", clean)
 }
 
-// GetSecretsHealth probes the active OS keyring and reports its status.
-func (a *App) GetSecretsHealth() string {
-	if a.secrets == nil {
+func probeSecretsHealth(s store.SecretStore) string {
+	if s == nil {
 		return "Keyring unavailable: secret store not initialized"
 	}
-	if _, err := a.secrets.Get("dev0_health_probe"); err != nil && !store.IsSecretNotFound(err) {
+	if _, err := s.Get("dev0_health_probe"); err != nil && !store.IsSecretNotFound(err) {
 		return fmt.Sprintf("Keyring error: %v", err)
 	}
 	if runtime.GOOS == "windows" {
 		return "Windows Credential Manager ready"
 	}
 	return "OS keyring ready"
+}
+
+// GetSecretsHealth probes the active OS keyring and reports its status.
+func (a *App) GetSecretsHealth() string {
+	return probeSecretsHealth(a.secrets)
 }
 
 // OpenPath opens one of the well-known dev0 data directories in Windows Explorer.

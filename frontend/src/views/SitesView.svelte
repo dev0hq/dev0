@@ -68,6 +68,13 @@
 
   // Quick App modal state
   let quickOpen = $state(false);
+  let regOpen = $state(false);
+  let regDomain = $state('');
+  let regPath = $state('');
+  let regRuntime = $state('php');
+  let regPort = $state(0);
+  let regTLS = $state(true);
+  let regBusy = $state(false);
   let qaName = $state('');
   let qaTemplate = $state('php');
   let qaPHP = $state('');
@@ -496,12 +503,51 @@
     }
   }
 
+  async function submitRegisterSite() {
+    const dom = regDomain.trim().toLowerCase();
+    const p = regPath.trim();
+    if (!dom || !p) return;
+    regBusy = true;
+    try {
+      await sitesApi.registerSite({
+        id: '',
+        domain: dom,
+        path: p,
+        runtime: regRuntime,
+        proxyPort: regRuntime === 'proxy' ? Number(regPort) || 3000 : 0,
+        tlsEnabled: regTLS,
+      });
+      onLog('sites', 'ok', `Registered site ${dom}`);
+      regDomain = '';
+      regPath = '';
+      regPort = 0;
+      regOpen = false;
+      onRefresh();
+    } catch (err) {
+      onLog('sites', 'err', String(err));
+    } finally {
+      regBusy = false;
+    }
+  }
+
+  async function removeManualSite(site: Site) {
+    try {
+      await sitesApi.removeRegisteredSite(site.id);
+      onLog('sites', 'ok', `Removed registered site ${site.domain}`);
+      onRefresh();
+    } catch (err) {
+      onLog('sites', 'err', String(err));
+    }
+  }
+
   async function runQuickTask(label: string, command: string, target: Site | null = selected) {
     if (!target) return;
     try {
       const res = await terminalApi.runLocalCommand(target.path, command);
       onLog('sites', res.exitCode === 0 ? 'ok' : 'warn', `${label}: exit ${res.exitCode} (${res.durationMs} ms)`);
-      if (res.output) setStatus(res.output.trim().slice(0, 260), res.exitCode !== 0);
+      if (res.output) {
+        setStatus(res.output.trim(), res.exitCode !== 0);
+      }
     } catch (err) {
       setStatus(String(err), true);
       onLog('sites', 'err', String(err));
@@ -524,6 +570,9 @@
     <button class="btn btn-primary" type="button" onclick={openQuickApp}>
       <Icon name="plus" size={14} />
       <span>Quick App</span>
+    </button>
+    <button class="btn" type="button" onclick={() => (regOpen = !regOpen)}>
+      {regOpen ? 'Close register' : 'Register site'}
     </button>
     <button
       class="btn"
@@ -552,10 +601,76 @@
   </div>
 </div>
 
+{#if regOpen}
+  <form
+    class="panel"
+    style="padding:14px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void submitRegisterSite();
+    }}
+  >
+    <input
+      type="text"
+      aria-label="Site domain"
+      placeholder="app.{tld}"
+      bind:value={regDomain}
+      style="flex:1;min-width:150px;height:var(--input-h-sm);padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+    />
+    <input
+      type="text"
+      aria-label="Site folder path"
+      placeholder="C:\Projects\my-app"
+      bind:value={regPath}
+      style="flex:2;min-width:200px;height:var(--input-h-sm);padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+    />
+    <button
+      class="btn btn-sm"
+      type="button"
+      onclick={async () => {
+        const picked = await coreApi.pickDirectory('Select site folder', wwwRoot);
+        if (picked) regPath = picked;
+      }}
+    >
+      Browse…
+    </button>
+    <select
+      aria-label="Site runtime"
+      bind:value={regRuntime}
+      style="height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+    >
+      <option value="php">php</option>
+      <option value="proxy">proxy</option>
+      <option value="static">static</option>
+    </select>
+    {#if regRuntime === 'proxy'}
+      <input
+        type="number"
+        aria-label="Proxy port"
+        placeholder="3000"
+        bind:value={regPort}
+        style="width:90px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+      />
+    {/if}
+    <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.8571rem;">
+      <input type="checkbox" bind:checked={regTLS} />
+      <span>TLS</span>
+    </label>
+    <button class="btn btn-sm btn-primary" type="submit" disabled={regBusy || !regDomain.trim() || !regPath.trim()}>
+      {regBusy ? 'Saving…' : 'Save site'}
+    </button>
+  </form>
+{/if}
+
 {#if selected}
   {@const siteUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`}
   <div class="launch-bar">
     <strong class="mono">{selected.domain}</strong>
+    {#if selected.manual}
+      <button class="btn btn-sm" type="button" onclick={() => selected && void removeManualSite(selected)}>
+        Unregister
+      </button>
+    {/if}
     <div class="actions" style="margin-left:auto;flex-wrap:wrap;">
       <button class="btn btn-sm" type="button" onclick={openSelectedSite}>Browser</button>
       <button
@@ -917,7 +1032,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .split-2 {
     display: grid;
@@ -944,10 +1059,10 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .filter-count {
-    font-size: 12px;
+    font-size: 0.8571rem;
     flex: none;
   }
   tr.sel {
@@ -980,7 +1095,7 @@
     height: 28px;
     padding: 0 10px;
     border-radius: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 500;
     color: var(--text-2);
     border: 1px solid transparent;
@@ -1004,12 +1119,12 @@
     color: var(--text);
     padding: 12px 14px;
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
     resize: vertical;
   }
   .status-note {
     padding: 10px 14px;
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--muted);
   }
   .status-note.is-error {
@@ -1018,7 +1133,7 @@
   .empty {
     padding: 20px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 1rem;
   }
   @media (max-width: 1220px) {
     .split-2 {

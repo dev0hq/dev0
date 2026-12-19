@@ -152,7 +152,7 @@
             </div>
           </div>
           {#if filteredExtensions.length === 0}
-            <p class="muted" style="margin:8px 0 0;font-size:13px;">No extensions match the current filter.</p>
+            <p class="muted" style="margin:8px 0 0;font-size:0.9286rem;">No extensions match the current filter.</p>
           {:else}
             <div class="ext-grid">
               {#each filteredExtensions as ext (ext.name)}
@@ -201,7 +201,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .ini-grid {
     display: grid;
@@ -220,7 +220,7 @@
     margin-bottom: 8px;
   }
   .sub-label {
-    font-size: 11px;
+    font-size: 0.7857rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -233,7 +233,7 @@
     min-width: 0;
   }
   .ini-path {
-    font-size: 11px;
+    font-size: 0.7857rem;
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0;
@@ -256,13 +256,13 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .enabled-toggle {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     cursor: pointer;
   }
@@ -279,7 +279,7 @@
     border-radius: 4px;
     border: 1px solid var(--border);
     background: var(--bg-deep);
-    font-size: 12px;
+    font-size: 0.8571rem;
     cursor: pointer;
   }
   .dir-grid {
@@ -291,7 +291,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .dir-field input {
     height: 30px;
@@ -301,7 +301,7 @@
     background: var(--bg-deep);
     color: var(--text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .err-box {
     padding: 10px 14px;
@@ -309,7 +309,7 @@
     background: var(--red-bg);
     color: var(--red);
     border: 1px solid var(--red-border);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   @media (max-width: 980px) {
     .ini-grid {

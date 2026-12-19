@@ -142,7 +142,7 @@
     background: var(--bg-deep);
     border: none;
     border-bottom: 1px solid var(--border);
-    font-size: 14px;
+    font-size: 1rem;
     color: var(--text);
   }
   input:focus {
@@ -156,7 +156,7 @@
   .group-head {
     padding: 6px 16px 4px;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--muted);
@@ -170,7 +170,7 @@
     align-items: center;
     gap: 12px;
     padding: 9px 16px;
-    font-size: 13px;
+    font-size: 0.9286rem;
     border-bottom: 1px solid var(--border);
     color: var(--text-2);
     text-align: left;
@@ -192,7 +192,7 @@
   }
   .kbd {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     padding: 1px 6px;
     border-radius: var(--radius-xs);
     background: var(--surface-2);
@@ -212,7 +212,7 @@
     padding: 7px 14px;
     background: var(--bg-ctx);
     border-top: 1px solid var(--border);
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .count {
     margin-left: auto;

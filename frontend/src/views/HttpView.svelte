@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import { httpApi } from '../modules/http/api';
-  import { focusTrap } from '../lib/focusTrap';
+  import { UiDialog } from '../components/ui';
   import { copyText } from '../lib/ui';
   import type { HTTPResponseSpec, Site, WebhookEvent } from '../lib/types';
 
@@ -35,6 +35,12 @@
   let respShowFull = $state(false);
   let respFormatted = $state('');
   let sending = $state(false);
+  let activeReqId = $state('');
+  let timeoutSec = $state(30);
+  let authType = $state<'none' | 'bearer' | 'basic' | 'api-key'>('none');
+  let authUser = $state('');
+  let authToken = $state('');
+  let authHeader = $state('X-Api-Key');
   let errMsg = $state('');
   let jsonHintErr = $state('');
   let pasteCurlOpen = $state(false);
@@ -455,28 +461,48 @@
   async function sendReq() {
     if (sending) return;
     sending = true;
+    const reqId = `http-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    activeReqId = reqId;
     errMsg = '';
     jsonHintErr = '';
     respShowFull = false;
     respFormatted = '';
     try {
-      resp = await httpApi.sendHTTPRequest({
+      resp = await httpApi.sendHTTPRequestTracked(reqId, {
         method,
         url,
         headers: parseHeaders(headersText),
         body: method === 'GET' || method === 'HEAD' ? '' : reqBody,
+        timeoutSec: Number(timeoutSec) || 30,
+        authType: authType === 'none' ? '' : authType,
+        authUser: authType === 'basic' ? authUser : undefined,
+        authToken: authType !== 'none' ? authToken : undefined,
+        authHeader: authType === 'api-key' ? authHeader : undefined,
       });
       respTab = 'body';
       onLog(
         'http',
         resp.status >= 200 && resp.status < 400 ? 'ok' : 'warn',
-        `${method} ${sanitizeLogURL(url)} -> ${resp.status} (${resp.durationMs} ms)`,
+        `${method} ${sanitizeLogURL(url)} → ${resp.status} (${resp.durationMs} ms)`,
       );
     } catch (err) {
       errMsg = String(err);
       onLog('http', 'err', sanitizeURLsInText(errMsg));
     } finally {
-      sending = false;
+      if (activeReqId === reqId) {
+        sending = false;
+        activeReqId = '';
+      }
+    }
+  }
+
+  async function cancelReq() {
+    if (!activeReqId) return;
+    try {
+      await httpApi.cancelHTTPRequest(activeReqId);
+      onLog('http', 'info', 'Cancelled HTTP request');
+    } catch (err) {
+      errMsg = String(err);
     }
   }
 
@@ -702,6 +728,55 @@
         <button class="btn btn-primary" type="button" disabled={sending} onclick={sendReq}>
           {sending ? 'Sending…' : 'Send'}
         </button>
+        {#if sending}
+          <button class="btn" type="button" onclick={() => void cancelReq()}>Cancel</button>
+        {/if}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <select
+          aria-label="Auth type"
+          bind:value={authType}
+          style="height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+        >
+          <option value="none">No Auth</option>
+          <option value="bearer">Bearer Token</option>
+          <option value="basic">Basic Auth</option>
+          <option value="api-key">API Key</option>
+        </select>
+        {#if authType === 'basic'}
+          <input
+            type="text"
+            placeholder="Username"
+            bind:value={authUser}
+            style="width:120px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+          />
+        {/if}
+        {#if authType === 'api-key'}
+          <input
+            type="text"
+            placeholder="Header (X-Api-Key)"
+            bind:value={authHeader}
+            style="width:130px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+          />
+        {/if}
+        {#if authType !== 'none'}
+          <input
+            type="password"
+            placeholder={authType === 'bearer' ? 'Bearer token' : 'Secret / password'}
+            bind:value={authToken}
+            style="flex:1;min-width:140px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+          />
+        {/if}
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.8571rem;margin-left:auto;">
+          <span class="muted">Timeout (s)</span>
+          <input
+            type="number"
+            min="1"
+            max="300"
+            bind:value={timeoutSec}
+            style="width:62px;height:var(--input-h-sm);padding:0 6px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
+          />
+        </label>
       </div>
       <label class="field">
         <span class="mono muted">Headers (Key: Value per line · Ctrl+Enter to send)</span>
@@ -725,7 +800,7 @@
           {#if jsonHintErr}<div class="err-inline">{jsonHintErr}</div>{/if}
         </div>
       {/if}
-      {#if errMsg}<div class="err">{errMsg}</div>{/if}
+      {#if errMsg}<div class="err" role="alert">{errMsg}</div>{/if}
       {#if resp}
         <div class="resp-head">
           <span class="badge {statusTone(resp.status)}">{formatStatusLabel(resp)}</span>
@@ -784,7 +859,7 @@
         {:else}
           <div class="hdr-table">
             {#if respHeadersList.length === 0}
-              <div class="muted" style="font-size:12px;">No response headers.</div>
+              <div class="muted" style="font-size:0.8571rem;">No response headers.</div>
             {:else}
               {#each respHeadersList as [k, v] (k)}
                 <div class="hdr-row mono">
@@ -828,7 +903,7 @@
     </div>
     <div class="panel-body stack">
       <div class="listen-row">
-        <span class="mono muted" style="font-size:12px;overflow-wrap:anywhere;">
+        <span class="mono muted" style="font-size:0.8571rem;overflow-wrap:anywhere;">
           {whRunning
             ? `Listening at http://127.0.0.1:${whPort}/`
             : 'Start listening to capture inbound POST/GET callbacks.'}
@@ -921,7 +996,7 @@
         {:else}
           <div class="hdr-table">
             {#if whHeadersList.length === 0}
-              <div class="muted" style="font-size:12px;">No captured headers.</div>
+              <div class="muted" style="font-size:0.8571rem;">No captured headers.</div>
             {:else}
               {#each whHeadersList as [k, v] (k)}
                 <div class="hdr-row mono">
@@ -1002,45 +1077,37 @@
   </section>
 </div>
 
-{#if pasteCurlOpen}
-  <div
-    class="veil"
-    role="presentation"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) pasteCurlOpen = false;
+<UiDialog
+  open={pasteCurlOpen}
+  onClose={() => (pasteCurlOpen = false)}
+  ariaLabel="Paste cURL command"
+  level="modal"
+  width="560px"
+  padding="18px"
+  initialFocus="textarea"
+>
+  <form
+    class="stack"
+    style="padding:0;"
+    onsubmit={(e) => {
+      e.preventDefault();
+      applyPasteCurl();
     }}
   >
-    <div
-      class="modal modal-scroll"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Paste cURL command"
-      use:focusTrap={{ active: pasteCurlOpen, onEscape: () => (pasteCurlOpen = false) }}
-    >
-      <form
-        class="stack"
-        style="padding:0;"
-        onsubmit={(e) => {
-          e.preventDefault();
-          applyPasteCurl();
-        }}
-      >
-        <h2>Paste cURL</h2>
-        <textarea
-          class="small-ta"
-          style="min-height:110px;"
-          aria-label="cURL command text"
-          placeholder={'curl -X POST https://myapp.test/api -H "Content-Type: application/json" -d \'{"ok":true}\''}
-          bind:value={pasteCurlText}></textarea>
-        {#if pasteCurlErr}<div class="err-inline">{pasteCurlErr}</div>{/if}
-        <div class="actions" style="justify-content:flex-end;">
-          <button class="btn" type="button" onclick={() => (pasteCurlOpen = false)}>Cancel</button>
-          <button class="btn btn-primary" type="submit">Import cURL</button>
-        </div>
-      </form>
+    <h2>Paste cURL</h2>
+    <textarea
+      class="small-ta"
+      style="min-height:110px;"
+      aria-label="cURL command text"
+      placeholder={'curl -X POST https://myapp.test/api -H "Content-Type: application/json" -d \'{"ok":true}\''}
+      bind:value={pasteCurlText}></textarea>
+    {#if pasteCurlErr}<div class="err-inline" role="alert">{pasteCurlErr}</div>{/if}
+    <div class="actions" style="justify-content:flex-end;">
+      <button class="btn" type="button" onclick={() => (pasteCurlOpen = false)}>Cancel</button>
+      <button class="btn btn-primary" type="submit">Import cURL</button>
     </div>
-  </div>
-{/if}
+  </form>
+</UiDialog>
 
 <ConfirmModal
   open={clearConfirmOpen}
@@ -1104,25 +1171,25 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .site-pick {
     height: 26px;
     padding: 0 6px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .port-in {
     width: 76px;
     height: 26px;
     padding: 0 6px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .field {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .field-head {
     display: flex;
@@ -1134,7 +1201,7 @@
   .small-ta {
     min-height: 68px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     resize: vertical;
   }
   .listen-row {
@@ -1165,7 +1232,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -1196,7 +1263,7 @@
     display: grid;
     grid-template-columns: minmax(110px, 32%) minmax(0, 1fr);
     gap: 8px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow-wrap: anywhere;
   }
   .hdr-key {
@@ -1211,11 +1278,11 @@
     border-radius: 5px;
     background: var(--red-bg);
     color: var(--red);
-    font-size: 13px;
+    font-size: 0.9286rem;
     overflow-wrap: anywhere;
   }
   .err-inline {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     overflow-wrap: anywhere;
   }
@@ -1255,32 +1322,7 @@
   .wh-time {
     flex: none;
     white-space: nowrap;
-    font-size: 12px;
-  }
-  .veil {
-    position: fixed;
-    inset: 0;
-    background: var(--overlay);
-    display: grid;
-    place-items: center;
-    z-index: 85;
-  }
-  .modal {
-    width: 520px;
-    max-width: 92vw;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    box-shadow: var(--shadow-lg);
-  }
-  .modal h2 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 18px;
+    font-size: 0.8571rem;
   }
   @media (max-width: 1080px) {
     .split-2 {

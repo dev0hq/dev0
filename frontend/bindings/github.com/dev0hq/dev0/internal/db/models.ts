@@ -273,6 +273,45 @@ export class QueryResult {
 }
 
 /**
+ * RowEdit describes a single staged table mutation applied atomically inside ApplyBatchEdits.
+ */
+export class RowEdit {
+    /**
+     * update | delete | insert
+     */
+    "op": string;
+    "key"?: { [_ in string]?: any };
+    "targetCol"?: string;
+    "newVal"?: any;
+    "values"?: { [_ in string]?: any };
+
+    /** Creates a new RowEdit instance. */
+    constructor($$source: Partial<RowEdit> = {}) {
+        if (!("op" in $$source)) {
+            this["op"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RowEdit instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RowEdit {
+        const $$createField1_0 = $$createType9;
+        const $$createField4_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("key" in $$parsedSource) {
+            $$parsedSource["key"] = $$createField1_0($$parsedSource["key"]);
+        }
+        if ("values" in $$parsedSource) {
+            $$parsedSource["values"] = $$createField4_0($$parsedSource["values"]);
+        }
+        return new RowEdit($$parsedSource as Partial<RowEdit>);
+    }
+}
+
+/**
  * SchemaDiff describes structural differences between source (e.g. local) and target (e.g. staging).
  */
 export class SchemaDiff {
@@ -331,6 +370,54 @@ export class SchemaDiff {
     }
 }
 
+/**
+ * TableDetails holds DDL, indexes, triggers, and approximate/exact row count for one table.
+ */
+export class TableDetails {
+    "table": string;
+    "ddl": string;
+    "indexes": string[];
+    "triggers": string[];
+    "rowCount": number;
+
+    /** Creates a new TableDetails instance. */
+    constructor($$source: Partial<TableDetails> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("ddl" in $$source)) {
+            this["ddl"] = "";
+        }
+        if (!("indexes" in $$source)) {
+            this["indexes"] = [];
+        }
+        if (!("triggers" in $$source)) {
+            this["triggers"] = [];
+        }
+        if (!("rowCount" in $$source)) {
+            this["rowCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TableDetails instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TableDetails {
+        const $$createField2_0 = $$createType6;
+        const $$createField3_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("indexes" in $$parsedSource) {
+            $$parsedSource["indexes"] = $$createField2_0($$parsedSource["indexes"]);
+        }
+        if ("triggers" in $$parsedSource) {
+            $$parsedSource["triggers"] = $$createField3_0($$parsedSource["triggers"]);
+        }
+        return new TableDetails($$parsedSource as Partial<TableDetails>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = ERTable.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -341,3 +428,4 @@ const $$createType5 = $Create.Array($$createType4);
 const $$createType6 = $Create.Array($Create.Any);
 const $$createType7 = $Create.Array($Create.Any);
 const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $Create.Map($Create.Any, $Create.Any);

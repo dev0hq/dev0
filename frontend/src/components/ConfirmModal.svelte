@@ -73,7 +73,7 @@
     background: var(--bg-deep);
     border: 1px solid var(--border);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     white-space: pre-wrap;
     overflow-x: auto;
     color: var(--term-text);

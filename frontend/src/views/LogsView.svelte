@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import Icon from '../components/Icon.svelte';
+  import { coreApi } from '../lib/coreApi';
   import { logsApi } from '../modules/logs/api';
   import { cachedFetch } from '../lib/ttlCache';
   import { copyText } from '../lib/ui';
@@ -17,11 +19,14 @@
   let mode = $state<'buffer' | 'file'>('buffer');
   let source = $state('all');
   let level = $state('all');
+  let minLevelMode = $state(false);
   let search = $state('');
   let debouncedSearch = $state('');
   let useRegex = $state(false);
   let paused = $state(false);
   let pausedSnapshot = $state.raw<LogEntry[]>([]);
+  let watchedFile = $state('');
+  let logListEl: HTMLDivElement | undefined = $state();
 
   let files = $state.raw<string[]>([]);
   let parsers = $state.raw<string[]>(['plain', 'nginx', 'laravel', 'json']);
@@ -190,18 +195,59 @@
     return Array.from(set).sort();
   });
 
+  const LEVEL_RANK: Record<string, number> = { debug: 0, info: 1, ok: 1, warn: 2, err: 3 };
+
+  const levelCounts = $derived.by(() => {
+    let err = 0;
+    let warn = 0;
+    for (const e of baseEntries) {
+      if (e.level === 'err') err++;
+      else if (e.level === 'warn') warn++;
+    }
+    return { err, warn };
+  });
+
   const compiledFilter = $derived.by(() => {
     const q = debouncedSearch.trim();
-    if (!q) return { q: '', lower: '', re: null as RegExp | null, invalidRegex: false, regexTooLong: false };
+    if (!q)
+      return { q: '', lower: '', re: null as RegExp | null, invalidRegex: false, regexTooLong: false, regexErr: '' };
     if (!useRegex)
-      return { q, lower: q.toLowerCase(), re: null as RegExp | null, invalidRegex: false, regexTooLong: false };
+      return {
+        q,
+        lower: q.toLowerCase(),
+        re: null as RegExp | null,
+        invalidRegex: false,
+        regexTooLong: false,
+        regexErr: '',
+      };
     if (q.length > MAX_REGEX_LEN) {
-      return { q, lower: q.toLowerCase(), re: null as RegExp | null, invalidRegex: false, regexTooLong: true };
+      return {
+        q,
+        lower: q.toLowerCase(),
+        re: null as RegExp | null,
+        invalidRegex: false,
+        regexTooLong: true,
+        regexErr: '',
+      };
     }
     try {
-      return { q, lower: q.toLowerCase(), re: new RegExp(q, 'i'), invalidRegex: false, regexTooLong: false };
-    } catch {
-      return { q, lower: q.toLowerCase(), re: null as RegExp | null, invalidRegex: true, regexTooLong: false };
+      return {
+        q,
+        lower: q.toLowerCase(),
+        re: new RegExp(q, 'i'),
+        invalidRegex: false,
+        regexTooLong: false,
+        regexErr: '',
+      };
+    } catch (err) {
+      return {
+        q,
+        lower: q.toLowerCase(),
+        re: null as RegExp | null,
+        invalidRegex: true,
+        regexTooLong: false,
+        regexErr: err instanceof Error ? err.message : String(err),
+      };
     }
   });
 
@@ -209,14 +255,22 @@
     const { q, lower, re } = compiledFilter;
     const seen = new Map<string, number>();
     const out: { entry: LogEntry; key: string }[] = [];
+    const wantRank = LEVEL_RANK[level] ?? -1;
     for (const e of baseEntries) {
       if (mode === 'buffer' && source !== 'all' && e.source !== source) continue;
-      if (level !== 'all' && e.level !== level) continue;
+      if (level !== 'all') {
+        if (minLevelMode) {
+          if ((LEVEL_RANK[e.level] ?? 0) < wantRank) continue;
+        } else if (e.level !== level) {
+          continue;
+        }
+      }
       const meta = getEntryMeta(e);
       if (q) {
+        const hay = e.details ? `${meta.rawText}\n${e.details}` : meta.rawText;
         if (re) {
-          if (!re.test(meta.rawText)) continue;
-        } else if (!meta.lowerText.includes(lower)) {
+          if (!re.test(hay)) continue;
+        } else if (!hay.toLowerCase().includes(lower)) {
           continue;
         }
       }
@@ -230,8 +284,50 @@
   });
 
   const hasActiveFilter = $derived(
-    Boolean(search || (mode === 'buffer' && source !== 'all') || level !== 'all' || useRegex),
+    Boolean(search || (mode === 'buffer' && source !== 'all') || level !== 'all' || minLevelMode || useRegex),
   );
+
+  async function exportVisibleLogs() {
+    if (displayedRows.length === 0) return;
+    const content = displayedRows.map((r) => formatEntry(r.entry)).join('\n');
+    try {
+      const saved = await coreApi.saveFileWithDialog(
+        'Export logs',
+        'dev0-logs.log',
+        'Log files',
+        '*.log;*.txt',
+        content,
+      );
+      if (saved) onLog?.('logs', 'ok', `Exported ${displayedRows.length} lines to ${saved}`);
+    } catch (err) {
+      onLog?.('logs', 'err', `Export failed: ${String(err)}`);
+    }
+  }
+
+  async function toggleBackendWatch() {
+    if (!selectedFile) return;
+    if (watchedFile === selectedFile) {
+      await logsApi.stopLogFileWatch(watchedFile);
+      watchedFile = '';
+      onLog?.('logs', 'info', 'Stopped streaming log file into App events');
+      return;
+    }
+    if (watchedFile) {
+      await logsApi.stopLogFileWatch(watchedFile);
+    }
+    try {
+      await logsApi.watchLogFile(selectedFile, selectedParser);
+      watchedFile = selectedFile;
+      onLog?.('logs', 'ok', `Streaming ${fileBasename(selectedFile)} into App events`);
+    } catch (err) {
+      tailErr = String(err);
+    }
+  }
+
+  function scrollLogs(edge: 'top' | 'bottom') {
+    if (!logListEl) return;
+    logListEl.scrollTop = edge === 'top' ? 0 : logListEl.scrollHeight;
+  }
 
   function stopAutoTail() {
     if (tailTimer) {
@@ -284,6 +380,7 @@
     debouncedSearch = '';
     source = 'all';
     level = 'all';
+    minLevelMode = false;
     useRegex = false;
   }
 
@@ -360,6 +457,7 @@
   onDestroy(() => {
     if (searchTimer) clearTimeout(searchTimer);
     if (copyTimer) clearTimeout(copyTimer);
+    if (watchedFile) void logsApi.stopLogFileWatch(watchedFile);
     stopAutoTail();
   });
 </script>
@@ -409,6 +507,9 @@
     >
       Copy visible
     </button>
+    <button class="btn" type="button" disabled={displayedRows.length === 0} onclick={() => void exportVisibleLogs()}>
+      Export
+    </button>
     {#if mode === 'buffer'}
       <button class="btn" type="button" disabled={liveLogs.length === 0} onclick={() => (confirmClear = true)}>
         Clear buffer
@@ -448,6 +549,14 @@
       <input type="checkbox" bind:checked={autoTail} disabled={!selectedFile} />
       <span>Auto-tail</span>
     </label>
+    <button
+      class="btn btn-sm {watchedFile === selectedFile && selectedFile ? 'btn-primary' : ''}"
+      type="button"
+      disabled={!selectedFile}
+      onclick={() => void toggleBackendWatch()}
+    >
+      {watchedFile === selectedFile && selectedFile ? 'Stop stream' : 'Stream live'}
+    </button>
   {/if}
   <select aria-label="Filter by level" bind:value={level}>
     <option value="all">All levels</option>
@@ -457,6 +566,10 @@
     <option value="info">info</option>
     <option value="debug">debug</option>
   </select>
+  <label class="toggle-chip" title="Include higher-severity levels (e.g. warn shows warn + error)">
+    <input type="checkbox" bind:checked={minLevelMode} disabled={level === 'all'} />
+    <span>&ge; level</span>
+  </label>
   <div class="search-wrap">
     <input
       bind:this={searchEl}
@@ -467,7 +580,9 @@
       oninput={onSearchInput}
     />
     {#if search}
-      <button class="search-clear" type="button" aria-label="Clear search" onclick={clearSearch}>×</button>
+      <button class="search-clear" type="button" aria-label="Clear search" onclick={clearSearch}>
+        <Icon name="close" size={12} />
+      </button>
     {/if}
   </div>
   <label class="toggle-chip" title="Toggle regular expression matching">
@@ -479,7 +594,9 @@
 {#if compiledFilter.regexTooLong}
   <div class="filter-note" role="alert">Regex exceeds 256 characters — falling back to plain substring match.</div>
 {:else if compiledFilter.invalidRegex}
-  <div class="filter-note" role="alert">Invalid regex — falling back to plain substring match.</div>
+  <div class="filter-note" role="alert">
+    Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''} — falling back to plain substring match.
+  </div>
 {/if}
 {#if mode === 'file' && listErr}
   <div class="err-box" role="alert">Failed to list log files: {listErr}</div>
@@ -495,15 +612,27 @@
     </span>
     <div class="actions">
       {#if copyHint}
-        <span class="mono muted" role="status" style="font-size:12px;">{copyHint}</span>
+        <span class="mono muted" role="status" style="font-size:0.8571rem;">{copyHint}</span>
       {/if}
       {#if mode === 'buffer' && paused}
         <span class="badge warn">Paused</span>
       {/if}
-      <span class="mono muted" style="font-size:12px;">{displayedRows.length} / {baseEntries.length} lines</span>
+      {#if levelCounts.err > 0}
+        <button class="badge red" type="button" onclick={() => (level = level === 'err' ? 'all' : 'err')}>
+          {levelCounts.err} err
+        </button>
+      {/if}
+      {#if levelCounts.warn > 0}
+        <button class="badge warn" type="button" onclick={() => (level = level === 'warn' ? 'all' : 'warn')}>
+          {levelCounts.warn} warn
+        </button>
+      {/if}
+      <button class="btn btn-sm" type="button" onclick={() => scrollLogs('top')}>Top</button>
+      <button class="btn btn-sm" type="button" onclick={() => scrollLogs('bottom')}>Bottom</button>
+      <span class="mono muted" style="font-size:0.8571rem;">{displayedRows.length} / {baseEntries.length} lines</span>
     </div>
   </div>
-  <div class="log-list">
+  <div class="log-list" bind:this={logListEl}>
     {#if mode === 'file' && loadingFile}
       {#each [1, 2, 3, 4, 5, 6] as n (n)}
         <div class="entry">
@@ -627,7 +756,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .search-wrap {
     position: relative;
@@ -649,7 +778,7 @@
     color: var(--muted);
     display: grid;
     place-items: center;
-    font-size: 15px;
+    font-size: 1.0714rem;
     line-height: 1;
   }
   .search-clear:hover {
@@ -666,11 +795,11 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: 0.9286rem;
     cursor: pointer;
   }
   .filter-note {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--banner-warn-fg);
   }
   .err-box {
@@ -679,7 +808,7 @@
     background: var(--red-bg);
     color: var(--red);
     border: 1px solid var(--red-border);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .logs-panel {
     flex: 1;
@@ -746,13 +875,13 @@
     padding: 6px 10px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .details {
     margin: 0;
     padding: 10px 12px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow-x: auto;
     white-space: pre-wrap;
     color: var(--text-2);

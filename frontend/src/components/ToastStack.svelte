@@ -81,7 +81,7 @@
     background: var(--surface);
     border: 1px solid var(--border-strong);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
     text-align: left;
     box-shadow: var(--shadow-sm);
     user-select: text;

@@ -63,6 +63,16 @@ export function InstallServiceRuntime(serviceID: string, url: string, expectedSH
     });
 }
 
+/**
+ * InstallServiceRuntimeVersion installs a SHA-256 verified archive into runtimes/<id>/ (or
+ * runtimes/<id>/<version>/ for side-by-side multi-version runtimes).
+ */
+export function InstallServiceRuntimeVersion(serviceID: string, version: string, url: string, expectedSHA256: string): $CancellablePromise<services$0.ServiceStatus[]> {
+    return $Call.ByID(3001838154, serviceID, version, url, expectedSHA256).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
 export function KillPortOwner(port: number, expectedPID: number, expectedName: string): $CancellablePromise<void> {
     return $Call.ByID(689863014, port, expectedPID, expectedName);
 }
@@ -113,7 +123,7 @@ export function ResolveLatestRuntime(serviceID: string): $CancellablePromise<dow
 }
 
 /**
- * RunDoctor executes stack diagnostics using the active PHP ini and discovered sites.
+ * RunDoctor executes stack diagnostics using the active PHP ini, services, nginx, keyring, and discovered sites.
  */
 export function RunDoctor(): $CancellablePromise<doctor$0.Report> {
     return $Call.ByID(1726635274).then(($result: any) => {

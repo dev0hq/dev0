@@ -5,6 +5,7 @@ export {
     DBConnection,
     GitAccount,
     QueryHistoryEntry,
+    RegisteredSite,
     SSHHost,
     Snippet
 } from "./models.js";

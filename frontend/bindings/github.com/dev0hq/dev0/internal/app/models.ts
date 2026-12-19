@@ -10,6 +10,9 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as config$0 from "../config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as githost$0 from "../githost/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as httpclient$0 from "../httpclient/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -137,6 +140,199 @@ export class BootstrapPayload {
 }
 
 /**
+ * HTTPCollection groups saved API requests into folders.
+ */
+export class HTTPCollection {
+    "id": string;
+    "name": string;
+    "parentId": string;
+    "createdAt": string;
+
+    /** Creates a new HTTPCollection instance. */
+    constructor($$source: Partial<HTTPCollection> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("parentId" in $$source)) {
+            this["parentId"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPCollection instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPCollection {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HTTPCollection($$parsedSource as Partial<HTTPCollection>);
+    }
+}
+
+/**
+ * HTTPEnvironment holds reusable key-value template variables (e.g. {{baseUrl}}).
+ */
+export class HTTPEnvironment {
+    "id": string;
+    "name": string;
+    "variables": { [_ in string]?: string };
+    "updatedAt": string;
+
+    /** Creates a new HTTPEnvironment instance. */
+    constructor($$source: Partial<HTTPEnvironment> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("variables" in $$source)) {
+            this["variables"] = {};
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPEnvironment instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPEnvironment {
+        const $$createField2_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("variables" in $$parsedSource) {
+            $$parsedSource["variables"] = $$createField2_0($$parsedSource["variables"]);
+        }
+        return new HTTPEnvironment($$parsedSource as Partial<HTTPEnvironment>);
+    }
+}
+
+/**
+ * HTTPHistoryItem records a previously sent HTTP request and summary response.
+ */
+export class HTTPHistoryItem {
+    "id": number;
+    "request": httpclient$0.Request;
+    "status": number;
+    "durationMs": number;
+    "executedAt": string;
+
+    /** Creates a new HTTPHistoryItem instance. */
+    constructor($$source: Partial<HTTPHistoryItem> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = 0;
+        }
+        if (!("request" in $$source)) {
+            this["request"] = (new httpclient$0.Request());
+        }
+        if (!("status" in $$source)) {
+            this["status"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("executedAt" in $$source)) {
+            this["executedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPHistoryItem instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPHistoryItem {
+        const $$createField1_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("request" in $$parsedSource) {
+            $$parsedSource["request"] = $$createField1_0($$parsedSource["request"]);
+        }
+        return new HTTPHistoryItem($$parsedSource as Partial<HTTPHistoryItem>);
+    }
+}
+
+/**
+ * HTTPSavedRequest persists a reusable request definition inside a collection.
+ */
+export class HTTPSavedRequest {
+    "id": string;
+    "collectionId": string;
+    "name": string;
+    "request": httpclient$0.Request;
+    "updatedAt": string;
+
+    /** Creates a new HTTPSavedRequest instance. */
+    constructor($$source: Partial<HTTPSavedRequest> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("collectionId" in $$source)) {
+            this["collectionId"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("request" in $$source)) {
+            this["request"] = (new httpclient$0.Request());
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPSavedRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPSavedRequest {
+        const $$createField3_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("request" in $$parsedSource) {
+            $$parsedSource["request"] = $$createField3_0($$parsedSource["request"]);
+        }
+        return new HTTPSavedRequest($$parsedSource as Partial<HTTPSavedRequest>);
+    }
+}
+
+/**
+ * LogQueryResult returns matched entries alongside any regex compilation error.
+ */
+export class LogQueryResult {
+    "entries": logs$0.Entry[];
+    "error"?: string;
+
+    /** Creates a new LogQueryResult instance. */
+    constructor($$source: Partial<LogQueryResult> = {}) {
+        if (!("entries" in $$source)) {
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogQueryResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogQueryResult {
+        const $$createField0_0 = $$createType14;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField0_0($$parsedSource["entries"]);
+        }
+        return new LogQueryResult($$parsedSource as Partial<LogQueryResult>);
+    }
+}
+
+/**
  * ModuleManifest is the backend single source of truth describing a feature module.
  */
 export class ModuleManifest {
@@ -180,6 +376,143 @@ export class ModuleManifest {
     static createFrom($$source: any = {}): ModuleManifest {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ModuleManifest($$parsedSource as Partial<ModuleManifest>);
+    }
+}
+
+/**
+ * PullRequestBatch returns PR/MR results alongside per-account fetch errors.
+ */
+export class PullRequestBatch {
+    "items": githost$0.PullRequest[];
+    "errors"?: string[];
+    "page": number;
+
+    /** Creates a new PullRequestBatch instance. */
+    constructor($$source: Partial<PullRequestBatch> = {}) {
+        if (!("items" in $$source)) {
+            this["items"] = [];
+        }
+        if (!("page" in $$source)) {
+            this["page"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PullRequestBatch instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PullRequestBatch {
+        const $$createField0_0 = $$createType18;
+        const $$createField1_0 = $$createType19;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("items" in $$parsedSource) {
+            $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
+        }
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField1_0($$parsedSource["errors"]);
+        }
+        return new PullRequestBatch($$parsedSource as Partial<PullRequestBatch>);
+    }
+}
+
+/**
+ * QueryBookmark stores a user-saved SQL snippet attached to a connection or global scope.
+ */
+export class QueryBookmark {
+    "id": string;
+    "connectionId": string;
+    "name": string;
+    "statement": string;
+    "createdAt": string;
+
+    /** Creates a new QueryBookmark instance. */
+    constructor($$source: Partial<QueryBookmark> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("connectionId" in $$source)) {
+            this["connectionId"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("statement" in $$source)) {
+            this["statement"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QueryBookmark instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QueryBookmark {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QueryBookmark($$parsedSource as Partial<QueryBookmark>);
+    }
+}
+
+/**
+ * SavedTunnel persists a reusable local (-L), remote (-R), or SOCKS (-D) SSH tunnel profile.
+ */
+export class SavedTunnel {
+    "id": string;
+    "label": string;
+    "hostId": string;
+
+    /**
+     * local | remote | socks
+     */
+    "kind": string;
+    "localPort": number;
+    "remotePort": number;
+    "remoteAddr": string;
+    "localAddr": string;
+    "createdAt": string;
+
+    /** Creates a new SavedTunnel instance. */
+    constructor($$source: Partial<SavedTunnel> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("hostId" in $$source)) {
+            this["hostId"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("localPort" in $$source)) {
+            this["localPort"] = 0;
+        }
+        if (!("remotePort" in $$source)) {
+            this["remotePort"] = 0;
+        }
+        if (!("remoteAddr" in $$source)) {
+            this["remoteAddr"] = "";
+        }
+        if (!("localAddr" in $$source)) {
+            this["localAddr"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SavedTunnel instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SavedTunnel {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SavedTunnel($$parsedSource as Partial<SavedTunnel>);
     }
 }
 
@@ -249,7 +582,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType16;
+        const $$createField2_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -274,5 +607,10 @@ const $$createType11 = share$0.TunnelInfo.createFrom;
 const $$createType12 = $Create.Array($$createType11);
 const $$createType13 = logs$0.Entry.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = httpclient$0.WebhookEvent.createFrom;
-const $$createType16 = $Create.Array($$createType15);
+const $$createType15 = $Create.Map($Create.Any, $Create.Any);
+const $$createType16 = httpclient$0.Request.createFrom;
+const $$createType17 = githost$0.PullRequest.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $Create.Array($Create.Any);
+const $$createType20 = httpclient$0.WebhookEvent.createFrom;
+const $$createType21 = $Create.Array($$createType20);

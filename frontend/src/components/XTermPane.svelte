@@ -150,10 +150,14 @@
   let status = $state('Connecting…');
   let connState = $state<'connecting' | 'connected' | 'error' | 'closed'>('connecting');
   let dims = $state('');
-  let termFontSize = $state(13);
-  $effect(() => {
-    termFontSize = fontSize;
-  });
+  let fontZoomOffset = $state(0);
+  const termFontSize = $derived(Math.min(20, Math.max(11, fontSize + fontZoomOffset)));
+  let searchOpen = $state(false);
+  let searchQuery = $state('');
+  let searchMatches = $state.raw<number[]>([]);
+  let searchIdx = $state(-1);
+  let searchInputEl: HTMLInputElement | undefined = $state();
+  let lastAppliedFontSize = 0;
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
   let resizeObs: ResizeObserver | null = null;
@@ -194,19 +198,66 @@
     /* eslint-enable no-control-regex */
   }
 
-  function applyZoom(delta: number) {
-    termFontSize = Math.min(20, Math.max(11, termFontSize + delta));
-    if (term) {
-      term.options.fontSize = termFontSize;
-      fit?.fit();
-      dims = `${term.cols}×${term.rows}`;
-      if (usedStream && socket && socket.readyState === socket.OPEN) {
-        sendCtrl({ type: 'resize', cols: term.cols, rows: term.rows });
-      } else if (usedEvents) {
-        onResize(term.cols, term.rows);
-      }
+  function runBufferSearch(query: string, jumpTo: 'first' | 'next' | 'prev' = 'first') {
+    if (!term) return;
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      searchMatches = [];
+      searchIdx = -1;
+      return;
     }
+    const buf = term.buffer.active;
+    const hits: number[] = [];
+    for (let i = 0; i < buf.length; i++) {
+      const line = buf.getLine(i)?.translateToString(true) ?? '';
+      if (line.toLowerCase().includes(needle)) hits.push(i);
+    }
+    searchMatches = hits;
+    if (hits.length === 0) {
+      searchIdx = -1;
+      return;
+    }
+    if (jumpTo === 'next') {
+      searchIdx = searchIdx < 0 ? 0 : (searchIdx + 1) % hits.length;
+    } else if (jumpTo === 'prev') {
+      searchIdx = searchIdx <= 0 ? hits.length - 1 : searchIdx - 1;
+    } else {
+      searchIdx = hits.length - 1;
+    }
+    term.scrollToLine(hits[searchIdx]);
   }
+
+  function openSearchBar() {
+    searchOpen = true;
+    queueMicrotask(() => {
+      searchInputEl?.focus();
+      searchInputEl?.select();
+    });
+  }
+
+  function closeSearchBar() {
+    searchOpen = false;
+    term?.focus();
+  }
+
+  function applyZoom(delta: number) {
+    const nextSize = Math.min(20, Math.max(11, termFontSize + delta));
+    fontZoomOffset = nextSize - fontSize;
+  }
+
+  $effect(() => {
+    const target = termFontSize;
+    if (!term || target === lastAppliedFontSize) return;
+    lastAppliedFontSize = target;
+    term.options.fontSize = target;
+    fit?.fit();
+    dims = `${term.cols}×${term.rows}`;
+    if (usedStream && socket && socket.readyState === socket.OPEN) {
+      sendCtrl({ type: 'resize', cols: term.cols, rows: term.rows });
+    } else if (usedEvents) {
+      onResize(term.cols, term.rows);
+    }
+  });
 
   async function pasteFromClipboard() {
     let text = '';
@@ -265,7 +316,7 @@
     term = new Terminal({
       cursorBlink: active,
       scrollback: 5000,
-      fontSize: termFontSize,
+      fontSize: fontSize + fontZoomOffset,
       fontFamily:
         getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
         'JetBrains Mono, Cascadia Mono, Consolas, monospace',
@@ -301,10 +352,14 @@
         applyZoom(-1);
         return false;
       }
+      if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        openSearchBar();
+        return false;
+      }
       if (ctrl && e.key === '0') {
         e.preventDefault();
-        termFontSize = fontSize;
-        applyZoom(0);
+        fontZoomOffset = 0;
         return false;
       }
       return true;
@@ -532,12 +587,40 @@
       >
         Paste
       </button>
+      <button class="st-btn" type="button" title="Find in buffer (Ctrl+F)" onclick={openSearchBar}>Find</button>
       <button class="st-btn" type="button" title="Clear screen" onclick={clearScreen}>Clear</button>
       {#if (connState === 'error' || connState === 'closed') && onReconnect}
         <button class="st-btn reconnect" type="button" onclick={onReconnect}>Reconnect</button>
       {/if}
     </div>
   </div>
+  {#if searchOpen}
+    <div class="xterm-search">
+      <input
+        bind:this={searchInputEl}
+        type="search"
+        aria-label="Search terminal output"
+        placeholder="Search scrollback…"
+        bind:value={searchQuery}
+        oninput={() => runBufferSearch(searchQuery, 'first')}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            runBufferSearch(searchQuery, e.shiftKey ? 'prev' : 'next');
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeSearchBar();
+          }
+        }}
+      />
+      <span class="mono muted search-count">
+        {searchMatches.length === 0 ? (searchQuery ? '0' : '') : `${searchIdx + 1}/${searchMatches.length}`}
+      </span>
+      <button class="st-btn" type="button" onclick={() => runBufferSearch(searchQuery, 'prev')}>Prev</button>
+      <button class="st-btn" type="button" onclick={() => runBufferSearch(searchQuery, 'next')}>Next</button>
+      <button class="st-btn" type="button" onclick={closeSearchBar}>Close</button>
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div
     class="xterm-host"
@@ -568,7 +651,7 @@
     justify-content: space-between;
     gap: 10px;
     padding: 3px 10px;
-    font-size: 11px;
+    font-size: 0.7857rem;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
   }
@@ -600,7 +683,7 @@
     border: 1px solid transparent;
     color: var(--muted);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .st-btn:hover {
     background: var(--surface-2);
@@ -617,5 +700,28 @@
     min-height: 120px;
     padding: 6px;
     overflow: hidden;
+  }
+  .xterm-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .xterm-search input {
+    flex: 1;
+    min-width: 120px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    font-size: 0.8571rem;
+  }
+  .search-count {
+    font-size: 0.7857rem;
+    min-width: 34px;
+    text-align: right;
   }
 </style>

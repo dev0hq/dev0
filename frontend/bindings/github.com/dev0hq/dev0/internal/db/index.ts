@@ -9,5 +9,7 @@ export {
     ForeignKeyEdge,
     ImportResult,
     QueryResult,
-    SchemaDiff
+    RowEdit,
+    SchemaDiff,
+    TableDetails
 } from "./models.js";

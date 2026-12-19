@@ -30,7 +30,15 @@ export {
 
 export {
     BootstrapPayload,
+    HTTPCollection,
+    HTTPEnvironment,
+    HTTPHistoryItem,
+    HTTPSavedRequest,
+    LogQueryResult,
     ModuleManifest,
+    PullRequestBatch,
+    QueryBookmark,
+    SavedTunnel,
     UpdateStatus,
     WebhookSnapshot
 } from "./models.js";

@@ -13,6 +13,16 @@ export class Request {
     "url": string;
     "headers": { [_ in string]?: string };
     "body": string;
+    "timeoutSec"?: number;
+
+    /**
+     * none | bearer | basic | api-key
+     */
+    "authType"?: string;
+    "authUser"?: string;
+    "authToken"?: string;
+    "authHeader"?: string;
+    "multipart"?: { [_ in string]?: string };
 
     /** Creates a new Request instance. */
     constructor($$source: Partial<Request> = {}) {
@@ -37,9 +47,13 @@ export class Request {
      */
     static createFrom($$source: any = {}): Request {
         const $$createField2_0 = $$createType0;
+        const $$createField9_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField2_0($$parsedSource["headers"]);
+        }
+        if ("multipart" in $$parsedSource) {
+            $$parsedSource["multipart"] = $$createField9_0($$parsedSource["multipart"]);
         }
         return new Request($$parsedSource as Partial<Request>);
     }
@@ -99,6 +113,7 @@ export class WebhookEvent {
     "path": string;
     "headers": { [_ in string]?: string };
     "body": string;
+    "hmacValid"?: boolean | null;
 
     /** Creates a new WebhookEvent instance. */
     constructor($$source: Partial<WebhookEvent> = {}) {
@@ -134,6 +149,39 @@ export class WebhookEvent {
             $$parsedSource["headers"] = $$createField4_0($$parsedSource["headers"]);
         }
         return new WebhookEvent($$parsedSource as Partial<WebhookEvent>);
+    }
+}
+
+/**
+ * WebhookMock configures custom webhook responses, optional delay, and HMAC-SHA256 verification.
+ */
+export class WebhookMock {
+    "status": number;
+    "headers"?: { [_ in string]?: string };
+    "body"?: string;
+    "delayMs"?: number;
+    "hmacHeader"?: string;
+    "hmacSecret"?: string;
+
+    /** Creates a new WebhookMock instance. */
+    constructor($$source: Partial<WebhookMock> = {}) {
+        if (!("status" in $$source)) {
+            this["status"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WebhookMock instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WebhookMock {
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField1_0($$parsedSource["headers"]);
+        }
+        return new WebhookMock($$parsedSource as Partial<WebhookMock>);
     }
 }
 

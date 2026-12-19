@@ -1,6 +1,12 @@
 import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi';
 import { invoke } from '../../lib/invoke';
-import type { MailpitMessageDetail, MailpitMessageSummary, ServiceStatus, WatcherStatus } from '../../lib/types';
+import type {
+  MailpitMessageDetail,
+  MailpitMessagePage,
+  MailpitMessageSummary,
+  ServiceStatus,
+  WatcherStatus,
+} from '../../lib/types';
 
 export const servicesApi = {
   listServices: () =>
@@ -68,4 +74,16 @@ export const servicesApi = {
   mailpitDeleteMessage: (id: string) =>
     invoke<void>('ServicesAPI', 'MailpitDeleteMessage', () => wailsServices.MailpitDeleteMessage(id)),
   mailpitDeleteAll: () => invoke<void>('ServicesAPI', 'MailpitDeleteAll', () => wailsServices.MailpitDeleteAll()),
+  mailpitSearchMessages: (query: string, start: number, limit: number) =>
+    invoke<MailpitMessagePage>(
+      'ServicesAPI',
+      'MailpitSearchMessages',
+      () => wailsServices.MailpitSearchMessages(query, start, limit),
+      () => ({ total: 0, unread: 0, start, messages: [] }),
+    ),
+  mailpitGetRawMessage: (id: string) =>
+    invoke<string>('ServicesAPI', 'MailpitGetRawMessage', () => wailsServices.MailpitGetRawMessage(id)),
+  mailpitMarkRead: (id: string, read: boolean) =>
+    invoke<void>('ServicesAPI', 'MailpitMarkRead', () => wailsServices.MailpitMarkRead(id, read)),
+  mailpitMarkAllRead: () => invoke<void>('ServicesAPI', 'MailpitMarkAllRead', () => wailsServices.MailpitMarkAllRead()),
 };

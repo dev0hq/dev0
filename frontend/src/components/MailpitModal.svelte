@@ -2,6 +2,7 @@
   import ConfirmModal from './ConfirmModal.svelte';
   import { UiDialog } from './ui';
   import { coreApi } from '../lib/coreApi';
+  import { copyText } from '../lib/ui';
   import { servicesApi } from '../modules/services/api';
   import type { MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
 
@@ -13,34 +14,37 @@
   }
 
   const EMAIL_IFRAME_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none';">`;
+  const PAGE_SIZE = 50;
 
   let { open, onClose, onChanged, onLog }: Props = $props();
   let messages = $state<MailpitMessageSummary[]>([]);
   let selected = $state<MailpitMessageDetail | null>(null);
+  let selectedRaw = $state('');
+  let viewMode = $state<'text' | 'html' | 'raw'>('text');
   let search = $state('');
+  let pageStart = $state(0);
+  let totalCount = $state(0);
+  let unreadCount = $state(0);
   let errorMsg = $state('');
   let busy = $state(false);
   let autoPoll = $state(false);
-  let showHTML = $state(false);
   let confirmClear = $state(false);
   let deleteTarget = $state<MailpitMessageDetail | null>(null);
   let listSeq = 0;
   let msgSeq = 0;
   let lastUnread: number | null = null;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const normalizedSearch = $derived(search.trim().toLowerCase());
-  const filtered = $derived(
-    normalizedSearch
-      ? messages.filter(
-          (m) =>
-            m.subject.toLowerCase().includes(normalizedSearch) ||
-            m.from.toLowerCase().includes(normalizedSearch) ||
-            m.to.toLowerCase().includes(normalizedSearch),
-        )
-      : messages,
-  );
+  const filtered = $derived(messages);
+  const selectedSummary = $derived(selected ? (messages.find((m) => m.id === selected?.id) ?? null) : null);
 
   const hasExternalImages = $derived(Boolean(selected?.html && /<img[^>]+src=["']https?:/i.test(selected.html)));
+
+  function formatSize(bytes: number): string {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    return `${(bytes / 1024).toFixed(1)} KiB`;
+  }
 
   function formatTime(raw: string): string {
     if (!raw) return '';
@@ -49,52 +53,134 @@
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
-  async function refresh(notify = false) {
+  async function refresh(notify = false, start = pageStart) {
     const seq = ++listSeq;
     busy = true;
     errorMsg = '';
     try {
-      const next = await servicesApi.mailpitListMessages();
+      const page = await servicesApi.mailpitSearchMessages(search.trim(), start, PAGE_SIZE);
       if (seq !== listSeq || !open) return;
-      messages = next;
-      const unread = next.filter((m) => !m.read).length;
-      if (notify || (lastUnread !== null && unread !== lastUnread)) {
+      messages = page.messages ?? [];
+      totalCount = page.total ?? messages.length;
+      unreadCount = page.unread ?? messages.filter((m) => !m.read).length;
+      pageStart = page.start ?? start;
+      if (notify || (lastUnread !== null && unreadCount !== lastUnread)) {
         onChanged?.();
       }
-      lastUnread = unread;
+      lastUnread = unreadCount;
     } catch (err) {
       if (seq !== listSeq || !open) return;
       messages = [];
+      totalCount = 0;
+      unreadCount = 0;
       errorMsg = String(err);
     } finally {
       if (seq === listSeq) busy = false;
     }
   }
 
+  function scheduleSearch() {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      pageStart = 0;
+      void refresh(false, 0);
+    }, 220);
+  }
+
   async function openMsg(id: string) {
     const seq = ++msgSeq;
+    selectedRaw = '';
     try {
       const detail = await servicesApi.mailpitGetMessage(id);
       if (seq !== msgSeq || !open) return;
       selected = detail;
-      if (!detail.html) showHTML = false;
-      messages = messages.map((m) => (m.id === id ? { ...m, read: true } : m));
+      if (!detail.html && viewMode === 'html') viewMode = 'text';
+      if (viewMode === 'raw') viewMode = 'text';
+      const wasUnread = messages.some((m) => m.id === id && !m.read);
+      if (wasUnread) {
+        messages = messages.map((m) => (m.id === id ? { ...m, read: true } : m));
+        unreadCount = Math.max(0, unreadCount - 1);
+        onChanged?.();
+      }
     } catch (err) {
       if (seq !== msgSeq || !open) return;
       onLog('mailpit', 'err', String(err));
     }
   }
 
+  async function toggleRead(id: string, nextRead: boolean) {
+    try {
+      await servicesApi.mailpitMarkRead(id, nextRead);
+      messages = messages.map((m) => (m.id === id ? { ...m, read: nextRead } : m));
+      unreadCount = Math.max(0, unreadCount + (nextRead ? -1 : 1));
+      onChanged?.();
+    } catch (err) {
+      onLog('mailpit', 'err', String(err));
+    }
+  }
+
+  async function markAllRead() {
+    try {
+      await servicesApi.mailpitMarkAllRead();
+      messages = messages.map((m) => ({ ...m, read: true }));
+      unreadCount = 0;
+      onChanged?.();
+    } catch (err) {
+      onLog('mailpit', 'err', String(err));
+    }
+  }
+
+  async function showRaw() {
+    if (!selected) return;
+    if (viewMode === 'raw') {
+      viewMode = 'text';
+      return;
+    }
+    if (!selectedRaw) {
+      try {
+        selectedRaw = await servicesApi.mailpitGetRawMessage(selected.id);
+      } catch (err) {
+        onLog('mailpit', 'err', String(err));
+        return;
+      }
+    }
+    viewMode = 'raw';
+  }
+
+  async function copyField(text: string, label: string) {
+    const ok = await copyText(text);
+    onLog('mailpit', ok ? 'ok' : 'warn', ok ? `Copied ${label}.` : `Failed to copy ${label}.`);
+  }
+
+  function handleModalKeydown(e: KeyboardEvent) {
+    if (!open || confirmClear || deleteTarget) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (filtered.length === 0) return;
+    if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const idx = filtered.findIndex((m) => m.id === selected?.id);
+      const delta = e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx = idx < 0 ? 0 : (idx + delta + filtered.length) % filtered.length;
+      void openMsg(filtered[nextIdx].id);
+    }
+  }
+
   $effect(() => {
     if (open) {
-      refresh(false);
+      void refresh(false, 0);
     } else {
+      if (searchTimer) clearTimeout(searchTimer);
       listSeq += 1;
       msgSeq += 1;
       messages = [];
       selected = null;
+      selectedRaw = '';
+      viewMode = 'text';
       search = '';
-      showHTML = false;
+      pageStart = 0;
+      totalCount = 0;
+      unreadCount = 0;
       autoPoll = false;
       errorMsg = '';
       busy = false;
@@ -113,13 +199,15 @@
   });
 </script>
 
+<svelte:window onkeydown={handleModalKeydown} />
+
 <UiDialog
   {open}
   {onClose}
   ariaLabel="Mailpit inbox"
   level="top"
-  width="940px"
-  height="min(580px, calc(100dvh - 36px))"
+  width="980px"
+  height="min(620px, calc(100dvh - 36px))"
   padding="0"
   overflow="hidden"
   dismissible={!confirmClear && !deleteTarget}
@@ -129,19 +217,25 @@
       <div class="head-left">
         <strong>Mailpit inbox</strong>
         <span class="mono muted port-label">127.0.0.1:8025</span>
+        {#if totalCount > 0}
+          <span class="badge off">{unreadCount} unread / {totalCount}</span>
+        {/if}
       </div>
       <div class="actions">
         <label class="poll-chk">
           <input type="checkbox" bind:checked={autoPoll} />
           <span>Auto-refresh</span>
         </label>
+        <button class="btn btn-sm" type="button" disabled={unreadCount === 0} onclick={markAllRead}>
+          Mark all read
+        </button>
         <button class="btn btn-sm" type="button" onclick={() => void coreApi.openURL('http://127.0.0.1:8025')}>
           Open web UI
         </button>
         <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>
           {busy ? 'Refreshing…' : 'Refresh'}
         </button>
-        <button class="btn btn-sm" type="button" disabled={messages.length === 0} onclick={() => (confirmClear = true)}>
+        <button class="btn btn-sm" type="button" disabled={totalCount === 0} onclick={() => (confirmClear = true)}>
           Clear all
         </button>
         <button class="btn btn-sm" type="button" onclick={onClose}>Close</button>
@@ -152,31 +246,43 @@
     {/if}
     <div class="mbody">
       <div class="list">
-        {#if messages.length > 0}
-          <div class="filter-wrap">
-            <input
-              type="text"
-              bind:value={search}
-              placeholder="Filter subject, sender, recipient…"
-              aria-label="Filter emails"
-              spellcheck="false"
-            />
-          </div>
-        {/if}
+        <div class="filter-wrap">
+          <input
+            type="search"
+            bind:value={search}
+            oninput={scheduleSearch}
+            placeholder="Search Mailpit (subject, from, to)…"
+            aria-label="Search emails"
+            spellcheck="false"
+          />
+        </div>
         {#if errorMsg && messages.length === 0}
           <div class="empty-state">
             <p>Unable to reach Mailpit inbox. Start Mailpit in Services and retry.</p>
             <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Retry</button>
           </div>
-        {:else if messages.length === 0}
-          <div class="empty-state">
-            <p>No captured emails yet. Start Mailpit in Services or send SMTP mail to 127.0.0.1:1025.</p>
-            <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Refresh inbox</button>
-          </div>
         {:else if filtered.length === 0}
           <div class="empty-state">
-            <p>No email matches "{search.trim()}".</p>
-            <button class="btn btn-sm" type="button" onclick={() => (search = '')}>Clear filter</button>
+            <p>
+              {search.trim()
+                ? `No email matches "${search.trim()}".`
+                : 'No captured emails yet. Start Mailpit in Services or send SMTP mail to 127.0.0.1:1025.'}
+            </p>
+            {#if search.trim()}
+              <button
+                class="btn btn-sm"
+                type="button"
+                onclick={() => {
+                  search = '';
+                  pageStart = 0;
+                  void refresh(false, 0);
+                }}
+              >
+                Clear search
+              </button>
+            {:else}
+              <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Refresh inbox</button>
+            {/if}
           </div>
         {:else}
           {#each filtered as m (m.id)}
@@ -196,30 +302,106 @@
                   <span class="mono muted ts">{formatTime(m.created)}</span>
                 {/if}
               </div>
-              <div class="meta mono muted">{m.from} -> {m.to}</div>
+              <div class="meta mono muted">{m.from} → {m.to}{m.size ? ` · ${formatSize(m.size)}` : ''}</div>
+              {#if m.snippet}
+                <div class="snippet muted">{m.snippet}</div>
+              {/if}
             </button>
           {/each}
+          {#if totalCount > PAGE_SIZE}
+            <div class="pager">
+              <button
+                class="btn btn-sm"
+                type="button"
+                disabled={busy || pageStart <= 0}
+                onclick={() => void refresh(false, Math.max(0, pageStart - PAGE_SIZE))}
+              >
+                Prev
+              </button>
+              <span class="mono muted ts">
+                {pageStart + 1}–{Math.min(totalCount, pageStart + filtered.length)} / {totalCount}
+              </span>
+              <button
+                class="btn btn-sm"
+                type="button"
+                disabled={busy || pageStart + PAGE_SIZE >= totalCount}
+                onclick={() => void refresh(false, pageStart + PAGE_SIZE)}
+              >
+                Next
+              </button>
+            </div>
+          {/if}
         {/if}
       </div>
       <div class="preview">
         {#if !selected}
-          <div class="empty-state"><p>Select a message to inspect its content.</p></div>
+          <div class="empty-state"><p>Select a message (or press j/k) to inspect its content.</p></div>
         {:else}
           <div class="phead">
             <div class="phead-copy">
               <strong>{selected.subject || '(no subject)'}</strong>
-              <div class="meta mono muted">{selected.from} -> {selected.to}</div>
+              <div class="meta mono muted">
+                {selected.from} → {selected.to}
+                {#if selected.cc}
+                  · CC: {selected.cc}{/if}
+              </div>
+              {#if selected.tags && selected.tags.length > 0}
+                <div class="tag-row">
+                  {#each selected.tags as tag (tag)}
+                    <span class="badge off">{tag}</span>
+                  {/each}
+                </div>
+              {/if}
+              {#if selected.attachments && selected.attachments.length > 0}
+                <div class="meta mono muted">
+                  Attachments: {selected.attachments.map((a) => `${a.fileName} (${formatSize(a.size)})`).join(', ')}
+                </div>
+              {/if}
             </div>
             <div class="actions">
+              <button
+                class="btn btn-sm"
+                type="button"
+                onclick={() => void toggleRead(selected!.id, !(selectedSummary?.read ?? true))}
+              >
+                {selectedSummary?.read === false ? 'Mark read' : 'Mark unread'}
+              </button>
+              <button class="btn btn-sm" type="button" onclick={() => void copyField(selected!.from, 'sender')}>
+                Copy sender
+              </button>
+              <button
+                class="btn btn-sm"
+                type="button"
+                onclick={() =>
+                  void copyField(
+                    viewMode === 'html'
+                      ? selected!.html
+                      : viewMode === 'raw'
+                        ? selectedRaw
+                        : selected!.text || selected!.html,
+                    viewMode,
+                  )}
+              >
+                Copy body
+              </button>
               {#if selected.html}
-                <button class="btn btn-sm" type="button" onclick={() => (showHTML = !showHTML)}>
-                  {showHTML ? 'View text' : 'View HTML'}
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  onclick={() => (viewMode = viewMode === 'html' ? 'text' : 'html')}
+                >
+                  {viewMode === 'html' ? 'View text' : 'View HTML'}
                 </button>
               {/if}
+              <button class="btn btn-sm" type="button" onclick={() => void showRaw()}>
+                {viewMode === 'raw' ? 'Parsed' : 'Raw .eml'}
+              </button>
               <button class="btn btn-sm" type="button" onclick={() => (deleteTarget = selected)}>Delete</button>
             </div>
           </div>
-          {#if showHTML && selected.html}
+          {#if viewMode === 'raw'}
+            <pre class="ptext">{selectedRaw || '(empty raw message)'}</pre>
+          {:else if viewMode === 'html' && selected.html}
             {#if hasExternalImages}
               <div class="csp-note muted">External images blocked for safety.</div>
             {/if}
@@ -302,13 +484,13 @@
     gap: 8px;
   }
   .port-label {
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .poll-chk {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     cursor: pointer;
   }
@@ -316,7 +498,7 @@
     padding: 10px 16px;
     background: var(--red-bg);
     color: var(--red);
-    font-size: 13px;
+    font-size: 0.9286rem;
     border-bottom: 1px solid var(--border);
   }
   .mbody {
@@ -343,7 +525,7 @@
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-strong);
     background: var(--surface);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .mrow {
     width: 100%;
@@ -369,7 +551,7 @@
     min-width: 0;
   }
   .subj {
-    font-size: 13px;
+    font-size: 0.9286rem;
     font-weight: 500;
     color: var(--text);
     overflow: hidden;
@@ -391,14 +573,34 @@
     flex: none;
   }
   .ts {
-    font-size: 11px;
+    font-size: 0.7857rem;
     flex: none;
   }
   .meta {
-    font-size: 11px;
+    font-size: 0.7857rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .snippet {
+    font-size: 0.7857rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-ctx);
   }
   .preview {
     display: flex;
@@ -420,7 +622,7 @@
   }
   .csp-note {
     padding: 5px 14px;
-    font-size: 11px;
+    font-size: 0.7857rem;
     background: var(--bg-ctx);
     border-bottom: 1px solid var(--border);
   }
@@ -435,7 +637,7 @@
     padding: 14px;
     overflow: auto;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--text);

@@ -39,6 +39,7 @@ export class Site {
     "proxyPort": number;
     "tlsEnabled": boolean;
     "hasEnv": boolean;
+    "manual"?: boolean;
     "git": GitStatus;
     "manifest"?: config$0.ProjectManifest | null;
 
@@ -82,14 +83,14 @@ export class Site {
      * Creates a new Site instance from a string or object.
      */
     static createFrom($$source: any = {}): Site {
-        const $$createField9_0 = $$createType0;
-        const $$createField10_0 = $$createType2;
+        const $$createField10_0 = $$createType0;
+        const $$createField11_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("git" in $$parsedSource) {
-            $$parsedSource["git"] = $$createField9_0($$parsedSource["git"]);
+            $$parsedSource["git"] = $$createField10_0($$parsedSource["git"]);
         }
         if ("manifest" in $$parsedSource) {
-            $$parsedSource["manifest"] = $$createField10_0($$parsedSource["manifest"]);
+            $$parsedSource["manifest"] = $$createField11_0($$parsedSource["manifest"]);
         }
         return new Site($$parsedSource as Partial<Site>);
     }

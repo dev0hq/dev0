@@ -1,7 +1,18 @@
 import * as wailsHTTP from '../../../bindings/github.com/dev0hq/dev0/internal/app/httpapi';
+import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
 import { invoke } from '../../lib/invoke';
-import type { HTTPRequestSpec, HTTPResponseSpec, WebhookEvent, WebhookSnapshot } from '../../lib/types';
+import type {
+  HTTPCollection,
+  HTTPEnvironment,
+  HTTPHistoryItem,
+  HTTPRequestSpec,
+  HTTPResponseSpec,
+  HTTPSavedRequest,
+  WebhookEvent,
+  WebhookMock,
+  WebhookSnapshot,
+} from '../../lib/types';
 
 export const httpApi = {
   sendHTTPRequest: (req: HTTPRequestSpec) =>
@@ -49,4 +60,72 @@ export const httpApi = {
     ),
   replayWebhook: (eventId: string, targetUrl: string) =>
     invoke<HTTPResponseSpec>('HTTPAPI', 'ReplayWebhook', () => wailsHTTP.ReplayWebhook(eventId, targetUrl)),
+  sendHTTPRequestTracked: (requestId: string, req: HTTPRequestSpec) =>
+    invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequestTracked', () =>
+      wailsHTTP.SendHTTPRequestTracked(requestId, req as unknown as whttp.Request),
+    ),
+  cancelHTTPRequest: (requestId: string) =>
+    invoke<void>('HTTPAPI', 'CancelHTTPRequest', () => wailsHTTP.CancelHTTPRequest(requestId)),
+  exportRequestAsCurl: (req: HTTPRequestSpec) =>
+    invoke<string>('HTTPAPI', 'ExportRequestAsCurl', () =>
+      wailsHTTP.ExportRequestAsCurl(req as unknown as whttp.Request),
+    ),
+  listHTTPCollections: () =>
+    invoke<HTTPCollection[]>(
+      'HTTPAPI',
+      'ListHTTPCollections',
+      () => wailsHTTP.ListHTTPCollections(),
+      () => [],
+    ),
+  saveHTTPCollection: (collection: HTTPCollection) =>
+    invoke<HTTPCollection>('HTTPAPI', 'SaveHTTPCollection', () =>
+      wailsHTTP.SaveHTTPCollection(collection as unknown as wapp.HTTPCollection),
+    ),
+  deleteHTTPCollection: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPCollection', () => wailsHTTP.DeleteHTTPCollection(id)),
+  listHTTPRequests: (collectionId: string) =>
+    invoke<HTTPSavedRequest[]>(
+      'HTTPAPI',
+      'ListHTTPRequests',
+      () => wailsHTTP.ListHTTPRequests(collectionId),
+      () => [],
+    ),
+  saveHTTPRequest: (saved: HTTPSavedRequest) =>
+    invoke<HTTPSavedRequest>('HTTPAPI', 'SaveHTTPRequest', () =>
+      wailsHTTP.SaveHTTPRequest(saved as unknown as wapp.HTTPSavedRequest),
+    ),
+  deleteHTTPRequest: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPRequest', () => wailsHTTP.DeleteHTTPRequest(id)),
+  listHTTPHistory: (limit = 100) =>
+    invoke<HTTPHistoryItem[]>(
+      'HTTPAPI',
+      'ListHTTPHistory',
+      () => wailsHTTP.ListHTTPHistory(limit),
+      () => [],
+    ),
+  clearHTTPHistory: () => invoke<void>('HTTPAPI', 'ClearHTTPHistory', () => wailsHTTP.ClearHTTPHistory()),
+  listHTTPEnvironments: () =>
+    invoke<HTTPEnvironment[]>(
+      'HTTPAPI',
+      'ListHTTPEnvironments',
+      () => wailsHTTP.ListHTTPEnvironments(),
+      () => [],
+    ),
+  saveHTTPEnvironment: (env: HTTPEnvironment) =>
+    invoke<HTTPEnvironment>('HTTPAPI', 'SaveHTTPEnvironment', () =>
+      wailsHTTP.SaveHTTPEnvironment(env as unknown as wapp.HTTPEnvironment),
+    ),
+  deleteHTTPEnvironment: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPEnvironment', () => wailsHTTP.DeleteHTTPEnvironment(id)),
+  setWebhookMock: (mock: WebhookMock) =>
+    invoke<void>('HTTPAPI', 'SetWebhookMock', () => wailsHTTP.SetWebhookMock(mock as unknown as whttp.WebhookMock)),
+  getWebhookMock: () =>
+    invoke<WebhookMock>(
+      'HTTPAPI',
+      'GetWebhookMock',
+      () => wailsHTTP.GetWebhookMock(),
+      () => ({ status: 200 }),
+    ),
+  deleteWebhookEvent: (eventId: string) =>
+    invoke<void>('HTTPAPI', 'DeleteWebhookEvent', () => wailsHTTP.DeleteWebhookEvent(eventId)),
 };

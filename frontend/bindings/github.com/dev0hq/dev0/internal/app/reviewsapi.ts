@@ -17,6 +17,10 @@ import * as githost$0 from "../githost/models.js";
 // @ts-ignore: Unused imports
 import * as store$0 from "../store/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 /**
  * CheckoutBranch fetches branch from origin and switches a local site directory onto it.
  */
@@ -46,9 +50,15 @@ export function ListPullRequests(scope: string): $CancellablePromise<githost$0.P
     });
 }
 
+export function ListPullRequestsDetailed(scope: string, page: number): $CancellablePromise<$models.PullRequestBatch> {
+    return $Call.ByID(3553649572, scope, page).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
 export function RegisteredGitProviders(): $CancellablePromise<string[]> {
     return $Call.ByID(4148255775).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -65,4 +75,5 @@ const $$createType2 = store$0.GitAccount.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = githost$0.PullRequest.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $Create.Array($Create.Any);
+const $$createType6 = $models.PullRequestBatch.createFrom;
+const $$createType7 = $Create.Array($Create.Any);

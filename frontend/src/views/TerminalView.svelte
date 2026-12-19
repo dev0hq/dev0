@@ -469,13 +469,15 @@
       .then((list) => {
         if (cancelled) return;
         if (list.length > 0) shells = list;
+        createTab(initialDir, list[0]?.id || 'powershell', matchedSite?.name);
+        initialized = true;
       })
       .catch((err) => {
-        if (!cancelled) onLog('terminal', 'err', `Failed to list local shells: ${String(err)}`);
+        if (cancelled) return;
+        onLog('terminal', 'err', `Failed to list local shells: ${String(err)}`);
+        createTab(initialDir, 'powershell', matchedSite?.name);
+        initialized = true;
       });
-
-    createTab(initialDir, 'powershell', matchedSite?.name);
-    initialized = true;
     void loadHistory();
 
     return () => {
@@ -676,10 +678,9 @@
           >
             {#key ptySessionId(tab)}
               {@const sessId = ptySessionId(tab)}
-              {@const useStream = tab.shell === 'powershell' || !tab.shell}
               <XTermPane
-                streamName={useStream ? 'pty:local' : ''}
-                streamOpen={useStream ? { sessionId: sessId, workDir: tab.workDir } : undefined}
+                streamName="pty:local"
+                streamOpen={{ sessionId: sessId, workDir: tab.workDir, shellId: tab.shell }}
                 dataEvent={`pty:data:${sessId}`}
                 exitEvent={`pty:exit:${sessId}`}
                 active={isActive && mode === 'interactive' && tab.id === activeTabId}
@@ -818,7 +819,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
     min-width: 0;
   }
   .bar select {
@@ -830,14 +831,14 @@
     font-family: var(--font-mono);
   }
   .cwd-hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     max-width: 280px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .cwd-pill {
-    font-size: 12px;
+    font-size: 0.8571rem;
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -903,7 +904,7 @@
     gap: 6px;
     height: 100%;
     padding: 0 6px 0 10px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
     min-width: 0;
   }
@@ -921,7 +922,7 @@
     height: 22px;
     margin: 0 4px 0 6px;
     padding: 0 6px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     border-radius: 3px;
     border: 1px solid var(--accent);
     background: var(--bg-deep);
@@ -950,7 +951,7 @@
     height: 22px;
     padding: 0 7px;
     border-radius: 3px;
-    font-size: 11px;
+    font-size: 0.7857rem;
     color: var(--text-2);
     border: 1px solid var(--border-strong);
     white-space: nowrap;
@@ -1001,7 +1002,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
     line-height: 1.55;
     white-space: pre-wrap;
     overflow: auto;
@@ -1019,7 +1020,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: var(--list-row-pad);
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     background: var(--red-bg);
     border-bottom: 1px solid var(--red-border);

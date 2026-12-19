@@ -18,6 +18,9 @@ import * as scaffold$0 from "../scaffold/models.js";
 import * as share$0 from "../share/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as store$0 from "../store/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as vhosts$0 from "../vhosts/models.js";
 
 export function CreateSiteScaffold(name: string, templateKind: string): $CancellablePromise<vhosts$0.Site> {
@@ -59,6 +62,12 @@ export function GitStash(dir: string, action: string): $CancellablePromise<strin
     return $Call.ByID(3313660117, dir, action);
 }
 
+export function ListRegisteredSites(): $CancellablePromise<store$0.RegisteredSite[]> {
+    return $Call.ByID(3580750036).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
 /**
  * Share Tunnels.
  */
@@ -70,13 +79,13 @@ export function ListShareProviders(): $CancellablePromise<string[]> {
 
 export function ListShareTunnels(): $CancellablePromise<share$0.TunnelInfo[]> {
     return $Call.ByID(3887393990).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
 export function ListSites(): $CancellablePromise<vhosts$0.Site[]> {
     return $Call.ByID(3977241796).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -89,12 +98,22 @@ export function PreviewHostsBlock(): $CancellablePromise<string> {
  */
 export function QuickCreateApp(req: scaffold$0.Request): $CancellablePromise<scaffold$0.Result> {
     return $Call.ByID(2617988838, req).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
 export function ReadSiteEnv(projectDir: string): $CancellablePromise<string> {
     return $Call.ByID(1331351054, projectDir);
+}
+
+export function RegisterSite(site: store$0.RegisteredSite): $CancellablePromise<store$0.RegisteredSite> {
+    return $Call.ByID(2603709566, site).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+export function RemoveRegisteredSite(id: string): $CancellablePromise<void> {
+    return $Call.ByID(4021443607, id);
 }
 
 /**
@@ -106,7 +125,7 @@ export function RenderSiteNginxVhost(domain: string): $CancellablePromise<string
 
 export function StartShareTunnel(site: string, provider: string, localURL: string): $CancellablePromise<share$0.TunnelInfo> {
     return $Call.ByID(4158405805, site, provider, localURL).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
 }
 
@@ -120,7 +139,7 @@ export function SyncHostsElevated(): $CancellablePromise<void> {
 
 export function SyncVhostsNow(reload: boolean): $CancellablePromise<vhosts$0.VhostSyncResult> {
     return $Call.ByID(439254466, reload).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
@@ -135,8 +154,10 @@ export function WriteSiteEnv(projectDir: string, content: string): $CancellableP
 // Private type creation functions
 const $$createType0 = vhosts$0.Site.createFrom;
 const $$createType1 = $Create.Array($Create.Any);
-const $$createType2 = share$0.TunnelInfo.createFrom;
+const $$createType2 = store$0.RegisteredSite.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $Create.Array($$createType0);
-const $$createType5 = scaffold$0.Result.createFrom;
-const $$createType6 = vhosts$0.VhostSyncResult.createFrom;
+const $$createType4 = share$0.TunnelInfo.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $Create.Array($$createType0);
+const $$createType7 = scaffold$0.Result.createFrom;
+const $$createType8 = vhosts$0.VhostSyncResult.createFrom;

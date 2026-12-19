@@ -277,6 +277,10 @@ export const runtimeApi = {
     invoke<ServiceStatus[]>('RuntimeAPI', 'InstallServiceRuntime', () =>
       wailsRuntime.InstallServiceRuntime(serviceId, url, expectedSha256),
     ),
+  installServiceRuntimeVersion: (serviceId: string, version: string, url: string, expectedSha256: string) =>
+    invoke<ServiceStatus[]>('RuntimeAPI', 'InstallServiceRuntimeVersion', () =>
+      wailsRuntime.InstallServiceRuntimeVersion(serviceId, version, url, expectedSha256),
+    ),
   scanExternalStacks: (extraDir = '') =>
     invoke<DetectedStack[]>(
       'RuntimeAPI',
@@ -295,6 +299,6 @@ export const runtimeApi = {
       'RuntimeAPI',
       'RunDoctor',
       () => wailsRuntime.RunDoctor(),
-      () => ({ checks: [], logsBytes: 0, backupsBytes: 0 }),
+      () => ({ checks: [], logsBytes: 0, backupsBytes: 0, runtimesBytes: 0 }),
     ),
 };

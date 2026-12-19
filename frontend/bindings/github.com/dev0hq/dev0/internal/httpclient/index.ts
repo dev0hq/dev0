@@ -4,5 +4,6 @@
 export {
     Request,
     Response,
-    WebhookEvent
+    WebhookEvent,
+    WebhookMock
 } from "./models.js";

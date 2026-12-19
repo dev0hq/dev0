@@ -335,10 +335,10 @@
     gap: 2px;
   }
   .pid-hint {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .err-hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     margin-top: 2px;
     overflow-wrap: anywhere;
@@ -414,7 +414,7 @@
     height: var(--input-h-sm);
     padding: 0 8px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   @media (max-width: 980px) {
     .svc-table th,

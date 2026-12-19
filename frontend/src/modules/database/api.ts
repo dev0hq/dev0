@@ -8,8 +8,11 @@ import type {
   DBConnection,
   ERDiagram,
   ImportResult,
+  QueryBookmark,
   QueryResult,
+  RowEdit,
   SchemaDiff,
+  TableDetails,
 } from '../../lib/types';
 
 export const databaseApi = {
@@ -100,4 +103,52 @@ export const databaseApi = {
     invoke<void>('DBAPI', 'DeleteDBRow', () => wailsDB.DeleteDBRow(connId, table, pkCol, pkVal)),
   insertDBRow: (connId: string, table: string, values: Record<string, unknown>) =>
     invoke<void>('DBAPI', 'InsertDBRow', () => wailsDB.InsertDBRow(connId, table, values)),
+  searchQueryHistory: (connId: string, search: string, limit: number) =>
+    invoke<wstore.QueryHistoryEntry[]>(
+      'DBAPI',
+      'SearchQueryHistory',
+      () => wailsDB.SearchQueryHistory(connId, search, limit),
+      () => [],
+    ),
+  deleteQueryHistoryEntry: (id: number) =>
+    invoke<void>('DBAPI', 'DeleteQueryHistoryEntry', () => wailsDB.DeleteQueryHistoryEntry(id)),
+  clearQueryHistory: (connId: string) =>
+    invoke<void>('DBAPI', 'ClearQueryHistory', () => wailsDB.ClearQueryHistory(connId)),
+  listQueryBookmarks: (connId: string) =>
+    invoke<QueryBookmark[]>(
+      'DBAPI',
+      'ListQueryBookmarks',
+      () => wailsDB.ListQueryBookmarks(connId),
+      () => [],
+    ),
+  saveQueryBookmark: (bookmark: QueryBookmark) =>
+    invoke<QueryBookmark>('DBAPI', 'SaveQueryBookmark', () =>
+      wailsDB.SaveQueryBookmark(bookmark as unknown as Parameters<typeof wailsDB.SaveQueryBookmark>[0]),
+    ),
+  deleteQueryBookmark: (id: string) =>
+    invoke<void>('DBAPI', 'DeleteQueryBookmark', () => wailsDB.DeleteQueryBookmark(id)),
+  getDBTableDetails: (connId: string, table: string) =>
+    invoke<TableDetails>('DBAPI', 'GetDBTableDetails', () => wailsDB.GetDBTableDetails(connId, table)),
+  updateDBRowByKey: (
+    connId: string,
+    table: string,
+    pkValues: Record<string, unknown>,
+    targetCol: string,
+    newVal: unknown,
+  ) =>
+    invoke<void>('DBAPI', 'UpdateDBRowByKey', () =>
+      wailsDB.UpdateDBRowByKey(connId, table, pkValues, targetCol, newVal),
+    ),
+  deleteDBRowByKey: (connId: string, table: string, pkValues: Record<string, unknown>) =>
+    invoke<void>('DBAPI', 'DeleteDBRowByKey', () => wailsDB.DeleteDBRowByKey(connId, table, pkValues)),
+  applyDBBatchEdits: (connId: string, table: string, edits: RowEdit[]) =>
+    invoke<void>('DBAPI', 'ApplyDBBatchEdits', () =>
+      wailsDB.ApplyDBBatchEdits(connId, table, edits as unknown as wdb.RowEdit[]),
+    ),
+  deleteDBBackup: (backupPath: string) =>
+    invoke<void>('DBAPI', 'DeleteDBBackup', () => wailsDB.DeleteDBBackup(backupPath)),
+  restoreSQLDump: (connId: string, backupPath: string) =>
+    invoke<ImportResult>('DBAPI', 'RestoreSQLDump', () => wailsDB.RestoreSQLDump(connId, backupPath)),
+  dumpDatabaseAdvanced: (connId: string, gzipOut: boolean, tables: string[]) =>
+    invoke<BackupInfo>('DBAPI', 'DumpDatabaseAdvanced', () => wailsDB.DumpDatabaseAdvanced(connId, gzipOut, tables)),
 };

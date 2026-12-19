@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // @ts-ignore: Unused imports
 import * as logs$0 from "../logs/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 export function ClearLogs(): $CancellablePromise<void> {
     return $Call.ByID(2100059291);
 }
@@ -36,13 +40,37 @@ export function QueryLogs(source: string, level: string, search: string, limit: 
     });
 }
 
+/**
+ * QueryLogsChecked supports minimum-level filtering and surfaces invalid regex errors.
+ */
+export function QueryLogsChecked(source: string, level: string, minLevel: string, search: string, limit: number): $CancellablePromise<$models.LogQueryResult> {
+    return $Call.ByID(3766833023, source, level, minLevel, search, limit).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
+ * StopLogFileWatch stops live polling for path.
+ */
+export function StopLogFileWatch(path: string): $CancellablePromise<void> {
+    return $Call.ByID(3671946844, path);
+}
+
 export function TailLogFile(path: string, parserName: string, maxLines: number): $CancellablePromise<logs$0.Entry[]> {
     return $Call.ByID(3852682047, path, parserName, maxLines).then(($result: any) => {
         return $$createType2($result);
     });
 }
 
+/**
+ * WatchLogFile begins streaming newly appended lines from path into the unified log buffer.
+ */
+export function WatchLogFile(path: string, parserName: string): $CancellablePromise<void> {
+    return $Call.ByID(4164571010, path, parserName);
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = logs$0.Entry.createFrom;
 const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = $models.LogQueryResult.createFrom;

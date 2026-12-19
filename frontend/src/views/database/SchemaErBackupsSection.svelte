@@ -16,6 +16,8 @@
     onRunDiff: () => void;
     onLoadER: () => void;
     onRestoreBackup: (b: BackupInfo) => void;
+    onRestoreSQL?: (b: BackupInfo) => void;
+    onDeleteBackup?: (b: BackupInfo) => void;
     onPruneBackups: () => void;
     onLog: (source: string, level: string, message: string) => void;
   }
@@ -34,6 +36,8 @@
     onRunDiff,
     onLoadER,
     onRestoreBackup,
+    onRestoreSQL,
+    onDeleteBackup,
     onPruneBackups,
     onLog,
   }: Props = $props();
@@ -182,7 +186,7 @@
           </div>
           {#if diffResult.patchPreview.trim()}
             <div class="inline" style="justify-content:space-between;">
-              <span class="mono muted" style="font-size:12px;">Read-only patch preview</span>
+              <span class="mono muted" style="font-size:0.8571rem;">Read-only patch preview</span>
               <button
                 class="btn btn-sm"
                 type="button"
@@ -203,7 +207,7 @@
             <div class="er-card">
               <strong class="mono">{t.name}</strong>
               {#each t.columns as col (col.name)}
-                <div class="mono muted" style="font-size:12px;">
+                <div class="mono muted" style="font-size:0.8571rem;">
                   {col.primaryKey ? 'PK ' : ''}{col.name}: {col.type}
                 </div>
               {/each}
@@ -211,7 +215,7 @@
           {/each}
         </div>
         {#if erDiagram.edges.length > 0}
-          <div class="mono muted" style="font-size:12px;overflow-wrap:anywhere;">
+          <div class="mono muted" style="font-size:0.8571rem;overflow-wrap:anywhere;">
             Relations: {erDiagram.edges
               .map((e) => `${e.fromTable}.${e.fromColumn} -> ${e.toTable}.${e.toColumn}`)
               .join(' · ')}
@@ -275,17 +279,36 @@
                 {formatBytes(b.size)}{b.createdAt ? ` · ${formatTimestamp(b.createdAt)}` : ''}
               </div>
             </div>
-            {#if active?.engine === 'sqlite'}
-              <button
-                class="btn btn-sm"
-                type="button"
-                disabled={active.readOnly}
-                title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name}`}
-                onclick={() => onRestoreBackup(b)}
-              >
-                Restore
-              </button>
-            {/if}
+            <div class="inline" style="gap:6px;flex:none;">
+              {#if active?.engine === 'sqlite' && !b.name.toLowerCase().endsWith('.sql') && !b.name
+                  .toLowerCase()
+                  .endsWith('.sql.gz')}
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  disabled={active.readOnly}
+                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name}`}
+                  onclick={() => onRestoreBackup(b)}
+                >
+                  Restore
+                </button>
+              {:else if active && onRestoreSQL && (b.name.toLowerCase().endsWith('.sql') || b.name
+                    .toLowerCase()
+                    .endsWith('.sql.gz'))}
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  disabled={active.readOnly}
+                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore SQL dump ${b.name}`}
+                  onclick={() => onRestoreSQL(b)}
+                >
+                  Restore SQL
+                </button>
+              {/if}
+              {#if onDeleteBackup}
+                <button class="btn btn-sm btn-danger" type="button" onclick={() => onDeleteBackup(b)}>Delete</button>
+              {/if}
+            </div>
           </div>
         {/each}
       {/if}
@@ -323,7 +346,7 @@
     border-radius: 5px;
     background: var(--teal-bg);
     border: 1px solid var(--border);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .diff-summary {
     display: flex;
@@ -337,14 +360,14 @@
     gap: 4px;
   }
   .diff-items {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     overflow-wrap: anywhere;
   }
   .diff-list {
     margin: 0;
     padding-left: 18px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     overflow-wrap: anywhere;
   }
@@ -355,7 +378,7 @@
     border: 1px solid var(--border);
     border-radius: 5px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 220px;
@@ -391,10 +414,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .backup-sub {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .er-grid {
     display: grid;
@@ -414,7 +437,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   @media (max-width: 1040px) {
     .split-2 {

@@ -13,6 +13,7 @@
   let tunnels = $state<ShareTunnelInfo[]>([]);
   let mailpitUnread = $state(0);
   let siteQuery = $state('');
+  let showAllSites = $state(false);
   let busy = $state('');
   let loadErr = $state('');
   let notice = $state('');
@@ -279,17 +280,30 @@
       <div class="sec-head">
         <span class="sec-label">Sites ({filteredSites.length})</span>
         {#if sites.length > 3}
-          <input
-            class="site-filter"
-            type="text"
-            bind:value={siteQuery}
-            placeholder="Filter…"
-            aria-label="Filter sites"
-          />
+          <div style="display:flex;align-items:center;gap:4px;">
+            <input
+              class="site-filter"
+              type="text"
+              bind:value={siteQuery}
+              placeholder="Filter…"
+              aria-label="Filter sites"
+            />
+            {#if siteQuery}
+              <button
+                class="icon-btn"
+                type="button"
+                aria-label="Clear site filter"
+                title="Clear filter"
+                onclick={() => (siteQuery = '')}
+              >
+                <Icon name="close" size={11} />
+              </button>
+            {/if}
+          </div>
         {/if}
       </div>
       <div class="site-list">
-        {#each filteredSites.slice(0, 8) as site (site.path)}
+        {#each showAllSites ? filteredSites : filteredSites.slice(0, 8) as site (site.path)}
           <div class="site-row">
             <button
               class="site-open mono"
@@ -323,6 +337,13 @@
         {:else}
           <div class="muted empty">No site matches "{siteQuery.trim()}".</div>
         {/each}
+        {#if !showAllSites && filteredSites.length > 8}
+          <button class="btn btn-sm" type="button" onclick={() => (showAllSites = true)}>
+            +{filteredSites.length - 8} more
+          </button>
+        {:else if showAllSites && filteredSites.length > 8}
+          <button class="btn btn-sm" type="button" onclick={() => (showAllSites = false)}>Show fewer</button>
+        {/if}
       </div>
     </section>
   {/if}
@@ -383,11 +404,11 @@
     display: grid;
     place-items: center;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 700;
   }
   .sub {
-    font-size: 11px;
+    font-size: 0.7857rem;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
@@ -401,7 +422,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     background: var(--red-bg);
     border: 1px solid var(--red-border);
@@ -409,7 +430,7 @@
     padding: 6px 8px;
   }
   .pop-notice {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--teal);
     background: var(--teal-bg);
     border-radius: 4px;
@@ -436,7 +457,7 @@
     gap: 8px;
   }
   .sec-label {
-    font-size: 11px;
+    font-size: 0.7857rem;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--muted);
@@ -448,7 +469,7 @@
     border-radius: 4px;
     border: 1px solid var(--border);
     background: var(--surface);
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .svc-list {
     display: flex;
@@ -466,7 +487,7 @@
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--surface);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .svc-btns {
     display: inline-flex;
@@ -494,7 +515,7 @@
     white-space: nowrap;
   }
   .svc-port {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .site-list {
     display: flex;
@@ -513,7 +534,7 @@
     border-radius: 4px;
     background: var(--surface);
     border: 1px solid var(--border);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .site-open {
     flex: 1;
@@ -545,7 +566,7 @@
     color: var(--text);
   }
   .empty {
-    font-size: 12px;
+    font-size: 0.8571rem;
     padding: 6px;
   }
   .pop-foot {

@@ -1,7 +1,8 @@
 import * as wailsSSH from '../../../bindings/github.com/dev0hq/dev0/internal/app/sshapi';
+import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
-import type { SFTPEntry, Snippet, SSHCommandResult, SSHHost, SSHTunnelStatus } from '../../lib/types';
+import type { SavedTunnel, SFTPEntry, Snippet, SSHCommandResult, SSHHost, SSHTunnelStatus } from '../../lib/types';
 
 export const sshApi = {
   listSSHHosts: () =>
@@ -64,4 +65,46 @@ export const sshApi = {
       () => wailsSSH.CloseSSHPTY(sessionId),
       () => undefined,
     ),
+  importSSHConfig: () =>
+    invoke<SSHHost[]>(
+      'SSHAPI',
+      'ImportSSHConfig',
+      () => wailsSSH.ImportSSHConfig(),
+      () => [],
+    ),
+  runSSHCommandChecked: (hostId: string, cmd: string, confirmProd: boolean) =>
+    invoke<SSHCommandResult>('SSHAPI', 'RunSSHCommandChecked', () =>
+      wailsSSH.RunSSHCommandChecked(hostId, cmd, confirmProd),
+    ),
+  startRemoteSSHTunnel: (id: string, hostId: string, remotePort: number, localAddr: string) =>
+    invoke<SSHTunnelStatus>('SSHAPI', 'StartRemoteSSHTunnel', () =>
+      wailsSSH.StartRemoteSSHTunnel(id, hostId, remotePort, localAddr),
+    ),
+  startSOCKSTunnel: (id: string, hostId: string, localPort: number) =>
+    invoke<SSHTunnelStatus>('SSHAPI', 'StartSOCKSTunnel', () => wailsSSH.StartSOCKSTunnel(id, hostId, localPort)),
+  listSavedTunnels: () =>
+    invoke<SavedTunnel[]>(
+      'SSHAPI',
+      'ListSavedTunnels',
+      () => wailsSSH.ListSavedTunnels(),
+      () => [],
+    ),
+  saveTunnelProfile: (tunnel: SavedTunnel) =>
+    invoke<SavedTunnel>('SSHAPI', 'SaveTunnelProfile', () =>
+      wailsSSH.SaveTunnelProfile(tunnel as unknown as wapp.SavedTunnel),
+    ),
+  deleteTunnelProfile: (id: string) =>
+    invoke<void>('SSHAPI', 'DeleteTunnelProfile', () => wailsSSH.DeleteTunnelProfile(id)),
+  sftpMkdir: (hostId: string, dir: string) =>
+    invoke<void>('SSHAPI', 'SFTPMkdir', () => wailsSSH.SFTPMkdir(hostId, dir)),
+  sftpRename: (hostId: string, oldPath: string, newPath: string) =>
+    invoke<void>('SSHAPI', 'SFTPRename', () => wailsSSH.SFTPRename(hostId, oldPath, newPath)),
+  sftpDelete: (hostId: string, path: string, isDir: boolean) =>
+    invoke<void>('SSHAPI', 'SFTPDelete', () => wailsSSH.SFTPDelete(hostId, path, isDir)),
+  sftpChmod: (hostId: string, path: string, mode: number) =>
+    invoke<void>('SSHAPI', 'SFTPChmod', () => wailsSSH.SFTPChmod(hostId, path, mode)),
+  sftpUploadFile: (hostId: string, localPath: string, remotePath: string) =>
+    invoke<void>('SSHAPI', 'SFTPUploadFile', () => wailsSSH.SFTPUploadFile(hostId, localPath, remotePath)),
+  sftpDownloadFile: (hostId: string, remotePath: string, localPath: string) =>
+    invoke<void>('SSHAPI', 'SFTPDownloadFile', () => wailsSSH.SFTPDownloadFile(hostId, remotePath, localPath)),
 };

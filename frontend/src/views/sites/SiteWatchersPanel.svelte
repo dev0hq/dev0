@@ -357,7 +357,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .mini-row {
     display: flex;
@@ -376,15 +376,15 @@
     overflow-wrap: anywhere;
   }
   .meta-hint {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .err-hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
   }
   .empty-hint {
     margin: 12px 0 0;
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--muted);
   }
   .link-btn {

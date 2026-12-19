@@ -73,10 +73,17 @@
   let selectedId = $state(loadPref('redisConnId', ''));
   let pattern = $state('*');
   let keyFilter = $state('');
+  let keyTypeFilter = $state('all');
   let keys = $state.raw<RedisKeyInfo[]>([]);
   let nextCursor = $state(0);
   let hasScanned = $state(false);
   let detail = $state.raw<RedisKeyDetail | null>(null);
+  let editKeyOpen = $state(false);
+  let editKeyName = $state('');
+  let editKeyValue = $state('');
+  let editKeyTTL = $state(0);
+  let renameVal = $state('');
+  let ttlVal = $state('');
   let cliCmd = $state('PING');
   let cliOut = $state('');
   let cliHistory = $state.raw<string[]>([]);
@@ -89,6 +96,7 @@
   let label = $state('');
   let host = $state('127.0.0.1');
   let port = $state(6379);
+  let username = $state('');
   let dbIndex = $state('0');
   let sshHostId = $state('');
   let tlsMode = $state('');
@@ -105,6 +113,7 @@
 
   let deleteConnTarget = $state<DBConnection | null>(null);
   let pendingCliConfirm = $state<{ conn: DBConnection; cmd: string } | null>(null);
+  let pendingDeleteKey = $state<string | null>(null);
 
   let scanSeq = 0;
   let inspectSeq = 0;
@@ -114,8 +123,11 @@
   const activeConn = $derived(redisConns.find((c) => c.id === selectedId) ?? null);
   const filteredKeys = $derived.by(() => {
     const q = keyFilter.trim().toLowerCase();
-    if (!q) return keys;
-    return keys.filter((k) => k.key.toLowerCase().includes(q));
+    return keys.filter((k) => {
+      if (keyTypeFilter !== 'all' && k.type !== keyTypeFilter) return false;
+      if (q && !k.key.toLowerCase().includes(q)) return false;
+      return true;
+    });
   });
   const filteredKeyRows = $derived.by(() => filteredKeys.map((item) => ({ item, ttl: formatTTL(item.ttlMs) })));
   const detailTTL = $derived(detail ? formatTTL(detail.ttlMs) : null);
@@ -182,6 +194,7 @@
     label = '';
     host = '127.0.0.1';
     port = 6379;
+    username = '';
     dbIndex = '0';
     sshHostId = '';
     tlsMode = '';
@@ -196,6 +209,7 @@
     label = c.label;
     host = c.host;
     port = c.port || 6379;
+    username = c.username || '';
     dbIndex = c.databaseName || '0';
     sshHostId = c.sshHostId || '';
     tlsMode = c.tlsMode || '';
@@ -281,7 +295,7 @@
           engine: 'redis',
           host: host.trim(),
           port: p,
-          username: '',
+          username: username.trim(),
           databaseName: cleanDB,
           filePath: '',
           secretRef: '',
@@ -394,12 +408,12 @@
     }
   }
 
-  async function executeCli(connId: string, cmd: string) {
+  async function executeCli(connId: string, cmd: string, confirmProd = false) {
     const seq = ++cliSeq;
     cliRunning = true;
     errMsg = '';
     try {
-      const out = await redisApi.redisExec(connId, cmd);
+      const out = await redisApi.redisExecConfirmed(connId, cmd, confirmProd);
       if (seq !== cliSeq) return;
       cliOut = out;
       if (cliHistory[0] !== cmd) {
@@ -411,6 +425,107 @@
       errMsg = String(err);
     } finally {
       if (seq === cliSeq) cliRunning = false;
+    }
+  }
+
+  async function saveKeyEntry() {
+    if (!activeConn || !editKeyName.trim()) return;
+    errMsg = '';
+    try {
+      await redisApi.redisSetKey(
+        activeConn.id,
+        editKeyName.trim(),
+        editKeyValue,
+        Number(editKeyTTL) || 0,
+        activeConn.env === 'production' && !activeConn.readOnly,
+      );
+      onLog('redis', 'ok', `Saved key "${editKeyName.trim()}"`);
+      editKeyOpen = false;
+      await scan(false);
+      await inspect(editKeyName.trim());
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
+  async function confirmDeleteKey() {
+    const k = pendingDeleteKey;
+    pendingDeleteKey = null;
+    if (!activeConn || !k) return;
+    errMsg = '';
+    try {
+      await redisApi.redisDeleteKeys(activeConn.id, [k], activeConn.env === 'production' && !activeConn.readOnly);
+      onLog('redis', 'ok', `Deleted key "${k}"`);
+      if (detail?.key === k) detail = null;
+      keys = keys.filter((item) => item.key !== k);
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
+  async function renameActiveKey() {
+    if (!activeConn || !detail || !renameVal.trim() || renameVal.trim() === detail.key) return;
+    errMsg = '';
+    try {
+      const nextName = renameVal.trim();
+      await redisApi.redisRenameKey(
+        activeConn.id,
+        detail.key,
+        nextName,
+        activeConn.env === 'production' && !activeConn.readOnly,
+      );
+      onLog('redis', 'ok', `Renamed key to "${nextName}"`);
+      renameVal = '';
+      await scan(false);
+      await inspect(nextName);
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
+  async function updateActiveTTL() {
+    if (!activeConn || !detail || ttlVal.trim() === '') return;
+    const secs = Number(ttlVal);
+    if (!Number.isInteger(secs) || secs < -1) {
+      errMsg = 'TTL must be -1 (persist) or >= 0 seconds.';
+      return;
+    }
+    errMsg = '';
+    try {
+      await redisApi.redisSetTTL(
+        activeConn.id,
+        detail.key,
+        secs,
+        activeConn.env === 'production' && !activeConn.readOnly,
+      );
+      onLog('redis', 'ok', `Updated TTL for "${detail.key}" to ${secs}s`);
+      ttlVal = '';
+      await inspect(detail.key);
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
+  async function loadServerInfo() {
+    if (!activeConn) return;
+    errMsg = '';
+    try {
+      cliOut = await redisApi.redisInfo(activeConn.id, '');
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
+  async function loadSlowLog() {
+    if (!activeConn) return;
+    errMsg = '';
+    try {
+      const entries = await redisApi.redisSlowLog(activeConn.id, 32);
+      cliOut = entries.length
+        ? entries.map((e) => `#${e.id} [${e.time}] (${e.durationUs}us) ${e.args.join(' ')}`).join('\n')
+        : '(slowlog empty)';
+    } catch (err) {
+      errMsg = String(err);
     }
   }
 
@@ -505,7 +620,7 @@
 {/if}
 
 {#if errMsg}
-  <div class="err-box">{errMsg}</div>
+  <div class="err-box" role="alert">{errMsg}</div>
 {/if}
 
 <div class="split-2">
@@ -513,7 +628,7 @@
     <div class="panel-head">
       <span>Connections & keys</span>
       <div class="head-actions">
-        <span class="mono muted" style="font-size:12px;">{keys.length} loaded</span>
+        <span class="mono muted" style="font-size:0.8571rem;">{keys.length} loaded</span>
         {#if redisConns.length > 0}
           <button
             class="btn btn-sm"
@@ -673,6 +788,14 @@
           placeholder="Filter loaded keys…"
           bind:value={keyFilter}
         />
+        <select aria-label="Filter key type" bind:value={keyTypeFilter} class="in" style="width:auto;">
+          <option value="all">All types</option>
+          <option value="string">string</option>
+          <option value="hash">hash</option>
+          <option value="list">list</option>
+          <option value="set">set</option>
+          <option value="zset">zset</option>
+        </select>
         {#if hasScanned}
           <span class="badge {nextCursor === 0 ? 'ok' : 'warn'}">
             {nextCursor === 0 ? 'Scan complete' : 'More keys available'}
@@ -695,7 +818,7 @@
             {/if}
           </div>
         {:else if filteredKeys.length === 0}
-          <div class="muted" style="padding:10px;font-size:13px;">No loaded keys match "{keyFilter}".</div>
+          <div class="muted" style="padding:10px;font-size:0.9286rem;">No loaded keys match "{keyFilter}".</div>
         {:else}
           {#each filteredKeyRows as { item: k, ttl } (k.key)}
             <button
@@ -740,9 +863,96 @@
           <button class="btn btn-sm" type="button" onclick={() => detail && safeCopy(detail.value, 'Value copied')}>
             Copy value
           </button>
+          {#if activeConn && !activeConn.readOnly}
+            <button
+              class="btn btn-sm"
+              type="button"
+              onclick={() => {
+                if (!detail) return;
+                editKeyName = detail.key;
+                editKeyValue = detail.value;
+                editKeyTTL = detail.ttlMs > 0 ? Math.ceil(detail.ttlMs / 1000) : 0;
+                editKeyOpen = true;
+              }}
+            >
+              Edit
+            </button>
+            <button
+              class="btn btn-sm btn-danger"
+              type="button"
+              onclick={() => (pendingDeleteKey = detail?.key ?? null)}
+            >
+              Delete
+            </button>
+          {/if}
         </div>
       {/if}
     </div>
+
+    {#if activeConn && !activeConn.readOnly}
+      <div
+        style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--border);background:var(--bg-ctx);"
+      >
+        <button
+          class="btn btn-sm"
+          type="button"
+          onclick={() => {
+            editKeyName = '';
+            editKeyValue = '';
+            editKeyTTL = 0;
+            editKeyOpen = !editKeyOpen;
+          }}
+        >
+          {editKeyOpen ? 'Close editor' : '+ Set key'}
+        </button>
+        {#if detail}
+          <input
+            class="in"
+            placeholder="Rename to…"
+            bind:value={renameVal}
+            style="width:140px;height:var(--input-h-sm);"
+          />
+          <button class="btn btn-sm" type="button" disabled={!renameVal.trim()} onclick={renameActiveKey}>
+            Rename
+          </button>
+          <input
+            class="in"
+            type="number"
+            placeholder="TTL sec (-1)"
+            bind:value={ttlVal}
+            style="width:100px;height:var(--input-h-sm);"
+          />
+          <button class="btn btn-sm" type="button" disabled={ttlVal.trim() === ''} onclick={updateActiveTTL}>
+            Set TTL
+          </button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if editKeyOpen && activeConn && !activeConn.readOnly}
+      <form
+        style="display:flex;flex-direction:column;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--surface);"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void saveKeyEntry();
+        }}
+      >
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input class="in" style="flex:1;min-width:140px;" placeholder="Key name" bind:value={editKeyName} />
+          <input class="in" type="number" style="width:120px;" placeholder="TTL sec (0=keep)" bind:value={editKeyTTL} />
+        </div>
+        <textarea
+          class="in"
+          rows="4"
+          style="width:100%;font-family:var(--font-mono);height:auto;padding:8px;"
+          placeholder="Value"
+          bind:value={editKeyValue}></textarea>
+        <div class="actions" style="justify-content:flex-end;">
+          <button class="btn btn-sm" type="button" onclick={() => (editKeyOpen = false)}>Cancel</button>
+          <button class="btn btn-sm btn-primary" type="submit" disabled={!editKeyName.trim()}>Save key</button>
+        </div>
+      </form>
+    {/if}
 
     {#if inspecting && !detail}
       <div style="padding:14px;display:flex;flex-direction:column;gap:8px;">
@@ -753,7 +963,7 @@
     {/if}
 
     <div class="cli-chips">
-      {#each ['PING', 'DBSIZE', 'INFO'] as qCmd (qCmd)}
+      {#each ['PING', 'DBSIZE'] as qCmd (qCmd)}
         <button
           class="btn btn-sm"
           type="button"
@@ -763,6 +973,8 @@
           {qCmd}
         </button>
       {/each}
+      <button class="btn btn-sm" type="button" disabled={!selectedId} onclick={loadServerInfo}>INFO</button>
+      <button class="btn btn-sm" type="button" disabled={!selectedId} onclick={loadSlowLog}>SLOWLOG</button>
       {#if cliOut}
         <div class="cli-out-actions">
           <button class="btn btn-sm" type="button" onclick={() => safeCopy(cliOut, 'CLI output copied')}>
@@ -818,8 +1030,18 @@
   onConfirm={() => {
     const tgt = pendingCliConfirm;
     pendingCliConfirm = null;
-    if (tgt) void executeCli(tgt.conn.id, tgt.cmd);
+    if (tgt) void executeCli(tgt.conn.id, tgt.cmd, true);
   }}
+/>
+
+<ConfirmModal
+  open={pendingDeleteKey !== null}
+  title={`Delete key "${pendingDeleteKey ?? ''}"?`}
+  message="This permanently removes the Redis key from the active database."
+  confirmLabel="Delete key"
+  danger={true}
+  onCancel={() => (pendingDeleteKey = null)}
+  onConfirm={confirmDeleteKey}
 />
 
 <style>
@@ -883,7 +1105,7 @@
     white-space: nowrap;
   }
   .conn-sub {
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -906,7 +1128,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 600;
     color: var(--text-2);
   }
@@ -929,18 +1151,18 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     white-space: nowrap;
   }
   .hint {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .field {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     min-width: 0;
   }
@@ -951,7 +1173,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .scan-status {
     display: flex;
@@ -963,7 +1185,7 @@
     flex: 1;
     min-width: 140px;
     padding: 5px 10px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .row-skel {
     height: 54px;
@@ -1027,7 +1249,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .viewer {
     margin: 0;
@@ -1037,7 +1259,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow: auto;
@@ -1080,7 +1302,7 @@
     color: var(--banner-prod-fg);
   }
   .err-inline {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     overflow-wrap: anywhere;
   }

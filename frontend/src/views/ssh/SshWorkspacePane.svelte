@@ -196,7 +196,7 @@
                   <strong>{h.label}</strong>
                   <span class="env-pill {envBadgeClass(h.env)}" style="margin-left:auto;">{envShort(h.env)}</span>
                 </div>
-                <div class="mono muted" style="font-size:12px;">{h.username}@{h.host}:{h.port}</div>
+                <div class="mono muted" style="font-size:0.8571rem;">{h.username}@{h.host}:{h.port}</div>
                 <div class="actions" style="margin-top:6px;">
                   <button class="btn btn-sm btn-primary" type="button" onclick={() => onOpenSessionTab(h, 'pty')}>
                     Connect
@@ -316,7 +316,7 @@
   }
   .env-pill {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     font-weight: 600;
     text-transform: uppercase;
     padding: 1px 5px;
@@ -383,7 +383,7 @@
     gap: 6px;
     height: 100%;
     padding: 0 6px 0 10px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
     min-width: 0;
   }
@@ -412,7 +412,7 @@
   .wt-mode-btn {
     height: 22px;
     padding: 0 8px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     border-radius: 3px;
     border: 1px solid var(--border-strong);
     color: var(--text-2);
@@ -467,7 +467,7 @@
     height: 100%;
     overflow: auto;
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--term-text);
     white-space: pre-wrap;
   }
@@ -486,17 +486,17 @@
     background: var(--bg-deep);
   }
   .wt-welcome-title {
-    font-size: 16px;
+    font-size: 1.1429rem;
     font-weight: 600;
     color: var(--text);
   }
   .wt-welcome-sub {
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--muted);
     max-width: 440px;
   }
   .wt-more-note {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
   }
   .wt-quick-grid {
@@ -520,7 +520,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--text);
   }
 
@@ -548,7 +548,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text-2);
-    font-size: 12px;
+    font-size: 0.8571rem;
     white-space: nowrap;
     flex: none;
   }
@@ -569,6 +569,6 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
 </style>

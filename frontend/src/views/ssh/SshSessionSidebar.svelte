@@ -181,7 +181,7 @@
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .wt-search-clear {
     position: absolute;
@@ -215,7 +215,7 @@
     padding: 14px 8px;
     text-align: center;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 0.8571rem;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -225,7 +225,7 @@
     margin: 0;
   }
   .wt-grp-label {
-    font-size: 11px;
+    font-size: 0.7857rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.08em;
@@ -265,7 +265,7 @@
     gap: 1px;
   }
   .wt-host-name {
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 600;
     color: var(--text);
     display: flex;
@@ -279,7 +279,7 @@
     white-space: nowrap;
   }
   .wt-host-sub {
-    font-size: 11px;
+    font-size: 0.7857rem;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
@@ -305,7 +305,7 @@
   }
   .env-pill {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     padding: 0 5px;
     border-radius: 3px;
     text-transform: uppercase;

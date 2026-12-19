@@ -4,6 +4,7 @@
 
   interface Props {
     collapsed: boolean;
+    shortcut?: string;
     onOpenLogs: () => void;
     onToggle: () => void;
     onClear?: () => void | Promise<void>;
@@ -12,7 +13,7 @@
 
   const MAX_DRAWER_LINES = 50;
 
-  let { collapsed, onOpenLogs, onToggle, onClear, onResizeHeight }: Props = $props();
+  let { collapsed, shortcut = 'Ctrl+`', onOpenLogs, onToggle, onClear, onResizeHeight }: Props = $props();
   let confirmClear = $state(false);
   let dragging = $state(false);
 
@@ -72,7 +73,7 @@
       type="button"
       aria-expanded={!collapsed}
       onclick={onToggle}
-      title="Toggle system log drawer (Ctrl+`)"
+      title={`Toggle system log drawer (${shortcut})`}
     >
       <span class="mono">System log ({logs.length})</span>
       {#if errCount > 0}
@@ -178,13 +179,13 @@
     overflow-y: auto;
     padding: 6px 14px;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     line-height: 1.5;
   }
   .log-empty {
     padding: 8px 0;
     font-family: var(--font-ui);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .log-line {
     display: flex;
@@ -218,14 +219,14 @@
   .log-trunc {
     padding-top: 8px;
     font-family: var(--font-ui);
-    font-size: 12px;
+    font-size: 0.8571rem;
     display: flex;
     gap: 8px;
     align-items: center;
   }
   .inline-link {
     color: var(--accent);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .inline-link:hover {
     text-decoration: underline;
