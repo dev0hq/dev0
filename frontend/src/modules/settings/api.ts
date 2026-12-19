@@ -12,10 +12,17 @@ export const settingsApi = {
       () => import('../../lib/fallbackBoot').then((m) => JSON.stringify(m.FALLBACK_BOOT.config, null, 2)),
     ),
   saveStackProfile: (profile: StackProfile) =>
-    invoke<Config>('ProfilesAPI', 'SaveStackProfile', () => wailsProfiles.SaveStackProfile(profile as unknown as wconfig.StackProfile)),
-  deleteStackProfile: (name: string) => invoke<Config>('ProfilesAPI', 'DeleteStackProfile', () => wailsProfiles.DeleteStackProfile(name)),
-  applyStackProfile: (name: string) => invoke<Config>('ProfilesAPI', 'ApplyStackProfile', () => wailsProfiles.ApplyStackProfile(name)),
-  exportEncryptedProfile: (passphrase: string) => invoke<string>('ProfilesAPI', 'ExportEncryptedProfile', () => wailsProfiles.ExportEncryptedProfile(passphrase)),
+    invoke<Config>('ProfilesAPI', 'SaveStackProfile', () =>
+      wailsProfiles.SaveStackProfile(profile as unknown as wconfig.StackProfile),
+    ),
+  deleteStackProfile: (name: string) =>
+    invoke<Config>('ProfilesAPI', 'DeleteStackProfile', () => wailsProfiles.DeleteStackProfile(name)),
+  applyStackProfile: (name: string) =>
+    invoke<Config>('ProfilesAPI', 'ApplyStackProfile', () => wailsProfiles.ApplyStackProfile(name)),
+  exportEncryptedProfile: (passphrase: string) =>
+    invoke<string>('ProfilesAPI', 'ExportEncryptedProfile', () => wailsProfiles.ExportEncryptedProfile(passphrase)),
   importEncryptedProfile: (blob: string, passphrase: string) =>
-    invoke<Config>('ProfilesAPI', 'ImportEncryptedProfile', () => wailsProfiles.ImportEncryptedProfile(blob, passphrase)),
+    invoke<Config>('ProfilesAPI', 'ImportEncryptedProfile', () =>
+      wailsProfiles.ImportEncryptedProfile(blob, passphrase),
+    ),
 };

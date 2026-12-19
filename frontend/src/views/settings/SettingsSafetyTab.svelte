@@ -71,8 +71,7 @@
     const keyType = parts[1] ?? '';
     const keyMaterial = parts[2] ?? '';
     const comment = parts.slice(3).join(' ');
-    const keyPreview =
-      keyMaterial.length > 26 ? `${keyMaterial.slice(0, 14)}…${keyMaterial.slice(-8)}` : keyMaterial;
+    const keyPreview = keyMaterial.length > 26 ? `${keyMaterial.slice(0, 14)}…${keyMaterial.slice(-8)}` : keyMaterial;
     return { raw: trimmed, host, keyType, keyPreview, comment, isComment: false };
   }
 
@@ -90,9 +89,7 @@
     if (!q) return knownRows;
     return knownRows.filter(
       (r) =>
-        r.host.toLowerCase().includes(q) ||
-        r.keyType.toLowerCase().includes(q) ||
-        r.comment.toLowerCase().includes(q),
+        r.host.toLowerCase().includes(q) || r.keyType.toLowerCase().includes(q) || r.comment.toLowerCase().includes(q),
     );
   });
 
@@ -192,12 +189,7 @@
         value={cryptoPass}
         oninput={(e) => onCryptoPassChange((e.currentTarget as HTMLInputElement).value)}
       />
-      <button
-        class="btn btn-sm"
-        type="button"
-        aria-pressed={showPass}
-        onclick={() => (showPass = !showPass)}
-      >
+      <button class="btn btn-sm" type="button" aria-pressed={showPass} onclick={() => (showPass = !showPass)}>
         {showPass ? 'Hide' : 'Show'}
       </button>
       <button
@@ -218,8 +210,8 @@
       </button>
     </div>
     <div class="hint">
-      Passphrase length: <strong class="mono">{cryptoPass.length}</strong> characters (minimum 12 for export, 6 for
-      legacy import). Passphrase is cleared only after a successful export or import.
+      Passphrase length: <strong class="mono">{cryptoPass.length}</strong> characters (minimum 12 for export, 6 for legacy
+      import). Passphrase is cleared only after a successful export or import.
     </div>
     <textarea
       class="readonly-area"
@@ -227,8 +219,7 @@
       spellcheck="false"
       placeholder="Paste encrypted .dev0profile JSON here to import, or click Export encrypted."
       value={cryptoBlob}
-      oninput={(e) => onCryptoBlobChange((e.currentTarget as HTMLTextAreaElement).value)}
-    ></textarea>
+      oninput={(e) => onCryptoBlobChange((e.currentTarget as HTMLTextAreaElement).value)}></textarea>
     {#if cryptoBlob.trim()}
       <div class="actions">
         <button class="btn btn-sm" type="button" onclick={() => void copyBlob()}>Copy bundle</button>
@@ -297,11 +288,7 @@
             </div>
             <div class="actions">
               <button class="btn btn-sm" type="button" onclick={() => void copyKnownHost(row)}>Copy</button>
-              <button
-                class="btn btn-sm btn-danger"
-                type="button"
-                onclick={() => onRevokeKnownHost(row.raw, row.host)}
-              >
+              <button class="btn btn-sm btn-danger" type="button" onclick={() => onRevokeKnownHost(row.raw, row.host)}>
                 Revoke
               </button>
             </div>

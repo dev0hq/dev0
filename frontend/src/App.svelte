@@ -670,11 +670,7 @@
   }
 
   const popoutBaseTitle = $derived(
-    popoutModuleId === 'ssh'
-      ? 'SSH'
-      : popoutModuleId
-        ? popoutModuleId[0].toUpperCase() + popoutModuleId.slice(1)
-        : '',
+    popoutModuleId === 'ssh' ? 'SSH' : popoutModuleId ? popoutModuleId[0].toUpperCase() + popoutModuleId.slice(1) : '',
   );
 </script>
 
@@ -684,292 +680,299 @@
     <Popover />
   {/await}
 {:else if windowMode === 'module' && popoutModuleId}
-<TooltipProvider delayDuration={350} skipDelayDuration={200}>
-  <div class="window popout-window">
-    <TitleBar
-      ready={Boolean(payload)}
-      theme={cfg?.theme}
-      windowName={currentWindowName}
-      popoutTitle={`dev0 — ${popoutBaseTitle}${popoutTitleSuffix ? ` · ${popoutTitleSuffix}` : ''}`}
-      onOpenPalette={() => (paletteOpen = true)}
-      onSetTheme={setTheme}
-    />
-    {#if loadError}
-      <div class="fatal">
-        <h1>Startup failed</h1>
-        <p>{loadError}</p>
-      </div>
-    {:else if payload && cfg && shellCtx}
-      <main class="main">
-        {#if popoutModuleId !== 'mailpit' && loadedViews[popoutModuleId]}
-          {@const PopView = loadedViews[popoutModuleId]}
-          <PopView ctx={shellCtx} />
-        {/if}
-      </main>
-    {/if}
-    {#if shellCtx}
-      {#each allModals as modal (modal.id)}
-        {#if openModals[modal.id] && loadedModals[modal.id]}
-          {@const ModalComp = loadedModals[modal.id]}
-          <ModalComp ctx={shellCtx} onClose={() => (popoutModuleId === 'mailpit' ? closeCurrentWindow() : closeModal(modal.id))} />
-        {/if}
-      {/each}
-    {/if}
-    <ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
-  </div>
-</TooltipProvider>
-{:else}
-<TooltipProvider delayDuration={350} skipDelayDuration={200}>
-<div class="window">
-  <TitleBar
-    ready={Boolean(payload)}
-    theme={cfg?.theme}
-    minimizeToTray={cfg?.minimizeToTray ?? true}
-    windowName={currentWindowName}
-    paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
-    {quickActions}
-    ctx={shellCtx}
-    onOpenPalette={() => (paletteOpen = true)}
-    onSetTheme={setTheme}
-    onPopOut={coreApi.isDesktop() && isPopoutModule(activeView)
-      ? () => void coreApi.openModuleWindow(activeView)
-      : undefined}
-  />
-
-  {#if loadError}
-    <div class="fatal" role="alert">
-      <h1>Startup failed</h1>
-      <p>{loadError}</p>
-      <div class="actions">
-        <button class="btn btn-primary" type="button" onclick={() => window.location.reload()}>Retry</button>
-      </div>
-    </div>
-  {:else if !payload || !cfg || !shellCtx}
-    <div class="shell log-collapsed" aria-busy="true" aria-label="Loading dev0">
-      <div class="rail">
-        {#each [1, 2, 3, 4, 5, 6] as n (n)}
-          <div class="skel" style="width:42px;height:42px;border-radius:6px;"></div>
-        {/each}
-      </div>
-      <main class="main">
-        <div class="page-head">
-          <div style="display:flex;flex-direction:column;gap:8px;width:45%;">
-            <div class="skel" style="height:26px;width:140px;"></div>
-            <div class="skel" style="height:14px;width:100%;"></div>
-          </div>
-        </div>
-        <div class="table-wrap" style="padding:14px;display:flex;flex-direction:column;gap:12px;">
-          {#each [1, 2, 3, 4, 5] as n (n)}
-            <div class="skel" style="height:24px;width:100%;"></div>
-          {/each}
-        </div>
-      </main>
-      <section class="log-drawer-skel">
-        <div class="log-head-skel"><div class="skel" style="height:12px;width:110px;"></div></div>
-      </section>
-    </div>
-    <footer class="statusbar">
-      <div class="skel" style="height:10px;width:180px;"></div>
-      <div class="skel" style="height:10px;width:120px;"></div>
-    </footer>
-  {:else}
-    <div class="shell" class:log-collapsed={logCollapsed} style:grid-template-rows={logCollapsed ? undefined : `1fr ${logDrawerHeight}px`}>
-      <nav class="rail" aria-label="Primary modules">
-        {#each rail.top as mod, idx (mod.id)}
-          {@const CustomIcon = mod.iconComponent}
-          {@const railBadge = mod.badge?.(shellCtx) ?? null}
-          <UiTooltip
-            side="right"
-            content={`${mod.label}${idx < 9 ? ` · Ctrl+${idx + 1}` : ''}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
-          >
-            {#snippet child({ props })}
-              <button
-                {...props}
-                class="rail-btn"
-                class:active={activeView === mod.id}
-                type="button"
-                aria-current={activeView === mod.id ? 'page' : undefined}
-                aria-label={mod.label}
-                onclick={() => selectView(mod.id)}
-                oncontextmenu={(e) => openRailContextMenu(e, mod)}
-              >
-                {#if CustomIcon}
-                  <CustomIcon size={18} />
-                {:else}
-                  <Icon name={mod.icon} size={18} />
-                {/if}
-                {#if railBadge}
-                  <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
-                {/if}
-              </button>
-            {/snippet}
-          </UiTooltip>
-        {/each}
-        <div class="rail-spacer"></div>
-        {#each rail.bottom as mod (mod.id)}
-          {@const CustomIcon = mod.iconComponent}
-          {@const railBadge = mod.badge?.(shellCtx) ?? null}
-          <UiTooltip
-            side="right"
-            content={`${mod.label}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}`}
-          >
-            {#snippet child({ props })}
-              <button
-                {...props}
-                class="rail-btn"
-                class:active={activeView === mod.id}
-                type="button"
-                aria-current={activeView === mod.id ? 'page' : undefined}
-                aria-label={mod.label}
-                onclick={() => selectView(mod.id)}
-                oncontextmenu={(e) => openRailContextMenu(e, mod)}
-              >
-                {#if CustomIcon}
-                  <CustomIcon size={18} />
-                {:else}
-                  <Icon name={mod.icon} size={18} />
-                {/if}
-                {#if railBadge}
-                  <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
-                {/if}
-              </button>
-            {/snippet}
-          </UiTooltip>
-        {/each}
-      </nav>
-
-      <main class="main">
-        {#if activeSpec && !activeSpec.keepAlive}
-          {@const ActiveView = loadedViews[activeSpec.id]}
-          {#if ActiveView}
-            <ActiveView ctx={shellCtx} />
-          {/if}
-        {/if}
-
-        {#each keepAliveVisible as mod (mod.id)}
-          {@const KeptView = loadedViews[mod.id]}
-          <div class="view-keep" class:hidden={activeView !== mod.id}>
-            <KeptView ctx={shellCtx} />
-          </div>
-        {/each}
-      </main>
-
-      <LogDrawer
-        collapsed={logCollapsed}
-        onOpenLogs={() => selectView('logs')}
-        onToggle={toggleLogs}
-        onClear={clearAllLogs}
-        onResizeHeight={setLogDrawerHeight}
+  <TooltipProvider delayDuration={350} skipDelayDuration={200}>
+    <div class="window popout-window">
+      <TitleBar
+        ready={Boolean(payload)}
+        theme={cfg?.theme}
+        windowName={currentWindowName}
+        popoutTitle={`dev0 — ${popoutBaseTitle}${popoutTitleSuffix ? ` · ${popoutTitleSuffix}` : ''}`}
+        onOpenPalette={() => (paletteOpen = true)}
+        onSetTheme={setTheme}
       />
+      {#if loadError}
+        <div class="fatal">
+          <h1>Startup failed</h1>
+          <p>{loadError}</p>
+        </div>
+      {:else if payload && cfg && shellCtx}
+        <main class="main">
+          {#if popoutModuleId !== 'mailpit' && loadedViews[popoutModuleId]}
+            {@const PopView = loadedViews[popoutModuleId]}
+            <PopView ctx={shellCtx} />
+          {/if}
+        </main>
+      {/if}
+      {#if shellCtx}
+        {#each allModals as modal (modal.id)}
+          {#if openModals[modal.id] && loadedModals[modal.id]}
+            {@const ModalComp = loadedModals[modal.id]}
+            <ModalComp
+              ctx={shellCtx}
+              onClose={() => (popoutModuleId === 'mailpit' ? closeCurrentWindow() : closeModal(modal.id))}
+            />
+          {/if}
+        {/each}
+      {/if}
+      <ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
+    </div>
+  </TooltipProvider>
+{:else}
+  <TooltipProvider delayDuration={350} skipDelayDuration={200}>
+    <div class="window">
+      <TitleBar
+        ready={Boolean(payload)}
+        theme={cfg?.theme}
+        minimizeToTray={cfg?.minimizeToTray ?? true}
+        windowName={currentWindowName}
+        paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
+        {quickActions}
+        ctx={shellCtx}
+        onOpenPalette={() => (paletteOpen = true)}
+        onSetTheme={setTheme}
+        onPopOut={coreApi.isDesktop() && isPopoutModule(activeView)
+          ? () => void coreApi.openModuleWindow(activeView)
+          : undefined}
+      />
+
+      {#if loadError}
+        <div class="fatal" role="alert">
+          <h1>Startup failed</h1>
+          <p>{loadError}</p>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" onclick={() => window.location.reload()}>Retry</button>
+          </div>
+        </div>
+      {:else if !payload || !cfg || !shellCtx}
+        <div class="shell log-collapsed" aria-busy="true" aria-label="Loading dev0">
+          <div class="rail">
+            {#each [1, 2, 3, 4, 5, 6] as n (n)}
+              <div class="skel" style="width:42px;height:42px;border-radius:6px;"></div>
+            {/each}
+          </div>
+          <main class="main">
+            <div class="page-head">
+              <div style="display:flex;flex-direction:column;gap:8px;width:45%;">
+                <div class="skel" style="height:26px;width:140px;"></div>
+                <div class="skel" style="height:14px;width:100%;"></div>
+              </div>
+            </div>
+            <div class="table-wrap" style="padding:14px;display:flex;flex-direction:column;gap:12px;">
+              {#each [1, 2, 3, 4, 5] as n (n)}
+                <div class="skel" style="height:24px;width:100%;"></div>
+              {/each}
+            </div>
+          </main>
+          <section class="log-drawer-skel">
+            <div class="log-head-skel"><div class="skel" style="height:12px;width:110px;"></div></div>
+          </section>
+        </div>
+        <footer class="statusbar">
+          <div class="skel" style="height:10px;width:180px;"></div>
+          <div class="skel" style="height:10px;width:120px;"></div>
+        </footer>
+      {:else}
+        <div
+          class="shell"
+          class:log-collapsed={logCollapsed}
+          style:grid-template-rows={logCollapsed ? undefined : `1fr ${logDrawerHeight}px`}
+        >
+          <nav class="rail" aria-label="Primary modules">
+            {#each rail.top as mod, idx (mod.id)}
+              {@const CustomIcon = mod.iconComponent}
+              {@const railBadge = mod.badge?.(shellCtx) ?? null}
+              <UiTooltip
+                side="right"
+                content={`${mod.label}${idx < 9 ? ` · Ctrl+${idx + 1}` : ''}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
+              >
+                {#snippet child({ props })}
+                  <button
+                    {...props}
+                    class="rail-btn"
+                    class:active={activeView === mod.id}
+                    type="button"
+                    aria-current={activeView === mod.id ? 'page' : undefined}
+                    aria-label={mod.label}
+                    onclick={() => selectView(mod.id)}
+                    oncontextmenu={(e) => openRailContextMenu(e, mod)}
+                  >
+                    {#if CustomIcon}
+                      <CustomIcon size={18} />
+                    {:else}
+                      <Icon name={mod.icon} size={18} />
+                    {/if}
+                    {#if railBadge}
+                      <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
+                    {/if}
+                  </button>
+                {/snippet}
+              </UiTooltip>
+            {/each}
+            <div class="rail-spacer"></div>
+            {#each rail.bottom as mod (mod.id)}
+              {@const CustomIcon = mod.iconComponent}
+              {@const railBadge = mod.badge?.(shellCtx) ?? null}
+              <UiTooltip
+                side="right"
+                content={`${mod.label}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}`}
+              >
+                {#snippet child({ props })}
+                  <button
+                    {...props}
+                    class="rail-btn"
+                    class:active={activeView === mod.id}
+                    type="button"
+                    aria-current={activeView === mod.id ? 'page' : undefined}
+                    aria-label={mod.label}
+                    onclick={() => selectView(mod.id)}
+                    oncontextmenu={(e) => openRailContextMenu(e, mod)}
+                  >
+                    {#if CustomIcon}
+                      <CustomIcon size={18} />
+                    {:else}
+                      <Icon name={mod.icon} size={18} />
+                    {/if}
+                    {#if railBadge}
+                      <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
+                    {/if}
+                  </button>
+                {/snippet}
+              </UiTooltip>
+            {/each}
+          </nav>
+
+          <main class="main">
+            {#if activeSpec && !activeSpec.keepAlive}
+              {@const ActiveView = loadedViews[activeSpec.id]}
+              {#if ActiveView}
+                <ActiveView ctx={shellCtx} />
+              {/if}
+            {/if}
+
+            {#each keepAliveVisible as mod (mod.id)}
+              {@const KeptView = loadedViews[mod.id]}
+              <div class="view-keep" class:hidden={activeView !== mod.id}>
+                <KeptView ctx={shellCtx} />
+              </div>
+            {/each}
+          </main>
+
+          <LogDrawer
+            collapsed={logCollapsed}
+            onOpenLogs={() => selectView('logs')}
+            onToggle={toggleLogs}
+            onClear={clearAllLogs}
+            onResizeHeight={setLogDrawerHeight}
+          />
+        </div>
+
+        <footer class="statusbar">
+          <div class="status-group">
+            {#each partitionedStatusItems.left as item (item.id)}
+              {@const tone = item.tone?.(shellCtx) ?? 'muted'}
+              {#if item.onClick}
+                <button
+                  class="status-link"
+                  class:status-ok={tone === 'ok'}
+                  class:status-warn={tone === 'warn'}
+                  class:status-err={tone === 'err'}
+                  type="button"
+                  title={item.tooltip?.(shellCtx)}
+                  onclick={() => item.onClick?.(shellCtx)}
+                >
+                  {item.label(shellCtx)}
+                </button>
+              {:else}
+                <span
+                  class:status-ok={tone === 'ok'}
+                  class:status-warn={tone === 'warn'}
+                  class:status-err={tone === 'err'}
+                  title={item.tooltip?.(shellCtx)}
+                >
+                  {item.label(shellCtx)}
+                </span>
+              {/if}
+            {/each}
+          </div>
+          <div class="status-group">
+            {#each partitionedStatusItems.right as item (item.id)}
+              {@const tone = item.tone?.(shellCtx) ?? 'muted'}
+              {#if item.onClick}
+                <button
+                  class="status-link"
+                  class:status-ok={tone === 'ok'}
+                  class:status-warn={tone === 'warn'}
+                  class:status-err={tone === 'err'}
+                  type="button"
+                  title={item.tooltip?.(shellCtx)}
+                  onclick={() => item.onClick?.(shellCtx)}
+                >
+                  {item.label(shellCtx)}
+                </button>
+              {:else}
+                <span
+                  class:status-ok={tone === 'ok'}
+                  class:status-warn={tone === 'warn'}
+                  class:status-err={tone === 'err'}
+                  title={item.tooltip?.(shellCtx)}
+                >
+                  {item.label(shellCtx)}
+                </span>
+              {/if}
+            {/each}
+            <button
+              class="status-link"
+              type="button"
+              title="Click to cycle theme (system / dark / light)"
+              onclick={() => {
+                const order: ThemeMode[] = ['system', 'dark', 'light'];
+                const next = order[(order.indexOf(cfg!.theme) + 1) % order.length];
+                void setTheme(next);
+              }}
+            >
+              Theme: {cfg.theme}
+            </button>
+            <span>{payload.goVersion}</span>
+          </div>
+        </footer>
+
+        {#each allModals as modal (modal.id)}
+          {#if openModals[modal.id] && loadedModals[modal.id]}
+            {@const ModalComp = loadedModals[modal.id]}
+            <ModalComp ctx={shellCtx} onClose={() => closeModal(modal.id)} />
+          {/if}
+        {/each}
+      {/if}
     </div>
 
-    <footer class="statusbar">
-      <div class="status-group">
-        {#each partitionedStatusItems.left as item (item.id)}
-          {@const tone = item.tone?.(shellCtx) ?? 'muted'}
-          {#if item.onClick}
-            <button
-              class="status-link"
-              class:status-ok={tone === 'ok'}
-              class:status-warn={tone === 'warn'}
-              class:status-err={tone === 'err'}
-              type="button"
-              title={item.tooltip?.(shellCtx)}
-              onclick={() => item.onClick?.(shellCtx)}
-            >
-              {item.label(shellCtx)}
-            </button>
-          {:else}
-            <span
-              class:status-ok={tone === 'ok'}
-              class:status-warn={tone === 'warn'}
-              class:status-err={tone === 'err'}
-              title={item.tooltip?.(shellCtx)}
-            >
-              {item.label(shellCtx)}
-            </span>
-          {/if}
-        {/each}
-      </div>
-      <div class="status-group">
-        {#each partitionedStatusItems.right as item (item.id)}
-          {@const tone = item.tone?.(shellCtx) ?? 'muted'}
-          {#if item.onClick}
-            <button
-              class="status-link"
-              class:status-ok={tone === 'ok'}
-              class:status-warn={tone === 'warn'}
-              class:status-err={tone === 'err'}
-              type="button"
-              title={item.tooltip?.(shellCtx)}
-              onclick={() => item.onClick?.(shellCtx)}
-            >
-              {item.label(shellCtx)}
-            </button>
-          {:else}
-            <span
-              class:status-ok={tone === 'ok'}
-              class:status-warn={tone === 'warn'}
-              class:status-err={tone === 'err'}
-              title={item.tooltip?.(shellCtx)}
-            >
-              {item.label(shellCtx)}
-            </span>
-          {/if}
-        {/each}
+    <CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
+    <ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
+    {#if railCtxMenu}
+      {@const menuItem = railCtxMenu}
+      <div class="rail-ctx-menu" style="left:{menuItem.x}px;top:{menuItem.y}px;" role="menu">
         <button
-          class="status-link"
           type="button"
-          title="Click to cycle theme (system / dark / light)"
+          role="menuitem"
           onclick={() => {
-            const order: ThemeMode[] = ['system', 'dark', 'light'];
-            const next = order[(order.indexOf(cfg!.theme) + 1) % order.length];
-            void setTheme(next);
+            railCtxMenu = null;
+            void selectView(menuItem.id);
           }}
         >
-          Theme: {cfg.theme}
+          Open {menuItem.label}
         </button>
-        <span>{payload.goVersion}</span>
+        <button
+          type="button"
+          role="menuitem"
+          onclick={() => {
+            railCtxMenu = null;
+            void coreApi.openModuleWindow(menuItem.id);
+          }}
+        >
+          Open in new window
+        </button>
       </div>
-    </footer>
-
-    {#each allModals as modal (modal.id)}
-      {#if openModals[modal.id] && loadedModals[modal.id]}
-        {@const ModalComp = loadedModals[modal.id]}
-        <ModalComp ctx={shellCtx} onClose={() => closeModal(modal.id)} />
-      {/if}
-    {/each}
-  {/if}
-</div>
-
-<CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
-<ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
-{#if railCtxMenu}
-  {@const menuItem = railCtxMenu}
-  <div class="rail-ctx-menu" style="left:{menuItem.x}px;top:{menuItem.y}px;" role="menu">
-    <button
-      type="button"
-      role="menuitem"
-      onclick={() => {
-        railCtxMenu = null;
-        void selectView(menuItem.id);
-      }}
-    >
-      Open {menuItem.label}
-    </button>
-    <button
-      type="button"
-      role="menuitem"
-      onclick={() => {
-        railCtxMenu = null;
-        void coreApi.openModuleWindow(menuItem.id);
-      }}
-    >
-      Open in new window
-    </button>
-  </div>
-{/if}
-</TooltipProvider>
+    {/if}
+  </TooltipProvider>
 {/if}
 
 <style>

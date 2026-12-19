@@ -16,8 +16,7 @@ export function isPopoutModule(id: string): id is PopoutModuleId {
 export function parseWindowLocation(search: string): WindowLocation {
   const params = new URLSearchParams(search);
   const rawMode = (params.get('window') ?? 'main').toLowerCase();
-  const mode: WindowLocation['mode'] =
-    rawMode === 'popover' || rawMode === 'module' ? rawMode : 'main';
+  const mode: WindowLocation['mode'] = rawMode === 'popover' || rawMode === 'module' ? rawMode : 'main';
   const moduleId = mode === 'module' ? (params.get('id') ?? '').trim().toLowerCase() : '';
   const targetId = mode === 'module' ? (params.get('target') ?? '').trim() : '';
   const explicitWin = (params.get('win') ?? '').trim();
@@ -38,10 +37,7 @@ export function parseWindowLocation(search: string): WindowLocation {
 }
 
 /** Returns true only when an event targeted at a specific window matches the current window. */
-export function shouldHandleWindowEvent(
-  eventWindow: string | undefined,
-  currentWindowName = 'main',
-): boolean {
+export function shouldHandleWindowEvent(eventWindow: string | undefined, currentWindowName = 'main'): boolean {
   const cur = currentWindowName.trim() || 'main';
   const target = (eventWindow ?? '').trim();
   if (!target) return cur === 'main';

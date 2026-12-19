@@ -86,21 +86,21 @@ type StackProfile struct {
 
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
 type Config struct {
-	Theme             ThemeMode         `json:"theme"`
-	AccentOverride    string            `json:"accentOverride,omitempty"`
-	Density           Density           `json:"density"`
-	FontSize          int               `json:"fontSize"`
-	WWWRoots          []string          `json:"wwwRoots"`
-	TLD               string            `json:"tld"`
-	BindAddress       string            `json:"bindAddress"`
-	RuntimeDir        string            `json:"runtimeDir"`
-	BackupDir         string            `json:"backupDir"`
-	BackupRetention   int               `json:"backupRetention"`
-	BackupSchedule    string            `json:"backupSchedule,omitempty"` // off | hourly | daily
-	ActivePHP         string            `json:"activePhp,omitempty"`
-	DefaultEditor     string            `json:"defaultEditor,omitempty"`
-	CustomEditors     []EditorConfig    `json:"customEditors,omitempty"`
-	Profiles          []StackProfile    `json:"profiles,omitempty"`
+	Theme                ThemeMode         `json:"theme"`
+	AccentOverride       string            `json:"accentOverride,omitempty"`
+	Density              Density           `json:"density"`
+	FontSize             int               `json:"fontSize"`
+	WWWRoots             []string          `json:"wwwRoots"`
+	TLD                  string            `json:"tld"`
+	BindAddress          string            `json:"bindAddress"`
+	RuntimeDir           string            `json:"runtimeDir"`
+	BackupDir            string            `json:"backupDir"`
+	BackupRetention      int               `json:"backupRetention"`
+	BackupSchedule       string            `json:"backupSchedule,omitempty"` // off | hourly | daily
+	ActivePHP            string            `json:"activePhp,omitempty"`
+	DefaultEditor        string            `json:"defaultEditor,omitempty"`
+	CustomEditors        []EditorConfig    `json:"customEditors,omitempty"`
+	Profiles             []StackProfile    `json:"profiles,omitempty"`
 	LaunchAtStartup      bool              `json:"launchAtStartup"`
 	StartMinimized       bool              `json:"startMinimized"`
 	AutoStartServices    bool              `json:"autoStartServices"`
@@ -111,9 +111,9 @@ type Config struct {
 	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
 	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
 	SafeModeDefault      bool              `json:"safeModeDefault"`
-	EnabledModules    []string          `json:"enabledModules"`
-	Keybindings       map[string]string `json:"keybindings,omitempty"`
-	Hooks             map[string]string `json:"hooks,omitempty"`
+	EnabledModules       []string          `json:"enabledModules"`
+	Keybindings          map[string]string `json:"keybindings,omitempty"`
+	Hooks                map[string]string `json:"hooks,omitempty"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -168,15 +168,15 @@ func Defaults(p Paths) Config {
 		defaultWWW = `D:\www`
 	}
 	return Config{
-		Theme:             ThemeSystem,
-		Density:           DensityComfortable,
-		FontSize:          14,
-		WWWRoots:          []string{defaultWWW},
-		TLD:               "test",
-		BindAddress:       "127.0.0.1",
-		RuntimeDir:        p.RuntimesDir,
-		BackupDir:         p.BackupsDir,
-		BackupRetention:   10,
+		Theme:                ThemeSystem,
+		Density:              DensityComfortable,
+		FontSize:             14,
+		WWWRoots:             []string{defaultWWW},
+		TLD:                  "test",
+		BindAddress:          "127.0.0.1",
+		RuntimeDir:           p.RuntimesDir,
+		BackupDir:            p.BackupsDir,
+		BackupRetention:      10,
 		LaunchAtStartup:      false,
 		StartMinimized:       false,
 		AutoStartServices:    false,
@@ -187,7 +187,7 @@ func Defaults(p Paths) Config {
 		TranslucentBackdrop:  false,
 		GlobalHotkey:         "",
 		SafeModeDefault:      true,
-		EnabledModules:    slices.Clone(DefaultEnabledModules),
+		EnabledModules:       slices.Clone(DefaultEnabledModules),
 		Keybindings: map[string]string{
 			"palette": "Ctrl+K",
 			"logs":    "Ctrl+`",

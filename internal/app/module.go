@@ -97,30 +97,30 @@ type ConfigAware interface {
 
 // Deps bundles core infrastructure and narrow cross-module callbacks supplied to modules.
 type Deps struct {
-	Ctx                 func() context.Context
-	StopCtx             context.Context
-	Paths               config.Paths
-	Config              func() config.Config
-	SaveConfig          func(config.Config) (config.Config, error)
-	DB                  *store.DB
-	Secrets             store.SecretStore
+	Ctx                   func() context.Context
+	StopCtx               context.Context
+	Paths                 config.Paths
+	Config                func() config.Config
+	SaveConfig            func(config.Config) (config.Config, error)
+	DB                    *store.DB
+	Secrets               store.SecretStore
 	Log                   func(source, level, message string)
 	EventsEmit            func(event string, data ...any)
 	Notify                func(category, title, body string)
 	OnServiceStateChanged func()
 	ResolveConn           func(id string) (store.DBConnection, string, error)
-	DialSSH             func(ctx context.Context, hostID, network, addr string) (net.Conn, error)
-	ListSites           func() []vhosts.Site
-	ListPHPVersions     func() []phpmgr.PHPVersion
-	ListServiceStatuses func() []services.ServiceStatus
-	RuntimeBinDirs      func() []string
-	RuntimeBinPaths     func() []string
-	SetServiceBinary    func(id, binPath string) error
-	SetServicePort      func(id string, port int) error
-	ReloadManifests     func() error
-	ScanRuntimes        func()
-	CreateDatabase      func(conn store.DBConnection, password, dbName string) error
-	SaveDBConnection    func(conn store.DBConnection, password string) (store.DBConnection, error)
-	SwitchActivePHP     func(version string) error
-	Host                *ModuleHost
+	DialSSH               func(ctx context.Context, hostID, network, addr string) (net.Conn, error)
+	ListSites             func() []vhosts.Site
+	ListPHPVersions       func() []phpmgr.PHPVersion
+	ListServiceStatuses   func() []services.ServiceStatus
+	RuntimeBinDirs        func() []string
+	RuntimeBinPaths       func() []string
+	SetServiceBinary      func(id, binPath string) error
+	SetServicePort        func(id string, port int) error
+	ReloadManifests       func() error
+	ScanRuntimes          func()
+	CreateDatabase        func(conn store.DBConnection, password, dbName string) error
+	SaveDBConnection      func(conn store.DBConnection, password string) (store.DBConnection, error)
+	SwitchActivePHP       func(version string) error
+	Host                  *ModuleHost
 }

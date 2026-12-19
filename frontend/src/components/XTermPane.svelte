@@ -266,7 +266,9 @@
       cursorBlink: active,
       scrollback: 5000,
       fontSize: termFontSize,
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() || 'JetBrains Mono, Cascadia Mono, Consolas, monospace',
+      fontFamily:
+        getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
+        'JetBrains Mono, Cascadia Mono, Consolas, monospace',
       theme: initialTheme.theme,
     });
     fit = new FitAddon();
@@ -513,8 +515,22 @@
     <span class="st-text" class:st-ok={connState === 'connected'} class:st-err={connState === 'error'}>{status}</span>
     <div class="st-right">
       {#if dims}<span class="dims">{dims}</span>{/if}
-      <button class="st-btn" type="button" title="Copy selection (Ctrl+Shift+C)" onclick={() => void copySelectionOrNotify()}>Copy</button>
-      <button class="st-btn" type="button" title="Paste clipboard (Ctrl+Shift+V)" onclick={() => void pasteFromClipboard()}>Paste</button>
+      <button
+        class="st-btn"
+        type="button"
+        title="Copy selection (Ctrl+Shift+C)"
+        onclick={() => void copySelectionOrNotify()}
+      >
+        Copy
+      </button>
+      <button
+        class="st-btn"
+        type="button"
+        title="Paste clipboard (Ctrl+Shift+V)"
+        onclick={() => void pasteFromClipboard()}
+      >
+        Paste
+      </button>
       <button class="st-btn" type="button" title="Clear screen" onclick={clearScreen}>Clear</button>
       {#if (connState === 'error' || connState === 'closed') && onReconnect}
         <button class="st-btn reconnect" type="button" onclick={onReconnect}>Reconnect</button>

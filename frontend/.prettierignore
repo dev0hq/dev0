@@ -1,5 +1,5 @@
 dist
 node_modules
-wailsjs
+bindings
 package-lock.json
 package.json.md5

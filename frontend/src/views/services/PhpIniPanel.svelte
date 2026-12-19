@@ -134,7 +134,9 @@
       <div class="ini-grid">
         <div class="ini-col">
           <div class="sub-head">
-            <div class="sub-label" style="margin:0;">Extensions ({filteredExtensions.length}/{iniState.extensions.length})</div>
+            <div class="sub-label" style="margin:0;">
+              Extensions ({filteredExtensions.length}/{iniState.extensions.length})
+            </div>
             <div class="ext-filters">
               <input
                 class="ext-search"

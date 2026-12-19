@@ -345,7 +345,9 @@
             </span>
             <div class="actions">
               <button class="btn btn-sm btn-primary" type="button" onclick={() => onApplyProfile(p.name)}>Apply</button>
-              <button class="btn btn-sm btn-danger" type="button" onclick={() => onDeleteProfile(p.name)}>Delete</button>
+              <button class="btn btn-sm btn-danger" type="button" onclick={() => onDeleteProfile(p.name)}>
+                Delete
+              </button>
             </div>
           </div>
         {/each}

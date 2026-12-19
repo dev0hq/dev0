@@ -97,12 +97,7 @@
       {#each sqlConns as c (c.id)}
         {@const badge = badgeMeta(c)}
         <div class="row-card" class:sel={c.id === selectedId}>
-          <button
-            class="row-main"
-            type="button"
-            aria-pressed={c.id === selectedId}
-            onclick={() => onPickConn(c.id)}
-          >
+          <button class="row-main" type="button" aria-pressed={c.id === selectedId} onclick={() => onPickConn(c.id)}>
             <div class="row-title">
               <strong>{c.label}</strong>
               <span class="badge {badge.cls}">{badge.text}</span>
@@ -200,7 +195,13 @@
           </label>
           <label class="field">
             <span>Port</span>
-            <input type="number" min="1" max="65535" placeholder={form.engine === 'mysql' ? '3306' : '5432'} bind:value={form.port} />
+            <input
+              type="number"
+              min="1"
+              max="65535"
+              placeholder={form.engine === 'mysql' ? '3306' : '5432'}
+              bind:value={form.port}
+            />
           </label>
           <label class="field">
             <span>Username</span>
@@ -240,9 +241,7 @@
             </select>
           </label>
           {#if form.tlsMode === 'disable'}
-            <div class="err-inline span-2">
-              Warning: TLS disabled — credentials and query data travel in plaintext.
-            </div>
+            <div class="err-inline span-2">Warning: TLS disabled — credentials and query data travel in plaintext.</div>
           {/if}
         {/if}
         <label class="field">

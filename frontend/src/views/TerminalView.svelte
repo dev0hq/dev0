@@ -555,7 +555,10 @@
           <option value={sh.id}>{sh.label}</option>
         {/each}
       </select>
-      <span class="cwd-hint mono muted" title={currentWorkDir === '.' ? 'Uses dev0 process working directory (.)' : currentWorkDir}>
+      <span
+        class="cwd-hint mono muted"
+        title={currentWorkDir === '.' ? 'Uses dev0 process working directory (.)' : currentWorkDir}
+      >
         {currentWorkDir === '.' ? 'cwd: .' : currentWorkDir}
       </span>
     {:else}

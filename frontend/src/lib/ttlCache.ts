@@ -21,12 +21,7 @@ export function setCached<T>(key: string, value: T, ttlMs: number): T {
   return value;
 }
 
-export function cachedFetch<T>(
-  key: string,
-  ttlMs: number,
-  loader: () => Promise<T>,
-  force = false
-): Promise<T> {
+export function cachedFetch<T>(key: string, ttlMs: number, loader: () => Promise<T>, force = false): Promise<T> {
   if (!force) {
     const hit = getCached<T>(key);
     if (hit !== undefined) return Promise.resolve(hit);

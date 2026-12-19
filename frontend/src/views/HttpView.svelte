@@ -110,7 +110,14 @@
     try {
       const parsed = new URL(raw.trim());
       const host = parsed.hostname.toLowerCase();
-      return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]' || host.endsWith('.test') || host.endsWith('.localhost');
+      return (
+        host === '127.0.0.1' ||
+        host === 'localhost' ||
+        host === '::1' ||
+        host === '[::1]' ||
+        host.endsWith('.test') ||
+        host.endsWith('.localhost')
+      );
     } catch {
       return false;
     }
@@ -407,7 +414,10 @@
         nextMethod = tokens[++idx].toUpperCase();
       } else if ((tok === '-H' || tok === '--header') && tokens[idx + 1]) {
         nextHeaders.push(tokens[++idx]);
-      } else if ((tok === '-d' || tok === '--data' || tok === '--data-raw' || tok === '--data-binary') && tokens[idx + 1]) {
+      } else if (
+        (tok === '-d' || tok === '--data' || tok === '--data-raw' || tok === '--data-binary') &&
+        tokens[idx + 1]
+      ) {
         nextBody = tokens[++idx];
       } else if (tok === '--url' && tokens[idx + 1]) {
         nextURL = tokens[++idx];
@@ -598,7 +608,11 @@
     try {
       replayResp = await httpApi.replayWebhook(whSelected.id, target);
       replayTab = 'body';
-      onLog('webhooks', replayResp.status >= 200 && replayResp.status < 400 ? 'ok' : 'warn', `Replayed ${whSelected.id} -> ${replayResp.status}`);
+      onLog(
+        'webhooks',
+        replayResp.status >= 200 && replayResp.status < 400 ? 'ok' : 'warn',
+        `Replayed ${whSelected.id} -> ${replayResp.status}`,
+      );
     } catch (err) {
       replayErr = sanitizeURLsInText(String(err));
       onLog('webhooks', 'err', replayErr);
@@ -707,12 +721,7 @@
               <button class="btn btn-sm" type="button" onclick={() => formatReqBody('minify')}>Minify</button>
             </div>
           </div>
-          <textarea
-            id="http-req-body"
-            class="small-ta"
-            bind:value={reqBody}
-            onkeydown={handleSendShortcut}
-          ></textarea>
+          <textarea id="http-req-body" class="small-ta" bind:value={reqBody} onkeydown={handleSendShortcut}></textarea>
           {#if jsonHintErr}<div class="err-inline">{jsonHintErr}</div>{/if}
         </div>
       {/if}
@@ -1022,8 +1031,7 @@
           style="min-height:110px;"
           aria-label="cURL command text"
           placeholder={'curl -X POST https://myapp.test/api -H "Content-Type: application/json" -d \'{"ok":true}\''}
-          bind:value={pasteCurlText}
-        ></textarea>
+          bind:value={pasteCurlText}></textarea>
         {#if pasteCurlErr}<div class="err-inline">{pasteCurlErr}</div>{/if}
         <div class="actions" style="justify-content:flex-end;">
           <button class="btn" type="button" onclick={() => (pasteCurlOpen = false)}>Cancel</button>

@@ -135,22 +135,13 @@
           <input type="checkbox" bind:checked={autoPoll} />
           <span>Auto-refresh</span>
         </label>
-        <button
-          class="btn btn-sm"
-          type="button"
-          onclick={() => void coreApi.openURL('http://127.0.0.1:8025')}
-        >
+        <button class="btn btn-sm" type="button" onclick={() => void coreApi.openURL('http://127.0.0.1:8025')}>
           Open web UI
         </button>
         <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>
           {busy ? 'Refreshing…' : 'Refresh'}
         </button>
-        <button
-          class="btn btn-sm"
-          type="button"
-          disabled={messages.length === 0}
-          onclick={() => (confirmClear = true)}
-        >
+        <button class="btn btn-sm" type="button" disabled={messages.length === 0} onclick={() => (confirmClear = true)}>
           Clear all
         </button>
         <button class="btn btn-sm" type="button" onclick={onClose}>Close</button>
@@ -227,7 +218,8 @@
             {#if hasExternalImages}
               <div class="csp-note muted">External images blocked for safety.</div>
             {/if}
-            <iframe class="frame" title="Email preview" sandbox="" srcdoc={`${EMAIL_IFRAME_CSP}${selected.html}`}></iframe>
+            <iframe class="frame" title="Email preview" sandbox="" srcdoc={`${EMAIL_IFRAME_CSP}${selected.html}`}
+            ></iframe>
           {:else}
             <pre class="ptext">{selected.text || selected.html || '(empty body)'}</pre>
           {/if}

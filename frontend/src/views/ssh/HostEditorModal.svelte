@@ -121,144 +121,144 @@
   <div class="host-modal">
     <h2>{frozenTitle || (editingExisting ? `Edit ${hostForm.label}` : 'New SSH host')}</h2>
 
-      {#if editingExisting && (activeTabCount > 0 || activeTunnelCount > 0)}
-        <div class="warn-banner" role="alert">
-          Saving changes disconnects {activeTabCount} active tab{activeTabCount === 1 ? '' : 's'}{activeTunnelCount > 0
-            ? ` and ${activeTunnelCount} tunnel${activeTunnelCount === 1 ? '' : 's'}`
-            : ''} for this host.
-        </div>
+    {#if editingExisting && (activeTabCount > 0 || activeTunnelCount > 0)}
+      <div class="warn-banner" role="alert">
+        Saving changes disconnects {activeTabCount} active tab{activeTabCount === 1 ? '' : 's'}{activeTunnelCount > 0
+          ? ` and ${activeTunnelCount} tunnel${activeTunnelCount === 1 ? '' : 's'}`
+          : ''} for this host.
+      </div>
+    {/if}
+
+    <form class="form-body" onsubmit={handleSubmit}>
+      <div class="form-grid">
+        <label class="field">
+          <span>Label</span>
+          <input
+            id="ssh-host-label"
+            placeholder="Prod Web 1"
+            value={hostForm.label}
+            oninput={(e) => patch({ label: (e.currentTarget as HTMLInputElement).value })}
+          />
+        </label>
+        <label class="field">
+          <span>Folder / Group</span>
+          <input
+            placeholder="Production, Clients…"
+            value={hostForm.folder}
+            oninput={(e) => patch({ folder: (e.currentTarget as HTMLInputElement).value })}
+          />
+        </label>
+        <label class="field">
+          <span>Hostname / IP</span>
+          <input
+            class="mono"
+            spellcheck="false"
+            placeholder="203.0.113.10"
+            value={hostForm.host}
+            oninput={(e) => patch({ host: (e.currentTarget as HTMLInputElement).value })}
+          />
+        </label>
+        <label class="field">
+          <span>Port (1–65535)</span>
+          <input
+            class="mono"
+            type="text"
+            inputmode="numeric"
+            placeholder="22"
+            value={portDraft}
+            aria-invalid={parsedPort === null}
+            oninput={(e) => handlePortInput((e.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+        <label class="field">
+          <span>Username</span>
+          <input
+            class="mono"
+            spellcheck="false"
+            placeholder="deploy"
+            value={hostForm.username}
+            oninput={(e) => patch({ username: (e.currentTarget as HTMLInputElement).value })}
+          />
+        </label>
+        <label class="field">
+          <span>Environment</span>
+          <select
+            value={hostForm.env}
+            onchange={(e) => patch({ env: (e.currentTarget as HTMLSelectElement).value as SSHHost['env'] })}
+          >
+            <option value="local">local</option>
+            <option value="staging">staging</option>
+            <option value="production">production</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Auth method</span>
+          <select
+            value={hostForm.authType}
+            onchange={(e) => patch({ authType: (e.currentTarget as HTMLSelectElement).value as SSHHost['authType'] })}
+          >
+            <option value="key">SSH private key</option>
+            <option value="password">Password</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Jump / Bastion host</span>
+          <select
+            value={hostForm.jumpHostId}
+            onchange={(e) => patch({ jumpHostId: (e.currentTarget as HTMLSelectElement).value })}
+          >
+            <option value="">None (direct)</option>
+            {#each hosts.filter((h) => h.id !== hostForm.id) as j (j.id)}
+              <option value={j.id}>{j.label} ({j.username}@{j.host})</option>
+            {/each}
+          </select>
+        </label>
+        {#if hostForm.authType === 'key'}
+          <label class="field span-all">
+            <span>SSH key path (optional)</span>
+            <div class="inline">
+              <input
+                class="mono"
+                spellcheck="false"
+                style="flex:1;min-width:0;"
+                placeholder="C:\Users\you\.ssh\id_ed25519"
+                value={hostForm.keyPath}
+                oninput={(e) => patch({ keyPath: (e.currentTarget as HTMLInputElement).value })}
+              />
+              <button class="btn btn-sm" type="button" onclick={onPickKey}>Browse</button>
+            </div>
+          </label>
+        {/if}
+        <label class="field span-all">
+          <span>{secretLabel}</span>
+          <input
+            type="password"
+            autocomplete="new-password"
+            placeholder={secretPlaceholder}
+            value={hostSecret}
+            oninput={(e) => onSecretChange((e.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+      </div>
+
+      {#if validationError}
+        <div class="val-msg" role="status">{validationError}</div>
       {/if}
 
-      <form class="form-body" onsubmit={handleSubmit}>
-        <div class="form-grid">
-          <label class="field">
-            <span>Label</span>
-            <input
-              id="ssh-host-label"
-              placeholder="Prod Web 1"
-              value={hostForm.label}
-              oninput={(e) => patch({ label: (e.currentTarget as HTMLInputElement).value })}
-            />
-          </label>
-          <label class="field">
-            <span>Folder / Group</span>
-            <input
-              placeholder="Production, Clients…"
-              value={hostForm.folder}
-              oninput={(e) => patch({ folder: (e.currentTarget as HTMLInputElement).value })}
-            />
-          </label>
-          <label class="field">
-            <span>Hostname / IP</span>
-            <input
-              class="mono"
-              spellcheck="false"
-              placeholder="203.0.113.10"
-              value={hostForm.host}
-              oninput={(e) => patch({ host: (e.currentTarget as HTMLInputElement).value })}
-            />
-          </label>
-          <label class="field">
-            <span>Port (1–65535)</span>
-            <input
-              class="mono"
-              type="text"
-              inputmode="numeric"
-              placeholder="22"
-              value={portDraft}
-              aria-invalid={parsedPort === null}
-              oninput={(e) => handlePortInput((e.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
-          <label class="field">
-            <span>Username</span>
-            <input
-              class="mono"
-              spellcheck="false"
-              placeholder="deploy"
-              value={hostForm.username}
-              oninput={(e) => patch({ username: (e.currentTarget as HTMLInputElement).value })}
-            />
-          </label>
-          <label class="field">
-            <span>Environment</span>
-            <select
-              value={hostForm.env}
-              onchange={(e) => patch({ env: (e.currentTarget as HTMLSelectElement).value as SSHHost['env'] })}
-            >
-              <option value="local">local</option>
-              <option value="staging">staging</option>
-              <option value="production">production</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Auth method</span>
-            <select
-              value={hostForm.authType}
-              onchange={(e) => patch({ authType: (e.currentTarget as HTMLSelectElement).value as SSHHost['authType'] })}
-            >
-              <option value="key">SSH private key</option>
-              <option value="password">Password</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Jump / Bastion host</span>
-            <select
-              value={hostForm.jumpHostId}
-              onchange={(e) => patch({ jumpHostId: (e.currentTarget as HTMLSelectElement).value })}
-            >
-              <option value="">None (direct)</option>
-              {#each hosts.filter((h) => h.id !== hostForm.id) as j (j.id)}
-                <option value={j.id}>{j.label} ({j.username}@{j.host})</option>
-              {/each}
-            </select>
-          </label>
-          {#if hostForm.authType === 'key'}
-            <label class="field span-all">
-              <span>SSH key path (optional)</span>
-              <div class="inline">
-                <input
-                  class="mono"
-                  spellcheck="false"
-                  style="flex:1;min-width:0;"
-                  placeholder="C:\Users\you\.ssh\id_ed25519"
-                  value={hostForm.keyPath}
-                  oninput={(e) => patch({ keyPath: (e.currentTarget as HTMLInputElement).value })}
-                />
-                <button class="btn btn-sm" type="button" onclick={onPickKey}>Browse</button>
-              </div>
-            </label>
-          {/if}
-          <label class="field span-all">
-            <span>{secretLabel}</span>
-            <input
-              type="password"
-              autocomplete="new-password"
-              placeholder={secretPlaceholder}
-              value={hostSecret}
-              oninput={(e) => onSecretChange((e.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
-        </div>
-
-        {#if validationError}
-          <div class="val-msg" role="status">{validationError}</div>
+      <div class="modal-foot">
+        {#if editingExisting}
+          <button class="btn btn-danger" type="button" disabled={saving} onclick={() => onDelete(hostForm)}>
+            Delete
+          </button>
         {/if}
-
-        <div class="modal-foot">
-          {#if editingExisting}
-            <button class="btn btn-danger" type="button" disabled={saving} onclick={() => onDelete(hostForm)}>
-              Delete
-            </button>
-          {/if}
-          <div class="actions" style="margin-left:auto;">
-            <button class="btn" type="button" disabled={saving} onclick={onClose}>Cancel</button>
-            <button class="btn btn-primary" type="submit" disabled={saving || Boolean(validationError)}>
-              {saving ? 'Saving…' : editingExisting ? 'Save changes' : 'Create host'}
-            </button>
-          </div>
+        <div class="actions" style="margin-left:auto;">
+          <button class="btn" type="button" disabled={saving} onclick={onClose}>Cancel</button>
+          <button class="btn btn-primary" type="submit" disabled={saving || Boolean(validationError)}>
+            {saving ? 'Saving…' : editingExisting ? 'Save changes' : 'Create host'}
+          </button>
         </div>
-      </form>
+      </div>
+    </form>
   </div>
 </UiDialog>
 

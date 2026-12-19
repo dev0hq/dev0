@@ -55,5 +55,5 @@ export const logStore = {
   clear(): void {
     items = [];
     seenIds.clear();
-  }
+  },
 };

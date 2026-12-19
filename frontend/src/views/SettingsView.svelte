@@ -929,12 +929,7 @@
           </label>
           <label class="field">
             <span>Global hotkey (optional, e.g. Ctrl+Alt+Space)</span>
-            <input
-              class="mono"
-              type="text"
-              placeholder="Leave blank to disable"
-              bind:value={draft.globalHotkey}
-            />
+            <input class="mono" type="text" placeholder="Leave blank to disable" bind:value={draft.globalHotkey} />
           </label>
         </div>
       </section>
@@ -1051,12 +1046,7 @@
                 bind:value={draft.accentOverride}
                 oninput={scheduleAppearanceApply}
               />
-              <button
-                class="btn btn-sm"
-                type="button"
-                disabled={!accentRaw}
-                onclick={resetAccent}
-              >
+              <button class="btn btn-sm" type="button" disabled={!accentRaw} onclick={resetAccent}>
                 Reset to default
               </button>
             </div>
@@ -1064,10 +1054,22 @@
               <span class="val-err">{accentError}</span>
             {:else}
               <div class="contrast-readout" aria-live="polite">
-                <span class="badge {accentContrast.darkRatio >= 4.5 ? 'ok' : accentContrast.darkRatio >= 3 ? 'warn' : 'red'}">
+                <span
+                  class="badge {accentContrast.darkRatio >= 4.5
+                    ? 'ok'
+                    : accentContrast.darkRatio >= 3
+                      ? 'warn'
+                      : 'red'}"
+                >
                   Dark bg {accentContrast.darkRatio.toFixed(1)}:1
                 </span>
-                <span class="badge {accentContrast.lightRatio >= 4.5 ? 'ok' : accentContrast.lightRatio >= 3 ? 'warn' : 'red'}">
+                <span
+                  class="badge {accentContrast.lightRatio >= 4.5
+                    ? 'ok'
+                    : accentContrast.lightRatio >= 3
+                      ? 'warn'
+                      : 'red'}"
+                >
                   Light bg {accentContrast.lightRatio.toFixed(1)}:1
                 </span>
                 <span class="badge {accentContrast.inkRatio >= 4.5 ? 'ok' : 'warn'}">
@@ -1213,11 +1215,7 @@
             <button class="btn btn-sm" type="button" onclick={() => (profileExport = '')}>Close</button>
           </div>
         </div>
-        <textarea
-          class="readonly-area"
-          aria-label="Secret-free profile export JSON"
-          readonly
-          value={profileExport}
+        <textarea class="readonly-area" aria-label="Secret-free profile export JSON" readonly value={profileExport}
         ></textarea>
       </section>
     {/if}

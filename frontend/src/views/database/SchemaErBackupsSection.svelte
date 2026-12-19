@@ -73,7 +73,11 @@
     const hay = b.name.toLowerCase();
     const candidates: string[] = [];
     if (conn.label.trim()) {
-      const slug = conn.label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const slug = conn.label
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
       candidates.push(conn.label.trim().toLowerCase());
       if (slug) candidates.push(slug);
     }
@@ -96,10 +100,10 @@
   const schemasMatch = $derived(
     Boolean(
       diffResult &&
-        diffResult.missingInTarget.length === 0 &&
-        diffResult.missingInSource.length === 0 &&
-        diffResult.columnDiffs.length === 0 &&
-        !diffResult.patchPreview.trim(),
+      diffResult.missingInTarget.length === 0 &&
+      diffResult.missingInSource.length === 0 &&
+      diffResult.columnDiffs.length === 0 &&
+      !diffResult.patchPreview.trim(),
     ),
   );
 
@@ -241,12 +245,7 @@
             Active DB
           </button>
         {/if}
-        <button
-          class="btn btn-sm"
-          type="button"
-          disabled={backups.length === 0 || pruning}
-          onclick={onPruneBackups}
-        >
+        <button class="btn btn-sm" type="button" disabled={backups.length === 0 || pruning} onclick={onPruneBackups}>
           {pruning ? 'Pruning…' : 'Prune old'}
         </button>
       </div>

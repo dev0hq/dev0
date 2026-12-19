@@ -156,8 +156,27 @@
 
   const SETTINGS_EXTS = new Set(['json', 'yaml', 'yml', 'toml', 'xml', 'ini', 'conf', 'cfg', 'env']);
   const CODE_EXTS = new Set([
-    'php', 'js', 'mjs', 'ts', 'jsx', 'tsx', 'go', 'py', 'rb', 'rs',
-    'sh', 'bash', 'zsh', 'html', 'css', 'scss', 'svelte', 'vue', 'c', 'h', 'java',
+    'php',
+    'js',
+    'mjs',
+    'ts',
+    'jsx',
+    'tsx',
+    'go',
+    'py',
+    'rb',
+    'rs',
+    'sh',
+    'bash',
+    'zsh',
+    'html',
+    'css',
+    'scss',
+    'svelte',
+    'vue',
+    'c',
+    'h',
+    'java',
   ]);
   const DB_EXTS = new Set(['sql', 'db', 'sqlite', 'sqlite3']);
   const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp']);
@@ -171,12 +190,7 @@
     const lower = entry.name.toLowerCase();
     const dot = lower.lastIndexOf('.');
     const ext = dot >= 0 ? lower.slice(dot + 1) : '';
-    if (
-      lower.startsWith('.env') ||
-      lower === '.htaccess' ||
-      lower === '.gitignore' ||
-      SETTINGS_EXTS.has(ext)
-    ) {
+    if (lower.startsWith('.env') || lower === '.htaccess' || lower === '.gitignore' || SETTINGS_EXTS.has(ext)) {
       return 'settings';
     }
     if (CODE_EXTS.has(ext)) return 'code';
@@ -205,7 +219,13 @@
   {#if drawerTab === 'sftp'}
     <div class="wt-drawer-body">
       <div class="inline">
-        <button class="btn btn-sm" type="button" aria-label="Parent directory" disabled={!activeHost} onclick={onSftpUp}>
+        <button
+          class="btn btn-sm"
+          type="button"
+          aria-label="Parent directory"
+          disabled={!activeHost}
+          onclick={onSftpUp}
+        >
           <Icon name="arrow-up" size={13} />
         </button>
         <input
@@ -279,8 +299,7 @@
             spellcheck="false"
             aria-label="Remote file editor for {sftpFile}"
             value={sftpContent}
-            oninput={(e) => onSftpContentChange((e.currentTarget as HTMLTextAreaElement).value)}
-          ></textarea>
+            oninput={(e) => onSftpContentChange((e.currentTarget as HTMLTextAreaElement).value)}></textarea>
         </div>
       {/if}
     </div>

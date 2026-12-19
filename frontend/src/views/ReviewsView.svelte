@@ -64,7 +64,10 @@
         // Keep raw string fallback.
       }
     }
-    return s.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/i, '');
+    return s
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '');
   }
 
   const siteByRemoteSlug = $derived.by(() => {
@@ -134,9 +137,15 @@
         const nl = patch.indexOf('\n', start);
         const end = nl === -1 ? len : nl;
         const ch = patch.charCodeAt(start);
-        if (ch === 43 /* '+' */ && !(end - start >= 3 && patch.charCodeAt(start + 1) === 43 && patch.charCodeAt(start + 2) === 43)) {
+        if (
+          ch === 43 /* '+' */ &&
+          !(end - start >= 3 && patch.charCodeAt(start + 1) === 43 && patch.charCodeAt(start + 2) === 43)
+        ) {
           adds++;
-        } else if (ch === 45 /* '-' */ && !(end - start >= 3 && patch.charCodeAt(start + 1) === 45 && patch.charCodeAt(start + 2) === 45)) {
+        } else if (
+          ch === 45 /* '-' */ &&
+          !(end - start >= 3 && patch.charCodeAt(start + 1) === 45 && patch.charCodeAt(start + 2) === 45)
+        ) {
           dels++;
         }
         start = nl === -1 ? len : nl + 1;
@@ -588,7 +597,11 @@
             <input
               type="password"
               autocomplete="new-password"
-              placeholder={editingAcctId ? 'Leave blank to keep current PAT' : provider === 'gitlab' ? 'read_api' : 'Pull requests: read'}
+              placeholder={editingAcctId
+                ? 'Leave blank to keep current PAT'
+                : provider === 'gitlab'
+                  ? 'read_api'
+                  : 'Pull requests: read'}
               bind:value={pat}
             />
             <span class="muted hint">
@@ -659,7 +672,9 @@
               Add PAT account
             </button>
           {:else}
-            <button class="btn btn-sm" type="button" disabled={loadingPRs} onclick={() => refresh(true)}>Refresh</button>
+            <button class="btn btn-sm" type="button" disabled={loadingPRs} onclick={() => refresh(true)}>
+              Refresh
+            </button>
           {/if}
         </div>
       {:else if filteredPRs.length === 0}
@@ -713,7 +728,9 @@
                   class="btn btn-sm"
                   type="button"
                   disabled={!matchedSite || checkingOutId === pr.id}
-                  title={matchedSite ? `Checkout ${pr.headBranch} in ${matchedSite.domain}` : `No local site matches ${pr.repo}`}
+                  title={matchedSite
+                    ? `Checkout ${pr.headBranch} in ${matchedSite.domain}`
+                    : `No local site matches ${pr.repo}`}
                   onclick={() => requestCheckout(pr)}
                 >
                   {checkingOutId === pr.id ? 'Checking out…' : 'Checkout'}
@@ -731,7 +748,10 @@
   <section class="panel" bind:this={diffPanelEl} aria-label="Pull request diff">
     <div class="panel-head diff-head">
       <span style="min-width:0;overflow-wrap:anywhere;">
-        Diff — {selectedPR.repo} #{selectedPR.number} ({indexedFilteredDiffs.length}{indexedFilteredDiffs.length !== diffs.length ? ` / ${diffs.length}` : ''} files)
+        Diff — {selectedPR.repo} #{selectedPR.number} ({indexedFilteredDiffs.length}{indexedFilteredDiffs.length !==
+        diffs.length
+          ? ` / ${diffs.length}`
+          : ''} files)
       </span>
       <div class="actions">
         {#if diffs.length > 0}

@@ -133,12 +133,7 @@
             <span class="dot" title={tab.status} style="background:{connDotColor(tab.status)};"></span>
             <span class="wt-tab-label">{tab.label}</span>
           </button>
-          <button
-            class="wt-tab-x"
-            type="button"
-            aria-label="Close {tab.label}"
-            onclick={() => onCloseTab(tab.tabId)}
-          >
+          <button class="wt-tab-x" type="button" aria-label="Close {tab.label}" onclick={() => onCloseTab(tab.tabId)}>
             <Icon name="close" size={12} />
           </button>
         </div>
@@ -212,7 +207,9 @@
             {/each}
           </div>
           {#if extraHostsCount > 0}
-            <div class="wt-more-note">+{extraHostsCount} more host{extraHostsCount === 1 ? '' : 's'} in the Sessions sidebar.</div>
+            <div class="wt-more-note">
+              +{extraHostsCount} more host{extraHostsCount === 1 ? '' : 's'} in the Sessions sidebar.
+            </div>
           {/if}
         {:else}
           <button class="btn btn-primary" type="button" onclick={onOpenNewHostModal}>

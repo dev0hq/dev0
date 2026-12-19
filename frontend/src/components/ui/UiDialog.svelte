@@ -67,7 +67,9 @@
     <Dialog.Content
       bind:ref={contentEl}
       class="ui-dialog level-{level} {align === 'top' ? 'align-top' : ''}"
-      style="width: min({width}, calc(100vw - 32px));{height ? ` height: ${height};` : ''} padding: {padding}; overflow: {overflow};"
+      style="width: min({width}, calc(100vw - 32px));{height
+        ? ` height: ${height};`
+        : ''} padding: {padding}; overflow: {overflow};"
       aria-label={ariaLabel}
       aria-busy={ariaBusy}
       trapFocus={true}

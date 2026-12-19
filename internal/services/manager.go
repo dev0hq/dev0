@@ -90,19 +90,19 @@ type LogSink func(source, level, message string)
 
 // Manager supervises manifest-driven services and per-site watchers inside Windows Job Objects.
 type Manager struct {
-	mu         sync.RWMutex
-	wg         sync.WaitGroup
-	closed     bool
-	paths      config.Paths
-	bindAddr   string
-	manifests  []config.ServiceManifest
-	scanner    *downloader.Scanner
-	job        *winproc.JobObject
-	procs      map[string]*procEntry
-	watchers   map[string]*watcherEntry
-	portOvrs   map[string]int
-	binOvrs    map[string]string
-	lastErr    map[string]string
+	mu            sync.RWMutex
+	wg            sync.WaitGroup
+	closed        bool
+	paths         config.Paths
+	bindAddr      string
+	manifests     []config.ServiceManifest
+	scanner       *downloader.Scanner
+	job           *winproc.JobObject
+	procs         map[string]*procEntry
+	watchers      map[string]*watcherEntry
+	portOvrs      map[string]int
+	binOvrs       map[string]string
+	lastErr       map[string]string
 	candidates    map[string][]downloader.DetectedBinary
 	onLog         LogSink
 	statusGen     atomic.Uint64

@@ -147,13 +147,7 @@
           <Icon name="tray" size={14} />
         </button>
       {/if}
-      <button
-        class="win-btn"
-        type="button"
-        title="Minimize"
-        aria-label="Minimize"
-        onclick={handleMinimize}
-      >
+      <button class="win-btn" type="button" title="Minimize" aria-label="Minimize" onclick={handleMinimize}>
         <Icon name="minimize" size={13} />
       </button>
       <button

@@ -489,7 +489,9 @@
     <div class="metric-label">Running</div>
     <div class="metric-val">{runningCount} / {services.length}</div>
     <div class="metric-note {conflictCount > 0 ? 'err' : 'ok'}">
-      {conflictCount > 0 ? `${conflictCount} port conflict${conflictCount === 1 ? '' : 's'}` : 'All checked ports clear'}
+      {conflictCount > 0
+        ? `${conflictCount} port conflict${conflictCount === 1 ? '' : 's'}`
+        : 'All checked ports clear'}
     </div>
   </div>
   <div class="metric">
@@ -629,10 +631,14 @@
     const tgt = killTarget;
     killTarget = null;
     if (tgt) {
-      void act(`kill-${tgt.owner.pid}`, () => runtimeApi.killPortOwner(tgt.owner.port, tgt.owner.pid, tgt.owner.processName), {
-        refreshServices: true,
-        refreshPorts: true,
-      });
+      void act(
+        `kill-${tgt.owner.pid}`,
+        () => runtimeApi.killPortOwner(tgt.owner.port, tgt.owner.pid, tgt.owner.processName),
+        {
+          refreshServices: true,
+          refreshPorts: true,
+        },
+      );
     }
   }}
 />

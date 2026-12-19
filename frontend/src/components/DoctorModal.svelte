@@ -51,13 +51,32 @@
 
   function actionFor(chkId: string): { label: string; view: string } | null {
     const id = chkId.toLowerCase();
-    if (id.includes('service') || id.includes('port') || id.includes('nginx') || id.includes('php') || id.includes('mailpit')) {
+    if (
+      id.includes('service') ||
+      id.includes('port') ||
+      id.includes('nginx') ||
+      id.includes('php') ||
+      id.includes('mailpit')
+    ) {
       return { label: 'Open Services', view: 'services' };
     }
-    if (id.includes('cert') || id.includes('tls') || id.includes('host') || id.includes('site') || id.includes('vhost')) {
+    if (
+      id.includes('cert') ||
+      id.includes('tls') ||
+      id.includes('host') ||
+      id.includes('site') ||
+      id.includes('vhost')
+    ) {
       return { label: 'Open Sites', view: 'sites' };
     }
-    if (id.includes('ssh') || id.includes('known') || id.includes('backup') || id.includes('secret') || id.includes('config') || id.includes('path')) {
+    if (
+      id.includes('ssh') ||
+      id.includes('known') ||
+      id.includes('backup') ||
+      id.includes('secret') ||
+      id.includes('config') ||
+      id.includes('path')
+    ) {
       return { label: 'Open Settings', view: 'settings' };
     }
     return null;

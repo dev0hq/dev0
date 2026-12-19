@@ -16,12 +16,55 @@
   const VIEWER_PREVIEW_LIMIT = 64 * 1024;
   const MAX_CLI_HISTORY = 50;
   const READ_ONLY_REDIS_CMDS = new Set([
-    'GET', 'MGET', 'EXISTS', 'TYPE', 'TTL', 'PTTL', 'STRLEN', 'GETRANGE', 'SUBSTR',
-    'HGET', 'HMGET', 'HGETALL', 'HKEYS', 'HVALS', 'HLEN', 'HEXISTS', 'HSTRLEN',
-    'LLEN', 'LRANGE', 'LINDEX', 'SCARD', 'SMEMBERS', 'SISMEMBER', 'SMISMEMBER',
-    'ZCARD', 'ZRANGE', 'ZREVRANGE', 'ZRANGEBYSCORE', 'ZSCORE', 'ZCOUNT', 'ZRANK', 'ZREVRANK',
-    'SCAN', 'HSCAN', 'SSCAN', 'ZSCAN', 'DBSIZE', 'INFO', 'PING', 'TIME', 'OBJECT',
-    'ECHO', 'COMMAND', 'PFCOUNT', 'GEOPOS', 'GEODIST', 'XLEN', 'XRANGE', 'XREVRANGE',
+    'GET',
+    'MGET',
+    'EXISTS',
+    'TYPE',
+    'TTL',
+    'PTTL',
+    'STRLEN',
+    'GETRANGE',
+    'SUBSTR',
+    'HGET',
+    'HMGET',
+    'HGETALL',
+    'HKEYS',
+    'HVALS',
+    'HLEN',
+    'HEXISTS',
+    'HSTRLEN',
+    'LLEN',
+    'LRANGE',
+    'LINDEX',
+    'SCARD',
+    'SMEMBERS',
+    'SISMEMBER',
+    'SMISMEMBER',
+    'ZCARD',
+    'ZRANGE',
+    'ZREVRANGE',
+    'ZRANGEBYSCORE',
+    'ZSCORE',
+    'ZCOUNT',
+    'ZRANK',
+    'ZREVRANK',
+    'SCAN',
+    'HSCAN',
+    'SSCAN',
+    'ZSCAN',
+    'DBSIZE',
+    'INFO',
+    'PING',
+    'TIME',
+    'OBJECT',
+    'ECHO',
+    'COMMAND',
+    'PFCOUNT',
+    'GEOPOS',
+    'GEODIST',
+    'XLEN',
+    'XRANGE',
+    'XREVRANGE',
   ]);
 
   let { onLog, safeModeDefault = true }: Props = $props();
@@ -74,9 +117,7 @@
     if (!q) return keys;
     return keys.filter((k) => k.key.toLowerCase().includes(q));
   });
-  const filteredKeyRows = $derived.by(() =>
-    filteredKeys.map((item) => ({ item, ttl: formatTTL(item.ttlMs) })),
-  );
+  const filteredKeyRows = $derived.by(() => filteredKeys.map((item) => ({ item, ttl: formatTTL(item.ttlMs) })));
   const detailTTL = $derived(detail ? formatTTL(detail.ttlMs) : null);
   const detailPreview = $derived.by(() => {
     if (!detail) return 'Select a key from SCAN results to preview its formatted value.';
@@ -158,7 +199,7 @@
     dbIndex = c.databaseName || '0';
     sshHostId = c.sshHostId || '';
     tlsMode = c.tlsMode || '';
-    env = (c.env === 'staging' || c.env === 'production' ? c.env : 'local');
+    env = c.env === 'staging' || c.env === 'production' ? c.env : 'local';
     readOnly = c.env === 'production' ? true : c.readOnly;
     password = '';
     formErr = '';
@@ -377,7 +418,11 @@
     const cmd = (explicit ?? cliCmd).trim();
     if (!activeConn || !cmd || cliRunning) return;
     cliCmd = cmd;
-    if (!activeConn.readOnly && (activeConn.env === 'staging' || activeConn.env === 'production') && isMutatingCommand(cmd)) {
+    if (
+      !activeConn.readOnly &&
+      (activeConn.env === 'staging' || activeConn.env === 'production') &&
+      isMutatingCommand(cmd)
+    ) {
       pendingCliConfirm = { conn: activeConn, cmd };
       return;
     }
@@ -412,7 +457,8 @@
   <div>
     <h1>Redis</h1>
     <p class="page-sub">
-      Cursor-based SCAN browser with typed value preview, TTL inspection, and Safe Mode console (KEYS * and FLUSH disabled).
+      Cursor-based SCAN browser with typed value preview, TTL inspection, and Safe Mode console (KEYS * and FLUSH
+      disabled).
     </p>
   </div>
   <div class="actions">
@@ -502,20 +548,19 @@
                   <span class="badge {badge.cls}">{badge.text}</span>
                 </div>
                 <div class="mono muted conn-sub">
-                  {c.host}:{c.port}/db{c.databaseName || '0'}{c.sshHostId ? ' via SSH' : ''}{c.tlsMode ? ` · TLS:${c.tlsMode}` : ''}
+                  {c.host}:{c.port}/db{c.databaseName || '0'}{c.sshHostId ? ' via SSH' : ''}{c.tlsMode
+                    ? ` · TLS:${c.tlsMode}`
+                    : ''}
                 </div>
               </button>
               <div class="conn-btns">
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  disabled={testingId === c.id}
-                  onclick={() => testConn(c)}
-                >
+                <button class="btn btn-sm" type="button" disabled={testingId === c.id} onclick={() => testConn(c)}>
                   {testingId === c.id ? 'Testing…' : 'Test'}
                 </button>
                 <button class="btn btn-sm" type="button" onclick={() => startEditConn(c)}>Edit</button>
-                <button class="btn btn-sm btn-danger" type="button" onclick={() => (deleteConnTarget = c)}>Delete</button>
+                <button class="btn btn-sm btn-danger" type="button" onclick={() => (deleteConnTarget = c)}>
+                  Delete
+                </button>
               </div>
             </div>
           {/each}
@@ -596,9 +641,7 @@
             </select>
           </label>
           {#if tlsMode === 'disable'}
-            <div class="err-inline span-2">
-              Warning: TLS disabled — credentials and values travel in plaintext.
-            </div>
+            <div class="err-inline span-2">Warning: TLS disabled — credentials and values travel in plaintext.</div>
           {/if}
           {#if formErr}
             <div class="err-inline span-2">{formErr}</div>
@@ -688,26 +731,13 @@
       {#if detail && detailTTL}
         <div class="actions" style="flex:none;">
           <span class="badge {detailTTL.cls}">{detail.type} | TTL {detailTTL.text}</span>
-          <button
-            class="btn btn-sm"
-            type="button"
-            disabled={inspecting}
-            onclick={() => detail && inspect(detail.key)}
-          >
+          <button class="btn btn-sm" type="button" disabled={inspecting} onclick={() => detail && inspect(detail.key)}>
             Refresh
           </button>
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => detail && safeCopy(detail.key, 'Key name copied')}
-          >
+          <button class="btn btn-sm" type="button" onclick={() => detail && safeCopy(detail.key, 'Key name copied')}>
             Copy key
           </button>
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => detail && safeCopy(detail.value, 'Value copied')}
-          >
+          <button class="btn btn-sm" type="button" onclick={() => detail && safeCopy(detail.value, 'Value copied')}>
             Copy value
           </button>
         </div>
@@ -752,7 +782,12 @@
         bind:value={cliCmd}
         onkeydown={handleCliKeydown}
       />
-      <button class="btn btn-sm" type="button" disabled={!selectedId || cliRunning || !cliCmd.trim()} onclick={() => requestRunCli()}>
+      <button
+        class="btn btn-sm"
+        type="button"
+        disabled={!selectedId || cliRunning || !cliCmd.trim()}
+        onclick={() => requestRunCli()}
+      >
         {cliRunning ? 'Running…' : 'Run CLI'}
       </button>
     </div>

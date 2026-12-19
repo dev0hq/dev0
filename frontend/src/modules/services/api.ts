@@ -24,20 +24,48 @@ export const servicesApi = {
       () => wailsServices.ReloadManifests(),
       () => import('../../lib/fallbackBoot').then((m) => m.FALLBACK_BOOT.services),
     ),
-  startService: (id: string) => invoke<ServiceStatus>('ServicesAPI', 'StartService', () => wailsServices.StartService(id)),
+  startService: (id: string) =>
+    invoke<ServiceStatus>('ServicesAPI', 'StartService', () => wailsServices.StartService(id)),
   stopService: (id: string) => invoke<void>('ServicesAPI', 'StopService', () => wailsServices.StopService(id)),
-  restartService: (id: string) => invoke<ServiceStatus>('ServicesAPI', 'RestartService', () => wailsServices.RestartService(id)),
-  startAllServices: () => invoke<ServiceStatus[]>('ServicesAPI', 'StartAllServices', () => wailsServices.StartAllServices()),
-  stopAllServices: () => invoke<ServiceStatus[]>('ServicesAPI', 'StopAllServices', () => wailsServices.StopAllServices()),
-  setServicePort: (id: string, port: number) => invoke<ServiceStatus[]>('ServicesAPI', 'SetServicePort', () => wailsServices.SetServicePort(id, port)),
-  setServiceBinary: (id: string, bin: string) => invoke<ServiceStatus[]>('ServicesAPI', 'SetServiceBinary', () => wailsServices.SetServiceBinary(id, bin)),
+  restartService: (id: string) =>
+    invoke<ServiceStatus>('ServicesAPI', 'RestartService', () => wailsServices.RestartService(id)),
+  startAllServices: () =>
+    invoke<ServiceStatus[]>('ServicesAPI', 'StartAllServices', () => wailsServices.StartAllServices()),
+  stopAllServices: () =>
+    invoke<ServiceStatus[]>('ServicesAPI', 'StopAllServices', () => wailsServices.StopAllServices()),
+  setServicePort: (id: string, port: number) =>
+    invoke<ServiceStatus[]>('ServicesAPI', 'SetServicePort', () => wailsServices.SetServicePort(id, port)),
+  setServiceBinary: (id: string, bin: string) =>
+    invoke<ServiceStatus[]>('ServicesAPI', 'SetServiceBinary', () => wailsServices.SetServiceBinary(id, bin)),
   startWatcher: (site: string, name: string, command: string, workDir: string) =>
-    invoke<WatcherStatus>('ServicesAPI', 'StartWatcher', () => wailsServices.StartWatcher(site, name, command, workDir)),
+    invoke<WatcherStatus>('ServicesAPI', 'StartWatcher', () =>
+      wailsServices.StartWatcher(site, name, command, workDir),
+    ),
   stopWatcher: (id: string) => invoke<void>('ServicesAPI', 'StopWatcher', () => wailsServices.StopWatcher(id)),
-  listWatchers: () => invoke<WatcherStatus[]>('ServicesAPI', 'ListWatchers', () => wailsServices.ListWatchers(), () => []),
-  mailpitUnread: () => invoke<number>('ServicesAPI', 'MailpitUnread', () => wailsServices.MailpitUnread(), () => 0),
-  mailpitListMessages: () => invoke<MailpitMessageSummary[]>('ServicesAPI', 'MailpitListMessages', () => wailsServices.MailpitListMessages(), () => []),
-  mailpitGetMessage: (id: string) => invoke<MailpitMessageDetail>('ServicesAPI', 'MailpitGetMessage', () => wailsServices.MailpitGetMessage(id)),
-  mailpitDeleteMessage: (id: string) => invoke<void>('ServicesAPI', 'MailpitDeleteMessage', () => wailsServices.MailpitDeleteMessage(id)),
+  listWatchers: () =>
+    invoke<WatcherStatus[]>(
+      'ServicesAPI',
+      'ListWatchers',
+      () => wailsServices.ListWatchers(),
+      () => [],
+    ),
+  mailpitUnread: () =>
+    invoke<number>(
+      'ServicesAPI',
+      'MailpitUnread',
+      () => wailsServices.MailpitUnread(),
+      () => 0,
+    ),
+  mailpitListMessages: () =>
+    invoke<MailpitMessageSummary[]>(
+      'ServicesAPI',
+      'MailpitListMessages',
+      () => wailsServices.MailpitListMessages(),
+      () => [],
+    ),
+  mailpitGetMessage: (id: string) =>
+    invoke<MailpitMessageDetail>('ServicesAPI', 'MailpitGetMessage', () => wailsServices.MailpitGetMessage(id)),
+  mailpitDeleteMessage: (id: string) =>
+    invoke<void>('ServicesAPI', 'MailpitDeleteMessage', () => wailsServices.MailpitDeleteMessage(id)),
   mailpitDeleteAll: () => invoke<void>('ServicesAPI', 'MailpitDeleteAll', () => wailsServices.MailpitDeleteAll()),
 };

@@ -939,7 +939,8 @@
   {#if hostKeyChangedMsg}
     <div class="wt-banner warn" role="alert">
       <span class="trunc">
-        <strong>HOST KEY CHANGED:</strong> {hostKeyChangedMsg} Verify the change out-of-band before removing the old key.
+        <strong>HOST KEY CHANGED:</strong>
+        {hostKeyChangedMsg} Verify the change out-of-band before removing the old key.
       </span>
       <div class="actions" style="flex:none;">
         {#if onOpenSafetySettings}
@@ -1125,8 +1126,8 @@
     >
       <h2>Verify host key fingerprint</h2>
       <p style="margin:0;font-size:13px;">
-        First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint out-of-band
-        before trusting.
+        First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint
+        out-of-band before trusting.
       </p>
       <div class="tofu-warn">
         Accepting an unverified or unexpected host key can expose credentials to a man-in-the-middle (MITM) attack.

@@ -80,11 +80,7 @@
   let pendingDiscard = $state<{ title: string; message: string; confirmLabel: string; run: () => void } | null>(null);
 
   const envDirty = $derived(
-    editorMode === 'env' &&
-      selected !== null &&
-      !envLoading &&
-      !envLoadError &&
-      editorText !== savedEnvSnapshot,
+    editorMode === 'env' && selected !== null && !envLoading && !envLoadError && editorText !== savedEnvSnapshot,
   );
   const isReadOnly = $derived(editorMode !== 'env' || envLoading || Boolean(envLoadError));
   const foundEditors = $derived(editors.filter((e) => e.found));
@@ -164,8 +160,12 @@
     const needEditors = force || editors.length === 0;
     const needPHP = force || phpVersions.length === 0;
     const [edRes, phpRes] = await Promise.allSettled([
-      needEditors ? cachedFetch('meta:editors', 60_000, () => runtimeApi.listEditors(), force) : Promise.resolve(editors),
-      needPHP ? cachedFetch('meta:phpVersions', 60_000, () => runtimeApi.listPHPVersions(), force) : Promise.resolve(phpVersions),
+      needEditors
+        ? cachedFetch('meta:editors', 60_000, () => runtimeApi.listEditors(), force)
+        : Promise.resolve(editors),
+      needPHP
+        ? cachedFetch('meta:phpVersions', 60_000, () => runtimeApi.listPHPVersions(), force)
+        : Promise.resolve(phpVersions),
     ]);
     if (needEditors) {
       if (edRes.status === 'fulfilled') {
@@ -807,8 +807,7 @@
             void saveEnv();
           }
         }
-      }}
-    ></textarea>
+      }}></textarea>
     <div class="status-note" class:is-error={statusError} role="status">{statusMsg}</div>
   </div>
 </div>

@@ -193,13 +193,13 @@ func (a *App) buildDeps() Deps {
 		return nil
 	}
 	return Deps{
-		Ctx:         a.getCtx,
-		StopCtx:     a.stopCtx,
-		Paths:       a.paths,
-		Config:      a.getConfig,
-		SaveConfig:  a.SaveConfig,
-		DB:          a.db,
-		Secrets:     a.secrets,
+		Ctx:                   a.getCtx,
+		StopCtx:               a.stopCtx,
+		Paths:                 a.paths,
+		Config:                a.getConfig,
+		SaveConfig:            a.SaveConfig,
+		DB:                    a.db,
+		Secrets:               a.secrets,
 		Log:                   a.log,
 		EventsEmit:            a.emitEvent,
 		Notify:                a.Notify,

@@ -287,8 +287,7 @@
                   class="link-btn mono"
                   type="button"
                   title="Open {t.publicUrl}"
-                  onclick={() =>
-                    void coreApi.openURL(t.publicUrl).catch((err) => onLog('share', 'err', String(err)))}
+                  onclick={() => void coreApi.openURL(t.publicUrl).catch((err) => onLog('share', 'err', String(err)))}
                 >
                   {t.publicUrl}
                 </button>

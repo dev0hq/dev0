@@ -9,9 +9,7 @@ export function isDesktop(_binding = 'App'): boolean {
   if (typeof window === 'undefined') return false;
   const win = window as unknown as NativeWailsWindow;
   return Boolean(
-    win.chrome?.webview?.postMessage ||
-      win.webkit?.messageHandlers?.external?.postMessage ||
-      win.wails?.invoke,
+    win.chrome?.webview?.postMessage || win.webkit?.messageHandlers?.external?.postMessage || win.wails?.invoke,
   );
 }
 

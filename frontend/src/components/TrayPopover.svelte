@@ -28,8 +28,7 @@
     normalizedSiteQuery
       ? sites.filter(
           (s) =>
-            s.domain.toLowerCase().includes(normalizedSiteQuery) ||
-            s.name.toLowerCase().includes(normalizedSiteQuery),
+            s.domain.toLowerCase().includes(normalizedSiteQuery) || s.name.toLowerCase().includes(normalizedSiteQuery),
         )
       : sites,
   );
@@ -175,7 +174,13 @@
       <div>
         <strong>dev0</strong>
         <div class="sub mono">
-          {runningCount}/{services.length} running{#if conflictCount > 0} · <span class="err-inline">{conflictCount} {conflictCount === 1 ? 'issue' : 'issues'}</span>{/if}{#if tunnels.length > 0} · {tunnels.length} tunnel{tunnels.length === 1 ? '' : 's'}{/if}{#if runningWatchers > 0} · {runningWatchers} watch{/if}
+          {runningCount}/{services.length} running{#if conflictCount > 0}
+            · <span class="err-inline">
+              {conflictCount}
+              {conflictCount === 1 ? 'issue' : 'issues'}
+            </span>{/if}{#if tunnels.length > 0}
+            · {tunnels.length} tunnel{tunnels.length === 1 ? '' : 's'}{/if}{#if runningWatchers > 0}
+            · {runningWatchers} watch{/if}
         </div>
       </div>
     </div>
@@ -191,7 +196,14 @@
           Mail{mailpitUnread > 0 ? ` (${mailpitUnread})` : ''}
         </button>
       {/if}
-      <button class="btn btn-sm" type="button" onclick={() => void refresh(true)} disabled={Boolean(busy)} title="Refresh status" aria-label="Refresh">
+      <button
+        class="btn btn-sm"
+        type="button"
+        onclick={() => void refresh(true)}
+        disabled={Boolean(busy)}
+        title="Refresh status"
+        aria-label="Refresh"
+      >
         Refresh
       </button>
     </div>
@@ -215,12 +227,7 @@
     >
       Start all
     </button>
-    <button
-      class="btn btn-sm"
-      type="button"
-      onclick={stopAll}
-      disabled={Boolean(busy) || runningCount === 0}
-    >
+    <button class="btn btn-sm" type="button" onclick={stopAll} disabled={Boolean(busy) || runningCount === 0}>
       Stop all
     </button>
   </div>

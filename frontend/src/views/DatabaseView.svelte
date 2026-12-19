@@ -248,7 +248,10 @@
       out += ch;
       i++;
     }
-    const cleaned = out.trim().replace(/;+\s*$/, '').trim();
+    const cleaned = out
+      .trim()
+      .replace(/;+\s*$/, '')
+      .trim();
     if (!cleaned || cleaned.includes(';')) return false;
     if (/^(SELECT|EXPLAIN)\b/i.test(cleaned)) return true;
     if (/^WITH\b/i.test(cleaned)) {
@@ -281,7 +284,12 @@
         cachedFetch('db:connections', 45_000, () => databaseApi.listDBConnections(), force),
         cachedFetch('ssh:hosts', 45_000, () => sshApi.listSSHHosts(), force),
         cachedFetch('db:backups', 30_000, () => databaseApi.listDBBackups(), force),
-        cachedFetch('db:engines', 60_000, () => databaseApi.registeredDBEngines().catch(() => ['mysql', 'postgres', 'sqlite']), force),
+        cachedFetch(
+          'db:engines',
+          60_000,
+          () => databaseApi.registeredDBEngines().catch(() => ['mysql', 'postgres', 'sqlite']),
+          force,
+        ),
       ]);
       connections = nextConns;
       sshHosts = nextSSH;
@@ -1170,8 +1178,7 @@
           e.preventDefault();
           void runQuery(0);
         }
-      }}
-    ></textarea>
+      }}></textarea>
 
     {#if errorMsg}<div class="err">{errorMsg}</div>{/if}
 
@@ -1207,10 +1214,20 @@
           {/if}
           <div class="pager">
             <span class="mono muted" style="font-size:12px;">{showingRange}</span>
-            <button class="btn btn-sm" type="button" disabled={gridOffset === 0 || Boolean(runningId)} onclick={() => pageGrid(-1)}>
+            <button
+              class="btn btn-sm"
+              type="button"
+              disabled={gridOffset === 0 || Boolean(runningId)}
+              onclick={() => pageGrid(-1)}
+            >
               Prev
             </button>
-            <button class="btn btn-sm" type="button" disabled={!hasMoreRows || Boolean(runningId)} onclick={() => pageGrid(1)}>
+            <button
+              class="btn btn-sm"
+              type="button"
+              disabled={!hasMoreRows || Boolean(runningId)}
+              onclick={() => pageGrid(1)}
+            >
               Next
             </button>
           </div>
@@ -1241,7 +1258,9 @@
                   <td class="mono">{col.name}</td>
                   <td class="mono muted">{col.type}</td>
                   <td>{col.nullable ? 'yes' : 'no'}</td>
-                  <td>{#if col.primaryKey}<span class="badge warn">PK</span>{:else}<span class="muted">—</span>{/if}</td>
+                  <td>
+                    {#if col.primaryKey}<span class="badge warn">PK</span>{:else}<span class="muted">—</span>{/if}
+                  </td>
                   <td class="mono muted">{col.default ?? '—'}</td>
                 </tr>
               {/each}
@@ -1357,8 +1376,7 @@
                     void saveCellEdit();
                   }
                   if (e.key === 'Escape') editCell = null;
-                }}
-              ></textarea>
+                }}></textarea>
             {:else}
               <input
                 use:autofocusNode
@@ -1449,7 +1467,11 @@
                 <input
                   id={`ins-${col.name}`}
                   disabled={insertValues[col.name].omit || insertValues[col.name].isNull}
-                  placeholder={insertValues[col.name].omit ? 'Use default / auto' : insertValues[col.name].isNull ? 'NULL' : col.type}
+                  placeholder={insertValues[col.name].omit
+                    ? 'Use default / auto'
+                    : insertValues[col.name].isNull
+                      ? 'NULL'
+                      : col.type}
                   bind:value={insertValues[col.name].val}
                 />
                 <div class="insert-flags">
@@ -1458,7 +1480,11 @@
                     Omit
                   </label>
                   <label class="chk">
-                    <input type="checkbox" disabled={insertValues[col.name].omit} bind:checked={insertValues[col.name].isNull} />
+                    <input
+                      type="checkbox"
+                      disabled={insertValues[col.name].omit}
+                      bind:checked={insertValues[col.name].isNull}
+                    />
                     NULL
                   </label>
                 </div>
