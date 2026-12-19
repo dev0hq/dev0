@@ -1,0 +1,164 @@
+import { defineConfig } from 'vitepress';
+
+const GITHUB_REPO = 'https://github.com/dev0hq/dev0';
+const GITHUB_BLOB = `${GITHUB_REPO}/blob/main`;
+
+export default defineConfig({
+  title: 'dev0',
+  description:
+    'Lightweight, Docker-free local dev workbench for Windows. Native Go + Wails desktop app for Nginx, PHP, MySQL, PostgreSQL, Redis, Mailpit, .test sites, SSH/SFTP, SQL, HTTP/webhooks, and PR/MR reviews.',
+  lang: 'en-US',
+  base: '/dev0/',
+  appearance: 'dark',
+  cleanUrls: true,
+  lastUpdated: true,
+  srcExclude: ['README.md', 'package.json', 'package-lock.json', 'node_modules/**'],
+
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/dev0/icon.svg' }],
+    ['meta', { name: 'theme-color', content: '#141311' }],
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:site_name', content: 'dev0' }],
+    ['meta', { property: 'og:title', content: 'dev0 — Local dev workbench for Windows' }],
+    [
+      'meta',
+      {
+        property: 'og:description',
+        content:
+          'Docker-free native Windows workbench for Nginx, PHP, MySQL, PostgreSQL, Redis, Mailpit, .test TLS sites, SSH/SFTP, SQL databases, HTTP/webhooks, and PR/MR reviews.',
+      },
+    ],
+    ['meta', { property: 'og:url', content: 'https://dev0hq.github.io/dev0/' }],
+    ['meta', { property: 'og:image', content: 'https://dev0hq.github.io/dev0/social-preview.png' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    ['meta', { name: 'twitter:title', content: 'dev0 — Local dev workbench for Windows' }],
+    [
+      'meta',
+      {
+        name: 'twitter:description',
+        content: 'Config-driven, Docker-free local dev stack manager for Windows built with Go and Wails v3.',
+      },
+    ],
+    ['meta', { name: 'twitter:image', content: 'https://dev0hq.github.io/dev0/social-preview.png' }],
+  ],
+
+  markdown: {
+    config(md) {
+      // Rewrite relative links escaping docs/ (e.g. ../internal/config/config.go) to GitHub
+      // so canonical docs stay browsable both in GitHub and on GitHub Pages with zero dead links.
+      const defaultLinkOpen =
+        md.renderer.rules.link_open ??
+        ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+      md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+        const href = tokens[idx].attrGet('href');
+        if (href && href.startsWith('../') && !href.startsWith('../assets/')) {
+          const target = href.replace(/^(?:\.\.\/)+/, '');
+          tokens[idx].attrSet('href', `${GITHUB_BLOB}/${target}`);
+          tokens[idx].attrSet('target', '_blank');
+          tokens[idx].attrSet('rel', 'noreferrer');
+        }
+        return defaultLinkOpen(tokens, idx, options, env, self);
+      };
+
+      // Preserve Go template placeholders ({{.ConfigFile}}) inside inline code without Vue interpolation.
+      const defaultCodeInline =
+        md.renderer.rules.code_inline ??
+        ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+      md.renderer.rules.code_inline = (tokens, idx, options, env, self) => {
+        if (tokens[idx].content.includes('{{')) {
+          tokens[idx].attrSet('v-pre', '');
+        }
+        return defaultCodeInline(tokens, idx, options, env, self);
+      };
+
+      // Render architecture Mermaid blocks as the Warm Graphite SVG component on the docs site,
+      // while leaving the original Mermaid fence untouched in docs/architecture.md for GitHub.
+      const defaultFence =
+        md.renderer.rules.fence ??
+        ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+      md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+        const token = tokens[idx];
+        if (token.info.trim() === 'mermaid' && token.content.includes('ModuleHost')) {
+          return '<ArchitectureDiagram />';
+        }
+        return defaultFence(tokens, idx, options, env, self);
+      };
+    },
+  },
+
+  themeConfig: {
+    logo: '/icon.svg',
+    siteTitle: 'dev0',
+
+    nav: [
+      { text: 'Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
+      { text: 'Reference', link: '/configuration', activeMatch: '/(configuration|reference)/' },
+      { text: 'Architecture', link: '/architecture', activeMatch: '/(architecture|contributing)/' },
+      { text: 'Releases', link: `${GITHUB_REPO}/releases` },
+    ],
+
+    sidebar: [
+      {
+        text: 'Guide',
+        items: [
+          { text: 'Getting Started', link: '/guide/getting-started' },
+          { text: 'Migrating from Laragon or XAMPP', link: '/guide/migration' },
+          { text: 'Modules Overview', link: '/guide/modules' },
+          { text: 'Custom Services (services.d)', link: '/guide/custom-services' },
+          { text: 'Security & Guardrails', link: '/guide/security' },
+        ],
+      },
+      {
+        text: 'Reference',
+        items: [
+          { text: 'Configuration', link: '/configuration' },
+          { text: 'CLI & Helper Flags', link: '/reference/cli' },
+          { text: 'Footprint & Benchmarks', link: '/reference/benchmarks' },
+          { text: 'Troubleshooting & FAQ', link: '/reference/troubleshooting' },
+        ],
+      },
+      {
+        text: 'Architecture & Contributing',
+        items: [
+          { text: 'Architecture Overview', link: '/architecture' },
+          { text: 'Development & Contributing', link: '/contributing/development' },
+        ],
+      },
+    ],
+
+    socialLinks: [{ icon: 'github', link: GITHUB_REPO }],
+
+    search: {
+      provider: 'local',
+      options: {
+        miniSearch: {
+          options: {
+            tokenize: (str) => str.toLowerCase().split(/[\s\-_./:]+/).filter(Boolean),
+          },
+        },
+      },
+    },
+
+    outline: {
+      level: [2, 3],
+      label: 'On this page',
+    },
+
+    editLink: {
+      pattern: `${GITHUB_REPO}/edit/main/docs/:path`,
+      text: 'Edit this page on GitHub',
+    },
+
+    lastUpdated: {
+      text: 'Last updated',
+    },
+
+    footer: {
+      message: 'MIT Licensed · Zero telemetry · Windows 10/11',
+      copyright: '© 2026 Bikash Shrestha',
+    },
+  },
+});
