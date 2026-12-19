@@ -8,7 +8,26 @@
 **A lightweight, Docker-free local dev workbench for Windows.**  
 Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH/SFTP, SQL databases, Redis keys, HTTP/webhooks, and PR/MR reviews from one native Go + Wails desktop app.
 
-> **Visual preview:** Screenshots/demo GIF will live under `docs/assets/` once captured for the first tagged release.
+![dev0 Services view in dark mode with sample data](docs/assets/services-dark.png)
+
+<details>
+<summary>More screenshots (Sites, Databases, HTTP & Webhooks, Light theme)</summary>
+
+#### Sites (`.test` discovery, Git badges, TLS, `.env`)
+![dev0 Sites view in dark mode with sample data](docs/assets/sites-dark.png)
+
+#### Databases (MySQL, PostgreSQL, SQLite, Safe Mode)
+![dev0 Databases view in dark mode with sample data](docs/assets/database-dark.png)
+
+#### HTTP & Webhooks (local API client & webhook catcher/replayer)
+![dev0 HTTP and Webhooks view in dark mode with sample data](docs/assets/http-dark.png)
+
+#### Services (Light theme)
+![dev0 Services view in light mode with sample data](docs/assets/services-light.png)
+
+</details>
+
+> *Screenshots captured from the real Svelte 5 UI using synthetic sample data.*
 
 ## Contents
 
@@ -226,7 +245,7 @@ Use an existing ID (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) to 
 
 - **Tray & popover:** Live status dot, quick start/stop actions, and a tray-anchored popover (`autoStartTray`, `minimizeToTray`, `startMinimized`).
 - **Windows integration:** Optional launch at startup (`launchAtStartup`), native Windows Toast notifications (`notificationsEnabled`), system-wide hotkey (`globalHotkey`), drag-and-drop file targets, single-instance handoff with encrypted IPC, and optional Windows 11 Mica backdrop (`translucentBackdrop`).
-- **Multi-window & updates:** Pop-out module windows (`/?window=module`) and a built-in GitHub Releases updater (`autoCheckUpdates`).
+- **Multi-window & updates:** Independent pop-out windows (`/?window=module`) for **Databases**, **SSH**, **Terminal**, **Logs**, and **Mailpit** with per-window chrome controls, isolated PTY sessions, and window-scoped file drop/context-menu events. Open them from the titlebar pop-out button, right-clicking a rail icon, per-connection/host/tab pop-out buttons (auto-connecting the targeted DB connection or SSH host), or `Ctrl+K` (`Pop out ... window`). Also includes a built-in GitHub Releases updater (`autoCheckUpdates`).
 - **Profiles & hooks:** Switchable stack presets, encrypted/secret-free profile export/import, and per-lifecycle shell hooks.
 
 See [docs/configuration.md](docs/configuration.md) for the full `config.json` key table.
