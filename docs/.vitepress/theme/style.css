@@ -1,0 +1,255 @@
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-style: normal;
+  font-weight: 500 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url('./fonts/bricolage-grotesque-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url('./fonts/ibm-plex-sans-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url('./fonts/jetbrains-mono-latin.woff2') format('woff2');
+}
+
+/* Warm Graphite Workbench tokens aligned with DESIGN.md & frontend/src/styles/tokens.css */
+:root {
+  color-scheme: light;
+  --d0-bg: #f3f0ea;
+  --d0-bg-deep: #e8e4dc;
+  --d0-bg-ctx: #ece9e2;
+  --d0-surface: #fcfbf8;
+  --d0-surface-2: #edeae3;
+  --d0-surface-hover: #e5e1d8;
+  --d0-border: #d4cfc5;
+  --d0-border-strong: #b6afa3;
+  --d0-text: #1a1815;
+  --d0-text-2: #464037;
+  --d0-muted: #5c554b;
+  --d0-accent: #835714;
+  --d0-accent-bg: color-mix(in srgb, var(--d0-accent) 14%, var(--d0-surface));
+  --d0-accent-border: color-mix(in srgb, var(--d0-accent) 40%, var(--d0-border));
+  --d0-accent-ink: #fcfbf8;
+  --d0-accent-hover: color-mix(in srgb, var(--d0-accent) 84%, #1a1815);
+  --d0-teal: #176659;
+  --d0-teal-bg: #dcece8;
+  --d0-red: #a82824;
+  --d0-red-bg: #f7dfde;
+  --d0-red-border: #d69b99;
+  --d0-term-bg: #f7f4ee;
+  --d0-term-fg: #1e1b17;
+  --d0-shadow-sm: 0 8px 24px rgba(26, 24, 21, 0.14);
+  --d0-shadow-lg: 0 18px 44px rgba(26, 24, 21, 0.18);
+
+  --d0-font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --d0-font-ui: 'IBM Plex Sans', system-ui, sans-serif;
+  --d0-font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
+  --vp-font-family-base: var(--d0-font-ui);
+  --vp-font-family-mono: var(--d0-font-mono);
+
+  --vp-c-bg: var(--d0-bg);
+  --vp-c-bg-alt: var(--d0-bg-ctx);
+  --vp-c-bg-elv: var(--d0-surface);
+  --vp-c-bg-soft: var(--d0-surface-2);
+
+  --vp-c-border: var(--d0-border);
+  --vp-c-divider: var(--d0-border);
+  --vp-c-gutter: var(--d0-border);
+
+  --vp-c-text-1: var(--d0-text);
+  --vp-c-text-2: var(--d0-text-2);
+  --vp-c-text-3: var(--d0-muted);
+
+  --vp-c-brand-1: var(--d0-accent);
+  --vp-c-brand-2: var(--d0-accent-hover);
+  --vp-c-brand-3: var(--d0-accent);
+  --vp-c-brand-soft: var(--d0-accent-bg);
+
+  --vp-c-tip-1: var(--d0-teal);
+  --vp-c-tip-2: var(--d0-teal);
+  --vp-c-tip-3: var(--d0-teal);
+  --vp-c-tip-soft: var(--d0-teal-bg);
+
+  --vp-c-warning-1: var(--d0-accent);
+  --vp-c-warning-2: var(--d0-accent);
+  --vp-c-warning-3: var(--d0-accent);
+  --vp-c-warning-soft: var(--d0-accent-bg);
+
+  --vp-c-danger-1: var(--d0-red);
+  --vp-c-danger-2: var(--d0-red);
+  --vp-c-danger-3: var(--d0-red);
+  --vp-c-danger-soft: var(--d0-red-bg);
+
+  --vp-code-block-bg: var(--d0-term-bg);
+  --vp-code-color: var(--d0-text);
+  --vp-code-bg: var(--d0-surface-2);
+  --vp-code-tab-bg: var(--d0-bg-deep);
+  --vp-code-tab-active-bar-color: var(--d0-accent);
+
+  --vp-nav-bg-color: color-mix(in srgb, var(--d0-bg) 92%, transparent);
+  --vp-local-search-bg: var(--d0-surface);
+  --vp-sidebar-bg-color: var(--d0-bg-ctx);
+  --vp-button-brand-bg: var(--d0-accent);
+  --vp-button-brand-text: var(--d0-accent-ink);
+  --vp-button-brand-hover-bg: var(--d0-accent-hover);
+  --vp-button-brand-hover-text: var(--d0-accent-ink);
+}
+
+.dark {
+  color-scheme: dark;
+  --d0-bg: #141311;
+  --d0-bg-deep: #0f0e0c;
+  --d0-bg-ctx: #181613;
+  --d0-surface: #1c1a17;
+  --d0-surface-2: #24211d;
+  --d0-surface-hover: #292520;
+  --d0-border: #2f2b25;
+  --d0-border-strong: #433d34;
+  --d0-text: #f2ede4;
+  --d0-text-2: #c2b9ac;
+  --d0-muted: #a2988a;
+  --d0-accent: #e5a93b;
+  --d0-accent-bg: color-mix(in srgb, var(--d0-accent) 16%, var(--d0-bg));
+  --d0-accent-border: color-mix(in srgb, var(--d0-accent) 38%, var(--d0-border));
+  --d0-accent-ink: #16130e;
+  --d0-accent-hover: color-mix(in srgb, var(--d0-accent) 88%, #f2ede4);
+  --d0-teal: #57b8a8;
+  --d0-teal-bg: #142724;
+  --d0-red: #f0736f;
+  --d0-red-bg: #2c1716;
+  --d0-red-border: #6b2d2a;
+  --d0-term-bg: #11100e;
+  --d0-term-fg: #e6dfd3;
+  --d0-shadow-sm: 0 8px 24px rgba(10, 9, 7, 0.42);
+  --d0-shadow-lg: 0 18px 44px rgba(10, 9, 7, 0.56);
+}
+
+/* Global typographic polish */
+.VPNavBarTitle .title {
+  font-family: var(--d0-font-display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  font-family: var(--d0-font-display);
+  letter-spacing: -0.02em;
+}
+
+.vp-doc h1 {
+  font-weight: 700;
+}
+
+.vp-doc p,
+.vp-doc li {
+  max-width: 72ch;
+}
+
+.vp-doc table {
+  font-size: 13px;
+}
+
+.vp-doc th,
+.vp-doc td {
+  padding: 8px 10px;
+}
+
+.vp-doc table code,
+.vp-doc kbd {
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-doc th {
+  font-family: var(--d0-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--d0-muted);
+  background: var(--d0-surface-2);
+}
+
+.vp-doc td {
+  background: var(--d0-surface);
+}
+
+.vp-doc tr:nth-child(2n) td {
+  background: var(--d0-bg-ctx);
+}
+
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--d0-border);
+  border-radius: 6px;
+}
+
+.vp-doc .custom-block {
+  border: 1px solid var(--d0-border);
+  border-radius: 6px;
+}
+
+.vp-doc .custom-block.tip {
+  border-color: color-mix(in srgb, var(--d0-teal) 40%, var(--d0-border));
+}
+
+.vp-doc .custom-block.warning {
+  border-color: var(--d0-accent-border);
+}
+
+.vp-doc .custom-block.danger {
+  border-color: var(--d0-red-border);
+}
+
+.vp-doc img {
+  border: 1px solid var(--d0-border);
+  border-radius: 6px;
+}
+
+.VPNav {
+  border-bottom: 1px solid var(--d0-border);
+}
+
+.VPNavBarSearch .DocSearch-Button {
+  border: 1px solid var(--d0-border);
+  border-radius: 5px;
+  background: var(--d0-surface);
+}
+
+.VPNavBarSearch .DocSearch-Button:hover {
+  border-color: var(--d0-border-strong);
+}
+
+/* Home page sits edge-to-edge cleanly without extra padding */
+.d0-home-page .VPPage {
+  padding: 0;
+}
+
+/* Ensure visible focus rings aligned with DESIGN.md */
+:focus-visible {
+  outline: 2px solid var(--d0-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

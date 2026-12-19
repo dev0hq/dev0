@@ -1,0 +1,43 @@
+# Security & Guardrails
+
+`dev0` is built around a trusted local Windows user session with strict boundaries to reduce blast radius from mistakes or untrusted project configs.
+
+## Least-Privilege Execution
+
+The main desktop GUI never runs as Administrator. Privileged operations are isolated into explicit one-shot helper flags in [`main.go`](../../main.go) launched via UAC only when triggered:
+
+- `--sync-hosts <payload.json>`: Validates the payload is a regular non-symlink file inside `%AppData%\dev0\`, enforces a `1 MiB` size cap, requires loopback bind addresses (`127.0.0.1` or `::1`), and updates only the managed hosts block.
+- `--trust-ca <path>`: Accepts only `%AppData%\dev0\certs\dev0-root-ca.crt` (checked via `isWithinDir`) and installs the name-constrained local Root CA (restricted to `.test`) into the current user's Windows Root store via `certutil.exe -user -addstore Root`.
+
+## Safe Mode & Read-Only Guards
+
+Safe Mode defaults to **ON** (`safeModeDefault: true`):
+
+- **SQL (`internal/db/guard.go`):** Blocks `DROP`, `TRUNCATE`, `ALTER`, write `PRAGMA`, and `EXPLAIN ANALYZE`. Marking a connection **Read-only** additionally blocks write queries such as `UPDATE` and `DELETE`.
+- **Redis (`internal/redisx/`):** Blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT` (always use `SCAN` instead of `KEYS`). Read-only connections enforce a strict allowlist.
+
+## Secrets Storage
+
+API tokens (GitHub/GitLab PATs), SSH passwords, and database passwords are stored exclusively in **Windows Credential Manager** via `store.SecretStore` (`internal/store/secrets.go`). Secrets are never written to `config.json`, `dev0.db`, or log files.
+
+## WebView CSP & Loopback Binding
+
+- **Content Security Policy:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+- **Additional headers:** `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- **Loopback only:** `config.ValidateLoopbackBindAddress` restricts `bindAddress` strictly to `127.0.0.1` or `::1`.
+- **Encrypted single-instance IPC:** A 32-byte `EncryptionKey` secures handoff messages between instances.
+
+## Privacy & Network Activity
+
+`dev0` collects **no telemetry, analytics, usage metrics, or automatic crash reports**, and requires no account or cloud sync. Because `connect-src 'self'` blocks direct WebView calls, outbound traffic occurs only when you trigger or enable a feature:
+
+| Feature | Destination | Default |
+| --- | --- | --- |
+| Update checks | GitHub Releases API | Off (`autoCheckUpdates: false`) |
+| Runtime downloads / scaffolding | Official archive URLs (SHA-256 verified) | Manual |
+| Reviews inbox | GitHub / GitLab APIs (read-only PAT) | Manual |
+| Remote tools | Your configured SSH/SFTP/DB hosts, `cloudflared`/`ngrok`, URLs sent in HTTP & Webhooks | Manual |
+
+## Reporting Vulnerabilities
+
+Do **not** open public GitHub issues for security vulnerabilities. Report privately via [GitHub Security Advisories](https://github.com/dev0hq/dev0/security/advisories/new). See [`SECURITY.md`](../../SECURITY.md) for the full policy and automated checks (`gitleaks`, `govulncheck`, `npm audit`).
