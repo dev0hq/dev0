@@ -12,14 +12,24 @@ import (
 
 var nginxTpl = template.Must(template.New("nginx").Parse(nginxTemplate))
 
-const nginxTemplate = `server {
+const nginxTemplate = `{{- if .TLSEnabled}}
+server {
     listen {{.BindAddr}}:80;
     server_name {{.Domain}};
-{{- if .TLSEnabled}}
+    return 301 https://$host$request_uri;
+}
+server {
     listen {{.BindAddr}}:443 ssl;
+    http2 on;
+    server_name {{.Domain}};
     ssl_certificate     "{{.CertFile}}";
     ssl_certificate_key "{{.KeyFile}}";
+{{- else}}
+server {
+    listen {{.BindAddr}}:80;
+    server_name {{.Domain}};
 {{- end}}
+    client_max_body_size 100m;
 {{- if eq .Runtime "php"}}
     root "{{.DocRoot}}";
     index index.php index.html;
@@ -27,16 +37,19 @@ const nginxTemplate = `server {
         try_files $uri $uri/ /index.php?$query_string;
     }
     location ~ \.php$ {
-        fastcgi_pass 127.0.0.1:{{.PHPPort}};
+        fastcgi_pass {{.BindAddr}}:{{.PHPPort}};
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         include fastcgi_params;
     }
 {{- else if .ProxyPort}}
     location / {
-        proxy_pass http://127.0.0.1:{{.ProxyPort}};
+        proxy_pass http://{{.BindAddr}}:{{.ProxyPort}};
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
     }
 {{- else}}
     root "{{.DocRoot}}";
