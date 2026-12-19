@@ -36,15 +36,6 @@ jobs:
         # TODO: Pin choco package version (e.g. --version=<x.y.z>) once verified for the runner image.
         run: choco install nsis --no-progress -y
 
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Go test
-        run: go test ./...
-
-      - name: Go vulnerability scan
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -60,6 +51,15 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+      - name: Go vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
       - name: Generate Wails v3 bindings
         run: wails3 generate bindings -ts -d frontend/bindings

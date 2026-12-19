@@ -39,20 +39,6 @@ jobs:
             exit 1
           }
 
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v8
-        with:
-          args: --timeout=5m
-
-      - name: Go test
-        run: go test ./...
-
-      - name: Verify headless server build
-        run: go build -tags server -o build/bin/dev0-server-ci.exe .
-
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -80,3 +66,17 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          args: --timeout=5m
+
+      - name: Go test
+        run: go test ./...
+
+      - name: Verify headless server build
+        run: go build -tags server -o build/bin/dev0-server-ci.exe .
