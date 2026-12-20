@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-20
+
+### Added
+
+- **Free Ed25519ph updater signing & CI:** added pure-stdlib `scripts/sign-update` signing/verification helper emitting Wails v3.1.0 `manifest.json` (`ed25519ph` / `sha512`), wired `.github/workflows/release.yml` using `DEV0_UPDATER_PRIVKEY` / `DEV0_UPDATER_PUBKEY` (gracefully skipping when unset), added fail-closed `decodeUpdaterPublicKey` and `endpoint.Provider` config in `internal/app/updater.go` (plus `updater_test.go`), and surfaced signed/unsigned status badges in Settings.
+- **Windows ARM64 & WinGet CI:** added `windows-arm64` build & parameterized NSIS installer matrix (`APP_ARCH`, `APP_EXE_PATH`, `OUT_FILE`) in `.github/workflows/release.yml` and `build/windows/installer/dev0.nsi`, added `arm64` blocks to `packaging/scoop/dev0.json.tmpl` and `packaging/winget/dev0hq.dev0.installer.yaml`, and added `publish-winget` guarded by `WINGET_TOKEN` with Microsoft Authenticode signature verification of `wingetcreate.exe`.
+- **Opt-in service preset gallery & release resolvers:** added `ServicePresets()` and atomic `InstallServicePreset()` in `internal/config/presets.go` (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`) while keeping `BuiltInServices()` at 6 defaults, added checksum-verified HTTPS resolvers for `caddy`, `meilisearch`, `composer`, and `node` in `internal/downloader/releases.go`, exposed `ListServicePresets` / `InstallServicePreset` on `ServicesAPI`, and added the **Add Preset** dialog in Services.
+- **Node/NVM, Composer PHAR & PHP extension DLL manager:** added `internal/nodemgr/` (`ScanVersions`, `ReadSiteNodeVersion`, `DetectComposer`, mandatory SHA-256 HTTPS `InstallComposer`), added `internal/phpmgr/dlls.go` (`InspectABI`, `ListExtensionDLLs`, strict zip-slip/overflow-safe/ABI-checked `InstallExtensionDLL`), persisted `siteNodeVersions` in `config.Config`, exposed 8 new `ServicesAPI` RPCs, regenerated Wails bindings, mirrored types in `frontend/src/lib/types.ts`, and added the **Runtimes & Extensions** modal (`RuntimesModal.svelte`, `NodeRuntimesPanel.svelte`, `PhpExtensionsPanel.svelte`) with independent Node/PHP loading and error states.
+
+### Security
+
+- Verified Microsoft Authenticode signature (`Valid`, `O=Microsoft Corporation`) on downloaded `wingetcreate.exe` before invoking it with `WINGET_TOKEN` in `.github/workflows/release.yml`.
+- Guarded `totalUncompressed` against `uint64` wraparound before adding `f.UncompressedSize64` when scanning PHP extension zip archives (`internal/phpmgr/dlls.go`).
+- Kept `internal/app/updater.go` strictly fail-closed on non-empty/malformed `UpdaterPublicKeyBase64` with zero fallback to the unsigned GitHub provider.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
