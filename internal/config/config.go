@@ -80,12 +80,15 @@ type EditorConfig struct {
 	Args []string `json:"args,omitempty"`
 }
 
-// StackProfile captures a switchable dev0 stack preset (PHP version, default editor, services).
+// StackProfile captures a switchable dev0 stack preset (PHP version, default editor, web server, node version, ports, services).
 type StackProfile struct {
-	Name            string   `json:"name"`
-	ActivePHP       string   `json:"activePhp,omitempty"`
-	DefaultEditor   string   `json:"defaultEditor,omitempty"`
-	EnabledServices []string `json:"enabledServices,omitempty"`
+	Name            string         `json:"name"`
+	ActivePHP       string         `json:"activePhp,omitempty"`
+	DefaultEditor   string         `json:"defaultEditor,omitempty"`
+	WebServer       string         `json:"webServer,omitempty"`
+	NodeVersion     string         `json:"nodeVersion,omitempty"`
+	ServicePorts    map[string]int `json:"servicePorts,omitempty"`
+	EnabledServices []string       `json:"enabledServices,omitempty"`
 }
 
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
@@ -117,6 +120,7 @@ type Config struct {
 	MinimizeToTray       bool              `json:"minimizeToTray"`
 	NotificationsEnabled bool              `json:"notificationsEnabled"`
 	AutoCheckUpdates     bool              `json:"autoCheckUpdates"`
+	MCPEnabled           bool              `json:"mcpEnabled,omitempty"`
 	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
 	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
 	SafeModeDefault      bool              `json:"safeModeDefault"`
@@ -554,6 +558,12 @@ func (c Config) Clone() Config {
 		for i, p := range c.Profiles {
 			if p.EnabledServices != nil {
 				p.EnabledServices = slices.Clone(p.EnabledServices)
+			}
+			if p.ServicePorts != nil {
+				p.ServicePorts = make(map[string]int, len(c.Profiles[i].ServicePorts))
+				for k, v := range c.Profiles[i].ServicePorts {
+					p.ServicePorts[k] = v
+				}
 			}
 			out.Profiles[i] = p
 		}

@@ -115,6 +115,7 @@ func (m *ServicesModule) Start(ctx context.Context) {
 		m.prepareServiceStart("nginx", deps)
 		go mgr.StartAll()
 	}
+	m.startScheduler(ctx, deps)
 }
 
 func (m *ServicesModule) Bootstrap(_ context.Context) any {
@@ -142,6 +143,7 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 }
 
 func (m *ServicesModule) Close() error {
+	m.stopScheduler()
 	m.mu.Lock()
 	mgr := m.svcMgr
 	m.svcMgr = nil

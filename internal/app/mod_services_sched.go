@@ -1,0 +1,241 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/dev0hq/dev0/internal/services"
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+var (
+	servicesSchedMu sync.Mutex
+	servicesScheds  = make(map[*ServicesModule]*services.Scheduler)
+)
+
+// Migrations adds persistent scheduled_jobs and scheduled_job_runs tables for ServicesModule.
+func (m *ServicesModule) Migrations() []store.Migration {
+	return []store.Migration{
+		{
+			Version: 1,
+			DDL: `
+			CREATE TABLE IF NOT EXISTS scheduled_jobs (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				site TEXT NOT NULL DEFAULT '',
+				command TEXT NOT NULL,
+				work_dir TEXT NOT NULL DEFAULT '',
+				schedule TEXT NOT NULL,
+				timeout_sec INTEGER NOT NULL DEFAULT 120,
+				enabled INTEGER NOT NULL DEFAULT 1,
+				last_run_at TEXT NOT NULL DEFAULT '',
+				last_status TEXT NOT NULL DEFAULT '',
+				last_error TEXT NOT NULL DEFAULT ''
+			);
+			CREATE TABLE IF NOT EXISTS scheduled_job_runs (
+				id TEXT PRIMARY KEY,
+				job_id TEXT NOT NULL,
+				started_at TEXT NOT NULL,
+				finished_at TEXT NOT NULL,
+				exit_code INTEGER NOT NULL DEFAULT 0,
+				status TEXT NOT NULL,
+				output TEXT NOT NULL DEFAULT ''
+			);`,
+		},
+	}
+}
+
+func (m *ServicesModule) startScheduler(ctx context.Context, deps Deps) {
+	sched := services.NewScheduler(
+		func() []services.ScheduledJob {
+			return m.api.ListScheduledJobs()
+		},
+		func(run services.ScheduledJobRun, errText string) {
+			if deps.DB == nil || deps.DB.SQL() == nil {
+				return
+			}
+			_, _ = deps.DB.SQL().Exec(
+				`INSERT INTO scheduled_job_runs (id, job_id, started_at, finished_at, exit_code, status, output) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				run.ID, run.JobID, run.StartedAt, run.FinishedAt, run.ExitCode, run.Status, store.Redact(run.Output),
+			)
+			_, _ = deps.DB.SQL().Exec(
+				`UPDATE scheduled_jobs SET last_run_at=?, last_status=?, last_error=? WHERE id=?`,
+				run.FinishedAt, run.Status, store.Redact(errText), run.JobID,
+			)
+			_, _ = deps.DB.SQL().Exec(
+				`DELETE FROM scheduled_job_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_job_runs WHERE job_id=? ORDER BY finished_at DESC LIMIT 30)`,
+				run.JobID, run.JobID,
+			)
+		},
+		deps.Log,
+	)
+	servicesSchedMu.Lock()
+	if prev := servicesScheds[m]; prev != nil {
+		prev.Close()
+	}
+	servicesScheds[m] = sched
+	servicesSchedMu.Unlock()
+	sched.Start(ctx)
+}
+
+func (m *ServicesModule) stopScheduler() {
+	servicesSchedMu.Lock()
+	sched := servicesScheds[m]
+	delete(servicesScheds, m)
+	servicesSchedMu.Unlock()
+	if sched != nil {
+		sched.Close()
+	}
+}
+
+// ListScheduledJobs returns all configured scheduled local jobs ordered by name.
+func (api *ServicesAPI) ListScheduledJobs() []services.ScheduledJob {
+	_, deps, err := api.m.state()
+	if err != nil || deps.DB == nil || deps.DB.SQL() == nil {
+		return []services.ScheduledJob{}
+	}
+	rows, err := deps.DB.SQL().Query(`SELECT id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error FROM scheduled_jobs ORDER BY name ASC`)
+	if err != nil {
+		return []services.ScheduledJob{}
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]services.ScheduledJob, 0)
+	for rows.Next() {
+		var j services.ScheduledJob
+		var en int
+		if err := rows.Scan(&j.ID, &j.Name, &j.Site, &j.Command, &j.WorkDir, &j.Schedule, &j.TimeoutSec, &en, &j.LastRunAt, &j.LastStatus, &j.LastError); err != nil {
+			continue
+		}
+		j.Enabled = en != 0
+		out = append(out, j)
+	}
+	return out
+}
+
+// SaveScheduledJob validates and persists a scheduled local job.
+func (api *ServicesAPI) SaveScheduledJob(job services.ScheduledJob) (services.ScheduledJob, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return services.ScheduledJob{}, err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return services.ScheduledJob{}, fmt.Errorf("database unavailable")
+	}
+	job.Name = strings.TrimSpace(job.Name)
+	job.Command = strings.TrimSpace(job.Command)
+	job.Schedule = strings.TrimSpace(job.Schedule)
+	if job.Name == "" || job.Command == "" {
+		return services.ScheduledJob{}, fmt.Errorf("job name and command are required")
+	}
+	if err := services.ValidateSchedule(job.Schedule); err != nil {
+		return services.ScheduledJob{}, err
+	}
+	if job.TimeoutSec <= 0 {
+		job.TimeoutSec = 120
+	} else if job.TimeoutSec > 600 {
+		job.TimeoutSec = 600
+	}
+	if strings.TrimSpace(job.ID) == "" {
+		var b [8]byte
+		_, _ = rand.Read(b[:])
+		job.ID = hex.EncodeToString(b[:])
+	}
+	en := 0
+	if job.Enabled {
+		en = 1
+	}
+	_, err = deps.DB.SQL().Exec(
+		`INSERT INTO scheduled_jobs (id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, site=excluded.site, command=excluded.command, work_dir=excluded.work_dir, schedule=excluded.schedule, timeout_sec=excluded.timeout_sec, enabled=excluded.enabled`,
+		job.ID, job.Name, strings.TrimSpace(job.Site), job.Command, strings.TrimSpace(job.WorkDir), job.Schedule, job.TimeoutSec, en, job.LastRunAt, job.LastStatus, job.LastError,
+	)
+	return job, err
+}
+
+// DeleteScheduledJob removes a scheduled job and its run history.
+func (api *ServicesAPI) DeleteScheduledJob(id string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return nil
+	}
+	cleanID := strings.TrimSpace(id)
+	_, _ = deps.DB.SQL().Exec(`DELETE FROM scheduled_job_runs WHERE job_id = ?`, cleanID)
+	_, err = deps.DB.SQL().Exec(`DELETE FROM scheduled_jobs WHERE id = ?`, cleanID)
+	return err
+}
+
+// RunScheduledJobNow triggers a saved scheduled job immediately.
+func (api *ServicesAPI) RunScheduledJobNow(id string) (services.ScheduledJobRun, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return services.ScheduledJobRun{}, err
+	}
+	var target *services.ScheduledJob
+	for _, j := range api.ListScheduledJobs() {
+		if j.ID == strings.TrimSpace(id) {
+			cp := j
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return services.ScheduledJobRun{}, fmt.Errorf("scheduled job %q not found", id)
+	}
+	servicesSchedMu.Lock()
+	sched := servicesScheds[api.m]
+	servicesSchedMu.Unlock()
+	if sched == nil {
+		sched = services.NewScheduler(nil, func(run services.ScheduledJobRun, errText string) {
+			if deps.DB != nil && deps.DB.SQL() != nil {
+				_, _ = deps.DB.SQL().Exec(
+					`INSERT INTO scheduled_job_runs (id, job_id, started_at, finished_at, exit_code, status, output) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					run.ID, run.JobID, run.StartedAt, run.FinishedAt, run.ExitCode, run.Status, store.Redact(run.Output),
+				)
+				_, _ = deps.DB.SQL().Exec(
+					`UPDATE scheduled_jobs SET last_run_at=?, last_status=?, last_error=? WHERE id=?`,
+					run.FinishedAt, run.Status, store.Redact(errText), run.JobID,
+				)
+			}
+		}, deps.Log)
+	}
+	return sched.RunNow(*target)
+}
+
+// ListScheduledJobRuns returns recent run records for jobID (or all jobs if empty).
+func (api *ServicesAPI) ListScheduledJobRuns(jobID string, limit int) []services.ScheduledJobRun {
+	_, deps, err := api.m.state()
+	if err != nil || deps.DB == nil || deps.DB.SQL() == nil {
+		return []services.ScheduledJobRun{}
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	q := `SELECT id, job_id, started_at, finished_at, exit_code, status, output FROM scheduled_job_runs ORDER BY finished_at DESC LIMIT ?`
+	args := []any{limit}
+	if strings.TrimSpace(jobID) != "" {
+		q = `SELECT id, job_id, started_at, finished_at, exit_code, status, output FROM scheduled_job_runs WHERE job_id = ? ORDER BY finished_at DESC LIMIT ?`
+		args = []any{strings.TrimSpace(jobID), limit}
+	}
+	rows, err := deps.DB.SQL().Query(q, args...)
+	if err != nil {
+		return []services.ScheduledJobRun{}
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]services.ScheduledJobRun, 0)
+	for rows.Next() {
+		var r services.ScheduledJobRun
+		if err := rows.Scan(&r.ID, &r.JobID, &r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Status, &r.Output); err != nil {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
