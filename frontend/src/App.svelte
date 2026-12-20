@@ -24,7 +24,7 @@
   import type { CommandEntry, ModuleSpec, ShellContext, ShellEventHandler } from './lib/moduleTypes';
   import { accentInkFor, loadPref, savePref, setClipboardFallback, type ToastItem } from './lib/ui';
   import { isPopoutModule, parseWindowLocation, POPOUT_MODULES } from './lib/window';
-  import type { BootstrapPayload, Config, LogEntry, ServiceStatus, Site, ThemeMode } from './lib/types';
+  import type { BootstrapPayload, Config, LogEntry, Site, ThemeMode } from './lib/types';
 
   const winLoc = parseWindowLocation(typeof window !== 'undefined' ? window.location.search : '');
   const windowMode = winLoc.mode;
@@ -423,79 +423,6 @@
         },
       };
     });
-    const svcsList = getData<ServiceStatus[]>('services', []);
-    const svcCmds: CommandEntry[] = svcsList
-      .filter((s) => s.status !== 'missing')
-      .flatMap((s) => {
-        const items: CommandEntry[] = [
-          {
-            id: `svc-nav-${s.id}`,
-            label: `Service: ${s.name} (${s.status}${s.activePort ? ` :${s.activePort}` : ''})`,
-            group: 'Services',
-            keywords: [s.id, s.category],
-            action: () => {
-              void selectView('services');
-            },
-          },
-        ];
-        if (s.status === 'running') {
-          items.push(
-            {
-              id: `svc-stop-${s.id}`,
-              label: `Service: Stop ${s.name}`,
-              group: 'Services',
-              keywords: ['stop', s.id, s.name],
-              action: () => {
-                void import('./modules/services/api').then(({ servicesApi }) =>
-                  servicesApi
-                    .stopService(s.id)
-                    .then(() => {
-                      emit('services:refresh');
-                      showToast('ok', `Stopped ${s.name}`);
-                    })
-                    .catch((err) => showToast('err', String(err))),
-                );
-              },
-            },
-            {
-              id: `svc-restart-${s.id}`,
-              label: `Service: Restart ${s.name}`,
-              group: 'Services',
-              keywords: ['restart', s.id, s.name],
-              action: () => {
-                void import('./modules/services/api').then(({ servicesApi }) =>
-                  servicesApi
-                    .restartService(s.id)
-                    .then(() => {
-                      emit('services:refresh');
-                      showToast('ok', `Restarted ${s.name}`);
-                    })
-                    .catch((err) => showToast('err', String(err))),
-                );
-              },
-            },
-          );
-        } else {
-          items.push({
-            id: `svc-start-${s.id}`,
-            label: `Service: Start ${s.name}`,
-            group: 'Services',
-            keywords: ['start', s.id, s.name],
-            action: () => {
-              void import('./modules/services/api').then(({ servicesApi }) =>
-                servicesApi
-                  .startService(s.id)
-                  .then(() => {
-                    emit('services:refresh');
-                    showToast('ok', `Started ${s.name}`);
-                  })
-                  .catch((err) => showToast('err', String(err))),
-              );
-            },
-          });
-        }
-        return items;
-      });
     const themeCmds: CommandEntry[] = (['system', 'dark', 'light'] as ThemeMode[]).map((mode) => ({
       id: `theme-${mode}`,
       label: `Theme: ${mode[0].toUpperCase() + mode.slice(1)}`,
@@ -533,7 +460,7 @@
           },
         ]
       : [];
-    return [...collectCommands(visibleModules, shellCtx), ...siteCmds, ...svcCmds, ...wailsCmds, ...themeCmds];
+    return [...collectCommands(visibleModules, shellCtx), ...siteCmds, ...wailsCmds, ...themeCmds];
   });
 
   const activeSpec = $derived(visibleModules.find((m) => m.id === activeView) ?? null);
@@ -689,16 +616,11 @@
           if (ver) {
             showToast('info', `Update available: v${ver}`);
           }
-          emit('updater:status', data);
-        }),
-        Events.On('shell:update-progress', (event) => {
-          emit('updater:progress', event.data);
         }),
         Events.On('shell:update-error', (event) => {
           const data = event.data as { message?: string } | string | undefined;
           const msg = typeof data === 'string' ? data : data?.message || 'Update check failed';
           pushLog('updater', 'warn', msg);
-          emit('updater:error', data);
         }),
         Events.On('shell:update-ready', () => {
           showToast('info', 'Update staged — restart dev0 from Settings to apply.');
