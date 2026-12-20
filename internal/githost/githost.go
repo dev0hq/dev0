@@ -55,6 +55,57 @@ type PaginatedProvider interface {
 	ListPRsPage(ctx context.Context, acct store.GitAccount, token string, scope string, page int) ([]PullRequest, error)
 }
 
+// ReviewWriter is optionally implemented by providers supporting interactive PR/MR write actions and CI logs.
+type ReviewWriter interface {
+	Approve(ctx context.Context, acct store.GitAccount, token, repo string, number int, body string) error
+	RequestChanges(ctx context.Context, acct store.GitAccount, token, repo string, number int, body string) error
+	PostComment(ctx context.Context, acct store.GitAccount, token, repo string, number int, body string) error
+	MergePR(ctx context.Context, acct store.GitAccount, token, repo string, number int, method string) error
+	GetCILogs(ctx context.Context, acct store.GitAccount, token, repo string, number int) (string, error)
+}
+
+// ReviewCapabilities describes interactive review actions supported by a Git account's provider.
+type ReviewCapabilities struct {
+	CanApprove        bool   `json:"canApprove"`
+	CanRequestChanges bool   `json:"canRequestChanges"`
+	CanComment        bool   `json:"canComment"`
+	CanMerge          bool   `json:"canMerge"`
+	CanViewCILogs     bool   `json:"canViewCILogs"`
+	Notes             string `json:"notes,omitempty"`
+}
+
+// ScopeError indicates a provider rejected a request due to HTTP 403 or insufficient token scopes.
+type ScopeError struct {
+	Provider      string
+	Action        string
+	StatusCode    int
+	RequiredScope string
+	Message       string
+}
+
+func (e *ScopeError) Error() string {
+	scope := strings.TrimSpace(e.RequiredScope)
+	msg := strings.TrimSpace(e.Message)
+	if msg != "" {
+		msg = " (" + msg + ")"
+	}
+	if scope != "" {
+		return fmt.Sprintf("HTTP %d %s denied for %s: token is missing required scope (%s)%s", e.StatusCode, e.Action, e.Provider, scope, msg)
+	}
+	return fmt.Sprintf("HTTP %d %s denied for %s: insufficient token permissions%s", e.StatusCode, e.Action, e.Provider, msg)
+}
+
+// NewScopeError constructs a sanitized ScopeError with secrets redacted from message.
+func NewScopeError(provider, action string, statusCode int, requiredScope, message string) *ScopeError {
+	return &ScopeError{
+		Provider:      strings.TrimSpace(provider),
+		Action:        strings.TrimSpace(action),
+		StatusCode:    statusCode,
+		RequiredScope: strings.TrimSpace(requiredScope),
+		Message:       store.Redact(strings.TrimSpace(message)),
+	}
+}
+
 const (
 	etagCacheMaxEntries = 64
 	etagCacheMaxBytes   = 32 << 20 // 32 MiB

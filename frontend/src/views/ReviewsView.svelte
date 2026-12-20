@@ -3,6 +3,7 @@
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import Icon from '../components/Icon.svelte';
   import {
+    UiAlertDialog,
     UiButton,
     UiCodeEditor,
     UiDialog,
@@ -20,7 +21,7 @@
   } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
-  import { reviewsApi } from '../modules/reviews/api';
+  import { reviewsApi, type ReviewCapabilities } from '../modules/reviews/api';
   import { copyText } from '../lib/ui';
   import type { DiffFile, GitAccount, PullRequest, Site } from '../lib/types';
 
@@ -49,10 +50,30 @@
   let loadingPRs = $state(false);
   let loadingDiff = $state(false);
   let errMsg = $state('');
+  let okMsg = $state('');
+  let scopeErr = $state<{ accountId: string; provider: string; message: string } | null>(null);
   let formErr = $state('');
   let removeTarget = $state<GitAccount | null>(null);
   let dirtyCheckoutTarget = $state<{ pr: PullRequest; site: Site } | null>(null);
   let checkingOutId = $state('');
+
+  let capabilities = $state.raw<ReviewCapabilities | null>(null);
+  let actionBusy = $state('');
+  let approveDialogOpen = $state(false);
+  let approveBody = $state('');
+  let requestChangesDialogOpen = $state(false);
+  let requestChangesBody = $state('');
+  let requestChangesErr = $state('');
+  let commentDialogOpen = $state(false);
+  let commentBody = $state('');
+  let commentErr = $state('');
+  let mergeDialogOpen = $state(false);
+  let mergeMethod = $state<'merge' | 'squash' | 'rebase'>('merge');
+  let ciLogsDialogOpen = $state(false);
+  let ciLogsTarget = $state.raw<PullRequest | null>(null);
+  let ciLogsText = $state('');
+  let ciLogsLoading = $state(false);
+  let ciLogsErr = $state('');
 
   let searchQuery = $state('');
   let filterAccountId = $state('');
@@ -72,6 +93,18 @@
 
   let prsSeq = 0;
   let diffSeq = 0;
+  let capSeq = 0;
+  let ciLogsSeq = 0;
+
+  const mergeMethodItems: UiSelectItem[] = [
+    { value: 'merge', label: 'Create a merge commit' },
+    { value: 'squash', label: 'Squash and merge' },
+    { value: 'rebase', label: 'Rebase and merge' },
+  ];
+
+  const anyActionDialogOpen = $derived(
+    approveDialogOpen || requestChangesDialogOpen || commentDialogOpen || mergeDialogOpen || ciLogsDialogOpen,
+  );
 
   const scopeTabItems = $derived<UiTabItem[]>([
     { id: 'authored', label: 'Authored', disabled: loadingPRs },
@@ -254,7 +287,14 @@
   });
 
   function prMenuItems(pr: PullRequest): UiMenuItem[] {
-    const items: UiMenuItem[] = [];
+    const items: UiMenuItem[] = [
+      {
+        id: 'ci-logs',
+        label: 'View CI logs',
+        icon: 'terminal',
+        onSelect: () => void openCILogs(pr),
+      },
+    ];
     if (pr.webUrl) {
       items.push({
         id: 'copy-url',
@@ -281,6 +321,56 @@
       });
     }
     return items;
+  }
+
+  function isScopeDeniedMessage(raw: string): boolean {
+    const low = raw.toLowerCase();
+    return (
+      low.includes('http 403') ||
+      low.includes('missing required scope') ||
+      low.includes('insufficient token') ||
+      low.includes('insufficient_scope') ||
+      low.includes('resource not accessible by personal access token')
+    );
+  }
+
+  function scopeHintForProvider(prov: string): string {
+    if (prov.toLowerCase() === 'gitlab') {
+      return 'Rotate this account PAT with the "api" scope to approve, comment, request changes, or merge MRs.';
+    }
+    return 'Rotate this account PAT with classic "repo" scope or fine-grained "Pull requests: Read & write" (plus "Contents: Read & write" to merge and "Actions/Checks: Read" for CI logs).';
+  }
+
+  function recordReviewError(pr: PullRequest | null, err: unknown) {
+    const msg = String(err);
+    okMsg = '';
+    if (isScopeDeniedMessage(msg)) {
+      scopeErr = {
+        accountId: pr?.accountId ?? '',
+        provider: pr?.provider ?? '',
+        message: msg,
+      };
+      errMsg = '';
+      onLog('reviews', 'err', msg);
+      return;
+    }
+    scopeErr = null;
+    errMsg = msg;
+    onLog('reviews', 'err', msg);
+  }
+
+  function openAccountForScopeError() {
+    if (ciLogsDialogOpen) closeCILogs();
+    if (!scopeErr?.accountId) {
+      openAccountsDialog();
+      return;
+    }
+    const acct = accounts.find((a) => a.id === scopeErr?.accountId);
+    if (acct) {
+      startEditAccount(acct);
+    } else {
+      openAccountsDialog();
+    }
   }
 
   function accountMenuItems(a: GitAccount): UiMenuItem[] {
@@ -440,6 +530,18 @@
     }
   }
 
+  async function loadCapabilities(accountId: string) {
+    const seq = ++capSeq;
+    try {
+      const caps = await reviewsApi.getReviewCapabilities(accountId);
+      if (seq !== capSeq) return;
+      capabilities = caps;
+    } catch {
+      if (seq !== capSeq) return;
+      capabilities = null;
+    }
+  }
+
   async function viewDiff(pr: PullRequest) {
     const seq = ++diffSeq;
     selectedPR = pr;
@@ -447,15 +549,19 @@
     diffFilter = '';
     expandedDiffs = {};
     fullPatchDiffs = {};
+    capabilities = null;
     loadingDiff = true;
     errMsg = '';
+    okMsg = '';
+    scopeErr = null;
+    void loadCapabilities(pr.accountId);
     try {
       const next = await reviewsApi.getPullRequestDiff(pr.accountId, pr.repo, pr.number);
       if (seq !== diffSeq) return;
       diffs = next;
     } catch (err) {
       if (seq !== diffSeq) return;
-      errMsg = String(err);
+      recordReviewError(pr, err);
     } finally {
       if (seq === diffSeq) loadingDiff = false;
     }
@@ -463,12 +569,153 @@
 
   function closeDiff() {
     diffSeq++;
+    capSeq++;
     selectedPR = null;
     diffs = [];
+    capabilities = null;
     diffFilter = '';
     expandedDiffs = {};
     fullPatchDiffs = {};
     loadingDiff = false;
+  }
+
+  async function submitApprove() {
+    const pr = selectedPR;
+    if (!pr || actionBusy) return;
+    actionBusy = 'approve';
+    errMsg = '';
+    okMsg = '';
+    scopeErr = null;
+    try {
+      await reviewsApi.approvePR(pr.accountId, pr.repo, pr.number, approveBody.trim());
+      approveDialogOpen = false;
+      approveBody = '';
+      const sep = pr.provider === 'gitlab' ? '!' : '#';
+      okMsg = `Approved ${pr.repo}${sep}${pr.number}.`;
+      onLog('reviews', 'ok', okMsg);
+      await loadPRs(prPage);
+    } catch (err) {
+      approveDialogOpen = false;
+      recordReviewError(pr, err);
+    } finally {
+      actionBusy = '';
+    }
+  }
+
+  async function submitRequestChanges() {
+    const pr = selectedPR;
+    if (!pr || actionBusy) return;
+    const body = requestChangesBody.trim();
+    if (!body) {
+      requestChangesErr = 'Enter a comment describing the requested changes.';
+      return;
+    }
+    requestChangesErr = '';
+    actionBusy = 'request_changes';
+    errMsg = '';
+    okMsg = '';
+    scopeErr = null;
+    try {
+      await reviewsApi.requestChangesPR(pr.accountId, pr.repo, pr.number, body);
+      requestChangesDialogOpen = false;
+      requestChangesBody = '';
+      okMsg =
+        pr.provider === 'gitlab'
+          ? `Posted change-request note on ${pr.repo}!${pr.number}.`
+          : `Requested changes on ${pr.repo}#${pr.number}.`;
+      onLog('reviews', 'ok', okMsg);
+      await loadPRs(prPage);
+    } catch (err) {
+      requestChangesDialogOpen = false;
+      recordReviewError(pr, err);
+    } finally {
+      actionBusy = '';
+    }
+  }
+
+  async function submitComment() {
+    const pr = selectedPR;
+    if (!pr || actionBusy) return;
+    const body = commentBody.trim();
+    if (!body) {
+      commentErr = 'Enter a comment message.';
+      return;
+    }
+    commentErr = '';
+    actionBusy = 'comment';
+    errMsg = '';
+    okMsg = '';
+    scopeErr = null;
+    try {
+      await reviewsApi.postPRComment(pr.accountId, pr.repo, pr.number, body);
+      commentDialogOpen = false;
+      commentBody = '';
+      const sep = pr.provider === 'gitlab' ? '!' : '#';
+      okMsg = `Posted comment on ${pr.repo}${sep}${pr.number}.`;
+      onLog('reviews', 'ok', okMsg);
+    } catch (err) {
+      commentDialogOpen = false;
+      recordReviewError(pr, err);
+    } finally {
+      actionBusy = '';
+    }
+  }
+
+  async function submitMerge() {
+    const pr = selectedPR;
+    if (!pr || actionBusy) return;
+    actionBusy = 'merge';
+    errMsg = '';
+    okMsg = '';
+    scopeErr = null;
+    try {
+      await reviewsApi.mergePR(pr.accountId, pr.repo, pr.number, mergeMethod);
+      mergeDialogOpen = false;
+      const sep = pr.provider === 'gitlab' ? '!' : '#';
+      okMsg = `Merged ${pr.repo}${sep}${pr.number} (${mergeMethod}).`;
+      onLog('reviews', 'ok', okMsg);
+      closeDiff();
+      await loadPRs(prPage);
+    } catch (err) {
+      mergeDialogOpen = false;
+      recordReviewError(pr, err);
+    } finally {
+      actionBusy = '';
+    }
+  }
+
+  async function openCILogs(pr: PullRequest) {
+    ciLogsTarget = pr;
+    ciLogsDialogOpen = true;
+    await fetchCILogs(pr);
+  }
+
+  async function fetchCILogs(pr: PullRequest) {
+    const seq = ++ciLogsSeq;
+    ciLogsLoading = true;
+    ciLogsErr = '';
+    ciLogsText = '';
+    try {
+      const text = await reviewsApi.getPRChecksLogs(pr.accountId, pr.repo, pr.number);
+      if (seq !== ciLogsSeq) return;
+      ciLogsText = text;
+    } catch (err) {
+      if (seq !== ciLogsSeq) return;
+      const msg = String(err);
+      ciLogsErr = msg;
+      if (isScopeDeniedMessage(msg)) {
+        scopeErr = { accountId: pr.accountId, provider: pr.provider, message: msg };
+      }
+      onLog('reviews', 'err', msg);
+    } finally {
+      if (seq === ciLogsSeq) ciLogsLoading = false;
+    }
+  }
+
+  function closeCILogs() {
+    ciLogsSeq++;
+    ciLogsDialogOpen = false;
+    ciLogsLoading = false;
   }
 
   function setAllDiffs(expanded: boolean) {
@@ -537,7 +784,14 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && selectedPR && !removeTarget && !dirtyCheckoutTarget && !accountsDialogOpen) {
+    if (
+      e.key === 'Escape' &&
+      selectedPR &&
+      !removeTarget &&
+      !dirtyCheckoutTarget &&
+      !accountsDialogOpen &&
+      !anyActionDialogOpen
+    ) {
       closeDiff();
     }
   }
@@ -774,6 +1028,71 @@
           />
         </div>
       </div>
+      <div class="review-action-bar" aria-label="Review actions">
+        <UiButton
+          size="sm"
+          icon="check-circle"
+          disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canApprove)}
+          loading={actionBusy === 'approve'}
+          onclick={() => {
+            approveBody = '';
+            approveDialogOpen = true;
+          }}
+        >
+          Approve
+        </UiButton>
+        <UiButton
+          size="sm"
+          icon="alert-triangle"
+          disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canRequestChanges)}
+          loading={actionBusy === 'request_changes'}
+          onclick={() => {
+            requestChangesBody = '';
+            requestChangesErr = '';
+            requestChangesDialogOpen = true;
+          }}
+        >
+          Request changes
+        </UiButton>
+        <UiButton
+          size="sm"
+          icon="send"
+          disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canComment)}
+          loading={actionBusy === 'comment'}
+          onclick={() => {
+            commentBody = '';
+            commentErr = '';
+            commentDialogOpen = true;
+          }}
+        >
+          Comment
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="primary"
+          icon="git-branch"
+          disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canMerge)}
+          loading={actionBusy === 'merge'}
+          onclick={() => {
+            mergeMethod = 'merge';
+            mergeDialogOpen = true;
+          }}
+        >
+          Merge
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="terminal"
+          disabled={capabilities !== null && !capabilities.canViewCILogs}
+          onclick={() => selectedPR && void openCILogs(selectedPR)}
+        >
+          CI logs
+        </UiButton>
+        {#if capabilities?.notes}
+          <span class="cap-note truncate" title={capabilities.notes}>{capabilities.notes}</span>
+        {/if}
+      </div>
       <div class="diff-list">
         {#if loadingDiff}
           <div class="skel-wrap">
@@ -912,6 +1231,27 @@
     {/snippet}
   </UiToolbar>
 
+  {#if scopeErr}
+    <div class="inline-banner err scope-banner" role="alert">
+      <div class="scope-banner-body">
+        <span class="scope-banner-title">Token scope insufficient (HTTP 403)</span>
+        <span class="scope-banner-msg">{scopeErr.message}</span>
+        <span class="scope-banner-hint">{scopeHintForProvider(scopeErr.provider)}</span>
+      </div>
+      <div class="row-gap-sm scope-banner-actions">
+        <UiButton size="sm" icon="key" onclick={openAccountForScopeError}>Update PAT</UiButton>
+        <UiButton size="sm" variant="ghost" onclick={() => (scopeErr = null)}>Dismiss</UiButton>
+      </div>
+    </div>
+  {/if}
+
+  {#if okMsg}
+    <div class="inline-banner ok" role="status">
+      <span class="truncate">{okMsg}</span>
+      <UiButton size="sm" variant="ghost" onclick={() => (okMsg = '')}>Dismiss</UiButton>
+    </div>
+  {/if}
+
   {#if errMsg}
     <div class="inline-banner err" role="alert">
       <span class="truncate">{errMsg}</span>
@@ -1044,7 +1384,9 @@
         <UiFormField
           label="Personal access token"
           forId="reviews-acct-pat"
-          hint={`Required scope: ${provider === 'gitlab' ? 'read_api' : 'Pull requests: read'}.`}
+          hint={provider === 'gitlab'
+            ? 'Read: read_api. Write actions (approve, comment, merge): api.'
+            : 'Read: Pull requests read. Write actions: repo (classic) or Pull requests read & write (+ Contents read & write to merge).'}
           error={formErr || undefined}
         >
           <div class="row-gap-sm">
@@ -1098,6 +1440,196 @@
     if (tgt) void performCheckout(tgt.pr, tgt.site);
   }}
 />
+
+<UiAlertDialog
+  open={approveDialogOpen}
+  title={`Approve ${selectedPR?.repo ?? ''}#${selectedPR?.number ?? ''}?`}
+  description="Submit an approval review for this pull/merge request."
+  dismissible={actionBusy !== 'approve'}
+  onClose={() => (approveDialogOpen = false)}
+>
+  {#snippet body()}
+    <UiFormField label="Optional comment" forId="reviews-approve-body">
+      <textarea
+        id="reviews-approve-body"
+        class="ui-textarea w-full"
+        rows="3"
+        placeholder="Looks good to me"
+        bind:value={approveBody}
+      ></textarea>
+    </UiFormField>
+  {/snippet}
+  {#snippet actions()}
+    <UiButton size="sm" variant="ghost" disabled={actionBusy === 'approve'} onclick={() => (approveDialogOpen = false)}>
+      Cancel
+    </UiButton>
+    <UiButton size="sm" variant="primary" loading={actionBusy === 'approve'} onclick={() => void submitApprove()}>
+      Approve
+    </UiButton>
+  {/snippet}
+</UiAlertDialog>
+
+<UiAlertDialog
+  open={requestChangesDialogOpen}
+  title={`Request changes on ${selectedPR?.repo ?? ''}#${selectedPR?.number ?? ''}`}
+  description={selectedPR?.provider === 'gitlab'
+    ? 'GitLab CE lacks a formal request-changes state. This posts a clearly prefixed MR note.'
+    : 'Submit a formal Request Changes review. A comment is required.'}
+  dismissible={actionBusy !== 'request_changes'}
+  onClose={() => (requestChangesDialogOpen = false)}
+>
+  {#snippet body()}
+    <UiFormField label="Requested changes" forId="reviews-req-changes-body" error={requestChangesErr || undefined}>
+      <textarea
+        id="reviews-req-changes-body"
+        class="ui-textarea w-full"
+        rows="4"
+        placeholder="Describe what needs to be changed before approval…"
+        bind:value={requestChangesBody}
+      ></textarea>
+    </UiFormField>
+  {/snippet}
+  {#snippet actions()}
+    <UiButton
+      size="sm"
+      variant="ghost"
+      disabled={actionBusy === 'request_changes'}
+      onclick={() => (requestChangesDialogOpen = false)}
+    >
+      Cancel
+    </UiButton>
+    <UiButton
+      size="sm"
+      variant="danger"
+      loading={actionBusy === 'request_changes'}
+      onclick={() => void submitRequestChanges()}
+    >
+      Request changes
+    </UiButton>
+  {/snippet}
+</UiAlertDialog>
+
+<UiDialog
+  open={commentDialogOpen}
+  title={`Comment on ${selectedPR?.repo ?? ''}#${selectedPR?.number ?? ''}`}
+  description="Post a conversation comment on this pull/merge request."
+  width="520px"
+  dismissible={actionBusy !== 'comment'}
+  onClose={() => (commentDialogOpen = false)}
+>
+  <form
+    class="stack"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void submitComment();
+    }}
+  >
+    <UiFormField label="Comment" forId="reviews-comment-body" error={commentErr || undefined}>
+      <textarea
+        id="reviews-comment-body"
+        class="ui-textarea w-full"
+        rows="5"
+        placeholder="Write your review comment…"
+        bind:value={commentBody}
+      ></textarea>
+    </UiFormField>
+    <div class="form-actions">
+      <UiButton size="sm" variant="ghost" disabled={actionBusy === 'comment'} onclick={() => (commentDialogOpen = false)}>
+        Cancel
+      </UiButton>
+      <UiButton type="submit" size="sm" variant="primary" loading={actionBusy === 'comment'}>Post comment</UiButton>
+    </div>
+  </form>
+</UiDialog>
+
+<UiAlertDialog
+  open={mergeDialogOpen}
+  title={`Merge ${selectedPR?.repo ?? ''}#${selectedPR?.number ?? ''}?`}
+  description="This action merges the branch on the remote repository and cannot be undone from dev0."
+  dismissible={actionBusy !== 'merge'}
+  onClose={() => (mergeDialogOpen = false)}
+>
+  {#snippet body()}
+    <UiFormField label="Merge strategy">
+      <UiSelect
+        fullWidth
+        ariaLabel="Merge strategy"
+        items={mergeMethodItems}
+        value={mergeMethod}
+        onValueChange={(v) => (mergeMethod = v as 'merge' | 'squash' | 'rebase')}
+      />
+    </UiFormField>
+  {/snippet}
+  {#snippet actions()}
+    <UiButton size="sm" variant="ghost" disabled={actionBusy === 'merge'} onclick={() => (mergeDialogOpen = false)}>
+      Cancel
+    </UiButton>
+    <UiButton size="sm" variant="primary" loading={actionBusy === 'merge'} onclick={() => void submitMerge()}>
+      Confirm merge
+    </UiButton>
+  {/snippet}
+</UiAlertDialog>
+
+<UiDialog
+  open={ciLogsDialogOpen}
+  title={`CI logs · ${ciLogsTarget?.repo ?? ''}#${ciLogsTarget?.number ?? ''}`}
+  description="Bounded preview (up to 1 MiB) of check runs and pipeline job logs."
+  width="860px"
+  onClose={closeCILogs}
+>
+  <div class="stack">
+    <div class="row-between">
+      <span class="acct-count mono">{ciLogsTarget?.headBranch || 'HEAD'}</span>
+      <div class="row-gap-sm">
+        <UiButton
+          size="sm"
+          icon="refresh"
+          loading={ciLogsLoading}
+          disabled={ciLogsLoading || !ciLogsTarget}
+          onclick={() => ciLogsTarget && void fetchCILogs(ciLogsTarget)}
+        >
+          Refresh
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="copy"
+          disabled={!ciLogsText}
+          onclick={() => void safeCopy(ciLogsText, 'Copied CI logs')}
+        >
+          Copy logs
+        </UiButton>
+      </div>
+    </div>
+
+    {#if ciLogsErr}
+      <div class="inline-banner err" role="alert">
+        <span class="ci-err-text">{ciLogsErr}</span>
+        {#if isScopeDeniedMessage(ciLogsErr)}
+          <UiButton size="sm" icon="key" onclick={openAccountForScopeError}>Update PAT</UiButton>
+        {/if}
+      </div>
+    {/if}
+
+    {#if ciLogsLoading}
+      <div class="stack-sm">
+        <div class="skel row-skel"></div>
+        <div class="skel pr-skel"></div>
+      </div>
+    {:else if ciLogsText}
+      <div class="ci-logs-wrap">
+        <UiCodeEditor
+          value={ciLogsText}
+          lang="text"
+          readOnly
+          lineNumbers={false}
+          maxHeight="460px"
+          ariaLabel="CI logs output"
+        />
+      </div>
+    {/if}
+  </div>
+</UiDialog>
 
 <style>
   .filter-bar {
@@ -1319,5 +1851,57 @@
     padding: 8px 14px;
     background: var(--bg-ctx);
     border-top: 1px solid var(--border);
+  }
+  .review-action-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    flex: none;
+  }
+  .cap-note {
+    margin-left: auto;
+    font-size: 0.7857rem;
+    color: var(--muted);
+    max-width: 340px;
+  }
+  .scope-banner {
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .scope-banner-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .scope-banner-title {
+    font-weight: 600;
+    font-size: 0.8571rem;
+  }
+  .scope-banner-msg {
+    font-family: var(--font-mono);
+    font-size: 0.7857rem;
+    overflow-wrap: anywhere;
+  }
+  .scope-banner-hint {
+    font-size: 0.7857rem;
+    color: var(--text-2);
+  }
+  .scope-banner-actions {
+    flex: none;
+  }
+  .ci-err-text {
+    font-size: 0.8571rem;
+    overflow-wrap: anywhere;
+  }
+  .ci-logs-wrap {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-deep);
   }
 </style>
