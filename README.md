@@ -73,14 +73,14 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 
 | Module | What it does |
 | --- | --- |
-| **Services** | Start, stop, restart, and health-probe Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and any custom `services.d/*.json` daemon. |
-| **Sites** | Auto-discovers `.test` projects, shows Git branch/dirty badges, switches PHP versions, scaffolds apps, edits `.env` and `.dev0.json`, manages local TLS certs, watchers, and share tunnels (`cloudflared` / `ngrok`). |
+| **Services** | Start, stop, restart, auto-restart (`dependsOn`), and health-probe Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and custom `services.d/*.json` daemons — plus an opt-in preset gallery (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
+| **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, Nginx/Caddy/Apache TLS vhosts, CodeMirror 6 `.env`/config editor, local Git write ops & worktrees, scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`, etc.), watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel` with Credential Manager auth). |
 | **Logs** | Unified live tail across services and app events, plus a collapsible bottom drawer (``Ctrl+` ``). |
 | **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, SFTP file browser, port-forward tunnels, and reusable deploy snippets. |
-| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with backups, dumps, imports, schema diff, and read-only production guards. |
-| **Redis** | Cursor-based `SCAN` namespace browser, TTL editor, and safe-mode console. |
+| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with CodeMirror 6 SQL editor, multi-result-set tabs, safe `EXPLAIN` query plans, streaming disk export (>5,000 rows), interactive pan/zoom SVG ER diagrams, backups, dumps, imports, schema diff, and read-only production guards. |
+| **Redis** | Cursor-based `SCAN` namespace browser, TTL/CRUD editors, Streams, HyperLogLog, Bitmap, live Pub/Sub (`redis:pubsub`), Sentinel/Cluster modes (`redis.UniversalClient`), and safe-mode console. |
 | **HTTP & Webhooks** | Send API requests, run a local webhook catcher, inspect captured payloads, and replay webhooks against local `.test` targets. |
-| **Reviews** | Read-only GitHub and GitLab PR/MR inbox using PATs from Windows Credential Manager. |
+| **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
 | **Terminal** | Local Windows ConPTY tabs rooted at any project directory. |
 | **Doctor & Mailpit** | Built-in environment diagnostics modal and Mailpit inbox viewer accessible from the titlebar and status bar. |
 
@@ -92,19 +92,19 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `~32 MB` app binary; downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `~36.5 MB` (`amd64`) / `~33.6 MB` (`arm64`) binary; downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | **Least-privilege GUI** | Never runs GUI as Admin | Often needs Admin for hosts/services | Often needs Admin for services/ports | Privileged backend service |
 
-### Measured Footprint (Local Baseline)
+### Measured Footprint (v1.0.0 Local Baseline)
 
 Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM — using **Private Working Set** (`WorkingSetPrivate`, closest to Windows Task Manager) and **Total Working Set** across each app's full process tree:
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size** | `32.2 MB` | Embedded frontend bundle is `~149 kB` gzipped |
+| **`dev0.exe` binary size (`v1.6.0`)** | `36.5 MB` (`amd64`) / `33.6 MB` (`arm64`) | Release portable binaries (`v1.0.0` baseline was `32.2 MB`) |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
@@ -140,22 +140,22 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ## Install
 
-> Requires **Windows 10/11 (x64)** with Microsoft Edge **WebView2 Runtime** (preinstalled on Windows 11; the NSIS installer checks for it on Windows 10 and prompts you to install the Evergreen Runtime if missing).
+> Requires **Windows 10/11 (`x64` or `arm64`)** with Microsoft Edge **WebView2 Runtime** (preinstalled on Windows 11; the NSIS installer checks for it on Windows 10 and prompts you to install the Evergreen Runtime if missing).
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v1.0.0-windows-amd64-installer.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v1.6.0-windows-amd64-installer.exe` (or `dev0-v1.6.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v1.0.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v1.6.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
-3. Run the installer. It adds Start Menu and Desktop shortcuts.
+3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
-> **SmartScreen note:** Releases are currently unsigned. If Windows SmartScreen prompts, click **More info** -> **Run anyway** after verifying the SHA-256 hash.
+> **SmartScreen note:** Binaries are currently not Authenticode-signed (zero paid certs; releases support optional free **Ed25519ph** updater manifest signing via `DEV0_UPDATER_PUBKEY`). If Windows SmartScreen prompts, click **More info** -> **Run anyway** after verifying the SHA-256 hash.
 
 ### Option 2: Portable Executable
 
-Download `dev0-v1.0.0-windows-amd64.exe` from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+Download `dev0-v1.6.0-windows-amd64.exe` (or `dev0-v1.6.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
 
 ### Option 3: Scoop / WinGet
 
@@ -164,7 +164,7 @@ scoop bucket add dev0 https://github.com/dev0hq/scoop-bucket
 scoop install dev0/dev0
 ```
 
-WinGet manifests and automation notes live in [packaging/README.md](packaging/README.md).
+Scoop publishes both `64bit` (`amd64`) and `arm64` manifests. WinGet manifests (`dev0hq.dev0`) and automated CI submission notes live in [packaging/README.md](packaging/README.md).
 
 ### Option 4: Build from Source
 
@@ -296,7 +296,7 @@ Use an existing ID (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) to 
 
 - **Tray & popover:** Live status dot, quick start/stop actions, and a tray-anchored popover (`autoStartTray`, `minimizeToTray`, `startMinimized`).
 - **Windows integration:** Optional launch at startup (`launchAtStartup`), native Windows Toast notifications (`notificationsEnabled`), system-wide hotkey (`globalHotkey`), drag-and-drop file targets, single-instance handoff with encrypted IPC, and optional Windows 11 Mica backdrop (`translucentBackdrop`).
-- **Multi-window & updates:** Independent pop-out windows (`/?window=module`) for **Databases**, **SSH**, **Terminal**, **Logs**, and **Mailpit** with per-window chrome controls, isolated PTY sessions, and window-scoped file drop/context-menu events. Open them from the titlebar pop-out button, right-clicking a rail icon, per-connection/host/tab pop-out buttons (auto-connecting the targeted DB connection or SSH host), or `Ctrl+K` (`Pop out ... window`). Also includes a built-in GitHub Releases updater (`autoCheckUpdates`).
+- **Multi-window & updates:** Independent pop-out windows (`/?window=module`) for all **9 modules** (**Services**, **Sites**, **Logs**, **SSH**, **Databases**, **Redis**, **HTTP**, **Reviews**, **Terminal**) plus **Mailpit**, with per-window chrome controls, isolated PTY sessions, and window-scoped file drop/context-menu events. Open them from the titlebar pop-out button, right-clicking a rail icon, per-connection/host/tab pop-out buttons, or `Ctrl+K` (`Pop out ... window`). Also includes a built-in Wails v3 updater (`autoCheckUpdates`) with optional free **Ed25519ph** manifest signature verification (`DEV0_UPDATER_PUBKEY`, fail-closed).
 - **Profiles & hooks:** Switchable stack presets, encrypted/secret-free profile export/import, and per-lifecycle shell hooks.
 
 See [docs/configuration.md](docs/configuration.md) for the full `config.json` key table.
@@ -337,18 +337,18 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 
 - **Update checks** — anonymous GitHub Releases checks when you click check or enable `autoCheckUpdates` (default: `false`).
 - **Downloads & scaffolding** — official runtime archives (`downloader`) or WordPress archives (`scaffold`) when you install/scaffold them.
-- **Developer integrations** — GitHub/GitLab APIs in **Reviews**, SSH/SFTP/remote DBs, share tunnels (`cloudflared` / `ngrok`), and URLs you send in **HTTP & Webhooks**.
+- **Developer integrations** — GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps APIs in **Reviews**, SSH/SFTP/remote DBs, share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel`), and URLs you send in **HTTP & Webhooks**.
 
 ## Scope & Known Limitations
 
-- Windows 10/11 (x64) is the primary supported platform; macOS/Linux compile stubs exist only to keep packages clean.
-- Release binaries are currently unsigned (SmartScreen prompt until Authenticode signing is enabled).
-- PR/MR Reviews are read-only; no Docker/WSL container orchestration is included.
+- Windows 10/11 (`x64` and `arm64`) is the primary supported platform; macOS/Linux compile stubs exist only to keep packages clean.
+- Release binaries are currently not Authenticode-signed (SmartScreen prompt until code signing is enabled; optional free Ed25519ph signing secures in-app updates).
+- No Docker/WSL container orchestration is included.
 
 ## Tech Stack
 
-- **Backend:** Go `1.26`, Wails `v3.1.0` (desktop RPC, `HandleStream` for `pty:local` / `pty:ssh` / `logs:live`, tray, notifications, updater), `UserExistsError/conpty`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
-- **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `8`, `bits-ui`, `@xterm/xterm`, `@xterm/addon-fit`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
+- **Backend:** Go `1.26`, Wails `v3.1.0` (desktop RPC, `HandleStream` for `pty:local` / `pty:ssh` / `logs:live` / `redis:pubsub`, tray, notifications, updater), `UserExistsError/conpty`, `modernc.org/sqlite`, `pgx/v5`, `go-sql-driver/mysql`, `go-redis/v9`, `pkg/sftp`, `golang.org/x/crypto`, `zalando/go-keyring`
+- **Frontend:** Svelte `5`, TypeScript `5.6`, Vite `8`, `bits-ui`, CodeMirror 6 (`@codemirror/*`), `@xterm/xterm`, `@xterm/addon-fit`, CSS custom property tokens (`frontend/src/styles/tokens.css`)
 
 ## Documentation
 

@@ -102,7 +102,7 @@ Run checks matching every layer touched:
    ```
 3. Cut releases **only** at release boundaries defined in `RELEASING.md` (`## Release Cadence`):
    - **Docs/website:** deployed automatically by `.github/workflows/pages.yml` on merge to `main` — no tag required.
-   - **Software releases:** follow the full checklist in `RELEASING.md` (bump all 5 version files + `CHANGELOG.md` via PR, run `govulncheck` + `npm audit --audit-level=high`, merge, create signed annotated tag `vX.Y.Z`, push tag).
+   - **Software releases:** follow the full checklist in `RELEASING.md` (bump all 5 version files + `CHANGELOG.md` + review/update `README.md` via PR, run `govulncheck` + `npm audit --audit-level=high`, merge, create signed annotated tag `vX.Y.Z`, push tag).
    - **Post-tag verification:** confirm the GitHub Release has `dev0-vX.Y.Z-windows-amd64.exe`, `dev0-vX.Y.Z-windows-amd64-installer.exe`, and `SHA256SUMS.txt`, and confirm `dev0hq/scoop-bucket` `bucket/dev0.json` matches the portable `.exe` SHA-256 (for non-prerelease tags).
    - **Note on `release.yml`:** Windows Chocolatey steps must keep adding NSIS to `$env:GITHUB_PATH`; never remove that step.
 
