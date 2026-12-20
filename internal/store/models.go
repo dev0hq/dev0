@@ -151,6 +151,7 @@ func (d *DB) ensureDBConnRedisColumns() error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	have := make(map[string]bool)
 	for rows.Next() {
 		var cid int
@@ -158,15 +159,14 @@ func (d *DB) ensureDBConnRedisColumns() error {
 		var notNull, pk int
 		var dflt any
 		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		have[strings.ToLower(name)] = true
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return err
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Close(); err != nil {
 		return err
 	}
 	cols := []struct {

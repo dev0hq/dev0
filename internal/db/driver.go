@@ -1036,9 +1036,10 @@ func ExplainQuery(ctx context.Context, handle *sql.DB, engine, sqlStr string) (Q
 			stmt = "EXPLAIN " + stmt
 		}
 	} else {
-		if eng == "sqlite" {
+		switch eng {
+		case "sqlite":
 			format = "sqlite"
-		} else if eng == "postgres" || eng == "mysql" {
+		case "postgres", "mysql":
 			if strings.Contains(strings.ToUpper(stmt), "JSON") {
 				format = "json"
 			}
@@ -1177,7 +1178,7 @@ func extractJSONText(rows [][]any) (string, bool) {
 		if i > 0 {
 			sb.WriteByte('\n')
 		}
-		sb.WriteString(fmt.Sprint(r[0]))
+		fmt.Fprint(&sb, r[0])
 	}
 	raw := strings.TrimSpace(sb.String())
 	if raw == "" || (raw[0] != '{' && raw[0] != '[') {

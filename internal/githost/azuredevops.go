@@ -96,7 +96,7 @@ func (a *azureDevOpsProvider) getCurrentUserID(ctx context.Context, base, accoun
 		return "", fmt.Errorf("parse Azure DevOps connectionData: %w", err)
 	}
 	if parsed.AuthenticatedUser.ID == "" {
-		return "", fmt.Errorf("Azure DevOps connectionData missing authenticatedUser.id")
+		return "", fmt.Errorf("azure devops connectionData missing authenticatedUser.id")
 	}
 	return parsed.AuthenticatedUser.ID, nil
 }
@@ -399,7 +399,7 @@ func (a *azureDevOpsProvider) MergePR(ctx context.Context, acct store.GitAccount
 		return fmt.Errorf("parse Azure DevOps PR detail: %w", err)
 	}
 	if detail.LastMergeSourceCommit.CommitID == "" {
-		return fmt.Errorf("Azure DevOps PR #%d missing lastMergeSourceCommit.commitId", number)
+		return fmt.Errorf("azure devops PR #%d missing lastMergeSourceCommit.commitId", number)
 	}
 	payload := map[string]any{
 		"status": "completed",

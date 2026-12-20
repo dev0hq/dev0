@@ -345,7 +345,7 @@ func fetchComposer(client *http.Client, versionsURL, baseURL, pageURL string) (R
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return ReleaseAsset{}, fmt.Errorf("Composer versions HTTP %d", resp.StatusCode)
+		return ReleaseAsset{}, fmt.Errorf("composer versions HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
 		Stable []struct {
@@ -388,7 +388,7 @@ func fetchComposer(client *http.Client, versionsURL, baseURL, pageURL string) (R
 		}
 		fields := strings.Fields(rawSum)
 		if len(fields) == 0 {
-			return ReleaseAsset{}, fmt.Errorf("Composer SHA-256 checksum missing for %s", ver)
+			return ReleaseAsset{}, fmt.Errorf("composer SHA-256 checksum missing for %s", ver)
 		}
 		parsed, perr := parseSHA256Hex(fields[0])
 		if perr != nil {
@@ -424,7 +424,7 @@ func fetchNode(client *http.Client, indexURL, baseURL, pageURL string) (ReleaseA
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return ReleaseAsset{}, fmt.Errorf("Node.js index HTTP %d", resp.StatusCode)
+		return ReleaseAsset{}, fmt.Errorf("node.js index HTTP %d", resp.StatusCode)
 	}
 	var releases []struct {
 		Version string          `json:"version"`

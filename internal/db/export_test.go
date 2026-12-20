@@ -39,20 +39,24 @@ func seedLargeSQLite(t *testing.T, rowCount int) (*Manager, store.DBConnection, 
 		_ = tx.Rollback()
 		t.Fatalf("prepare: %v", err)
 	}
+	defer func() { _ = stmt.Close() }()
 	for i := 1; i <= rowCount; i++ {
 		note := fmt.Sprintf("row %d ok", i)
-		if i == 1 {
+		switch i {
+		case 1:
 			note = "=SUM(1,2)"
-		} else if i == 2 {
+		case 2:
 			note = "quote's & \"double\"\nline2"
 		}
 		if _, err := stmt.Exec(i, fmt.Sprintf("item-%d", i), note, float64(i)*1.25); err != nil {
-			_ = stmt.Close()
 			_ = tx.Rollback()
 			t.Fatalf("insert %d: %v", i, err)
 		}
 	}
-	_ = stmt.Close()
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("close stmt: %v", err)
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
