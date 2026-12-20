@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+### Added
+
+- **CodeMirror 6 workbench editor:** added local CodeMirror 6 packages (`@codemirror/{commands,lang-json,lang-sql,language,search,state,view}`, `@lezer/highlight`) and `UiCodeEditor.svelte` themed strictly to `tokens.css` variables (zero hex colors, zero hardcoded radii, custom `env`/`conf` modes, `Decoration.line` unified diff highlighting, `Ctrl+F` search panel, `Mod-Enter`/`Mod-S` hooks, clean teardown and loop guard). Wired into `SitesView.svelte` (`.env`, diff, manifest, vhost, hosts), `DatabaseView.svelte` (SQL), `HttpView.svelte` (JSON/body), and `ReviewsView.svelte` (read-only unified diff).
+- **Subdomain aliases, loopback DNS & Caddy/Apache TLS:** added validated `Aliases []string` on `vhosts.Site` with idempotent SQLite migration (`aliases_json`) propagated through `ListSites()`, hosts sync, and leaf certificate SANs; added pure-stdlib non-elevated RFC 1035 UDP loopback DNS responder (`internal/vhosts/dns.go`, default `127.0.0.1:5353`, bounded 512B packets, pointer-loop rejection); added injection-safe Caddyfile (`internal/vhosts/caddy.go`) and Apache `<VirtualHost>` (`internal/vhosts/apache.go`) generators dispatched via `vhosts.SyncVhosts()` and `config.Config` (`webServer`, `dnsEnabled`, `dnsPort`); exposed 5 new `SitesAPI` RPCs and added **Web server & loopback DNS** controls in Settings.
+- **Local Git write ops, 7 scaffolds & `zrok`/`localtunnel` auth:** added `StageFiles`, `UnstageFiles`, `Commit` (`-F -`), `Push`, `Fetch`, `DeleteBranch`, `ListWorktrees`, and `RemoveWorktree` in `internal/gitlocal/gitlocal.go` (preserving `safeGitConfigArgs`, `nonInteractiveEnv`, `--` separators, and main-worktree protection); added 7 offline framework scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`) in `internal/scaffold/scaffold.go` and `QuickAppModal.svelte`; registered `zrok` and `localtunnel` providers in `internal/share/`; exposed 12 new `SitesAPI` RPCs, regenerated Wails bindings, mirrored types in `frontend/src/lib/types.ts`, and mounted `GitWriteControls.svelte` and `TunnelAuthModal.svelte` in `SitesView.svelte`.
+
+### Security
+
+- Stored all tunnel provider auth tokens strictly in `store.SecretStore` (Windows Credential Manager) and passed them exclusively via process environment variables (`TUNNEL_TOKEN`, `NGROK_AUTHTOKEN`, `ZROK_ENABLE_TOKEN`, `LOCALTUNNEL_AUTH_TOKEN`), never CLI argv, config, SQLite, or RPC responses.
+- Preserved existing loopback DNS listener on cross-port bind failures and surfaced `SaveConfig` errors instead of discarding them (`internal/app/mod_sites_vhosts.go`).
+- Guarded `TunnelAuthModal.svelte` `onHasToken` lookups with a monotonic `tokenCheckSeq` counter to prevent stale async overwrites across rapid provider switches.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added
