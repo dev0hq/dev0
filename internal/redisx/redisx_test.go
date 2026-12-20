@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/store"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestValidateCommandBlocksDangerousOps(t *testing.T) {
@@ -46,16 +48,86 @@ func TestOpenValidatesDBIndexAndTLS(t *testing.T) {
 		t.Fatalf("expected valid remote redis client: %v", err)
 	}
 	defer rc.Close()
-	if rc.Options().TLSConfig == nil || rc.Options().TLSConfig.MinVersion != tls.VersionTLS12 {
-		t.Fatalf("expected TLS 1.2+ for non-loopback redis host, got %+v", rc.Options().TLSConfig)
+	standalone, ok := rc.(*redis.Client)
+	if !ok {
+		t.Fatalf("expected *redis.Client for standalone mode, got %T", rc)
+	}
+	if standalone.Options().TLSConfig == nil || standalone.Options().TLSConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("expected TLS 1.2+ for non-loopback redis host, got %+v", standalone.Options().TLSConfig)
 	}
 	rcDisabled, err := c.open(store.DBConnection{Engine: "redis", Host: "redis.example.com", TLSMode: "disable"}, "")
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	defer rcDisabled.Close()
-	if rcDisabled.Options().TLSConfig != nil {
+	if rcDisabled.(*redis.Client).Options().TLSConfig != nil {
 		t.Fatalf("expected nil TLSConfig when TLSMode=disable")
+	}
+	rcSkip, err := c.open(store.DBConnection{Engine: "redis", Host: "redis.example.com", TLSMode: "skip-verify"}, "")
+	if err != nil {
+		t.Fatalf("unexpected err for skip-verify: %v", err)
+	}
+	defer rcSkip.Close()
+	if tlsCfg := rcSkip.(*redis.Client).Options().TLSConfig; tlsCfg == nil || !tlsCfg.InsecureSkipVerify {
+		t.Fatalf("expected InsecureSkipVerify=true for skip-verify, got %+v", tlsCfg)
+	}
+}
+
+func TestOpenSentinelAndClusterModes(t *testing.T) {
+	c := NewClient(nil)
+	defer c.ClosePools()
+
+	// Sentinel requires masterName.
+	if _, err := c.open(store.DBConnection{
+		Engine:        "redis",
+		Mode:          "sentinel",
+		SentinelAddrs: []string{"127.0.0.1:26379"},
+	}, ""); err == nil {
+		t.Fatal("expected error when sentinel mode omits masterName")
+	}
+	sent, err := c.open(store.DBConnection{
+		Engine:        "redis",
+		Mode:          "sentinel",
+		MasterName:    "mymaster",
+		SentinelAddrs: []string{"127.0.0.1:26379", "127.0.0.1:26380"},
+		DatabaseName:  "1",
+		TLSMode:       "disable",
+	}, "secret")
+	if err != nil {
+		t.Fatalf("open sentinel: %v", err)
+	}
+	_ = sent.Close()
+
+	opts, mode, err := buildUniversalOptions(store.DBConnection{
+		Engine:       "redis",
+		Mode:         "cluster",
+		ClusterAddrs: []string{"node1.example.com:6379", "node2.example.com:6379"},
+		DatabaseName: "5",
+	}, "", nil)
+	if err != nil {
+		t.Fatalf("buildUniversalOptions cluster: %v", err)
+	}
+	if mode != "cluster" || opts.DB != 0 {
+		t.Fatalf("expected cluster mode with DB forced to 0, got mode=%s db=%d", mode, opts.DB)
+	}
+	if opts.TLSConfig == nil || opts.TLSConfig.ServerName != "" {
+		t.Fatalf("expected TLS without pinned ServerName for multi-host cluster, got %+v", opts.TLSConfig)
+	}
+	clSingle, err := c.open(store.DBConnection{
+		Engine:       "redis",
+		Mode:         "cluster",
+		ClusterAddrs: []string{"127.0.0.1:7000"},
+		TLSMode:      "disable",
+	}, "")
+	if err != nil {
+		t.Fatalf("open single-seed cluster: %v", err)
+	}
+	defer clSingle.Close()
+	if _, ok := clSingle.(*redis.ClusterClient); !ok {
+		t.Fatalf("expected *redis.ClusterClient for single-seed cluster mode, got %T", clSingle)
+	}
+	if _, err := c.open(store.DBConnection{Engine: "redis", Mode: "invalid"}, ""); err == nil {
+		t.Fatal("expected error for unsupported redis mode")
 	}
 }
 
@@ -75,10 +147,10 @@ func TestRedisPoolReuseEvictAndConfigChange(t *testing.T) {
 	}
 	rel2()
 	if rc1 != rc2 {
-		t.Fatalf("expected pooled *redis.Client reused for identical (connID, configHash)")
+		t.Fatalf("expected pooled redis.UniversalClient reused for identical (connID, configHash)")
 	}
-	if rc1.Options().ConnMaxIdleTime != redisPoolIdleTTL {
-		t.Fatalf("expected ConnMaxIdleTime=%s, got %s", redisPoolIdleTTL, rc1.Options().ConnMaxIdleTime)
+	if rc1.(*redis.Client).Options().ConnMaxIdleTime != redisPoolIdleTTL {
+		t.Fatalf("expected ConnMaxIdleTime=%s, got %s", redisPoolIdleTTL, rc1.(*redis.Client).Options().ConnMaxIdleTime)
 	}
 
 	rc3, rel3, err := c.acquire(conn, "pw2")
@@ -87,7 +159,19 @@ func TestRedisPoolReuseEvictAndConfigChange(t *testing.T) {
 	}
 	rel3()
 	if rc3 == rc1 {
-		t.Fatalf("expected new *redis.Client after password change")
+		t.Fatalf("expected new redis.UniversalClient after password change")
+	}
+
+	clusterConn := conn
+	clusterConn.Mode = "cluster"
+	clusterConn.ClusterAddrs = []string{"127.0.0.1:7000"}
+	rcCluster, relCluster, err := c.acquire(clusterConn, "pw2")
+	if err != nil {
+		t.Fatalf("acquire cluster mode: %v", err)
+	}
+	relCluster()
+	if rcCluster == rc3 {
+		t.Fatalf("expected new pooled client when Mode changes")
 	}
 
 	EvictPool(conn.ID)
@@ -96,8 +180,8 @@ func TestRedisPoolReuseEvictAndConfigChange(t *testing.T) {
 		t.Fatalf("acquire after EvictPool: %v", err)
 	}
 	rel4()
-	if rc4 == rc3 {
-		t.Fatalf("expected new *redis.Client after EvictPool")
+	if rc4 == rcCluster {
+		t.Fatalf("expected new redis.UniversalClient after EvictPool")
 	}
 }
 

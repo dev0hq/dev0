@@ -2,8 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -25,20 +27,24 @@ type SSHHost struct {
 
 // DBConnection represents a saved database or Redis profile.
 type DBConnection struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Engine       string `json:"engine"` // mysql, postgres, sqlite, redis
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	Username     string `json:"username"`
-	DatabaseName string `json:"databaseName"`
-	FilePath     string `json:"filePath"`
-	SecretRef    string `json:"secretRef"`
-	SSHHostID    string `json:"sshHostId"`
-	Env          string `json:"env"` // local, staging, production
-	ReadOnly     bool   `json:"readOnly"`
-	TLSMode      string `json:"tlsMode"` // "", disable, require, verify-ca, verify-full
-	CreatedAt    string `json:"createdAt"`
+	ID            string   `json:"id"`
+	Label         string   `json:"label"`
+	Engine        string   `json:"engine"` // mysql, postgres, sqlite, redis
+	Host          string   `json:"host"`
+	Port          int      `json:"port"`
+	Username      string   `json:"username"`
+	DatabaseName  string   `json:"databaseName"`
+	FilePath      string   `json:"filePath"`
+	SecretRef     string   `json:"secretRef"`
+	SSHHostID     string   `json:"sshHostId"`
+	Env           string   `json:"env"` // local, staging, production
+	ReadOnly      bool     `json:"readOnly"`
+	TLSMode       string   `json:"tlsMode"`                 // "", disable, require, skip-verify, verify-ca, verify-full
+	Mode          string   `json:"mode,omitempty"`          // "", standalone, sentinel, cluster
+	MasterName    string   `json:"masterName,omitempty"`    // Redis Sentinel master name
+	SentinelAddrs []string `json:"sentinelAddrs,omitempty"` // Redis Sentinel host:port seeds
+	ClusterAddrs  []string `json:"clusterAddrs,omitempty"`  // Redis Cluster host:port seeds
+	CreatedAt     string   `json:"createdAt"`
 }
 
 // Snippet represents a reusable SSH or deploy command.
@@ -137,10 +143,88 @@ func (d *DB) DeleteSSHHost(id string) error {
 	return err
 }
 
+func (d *DB) ensureDBConnRedisColumns() error {
+	if d == nil || d.sql == nil {
+		return nil
+	}
+	rows, err := d.sql.Query(`PRAGMA table_info(db_connections)`)
+	if err != nil {
+		return err
+	}
+	have := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		have[strings.ToLower(name)] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	cols := []struct {
+		name string
+		ddl  string
+	}{
+		{"redis_mode", `ALTER TABLE db_connections ADD COLUMN redis_mode TEXT NOT NULL DEFAULT '';`},
+		{"redis_master_name", `ALTER TABLE db_connections ADD COLUMN redis_master_name TEXT NOT NULL DEFAULT '';`},
+		{"sentinel_addrs", `ALTER TABLE db_connections ADD COLUMN sentinel_addrs TEXT NOT NULL DEFAULT '[]';`},
+		{"cluster_addrs", `ALTER TABLE db_connections ADD COLUMN cluster_addrs TEXT NOT NULL DEFAULT '[]';`},
+	}
+	for _, col := range cols {
+		if have[col.name] {
+			continue
+		}
+		if _, err := d.sql.Exec(col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return fmt.Errorf("add db_connections.%s: %w", col.name, err)
+		}
+	}
+	return nil
+}
+
+func marshalAddrList(addrs []string) string {
+	clean := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		if t := strings.TrimSpace(a); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	if len(clean) == 0 {
+		return "[]"
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+func unmarshalAddrList(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" || raw == "null" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // SaveDBConnection inserts or updates a DB/Redis connection profile.
 func (d *DB) SaveDBConnection(c DBConnection) error {
 	if c.ID == "" {
 		return fmt.Errorf("db connection id required")
+	}
+	if err := d.ensureDBConnRedisColumns(); err != nil {
+		return err
 	}
 	if c.Env == "" {
 		c.Env = "local"
@@ -152,25 +236,32 @@ func (d *DB) SaveDBConnection(c DBConnection) error {
 	if c.ReadOnly {
 		ro = 1
 	}
+	sentinels := marshalAddrList(c.SentinelAddrs)
+	clusters := marshalAddrList(c.ClusterAddrs)
 	_, err := d.sql.Exec(`
-		INSERT INTO db_connections (id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO db_connections (id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			label=excluded.label, engine=excluded.engine, host=excluded.host, port=excluded.port,
 			username=excluded.username, database_name=excluded.database_name, file_path=excluded.file_path,
 			secret_ref=excluded.secret_ref, ssh_host_id=excluded.ssh_host_id, env=excluded.env, read_only=excluded.read_only,
-			tls_mode=excluded.tls_mode`,
-		c.ID, c.Label, c.Engine, c.Host, c.Port, c.Username, c.DatabaseName, c.FilePath, c.SecretRef, c.SSHHostID, c.Env, ro, c.TLSMode, c.CreatedAt,
+			tls_mode=excluded.tls_mode, redis_mode=excluded.redis_mode, redis_master_name=excluded.redis_master_name,
+			sentinel_addrs=excluded.sentinel_addrs, cluster_addrs=excluded.cluster_addrs`,
+		c.ID, c.Label, c.Engine, c.Host, c.Port, c.Username, c.DatabaseName, c.FilePath, c.SecretRef, c.SSHHostID, c.Env, ro, c.TLSMode, strings.TrimSpace(c.Mode), strings.TrimSpace(c.MasterName), sentinels, clusters, c.CreatedAt,
 	)
 	return err
 }
 
 // GetDBConnection returns one saved DB/Redis connection profile by ID.
 func (d *DB) GetDBConnection(id string) (DBConnection, bool, error) {
+	if err := d.ensureDBConnRedisColumns(); err != nil {
+		return DBConnection{}, false, err
+	}
 	var c DBConnection
 	var ro int
-	err := d.sql.QueryRow(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, created_at FROM db_connections WHERE id = ?`, id).
-		Scan(&c.ID, &c.Label, &c.Engine, &c.Host, &c.Port, &c.Username, &c.DatabaseName, &c.FilePath, &c.SecretRef, &c.SSHHostID, &c.Env, &ro, &c.TLSMode, &c.CreatedAt)
+	var sentinels, clusters string
+	err := d.sql.QueryRow(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at FROM db_connections WHERE id = ?`, id).
+		Scan(&c.ID, &c.Label, &c.Engine, &c.Host, &c.Port, &c.Username, &c.DatabaseName, &c.FilePath, &c.SecretRef, &c.SSHHostID, &c.Env, &ro, &c.TLSMode, &c.Mode, &c.MasterName, &sentinels, &clusters, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DBConnection{}, false, nil
 	}
@@ -178,12 +269,17 @@ func (d *DB) GetDBConnection(id string) (DBConnection, bool, error) {
 		return DBConnection{}, false, err
 	}
 	c.ReadOnly = ro == 1
+	c.SentinelAddrs = unmarshalAddrList(sentinels)
+	c.ClusterAddrs = unmarshalAddrList(clusters)
 	return c, true, nil
 }
 
 // ListDBConnections returns all saved DB/Redis connection profiles.
 func (d *DB) ListDBConnections() ([]DBConnection, error) {
-	rows, err := d.sql.Query(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, created_at FROM db_connections ORDER BY env, engine, label`)
+	if err := d.ensureDBConnRedisColumns(); err != nil {
+		return nil, err
+	}
+	rows, err := d.sql.Query(`SELECT id, label, engine, host, port, username, database_name, file_path, secret_ref, ssh_host_id, env, read_only, tls_mode, redis_mode, redis_master_name, sentinel_addrs, cluster_addrs, created_at FROM db_connections ORDER BY env, engine, label`)
 	if err != nil {
 		return nil, err
 	}
@@ -192,10 +288,13 @@ func (d *DB) ListDBConnections() ([]DBConnection, error) {
 	for rows.Next() {
 		var c DBConnection
 		var ro int
-		if err := rows.Scan(&c.ID, &c.Label, &c.Engine, &c.Host, &c.Port, &c.Username, &c.DatabaseName, &c.FilePath, &c.SecretRef, &c.SSHHostID, &c.Env, &ro, &c.TLSMode, &c.CreatedAt); err != nil {
+		var sentinels, clusters string
+		if err := rows.Scan(&c.ID, &c.Label, &c.Engine, &c.Host, &c.Port, &c.Username, &c.DatabaseName, &c.FilePath, &c.SecretRef, &c.SSHHostID, &c.Env, &ro, &c.TLSMode, &c.Mode, &c.MasterName, &sentinels, &clusters, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		c.ReadOnly = ro == 1
+		c.SentinelAddrs = unmarshalAddrList(sentinels)
+		c.ClusterAddrs = unmarshalAddrList(clusters)
 		out = append(out, c)
 	}
 	return out, rows.Err()

@@ -76,20 +76,25 @@ type SlowLogEntry struct {
 	Args       []string `json:"args"`
 }
 
-func resolveRedisTLS(conn store.DBConnection, host string) *tls.Config {
+func resolveRedisTLS(conn store.DBConnection, host string, multiHost bool) *tls.Config {
 	mode := strings.ToLower(strings.TrimSpace(conn.TLSMode))
 	if mode == "disable" {
 		return nil
 	}
-	if mode == "" && (conn.SSHHostID != "" || isLoopbackHost(host)) {
+	if mode == "" && !multiHost && (conn.SSHHostID != "" || isLoopbackHost(host)) {
+		return nil
+	}
+	if mode == "" && multiHost && conn.SSHHostID != "" {
 		return nil
 	}
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		ServerName: host,
+	}
+	if !multiHost {
+		cfg.ServerName = host
 	}
 	switch mode {
-	case "require":
+	case "require", "skip-verify":
 		cfg.InsecureSkipVerify = true
 	case "verify-ca":
 		// Verify CA chain without requiring SAN/hostname match.
@@ -111,6 +116,121 @@ func resolveRedisTLS(conn store.DBConnection, host string) *tls.Config {
 	return cfg
 }
 
+func normalizeRedisMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "standalone":
+		return "standalone"
+	case "sentinel":
+		return "sentinel"
+	case "cluster":
+		return "cluster"
+	default:
+		return strings.ToLower(strings.TrimSpace(mode))
+	}
+}
+
+func normalizeAddrList(addrs []string) []string {
+	out := make([]string, 0, len(addrs))
+	seen := make(map[string]bool, len(addrs))
+	for _, raw := range addrs {
+		a := strings.TrimSpace(raw)
+		if a == "" || seen[a] {
+			continue
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	return out
+}
+
+func splitHostOrRaw(addr string) string {
+	if h, _, err := net.SplitHostPort(addr); err == nil && h != "" {
+		return h
+	}
+	return strings.Trim(addr, "[]")
+}
+
+func buildUniversalOptions(conn store.DBConnection, password string, dial DialFunc) (*redis.UniversalOptions, string, error) {
+	mode := normalizeRedisMode(conn.Mode)
+	port := conn.Port
+	if port <= 0 {
+		port = 6379
+	}
+	host := strings.TrimSpace(conn.Host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+
+	var (
+		addrs      []string
+		masterName string
+		dbIndex    int
+	)
+	if rawDB := strings.TrimSpace(conn.DatabaseName); rawDB != "" {
+		parsed, err := strconv.Atoi(rawDB)
+		if err != nil || parsed < 0 {
+			return nil, "", fmt.Errorf("invalid Redis database index %q (must be a non-negative integer)", conn.DatabaseName)
+		}
+		dbIndex = parsed
+	}
+
+	switch mode {
+	case "standalone":
+		addrs = []string{net.JoinHostPort(host, strconv.Itoa(port))}
+	case "sentinel":
+		masterName = strings.TrimSpace(conn.MasterName)
+		if masterName == "" {
+			return nil, "", fmt.Errorf("redis sentinel mode requires masterName")
+		}
+		addrs = normalizeAddrList(conn.SentinelAddrs)
+		if len(addrs) == 0 && conn.Host != "" {
+			addrs = []string{net.JoinHostPort(host, strconv.Itoa(port))}
+		}
+		if len(addrs) == 0 {
+			return nil, "", fmt.Errorf("redis sentinel mode requires at least one sentinel address")
+		}
+	case "cluster":
+		addrs = normalizeAddrList(conn.ClusterAddrs)
+		if len(addrs) == 0 && conn.Host != "" {
+			addrs = []string{net.JoinHostPort(host, strconv.Itoa(port))}
+		}
+		if len(addrs) == 0 {
+			return nil, "", fmt.Errorf("redis cluster mode requires at least one cluster address")
+		}
+		// ClusterClient does not support SELECT <db>; always use logical DB 0.
+		dbIndex = 0
+	default:
+		return nil, "", fmt.Errorf("unsupported Redis mode %q (expected standalone, sentinel, or cluster)", conn.Mode)
+	}
+
+	primaryHost := splitHostOrRaw(addrs[0])
+	multiHost := len(addrs) > 1
+	opts := &redis.UniversalOptions{
+		Addrs:           addrs,
+		MasterName:      masterName,
+		Username:        strings.TrimSpace(conn.Username),
+		Password:        password,
+		DB:              dbIndex,
+		PoolSize:        2,
+		ConnMaxIdleTime: redisPoolIdleTTL,
+		DialTimeout:     6 * time.Second,
+		ReadTimeout:     6 * time.Second,
+		WriteTimeout:    6 * time.Second,
+		TLSConfig:       resolveRedisTLS(conn, primaryHost, multiHost),
+	}
+	if mode == "sentinel" {
+		opts.SentinelUsername = strings.TrimSpace(conn.Username)
+		opts.SentinelPassword = password
+	}
+	if conn.SSHHostID != "" && dial != nil {
+		sshHostID := conn.SSHHostID
+		opts.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dial(ctx, sshHostID, network, addr)
+		}
+	}
+	return opts, mode, nil
+}
+
 type redisPoolKey struct {
 	client *Client
 	connID string
@@ -118,7 +238,7 @@ type redisPoolKey struct {
 
 type redisPoolEntry struct {
 	configHash string
-	rc         *redis.Client
+	rc         redis.UniversalClient
 	lastUsed   time.Time
 }
 
@@ -132,6 +252,14 @@ func hashRedisConfig(conn store.DBConnection, password string) string {
 	h := sha256.New()
 	writeField := func(s string) {
 		fmt.Fprintf(h, "%d:%s|", len(s), s)
+	}
+	writeField(normalizeRedisMode(conn.Mode))
+	writeField(strings.TrimSpace(conn.MasterName))
+	for _, a := range normalizeAddrList(conn.SentinelAddrs) {
+		writeField("s:" + a)
+	}
+	for _, a := range normalizeAddrList(conn.ClusterAddrs) {
+		writeField("c:" + a)
 	}
 	writeField(conn.Host)
 	writeField(strconv.Itoa(conn.Port))
@@ -153,7 +281,7 @@ func armRedisPoolReaperLocked() {
 
 func reapIdleRedisPools() {
 	now := time.Now()
-	var stale []*redis.Client
+	var stale []redis.UniversalClient
 	redisPoolMu.Lock()
 	redisReaperArmed = false
 	for k, e := range redisPools {
@@ -169,12 +297,12 @@ func reapIdleRedisPools() {
 	}
 }
 
-// EvictPool closes and removes any pooled *redis.Client cached for connID.
+// EvictPool closes and removes any pooled redis.UniversalClient cached for connID.
 func EvictPool(connID string) {
 	if connID == "" {
 		return
 	}
-	var closed []*redis.Client
+	var closed []redis.UniversalClient
 	redisPoolMu.Lock()
 	for k, e := range redisPools {
 		if k.connID == connID {
@@ -188,9 +316,9 @@ func EvictPool(connID string) {
 	}
 }
 
-// ClosePools closes and removes every pooled *redis.Client across all clients.
+// ClosePools closes and removes every pooled redis.UniversalClient across all clients.
 func ClosePools() {
-	var closed []*redis.Client
+	var closed []redis.UniversalClient
 	redisPoolMu.Lock()
 	for k, e := range redisPools {
 		closed = append(closed, e.rc)
@@ -202,9 +330,9 @@ func ClosePools() {
 	}
 }
 
-// ClosePools closes all pooled *redis.Client handles created by this Client.
+// ClosePools closes all pooled redis.UniversalClient handles created by this Client.
 func (c *Client) ClosePools() {
-	var closed []*redis.Client
+	var closed []redis.UniversalClient
 	redisPoolMu.Lock()
 	for k, e := range redisPools {
 		if k.client == c {
@@ -218,7 +346,7 @@ func (c *Client) ClosePools() {
 	}
 }
 
-func (c *Client) acquire(conn store.DBConnection, password string) (*redis.Client, func(), error) {
+func (c *Client) acquire(conn store.DBConnection, password string) (redis.UniversalClient, func(), error) {
 	if conn.ID == "" {
 		rc, err := c.open(conn, password)
 		if err != nil {
@@ -252,7 +380,7 @@ func (c *Client) acquire(conn store.DBConnection, password string) (*redis.Clien
 		return nil, nil, err
 	}
 
-	var evicted []*redis.Client
+	var evicted []redis.UniversalClient
 	redisPoolMu.Lock()
 	if winner, ok := redisPools[key]; ok && winner.configHash == cfgHash {
 		winner.lastUsed = time.Now()
@@ -292,47 +420,21 @@ func (c *Client) acquire(conn store.DBConnection, password string) (*redis.Clien
 	redisPoolMu.Unlock()
 
 	for _, rc := range evicted {
-		go func(old *redis.Client) { _ = old.Close() }(rc)
+		go func(old redis.UniversalClient) { _ = old.Close() }(rc)
 	}
 	return fresh, func() {}, nil
 }
 
-func (c *Client) open(conn store.DBConnection, password string) (*redis.Client, error) {
-	port := conn.Port
-	if port <= 0 {
-		port = 6379
+func (c *Client) open(conn store.DBConnection, password string) (redis.UniversalClient, error) {
+	opts, mode, err := buildUniversalOptions(conn, password, c.dial)
+	if err != nil {
+		return nil, err
 	}
-	host := conn.Host
-	if host == "" {
-		host = "127.0.0.1"
+	if mode == "cluster" && len(opts.Addrs) == 1 {
+		// NewUniversalClient treats a 1-address list without MasterName as standalone.
+		return redis.NewClusterClient(opts.Cluster()), nil
 	}
-	dbIndex := 0
-	if rawDB := strings.TrimSpace(conn.DatabaseName); rawDB != "" {
-		parsed, err := strconv.Atoi(rawDB)
-		if err != nil || parsed < 0 {
-			return nil, fmt.Errorf("invalid Redis database index %q (must be a non-negative integer)", conn.DatabaseName)
-		}
-		dbIndex = parsed
-	}
-	opts := &redis.Options{
-		Addr:            net.JoinHostPort(host, strconv.Itoa(port)),
-		Username:        strings.TrimSpace(conn.Username),
-		Password:        password,
-		DB:              dbIndex,
-		PoolSize:        2,
-		ConnMaxIdleTime: redisPoolIdleTTL,
-		DialTimeout:     6 * time.Second,
-		ReadTimeout:     6 * time.Second,
-		WriteTimeout:    6 * time.Second,
-		TLSConfig:       resolveRedisTLS(conn, host),
-	}
-	if conn.SSHHostID != "" && c.dial != nil {
-		sshHostID := conn.SSHHostID
-		opts.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return c.dial(ctx, sshHostID, network, addr)
-		}
-	}
-	return redis.NewClient(opts), nil
+	return redis.NewUniversalClient(opts), nil
 }
 
 var safeModeBlockedCommands = map[string]bool{
@@ -717,6 +819,13 @@ func (c *Client) GetKey(conn store.DBConnection, password, key string) (KeyDetai
 			return KeyDetail{}, err
 		}
 		val = formatRedisJSON(z, "")
+	case "stream":
+		msgs, err := rc.XRangeN(ctx, key, "-", "+", 50).Result()
+		if err != nil {
+			return KeyDetail{}, err
+		}
+		entries := convertXMessages(msgs)
+		val = formatRedisJSON(entries, "")
 	default:
 		val = fmt.Sprintf("(%s)", typ)
 	}
