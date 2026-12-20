@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
-	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
@@ -177,13 +176,12 @@ func (a *App) runCLISiteTask(args []string) (any, error) {
 	}, err
 }
 
-const maxCLIConfigBytes = 4 << 20 // 4 MiB
-
 // CLIConfigValidationReport describes the outcome of `--cli config validate`.
 type CLIConfigValidationReport struct {
 	Valid         bool   `json:"valid"`
 	Path          string `json:"path"`
 	SchemaVersion int    `json:"schemaVersion"`
+	NeedsMigrate  bool   `json:"needsMigrate,omitempty"`
 	Error         string `json:"error,omitempty"`
 }
 
@@ -202,62 +200,14 @@ func (a *App) runCLIConfig(args []string) (any, error) {
 }
 
 func (a *App) validateCLIConfig() (CLIConfigValidationReport, error) {
-	cfgPath := a.paths.ConfigFile
-	report := CLIConfigValidationReport{
-		Valid: false,
-		Path:  cfgPath,
-	}
-	raw, err := fsutil.ReadFileCapped(cfgPath, maxCLIConfigBytes)
-	if err != nil {
-		report.Error = fmt.Sprintf("read config: %v", err)
-		return report, fmt.Errorf("read config %s: %w", cfgPath, err)
-	}
-	var probe map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &probe); err != nil {
-		report.Error = fmt.Sprintf("parse config json: %v", err)
-		return report, fmt.Errorf("parse config %s: %w", cfgPath, err)
-	}
-	if probe == nil {
-		err := fmt.Errorf("config %s must be a JSON object", cfgPath)
-		report.Error = err.Error()
-		return report, err
-	}
-	schemaVersion := 1
-	if svRaw, ok := probe["schemaVersion"]; ok {
-		if err := json.Unmarshal(svRaw, &schemaVersion); err != nil {
-			report.Error = fmt.Sprintf("invalid schemaVersion: %v", err)
-			return report, fmt.Errorf("invalid schemaVersion in %s: %w", cfgPath, err)
-		}
-		if schemaVersion < 1 || schemaVersion > 2 {
-			report.SchemaVersion = schemaVersion
-			err := fmt.Errorf("unsupported schemaVersion %d (supported: 1 or 2)", schemaVersion)
-			report.Error = err.Error()
-			return report, err
-		}
-	}
-	report.SchemaVersion = schemaVersion
-	if schemaVersion == 1 {
-		var rawCfg config.Config
-		if err := json.Unmarshal(raw, &rawCfg); err != nil {
-			report.Error = fmt.Sprintf("parse config: %v", err)
-			return report, fmt.Errorf("parse config %s: %w", cfgPath, err)
-		}
-		if err := config.Validate(rawCfg); err != nil {
-			report.Error = err.Error()
-			return report, err
-		}
-	}
-	loaded, err := config.Load(a.paths)
-	if err != nil {
-		report.Error = err.Error()
-		return report, err
-	}
-	if err := config.Validate(loaded); err != nil {
-		report.Error = err.Error()
-		return report, err
-	}
-	report.Valid = true
-	return report, nil
+	vr, err := config.ValidateFile(a.paths)
+	return CLIConfigValidationReport{
+		Valid:         vr.Valid,
+		Path:          vr.Path,
+		SchemaVersion: vr.SchemaVersion,
+		NeedsMigrate:  vr.NeedsMigrate,
+		Error:         vr.Error,
+	}, err
 }
 
 // CreateDiagnosticBundle writes a secret-redacted .zip containing doctor, redacted config, services, and recent logs.

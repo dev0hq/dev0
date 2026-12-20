@@ -9,6 +9,7 @@ import { Create as $Create } from "@wailsio/runtime";
  * Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
  */
 export class Config {
+    "schemaVersion"?: number;
     "theme": ThemeMode;
     "accentOverride"?: string;
     "density": Density;
@@ -126,46 +127,46 @@ export class Config {
      * Creates a new Config instance from a string or object.
      */
     static createFrom($$source: any = {}): Config {
-        const $$createField4_0 = $$createType0;
-        const $$createField18_0 = $$createType2;
-        const $$createField19_0 = $$createType4;
-        const $$createField31_0 = $$createType0;
+        const $$createField5_0 = $$createType0;
+        const $$createField19_0 = $$createType2;
+        const $$createField20_0 = $$createType4;
         const $$createField32_0 = $$createType0;
-        const $$createField33_0 = $$createType5;
+        const $$createField33_0 = $$createType0;
         const $$createField34_0 = $$createType5;
-        const $$createField35_0 = $$createType6;
-        const $$createField36_0 = $$createType5;
+        const $$createField35_0 = $$createType5;
+        const $$createField36_0 = $$createType6;
         const $$createField37_0 = $$createType5;
+        const $$createField38_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
-            $$parsedSource["wwwRoots"] = $$createField4_0($$parsedSource["wwwRoots"]);
+            $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
         }
         if ("customEditors" in $$parsedSource) {
-            $$parsedSource["customEditors"] = $$createField18_0($$parsedSource["customEditors"]);
+            $$parsedSource["customEditors"] = $$createField19_0($$parsedSource["customEditors"]);
         }
         if ("profiles" in $$parsedSource) {
-            $$parsedSource["profiles"] = $$createField19_0($$parsedSource["profiles"]);
+            $$parsedSource["profiles"] = $$createField20_0($$parsedSource["profiles"]);
         }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField31_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField32_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField32_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField33_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField33_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField34_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField34_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField35_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField35_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField36_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField36_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField37_0($$parsedSource["serviceBinaries"]);
         }
         if ("siteNodeVersions" in $$parsedSource) {
-            $$parsedSource["siteNodeVersions"] = $$createField37_0($$parsedSource["siteNodeVersions"]);
+            $$parsedSource["siteNodeVersions"] = $$createField38_0($$parsedSource["siteNodeVersions"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
