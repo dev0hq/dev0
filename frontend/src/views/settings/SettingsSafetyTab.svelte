@@ -188,6 +188,22 @@
   <div class="section-head">
     <h2 class="section-title">Logs & Local MCP Bridge</h2>
   </div>
+  <div class="check-list">
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Enable opt-in local read-first MCP bridge</span>
+        <span class="check-row-desc">
+          Allows <code>dev0.exe --mcp</code> over stdio. Disabled by default; exposes strictly read-only, Safe-Mode-enforced
+          tools with zero telemetry.
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={Boolean(draft.mcpEnabled)}
+        onchange={(e) => patch({ mcpEnabled: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+  </div>
   <div class="section-body form-stack">
     <div class="form-grid-2">
       <UiFormField label="Log rotate max size (MB)" forId="settings-log-max-mb">
@@ -219,17 +235,6 @@
         />
       </UiFormField>
     </div>
-    <label class="check-row">
-      <input
-        type="checkbox"
-        checked={Boolean(draft.mcpEnabled)}
-        onchange={(e) => patch({ mcpEnabled: (e.currentTarget as HTMLInputElement).checked })}
-      />
-      <span>Enable opt-in local read-first MCP bridge (<code>dev0.exe --mcp</code>)</span>
-    </label>
-    <p class="form-hint">
-      Disabled by default. Exposes strictly read-only, Safe-Mode-enforced tools over stdio with zero telemetry.
-    </p>
   </div>
 </section>
 
