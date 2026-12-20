@@ -36,7 +36,7 @@
 
   let { sites, onLog, onSitesChanged }: Props = $props();
   let accounts = $state.raw<GitAccount[]>([]);
-  let providers = $state.raw<string[]>(['github', 'gitlab']);
+  let providers = $state.raw<string[]>(['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo', 'azuredevops']);
   let prs = $state.raw<PullRequest[]>([]);
   let prPage = $state(1);
   let diffs = $state.raw<DiffFile[]>([]);
@@ -128,10 +128,77 @@
     ...accounts.map((a) => ({ value: a.id, label: a.label })),
   ]);
 
+  function providerLabel(p: string): string {
+    switch (p.toLowerCase()) {
+      case 'github':
+        return 'GitHub';
+      case 'gitlab':
+        return 'GitLab (or self-hosted)';
+      case 'bitbucket':
+        return 'Bitbucket Cloud';
+      case 'gitea':
+        return 'Gitea';
+      case 'forgejo':
+        return 'Forgejo';
+      case 'azuredevops':
+        return 'Azure DevOps';
+      default:
+        return p;
+    }
+  }
+
+  function defaultBaseUrlForProvider(p: string): string {
+    switch (p.toLowerCase()) {
+      case 'github':
+        return 'https://api.github.com';
+      case 'gitlab':
+        return 'https://gitlab.com';
+      case 'bitbucket':
+        return 'https://api.bitbucket.org/2.0';
+      case 'azuredevops':
+        return 'https://dev.azure.com/';
+      default:
+        return '';
+    }
+  }
+
+  function baseUrlPlaceholderForProvider(p: string): string {
+    switch (p.toLowerCase()) {
+      case 'gitlab':
+        return 'https://gitlab.com';
+      case 'bitbucket':
+        return 'https://api.bitbucket.org/2.0';
+      case 'gitea':
+        return 'https://gitea.example.com';
+      case 'forgejo':
+        return 'https://forgejo.example.com';
+      case 'azuredevops':
+        return 'https://dev.azure.com/your-org';
+      default:
+        return 'https://api.github.com';
+    }
+  }
+
+  function patPlaceholderForProvider(p: string): string {
+    switch (p.toLowerCase()) {
+      case 'gitlab':
+        return 'read_api (or api for writes)';
+      case 'bitbucket':
+        return 'pullrequest:read (or :write)';
+      case 'gitea':
+      case 'forgejo':
+        return 'read:repository (or write:repository)';
+      case 'azuredevops':
+        return 'Code: Read (or Read & write)';
+      default:
+        return 'Pull requests: read';
+    }
+  }
+
   const providerSelectItems = $derived<UiSelectItem[]>(
     providers.map((p) => ({
       value: p,
-      label: p === 'github' ? 'GitHub' : p === 'gitlab' ? 'GitLab (or self-hosted)' : p,
+      label: providerLabel(p),
     })),
   );
 
@@ -335,10 +402,19 @@
   }
 
   function scopeHintForProvider(prov: string): string {
-    if (prov.toLowerCase() === 'gitlab') {
-      return 'Rotate this account PAT with the "api" scope to approve, comment, request changes, or merge MRs.';
+    switch (prov.toLowerCase()) {
+      case 'gitlab':
+        return 'Rotate this account PAT with the "api" scope to approve, comment, request changes, or merge MRs.';
+      case 'bitbucket':
+        return 'Rotate this account token with "pullrequest:write" to approve, comment, request changes, or merge PRs.';
+      case 'gitea':
+      case 'forgejo':
+        return 'Rotate this account token with "write:repository" and "write:issue" scopes for review write actions.';
+      case 'azuredevops':
+        return 'Rotate this account PAT with "Code (Read & write)" and "Pull Request Threads (Read & write)" scopes.';
+      default:
+        return 'Rotate this account PAT with classic "repo" scope or fine-grained "Pull requests: Read & write" (plus "Contents: Read & write" to merge and "Actions/Checks: Read" for CI logs).';
     }
-    return 'Rotate this account PAT with classic "repo" scope or fine-grained "Pull requests: Read & write" (plus "Contents: Read & write" to merge and "Actions/Checks: Read" for CI logs).';
   }
 
   function recordReviewError(pr: PullRequest | null, err: unknown) {
@@ -409,7 +485,7 @@
 
   function startEditAccount(a: GitAccount) {
     editingAcctId = a.id;
-    provider = a.provider === 'gitlab' ? 'gitlab' : 'github';
+    provider = a.provider || 'github';
     label = a.label;
     baseUrl = a.baseUrl;
     pat = '';
@@ -888,7 +964,7 @@
           icon="reviews"
           title={accounts.length === 0 ? 'No accounts connected' : 'No open pull requests'}
           description={accounts.length === 0
-            ? 'Connect a GitHub or GitLab personal access token to load open pull and merge requests.'
+            ? 'Connect a GitHub, GitLab, Bitbucket, Gitea, Forgejo, or Azure DevOps token to load open pull and merge requests.'
             : 'Nothing open for this scope right now.'}
         >
           {#snippet action()}
@@ -1284,7 +1360,7 @@
     formErr = '';
   }}
   title="Accounts"
-  description="GitHub and GitLab personal access tokens stored in Windows Credential Manager."
+  description="Personal access tokens stored strictly in Windows Credential Manager."
   width="560px"
 >
   <div class="stack">
@@ -1358,7 +1434,7 @@
               onValueChange={(next) => {
                 provider = next;
                 if (!editingAcctId) {
-                  baseUrl = provider === 'gitlab' ? 'https://gitlab.com' : 'https://api.github.com';
+                  baseUrl = defaultBaseUrlForProvider(provider);
                 }
               }}
             />
@@ -1377,16 +1453,14 @@
           <input
             id="reviews-acct-url"
             class="ui-input mono w-full"
-            placeholder="https://api.github.com"
+            placeholder={baseUrlPlaceholderForProvider(provider)}
             bind:value={baseUrl}
           />
         </UiFormField>
         <UiFormField
           label="Personal access token"
           forId="reviews-acct-pat"
-          hint={provider === 'gitlab'
-            ? 'Read: read_api. Write actions (approve, comment, merge): api.'
-            : 'Read: Pull requests read. Write actions: repo (classic) or Pull requests read & write (+ Contents read & write to merge).'}
+          hint={scopeHintForProvider(provider)}
           error={formErr || undefined}
         >
           <div class="row-gap-sm">
@@ -1395,11 +1469,7 @@
               class="ui-input mono flex-1"
               type={showPAT ? 'text' : 'password'}
               autocomplete="new-password"
-              placeholder={editingAcctId
-                ? 'Leave blank to keep current PAT'
-                : provider === 'gitlab'
-                  ? 'read_api'
-                  : 'Pull requests: read'}
+              placeholder={editingAcctId ? 'Leave blank to keep current PAT' : patPlaceholderForProvider(provider)}
               bind:value={pat}
             />
             <UiButton size="sm" onclick={() => (showPAT = !showPAT)}>
@@ -1455,8 +1525,7 @@
         class="ui-textarea w-full"
         rows="3"
         placeholder="Looks good to me"
-        bind:value={approveBody}
-      ></textarea>
+        bind:value={approveBody}></textarea>
     </UiFormField>
   {/snippet}
   {#snippet actions()}
@@ -1485,8 +1554,7 @@
         class="ui-textarea w-full"
         rows="4"
         placeholder="Describe what needs to be changed before approval…"
-        bind:value={requestChangesBody}
-      ></textarea>
+        bind:value={requestChangesBody}></textarea>
     </UiFormField>
   {/snippet}
   {#snippet actions()}
@@ -1530,11 +1598,15 @@
         class="ui-textarea w-full"
         rows="5"
         placeholder="Write your review comment…"
-        bind:value={commentBody}
-      ></textarea>
+        bind:value={commentBody}></textarea>
     </UiFormField>
     <div class="form-actions">
-      <UiButton size="sm" variant="ghost" disabled={actionBusy === 'comment'} onclick={() => (commentDialogOpen = false)}>
+      <UiButton
+        size="sm"
+        variant="ghost"
+        disabled={actionBusy === 'comment'}
+        onclick={() => (commentDialogOpen = false)}
+      >
         Cancel
       </UiButton>
       <UiButton type="submit" size="sm" variant="primary" loading={actionBusy === 'comment'}>Post comment</UiButton>

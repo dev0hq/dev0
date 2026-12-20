@@ -106,10 +106,17 @@ func (api *ReviewsAPI) SaveGitAccount(acct store.GitAccount, pat string) (store.
 	acct.SecretRef = existingRef
 
 	if strings.TrimSpace(acct.BaseURL) == "" {
-		if strings.EqualFold(acct.Provider, "gitlab") {
+		switch strings.ToLower(strings.TrimSpace(acct.Provider)) {
+		case "gitlab":
 			acct.BaseURL = "https://gitlab.com"
-		} else {
+		case "bitbucket":
+			acct.BaseURL = "https://api.bitbucket.org/2.0"
+		case "github", "":
 			acct.BaseURL = "https://api.github.com"
+		case "gitea", "forgejo", "azuredevops":
+			return store.GitAccount{}, fmt.Errorf("base URL is required for %s accounts", acct.Provider)
+		default:
+			return store.GitAccount{}, fmt.Errorf("base URL is required for provider %q", acct.Provider)
 		}
 	}
 	validBase, err := githost.ValidateBaseURL(acct.BaseURL)

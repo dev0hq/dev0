@@ -1,28 +1,9 @@
 import * as wailsReviews from '../../../bindings/github.com/dev0hq/dev0/internal/app/reviewsapi';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
-import type { DiffFile, GitAccount, PullRequest, PullRequestBatch } from '../../lib/types';
+import type { DiffFile, GitAccount, PullRequest, PullRequestBatch, ReviewCapabilities } from '../../lib/types';
 
-// Temporary local mirror until @integrator moves ReviewCapabilities into types.ts and regenerates bindings.
-export interface ReviewCapabilities {
-  canApprove: boolean;
-  canRequestChanges: boolean;
-  canComment: boolean;
-  canMerge: boolean;
-  canViewCILogs: boolean;
-  notes?: string;
-}
-
-interface ReviewsWriteBindings {
-  GetReviewCapabilities: (accountId: string) => Promise<ReviewCapabilities>;
-  ApprovePR: (accountId: string, repo: string, number: number, body: string) => Promise<void>;
-  RequestChangesPR: (accountId: string, repo: string, number: number, body: string) => Promise<void>;
-  PostPRComment: (accountId: string, repo: string, number: number, body: string) => Promise<void>;
-  MergePR: (accountId: string, repo: string, number: number, method: string) => Promise<void>;
-  GetPRChecksLogs: (accountId: string, repo: string, number: number) => Promise<string>;
-}
-
-const wailsReviewsWrite = wailsReviews as unknown as ReviewsWriteBindings;
+export type { ReviewCapabilities };
 
 export const reviewsApi = {
   listGitAccounts: () =>
@@ -57,7 +38,7 @@ export const reviewsApi = {
       'ReviewsAPI',
       'RegisteredGitProviders',
       () => wailsReviews.RegisteredGitProviders(),
-      () => ['github', 'gitlab'],
+      () => ['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo', 'azuredevops'],
     ),
   getPullRequestDiff: (accountId: string, repo: string, num: number) =>
     invoke<DiffFile[]>('ReviewsAPI', 'GetPullRequestDiff', () => wailsReviews.GetPullRequestDiff(accountId, repo, num)),
@@ -65,7 +46,7 @@ export const reviewsApi = {
     invoke<ReviewCapabilities>(
       'ReviewsAPI',
       'GetReviewCapabilities',
-      () => wailsReviewsWrite.GetReviewCapabilities(accountId),
+      () => wailsReviews.GetReviewCapabilities(accountId),
       () => ({
         canApprove: false,
         canRequestChanges: false,
@@ -76,17 +57,15 @@ export const reviewsApi = {
       }),
     ),
   approvePR: (accountId: string, repo: string, num: number, body = '') =>
-    invoke<void>('ReviewsAPI', 'ApprovePR', () => wailsReviewsWrite.ApprovePR(accountId, repo, num, body)),
+    invoke<void>('ReviewsAPI', 'ApprovePR', () => wailsReviews.ApprovePR(accountId, repo, num, body)),
   requestChangesPR: (accountId: string, repo: string, num: number, body: string) =>
-    invoke<void>('ReviewsAPI', 'RequestChangesPR', () =>
-      wailsReviewsWrite.RequestChangesPR(accountId, repo, num, body),
-    ),
+    invoke<void>('ReviewsAPI', 'RequestChangesPR', () => wailsReviews.RequestChangesPR(accountId, repo, num, body)),
   postPRComment: (accountId: string, repo: string, num: number, body: string) =>
-    invoke<void>('ReviewsAPI', 'PostPRComment', () => wailsReviewsWrite.PostPRComment(accountId, repo, num, body)),
+    invoke<void>('ReviewsAPI', 'PostPRComment', () => wailsReviews.PostPRComment(accountId, repo, num, body)),
   mergePR: (accountId: string, repo: string, num: number, method: '' | 'merge' | 'squash' | 'rebase') =>
-    invoke<void>('ReviewsAPI', 'MergePR', () => wailsReviewsWrite.MergePR(accountId, repo, num, method)),
+    invoke<void>('ReviewsAPI', 'MergePR', () => wailsReviews.MergePR(accountId, repo, num, method)),
   getPRChecksLogs: (accountId: string, repo: string, num: number) =>
-    invoke<string>('ReviewsAPI', 'GetPRChecksLogs', () => wailsReviewsWrite.GetPRChecksLogs(accountId, repo, num)),
+    invoke<string>('ReviewsAPI', 'GetPRChecksLogs', () => wailsReviews.GetPRChecksLogs(accountId, repo, num)),
   checkoutBranch: (dir: string, branch: string) =>
     invoke<string>('ReviewsAPI', 'CheckoutBranch', () => wailsReviews.CheckoutBranch(dir, branch)),
 };

@@ -680,9 +680,18 @@ export interface RedisPubSubMessage {
   timestamp: string;
 }
 
+export interface ReviewCapabilities {
+  canApprove: boolean;
+  canRequestChanges: boolean;
+  canComment: boolean;
+  canMerge: boolean;
+  canViewCILogs: boolean;
+  notes?: string;
+}
+
 export interface GitAccount {
   id: string;
-  provider: 'github' | 'gitlab' | string;
+  provider: 'github' | 'gitlab' | 'bitbucket' | 'gitea' | 'forgejo' | 'azuredevops' | string;
   label: string;
   baseUrl: string;
   secretRef?: string;
