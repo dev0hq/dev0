@@ -10,9 +10,58 @@ permissions:
 
 # TODO: Pin third-party actions to full commit SHAs once verified in this repository.
 jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+      - name: Check Svelte and TypeScript
+        working-directory: frontend
+        run: npm run check
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+      - name: Go vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   windows-release:
+    needs: verify
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,79 +106,140 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Audit frontend dependencies
-        working-directory: frontend
-        run: npm audit --audit-level=high
-
-      - name: Check Svelte and TypeScript
-        working-directory: frontend
-        run: npm run check
-
       - name: Build frontend
         working-directory: frontend
         run: npm run build
 
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Go test
-        run: go test ./...
-
-      - name: Go vulnerability scan
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
       - name: Generate Wails v3 bindings
         run: wails3 generate bindings -ts -d frontend/bindings
 
-      - name: Build Windows binary and NSIS installer
+      - name: Build Windows binary and NSIS installer (${{ matrix.arch }})
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
+          TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Invalid release tag format: $env:TAG"
           }
+          $hasPub = [bool]$env:DEV0_UPDATER_PUBKEY
+          $hasPriv = [bool]$env:DEV0_UPDATER_PRIVKEY
+          if ($hasPub -ne $hasPriv) {
+            throw 'DEV0_UPDATER_PUBKEY and DEV0_UPDATER_PRIVKEY must either both be set or both be unset.'
+          }
+          $arch = $env:TARGET_ARCH
           $version = $env:TAG.TrimStart('v')
           $baseVer = ($version -split '-', 2)[0]
           $fileVersion = "$baseVer.0"
           $ldflags = "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=$version"
-          if ($env:DEV0_UPDATER_PUBKEY) {
-            $ldflags += " -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=$env:DEV0_UPDATER_PUBKEY"
+          if ($hasPub) {
+            $pubB64 = $env:DEV0_UPDATER_PUBKEY.Trim()
+            $ldflags += " -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=$pubB64"
+          } else {
+            Write-Output '::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) updater binary.'
           }
           New-Item -ItemType Directory -Force -Path build\bin | Out-Null
-          go build -trimpath -tags production -ldflags $ldflags -o build\bin\dev0.exe .
+          $exeOut = "build\bin\dev0-$arch.exe"
+          $installerOut = "build\bin\dev0-$arch-installer.exe"
+          $env:GOOS = 'windows'
+          $env:GOARCH = $arch
+          $env:CGO_ENABLED = '0'
+          go build -trimpath -tags production -ldflags $ldflags -o $exeOut .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location build\windows\installer
           try {
-            makensis "-DAPP_VERSION=$version" "-DAPP_FILE_VERSION=$fileVersion" dev0.nsi
+            makensis `
+              "-DAPP_VERSION=$version" `
+              "-DAPP_FILE_VERSION=$fileVersion" `
+              "-DAPP_ARCH=$arch" `
+              "-DAPP_EXE_PATH=..\..\bin\dev0-$arch.exe" `
+              "-DOUT_FILE=..\..\bin\dev0-$arch-installer.exe" `
+              dev0.nsi
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
           }
-
-      # TODO: Sign build\bin\dev0.exe and build\bin\dev0-amd64-installer.exe with Authenticode before staging.
-      - name: Stage release artifacts and checksums
-        shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
-            throw "Invalid release tag format: $env:TAG"
-          }
           $tag = $env:TAG
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
-          Copy-Item build\bin\dev0.exe "dist-release\dev0-$tag-windows-amd64.exe"
-          Copy-Item build\bin\dev0-amd64-installer.exe "dist-release\dev0-$tag-windows-amd64-installer.exe"
-          $lines = Get-ChildItem dist-release -File | Sort-Object Name | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          }
-          $lines | Set-Content -Path dist-release\SHA256SUMS.txt -Encoding ascii
+          Copy-Item $exeOut "dist-release\dev0-$tag-windows-$arch.exe"
+          Copy-Item $installerOut "dist-release\dev0-$tag-windows-$arch-installer.exe"
 
-      - name: Upload build artifacts
+      - name: Upload build artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-build-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  stage-release:
+    needs: windows-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download Windows build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-build-*
+          merge-multiple: true
+          path: dist-release
+
+      - name: Sign Wails v3 update manifest (Ed25519ph)
+        env:
+          TAG: ${{ github.ref_name }}
+          DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
+          DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          has_priv=0
+          has_pub=0
+          [[ -n "${DEV0_UPDATER_PRIVKEY:-}" ]] && has_priv=1
+          [[ -n "${DEV0_UPDATER_PUBKEY:-}" ]] && has_pub=1
+          if [[ "$has_priv" -ne "$has_pub" ]]; then
+            echo "::error::DEV0_UPDATER_PRIVKEY and DEV0_UPDATER_PUBKEY must either both be set or both be unset."
+            exit 1
+          fi
+          if [[ "$has_priv" -eq 0 ]]; then
+            echo "::notice::DEV0_UPDATER_PRIVKEY and DEV0_UPDATER_PUBKEY are not configured; skipping Ed25519 update manifest signing."
+            exit 0
+          fi
+          version="${TAG#v}"
+          channel="stable"
+          if [[ "$TAG" == *-* ]]; then
+            channel="prerelease"
+          fi
+          url_prefix="https://github.com/dev0hq/dev0/releases/download/${TAG}"
+          go run ./scripts/sign-update \
+            -version "$version" \
+            -channel "$channel" \
+            -url-prefix "$url_prefix" \
+            -out dist-release/manifest.json \
+            "dist-release/dev0-${TAG}-windows-amd64.exe" \
+            "dist-release/dev0-${TAG}-windows-arm64.exe"
+          go run ./scripts/sign-update \
+            -verify \
+            -manifest dist-release/manifest.json \
+            -dir dist-release
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd dist-release
+          rm -f SHA256SUMS.txt
+          LC_ALL=C sha256sum $(ls -1 | LC_ALL=C sort) > SHA256SUMS.txt
+
+      - name: Upload staged release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: windows-release-artifacts
@@ -137,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: windows-release
+    needs: stage-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -158,7 +268,7 @@ jobs:
             dist-release/*
 
   publish-scoop:
-    needs: [windows-release, publish]
+    needs: [stage-release, publish]
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -191,17 +301,24 @@ jobs:
           }
           $tag = $env:TAG
           $version = $tag.TrimStart('v')
-          $exeName = "dev0-$tag-windows-amd64.exe"
-          $line = Get-Content dist-release/SHA256SUMS.txt | Where-Object { $_ -match "\s+$([regex]::Escape($exeName))$" } | Select-Object -First 1
-          if (-not $line) {
-            throw "Checksum for $exeName not found in SHA256SUMS.txt"
+          $sums = Get-Content dist-release/SHA256SUMS.txt
+          function Get-Checksum([string]$name) {
+            $line = $sums | Where-Object { $_ -match "\s+$([regex]::Escape($name))$" } | Select-Object -First 1
+            if (-not $line) {
+              throw "Checksum for $name not found in SHA256SUMS.txt"
+            }
+            return ($line -split '\s+')[0].ToLowerInvariant()
           }
-          $sha256 = ($line -split '\s+')[0].ToLowerInvariant()
-          $manifest = (Get-Content -Raw packaging/scoop/dev0.json.tmpl).Replace('__VERSION__', $version).Replace('__SHA256__', $sha256)
+          $sha256Amd64 = Get-Checksum "dev0-$tag-windows-amd64.exe"
+          $sha256Arm64 = Get-Checksum "dev0-$tag-windows-arm64.exe"
+          $manifest = (Get-Content -Raw packaging/scoop/dev0.json.tmpl) `
+            .Replace('__VERSION__', $version) `
+            .Replace('__SHA256__', $sha256Amd64) `
+            .Replace('__SHA256_ARM64__', $sha256Arm64)
           $contentB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($manifest))
           $headers = @{
-            Authorization = "Bearer $env:SCOOP_BUCKET_TOKEN"
-            Accept        = 'application/vnd.github+json'
+            Authorization          = "Bearer $env:SCOOP_BUCKET_TOKEN"
+            Accept                 = 'application/vnd.github+json'
             'X-GitHub-Api-Version' = '2022-11-28'
           }
           $apiUrl = 'https://api.github.com/repos/dev0hq/scoop-bucket/contents/bucket/dev0.json'
@@ -220,3 +337,35 @@ jobs:
           if ($existingSha) { $body.sha = $existingSha }
           Invoke-RestMethod -Method Put -Uri $apiUrl -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json) | Out-Null
           Write-Output "Updated dev0hq/scoop-bucket bucket/dev0.json to $tag"
+
+  publish-winget:
+    needs: [stage-release, publish]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Submit WinGet package update
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINGET_TOKEN) {
+            Write-Output '::notice::WINGET_TOKEN is not configured; skipping WinGet package submission.'
+            exit 0
+          }
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Unexpected stable release tag format: $env:TAG"
+          }
+          $tag = $env:TAG
+          $version = $tag.TrimStart('v')
+          $toolPath = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri 'https://aka.ms/wingetcreate/latest' -OutFile $toolPath
+          $amd64Url = "https://github.com/dev0hq/dev0/releases/download/$tag/dev0-$tag-windows-amd64-installer.exe|x64|user"
+          $arm64Url = "https://github.com/dev0hq/dev0/releases/download/$tag/dev0-$tag-windows-arm64-installer.exe|arm64|user"
+          & $toolPath update dev0hq.dev0 --version $version --urls $amd64Url $arm64Url --submit --token $env:WINGET_TOKEN
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Submitted WinGet update PR for dev0hq.dev0 $version"

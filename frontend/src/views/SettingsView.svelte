@@ -964,7 +964,7 @@
                 <span class="check-row-meta">
                   <span class="check-row-title">Check for updates on launch</span>
                   <span class="check-row-desc">
-                    Checks GitHub Releases and verifies downloads with a SHA-256 checksum.
+                    Checks GitHub Releases for new versions and verifies downloaded updates.
                   </span>
                 </span>
                 <input type="checkbox" bind:checked={draft.autoCheckUpdates} />
@@ -1017,8 +1017,19 @@
                   <UiButton size="sm" onclick={sendTestToast}>Send test notification</UiButton>
                 {/if}
               </div>
-              {#if updateStatus && !updateStatus.signed}
-                <p class="form-hint section-note">Downloads are verified by checksum only.</p>
+              {#if updateStatus}
+                <div class="update-trust-row">
+                  {#if updateStatus.signed}
+                    <span class="badge ok">Signed (Ed25519)</span>
+                    <span class="form-hint">Updates require a valid Ed25519 signature and SHA-512 digest.</span>
+                  {:else}
+                    <span class="badge warn">Unsigned (checksum only)</span>
+                    <span class="form-hint">Updates are verified by SHA-256 checksum only.</span>
+                  {/if}
+                </div>
+                {#if updateStatus.error}
+                  <p class="form-hint section-note update-err">{updateStatus.error}</p>
+                {/if}
               {/if}
             </div>
           </section>
@@ -1386,6 +1397,16 @@
   }
   .section-note {
     margin: 8px 0 0;
+  }
+  .update-trust-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .update-err {
+    color: var(--red);
   }
   .section-actions {
     padding-top: 12px;

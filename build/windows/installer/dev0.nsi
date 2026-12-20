@@ -8,6 +8,15 @@ Unicode true
 !ifndef APP_FILE_VERSION
   !define APP_FILE_VERSION "1.2.0.0"
 !endif
+!ifndef APP_ARCH
+  !define APP_ARCH "amd64"
+!endif
+!ifndef APP_EXE_PATH
+  !define APP_EXE_PATH "..\..\bin\dev0.exe"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "..\..\bin\dev0-${APP_ARCH}-installer.exe"
+!endif
 
 !define APP_NAME "dev0"
 !define COMPANY_NAME "dev0hq"
@@ -15,7 +24,7 @@ Unicode true
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\dev0"
 
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "..\..\bin\dev0-amd64-installer.exe"
+OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\dev0"
 RequestExecutionLevel user
 
@@ -81,7 +90,7 @@ Section "dev0 (required)" SecMain
   ${EndIf}
 
   SetOutPath "$INSTDIR"
-  File "..\..\bin\${APP_EXE}"
+  File "/oname=${APP_EXE}" "${APP_EXE_PATH}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 

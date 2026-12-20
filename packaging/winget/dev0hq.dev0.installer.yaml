@@ -15,5 +15,8 @@ Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-amd64-installer.exe
     InstallerSha256: __INSTALLER_SHA256_UPPER__
+  - Architecture: arm64
+    InstallerUrl: https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-arm64-installer.exe
+    InstallerSha256: __INSTALLER_SHA256_ARM64_UPPER__
 ManifestType: installer
 ManifestVersion: 1.6.0
