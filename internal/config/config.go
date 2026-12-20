@@ -287,8 +287,12 @@ func Validate(cfg Config) error {
 		if strings.TrimSpace(ed.ID) == "" || strings.TrimSpace(ed.Path) == "" {
 			return fmt.Errorf("custom editor entries require id and path")
 		}
+		edPath := strings.TrimSpace(ed.Path)
 		if hasControlChars(ed.ID) || hasControlChars(ed.Name) || hasControlChars(ed.Path) {
 			return fmt.Errorf("custom editor %q contains invalid control characters", ed.ID)
+		}
+		if strings.HasPrefix(edPath, `\\`) || strings.HasPrefix(edPath, `//`) {
+			return fmt.Errorf("custom editor %q path must not be a UNC path", ed.ID)
 		}
 	}
 	for id, port := range cfg.ServicePorts {

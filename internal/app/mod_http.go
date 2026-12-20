@@ -246,6 +246,17 @@ func (m *HTTPModule) server() (*httpclient.WebhookServer, Deps, error) {
 	return m.webhooks, m.deps, nil
 }
 
+func (m *HTTPModule) dbDeps() (Deps, error) {
+	_, deps, err := m.server()
+	if err != nil {
+		return Deps{}, err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return Deps{}, fmt.Errorf("http database unavailable")
+	}
+	return deps, nil
+}
+
 // HTTPAPI exposes HTTP client, collections, environments, history, and webhook RPC methods to Wails.
 type HTTPAPI struct {
 	m *HTTPModule
@@ -309,7 +320,7 @@ func (api *HTTPAPI) ExportRequestAsCurl(req httpclient.Request) string {
 }
 
 func (api *HTTPAPI) ListHTTPCollections() ([]HTTPCollection, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +341,7 @@ func (api *HTTPAPI) ListHTTPCollections() ([]HTTPCollection, error) {
 }
 
 func (api *HTTPAPI) SaveHTTPCollection(c HTTPCollection) (HTTPCollection, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return HTTPCollection{}, err
 	}
@@ -355,17 +366,27 @@ func (api *HTTPAPI) SaveHTTPCollection(c HTTPCollection) (HTTPCollection, error)
 }
 
 func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return err
 	}
-	_, _ = deps.DB.SQL().Exec(`DELETE FROM http_requests WHERE collection_id = ?`, id)
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_collections WHERE id = ?`, id)
-	return err
+	tx, err := deps.DB.SQL().Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM http_requests WHERE collection_id = ?`, id); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM http_collections WHERE id = ?`, id); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +419,7 @@ func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, e
 }
 
 func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return HTTPSavedRequest{}, err
 	}
@@ -426,7 +447,7 @@ func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error
 }
 
 func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return err
 	}
@@ -435,7 +456,7 @@ func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
 }
 
 func (api *HTTPAPI) ListHTTPHistory(limit int) ([]HTTPHistoryItem, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +482,7 @@ func (api *HTTPAPI) ListHTTPHistory(limit int) ([]HTTPHistoryItem, error) {
 }
 
 func (api *HTTPAPI) ClearHTTPHistory() error {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return err
 	}
@@ -470,7 +491,7 @@ func (api *HTTPAPI) ClearHTTPHistory() error {
 }
 
 func (api *HTTPAPI) ListHTTPEnvironments() ([]HTTPEnvironment, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +515,7 @@ func (api *HTTPAPI) ListHTTPEnvironments() ([]HTTPEnvironment, error) {
 }
 
 func (api *HTTPAPI) SaveHTTPEnvironment(env HTTPEnvironment) (HTTPEnvironment, error) {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return HTTPEnvironment{}, err
 	}
@@ -525,7 +546,7 @@ func (api *HTTPAPI) SaveHTTPEnvironment(env HTTPEnvironment) (HTTPEnvironment, e
 }
 
 func (api *HTTPAPI) DeleteHTTPEnvironment(id string) error {
-	_, deps, err := api.m.server()
+	deps, err := api.m.dbDeps()
 	if err != nil {
 		return err
 	}

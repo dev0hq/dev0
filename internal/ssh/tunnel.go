@@ -307,7 +307,18 @@ func negotiateSOCKS5(c net.Conn) (string, bool) {
 	if _, err := io.ReadFull(c, methods); err != nil {
 		return "", false
 	}
-	// Accept NO AUTH (0x00).
+	// Require the client to offer NO AUTH (0x00).
+	noAuthOffered := false
+	for _, m := range methods {
+		if m == 0x00 {
+			noAuthOffered = true
+			break
+		}
+	}
+	if !noAuthOffered {
+		_, _ = c.Write([]byte{0x05, 0xFF})
+		return "", false
+	}
 	if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
 		return "", false
 	}

@@ -1027,6 +1027,10 @@ func (m *Manager) runGracefulStop(mf config.ServiceManifest, binaryPath string, 
 	}
 	stopExe := binaryPath
 	if sb := strings.TrimSpace(mf.StopBinary); sb != "" {
+		if strings.ContainsAny(sb, `:/\`) || sb == "." || sb == ".." || filepath.IsAbs(sb) {
+			m.log(mf.ID, "warn", fmt.Sprintf("ignoring unsafe stopBinary %q for %s", sb, mf.Name))
+			return false
+		}
 		cand := filepath.Join(filepath.Dir(binaryPath), sb)
 		if info, err := os.Stat(cand); err == nil && info.Mode().IsRegular() {
 			stopExe = cand

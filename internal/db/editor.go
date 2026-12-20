@@ -348,6 +348,7 @@ func buildPKWhereClause(engine string, cols []ColumnInfo, pkValues map[string]an
 		}
 	}
 	allowRowID := strings.EqualFold(engine, "sqlite") && len(pkAllowed) == 0
+	providedPK := make(map[string]bool, len(pkValues))
 	keys := make([]string, 0, len(pkValues))
 	for k := range pkValues {
 		lower := strings.ToLower(k)
@@ -358,7 +359,18 @@ func buildPKWhereClause(engine string, cols []ColumnInfo, pkValues map[string]an
 		if !pkAllowed[lower] {
 			return "", nil, fmt.Errorf("column %q is not part of the primary key", k)
 		}
+		providedPK[lower] = true
 		keys = append(keys, k)
+	}
+	if len(pkAllowed) > 0 && len(providedPK) != len(pkAllowed) {
+		missing := make([]string, 0, len(pkAllowed)-len(providedPK))
+		for pkCol := range pkAllowed {
+			if !providedPK[pkCol] {
+				missing = append(missing, pkCol)
+			}
+		}
+		sort.Strings(missing)
+		return "", nil, fmt.Errorf("missing primary key column(s): %s", strings.Join(missing, ", "))
 	}
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
@@ -437,7 +449,12 @@ func (m *Manager) ApplyBatchEdits(conn store.DBConnection, password, table strin
 				_ = tx.Rollback()
 				return err
 			}
-			if aff, _ := res.RowsAffected(); aff != 1 {
+			aff, err := res.RowsAffected()
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if aff != 1 {
 				_ = tx.Rollback()
 				return fmt.Errorf("update expected exactly 1 affected row, got %d (rolled back)", aff)
 			}
@@ -453,7 +470,12 @@ func (m *Manager) ApplyBatchEdits(conn store.DBConnection, password, table strin
 				_ = tx.Rollback()
 				return err
 			}
-			if aff, _ := res.RowsAffected(); aff != 1 {
+			aff, err := res.RowsAffected()
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if aff != 1 {
 				_ = tx.Rollback()
 				return fmt.Errorf("delete expected exactly 1 affected row, got %d (rolled back)", aff)
 			}
