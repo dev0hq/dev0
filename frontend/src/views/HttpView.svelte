@@ -746,6 +746,7 @@
         {#if authType === 'basic'}
           <input
             type="text"
+            aria-label="Auth username"
             placeholder="Username"
             bind:value={authUser}
             style="width:120px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
@@ -754,6 +755,7 @@
         {#if authType === 'api-key'}
           <input
             type="text"
+            aria-label="API key header name"
             placeholder="Header (X-Api-Key)"
             bind:value={authHeader}
             style="width:130px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
@@ -762,6 +764,7 @@
         {#if authType !== 'none'}
           <input
             type="password"
+            aria-label={authType === 'bearer' ? 'Bearer token' : 'Auth secret or password'}
             placeholder={authType === 'bearer' ? 'Bearer token' : 'Secret / password'}
             bind:value={authToken}
             style="flex:1;min-width:140px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"

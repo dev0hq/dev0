@@ -89,7 +89,7 @@
   --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
   --font-ui: 'IBM Plex Sans', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
-  --ui-font-size: 1rem;
+  --ui-font-size: 14px;
   --row-pad-y: 10px;
   --panel-pad: 14px 16px;
   --control-gap: 10px;

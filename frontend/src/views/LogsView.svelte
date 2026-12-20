@@ -26,6 +26,7 @@
   let paused = $state(false);
   let pausedSnapshot = $state.raw<LogEntry[]>([]);
   let watchedFile = $state('');
+  let destroyed = false;
   let logListEl: HTMLDivElement | undefined = $state();
 
   let files = $state.raw<string[]>([]);
@@ -305,22 +306,39 @@
   }
 
   async function toggleBackendWatch() {
-    if (!selectedFile) return;
-    if (watchedFile === selectedFile) {
-      await logsApi.stopLogFileWatch(watchedFile);
-      watchedFile = '';
-      onLog?.('logs', 'info', 'Stopped streaming log file into App events');
+    const targetFile = selectedFile;
+    if (!targetFile) return;
+    if (watchedFile === targetFile) {
+      try {
+        await logsApi.stopLogFileWatch(targetFile);
+      } catch {
+        // Ignore teardown watch error.
+      }
+      if (!destroyed) {
+        watchedFile = '';
+        onLog?.('logs', 'info', 'Stopped streaming log file into App events');
+      }
       return;
     }
     if (watchedFile) {
-      await logsApi.stopLogFileWatch(watchedFile);
+      const prevFile = watchedFile;
+      watchedFile = '';
+      try {
+        await logsApi.stopLogFileWatch(prevFile);
+      } catch {
+        // Ignore teardown watch error.
+      }
     }
     try {
-      await logsApi.watchLogFile(selectedFile, selectedParser);
-      watchedFile = selectedFile;
-      onLog?.('logs', 'ok', `Streaming ${fileBasename(selectedFile)} into App events`);
+      await logsApi.watchLogFile(targetFile, selectedParser);
+      if (destroyed) {
+        void logsApi.stopLogFileWatch(targetFile);
+        return;
+      }
+      watchedFile = targetFile;
+      onLog?.('logs', 'ok', `Streaming ${fileBasename(targetFile)} into App events`);
     } catch (err) {
-      tailErr = String(err);
+      if (!destroyed) tailErr = String(err);
     }
   }
 
@@ -455,6 +473,7 @@
     void refreshFiles(false);
   });
   onDestroy(() => {
+    destroyed = true;
     if (searchTimer) clearTimeout(searchTimer);
     if (copyTimer) clearTimeout(copyTimer);
     if (watchedFile) void logsApi.stopLogFileWatch(watchedFile);

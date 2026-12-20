@@ -857,7 +857,9 @@
     try {
       const res = await databaseApi.restoreSQLDump(connId, tgt.path);
       onLog('backup', 'ok', `Restored ${res.statements} SQL statements from ${tgt.name} (${res.durationMs} ms)`);
-      await pickConn(connId);
+      if (active?.id === connId) {
+        await pickConn(connId);
+      }
     } catch (err) {
       errorMsg = String(err);
       onLog('backup', 'err', String(err));

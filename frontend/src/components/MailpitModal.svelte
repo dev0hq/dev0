@@ -109,13 +109,18 @@
   }
 
   async function toggleRead(id: string, nextRead: boolean) {
+    const prev = messages.find((m) => m.id === id)?.read;
     try {
       await servicesApi.mailpitMarkRead(id, nextRead);
+      if (!open) return;
       messages = messages.map((m) => (m.id === id ? { ...m, read: nextRead } : m));
-      unreadCount = Math.max(0, unreadCount + (nextRead ? -1 : 1));
+      if (prev !== undefined && prev !== nextRead) {
+        unreadCount = Math.max(0, unreadCount + (nextRead ? -1 : 1));
+        lastUnread = unreadCount;
+      }
       onChanged?.();
     } catch (err) {
-      onLog('mailpit', 'err', String(err));
+      if (open) onLog('mailpit', 'err', String(err));
     }
   }
 
@@ -137,10 +142,14 @@
       return;
     }
     if (!selectedRaw) {
+      const id = selected.id;
+      const seq = msgSeq;
       try {
-        selectedRaw = await servicesApi.mailpitGetRawMessage(selected.id);
+        const raw = await servicesApi.mailpitGetRawMessage(id);
+        if (seq !== msgSeq || !open || selected?.id !== id) return;
+        selectedRaw = raw;
       } catch (err) {
-        onLog('mailpit', 'err', String(err));
+        if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
         return;
       }
     }
@@ -169,6 +178,12 @@
   $effect(() => {
     if (open) {
       void refresh(false, 0);
+      return () => {
+        if (searchTimer) {
+          clearTimeout(searchTimer);
+          searchTimer = undefined;
+        }
+      };
     } else {
       if (searchTimer) clearTimeout(searchTimer);
       listSeq += 1;
@@ -359,13 +374,15 @@
               {/if}
             </div>
             <div class="actions">
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => void toggleRead(selected!.id, !(selectedSummary?.read ?? true))}
-              >
-                {selectedSummary?.read === false ? 'Mark read' : 'Mark unread'}
-              </button>
+              {#if selectedSummary}
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  onclick={() => void toggleRead(selected!.id, !selectedSummary.read)}
+                >
+                  {selectedSummary.read ? 'Mark unread' : 'Mark read'}
+                </button>
+              {/if}
               <button class="btn btn-sm" type="button" onclick={() => void copyField(selected!.from, 'sender')}>
                 Copy sender
               </button>
@@ -440,7 +457,7 @@
 <ConfirmModal
   open={confirmClear}
   title="Clear Mailpit inbox?"
-  message={`Delete all ${messages.length} captured local emails from Mailpit?`}
+  message={`Delete all ${totalCount} captured local emails from Mailpit?`}
   confirmLabel="Clear all"
   danger={true}
   onCancel={() => (confirmClear = false)}

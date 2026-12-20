@@ -428,104 +428,164 @@
     }
   }
 
-  async function saveKeyEntry() {
+  let pendingProdAction = $state<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    run: () => Promise<void>;
+  } | null>(null);
+
+  function guardProdMutation(
+    title: string,
+    message: string,
+    confirmLabel: string,
+    run: (confirmProd: boolean) => Promise<void>,
+  ) {
+    if (!activeConn) return;
+    if (activeConn.env === 'production' && !activeConn.readOnly) {
+      pendingProdAction = { title, message, confirmLabel, run: () => run(true) };
+      return;
+    }
+    void run(false);
+  }
+
+  async function runSaveKeyEntry(confirmProd: boolean) {
     if (!activeConn || !editKeyName.trim()) return;
+    const connId = activeConn.id;
+    const keyName = editKeyName.trim();
+    const keyVal = editKeyValue;
+    const keyTTL = Number(editKeyTTL) || 0;
     errMsg = '';
     try {
-      await redisApi.redisSetKey(
-        activeConn.id,
-        editKeyName.trim(),
-        editKeyValue,
-        Number(editKeyTTL) || 0,
-        activeConn.env === 'production' && !activeConn.readOnly,
-      );
-      onLog('redis', 'ok', `Saved key "${editKeyName.trim()}"`);
+      await redisApi.redisSetKey(connId, keyName, keyVal, keyTTL, confirmProd);
+      if (selectedId !== connId) return;
+      onLog('redis', 'ok', `Saved key "${keyName}"`);
       editKeyOpen = false;
       await scan(false);
-      await inspect(editKeyName.trim());
+      if (selectedId === connId) await inspect(keyName);
     } catch (err) {
-      errMsg = String(err);
+      if (selectedId === connId) errMsg = String(err);
     }
+  }
+
+  function saveKeyEntry() {
+    if (!activeConn || !editKeyName.trim()) return;
+    const k = editKeyName.trim();
+    guardProdMutation(
+      `Save key "${k}" on production?`,
+      `Overwrite "${k}" on production Redis "${activeConn.label}"?`,
+      'Save key',
+      runSaveKeyEntry,
+    );
   }
 
   async function confirmDeleteKey() {
     const k = pendingDeleteKey;
     pendingDeleteKey = null;
     if (!activeConn || !k) return;
+    const connId = activeConn.id;
+    const confirmProd = activeConn.env === 'production' && !activeConn.readOnly;
     errMsg = '';
     try {
-      await redisApi.redisDeleteKeys(activeConn.id, [k], activeConn.env === 'production' && !activeConn.readOnly);
+      await redisApi.redisDeleteKeys(connId, [k], confirmProd);
+      if (selectedId !== connId) return;
       onLog('redis', 'ok', `Deleted key "${k}"`);
       if (detail?.key === k) detail = null;
       keys = keys.filter((item) => item.key !== k);
     } catch (err) {
-      errMsg = String(err);
+      if (selectedId === connId) errMsg = String(err);
     }
   }
 
-  async function renameActiveKey() {
+  async function runRenameActiveKey(confirmProd: boolean) {
     if (!activeConn || !detail || !renameVal.trim() || renameVal.trim() === detail.key) return;
+    const connId = activeConn.id;
+    const oldKey = detail.key;
+    const nextName = renameVal.trim();
     errMsg = '';
     try {
-      const nextName = renameVal.trim();
-      await redisApi.redisRenameKey(
-        activeConn.id,
-        detail.key,
-        nextName,
-        activeConn.env === 'production' && !activeConn.readOnly,
-      );
+      await redisApi.redisRenameKey(connId, oldKey, nextName, confirmProd);
+      if (selectedId !== connId) return;
       onLog('redis', 'ok', `Renamed key to "${nextName}"`);
       renameVal = '';
       await scan(false);
-      await inspect(nextName);
+      if (selectedId === connId) await inspect(nextName);
     } catch (err) {
-      errMsg = String(err);
+      if (selectedId === connId) errMsg = String(err);
     }
   }
 
-  async function updateActiveTTL() {
+  function renameActiveKey() {
+    if (!activeConn || !detail || !renameVal.trim() || renameVal.trim() === detail.key) return;
+    const oldKey = detail.key;
+    const nextName = renameVal.trim();
+    guardProdMutation(
+      `Rename "${oldKey}" on production?`,
+      `Rename "${oldKey}" to "${nextName}" on production Redis "${activeConn.label}"?`,
+      'Rename key',
+      runRenameActiveKey,
+    );
+  }
+
+  async function runUpdateActiveTTL(secs: number, confirmProd: boolean) {
+    if (!activeConn || !detail) return;
+    const connId = activeConn.id;
+    const targetKey = detail.key;
+    errMsg = '';
+    try {
+      await redisApi.redisSetTTL(connId, targetKey, secs, confirmProd);
+      if (selectedId !== connId) return;
+      onLog('redis', 'ok', `Updated TTL for "${targetKey}" to ${secs}s`);
+      ttlVal = '';
+      await inspect(targetKey);
+    } catch (err) {
+      if (selectedId === connId) errMsg = String(err);
+    }
+  }
+
+  function updateActiveTTL() {
     if (!activeConn || !detail || ttlVal.trim() === '') return;
     const secs = Number(ttlVal);
     if (!Number.isInteger(secs) || secs < -1) {
       errMsg = 'TTL must be -1 (persist) or >= 0 seconds.';
       return;
     }
-    errMsg = '';
-    try {
-      await redisApi.redisSetTTL(
-        activeConn.id,
-        detail.key,
-        secs,
-        activeConn.env === 'production' && !activeConn.readOnly,
-      );
-      onLog('redis', 'ok', `Updated TTL for "${detail.key}" to ${secs}s`);
-      ttlVal = '';
-      await inspect(detail.key);
-    } catch (err) {
-      errMsg = String(err);
-    }
+    const targetKey = detail.key;
+    guardProdMutation(
+      `Update TTL on production?`,
+      `Set TTL for "${targetKey}" to ${secs}s on production Redis "${activeConn.label}"?`,
+      'Set TTL',
+      (confirmProd) => runUpdateActiveTTL(secs, confirmProd),
+    );
   }
 
   async function loadServerInfo() {
     if (!activeConn) return;
+    const connId = activeConn.id;
+    const seq = ++cliSeq;
     errMsg = '';
     try {
-      cliOut = await redisApi.redisInfo(activeConn.id, '');
+      const out = await redisApi.redisInfo(connId, '');
+      if (selectedId !== connId || seq !== cliSeq) return;
+      cliOut = out;
     } catch (err) {
-      errMsg = String(err);
+      if (selectedId === connId && seq === cliSeq) errMsg = String(err);
     }
   }
 
   async function loadSlowLog() {
     if (!activeConn) return;
+    const connId = activeConn.id;
+    const seq = ++cliSeq;
     errMsg = '';
     try {
-      const entries = await redisApi.redisSlowLog(activeConn.id, 32);
+      const entries = await redisApi.redisSlowLog(connId, 32);
+      if (selectedId !== connId || seq !== cliSeq) return;
       cliOut = entries.length
         ? entries.map((e) => `#${e.id} [${e.time}] (${e.durationUs}us) ${e.args.join(' ')}`).join('\n')
         : '(slowlog empty)';
     } catch (err) {
-      errMsg = String(err);
+      if (selectedId === connId && seq === cliSeq) errMsg = String(err);
     }
   }
 
@@ -864,19 +924,21 @@
             Copy value
           </button>
           {#if activeConn && !activeConn.readOnly}
-            <button
-              class="btn btn-sm"
-              type="button"
-              onclick={() => {
-                if (!detail) return;
-                editKeyName = detail.key;
-                editKeyValue = detail.value;
-                editKeyTTL = detail.ttlMs > 0 ? Math.ceil(detail.ttlMs / 1000) : 0;
-                editKeyOpen = true;
-              }}
-            >
-              Edit
-            </button>
+            {#if detail.type === 'string'}
+              <button
+                class="btn btn-sm"
+                type="button"
+                onclick={() => {
+                  if (!detail) return;
+                  editKeyName = detail.key;
+                  editKeyValue = detail.value;
+                  editKeyTTL = detail.ttlMs > 0 ? Math.ceil(detail.ttlMs / 1000) : 0;
+                  editKeyOpen = true;
+                }}
+              >
+                Edit
+              </button>
+            {/if}
             <button
               class="btn btn-sm btn-danger"
               type="button"
@@ -1042,6 +1104,20 @@
   danger={true}
   onCancel={() => (pendingDeleteKey = null)}
   onConfirm={confirmDeleteKey}
+/>
+
+<ConfirmModal
+  open={pendingProdAction !== null}
+  title={pendingProdAction?.title ?? ''}
+  message={pendingProdAction?.message ?? ''}
+  confirmLabel={pendingProdAction?.confirmLabel ?? 'Confirm'}
+  danger={true}
+  onCancel={() => (pendingProdAction = null)}
+  onConfirm={async () => {
+    const fn = pendingProdAction?.run;
+    pendingProdAction = null;
+    await fn?.();
+  }}
 />
 
 <style>

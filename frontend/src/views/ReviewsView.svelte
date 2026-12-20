@@ -741,6 +741,7 @@
               searchQuery = '';
               filterAccountId = '';
               filterCI = 'all';
+              hideDrafts = false;
             }}
           >
             Clear filters
