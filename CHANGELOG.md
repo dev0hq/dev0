@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-20
+
+### Added
+
+- **Database power tools:** added multi-result-set SQL (`QueryResultSet`, `QueryResult.ResultSets`, `rows.NextResultSet()` capped at `maxResultSets=32` with `UiTabs` switcher in `DatabaseView.svelte`); added Safe Mode/Read-Only `EXPLAIN` (`ExplainDBQuery` + `QueryPlanView.svelte` normalizing SQLite, Postgres JSON, MySQL JSON, and fallback rows into `[]PlanNode`); added streaming 64 KiB disk export (`internal/db/export.go` `StreamExportQuery`, `ExportQueryToFile` for `csv`/`json`/`sql` >5,000 rows with `db:export-progress` events and atomic temp file write/rename); and added interactive pan/zoom SVG `ERDiagram.svelte` consuming `BuildERDiagram` with crow's-foot/one-tick markers and table highlighting.
+- **Redis power tools:** refactored `internal/redisx` pool from `*redis.Client` to `redis.UniversalClient` supporting Standalone, Sentinel, and Cluster modes (DB 0 enforced in cluster mode, persisted on `store.DBConnection` with idempotent SQLite migration via `EnsureRedisTopologyColumns`); added Streams (`XRANGE`/`XADD`/`XDEL`), HyperLogLog (`PFCOUNT`/`PFADD`), and Bitmap (`BITCOUNT`/`GETBIT`/`SETBIT`) operations & panels (`RedisStreamsPanel.svelte`, `RedisProbabilisticPanel.svelte`); added live Pub/Sub streaming via Wails `HandleStream` endpoint `redis:pubsub` (`RedisPubSubPanel.svelte`, `PubSubRing(256)` drop-oldest backpressure, max 32 targets); exposed 8 new `RedisAPI` RPCs, regenerated Wails bindings, and promoted DB/Redis types into `frontend/src/lib/types.ts`.
+
+### Security
+
+- Strictly blocked `EXPLAIN ANALYZE`/`ANALYSE`/`FORMAT=ANALYZE` (including Postgres parenthesized options, MySQL, comments, and `=` bypasses) in Safe Mode and Read-Only mode (`internal/db/guard.go`), and validated inner SQL verbs.
+- Guarded `ExportQueryToFile` with `BeginCriticalOp()`, `db.ValidateQuery(query, true, true)`, and `validateExportOutputPath` (`canonicalPath`, rejecting traversal, symlinks, UNC, relative, root, and Windows system paths).
+- Preserved Safe Mode, `confirmProd` confirmations, and read-only command allowlist across all new Redis Streams, HyperLogLog, and Bitmap operations; drained all `len(cleanCh)`/`len(cleanPat)` subscription acknowledgements with capped early-message buffering before firing `onReady` (`internal/redisx/pubsub.go`).
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
