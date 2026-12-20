@@ -17,9 +17,11 @@ import (
 
 const nginxCmdTimeout = 10 * time.Second
 
-// VhostSyncResult summarizes generated Nginx and Apache config files.
+// VhostSyncResult summarizes generated Nginx, Caddy, and Apache config files.
 type VhostSyncResult struct {
+	WebServer   string `json:"webServer,omitempty"`
 	NginxDir    string `json:"nginxDir"`
+	CaddyFile   string `json:"caddyFile,omitempty"`
 	ApacheFile  string `json:"apacheFile"`
 	ApacheError string `json:"apacheError,omitempty"`
 	SitesCount  int    `json:"sitesCount"`
@@ -200,6 +202,42 @@ func EnsureNginxBaseFiles(baseDir string) (string, string, error) {
 	return nginxDir, sitesDir, nil
 }
 
+// SyncVhosts dispatches vhost generation for the selected web server ("nginx", "caddy", or "apache").
+func SyncVhosts(webServer, baseDir, certsDir, bindAddr string, sites []Site, resolvePHPPort func(Site) int) (VhostSyncResult, error) {
+	ws := strings.ToLower(strings.TrimSpace(webServer))
+	if ws == "" {
+		ws = "nginx"
+	}
+	switch ws {
+	case "nginx":
+		res, err := SyncNginxVhosts(baseDir, certsDir, bindAddr, sites, resolvePHPPort)
+		res.WebServer = "nginx"
+		return res, err
+	case "caddy":
+		caddyFile, count, err := SyncCaddyfile(baseDir, certsDir, bindAddr, sites, resolvePHPPort)
+		if err != nil {
+			return VhostSyncResult{}, err
+		}
+		return VhostSyncResult{
+			WebServer:  "caddy",
+			CaddyFile:  caddyFile,
+			SitesCount: count,
+		}, nil
+	case "apache":
+		apacheFile, count, err := SyncApacheVhosts(baseDir, certsDir, bindAddr, sites, resolvePHPPort)
+		if err != nil {
+			return VhostSyncResult{}, err
+		}
+		return VhostSyncResult{
+			WebServer:  "apache",
+			ApacheFile: apacheFile,
+			SitesCount: count,
+		}, nil
+	default:
+		return VhostSyncResult{}, fmt.Errorf("unsupported web server %q (use nginx, caddy, or apache)", webServer)
+	}
+}
+
 // SyncNginxVhosts writes conf/nginx/nginx.conf (if missing) and one sites-enabled/<domain>.conf per site.
 func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePHPPort func(Site) int) (VhostSyncResult, error) {
 	if strings.TrimSpace(bindAddr) == "" {
@@ -310,8 +348,12 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 			if strings.TrimSpace(docRoot) == "" || validateConfPath(docRoot, "docRoot") != nil {
 				continue
 			}
-			fmt.Fprintf(&ab, "<VirtualHost %s:8080>\n    ServerName %s\n    DocumentRoot \"%s\"\n    <Directory \"%s\">\n        AllowOverride All\n        Require all granted\n    </Directory>\n</VirtualHost>\n\n",
-				apacheHost, s.Domain, docRoot, docRoot)
+			aliasLine := ""
+			if validAliases, aerr := ValidateAliases(s.Aliases); aerr == nil && len(validAliases) > 0 {
+				aliasLine = "    ServerAlias " + strings.Join(validAliases, " ") + "\n"
+			}
+			fmt.Fprintf(&ab, "<VirtualHost %s:8080>\n    ServerName %s\n%s    DocumentRoot \"%s\"\n    <Directory \"%s\">\n        AllowOverride All\n        Require all granted\n    </Directory>\n</VirtualHost>\n\n",
+				apacheHost, s.Domain, aliasLine, docRoot, docRoot)
 		}
 		if err := fsutil.WriteAtomicTemp(apacheDir, "httpd-vhosts.conf.tmp-*", apacheFile, []byte(ab.String()), 0o644); err != nil {
 			apacheErr = fmt.Sprintf("write apache vhosts: %v", err)

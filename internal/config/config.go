@@ -97,6 +97,9 @@ type Config struct {
 	WWWRoots             []string          `json:"wwwRoots"`
 	TLD                  string            `json:"tld"`
 	BindAddress          string            `json:"bindAddress"`
+	WebServer            string            `json:"webServer,omitempty"` // nginx | caddy | apache
+	DNSEnabled           bool              `json:"dnsEnabled,omitempty"`
+	DNSPort              int               `json:"dnsPort,omitempty"`
 	RuntimeDir           string            `json:"runtimeDir"`
 	BackupDir            string            `json:"backupDir"`
 	BackupRetention      int               `json:"backupRetention"`
@@ -182,6 +185,9 @@ func Defaults(p Paths) Config {
 		WWWRoots:             []string{defaultWWW},
 		TLD:                  "test",
 		BindAddress:          "127.0.0.1",
+		WebServer:            "nginx",
+		DNSEnabled:           false,
+		DNSPort:              5353,
 		RuntimeDir:           p.RuntimesDir,
 		BackupDir:            p.BackupsDir,
 		BackupRetention:      10,
@@ -269,6 +275,12 @@ func Validate(cfg Config) error {
 			return err
 		}
 	}
+	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws != "" && ws != "nginx" && ws != "caddy" && ws != "apache" {
+		return fmt.Errorf("invalid webServer %q (use nginx, caddy, or apache)", cfg.WebServer)
+	}
+	if cfg.DNSPort != 0 && cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
+		return fmt.Errorf("dnsPort must be 53 or between 1024 and 65535 (got %d)", cfg.DNSPort)
+	}
 	if cfg.BackupRetention != 0 && (cfg.BackupRetention < 1 || cfg.BackupRetention > 100) {
 		return fmt.Errorf("backupRetention must be between 1 and 100 (got %d)", cfg.BackupRetention)
 	}
@@ -350,6 +362,15 @@ func Normalize(cfg Config, p Paths) Config {
 		cfg.BindAddress = validated
 	} else {
 		cfg.BindAddress = "127.0.0.1"
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.WebServer)) {
+	case "nginx", "caddy", "apache":
+		cfg.WebServer = strings.ToLower(strings.TrimSpace(cfg.WebServer))
+	default:
+		cfg.WebServer = "nginx"
+	}
+	if cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
+		cfg.DNSPort = 5353
 	}
 	if strings.TrimSpace(cfg.RuntimeDir) == "" {
 		cfg.RuntimeDir = p.RuntimesDir
