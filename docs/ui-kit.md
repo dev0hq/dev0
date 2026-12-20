@@ -47,7 +47,7 @@ Use the live controls below to test **Dark / Light** polarity, **Comfortable / C
 | `--accent-ink` | `#16130e` | `#fcfbf8` | Foreground ink on solid `--accent` |
 | `--teal` | `#57b8a8` | `#176659` | Running / healthy status |
 | `--teal-bg` | `#142724` | `#dcece8` | Healthy status badge / banner background |
-| `--red` | `#f0736f` | `#a82824` | Error / destructive status |
+| `--red` | `#eb7672` | `#a82824` | Error / destructive status |
 | `--red-bg` | `#2c1716` | `#f7dfde` | Error / danger background |
 | `--red-border` | `#6b2d2a` | `#d69b99` | Error / danger border |
 | `--term-bg` | `#11100e` | `#f7f4ee` | Terminal & log surface |

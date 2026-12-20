@@ -41,5 +41,7 @@ flowchart TD
    - Default desktop app (`-tags production -ldflags "-H windowsgui"`).
    - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:18080`, no auth).
    - Local test automation MCP server (`-tags mcp`, dev/testing only).
+7. **Headless `--cli` commands:**
+   - Registered through `ModuleHost` (`CLIProvider`): `services`, `sites`, `vhosts`, `logs`, `ssh`, `db`, `backups`, `redis`, `http`, `doctor`, and `profiles`. See [CLI & Helper Flags](/reference/cli).
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.

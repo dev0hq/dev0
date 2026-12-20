@@ -14,9 +14,17 @@ Run `dev0.exe --cli` with no subcommand to print the list of registered commands
 
 | Command | Module | Output |
 | --- | --- | --- |
-| `doctor` | `settings` (`mod_settings.go`) | JSON stack diagnostics (runtimes, ports, paths) |
+| `services` | `services` (`mod_services.go`) | `services [list\|start\|stop\|restart] [id]` — inspect or control local daemons |
 | `sites` | `sites` (`mod_sites.go`) | JSON array of discovered `.test` sites |
 | `vhosts` | `sites` (`mod_sites.go`) | JSON sync result (`sitesCount`, `validated`, `reloaded`) |
+| `logs` | `logs` (`mod_logs.go`) | `logs [source] [limit]` — query recent log entries |
+| `ssh` | `ssh` (`mod_ssh.go`) | List saved SSH hosts |
+| `db` | `database` (`mod_db.go`) | List configured database connections |
+| `backups` | `database` (`mod_db.go`) | `backups [list\|prune] [keep]` — manage DB backups |
+| `redis` | `redis` (`mod_redis.go`) | List configured Redis connections |
+| `http` | `http` (`mod_http.go`) | Show webhook catcher status |
+| `doctor` | `settings` (`mod_settings.go`) | JSON stack diagnostics (runtimes, ports, paths) |
+| `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
 
 ## Privileged One-Shot Helper Flags
 

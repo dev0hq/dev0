@@ -68,7 +68,7 @@ const colorGroups: { title: string; items: ColorSwatch[] }[] = [
       { token: '--muted', role: 'Labels & metadata', dark: '#a2988a', light: '#5c554b' },
       { token: '--accent', role: 'Primary action & indicator', dark: '#e5a93b', light: '#835714' },
       { token: '--teal', role: 'Running / healthy', dark: '#57b8a8', light: '#176659' },
-      { token: '--red', role: 'Error / destructive', dark: '#f0736f', light: '#a82824' },
+      { token: '--red', role: 'Error / destructive', dark: '#eb7672', light: '#a82824' },
       { token: '--term-bg', role: 'Terminal background', dark: '#11100e', light: '#f7f4ee' },
       { token: '--term-fg', role: 'Terminal foreground', dark: '#e6dfd3', light: '#1e1b17' },
     ],
@@ -205,7 +205,7 @@ const rootStyle = computed(() => ({
 
 function dotColorFor(status: 'ok' | 'warn' | 'err' | 'off'): string {
   if (status === 'warn') return '#e5a93b';
-  if (status === 'err') return '#f0736f';
+  if (status === 'err') return '#eb7672';
   if (status === 'off') return '#a2988a';
   return '#57b8a8';
 }
@@ -951,7 +951,7 @@ onBeforeUnmount(() => {
   --k-accent-border: color-mix(in srgb, var(--k-accent) 38%, var(--k-border));
   --k-teal: #57b8a8;
   --k-teal-bg: #142724;
-  --k-red: #f0736f;
+  --k-red: #eb7672;
   --k-red-bg: #2c1716;
   --k-red-border: #6b2d2a;
   --k-shadow-lg: 0 18px 44px rgba(10, 9, 7, 0.56);
