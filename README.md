@@ -73,16 +73,16 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 
 | Module | What it does |
 | --- | --- |
-| **Services** | Start, stop, restart, auto-restart (`dependsOn`), and health-probe Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and custom `services.d/*.json` daemons — plus an opt-in preset gallery (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
-| **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, Nginx/Caddy/Apache TLS vhosts, CodeMirror 6 `.env`/config editor, local Git write ops & worktrees, scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`, etc.), watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel` with Credential Manager auth). |
-| **Logs** | Unified live tail across services and app events, plus a collapsible bottom drawer (``Ctrl+` ``). |
-| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, SFTP file browser, port-forward tunnels, and reusable deploy snippets. |
-| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with CodeMirror 6 SQL editor, multi-result-set tabs, safe `EXPLAIN` query plans, streaming disk export (>5,000 rows), interactive pan/zoom SVG ER diagrams, backups, dumps, imports, schema diff, and read-only production guards. |
+| **Services** | Start, stop, restart, auto-restart (`dependsOn`), health-probe, native Job Object CPU/RAM telemetry, concurrent per-version PHP-CGI pools, local cron scheduled jobs, and loopback MinIO/S3 & Meilisearch inspectors — plus opt-in presets (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
+| **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, Nginx/Caddy/Apache TLS vhosts, CodeMirror 6 `.env`/config editor, project task discovery, local Git write ops & worktrees, scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`, etc.), watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel` with Credential Manager auth). |
+| **Logs** | Unified live tail across services and app events, structured JSON field chips, stack-trace error grouping, configurable log rotation, saved filter presets, plus a collapsible bottom drawer (``Ctrl+` ``). |
+| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, SFTP file browser with inline CodeMirror 6 editor (mtime conflict checks), Ed25519 key generator, multi-host snippet runner, port-forward tunnels, and reusable deploy snippets. |
+| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with schema-aware SQL autocomplete (`@codemirror/autocomplete`), multi-result-set tabs, safe `EXPLAIN` query plans, streaming CSV/JSON import & disk export (>5,000 rows), JSON cell inspector, Foreign Key jump, interactive SVG ER diagrams, backups, dumps, schema diff, and read-only production guards. |
 | **Redis** | Cursor-based `SCAN` namespace browser, TTL/CRUD editors, Streams, HyperLogLog, Bitmap, live Pub/Sub (`redis:pubsub`), Sentinel/Cluster modes (`redis.UniversalClient`), and safe-mode console. |
-| **HTTP & Webhooks** | Send API requests, run a local webhook catcher, inspect captured payloads, and replay webhooks against local `.test` targets. |
+| **HTTP & Webhooks** | HTTP, GraphQL (with schema introspection), live WebSocket & SSE streams (`http:ws`, `http:sse`), OpenAPI 3.x / Postman v2.1 / cURL import, response extractors & assertions, local-only webhook auto-forward rules, and webhook catcher/replayer. |
 | **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
-| **Terminal** | Local Windows ConPTY tabs rooted at any project directory. |
-| **Doctor & Mailpit** | Built-in environment diagnostics modal and Mailpit inbox viewer accessible from the titlebar and status bar. |
+| **Terminal** | Local Windows ConPTY tabs with horizontal/vertical split panes and project-rooted task runner. |
+| **Doctor & Mailpit** | Built-in environment diagnostics (with managed stack RAM summary) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
 
 ## Performance & Comparison
 
@@ -92,7 +92,7 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `~36.5 MB` (`amd64`) / `~33.6 MB` (`arm64`) binary; downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `~37.2 MB` (`amd64`) binary; downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
@@ -104,7 +104,7 @@ Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM �
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (`v1.6.0`)** | `36.5 MB` (`amd64`) / `33.6 MB` (`arm64`) | Release portable binaries (`v1.0.0` baseline was `32.2 MB`) |
+| **`dev0.exe` binary size (`v1.9.0`)** | `37.2 MB` (`amd64`) | Local `-trimpath` production binary (`v1.6.0` was `36.5 MB` / `33.6 MB arm64`) |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
@@ -144,10 +144,10 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v1.6.0-windows-amd64-installer.exe` (or `dev0-v1.6.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v1.9.0-windows-amd64-installer.exe` (or `dev0-v1.9.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v1.6.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v1.9.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
@@ -155,7 +155,7 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 2: Portable Executable
 
-Download `dev0-v1.6.0-windows-amd64.exe` (or `dev0-v1.6.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+Download `dev0-v1.9.0-windows-amd64.exe` (or `dev0-v1.9.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
 
 ### Option 3: Scoop / WinGet
 
@@ -237,8 +237,12 @@ Safe Mode is **enabled by default** (`safeModeDefault: true`) to prevent acciden
 
 ```powershell
 dev0.exe --cli doctor   # Run stack diagnostics and print JSON findings
-dev0.exe --cli sites    # List discovered local sites as JSON
-dev0.exe --cli vhosts   # Regenerate Nginx vhost configs and reload
+dev0.exe --cli status   # Compact JSON status of services, PHP pools, watchers, and sites
+dev0.exe --cli up       # Start all auto-start local services
+dev0.exe --cli down     # Stop all running services and watchers
+dev0.exe --cli run <site> <task>  # Run a discovered npm/composer/make/artisan task
+dev0.exe --cli diag     # Write a secret-redacted diagnostic .zip bundle
+dev0.exe --mcp --allow  # Opt-in read-first stdio MCP bridge (disabled by default)
 ```
 
 Privileged one-shot helper flag (invoked via UAC when triggered from the GUI; paths are validated strictly inside `%AppData%\dev0\`):

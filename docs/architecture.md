@@ -52,3 +52,9 @@ flowchart TD
    - Registered through `ModuleHost` (`CLIProvider`): `services`, `sites`, `vhosts`, `logs`, `ssh`, `db`, `backups`, `redis`, `http`, `doctor`, and `profiles`. See [CLI & Helper Flags](/reference/cli).
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## Additions Through `v1.9.0`
+
+- **Services, Telemetry & Scheduling:** `internal/winproc/telemetry_{windows,other}.go` (native Job Object CPU/RAM metrics, zero PowerShell), `internal/services/php_pools.go` (concurrent per-version PHP-CGI pools), `internal/services/scheduler.go` (Job Object supervised cron runner), and `internal/presetsinspect/` (pure-stdlib loopback-only MinIO/S3 SigV4 & Meilisearch inspectors).
+- **HTTP & Real-Time Streams:** `internal/httpclient/{realtime,graphql,import,rules}.go` (WebSocket via `coder/websocket`, SSE, GraphQL introspection, OpenAPI 3.x / Postman v2.1 / cURL import, extractors/assertions, local-only webhook auto-forward) and Wails `HandleStream` endpoints `http:ws` / `http:sse` (`internal/app/streams_http.go`).
+- **SSH, Sites & CLI/MCP:** `internal/ssh/{sftp_edit,keygen}.go` (atomic inline SFTP editor with mtime conflict check, exclusive `0600` Ed25519 keygen, bounded multi-host snippet runner), `internal/vhosts/tasks.go` (bounded project task discovery), and `internal/app/{cli_v19,mcp_server}.go` (`up`/`down`/`status`/`run`/`diag` + opt-in read-first stdio MCP bridge).

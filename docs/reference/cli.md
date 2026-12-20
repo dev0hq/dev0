@@ -25,6 +25,15 @@ Run `dev0.exe --cli` with no subcommand to print the list of registered commands
 | `http` | `http` (`mod_http.go`) | Show webhook catcher status |
 | `doctor` | `settings` (`mod_settings.go`) | JSON stack diagnostics (runtimes, ports, paths) |
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
+| `up` | core (`cli_v19.go`) | Start all auto-start local services |
+| `down` | core (`cli_v19.go`) | Stop all running services and watchers |
+| `status` | core (`cli_v19.go`) | Compact JSON status of services, PHP pools, watchers, and sites |
+| `run` | core (`cli_v19.go`) | `run <site> <task>` — execute a discovered project task inside the site directory |
+| `diag` | core (`cli_v19.go`) | `diag [outPath]` — emit a secret-redacted `.zip` diagnostics bundle |
+
+## Opt-In MCP Bridge (`--mcp`)
+
+`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing 7 strictly read-only, Safe-Mode-enforced tools (`doctor`, `services_status`, `sites_list`, `logs_tail`, `db_query`, `redis_cmd`, `mailpit_list`). It is disabled by default — enable `"mcpEnabled": true` in **Settings → Safety** or pass `dev0.exe --mcp --allow`. See [Local MCP Bridge](../guide/mcp.md).
 
 ## Privileged One-Shot Helper Flags
 
