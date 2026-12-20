@@ -11,6 +11,7 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/mailpit"
 	"github.com/dev0hq/dev0/internal/services"
+	"github.com/dev0hq/dev0/internal/vhosts"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -90,12 +91,21 @@ func (m *ServicesModule) OnConfigChanged(prev, next config.Config) {
 	mgr.SyncOverrides(next.ServicePorts, next.ServiceBinaries)
 }
 
+func (m *ServicesModule) prepareServiceStart(id string, deps Deps) {
+	if id == "nginx" && deps.Paths.BaseDir != "" {
+		if _, _, err := vhosts.EnsureNginxBaseFiles(deps.Paths.BaseDir); err != nil {
+			deps.Log("nginx", "warn", fmt.Sprintf("failed to prepare nginx base config: %v", err))
+		}
+	}
+}
+
 func (m *ServicesModule) Start(ctx context.Context) {
 	mgr, deps, err := m.state()
 	if err != nil {
 		return
 	}
 	if deps.Config().AutoStartServices {
+		m.prepareServiceStart("nginx", deps)
 		go mgr.StartAll()
 	}
 }
@@ -203,6 +213,7 @@ func (m *ServicesModule) StartService(id string) error {
 	if err != nil {
 		return err
 	}
+	m.prepareServiceStart(id, deps)
 	_, err = mgr.Start(id)
 	if err != nil && deps.Notify != nil {
 		deps.Notify("dev0-alert", "Service start failed", fmt.Sprintf("%s: %v", id, err))
@@ -223,6 +234,7 @@ func (m *ServicesModule) RestartService(id string) error {
 	if err != nil {
 		return err
 	}
+	m.prepareServiceStart(id, deps)
 	_, err = mgr.Restart(id)
 	if err != nil && deps.Notify != nil {
 		deps.Notify("dev0-alert", "Service restart failed", fmt.Sprintf("%s: %v", id, err))
@@ -231,12 +243,13 @@ func (m *ServicesModule) RestartService(id string) error {
 }
 
 func (m *ServicesModule) RestartRunning() {
-	mgr, _, err := m.state()
+	mgr, deps, err := m.state()
 	if err != nil {
 		return
 	}
 	for _, st := range mgr.ListStatuses() {
 		if st.Status == "running" {
+			m.prepareServiceStart(st.ID, deps)
 			_, _ = mgr.Restart(st.ID)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -47,9 +48,7 @@ const defaultMimeTypes = `types {
     text/xml                              xml;
     text/plain                            txt;
     text/javascript                       js mjs;
-    application/javascript                js;
     application/json                      json;
-    application/xml                       xml;
     application/pdf                       pdf;
     application/wasm                      wasm;
     application/zip                       zip;
@@ -72,6 +71,101 @@ const defaultMimeTypes = `types {
 }
 `
 
+const defaultFastCGIParams = `fastcgi_param  QUERY_STRING       $query_string;
+fastcgi_param  REQUEST_METHOD     $request_method;
+fastcgi_param  CONTENT_TYPE       $content_type;
+fastcgi_param  CONTENT_LENGTH     $content_length;
+
+fastcgi_param  SCRIPT_NAME        $fastcgi_script_name;
+fastcgi_param  REQUEST_URI        $request_uri;
+fastcgi_param  DOCUMENT_URI       $document_uri;
+fastcgi_param  DOCUMENT_ROOT      $document_root;
+fastcgi_param  SERVER_PROTOCOL    $server_protocol;
+fastcgi_param  REQUEST_SCHEME     $scheme;
+fastcgi_param  HTTPS              $https if_not_empty;
+
+fastcgi_param  GATEWAY_INTERFACE  CGI/1.1;
+fastcgi_param  SERVER_SOFTWARE    nginx/$nginx_version;
+
+fastcgi_param  REMOTE_ADDR        $remote_addr;
+fastcgi_param  REMOTE_PORT        $remote_port;
+fastcgi_param  SERVER_ADDR        $server_addr;
+fastcgi_param  SERVER_PORT        $server_port;
+fastcgi_param  SERVER_NAME        $server_name;
+
+# PHP only, required if PHP was built with --enable-force-cgi-redirect
+fastcgi_param  REDIRECT_STATUS    200;
+`
+
+var (
+	reNginxHTTPOpen    = regexp.MustCompile(`(?m)^([ \t]*)http[ \t]*\{[^\r\n]*(\r?\n)`)
+	reNginxMimeInclude = regexp.MustCompile(`(?m)^[^#\r\n]*\binclude\s+['"]?(?:[^'"\s#;]+/)?mime\.types['"]?\s*;`)
+	reNginxTypesBlock  = regexp.MustCompile(`(?m)^[^#\r\n]*\btypes\s*\{`)
+)
+
+func ensureNginxMimeInclude(raw string) (string, bool) {
+	if reNginxMimeInclude.MatchString(raw) || reNginxTypesBlock.MatchString(raw) {
+		return raw, false
+	}
+	sub := reNginxHTTPOpen.FindStringSubmatchIndex(raw)
+	if sub == nil {
+		return raw, false
+	}
+	indent := raw[sub[2]:sub[3]]
+	newline := raw[sub[4]:sub[5]]
+	insertAt := sub[1]
+	updated := raw[:insertAt] + indent + "    include mime.types;" + newline + raw[insertAt:]
+	return updated, true
+}
+
+func writeFileIfMissing(dir, tmpPattern, targetPath string, content []byte) error {
+	if _, err := os.Stat(targetPath); os.IsNotExist(err) {
+		return fsutil.WriteAtomicTemp(dir, tmpPattern, targetPath, content, 0o644)
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// EnsureNginxBaseFiles creates conf/nginx runtime directories and default config files
+// (mime.types, fastcgi_params, nginx.conf) and upgrades legacy nginx.conf files missing
+// `include mime.types;` inside their http block.
+func EnsureNginxBaseFiles(baseDir string) (string, string, error) {
+	nginxDir := filepath.Join(baseDir, "conf", "nginx")
+	sitesDir := filepath.Join(nginxDir, "sites-enabled")
+	for _, dir := range []string{sitesDir, filepath.Join(nginxDir, "logs"), filepath.Join(nginxDir, "temp")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", "", fmt.Errorf("create nginx dir %s: %w", dir, err)
+		}
+	}
+	if err := writeFileIfMissing(nginxDir, "mime.types.tmp-*", filepath.Join(nginxDir, "mime.types"), []byte(defaultMimeTypes)); err != nil {
+		return "", "", err
+	}
+	if err := writeFileIfMissing(nginxDir, "fastcgi_params.tmp-*", filepath.Join(nginxDir, "fastcgi_params"), []byte(defaultFastCGIParams)); err != nil {
+		return "", "", err
+	}
+	rootConf := filepath.Join(nginxDir, "nginx.conf")
+	info, err := os.Lstat(rootConf)
+	if os.IsNotExist(err) {
+		if err := fsutil.WriteAtomicTemp(nginxDir, "nginx.conf.tmp-*", rootConf, []byte(baseNginxConf), 0o644); err != nil {
+			return "", "", err
+		}
+	} else if err != nil {
+		return "", "", fmt.Errorf("stat nginx.conf: %w", err)
+	} else if info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
+		raw, rerr := fsutil.ReadFileCapped(rootConf, 64<<10)
+		if rerr != nil {
+			return "", "", fmt.Errorf("read nginx.conf: %w", rerr)
+		}
+		if updated, changed := ensureNginxMimeInclude(string(raw)); changed {
+			if err := fsutil.WriteAtomicTemp(nginxDir, "nginx.conf.tmp-*", rootConf, []byte(updated), 0o644); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	return nginxDir, sitesDir, nil
+}
+
 // SyncNginxVhosts writes conf/nginx/nginx.conf (if missing) and one sites-enabled/<domain>.conf per site.
 func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePHPPort func(Site) int) (VhostSyncResult, error) {
 	if strings.TrimSpace(bindAddr) == "" {
@@ -81,22 +175,9 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 	if err != nil {
 		return VhostSyncResult{}, err
 	}
-	nginxDir := filepath.Join(baseDir, "conf", "nginx")
-	sitesDir := filepath.Join(nginxDir, "sites-enabled")
-	if err := os.MkdirAll(sitesDir, 0o755); err != nil {
-		return VhostSyncResult{}, fmt.Errorf("create nginx sites-enabled: %w", err)
-	}
-	mimeTypesFile := filepath.Join(nginxDir, "mime.types")
-	if _, err := os.Stat(mimeTypesFile); os.IsNotExist(err) {
-		if err := fsutil.WriteAtomicTemp(nginxDir, "mime.types.tmp-*", mimeTypesFile, []byte(defaultMimeTypes), 0o644); err != nil {
-			return VhostSyncResult{}, err
-		}
-	}
-	rootConf := filepath.Join(nginxDir, "nginx.conf")
-	if _, err := os.Stat(rootConf); os.IsNotExist(err) {
-		if err := fsutil.WriteAtomicTemp(nginxDir, "nginx.conf.tmp-*", rootConf, []byte(baseNginxConf), 0o644); err != nil {
-			return VhostSyncResult{}, err
-		}
+	nginxDir, sitesDir, err := EnsureNginxBaseFiles(baseDir)
+	if err != nil {
+		return VhostSyncResult{}, err
 	}
 
 	// Remove stale generated configs whose domains disappeared.
@@ -217,6 +298,10 @@ func ValidateAndReloadNginx(nginxExe, nginxDir string, reload bool) (bool, bool,
 		return false, false, "nginx binary not detected"
 	}
 	confFile := filepath.Join(nginxDir, "nginx.conf")
+	if _, err := os.Stat(confFile); err == nil {
+		_ = os.MkdirAll(filepath.Join(nginxDir, "logs"), 0o755)
+		_ = os.MkdirAll(filepath.Join(nginxDir, "temp"), 0o755)
+	}
 	out, truncated, err := runCmd(context.Background(), nginxCmdTimeout, nil, "", maxNginxOutBytes, nginxExe, "-t", "-p", nginxDir, "-c", confFile)
 	msg := strings.TrimSpace(formatCmdOutput(out, truncated, "[output truncated]"))
 	if err != nil {
