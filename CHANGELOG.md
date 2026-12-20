@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+### Security
+
+- Kept SQL guard backslash escaping fail-closed for MySQL (`internal/db/guard.go`), restricted Redis read-only allowlist subcommands (`SLOWLOG GET|LEN`, `MEMORY USAGE|STATS|DOCTOR|HELP`, `LATENCY LATEST|HISTORY|GRAPH|DOCTOR|HELP`), redacted HTTP auth tokens/sensitive headers/env vars before SQLite persistence and cleared `HMACSecret` in `GetWebhookMock()`, quoted unsafe HTTP methods in `ToCurl`, closed leaked SSH agent pipe/socket handles after handshake, added symlink/size guards to SFTP transfers and custom `vhost.tmpl`, and enforced production `ConfirmModal` guards on Redis key mutations.
+
 ### Added
 
 - Service lifecycle upgrades: `dependsOn` topological start/reverse stop ordering, `restartPolicy` (`never` / `on-failure` / `always`) with capped exponential backoff and crash/restart toast alerts, `autoStart`, graceful shutdown via `stopBinary`/`stopArgs`/`stopTimeoutSec` (with Job Object fallback), and live `ProbeHealth` status checks on running services.
@@ -19,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Ensured Nginx config files, runtime directories, and `mime.types` upgrade cleanly (`internal/vhosts/write.go`, `internal/app/mod_services.go`).
+- Configured built-in MySQL service manifest to shut down gracefully via `mysqladmin` (`internal/config/services.go`).
 - Upgraded `SnapshotSQLite` to consistent online `VACUUM INTO` backups (`SnapshotSQLiteWithRetention`) respecting `cfg.backupRetention`, and switched `config.Save` to `fsutil.WriteAtomicTemp` with fsync.
 - Updated built-in service templates and Mailpit unread polling (`UnreadCountForAddr`) to honor `{{.BindAddr}}`/`{{.ListenHost}}` (including `::1`) and port overrides.
 - Fixed SQL guard backslash handling (`E'...'` vs standard/SQLite strings), `SchemaDiff` engine-specific quoting/drops/nullability/defaults/PKs, Redis `verify-ca` TLS verification, `RuntimeBinDirs` propagation to watchers, `TerminalView` initial shell flash, `XTermPane` writable `$derived` lint warning, `RuntimeInstallModal` premature validation errors, and stale legacy passphrase hint in `SettingsSafetyTab`.

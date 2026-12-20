@@ -297,6 +297,9 @@ func TestBuiltInServicesAndLifecycleValidation(t *testing.T) {
 		if m.ID == "mailpit" && m.HealthProbe != "http:http://{{.ListenHost}}:{{.Port}}/api/v1/messages" {
 			t.Fatalf("expected templated Mailpit healthProbe, got %q", m.HealthProbe)
 		}
+		if m.ID == "mysql" && (m.StopBinary != "mysqladmin.exe" || len(m.StopArgs) == 0 || m.StopTimeoutSec != 10) {
+			t.Fatalf("expected graceful mysqladmin stop config, got StopBinary=%q StopArgs=%v StopTimeoutSec=%d", m.StopBinary, m.StopArgs, m.StopTimeoutSec)
+		}
 	}
 	base := ServiceManifest{
 		ID:             "api",

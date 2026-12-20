@@ -30,6 +30,16 @@ func TestSyncNginxVhosts(t *testing.T) {
 	if err != nil || !strings.Contains(string(mimeFile), "text/css") {
 		t.Fatalf("expected mime.types with text/css, got: %s (%v)", string(mimeFile), err)
 	}
+	fastcgiFile, err := os.ReadFile(filepath.Join(res.NginxDir, "fastcgi_params"))
+	if err != nil || !strings.Contains(string(fastcgiFile), "fastcgi_param  SCRIPT_NAME") || !strings.Contains(string(fastcgiFile), "REDIRECT_STATUS") {
+		t.Fatalf("expected fastcgi_params with standard PHP entries, got: %s (%v)", string(fastcgiFile), err)
+	}
+	for _, sub := range []string{"logs", "temp"} {
+		info, serr := os.Stat(filepath.Join(res.NginxDir, sub))
+		if serr != nil || !info.IsDir() {
+			t.Fatalf("expected nginx %s dir to exist: %v", sub, serr)
+		}
+	}
 	alphaConf, err := os.ReadFile(filepath.Join(res.NginxDir, "sites-enabled", "alpha.test.conf"))
 	if err != nil || !strings.Contains(string(alphaConf), "fastcgi_pass 127.0.0.1:9003;") {
 		t.Fatalf("unexpected alpha conf: %s (%v)", string(alphaConf), err)
@@ -40,5 +50,69 @@ func TestSyncNginxVhosts(t *testing.T) {
 	}
 	if !strings.Contains(string(apacheConf), "<VirtualHost 127.0.0.1:8080>") || strings.Contains(string(apacheConf), "<VirtualHost *:8080>") {
 		t.Fatalf("expected loopback-bound Apache VirtualHost, got:\n%s", string(apacheConf))
+	}
+}
+
+func TestEnsureNginxBaseFilesUpgradesLegacyMimeInclude(t *testing.T) {
+	base := t.TempDir()
+	nginxDir := filepath.Join(base, "conf", "nginx")
+	if err := os.MkdirAll(nginxDir, 0o755); err != nil {
+		t.Fatalf("mkdir nginx dir: %v", err)
+	}
+	legacy := "worker_processes 1;\r\nhttp {\r\n    # include mime.types;\r\n    default_type application/octet-stream;\r\n}\r\n"
+	confPath := filepath.Join(nginxDir, "nginx.conf")
+	if err := os.WriteFile(confPath, []byte(legacy), 0o644); err != nil {
+		t.Fatalf("write legacy nginx.conf: %v", err)
+	}
+	if _, _, err := EnsureNginxBaseFiles(base); err != nil {
+		t.Fatalf("EnsureNginxBaseFiles failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatalf("read upgraded nginx.conf: %v", err)
+	}
+	got := string(gotBytes)
+	want := "worker_processes 1;\r\nhttp {\r\n    include mime.types;\r\n    # include mime.types;\r\n    default_type application/octet-stream;\r\n}\r\n"
+	if got != want {
+		t.Fatalf("unexpected upgraded nginx.conf:\ngot:  %q\nwant: %q", got, want)
+	}
+	if _, _, err := EnsureNginxBaseFiles(base); err != nil {
+		t.Fatalf("second EnsureNginxBaseFiles failed: %v", err)
+	}
+	gotAgain, err := os.ReadFile(confPath)
+	if err != nil || string(gotAgain) != want {
+		t.Fatalf("expected idempotent nginx.conf, got: %q (%v)", string(gotAgain), err)
+	}
+}
+
+func TestEnsureNginxMimeIncludeRespectsCustomConfigs(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "already includes mime.types",
+			raw:  "http {\n    include mime.types;\n    default_type application/octet-stream;\n}\n",
+		},
+		{
+			name: "already includes quoted path",
+			raw:  "http {\n    include \"conf/mime.types\";\n}\n",
+		},
+		{
+			name: "inline types block",
+			raw:  "http {\n    types {\n        text/css css;\n    }\n}\n",
+		},
+		{
+			name: "no http block",
+			raw:  "# http {\nworker_processes 1;\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed := ensureNginxMimeInclude(tc.raw)
+			if changed || got != tc.raw {
+				t.Fatalf("expected unchanged config (changed=%v), got: %q", changed, got)
+			}
+		})
 	}
 }
