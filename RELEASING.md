@@ -26,7 +26,8 @@ Prerelease tags containing `-` (e.g., `v1.1.0-rc.1`) are automatically marked as
    - Windows exe metadata in `build/windows/info.json` and `build/windows/wails.exe.manifest`
    - Default `APP_VERSION` / `APP_FILE_VERSION` defines in `build/windows/installer/dev0.nsi` (for manual local `makensis` runs without `-D` overrides)
 3. **Update [CHANGELOG.md](CHANGELOG.md):** Move entries from `Unreleased` under the new `## [X.Y.Z] - YYYY-MM-DD` section.
-4. **Run local verification:**
+4. **Review and update [README.md](README.md):** Check that **What's Inside**, **Install** (versioned filenames & architectures), **Measured Footprint** binary sizes, **Desktop Shell**, **Privacy & Network Activity**, **Scope & Known Limitations**, and **Tech Stack** match the release — no stale version numbers, outdated "read-only" / single-arch claims, or missing integrations.
+5. **Run local verification:**
    ```powershell
    gofmt -l .
    go vet ./...
@@ -42,7 +43,7 @@ Prerelease tags containing `-` (e.g., `v1.1.0-rc.1`) are automatically marked as
    npm run build
    cd ..
    ```
-5. **Commit (signed), tag, and push:**
+6. **Commit (signed), tag, and push:**
    ```powershell
    git commit -S -am "chore: release vX.Y.Z"
    git tag -a vX.Y.Z -m "dev0 vX.Y.Z"
