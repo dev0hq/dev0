@@ -5,10 +5,11 @@
   import { UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
+  import ServicePresetModal from './services/ServicePresetModal.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
   import { runtimeApi } from '../lib/coreApi';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
-  import { servicesApi } from '../modules/services/api';
+  import { servicesApi, type ServicePresetManifest } from '../modules/services/api';
   import type { PHPIniSettings, PHPVersion, PortOwner, ServiceStatus } from '../lib/types';
 
   interface Props {
@@ -64,6 +65,13 @@
   let installBusy = $state(false);
   let installPhase = $state<'resolve' | 'install' | ''>('');
   let installSeq = 0;
+
+  let showPresetModal = $state(false);
+  let presets = $state.raw<ServicePresetManifest[]>([]);
+  let presetsLoading = $state(false);
+  let presetInstallingId = $state('');
+  let presetError = $state('');
+  let presetSeq = 0;
 
   interface ActOpts {
     refreshServices?: boolean;
@@ -408,6 +416,54 @@
     installPhase = '';
   }
 
+  async function loadPresets() {
+    const seq = ++presetSeq;
+    presetsLoading = true;
+    presetError = '';
+    try {
+      const list = await servicesApi.listServicePresets();
+      if (seq !== presetSeq) return;
+      presets = list;
+    } catch (err) {
+      if (seq !== presetSeq) return;
+      presetError = String(err);
+      onLog('services', 'err', `Failed to load service presets: ${String(err)}`);
+    } finally {
+      if (seq === presetSeq) presetsLoading = false;
+    }
+  }
+
+  function openPresetModal() {
+    showPresetModal = true;
+    void loadPresets();
+  }
+
+  function closePresetModal() {
+    if (presetInstallingId !== '') return;
+    presetSeq++;
+    showPresetModal = false;
+    presetError = '';
+  }
+
+  async function installPreset(id: string) {
+    if (presetInstallingId !== '') return;
+    presetInstallingId = id;
+    presetError = '';
+    try {
+      const mf = await servicesApi.installServicePreset(id);
+      invalidateCache('services:ports');
+      const next = await servicesApi.listServices();
+      onUpdate(next);
+      await refreshPortOwners(true);
+      onLog('services', 'ok', `Added preset ${mf.name} (${mf.id})`);
+    } catch (err) {
+      presetError = String(err);
+      onLog('services', 'err', `Failed to add preset ${id}: ${String(err)}`);
+    } finally {
+      presetInstallingId = '';
+    }
+  }
+
   async function openInstall(svc: ServiceStatus) {
     const seq = ++installSeq;
     installSvc = svc;
@@ -543,6 +599,10 @@
     {/snippet}
 
     {#snippet actions()}
+      <button class="btn btn-sm" type="button" disabled={busy !== ''} onclick={openPresetModal}>
+        <Icon name="plus" size={13} />
+        <span>Add Preset</span>
+      </button>
       <button
         class="btn btn-sm"
         class:php-open={showPHPPanel}
@@ -748,6 +808,18 @@
   onResolveLatest={resolveLatest}
   onInstall={runInstall}
   onClose={closeInstall}
+/>
+
+<ServicePresetModal
+  open={showPresetModal}
+  {presets}
+  installedIds={services.map((s) => s.id)}
+  loading={presetsLoading}
+  installingId={presetInstallingId}
+  error={presetError}
+  onInstall={installPreset}
+  onRetry={loadPresets}
+  onClose={closePresetModal}
 />
 
 <style>

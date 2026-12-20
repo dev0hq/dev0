@@ -1,3 +1,4 @@
+import { Call as $Call } from '@wailsio/runtime';
 import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi';
 import { invoke } from '../../lib/invoke';
 import type {
@@ -7,6 +8,24 @@ import type {
   ServiceStatus,
   WatcherStatus,
 } from '../../lib/types';
+
+export interface ServicePresetManifest {
+  id: string;
+  name: string;
+  category: string;
+  binaryNames: string[];
+  detectGlobs?: string[];
+  defaultPorts: number[];
+  argsTemplate?: string[];
+  env?: Record<string, string>;
+  logPaths?: string[];
+  healthProbe?: string;
+  downloadUrl?: string;
+  downloadSha256?: string;
+  version?: string;
+  enabled: boolean;
+  builtIn: boolean;
+}
 
 export const servicesApi = {
   listServices: () =>
@@ -86,4 +105,15 @@ export const servicesApi = {
   mailpitMarkRead: (id: string, read: boolean) =>
     invoke<void>('ServicesAPI', 'MailpitMarkRead', () => wailsServices.MailpitMarkRead(id, read)),
   mailpitMarkAllRead: () => invoke<void>('ServicesAPI', 'MailpitMarkAllRead', () => wailsServices.MailpitMarkAllRead()),
+  listServicePresets: () =>
+    invoke<ServicePresetManifest[]>(
+      'ServicesAPI',
+      'ListServicePresets',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.ServicesAPI.ListServicePresets'),
+      () => [],
+    ),
+  installServicePreset: (id: string) =>
+    invoke<ServicePresetManifest>('ServicesAPI', 'InstallServicePreset', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.ServicesAPI.InstallServicePreset', id),
+    ),
 };
