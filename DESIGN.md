@@ -164,24 +164,36 @@ Fonts: Bricolage Grotesque (display, title); IBM Plex Sans (body); JetBrains Mon
 Spacing: row-pad-y-comfortable 10px, row-pad-y-compact 6px, panel-pad-comfortable 14px 16px, panel-pad-compact 10px 12px, control-gap-comfortable 10px, control-gap-compact 6px (+6 more in the frontmatter)
 Radius: xs 3px, sm 4px, md 5px, lg 6px, xl 8px, full 9999px
 North Star: "Warm Graphite Workbench"
+Dials: VARIANCE 3 | MOTION 2 | DENSITY 9
+Signature Element: "The Rack Line Workbench" — edge-to-edge 1px hairline-divided panes anchored by the geometric d0 rack monogram, a crisp 2px edge indicator + tonal step (--surface-2) for active selection, and live teal/amber/red status dots tied to daemon/session state. Sustained in titlebar mark, left rail, settings tabs, active list/table rows, inspector tabs, and tray popover.
 Rules:
 - The Token-Only Color Rule. Reference colors, radii, shadows, and layers exclusively via CSS custom properties from `frontend/src/styles/tokens.css` so dark/light switching and `accentOverride` remain intact.
-- The Tabular Measurement Rule. Keep monospace reserved for code, data, ports, PIDs, metrics, paths, and keycaps — never as decoration on prose.
-- The Layered Portal Rule. Portaled `bits-ui` menus, selects, and popovers always render on `--z-floating` (`115`), strictly above dialogs (`85–95`) and alert dialogs (`100`).
+- The Zero Box-in-Box Rule. Split panes use single `border-right` / `border-bottom` hairlines, never outer padded `.panel` cards around inner bordered cards.
+- The One Primary + One Overflow Rule. Every view or pane header shows at most 1 primary button, 1–2 secondary/icon actions, and places remaining actions inside a `⋯` `<UiDropdownMenu>`.
+- The No Self-Narrating Chrome Rule. No feature-list `page-sub` paragraphs, no right-side architecture tags (`ETag cached`, `Live preview`, `Guardrails`, `Stops with dev0`), and no backend implementation names (`Wails v3`, `zip-slip`, `HKCU`) in user copy.
+- The Rare Amber Rule. Solid `--accent` is reserved for the single primary action per view, focus rings, and unread/attention dots. Selected nav, list, and palette rows use `--surface-2` + a crisp `2px` edge indicator — not `--accent-bg` + `1px` `--accent-border` pills everywhere.
+- The Tabular Measurement Rule. Keep monospace (`--font-mono`) strictly for code, data, ports, PIDs, paths, hosts, versions, SQL, JSON, logs, diff text, metrics, and keycaps — never on view headers, theme toggles, section headings, or statusbar chrome.
+- The Zero Red Row Wall Rule. Destructive row actions live inside hover-revealed `⋯` menus or edit dialogs, never as permanent red `.btn-danger` pills repeated down a list.
+- The Layered Portal Rule. Portaled `bits-ui` menus, context menus, selects, and popovers always render on `--z-floating` (`115`), strictly above dialogs (`85–95`) and alert dialogs (`100`).
 Elevation:
 - Subtle lift (--shadow-sm): Dark 0 8px 24px rgba(10, 9, 7, 0.42), light 0 8px 24px rgba(26, 24, 21, 0.14) — popovers, tooltips, and toast notifications.
-- Z-index scale: --z-base: 1
-- (+1 more)
+- Z-index scale: --z-base: 1, --z-sticky: 5, --z-popover: 25, --z-palette: 50, --z-menu: 60, --z-modal: 85, --z-dialog: 90, --z-dialog-top: 95, --z-alert: 100, --z-floating: 115, --z-tooltip: 120, --z-toast: 130.
 Don't:
 - Don't use `Inter`, serif UI text, pure `#000000`, pure-black shadows, neon/purple glows, or brand accent saturation above `80%`.
 - Don't use emojis, clipart, or Unicode glyphs in place of `Icon.svelte` (keep `stroke-width="1.75"` globally).
+- Don't use native `<select>` elements; use `<UiSelect>` (enforced by ESLint).
+- Don't hardcode `border-radius: Npx` outside `tokens.css` (enforced by Stylelint); use `--radius-*`.
 - Don't introduce Tailwind CSS or Flowbite styling layers that bypass `tokens.css`.
 - Don't add un-tokenized modal backdrops, hardcoded hex colors outside `tokens.css`, or fonts smaller than `11px`.
-- Don't use one-sided inset accent bars on rounded rows or cards; use a full border (`--accent-border`) or tint (`--accent-bg`).
+- Don't put one-sided inset accent bars on rounded bordered cards; the `2px` edge indicator belongs exclusively on flat, unboxed rail items, underline tabs, and hairline list rows.
 - Don't use placeholder names (`John Doe`, `Acme`, `Nexus`) or marketing copy ("Command Workbench", "Elevate", "Seamless", "Next-Gen").
+Map: docs/ui-kit.md
 Map: frontend/src/styles/tokens.css
 Map: frontend/src/components/ui/
+Map: frontend/src/components/Icon.svelte
+Map: frontend/src/components/BrandMark.svelte
 Map: frontend/.stylelintrc.json
+Map: frontend/eslint.config.js
 Map: frontend/src/lib/moduleTypes.ts
 Map: frontend/src/lib/moduleRegistry.ts
 Map: frontend/src/lib/moduleLoader.ts
@@ -191,5 +203,5 @@ Accessibility:
 - Preserve readable foreground contrast when `accentOverride` is customized (avoid low-contrast light-on-light or dark-on-dark pairs).
 - Respect `prefers-reduced-motion` for transitions and spinners.
 Windows & Primitives:
-- Use `bits-ui` wrappers under `frontend/src/components/ui/` for menus, selects, dialogs, and popovers instead of ad-hoc DOM overlays.
+- Use `bits-ui` wrappers under `frontend/src/components/ui/` (`UiButton`, `UiDialog`, `UiAlertDialog`, `UiDropdownMenu`, `UiContextMenu`, `UiSelect`, `UiTabs`, `UiPopover`, `UiTooltip`, `UiSplitPane`, `UiFormField`, `UiStatusDot`, `UiEmptyState`, `UiToolbar`) for all workbench chrome, forms, and overlays.
 - Keep secondary window routes (`/?window=popover`, `/?window=module`) minimal — omit redundant navigation rails and sidebar chrome.

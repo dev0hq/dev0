@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
+  import { UiButton, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
   import { copyText } from '../../lib/ui';
   import type { SFTPEntry, Snippet, SSHHost, SSHTunnelStatus } from '../../lib/types';
 
@@ -25,7 +26,6 @@
     snipCmd: string;
     snipEnvGuard?: string;
     connStateFor?: (hostId: string) => string;
-    connDotColor?: (st: string) => string;
     envBadgeClass?: (env: string) => string;
     envShort?: (env: string) => string;
     onClose: () => void;
@@ -48,6 +48,11 @@
     onLog: (source: string, level: string, message: string) => void;
   }
 
+  const envGuardItems: UiSelectItem[] = [
+    { value: 'confirm-prod', label: 'Confirm on production' },
+    { value: 'none', label: 'No extra snippet guard' },
+  ];
+
   let {
     drawerTab,
     hosts = [],
@@ -69,7 +74,6 @@
     snipCmd,
     snipEnvGuard = 'confirm-prod',
     connStateFor = () => 'idle',
-    connDotColor = () => 'var(--muted)',
     envBadgeClass = () => 'ok',
     envShort = (env) => (env === 'production' ? 'prod' : env === 'staging' ? 'stg' : 'loc'),
     onClose,
@@ -120,6 +124,13 @@
   });
 
   const sftpDirty = $derived(Boolean(sftpFile) && sftpContent !== sftpSavedContent);
+
+  function connTone(state: string): 'ok' | 'warn' | 'err' | 'idle' {
+    if (state === 'connected') return 'ok';
+    if (state === 'connecting') return 'warn';
+    if (state === 'error') return 'err';
+    return 'idle';
+  }
 
   function hostForId(id: string): SSHHost | null {
     return hosts.find((h) => h.id === id) ?? null;
@@ -211,42 +222,38 @@
 <aside class="wt-drawer" aria-label="SSH inspector drawer">
   <div class="wt-drawer-head">
     <strong class="drawer-title">{drawerTab}</strong>
-    <button class="ico-btn" type="button" aria-label="Close drawer" onclick={onClose}>
-      <Icon name="close" size={13} />
-    </button>
+    <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close drawer" onclick={onClose} />
   </div>
 
   {#if drawerTab === 'sftp'}
     <div class="wt-drawer-body">
-      <div class="inline">
-        <button
-          class="btn btn-sm"
-          type="button"
-          aria-label="Parent directory"
+      <div class="row-gap-sm">
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="arrow-up"
+          ariaLabel="Parent directory"
           disabled={!activeHost}
           onclick={onSftpUp}
-        >
-          <Icon name="arrow-up" size={13} />
-        </button>
+        />
         <input
-          class="mono"
+          class="ui-input mono flex-1 drawer-in"
           type="text"
           spellcheck="false"
           aria-label="Remote SFTP directory path"
-          style="flex:1;min-width:0;"
           value={sftpDir}
           oninput={(e) => onSftpDirChange((e.currentTarget as HTMLInputElement).value)}
           onkeydown={(e) => {
             if (e.key === 'Enter') onSftpLoad();
           }}
         />
-        <button class="btn btn-sm" type="button" disabled={!activeHost || sftpLoading} onclick={onSftpLoad}>Go</button>
+        <UiButton size="sm" disabled={!activeHost || sftpLoading} onclick={onSftpLoad}>Go</UiButton>
       </div>
 
       {#if sftpError}
         <div class="drawer-err" role="alert">
-          <span>{sftpError}</span>
-          <button class="btn btn-sm" type="button" onclick={onSftpLoad}>Retry</button>
+          <span class="truncate">{sftpError}</span>
+          <UiButton size="sm" variant="ghost" onclick={onSftpLoad}>Retry</UiButton>
         </div>
       {/if}
 
@@ -255,10 +262,10 @@
           <div class="drawer-empty">Select or connect a host to browse files.</div>
         {:else if sftpLoading}
           <div class="skel-stack" aria-label="Loading remote directory">
-            <div class="skel" style="height: 24px;"></div>
-            <div class="skel" style="height: 24px;"></div>
-            <div class="skel" style="height: 24px;"></div>
-            <div class="skel" style="height: 24px;"></div>
+            <div class="skel skel-sftp"></div>
+            <div class="skel skel-sftp"></div>
+            <div class="skel skel-sftp"></div>
+            <div class="skel skel-sftp"></div>
           </div>
         {:else if sftpEntries.length === 0 && !sftpError}
           <div class="drawer-empty">Directory is empty.</div>
@@ -266,9 +273,9 @@
           {#each sftpEntries as e (e.path)}
             {@const kind = fileIconKind(e)}
             <button class="sftp-row mono" type="button" onclick={() => onSftpOpen(e)}>
-              <span class="sftp-name trunc">
+              <span class="sftp-name truncate">
                 <span class="fi fi-{kind}"><Icon name={kind} size={14} /></span>
-                <span class="trunc">{e.name}</span>
+                <span class="truncate">{e.name}</span>
               </span>
               <span class="muted sftp-size">{e.isDir ? '' : formatSize(e.size)}</span>
             </button>
@@ -278,16 +285,16 @@
 
       {#if sftpFile}
         <div class="sftp-edit">
-          <div class="inline" style="justify-content:space-between;">
-            <span class="sftp-file-meta trunc">
+          <div class="row-between">
+            <span class="sftp-file-meta truncate">
               {#if sftpDirty}
                 <span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes"></span>
               {/if}
-              <span class="mono trunc" style="font-size:0.8571rem;">{sftpFile}</span>
+              <span class="mono sftp-file-path truncate">{sftpFile}</span>
             </span>
-            <button class="btn btn-sm btn-primary" type="button" disabled={!sftpMatchesActive} onclick={onSftpSave}>
+            <UiButton size="sm" variant="primary" disabled={!sftpMatchesActive} onclick={onSftpSave}>
               Save{sftpTargetHost ? ` (${sftpTargetHost.label})` : ''}
-            </button>
+            </UiButton>
           </div>
           {#if !sftpMatchesActive}
             <div class="drawer-hint">
@@ -308,8 +315,8 @@
       {#if activeHost}
         {@const activeConn = connStateFor(activeHost.id)}
         <div class="host-ctx">
-          <span class="dot" title={activeConn} style="background:{connDotColor(activeConn)};"></span>
-          <strong class="trunc">{activeHost.label}</strong>
+          <UiStatusDot tone={connTone(activeConn)} title={activeConn} />
+          <strong class="truncate">{activeHost.label}</strong>
           <span class="env-pill {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
         </div>
       {:else}
@@ -317,35 +324,33 @@
       {/if}
 
       <form class="drawer-form" onsubmit={handleTunnelSubmit}>
-        <div class="inline">
+        <div class="row-gap-sm">
           <input
-            class="mono"
+            class="ui-input mono drawer-in port-in"
             type="text"
             inputmode="numeric"
             aria-label="Local forward port (1–65535)"
             placeholder="15432"
-            style="width:76px;"
             value={tunLocalDraft}
             aria-invalid={parsedTunPort === null}
             oninput={(e) => handleTunnelPortInput((e.currentTarget as HTMLInputElement).value)}
           />
           <input
-            class="mono"
+            class="ui-input mono flex-1 drawer-in"
             type="text"
             spellcheck="false"
             aria-label="Remote target address (host:port)"
             placeholder="127.0.0.1:5432"
-            style="flex:1;min-width:0;"
             value={tunRemote}
             oninput={(e) => onTunRemoteChange((e.currentTarget as HTMLInputElement).value)}
           />
         </div>
         {#if tunnelValidationError && activeHost}
-          <div class="drawer-hint err-text">{tunnelValidationError}</div>
+          <div class="drawer-hint text-err">{tunnelValidationError}</div>
         {/if}
-        <button class="btn btn-sm btn-primary" type="submit" disabled={Boolean(tunnelValidationError)}>
+        <UiButton size="sm" variant="primary" type="submit" disabled={Boolean(tunnelValidationError)}>
           Start forward
-        </button>
+        </UiButton>
       </form>
 
       <div class="sftp-list">
@@ -354,18 +359,36 @@
         {:else}
           {#each tunnels as t (t.id)}
             {@const th = hostForId(t.hostId)}
-            <div class="tun-card">
-              <div class="tun-head">
-                <span class="dot" style="background:{t.active ? 'var(--teal)' : 'var(--muted)'};"></span>
-                <strong class="trunc">{th ? th.label : t.hostId}</strong>
-                {#if th}
-                  <span class="env-pill {envBadgeClass(th.env)}">{envShort(th.env)}</span>
-                {/if}
+            <div class="list-row drawer-item">
+              <div class="list-row-main">
+                <div class="tun-head">
+                  <UiStatusDot tone={t.active ? 'ok' : 'off'} title={t.active ? 'active' : 'inactive'} />
+                  <strong class="truncate">{th ? th.label : t.hostId}</strong>
+                  {#if th}
+                    <span class="env-pill {envBadgeClass(th.env)}">{envShort(th.env)}</span>
+                  {/if}
+                </div>
+                <div class="mono item-sub truncate">{t.localAddr} → {t.remoteAddr}</div>
               </div>
-              <div class="mono" style="font-size:0.8571rem;">{t.localAddr} -> {t.remoteAddr}</div>
-              <div class="actions" style="margin-top:4px;">
-                <button class="btn btn-sm" type="button" onclick={() => void copyTunnelAddr(t.localAddr)}>Copy</button>
-                <button class="btn btn-sm btn-danger" type="button" onclick={() => onStopTunnel(t.id)}>Stop</button>
+              <div class="row-hover-actions">
+                <button
+                  class="btn-icon sm"
+                  type="button"
+                  title="Copy local address"
+                  aria-label="Copy {t.localAddr}"
+                  onclick={() => void copyTunnelAddr(t.localAddr)}
+                >
+                  <Icon name="copy" size={12} />
+                </button>
+                <button
+                  class="btn-icon sm danger"
+                  type="button"
+                  title="Stop tunnel"
+                  aria-label="Stop tunnel {t.localAddr}"
+                  onclick={() => onStopTunnel(t.id)}
+                >
+                  <Icon name="stop" size={12} />
+                </button>
               </div>
             </div>
           {/each}
@@ -376,6 +399,7 @@
     <div class="wt-drawer-body">
       <form class="drawer-form" onsubmit={handleSnippetSubmit}>
         <input
+          class="ui-input drawer-in"
           type="text"
           aria-label="Snippet name"
           placeholder="Snippet name"
@@ -383,7 +407,7 @@
           oninput={(e) => onSnipNameChange((e.currentTarget as HTMLInputElement).value)}
         />
         <input
-          class="mono"
+          class="ui-input mono drawer-in"
           type="text"
           spellcheck="false"
           aria-label="Snippet command"
@@ -391,17 +415,17 @@
           value={snipCmd}
           oninput={(e) => onSnipCmdChange((e.currentTarget as HTMLInputElement).value)}
         />
-        <select
-          aria-label="Production safety guard"
+        <UiSelect
+          compact
+          fullWidth
+          ariaLabel="Production safety guard"
+          items={envGuardItems}
           value={snipEnvGuard}
-          onchange={(e) => onSnipEnvGuardChange((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="confirm-prod">Confirm on production</option>
-          <option value="none">No extra snippet guard</option>
-        </select>
-        <button class="btn btn-sm btn-primary" type="submit" disabled={!snipName.trim() || !snipCmd.trim()}>
+          onValueChange={onSnipEnvGuardChange}
+        />
+        <UiButton size="sm" variant="primary" type="submit" disabled={!snipName.trim() || !snipCmd.trim()}>
           Add snippet
-        </button>
+        </UiButton>
       </form>
 
       <div class="sftp-list">
@@ -409,24 +433,36 @@
           <div class="drawer-empty">No snippets saved yet.</div>
         {:else}
           {#each snippets as s (s.id)}
-            <div class="tun-card">
-              <div class="tun-head">
-                <strong class="trunc">{s.name}</strong>
-                {#if s.envGuard === 'confirm-prod'}
-                  <span class="env-pill warn">prod-guard</span>
-                {/if}
+            <div class="list-row drawer-item">
+              <div class="list-row-main">
+                <div class="tun-head">
+                  <strong class="truncate">{s.name}</strong>
+                  {#if s.envGuard === 'confirm-prod'}
+                    <span class="env-pill warn">prod-guard</span>
+                  {/if}
+                </div>
+                <div class="mono muted item-sub truncate">{s.command}</div>
               </div>
-              <div class="mono muted trunc" style="font-size:0.8571rem;">{s.command}</div>
-              <div class="actions" style="margin-top:4px;">
+              <div class="row-hover-actions">
                 <button
-                  class="btn btn-sm btn-primary"
+                  class="btn-icon sm"
                   type="button"
+                  title="Run snippet"
+                  aria-label="Run {s.name}"
                   disabled={!activeHost}
                   onclick={() => onRunSnippet(s.command, s)}
                 >
-                  Run
+                  <Icon name="play" size={12} />
                 </button>
-                <button class="btn btn-sm btn-danger" type="button" onclick={() => onDeleteSnippet(s)}>Delete</button>
+                <button
+                  class="btn-icon sm danger"
+                  type="button"
+                  title="Delete snippet"
+                  aria-label="Delete {s.name}"
+                  onclick={() => onDeleteSnippet(s)}
+                >
+                  <Icon name="trash" size={12} />
+                </button>
               </div>
             </div>
           {/each}
@@ -441,14 +477,14 @@
     width: 290px;
     flex: none;
     border-left: 1px solid var(--border);
-    background: var(--bg-deep);
+    background: var(--bg-ctx);
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
   .wt-drawer-head {
     height: 34px;
-    padding: 0 10px;
+    padding: 0 8px 0 12px;
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -473,17 +509,17 @@
   .drawer-form {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
+    gap: 8px;
   }
-  .wt-drawer-body input,
-  .wt-drawer-body select {
-    height: 28px;
+  .drawer-in {
+    height: var(--input-h-sm);
     padding: 0 8px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--text);
+    border-radius: var(--radius-sm);
     font-size: 0.8571rem;
+  }
+  .port-in {
+    width: 76px;
+    flex: none;
   }
   .host-ctx {
     display: flex;
@@ -491,7 +527,7 @@
     gap: 6px;
     font-size: 0.8571rem;
     padding: 6px 8px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
   }
@@ -502,16 +538,13 @@
     font-size: 0.8571rem;
     min-width: 0;
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
+  .item-sub {
+    font-size: 0.7857rem;
   }
   .dirty-dot {
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     background: var(--accent);
     flex: none;
   }
@@ -521,11 +554,14 @@
     gap: 5px;
     min-width: 0;
   }
+  .sftp-file-path {
+    font-size: 0.8571rem;
+  }
   .env-pill {
     font-family: var(--font-mono);
     font-size: 0.7857rem;
-    padding: 0 5px;
-    border-radius: 3px;
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
     text-transform: uppercase;
     margin-left: auto;
     flex: none;
@@ -551,16 +587,13 @@
     font-size: 0.7857rem;
     color: var(--muted);
   }
-  .err-text {
-    color: var(--red);
-  }
   .drawer-err {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
     padding: 6px 8px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     font-size: 0.8571rem;
     color: var(--red);
     background: var(--red-bg);
@@ -571,11 +604,14 @@
     flex-direction: column;
     gap: 6px;
   }
+  .skel-sftp {
+    height: 24px;
+    width: 100%;
+  }
   .sftp-list {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 3px;
     min-height: 0;
     overflow-y: auto;
   }
@@ -586,7 +622,7 @@
     align-items: center;
     gap: 6px;
     padding: var(--list-row-pad);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     font-size: 0.8571rem;
     text-align: left;
     color: var(--text);
@@ -594,7 +630,7 @@
     contain-intrinsic-size: 0 28px;
   }
   .sftp-row:hover {
-    background: var(--surface);
+    background: var(--surface-hover);
   }
   .sftp-name {
     display: inline-flex;
@@ -628,43 +664,15 @@
     width: 100%;
     min-height: 120px;
     padding: 6px 8px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-strong);
     background: var(--term-bg);
     color: var(--term-fg);
     font-size: 0.8571rem;
     resize: vertical;
   }
-  .tun-card {
-    padding: var(--list-row-pad);
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .ico-btn {
-    width: 22px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    border-radius: 4px;
-    color: var(--text-2);
-  }
-  .ico-btn:hover {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  .inline {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .trunc {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .drawer-item {
+    padding: 8px 6px;
   }
   @media (max-width: 980px) {
     .wt-drawer {
@@ -672,7 +680,7 @@
       top: 0;
       right: 0;
       bottom: 0;
-      z-index: 25;
+      z-index: var(--z-popover);
       width: min(300px, 88vw);
       box-shadow: var(--shadow-lg);
     }

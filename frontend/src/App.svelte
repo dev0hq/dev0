@@ -6,7 +6,7 @@
   import LogDrawer from './components/LogDrawer.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import ToastStack from './components/ToastStack.svelte';
-  import { TooltipProvider, UiTooltip } from './components/ui';
+  import { TooltipProvider, UiContextMenu, UiTooltip, type UiMenuItem } from './components/ui';
   import { coreApi } from './lib/coreApi';
   import { logStore } from './lib/logStore.svelte';
   import { invalidateCache } from './lib/ttlCache';
@@ -43,7 +43,7 @@
   let openModals = $state<Record<string, boolean>>({});
   let paletteOpen = $state(false);
   let popoutTitleSuffix = $state('');
-  let railCtxMenu = $state<{ id: string; label: string; x: number; y: number } | null>(null);
+  let railExpanded = $state(loadPref('railExpanded', 'false') === 'true');
   let logCollapsed = $state(loadPref('logCollapsed', 'true') === 'true');
   let logDrawerHeight = $state(Math.min(360, Math.max(96, parseInt(loadPref('logDrawerHeight', '160'), 10) || 160)));
   let saveState = $state('');
@@ -120,6 +120,11 @@
   function toggleLogs() {
     logCollapsed = !logCollapsed;
     savePref('logCollapsed', String(logCollapsed));
+  }
+
+  function toggleRail() {
+    railExpanded = !railExpanded;
+    savePref('railExpanded', String(railExpanded));
   }
 
   function readLastViewHint(): string {
@@ -622,10 +627,6 @@
     }
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && railCtxMenu) {
-        railCtxMenu = null;
-        return;
-      }
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
         const idx = parseInt(e.key, 10) - 1;
@@ -645,11 +646,7 @@
         toggleLogs();
       }
     };
-    const onDocClick = () => {
-      if (railCtxMenu) railCtxMenu = null;
-    };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('click', onDocClick);
 
     const eventUnsubs: Array<() => void> = [];
     let logStream: JSONSocket | null = null;
@@ -756,7 +753,6 @@
       }
       mq.removeEventListener('change', onScheme);
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('click', onDocClick);
     };
   });
 
@@ -768,21 +764,85 @@
     }
   }
 
-  function openRailContextMenu(e: MouseEvent, mod: { id: string; label: string }) {
-    if (!coreApi.isDesktop() || !isPopoutModule(mod.id)) return;
-    e.preventDefault();
-    railCtxMenu = {
-      id: mod.id,
-      label: mod.label,
-      x: Math.min(e.clientX, Math.max(8, window.innerWidth - 196)),
-      y: Math.min(e.clientY, Math.max(8, window.innerHeight - 92)),
-    };
+  function getRailCtxItems(mod: { id: string; label: string }): UiMenuItem[] {
+    return [
+      {
+        id: `open-${mod.id}`,
+        label: `Open ${mod.label}`,
+        onSelect: () => {
+          void selectView(mod.id);
+        },
+      },
+      {
+        id: `popout-${mod.id}`,
+        label: 'Open in new window',
+        icon: 'external',
+        onSelect: () => {
+          void coreApi.openModuleWindow(mod.id);
+        },
+      },
+    ];
   }
 
   const popoutBaseTitle = $derived(
     popoutModuleId === 'ssh' ? 'SSH' : popoutModuleId ? popoutModuleId[0].toUpperCase() + popoutModuleId.slice(1) : '',
   );
 </script>
+
+{#snippet railButtonContent(mod: ModuleSpec, railBadge: { tone: 'ok' | 'warn' | 'err'; title?: string } | null)}
+  {@const CustomIcon = mod.iconComponent}
+  {#if CustomIcon}
+    <CustomIcon size={18} />
+  {:else}
+    <Icon name={mod.icon} size={18} />
+  {/if}
+  {#if railExpanded}
+    <span class="rail-label">{mod.label}</span>
+  {/if}
+  {#if railBadge}
+    <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
+  {/if}
+{/snippet}
+
+{#snippet railItem(mod: ModuleSpec, ctx: ShellContext, shortcutIdx: number | null)}
+  {@const railBadge = mod.badge?.(ctx) ?? null}
+  {@const tipContent = `${mod.label}${shortcutIdx !== null && shortcutIdx < 9 ? ` · Ctrl+${shortcutIdx + 1}` : ''}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
+  {#if coreApi.isDesktop() && isPopoutModule(mod.id)}
+    <UiContextMenu items={getRailCtxItems(mod)}>
+      <UiTooltip side="right" disabled={railExpanded && !railBadge?.title} content={tipContent}>
+        {#snippet child({ props })}
+          <button
+            {...props}
+            class="rail-btn"
+            class:active={activeView === mod.id}
+            type="button"
+            aria-current={activeView === mod.id ? 'page' : undefined}
+            aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
+            onclick={() => selectView(mod.id)}
+          >
+            {@render railButtonContent(mod, railBadge)}
+          </button>
+        {/snippet}
+      </UiTooltip>
+    </UiContextMenu>
+  {:else}
+    <UiTooltip side="right" disabled={railExpanded && !railBadge?.title} content={tipContent}>
+      {#snippet child({ props })}
+        <button
+          {...props}
+          class="rail-btn"
+          class:active={activeView === mod.id}
+          type="button"
+          aria-current={activeView === mod.id ? 'page' : undefined}
+          aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
+          onclick={() => selectView(mod.id)}
+        >
+          {@render railButtonContent(mod, railBadge)}
+        </button>
+      {/snippet}
+    </UiTooltip>
+  {/if}
+{/snippet}
 
 {#if windowMode === 'popover' && popoverModulePromise}
   {#await popoverModulePromise then mod}
@@ -794,11 +854,9 @@
     <div class="window popout-window">
       <TitleBar
         ready={Boolean(payload)}
-        theme={cfg?.theme}
         windowName={currentWindowName}
         popoutTitle={`dev0 — ${popoutBaseTitle}${popoutTitleSuffix ? ` · ${popoutTitleSuffix}` : ''}`}
         onOpenPalette={() => (paletteOpen = true)}
-        onSetTheme={setTheme}
       />
       {#if loadError}
         <div class="fatal" role="alert">
@@ -835,14 +893,12 @@
     <div class="window">
       <TitleBar
         ready={Boolean(payload)}
-        theme={cfg?.theme}
         minimizeToTray={cfg?.minimizeToTray ?? true}
         windowName={currentWindowName}
         paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
         {quickActions}
         ctx={shellCtx}
         onOpenPalette={() => (paletteOpen = true)}
-        onSetTheme={setTheme}
         onPopOut={coreApi.isDesktop() && isPopoutModule(activeView)
           ? () => void coreApi.openModuleWindow(activeView)
           : undefined}
@@ -857,101 +913,67 @@
           </div>
         </div>
       {:else if !payload || !cfg || !shellCtx}
-        <div class="shell log-collapsed" aria-busy="true" aria-label="Loading dev0">
+        <div class="shell log-collapsed" class:rail-expanded={railExpanded} aria-busy="true" aria-label="Loading dev0">
           <div class="rail">
             {#each [1, 2, 3, 4, 5, 6] as n (n)}
-              <div class="skel" style="width:42px;height:42px;border-radius:6px;"></div>
+              <div class="skel skel-rail"></div>
             {/each}
           </div>
           <main class="main">
-            <div class="page-head">
-              <div style="display:flex;flex-direction:column;gap:8px;width:45%;">
-                <div class="skel" style="height:26px;width:140px;"></div>
-                <div class="skel" style="height:14px;width:100%;"></div>
+            <div class="skel-page">
+              <div class="page-head">
+                <div class="skel-head-stack">
+                  <div class="skel skel-title"></div>
+                  <div class="skel skel-sub"></div>
+                </div>
               </div>
-            </div>
-            <div class="table-wrap" style="padding:14px;display:flex;flex-direction:column;gap:12px;">
-              {#each [1, 2, 3, 4, 5] as n (n)}
-                <div class="skel" style="height:24px;width:100%;"></div>
-              {/each}
+              <div class="table-wrap skel-table">
+                {#each [1, 2, 3, 4, 5] as n (n)}
+                  <div class="skel skel-row"></div>
+                {/each}
+              </div>
             </div>
           </main>
           <section class="log-drawer-skel">
-            <div class="log-head-skel"><div class="skel" style="height:12px;width:110px;"></div></div>
+            <div class="log-head-skel"><div class="skel skel-log-title"></div></div>
           </section>
         </div>
         <footer class="statusbar">
-          <div class="skel" style="height:10px;width:180px;"></div>
-          <div class="skel" style="height:10px;width:120px;"></div>
+          <div class="skel skel-status-left"></div>
+          <div class="skel skel-status-right"></div>
         </footer>
       {:else}
         <div
           class="shell"
           class:log-collapsed={logCollapsed}
+          class:rail-expanded={railExpanded}
           style:grid-template-rows={logCollapsed ? undefined : `1fr ${logDrawerHeight}px`}
         >
           <nav class="rail" aria-label="Primary modules">
             {#each rail.top as mod, idx (mod.id)}
-              {@const CustomIcon = mod.iconComponent}
-              {@const railBadge = mod.badge?.(shellCtx) ?? null}
-              <UiTooltip
-                side="right"
-                content={`${mod.label}${idx < 9 ? ` · Ctrl+${idx + 1}` : ''}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
-              >
-                {#snippet child({ props })}
-                  <button
-                    {...props}
-                    class="rail-btn"
-                    class:active={activeView === mod.id}
-                    type="button"
-                    aria-current={activeView === mod.id ? 'page' : undefined}
-                    aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
-                    onclick={() => selectView(mod.id)}
-                    oncontextmenu={(e) => openRailContextMenu(e, mod)}
-                  >
-                    {#if CustomIcon}
-                      <CustomIcon size={18} />
-                    {:else}
-                      <Icon name={mod.icon} size={18} />
-                    {/if}
-                    {#if railBadge}
-                      <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
-                    {/if}
-                  </button>
-                {/snippet}
-              </UiTooltip>
+              {@render railItem(mod, shellCtx, idx)}
             {/each}
             <div class="rail-spacer"></div>
             {#each rail.bottom as mod (mod.id)}
-              {@const CustomIcon = mod.iconComponent}
-              {@const railBadge = mod.badge?.(shellCtx) ?? null}
-              <UiTooltip
-                side="right"
-                content={`${mod.label}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}`}
-              >
-                {#snippet child({ props })}
-                  <button
-                    {...props}
-                    class="rail-btn"
-                    class:active={activeView === mod.id}
-                    type="button"
-                    aria-current={activeView === mod.id ? 'page' : undefined}
-                    aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
-                    onclick={() => selectView(mod.id)}
-                    oncontextmenu={(e) => openRailContextMenu(e, mod)}
-                  >
-                    {#if CustomIcon}
-                      <CustomIcon size={18} />
-                    {:else}
-                      <Icon name={mod.icon} size={18} />
-                    {/if}
-                    {#if railBadge}
-                      <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
-                    {/if}
-                  </button>
-                {/snippet}
-              </UiTooltip>
+              {@render railItem(mod, shellCtx, null)}
             {/each}
+            <UiTooltip side="right" disabled={railExpanded} content="Expand navigation">
+              {#snippet child({ props })}
+                <button
+                  {...props}
+                  class="rail-btn rail-toggle"
+                  type="button"
+                  aria-expanded={railExpanded}
+                  aria-label={railExpanded ? 'Collapse navigation rail' : 'Expand navigation rail'}
+                  onclick={toggleRail}
+                >
+                  <Icon name="panel-left" size={16} />
+                  {#if railExpanded}
+                    <span class="rail-label">Collapse</span>
+                  {/if}
+                </button>
+              {/snippet}
+            </UiTooltip>
           </nav>
 
           <main class="main">
@@ -1034,18 +1056,6 @@
                 </span>
               {/if}
             {/each}
-            <button
-              class="status-link"
-              type="button"
-              title="Click to cycle theme (system / dark / light)"
-              onclick={() => {
-                const order: ThemeMode[] = ['system', 'dark', 'light'];
-                const next = order[(order.indexOf(cfg!.theme) + 1) % order.length];
-                void setTheme(next);
-              }}
-            >
-              Theme: {cfg.theme}
-            </button>
             <span class="status-meta">{payload.goVersion}</span>
           </div>
         </footer>
@@ -1061,31 +1071,6 @@
 
     <CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
     <ToastStack items={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
-    {#if railCtxMenu}
-      {@const menuItem = railCtxMenu}
-      <div class="rail-ctx-menu" style="left:{menuItem.x}px;top:{menuItem.y}px;" role="menu">
-        <button
-          type="button"
-          role="menuitem"
-          onclick={() => {
-            railCtxMenu = null;
-            void selectView(menuItem.id);
-          }}
-        >
-          Open {menuItem.label}
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          onclick={() => {
-            railCtxMenu = null;
-            void coreApi.openModuleWindow(menuItem.id);
-          }}
-        >
-          Open in new window
-        </button>
-      </div>
-    {/if}
   </TooltipProvider>
 {/if}
 
@@ -1111,9 +1096,12 @@
   }
   .shell {
     display: grid;
-    grid-template-columns: 60px 1fr;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
     grid-template-rows: 1fr 148px;
     min-height: 0;
+  }
+  .shell.rail-expanded {
+    grid-template-columns: var(--rail-w-expanded) minmax(0, 1fr);
   }
   .shell.log-collapsed {
     grid-template-rows: 1fr 40px;
@@ -1124,29 +1112,56 @@
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    align-items: center;
-    padding: 10px 0;
-    gap: 6px;
+    align-items: stretch;
+    padding: 6px 0 0;
+    gap: 2px;
     overflow-y: auto;
+    overflow-x: hidden;
   }
   .rail-btn {
-    width: 42px;
-    height: 42px;
+    width: 100%;
+    height: 40px;
     flex: none;
-    border-radius: 6px;
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 0;
     color: var(--muted);
     position: relative;
+    font-family: var(--font-ui);
+    border-radius: 0;
+  }
+  .shell.rail-expanded .rail-btn {
+    justify-content: flex-start;
+    padding: 0 14px;
+  }
+  .rail-btn:focus-visible {
+    outline-offset: -2px;
+  }
+  .rail-label {
+    font-size: 0.9286rem;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+    text-align: left;
   }
   .rail-dot {
     position: absolute;
-    top: 7px;
-    right: 7px;
+    top: 9px;
+    right: 12px;
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     pointer-events: none;
+  }
+  .shell.rail-expanded .rail-dot {
+    position: static;
+    flex: none;
+    margin-left: auto;
   }
   .rail-dot.ok {
     background: var(--teal);
@@ -1158,13 +1173,29 @@
     background: var(--red);
   }
   .rail-btn:hover {
-    background: var(--surface);
+    background: var(--surface-hover);
     color: var(--text);
   }
   .rail-btn.active {
-    background: var(--accent-bg);
-    color: var(--accent);
-    border: 1px solid var(--accent-border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .rail-btn.active .rail-label {
+    font-weight: 600;
+  }
+  .rail-btn.active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--indicator-w);
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .rail-toggle {
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
   }
   .rail-spacer {
     flex: 1;
@@ -1172,22 +1203,78 @@
 
   .main {
     grid-row: 1 / 2;
-    overflow-y: auto;
-    padding: 18px 24px 24px;
+    overflow: hidden;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 0;
     min-width: 0;
+    min-height: 0;
   }
   .view-keep {
     display: flex;
     flex-direction: column;
     flex: 1;
+    min-width: 0;
     min-height: 0;
-    gap: 16px;
+    gap: 0;
+    overflow: hidden;
   }
   .view-keep.hidden {
     display: none;
+  }
+
+  .skel-rail {
+    width: 36px;
+    height: 36px;
+    margin: 0 auto;
+    border-radius: var(--radius-md);
+  }
+  .shell.rail-expanded .skel-rail {
+    width: calc(100% - 24px);
+    height: 32px;
+  }
+  .skel-page {
+    padding: 18px 24px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .skel-head-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 45%;
+  }
+  .skel-title {
+    height: 26px;
+    width: 140px;
+  }
+  .skel-sub {
+    height: 14px;
+    width: 100%;
+  }
+  .skel-table {
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .skel-row {
+    height: 24px;
+    width: 100%;
+  }
+  .skel-log-title {
+    height: 12px;
+    width: 110px;
+  }
+  .skel-status-left {
+    height: 10px;
+    width: 180px;
+  }
+  .skel-status-right {
+    height: 10px;
+    width: 120px;
   }
 
   .log-drawer-skel {
@@ -1211,7 +1298,7 @@
     padding: 0 14px;
     background: var(--bg-deep);
     border-top: 1px solid var(--border);
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     font-size: 0.8571rem;
     color: var(--muted);
     overflow: hidden;
@@ -1237,45 +1324,23 @@
     color: var(--red);
   }
   .status-link {
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     font-size: 0.8571rem;
     color: inherit;
   }
   .status-link:hover {
     text-decoration: underline;
   }
+  .status-meta {
+    font-family: var(--font-mono);
+    font-size: 0.7857rem;
+  }
   .fatal {
     padding: 40px;
     color: var(--text-2);
   }
-  .rail-ctx-menu {
-    position: fixed;
-    z-index: var(--z-dialog);
-    min-width: 184px;
-    padding: 4px;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    box-shadow: var(--shadow-sm);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .rail-ctx-menu button {
-    text-align: left;
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
-    font-size: 0.9286rem;
-    color: var(--text);
-  }
-  .rail-ctx-menu button:hover {
-    background: var(--surface-2);
-  }
 
   @media (max-width: 980px) {
-    .shell {
-      grid-template-columns: 56px 1fr;
-    }
     .status-group {
       gap: 10px;
     }

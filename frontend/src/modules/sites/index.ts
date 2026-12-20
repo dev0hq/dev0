@@ -102,7 +102,6 @@ const sitesModule: ModuleSpec = {
       },
     },
   ],
-  quickActions: [{ id: 'qa-sites', label: 'Sites', order: 20, onClick: (ctx) => ctx.selectView('sites') }],
   statusItems: [
     {
       id: 'sites-count',

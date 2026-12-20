@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ConfirmModal from '../../components/ConfirmModal.svelte';
+  import Icon from '../../components/Icon.svelte';
+  import { UiSelect, UiStatusDot } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import { servicesApi } from '../../modules/services/api';
   import { copyText } from '../../lib/ui';
@@ -17,6 +19,7 @@
     targetBranch: string;
     worktreeName: string;
     shareProvider: string;
+    section?: 'all' | 'watchers' | 'share';
     onWatcherNameChange: (v: string) => void;
     onWatcherCmdChange: (v: string) => void;
     onStartWatcher: () => void;
@@ -41,6 +44,7 @@
     targetBranch,
     worktreeName,
     shareProvider,
+    section = 'all',
     onWatcherNameChange,
     onWatcherCmdChange,
     onStartWatcher,
@@ -57,6 +61,11 @@
 
   let shareProviders = $state<string[]>(['cloudflared', 'ngrok']);
   let pendingGit = $state<{ label: string; title: string; message: string; fn: () => Promise<string> } | null>(null);
+
+  const showWatchers = $derived(section === 'all' || section === 'watchers');
+  const showShare = $derived(section === 'all' || section === 'share');
+  const branchItems = $derived(gitBranches.map((br) => ({ value: br, label: br })));
+  const providerItems = $derived(shareProviders.map((p) => ({ value: p, label: p })));
 
   function requestGitOp(label: string, fn: () => Promise<string>, checkDirty: boolean) {
     if (checkDirty && selected.git.dirty > 0) {
@@ -100,14 +109,15 @@
   });
 </script>
 
-<div class="split-2">
-  <section class="panel">
-    <div class="panel-head">
-      <span>Process watchers for {selected.name}</span>
-      <span class="mono muted">Stops with dev0</span>
-    </div>
-    <div class="panel-body">
-      <div class="inline-form" style="flex-wrap:wrap;margin-bottom:8px;">
+<div class="site-panels" class:dual={section === 'all'}>
+  {#if showWatchers}
+    <section class="wb-section">
+      <div class="section-head">
+        <h2 class="section-title">Watchers</h2>
+        <span class="mono muted sec-meta">{watchers.length} active</span>
+      </div>
+
+      <div class="row-wrap task-row">
         {#if selected.runtime === 'php'}
           <button class="btn btn-sm" type="button" onclick={() => onConfirmMigrate(selected)}>artisan migrate</button>
           <button
@@ -138,42 +148,97 @@
           </button>
         {/if}
       </div>
-      <div class="inline-form" style="flex-wrap:wrap;">
+
+      <div class="row-wrap form-row">
         <input
+          class="ui-input watcher-name"
           type="text"
           aria-label="Watcher name"
           placeholder="Name"
-          style="width:110px;"
           value={watcherName}
           oninput={(e) => onWatcherNameChange((e.currentTarget as HTMLInputElement).value)}
         />
         <input
+          class="ui-input mono watcher-cmd"
           type="text"
           aria-label="Watcher command"
           placeholder="Command (e.g. php artisan queue:work)"
-          style="flex:1;min-width:160px;"
           value={watcherCmd}
           oninput={(e) => onWatcherCmdChange((e.currentTarget as HTMLInputElement).value)}
         />
-        <button class="btn btn-sm btn-primary" type="button" onclick={onStartWatcher}>Start</button>
+        <button class="btn btn-sm btn-primary" type="button" onclick={onStartWatcher}>
+          <Icon name="play" size={12} />
+          <span>Start</span>
+        </button>
       </div>
-      {#if selected.git.isRepo}
-        <div
-          class="inline-form"
-          style="flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);"
-        >
-          <select
+
+      {#if watchers.length === 0}
+        <p class="empty-hint">No active watchers for {selected.name}.</p>
+      {:else}
+        <div class="flat-list">
+          {#each watchers as w (w.id)}
+            <div class="list-row watcher-row">
+              <UiStatusDot tone={w.status === 'running' ? 'ok' : w.lastError ? 'err' : 'idle'} />
+              <div class="list-row-main">
+                <span class="mono list-row-title">{w.name}: {w.command}</span>
+                <span class="list-row-sub mono">
+                  {w.status}{w.pid > 0 ? ` · PID ${w.pid}` : ''}
+                </span>
+                {#if w.lastError}
+                  <span class="err-hint">{w.lastError}</span>
+                {/if}
+              </div>
+              {#if w.status === 'running'}
+                <button
+                  class="btn-icon"
+                  type="button"
+                  title="Stop {w.name}"
+                  aria-label="Stop {w.name}"
+                  onclick={() =>
+                    servicesApi
+                      .stopWatcher(w.id)
+                      .then(onRefresh)
+                      .catch((err) => onLog('watchers', 'err', String(err)))}
+                >
+                  <Icon name="stop" size={13} />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    {#if selected.git.isRepo}
+      <section class="wb-section git-section">
+        <div class="section-head">
+          <div class="row-gap-sm">
+            <Icon name="git-branch" size={14} />
+            <h2 class="section-title">Git</h2>
+          </div>
+          <UiStatusDot
+            tone={selected.git.dirty > 0 ? 'warn' : 'ok'}
+            label="{selected.git.branch} · {selected.git.summary}"
+            mono={true}
+          />
+        </div>
+
+        <div class="row-wrap form-row">
+          <UiSelect
+            items={branchItems}
             value={targetBranch}
-            aria-label="Git branch"
-            onchange={(e) => onTargetBranchChange((e.currentTarget as HTMLSelectElement).value)}
-          >
-            {#each gitBranches as br (br)}
-              <option value={br}>{br}</option>
-            {/each}
-          </select>
+            disabled={branchItems.length === 0}
+            compact={true}
+            mono={true}
+            maxWidth="220px"
+            placeholder="No branches"
+            ariaLabel="Git branch"
+            onValueChange={onTargetBranchChange}
+          />
           <button
             class="btn btn-sm"
             type="button"
+            disabled={!targetBranch}
             onclick={() => requestGitOp('checkout', () => sitesApi.gitCheckout(selected.path, targetBranch), true)}
           >
             Checkout
@@ -199,16 +264,19 @@
           >
             Pop
           </button>
+        </div>
+
+        <div class="row-wrap form-row">
           <input
+            class="ui-input mono wt-input"
             type="text"
             aria-label="New worktree branch name"
             placeholder="New worktree branch"
-            style="width:150px;"
             value={worktreeName}
             oninput={(e) => onWorktreeNameChange((e.currentTarget as HTMLInputElement).value)}
           />
           <button
-            class="btn btn-sm btn-primary"
+            class="btn btn-sm"
             type="button"
             disabled={!worktreeName.trim()}
             onclick={async () => {
@@ -218,110 +286,95 @@
               if (ok) onWorktreeNameChange('');
             }}
           >
-            + Worktree
+            <Icon name="plus" size={12} />
+            <span>Worktree</span>
           </button>
         </div>
-      {/if}
-      {#if watchers.length === 0}
-        <p class="empty-hint">No active watchers for {selected.name}.</p>
-      {:else}
-        {#each watchers as w (w.id)}
-          <div class="mini-row">
-            <div class="row-main">
-              <span class="mono">{w.name}: {w.command}</span>
-              {#if w.pid > 0}
-                <span class="mono muted meta-hint">PID {w.pid}</span>
-              {/if}
-              {#if w.lastError}
-                <span class="err-hint">{w.lastError}</span>
-              {/if}
-            </div>
-            <div class="actions">
-              <span class="badge {w.status === 'running' ? 'ok' : w.lastError ? 'red' : 'off'}">{w.status}</span>
-              {#if w.status === 'running'}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  onclick={() =>
-                    servicesApi
-                      .stopWatcher(w.id)
-                      .then(onRefresh)
-                      .catch((err) => onLog('watchers', 'err', String(err)))}
-                >
-                  Stop
-                </button>
-              {/if}
-            </div>
-          </div>
-        {/each}
-      {/if}
-    </div>
-  </section>
+      </section>
+    {/if}
+  {/if}
 
-  <section class="panel">
-    <div class="panel-head">
-      <span>HTTPS share tunnel</span>
-      <span class="mono muted">{selected.domain}</span>
-    </div>
-    <div class="panel-body">
-      <div class="inline-form">
-        <select
-          aria-label="Share tunnel provider"
-          value={shareProvider}
-          onchange={(e) => onShareProviderChange((e.currentTarget as HTMLSelectElement).value)}
-        >
-          {#each shareProviders as provider (provider)}
-            <option value={provider}>{provider}</option>
-          {/each}
-        </select>
-        <button class="btn btn-sm btn-primary" type="button" onclick={onStartShare}>Start share</button>
+  {#if showShare}
+    <section class="wb-section" class:share-split={section === 'all'}>
+      <div class="section-head">
+        <h2 class="section-title">HTTPS share tunnel</h2>
+        <span class="mono muted sec-meta">{selected.domain}</span>
       </div>
+
+      <div class="row-wrap form-row">
+        <UiSelect
+          items={providerItems}
+          value={shareProvider}
+          compact={true}
+          mono={true}
+          ariaLabel="Share tunnel provider"
+          onValueChange={onShareProviderChange}
+        />
+        <button class="btn btn-sm btn-primary" type="button" onclick={onStartShare}>
+          <Icon name="play" size={12} />
+          <span>Start share</span>
+        </button>
+      </div>
+
       {#if shareTunnels.length === 0}
         <p class="empty-hint">No active share tunnels for {selected.domain}.</p>
       {:else}
-        {#each shareTunnels as t (t.site)}
-          <div class="mini-row">
-            <div class="row-main">
-              {#if t.publicUrl && isSafeHttpUrl(t.publicUrl)}
+        <div class="flat-list">
+          {#each shareTunnels as t (t.site)}
+            <div class="list-row watcher-row">
+              <UiStatusDot tone={t.lastError ? 'err' : t.publicUrl ? 'ok' : 'idle'} />
+              <div class="list-row-main">
+                {#if t.publicUrl && isSafeHttpUrl(t.publicUrl)}
+                  <button
+                    class="link-btn mono"
+                    type="button"
+                    title="Open {t.publicUrl}"
+                    onclick={() => void coreApi.openURL(t.publicUrl).catch((err) => onLog('share', 'err', String(err)))}
+                  >
+                    {t.publicUrl}
+                  </button>
+                {:else}
+                  <span class="mono list-row-title">{t.publicUrl || t.status}</span>
+                {/if}
+                {#if t.pid > 0}
+                  <span class="mono muted list-row-sub">PID {t.pid}</span>
+                {/if}
+                {#if t.lastError}
+                  <span class="err-hint">{t.lastError}</span>
+                {/if}
+              </div>
+              <div class="row-gap-sm">
+                {#if t.publicUrl}
+                  <button
+                    class="btn-icon"
+                    type="button"
+                    title="Copy URL"
+                    aria-label="Copy {t.publicUrl}"
+                    onclick={() => void copyUrl(t.publicUrl)}
+                  >
+                    <Icon name="copy" size={13} />
+                  </button>
+                {/if}
                 <button
-                  class="link-btn mono"
+                  class="btn-icon"
                   type="button"
-                  title="Open {t.publicUrl}"
-                  onclick={() => void coreApi.openURL(t.publicUrl).catch((err) => onLog('share', 'err', String(err)))}
+                  title="Stop tunnel"
+                  aria-label="Stop tunnel for {t.site}"
+                  onclick={() =>
+                    sitesApi
+                      .stopShareTunnel(t.site)
+                      .then(onRefresh)
+                      .catch((err) => onLog('share', 'err', String(err)))}
                 >
-                  {t.publicUrl}
+                  <Icon name="stop" size={13} />
                 </button>
-              {:else}
-                <span class="mono">{t.publicUrl || t.status}</span>
-              {/if}
-              {#if t.pid > 0}
-                <span class="mono muted meta-hint">PID {t.pid}</span>
-              {/if}
-              {#if t.lastError}
-                <span class="err-hint">{t.lastError}</span>
-              {/if}
+              </div>
             </div>
-            <div class="actions">
-              {#if t.publicUrl}
-                <button class="btn btn-sm" type="button" onclick={() => void copyUrl(t.publicUrl)}>Copy URL</button>
-              {/if}
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() =>
-                  sitesApi
-                    .stopShareTunnel(t.site)
-                    .then(onRefresh)
-                    .catch((err) => onLog('share', 'err', String(err)))}
-              >
-                Stop
-              </button>
-            </div>
-          </div>
-        {/each}
+          {/each}
+        </div>
       {/if}
-    </div>
-  </section>
+    </section>
+  {/if}
 </div>
 
 <ConfirmModal
@@ -339,52 +392,70 @@
 />
 
 <style>
-  .split-2 {
-    display: grid;
-    grid-template-columns: 1.3fr 1fr;
-    gap: 16px;
-    min-width: 0;
-  }
-  .inline-form {
-    display: flex;
-    gap: var(--control-gap);
-    align-items: center;
-  }
-  .inline-form input,
-  .inline-form select {
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-  }
-  .mini-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-top: var(--row-pad-y);
-    padding-top: var(--row-pad-y);
-    border-top: 1px solid var(--border);
-    gap: var(--control-gap);
-  }
-  .row-main {
+  .site-panels {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 20px;
     min-width: 0;
-    overflow-wrap: anywhere;
   }
-  .meta-hint {
+  .site-panels.dual {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+  .wb-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .git-section {
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+  .share-split {
+    padding-left: 20px;
+    border-left: 1px solid var(--border);
+  }
+  .sec-meta {
     font-size: 0.7857rem;
   }
-  .err-hint {
+  .task-row,
+  .form-row {
+    gap: 6px;
+  }
+  .watcher-name {
+    width: 112px;
+    height: var(--input-h-sm);
     font-size: 0.8571rem;
+  }
+  .watcher-cmd {
+    flex: 1;
+    min-width: 180px;
+    height: var(--input-h-sm);
+    font-size: 0.8571rem;
+  }
+  .wt-input {
+    width: 180px;
+    height: var(--input-h-sm);
+    font-size: 0.8571rem;
+  }
+  .flat-list {
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+  }
+  .watcher-row {
+    padding: 8px 4px;
+  }
+  .err-hint {
+    font-size: 0.7857rem;
     color: var(--red);
+    overflow-wrap: anywhere;
   }
   .empty-hint {
-    margin: 12px 0 0;
-    font-size: 0.9286rem;
+    margin: 4px 0 0;
+    font-size: 0.8571rem;
     color: var(--muted);
   }
   .link-btn {
@@ -392,10 +463,17 @@
     text-align: left;
     text-decoration: underline;
     overflow-wrap: anywhere;
+    font-size: 0.8571rem;
   }
-  @media (max-width: 1220px) {
-    .split-2 {
-      grid-template-columns: 1fr;
+  @media (max-width: 1100px) {
+    .site-panels.dual {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .share-split {
+      padding-left: 0;
+      padding-top: 16px;
+      border-left: none;
+      border-top: 1px solid var(--border);
     }
   }
 </style>

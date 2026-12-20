@@ -26,8 +26,7 @@ const settingsModule: ModuleSpec = {
     },
   ],
   quickActions: [
-    { id: 'qa-settings', label: 'Settings', order: 30, onClick: (ctx) => ctx.selectView('settings') },
-    { id: 'qa-doctor', label: 'Doctor', order: 40, onClick: (ctx) => ctx.openModal('doctor') },
+    { id: 'qa-doctor', label: 'Doctor', icon: 'doctor', order: 40, onClick: (ctx) => ctx.openModal('doctor') },
   ],
   modals: [{ id: 'doctor', load: () => import('./DoctorModalHost.svelte') }],
 };

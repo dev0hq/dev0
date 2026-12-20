@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
   import XTermPane from '../../components/XTermPane.svelte';
+  import { UiButton, UiStatusDot } from '../../components/ui';
   import { sshApi } from '../../modules/ssh/api';
   import type { Snippet, SSHHost } from '../../lib/types';
 
@@ -27,7 +28,6 @@
     isActive?: boolean;
     fontSize?: number;
     connStateFor: (hostId: string) => string;
-    connDotColor: (st: string) => string;
     envBadgeClass: (env: string) => string;
     envShort: (env: string) => string;
     onSelectTab: (tabId: string) => void;
@@ -57,7 +57,6 @@
     isActive = true,
     fontSize = 13,
     connStateFor,
-    connDotColor,
     envBadgeClass,
     envShort,
     onSelectTab,
@@ -79,6 +78,13 @@
   const activeTab = $derived(tabs.find((t) => t.tabId === activeTabId) ?? null);
   const extraHostsCount = $derived(Math.max(0, hosts.length - 6));
   const extraSnippetsCount = $derived(Math.max(0, snippets.length - 6));
+
+  function connTone(state: string): 'ok' | 'warn' | 'err' | 'idle' {
+    if (state === 'connected') return 'ok';
+    if (state === 'connecting') return 'warn';
+    if (state === 'error') return 'err';
+    return 'idle';
+  }
 
   function ptySessionId(tab: SessionTab): string {
     return tab.ptySeq > 1 ? `${tab.tabId}-${tab.ptySeq}` : tab.tabId;
@@ -107,7 +113,7 @@
   }
 </script>
 
-<section class="wt-center" aria-label="SSH sessions workspace">
+<section class="wb-pane flex-1" aria-label="SSH sessions workspace">
   <div class="wt-tabbar">
     <div class="wt-tabs" role="tablist" aria-label="Open SSH session tabs">
       {#each tabs as tab, idx (tab.tabId)}
@@ -130,7 +136,7 @@
             }}
             onkeydown={(e) => handleTabKeydown(e, idx)}
           >
-            <span class="dot" title={tab.status} style="background:{connDotColor(tab.status)};"></span>
+            <UiStatusDot tone={connTone(tab.status)} title={tab.status} />
             <span class="wt-tab-label">{tab.label}</span>
           </button>
           <button class="wt-tab-x" type="button" aria-label="Close {tab.label}" onclick={() => onCloseTab(tab.tabId)}>
@@ -140,43 +146,39 @@
       {/each}
     </div>
     {#if activeTab && (activeTab.status === 'closed' || activeTab.status === 'error')}
-      <button class="wt-mode-btn reconnect mono" type="button" onclick={() => onReconnectTab(activeTab)}>
-        Reconnect
-      </button>
+      <button class="wt-mode-btn reconnect" type="button" onclick={() => onReconnectTab(activeTab)}>Reconnect</button>
     {/if}
     {#if activeTab && onPopOutHost}
       {@const tabHost = hosts.find((h) => h.id === activeTab.hostId) ?? null}
       {#if tabHost}
-        <button
-          class="wt-tab-add"
-          type="button"
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="external"
           title="Open {activeTab.label} in a new SSH window"
-          aria-label="Open {activeTab.label} in a new SSH window"
+          ariaLabel="Open {activeTab.label} in a new SSH window"
           onclick={() => onPopOutHost(tabHost)}
-        >
-          <Icon name="external" size={12} />
-        </button>
+        />
       {/if}
     {/if}
     {#if activeTab}
       <button
-        class="wt-mode-btn mono"
+        class="wt-mode-btn"
         type="button"
         aria-pressed={activeTab.mode === 'cmd'}
         onclick={() => onToggleTabMode(activeTab)}
       >
-        {activeTab.mode === 'pty' ? 'Shell (PTY)' : 'Cmd runner'}
+        {activeTab.mode === 'pty' ? 'Shell' : 'Runner'}
       </button>
     {/if}
-    <button
-      class="wt-tab-add"
-      type="button"
+    <UiButton
+      variant="icon"
+      size="sm"
+      icon="plus"
       title="New session tab"
-      aria-label="New session tab"
+      ariaLabel="New session tab"
       onclick={() => (selectedHost ? onOpenSessionTab(selectedHost, 'pty') : onOpenNewHostModal())}
-    >
-      <Icon name="plus" size={13} />
-    </button>
+    />
   </div>
 
   <div class="wt-stage">
@@ -192,16 +194,14 @@
               {@const cardConn = connStateFor(h.id)}
               <div class="wt-card">
                 <div class="wt-card-top">
-                  <span class="dot" title={cardConn} style="background:{connDotColor(cardConn)};"></span>
-                  <strong>{h.label}</strong>
-                  <span class="env-pill {envBadgeClass(h.env)}" style="margin-left:auto;">{envShort(h.env)}</span>
+                  <UiStatusDot tone={connTone(cardConn)} title={cardConn} />
+                  <strong class="truncate">{h.label}</strong>
+                  <span class="env-pill card-env {envBadgeClass(h.env)}">{envShort(h.env)}</span>
                 </div>
-                <div class="mono muted" style="font-size:0.8571rem;">{h.username}@{h.host}:{h.port}</div>
-                <div class="actions" style="margin-top:6px;">
-                  <button class="btn btn-sm btn-primary" type="button" onclick={() => onOpenSessionTab(h, 'pty')}>
-                    Connect
-                  </button>
-                  <button class="btn btn-sm" type="button" onclick={() => onOpenEditHostModal(h)}>Edit</button>
+                <div class="mono muted card-sub truncate">{h.username}@{h.host}:{h.port}</div>
+                <div class="row-gap-sm card-acts">
+                  <UiButton size="sm" variant="primary" onclick={() => onOpenSessionTab(h, 'pty')}>Connect</UiButton>
+                  <UiButton size="sm" variant="ghost" onclick={() => onOpenEditHostModal(h)}>Edit</UiButton>
                 </div>
               </div>
             {/each}
@@ -212,9 +212,7 @@
             </div>
           {/if}
         {:else}
-          <button class="btn btn-primary" type="button" onclick={onOpenNewHostModal}>
-            <Icon name="plus" size={14} /> Create your first SSH host
-          </button>
+          <UiButton variant="primary" icon="plus" onclick={onOpenNewHostModal}>Create your first SSH host</UiButton>
         {/if}
       </div>
     {:else}
@@ -260,7 +258,7 @@
     <div class="wt-chips">
       {#each snippets.slice(0, 6) as s (s.id)}
         <button
-          class="wt-chip mono"
+          class="wt-chip"
           type="button"
           disabled={!activeHost}
           title={s.command}
@@ -280,13 +278,13 @@
     </div>
     <div class="wt-send">
       <input
-        class="mono"
+        class="ui-input mono flex-1 wt-send-in"
         type="text"
         aria-label={activeTab?.mode === 'pty' ? 'Send line to active SSH shell' : 'Send command to SSH host'}
         placeholder={!activeHost
           ? 'Select a host first'
           : activeTab?.mode === 'pty'
-            ? 'Send line to shell...'
+            ? 'Send line to shell…'
             : `Send command to ${activeHost.label}…`}
         value={quickCmd}
         disabled={!activeHost}
@@ -295,65 +293,58 @@
           if (e.key === 'Enter') onSendCommand(quickCmd);
         }}
       />
-      <button
-        class="btn btn-sm btn-primary"
-        type="button"
+      <UiButton
+        size="sm"
+        variant="primary"
         disabled={!activeHost || !quickCmd.trim()}
         onclick={() => onSendCommand(quickCmd)}
       >
         Send
-      </button>
+      </UiButton>
     </div>
   </div>
 </section>
 
 <style>
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
-  }
   .env-pill {
     font-family: var(--font-mono);
     font-size: 0.7857rem;
     font-weight: 600;
     text-transform: uppercase;
-    padding: 1px 5px;
-    border-radius: 3px;
-    border: 1px solid var(--border);
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
     color: var(--muted);
+    flex: none;
   }
   .env-pill.red {
     color: var(--red);
-    border-color: var(--banner-prod-border);
     background: var(--red-bg);
   }
   .env-pill.warn {
     color: var(--accent);
-    border-color: var(--accent-border);
     background: var(--accent-bg);
   }
   .env-pill.ok {
     color: var(--teal);
-    border-color: var(--border);
+    background: var(--teal-bg);
   }
-
-  .wt-center {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+  .card-env {
+    margin-left: auto;
+  }
+  .card-sub {
+    font-size: 0.8571rem;
+  }
+  .card-acts {
+    margin-top: 6px;
   }
   .wt-tabbar {
-    height: 32px;
+    height: 34px;
     flex: none;
     display: flex;
     align-items: center;
     background: var(--bg-ctx);
     border-bottom: 1px solid var(--border);
-    padding-right: 4px;
+    padding-right: 6px;
     gap: 4px;
   }
   .wt-tabs {
@@ -402,7 +393,7 @@
     color: var(--muted);
     width: 20px;
     height: 20px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     flex: none;
   }
   .wt-tab-x:hover {
@@ -412,32 +403,22 @@
   .wt-mode-btn {
     height: 22px;
     padding: 0 8px;
-    font-size: 0.8571rem;
-    border-radius: 3px;
+    font-size: 0.7857rem;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border-strong);
     color: var(--text-2);
     white-space: nowrap;
     flex: none;
+  }
+  .wt-mode-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
   }
   .wt-mode-btn.reconnect {
     color: var(--accent);
     border-color: var(--accent-border);
     background: var(--accent-bg);
   }
-  .wt-tab-add {
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: 4px;
-    color: var(--text-2);
-    flex: none;
-  }
-  .wt-tab-add:hover {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-
   .wt-stage {
     flex: 1;
     min-height: 0;
@@ -471,7 +452,6 @@
     color: var(--term-text);
     white-space: pre-wrap;
   }
-
   .wt-welcome {
     height: 100%;
     padding: 20px;
@@ -510,7 +490,7 @@
     text-align: left;
     padding: var(--panel-pad);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
     display: flex;
     flex-direction: column;
@@ -522,14 +502,14 @@
     gap: 6px;
     font-size: 0.9286rem;
     color: var(--text);
+    min-width: 0;
   }
-
   .wt-quickbar {
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
-    padding: var(--control-gap) 8px;
+    gap: 6px;
+    padding: 8px 10px;
     background: var(--bg-ctx);
     border-top: 1px solid var(--border);
   }
@@ -544,31 +524,29 @@
     padding: 0 8px;
     display: inline-flex;
     align-items: center;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text-2);
-    font-size: 0.8571rem;
+    font-size: 0.7857rem;
     white-space: nowrap;
     flex: none;
   }
   .wt-chip:hover:not(:disabled) {
-    border-color: var(--accent);
+    background: var(--surface-2);
     color: var(--text);
+  }
+  .wt-chip:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .wt-send {
     display: flex;
+    align-items: center;
     gap: 6px;
   }
-  .wt-send input {
-    flex: 1;
-    min-width: 0;
-    height: 28px;
-    padding: 0 9px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
+  .wt-send-in {
+    height: var(--input-h-sm);
     font-size: 0.8571rem;
   }
 </style>

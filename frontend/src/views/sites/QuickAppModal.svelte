@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiDialog } from '../../components/ui';
+  import { UiButton, UiDialog, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { EditorInfo, PHPVersion } from '../../lib/types';
 
   interface Props {
@@ -26,6 +26,21 @@
     onCreateDBChange: (v: boolean) => void;
     onDBEngineChange: (v: string) => void;
   }
+
+  const TEMPLATE_ITEMS: UiSelectItem[] = [
+    { value: 'php', label: 'PHP starter' },
+    { value: 'laravel', label: 'Laravel (composer)' },
+    { value: 'wordpress', label: 'WordPress (latest.zip)' },
+    { value: 'vite', label: 'Vite (npm)' },
+    { value: 'go', label: 'Go API' },
+    { value: 'static', label: 'Static HTML' },
+  ];
+
+  const DB_ENGINE_ITEMS: UiSelectItem[] = [
+    { value: 'sqlite', label: 'SQLite (creates file + saves connection)' },
+    { value: 'mysql', label: 'MySQL (uses local connection)' },
+    { value: 'postgres', label: 'PostgreSQL (uses local connection)' },
+  ];
 
   let {
     open,
@@ -59,12 +74,22 @@
   const previewName = $derived(trimmedName || 'my-app');
   const previewDir = $derived(wwwRoot ? `${wwwRoot.replace(/[\\/]+$/, '')}\\${previewName}` : previewName);
   const previewUrl = $derived(`${qaTLS ? 'https' : 'http'}://${previewName}.${tld || 'test'}`);
+
+  const phpSelectItems = $derived.by((): UiSelectItem[] => [
+    { value: '', label: 'Use global default' },
+    ...phpVersions.map((pv) => ({ value: pv.version, label: `${pv.version} (${pv.source})` })),
+  ]);
+
+  const editorSelectItems = $derived.by((): UiSelectItem[] => [
+    { value: '', label: 'Use global default' },
+    ...foundEditors.map((ed) => ({ value: ed.id, label: ed.name })),
+  ]);
 </script>
 
 <UiDialog
   {open}
   {onClose}
-  ariaLabel="Quick App creator"
+  title="Quick App creator"
   level="dialog"
   width="500px"
   padding="20px"
@@ -72,23 +97,26 @@
   dismissible={!qaBusy}
 >
   <form
-    class="qa-form"
+    class="stack"
     onsubmit={(e) => {
       e.preventDefault();
       if (!qaBusy && nameValid) onSubmit();
     }}
   >
-    <h3>Quick App creator</h3>
     <div class="qa-preview mono" aria-live="polite">
       <span>{previewUrl}</span>
       <span class="muted">→</span>
       <span class="preview-path" title={previewDir}>{previewDir}</span>
     </div>
-    <div class="qa-grid">
-      <label class="qa-field">
-        <span>Project name</span>
+    <div class="form-grid-2">
+      <UiFormField
+        label="Project name"
+        forId="qa-name"
+        error={showNameError ? 'Use lowercase letters, digits, and hyphens (start with a letter or digit).' : undefined}
+      >
         <input
           id="qa-name"
+          class="ui-input"
           type="text"
           placeholder="my-app"
           disabled={qaBusy}
@@ -96,110 +124,91 @@
           value={qaName}
           oninput={(e) => onNameChange((e.currentTarget as HTMLInputElement).value)}
         />
-        {#if showNameError}
-          <span class="field-err" role="alert">
-            Use lowercase letters, digits, and hyphens (start with a letter or digit).
-          </span>
-        {/if}
-      </label>
-      <label class="qa-field">
-        <span>Template</span>
-        <select
-          disabled={qaBusy}
+      </UiFormField>
+      <UiFormField label="Template" forId="qa-template">
+        <UiSelect
+          id="qa-template"
+          items={TEMPLATE_ITEMS}
           value={qaTemplate}
-          onchange={(e) => onTemplateChange((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="php">PHP starter</option>
-          <option value="laravel">Laravel (composer)</option>
-          <option value="wordpress">WordPress (latest.zip)</option>
-          <option value="vite">Vite (npm)</option>
-          <option value="go">Go API</option>
-          <option value="static">Static HTML</option>
-        </select>
-      </label>
-      <label class="qa-field">
-        <span>PHP version override</span>
-        <select
           disabled={qaBusy}
+          fullWidth
+          onValueChange={onTemplateChange}
+        />
+      </UiFormField>
+      <UiFormField label="PHP version override" forId="qa-php">
+        <UiSelect
+          id="qa-php"
+          items={phpSelectItems}
           value={qaPHP}
-          onchange={(e) => onPHPChange((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="">Use global default</option>
-          {#each phpVersions as pv (pv.dir)}
-            <option value={pv.version}>{pv.version} ({pv.source})</option>
-          {/each}
-        </select>
-      </label>
-      <label class="qa-field">
-        <span>Preferred editor</span>
-        <select
           disabled={qaBusy}
+          fullWidth
+          onValueChange={onPHPChange}
+        />
+      </UiFormField>
+      <UiFormField label="Preferred editor" forId="qa-editor">
+        <UiSelect
+          id="qa-editor"
+          items={editorSelectItems}
           value={qaEditor}
-          onchange={(e) => onEditorChange((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="">Use global default</option>
-          {#each foundEditors as ed (ed.id)}
-            <option value={ed.id}>{ed.name}</option>
-          {/each}
-        </select>
-      </label>
-      <label class="qa-chk">
+          disabled={qaBusy}
+          fullWidth
+          onValueChange={onEditorChange}
+        />
+      </UiFormField>
+    </div>
+    <div class="check-list">
+      <label class="check-row qa-check-row">
+        <span class="check-row-meta">
+          <span class="check-row-title">Generate local HTTPS certificate</span>
+        </span>
         <input
           type="checkbox"
           disabled={qaBusy}
           checked={qaTLS}
           onchange={(e) => onTLSChange((e.currentTarget as HTMLInputElement).checked)}
-        /> Generate local HTTPS cert
+        />
       </label>
-      <label class="qa-chk">
+      <label class="check-row qa-check-row">
+        <span class="check-row-meta">
+          <span class="check-row-title">Create matching database &amp; write .env</span>
+        </span>
         <input
           type="checkbox"
           disabled={qaBusy}
           checked={qaCreateDB}
           onchange={(e) => onCreateDBChange((e.currentTarget as HTMLInputElement).checked)}
-        /> Create matching DB & write .env
+        />
       </label>
-      {#if qaCreateDB}
-        <label class="qa-field" style="grid-column:1 / -1;">
-          <span>Database engine</span>
-          <select
-            disabled={qaBusy}
-            value={qaDBEngine}
-            onchange={(e) => onDBEngineChange((e.currentTarget as HTMLSelectElement).value)}
-          >
-            <option value="sqlite">SQLite (creates file + saves connection)</option>
-            <option value="mysql">MySQL (uses local connection)</option>
-            <option value="postgres">PostgreSQL (uses local connection)</option>
-          </select>
-        </label>
-      {/if}
     </div>
-    <div class="qa-actions">
-      <button class="btn" type="button" disabled={qaBusy} onclick={onClose}>Cancel</button>
-      <button class="btn btn-primary" type="submit" disabled={qaBusy || !nameValid}>
+    {#if qaCreateDB}
+      <UiFormField label="Database engine" forId="qa-db-engine">
+        <UiSelect
+          id="qa-db-engine"
+          items={DB_ENGINE_ITEMS}
+          value={qaDBEngine}
+          disabled={qaBusy}
+          fullWidth
+          onValueChange={onDBEngineChange}
+        />
+      </UiFormField>
+    {/if}
+    <div class="form-actions">
+      <UiButton disabled={qaBusy} onclick={onClose}>Cancel</UiButton>
+      <UiButton variant="primary" type="submit" loading={qaBusy} disabled={qaBusy || !nameValid}>
         {qaBusy ? 'Creating…' : 'Create project'}
-      </button>
+      </UiButton>
     </div>
   </form>
 </UiDialog>
 
 <style>
-  .qa-form {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .qa-form h3 {
-    margin: 0;
-    font-size: 1.1429rem;
-  }
   .qa-preview {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     padding: 8px 10px;
-    border-radius: 5px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border);
     background: var(--bg-deep);
     font-size: 0.8571rem;
@@ -208,45 +217,18 @@
   .preview-path {
     overflow-wrap: anywhere;
   }
-  .qa-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-  .qa-field {
+  .check-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
   }
-  .qa-field input,
-  .qa-field select {
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
+  .qa-check-row {
+    padding: 10px 0;
+    cursor: pointer;
   }
-  .field-err {
-    font-size: 0.8571rem;
-    color: var(--red);
-  }
-  .qa-chk {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.9286rem;
-  }
-  .qa-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  @media (max-width: 560px) {
-    .qa-grid {
-      grid-template-columns: 1fr;
-    }
+  .qa-check-row input[type='checkbox'] {
+    flex: none;
+    accent-color: var(--accent);
   }
 </style>

@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { runtimeApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
-  import { UiDialog } from './ui';
+  import { UiButton, UiDialog } from './ui';
   import type { DoctorReport } from '../lib/types';
 
   interface Props {
@@ -30,6 +30,14 @@
   const warnCount = $derived(report?.checks.filter((c) => c.status === 'warn').length ?? 0);
   const errCount = $derived(report?.checks.filter((c) => c.status === 'err').length ?? 0);
 
+  const storageSummary = $derived.by(() => {
+    if (!report) return '';
+    const parts = [`Logs ${formatBytes(report.logsBytes)}`, `Backups ${formatBytes(report.backupsBytes)}`];
+    if (report.runtimesBytes !== undefined) parts.push(`Runtimes ${formatBytes(report.runtimesBytes)}`);
+    if (report.certExpiry) parts.push(`CA expires ${report.certExpiry}`);
+    return parts.join(' · ');
+  });
+
   async function run() {
     const seq = ++runSeq;
     busy = true;
@@ -52,7 +60,7 @@
       .map((c) => `[${c.status.toUpperCase()}] ${c.title}: ${c.summary}${c.detail ? `\n  ${c.detail}` : ''}`)
       .join('\n');
     const ok = await copyText(text);
-    copyNote = ok ? 'Copied report' : 'Clipboard unavailable';
+    copyNote = ok ? 'Copied' : 'Failed';
     clearCopyTimer();
     copyTimer = setTimeout(() => {
       copyNote = '';
@@ -136,7 +144,7 @@
   <div class="modal-inner">
     <div class="mhead">
       <div class="head-left">
-        <strong>dev0 doctor</strong>
+        <strong class="modal-title">dev0 doctor</strong>
         {#if report && report.checks.length > 0}
           <div class="pills">
             <span class="badge ok">{okCount} ok</span>
@@ -145,75 +153,78 @@
           </div>
         {/if}
       </div>
-      <div class="actions">
+      <div class="row-gap-sm">
         {#if report && report.checks.length > 0}
-          <button class="btn btn-sm" type="button" onclick={copyReport}>
+          <UiButton size="sm" icon={copyNote === 'Copied' ? 'check' : 'copy'} onclick={copyReport}>
             {copyNote || 'Copy report'}
-          </button>
+          </UiButton>
         {/if}
-        <button class="btn btn-sm" type="button" disabled={busy} onclick={run}>
-          {busy ? 'Checking…' : 'Re-run'}
-        </button>
-        <button class="btn btn-sm" type="button" onclick={onClose}>Close</button>
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="refresh"
+          disabled={busy}
+          title={busy ? 'Checking…' : 'Re-run checks'}
+          ariaLabel="Re-run diagnostics"
+          onclick={run}
+        />
+        <UiButton variant="icon" size="sm" icon="close" title="Close" ariaLabel="Close diagnostics" onclick={onClose} />
       </div>
     </div>
     <div class="body" class:dimmed={busy && Boolean(report)}>
       {#if errorMsg}
-        <div class="empty-state" role="alert">
-          <p>{errorMsg}</p>
-          <button class="btn btn-sm" type="button" onclick={run}>Re-run</button>
+        <div class="wb-empty" role="alert">
+          <p class="wb-empty-desc">{errorMsg}</p>
+          <UiButton size="sm" icon="refresh" onclick={run}>Re-run</UiButton>
         </div>
       {:else if !report}
-        {#each [1, 2, 3, 4] as n (n)}
-          <div class="row">
-            <div style="flex:1;display:flex;flex-direction:column;gap:6px;">
-              <div class="skel" style="height:14px;width:36%;"></div>
-              <div class="skel" style="height:12px;width:72%;"></div>
+        <div class="check-list">
+          {#each [1, 2, 3, 4] as n (n)}
+            <div class="check-row">
+              <div class="skel-copy">
+                <div class="skel skel-title"></div>
+                <div class="skel skel-sub"></div>
+              </div>
+              <div class="skel skel-badge"></div>
             </div>
-            <div class="skel" style="height:20px;width:44px;"></div>
-          </div>
-        {/each}
+          {/each}
+        </div>
       {:else if report.checks.length === 0}
-        <div class="empty-state">
-          <p>Diagnostics require the desktop runtime.</p>
-          <button class="btn btn-sm" type="button" onclick={run}>Re-run</button>
+        <div class="wb-empty">
+          <p class="wb-empty-desc">Diagnostics require the desktop runtime.</p>
+          <UiButton size="sm" icon="refresh" onclick={run}>Re-run</UiButton>
         </div>
       {:else}
-        <div class="storage-strip mono muted">
-          <span>Logs: {formatBytes(report.logsBytes)}</span>
-          <span>Backups: {formatBytes(report.backupsBytes)}</span>
-          {#if report.runtimesBytes !== undefined}
-            <span>Runtimes: {formatBytes(report.runtimesBytes)}</span>
-          {/if}
-          {#if report.certExpiry}
-            <span>CA expires: {report.certExpiry}</span>
-          {/if}
+        <div class="storage-summary mono muted">{storageSummary}</div>
+        <div class="check-list">
+          {#each report.checks as chk (chk.id)}
+            {@const fix = chk.status !== 'ok' && onNavigate ? actionFor(chk.id) : null}
+            <div class="check-row">
+              <div class="check-row-meta">
+                <span class="check-row-title">{chk.title}</span>
+                <span class="check-row-desc">{chk.summary}</span>
+                {#if chk.detail}
+                  <span class="mono muted detail">{chk.detail}</span>
+                {/if}
+              </div>
+              <div class="row-right">
+                <span class="badge {badge(chk.status)}">{chk.status}</span>
+                {#if fix}
+                  <UiButton
+                    size="sm"
+                    variant="ghost"
+                    onclick={() => {
+                      onNavigate?.(fix.view);
+                      onClose();
+                    }}
+                  >
+                    {fix.label}
+                  </UiButton>
+                {/if}
+              </div>
+            </div>
+          {/each}
         </div>
-        {#each report.checks as chk (chk.id)}
-          {@const fix = chk.status !== 'ok' && onNavigate ? actionFor(chk.id) : null}
-          <div class="row">
-            <div class="row-copy">
-              <strong>{chk.title}</strong>
-              <div class="summary">{chk.summary}</div>
-              {#if chk.detail}<div class="mono muted detail">{chk.detail}</div>{/if}
-            </div>
-            <div class="row-right">
-              <span class="badge {badge(chk.status)}">{chk.status}</span>
-              {#if fix}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  onclick={() => {
-                    onNavigate?.(fix.view);
-                    onClose();
-                  }}
-                >
-                  {fix.label}
-                </button>
-              {/if}
-            </div>
-          </div>
-        {/each}
       {/if}
     </div>
   </div>
@@ -232,9 +243,15 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 12px 16px;
+    padding: 10px 14px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
+  }
+  .modal-title {
+    font-family: var(--font-display);
+    font-size: 1.0714rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
   }
   .head-left {
     display: flex;
@@ -247,54 +264,52 @@
     gap: 6px;
   }
   .body {
-    padding: 14px 16px;
+    padding: 12px 16px 16px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 10px;
   }
   .body.dimmed {
     opacity: 0.6;
   }
-  .row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg-ctx);
+  .storage-summary {
+    font-size: 0.7857rem;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
   }
-  .row-copy {
-    min-width: 0;
-    flex: 1;
+  .check-list {
+    display: flex;
+    flex-direction: column;
   }
   .row-right {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 6px;
+    gap: 4px;
     flex: none;
   }
-  .summary {
-    font-size: 0.9286rem;
-    color: var(--text-2);
-    margin-top: 2px;
-  }
   .detail {
-    font-size: 0.8571rem;
-    margin-top: 4px;
+    font-size: 0.7857rem;
+    margin-top: 2px;
     word-break: break-word;
   }
-  .storage-strip {
+  .skel-copy {
+    flex: 1;
     display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    padding: 8px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-    font-size: 0.8571rem;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .skel-title {
+    height: 14px;
+    width: 36%;
+  }
+  .skel-sub {
+    height: 12px;
+    width: 72%;
+  }
+  .skel-badge {
+    height: 20px;
+    width: 44px;
+    flex: none;
   }
 </style>

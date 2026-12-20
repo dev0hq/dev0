@@ -2,6 +2,16 @@
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import Icon from '../components/Icon.svelte';
+  import {
+    UiDropdownMenu,
+    UiEmptyState,
+    UiSelect,
+    UiStatusDot,
+    UiTabs,
+    UiToolbar,
+    type UiMenuItem,
+    type UiTabItem,
+  } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { logsApi } from '../modules/logs/api';
   import { cachedFetch } from '../lib/ttlCache';
@@ -15,6 +25,26 @@
   }
 
   let { liveLogs, onClear, onLog }: Props = $props();
+
+  const modeTabs: UiTabItem[] = [
+    { id: 'buffer', label: 'Events' },
+    { id: 'file', label: 'File' },
+  ];
+
+  const levelItems = [
+    { value: 'all', label: 'All levels' },
+    { value: 'err', label: 'error' },
+    { value: 'warn', label: 'warn' },
+    { value: 'ok', label: 'ok' },
+    { value: 'info', label: 'info' },
+    { value: 'debug', label: 'debug' },
+  ];
+
+  const capItems = [
+    { value: '100', label: '100 lines' },
+    { value: '300', label: '300 lines' },
+    { value: '1000', label: '1000 lines' },
+  ];
 
   let mode = $state<'buffer' | 'file'>('buffer');
   let source = $state('all');
@@ -62,6 +92,13 @@
 
   function fileBasename(p: string): string {
     return p.split(/[\\/]/).pop() || p;
+  }
+
+  function levelTone(lvl: string): 'ok' | 'warn' | 'err' | 'idle' {
+    if (lvl === 'err') return 'err';
+    if (lvl === 'warn') return 'warn';
+    if (lvl === 'ok') return 'ok';
+    return 'idle';
   }
 
   interface EntryMeta {
@@ -196,6 +233,14 @@
     return Array.from(set).sort();
   });
 
+  const sourceItems = $derived([
+    { value: 'all', label: 'All sources' },
+    ...availableSources.map((src) => ({ value: src, label: src })),
+  ]);
+
+  const fileItems = $derived(files.map((f) => ({ value: f, label: fileBasename(f) })));
+  const parserItems = $derived(parsers.map((p) => ({ value: p, label: `${p} parser` })));
+
   const LEVEL_RANK: Record<string, number> = { debug: 0, info: 1, ok: 1, warn: 2, err: 3 };
 
   const levelCounts = $derived.by(() => {
@@ -287,6 +332,57 @@
   const hasActiveFilter = $derived(
     Boolean(search || (mode === 'buffer' && source !== 'all') || level !== 'all' || minLevelMode || useRegex),
   );
+
+  const moreMenuItems = $derived.by<UiMenuItem[]>(() => {
+    const items: UiMenuItem[] = [
+      {
+        id: 'export',
+        label: 'Export…',
+        icon: 'download',
+        disabled: displayedRows.length === 0,
+        onSelect: () => void exportVisibleLogs(),
+      },
+    ];
+    if (mode === 'file') {
+      const streaming = watchedFile === selectedFile && Boolean(selectedFile);
+      items.push({
+        id: 'stream',
+        label: streaming ? 'Stop stream' : 'Stream live',
+        icon: streaming ? 'stop' : 'play',
+        disabled: !selectedFile,
+        onSelect: () => void toggleBackendWatch(),
+      });
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-nav' },
+      {
+        id: 'top',
+        label: 'Jump to top',
+        icon: 'arrow-up',
+        onSelect: () => scrollLogs('top'),
+      },
+      {
+        id: 'bottom',
+        label: 'Jump to bottom',
+        icon: 'arrow-down',
+        onSelect: () => scrollLogs('bottom'),
+      },
+    );
+    if (mode === 'buffer') {
+      items.push(
+        { kind: 'separator', id: 'sep-clear' },
+        {
+          id: 'clear',
+          label: 'Clear buffer',
+          icon: 'trash',
+          danger: true,
+          disabled: liveLogs.length === 0,
+          onSelect: () => (confirmClear = true),
+        },
+      );
+    }
+    return items;
+  });
 
   async function exportVisibleLogs() {
     if (displayedRows.length === 0) return;
@@ -389,6 +485,15 @@
     }
   }
 
+  function handleModeChange(next: string) {
+    if (next === mode) return;
+    if (next === 'file') {
+      void switchToFile();
+    } else {
+      switchToBuffer();
+    }
+  }
+
   function clearFilters() {
     if (searchTimer) {
       clearTimeout(searchTimer);
@@ -483,243 +588,277 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="page-head">
-  <div>
-    <h1>Logs</h1>
-    <p class="page-sub">
-      Searchable multi-source viewer with optional regex filter, JSON pretty-print, and folded stack traces.
-    </p>
-  </div>
-  <div class="actions">
-    <button
-      class="btn {mode === 'buffer' ? 'btn-primary' : ''}"
-      type="button"
-      aria-pressed={mode === 'buffer'}
-      onclick={switchToBuffer}
-    >
-      App events
-    </button>
-    <button
-      class="btn {mode === 'file' ? 'btn-primary' : ''}"
-      type="button"
-      aria-pressed={mode === 'file'}
-      onclick={switchToFile}
-    >
-      Log file
-    </button>
-    {#if mode === 'buffer'}
-      <button class="btn" type="button" aria-pressed={paused} onclick={togglePause}>
-        {paused ? 'Resume' : 'Pause'}
-      </button>
-    {:else}
-      <button class="btn" type="button" disabled={loadingFile} onclick={refreshCurrent}>Refresh</button>
-    {/if}
-    <button
-      class="btn"
-      type="button"
-      disabled={displayedRows.length === 0}
-      onclick={() =>
-        void copyContent(
-          displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
-          `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
-        )}
-    >
-      Copy visible
-    </button>
-    <button class="btn" type="button" disabled={displayedRows.length === 0} onclick={() => void exportVisibleLogs()}>
-      Export
-    </button>
-    {#if mode === 'buffer'}
-      <button class="btn" type="button" disabled={liveLogs.length === 0} onclick={() => (confirmClear = true)}>
-        Clear buffer
-      </button>
-    {/if}
-  </div>
-</div>
-
-<div class="filter-bar">
-  {#if mode === 'buffer'}
-    <select aria-label="Filter by source" bind:value={source}>
-      <option value="all">All sources</option>
-      {#each availableSources as src (src)}
-        <option value={src}>{src}</option>
-      {/each}
-    </select>
-  {:else}
-    <select aria-label="Select log file" bind:value={selectedFile} onchange={() => void loadFile(false)}>
-      {#if files.length === 0}
-        <option value="">No log files yet</option>
-      {/if}
-      {#each files as f (f)}
-        <option value={f} title={f}>{fileBasename(f)}</option>
-      {/each}
-    </select>
-    <select aria-label="Select log parser" bind:value={selectedParser} onchange={() => void loadFile(false)}>
-      {#each parsers as p (p)}
-        <option value={p}>{p} parser</option>
-      {/each}
-    </select>
-    <select aria-label="Log line limit" bind:value={lineCap} onchange={() => void loadFile(false)}>
-      <option value={100}>100 lines</option>
-      <option value={300}>300 lines</option>
-      <option value={1000}>1000 lines</option>
-    </select>
-    <label class="toggle-chip" title="Refresh log file every 3 seconds">
-      <input type="checkbox" bind:checked={autoTail} disabled={!selectedFile} />
-      <span>Auto-tail</span>
-    </label>
-    <button
-      class="btn btn-sm {watchedFile === selectedFile && selectedFile ? 'btn-primary' : ''}"
-      type="button"
-      disabled={!selectedFile}
-      onclick={() => void toggleBackendWatch()}
-    >
-      {watchedFile === selectedFile && selectedFile ? 'Stop stream' : 'Stream live'}
-    </button>
-  {/if}
-  <select aria-label="Filter by level" bind:value={level}>
-    <option value="all">All levels</option>
-    <option value="err">error</option>
-    <option value="warn">warn</option>
-    <option value="ok">ok</option>
-    <option value="info">info</option>
-    <option value="debug">debug</option>
-  </select>
-  <label class="toggle-chip" title="Include higher-severity levels (e.g. warn shows warn + error)">
-    <input type="checkbox" bind:checked={minLevelMode} disabled={level === 'all'} />
-    <span>&ge; level</span>
-  </label>
-  <div class="search-wrap">
-    <input
-      bind:this={searchEl}
-      type="text"
-      aria-label="Search logs"
-      placeholder={useRegex ? 'Regex filter (e.g. port|FATAL)' : 'Search logs… (Ctrl+F)'}
-      bind:value={search}
-      oninput={onSearchInput}
-    />
-    {#if search}
-      <button class="search-clear" type="button" aria-label="Clear search" onclick={clearSearch}>
-        <Icon name="close" size={12} />
-      </button>
-    {/if}
-  </div>
-  <label class="toggle-chip" title="Toggle regular expression matching">
-    <input type="checkbox" bind:checked={useRegex} />
-    <span>Regex</span>
-  </label>
-</div>
-
-{#if compiledFilter.regexTooLong}
-  <div class="filter-note" role="alert">Regex exceeds 256 characters — falling back to plain substring match.</div>
-{:else if compiledFilter.invalidRegex}
-  <div class="filter-note" role="alert">
-    Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''} — falling back to plain substring match.
-  </div>
-{/if}
-{#if mode === 'file' && listErr}
-  <div class="err-box" role="alert">Failed to list log files: {listErr}</div>
-{/if}
-{#if mode === 'file' && tailErr}
-  <div class="err-box" role="alert">{tailErr}</div>
-{/if}
-
-<div class="panel logs-panel">
-  <div class="panel-head">
-    <span class="head-title" title={mode === 'file' ? selectedFile : ''}>
-      {mode === 'file' ? (selectedFile ? fileBasename(selectedFile) : 'Select log file') : 'App events stream'}
-    </span>
-    <div class="actions">
-      {#if copyHint}
-        <span class="mono muted" role="status" style="font-size:0.8571rem;">{copyHint}</span>
-      {/if}
+<div class="workbench">
+  <UiToolbar title="Logs">
+    {#snippet meta()}
+      <span class="mono meta-count">{displayedRows.length}/{baseEntries.length}</span>
       {#if mode === 'buffer' && paused}
-        <span class="badge warn">Paused</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <UiStatusDot tone="warn" label="Paused" />
       {/if}
       {#if levelCounts.err > 0}
-        <button class="badge red" type="button" onclick={() => (level = level === 'err' ? 'all' : 'err')}>
-          {levelCounts.err} err
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <button
+          class="meta-filter err"
+          class:active={level === 'err'}
+          type="button"
+          onclick={() => (level = level === 'err' ? 'all' : 'err')}
+        >
+          <UiStatusDot tone="err" />
+          <span class="mono">{levelCounts.err} err</span>
         </button>
       {/if}
       {#if levelCounts.warn > 0}
-        <button class="badge warn" type="button" onclick={() => (level = level === 'warn' ? 'all' : 'warn')}>
-          {levelCounts.warn} warn
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <button
+          class="meta-filter warn"
+          class:active={level === 'warn'}
+          type="button"
+          onclick={() => (level = level === 'warn' ? 'all' : 'warn')}
+        >
+          <UiStatusDot tone="warn" />
+          <span class="mono">{levelCounts.warn} warn</span>
         </button>
       {/if}
-      <button class="btn btn-sm" type="button" onclick={() => scrollLogs('top')}>Top</button>
-      <button class="btn btn-sm" type="button" onclick={() => scrollLogs('bottom')}>Bottom</button>
-      <span class="mono muted" style="font-size:0.8571rem;">{displayedRows.length} / {baseEntries.length} lines</span>
+      {#if copyHint}
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="mono copy-hint" role="status">{copyHint}</span>
+      {/if}
+    {/snippet}
+
+    {#snippet center()}
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="Log source mode"
+        items={modeTabs}
+        value={mode}
+        onValueChange={handleModeChange}
+      />
+    {/snippet}
+
+    {#snippet actions()}
+      {#if mode === 'buffer'}
+        <button class="btn btn-sm" class:paused-btn={paused} type="button" aria-pressed={paused} onclick={togglePause}>
+          <Icon name={paused ? 'play' : 'pause'} size={12} />
+          <span>{paused ? 'Resume' : 'Pause'}</span>
+        </button>
+      {:else}
+        <button
+          class="btn-icon"
+          type="button"
+          disabled={loadingFile}
+          title="Refresh log file"
+          aria-label="Refresh log file"
+          onclick={refreshCurrent}
+        >
+          <Icon name="refresh" size={14} />
+        </button>
+      {/if}
+      <button
+        class="btn-icon"
+        type="button"
+        disabled={displayedRows.length === 0}
+        title="Copy visible lines"
+        aria-label="Copy visible lines"
+        onclick={() =>
+          void copyContent(
+            displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
+            `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
+          )}
+      >
+        <Icon name="copy" size={14} />
+      </button>
+      <UiDropdownMenu
+        triggerClass="btn-icon"
+        triggerIcon="more-horizontal"
+        triggerIconSize={15}
+        align="end"
+        ariaLabel="More log actions"
+        items={moreMenuItems}
+      />
+    {/snippet}
+  </UiToolbar>
+
+  <div class="log-filter-bar">
+    {#if mode === 'buffer'}
+      <UiSelect
+        items={sourceItems}
+        value={source}
+        compact={true}
+        mono={true}
+        maxWidth="168px"
+        ariaLabel="Filter by source"
+        onValueChange={(next) => (source = next)}
+      />
+    {:else}
+      <UiSelect
+        items={fileItems}
+        value={selectedFile}
+        disabled={fileItems.length === 0}
+        compact={true}
+        mono={true}
+        maxWidth="240px"
+        placeholder="No log files yet"
+        ariaLabel="Select log file"
+        onValueChange={(next) => {
+          selectedFile = next;
+          void loadFile(false);
+        }}
+      />
+      <UiSelect
+        items={parserItems}
+        value={selectedParser}
+        compact={true}
+        mono={true}
+        ariaLabel="Select log parser"
+        onValueChange={(next) => {
+          selectedParser = next;
+          void loadFile(false);
+        }}
+      />
+      <UiSelect
+        items={capItems}
+        value={String(lineCap)}
+        compact={true}
+        mono={true}
+        ariaLabel="Log line limit"
+        onValueChange={(next) => {
+          lineCap = Number(next);
+          void loadFile(false);
+        }}
+      />
+      <label class="inline-check" title="Refresh log file every 3 seconds">
+        <input type="checkbox" bind:checked={autoTail} disabled={!selectedFile} />
+        <span>Tail</span>
+      </label>
+    {/if}
+
+    <UiSelect
+      items={levelItems}
+      value={level}
+      compact={true}
+      mono={true}
+      ariaLabel="Filter by level"
+      onValueChange={(next) => (level = next)}
+    />
+    <label class="inline-check" title="Include higher-severity levels (e.g. warn shows warn + error)">
+      <input type="checkbox" bind:checked={minLevelMode} disabled={level === 'all'} />
+      <span>&ge; lvl</span>
+    </label>
+
+    <div class="search-wrap">
+      <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
+      <input
+        bind:this={searchEl}
+        class="ui-input log-search"
+        type="text"
+        aria-label="Search logs"
+        placeholder={useRegex ? 'Regex filter (e.g. port|FATAL)' : 'Search logs… (Ctrl+F)'}
+        bind:value={search}
+        oninput={onSearchInput}
+      />
+      {#if search}
+        <button class="btn-icon sm search-clear" type="button" aria-label="Clear search" onclick={clearSearch}>
+          <Icon name="close" size={12} />
+        </button>
+      {/if}
     </div>
+
+    <label class="inline-check" title="Toggle regular expression matching">
+      <input type="checkbox" bind:checked={useRegex} />
+      <span>Regex</span>
+    </label>
   </div>
+
+  {#if compiledFilter.regexTooLong}
+    <div class="inline-banner warn" role="alert">Regex exceeds 256 characters — using plain substring match.</div>
+  {:else if compiledFilter.invalidRegex}
+    <div class="inline-banner warn" role="alert">
+      Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''} — using plain substring match.
+    </div>
+  {/if}
+  {#if mode === 'file' && listErr}
+    <div class="inline-banner err" role="alert">Failed to list log files: {listErr}</div>
+  {/if}
+  {#if mode === 'file' && tailErr}
+    <div class="inline-banner err" role="alert">{tailErr}</div>
+  {/if}
+
   <div class="log-list" bind:this={logListEl}>
     {#if mode === 'file' && loadingFile}
       {#each [1, 2, 3, 4, 5, 6] as n (n)}
         <div class="entry">
           <div class="row">
-            <div class="skel" style="height:12px;width:64px;flex:none;"></div>
-            <div class="skel" style="height:12px;width:72px;flex:none;"></div>
-            <div class="skel" style="height:16px;width:44px;flex:none;"></div>
-            <div class="skel" style="height:12px;flex:1;"></div>
+            <div class="skel skel-ts"></div>
+            <div class="skel skel-src"></div>
+            <div class="skel skel-lvl"></div>
+            <div class="skel skel-msg"></div>
           </div>
         </div>
       {/each}
     {:else if displayedRows.length === 0}
-      <div class="empty-state">
-        <p>
-          {hasActiveFilter
-            ? 'No log lines match the active filters.'
-            : mode === 'file'
-              ? files.length === 0
-                ? 'No log files found yet.'
-                : 'No lines in the selected log file.'
-              : 'No app events recorded yet.'}
-        </p>
-        <div class="actions">
-          {#if hasActiveFilter}
-            <button class="btn btn-sm" type="button" onclick={clearFilters}>Clear filters</button>
-          {/if}
-          {#if mode === 'file'}
-            <button class="btn btn-sm" type="button" onclick={switchToBuffer}>View app events</button>
-          {/if}
-        </div>
-      </div>
+      <UiEmptyState
+        icon="logs"
+        title={hasActiveFilter
+          ? 'No matching lines'
+          : mode === 'file'
+            ? files.length === 0
+              ? 'No log files found'
+              : 'Log file is empty'
+            : 'No events yet'}
+        description={hasActiveFilter
+          ? 'Adjust filters or clear your search query.'
+          : mode === 'file'
+            ? 'Select a file above or switch back to Events.'
+            : 'Service and app activity appears here.'}
+        centered={true}
+      >
+        {#snippet action()}
+          <div class="row-wrap">
+            {#if hasActiveFilter}
+              <button class="btn btn-sm" type="button" onclick={clearFilters}>Clear filters</button>
+            {/if}
+            {#if mode === 'file'}
+              <button class="btn btn-sm" type="button" onclick={switchToBuffer}>View events</button>
+            {/if}
+          </div>
+        {/snippet}
+      </UiEmptyState>
     {:else}
       {#each displayedRows as { entry, key } (key)}
         {@const isExpanded = expandedKey === key}
         {@const isJson = entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false}
-        <div class="entry">
+        <div class="entry" class:is-expanded={isExpanded}>
           <div class="row">
             <span class="mono muted ts">{entry.ts}</span>
-            <span class="mono src">{entry.source}</span>
-            <span
-              class="badge {entry.level === 'err'
-                ? 'red'
-                : entry.level === 'warn'
-                  ? 'warn'
-                  : entry.level === 'ok'
-                    ? 'ok'
-                    : 'off'}"
-            >
-              {entry.level}
+            <span class="mono src" title={entry.source}>{entry.source}</span>
+            <span class="lvl mono lvl-{entry.level}">
+              <span class="status-dot {levelTone(entry.level)}" aria-hidden="true"></span>
+              <span>{entry.level}</span>
             </span>
             <span class="mono msg">{entry.message}</span>
-            <div class="row-btns">
+            <div class="row-hover-actions">
               <button
-                class="btn btn-sm"
+                class="btn-icon sm"
                 type="button"
+                title="Copy line"
                 aria-label="Copy log line"
                 onclick={() => void copyContent(formatEntry(entry), 'line')}
               >
-                Copy
+                <Icon name="copy" size={12} />
               </button>
               {#if entry.details}
                 <button
-                  class="btn btn-sm"
+                  class="btn-icon sm"
+                  class:active={isExpanded}
                   type="button"
+                  title={isExpanded ? (isJson ? 'Hide JSON' : 'Hide trace') : isJson ? 'View JSON' : 'View trace'}
+                  aria-label={isExpanded ? (isJson ? 'Hide JSON' : 'Hide trace') : isJson ? 'View JSON' : 'View trace'}
                   aria-expanded={isExpanded}
                   onclick={() => (expandedKey = isExpanded ? null : key)}
                 >
-                  {isExpanded ? (isJson ? 'Hide JSON' : 'Hide trace') : isJson ? 'JSON' : 'Trace'}
+                  <Icon name={isJson ? 'code' : 'doc'} size={12} />
                 </button>
               {/if}
             </div>
@@ -727,13 +866,15 @@
           {#if entry.details && isExpanded}
             <div class="details-wrap">
               <div class="details-head">
-                <span class="mono muted">{isJson ? 'JSON payload' : 'Stack trace / details'}</span>
+                <span class="mono muted">{isJson ? 'JSON payload' : 'Stack trace'}</span>
                 <button
-                  class="btn btn-sm"
+                  class="btn-icon sm"
                   type="button"
+                  title="Copy {isJson ? 'JSON' : 'trace'}"
+                  aria-label="Copy {isJson ? 'JSON' : 'trace'}"
                   onclick={() => void copyContent(entry.details || '', isJson ? 'JSON' : 'trace')}
                 >
-                  Copy trace
+                  <Icon name="copy" size={12} />
                 </button>
               </div>
               <pre class="details">{formatDetails(entry, isJson)}</pre>
@@ -762,20 +903,61 @@
 />
 
 <style>
-  .filter-bar {
+  .meta-count {
+    font-size: 0.8571rem;
+    color: var(--text-2);
+  }
+  .meta-sep {
+    color: var(--border-strong);
+    flex: none;
+  }
+  .meta-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 5px;
+    border-radius: var(--radius-sm);
+    font-size: 0.8571rem;
+    color: var(--text-2);
+  }
+  .meta-filter:hover {
+    background: var(--surface-2);
+  }
+  .meta-filter.err.active {
+    background: var(--red-bg);
+    color: var(--red);
+  }
+  .meta-filter.warn.active {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .copy-hint {
+    font-size: 0.8571rem;
+    color: var(--teal);
+  }
+  .paused-btn {
+    background: var(--surface-2);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+  .log-filter-bar {
     display: flex;
+    align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    align-items: center;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex: none;
   }
-  .filter-bar select,
-  .filter-bar input[type='text'] {
-    padding: 8px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
+  .inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.8571rem;
+    color: var(--text-2);
+    cursor: pointer;
+    white-space: nowrap;
   }
   .search-wrap {
     position: relative;
@@ -784,114 +966,105 @@
     flex: 1;
     min-width: 180px;
   }
-  .search-wrap input {
+  .search-ico {
+    position: absolute;
+    left: 8px;
+    color: var(--muted);
+    display: inline-flex;
+    pointer-events: none;
+  }
+  .log-search {
     width: 100%;
-    padding-right: 30px;
+    height: var(--input-h-sm);
+    padding: 0 28px 0 26px;
+    border-radius: var(--radius-sm);
+    font-size: 0.8571rem;
   }
   .search-clear {
     position: absolute;
-    right: 6px;
-    width: 22px;
-    height: 22px;
-    border-radius: 4px;
-    color: var(--muted);
-    display: grid;
-    place-items: center;
-    font-size: 1.0714rem;
-    line-height: 1;
-  }
-  .search-clear:hover {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-  .toggle-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 10px;
-    height: 34px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text-2);
-    font-size: 0.9286rem;
-    cursor: pointer;
-  }
-  .filter-note {
-    font-size: 0.8571rem;
-    color: var(--banner-warn-fg);
-  }
-  .err-box {
-    padding: 10px 14px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-    font-size: 0.9286rem;
-  }
-  .logs-panel {
-    flex: 1;
-    min-height: 180px;
-  }
-  .head-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    right: 3px;
   }
   .log-list {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
   }
   .entry {
-    padding: var(--list-row-pad);
+    padding: 5px 14px;
     border-bottom: 1px solid var(--border);
     content-visibility: auto;
-    contain-intrinsic-size: 0 36px;
+    contain-intrinsic-size: 0 30px;
   }
-  .entry:last-child {
-    border-bottom: none;
+  .entry:hover {
+    background: var(--surface-hover);
+  }
+  .entry.is-expanded {
+    background: var(--surface);
+  }
+  .entry.is-expanded .row-hover-actions,
+  .entry:hover .row-hover-actions,
+  .entry:focus-within .row-hover-actions {
+    opacity: 1;
+    pointer-events: auto;
   }
   .row {
     display: flex;
     align-items: center;
-    gap: var(--control-gap);
-  }
-  .row-btns {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
+    gap: 10px;
+    min-height: 22px;
   }
   .ts {
-    width: 74px;
+    width: 72px;
+    font-size: 0.7857rem;
     flex: none;
   }
   .src {
     width: 84px;
+    font-size: 0.8571rem;
     flex: none;
     color: var(--text-2);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .lvl {
+    width: 58px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.7857rem;
+    color: var(--muted);
+  }
+  .lvl-err {
+    color: var(--red);
+  }
+  .lvl-warn {
+    color: var(--accent);
+  }
+  .lvl-ok {
+    color: var(--teal);
+  }
   .msg {
     flex: 1;
     min-width: 0;
+    font-size: 0.8571rem;
     word-break: break-word;
   }
   .details-wrap {
-    margin: var(--row-pad-y) 0 2px;
+    margin: 6px 0 2px;
     background: var(--bg-deep);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    overflow: hidden;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
   }
   .details-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
+    padding: 4px 10px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
     font-size: 0.7857rem;
@@ -904,5 +1077,24 @@
     overflow-x: auto;
     white-space: pre-wrap;
     color: var(--text-2);
+  }
+  .skel-ts {
+    height: 12px;
+    width: 64px;
+    flex: none;
+  }
+  .skel-src {
+    height: 12px;
+    width: 72px;
+    flex: none;
+  }
+  .skel-lvl {
+    height: 12px;
+    width: 44px;
+    flex: none;
+  }
+  .skel-msg {
+    height: 12px;
+    flex: 1;
   }
 </style>

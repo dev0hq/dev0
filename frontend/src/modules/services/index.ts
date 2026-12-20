@@ -109,7 +109,6 @@ const servicesModule: ModuleSpec = {
       action: () => coreApi.openPath('services'),
     },
   ],
-  quickActions: [{ id: 'qa-services', label: 'Services', order: 10, onClick: (ctx) => ctx.selectView('services') }],
   statusItems: [
     {
       id: 'services-running',

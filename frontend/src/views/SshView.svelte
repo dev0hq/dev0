@@ -2,13 +2,12 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import Icon from '../components/Icon.svelte';
   import SshSessionSidebar from './ssh/SshSessionSidebar.svelte';
   import SshWorkspacePane from './ssh/SshWorkspacePane.svelte';
   import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
   import HostEditorModal from './ssh/HostEditorModal.svelte';
   import { coreApi } from '../lib/coreApi';
-  import { UiDialog } from '../components/ui';
+  import { UiButton, UiDialog, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { sshApi } from '../modules/ssh/api';
   import { copyText, loadPref, savePref } from '../lib/ui';
@@ -46,6 +45,7 @@
     onPopoutTitleChange,
     onOpenSafetySettings,
   }: Props = $props();
+  const isDesktop = coreApi.isDesktop();
   const currentWindowName = $derived(windowName.trim() || 'main');
   const isPopout = $derived(currentWindowName !== 'main');
   const windowInstanceTag = makeWindowInstanceTag('ssh');
@@ -95,8 +95,6 @@
   let hostForm = $state<SSHHost>(emptyHost());
   let hostSecret = $state('');
 
-  // Context menu & modals
-  let ctxMenu = $state<{ x: number; y: number; host: SSHHost } | null>(null);
   let confirmState = $state<{
     title: string;
     message: string;
@@ -144,6 +142,16 @@
     editingExisting && hostForm.id ? tunnels.filter((t) => t.hostId === hostForm.id).length : 0,
   );
 
+  const toolbarMenuItems = $derived<UiMenuItem[]>([
+    { id: 'import', label: 'Import ~/.ssh/config', icon: 'download', onSelect: () => void importConfig() },
+    ...(activeHost
+      ? [
+          { id: 'sep-host', kind: 'separator' as const },
+          { id: 'edit-host', label: 'Edit active host…', icon: 'edit', onSelect: () => openEditHostModal(activeHost) },
+        ]
+      : []),
+  ]);
+
   // Auto-reset sftpDir = '.' and reload SFTP when switching active host tabs with SFTP open.
   $effect(() => {
     const curId = activeHost?.id ?? '';
@@ -190,11 +198,11 @@
     return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
   });
 
-  function connDotColor(state?: string): string {
-    if (state === 'connected') return 'var(--teal)';
-    if (state === 'connecting') return 'var(--accent)';
-    if (state === 'error') return 'var(--red)';
-    return 'var(--muted)';
+  function connDotTone(state?: string): 'ok' | 'warn' | 'err' | 'idle' {
+    if (state === 'connected') return 'ok';
+    if (state === 'connecting') return 'warn';
+    if (state === 'error') return 'err';
+    return 'idle';
   }
 
   const MAX_SSH_TABS = 12;
@@ -240,6 +248,40 @@
     return 'ok';
   }
 
+  function hostContextMenuItems(host: SSHHost): UiMenuItem[] {
+    const items: UiMenuItem[] = [
+      { id: 'connect', label: 'Connect (Shell)', icon: 'terminal', onSelect: () => openSessionTab(host, 'pty') },
+      { id: 'cmd', label: 'Open Cmd Runner', icon: 'code', onSelect: () => openSessionTab(host, 'cmd') },
+    ];
+    if (isDesktop) {
+      items.push({
+        id: 'popout',
+        label: 'Open in new window',
+        icon: 'external',
+        onSelect: () => void coreApi.openModuleWindow('ssh', host.id),
+      });
+    }
+    items.push(
+      { id: 'sep-1', kind: 'separator' },
+      { id: 'edit', label: 'Edit host details…', icon: 'edit', onSelect: () => openEditHostModal(host) },
+      { id: 'dup', label: 'Duplicate host', icon: 'copy', onSelect: () => duplicateHost(host) },
+      { id: 'sep-2', kind: 'separator' },
+      { id: 'delete', label: 'Delete host', icon: 'trash', danger: true, onSelect: () => askDeleteHost(host) },
+    );
+    return items;
+  }
+
+  async function importConfig() {
+    try {
+      const imported = await sshApi.importSSHConfig();
+      invalidateCache('ssh:hosts');
+      onLog('ssh', 'ok', `Imported ${imported.length} host${imported.length === 1 ? '' : 's'} from ~/.ssh/config`);
+      await refresh(true, true);
+    } catch (err) {
+      onLog('ssh', 'err', `SSH config import failed: ${String(err)}`);
+    }
+  }
+
   async function refresh(showSpinner = false, force: boolean | 'hosts' | 'snippets' | 'tunnels' = false) {
     if (showSpinner) loading = true;
     loadError = '';
@@ -281,7 +323,6 @@
   }
 
   function openNewHostModal() {
-    ctxMenu = null;
     editingExisting = false;
     hostForm = emptyHost();
     hostSecret = '';
@@ -289,7 +330,6 @@
   }
 
   function openEditHostModal(h: SSHHost) {
-    ctxMenu = null;
     editingExisting = true;
     hostForm = { ...h };
     hostSecret = '';
@@ -297,7 +337,6 @@
   }
 
   function duplicateHost(h: SSHHost) {
-    ctxMenu = null;
     editingExisting = false;
     hostForm = { ...h, id: '', label: `${h.label} Copy`, secretRef: '' };
     hostSecret = '';
@@ -334,7 +373,6 @@
   }
 
   function askDeleteHost(h: SSHHost) {
-    ctxMenu = null;
     confirmState = {
       title: `Delete host "${h.label}"?`,
       message: `Remove ${h.username}@${h.host}:${h.port} from saved hosts and close its active tabs?`,
@@ -360,7 +398,6 @@
   }
 
   function openSessionTab(h: SSHHost, mode: 'pty' | 'cmd' = 'pty'): SessionTab | null {
-    ctxMenu = null;
     if (tabs.length >= MAX_SSH_TABS) {
       onLog('ssh', 'warn', `Maximum of ${MAX_SSH_TABS} open SSH tabs reached. Close a tab first.`);
       return null;
@@ -806,17 +843,11 @@
   }
 
   function openCtx(e: MouseEvent, host: SSHHost) {
-    e.preventDefault();
     pickHost(host.id);
-    if (coreApi.isDesktop()) {
+    if (isDesktop) {
+      e.preventDefault();
       void coreApi.openSSHHostContextMenu(host.id, Math.round(e.clientX), Math.round(e.clientY), currentWindowName);
-      return;
     }
-    ctxMenu = {
-      x: Math.min(e.clientX, window.innerWidth - 180),
-      y: Math.min(e.clientY, window.innerHeight - 170),
-      host,
-    };
   }
 
   $effect(() => {
@@ -827,7 +858,7 @@
   let offCtxAction: (() => void) | null = null;
   onMount(() => {
     void refresh(true, false);
-    if (coreApi.isDesktop()) {
+    if (isDesktop) {
       offCtxAction = Events.On('ssh:ctx-action', (event) => {
         const payload = (event.data ?? {}) as { action?: string; hostId?: string; window?: string };
         if (!shouldHandleWindowEvent(payload.window, currentWindowName)) return;
@@ -860,67 +891,45 @@
   });
 </script>
 
-<svelte:window
-  onclick={() => (ctxMenu = null)}
-  onkeydown={(e) => {
-    if (e.key !== 'Escape' || confirmState || tofuModal || editorOpen) return;
-    if (ctxMenu) ctxMenu = null;
-  }}
-/>
-
-<div class="wt-root">
-  <!-- Compact WindTerm Top Toolbar -->
-  <div class="wt-toolbar">
-    <div class="wt-tb-left">
-      <button
-        class="wt-btn"
-        class:active={showSidebar}
-        type="button"
-        aria-pressed={showSidebar}
-        onclick={toggleSidebar}
-      >
-        Sessions
-      </button>
-      <span class="wt-title">SSH</span>
+<div class="workbench">
+  <header class="wb-toolbar">
+    <UiButton
+      variant="icon"
+      size="sm"
+      icon="panel-left"
+      active={showSidebar}
+      ariaPressed={showSidebar}
+      ariaLabel="Toggle sessions sidebar"
+      title="Sessions"
+      onclick={toggleSidebar}
+    />
+    <h1 class="wb-toolbar-title">SSH</h1>
+    {#if activeHost}
+      {@const activeConn = hostConnState(activeHost.id)}
+      <span class="wb-toolbar-sep" aria-hidden="true"></span>
+      <div class="wb-toolbar-meta ssh-conn">
+        <UiStatusDot tone={connDotTone(activeConn)} title={activeConn} />
+        <span class="mono truncate">{activeHost.username}@{activeHost.host}:{activeHost.port}</span>
+        <span class="env-pill {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
+      </div>
+    {/if}
+    <div class="wb-toolbar-spacer"></div>
+    <div class="wb-toolbar-actions">
+      <UiButton variant="primary" size="sm" icon="plus" onclick={openNewHostModal}>New Host</UiButton>
       {#if activeHost}
-        {@const activeConn = hostConnState(activeHost.id)}
-        <span class="wt-conn mono muted">
-          <span class="dot" title={activeConn} style="background:{connDotColor(activeConn)};"></span>
-          {activeHost.username}@{activeHost.host}:{activeHost.port}
-          <span class="env-pill {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
-        </span>
+        <UiButton size="sm" variant="ghost" onclick={() => openEditHostModal(activeHost)}>Edit</UiButton>
       {/if}
-    </div>
-    <div class="wt-tb-right">
-      <button class="wt-btn primary" type="button" onclick={openNewHostModal}>
-        <Icon name="plus" size={14} /> New Host
-      </button>
+      <UiDropdownMenu
+        align="end"
+        triggerClass="btn-icon sm"
+        triggerIcon="more-horizontal"
+        triggerIconSize={14}
+        ariaLabel="More SSH actions"
+        items={toolbarMenuItems}
+      />
+      <span class="wb-toolbar-sep" aria-hidden="true"></span>
       <button
-        class="wt-btn"
-        type="button"
-        onclick={async () => {
-          try {
-            const imported = await sshApi.importSSHConfig();
-            invalidateCache('ssh:hosts');
-            onLog(
-              'ssh',
-              'ok',
-              `Imported ${imported.length} host${imported.length === 1 ? '' : 's'} from ~/.ssh/config`,
-            );
-            await refresh(true, true);
-          } catch (err) {
-            onLog('ssh', 'err', `SSH config import failed: ${String(err)}`);
-          }
-        }}
-      >
-        Import config
-      </button>
-      {#if activeHost}
-        <button class="wt-btn" type="button" onclick={() => openEditHostModal(activeHost)}>Edit Host</button>
-      {/if}
-      <span class="sep"></span>
-      <button
-        class="wt-btn"
+        class="btn btn-sm btn-ghost drawer-toggle"
         class:active={drawerTab === 'sftp'}
         type="button"
         aria-pressed={drawerTab === 'sftp'}
@@ -929,50 +938,49 @@
         SFTP
       </button>
       <button
-        class="wt-btn"
+        class="btn btn-sm btn-ghost drawer-toggle"
         class:active={drawerTab === 'tunnels'}
         type="button"
         aria-pressed={drawerTab === 'tunnels'}
         onclick={() => toggleDrawer('tunnels')}
       >
-        Tunnels ({tunnels.length})
+        Tunnels{#if tunnels.length > 0}&nbsp;({tunnels.length}){/if}
       </button>
       <button
-        class="wt-btn"
+        class="btn btn-sm btn-ghost drawer-toggle"
         class:active={drawerTab === 'snippets'}
         type="button"
         aria-pressed={drawerTab === 'snippets'}
         onclick={() => toggleDrawer('snippets')}
       >
-        Snippets ({snippets.length})
+        Snippets{#if snippets.length > 0}&nbsp;({snippets.length}){/if}
       </button>
     </div>
-  </div>
+  </header>
 
   {#if loadError}
-    <div class="wt-banner err" role="alert">
-      <span>Could not load SSH data: {loadError}</span>
-      <button class="btn btn-sm" type="button" onclick={() => void refresh(true, true)}>Retry</button>
+    <div class="inline-banner err" role="alert">
+      <span class="truncate">Could not load SSH data: {loadError}</span>
+      <UiButton size="sm" variant="ghost" onclick={() => void refresh(true, true)}>Retry</UiButton>
     </div>
   {/if}
 
   {#if hostKeyChangedMsg}
-    <div class="wt-banner warn" role="alert">
-      <span class="trunc">
+    <div class="inline-banner warn" role="alert">
+      <span class="truncate">
         <strong>HOST KEY CHANGED:</strong>
         {hostKeyChangedMsg} Verify the change out-of-band before removing the old key.
       </span>
-      <div class="actions" style="flex:none;">
+      <div class="row-gap-sm banner-acts">
         {#if onOpenSafetySettings}
-          <button class="btn btn-sm" type="button" onclick={onOpenSafetySettings}>Settings → Safety</button>
+          <UiButton size="sm" variant="ghost" onclick={onOpenSafetySettings}>Settings → Safety</UiButton>
         {/if}
-        <button class="btn btn-sm" type="button" onclick={() => (hostKeyChangedMsg = '')}>Dismiss</button>
+        <UiButton size="sm" variant="ghost" onclick={() => (hostKeyChangedMsg = '')}>Dismiss</UiButton>
       </div>
     </div>
   {/if}
 
-  <!-- 3-Pane IDE Split -->
-  <div class="wt-body">
+  <div class="wb-body ssh-body">
     {#if showSidebar}
       <SshSessionSidebar
         {groupedHosts}
@@ -980,21 +988,21 @@
         {loading}
         {selectedId}
         {search}
+        disableContextMenu={isDesktop}
+        contextMenuItems={hostContextMenuItems}
         onSearchChange={(val) => (search = val)}
         onSelect={pickHost}
         onConnect={(h) => openSessionTab(h, 'pty')}
-        onPopOutHost={coreApi.isDesktop() ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
+        onPopOutHost={isDesktop ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
         onEdit={openEditHostModal}
         onNew={openNewHostModal}
         onContextMenu={openCtx}
         connStateFor={hostConnState}
-        {connDotColor}
         {envBadgeClass}
         {envShort}
       />
     {/if}
 
-    <!-- Center Tabbed Terminal Pane -->
     <SshWorkspacePane
       {hosts}
       {tabs}
@@ -1006,7 +1014,6 @@
       {isActive}
       {fontSize}
       connStateFor={hostConnState}
-      {connDotColor}
       {envBadgeClass}
       {envShort}
       onSelectTab={(id) => (activeTabId = id)}
@@ -1016,7 +1023,7 @@
       onOpenSessionTab={openSessionTab}
       onOpenNewHostModal={openNewHostModal}
       onOpenEditHostModal={openEditHostModal}
-      onPopOutHost={coreApi.isDesktop() ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
+      onPopOutHost={isDesktop ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
       onStartTabPTY={startTabPTY}
       onTabStreamError={handleTabStreamError}
       onTabStatus={(tabId, st) => {
@@ -1027,7 +1034,6 @@
       onSendCommand={sendCommand}
     />
 
-    <!-- Right Toggleable Inspector Drawer -->
     {#if drawerTab !== 'none'}
       <SshInspectorDrawer
         {drawerTab}
@@ -1050,7 +1056,6 @@
         {snipCmd}
         {snipEnvGuard}
         connStateFor={hostConnState}
-        {connDotColor}
         {envBadgeClass}
         {envShort}
         onClose={() => (drawerTab = 'none')}
@@ -1076,40 +1081,6 @@
   </div>
 </div>
 
-<!-- Right-click Context Menu -->
-{#if ctxMenu}
-  <div class="ctx-menu" style="left:{ctxMenu.x}px;top:{ctxMenu.y}px;" role="menu">
-    <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'pty')}>
-      Connect (Shell)
-    </button>
-    <button type="button" role="menuitem" onclick={() => ctxMenu && openSessionTab(ctxMenu.host, 'cmd')}>
-      Open Cmd Runner
-    </button>
-    {#if coreApi.isDesktop()}
-      <button
-        type="button"
-        role="menuitem"
-        onclick={() => {
-          if (!ctxMenu) return;
-          const hostId = ctxMenu.host.id;
-          ctxMenu = null;
-          void coreApi.openModuleWindow('ssh', hostId);
-        }}
-      >
-        Open in new window
-      </button>
-    {/if}
-    <button type="button" role="menuitem" onclick={() => ctxMenu && openEditHostModal(ctxMenu.host)}>
-      Edit host details…
-    </button>
-    <button type="button" role="menuitem" onclick={() => ctxMenu && duplicateHost(ctxMenu.host)}>Duplicate host</button>
-    <button type="button" role="menuitem" class="danger" onclick={() => ctxMenu && askDeleteHost(ctxMenu.host)}>
-      Delete host
-    </button>
-  </div>
-{/if}
-
-<!-- Host Create / Edit Modal -->
 <HostEditorModal
   open={editorOpen}
   {editingExisting}
@@ -1132,45 +1103,45 @@
 <UiDialog
   open={Boolean(tofuModal)}
   onClose={cancelTofu}
-  ariaLabel="Verify host key"
+  title="Verify host key fingerprint"
   level="top"
   width="520px"
-  padding="18px"
   initialFocus=".tofu-cancel"
 >
   {#if tofuModal}
-    <h2>Verify host key fingerprint</h2>
-    <p style="margin:0;font-size:0.9286rem;">
-      First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint out-of-band
-      before trusting.
-    </p>
-    <div class="tofu-warn">
-      Accepting an unverified or unexpected host key can expose credentials to a man-in-the-middle (MITM) attack.
-    </div>
-    <div class="fp-row">
-      <pre class="fp">{tofuModal.fp}</pre>
-      <button class="btn btn-sm" type="button" onclick={() => void copyTofuFingerprint()}>Copy fingerprint</button>
-    </div>
-    <div class="tofu-note">
-      If a previously trusted host rotated keys (<code>HOST KEY CHANGED</code>), revoke the old entry in
-      {#if onOpenSafetySettings}
-        <button
-          class="link-btn"
-          type="button"
-          onclick={() => {
-            cancelTofu();
-            onOpenSafetySettings();
-          }}
-        >
+    <div class="stack">
+      <p class="tofu-lead">
+        First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint
+        out-of-band before trusting.
+      </p>
+      <div class="tofu-warn">
+        Accepting an unverified or unexpected host key can expose credentials to a man-in-the-middle (MITM) attack.
+      </div>
+      <div class="fp-row">
+        <pre class="fp">{tofuModal.fp}</pre>
+        <UiButton size="sm" icon="copy" onclick={() => void copyTofuFingerprint()}>Copy fingerprint</UiButton>
+      </div>
+      <div class="tofu-note">
+        If a previously trusted host rotated keys (<code>HOST KEY CHANGED</code>), revoke the old entry in
+        {#if onOpenSafetySettings}
+          <button
+            class="link-btn"
+            type="button"
+            onclick={() => {
+              cancelTofu();
+              onOpenSafetySettings();
+            }}
+          >
+            Settings → Safety
+          </button>
+        {:else}
           Settings → Safety
-        </button>
-      {:else}
-        Settings → Safety
-      {/if}.
-    </div>
-    <div class="actions" style="justify-content:flex-end;">
-      <button class="btn tofu-cancel" type="button" onclick={cancelTofu}>Cancel</button>
-      <button class="btn btn-primary" type="button" onclick={trustAndRetry}>Trust and connect</button>
+        {/if}.
+      </div>
+      <div class="form-actions">
+        <UiButton className="tofu-cancel" onclick={cancelTofu}>Cancel</UiButton>
+        <UiButton variant="primary" onclick={trustAndRetry}>Trust and connect</UiButton>
+      </div>
     </div>
   {/if}
 </UiDialog>
@@ -1194,183 +1165,61 @@
 />
 
 <style>
-  .wt-root {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 220px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--bg-deep);
-  }
-  .wt-toolbar {
-    min-height: 38px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 4px 10px;
-    background: var(--bg-ctx);
-    border-bottom: 1px solid var(--border);
-    gap: 8px;
-    overflow-x: auto;
-  }
-  .wt-tb-left,
-  .wt-tb-right {
-    display: flex;
-    align-items: center;
+  .ssh-conn {
     gap: 6px;
-    min-width: 0;
-  }
-  .wt-tb-right {
-    flex: none;
-  }
-  .wt-title {
-    font-family: var(--font-display);
-    font-weight: 700;
-    font-size: 0.9286rem;
-    margin: 0 4px;
-    white-space: nowrap;
-  }
-  .wt-conn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.8571rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .env-pill {
     font-family: var(--font-mono);
     font-size: 0.7857rem;
     font-weight: 600;
     text-transform: uppercase;
-    padding: 1px 5px;
-    border-radius: 3px;
-    border: 1px solid var(--border);
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
     color: var(--muted);
     flex: none;
   }
   .env-pill.red {
     color: var(--red);
-    border-color: var(--banner-prod-border);
     background: var(--red-bg);
   }
   .env-pill.warn {
     color: var(--accent);
-    border-color: var(--accent-border);
     background: var(--accent-bg);
   }
   .env-pill.ok {
     color: var(--teal);
-    border-color: var(--border);
+    background: var(--teal-bg);
   }
-  .sep {
-    width: 1px;
-    height: 18px;
-    background: var(--border);
-    margin: 0 2px;
-    flex: none;
-  }
-  .wt-btn {
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 4px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    border: 1px solid transparent;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
-    flex: none;
-  }
-  .wt-btn:hover {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  .wt-btn.active {
-    background: var(--accent-bg);
-    color: var(--accent);
-    border-color: var(--accent-border);
-  }
-  .wt-btn.primary {
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 600;
-  }
-  .wt-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: var(--list-row-pad);
-    font-size: 0.8571rem;
-    flex: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .wt-banner.err {
-    background: var(--red-bg);
-    color: var(--red);
-    border-bottom-color: var(--red-border);
-  }
-  .wt-banner.warn {
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-    border-bottom-color: var(--accent-border);
-  }
-  .trunc {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-
-  .wt-body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
+  .drawer-toggle {
     position: relative;
-    overflow: hidden;
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
-  }
-
-  .ctx-menu {
-    position: fixed;
-    z-index: 120;
-    width: 174px;
-    padding: 4px;
-    border-radius: 6px;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-lg);
-    display: flex;
-    flex-direction: column;
-  }
-  .ctx-menu button {
-    text-align: left;
-    padding: 7px 10px;
-    border-radius: 4px;
-    font-size: 0.8929rem;
+  .drawer-toggle.active {
+    background: var(--surface-2);
     color: var(--text);
   }
-  .ctx-menu button:hover {
-    background: var(--surface-2);
+  .drawer-toggle.active::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 0;
+    height: var(--indicator-w);
+    background: var(--accent);
   }
-  .ctx-menu button.danger {
-    color: var(--red);
+  .banner-acts {
+    flex: none;
   }
-
+  .ssh-body {
+    flex-direction: row;
+    position: relative;
+  }
+  .tofu-lead {
+    margin: 0;
+    font-size: 0.9286rem;
+  }
   .tofu-warn {
     padding: 8px 10px;
-    border-radius: 5px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--red-border);
     background: var(--red-bg);
     color: var(--red);
@@ -1390,7 +1239,7 @@
     padding: 10px;
     background: var(--bg-deep);
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: var(--radius-md);
     font-family: var(--font-mono);
     font-size: 0.9286rem;
     overflow-x: auto;

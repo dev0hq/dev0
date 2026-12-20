@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import BrandMark from './BrandMark.svelte';
   import { UiDropdownMenu, type UiMenuItem } from './ui';
   import { coreApi } from '../lib/coreApi';
   import type { QuickActionSpec, ShellContext } from '../lib/moduleTypes';
@@ -15,13 +16,12 @@
     quickActions?: QuickActionSpec[];
     ctx?: ShellContext | null;
     onOpenPalette: () => void;
-    onSetTheme: (mode: ThemeMode) => void;
+    onSetTheme?: (mode: ThemeMode) => void;
     onPopOut?: () => void;
   }
 
   let {
     ready,
-    theme,
     minimizeToTray = true,
     windowName = 'main',
     popoutTitle = '',
@@ -29,7 +29,6 @@
     quickActions = [],
     ctx = null,
     onOpenPalette,
-    onSetTheme,
     onPopOut,
   }: Props = $props();
 
@@ -68,6 +67,7 @@
       ? quickActions.map((act) => ({
           id: act.id,
           label: act.label,
+          icon: act.icon,
           onSelect: () => act.onClick(ctx),
         }))
       : [],
@@ -75,7 +75,7 @@
 
   function handleTitlebarDblClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, select, a, nav, .theme-seg, .win-controls, .compact-menu')) {
+    if (target?.closest('button, input, select, a, nav, .win-controls, .compact-menu')) {
       return;
     }
     handleToggleMaximize();
@@ -86,13 +86,18 @@
 <header class="titlebar" ondblclick={handleTitlebarDblClick}>
   <div class="top-left">
     <div class="brand">
-      <div class="brand-mark">d0</div>
+      <BrandMark size={20} />
       <span class="brand-name">{popoutTitle || 'dev0'}</span>
     </div>
     {#if !popoutTitle && ready && ctx && quickActions.length > 0}
       <nav class="title-menus" aria-label="App quick actions">
         {#each quickActions as act (act.id)}
-          <button class="menu-item" type="button" onclick={() => act.onClick(ctx!)}>{act.label}</button>
+          <button class="menu-item" type="button" onclick={() => act.onClick(ctx!)}>
+            {#if act.icon}
+              <Icon name={act.icon} size={13} />
+            {/if}
+            <span>{act.label}</span>
+          </button>
         {/each}
       </nav>
       <div class="compact-menu">
@@ -109,27 +114,15 @@
       aria-keyshortcuts="Control+K"
       onclick={onOpenPalette}
     >
-      <span class="search-label">Search commands, sites, servers</span>
+      <span class="search-lead">
+        <Icon name="search" size={13} />
+        <span class="search-label">Search…</span>
+      </span>
       <span class="kbd">{paletteShortcut}</span>
     </button>
   {/if}
 
   <div class="top-right">
-    {#if theme}
-      <div class="theme-seg" role="group" aria-label="Theme mode">
-        {#each ['system', 'dark', 'light'] as mode (mode)}
-          <button
-            class="theme-opt"
-            class:active={theme === mode}
-            type="button"
-            aria-pressed={theme === mode}
-            onclick={() => onSetTheme(mode as ThemeMode)}
-          >
-            {mode[0].toUpperCase() + mode.slice(1)}
-          </button>
-        {/each}
-      </div>
-    {/if}
     {#if onPopOut && !popoutTitle}
       <button class="win-btn pop-btn" type="button" title="Pop out active view" aria-label="Pop out" onclick={onPopOut}>
         <Icon name="external" size={13} />
@@ -201,18 +194,6 @@
     font-size: 1rem;
     white-space: nowrap;
   }
-  .brand-mark {
-    width: 26px;
-    height: 20px;
-    border-radius: 4px;
-    background: var(--accent);
-    color: var(--accent-ink);
-    display: grid;
-    place-items: center;
-    font-family: var(--font-mono);
-    font-weight: 600;
-    font-size: 0.8571rem;
-  }
   .title-menus {
     display: flex;
     align-items: center;
@@ -228,12 +209,14 @@
     height: 26px;
     padding: 0 9px;
     border-radius: var(--radius-sm);
-    font-size: 0.9286rem;
+    font-family: var(--font-ui);
+    font-size: 0.8571rem;
+    font-weight: 500;
     color: var(--text-2);
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
   }
   .menu-item:hover,
   :global(.compact-menu .menu-item:hover) {
@@ -250,12 +233,19 @@
     min-width: 140px;
     max-width: 340px;
     height: 26px;
-    padding: 0 10px;
-    border-radius: 5px;
+    padding: 0 6px 0 9px;
+    border-radius: var(--radius-md);
     background: var(--surface);
     border: 1px solid var(--border);
     color: var(--text-2);
-    font-size: 0.9286rem;
+    font-family: var(--font-ui);
+    font-size: 0.8571rem;
+  }
+  .search-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
   .search-label {
     min-width: 0;
@@ -267,15 +257,6 @@
     border-color: var(--border-strong);
     color: var(--text);
   }
-  .kbd {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    padding: 0 6px;
-    border-radius: 3px;
-    background: var(--surface-2);
-    border: 1px solid var(--border-strong);
-    flex: none;
-  }
   .top-right {
     display: flex;
     align-items: center;
@@ -283,31 +264,6 @@
     height: 100%;
     flex: none;
     --wails-draggable: no-drag;
-  }
-  .theme-seg {
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    border-radius: 5px;
-    padding: 2px 3px;
-    gap: 1px;
-  }
-  .theme-opt {
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 3px;
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    color: var(--muted);
-  }
-  .theme-opt:hover {
-    color: var(--text);
-  }
-  .theme-opt.active {
-    background: var(--surface-2);
-    color: var(--text);
-    font-weight: 600;
   }
   .win-controls {
     display: flex;

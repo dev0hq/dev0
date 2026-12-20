@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { UiDialog } from '../../components/ui';
+  import { UiButton, UiDialog, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { SSHHost } from '../../lib/types';
 
   interface Props {
@@ -19,6 +19,20 @@
     onFormChange: (next: SSHHost) => void;
     onSecretChange: (val: string) => void;
   }
+
+  const NO_JUMP = '__none__';
+
+  const envItems: UiSelectItem[] = [
+    { value: 'local', label: 'local' },
+    { value: 'staging', label: 'staging' },
+    { value: 'production', label: 'production' },
+  ];
+
+  const authItems: UiSelectItem[] = [
+    { value: 'key', label: 'SSH private key' },
+    { value: 'agent', label: 'SSH Agent (OpenSSH / Pageant)' },
+    { value: 'password', label: 'Password' },
+  ];
 
   let {
     open,
@@ -55,6 +69,13 @@
   function patch(fields: Partial<SSHHost>) {
     onFormChange({ ...hostForm, ...fields });
   }
+
+  const jumpHostItems = $derived<UiSelectItem[]>([
+    { value: NO_JUMP, label: 'None (direct)' },
+    ...hosts
+      .filter((h) => h.id !== hostForm.id)
+      .map((j) => ({ value: j.id, label: `${j.label} (${j.username}@${j.host})` })),
+  ]);
 
   const parsedPort = $derived.by(() => {
     const trimmed = portDraft.trim();
@@ -113,57 +134,55 @@
 <UiDialog
   {open}
   {onClose}
-  ariaLabel={editingExisting ? 'Edit SSH host' : 'New SSH host'}
+  title={frozenTitle || (editingExisting ? `Edit ${hostForm.label}` : 'New SSH host')}
   level="modal"
   width="560px"
-  padding="18px"
   initialFocus="#ssh-host-label"
   dismissible={!saving}
 >
-  <div class="host-modal">
-    <h2>{frozenTitle || (editingExisting ? `Edit ${hostForm.label}` : 'New SSH host')}</h2>
-
+  <div class="stack host-editor-modal">
     {#if editingExisting && (activeTabCount > 0 || activeTunnelCount > 0)}
-      <div class="warn-banner" role="alert">
+      <div class="inline-banner warn warn-box" role="alert">
         Saving changes disconnects {activeTabCount} active tab{activeTabCount === 1 ? '' : 's'}{activeTunnelCount > 0
           ? ` and ${activeTunnelCount} tunnel${activeTunnelCount === 1 ? '' : 's'}`
           : ''} for this host.
       </div>
     {/if}
 
-    <form class="form-body" onsubmit={handleSubmit}>
-      <div class="form-grid">
-        <label class="field">
-          <span>Label</span>
+    <form class="stack host-editor-form" onsubmit={handleSubmit}>
+      <div class="form-grid-2">
+        <UiFormField label="Label" forId="ssh-host-label">
           <input
             id="ssh-host-label"
+            class="ui-input w-full"
             placeholder="Prod Web 1"
             value={hostForm.label}
             oninput={(e) => patch({ label: (e.currentTarget as HTMLInputElement).value })}
           />
-        </label>
-        <label class="field">
-          <span>Folder / Group</span>
+        </UiFormField>
+        <UiFormField label="Folder / Group" forId="ssh-host-folder">
           <input
+            id="ssh-host-folder"
+            class="ui-input w-full"
             placeholder="Production, Clients…"
             value={hostForm.folder}
             oninput={(e) => patch({ folder: (e.currentTarget as HTMLInputElement).value })}
           />
-        </label>
-        <label class="field">
-          <span>Hostname / IP</span>
+        </UiFormField>
+        <UiFormField label="Hostname / IP" forId="ssh-host-addr">
           <input
-            class="mono"
+            id="ssh-host-addr"
+            class="ui-input mono w-full"
             spellcheck="false"
             placeholder="203.0.113.10"
             value={hostForm.host}
             oninput={(e) => patch({ host: (e.currentTarget as HTMLInputElement).value })}
           />
-        </label>
-        <label class="field">
-          <span>Port (1–65535)</span>
+        </UiFormField>
+        <UiFormField label="Port (1–65535)" forId="ssh-host-port">
           <input
-            class="mono"
+            id="ssh-host-port"
+            class="ui-input mono w-full"
             type="text"
             inputmode="numeric"
             placeholder="22"
@@ -171,96 +190,89 @@
             aria-invalid={parsedPort === null}
             oninput={(e) => handlePortInput((e.currentTarget as HTMLInputElement).value)}
           />
-        </label>
-        <label class="field">
-          <span>Username</span>
+        </UiFormField>
+        <UiFormField label="Username" forId="ssh-host-user">
           <input
-            class="mono"
+            id="ssh-host-user"
+            class="ui-input mono w-full"
             spellcheck="false"
             placeholder="deploy"
             value={hostForm.username}
             oninput={(e) => patch({ username: (e.currentTarget as HTMLInputElement).value })}
           />
-        </label>
-        <label class="field">
-          <span>Environment</span>
-          <select
+        </UiFormField>
+        <UiFormField label="Environment">
+          <UiSelect
+            fullWidth
+            ariaLabel="Environment"
+            items={envItems}
             value={hostForm.env}
-            onchange={(e) => patch({ env: (e.currentTarget as HTMLSelectElement).value as SSHHost['env'] })}
-          >
-            <option value="local">local</option>
-            <option value="staging">staging</option>
-            <option value="production">production</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Auth method</span>
-          <select
+            onValueChange={(next) => patch({ env: next as SSHHost['env'] })}
+          />
+        </UiFormField>
+        <UiFormField label="Auth method">
+          <UiSelect
+            fullWidth
+            ariaLabel="Auth method"
+            items={authItems}
             value={hostForm.authType}
-            onchange={(e) => patch({ authType: (e.currentTarget as HTMLSelectElement).value as SSHHost['authType'] })}
-          >
-            <option value="key">SSH private key</option>
-            <option value="agent">SSH Agent (OpenSSH / Pageant)</option>
-            <option value="password">Password</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Jump / Bastion host</span>
-          <select
-            value={hostForm.jumpHostId}
-            onchange={(e) => patch({ jumpHostId: (e.currentTarget as HTMLSelectElement).value })}
-          >
-            <option value="">None (direct)</option>
-            {#each hosts.filter((h) => h.id !== hostForm.id) as j (j.id)}
-              <option value={j.id}>{j.label} ({j.username}@{j.host})</option>
-            {/each}
-          </select>
-        </label>
+            onValueChange={(next) => patch({ authType: next as SSHHost['authType'] })}
+          />
+        </UiFormField>
+        <UiFormField label="Jump / Bastion host">
+          <UiSelect
+            fullWidth
+            ariaLabel="Jump or bastion host"
+            items={jumpHostItems}
+            value={hostForm.jumpHostId || NO_JUMP}
+            onValueChange={(next) => patch({ jumpHostId: next === NO_JUMP ? '' : next })}
+          />
+        </UiFormField>
         {#if hostForm.authType === 'key'}
-          <label class="field span-all">
-            <span>SSH key path (optional)</span>
-            <div class="inline">
+          <UiFormField label="SSH key path (optional)" forId="ssh-host-key" className="span-all">
+            <div class="row-gap-sm">
               <input
-                class="mono"
+                id="ssh-host-key"
+                class="ui-input mono flex-1"
                 spellcheck="false"
-                style="flex:1;min-width:0;"
                 placeholder="C:\Users\you\.ssh\id_ed25519"
                 value={hostForm.keyPath}
                 oninput={(e) => patch({ keyPath: (e.currentTarget as HTMLInputElement).value })}
               />
-              <button class="btn btn-sm" type="button" onclick={onPickKey}>Browse</button>
+              <UiButton size="sm" onclick={onPickKey}>Browse</UiButton>
             </div>
-          </label>
+          </UiFormField>
         {/if}
         {#if hostForm.authType !== 'agent'}
-          <label class="field span-all">
-            <span>{secretLabel}</span>
+          <UiFormField label={secretLabel} forId="ssh-host-secret" className="span-all">
             <input
+              id="ssh-host-secret"
+              class="ui-input w-full"
               type="password"
               autocomplete="new-password"
               placeholder={secretPlaceholder}
               value={hostSecret}
               oninput={(e) => onSecretChange((e.currentTarget as HTMLInputElement).value)}
             />
-          </label>
+          </UiFormField>
         {/if}
       </div>
 
       {#if validationError}
-        <div class="val-msg" role="status">{validationError}</div>
+        <div class="field-error" role="status">{validationError}</div>
       {/if}
 
       <div class="modal-foot">
         {#if editingExisting}
-          <button class="btn btn-danger" type="button" disabled={saving} onclick={() => onDelete(hostForm)}>
+          <UiButton variant="ghost" className="delete-host-btn" disabled={saving} onclick={() => onDelete(hostForm)}>
             Delete
-          </button>
+          </UiButton>
         {/if}
-        <div class="actions" style="margin-left:auto;">
-          <button class="btn" type="button" disabled={saving} onclick={onClose}>Cancel</button>
-          <button class="btn btn-primary" type="submit" disabled={saving || Boolean(validationError)}>
+        <div class="row-gap foot-right">
+          <UiButton disabled={saving} onclick={onClose}>Cancel</UiButton>
+          <UiButton variant="primary" type="submit" loading={saving} disabled={saving || Boolean(validationError)}>
             {saving ? 'Saving…' : editingExisting ? 'Save changes' : 'Create host'}
-          </button>
+          </UiButton>
         </div>
       </div>
     </form>
@@ -268,72 +280,23 @@
 </UiDialog>
 
 <style>
-  .host-modal {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .host-modal h2 {
-    margin: 0;
-    font-size: 1.1429rem;
-  }
-  .warn-banner {
-    padding: 8px 10px;
-    border-radius: 5px;
+  .warn-box {
     border: 1px solid var(--accent-border);
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-    font-size: 0.8571rem;
+    border-radius: var(--radius-md);
   }
-  .form-body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .form-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--control-gap);
-  }
-  .span-all {
+  .host-editor-form :global(.span-all) {
     grid-column: 1 / -1;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    min-width: 0;
-  }
-  .field input,
-  .field select {
-    height: 32px;
-    padding: 0 8px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-    min-width: 0;
-  }
-  .val-msg {
-    font-size: 0.8571rem;
-    color: var(--red);
   }
   .modal-foot {
     display: flex;
     align-items: center;
     gap: 8px;
+    margin-top: 4px;
   }
-  .inline {
-    display: flex;
-    gap: 6px;
-    align-items: center;
+  .foot-right {
+    margin-left: auto;
   }
-  @media (max-width: 980px) {
-    .form-grid {
-      grid-template-columns: 1fr;
-    }
+  .host-editor-modal :global(.delete-host-btn) {
+    color: var(--red);
   }
 </style>

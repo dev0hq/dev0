@@ -679,7 +679,7 @@
   }
   .st-btn {
     padding: 1px 6px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px solid transparent;
     color: var(--muted);
     font-family: var(--font-mono);

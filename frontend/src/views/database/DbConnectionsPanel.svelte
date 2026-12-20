@@ -1,5 +1,14 @@
 <script lang="ts">
-  import Icon from '../../components/Icon.svelte';
+  import {
+    UiButton,
+    UiDialog,
+    UiDropdownMenu,
+    UiFormField,
+    UiSelect,
+    UiStatusDot,
+    type UiMenuItem,
+    type UiSelectItem,
+  } from '../../components/ui';
   import type { DBConnection, SSHHost } from '../../lib/types';
 
   interface Props {
@@ -55,296 +64,378 @@
     return filtered.length > 0 ? filtered : ['mysql', 'postgres', 'sqlite'];
   });
 
-  function badgeMeta(c: DBConnection): { cls: string; text: string } {
-    if (c.env === 'production') {
-      return { cls: 'red', text: c.readOnly ? 'prod · ro' : 'production' };
-    }
-    if (c.env === 'staging') {
-      return { cls: 'warn', text: c.readOnly ? 'staging · ro' : 'staging' };
-    }
-    return { cls: c.readOnly ? 'off' : 'ok', text: c.readOnly ? 'local · ro' : c.env || 'local' };
+  const engineItems = $derived<UiSelectItem[]>(engineOptions.map((eng) => ({ value: eng, label: eng })));
+
+  const sshItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'Direct (no SSH)' },
+    ...sshHosts.map((h) => ({ value: h.id, label: `SSH: ${h.label}` })),
+  ]);
+
+  const TLS_ITEMS: UiSelectItem[] = [
+    { value: '', label: 'Default (auto)' },
+    { value: 'verify-full', label: 'verify-full' },
+    { value: 'verify-ca', label: 'verify-ca' },
+    { value: 'require', label: 'require' },
+    { value: 'disable', label: 'disable' },
+  ];
+
+  const ENV_ITEMS: UiSelectItem[] = [
+    { value: 'local', label: 'local' },
+    { value: 'staging', label: 'staging' },
+    { value: 'production', label: 'production' },
+  ];
+
+  function envTone(c: DBConnection): 'ok' | 'warn' | 'err' {
+    if (c.env === 'production') return 'err';
+    if (c.env === 'staging') return 'warn';
+    return 'ok';
   }
 
-  function handleEngineChange() {
-    if (form.engine === 'mysql' && (!form.port || form.port === 5432)) {
+  function envLabel(c: DBConnection): string {
+    const base = c.env === 'production' ? 'production' : c.env === 'staging' ? 'staging' : c.env || 'local';
+    return c.readOnly ? `${base} · read-only` : base;
+  }
+
+  function handleEngineChange(nextEngine: string) {
+    form.engine = nextEngine;
+    if (nextEngine === 'mysql' && (!form.port || form.port === 5432)) {
       form.port = 3306;
-    } else if (form.engine === 'postgres' && (!form.port || form.port === 3306)) {
+    } else if (nextEngine === 'postgres' && (!form.port || form.port === 3306)) {
       form.port = 5432;
     }
   }
+
+  function handleEnvChange(nextEnv: string) {
+    form.env = nextEnv as DBConnection['env'];
+    if (nextEnv === 'production') form.readOnly = true;
+  }
+
+  function closeDialog() {
+    if (editingId) onCancelEdit();
+    if (formOpen) onToggleForm();
+  }
+
+  function menuItemsFor(c: DBConnection): UiMenuItem[] {
+    const items: UiMenuItem[] = [
+      {
+        id: 'test',
+        label: testingId === c.id ? 'Testing…' : 'Test connection',
+        icon: 'plug',
+        disabled: testingId === c.id,
+        onSelect: () => onTestConn(c),
+      },
+      {
+        id: 'edit',
+        label: 'Edit',
+        icon: 'edit',
+        onSelect: () => onEditConn(c),
+      },
+    ];
+    if (onPopOutConn) {
+      items.push({
+        id: 'popout',
+        label: 'Open in window',
+        icon: 'external',
+        onSelect: () => onPopOutConn(c),
+      });
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-danger' },
+      {
+        id: 'delete',
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => onDeleteConn(c),
+      },
+    );
+    return items;
+  }
 </script>
 
-<section class="panel">
-  <div class="panel-head">
-    <span>Connections ({sqlConns.length})</span>
-    <div class="head-actions">
-      {#if sqlConns.length > 0}
-        <button class="btn btn-sm" type="button" onclick={onToggleForm}>
-          {formOpen ? 'Hide form' : '+ New connection'}
-        </button>
-      {:else}
-        <span class="mono muted">SSH-tunneled ready</span>
-      {/if}
-    </div>
+<div class="db-conns-section">
+  <div class="wb-sidebar-head">
+    <span class="sidebar-title">Connections</span>
+    <span class="mono muted sidebar-count">{sqlConns.length}</span>
+    <span class="flex-1"></span>
+    <UiButton
+      variant="icon"
+      size="sm"
+      icon="plus"
+      title="New connection"
+      ariaLabel="New connection"
+      onclick={() => {
+        if (editingId) onCancelEdit();
+        onToggleForm();
+      }}
+    />
   </div>
-  <div class="panel-body stack">
+
+  <div class="conn-list">
     {#if loading && sqlConns.length === 0}
-      <div class="skel row-skel"></div>
-      <div class="skel row-skel"></div>
+      <div class="conn-skel-wrap">
+        <div class="skel conn-skel"></div>
+        <div class="skel conn-skel"></div>
+      </div>
     {:else if sqlConns.length === 0}
-      <div class="muted" style="font-size:0.9286rem;">No saved connections yet. Add one below.</div>
+      <div class="sidebar-empty">
+        <span class="muted">No connections</span>
+        <UiButton size="sm" icon="plus" onclick={onToggleForm}>Add</UiButton>
+      </div>
     {:else}
       {#each sqlConns as c (c.id)}
-        {@const badge = badgeMeta(c)}
-        <div class="row-card" class:sel={c.id === selectedId}>
-          <button class="row-main" type="button" aria-pressed={c.id === selectedId} onclick={() => onPickConn(c.id)}>
-            <div class="row-title">
-              <strong>{c.label}</strong>
-              <span class="badge {badge.cls}">{badge.text}</span>
+        <div class="list-row conn-row" class:sel-row={c.id === selectedId}>
+          <button
+            class="list-row-main conn-btn"
+            type="button"
+            aria-pressed={c.id === selectedId}
+            onclick={() => onPickConn(c.id)}
+          >
+            <div class="conn-title-line">
+              <UiStatusDot tone={envTone(c)} title={envLabel(c)} />
+              <span class="list-row-title">{c.label}</span>
+              {#if c.readOnly}
+                <span class="ro-tag mono">RO</span>
+              {/if}
             </div>
-            <div class="mono muted row-sub">
-              {c.engine}{c.engine === 'sqlite' ? '' : ` · ${c.host}:${c.port}`}{c.sshHostId ? ' via SSH' : ''}
+            <div class="list-row-sub mono">
+              {c.engine}{c.engine === 'sqlite' ? '' : ` · ${c.host}:${c.port}`}{c.sshHostId ? ' · SSH' : ''}
             </div>
           </button>
-          <div class="row-actions">
-            {#if onPopOutConn}
-              <button
-                class="btn btn-sm"
-                type="button"
-                title="Open in new window"
-                aria-label={`Open connection ${c.label} in new window`}
-                onclick={() => onPopOutConn(c)}
-              >
-                <Icon name="external" size={12} />
-              </button>
-            {/if}
-            <button
-              class="btn btn-sm"
-              type="button"
+          <div class="row-hover-actions">
+            <UiButton
+              variant="icon"
+              size="sm"
+              icon="plug"
               disabled={testingId === c.id}
-              aria-label={`Test connection ${c.label}`}
+              loading={testingId === c.id}
+              title={`Test ${c.label}`}
+              ariaLabel={`Test connection ${c.label}`}
               onclick={() => onTestConn(c)}
-            >
-              {testingId === c.id ? 'Testing…' : 'Test'}
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              aria-label={`Edit connection ${c.label}`}
-              onclick={() => onEditConn(c)}
-            >
-              Edit
-            </button>
-            <button
-              class="btn btn-sm btn-danger"
-              type="button"
-              aria-label={`Delete connection ${c.label}`}
-              onclick={() => onDeleteConn(c)}
-            >
-              Delete
-            </button>
+            />
+            <UiDropdownMenu
+              triggerClass="btn-icon sm"
+              triggerIcon="more-horizontal"
+              triggerIconSize={14}
+              align="end"
+              ariaLabel={`Actions for ${c.label}`}
+              items={menuItemsFor(c)}
+            />
           </div>
         </div>
       {/each}
     {/if}
+  </div>
+</div>
 
-    {#if formOpen || sqlConns.length === 0}
-      <form
-        class="form-grid"
-        class:has-divider={sqlConns.length > 0}
-        onsubmit={(e) => {
-          e.preventDefault();
-          onSave();
-        }}
-      >
-        <div class="form-title">
-          <span>{editingId ? 'Edit connection' : 'New connection'}</span>
-          {#if editingId}
-            <button class="btn btn-sm" type="button" onclick={onCancelEdit}>Cancel edit</button>
-          {/if}
-        </div>
-        <label class="field">
-          <span>Label</span>
-          <input placeholder="local-app" bind:value={form.label} />
-        </label>
-        <label class="field">
-          <span>Engine</span>
-          <select bind:value={form.engine} onchange={handleEngineChange}>
-            {#each engineOptions as eng (eng)}
-              <option value={eng}>{eng}</option>
-            {/each}
-          </select>
-        </label>
-        {#if form.engine === 'sqlite'}
-          <div class="field span-2">
-            <label for="sqlite-file-path">SQLite file path</label>
-            <div class="inline">
+<UiDialog open={formOpen} onClose={closeDialog} title={editingId ? 'Edit connection' : 'New connection'} width="540px">
+  <form
+    class="stack"
+    onsubmit={(e) => {
+      e.preventDefault();
+      onSave();
+    }}
+  >
+    <div class="form-grid-2">
+      <UiFormField label="Label" forId="db-conn-label" required>
+        <input id="db-conn-label" class="ui-input" placeholder="local-app" bind:value={form.label} />
+      </UiFormField>
+      <UiFormField label="Engine" forId="db-conn-engine">
+        <UiSelect
+          id="db-conn-engine"
+          fullWidth
+          mono
+          ariaLabel="Database engine"
+          items={engineItems}
+          value={form.engine}
+          onValueChange={handleEngineChange}
+        />
+      </UiFormField>
+
+      {#if form.engine === 'sqlite'}
+        <div class="span-2">
+          <UiFormField label="SQLite file path" forId="sqlite-file-path" required>
+            <div class="row-gap-sm">
               <input
                 id="sqlite-file-path"
+                class="ui-input mono flex-1"
                 placeholder="C:\path\to\database.sqlite"
-                style="flex:1;min-width:0;"
                 bind:value={form.filePath}
               />
-              <button class="btn btn-sm" type="button" onclick={onPickSQLiteFile}>Browse</button>
+              <UiButton onclick={onPickSQLiteFile}>Browse</UiButton>
             </div>
-          </div>
-        {:else}
-          <label class="field">
-            <span>Host</span>
-            <input placeholder="127.0.0.1" bind:value={form.host} />
-          </label>
-          <label class="field">
-            <span>Port</span>
-            <input
-              type="number"
-              min="1"
-              max="65535"
-              placeholder={form.engine === 'mysql' ? '3306' : '5432'}
-              bind:value={form.port}
-            />
-          </label>
-          <label class="field">
-            <span>Username</span>
-            <input placeholder={form.engine === 'mysql' ? 'root' : 'postgres'} bind:value={form.username} />
-          </label>
-          <label class="field">
-            <span>Database</span>
-            <input placeholder="app_dev" bind:value={form.databaseName} />
-          </label>
-          <label class="field">
-            <span>Password (Keyring)</span>
-            <input
-              type="password"
-              autocomplete="new-password"
-              placeholder={editingId ? 'Leave blank to keep saved' : 'Stored in Keyring'}
-              value={password}
-              oninput={(e) => onPasswordChange((e.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
-          <label class="field">
-            <span>SSH tunnel</span>
-            <select bind:value={form.sshHostId}>
-              <option value="">Direct (no SSH)</option>
-              {#each sshHosts as h (h.id)}
-                <option value={h.id}>SSH: {h.label}</option>
-              {/each}
-            </select>
-          </label>
-          <label class="field">
-            <span>TLS mode</span>
-            <select bind:value={form.tlsMode}>
-              <option value="">Default (auto)</option>
-              <option value="verify-full">verify-full</option>
-              <option value="verify-ca">verify-ca</option>
-              <option value="require">require</option>
-              <option value="disable">disable</option>
-            </select>
-          </label>
-          {#if form.tlsMode === 'disable'}
-            <div class="err-inline span-2">Warning: TLS disabled — credentials and query data travel in plaintext.</div>
-          {/if}
-        {/if}
-        <label class="field">
-          <span>Environment</span>
-          <select
-            bind:value={form.env}
-            onchange={() => {
-              if (form.env === 'production') form.readOnly = true;
-            }}
-          >
-            <option value="local">local</option>
-            <option value="staging">staging</option>
-            <option value="production">production</option>
-          </select>
-        </label>
-        <div class="chk-wrap">
-          <label class="chk">
-            <input
-              type="checkbox"
-              checked={form.env === 'production' ? true : form.readOnly}
-              disabled={form.env === 'production'}
-              onchange={(e) => (form.readOnly = (e.currentTarget as HTMLInputElement).checked)}
-            />
-            Read-only
-          </label>
-          {#if form.env === 'production'}
-            <span class="muted hint">Locked for production</span>
-          {/if}
+          </UiFormField>
         </div>
-        {#if formErr}<div class="err-inline span-2">{formErr}</div>{/if}
-        <button class="btn btn-primary span-2" type="submit">
-          {editingId ? 'Update connection' : 'Save connection'}
-        </button>
-      </form>
+      {:else}
+        <UiFormField label="Host" forId="db-conn-host" required>
+          <input id="db-conn-host" class="ui-input mono" placeholder="127.0.0.1" bind:value={form.host} />
+        </UiFormField>
+        <UiFormField label="Port" forId="db-conn-port" required>
+          <input
+            id="db-conn-port"
+            class="ui-input mono"
+            type="number"
+            min="1"
+            max="65535"
+            placeholder={form.engine === 'mysql' ? '3306' : '5432'}
+            bind:value={form.port}
+          />
+        </UiFormField>
+        <UiFormField label="Username" forId="db-conn-user" required>
+          <input
+            id="db-conn-user"
+            class="ui-input mono"
+            placeholder={form.engine === 'mysql' ? 'root' : 'postgres'}
+            bind:value={form.username}
+          />
+        </UiFormField>
+        <UiFormField label="Database" forId="db-conn-name" required>
+          <input id="db-conn-name" class="ui-input mono" placeholder="app_dev" bind:value={form.databaseName} />
+        </UiFormField>
+        <UiFormField label="Password (Keyring)" forId="db-conn-pass">
+          <input
+            id="db-conn-pass"
+            class="ui-input"
+            type="password"
+            autocomplete="new-password"
+            placeholder={editingId ? 'Leave blank to keep saved' : 'Stored in Keyring'}
+            value={password}
+            oninput={(e) => onPasswordChange((e.currentTarget as HTMLInputElement).value)}
+          />
+        </UiFormField>
+        <UiFormField label="SSH tunnel" forId="db-conn-ssh">
+          <UiSelect
+            id="db-conn-ssh"
+            fullWidth
+            ariaLabel="SSH tunnel"
+            items={sshItems}
+            value={form.sshHostId}
+            onValueChange={(v) => (form.sshHostId = v)}
+          />
+        </UiFormField>
+        <UiFormField label="TLS mode" forId="db-conn-tls">
+          <UiSelect
+            id="db-conn-tls"
+            fullWidth
+            mono
+            ariaLabel="TLS mode"
+            items={TLS_ITEMS}
+            value={form.tlsMode || ''}
+            onValueChange={(v) => (form.tlsMode = v)}
+          />
+        </UiFormField>
+        {#if form.tlsMode === 'disable'}
+          <div class="field-error span-2">Warning: TLS disabled — credentials and query data travel in plaintext.</div>
+        {/if}
+      {/if}
+
+      <UiFormField label="Environment" forId="db-conn-env">
+        <UiSelect
+          id="db-conn-env"
+          fullWidth
+          ariaLabel="Environment"
+          items={ENV_ITEMS}
+          value={form.env}
+          onValueChange={handleEnvChange}
+        />
+      </UiFormField>
+
+      <div class="chk-wrap">
+        <label class="chk">
+          <input
+            type="checkbox"
+            checked={form.env === 'production' ? true : form.readOnly}
+            disabled={form.env === 'production'}
+            onchange={(e) => (form.readOnly = (e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Read-only</span>
+        </label>
+        {#if form.env === 'production'}
+          <span class="form-hint">Locked for production</span>
+        {/if}
+      </div>
+    </div>
+
+    {#if formErr}
+      <div class="field-error" role="alert">{formErr}</div>
     {/if}
-  </div>
-</section>
+
+    <div class="form-actions">
+      <UiButton onclick={closeDialog}>Cancel</UiButton>
+      <UiButton variant="primary" type="submit">
+        {editingId ? 'Update connection' : 'Save connection'}
+      </UiButton>
+    </div>
+  </form>
+</UiDialog>
 
 <style>
-  .head-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--control-gap);
-  }
-  .stack {
+  .db-conns-section {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
-    padding: var(--panel-pad);
+    min-height: 0;
+    flex: 0 1 auto;
+    max-height: 44%;
+    border-bottom: 1px solid var(--border);
   }
-  .inline {
+  .sidebar-title {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .sidebar-count {
+    font-size: 0.7857rem;
+  }
+  .conn-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
-    gap: var(--control-gap);
+    flex-direction: column;
+  }
+  .conn-row:last-child {
+    border-bottom: none;
+  }
+  .conn-btn {
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: inherit;
+  }
+  .conn-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
   }
-  .row-skel {
-    height: 58px;
+  .ro-tag {
+    font-size: 0.7857rem;
+    color: var(--muted);
+    flex: none;
+  }
+  .conn-skel-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .conn-skel {
+    height: 36px;
     width: 100%;
   }
-  .form-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: var(--control-gap);
-  }
-  .form-grid.has-divider {
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
-  }
-  .form-title {
-    grid-column: 1 / -1;
+  .sidebar-empty {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
     font-size: 0.8571rem;
-    font-weight: 600;
-    color: var(--text-2);
   }
   .span-2 {
     grid-column: 1 / -1;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    min-width: 0;
-  }
-  .err-inline {
-    font-size: 0.8571rem;
-    color: var(--red);
-    overflow-wrap: anywhere;
-  }
-  input,
-  select {
-    min-width: 0;
-    width: 100%;
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
   }
   .chk-wrap {
     display: flex;
@@ -360,61 +451,10 @@
     gap: 6px;
     font-size: 0.9286rem;
     color: var(--text-2);
+    cursor: pointer;
   }
   .chk input {
     width: auto;
-  }
-  .hint {
-    font-size: 0.7857rem;
-  }
-  .row-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    min-width: 0;
-  }
-  .row-card.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg);
-  }
-  .row-main {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    text-align: left;
-    min-width: 0;
-  }
-  .row-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-width: 0;
-  }
-  .row-title strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  .row-title .badge {
-    flex: none;
-    white-space: nowrap;
-  }
-  .row-sub {
-    font-size: 0.8571rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .row-actions {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
+    margin: 0;
   }
 </style>

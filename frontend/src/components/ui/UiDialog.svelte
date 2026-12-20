@@ -1,10 +1,13 @@
 <script lang="ts">
   import { Dialog } from 'bits-ui';
   import type { Snippet } from 'svelte';
+  import Icon from '../Icon.svelte';
 
   interface Props {
     open: boolean;
     onClose: () => void;
+    title?: string;
+    description?: string;
     ariaLabel?: string;
     ariaBusy?: boolean;
     level?: 'palette' | 'modal' | 'dialog' | 'top';
@@ -23,6 +26,8 @@
   let {
     open,
     onClose,
+    title,
+    description,
     ariaLabel,
     ariaBusy,
     level = 'dialog',
@@ -70,7 +75,7 @@
       style="width: min({width}, calc(100vw - 32px));{height
         ? ` height: ${height};`
         : ''} padding: {padding}; overflow: {overflow};"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? title}
       aria-busy={ariaBusy}
       trapFocus={true}
       preventScroll={false}
@@ -79,6 +84,21 @@
       onOpenAutoFocus={handleOpenAutoFocus}
       {onCloseAutoFocus}
     >
+      {#if title}
+        <div class="ui-dialog-head">
+          <div class="min-w-0">
+            <Dialog.Title class="ui-dialog-title">{title}</Dialog.Title>
+            {#if description}
+              <Dialog.Description class="ui-dialog-desc">{description}</Dialog.Description>
+            {/if}
+          </div>
+          {#if dismissible}
+            <button class="btn-icon" type="button" aria-label="Close dialog" onclick={onClose}>
+              <Icon name="close" size={14} />
+            </button>
+          {/if}
+        </div>
+      {/if}
       {@render children()}
     </Dialog.Content>
   </Dialog.Portal>
@@ -112,6 +132,29 @@
   :global(.ui-dialog.align-top) {
     top: min(112px, 14vh);
     transform: translateX(-50%);
+  }
+  .ui-dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  :global(.ui-dialog-title) {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.1429rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+  :global(.ui-dialog-desc) {
+    margin: 4px 0 0;
+    font-size: 0.8571rem;
+    color: var(--muted);
+    line-height: 1.4;
   }
   @media (prefers-reduced-motion: no-preference) {
     @keyframes uiDialogTopIn {

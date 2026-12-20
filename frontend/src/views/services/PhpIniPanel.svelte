@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from '../../components/Icon.svelte';
+  import { UiSelect, UiStatusDot } from '../../components/ui';
   import type { PHPIniSettings, PHPVersion } from '../../lib/types';
 
   interface Props {
@@ -41,6 +43,12 @@
   let enabledOnly = $state(false);
 
   const controlsDisabled = $derived(busy !== '' || iniLoading);
+  const versionItems = $derived(
+    phpVersions.map((pv) => ({
+      value: pv.dir,
+      label: `PHP ${pv.version} · ${pv.source} :${pv.port}`,
+    })),
+  );
   const filteredExtensions = $derived.by(() => {
     if (!iniState) return [];
     const q = extQuery.trim().toLowerCase();
@@ -52,29 +60,26 @@
   });
 </script>
 
-<section class="panel">
-  <div class="panel-head">
-    <span>PHP versions & php.ini toggles</span>
-    <div class="actions">
+<section class="ini-panel">
+  <div class="wb-pane-head ini-head">
+    <div class="row-gap">
+      <span>PHP & php.ini</span>
       {#if iniDirtyCount > 0}
-        <span class="badge warn">{iniDirtyCount} unsaved</span>
+        <UiStatusDot tone="warn" label="{iniDirtyCount} unsaved" mono={true} />
       {/if}
+    </div>
+    <div class="row-wrap ini-actions">
       {#if phpVersions.length > 0}
-        <select
-          class="ver-pick"
-          aria-label="Select PHP version"
-          disabled={controlsDisabled}
+        <UiSelect
+          items={versionItems}
           value={selectedPHPDir}
-          onchange={(e) => {
-            const nextDir = (e.currentTarget as HTMLSelectElement).value;
-            e.currentTarget.value = selectedPHPDir;
-            onSelectDir(nextDir);
-          }}
-        >
-          {#each phpVersions as pv (pv.dir)}
-            <option value={pv.dir}>PHP {pv.version} ({pv.source}, :{pv.port})</option>
-          {/each}
-        </select>
+          disabled={controlsDisabled}
+          compact={true}
+          mono={true}
+          maxWidth="250px"
+          ariaLabel="Select PHP version"
+          onValueChange={onSelectDir}
+        />
         <button
           class="btn btn-sm"
           type="button"
@@ -92,59 +97,60 @@
           {busy === 'php-ini' ? 'Saving…' : 'Save php.ini'}
         </button>
         <button class="btn btn-sm btn-primary" type="button" disabled={controlsDisabled} onclick={onSaveAndRestart}>
-          {busy === 'php-ini-restart' ? 'Restarting…' : 'Save & restart PHP'}
+          {busy === 'php-ini-restart' ? 'Restarting…' : 'Save & restart'}
         </button>
       {/if}
     </div>
   </div>
-  <div class="panel-body">
-    {#if iniError}
-      <div class="err-box" role="alert" style="margin-bottom:12px;">{iniError}</div>
-    {/if}
+
+  {#if iniError}
+    <div class="inline-banner err" role="alert">{iniError}</div>
+  {/if}
+
+  <div class="ini-body">
     {#if phpVersions.length === 0}
-      <p class="muted" style="margin:0;">
-        No local PHP installs detected yet (checked managed runtimes, Laragon, XAMPP, and PATH).
-      </p>
+      <p class="muted ini-empty">No local PHP installs detected.</p>
     {:else if iniLoading}
       <div class="ini-grid" aria-busy="true">
-        <div>
-          <div class="skel" style="height:12px;width:96px;margin-bottom:10px;"></div>
+        <div class="ini-col">
+          <div class="skel skel-heading"></div>
           <div class="ext-grid">
             {#each [1, 2, 3, 4, 5, 6] as n (n)}
-              <div class="skel" style="height:30px;"></div>
+              <div class="skel skel-ext"></div>
             {/each}
           </div>
         </div>
-        <div>
-          <div class="skel" style="height:12px;width:140px;margin-bottom:10px;"></div>
+        <div class="ini-col">
+          <div class="skel skel-heading-lg"></div>
           <div class="dir-grid">
             {#each [1, 2, 3, 4] as n (n)}
-              <div class="skel" style="height:44px;"></div>
+              <div class="skel skel-dir"></div>
             {/each}
           </div>
         </div>
       </div>
     {:else if !iniState}
-      <p class="muted" style="margin:0;">
+      <p class="muted ini-empty">
         {iniError
           ? 'Could not load php.ini for the selected PHP installation.'
           : 'Selected PHP installation has no php.ini or php.ini-development file.'}
       </p>
     {:else}
       <div class="ini-grid">
-        <div class="ini-col">
+        <div class="ini-col ext-col">
           <div class="sub-head">
-            <div class="sub-label" style="margin:0;">
-              Extensions ({filteredExtensions.length}/{iniState.extensions.length})
-            </div>
+            <span class="sub-label">Extensions ({filteredExtensions.length}/{iniState.extensions.length})</span>
             <div class="ext-filters">
-              <input
-                class="ext-search"
-                type="text"
-                aria-label="Filter PHP extensions"
-                placeholder="Filter extensions…"
-                bind:value={extQuery}
-              />
+              <div class="ext-search-wrap">
+                <span class="search-ico" aria-hidden="true"><Icon name="search" size={12} /></span>
+                <input
+                  class="ui-input ext-search"
+                  type="text"
+                  aria-label="Filter PHP extensions"
+                  placeholder="Filter…"
+                  bind:value={extQuery}
+                />
+              </div>
               <label class="enabled-toggle">
                 <input type="checkbox" bind:checked={enabledOnly} />
                 <span>Enabled only</span>
@@ -152,33 +158,33 @@
             </div>
           </div>
           {#if filteredExtensions.length === 0}
-            <p class="muted" style="margin:8px 0 0;font-size:0.9286rem;">No extensions match the current filter.</p>
+            <p class="muted ini-empty">No extensions match the current filter.</p>
           {:else}
             <div class="ext-grid">
               {#each filteredExtensions as ext (ext.name)}
-                <label class="ext-chip">
+                <label class="check-row ext-row">
+                  <span class="mono truncate ext-name">{ext.name}</span>
                   <input
                     type="checkbox"
                     disabled={controlsDisabled}
                     checked={Boolean(extDraft[ext.name])}
                     onchange={(e) => onExtChange(ext.name, (e.currentTarget as HTMLInputElement).checked)}
                   />
-                  <span class="mono">{ext.name}</span>
                 </label>
               {/each}
             </div>
           {/if}
         </div>
-        <div class="ini-col">
-          <div class="sub-label">
-            Directives
-            <span class="ini-path mono" title={iniState.iniPath}>({iniState.iniPath})</span>
+        <div class="ini-col dir-col">
+          <div class="sub-head">
+            <span class="sub-label">Directives</span>
           </div>
           <div class="dir-grid">
             {#each Object.keys(dirDraft) as key (key)}
-              <label class="dir-field">
-                <span class="mono muted">{key}</span>
+              <label class="form-field">
+                <span class="form-label mono muted">{key}</span>
                 <input
+                  class="ui-input mono dir-input"
                   type="text"
                   disabled={controlsDisabled}
                   value={dirDraft[key]}
@@ -191,25 +197,49 @@
       </div>
     {/if}
   </div>
+
+  {#if iniState?.iniPath}
+    <footer class="ini-footer">
+      <Icon name="doc" size={12} />
+      <span class="mono muted truncate" title={iniState.iniPath}>{iniState.iniPath}</span>
+    </footer>
+  {/if}
 </section>
 
 <style>
-  .ver-pick {
-    height: 28px;
-    padding: 0 6px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.8571rem;
+  .ini-panel {
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .ini-head {
+    flex-wrap: wrap;
+    padding: 6px 14px;
+  }
+  .ini-actions {
+    gap: 6px;
+  }
+  .ini-body {
+    padding: 0;
+  }
+  .ini-empty {
+    margin: 0;
+    padding: 14px;
+    font-size: 0.9286rem;
   }
   .ini-grid {
     display: grid;
-    grid-template-columns: 1.2fr 1fr;
-    gap: 18px;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    min-width: 0;
   }
   .ini-col {
+    padding: 14px;
     min-width: 0;
+  }
+  .ext-col {
+    border-right: 1px solid var(--border);
   }
   .sub-head {
     display: flex;
@@ -217,45 +247,38 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
   .sub-label {
     font-size: 0.7857rem;
-    font-weight: 700;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--muted);
-    margin-bottom: 8px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px;
-    min-width: 0;
-  }
-  .ini-path {
-    font-size: 0.7857rem;
-    font-weight: 400;
-    text-transform: none;
-    letter-spacing: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 100%;
   }
   .ext-filters {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
   }
+  .ext-search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .search-ico {
+    position: absolute;
+    left: 8px;
+    color: var(--muted);
+    display: inline-flex;
+    pointer-events: none;
+  }
   .ext-search {
-    height: 28px;
-    width: 150px;
-    padding: 0 8px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
+    height: var(--input-h-sm);
+    width: 148px;
+    padding: 0 8px 0 26px;
+    border-radius: var(--radius-sm);
     font-size: 0.8571rem;
   }
   .enabled-toggle {
@@ -265,55 +288,75 @@
     font-size: 0.8571rem;
     color: var(--text-2);
     cursor: pointer;
+    white-space: nowrap;
   }
   .ext-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    column-gap: 20px;
   }
-  .ext-chip {
+  .ext-row {
+    padding: 7px 4px;
+    gap: 10px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--border);
+  }
+  .ext-row:hover {
+    background: var(--surface-hover);
+  }
+  .ext-row:last-child {
+    border-bottom: 1px solid var(--border);
+  }
+  .ext-name {
+    font-size: 0.8571rem;
+  }
+  .dir-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+  .dir-input {
+    height: var(--input-h-sm);
+    font-size: 0.8571rem;
+  }
+  .ini-footer {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: var(--list-row-pad);
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: var(--bg-deep);
-    font-size: 0.8571rem;
-    cursor: pointer;
+    padding: 6px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-ctx);
+    color: var(--muted);
+    font-size: 0.7857rem;
+    min-width: 0;
   }
-  .dir-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  .skel-heading {
+    height: 12px;
+    width: 96px;
+    margin-bottom: 10px;
   }
-  .dir-field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font-size: 0.8571rem;
+  .skel-heading-lg {
+    height: 12px;
+    width: 120px;
+    margin-bottom: 10px;
   }
-  .dir-field input {
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
+  .skel-ext {
+    height: 28px;
+    margin-bottom: 6px;
   }
-  .err-box {
-    padding: 10px 14px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-    font-size: 0.9286rem;
+  .skel-dir {
+    height: 44px;
   }
   @media (max-width: 980px) {
     .ini-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ext-col {
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+    }
+    .dir-grid {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

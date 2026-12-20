@@ -1,6 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Icon from '../components/Icon.svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import {
+    UiButton,
+    UiDialog,
+    UiDropdownMenu,
+    UiEmptyState,
+    UiFormField,
+    UiSelect,
+    UiSplitPane,
+    UiStatusDot,
+    UiTabs,
+    UiToolbar,
+    UiTooltip,
+    type UiMenuItem,
+    type UiSelectItem,
+    type UiTabItem,
+  } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { databaseApi } from '../modules/database/api';
   import { redisApi } from '../modules/redis/api';
@@ -92,6 +109,7 @@
   let formErr = $state('');
 
   let formOpen = $state(false);
+  let inspectorTab = $state<'value' | 'console'>('value');
   let editingId = $state('');
   let label = $state('');
   let host = $state('127.0.0.1');
@@ -147,6 +165,164 @@
   const TTL_SUBSEC = { text: '<1s', cls: 'warn' } as const;
   const ttlCache = new Map<number, { text: string; cls: string }>();
 
+  const KEY_TYPE_OPTIONS: UiSelectItem[] = [
+    { value: 'all', label: 'All types' },
+    { value: 'string', label: 'string' },
+    { value: 'hash', label: 'hash' },
+    { value: 'list', label: 'list' },
+    { value: 'set', label: 'set' },
+    { value: 'zset', label: 'zset' },
+  ];
+
+  const ENV_OPTIONS: UiSelectItem[] = [
+    { value: 'local', label: 'local' },
+    { value: 'staging', label: 'staging' },
+    { value: 'production', label: 'production' },
+  ];
+
+  const TLS_OPTIONS: UiSelectItem[] = [
+    { value: '', label: 'auto' },
+    { value: 'disable', label: 'disable' },
+    { value: 'require', label: 'require' },
+    { value: 'verify-full', label: 'verify-full' },
+  ];
+
+  const INSPECTOR_TABS: UiTabItem[] = [
+    { id: 'value', label: 'Value', icon: 'code' },
+    { id: 'console', label: 'Console', icon: 'terminal' },
+  ];
+
+  const connSelectItems = $derived<UiSelectItem[]>(redisConns.map((c) => ({ value: c.id, label: c.label })));
+
+  const sshSelectItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'Direct (no SSH)' },
+    ...sshHosts.map((h) => ({ value: h.id, label: `SSH: ${h.label}` })),
+  ]);
+
+  const activeEnvTone = $derived<'ok' | 'warn' | 'err'>(
+    activeConn?.env === 'production' ? 'err' : activeConn?.env === 'staging' ? 'warn' : 'ok',
+  );
+
+  const connMenuItems = $derived.by<UiMenuItem[]>(() => {
+    const items: UiMenuItem[] = [
+      {
+        id: 'new-conn',
+        label: 'New connection',
+        icon: 'plus',
+        onSelect: openNewConnDialog,
+      },
+    ];
+    if (activeConn) {
+      items.push(
+        {
+          id: 'test-conn',
+          label: testingId === activeConn.id ? 'Testing…' : 'Test connection',
+          icon: 'plug',
+          disabled: testingId === activeConn.id,
+          onSelect: () => void testConn(activeConn),
+        },
+        {
+          id: 'edit-conn',
+          label: 'Edit connection',
+          icon: 'edit',
+          onSelect: () => startEditConn(activeConn),
+        },
+        { kind: 'separator', id: 'sep-del' },
+        {
+          id: 'delete-conn',
+          label: 'Delete connection',
+          icon: 'trash',
+          danger: true,
+          onSelect: () => (deleteConnTarget = activeConn),
+        },
+      );
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-ref' },
+      {
+        id: 'refresh-conns',
+        label: 'Refresh connections',
+        icon: 'refresh',
+        onSelect: () => void refresh(true),
+      },
+    );
+    return items;
+  });
+
+  const keyMenuItems = $derived.by<UiMenuItem[]>(() => {
+    if (!detail) return [];
+    const items: UiMenuItem[] = [
+      {
+        id: 'copy-key',
+        label: 'Copy key name',
+        icon: 'copy',
+        onSelect: () => detail && void safeCopy(detail.key, 'Key name copied'),
+      },
+      {
+        id: 'copy-val',
+        label: 'Copy value',
+        icon: 'copy',
+        onSelect: () => detail && void safeCopy(detail.value, 'Value copied'),
+      },
+    ];
+    if (activeConn && !activeConn.readOnly) {
+      items.push({ kind: 'separator', id: 'sep-key' });
+      if (detail.type === 'string') {
+        items.push({
+          id: 'edit-key',
+          label: 'Edit value',
+          icon: 'edit',
+          onSelect: () => {
+            if (!detail) return;
+            editKeyName = detail.key;
+            editKeyValue = detail.value;
+            editKeyTTL = detail.ttlMs > 0 ? Math.ceil(detail.ttlMs / 1000) : 0;
+            editKeyOpen = true;
+          },
+        });
+      }
+      items.push({
+        id: 'delete-key',
+        label: 'Delete key',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => (pendingDeleteKey = detail?.key ?? null),
+      });
+    }
+    return items;
+  });
+
+  function typeTag(t: string): string {
+    switch (t) {
+      case 'string':
+        return 'str';
+      case 'hash':
+        return 'hsh';
+      case 'list':
+        return 'lst';
+      case 'set':
+        return 'set';
+      case 'zset':
+        return 'zst';
+      case 'stream':
+        return 'stm';
+      default:
+        return t.slice(0, 3);
+    }
+  }
+
+  function openNewConnDialog() {
+    resetForm();
+    formOpen = true;
+  }
+
+  function openNewKeyEditor() {
+    editKeyName = '';
+    editKeyValue = '';
+    editKeyTTL = 0;
+    editKeyOpen = true;
+  }
+
   function formatTTL(ttlMs: number): { text: string; cls: string } {
     if (ttlMs === -1) return TTL_NONE;
     if (ttlMs === -2) return TTL_EXPIRED;
@@ -163,16 +339,6 @@
     }
     if (ttlCache.size < 256) ttlCache.set(secs, out);
     return out;
-  }
-
-  function connBadge(c: DBConnection): { cls: string; text: string } {
-    if (c.env === 'production') {
-      return { cls: 'red', text: c.readOnly ? 'prod · ro' : 'production' };
-    }
-    if (c.env === 'staging') {
-      return { cls: 'warn', text: c.readOnly ? 'staging · ro' : 'staging' };
-    }
-    return { cls: c.readOnly ? 'off' : 'ok', text: c.readOnly ? 'local · ro' : c.env || 'local' };
   }
 
   function isMutatingCommand(cmd: string): boolean {
@@ -256,7 +422,6 @@
         detail = null;
         nextCursor = 0;
         hasScanned = false;
-        formOpen = true;
       } else if (!nextRedis.some((c) => c.id === selectedId)) {
         selectConn(nextRedis[0].id);
       }
@@ -400,6 +565,7 @@
       const res = await redisApi.redisGetKey(connId, k);
       if (seq !== inspectSeq) return;
       detail = res;
+      inspectorTab = 'value';
     } catch (err) {
       if (seq !== inspectSeq) return;
       errMsg = String(err);
@@ -628,448 +794,537 @@
   });
 </script>
 
-<div class="page-head">
-  <div>
-    <h1>Redis</h1>
-    <p class="page-sub">
-      Cursor-based SCAN browser with typed value preview, TTL inspection, and Safe Mode console (KEYS * and FLUSH
-      disabled).
-    </p>
-  </div>
-  <div class="actions">
-    <span class="badge {safeModeDefault ? 'ok' : 'warn'}">
-      {safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'}
-    </span>
-    <input
-      class="in"
-      aria-label="SCAN key pattern"
-      placeholder="Pattern (e.g. session:*)"
-      bind:value={pattern}
-      onkeydown={(e) => {
-        if (e.key === 'Enter' && selectedId && !scanning) {
-          e.preventDefault();
-          void scan(false);
-        }
-      }}
-    />
-    <button class="btn btn-primary" type="button" disabled={!selectedId || scanning} onclick={() => scan(false)}>
-      {scanning ? 'Scanning…' : 'SCAN'}
-    </button>
-  </div>
-</div>
-
-{#if activeConn?.readOnly || activeConn?.env === 'production'}
-  <div class="banner prod">
-    <span>
-      {#if activeConn.env === 'production'}
-        {activeConn.readOnly
-          ? 'Production Redis (read-only locked). Mutating commands are blocked.'
-          : 'Production Redis (writes UNLOCKED). Mutating commands require confirmation.'}
+<div class="workbench">
+  <UiToolbar title="Redis">
+    {#snippet meta()}
+      {#if activeConn}
+        <UiStatusDot tone={activeEnvTone} label={activeConn.label} title={activeConn.env} />
+        <span class="mono muted truncate">
+          {activeConn.host}:{activeConn.port}/db{activeConn.databaseName || '0'}{activeConn.sshHostId ? ' · SSH' : ''}
+        </span>
       {:else}
-        Read-only lock active. Only commands in the read-only allowlist can run.
+        <span class="muted">No connection</span>
       {/if}
-    </span>
-    <span class="badge red">
-      {activeConn.env === 'production' && activeConn.readOnly
-        ? 'PRODUCTION · READ-ONLY'
-        : activeConn.readOnly
-          ? 'READ-ONLY'
-          : 'PRODUCTION'}
-    </span>
-  </div>
-{/if}
+    {/snippet}
+    {#snippet actions()}
+      <UiTooltip content={safeModeDefault ? 'Safe Mode ON · KEYS * and FLUSH disabled' : 'Safe Mode OFF'} side="bottom">
+        {#snippet child({ props })}
+          <span {...props} class="safe-icon" class:safe-on={safeModeDefault} class:safe-off={!safeModeDefault}>
+            <Icon name={safeModeDefault ? 'shield' : 'alert-triangle'} size={15} />
+          </span>
+        {/snippet}
+      </UiTooltip>
+      {#if activeConn && !activeConn.readOnly}
+        <UiButton size="sm" icon="plus" onclick={openNewKeyEditor}>Set key</UiButton>
+      {/if}
+      <UiDropdownMenu
+        triggerClass="btn-icon"
+        triggerIcon="more-horizontal"
+        align="end"
+        ariaLabel="Redis actions"
+        items={connMenuItems}
+      />
+    {/snippet}
+  </UiToolbar>
 
-{#if errMsg}
-  <div class="err-box" role="alert">{errMsg}</div>
-{/if}
-
-<div class="split-2">
-  <section class="panel">
-    <div class="panel-head">
-      <span>Connections & keys</span>
-      <div class="head-actions">
-        <span class="mono muted" style="font-size:0.8571rem;">{keys.length} loaded</span>
-        {#if redisConns.length > 0}
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => {
-              if (formOpen && editingId) resetForm();
-              formOpen = !formOpen;
-            }}
-          >
-            {formOpen ? 'Hide form' : '+ New connection'}
-          </button>
+  {#if activeConn?.readOnly || activeConn?.env === 'production'}
+    <div class="inline-banner {activeConn.env === 'production' ? 'err' : 'warn'}">
+      <span>
+        {#if activeConn.env === 'production'}
+          {activeConn.readOnly
+            ? 'Production Redis (read-only locked). Mutating commands are blocked.'
+            : 'Production Redis (writes unlocked). Mutating commands require confirmation.'}
+        {:else}
+          Read-only lock active. Only commands in the read-only allowlist can run.
         {/if}
-      </div>
+      </span>
+      <span class="mono banner-tag">
+        {activeConn.env === 'production' && activeConn.readOnly ? 'PROD · RO' : activeConn.readOnly ? 'RO' : 'PROD'}
+      </span>
     </div>
-    <div class="panel-body stack">
-      {#if loadingConns && redisConns.length === 0}
-        <div class="skel row-skel"></div>
-        <div class="skel row-skel"></div>
-      {:else if redisConns.length > 0}
-        <div class="conn-list">
-          {#each redisConns as c (c.id)}
-            {@const badge = connBadge(c)}
-            <div class="conn-card" class:sel={c.id === selectedId}>
-              <button
-                class="conn-main"
-                type="button"
-                aria-pressed={c.id === selectedId}
-                onclick={() => selectConn(c.id)}
-              >
-                <div class="conn-title">
-                  <strong>{c.label}</strong>
-                  <span class="badge {badge.cls}">{badge.text}</span>
-                </div>
-                <div class="mono muted conn-sub">
-                  {c.host}:{c.port}/db{c.databaseName || '0'}{c.sshHostId ? ' via SSH' : ''}{c.tlsMode
-                    ? ` · TLS:${c.tlsMode}`
-                    : ''}
-                </div>
-              </button>
-              <div class="conn-btns">
-                <button class="btn btn-sm" type="button" disabled={testingId === c.id} onclick={() => testConn(c)}>
-                  {testingId === c.id ? 'Testing…' : 'Test'}
-                </button>
-                <button class="btn btn-sm" type="button" onclick={() => startEditConn(c)}>Edit</button>
-                <button class="btn btn-sm btn-danger" type="button" onclick={() => (deleteConnTarget = c)}>
-                  Delete
-                </button>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
+  {/if}
 
-      {#if formOpen || redisConns.length === 0}
-        <form
-          class="conn-grid"
-          class:has-divider={redisConns.length > 0}
-          onsubmit={(e) => {
-            e.preventDefault();
-            void saveConn();
-          }}
-        >
-          <div class="form-title span-2">
-            <span>{editingId ? 'Edit Redis connection' : 'New Redis connection'}</span>
-            {#if editingId}
-              <button class="btn btn-sm" type="button" onclick={resetForm}>Cancel edit</button>
+  {#if errMsg}
+    <div class="inline-banner err" role="alert">
+      <span class="err-text">{errMsg}</span>
+      <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
+    </div>
+  {/if}
+
+  <div class="wb-body">
+    <UiSplitPane
+      storageKey="redisSplit"
+      defaultSize={276}
+      minFirst={210}
+      maxFirst={420}
+      minSecond={320}
+      ariaLabel="Resize Redis sidebar"
+    >
+      {#snippet first()}
+        <aside class="wb-sidebar redis-sidebar">
+          <div class="wb-sidebar-head conn-select-head">
+            <div class="flex-1 min-w-0">
+              <UiSelect
+                fullWidth
+                compact
+                ariaLabel="Redis connection"
+                placeholder={loadingConns ? 'Loading…' : 'No connections…'}
+                items={connSelectItems}
+                value={selectedId}
+                disabled={redisConns.length === 0}
+                onValueChange={selectConn}
+              />
+            </div>
+            <UiButton
+              variant="icon"
+              size="sm"
+              icon="plus"
+              title="New Redis connection"
+              ariaLabel="New Redis connection"
+              onclick={openNewConnDialog}
+            />
+            {#if activeConn}
+              <UiButton
+                variant="icon"
+                size="sm"
+                icon="edit"
+                title={`Edit ${activeConn.label}`}
+                ariaLabel={`Edit connection ${activeConn.label}`}
+                onclick={() => activeConn && startEditConn(activeConn)}
+              />
             {/if}
           </div>
-          <label class="field">
-            <span>Label</span>
-            <input class="in" placeholder="local-redis" bind:value={label} />
-          </label>
-          <label class="field">
-            <span>Host</span>
-            <input class="in" placeholder="127.0.0.1" bind:value={host} />
-          </label>
-          <label class="field">
-            <span>Port</span>
-            <input class="in" type="number" min="1" max="65535" bind:value={port} />
-          </label>
-          <label class="field">
-            <span>DB index</span>
-            <input class="in" inputmode="numeric" placeholder="0" bind:value={dbIndex} />
-          </label>
-          <label class="field">
-            <span>Password (Keyring)</span>
+
+          <div class="scan-bar">
             <input
-              class="in"
-              type="password"
-              autocomplete="new-password"
-              placeholder={editingId ? 'Leave blank to keep saved' : 'Optional'}
-              bind:value={password}
-            />
-          </label>
-          <label class="field">
-            <span>Environment</span>
-            <select
-              class="in"
-              bind:value={env}
-              onchange={() => {
-                if (env === 'production') readOnly = true;
+              class="ui-input mono flex-1 scan-in"
+              aria-label="SCAN key pattern"
+              placeholder="Pattern (e.g. session:*)"
+              bind:value={pattern}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' && selectedId && !scanning) {
+                  e.preventDefault();
+                  void scan(false);
+                }
               }}
+            />
+            <UiButton
+              variant="primary"
+              size="sm"
+              disabled={!selectedId || scanning}
+              loading={scanning}
+              onclick={() => scan(false)}
             >
-              <option value="local">local</option>
-              <option value="staging">staging</option>
-              <option value="production">production</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>SSH tunnel</span>
-            <select class="in" bind:value={sshHostId}>
-              <option value="">Direct (no SSH)</option>
-              {#each sshHosts as h (h.id)}
-                <option value={h.id}>SSH: {h.label}</option>
+              {scanning ? 'Scan…' : 'SCAN'}
+            </UiButton>
+          </div>
+
+          <div class="filter-bar">
+            <div class="filter-search flex-1 min-w-0">
+              <span class="search-ico" aria-hidden="true">
+                <Icon name="search" size={13} />
+              </span>
+              <input
+                class="search-in"
+                aria-label="Filter loaded keys"
+                placeholder="Filter keys…"
+                bind:value={keyFilter}
+              />
+            </div>
+            <UiSelect
+              compact
+              ariaLabel="Filter key type"
+              items={KEY_TYPE_OPTIONS}
+              value={keyTypeFilter}
+              onValueChange={(v) => (keyTypeFilter = v)}
+            />
+          </div>
+
+          <div class="wb-sidebar-list">
+            {#if scanning}
+              <div class="key-skel-wrap">
+                <div class="skel key-skel"></div>
+                <div class="skel key-skel"></div>
+                <div class="skel key-skel"></div>
+                <div class="skel key-skel"></div>
+              </div>
+            {:else if keys.length === 0}
+              <UiEmptyState
+                centered
+                icon="key"
+                title={selectedId ? 'No keys loaded' : 'No connection'}
+                description={selectedId ? 'Run SCAN to browse keys.' : 'Add a Redis connection to begin.'}
+              >
+                {#snippet action()}
+                  {#if selectedId}
+                    <UiButton size="sm" variant="primary" disabled={scanning} onclick={() => scan(false)}>
+                      Run SCAN
+                    </UiButton>
+                  {:else}
+                    <UiButton size="sm" variant="primary" icon="plus" onclick={openNewConnDialog}>
+                      Add connection
+                    </UiButton>
+                  {/if}
+                {/snippet}
+              </UiEmptyState>
+            {:else if filteredKeys.length === 0}
+              <div class="sidebar-empty-note muted">No keys match "{keyFilter}".</div>
+            {:else}
+              {#each filteredKeyRows as { item: k, ttl } (k.key)}
+                <button
+                  class="list-row key-row"
+                  class:sel-row={detail?.key === k.key}
+                  type="button"
+                  aria-pressed={detail?.key === k.key}
+                  onclick={() => inspect(k.key)}
+                >
+                  <span class="type-tag mono type-{k.type}" title={k.type}>{typeTag(k.type)}</span>
+                  <span class="mono key-name" title={k.key}>{k.key}</span>
+                  {#if k.ttlMs !== -1}
+                    <span class="mono key-ttl ttl-{ttl.cls}">{ttl.text}</span>
+                  {/if}
+                </button>
               {/each}
-            </select>
-          </label>
-          <label class="field">
-            <span>TLS mode</span>
-            <select class="in" bind:value={tlsMode}>
-              <option value="">auto</option>
-              <option value="disable">disable</option>
-              <option value="require">require</option>
-              <option value="verify-full">verify-full</option>
-            </select>
-          </label>
-          {#if tlsMode === 'disable'}
-            <div class="err-inline span-2">Warning: TLS disabled — credentials and values travel in plaintext.</div>
-          {/if}
-          {#if formErr}
-            <div class="err-inline span-2">{formErr}</div>
-          {/if}
-          <div class="conn-actions span-2">
-            <div class="chk-wrap">
-              <label class="chk">
-                <input
-                  type="checkbox"
-                  checked={env === 'production' ? true : readOnly}
-                  disabled={env === 'production'}
-                  onchange={(e) => (readOnly = (e.currentTarget as HTMLInputElement).checked)}
-                />
-                Read-only
-              </label>
-              {#if env === 'production'}
-                <span class="muted hint">Locked for production</span>
+            {/if}
+          </div>
+
+          {#if hasScanned}
+            <div class="scan-foot">
+              <span class="mono muted foot-meta">
+                {keys.length} loaded · {nextCursor === 0 ? 'complete' : `cursor ${nextCursor}`}
+              </span>
+              {#if nextCursor !== 0}
+                <UiButton size="sm" disabled={loadingMore || scanning} loading={loadingMore} onclick={() => scan(true)}>
+                  More
+                </UiButton>
               {/if}
             </div>
-            <button class="btn btn-sm btn-primary" type="submit">{editingId ? 'Update' : 'Add'}</button>
-          </div>
-        </form>
-      {/if}
-
-      <div class="scan-status">
-        <input
-          class="in filter-in"
-          aria-label="Filter loaded keys"
-          placeholder="Filter loaded keys…"
-          bind:value={keyFilter}
-        />
-        <select aria-label="Filter key type" bind:value={keyTypeFilter} class="in" style="width:auto;">
-          <option value="all">All types</option>
-          <option value="string">string</option>
-          <option value="hash">hash</option>
-          <option value="list">list</option>
-          <option value="set">set</option>
-          <option value="zset">zset</option>
-        </select>
-        {#if hasScanned}
-          <span class="badge {nextCursor === 0 ? 'ok' : 'warn'}">
-            {nextCursor === 0 ? 'Scan complete' : 'More keys available'}
-          </span>
-        {/if}
-      </div>
-
-      <div class="key-list">
-        {#if scanning}
-          <div class="skel key-skel"></div>
-          <div class="skel key-skel"></div>
-          <div class="skel key-skel"></div>
-        {:else if keys.length === 0}
-          <div class="empty-state">
-            <p>{selectedId ? 'No keys loaded for this pattern.' : 'Add a Redis connection above, then run SCAN.'}</p>
-            {#if selectedId}
-              <button class="btn btn-sm" type="button" disabled={scanning} onclick={() => scan(false)}>
-                Run SCAN
-              </button>
-            {/if}
-          </div>
-        {:else if filteredKeys.length === 0}
-          <div class="muted" style="padding:10px;font-size:0.9286rem;">No loaded keys match "{keyFilter}".</div>
-        {:else}
-          {#each filteredKeyRows as { item: k, ttl } (k.key)}
-            <button
-              class="key-row"
-              class:sel={detail?.key === k.key}
-              type="button"
-              aria-pressed={detail?.key === k.key}
-              onclick={() => inspect(k.key)}
-            >
-              <span class="mono key-name" title={k.key}>{k.key}</span>
-              <span class="key-badges">
-                <span class="badge {ttl.cls}">{ttl.text}</span>
-                <span class="badge off">{k.type}</span>
-              </span>
-            </button>
-          {/each}
-        {/if}
-      </div>
-
-      {#if hasScanned && nextCursor !== 0}
-        <button class="btn btn-sm" type="button" disabled={loadingMore || scanning} onclick={() => scan(true)}>
-          {loadingMore ? 'Loading more…' : `Load more (cursor ${nextCursor})`}
-        </button>
-      {/if}
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head inspector-head">
-      <span class="inspector-title" title={detail?.key ?? 'Key inspector'}>
-        {detail ? detail.key : 'Key inspector'}{inspecting ? ' (loading…)' : ''}
-      </span>
-      {#if detail && detailTTL}
-        <div class="actions" style="flex:none;">
-          <span class="badge {detailTTL.cls}">{detail.type} | TTL {detailTTL.text}</span>
-          <button class="btn btn-sm" type="button" disabled={inspecting} onclick={() => detail && inspect(detail.key)}>
-            Refresh
-          </button>
-          <button class="btn btn-sm" type="button" onclick={() => detail && safeCopy(detail.key, 'Key name copied')}>
-            Copy key
-          </button>
-          <button class="btn btn-sm" type="button" onclick={() => detail && safeCopy(detail.value, 'Value copied')}>
-            Copy value
-          </button>
-          {#if activeConn && !activeConn.readOnly}
-            {#if detail.type === 'string'}
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => {
-                  if (!detail) return;
-                  editKeyName = detail.key;
-                  editKeyValue = detail.value;
-                  editKeyTTL = detail.ttlMs > 0 ? Math.ceil(detail.ttlMs / 1000) : 0;
-                  editKeyOpen = true;
-                }}
-              >
-                Edit
-              </button>
-            {/if}
-            <button
-              class="btn btn-sm btn-danger"
-              type="button"
-              onclick={() => (pendingDeleteKey = detail?.key ?? null)}
-            >
-              Delete
-            </button>
           {/if}
-        </div>
-      {/if}
-    </div>
+        </aside>
+      {/snippet}
 
-    {#if activeConn && !activeConn.readOnly}
-      <div
-        style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--border);background:var(--bg-ctx);"
-      >
-        <button
-          class="btn btn-sm"
-          type="button"
-          onclick={() => {
-            editKeyName = '';
-            editKeyValue = '';
-            editKeyTTL = 0;
-            editKeyOpen = !editKeyOpen;
+      {#snippet second()}
+        <section class="wb-pane redis-main">
+          <div class="wb-pane-head redis-tabs-head">
+            <UiTabs
+              variant="underline"
+              size="sm"
+              ariaLabel="Redis inspector tabs"
+              items={INSPECTOR_TABS}
+              value={inspectorTab}
+              onValueChange={(v) => (inspectorTab = v as 'value' | 'console')}
+            />
+            {#if inspectorTab === 'value' && detail && detailTTL}
+              <div class="row-gap-sm min-w-0">
+                <span class="mono muted head-meta">{detail.type} · TTL {detailTTL.text}</span>
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="refresh"
+                  disabled={inspecting}
+                  title="Refresh key"
+                  ariaLabel="Refresh key"
+                  onclick={() => detail && inspect(detail.key)}
+                />
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="copy"
+                  title="Copy value"
+                  ariaLabel="Copy value"
+                  onclick={() => detail && safeCopy(detail.value, 'Value copied')}
+                />
+                <UiDropdownMenu
+                  triggerClass="btn-icon sm"
+                  triggerIcon="more-horizontal"
+                  triggerIconSize={14}
+                  align="end"
+                  ariaLabel="Key actions"
+                  items={keyMenuItems}
+                />
+              </div>
+            {:else if inspectorTab === 'console' && cliOut}
+              <div class="row-gap-sm">
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="copy"
+                  title="Copy output"
+                  ariaLabel="Copy CLI output"
+                  onclick={() => safeCopy(cliOut, 'CLI output copied')}
+                />
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="eraser"
+                  title="Clear output"
+                  ariaLabel="Clear CLI output"
+                  onclick={() => (cliOut = '')}
+                />
+              </div>
+            {/if}
+          </div>
+
+          {#if inspectorTab === 'value'}
+            {#if detail}
+              <div class="key-meta-bar">
+                <span class="mono key-meta-name" title={detail.key}>{detail.key}</span>
+                {#if activeConn && !activeConn.readOnly}
+                  <div class="meta-controls">
+                    <form
+                      class="inline-ctl"
+                      onsubmit={(e) => {
+                        e.preventDefault();
+                        renameActiveKey();
+                      }}
+                    >
+                      <input
+                        class="ui-input mono meta-in rename-in"
+                        aria-label="Rename key"
+                        placeholder="Rename to…"
+                        bind:value={renameVal}
+                      />
+                      <UiButton
+                        variant="icon"
+                        size="sm"
+                        type="submit"
+                        icon="check"
+                        disabled={!renameVal.trim() || renameVal.trim() === detail.key}
+                        title="Apply rename"
+                        ariaLabel="Rename key"
+                      />
+                    </form>
+                    <form
+                      class="inline-ctl"
+                      onsubmit={(e) => {
+                        e.preventDefault();
+                        updateActiveTTL();
+                      }}
+                    >
+                      <input
+                        class="ui-input mono meta-in ttl-in"
+                        type="number"
+                        aria-label="TTL seconds"
+                        placeholder="TTL (s)"
+                        bind:value={ttlVal}
+                      />
+                      <UiButton
+                        variant="icon"
+                        size="sm"
+                        type="submit"
+                        icon="check"
+                        disabled={ttlVal.trim() === ''}
+                        title="Set TTL (-1 to persist)"
+                        ariaLabel="Set TTL"
+                      />
+                    </form>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            {#if inspecting && !detail}
+              <div class="viewer-skel-wrap">
+                <div class="skel viewer-skel"></div>
+              </div>
+            {:else if !detail}
+              <UiEmptyState
+                centered
+                icon="key"
+                title="No key selected"
+                description="Run SCAN and select a key from the sidebar to inspect its value."
+              />
+            {:else}
+              <pre class="redis-viewer">{detailPreview}</pre>
+            {/if}
+          {:else}
+            <div class="cli-quick-bar">
+              {#each ['PING', 'DBSIZE'] as qCmd (qCmd)}
+                <UiButton
+                  size="sm"
+                  variant="ghost"
+                  disabled={!selectedId || cliRunning}
+                  onclick={() => requestRunCli(qCmd)}
+                >
+                  {qCmd}
+                </UiButton>
+              {/each}
+              <UiButton size="sm" variant="ghost" disabled={!selectedId} onclick={loadServerInfo}>INFO</UiButton>
+              <UiButton size="sm" variant="ghost" disabled={!selectedId} onclick={loadSlowLog}>SLOWLOG</UiButton>
+            </div>
+            <pre class="redis-viewer cli-output">{cliOutPreview || 'Run a safe command below (↑/↓ for history).'}</pre>
+            <div class="cli-input-bar">
+              <span class="mono muted cli-prompt" aria-hidden="true">&gt;</span>
+              <input
+                class="ui-input mono flex-1 cli-in"
+                aria-label="Redis CLI command"
+                placeholder="PING, INFO, GET user:1 (↑/↓ history)"
+                bind:value={cliCmd}
+                onkeydown={handleCliKeydown}
+              />
+              <UiButton
+                variant="primary"
+                size="sm"
+                icon="play"
+                disabled={!selectedId || cliRunning || !cliCmd.trim()}
+                loading={cliRunning}
+                onclick={() => requestRunCli()}
+              >
+                Run
+              </UiButton>
+            </div>
+          {/if}
+        </section>
+      {/snippet}
+    </UiSplitPane>
+  </div>
+</div>
+
+<UiDialog
+  open={formOpen}
+  onClose={() => {
+    resetForm();
+    formOpen = false;
+  }}
+  title={editingId ? 'Edit Redis connection' : 'New Redis connection'}
+  width="500px"
+>
+  <form
+    class="stack"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void saveConn();
+    }}
+  >
+    <div class="form-grid-2">
+      <UiFormField label="Label" forId="redis-label" required>
+        <input id="redis-label" class="ui-input" placeholder="local-redis" bind:value={label} />
+      </UiFormField>
+      <UiFormField label="Host" forId="redis-host" required>
+        <input id="redis-host" class="ui-input mono" placeholder="127.0.0.1" bind:value={host} />
+      </UiFormField>
+      <UiFormField label="Port" forId="redis-port" required>
+        <input id="redis-port" class="ui-input mono" type="number" min="1" max="65535" bind:value={port} />
+      </UiFormField>
+      <UiFormField label="DB index" forId="redis-db">
+        <input id="redis-db" class="ui-input mono" inputmode="numeric" placeholder="0" bind:value={dbIndex} />
+      </UiFormField>
+      <UiFormField label="Password (Keyring)" forId="redis-pass">
+        <input
+          id="redis-pass"
+          class="ui-input"
+          type="password"
+          autocomplete="new-password"
+          placeholder={editingId ? 'Leave blank to keep saved' : 'Optional'}
+          bind:value={password}
+        />
+      </UiFormField>
+      <UiFormField label="Environment" forId="redis-env">
+        <UiSelect
+          id="redis-env"
+          fullWidth
+          ariaLabel="Environment"
+          items={ENV_OPTIONS}
+          value={env}
+          onValueChange={(v) => {
+            env = v as 'local' | 'staging' | 'production';
+            if (env === 'production') readOnly = true;
           }}
-        >
-          {editKeyOpen ? 'Close editor' : '+ Set key'}
-        </button>
-        {#if detail}
+        />
+      </UiFormField>
+      <UiFormField label="SSH tunnel" forId="redis-ssh">
+        <UiSelect
+          id="redis-ssh"
+          fullWidth
+          ariaLabel="SSH tunnel"
+          items={sshSelectItems}
+          value={sshHostId}
+          onValueChange={(v) => (sshHostId = v)}
+        />
+      </UiFormField>
+      <UiFormField label="TLS mode" forId="redis-tls">
+        <UiSelect
+          id="redis-tls"
+          fullWidth
+          mono
+          ariaLabel="TLS mode"
+          items={TLS_OPTIONS}
+          value={tlsMode}
+          onValueChange={(v) => (tlsMode = v)}
+        />
+      </UiFormField>
+      {#if tlsMode === 'disable'}
+        <div class="field-error span-2">Warning: TLS disabled — credentials and values travel in plaintext.</div>
+      {/if}
+      <div class="chk-wrap span-2">
+        <label class="chk">
           <input
-            class="in"
-            placeholder="Rename to…"
-            bind:value={renameVal}
-            style="width:140px;height:var(--input-h-sm);"
+            type="checkbox"
+            checked={env === 'production' ? true : readOnly}
+            disabled={env === 'production'}
+            onchange={(e) => (readOnly = (e.currentTarget as HTMLInputElement).checked)}
           />
-          <button class="btn btn-sm" type="button" disabled={!renameVal.trim()} onclick={renameActiveKey}>
-            Rename
-          </button>
-          <input
-            class="in"
-            type="number"
-            placeholder="TTL sec (-1)"
-            bind:value={ttlVal}
-            style="width:100px;height:var(--input-h-sm);"
-          />
-          <button class="btn btn-sm" type="button" disabled={ttlVal.trim() === ''} onclick={updateActiveTTL}>
-            Set TTL
-          </button>
+          <span>Read-only</span>
+        </label>
+        {#if env === 'production'}
+          <span class="form-hint">Locked for production</span>
         {/if}
       </div>
+    </div>
+
+    {#if formErr}
+      <div class="field-error" role="alert">{formErr}</div>
     {/if}
 
-    {#if editKeyOpen && activeConn && !activeConn.readOnly}
-      <form
-        style="display:flex;flex-direction:column;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--surface);"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void saveKeyEntry();
+    <div class="form-actions">
+      <UiButton
+        onclick={() => {
+          resetForm();
+          formOpen = false;
         }}
       >
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input class="in" style="flex:1;min-width:140px;" placeholder="Key name" bind:value={editKeyName} />
-          <input class="in" type="number" style="width:120px;" placeholder="TTL sec (0=keep)" bind:value={editKeyTTL} />
-        </div>
-        <textarea
-          class="in"
-          rows="4"
-          style="width:100%;font-family:var(--font-mono);height:auto;padding:8px;"
-          placeholder="Value"
-          bind:value={editKeyValue}></textarea>
-        <div class="actions" style="justify-content:flex-end;">
-          <button class="btn btn-sm" type="button" onclick={() => (editKeyOpen = false)}>Cancel</button>
-          <button class="btn btn-sm btn-primary" type="submit" disabled={!editKeyName.trim()}>Save key</button>
-        </div>
-      </form>
-    {/if}
-
-    {#if inspecting && !detail}
-      <div style="padding:14px;display:flex;flex-direction:column;gap:8px;">
-        <div class="skel viewer-skel"></div>
-      </div>
-    {:else}
-      <pre class="viewer">{detailPreview}</pre>
-    {/if}
-
-    <div class="cli-chips">
-      {#each ['PING', 'DBSIZE'] as qCmd (qCmd)}
-        <button
-          class="btn btn-sm"
-          type="button"
-          disabled={!selectedId || cliRunning}
-          onclick={() => requestRunCli(qCmd)}
-        >
-          {qCmd}
-        </button>
-      {/each}
-      <button class="btn btn-sm" type="button" disabled={!selectedId} onclick={loadServerInfo}>INFO</button>
-      <button class="btn btn-sm" type="button" disabled={!selectedId} onclick={loadSlowLog}>SLOWLOG</button>
-      {#if cliOut}
-        <div class="cli-out-actions">
-          <button class="btn btn-sm" type="button" onclick={() => safeCopy(cliOut, 'CLI output copied')}>
-            Copy output
-          </button>
-          <button class="btn btn-sm" type="button" onclick={() => (cliOut = '')}>Clear</button>
-        </div>
-      {/if}
+        Cancel
+      </UiButton>
+      <UiButton variant="primary" type="submit">{editingId ? 'Update connection' : 'Save connection'}</UiButton>
     </div>
+  </form>
+</UiDialog>
 
-    <div class="cli">
-      <input
-        class="in"
-        aria-label="Redis CLI command"
-        style="flex:1;min-width:0;font-family:var(--font-mono);"
-        placeholder="e.g. PING, INFO, GET user:1 (↑/↓ history)"
-        bind:value={cliCmd}
-        onkeydown={handleCliKeydown}
-      />
-      <button
-        class="btn btn-sm"
-        type="button"
-        disabled={!selectedId || cliRunning || !cliCmd.trim()}
-        onclick={() => requestRunCli()}
-      >
-        {cliRunning ? 'Running…' : 'Run CLI'}
-      </button>
+<UiDialog
+  open={editKeyOpen && Boolean(activeConn && !activeConn.readOnly)}
+  onClose={() => (editKeyOpen = false)}
+  title={editKeyName && detail?.key === editKeyName ? 'Edit key' : 'Set key'}
+  width="520px"
+>
+  <form
+    class="stack"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void saveKeyEntry();
+    }}
+  >
+    <div class="form-grid-2">
+      <UiFormField label="Key name" forId="redis-edit-key" required>
+        <input id="redis-edit-key" class="ui-input mono" placeholder="app:feature:flag" bind:value={editKeyName} />
+      </UiFormField>
+      <UiFormField label="TTL seconds (0 = keep)" forId="redis-edit-ttl">
+        <input id="redis-edit-ttl" class="ui-input mono" type="number" bind:value={editKeyTTL} />
+      </UiFormField>
     </div>
-    {#if cliOut}
-      <pre class="viewer cli-out">{cliOutPreview}</pre>
-    {/if}
-  </section>
-</div>
+    <UiFormField label="Value" forId="redis-edit-val">
+      <textarea
+        id="redis-edit-val"
+        class="ui-textarea mono key-val-ta"
+        rows="6"
+        placeholder="Value"
+        bind:value={editKeyValue}></textarea>
+    </UiFormField>
+    <div class="form-actions">
+      <UiButton onclick={() => (editKeyOpen = false)}>Cancel</UiButton>
+      <UiButton variant="primary" type="submit" disabled={!editKeyName.trim()}>Save key</UiButton>
+    </div>
+  </form>
+</UiDialog>
 
 <ConfirmModal
   open={deleteConnTarget !== null}
@@ -1121,184 +1376,125 @@
 />
 
 <style>
-  .split-2 {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    gap: 16px;
-    align-items: start;
-  }
-  .head-actions {
-    display: flex;
+  .safe-icon {
+    display: inline-flex;
     align-items: center;
-    gap: var(--control-gap);
+    justify-content: center;
+    width: 26px;
+    height: 26px;
   }
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--control-gap);
-    padding: var(--panel-pad);
+  .safe-icon.safe-on {
+    color: var(--teal);
   }
-  .conn-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  .safe-icon.safe-off {
+    color: var(--accent);
   }
-  .conn-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    min-width: 0;
-  }
-  .conn-card.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg);
-  }
-  .conn-main {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    text-align: left;
-    min-width: 0;
-  }
-  .conn-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .conn-title strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .conn-title .badge {
-    flex: none;
-    white-space: nowrap;
-  }
-  .conn-sub {
-    font-size: 0.8571rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .conn-btns {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .conn-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--control-gap);
-  }
-  .conn-grid.has-divider {
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
-  }
-  .form-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 0.8571rem;
-    font-weight: 600;
-    color: var(--text-2);
-  }
-  .span-2 {
-    grid-column: 1 / -1;
-  }
-  .conn-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .chk-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .chk {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    white-space: nowrap;
-  }
-  .hint {
+  .banner-tag {
     font-size: 0.7857rem;
+    font-weight: 600;
+    flex: none;
   }
-  .field {
+  .err-text {
+    overflow-wrap: anywhere;
+    min-width: 0;
+    flex: 1;
+  }
+  .redis-sidebar,
+  .redis-main {
+    height: 100%;
+  }
+  .conn-select-head {
+    gap: 5px;
+  }
+  .scan-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+  }
+  .scan-in {
+    height: var(--input-h-sm);
+    font-size: 0.8571rem;
+    padding: 0 8px;
+  }
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
+    flex: none;
+  }
+  .filter-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .search-ico {
+    color: var(--muted);
+    display: inline-flex;
+    flex: none;
+  }
+  .search-in {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.8571rem;
+    padding: 0;
+    outline: none;
+  }
+  .search-in::placeholder {
+    color: var(--muted);
+  }
+  .key-skel-wrap {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    min-width: 0;
-  }
-  .in {
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-  }
-  .scan-status {
-    display: flex;
-    align-items: center;
-    gap: var(--control-gap);
-    flex-wrap: wrap;
-  }
-  .filter-in {
-    flex: 1;
-    min-width: 140px;
-    padding: 5px 10px;
-    font-size: 0.8571rem;
-  }
-  .row-skel {
-    height: 54px;
-    width: 100%;
+    padding: 8px 10px;
   }
   .key-skel {
-    height: 36px;
+    height: 28px;
     width: 100%;
   }
-  .viewer-skel {
-    height: 160px;
-    width: 100%;
-  }
-  .key-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 360px;
-    overflow-y: auto;
+  .sidebar-empty-note {
+    padding: 12px;
+    font-size: 0.8571rem;
   }
   .key-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
+    width: 100%;
     text-align: left;
-    min-width: 0;
+    gap: 8px;
+    padding: 6px 10px;
+    cursor: pointer;
     content-visibility: auto;
     contain-intrinsic-size: 0 30px;
   }
-  .key-row.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg);
+  .type-tag {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    min-width: 26px;
+    flex: none;
+    color: var(--muted);
+  }
+  .type-tag.type-string {
+    color: var(--teal);
+  }
+  .type-tag.type-hash {
+    color: var(--accent);
+  }
+  .type-tag.type-list,
+  .type-tag.type-set,
+  .type-tag.type-zset {
+    color: var(--text-2);
+  }
+  .type-tag.type-stream {
+    color: var(--red);
   }
   .key-name {
     flex: 1;
@@ -1306,93 +1502,153 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 0.8571rem;
   }
-  .key-badges {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+  .key-ttl {
+    font-size: 0.7857rem;
     flex: none;
     white-space: nowrap;
+    color: var(--muted);
   }
-  .inspector-head {
-    min-width: 0;
-    flex-wrap: wrap;
+  .key-ttl.ttl-ok {
+    color: var(--teal);
   }
-  .inspector-title {
+  .key-ttl.ttl-warn {
+    color: var(--accent);
+  }
+  .key-ttl.ttl-red {
+    color: var(--red);
+  }
+  .scan-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-ctx);
+    flex: none;
+  }
+  .foot-meta,
+  .head-meta {
+    font-size: 0.7857rem;
+    white-space: nowrap;
+  }
+  .redis-tabs-head {
+    padding: 0 10px 0 0;
+    gap: 8px;
+    min-height: 34px;
+  }
+  .key-meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+    flex: none;
     min-width: 0;
+  }
+  .key-meta-name {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
+    font-size: 0.8571rem;
+    color: var(--text);
   }
-  .viewer {
-    margin: 0;
+  .meta-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .inline-ctl {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .meta-in {
+    height: var(--input-h-sm);
+    font-size: 0.8571rem;
+    padding: 0 7px;
+  }
+  .rename-in {
+    width: 140px;
+  }
+  .ttl-in {
+    width: 82px;
+  }
+  .viewer-skel-wrap {
     padding: 14px;
-    min-height: 200px;
-    max-height: 360px;
+  }
+  .viewer-skel {
+    height: 160px;
+    width: 100%;
+  }
+  .redis-viewer {
+    margin: 0;
+    padding: 12px 14px;
+    flex: 1;
+    min-height: 0;
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 0.9286rem;
+    font-size: 0.8571rem;
+    line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow: auto;
   }
-  .cli-chips {
+  .cli-quick-bar {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px 14px;
+    gap: 4px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+    flex: none;
+  }
+  .cli-input-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
     border-top: 1px solid var(--border);
     background: var(--bg-ctx);
+    flex: none;
   }
-  .cli-out-actions {
-    display: inline-flex;
-    gap: 6px;
-    margin-left: auto;
+  .cli-prompt {
+    font-weight: 700;
+    flex: none;
   }
-  .cli {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    padding: 10px 14px;
-    border-top: 1px solid var(--border);
-  }
-  .cli-out {
-    min-height: 80px;
-    max-height: 240px;
-    border-top: 1px solid var(--border);
-  }
-  .banner.prod {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    border: 1px solid var(--banner-prod-border);
-    color: var(--banner-prod-fg);
-  }
-  .err-inline {
+  .cli-in {
+    height: var(--input-h-sm);
     font-size: 0.8571rem;
-    color: var(--red);
-    overflow-wrap: anywhere;
   }
-  .err-box {
-    padding: 10px 14px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-    overflow-wrap: anywhere;
+  .span-2 {
+    grid-column: 1 / -1;
   }
-  @media (max-width: 1080px) {
-    .split-2 {
-      grid-template-columns: 1fr;
-    }
+  .chk-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9286rem;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .chk input {
+    margin: 0;
+  }
+  .key-val-ta {
+    width: 100%;
+    resize: vertical;
   }
 </style>

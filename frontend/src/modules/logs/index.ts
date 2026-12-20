@@ -25,7 +25,6 @@ const logsModule: ModuleSpec = {
       action: () => ctx.toggleLogs(),
     },
   ],
-  quickActions: [{ id: 'qa-logs', label: 'Logs', order: 50, onClick: (ctx) => ctx.selectView('logs') }],
 };
 
 export default logsModule;

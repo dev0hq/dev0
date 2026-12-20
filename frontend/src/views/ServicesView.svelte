@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import Icon from '../components/Icon.svelte';
+  import { UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
@@ -25,7 +27,7 @@
     services,
     bindAddress,
     tld,
-    safeMode,
+    safeMode: _safeMode,
     activePhp = '',
     mailpitUnread,
     onOpenMailpit,
@@ -73,11 +75,11 @@
   const runningCount = $derived(runningServices.length);
   const conflictCount = $derived(services.filter((s) => s.status === 'conflict').length);
   const installedServices = $derived(services.filter((s) => s.status !== 'missing' && s.binaryPath !== ''));
-  const detectedCount = $derived(services.filter((s) => s.binaryPath !== '').length);
   const allInstalledRunning = $derived(
     installedServices.length > 0 && installedServices.every((s) => s.status === 'running'),
   );
   const hasApache = $derived(services.some((s) => s.id === 'apache'));
+  const phpLabel = $derived(activePhp || (phpVersions.length > 0 ? phpVersions[0].version : ''));
   const filteredServices = $derived.by(() => {
     const q = svcQuery.trim().toLowerCase();
     if (!q) return services;
@@ -102,6 +104,78 @@
     return count;
   });
   const iniDirty = $derived(iniDirtyCount > 0);
+
+  const moreMenuItems = $derived.by<UiMenuItem[]>(() => {
+    const items: UiMenuItem[] = [
+      {
+        id: 'scan',
+        label: busy === 'scan' ? 'Scanning…' : 'Scan installed',
+        icon: 'search',
+        disabled: busy !== '',
+        onSelect: scanInstalled,
+      },
+      {
+        id: 'reload',
+        label: busy === 'reload' ? 'Reloading…' : 'Reload manifests',
+        icon: 'refresh',
+        disabled: busy !== '',
+        onSelect: () => {
+          void act(
+            'reload',
+            async () => {
+              const next = await servicesApi.reloadManifests();
+              onUpdate(next);
+              onLog('services', 'ok', `Reloaded ${next.length} service manifests`);
+              return next;
+            },
+            { refreshPorts: true },
+          );
+        },
+      },
+    ];
+    if (!hasApache) {
+      items.push({
+        id: 'apache',
+        label: 'Add Apache',
+        icon: 'plus',
+        disabled: busy !== '',
+        onSelect: () => {
+          void act(
+            'apache',
+            async () => {
+              const next = await runtimeApi.installApachePreset(8080);
+              onUpdate(next);
+              return next;
+            },
+            { refreshPorts: true },
+          );
+        },
+      });
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-mail' },
+      {
+        id: 'mailpit',
+        label: mailpitUnread > 0 ? `Mailpit (${mailpitUnread})` : 'Mailpit',
+        icon: 'mail',
+        onSelect: onOpenMailpit,
+      },
+    );
+    if (runningCount > 0 && !allInstalledRunning) {
+      items.push(
+        { kind: 'separator', id: 'sep-stop' },
+        {
+          id: 'stop-all',
+          label: 'Stop all running',
+          icon: 'stop',
+          danger: true,
+          disabled: busy !== '',
+          onSelect: () => (confirmStopAll = true),
+        },
+      );
+    }
+    return items;
+  });
 
   function isValidHTTPSURL(raw: string): boolean {
     try {
@@ -217,6 +291,13 @@
       return;
     }
     void loadIni(dir);
+  }
+
+  async function togglePHPPanel() {
+    showPHPPanel = !showPHPPanel;
+    if (showPHPPanel && selectedPHPDir && !iniState && !iniLoading) {
+      await loadIni(selectedPHPDir);
+    }
   }
 
   async function saveIni(restartPHP = false) {
@@ -430,203 +511,170 @@
 
 <svelte:window onclick={handleWindowClick} />
 
-<div class="page-head">
-  <div>
-    <h1>Services</h1>
-    <p class="page-sub">
-      Manifest-driven local daemons bound to {bindAddress}. Stops with dev0 · .{tld} · Safe {safeMode ? 'ON' : 'OFF'}.
-    </p>
-  </div>
-  <div class="actions">
-    <button
-      class="btn"
-      type="button"
-      onclick={async () => {
-        showPHPPanel = !showPHPPanel;
-        if (showPHPPanel && selectedPHPDir && !iniState && !iniLoading) {
-          await loadIni(selectedPHPDir);
-        }
-      }}
-    >
-      {showPHPPanel ? 'Hide PHP / ini' : 'PHP & php.ini'}
-    </button>
-    {#if !hasApache}
+<div class="workbench">
+  <UiToolbar title="Services">
+    {#snippet meta()}
+      <span class="meta-item" title="{bindAddress} · .{tld}">
+        <UiStatusDot tone={runningCount > 0 ? 'ok' : 'idle'} label="{runningCount} running" />
+      </span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+      <span class="meta-item">
+        <UiStatusDot
+          tone={conflictCount > 0 ? 'err' : 'idle'}
+          label="{conflictCount} conflict{conflictCount === 1 ? '' : 's'}"
+        />
+      </span>
+      {#if phpLabel}
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="meta-item mono">PHP {phpLabel}</span>
+      {/if}
+      <span class="meta-sep" aria-hidden="true">·</span>
       <button
-        class="btn"
+        class="meta-btn"
         type="button"
-        disabled={busy !== ''}
-        onclick={() =>
-          act(
-            'apache',
-            async () => {
-              const next = await runtimeApi.installApachePreset(8080);
+        title="Open Mailpit inbox"
+        aria-label="Mailpit: {mailpitUnread} unread. Open inbox."
+        onclick={onOpenMailpit}
+      >
+        <UiStatusDot tone={mailpitUnread > 0 ? 'warn' : 'idle'} />
+        <span class="mono">{mailpitUnread}</span>
+        <span>unread Mailpit</span>
+      </button>
+    {/snippet}
+
+    {#snippet actions()}
+      <button
+        class="btn btn-sm"
+        class:php-open={showPHPPanel}
+        type="button"
+        aria-pressed={showPHPPanel}
+        onclick={togglePHPPanel}
+      >
+        <Icon name="sliders" size={13} />
+        <span>PHP ini</span>
+      </button>
+      {#if allInstalledRunning && runningCount > 0}
+        <button
+          class="btn btn-sm btn-primary"
+          type="button"
+          disabled={busy !== ''}
+          onclick={() => (confirmStopAll = true)}
+        >
+          <Icon name="stop" size={12} />
+          <span>Stop all</span>
+        </button>
+      {:else}
+        <button
+          class="btn btn-sm btn-primary"
+          type="button"
+          disabled={busy !== '' || installedServices.length === 0 || allInstalledRunning}
+          onclick={() =>
+            act('start-all', async () => {
+              const next = await servicesApi.startAllServices();
               onUpdate(next);
               return next;
-            },
-            { refreshPorts: true },
-          )}
-      >
-        Add Apache
-      </button>
-    {/if}
-    <button
-      class="btn"
-      type="button"
-      disabled={busy !== ''}
-      onclick={() =>
-        act(
-          'reload',
-          async () => {
-            const next = await servicesApi.reloadManifests();
+            })}
+        >
+          <Icon name="play" size={12} />
+          <span>Start all</span>
+        </button>
+      {/if}
+      <UiDropdownMenu
+        triggerClass="btn-icon"
+        triggerIcon="more-horizontal"
+        triggerIconSize={15}
+        align="end"
+        ariaLabel="More service actions"
+        items={moreMenuItems}
+      />
+    {/snippet}
+  </UiToolbar>
+
+  <div class="wb-body">
+    <div class="svc-filter-bar">
+      <div class="search-wrap">
+        <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
+        <input
+          class="ui-input svc-search"
+          type="search"
+          aria-label="Filter services"
+          placeholder="Filter services…"
+          bind:value={svcQuery}
+        />
+      </div>
+      {#if svcQuery}
+        <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => (svcQuery = '')}>
+          <Icon name="close" size={12} />
+        </button>
+      {/if}
+      <span class="mono muted filter-count">{filteredServices.length} / {services.length}</span>
+    </div>
+
+    <div class="svc-scroll">
+      <ServiceTable
+        services={filteredServices}
+        {portOwners}
+        {portEditId}
+        {portEditVal}
+        {busy}
+        loading={initialLoading || (busy === 'scan' && services.length === 0)}
+        {badgeClass}
+        onOpenPortEdit={(svc) => {
+          portEditId = svc.id;
+          portEditVal = String(svc.activePort || svc.ports[0] || '');
+        }}
+        onClosePortEdit={() => (portEditId = '')}
+        onPortValChange={(v) => (portEditVal = v)}
+        onSavePort={savePort}
+        onAssignFreePort={assignFreePort}
+        onRequestKill={(svcName, owner) => (killTarget = { svcName, owner })}
+        onSetBinary={(id, binaryPath) =>
+          act(`bin-${id}`, async () => {
+            const next = await servicesApi.setServiceBinary(id, binaryPath);
             onUpdate(next);
-            onLog('services', 'ok', `Reloaded ${next.length} service manifests`);
             return next;
-          },
-          { refreshPorts: true },
-        )}
-    >
-      {busy === 'reload' ? 'Reloading…' : 'Reload manifests'}
-    </button>
-    <button class="btn" type="button" disabled={busy !== ''} onclick={scanInstalled}>
-      {busy === 'scan' ? 'Scanning…' : 'Scan installed'}
-    </button>
-    <button
-      class="btn"
-      type="button"
-      disabled={busy !== '' || runningCount === 0}
-      onclick={() => (confirmStopAll = true)}
-    >
-      Stop all
-    </button>
-    <button
-      class="btn btn-primary"
-      type="button"
-      disabled={busy !== '' || installedServices.length === 0 || allInstalledRunning}
-      onclick={() =>
-        act('start-all', async () => {
-          const next = await servicesApi.startAllServices();
-          onUpdate(next);
-          return next;
-        })}
-    >
-      Start all
-    </button>
-  </div>
-</div>
+          })}
+        onStart={(id) =>
+          act(`start-${id}`, async () => {
+            const next = await servicesApi.startService(id);
+            applySingleService(next);
+            return next;
+          })}
+        onStop={(id) => act(`stop-${id}`, () => servicesApi.stopService(id), { refreshServices: true })}
+        onRestart={(id) =>
+          act(`restart-${id}`, async () => {
+            const next = await servicesApi.restartService(id);
+            applySingleService(next);
+            return next;
+          })}
+        onOpenInstall={openInstall}
+        {onOpenMailpit}
+        onScan={scanInstalled}
+        {onLog}
+      />
 
-<div class="summary-strip">
-  <div class="metric">
-    <div class="metric-label">Running</div>
-    <div class="metric-val">{runningCount} / {services.length}</div>
-    <div class="metric-note {conflictCount > 0 ? 'err' : 'ok'}">
-      {conflictCount > 0
-        ? `${conflictCount} port conflict${conflictCount === 1 ? '' : 's'}`
-        : 'All checked ports clear'}
+      {#if showPHPPanel}
+        <PhpIniPanel
+          {phpVersions}
+          {selectedPHPDir}
+          {iniState}
+          {iniLoading}
+          {iniError}
+          {iniDirtyCount}
+          {extDraft}
+          {dirDraft}
+          {busy}
+          onSelectDir={requestSelectPHPDir}
+          onSwitchActive={switchGlobalPHP}
+          onSaveIni={() => saveIni(false)}
+          onSaveAndRestart={() => saveIni(true)}
+          onExtChange={(name, val) => (extDraft = { ...extDraft, [name]: val })}
+          onDirChange={(key, val) => (dirDraft = { ...dirDraft, [key]: val })}
+        />
+      {/if}
     </div>
   </div>
-  <div class="metric">
-    <div class="metric-label">Detected binaries</div>
-    <div class="metric-val">{detectedCount}</div>
-    <div class="metric-note">Managed, Laragon, XAMPP, PATH</div>
-  </div>
-  <div class="metric">
-    <div class="metric-label">PHP versions</div>
-    <div class="metric-val">{phpVersions.length}</div>
-    <div class="metric-note">
-      {activePhp
-        ? `Active ${activePhp}`
-        : phpVersions.length > 0
-          ? `Latest ${phpVersions[0].version}`
-          : 'Scan or install PHP'}
-    </div>
-  </div>
-  <button
-    class="metric metric-btn"
-    type="button"
-    title="Open Mailpit inbox viewer"
-    aria-label="Mailpit: {mailpitUnread} unread. Open inbox."
-    onclick={onOpenMailpit}
-  >
-    <div class="metric-label">Mailpit unread</div>
-    <div class="metric-val">{mailpitUnread}</div>
-    <div class="metric-note {mailpitUnread > 0 ? 'warn' : 'ok'}">Open inbox</div>
-  </button>
 </div>
-
-<div class="svc-filter-bar">
-  <input
-    type="search"
-    aria-label="Filter services"
-    placeholder="Filter services by name, id, category, or status…"
-    bind:value={svcQuery}
-  />
-  {#if svcQuery}
-    <button class="btn btn-sm" type="button" onclick={() => (svcQuery = '')}>Clear</button>
-  {/if}
-  <span class="mono muted">{filteredServices.length} / {services.length}</span>
-</div>
-
-<ServiceTable
-  services={filteredServices}
-  {portOwners}
-  {portEditId}
-  {portEditVal}
-  {busy}
-  loading={initialLoading || (busy === 'scan' && services.length === 0)}
-  {badgeClass}
-  onOpenPortEdit={(svc) => {
-    portEditId = svc.id;
-    portEditVal = String(svc.activePort || svc.ports[0] || '');
-  }}
-  onClosePortEdit={() => (portEditId = '')}
-  onPortValChange={(v) => (portEditVal = v)}
-  onSavePort={savePort}
-  onAssignFreePort={assignFreePort}
-  onRequestKill={(svcName, owner) => (killTarget = { svcName, owner })}
-  onSetBinary={(id, binaryPath) =>
-    act(`bin-${id}`, async () => {
-      const next = await servicesApi.setServiceBinary(id, binaryPath);
-      onUpdate(next);
-      return next;
-    })}
-  onStart={(id) =>
-    act(`start-${id}`, async () => {
-      const next = await servicesApi.startService(id);
-      applySingleService(next);
-      return next;
-    })}
-  onStop={(id) => act(`stop-${id}`, () => servicesApi.stopService(id), { refreshServices: true })}
-  onRestart={(id) =>
-    act(`restart-${id}`, async () => {
-      const next = await servicesApi.restartService(id);
-      applySingleService(next);
-      return next;
-    })}
-  onOpenInstall={openInstall}
-  {onOpenMailpit}
-  onScan={scanInstalled}
-  {onLog}
-/>
-
-{#if showPHPPanel}
-  <PhpIniPanel
-    {phpVersions}
-    {selectedPHPDir}
-    {iniState}
-    {iniLoading}
-    {iniError}
-    {iniDirtyCount}
-    {extDraft}
-    {dirDraft}
-    {busy}
-    onSelectDir={requestSelectPHPDir}
-    onSwitchActive={switchGlobalPHP}
-    onSaveIni={() => saveIni(false)}
-    onSaveAndRestart={() => saveIni(true)}
-    onExtChange={(name, val) => (extDraft = { ...extDraft, [name]: val })}
-    onDirChange={(key, val) => (dirDraft = { ...dirDraft, [key]: val })}
-  />
-{/if}
 
 <ConfirmModal
   open={confirmStopAll}
@@ -703,32 +751,77 @@
 />
 
 <style>
-  .metric-btn {
-    text-align: left;
-    width: 100%;
-    cursor: pointer;
-    border-right: none;
+  .meta-item {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.8571rem;
+    color: var(--text-2);
+    white-space: nowrap;
   }
-  .metric-btn:hover {
-    background: var(--surface-hover);
+  .meta-sep {
+    color: var(--border-strong);
+    flex: none;
   }
-  .metric-note.err {
-    color: var(--red);
+  .meta-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 6px;
+    margin: -2px -4px;
+    border-radius: var(--radius-sm);
+    font-size: 0.8571rem;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .meta-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .php-open {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
   }
   .svc-filter-bar {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex: none;
   }
-  .svc-filter-bar input {
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
     flex: 1;
-    max-width: 360px;
+    max-width: 340px;
+    min-width: 0;
+  }
+  .search-ico {
+    position: absolute;
+    left: 9px;
+    color: var(--muted);
+    display: inline-flex;
+    pointer-events: none;
+  }
+  .svc-search {
+    width: 100%;
     height: var(--input-h-sm);
-    padding: 0 10px;
+    padding: 0 10px 0 28px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
+    font-size: 0.8571rem;
+  }
+  .filter-count {
+    margin-left: auto;
+    font-size: 0.8571rem;
+    flex: none;
+  }
+  .svc-scroll {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
   }
 </style>

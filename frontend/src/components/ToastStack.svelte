@@ -43,7 +43,7 @@
             aria-label="Copy notification message"
             onclick={() => copyItem(item)}
           >
-            <Icon name="doc" size={12} />
+            <Icon name={copiedId === item.id ? 'check' : 'copy'} size={12} />
           </button>
         {/if}
         <button
@@ -103,7 +103,7 @@
     width: 8px;
     height: 8px;
     margin-top: 5px;
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     flex: none;
     background: var(--accent);
   }

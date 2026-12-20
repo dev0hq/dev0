@@ -2,7 +2,20 @@
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import { httpApi } from '../modules/http/api';
-  import { UiDialog } from '../components/ui';
+  import {
+    UiButton,
+    UiDialog,
+    UiDropdownMenu,
+    UiEmptyState,
+    UiFormField,
+    UiSelect,
+    UiSplitPane,
+    UiTabs,
+    UiToolbar,
+    type UiMenuItem,
+    type UiSelectItem,
+    type UiTabItem,
+  } from '../components/ui';
   import { copyText } from '../lib/ui';
   import type { HTTPResponseSpec, Site, WebhookEvent } from '../lib/types';
 
@@ -25,7 +38,26 @@
   const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
   const BLOCKED_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+  const METHOD_OPTIONS: UiSelectItem[] = [
+    { value: 'GET', label: 'GET' },
+    { value: 'POST', label: 'POST' },
+    { value: 'PUT', label: 'PUT' },
+    { value: 'PATCH', label: 'PATCH' },
+    { value: 'DELETE', label: 'DELETE' },
+    { value: 'HEAD', label: 'HEAD' },
+    { value: 'OPTIONS', label: 'OPTIONS' },
+  ];
+
+  const AUTH_OPTIONS: UiSelectItem[] = [
+    { value: 'none', label: 'No Auth' },
+    { value: 'bearer', label: 'Bearer Token' },
+    { value: 'basic', label: 'Basic Auth' },
+    { value: 'api-key', label: 'API Key' },
+  ];
+
   let { sites, prefill = null, onLog }: Props = $props();
+  let activeMode = $state<'client' | 'webhooks'>('client');
+  let reqTab = $state<'body' | 'headers' | 'auth'>('headers');
   let method = $state('GET');
   let url = $state('http://127.0.0.1:8025/api/v1/messages');
   let headersText = $state('Accept: application/json');
@@ -132,8 +164,68 @@
   const respHeadersList = $derived(headerEntries(resp?.headers));
   const whHeadersList = $derived(headerEntries(whSelected?.headers));
   const replayHeadersList = $derived(headerEntries(replayResp?.headers));
+  const reqHeaderCount = $derived(Object.keys(parseHeaders(headersText)).length);
   const respActiveBody = $derived(respFormatted || resp?.body || '');
   const whActiveBody = $derived(whFormatted || whSelected?.body || '');
+
+  const modeTabs = $derived<UiTabItem[]>([
+    { id: 'client', label: 'HTTP Client', icon: 'send' },
+    { id: 'webhooks', label: 'Webhook Catcher', icon: 'zap', count: whEvents.length || undefined },
+  ]);
+
+  const reqTabs = $derived<UiTabItem[]>([
+    { id: 'headers', label: 'Headers', count: reqHeaderCount || undefined },
+    { id: 'body', label: 'Body', disabled: method === 'GET' || method === 'HEAD' },
+    { id: 'auth', label: 'Auth', count: authType !== 'none' ? authType : undefined },
+  ]);
+
+  const respTabs = $derived<UiTabItem[]>([
+    { id: 'body', label: 'Body' },
+    { id: 'headers', label: 'Headers', count: respHeadersList.length },
+  ]);
+
+  const whTabs = $derived<UiTabItem[]>([
+    { id: 'body', label: 'Body' },
+    { id: 'headers', label: 'Headers', count: whHeadersList.length },
+  ]);
+
+  const replayTabs = $derived<UiTabItem[]>([
+    { id: 'body', label: 'Body' },
+    { id: 'headers', label: 'Headers', count: replayHeadersList.length },
+  ]);
+
+  const siteOriginItems = $derived<UiSelectItem[]>(
+    sites.map((s) => ({ value: `${s.tlsEnabled ? 'https' : 'http'}://${s.domain}`, label: s.domain })),
+  );
+
+  const whMenuItems = $derived.by<UiMenuItem[]>(() => {
+    const items: UiMenuItem[] = [];
+    if (whRunning) {
+      items.push({
+        id: 'copy-url',
+        label: 'Copy listener URL',
+        icon: 'copy',
+        onSelect: () => void safeCopy(`http://127.0.0.1:${whPort}/`, 'Copied listener URL'),
+      });
+      items.push({ kind: 'separator', id: 'sep-wh' });
+    }
+    items.push({
+      id: 'clear-wh',
+      label: 'Clear webhooks',
+      icon: 'trash',
+      danger: true,
+      disabled: whBusy || whEvents.length === 0,
+      onSelect: () => (clearConfirmOpen = true),
+    });
+    return items;
+  });
+
+  function handleMethodChange(next: string) {
+    method = next;
+    if ((next === 'GET' || next === 'HEAD') && reqTab === 'body') {
+      reqTab = 'headers';
+    }
+  }
 
   const respTruncated = $derived(respActiveBody.length > BODY_PREVIEW_LIMIT);
   const respPreview = $derived.by(() => {
@@ -226,7 +318,14 @@
       } else if (prefill.headers && typeof prefill.headers === 'object') {
         headersText = headersToText(prefill.headers);
       }
-      if (typeof prefill.body === 'string') reqBody = prefill.body;
+      if (typeof prefill.body === 'string') {
+        reqBody = prefill.body;
+        if (prefill.body && method !== 'GET' && method !== 'HEAD') reqTab = 'body';
+      }
+      if ((method === 'GET' || method === 'HEAD') && reqTab === 'body') {
+        reqTab = 'headers';
+      }
+      activeMode = 'client';
       errMsg = '';
     }
   });
@@ -658,62 +757,96 @@
   });
 </script>
 
-<div class="page-head">
-  <div>
-    <h1>HTTP & Webhooks</h1>
-    <p class="page-sub">
-      Lightweight local API tester (trusts local .test certs) and loopback webhook catcher/replayer.
-    </p>
-  </div>
-  <div class="actions">
-    <button class="btn btn-sm" type="button" onclick={copyAsCurl}>Copy as cURL</button>
-    <button
-      class="btn btn-sm"
-      type="button"
-      onclick={() => {
-        pasteCurlErr = '';
-        pasteCurlOpen = true;
-      }}
-    >
-      Paste cURL
-    </button>
-  </div>
-</div>
-
-<div class="split-2">
-  <section class="panel">
-    <div class="panel-head">
-      <span>HTTP Client</span>
-      {#if sites.length > 0}
-        <select
-          class="site-pick"
-          aria-label="Fill site URL"
-          value=""
-          onchange={(e) => {
-            const el = e.currentTarget as HTMLSelectElement;
-            applySiteOrigin(el.value);
-            el.value = '';
+<div class="workbench">
+  <UiToolbar title="HTTP">
+    {#snippet center()}
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="HTTP workspace mode"
+        items={modeTabs}
+        value={activeMode}
+        onValueChange={(v) => (activeMode = v as 'client' | 'webhooks')}
+      />
+    {/snippet}
+    {#snippet actions()}
+      {#if activeMode === 'client'}
+        {#if sites.length > 0}
+          <UiSelect
+            compact
+            ariaLabel="Fill site URL"
+            placeholder="Site origin…"
+            items={siteOriginItems}
+            value=""
+            onValueChange={applySiteOrigin}
+            className="site-origin-select"
+          />
+        {/if}
+        <UiButton size="sm" variant="ghost" icon="copy" onclick={copyAsCurl}>Copy cURL</UiButton>
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="upload"
+          onclick={() => {
+            pasteCurlErr = '';
+            pasteCurlOpen = true;
           }}
         >
-          <option value="">Fill site origin…</option>
-          {#each sites as s (s.domain)}
-            <option value={`${s.tlsEnabled ? 'https' : 'http'}://${s.domain}`}>{s.domain}</option>
-          {/each}
-        </select>
-      {/if}
-    </div>
-    <div class="panel-body stack">
-      <div class="req-bar">
-        <select aria-label="HTTP method" bind:value={method}>
-          <option>GET</option>
-          <option>POST</option>
-          <option>PUT</option>
-          <option>PATCH</option>
-          <option>DELETE</option>
-          <option>HEAD</option>
-          <option>OPTIONS</option>
-        </select>
+          Paste cURL
+        </UiButton>
+      {:else}
         <input
+          class="ui-input mono port-in"
+          type="number"
+          min="1"
+          max="65535"
+          aria-label="Webhook listener port"
+          bind:value={whPort}
+          disabled={whRunning || whBusy}
+        />
+        <UiButton
+          size="sm"
+          variant={whRunning ? 'default' : 'primary'}
+          icon={whRunning ? 'stop' : 'play'}
+          disabled={whBusy}
+          onclick={toggleWH}
+        >
+          {whRunning ? 'Stop' : 'Listen'}
+        </UiButton>
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="refresh"
+          disabled={whBusy}
+          title="Refresh webhooks"
+          ariaLabel="Refresh webhooks"
+          onclick={() => refreshWH(false)}
+        />
+        <UiDropdownMenu
+          triggerClass="btn-icon sm"
+          triggerIcon="more-horizontal"
+          triggerIconSize={14}
+          align="end"
+          ariaLabel="Webhook actions"
+          items={whMenuItems}
+        />
+      {/if}
+    {/snippet}
+  </UiToolbar>
+
+  <div class="wb-body">
+    {#if activeMode === 'client'}
+      <div class="http-req-bar">
+        <UiSelect
+          mono
+          ariaLabel="HTTP method"
+          items={METHOD_OPTIONS}
+          value={method}
+          onValueChange={handleMethodChange}
+          className="http-method-select method-{method.toLowerCase()}"
+        />
+        <input
+          class="ui-input mono flex-1"
           type="text"
           aria-label="Request URL"
           placeholder="https://myapp.test/api/health"
@@ -725,389 +858,456 @@
             }
           }}
         />
-        <button class="btn btn-primary" type="button" disabled={sending} onclick={sendReq}>
-          {sending ? 'Sending…' : 'Send'}
-        </button>
         {#if sending}
-          <button class="btn" type="button" onclick={() => void cancelReq()}>Cancel</button>
-        {/if}
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <select
-          aria-label="Auth type"
-          bind:value={authType}
-          style="height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-        >
-          <option value="none">No Auth</option>
-          <option value="bearer">Bearer Token</option>
-          <option value="basic">Basic Auth</option>
-          <option value="api-key">API Key</option>
-        </select>
-        {#if authType === 'basic'}
-          <input
-            type="text"
-            aria-label="Auth username"
-            placeholder="Username"
-            bind:value={authUser}
-            style="width:120px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-          />
-        {/if}
-        {#if authType === 'api-key'}
-          <input
-            type="text"
-            aria-label="API key header name"
-            placeholder="Header (X-Api-Key)"
-            bind:value={authHeader}
-            style="width:130px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-          />
-        {/if}
-        {#if authType !== 'none'}
-          <input
-            type="password"
-            aria-label={authType === 'bearer' ? 'Bearer token' : 'Auth secret or password'}
-            placeholder={authType === 'bearer' ? 'Bearer token' : 'Secret / password'}
-            bind:value={authToken}
-            style="flex:1;min-width:140px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-          />
-        {/if}
-        <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.8571rem;margin-left:auto;">
-          <span class="muted">Timeout (s)</span>
-          <input
-            type="number"
-            min="1"
-            max="300"
-            bind:value={timeoutSec}
-            style="width:62px;height:var(--input-h-sm);padding:0 6px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-          />
-        </label>
-      </div>
-      <label class="field">
-        <span class="mono muted">Headers (Key: Value per line · Ctrl+Enter to send)</span>
-        <textarea class="small-ta" bind:value={headersText} onkeydown={handleSendShortcut}></textarea>
-      </label>
-      {#if method !== 'GET' && method !== 'HEAD'}
-        <div class="field">
-          <div class="field-head">
-            <label for="http-req-body" class="mono muted">Body</label>
-            <div class="inline">
-              {#if suggestJsonContentType}
-                <button class="btn btn-sm" type="button" onclick={addJsonContentType}>
-                  + Content-Type: application/json
-                </button>
-              {/if}
-              <button class="btn btn-sm" type="button" onclick={() => formatReqBody('pretty')}>Pretty</button>
-              <button class="btn btn-sm" type="button" onclick={() => formatReqBody('minify')}>Minify</button>
-            </div>
-          </div>
-          <textarea id="http-req-body" class="small-ta" bind:value={reqBody} onkeydown={handleSendShortcut}></textarea>
-          {#if jsonHintErr}<div class="err-inline">{jsonHintErr}</div>{/if}
-        </div>
-      {/if}
-      {#if errMsg}<div class="err" role="alert">{errMsg}</div>{/if}
-      {#if resp}
-        <div class="resp-head">
-          <span class="badge {statusTone(resp.status)}">{formatStatusLabel(resp)}</span>
-          <span class="mono muted" style="white-space:nowrap;">{resp.durationMs} ms · {formatBytes(resp.body)}</span>
-          <div class="actions" style="margin-left:auto;">
-            {#if respTab === 'body'}
-              <button class="btn btn-sm" type="button" onclick={() => formatRespBody('pretty')}>Pretty</button>
-              <button class="btn btn-sm" type="button" onclick={() => formatRespBody('minify')}>Minify</button>
-              {#if respTruncated}
-                <button class="btn btn-sm" type="button" onclick={() => (respShowFull = !respShowFull)}>
-                  {respShowFull ? 'Preview' : 'Full'}
-                </button>
-              {/if}
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => resp && safeCopy(respActiveBody, 'Copied response body')}
-              >
-                Copy body
-              </button>
-            {:else}
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => resp && safeCopy(headersToText(resp.headers), 'Copied response headers')}
-              >
-                Copy headers
-              </button>
-            {/if}
-          </div>
-        </div>
-        <div class="tabs" role="tablist" aria-label="Response view">
-          <button
-            class="btn btn-sm"
-            class:btn-primary={respTab === 'body'}
-            role="tab"
-            type="button"
-            aria-selected={respTab === 'body'}
-            onclick={() => (respTab = 'body')}
-          >
-            Body
-          </button>
-          <button
-            class="btn btn-sm"
-            class:btn-primary={respTab === 'headers'}
-            role="tab"
-            type="button"
-            aria-selected={respTab === 'headers'}
-            onclick={() => (respTab = 'headers')}
-          >
-            Headers ({respHeadersList.length})
-          </button>
-        </div>
-        {#if respTab === 'body'}
-          <pre class="resp-body">{respPreview}</pre>
+          <UiButton onclick={() => void cancelReq()}>Cancel</UiButton>
         {:else}
-          <div class="hdr-table">
-            {#if respHeadersList.length === 0}
-              <div class="muted" style="font-size:0.8571rem;">No response headers.</div>
-            {:else}
-              {#each respHeadersList as [k, v] (k)}
-                <div class="hdr-row mono">
-                  <span class="hdr-key">{k}</span>
-                  <span class="hdr-val">{v}</span>
-                </div>
-              {/each}
-            {/if}
-          </div>
+          <UiButton variant="primary" icon="send" onclick={sendReq}>Send</UiButton>
         {/if}
-      {/if}
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <span>Webhook Catcher</span>
-      <div class="actions">
-        <input
-          class="port-in"
-          type="number"
-          min="1"
-          max="65535"
-          aria-label="Webhook listener port"
-          bind:value={whPort}
-          disabled={whRunning || whBusy}
-        />
-        <button class="btn btn-sm" class:btn-primary={!whRunning} type="button" disabled={whBusy} onclick={toggleWH}>
-          {whRunning ? 'Stop' : 'Listen'}
-        </button>
-        <button class="btn btn-sm" type="button" disabled={whBusy} onclick={() => refreshWH(false)}>Refresh</button>
-        <button
-          class="btn btn-sm btn-danger"
-          type="button"
-          disabled={whBusy || whEvents.length === 0}
-          onclick={() => (clearConfirmOpen = true)}
-        >
-          Clear
-        </button>
       </div>
-    </div>
-    <div class="panel-body stack">
-      <div class="listen-row">
-        <span class="mono muted" style="font-size:0.8571rem;overflow-wrap:anywhere;">
-          {whRunning
-            ? `Listening at http://127.0.0.1:${whPort}/`
-            : 'Start listening to capture inbound POST/GET callbacks.'}
-        </span>
-        {#if whRunning}
-          <button
-            class="btn btn-sm"
-            type="button"
+
+      {#if errMsg}
+        <div class="inline-banner err" role="alert">
+          <span class="err-text">{errMsg}</span>
+          <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
+        </div>
+      {/if}
+
+      <UiSplitPane
+        storageKey="httpSplit"
+        defaultSize={420}
+        minFirst={260}
+        maxFirst={760}
+        minSecond={260}
+        ariaLabel="Resize request and response panes"
+      >
+        {#snippet first()}
+          <section class="wb-pane http-pane">
+            <div class="wb-pane-head tabs-head">
+              <UiTabs
+                variant="underline"
+                size="sm"
+                ariaLabel="Request sections"
+                items={reqTabs}
+                value={reqTab}
+                onValueChange={(v) => (reqTab = v as 'body' | 'headers' | 'auth')}
+              />
+              <div class="row-gap-sm">
+                {#if reqTab === 'body' && method !== 'GET' && method !== 'HEAD'}
+                  {#if suggestJsonContentType}
+                    <UiButton size="sm" variant="ghost" onclick={addJsonContentType}>+ JSON CT</UiButton>
+                  {/if}
+                  <UiButton size="sm" variant="ghost" onclick={() => formatReqBody('pretty')}>Pretty</UiButton>
+                  <UiButton size="sm" variant="ghost" onclick={() => formatReqBody('minify')}>Minify</UiButton>
+                {:else if reqTab === 'headers'}
+                  <span class="mono muted head-hint">Ctrl+Enter</span>
+                {/if}
+              </div>
+            </div>
+
+            {#if reqTab === 'headers'}
+              <textarea
+                class="http-editor"
+                aria-label="Request headers"
+                placeholder="Key: Value per line"
+                bind:value={headersText}
+                onkeydown={handleSendShortcut}></textarea>
+            {:else if reqTab === 'body'}
+              <textarea
+                id="http-req-body"
+                class="http-editor"
+                aria-label="Request body"
+                placeholder="Request payload (Ctrl+Enter to send)"
+                bind:value={reqBody}
+                onkeydown={handleSendShortcut}></textarea>
+              {#if jsonHintErr}
+                <div class="inline-banner err">{jsonHintErr}</div>
+              {/if}
+            {:else}
+              <div class="wb-pane-body stack">
+                <div class="form-grid-2">
+                  <UiFormField label="Auth type" forId="http-auth-type">
+                    <UiSelect
+                      id="http-auth-type"
+                      fullWidth
+                      ariaLabel="Auth type"
+                      items={AUTH_OPTIONS}
+                      value={authType}
+                      onValueChange={(v) => (authType = v as 'none' | 'bearer' | 'basic' | 'api-key')}
+                    />
+                  </UiFormField>
+                  <UiFormField label="Timeout (seconds)" forId="http-timeout">
+                    <input
+                      id="http-timeout"
+                      class="ui-input mono"
+                      type="number"
+                      min="1"
+                      max="300"
+                      bind:value={timeoutSec}
+                    />
+                  </UiFormField>
+                  {#if authType === 'basic'}
+                    <UiFormField label="Username" forId="http-auth-user">
+                      <input id="http-auth-user" class="ui-input" placeholder="Username" bind:value={authUser} />
+                    </UiFormField>
+                  {/if}
+                  {#if authType === 'api-key'}
+                    <UiFormField label="Header name" forId="http-auth-hdr">
+                      <input id="http-auth-hdr" class="ui-input mono" placeholder="X-Api-Key" bind:value={authHeader} />
+                    </UiFormField>
+                  {/if}
+                  {#if authType !== 'none'}
+                    <div class="span-2">
+                      <UiFormField
+                        label={authType === 'bearer' ? 'Bearer token' : 'Secret / password'}
+                        forId="http-auth-secret"
+                      >
+                        <input
+                          id="http-auth-secret"
+                          class="ui-input mono"
+                          type="password"
+                          placeholder={authType === 'bearer' ? 'Bearer token' : 'Secret / password'}
+                          bind:value={authToken}
+                        />
+                      </UiFormField>
+                    </div>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          </section>
+        {/snippet}
+
+        {#snippet second()}
+          <section class="wb-pane http-pane">
+            {#if !resp}
+              <UiEmptyState
+                centered
+                icon="send"
+                title="No response yet"
+                description="Send a request to inspect status, timing, headers, and body."
+              />
+            {:else}
+              <div class="wb-pane-head tabs-head">
+                <div class="row-gap min-w-0">
+                  <UiTabs
+                    variant="underline"
+                    size="sm"
+                    ariaLabel="Response view"
+                    items={respTabs}
+                    value={respTab}
+                    onValueChange={(v) => (respTab = v as 'body' | 'headers')}
+                  />
+                  <span class="mono status-label tone-{statusTone(resp.status)}">{formatStatusLabel(resp)}</span>
+                  <span class="mono muted resp-meta">{resp.durationMs} ms · {formatBytes(resp.body)}</span>
+                </div>
+                <div class="row-gap-sm">
+                  {#if respTab === 'body'}
+                    <UiButton size="sm" variant="ghost" onclick={() => formatRespBody('pretty')}>Pretty</UiButton>
+                    <UiButton size="sm" variant="ghost" onclick={() => formatRespBody('minify')}>Minify</UiButton>
+                    {#if respTruncated}
+                      <UiButton size="sm" variant="ghost" onclick={() => (respShowFull = !respShowFull)}>
+                        {respShowFull ? 'Preview' : 'Full'}
+                      </UiButton>
+                    {/if}
+                    <UiButton
+                      variant="icon"
+                      size="sm"
+                      icon="copy"
+                      title="Copy body"
+                      ariaLabel="Copy response body"
+                      onclick={() => resp && safeCopy(respActiveBody, 'Copied response body')}
+                    />
+                  {:else}
+                    <UiButton
+                      variant="icon"
+                      size="sm"
+                      icon="copy"
+                      title="Copy headers"
+                      ariaLabel="Copy response headers"
+                      onclick={() => resp && safeCopy(headersToText(resp.headers), 'Copied response headers')}
+                    />
+                  {/if}
+                </div>
+              </div>
+
+              {#if respTab === 'body'}
+                <pre class="http-viewer">{respPreview}</pre>
+              {:else}
+                <div class="http-hdr-scroll">
+                  {#if respHeadersList.length === 0}
+                    <div class="empty-note muted">No response headers.</div>
+                  {:else}
+                    {#each respHeadersList as [k, v] (k)}
+                      <div class="kv-row mono hdr-line">
+                        <span class="hdr-key">{k}</span>
+                        <span class="hdr-val">{v}</span>
+                      </div>
+                    {/each}
+                  {/if}
+                </div>
+              {/if}
+            {/if}
+          </section>
+        {/snippet}
+      </UiSplitPane>
+    {:else}
+      {#if whRunning}
+        <div class="inline-banner ok">
+          <span class="mono truncate">Listening at http://127.0.0.1:{whPort}/</span>
+          <UiButton
+            size="sm"
+            icon="copy"
             onclick={() => safeCopy(`http://127.0.0.1:${whPort}/`, 'Copied listener URL')}
           >
-            Copy listener URL
-          </button>
-        {/if}
-      </div>
-
-      {#if whErr}<div class="err">{whErr}</div>{/if}
-
-      {#if whEvents.length === 0}
-        <div class="empty-state" style="padding:12px 0;">
-          <p>{whRunning ? 'Waiting for inbound webhooks…' : 'No webhooks received yet.'}</p>
-          {#if !whRunning}
-            <button class="btn btn-sm btn-primary" type="button" disabled={whBusy} onclick={toggleWH}>
-              Start listening
-            </button>
-          {/if}
-        </div>
-      {:else}
-        <div class="wh-list">
-          {#each whEvents as ev (ev.id)}
-            <button class="wh-row" class:sel={whSelected?.id === ev.id} type="button" onclick={() => selectWebhook(ev)}>
-              <span class="badge {methodBadgeTone(ev.method)}">{ev.method}</span>
-              <span class="mono wh-path" title={ev.path}>{ev.path}</span>
-              <span class="mono muted wh-time">{ev.time}</span>
-            </button>
-          {/each}
+            Copy URL
+          </UiButton>
         </div>
       {/if}
 
-      {#if whSelected}
-        <div class="tabs" role="tablist" aria-label="Webhook payload view">
-          <button
-            class="btn btn-sm"
-            class:btn-primary={whTab === 'body'}
-            role="tab"
-            type="button"
-            aria-selected={whTab === 'body'}
-            onclick={() => (whTab = 'body')}
-          >
-            Body
-          </button>
-          <button
-            class="btn btn-sm"
-            class:btn-primary={whTab === 'headers'}
-            role="tab"
-            type="button"
-            aria-selected={whTab === 'headers'}
-            onclick={() => (whTab = 'headers')}
-          >
-            Headers ({whHeadersList.length})
-          </button>
-          <div class="actions" style="margin-left:auto;">
-            {#if whTab === 'body'}
-              <button class="btn btn-sm" type="button" onclick={() => formatWhBody('pretty')}>Pretty</button>
-              <button class="btn btn-sm" type="button" onclick={() => formatWhBody('minify')}>Minify</button>
-              {#if whTruncated}
-                <button class="btn btn-sm" type="button" onclick={() => (whShowFullBody = !whShowFullBody)}>
-                  {whShowFullBody ? 'Preview' : 'Full'}
-                </button>
-              {/if}
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => whSelected && safeCopy(whActiveBody, 'Copied webhook body')}
-              >
-                Copy
-              </button>
-            {:else}
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => whSelected && safeCopy(headersToText(whSelected.headers), 'Copied webhook headers')}
-              >
-                Copy headers
-              </button>
-            {/if}
-          </div>
+      {#if whErr}
+        <div class="inline-banner err" role="alert">
+          <span class="err-text">{whErr}</span>
+          <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (whErr = '')} />
         </div>
-        {#if whTab === 'body'}
-          <pre class="resp-body">{whPreview}</pre>
-        {:else}
-          <div class="hdr-table">
-            {#if whHeadersList.length === 0}
-              <div class="muted" style="font-size:0.8571rem;">No captured headers.</div>
-            {:else}
-              {#each whHeadersList as [k, v] (k)}
-                <div class="hdr-row mono">
-                  <span class="hdr-key">{k}</span>
-                  <span class="hdr-val">{v}</span>
-                </div>
-              {/each}
-            {/if}
-          </div>
-        {/if}
+      {/if}
 
-        <div class="req-bar">
-          <input
-            type="text"
-            aria-label="Replay target URL"
-            placeholder="Replay target URL"
-            value={replayURL}
-            oninput={(e) => {
-              replayTouched = true;
-              replayURL = (e.currentTarget as HTMLInputElement).value;
-            }}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' && !replaying) {
-                e.preventDefault();
-                requestReplay();
-              }
-            }}
-          />
-          <button class="btn btn-sm btn-primary" type="button" disabled={replaying} onclick={requestReplay}>
-            {replaying ? 'Replaying…' : 'Replay'}
-          </button>
-        </div>
-        {#if replayErr}<div class="err">{replayErr}</div>{/if}
-        {#if replayResp}
-          <div class="replay-box">
-            <div class="resp-head">
-              <span class="badge {statusTone(replayResp.status)}">
-                Replay: {formatStatusLabel(replayResp)}
-              </span>
-              <span class="mono muted" style="white-space:nowrap;">
-                {replayResp.durationMs} ms · {formatBytes(replayResp.body)}
-              </span>
-              <div class="tabs" style="margin-left:auto;">
-                <button
-                  class="btn btn-sm"
-                  class:btn-primary={replayTab === 'body'}
-                  type="button"
-                  onclick={() => (replayTab = 'body')}
-                >
-                  Body
-                </button>
-                <button
-                  class="btn btn-sm"
-                  class:btn-primary={replayTab === 'headers'}
-                  type="button"
-                  onclick={() => (replayTab = 'headers')}
-                >
-                  Headers ({replayHeadersList.length})
-                </button>
-              </div>
+      <UiSplitPane
+        storageKey="httpWhSplit"
+        defaultSize={300}
+        minFirst={210}
+        maxFirst={460}
+        minSecond={300}
+        ariaLabel="Resize webhook events sidebar"
+      >
+        {#snippet first()}
+          <aside class="wb-sidebar http-pane">
+            <div class="wb-sidebar-head">
+              <span class="sidebar-title">Captured</span>
+              <span class="mono muted sidebar-count">{whEvents.length}</span>
             </div>
-            {#if replayTab === 'body'}
-              <pre class="resp-body replay-body">{replayResp.body || '(empty body)'}</pre>
-            {:else}
-              <div class="hdr-table">
-                {#each replayHeadersList as [k, v] (k)}
-                  <div class="hdr-row mono">
-                    <span class="hdr-key">{k}</span>
-                    <span class="hdr-val">{v}</span>
-                  </div>
+            <div class="wb-sidebar-list">
+              {#if whEvents.length === 0}
+                <UiEmptyState
+                  centered
+                  icon="zap"
+                  title={whRunning ? 'Waiting for webhooks' : 'Listener stopped'}
+                  description={whRunning
+                    ? `POST or GET http://127.0.0.1:${whPort}/`
+                    : 'Start listening to capture inbound callbacks.'}
+                >
+                  {#snippet action()}
+                    {#if !whRunning}
+                      <UiButton size="sm" variant="primary" icon="play" disabled={whBusy} onclick={toggleWH}>
+                        Listen
+                      </UiButton>
+                    {/if}
+                  {/snippet}
+                </UiEmptyState>
+              {:else}
+                {#each whEvents as ev (ev.id)}
+                  <button
+                    class="list-row wh-row"
+                    class:sel-row={whSelected?.id === ev.id}
+                    type="button"
+                    onclick={() => selectWebhook(ev)}
+                  >
+                    <span class="mono method-tag tone-{methodBadgeTone(ev.method)}">{ev.method}</span>
+                    <span class="mono wh-path" title={ev.path}>{ev.path}</span>
+                    <span class="mono muted wh-time">{ev.time}</span>
+                  </button>
                 {/each}
-              </div>
+              {/if}
+            </div>
+          </aside>
+        {/snippet}
+
+        {#snippet second()}
+          <section class="wb-pane http-pane">
+            {#if !whSelected}
+              <UiEmptyState
+                centered
+                icon="http"
+                title="No webhook selected"
+                description="Select a captured event on the left to inspect or replay it."
+              />
+            {:else}
+              <UiSplitPane
+                direction="vertical"
+                storageKey="httpWhDetailSplit"
+                defaultSize={280}
+                minFirst={120}
+                maxFirst={560}
+                minSecond={120}
+                ariaLabel="Resize webhook payload and replay panes"
+              >
+                {#snippet first()}
+                  <div class="wb-pane http-pane">
+                    <div class="wb-pane-head tabs-head">
+                      <UiTabs
+                        variant="underline"
+                        size="sm"
+                        ariaLabel="Webhook payload view"
+                        items={whTabs}
+                        value={whTab}
+                        onValueChange={(v) => (whTab = v as 'body' | 'headers')}
+                      />
+                      <div class="row-gap-sm">
+                        {#if whTab === 'body'}
+                          <UiButton size="sm" variant="ghost" onclick={() => formatWhBody('pretty')}>Pretty</UiButton>
+                          <UiButton size="sm" variant="ghost" onclick={() => formatWhBody('minify')}>Minify</UiButton>
+                          {#if whTruncated}
+                            <UiButton size="sm" variant="ghost" onclick={() => (whShowFullBody = !whShowFullBody)}>
+                              {whShowFullBody ? 'Preview' : 'Full'}
+                            </UiButton>
+                          {/if}
+                          <UiButton
+                            variant="icon"
+                            size="sm"
+                            icon="copy"
+                            title="Copy body"
+                            ariaLabel="Copy webhook body"
+                            onclick={() => whSelected && safeCopy(whActiveBody, 'Copied webhook body')}
+                          />
+                        {:else}
+                          <UiButton
+                            variant="icon"
+                            size="sm"
+                            icon="copy"
+                            title="Copy headers"
+                            ariaLabel="Copy webhook headers"
+                            onclick={() =>
+                              whSelected && safeCopy(headersToText(whSelected.headers), 'Copied webhook headers')}
+                          />
+                        {/if}
+                      </div>
+                    </div>
+                    {#if whTab === 'body'}
+                      <pre class="http-viewer">{whPreview}</pre>
+                    {:else}
+                      <div class="http-hdr-scroll">
+                        {#if whHeadersList.length === 0}
+                          <div class="empty-note muted">No captured headers.</div>
+                        {:else}
+                          {#each whHeadersList as [k, v] (k)}
+                            <div class="kv-row mono hdr-line">
+                              <span class="hdr-key">{k}</span>
+                              <span class="hdr-val">{v}</span>
+                            </div>
+                          {/each}
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
+                {/snippet}
+
+                {#snippet second()}
+                  <div class="wb-pane http-pane">
+                    <div class="http-req-bar replay-bar">
+                      <input
+                        class="ui-input mono flex-1"
+                        type="text"
+                        aria-label="Replay target URL"
+                        placeholder="Replay target URL"
+                        value={replayURL}
+                        oninput={(e) => {
+                          replayTouched = true;
+                          replayURL = (e.currentTarget as HTMLInputElement).value;
+                        }}
+                        onkeydown={(e) => {
+                          if (e.key === 'Enter' && !replaying) {
+                            e.preventDefault();
+                            requestReplay();
+                          }
+                        }}
+                      />
+                      <UiButton
+                        variant="primary"
+                        size="sm"
+                        icon="refresh"
+                        disabled={replaying}
+                        loading={replaying}
+                        onclick={requestReplay}
+                      >
+                        {replaying ? 'Replaying…' : 'Replay'}
+                      </UiButton>
+                    </div>
+                    {#if replayErr}
+                      <div class="inline-banner err">{replayErr}</div>
+                    {/if}
+                    {#if replayResp}
+                      <div class="wb-pane-head tabs-head">
+                        <div class="row-gap min-w-0">
+                          <UiTabs
+                            variant="underline"
+                            size="sm"
+                            ariaLabel="Replay response view"
+                            items={replayTabs}
+                            value={replayTab}
+                            onValueChange={(v) => (replayTab = v as 'body' | 'headers')}
+                          />
+                          <span class="mono status-label tone-{statusTone(replayResp.status)}">
+                            {formatStatusLabel(replayResp)}
+                          </span>
+                          <span class="mono muted resp-meta">
+                            {replayResp.durationMs} ms · {formatBytes(replayResp.body)}
+                          </span>
+                        </div>
+                      </div>
+                      {#if replayTab === 'body'}
+                        <pre class="http-viewer">{replayResp.body || '(empty body)'}</pre>
+                      {:else}
+                        <div class="http-hdr-scroll">
+                          {#each replayHeadersList as [k, v] (k)}
+                            <div class="kv-row mono hdr-line">
+                              <span class="hdr-key">{k}</span>
+                              <span class="hdr-val">{v}</span>
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
+                    {:else}
+                      <UiEmptyState
+                        centered
+                        icon="refresh"
+                        title="Replay payload"
+                        description="Forward this webhook to a local or staging endpoint."
+                      />
+                    {/if}
+                  </div>
+                {/snippet}
+              </UiSplitPane>
             {/if}
-          </div>
-        {/if}
-      {/if}
-    </div>
-  </section>
+          </section>
+        {/snippet}
+      </UiSplitPane>
+    {/if}
+  </div>
 </div>
 
 <UiDialog
   open={pasteCurlOpen}
   onClose={() => (pasteCurlOpen = false)}
-  ariaLabel="Paste cURL command"
+  title="Paste cURL"
   level="modal"
   width="560px"
-  padding="18px"
   initialFocus="textarea"
 >
   <form
     class="stack"
-    style="padding:0;"
     onsubmit={(e) => {
       e.preventDefault();
       applyPasteCurl();
     }}
   >
-    <h2>Paste cURL</h2>
     <textarea
-      class="small-ta"
-      style="min-height:110px;"
+      class="ui-textarea mono curl-ta"
       aria-label="cURL command text"
       placeholder={'curl -X POST https://myapp.test/api -H "Content-Type: application/json" -d \'{"ok":true}\''}
       bind:value={pasteCurlText}></textarea>
-    {#if pasteCurlErr}<div class="err-inline" role="alert">{pasteCurlErr}</div>{/if}
-    <div class="actions" style="justify-content:flex-end;">
-      <button class="btn" type="button" onclick={() => (pasteCurlOpen = false)}>Cancel</button>
-      <button class="btn btn-primary" type="submit">Import cURL</button>
+    {#if pasteCurlErr}<div class="field-error" role="alert">{pasteCurlErr}</div>{/if}
+    <div class="form-actions">
+      <UiButton onclick={() => (pasteCurlOpen = false)}>Cancel</UiButton>
+      <UiButton variant="primary" type="submit">Import cURL</UiButton>
     </div>
   </form>
 </UiDialog>
@@ -1137,135 +1337,100 @@
 />
 
 <style>
-  .split-2 {
-    display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-  .stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--control-gap);
-    padding: var(--panel-pad);
-  }
-  .inline {
+  .http-req-bar {
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .req-bar {
-    display: flex;
-    gap: var(--control-gap);
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    flex: none;
     min-width: 0;
   }
-  .req-bar input {
-    flex: 1;
-    min-width: 0;
-    font-family: var(--font-mono);
+  .replay-bar {
+    border-top: 1px solid var(--border);
   }
-  input,
-  select,
-  textarea {
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
+  :global(.site-origin-select) {
+    max-width: 170px;
   }
-  .site-pick {
-    height: 26px;
-    padding: 0 6px;
-    font-size: 0.8571rem;
+  :global(.http-method-select) {
+    min-width: 98px;
+    font-weight: 700;
+    flex: none;
+  }
+  :global(.http-method-select.method-get .ui-select-label),
+  :global(.http-method-select.method-head .ui-select-label) {
+    color: var(--teal);
+  }
+  :global(.http-method-select.method-post .ui-select-label),
+  :global(.http-method-select.method-put .ui-select-label),
+  :global(.http-method-select.method-patch .ui-select-label) {
+    color: var(--accent);
+  }
+  :global(.http-method-select.method-delete .ui-select-label) {
+    color: var(--red);
   }
   .port-in {
-    width: 76px;
-    height: 26px;
-    padding: 0 6px;
-    font-family: var(--font-mono);
+    width: 74px;
+    height: var(--input-h-sm);
+    padding: 0 8px;
     font-size: 0.8571rem;
   }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 0.8571rem;
+  .http-pane {
+    height: 100%;
   }
-  .field-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+  .tabs-head {
+    padding: 0 10px 0 0;
     gap: 8px;
-    flex-wrap: wrap;
+    min-height: 34px;
   }
-  .small-ta {
-    min-height: 68px;
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    resize: vertical;
+  .head-hint {
+    font-size: 0.7857rem;
+    white-space: nowrap;
   }
-  .listen-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .resp-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .tabs {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .resp-body {
+  .http-editor {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: none;
     margin: 0;
-    max-height: 280px;
-    overflow: auto;
-    padding: 10px 12px;
-    border-radius: 5px;
+    padding: 12px 14px;
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
     font-size: 0.8571rem;
+    line-height: 1.5;
+    resize: none;
+  }
+  .http-editor:focus-visible {
+    outline: none;
+  }
+  .http-viewer {
+    margin: 0;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 14px;
+    background: var(--bg-deep);
+    color: var(--term-text);
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .replay-box {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border);
-    background: var(--bg-ctx);
-  }
-  .replay-body {
-    max-height: 160px;
-  }
-  .hdr-table {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 220px;
+  .http-hdr-scroll {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 8px 10px;
-    border-radius: 5px;
+    padding: 4px 14px;
     background: var(--bg-deep);
-    border: 1px solid var(--border);
   }
-  .hdr-row {
+  .hdr-line {
     display: grid;
     grid-template-columns: minmax(110px, 32%) minmax(0, 1fr);
-    gap: 8px;
+    gap: 10px;
+    align-items: start;
     font-size: 0.8571rem;
     overflow-wrap: anywhere;
   }
@@ -1276,44 +1441,64 @@
   .hdr-val {
     color: var(--term-text);
   }
-  .err {
-    padding: 8px 10px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    color: var(--red);
-    font-size: 0.9286rem;
-    overflow-wrap: anywhere;
-  }
-  .err-inline {
+  .status-label {
     font-size: 0.8571rem;
-    color: var(--red);
-    overflow-wrap: anywhere;
-  }
-  .wh-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 180px;
-    overflow-y: auto;
-  }
-  .wh-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    text-align: left;
-    min-width: 0;
-  }
-  .wh-row .badge {
-    flex: none;
+    font-weight: 600;
     white-space: nowrap;
   }
-  .wh-row.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg);
+  .status-label.tone-ok,
+  .method-tag.tone-ok {
+    color: var(--teal);
+  }
+  .status-label.tone-warn,
+  .method-tag.tone-warn {
+    color: var(--accent);
+  }
+  .status-label.tone-red,
+  .method-tag.tone-red {
+    color: var(--red);
+  }
+  .method-tag.tone-off {
+    color: var(--text-2);
+  }
+  .resp-meta {
+    font-size: 0.7857rem;
+    white-space: nowrap;
+  }
+  .err-text {
+    overflow-wrap: anywhere;
+    min-width: 0;
+    flex: 1;
+  }
+  .empty-note {
+    padding: 12px 0;
+    font-size: 0.8571rem;
+  }
+  .span-2 {
+    grid-column: 1 / -1;
+  }
+  .sidebar-title {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .sidebar-count {
+    font-size: 0.7857rem;
+  }
+  .wh-row {
+    width: 100%;
+    text-align: left;
+    gap: 8px;
+    padding: 7px 10px;
+    cursor: pointer;
+  }
+  .method-tag {
+    font-size: 0.7857rem;
+    font-weight: 700;
+    min-width: 44px;
+    flex: none;
   }
   .wh-path {
     flex: 1;
@@ -1321,15 +1506,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 0.8571rem;
   }
   .wh-time {
     flex: none;
     white-space: nowrap;
-    font-size: 0.8571rem;
+    font-size: 0.7857rem;
   }
-  @media (max-width: 1080px) {
-    .split-2 {
-      grid-template-columns: 1fr;
-    }
+  .curl-ta {
+    width: 100%;
+    min-height: 120px;
+    font-size: 0.8571rem;
+    resize: vertical;
   }
 </style>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
+  import BrandMark from './BrandMark.svelte';
   import { coreApi, runtimeApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { servicesApi } from '../modules/services/api';
@@ -171,7 +172,7 @@
 <div class="popover">
   <header class="pop-head">
     <div class="brand">
-      <div class="brand-mark">d0</div>
+      <BrandMark size={18} status={conflictCount > 0 ? 'err' : runningCount > 0 ? 'ok' : 'off'} />
       <div>
         <strong>dev0</strong>
         <div class="sub mono">
@@ -280,7 +281,7 @@
       <div class="sec-head">
         <span class="sec-label">Sites ({filteredSites.length})</span>
         {#if sites.length > 3}
-          <div style="display:flex;align-items:center;gap:4px;">
+          <div class="filter-wrap">
             <input
               class="site-filter"
               type="text"
@@ -321,7 +322,7 @@
                 aria-label="Copy URL for {site.domain}"
                 onclick={() => copySiteURL(site)}
               >
-                <Icon name="doc" size={12} />
+                <Icon name="copy" size={12} />
               </button>
               <button
                 class="icon-btn"
@@ -364,7 +365,7 @@
   .popover {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100dvh;
     background: var(--bg);
     color: var(--text);
     border: 1px solid var(--border);
@@ -394,19 +395,6 @@
     gap: 8px;
     min-width: 0;
   }
-  .brand-mark {
-    width: 26px;
-    height: 20px;
-    flex: none;
-    border-radius: 4px;
-    background: var(--accent);
-    color: var(--accent-ink);
-    display: grid;
-    place-items: center;
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    font-weight: 700;
-  }
   .sub {
     font-size: 0.7857rem;
     color: var(--muted);
@@ -426,14 +414,14 @@
     color: var(--red);
     background: var(--red-bg);
     border: 1px solid var(--red-border);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     padding: 6px 8px;
   }
   .pop-notice {
     font-size: 0.8571rem;
     color: var(--teal);
     background: var(--teal-bg);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     padding: 4px 8px;
   }
   .pop-actions {
@@ -456,6 +444,11 @@
     justify-content: space-between;
     gap: 8px;
   }
+  .filter-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
   .sec-label {
     font-size: 0.7857rem;
     text-transform: uppercase;
@@ -466,7 +459,7 @@
     width: 118px;
     height: 22px;
     padding: 0 6px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
     font-size: 0.7857rem;
@@ -474,7 +467,6 @@
   .svc-list {
     display: flex;
     flex-direction: column;
-    gap: 3px;
     overflow-y: auto;
     max-height: 176px;
   }
@@ -483,11 +475,15 @@
     grid-template-columns: 8px 1fr auto auto;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--surface);
+    padding: 5px 4px;
+    border-bottom: 1px solid var(--border);
     font-size: 0.8571rem;
+  }
+  .svc-row:last-child {
+    border-bottom: none;
+  }
+  .svc-row:hover {
+    background: var(--row-hover);
   }
   .svc-btns {
     display: inline-flex;
@@ -497,7 +493,7 @@
   .dot {
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     background: var(--muted);
   }
   .dot.on {
@@ -520,7 +516,6 @@
   .site-list {
     display: flex;
     flex-direction: column;
-    gap: 3px;
     overflow-y: auto;
     flex: 1;
     min-height: 0;
@@ -530,11 +525,15 @@
     justify-content: space-between;
     align-items: center;
     gap: 4px;
-    padding: 3px 6px 3px 8px;
-    border-radius: 4px;
-    background: var(--surface);
-    border: 1px solid var(--border);
+    padding: 4px;
+    border-bottom: 1px solid var(--border);
     font-size: 0.8571rem;
+  }
+  .site-row:last-child {
+    border-bottom: none;
+  }
+  .site-row:hover {
+    background: var(--row-hover);
   }
   .site-open {
     flex: 1;
@@ -556,7 +555,7 @@
   .icon-btn {
     width: 24px;
     height: 24px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     display: grid;
     place-items: center;
     color: var(--muted);
