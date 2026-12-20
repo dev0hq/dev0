@@ -101,8 +101,11 @@ func (m *Manager) StartWatcher(site, name, command, workDir string) (WatcherStat
 	}
 	safeLogName := strings.NewReplacer(":", "-", "/", "-", "\\", "-", " ", "_", "..", "_").Replace(id)
 	logPath := filepath.Join(m.paths.LogsDir, "watcher-"+safeLogName+".log")
+	m.mu.RLock()
+	rotMaxBytes, rotKeep := m.logRotateSettingsLocked()
+	m.mu.RUnlock()
 	var lf *os.File
-	if f, err := openServiceLog(logPath); err == nil {
+	if f, err := openServiceLogWithRotation(logPath, rotMaxBytes, rotKeep); err == nil {
 		lf = f
 		cmd.Stdout = lf
 		cmd.Stderr = lf
@@ -252,13 +255,33 @@ func (m *Manager) pruneStoppedWatchersLocked() {
 	}
 }
 
-// ListWatchers returns statuses for all started/known watchers.
+// ListWatchers returns statuses for all started/known watchers including live Job Object telemetry.
 func (m *Manager) ListWatchers() []WatcherStatus {
+	type sampleTarget struct {
+		idx   int
+		entry *watcherEntry
+		job   *winproc.JobObject
+	}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	out := make([]WatcherStatus, 0, len(m.watchers))
+	var toSample []sampleTarget
 	for _, w := range m.watchers {
+		idx := len(out)
 		out = append(out, w.spec)
+		if w.job != nil && w.spec.Status == "running" {
+			toSample = append(toSample, sampleTarget{idx: idx, entry: w, job: w.job})
+		}
+	}
+	m.mu.RUnlock()
+	if len(toSample) > 0 {
+		now := time.Now()
+		for _, ts := range toSample {
+			memMB, cpuPct, procs, hist := ts.entry.telemetry.sample(ts.job, now)
+			out[ts.idx].MemoryMB = memMB
+			out[ts.idx].CPUPercent = cpuPct
+			out[ts.idx].ProcessCount = procs
+			out[ts.idx].MemoryHistory = hist
+		}
 	}
 	return out
 }

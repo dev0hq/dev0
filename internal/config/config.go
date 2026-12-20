@@ -104,6 +104,8 @@ type Config struct {
 	BackupDir            string            `json:"backupDir"`
 	BackupRetention      int               `json:"backupRetention"`
 	BackupSchedule       string            `json:"backupSchedule,omitempty"` // off | hourly | daily
+	LogRotateMaxMB       int               `json:"logRotateMaxMb,omitempty"`
+	LogRotateKeep        int               `json:"logRotateKeep,omitempty"`
 	ActivePHP            string            `json:"activePhp,omitempty"`
 	DefaultEditor        string            `json:"defaultEditor,omitempty"`
 	CustomEditors        []EditorConfig    `json:"customEditors,omitempty"`
@@ -191,6 +193,8 @@ func Defaults(p Paths) Config {
 		RuntimeDir:           p.RuntimesDir,
 		BackupDir:            p.BackupsDir,
 		BackupRetention:      10,
+		LogRotateMaxMB:       10,
+		LogRotateKeep:        3,
 		LaunchAtStartup:      false,
 		StartMinimized:       false,
 		AutoStartServices:    false,
@@ -286,6 +290,12 @@ func Validate(cfg Config) error {
 	}
 	if sched := strings.ToLower(strings.TrimSpace(cfg.BackupSchedule)); sched != "" && sched != "off" && sched != "hourly" && sched != "daily" {
 		return fmt.Errorf("invalid backupSchedule %q (use off, hourly, or daily)", cfg.BackupSchedule)
+	}
+	if cfg.LogRotateMaxMB < 0 || cfg.LogRotateMaxMB > 512 {
+		return fmt.Errorf("logRotateMaxMb must be between 0 and 512 (got %d)", cfg.LogRotateMaxMB)
+	}
+	if cfg.LogRotateKeep < 0 || cfg.LogRotateKeep > 20 {
+		return fmt.Errorf("logRotateKeep must be between 0 and 20 (got %d)", cfg.LogRotateKeep)
 	}
 	hotkey := strings.TrimSpace(cfg.GlobalHotkey)
 	if len(hotkey) > 64 || hasControlChars(hotkey) {
@@ -386,6 +396,12 @@ func Normalize(cfg Config, p Paths) Config {
 		cfg.BackupSchedule = strings.ToLower(strings.TrimSpace(cfg.BackupSchedule))
 	default:
 		cfg.BackupSchedule = "off"
+	}
+	if cfg.LogRotateMaxMB <= 0 || cfg.LogRotateMaxMB > 512 {
+		cfg.LogRotateMaxMB = 10
+	}
+	if cfg.LogRotateKeep <= 0 || cfg.LogRotateKeep > 20 {
+		cfg.LogRotateKeep = 3
 	}
 	if cfg.DisabledModules != nil {
 		seen := make(map[string]bool, len(cfg.DisabledModules))
