@@ -194,3 +194,101 @@ func TestDownloadWPArchiveVerifiesSHA1AndRedirects(t *testing.T) {
 		t.Fatalf("expected non-HTTPS redirect rejection, got %v", err)
 	}
 }
+
+func TestCreateNewFrameworkScaffolds(t *testing.T) {
+	cases := []struct {
+		template    string
+		name        string
+		wantRuntime string
+		wantFiles   []string
+	}{
+		{
+			template:    "react",
+			name:        "my-react-app",
+			wantRuntime: `"runtime": "node"`,
+			wantFiles:   []string{"package.json", "vite.config.js", "index.html", "src/main.jsx", "src/App.jsx", ".dev0.json"},
+		},
+		{
+			template:    "vue",
+			name:        "my-vue-app",
+			wantRuntime: `"runtime": "node"`,
+			wantFiles:   []string{"package.json", "vite.config.js", "index.html", "src/main.js", "src/App.vue", ".dev0.json"},
+		},
+		{
+			template:    "svelte",
+			name:        "my-svelte-app",
+			wantRuntime: `"runtime": "node"`,
+			wantFiles:   []string{"package.json", "vite.config.js", "index.html", "src/main.js", "src/App.svelte", ".dev0.json"},
+		},
+		{
+			template:    "nextjs",
+			name:        "my-next-app",
+			wantRuntime: `"runtime": "node"`,
+			wantFiles:   []string{"package.json", "next.config.mjs", "app/layout.jsx", "app/page.jsx", ".dev0.json"},
+		},
+		{
+			template:    "symfony",
+			name:        "my-symfony-app",
+			wantRuntime: `"runtime": "php"`,
+			wantFiles:   []string{"composer.json", "public/index.php", "src/Controller/HomeController.php", "config/routes.yaml", ".env", ".dev0.json"},
+		},
+		{
+			template:    "express",
+			name:        "my-express-api",
+			wantRuntime: `"runtime": "node"`,
+			wantFiles:   []string{"package.json", "server.js", ".dev0.json"},
+		},
+		{
+			template:    "django",
+			name:        "my-django-app",
+			wantRuntime: `"runtime": "python"`,
+			wantFiles:   []string{"requirements.txt", "manage.py", "my_django_app/__init__.py", "my_django_app/settings.py", "my_django_app/urls.py", "my_django_app/wsgi.py", ".dev0.json"},
+		},
+	}
+
+	root := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.template, func(t *testing.T) {
+			res, err := Create(Request{
+				Name:     tc.name,
+				Template: tc.template,
+				WWWRoot:  root,
+				TLD:      "test",
+			}, "")
+			if err != nil {
+				t.Fatalf("Create(%s) failed: %v", tc.template, err)
+			}
+			if res.Domain != tc.name+".test" {
+				t.Fatalf("unexpected domain %q", res.Domain)
+			}
+			for _, rel := range tc.wantFiles {
+				p := filepath.Join(res.Dir, filepath.FromSlash(rel))
+				if _, err := os.Stat(p); err != nil {
+					t.Errorf("missing scaffold file %s: %v", rel, err)
+				}
+			}
+			manifest, err := os.ReadFile(filepath.Join(res.Dir, ".dev0.json"))
+			if err != nil {
+				t.Fatalf("read .dev0.json: %v", err)
+			}
+			if !strings.Contains(string(manifest), tc.wantRuntime) {
+				t.Errorf("manifest missing %s:\n%s", tc.wantRuntime, string(manifest))
+			}
+		})
+	}
+}
+
+func TestCreateNewScaffoldsRejectInvalidNameAndRoot(t *testing.T) {
+	root := t.TempDir()
+	for _, bad := range []string{"../escape", "-dash", "bad name", "a/b", `a\b`, "a;rm -rf /", ""} {
+		if _, err := Create(Request{Name: bad, Template: "react", WWWRoot: root}, ""); err == nil {
+			t.Errorf("expected rejection for invalid name %q", bad)
+		}
+	}
+	if _, err := Create(Request{Name: "valid-app", Template: "django", WWWRoot: "   "}, ""); err == nil {
+		t.Fatal("expected rejection for empty WWWRoot")
+	}
+	if err := writeScaffoldFiles(root, map[string]string{"../escape.txt": "nope"}); err == nil {
+		t.Fatal("expected writeScaffoldFiles to reject path traversal")
+	}
+}

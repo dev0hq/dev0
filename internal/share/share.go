@@ -50,6 +50,62 @@ func filteredTunnelEnv(base []string) []string {
 	return out
 }
 
+var (
+	subdomainRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+// StartOptions configures optional named/reserved tunnel settings and secret auth tokens.
+// AuthToken is passed strictly via provider environment variables and never in CLI argv.
+type StartOptions struct {
+	Subdomain string `json:"subdomain,omitempty"`
+	Domain    string `json:"domain,omitempty"`
+	AuthToken string `json:"-"`
+}
+
+// ValidateSubdomain validates an optional tunnel subdomain label (rejecting leading '-', dots, and spaces).
+func ValidateSubdomain(raw string) (string, error) {
+	clean := strings.ToLower(strings.TrimSpace(raw))
+	if clean == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(clean, "-") || !subdomainRe.MatchString(clean) {
+		return "", fmt.Errorf("invalid tunnel subdomain %q (use lowercase letters, digits, hyphens; no leading/trailing hyphen)", raw)
+	}
+	return clean, nil
+}
+
+// ValidateDomain validates an optional custom/reserved tunnel FQDN.
+func ValidateDomain(raw string) (string, error) {
+	clean := strings.ToLower(strings.TrimSpace(raw))
+	if clean == "" {
+		return "", nil
+	}
+	if len(clean) > 253 || strings.HasPrefix(clean, "-") || strings.HasSuffix(clean, ".") {
+		return "", fmt.Errorf("invalid tunnel domain %q", raw)
+	}
+	if strings.ContainsAny(clean, " \t\r\n\x00/:@\\") {
+		return "", fmt.Errorf("invalid tunnel domain %q", raw)
+	}
+	labels := strings.Split(clean, ".")
+	if len(labels) < 2 {
+		return "", fmt.Errorf("invalid tunnel domain %q (must include a dot)", raw)
+	}
+	for _, lbl := range labels {
+		if !subdomainRe.MatchString(lbl) {
+			return "", fmt.Errorf("invalid tunnel domain label %q in %q", lbl, raw)
+		}
+	}
+	return clean, nil
+}
+
+// ValidateAuthToken validates an optional provider auth token for safe env-var injection.
+func ValidateAuthToken(raw string) (string, error) {
+	if strings.ContainsAny(raw, "\x00\r\n") {
+		return "", fmt.Errorf("tunnel auth token contains invalid control characters")
+	}
+	return strings.TrimSpace(raw), nil
+}
+
 // ValidateLocalURL ensures tunnel target URLs use http/https, carry no userinfo or leading '-',
 // and target strictly loopback hosts or an allowed local TLD (defaults to "test").
 func ValidateLocalURL(localURL string, allowedTLDs ...string) error {
@@ -109,6 +165,8 @@ type TunnelInfo struct {
 	Provider  string `json:"provider"`
 	LocalURL  string `json:"localUrl"`
 	PublicURL string `json:"publicUrl"`
+	Subdomain string `json:"subdomain,omitempty"`
+	Domain    string `json:"domain,omitempty"`
 	PID       int    `json:"pid"`
 	StartedAt string `json:"startedAt"`
 	Status    string `json:"status"` // starting, live, stopped, error
@@ -117,10 +175,12 @@ type TunnelInfo struct {
 
 // ProviderSpec defines how a share tunnel CLI binary is invoked and its public URL extracted.
 type ProviderSpec struct {
-	Name       string
-	BinaryName string
-	BuildArgs  func(localURL string) []string
-	URLRegex   *regexp.Regexp
+	Name              string
+	BinaryName        string
+	BuildArgs         func(localURL string) []string
+	BuildArgsWithOpts func(localURL string, opts StartOptions) ([]string, error)
+	BuildEnv          func(authToken string) []string
+	URLRegex          *regexp.Regexp
 }
 
 var providers = registry.New[ProviderSpec]()
@@ -130,14 +190,98 @@ func init() {
 		Name:       "cloudflared",
 		BinaryName: "cloudflared",
 		BuildArgs:  func(localURL string) []string { return []string{"tunnel", "--url", localURL} },
-		URLRegex:   regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
+		BuildArgsWithOpts: func(localURL string, opts StartOptions) ([]string, error) {
+			if opts.AuthToken != "" {
+				// TUNNEL_TOKEN is injected via environment variable; never pass --token in argv.
+				return []string{"tunnel", "run", "--url", localURL}, nil
+			}
+			return []string{"tunnel", "--url", localURL}, nil
+		},
+		BuildEnv: func(authToken string) []string {
+			if authToken == "" {
+				return nil
+			}
+			return []string{"TUNNEL_TOKEN=" + authToken}
+		},
+		URLRegex: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
 	})
 	_ = providers.Register("ngrok", ProviderSpec{
 		Name:       "ngrok",
 		BinaryName: "ngrok",
 		BuildArgs:  func(localURL string) []string { return []string{"http", localURL, "--log=stdout"} },
-		URLRegex:   regexp.MustCompile(`https://[a-z0-9.-]+\.ngrok(?:-free)?\.app`),
+		BuildArgsWithOpts: func(localURL string, opts StartOptions) ([]string, error) {
+			args := []string{"http", localURL, "--log=stdout"}
+			if opts.Domain != "" {
+				args = append(args, "--domain="+opts.Domain)
+			}
+			// NGROK_AUTHTOKEN is injected via environment variable; never pass --authtoken in argv.
+			return args, nil
+		},
+		BuildEnv: func(authToken string) []string {
+			if authToken == "" {
+				return nil
+			}
+			return []string{"NGROK_AUTHTOKEN=" + authToken}
+		},
+		URLRegex: regexp.MustCompile(`https://[a-z0-9.-]+\.ngrok(?:-free)?\.(?:app|dev|io)`),
 	})
+}
+
+func resolveURLRegex(base *regexp.Regexp, domain string) *regexp.Regexp {
+	if domain == "" {
+		return base
+	}
+	custom := `https://` + regexp.QuoteMeta(domain)
+	if base == nil {
+		return regexp.MustCompile(custom)
+	}
+	return regexp.MustCompile(`(?:` + custom + `|` + base.String() + `)`)
+}
+
+// BuildProviderCommand validates localURL/opts and returns the executable name, argv, filtered env
+// (with secret auth tokens placed strictly in env vars), and public URL regex for providerName.
+func BuildProviderCommand(providerName, localURL string, opts StartOptions, baseEnv []string, allowedTLDs ...string) (binName string, args []string, env []string, urlRe *regexp.Regexp, err error) {
+	trimmedURL := strings.TrimSpace(localURL)
+	if err := ValidateLocalURL(trimmedURL, allowedTLDs...); err != nil {
+		return "", nil, nil, nil, err
+	}
+	cleanSub, err := ValidateSubdomain(opts.Subdomain)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	cleanDomain, err := ValidateDomain(opts.Domain)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	cleanToken, err := ValidateAuthToken(opts.AuthToken)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	cleanOpts := StartOptions{
+		Subdomain: cleanSub,
+		Domain:    cleanDomain,
+		AuthToken: cleanToken,
+	}
+	spec, ok := providers.Get(providerName)
+	if !ok {
+		return "", nil, nil, nil, fmt.Errorf("unknown share provider %q", providerName)
+	}
+	if spec.BuildArgs == nil || spec.URLRegex == nil {
+		return "", nil, nil, nil, fmt.Errorf("share provider %q is misconfigured", providerName)
+	}
+	if spec.BuildArgsWithOpts != nil {
+		args, err = spec.BuildArgsWithOpts(trimmedURL, cleanOpts)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+	} else {
+		args = spec.BuildArgs(trimmedURL)
+	}
+	env = filteredTunnelEnv(baseEnv)
+	if cleanToken != "" && spec.BuildEnv != nil {
+		env = append(env, spec.BuildEnv(cleanToken)...)
+	}
+	return spec.BinaryName, args, env, resolveURLRegex(spec.URLRegex, cleanDomain), nil
 }
 
 // RegisterProvider allows adding additional tunnel CLIs (e.g., localtunnel, zrok).
@@ -238,25 +382,24 @@ func (m *Manager) removeRecentLocked(site string) {
 
 // Start launches provider against localURL and captures the public HTTPS URL from stdout/stderr.
 func (m *Manager) Start(site, providerName, localURL string, allowedTLDs ...string) (TunnelInfo, error) {
-	if err := ValidateLocalURL(localURL, allowedTLDs...); err != nil {
+	return m.StartWithOptions(site, providerName, localURL, StartOptions{}, allowedTLDs...)
+}
+
+// StartWithOptions launches provider with optional named subdomain/domain and env-injected auth token.
+func (m *Manager) StartWithOptions(site, providerName, localURL string, opts StartOptions, allowedTLDs ...string) (TunnelInfo, error) {
+	binName, args, env, urlRe, err := BuildProviderCommand(providerName, localURL, opts, os.Environ(), allowedTLDs...)
+	if err != nil {
 		return TunnelInfo{}, err
 	}
-	spec, ok := providers.Get(providerName)
-	if !ok {
-		return TunnelInfo{}, fmt.Errorf("unknown share provider %q", providerName)
-	}
-	if spec.BuildArgs == nil || spec.URLRegex == nil {
-		return TunnelInfo{}, fmt.Errorf("share provider %q is misconfigured", providerName)
-	}
-	binPath, err := exec.LookPath(spec.BinaryName)
+	binPath, err := exec.LookPath(binName)
 	if err != nil {
-		return TunnelInfo{}, fmt.Errorf("%s binary not found in PATH", spec.BinaryName)
+		return TunnelInfo{}, fmt.Errorf("%s binary not found in PATH", binName)
 	}
 
 	_ = m.Stop(site)
 
-	cmd := exec.Command(binPath, spec.BuildArgs(strings.TrimSpace(localURL))...)
-	cmd.Env = filteredTunnelEnv(os.Environ())
+	cmd := exec.Command(binPath, args...)
+	cmd.Env = env
 	cmd.WaitDelay = tunnelWaitTimeout
 	winproc.ConfigureHiddenProcessGroup(cmd)
 
@@ -285,11 +428,15 @@ func (m *Manager) Start(site, providerName, localURL string, allowedTLDs ...stri
 		}
 	}
 
+	cleanSub, _ := ValidateSubdomain(opts.Subdomain)
+	cleanDomain, _ := ValidateDomain(opts.Domain)
 	rt := &runningTunnel{
 		info: TunnelInfo{
 			Site:      site,
 			Provider:  providerName,
 			LocalURL:  localURL,
+			Subdomain: cleanSub,
+			Domain:    cleanDomain,
 			PID:       cmd.Process.Pid,
 			StartedAt: time.Now().UTC().Format(time.RFC3339),
 			Status:    "starting",
@@ -326,14 +473,14 @@ func (m *Manager) Start(site, providerName, localURL string, allowedTLDs ...stri
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			scanPipe(stdout, spec.URLRegex, onMatch)
+			scanPipe(stdout, urlRe, onMatch)
 		}()
 	}
 	if stderr != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			scanPipe(stderr, spec.URLRegex, onMatch)
+			scanPipe(stderr, urlRe, onMatch)
 		}()
 	}
 	go func() {

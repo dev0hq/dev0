@@ -1,6 +1,7 @@
 package gitlocal
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,5 +128,201 @@ func TestReadOriginURLFromConfig(t *testing.T) {
 	g4 := writeCfg(t, "[core]\n\tbare = false\n")
 	if _, ok := readOriginURLFromConfig(g4, true); ok {
 		t.Fatal("expected missing origin to fall back")
+	}
+}
+
+func TestWriteOpsAndWorktreesOnTempRepo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	ctx := context.Background()
+	bareDir := t.TempDir()
+	runAt := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git -C %s %v failed: %s (%v)", dir, args, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runAt(bareDir, "init", "--bare", "-b", "main")
+
+	repoDir := t.TempDir()
+	runAt(repoDir, "init", "-b", "main")
+	runAt(repoDir, "config", "user.email", "test@example.com")
+	runAt(repoDir, "config", "user.name", "Test User")
+	runAt(repoDir, "remote", "add", "origin", bareDir)
+
+	// Stage and unstage before first commit (unborn HEAD).
+	firstPath := filepath.Join(repoDir, "first.txt")
+	if err := os.WriteFile(firstPath, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageFiles(ctx, repoDir, []string{"first.txt"}); err != nil {
+		t.Fatalf("StageFiles (unborn) failed: %v", err)
+	}
+	if err := UnstageFiles(ctx, repoDir, []string{"first.txt"}); err != nil {
+		t.Fatalf("UnstageFiles (unborn) failed: %v", err)
+	}
+	if st := runAt(repoDir, "status", "--porcelain"); !strings.HasPrefix(st, "??") {
+		t.Fatalf("expected untracked file after unborn unstage, got %q", st)
+	}
+
+	// Stage, commit (even message starting with --), verify hash.
+	if err := StageFiles(ctx, repoDir, []string{"first.txt"}); err != nil {
+		t.Fatalf("StageFiles failed: %v", err)
+	}
+	hash, err := Commit(ctx, repoDir, "--initial commit")
+	if err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+	if len(hash) < 40 {
+		t.Fatalf("expected full commit hash, got %q", hash)
+	}
+	if got := runAt(repoDir, "log", "-1", "--format=%s"); got != "--initial commit" {
+		t.Fatalf("expected literal commit message, got %q", got)
+	}
+
+	// Unstage after commit.
+	secondPath := filepath.Join(repoDir, "second.txt")
+	if err := os.WriteFile(secondPath, []byte("world"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageFiles(ctx, repoDir, []string{"second.txt"}); err != nil {
+		t.Fatalf("StageFiles second failed: %v", err)
+	}
+	if err := UnstageFiles(ctx, repoDir, []string{"second.txt"}); err != nil {
+		t.Fatalf("UnstageFiles second failed: %v", err)
+	}
+	if st := runAt(repoDir, "status", "--porcelain"); !strings.Contains(st, "?? second.txt") {
+		t.Fatalf("expected untracked second.txt after unstage, got %q", st)
+	}
+
+	// Push with upstream and Fetch.
+	if err := Push(ctx, repoDir, "origin", "main", true); err != nil {
+		t.Fatalf("Push failed: %v", err)
+	}
+	if err := Fetch(ctx, repoDir, "origin"); err != nil {
+		t.Fatalf("Fetch failed: %v", err)
+	}
+
+	// Branch deletion guards & force delete.
+	if err := DeleteBranch(ctx, repoDir, "HEAD", true); err == nil {
+		t.Fatal("expected DeleteBranch to refuse HEAD")
+	}
+	if err := DeleteBranch(ctx, repoDir, "main", true); err == nil {
+		t.Fatal("expected DeleteBranch to refuse checked-out branch")
+	}
+	runAt(repoDir, "checkout", "-b", "feat/temp")
+	if err := os.WriteFile(filepath.Join(repoDir, "feat.txt"), []byte("f"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageFiles(ctx, repoDir, []string{"feat.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Commit(ctx, repoDir, "feat commit"); err != nil {
+		t.Fatal(err)
+	}
+	runAt(repoDir, "checkout", "main")
+	if err := DeleteBranch(ctx, repoDir, "feat/temp", false); err == nil {
+		t.Fatal("expected non-force delete of unmerged branch to fail")
+	}
+	if err := DeleteBranch(ctx, repoDir, "feat/temp", true); err != nil {
+		t.Fatalf("force DeleteBranch failed: %v", err)
+	}
+
+	// Worktrees list & remove.
+	wwwRoot := t.TempDir()
+	wtPath, err := AddWorktree(repoDir, "wt-ops", wwwRoot)
+	if err != nil {
+		t.Fatalf("AddWorktree failed: %v", err)
+	}
+	wts, err := ListWorktrees(ctx, repoDir)
+	if err != nil {
+		t.Fatalf("ListWorktrees failed: %v", err)
+	}
+	if len(wts) != 2 || !wts[0].IsMain || wts[1].IsMain || wts[1].Branch != "wt-ops" {
+		t.Fatalf("unexpected worktrees: %+v", wts)
+	}
+	if err := RemoveWorktree(ctx, repoDir, repoDir, true); err == nil {
+		t.Fatal("expected RemoveWorktree to refuse main worktree")
+	}
+	if err := RemoveWorktree(ctx, repoDir, t.TempDir(), false); err == nil {
+		t.Fatal("expected RemoveWorktree to refuse unregistered dir")
+	}
+	if err := RemoveWorktree(ctx, repoDir, wtPath, false); err != nil {
+		t.Fatalf("RemoveWorktree failed: %v", err)
+	}
+	wtsAfter, err := ListWorktrees(ctx, repoDir)
+	if err != nil || len(wtsAfter) != 1 {
+		t.Fatalf("expected 1 worktree after removal, got %+v err=%v", wtsAfter, err)
+	}
+}
+
+func TestWriteOpsRejectUnsafeInputs(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := StageFiles(ctx, dir, nil); err == nil {
+		t.Fatal("expected empty paths rejection")
+	}
+	for _, bad := range []string{"", "--all", "../escape", "/etc/passwd", "a\nb"} {
+		if err := StageFiles(ctx, dir, []string{bad}); err == nil {
+			t.Errorf("StageFiles accepted unsafe path %q", bad)
+		}
+		if err := UnstageFiles(ctx, dir, []string{bad}); err == nil {
+			t.Errorf("UnstageFiles accepted unsafe path %q", bad)
+		}
+	}
+	if _, err := Commit(ctx, dir, "   "); err == nil {
+		t.Fatal("expected empty commit message rejection")
+	}
+	if _, err := Commit(ctx, dir, "bad\x00msg"); err == nil {
+		t.Fatal("expected NUL commit message rejection")
+	}
+	for _, badRemote := range []string{"--exec=evil", "https://evil.test/repo.git", "bad remote"} {
+		if err := Push(ctx, dir, badRemote, "", false); err == nil {
+			t.Errorf("Push accepted unsafe remote %q", badRemote)
+		}
+		if err := Fetch(ctx, dir, badRemote); err == nil {
+			t.Errorf("Fetch accepted unsafe remote %q", badRemote)
+		}
+	}
+	for _, badBranch := range []string{"", "HEAD", "head", "@", "--delete"} {
+		if err := DeleteBranch(ctx, dir, badBranch, false); err == nil {
+			t.Errorf("DeleteBranch accepted unsafe branch %q", badBranch)
+		}
+	}
+}
+
+func TestParseWorktreesPorcelain(t *testing.T) {
+	raw := strings.Join([]string{
+		"worktree /repos/main",
+		"HEAD 1111111111111111111111111111111111111111",
+		"branch refs/heads/main",
+		"",
+		"worktree /repos/wt-det",
+		"HEAD 2222222222222222222222222222222222222222",
+		"detached",
+		"locked reason here",
+		"",
+		"worktree /repos/wt-gone",
+		"HEAD 3333333333333333333333333333333333333333",
+		"branch refs/heads/feat/gone",
+		"prunable gitdir file points to non-existent location",
+		"",
+	}, "\n")
+	wts := parseWorktreesPorcelain(raw)
+	if len(wts) != 3 {
+		t.Fatalf("expected 3 worktrees, got %d: %+v", len(wts), wts)
+	}
+	if !wts[0].IsMain || wts[0].Branch != "main" {
+		t.Fatalf("unexpected main worktree: %+v", wts[0])
+	}
+	if wts[1].IsMain || !wts[1].Detached || !wts[1].Locked {
+		t.Fatalf("unexpected detached/locked worktree: %+v", wts[1])
+	}
+	if !wts[2].Prunable || wts[2].Branch != "feat/gone" {
+		t.Fatalf("unexpected prunable worktree: %+v", wts[2])
 	}
 }

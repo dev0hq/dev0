@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +44,8 @@ var (
 
 	gitCacheMu sync.Mutex
 	gitCache   = make(map[string]gitCacheEntry)
+
+	validRemoteRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // Status summarizes local repository health shown as badges on each site.
@@ -53,6 +57,18 @@ type Status struct {
 	Behind  int    `json:"behind"`
 	Remote  string `json:"remote"`
 	Summary string `json:"summary"`
+}
+
+// WorktreeInfo describes a Git worktree reported by `git worktree list --porcelain`.
+type WorktreeInfo struct {
+	Path     string `json:"path"`
+	Head     string `json:"head"`
+	Branch   string `json:"branch"`
+	IsMain   bool   `json:"isMain"`
+	Detached bool   `json:"detached"`
+	Bare     bool   `json:"bare"`
+	Locked   bool   `json:"locked"`
+	Prunable bool   `json:"prunable"`
 }
 
 type fileStamp struct {
@@ -208,13 +224,19 @@ func stripConfigComment(val string) string {
 	return val
 }
 
-func runGit(timeout time.Duration, maxBytes int, args ...string) ([]byte, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func runGitCtx(ctx context.Context, timeout time.Duration, maxBytes int, stdin string, args ...string) ([]byte, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, resolveGitExe(), args...)
+	cmd := exec.CommandContext(cctx, resolveGitExe(), args...)
 	cmd.WaitDelay = cmdWaitDelay
 	winproc.ConfigureHiddenWindow(cmd)
 	cmd.Env = nonInteractiveEnv()
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	out := winproc.NewCappedBuffer(maxBytes)
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -222,10 +244,13 @@ func runGit(timeout time.Duration, maxBytes int, args ...string) ([]byte, bool, 
 	return out.Bytes(), out.Truncated(), err
 }
 
-func runGitSplit(timeout time.Duration, maxBytes int, args ...string) (stdout, stderr []byte, truncated bool, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func runGitSplitCtx(ctx context.Context, timeout time.Duration, maxBytes int, args ...string) (stdout, stderr []byte, truncated bool, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, resolveGitExe(), args...)
+	cmd := exec.CommandContext(cctx, resolveGitExe(), args...)
 	cmd.WaitDelay = cmdWaitDelay
 	winproc.ConfigureHiddenWindow(cmd)
 	cmd.Env = nonInteractiveEnv()
@@ -235,6 +260,14 @@ func runGitSplit(timeout time.Duration, maxBytes int, args ...string) (stdout, s
 	cmd.Stderr = errBuf
 	err = cmd.Run()
 	return outBuf.Bytes(), errBuf.Bytes(), outBuf.Truncated() || errBuf.Truncated(), err
+}
+
+func runGit(timeout time.Duration, maxBytes int, args ...string) ([]byte, bool, error) {
+	return runGitCtx(context.Background(), timeout, maxBytes, "", args...)
+}
+
+func runGitSplit(timeout time.Duration, maxBytes int, args ...string) (stdout, stderr []byte, truncated bool, err error) {
+	return runGitSplitCtx(context.Background(), timeout, maxBytes, args...)
 }
 
 func formatOutput(out []byte, truncated bool, notice string) string {
@@ -566,3 +599,388 @@ func isBranchAlreadyExists(output string) bool {
 type worktreeErr struct{ msg string }
 
 func (e *worktreeErr) Error() string { return e.msg }
+
+func validateRemote(remote string) (string, error) {
+	clean := strings.TrimSpace(remote)
+	if clean == "" {
+		return "origin", nil
+	}
+	if strings.HasPrefix(clean, "-") || !validRemoteRe.MatchString(clean) {
+		return "", fmt.Errorf("invalid git remote %q", remote)
+	}
+	return clean, nil
+}
+
+func validateRepoRelativePath(p string) (string, error) {
+	if strings.TrimSpace(p) == "" || strings.ContainsAny(p, "\x00\r\n") {
+		return "", fmt.Errorf("invalid file path %q", p)
+	}
+	if strings.HasPrefix(p, "-") {
+		return "", fmt.Errorf("invalid file path %q (must not start with '-')", p)
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return "", fmt.Errorf("invalid file path %q (must be repo-relative)", p)
+	}
+	norm := strings.ReplaceAll(p, `\`, "/")
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("invalid file path %q (traversal not allowed)", p)
+		}
+	}
+	return norm, nil
+}
+
+func validateRepoPaths(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("at least one file path is required")
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		clean, err := validateRepoRelativePath(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, clean)
+	}
+	return out, nil
+}
+
+func canonicalComparePath(p string) string {
+	clean := filepath.Clean(filepath.FromSlash(strings.TrimSpace(p)))
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = filepath.Clean(abs)
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = filepath.Clean(resolved)
+	}
+	if runtime.GOOS == "windows" {
+		clean = strings.ToLower(clean)
+	}
+	return clean
+}
+
+// StageFiles stages the given repo-relative paths safely using `--`.
+func StageFiles(ctx context.Context, repoPath string, paths []string) error {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return err
+	}
+	cleanPaths, err := validateRepoPaths(paths)
+	if err != nil {
+		return err
+	}
+	args := make([]string, 0, len(safeGitConfigArgs)+len(cleanPaths)+5)
+	args = append(args, safeGitConfigArgs...)
+	args = append(args, "-C", cleanDir, "add", "--")
+	args = append(args, cleanPaths...)
+	out, truncated, err := runGitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, "", args...)
+	Invalidate(cleanDir)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return fmt.Errorf("git add failed: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git add failed: %w", err)
+	}
+	return nil
+}
+
+// UnstageFiles unstages the given repo-relative paths safely, handling unborn HEAD repositories.
+func UnstageFiles(ctx context.Context, repoPath string, paths []string) error {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return err
+	}
+	cleanPaths, err := validateRepoPaths(paths)
+	if err != nil {
+		return err
+	}
+	headArgs := make([]string, 0, len(readOnlyGitConfigArgs)+6)
+	headArgs = append(headArgs, "--no-optional-locks")
+	headArgs = append(headArgs, readOnlyGitConfigArgs...)
+	headArgs = append(headArgs, "-C", cleanDir, "rev-parse", "--verify", "HEAD")
+	_, _, _, hasHEAD := runGitSplitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, headArgs...)
+
+	args := make([]string, 0, len(safeGitConfigArgs)+len(cleanPaths)+6)
+	args = append(args, safeGitConfigArgs...)
+	if hasHEAD == nil {
+		args = append(args, "-C", cleanDir, "restore", "--staged", "--")
+	} else {
+		args = append(args, "-C", cleanDir, "rm", "--cached", "-r", "--")
+	}
+	args = append(args, cleanPaths...)
+	out, truncated, err := runGitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, "", args...)
+	Invalidate(cleanDir)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return fmt.Errorf("git unstage failed: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git unstage failed: %w", err)
+	}
+	return nil
+}
+
+// Commit creates a commit with message passed via stdin (`git commit -F -`) and returns the new HEAD commit hash.
+func Commit(ctx context.Context, repoPath, message string) (string, error) {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return "", err
+	}
+	if strings.ContainsRune(message, '\x00') {
+		return "", errors.New("commit message contains invalid null byte")
+	}
+	trimmed := strings.TrimSpace(message)
+	if trimmed == "" {
+		return "", errors.New("commit message cannot be empty")
+	}
+	args := make([]string, 0, len(safeGitConfigArgs)+5)
+	args = append(args, safeGitConfigArgs...)
+	args = append(args, "-C", cleanDir, "commit", "-F", "-")
+	out, truncated, err := runGitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, trimmed+"\n", args...)
+	Invalidate(cleanDir)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return "", fmt.Errorf("git commit failed: %s: %w", msg, err)
+		}
+		return "", fmt.Errorf("git commit failed: %w", err)
+	}
+	revArgs := make([]string, 0, len(readOnlyGitConfigArgs)+5)
+	revArgs = append(revArgs, "--no-optional-locks")
+	revArgs = append(revArgs, readOnlyGitConfigArgs...)
+	revArgs = append(revArgs, "-C", cleanDir, "rev-parse", "HEAD")
+	revOut, _, _, revErr := runGitSplitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, revArgs...)
+	if revErr != nil {
+		return "", fmt.Errorf("resolve commit hash: %w", revErr)
+	}
+	return strings.TrimSpace(string(revOut)), nil
+}
+
+// Push pushes to remote (defaults to "origin") and optional branch with strict ref/remote validation.
+func Push(ctx context.Context, repoPath, remote, branch string, setUpstream bool) error {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return err
+	}
+	cleanRemote, err := validateRemote(remote)
+	if err != nil {
+		return err
+	}
+	cleanBranch := ""
+	if strings.TrimSpace(branch) != "" {
+		cleanBranch, err = validateBranch(cleanDir, branch)
+		if err != nil {
+			return err
+		}
+	}
+	args := make([]string, 0, len(safeGitConfigArgs)+7)
+	args = append(args, safeGitConfigArgs...)
+	args = append(args, "-C", cleanDir, "push")
+	if setUpstream {
+		args = append(args, "-u")
+	}
+	args = append(args, "--", cleanRemote)
+	if cleanBranch != "" {
+		args = append(args, cleanBranch)
+	}
+	out, truncated, err := runGitCtx(ctx, gitPullTimeout, maxGitMetaBytes, "", args...)
+	Invalidate(cleanDir)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return fmt.Errorf("git push failed: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git push failed: %w", err)
+	}
+	return nil
+}
+
+// Fetch runs `git fetch -- <remote>` safely (defaults to "origin").
+func Fetch(ctx context.Context, repoPath, remote string) error {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return err
+	}
+	cleanRemote, err := validateRemote(remote)
+	if err != nil {
+		return err
+	}
+	args := make([]string, 0, len(safeGitConfigArgs)+5)
+	args = append(args, safeGitConfigArgs...)
+	args = append(args, "-C", cleanDir, "fetch", "--", cleanRemote)
+	out, truncated, err := runGitCtx(ctx, gitPullTimeout, maxGitMetaBytes, "", args...)
+	Invalidate(cleanDir)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return fmt.Errorf("git fetch failed: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git fetch failed: %w", err)
+	}
+	return nil
+}
+
+// DeleteBranch deletes a local branch, refusing HEAD, empty, invalid refs, or the checked-out branch.
+func DeleteBranch(ctx context.Context, repoPath, branch string, force bool) error {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return err
+	}
+	raw := strings.TrimSpace(branch)
+	if raw == "" || strings.EqualFold(raw, "HEAD") || raw == "@" {
+		return fmt.Errorf("refusing to delete branch %q", branch)
+	}
+	cleanBranch, err := validateBranch(cleanDir, raw)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(cleanBranch, "HEAD") || cleanBranch == "@" {
+		return fmt.Errorf("refusing to delete branch %q", branch)
+	}
+	headArgs := make([]string, 0, len(readOnlyGitConfigArgs)+7)
+	headArgs = append(headArgs, "--no-optional-locks")
+	headArgs = append(headArgs, readOnlyGitConfigArgs...)
+	headArgs = append(headArgs, "-C", cleanDir, "symbolic-ref", "--short", "-q", "HEAD")
+	if headOut, _, _, headErr := runGitSplitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, headArgs...); headErr == nil {
+		if strings.TrimSpace(string(headOut)) == cleanBranch {
+			return fmt.Errorf("refusing to delete currently checked-out branch %q", cleanBranch)
+		}
+	}
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	args := make([]string, 0, len(safeGitConfigArgs)+6)
+	args = append(args, safeGitConfigArgs...)
+	args = append(args, "-C", cleanDir, "branch", flag, "--", cleanBranch)
+	out, truncated, err := runGitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, "", args...)
+	Invalidate(cleanDir)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return fmt.Errorf("git branch delete failed: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git branch delete failed: %w", err)
+	}
+	return nil
+}
+
+// ListWorktrees parses `git worktree list --porcelain`.
+func ListWorktrees(ctx context.Context, repoPath string) ([]WorktreeInfo, error) {
+	cleanDir, err := validateDir(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	args := make([]string, 0, len(readOnlyGitConfigArgs)+6)
+	args = append(args, "--no-optional-locks")
+	args = append(args, readOnlyGitConfigArgs...)
+	args = append(args, "-C", cleanDir, "worktree", "list", "--porcelain")
+	out, errOut, _, err := runGitSplitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, args...)
+	if err != nil {
+		msg := strings.TrimSpace(string(errOut))
+		if msg != "" {
+			return nil, fmt.Errorf("git worktree list failed: %s: %w", msg, err)
+		}
+		return nil, fmt.Errorf("git worktree list failed: %w", err)
+	}
+	return parseWorktreesPorcelain(string(out)), nil
+}
+
+func parseWorktreesPorcelain(raw string) []WorktreeInfo {
+	var list []WorktreeInfo
+	var cur *WorktreeInfo
+	flush := func() {
+		if cur != nil && cur.Path != "" {
+			if len(list) == 0 {
+				cur.IsMain = true
+			}
+			list = append(list, *cur)
+		}
+		cur = nil
+	}
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	for _, line := range strings.Split(normalized, "\n") {
+		if line == "" {
+			flush()
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			if cur != nil {
+				flush()
+			}
+			p := strings.TrimPrefix(line, "worktree ")
+			cur = &WorktreeInfo{Path: filepath.Clean(filepath.FromSlash(p))}
+		case cur == nil:
+			continue
+		case strings.HasPrefix(line, "HEAD "):
+			cur.Head = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
+		case strings.HasPrefix(line, "branch "):
+			ref := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
+		case line == "detached":
+			cur.Detached = true
+		case line == "bare":
+			cur.Bare = true
+		case line == "locked" || strings.HasPrefix(line, "locked "):
+			cur.Locked = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			cur.Prunable = true
+		}
+	}
+	flush()
+	return list
+}
+
+// RemoveWorktree removes a linked Git worktree after canonical path checks, refusing the main worktree.
+func RemoveWorktree(ctx context.Context, repoPath, wtPath string, force bool) error {
+	cleanRepo, err := validateDir(repoPath)
+	if err != nil {
+		return err
+	}
+	cleanWT, err := validateDir(wtPath)
+	if err != nil {
+		return err
+	}
+	wtCanon := canonicalComparePath(cleanWT)
+	repoCanon := canonicalComparePath(cleanRepo)
+	if wtCanon == repoCanon {
+		return errors.New("refusing to remove main repository worktree")
+	}
+	wts, err := ListWorktrees(ctx, cleanRepo)
+	if err != nil {
+		return err
+	}
+	var matched *WorktreeInfo
+	for i := range wts {
+		if canonicalComparePath(wts[i].Path) == wtCanon {
+			matched = &wts[i]
+			break
+		}
+	}
+	if matched == nil {
+		return fmt.Errorf("path %q is not a registered worktree of this repository", wtPath)
+	}
+	if matched.IsMain {
+		return errors.New("refusing to remove main repository worktree")
+	}
+	args := make([]string, 0, len(safeGitConfigArgs)+7)
+	args = append(args, safeGitConfigArgs...)
+	args = append(args, "-C", cleanRepo, "worktree", "remove")
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, "--", cleanWT)
+	out, truncated, err := runGitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, "", args...)
+	Invalidate(cleanRepo)
+	Invalidate(cleanWT)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return fmt.Errorf("git worktree remove failed: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git worktree remove failed: %w", err)
+	}
+	return nil
+}

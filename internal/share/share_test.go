@@ -1,6 +1,7 @@
 package share
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -232,4 +233,143 @@ func TestManagerRecordsPublicURLOnlyOnce(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("tunnel did not become live: %#v", m.List())
+}
+
+func TestZrokAndLocaltunnelRegisteredAndRegexes(t *testing.T) {
+	keys := ListProviders()
+	found := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		found[k] = true
+	}
+	for _, want := range []string{"cloudflared", "ngrok", "zrok", "localtunnel"} {
+		if !found[want] {
+			t.Fatalf("provider %q not registered; got %v", want, keys)
+		}
+	}
+	zr, _ := providers.Get("zrok")
+	if got := zr.URLRegex.FindString("created share at https://abc123.share.zrok.io ready"); got != "https://abc123.share.zrok.io" {
+		t.Fatalf("unexpected zrok match %q", got)
+	}
+	lt, _ := providers.Get("localtunnel")
+	if got := lt.URLRegex.FindString("your url is: https://brave-cat-7.loca.lt"); got != "https://brave-cat-7.loca.lt" {
+		t.Fatalf("unexpected localtunnel match %q", got)
+	}
+}
+
+func TestBuildProviderCommandKeepsTokensOutOfArgv(t *testing.T) {
+	const secret = "super-secret-tunnel-token-999"
+	baseEnv := []string{
+		"PATH=C:\\Windows\\System32",
+		"UNRELATED_SECRET=must-not-leak",
+	}
+
+	cases := []struct {
+		name      string
+		provider  string
+		localURL  string
+		opts      StartOptions
+		wantBin   string
+		wantEnv   string
+		wantArgs  []string
+		wantMatch string
+	}{
+		{
+			name:      "cloudflared with token",
+			provider:  "cloudflared",
+			localURL:  "http://127.0.0.1:8080",
+			opts:      StartOptions{Domain: "demo.example.com", AuthToken: secret},
+			wantBin:   "cloudflared",
+			wantEnv:   "TUNNEL_TOKEN=" + secret,
+			wantArgs:  []string{"tunnel", "run", "--url", "http://127.0.0.1:8080"},
+			wantMatch: "https://demo.example.com",
+		},
+		{
+			name:      "ngrok with domain and token",
+			provider:  "ngrok",
+			localURL:  "http://127.0.0.1:8000",
+			opts:      StartOptions{Domain: "app.ngrok-free.app", AuthToken: secret},
+			wantBin:   "ngrok",
+			wantEnv:   "NGROK_AUTHTOKEN=" + secret,
+			wantArgs:  []string{"http", "http://127.0.0.1:8000", "--log=stdout", "--domain=app.ngrok-free.app"},
+			wantMatch: "https://app.ngrok-free.app",
+		},
+		{
+			name:      "zrok reserved with token",
+			provider:  "zrok",
+			localURL:  "http://127.0.0.1:3000",
+			opts:      StartOptions{Subdomain: "my-demo", AuthToken: secret},
+			wantBin:   "zrok",
+			wantEnv:   "ZROK_ENABLE_TOKEN=" + secret,
+			wantArgs:  []string{"share", "reserved", "--headless", "my-demo"},
+			wantMatch: "https://my-demo.share.zrok.io",
+		},
+		{
+			name:      "localtunnel test host subdomain and token",
+			provider:  "localtunnel",
+			localURL:  "https://shop.test",
+			opts:      StartOptions{Subdomain: "my-shop", AuthToken: secret},
+			wantBin:   "lt",
+			wantEnv:   "LOCALTUNNEL_AUTH_TOKEN=" + secret,
+			wantArgs:  []string{"--port", "443", "--local-host", "shop.test", "--subdomain", "my-shop"},
+			wantMatch: "https://my-shop.loca.lt",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bin, args, env, urlRe, err := BuildProviderCommand(tc.provider, tc.localURL, tc.opts, baseEnv)
+			if err != nil {
+				t.Fatalf("BuildProviderCommand failed: %v", err)
+			}
+			if bin != tc.wantBin {
+				t.Fatalf("got bin %q, want %q", bin, tc.wantBin)
+			}
+			joinedArgs := strings.Join(args, " ")
+			if strings.Contains(joinedArgs, secret) {
+				t.Fatalf("SECRET LEAKED IN ARGV for %s: %v", tc.provider, args)
+			}
+			if joinedArgs != strings.Join(tc.wantArgs, " ") {
+				t.Fatalf("got args %v, want %v", args, tc.wantArgs)
+			}
+			joinedEnv := strings.Join(env, "\n")
+			if !strings.Contains(joinedEnv, tc.wantEnv) {
+				t.Fatalf("expected env var %q in %v", tc.wantEnv, env)
+			}
+			if strings.Contains(joinedEnv, "UNRELATED_SECRET") {
+				t.Fatalf("unrelated secret leaked in env: %v", env)
+			}
+			if got := urlRe.FindString(tc.wantMatch); got != tc.wantMatch {
+				t.Fatalf("urlRe %q did not match %q", urlRe.String(), tc.wantMatch)
+			}
+		})
+	}
+}
+
+func TestValidateTunnelOptionsAndJSONRedaction(t *testing.T) {
+	if got, err := ValidateSubdomain("My-App"); err != nil || got != "my-app" {
+		t.Fatalf("expected normalized subdomain, got %q err=%v", got, err)
+	}
+	for _, bad := range []string{"-lead", "trail-", "has.dot", "has space", "a/b", "a\nb"} {
+		if _, err := ValidateSubdomain(bad); err == nil {
+			t.Errorf("expected subdomain rejection for %q", bad)
+		}
+	}
+	if got, err := ValidateDomain("Demo.Example.COM"); err != nil || got != "demo.example.com" {
+		t.Fatalf("expected normalized domain, got %q err=%v", got, err)
+	}
+	for _, bad := range []string{"-bad.com", "https://a.com", "localhost", "a.com/", "a..com", "bad domain.com", "a.com."} {
+		if _, err := ValidateDomain(bad); err == nil {
+			t.Errorf("expected domain rejection for %q", bad)
+		}
+	}
+	if _, err := ValidateAuthToken("bad\ntoken"); err == nil {
+		t.Fatal("expected newline auth token rejection")
+	}
+	rawJSON, err := json.Marshal(StartOptions{Subdomain: "s", Domain: "a.example.com", AuthToken: "TOP_SECRET"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawJSON), "TOP_SECRET") {
+		t.Fatalf("StartOptions leaked AuthToken in JSON: %s", string(rawJSON))
+	}
 }
