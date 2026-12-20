@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
   import { copyText } from '../../lib/ui';
   import type { BackupInfo, DBConnection, ERDiagram, SchemaDiff } from '../../lib/types';
 
@@ -12,6 +13,7 @@
     diffing?: boolean;
     loadingER?: boolean;
     pruning?: boolean;
+    mode?: 'both' | 'diff' | 'backups';
     onDiffTargetChange: (id: string) => void;
     onRunDiff: () => void;
     onLoadER: () => void;
@@ -32,6 +34,7 @@
     diffing = false,
     loadingER = false,
     pruning = false,
+    mode = 'both',
     onDiffTargetChange,
     onRunDiff,
     onLoadER,
@@ -43,6 +46,11 @@
   }: Props = $props();
 
   let matchActiveOnly = $state(false);
+
+  const targetItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'Select target connection…' },
+    ...diffTargetConns.map((c) => ({ value: c.id, label: c.label })),
+  ]);
 
   function formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
@@ -58,18 +66,20 @@
     return d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
   }
 
-  function backupExtTag(name: string): { label: string; cls: string } {
+  function backupExtTag(name: string): string {
     const lower = name.toLowerCase();
     if (lower.endsWith('.sqlite.bak') || lower.endsWith('.db.bak') || lower.endsWith('.sqlite3.bak')) {
-      return { label: '.sqlite.bak', cls: 'ok' };
+      return '.sqlite.bak';
     }
-    if (lower.endsWith('.sql') || lower.endsWith('.sql.gz')) {
-      return { label: '.sql', cls: 'off' };
-    }
-    if (lower.endsWith('.bak')) {
-      return { label: '.bak', cls: 'off' };
-    }
-    return { label: 'file', cls: 'off' };
+    if (lower.endsWith('.sql.gz')) return '.sql.gz';
+    if (lower.endsWith('.sql')) return '.sql';
+    if (lower.endsWith('.bak')) return '.bak';
+    return 'file';
+  }
+
+  function isSQLDump(name: string): boolean {
+    const lower = name.toLowerCase();
+    return lower.endsWith('.sql') || lower.endsWith('.sql.gz');
   }
 
   function matchesActiveDB(b: BackupInfo, conn: DBConnection | null): boolean {
@@ -121,243 +131,318 @@
   }
 </script>
 
-<div class="split-2">
-  <section class="panel">
-    <div class="panel-head">
-      <span>Schema diff & ER diagram</span>
-      <button class="btn btn-sm" type="button" disabled={!active || loadingER} onclick={onLoadER}>
-        {loadingER ? 'Generating…' : 'Generate ER'}
-      </button>
-    </div>
-    <div class="panel-body stack">
-      <div class="inline">
-        <select
-          aria-label="Diff target connection"
-          style="flex:1;min-width:0;"
-          value={diffTargetId}
-          onchange={(e) => onDiffTargetChange((e.currentTarget as HTMLSelectElement).value)}
-        >
-          <option value="">Select target connection</option>
-          {#each diffTargetConns as c (c.id)}
-            <option value={c.id}>{c.label}</option>
-          {/each}
-        </select>
-        <button
-          class="btn btn-sm btn-primary"
-          type="button"
-          disabled={!active || !diffTargetId || diffing}
-          onclick={onRunDiff}
-        >
-          {diffing ? 'Comparing…' : 'Compare'}
-        </button>
+<div class="sec-root" class:split-both={mode === 'both'}>
+  {#if mode === 'both' || mode === 'diff'}
+    <section class="wb-pane diff-pane">
+      <div class="sub-bar">
+        <div class="row-gap-sm flex-1 min-w-0">
+          <UiSelect
+            compact
+            ariaLabel="Diff target connection"
+            placeholder="Target connection…"
+            items={targetItems}
+            value={diffTargetId}
+            onValueChange={onDiffTargetChange}
+            className="diff-select"
+          />
+          <UiButton
+            variant="primary"
+            size="sm"
+            disabled={!active || !diffTargetId || diffing}
+            loading={diffing}
+            onclick={onRunDiff}
+          >
+            {diffing ? 'Comparing…' : 'Compare'}
+          </UiButton>
+        </div>
+        <UiButton size="sm" icon="git-branch" disabled={!active || loadingER} loading={loadingER} onclick={onLoadER}>
+          {loadingER ? 'Generating…' : 'Generate ER'}
+        </UiButton>
       </div>
-      {#if diffing}
-        <div class="skel block-skel"></div>
-      {:else if diffResult}
-        {#if schemasMatch}
-          <div class="match-banner">
-            <span class="badge ok">Schemas match</span>
-            <span class="muted">No table or column differences detected.</span>
+
+      <div class="sec-scroll">
+        {#if diffing}
+          <div class="skel-pad">
+            <div class="skel block-skel"></div>
           </div>
-        {:else}
-          <div class="diff-summary">
-            {#if diffResult.missingInTarget.length > 0}
-              <div class="diff-group">
-                <span class="badge warn">Missing in target ({diffResult.missingInTarget.length})</span>
-                <div class="mono diff-items">{diffResult.missingInTarget.join(', ')}</div>
-              </div>
-            {/if}
-            {#if diffResult.missingInSource.length > 0}
-              <div class="diff-group">
-                <span class="badge red">Missing in source ({diffResult.missingInSource.length})</span>
-                <div class="mono diff-items">{diffResult.missingInSource.join(', ')}</div>
-              </div>
-            {/if}
-            {#if diffResult.columnDiffs.length > 0}
-              <div class="diff-group">
-                <span class="badge off">Column diffs ({diffResult.columnDiffs.length})</span>
-                <ul class="mono diff-list">
-                  {#each diffResult.columnDiffs as item, idx (`${item}:${idx}`)}
-                    <li>{item}</li>
-                  {/each}
-                </ul>
-              </div>
-            {/if}
-          </div>
-          {#if diffResult.patchPreview.trim()}
-            <div class="inline" style="justify-content:space-between;">
-              <span class="mono muted" style="font-size:0.8571rem;">Read-only patch preview</span>
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => diffResult && handleCopy(diffResult.patchPreview, 'Copied schema diff patch')}
-              >
-                Copy patch
-              </button>
+        {:else if diffResult}
+          {#if schemasMatch}
+            <div class="inline-banner ok">
+              <span>Schemas match — no table or column differences detected.</span>
             </div>
-            <pre class="sql">{diffResult.patchPreview}</pre>
+          {:else}
+            <div class="diff-block">
+              {#if diffResult.missingInTarget.length > 0}
+                <div class="diff-row">
+                  <span class="diff-label text-warn">Missing in target ({diffResult.missingInTarget.length})</span>
+                  <div class="mono diff-items">{diffResult.missingInTarget.join(', ')}</div>
+                </div>
+              {/if}
+              {#if diffResult.missingInSource.length > 0}
+                <div class="diff-row">
+                  <span class="diff-label text-err">Missing in source ({diffResult.missingInSource.length})</span>
+                  <div class="mono diff-items">{diffResult.missingInSource.join(', ')}</div>
+                </div>
+              {/if}
+              {#if diffResult.columnDiffs.length > 0}
+                <div class="diff-row">
+                  <span class="diff-label text-2">Column diffs ({diffResult.columnDiffs.length})</span>
+                  <ul class="mono diff-list">
+                    {#each diffResult.columnDiffs as item, idx (`${item}:${idx}`)}
+                      <li>{item}</li>
+                    {/each}
+                  </ul>
+                </div>
+              {/if}
+            </div>
+            {#if diffResult.patchPreview.trim()}
+              <div class="sub-bar patch-bar">
+                <span class="sub-heading">SQL patch</span>
+                <UiButton
+                  size="sm"
+                  icon="copy"
+                  onclick={() => diffResult && handleCopy(diffResult.patchPreview, 'Copied schema diff patch')}
+                >
+                  Copy patch
+                </UiButton>
+              </div>
+              <pre class="sql-preview">{diffResult.patchPreview}</pre>
+            {/if}
           {/if}
         {/if}
-      {/if}
-      {#if loadingER}
-        <div class="skel block-skel"></div>
-      {:else if erDiagram}
-        <div class="er-grid">
-          {#each erDiagram.tables as t (t.name)}
-            <div class="er-card">
-              <strong class="mono">{t.name}</strong>
-              {#each t.columns as col (col.name)}
-                <div class="mono muted" style="font-size:0.8571rem;">
-                  {col.primaryKey ? 'PK ' : ''}{col.name}: {col.type}
+
+        {#if loadingER}
+          <div class="skel-pad">
+            <div class="skel block-skel"></div>
+          </div>
+        {:else if erDiagram}
+          <div class="sub-bar er-bar">
+            <span class="sub-heading">ER schema ({erDiagram.tables.length} tables)</span>
+            <UiButton
+              size="sm"
+              icon="copy"
+              onclick={() => erDiagram && handleCopy(erDiagram.mermaid, 'Copied Mermaid ER diagram')}
+            >
+              Copy Mermaid
+            </UiButton>
+          </div>
+          <table class="er-table">
+            <thead>
+              <tr>
+                <th>Table</th>
+                <th>Column</th>
+                <th>Type</th>
+                <th>Key</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each erDiagram.tables as t (t.name)}
+                {#each t.columns as col, cIdx (col.name)}
+                  <tr class:tbl-start={cIdx === 0}>
+                    <td class="mono er-tbl">{cIdx === 0 ? t.name : ''}</td>
+                    <td class="mono">{col.name}</td>
+                    <td class="mono muted">{col.type}</td>
+                    <td class="mono">{col.primaryKey ? 'PK' : '—'}</td>
+                  </tr>
+                {/each}
+              {/each}
+            </tbody>
+          </table>
+          {#if erDiagram.edges.length > 0}
+            <div class="er-edges">
+              <div class="sub-heading">Relations ({erDiagram.edges.length})</div>
+              {#each erDiagram.edges as edge, idx (`${edge.fromTable}.${edge.fromColumn}->${edge.toTable}.${edge.toColumn}:${idx}`)}
+                <div class="kv-row mono">
+                  <span class="kv-val">{edge.fromTable}.{edge.fromColumn} → {edge.toTable}.{edge.toColumn}</span>
                 </div>
               {/each}
             </div>
-          {/each}
-        </div>
-        {#if erDiagram.edges.length > 0}
-          <div class="mono muted" style="font-size:0.8571rem;overflow-wrap:anywhere;">
-            Relations: {erDiagram.edges
-              .map((e) => `${e.fromTable}.${e.fromColumn} -> ${e.toTable}.${e.toColumn}`)
-              .join(' · ')}
-          </div>
+          {/if}
+        {:else if !diffing && !diffResult}
+          <UiEmptyState
+            centered
+            icon="git-branch"
+            title="Schema diff & ER"
+            description="Choose a target connection to compare schemas, or generate an ER diagram for the active database."
+          />
         {/if}
-        <div class="inline">
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => erDiagram && handleCopy(erDiagram.mermaid, 'Copied Mermaid ER diagram')}
-          >
-            Copy Mermaid
-          </button>
-        </div>
-      {/if}
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <span>Local backups ({visibleBackups.length}{matchActiveOnly ? ` / ${backups.length}` : ''})</span>
-      <div class="inline">
-        {#if active}
-          <button
-            class="btn btn-sm"
-            class:btn-primary={matchActiveOnly}
-            type="button"
-            aria-pressed={matchActiveOnly}
-            onclick={() => (matchActiveOnly = !matchActiveOnly)}
-          >
-            Active DB
-          </button>
-        {/if}
-        <button class="btn btn-sm" type="button" disabled={backups.length === 0 || pruning} onclick={onPruneBackups}>
-          {pruning ? 'Pruning…' : 'Prune old'}
-        </button>
       </div>
-    </div>
-    <div class="panel-body stack">
-      {#if backups.length === 0}
-        <div class="muted">No backups yet. Click Snapshot on a SQLite connection to create one.</div>
-      {:else if visibleBackups.length === 0}
-        <div class="empty-state" style="padding:8px 0;">
-          <p>No backups matched "{active?.label ?? ''}".</p>
-          <button class="btn btn-sm" type="button" onclick={() => (matchActiveOnly = false)}>Show all backups</button>
+    </section>
+  {/if}
+
+  {#if mode === 'both' || mode === 'backups'}
+    <section class="wb-pane backups-pane">
+      <div class="sub-bar">
+        <span class="mono muted sub-meta">
+          {visibleBackups.length}{matchActiveOnly ? ` / ${backups.length}` : ''} backup{visibleBackups.length === 1
+            ? ''
+            : 's'}
+        </span>
+        <div class="row-gap-sm">
+          {#if active}
+            <UiButton
+              size="sm"
+              variant={matchActiveOnly ? 'primary' : 'ghost'}
+              ariaPressed={matchActiveOnly}
+              onclick={() => (matchActiveOnly = !matchActiveOnly)}
+            >
+              Active DB
+            </UiButton>
+          {/if}
+          <UiButton size="sm" disabled={backups.length === 0 || pruning} loading={pruning} onclick={onPruneBackups}>
+            {pruning ? 'Pruning…' : 'Prune old'}
+          </UiButton>
         </div>
-      {:else}
-        {#each visibleBackups as b (b.path)}
-          {@const ext = backupExtTag(b.name)}
-          {@const isActiveMatch = matchesActiveDB(b, active)}
-          <div class="row-card">
-            <div class="backup-meta">
-              <div class="backup-name-row">
-                <span class="mono backup-name" title={b.name}>{b.name}</span>
-                <span class="badge {ext.cls}">{ext.label}</span>
-                {#if isActiveMatch}
-                  <span class="badge warn">active</span>
+      </div>
+
+      <div class="sec-scroll">
+        {#if backups.length === 0}
+          <UiEmptyState
+            centered
+            icon="archive"
+            title="No backups yet"
+            description="Create a Snapshot or SQL dump from the Database toolbar."
+          />
+        {:else if visibleBackups.length === 0}
+          <UiEmptyState
+            centered
+            icon="archive"
+            title="No matching backups"
+            description={`None matched "${active?.label ?? ''}".`}
+          >
+            {#snippet action()}
+              <UiButton size="sm" onclick={() => (matchActiveOnly = false)}>Show all backups</UiButton>
+            {/snippet}
+          </UiEmptyState>
+        {:else}
+          {#each visibleBackups as b (b.path)}
+            {@const ext = backupExtTag(b.name)}
+            {@const sqlDump = isSQLDump(b.name)}
+            {@const isActiveMatch = matchesActiveDB(b, active)}
+            <div class="list-row">
+              <div class="list-row-main">
+                <div class="row-gap-sm min-w-0">
+                  <span class="list-row-title mono" title={b.name}>{b.name}</span>
+                  {#if isActiveMatch}
+                    <span class="active-dot-tag">active</span>
+                  {/if}
+                </div>
+                <div class="list-row-sub mono">
+                  {ext} · {formatBytes(b.size)}{b.createdAt ? ` · ${formatTimestamp(b.createdAt)}` : ''}
+                </div>
+              </div>
+              <div class="row-gap-sm backup-actions">
+                {#if active?.engine === 'sqlite' && !sqlDump}
+                  <UiButton
+                    size="sm"
+                    disabled={active.readOnly}
+                    title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name}`}
+                    onclick={() => onRestoreBackup(b)}
+                  >
+                    Restore
+                  </UiButton>
+                {:else if active && onRestoreSQL && sqlDump}
+                  <UiButton
+                    size="sm"
+                    disabled={active.readOnly}
+                    title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore SQL dump ${b.name}`}
+                    onclick={() => onRestoreSQL(b)}
+                  >
+                    Restore SQL
+                  </UiButton>
+                {/if}
+                {#if onDeleteBackup}
+                  <div class="row-hover-actions">
+                    <UiButton
+                      variant="icon"
+                      size="sm"
+                      icon="trash"
+                      className="danger"
+                      title={`Delete ${b.name}`}
+                      ariaLabel={`Delete backup ${b.name}`}
+                      onclick={() => onDeleteBackup(b)}
+                    />
+                  </div>
                 {/if}
               </div>
-              <div class="mono muted backup-sub">
-                {formatBytes(b.size)}{b.createdAt ? ` · ${formatTimestamp(b.createdAt)}` : ''}
-              </div>
             </div>
-            <div class="inline" style="gap:6px;flex:none;">
-              {#if active?.engine === 'sqlite' && !b.name.toLowerCase().endsWith('.sql') && !b.name
-                  .toLowerCase()
-                  .endsWith('.sql.gz')}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  disabled={active.readOnly}
-                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name}`}
-                  onclick={() => onRestoreBackup(b)}
-                >
-                  Restore
-                </button>
-              {:else if active && onRestoreSQL && (b.name.toLowerCase().endsWith('.sql') || b.name
-                    .toLowerCase()
-                    .endsWith('.sql.gz'))}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  disabled={active.readOnly}
-                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore SQL dump ${b.name}`}
-                  onclick={() => onRestoreSQL(b)}
-                >
-                  Restore SQL
-                </button>
-              {/if}
-              {#if onDeleteBackup}
-                <button class="btn btn-sm btn-danger" type="button" onclick={() => onDeleteBackup(b)}>Delete</button>
-              {/if}
-            </div>
-          </div>
-        {/each}
-      {/if}
-    </div>
-  </section>
+          {/each}
+        {/if}
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>
-  .split-2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-  }
-  .stack {
+  .sec-root {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
-    padding: var(--panel-pad);
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
   }
-  .inline {
+  .sec-root.split-both {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .sec-root.split-both .diff-pane {
+    border-right: 1px solid var(--border);
+  }
+  .sub-bar {
     display: flex;
-    gap: var(--control-gap);
     align-items: center;
-    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 36px;
+    padding: 4px 12px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    flex: none;
+    min-width: 0;
+  }
+  .sub-meta {
+    font-size: 0.8571rem;
+  }
+  .sub-heading {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  :global(.diff-select) {
+    min-width: 170px;
+    max-width: 280px;
+  }
+  .sec-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .skel-pad {
+    padding: 12px;
   }
   .block-skel {
     height: 76px;
     width: 100%;
   }
-  .match-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 5px;
-    background: var(--teal-bg);
-    border: 1px solid var(--border);
-    font-size: 0.9286rem;
-  }
-  .diff-summary {
+  .diff-block {
     display: flex;
     flex-direction: column;
-    gap: 8px;
   }
-  .diff-group {
+  .diff-row {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
     gap: 4px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-label {
+    font-size: 0.8571rem;
+    font-weight: 600;
   }
   .diff-items {
     font-size: 0.8571rem;
@@ -371,12 +456,15 @@
     color: var(--text-2);
     overflow-wrap: anywhere;
   }
-  .sql {
+  .patch-bar,
+  .er-bar {
+    border-top: 1px solid var(--border);
+  }
+  .sql-preview {
     margin: 0;
-    padding: 10px 12px;
+    padding: 10px 14px;
     background: var(--bg-deep);
-    border: 1px solid var(--border);
-    border-radius: 5px;
+    border-bottom: 1px solid var(--border);
     font-family: var(--font-mono);
     font-size: 0.8571rem;
     white-space: pre-wrap;
@@ -384,64 +472,48 @@
     max-height: 220px;
     overflow: auto;
   }
-  .row-card {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    min-width: 0;
+  .er-table {
+    font-size: 0.8571rem;
   }
-  .backup-meta {
+  .er-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    padding: 6px 12px;
+  }
+  .er-table td {
+    padding: 5px 12px;
+  }
+  .er-table tr.tbl-start td {
+    border-top: 1px solid var(--border-strong);
+  }
+  .er-tbl {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .er-edges {
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-width: 0;
-    flex: 1;
   }
-  .backup-name-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    flex-wrap: wrap;
-  }
-  .backup-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-    font-size: 0.8571rem;
-  }
-  .backup-sub {
+  .active-dot-tag {
     font-size: 0.7857rem;
+    font-weight: 600;
+    color: var(--accent);
+    flex: none;
   }
-  .er-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 8px;
+  .backup-actions {
+    flex: none;
   }
-  .er-card {
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    overflow-wrap: anywhere;
-  }
-  select {
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-  }
-  @media (max-width: 1040px) {
-    .split-2 {
-      grid-template-columns: 1fr;
+  @media (max-width: 980px) {
+    .sec-root.split-both {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .sec-root.split-both .diff-pane {
+      border-right: none;
+      border-bottom: 1px solid var(--border);
     }
   }
 </style>

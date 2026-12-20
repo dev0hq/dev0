@@ -2,6 +2,19 @@
   import { onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import Icon from '../components/Icon.svelte';
+  import {
+    UiDialog,
+    UiDropdownMenu,
+    UiEmptyState,
+    UiFormField,
+    UiSelect,
+    UiSplitPane,
+    UiStatusDot,
+    UiTabs,
+    UiToolbar,
+    type UiMenuItem,
+    type UiTabItem,
+  } from '../components/ui';
   import QuickAppModal from './sites/QuickAppModal.svelte';
   import SiteWatchersPanel from './sites/SiteWatchersPanel.svelte';
   import { coreApi, runtimeApi } from '../lib/coreApi';
@@ -28,6 +41,13 @@
   }
 
   type EditorMode = 'env' | 'hosts' | 'manifest' | 'vhost' | 'gitdiff';
+  type InspectorTab = EditorMode | 'watchers' | 'share';
+
+  const runtimeOptions = [
+    { value: 'php', label: 'php' },
+    { value: 'proxy', label: 'proxy' },
+    { value: 'static', label: 'static' },
+  ];
 
   let {
     sites,
@@ -46,6 +66,7 @@
 
   let selected = $state<Site | null>(null);
   let editorMode = $state<EditorMode>('env');
+  let activeTab = $state<InspectorTab>('env');
   let siteQuery = $state('');
   let gitBranches = $state.raw<string[]>([]);
   let targetBranch = $state('');
@@ -66,7 +87,6 @@
   let editorSeq = 0;
   let branchesSeq = 0;
 
-  // Quick App modal state
   let quickOpen = $state(false);
   let regOpen = $state(false);
   let regDomain = $state('');
@@ -90,6 +110,7 @@
     editorMode === 'env' && selected !== null && !envLoading && !envLoadError && editorText !== savedEnvSnapshot,
   );
   const isReadOnly = $derived(editorMode !== 'env' || envLoading || Boolean(envLoadError));
+  const isEditorTab = $derived(activeTab !== 'watchers' && activeTab !== 'share');
   const foundEditors = $derived(editors.filter((e) => e.found));
   const selectedWatchers = $derived(selected ? watchers.filter((w) => w.site === selected?.name) : []);
   const selectedShareTunnels = $derived(selected ? shareTunnels.filter((t) => t.site === selected?.domain) : []);
@@ -111,6 +132,78 @@
     });
   });
 
+  const inspectorTabs = $derived.by<UiTabItem[]>(() => {
+    const items: UiTabItem[] = [{ id: 'env', label: '.env' }];
+    if (selected?.git.isRepo) {
+      items.push({ id: 'gitdiff', label: 'Diff' });
+    }
+    items.push(
+      { id: 'vhost', label: 'Vhost' },
+      { id: 'manifest', label: '.dev0.json' },
+      { id: 'hosts', label: 'Hosts' },
+      {
+        id: 'watchers',
+        label: 'Watchers & Git',
+        count: selectedWatchers.length > 0 ? selectedWatchers.length : undefined,
+      },
+      {
+        id: 'share',
+        label: 'Share',
+        count: selectedShareTunnels.length > 0 ? selectedShareTunnels.length : undefined,
+      },
+    );
+    return items;
+  });
+
+  const toolbarMenuItems = $derived<UiMenuItem[]>([
+    {
+      id: 'register',
+      label: 'Register site',
+      icon: 'plus',
+      onSelect: () => (regOpen = true),
+    },
+    {
+      id: 'refresh',
+      label: 'Refresh',
+      icon: 'refresh',
+      onSelect: () => {
+        invalidateCache('meta:editors');
+        invalidateCache('meta:phpVersions');
+        onRefresh();
+        void loadMeta(true);
+      },
+    },
+    { kind: 'separator', id: 'sep-sys' },
+    {
+      id: 'trust-ca',
+      label: 'Trust Root CA',
+      icon: 'shield',
+      onSelect: () => {
+        void sitesApi
+          .trustLocalCA()
+          .then(() => onLog('tls', 'ok', 'Root CA trusted'))
+          .catch((e) => onLog('tls', 'err', String(e)));
+      },
+    },
+    {
+      id: 'preview-hosts',
+      label: 'Preview hosts',
+      icon: 'doc',
+      onSelect: () => requestMode('hosts'),
+    },
+    {
+      id: 'sync-hosts',
+      label: 'Sync hosts',
+      icon: 'lock',
+      onSelect: () => {
+        void sitesApi
+          .syncHostsElevated()
+          .then(() => onLog('hosts', 'ok', 'Synced Windows hosts file'))
+          .catch((e) => onLog('hosts', 'err', String(e)));
+      },
+    },
+  ]);
+
   const editorAriaLabel = $derived.by(() => {
     if (editorMode === 'hosts') return 'Windows hosts block preview (read-only)';
     if (editorMode === 'gitdiff') return `Git diff for ${selected?.name ?? 'site'} (read-only)`;
@@ -118,6 +211,36 @@
     if (editorMode === 'manifest') return `.dev0.json manifest for ${selected?.name ?? 'site'} (read-only)`;
     return `.env file for ${selected?.domain ?? 'site'}`;
   });
+
+  function siteMenuItems(site: Site): UiMenuItem[] {
+    const items: UiMenuItem[] = [
+      {
+        id: 'copy-url',
+        label: 'Copy URL',
+        icon: 'copy',
+        onSelect: () => void copySiteUrl(site),
+      },
+      {
+        id: 'tls',
+        label: site.tlsEnabled ? 'Renew TLS' : 'Enable TLS',
+        icon: 'lock',
+        onSelect: () => void enableTLS(site),
+      },
+    ];
+    if (site.manual) {
+      items.push(
+        { kind: 'separator', id: 'sep-rm' },
+        {
+          id: 'unregister',
+          label: 'Unregister',
+          icon: 'trash',
+          danger: true,
+          onSelect: () => void removeManualSite(site),
+        },
+      );
+    }
+    return items;
+  }
 
   $effect(() => {
     const currentSites = sites;
@@ -202,6 +325,7 @@
   async function loadEnvForSite(site: Site) {
     const seq = ++editorSeq;
     editorMode = 'env';
+    activeTab = 'env';
     editorText = '';
     savedEnvSnapshot = '';
     envLoadError = '';
@@ -258,7 +382,7 @@
   }
 
   function requestMode(mode: EditorMode) {
-    if (mode === editorMode && mode !== 'hosts') return;
+    if (mode === editorMode && mode !== 'hosts' && activeTab === mode) return;
     const apply = () => {
       if (mode === 'env' && selected) {
         void loadEnvForSite(selected);
@@ -273,7 +397,8 @@
       }
     };
     if (mode === editorMode) {
-      apply();
+      activeTab = mode;
+      if (mode === 'hosts') apply();
       return;
     }
     guardEnvDirty(
@@ -281,6 +406,19 @@
       `Switching tabs will discard your unsaved edits to ${selected?.domain ?? 'this site'}'s .env file.`,
       apply,
     );
+  }
+
+  function handleTabChange(next: string) {
+    const tab = next as InspectorTab;
+    if (tab === 'watchers' || tab === 'share') {
+      activeTab = tab;
+      return;
+    }
+    if (tab === 'env' && editorMode === 'env') {
+      activeTab = 'env';
+      return;
+    }
+    requestMode(tab);
   }
 
   async function syncAllVhosts() {
@@ -303,6 +441,7 @@
     const site = selected;
     const seq = ++editorSeq;
     editorMode = 'gitdiff';
+    activeTab = 'gitdiff';
     envLoading = false;
     envLoadError = '';
     try {
@@ -353,13 +492,14 @@
   async function openHostsPreview() {
     const seq = ++editorSeq;
     editorMode = 'hosts';
+    activeTab = 'hosts';
     envLoading = false;
     envLoadError = '';
     try {
       const text = await sitesApi.previewHostsBlock();
       if (seq !== editorSeq) return;
       editorText = text;
-      setStatus('Read-only preview of managed # BEGIN DEV0 block. Click Sync hosts (UAC) to apply.', false);
+      setStatus('Read-only preview of managed # BEGIN DEV0 block. Use ⋯ → Sync hosts to apply.', false);
     } catch (err) {
       if (seq !== editorSeq) return;
       editorText = '';
@@ -373,6 +513,7 @@
     const site = selected;
     const seq = ++editorSeq;
     editorMode = 'vhost';
+    activeTab = 'vhost';
     envLoading = false;
     envLoadError = '';
     try {
@@ -408,6 +549,7 @@
     if (!selected) return;
     editorSeq++;
     editorMode = 'manifest';
+    activeTab = 'manifest';
     envLoading = false;
     envLoadError = '';
     editorText = selected.manifest
@@ -559,399 +701,400 @@
   });
 </script>
 
-<div class="page-head">
-  <div>
-    <h1>Sites</h1>
-    <p class="page-sub">
-      Auto-discovered .{tld} projects with Git badges, TLS, .env, .dev0.json, watchers, and editor/shell launchers.
-    </p>
-  </div>
-  <div class="actions">
-    <button class="btn btn-primary" type="button" onclick={openQuickApp}>
-      <Icon name="plus" size={14} />
-      <span>Quick App</span>
-    </button>
-    <button class="btn" type="button" onclick={() => (regOpen = !regOpen)}>
-      {regOpen ? 'Close register' : 'Register site'}
-    </button>
-    <button
-      class="btn"
-      type="button"
-      onclick={() =>
-        sitesApi
-          .trustLocalCA()
-          .then(() => onLog('tls', 'ok', 'Root CA trusted'))
-          .catch((e) => onLog('tls', 'err', String(e)))}
-    >
-      Trust Root CA (UAC)
-    </button>
-    <button class="btn" type="button" onclick={syncAllVhosts}>Sync vhosts</button>
-    <button class="btn" type="button" onclick={() => requestMode('hosts')}>Preview hosts</button>
-    <button
-      class="btn"
-      type="button"
-      onclick={() =>
-        sitesApi
-          .syncHostsElevated()
-          .then(() => onLog('hosts', 'ok', 'Synced Windows hosts file'))
-          .catch((e) => onLog('hosts', 'err', String(e)))}
-    >
-      Sync hosts (UAC)
-    </button>
-  </div>
+<div class="workbench">
+  <UiToolbar title="Sites">
+    {#snippet meta()}
+      <span class="meta-item mono">{sites.length}</span>
+      <span class="meta-item">site{sites.length === 1 ? '' : 's'}</span>
+      <span class="meta-sep" aria-hidden="true">·</span>
+      <span class="meta-item mono">.{tld}</span>
+    {/snippet}
+
+    {#snippet actions()}
+      <button class="btn btn-sm" type="button" onclick={syncAllVhosts}>Sync vhosts</button>
+      <button class="btn btn-sm btn-primary" type="button" onclick={openQuickApp}>
+        <Icon name="plus" size={13} />
+        <span>Quick App</span>
+      </button>
+      <UiDropdownMenu
+        triggerClass="btn-icon"
+        triggerIcon="more-horizontal"
+        triggerIconSize={15}
+        align="end"
+        ariaLabel="More site actions"
+        items={toolbarMenuItems}
+      />
+    {/snippet}
+  </UiToolbar>
+
+  <UiSplitPane storageKey="sitesSplit" defaultSize={270} minFirst={200} maxFirst={420} ariaLabel="Resize sites list">
+    {#snippet first()}
+      <aside class="wb-sidebar sites-sidebar">
+        <div class="wb-sidebar-head">
+          <div class="search-wrap">
+            <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
+            <input
+              class="ui-input site-search"
+              type="search"
+              aria-label="Filter sites"
+              placeholder="Filter sites…"
+              bind:value={siteQuery}
+            />
+          </div>
+          {#if siteQuery}
+            <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => (siteQuery = '')}>
+              <Icon name="close" size={12} />
+            </button>
+          {/if}
+        </div>
+
+        <div class="wb-sidebar-list">
+          {#if sites.length === 0}
+            <UiEmptyState
+              icon="globe"
+              title="No sites found"
+              description="Add a project folder in Settings or create a Quick App."
+            >
+              {#snippet action()}
+                <div class="row-wrap">
+                  <button class="btn btn-sm btn-primary" type="button" onclick={openQuickApp}>Quick App</button>
+                  <button class="btn btn-sm" type="button" onclick={onOpenPaths}>Settings</button>
+                </div>
+              {/snippet}
+            </UiEmptyState>
+          {:else if filteredSites.length === 0}
+            <UiEmptyState icon="search" title="No matching sites" description="No sites match “{siteQuery}”.">
+              {#snippet action()}
+                <button class="btn btn-sm" type="button" onclick={() => (siteQuery = '')}>Clear filter</button>
+              {/snippet}
+            </UiEmptyState>
+          {:else}
+            {#each filteredSites as site (site.domain)}
+              <div class="list-row site-row" class:sel-row={selected?.domain === site.domain}>
+                <button
+                  class="list-row-main site-pick-btn"
+                  type="button"
+                  aria-pressed={selected?.domain === site.domain}
+                  onclick={() => requestSelectSite(site)}
+                >
+                  <span class="list-row-title mono">{site.domain}</span>
+                  <span class="site-meta-line">
+                    <span class="mono site-runtime">
+                      {site.runtime}{site.manifest?.phpVersion ? ` ${site.manifest.phpVersion}` : ''}{site.proxyPort
+                        ? ` :${site.proxyPort}`
+                        : ''}
+                    </span>
+                    <UiStatusDot
+                      tone={site.tlsEnabled ? 'ok' : 'idle'}
+                      title={site.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}
+                    />
+                    {#if site.git.isRepo}
+                      <span class="site-git-dot" title="{site.git.branch} ({site.git.summary})">
+                        <UiStatusDot tone={site.git.dirty > 0 ? 'warn' : 'ok'} />
+                        <span class="mono truncate">{site.git.branch}</span>
+                      </span>
+                    {/if}
+                  </span>
+                </button>
+                <div class="row-hover-actions">
+                  <UiDropdownMenu
+                    triggerClass="btn-icon sm"
+                    triggerIcon="more-horizontal"
+                    triggerIconSize={13}
+                    align="end"
+                    ariaLabel="Actions for {site.domain}"
+                    items={siteMenuItems(site)}
+                  />
+                </div>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </aside>
+    {/snippet}
+
+    {#snippet second()}
+      <section class="wb-pane flex-1">
+        {#if !selected}
+          <UiEmptyState
+            icon="globe"
+            title="Select a site"
+            description="Choose a site from the list to inspect files, watchers, and share tunnels."
+            centered={true}
+          />
+        {:else}
+          {@const siteUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`}
+          <div class="site-head">
+            <div class="site-head-left min-w-0">
+              <strong class="mono truncate site-domain" title={selected.path}>{selected.domain}</strong>
+              <UiStatusDot
+                tone={selected.tlsEnabled ? 'ok' : 'idle'}
+                title={selected.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}
+              />
+              {#if selected.git.isRepo}
+                <UiStatusDot
+                  tone={selected.git.dirty > 0 ? 'warn' : 'ok'}
+                  label={selected.git.branch}
+                  title="{selected.git.branch} ({selected.git.summary})"
+                  mono={true}
+                />
+              {/if}
+            </div>
+
+            <div class="site-head-actions">
+              <button
+                class="btn-icon"
+                type="button"
+                title="Open in browser ({siteUrl})"
+                aria-label="Open {siteUrl} in browser"
+                onclick={openSelectedSite}
+              >
+                <Icon name="external" size={14} />
+              </button>
+              <button
+                class="btn-icon"
+                type="button"
+                title="Open folder in Explorer"
+                aria-label="Open folder in Explorer"
+                onclick={() => {
+                  if (selected) {
+                    void coreApi.openAbsoluteDir(selected.path).catch((e) => onLog('sites', 'err', String(e)));
+                  }
+                }}
+              >
+                <Icon name="folder" size={14} />
+              </button>
+              <button
+                class="btn-icon"
+                type="button"
+                title="Open Stack Shell"
+                aria-label="Open Stack Shell"
+                onclick={openShell}
+              >
+                <Icon name="terminal" size={14} />
+              </button>
+              {#if onJumpTerminal}
+                <button
+                  class="btn-icon"
+                  type="button"
+                  title="Open Terminal at {selected.path}"
+                  aria-label="Open Terminal at {selected.path}"
+                  onclick={() => selected && onJumpTerminal(selected.path)}
+                >
+                  <Icon name="terminal-square" size={14} />
+                </button>
+              {/if}
+              {#if onJumpHttp}
+                <button
+                  class="btn-icon"
+                  type="button"
+                  title="Open HTTP tester with {siteUrl}"
+                  aria-label="Open HTTP tester with {siteUrl}"
+                  onclick={() => onJumpHttp(siteUrl)}
+                >
+                  <Icon name="http" size={14} />
+                </button>
+              {/if}
+              {#if onJumpLogs}
+                <button class="btn-icon" type="button" title="Open Logs" aria-label="Open Logs" onclick={onJumpLogs}>
+                  <Icon name="logs" size={14} />
+                </button>
+              {/if}
+
+              <span class="head-sep" aria-hidden="true"></span>
+
+              <div class="ed-split">
+                <button class="btn btn-sm" type="button" onclick={() => openEditor()}>
+                  <Icon name="code" size={13} />
+                  <span>{resolvedEditor?.name ?? 'Editor'}</span>
+                </button>
+                {#if foundEditors.length > 1}
+                  <UiSelect
+                    compact={true}
+                    align="end"
+                    maxWidth="120px"
+                    ariaLabel="Choose editor"
+                    value={pickedEditorId || resolvedEditor?.id || ''}
+                    items={foundEditors.map((ed) => ({ value: ed.id, label: ed.name }))}
+                    onValueChange={(next) => {
+                      pickedEditorId = next;
+                      void openEditor(next);
+                    }}
+                  />
+                {/if}
+              </div>
+
+              <UiDropdownMenu
+                triggerClass="btn-icon"
+                triggerIcon="more-horizontal"
+                triggerIconSize={14}
+                align="end"
+                ariaLabel="Actions for {selected.domain}"
+                items={siteMenuItems(selected)}
+              />
+            </div>
+          </div>
+
+          <div class="site-tabs-bar">
+            <UiTabs
+              variant="underline"
+              size="sm"
+              ariaLabel="Site inspector"
+              items={inspectorTabs}
+              value={activeTab}
+              onValueChange={handleTabChange}
+            />
+            <div class="tabs-actions">
+              {#if isEditorTab}
+                {#if activeTab === 'env'}
+                  {#if envDirty}
+                    <UiStatusDot tone="warn" label="Unsaved" />
+                  {/if}
+                  <button
+                    class="btn btn-sm"
+                    class:btn-primary={envDirty}
+                    type="button"
+                    disabled={envLoading || Boolean(envLoadError)}
+                    onclick={saveEnv}
+                  >
+                    Save .env
+                  </button>
+                {:else}
+                  <span class="mono muted ro-label">Read-only</span>
+                {/if}
+              {/if}
+            </div>
+          </div>
+
+          <div class="wb-body">
+            {#if activeTab === 'watchers' || activeTab === 'share'}
+              <div class="wb-scroll">
+                <SiteWatchersPanel
+                  {selected}
+                  watchers={selectedWatchers}
+                  shareTunnels={selectedShareTunnels}
+                  {watcherName}
+                  {watcherCmd}
+                  {gitBranches}
+                  {targetBranch}
+                  {worktreeName}
+                  {shareProvider}
+                  section={activeTab === 'share' ? 'share' : 'watchers'}
+                  onWatcherNameChange={(v) => (watcherName = v)}
+                  onWatcherCmdChange={(v) => (watcherCmd = v)}
+                  onStartWatcher={startWatcher}
+                  onTargetBranchChange={(v) => (targetBranch = v)}
+                  onWorktreeNameChange={(v) => (worktreeName = v)}
+                  onShareProviderChange={(v) => (shareProvider = v)}
+                  onStartShare={startShare}
+                  onRunQuickTask={runQuickTask}
+                  onConfirmMigrate={(target) => (confirmMigrateSite = target)}
+                  onRunGitAction={runGitAction}
+                  {onRefresh}
+                  {onLog}
+                />
+              </div>
+            {:else}
+              <textarea
+                class="site-editor"
+                aria-label={editorAriaLabel}
+                spellcheck="false"
+                readonly={isReadOnly}
+                bind:value={editorText}
+                onkeydown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                    e.preventDefault();
+                    if (editorMode === 'env' && !envLoading && !envLoadError && selected) {
+                      void saveEnv();
+                    }
+                  }
+                }}></textarea>
+              <div class="status-note mono truncate" class:is-error={statusError} role="status" title={statusMsg}>
+                {statusMsg}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </section>
+    {/snippet}
+  </UiSplitPane>
 </div>
 
-{#if regOpen}
+<UiDialog
+  open={regOpen}
+  onClose={() => {
+    if (!regBusy) regOpen = false;
+  }}
+  title="Register site"
+  width="480px"
+  dismissible={!regBusy}
+>
   <form
-    class="panel"
-    style="padding:14px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"
+    class="stack"
     onsubmit={(e) => {
       e.preventDefault();
       void submitRegisterSite();
     }}
   >
-    <input
-      type="text"
-      aria-label="Site domain"
-      placeholder="app.{tld}"
-      bind:value={regDomain}
-      style="flex:1;min-width:150px;height:var(--input-h-sm);padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-    />
-    <input
-      type="text"
-      aria-label="Site folder path"
-      placeholder="C:\Projects\my-app"
-      bind:value={regPath}
-      style="flex:2;min-width:200px;height:var(--input-h-sm);padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-    />
-    <button
-      class="btn btn-sm"
-      type="button"
-      onclick={async () => {
-        const picked = await coreApi.pickDirectory('Select site folder', wwwRoot);
-        if (picked) regPath = picked;
-      }}
-    >
-      Browse…
-    </button>
-    <select
-      aria-label="Site runtime"
-      bind:value={regRuntime}
-      style="height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-    >
-      <option value="php">php</option>
-      <option value="proxy">proxy</option>
-      <option value="static">static</option>
-    </select>
-    {#if regRuntime === 'proxy'}
-      <input
-        type="number"
-        aria-label="Proxy port"
-        placeholder="3000"
-        bind:value={regPort}
-        style="width:90px;height:var(--input-h-sm);padding:0 8px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--bg-deep);"
-      />
-    {/if}
-    <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.8571rem;">
-      <input type="checkbox" bind:checked={regTLS} />
-      <span>TLS</span>
-    </label>
-    <button class="btn btn-sm btn-primary" type="submit" disabled={regBusy || !regDomain.trim() || !regPath.trim()}>
-      {regBusy ? 'Saving…' : 'Save site'}
-    </button>
-  </form>
-{/if}
+    <UiFormField label="Domain" forId="reg-domain" required={true}>
+      <input id="reg-domain" class="ui-input mono w-full" type="text" placeholder="app.{tld}" bind:value={regDomain} />
+    </UiFormField>
 
-{#if selected}
-  {@const siteUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`}
-  <div class="launch-bar">
-    <strong class="mono">{selected.domain}</strong>
-    {#if selected.manual}
-      <button class="btn btn-sm" type="button" onclick={() => selected && void removeManualSite(selected)}>
-        Unregister
-      </button>
-    {/if}
-    <div class="actions" style="margin-left:auto;flex-wrap:wrap;">
-      <button class="btn btn-sm" type="button" onclick={openSelectedSite}>Browser</button>
-      <button
-        class="btn btn-sm"
-        type="button"
-        onclick={() => {
-          if (selected) {
-            void coreApi.openAbsoluteDir(selected.path).catch((e) => onLog('sites', 'err', String(e)));
-          }
-        }}
-      >
-        Explorer
-      </button>
-      <button class="btn btn-sm" type="button" onclick={openShell}>Stack Shell</button>
-      {#if onJumpTerminal}
-        <button
-          class="btn btn-sm"
-          type="button"
-          title="Open Terminal at {selected.path}"
-          onclick={() => selected && onJumpTerminal(selected.path)}
-        >
-          Terminal
-        </button>
-      {/if}
-      {#if onJumpHttp}
-        <button
-          class="btn btn-sm"
-          type="button"
-          title="Open HTTP tester with {siteUrl}"
-          onclick={() => onJumpHttp(siteUrl)}
-        >
-          HTTP
-        </button>
-      {/if}
-      {#if onJumpLogs}
-        <button class="btn btn-sm" type="button" title="Open Logs view" onclick={onJumpLogs}>Logs</button>
-      {/if}
-      <div class="ed-split">
-        <button class="btn btn-sm btn-primary" type="button" onclick={() => openEditor()}>
-          Open in {resolvedEditor?.name ?? 'Editor'}
-        </button>
-        {#if foundEditors.length > 1}
-          <select
-            class="ed-pick"
-            aria-label="Choose editor"
-            value={pickedEditorId || resolvedEditor?.id || ''}
-            onchange={(e) => {
-              pickedEditorId = (e.currentTarget as HTMLSelectElement).value;
-              void openEditor(pickedEditorId);
-            }}
-          >
-            {#each foundEditors as ed (ed.id)}
-              <option value={ed.id}>{ed.name}</option>
-            {/each}
-          </select>
-        {/if}
-      </div>
-      <button
-        class="btn btn-sm"
-        type="button"
-        onclick={() => {
-          invalidateCache('meta:editors');
-          invalidateCache('meta:phpVersions');
-          onRefresh();
-          void loadMeta(true);
-        }}
-      >
-        Refresh
-      </button>
-    </div>
-  </div>
-{/if}
-
-<div class="split-2">
-  <div class="table-wrap sites-wrap">
-    {#if sites.length > 0}
-      <div class="sites-filter">
+    <UiFormField label="Folder path" forId="reg-path" required={true}>
+      <div class="row-gap">
         <input
-          class="filter-input"
+          id="reg-path"
+          class="ui-input mono flex-1"
           type="text"
-          aria-label="Filter sites"
-          placeholder="Filter by domain, runtime, or branch…"
-          bind:value={siteQuery}
+          placeholder="C:\Projects\my-app"
+          bind:value={regPath}
         />
-        {#if siteQuery}
-          <button class="btn btn-sm" type="button" onclick={() => (siteQuery = '')}>Clear</button>
-        {/if}
-        <span class="mono muted filter-count">{filteredSites.length} / {sites.length}</span>
+        <button
+          class="btn btn-sm"
+          type="button"
+          onclick={async () => {
+            const picked = await coreApi.pickDirectory('Select site folder', wwwRoot);
+            if (picked) regPath = picked;
+          }}
+        >
+          Browse…
+        </button>
       </div>
-    {/if}
+    </UiFormField>
 
-    {#if sites.length === 0}
-      <div class="empty">
-        <p style="margin:0 0 12px;">No project folders found in your configured root directories.</p>
-        <div class="actions">
-          <button class="btn btn-primary" type="button" onclick={onOpenPaths}>Add project folder in Settings</button>
-          <button class="btn" type="button" onclick={openQuickApp}>Create Quick App</button>
-        </div>
-      </div>
-    {:else if filteredSites.length === 0}
-      <div class="empty">
-        <p style="margin:0 0 12px;">No sites match “{siteQuery}”.</p>
-        <button class="btn btn-sm" type="button" onclick={() => (siteQuery = '')}>Clear filter</button>
-      </div>
-    {:else}
-      <table>
-        <thead>
-          <tr><th>Domain</th><th>Runtime</th><th>Git</th><th>TLS</th><th style="text-align:right;">Actions</th></tr>
-        </thead>
-        <tbody>
-          {#each filteredSites as site (site.domain)}
-            <tr
-              class:sel={selected?.domain === site.domain}
-              onclick={(e) => {
-                if ((e.target as HTMLElement | null)?.closest('button, a, input, select')) return;
-                requestSelectSite(site);
-              }}
-            >
-              <td>
-                <button
-                  class="site-row-btn"
-                  type="button"
-                  aria-pressed={selected?.domain === site.domain}
-                  onclick={() => requestSelectSite(site)}
-                >
-                  <strong>{site.domain}</strong>
-                </button>
-              </td>
-              <td class="mono muted">
-                {site.runtime}{site.manifest?.phpVersion ? ` php${site.manifest.phpVersion}` : ''}{site.proxyPort
-                  ? ` :${site.proxyPort}`
-                  : ''}
-              </td>
-              <td>
-                {#if site.git.isRepo}
-                  <span class="badge {site.git.dirty > 0 ? 'warn' : 'ok'}">{site.git.branch} ({site.git.summary})</span>
-                {:else}
-                  <span class="badge off">No Git</span>
-                {/if}
-              </td>
-              <td><span class="badge {site.tlsEnabled ? 'ok' : 'off'}">{site.tlsEnabled ? 'HTTPS' : 'HTTP'}</span></td>
-              <td style="text-align:right;">
-                <div class="actions" style="justify-content:flex-end;">
-                  <button
-                    class="btn btn-sm"
-                    type="button"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      void copySiteUrl(site);
-                    }}
-                  >
-                    Copy URL
-                  </button>
-                  <button
-                    class="btn btn-sm"
-                    type="button"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      void enableTLS(site);
-                    }}
-                  >
-                    {site.tlsEnabled ? 'Renew TLS' : 'Enable TLS'}
-                  </button>
-                </div>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
-  </div>
+    <div class="form-grid-2">
+      <UiFormField label="Runtime" forId="reg-runtime">
+        <UiSelect
+          id="reg-runtime"
+          items={runtimeOptions}
+          value={regRuntime}
+          fullWidth={true}
+          mono={true}
+          ariaLabel="Site runtime"
+          onValueChange={(next) => (regRuntime = next)}
+        />
+      </UiFormField>
 
-  <div class="panel">
-    <div class="panel-head editor-head">
-      <div class="tab-bar" role="group" aria-label="Site inspector mode">
-        <button
-          class="tab-btn"
-          class:active={editorMode === 'env'}
-          type="button"
-          aria-pressed={editorMode === 'env'}
-          onclick={() => requestMode('env')}
-        >
-          .env
-        </button>
-        {#if selected?.git.isRepo}
-          <button
-            class="tab-btn"
-            class:active={editorMode === 'gitdiff'}
-            type="button"
-            aria-pressed={editorMode === 'gitdiff'}
-            onclick={() => requestMode('gitdiff')}
-          >
-            Diff
-          </button>
-        {/if}
-        <button
-          class="tab-btn"
-          class:active={editorMode === 'vhost'}
-          type="button"
-          aria-pressed={editorMode === 'vhost'}
-          onclick={() => requestMode('vhost')}
-        >
-          Vhost
-        </button>
-        <button
-          class="tab-btn"
-          class:active={editorMode === 'manifest'}
-          type="button"
-          aria-pressed={editorMode === 'manifest'}
-          onclick={() => requestMode('manifest')}
-        >
-          .dev0.json
-        </button>
-        <button
-          class="tab-btn"
-          class:active={editorMode === 'hosts'}
-          type="button"
-          aria-pressed={editorMode === 'hosts'}
-          onclick={() => requestMode('hosts')}
-        >
-          Hosts
-        </button>
-      </div>
-      <div class="actions">
-        {#if envDirty}<span class="badge warn">Unsaved</span>{/if}
-        {#if editorMode !== 'env'}<span class="badge off">Read-only</span>{/if}
-        {#if editorMode === 'env' && selected}
-          <button
-            class="btn btn-sm btn-primary"
-            type="button"
-            disabled={envLoading || Boolean(envLoadError)}
-            onclick={saveEnv}
-          >
-            Save .env
-          </button>
-        {/if}
-      </div>
+      {#if regRuntime === 'proxy'}
+        <UiFormField label="Proxy port" forId="reg-port">
+          <input id="reg-port" class="ui-input mono w-full" type="number" placeholder="3000" bind:value={regPort} />
+        </UiFormField>
+      {/if}
     </div>
-    <textarea
-      class="editor"
-      aria-label={editorAriaLabel}
-      spellcheck="false"
-      readonly={isReadOnly}
-      bind:value={editorText}
-      onkeydown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-          e.preventDefault();
-          if (editorMode === 'env' && !envLoading && !envLoadError && selected) {
-            void saveEnv();
-          }
-        }
-      }}></textarea>
-    <div class="status-note" class:is-error={statusError} role="status">{statusMsg}</div>
-  </div>
-</div>
 
-{#if selected}
-  <SiteWatchersPanel
-    {selected}
-    watchers={selectedWatchers}
-    shareTunnels={selectedShareTunnels}
-    {watcherName}
-    {watcherCmd}
-    {gitBranches}
-    {targetBranch}
-    {worktreeName}
-    {shareProvider}
-    onWatcherNameChange={(v) => (watcherName = v)}
-    onWatcherCmdChange={(v) => (watcherCmd = v)}
-    onStartWatcher={startWatcher}
-    onTargetBranchChange={(v) => (targetBranch = v)}
-    onWorktreeNameChange={(v) => (worktreeName = v)}
-    onShareProviderChange={(v) => (shareProvider = v)}
-    onStartShare={startShare}
-    onRunQuickTask={runQuickTask}
-    onConfirmMigrate={(target) => (confirmMigrateSite = target)}
-    onRunGitAction={runGitAction}
-    {onRefresh}
-    {onLog}
-  />
-{/if}
+    <label class="check-row reg-tls-row">
+      <span class="check-row-title">Enable local HTTPS (TLS)</span>
+      <input type="checkbox" bind:checked={regTLS} />
+    </label>
+
+    <div class="form-actions">
+      <button class="btn" type="button" disabled={regBusy} onclick={() => (regOpen = false)}>Cancel</button>
+      <button class="btn btn-primary" type="submit" disabled={regBusy || !regDomain.trim() || !regPath.trim()}>
+        {regBusy ? 'Saving…' : 'Save site'}
+      </button>
+    </div>
+  </form>
+</UiDialog>
 
 <QuickAppModal
   open={quickOpen}
@@ -1010,134 +1153,158 @@
 />
 
 <style>
-  .launch-bar {
+  .meta-item {
+    font-size: 0.8571rem;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .meta-sep {
+    color: var(--border-strong);
+  }
+  .sites-sidebar {
+    border-right: none;
+    height: 100%;
+  }
+  .search-wrap {
+    position: relative;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    padding: var(--panel-pad);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
+    flex: 1;
+    min-width: 0;
+  }
+  .search-ico {
+    position: absolute;
+    left: 8px;
+    color: var(--muted);
+    display: inline-flex;
+    pointer-events: none;
+  }
+  .site-search {
+    width: 100%;
+    height: var(--input-h-sm);
+    padding: 0 8px 0 26px;
+    border-radius: var(--radius-sm);
+    font-size: 0.8571rem;
+  }
+  .site-row {
+    padding: 0 6px 0 0;
+  }
+  .site-pick-btn {
+    padding: var(--list-row-pad);
+    color: inherit;
+    min-width: 0;
+  }
+  .site-meta-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.7857rem;
+    color: var(--muted);
+    min-width: 0;
+  }
+  .site-runtime {
+    flex: none;
+    white-space: nowrap;
+  }
+  .site-git-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .site-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex: none;
+    min-width: 0;
+  }
+  .site-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .site-domain {
+    font-size: 0.9286rem;
+    color: var(--text);
+  }
+  .site-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+  .head-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    margin: 0 6px;
+    flex: none;
   }
   .ed-split {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
+    margin-right: 4px;
   }
-  .ed-pick {
-    height: 28px;
-    padding: 0 6px;
-    border-radius: 4px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.8571rem;
-  }
-  .split-2 {
-    display: grid;
-    grid-template-columns: 1.3fr 1fr;
-    gap: 16px;
-    min-width: 0;
-  }
-  .sites-wrap {
-    min-width: 0;
-  }
-  .sites-filter {
+  .site-tabs-bar {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
-    padding: 8px 6px 10px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--border);
-  }
-  .filter-input {
-    flex: 1;
-    min-width: 0;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-  }
-  .filter-count {
-    font-size: 0.8571rem;
+    background: var(--bg-ctx);
     flex: none;
+    min-width: 0;
   }
-  tr.sel {
-    background: var(--surface-2);
+  .site-tabs-bar :global(.ui-tabs-list.variant-underline) {
+    border-bottom: none;
   }
-  tbody tr {
-    cursor: pointer;
-  }
-  .site-row-btn {
-    text-align: left;
-    color: inherit;
-    padding: 2px 4px;
-    margin: -2px -4px;
-    border-radius: 4px;
-  }
-  .site-row-btn:hover {
-    text-decoration: underline;
-  }
-  .editor-head {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .tab-bar {
+  .tabs-actions {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 8px;
+    flex: none;
   }
-  .tab-btn {
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 4px;
-    font-size: 0.8571rem;
-    font-weight: 500;
-    color: var(--text-2);
-    border: 1px solid transparent;
+  .ro-label {
+    font-size: 0.7857rem;
   }
-  .tab-btn:hover {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-  .tab-btn.active {
-    background: var(--accent-bg);
-    color: var(--accent);
-    border-color: var(--accent-border);
-    font-weight: 600;
-  }
-  .editor {
+  .site-editor {
+    flex: 1;
     width: 100%;
-    min-height: 220px;
+    min-height: 0;
     border: none;
-    border-bottom: 1px solid var(--border);
     background: var(--bg-deep);
     color: var(--text);
     padding: 12px 14px;
     font-family: var(--font-mono);
     font-size: 0.9286rem;
-    resize: vertical;
+    line-height: 1.5;
+    resize: none;
+  }
+  .site-editor:focus-visible {
+    outline: none;
   }
   .status-note {
-    padding: 10px 14px;
-    font-size: 0.9286rem;
+    padding: 6px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-ctx);
+    font-size: 0.7857rem;
     color: var(--muted);
+    flex: none;
   }
   .status-note.is-error {
     color: var(--red);
   }
-  .empty {
-    padding: 20px;
-    color: var(--muted);
-    font-size: 1rem;
-  }
-  @media (max-width: 1220px) {
-    .split-2 {
-      grid-template-columns: 1fr;
-    }
+  .reg-tls-row {
+    padding: 8px 0;
+    cursor: pointer;
   }
 </style>

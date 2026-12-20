@@ -96,7 +96,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
       { text: 'Reference', link: '/configuration', activeMatch: '/(configuration|reference)/' },
-      { text: 'Architecture', link: '/architecture', activeMatch: '/(architecture|contributing)/' },
+      { text: 'Architecture', link: '/architecture', activeMatch: '/(architecture|ui-kit|contributing)/' },
       { text: 'Releases', link: `${GITHUB_REPO}/releases` },
     ],
 
@@ -124,6 +124,7 @@ export default defineConfig({
         text: 'Architecture & Contributing',
         items: [
           { text: 'Architecture Overview', link: '/architecture' },
+          { text: 'UI Kit', link: '/ui-kit' },
           { text: 'Development & Contributing', link: '/contributing/development' },
         ],
       },

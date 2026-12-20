@@ -1,6 +1,6 @@
 <script lang="ts">
   import ConfirmModal from './ConfirmModal.svelte';
-  import { UiDialog } from './ui';
+  import { UiButton, UiDialog, UiDropdownMenu, type UiMenuItem } from './ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { servicesApi } from '../modules/services/api';
@@ -39,6 +39,94 @@
   const selectedSummary = $derived(selected ? (messages.find((m) => m.id === selected?.id) ?? null) : null);
 
   const hasExternalImages = $derived(Boolean(selected?.html && /<img[^>]+src=["']https?:/i.test(selected.html)));
+
+  const inboxMenuItems = $derived.by((): UiMenuItem[] => [
+    {
+      id: 'auto-poll',
+      label: autoPoll ? 'Stop auto-refresh' : 'Auto-refresh (4s)',
+      icon: autoPoll ? 'check' : 'clock',
+      onSelect: () => (autoPoll = !autoPoll),
+    },
+    {
+      id: 'mark-all',
+      label: 'Mark all read',
+      icon: 'check-circle',
+      disabled: unreadCount === 0,
+      onSelect: () => void markAllRead(),
+    },
+    {
+      id: 'open-ui',
+      label: 'Open web UI',
+      icon: 'external',
+      onSelect: () => void coreApi.openURL('http://127.0.0.1:8025'),
+    },
+    { kind: 'separator', id: 'sep-clear' },
+    {
+      id: 'clear-all',
+      label: 'Clear all messages',
+      icon: 'trash',
+      danger: true,
+      disabled: totalCount === 0,
+      onSelect: () => (confirmClear = true),
+    },
+  ]);
+
+  const messageMenuItems = $derived.by((): UiMenuItem[] => {
+    if (!selected) return [];
+    const items: UiMenuItem[] = [];
+    if (selectedSummary) {
+      items.push({
+        id: 'toggle-read',
+        label: selectedSummary.read ? 'Mark unread' : 'Mark read',
+        icon: selectedSummary.read ? 'mail' : 'check',
+        onSelect: () => void toggleRead(selected!.id, !selectedSummary.read),
+      });
+    }
+    items.push(
+      {
+        id: 'copy-sender',
+        label: 'Copy sender',
+        icon: 'copy',
+        onSelect: () => void copyField(selected!.from, 'sender'),
+      },
+      {
+        id: 'copy-body',
+        label: 'Copy body',
+        icon: 'copy',
+        onSelect: () =>
+          void copyField(
+            viewMode === 'html' ? selected!.html : viewMode === 'raw' ? selectedRaw : selected!.text || selected!.html,
+            viewMode,
+          ),
+      },
+      { kind: 'separator', id: 'sep-view' },
+    );
+    if (selected.html) {
+      items.push({
+        id: 'toggle-html',
+        label: viewMode === 'html' ? 'View text' : 'View HTML',
+        icon: 'code',
+        onSelect: () => (viewMode = viewMode === 'html' ? 'text' : 'html'),
+      });
+    }
+    items.push(
+      {
+        id: 'toggle-raw',
+        label: viewMode === 'raw' ? 'View parsed' : 'Raw .eml',
+        icon: 'file-text',
+        onSelect: () => void showRaw(),
+      },
+      { kind: 'separator', id: 'sep-del' },
+      {
+        id: 'delete',
+        label: 'Delete message',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => (deleteTarget = selected),
+      },
+    );
+    return items;
+  });
 
   function formatSize(bytes: number): string {
     if (!bytes || bytes <= 0) return '';
@@ -230,39 +318,52 @@
   <div class="modal-inner">
     <div class="mhead">
       <div class="head-left">
-        <strong>Mailpit inbox</strong>
+        <strong class="modal-title">Mailpit inbox</strong>
         <span class="mono muted port-label">127.0.0.1:8025</span>
         {#if totalCount > 0}
           <span class="badge off">{unreadCount} unread / {totalCount}</span>
         {/if}
+        {#if autoPoll}
+          <span class="mono text-ok poll-label">Auto-refresh on</span>
+        {/if}
       </div>
-      <div class="actions">
-        <label class="poll-chk">
-          <input type="checkbox" bind:checked={autoPoll} />
-          <span>Auto-refresh</span>
-        </label>
-        <button class="btn btn-sm" type="button" disabled={unreadCount === 0} onclick={markAllRead}>
-          Mark all read
-        </button>
-        <button class="btn btn-sm" type="button" onclick={() => void coreApi.openURL('http://127.0.0.1:8025')}>
-          Open web UI
-        </button>
-        <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>
-          {busy ? 'Refreshing…' : 'Refresh'}
-        </button>
-        <button class="btn btn-sm" type="button" disabled={totalCount === 0} onclick={() => (confirmClear = true)}>
-          Clear all
-        </button>
-        <button class="btn btn-sm" type="button" onclick={onClose}>Close</button>
+      <div class="row-gap-sm">
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="refresh"
+          disabled={busy}
+          title={busy ? 'Refreshing…' : 'Refresh inbox'}
+          ariaLabel="Refresh inbox"
+          onclick={() => void refresh()}
+        />
+        <UiDropdownMenu
+          triggerClass="btn-icon sm"
+          triggerIcon="more-horizontal"
+          triggerIconSize={14}
+          align="end"
+          ariaLabel="Inbox actions"
+          title="Inbox actions"
+          items={inboxMenuItems}
+        />
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="close"
+          title="Close"
+          ariaLabel="Close Mailpit inbox"
+          onclick={onClose}
+        />
       </div>
     </div>
     {#if errorMsg}
-      <div class="err" role="alert">{errorMsg} — start Mailpit in Services to capture local emails.</div>
+      <div class="inline-banner err" role="alert">{errorMsg} — start Mailpit in Services to capture local emails.</div>
     {/if}
     <div class="mbody">
       <div class="list">
         <div class="filter-wrap">
           <input
+            class="ui-input filter-in"
             type="search"
             bind:value={search}
             oninput={scheduleSearch}
@@ -272,21 +373,20 @@
           />
         </div>
         {#if errorMsg && messages.length === 0}
-          <div class="empty-state">
-            <p>Unable to reach Mailpit inbox. Start Mailpit in Services and retry.</p>
-            <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Retry</button>
+          <div class="wb-empty">
+            <p class="wb-empty-desc">Unable to reach Mailpit inbox. Start Mailpit in Services and retry.</p>
+            <UiButton size="sm" icon="refresh" disabled={busy} onclick={() => void refresh()}>Retry</UiButton>
           </div>
         {:else if filtered.length === 0}
-          <div class="empty-state">
-            <p>
+          <div class="wb-empty">
+            <p class="wb-empty-desc">
               {search.trim()
                 ? `No email matches "${search.trim()}".`
                 : 'No captured emails yet. Start Mailpit in Services or send SMTP mail to 127.0.0.1:1025.'}
             </p>
             {#if search.trim()}
-              <button
-                class="btn btn-sm"
-                type="button"
+              <UiButton
+                size="sm"
                 onclick={() => {
                   search = '';
                   pageStart = 0;
@@ -294,23 +394,23 @@
                 }}
               >
                 Clear search
-              </button>
+              </UiButton>
             {:else}
-              <button class="btn btn-sm" type="button" disabled={busy} onclick={() => refresh()}>Refresh inbox</button>
+              <UiButton size="sm" icon="refresh" disabled={busy} onclick={() => void refresh()}>Refresh inbox</UiButton>
             {/if}
           </div>
         {:else}
           {#each filtered as m (m.id)}
             <button
               class="mrow"
-              class:sel={selected?.id === m.id}
+              class:sel-row={selected?.id === m.id}
               class:unread={!m.read}
               type="button"
               onclick={() => openMsg(m.id)}
             >
               <div class="row-top">
                 <span class="subj">
-                  {#if !m.read}<span class="unread-dot" aria-label="Unread"></span>{/if}
+                  {#if !m.read}<span class="status-dot warn" aria-label="Unread"></span>{/if}
                   {m.subject || '(no subject)'}
                 </span>
                 {#if m.created}
@@ -325,32 +425,32 @@
           {/each}
           {#if totalCount > PAGE_SIZE}
             <div class="pager">
-              <button
-                class="btn btn-sm"
-                type="button"
+              <UiButton
+                size="sm"
                 disabled={busy || pageStart <= 0}
                 onclick={() => void refresh(false, Math.max(0, pageStart - PAGE_SIZE))}
               >
                 Prev
-              </button>
+              </UiButton>
               <span class="mono muted ts">
                 {pageStart + 1}–{Math.min(totalCount, pageStart + filtered.length)} / {totalCount}
               </span>
-              <button
-                class="btn btn-sm"
-                type="button"
+              <UiButton
+                size="sm"
                 disabled={busy || pageStart + PAGE_SIZE >= totalCount}
                 onclick={() => void refresh(false, pageStart + PAGE_SIZE)}
               >
                 Next
-              </button>
+              </UiButton>
             </div>
           {/if}
         {/if}
       </div>
       <div class="preview">
         {#if !selected}
-          <div class="empty-state"><p>Select a message (or press j/k) to inspect its content.</p></div>
+          <div class="wb-empty centered">
+            <p class="wb-empty-desc">Select a message (or press j/k) to inspect its content.</p>
+          </div>
         {:else}
           <div class="phead">
             <div class="phead-copy">
@@ -373,22 +473,18 @@
                 </div>
               {/if}
             </div>
-            <div class="actions">
-              {#if selectedSummary}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  onclick={() => void toggleRead(selected!.id, !selectedSummary.read)}
-                >
-                  {selectedSummary.read ? 'Mark unread' : 'Mark read'}
-                </button>
+            <div class="row-gap-sm">
+              {#if selected.html}
+                <UiButton size="sm" variant="ghost" onclick={() => (viewMode = viewMode === 'html' ? 'text' : 'html')}>
+                  {viewMode === 'html' ? 'Text' : 'HTML'}
+                </UiButton>
               {/if}
-              <button class="btn btn-sm" type="button" onclick={() => void copyField(selected!.from, 'sender')}>
-                Copy sender
-              </button>
-              <button
-                class="btn btn-sm"
-                type="button"
+              <UiButton
+                variant="icon"
+                size="sm"
+                icon="copy"
+                title="Copy message body"
+                ariaLabel="Copy message body"
                 onclick={() =>
                   void copyField(
                     viewMode === 'html'
@@ -398,22 +494,16 @@
                         : selected!.text || selected!.html,
                     viewMode,
                   )}
-              >
-                Copy body
-              </button>
-              {#if selected.html}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  onclick={() => (viewMode = viewMode === 'html' ? 'text' : 'html')}
-                >
-                  {viewMode === 'html' ? 'View text' : 'View HTML'}
-                </button>
-              {/if}
-              <button class="btn btn-sm" type="button" onclick={() => void showRaw()}>
-                {viewMode === 'raw' ? 'Parsed' : 'Raw .eml'}
-              </button>
-              <button class="btn btn-sm" type="button" onclick={() => (deleteTarget = selected)}>Delete</button>
+              />
+              <UiDropdownMenu
+                triggerClass="btn-icon sm"
+                triggerIcon="more-horizontal"
+                triggerIconSize={14}
+                align="end"
+                ariaLabel="Message actions"
+                title="Message actions"
+                items={messageMenuItems}
+              />
             </div>
           </div>
           {#if viewMode === 'raw'}
@@ -495,33 +585,26 @@
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
   }
+  .modal-title {
+    font-family: var(--font-display);
+    font-size: 1.0714rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
   .head-left {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
-  .port-label {
-    font-size: 0.8571rem;
-  }
-  .poll-chk {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .err {
-    padding: 10px 16px;
-    background: var(--red-bg);
-    color: var(--red);
-    font-size: 0.9286rem;
-    border-bottom: 1px solid var(--border);
+  .port-label,
+  .poll-label {
+    font-size: 0.7857rem;
   }
   .mbody {
     flex: 1;
     display: grid;
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: 300px minmax(0, 1fr);
     min-height: 0;
   }
   .list {
@@ -535,16 +618,13 @@
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
   }
-  .filter-wrap input {
+  .filter-in {
     width: 100%;
     height: var(--input-h-sm);
-    padding: 0 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
     font-size: 0.8571rem;
   }
   .mrow {
+    position: relative;
     width: 100%;
     text-align: left;
     padding: var(--list-row-pad);
@@ -555,10 +635,6 @@
   }
   .mrow:hover {
     background: var(--surface-hover);
-  }
-  .mrow.sel {
-    background: var(--accent-bg);
-    box-shadow: inset 0 0 0 1px var(--accent-border);
   }
   .row-top {
     display: flex;
@@ -581,13 +657,6 @@
   }
   .mrow.unread .subj {
     font-weight: 700;
-  }
-  .unread-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--accent);
-    flex: none;
   }
   .ts {
     font-size: 0.7857rem;
@@ -628,7 +697,7 @@
   .phead {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     padding: 10px 14px;
     border-bottom: 1px solid var(--border);
     gap: 8px;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import { UiButton, UiFormField, UiSelect, UiStatusDot, UiToolbar, type UiSelectItem } from '../components/ui';
   import SettingsPathsTab from './settings/SettingsPathsTab.svelte';
   import SettingsSafetyTab from './settings/SettingsSafetyTab.svelte';
   import { coreApi, runtimeApi } from '../lib/coreApi';
@@ -9,7 +10,7 @@
   import { settingsApi } from '../modules/settings/api';
   import type { ModuleSpec } from '../lib/moduleTypes';
   import { accentInkFor, contrastRatio, copyText, loadPref, savePref } from '../lib/ui';
-  import type { Config, DetectedStack, EditorInfo, Paths, UpdateStatus } from '../lib/types';
+  import type { Config, Density, DetectedStack, EditorInfo, Paths, ThemeMode, UpdateStatus } from '../lib/types';
 
   function cloneConfig(c: Config): Config {
     return structuredClone($state.snapshot(c)) as Config;
@@ -88,6 +89,15 @@
     logs: 'Ctrl+`',
     refresh: 'Ctrl+R',
   };
+  const THEME_ITEMS: UiSelectItem[] = [
+    { value: 'system', label: 'System (follows Windows)' },
+    { value: 'dark', label: 'Dark (Warm Graphite)' },
+    { value: 'light', label: 'Light (Warm Stone)' },
+  ];
+  const DENSITY_ITEMS: UiSelectItem[] = [
+    { value: 'comfortable', label: 'Comfortable' },
+    { value: 'compact', label: 'Compact' },
+  ];
   const DARK_CANVAS = '#141311';
   const LIGHT_CANVAS = '#f3f0ea';
 
@@ -229,12 +239,28 @@
 
   const hardValidationError = $derived(accentError || fontSizeError || tldError || bindError || retentionError);
 
-  const secretsBadgeClass = $derived.by(() => {
+  const secretsTone = $derived.by((): 'ok' | 'warn' | 'err' | 'off' => {
     const low = secretsStatus.toLowerCase();
     if (low === 'checking') return 'off';
-    if (low.includes('fail') || low.includes('error') || low.includes('unavail')) return 'red';
+    if (low.includes('fail') || low.includes('error') || low.includes('unavail')) return 'err';
     if (low.includes('preview') || low.includes('warn') || low.includes('fallback')) return 'warn';
     return 'ok';
+  });
+
+  const updateTone = $derived.by((): 'ok' | 'warn' | 'off' => {
+    const st = updateStatus?.state;
+    if (st === 'ready' || updateStatus?.available) return 'warn';
+    if (st === 'up-to-date' || st === 'idle') return 'ok';
+    return 'off';
+  });
+
+  const updateStateLabel = $derived.by(() => {
+    const st = updateStatus?.state;
+    if (st === 'ready') return 'Restart to apply update';
+    if (updateStatus?.available && updateStatus.latestVersion) return `v${updateStatus.latestVersion} available`;
+    if (st === 'up-to-date') return 'Up to date';
+    if (!st || st === 'unconfigured') return 'Not configured';
+    return st;
   });
 
   // Sync incoming cfg updates only for server-changed fields or when draft is clean.
@@ -826,408 +852,463 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="page-head">
-  <div style="min-width:0;">
-    <h1>Settings</h1>
-    <p class="page-sub settings-sub">
-      App behavior, system tray, theme, paths, safety, and modules persisted to {paths.configFile}.
-    </p>
-  </div>
-  <div class="actions">
-    {#if isDirty}
-      <span class="badge warn">Unsaved changes</span>
-      <button class="btn btn-sm" type="button" onclick={requestDiscardChanges}>Discard</button>
-    {:else if saveState}
-      <span class="badge ok">{saveState}</span>
-    {/if}
-    <button class="btn" type="button" onclick={doExport}>Export profile</button>
-    <button
-      class="btn btn-primary"
-      type="button"
-      disabled={saving || Boolean(hardValidationError)}
-      title={hardValidationError || 'Save settings (Ctrl+S)'}
-      onclick={() => void save()}
-    >
-      {saving ? 'Saving…' : 'Save settings'}
-    </button>
-  </div>
-</div>
-
-{#if hardValidationError}
-  <div class="val-banner" role="alert">Fix before saving: {hardValidationError}</div>
-{/if}
-
-<div class="settings-shell">
-  <div class="stab-rail" role="tablist" aria-label="Settings sections">
-    {#each SETTINGS_TABS as st, idx (st.id)}
-      <button
-        id="stab-{st.id}"
-        class="stab"
-        class:active={tab === st.id}
-        type="button"
-        role="tab"
-        tabindex={tab === st.id ? 0 : -1}
-        aria-selected={tab === st.id}
-        onclick={() => setTab(st.id)}
-        onkeydown={(e) => handleTabKeydown(e, idx)}
+<div class="workbench">
+  <UiToolbar title="Settings">
+    {#snippet meta()}
+      {#if isDirty}
+        <span class="badge warn">Unsaved changes</span>
+      {:else if saveState}
+        <span class="badge ok">{saveState}</span>
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      {#if isDirty}
+        <UiButton size="sm" onclick={requestDiscardChanges}>Discard</UiButton>
+      {/if}
+      <UiButton size="sm" icon="download" onclick={doExport}>Export profile</UiButton>
+      <UiButton
+        variant="primary"
+        size="sm"
+        disabled={saving || Boolean(hardValidationError)}
+        title={hardValidationError || 'Save settings (Ctrl+S)'}
+        onclick={() => void save()}
       >
-        {st.label}
-      </button>
-    {/each}
-  </div>
+        {saving ? 'Saving…' : 'Save settings'}
+      </UiButton>
+    {/snippet}
+  </UiToolbar>
 
-  <div class="stab-body">
-    {#if tab === 'general'}
-      <section class="panel">
-        <div class="panel-head"><span>Startup and system tray</span></div>
-        <div class="panel-body form-stack">
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.minimizeToTray} />
-            <div>
-              <strong>Minimize to system tray on close</strong>
-              <div class="hint">
-                Closing the window keeps Nginx, PHP, MySQL, Postgres, and Redis running in the notification area.
-                Right-click the tray icon to exit completely.
-              </div>
-            </div>
-          </label>
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.launchAtStartup} />
-            <div>
-              <strong>Start dev0 when signing in to Windows</strong>
-              <div class="hint">
-                Managed via Wails v3 Autostart (HKCU\...\Run\dev0){osAutostart === null
-                  ? ''
-                  : osAutostart
-                    ? ' — currently registered.'
-                    : ' — not registered.'}
-              </div>
-            </div>
-          </label>
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.startMinimized} />
-            <div>
-              <strong>Start minimized to tray</strong>
-              <div class="hint">Launch quietly into the system tray without opening the main window.</div>
-            </div>
-          </label>
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.autoStartServices} />
-            <div>
-              <strong>Auto-start local services on launch</strong>
-              <div class="hint">
-                Starts all enabled services with detected binaries and free ports immediately at startup.
-              </div>
-            </div>
-          </label>
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.notificationsEnabled} />
-            <div>
-              <strong>Native Windows Toast notifications</strong>
-              <div class="hint">
-                Alerts on service errors, live share tunnels, SQL imports, backups, and updates when unfocused.
-              </div>
-            </div>
-          </label>
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.autoCheckUpdates} />
-            <div>
-              <strong>Check GitHub Releases for updates on launch</strong>
-              <div class="hint">Uses Wails v3 built-in updater with SHA256SUMS verification.</div>
-            </div>
-          </label>
-          <label class="field">
-            <span>Global hotkey (optional, e.g. Ctrl+Alt+Space)</span>
-            <input class="mono" type="text" placeholder="Leave blank to disable" bind:value={draft.globalHotkey} />
-          </label>
-        </div>
-      </section>
+  {#if hardValidationError}
+    <div class="inline-banner err" role="alert">Fix before saving: {hardValidationError}</div>
+  {/if}
 
-      <section class="panel">
-        <div class="panel-head">
-          <span>Updates & notifications</span>
-          <span class="mono muted">{updateStatus?.state ?? 'unconfigured'}</span>
-        </div>
-        <div class="panel-body form-stack">
-          <div class="actions">
-            <button class="btn" type="button" disabled={checkingUpdates} onclick={runUpdateCheck}>
-              {checkingUpdates ? 'Checking…' : 'Check for updates'}
-            </button>
-            {#if updateStatus?.available}
-              <button class="btn btn-primary" type="button" disabled={installingUpdate} onclick={runUpdateInstall}>
-                {installingUpdate ? 'Downloading…' : `Install v${updateStatus.latestVersion}`}
-              </button>
-            {/if}
-            {#if updateStatus?.state === 'ready'}
-              <button class="btn btn-primary" type="button" onclick={() => coreApi.restartToUpdate()}>
-                Restart to apply update
-              </button>
-            {/if}
-            {#if coreApi.isDesktop()}
-              <button class="btn" type="button" onclick={sendTestToast}>Send test notification</button>
-            {/if}
-          </div>
-          {#if updateStatus && !updateStatus.signed}
-            <div class="hint">
-              Digest-only verification active (set DEV0_UPDATER_PUBKEY at release build time to enforce signatures).
-            </div>
-          {/if}
-        </div>
-      </section>
+  <div class="settings-split">
+    <nav class="settings-rail" aria-label="Settings sections">
+      <div class="stab-rail" role="tablist" aria-label="Settings sections">
+        {#each SETTINGS_TABS as st, idx (st.id)}
+          <button
+            id="stab-{st.id}"
+            class="stab"
+            class:sel-row={tab === st.id}
+            type="button"
+            role="tab"
+            tabindex={tab === st.id ? 0 : -1}
+            aria-selected={tab === st.id}
+            onclick={() => setTab(st.id)}
+            onkeydown={(e) => handleTabKeydown(e, idx)}
+          >
+            {st.label}
+          </button>
+        {/each}
+      </div>
+    </nav>
 
-      <section class="panel">
-        <div class="panel-head"><span>About dev0</span><span class="mono muted">v{version}</span></div>
-        <div class="panel-body about-grid">
-          <div>
-            <span class="muted">Version</span>
-            <div class="mono">{version}</div>
-          </div>
-          <div>
-            <span class="muted">Platform</span>
-            <div class="mono">{platform}</div>
-          </div>
-          <div>
-            <span class="muted">Runtime</span>
-            <div class="mono">{goVersion}</div>
-          </div>
-          <div>
-            <span class="muted">Secrets store</span>
-            <div style="margin-top:3px;">
-              <span class="badge {secretsBadgeClass}">{secretsStatus}</span>
+    <div class="wb-scroll">
+      <div class="settings-content">
+        {#if tab === 'general'}
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">Startup and system tray</h2>
             </div>
-          </div>
-          <div class="actions" style="grid-column:1 / -1;padding-top:6px;">
-            <button class="btn" type="button" onclick={() => coreApi.windowHideToTray()}>Test hide to tray</button>
-            <button class="btn btn-danger" type="button" onclick={requestQuitApp}>Exit dev0 completely</button>
-          </div>
-        </div>
-      </section>
-    {:else if tab === 'appearance'}
-      <section class="panel">
-        <div class="panel-head"><span>Appearance</span><span class="mono muted">Live preview</span></div>
-        <div class="panel-body form-stack">
-          <label class="field">
-            <span>Theme mode</span>
-            <select bind:value={draft.theme} onchange={scheduleAppearanceApply}>
-              <option value="system">System (follows Windows)</option>
-              <option value="dark">Dark (Warm Graphite)</option>
-              <option value="light">Light (Warm Stone)</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Density</span>
-            <select bind:value={draft.density} onchange={scheduleAppearanceApply}>
-              <option value="comfortable">Comfortable</option>
-              <option value="compact">Compact</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Base font size (12–18 px)</span>
-            <input
-              class="mono"
-              type="text"
-              inputmode="numeric"
-              aria-invalid={Boolean(fontSizeError)}
-              value={fontSizeDraft}
-              oninput={(e) => handleFontSizeInput((e.currentTarget as HTMLInputElement).value)}
-            />
-            {#if fontSizeError}
-              <span class="val-err">{fontSizeError}</span>
-            {/if}
-          </label>
-          <div class="field">
-            <label for="accent-override-hex">Custom accent hex (optional, e.g. #E5A93B)</label>
-            <div class="accent-row">
-              <input
-                class="accent-picker"
-                type="color"
-                aria-label="Pick custom accent color"
-                value={effectiveAccentHex}
-                oninput={(e) => handleAccentPicker((e.currentTarget as HTMLInputElement).value)}
-              />
-              <input
-                id="accent-override-hex"
-                class="mono"
-                type="text"
-                spellcheck="false"
-                placeholder="Theme default"
-                aria-invalid={Boolean(accentError)}
-                bind:value={draft.accentOverride}
-                oninput={scheduleAppearanceApply}
-              />
-              <button class="btn btn-sm" type="button" disabled={!accentRaw} onclick={resetAccent}>
-                Reset to default
-              </button>
-            </div>
-            {#if accentError}
-              <span class="val-err">{accentError}</span>
-            {:else}
-              <div class="contrast-readout" aria-live="polite">
-                <span
-                  class="badge {accentContrast.darkRatio >= 4.5
-                    ? 'ok'
-                    : accentContrast.darkRatio >= 3
-                      ? 'warn'
-                      : 'red'}"
-                >
-                  Dark bg {accentContrast.darkRatio.toFixed(1)}:1
+            <div class="check-list">
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Minimize to system tray on close</span>
+                  <span class="check-row-desc">
+                    Keeps local services running in the notification area. Right-click the tray icon to exit.
+                  </span>
                 </span>
-                <span
-                  class="badge {accentContrast.lightRatio >= 4.5
-                    ? 'ok'
-                    : accentContrast.lightRatio >= 3
-                      ? 'warn'
-                      : 'red'}"
-                >
-                  Light bg {accentContrast.lightRatio.toFixed(1)}:1
+                <input type="checkbox" bind:checked={draft.minimizeToTray} />
+              </label>
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Start dev0 when signing in to Windows</span>
+                  <span class="check-row-desc">
+                    Starts automatically when you sign in.{osAutostart === null
+                      ? ''
+                      : osAutostart
+                        ? ' Currently enabled.'
+                        : ' Currently disabled.'}
+                  </span>
                 </span>
-                <span class="badge {accentContrast.inkRatio >= 4.5 ? 'ok' : 'warn'}">
-                  Button ink ({accentContrast.ink}) {accentContrast.inkRatio.toFixed(1)}:1
+                <input type="checkbox" bind:checked={draft.launchAtStartup} />
+              </label>
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Start minimized to tray</span>
+                  <span class="check-row-desc">
+                    Launch quietly into the system tray without opening the main window.
+                  </span>
                 </span>
+                <input type="checkbox" bind:checked={draft.startMinimized} />
+              </label>
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Auto-start local services on launch</span>
+                  <span class="check-row-desc">
+                    Starts enabled services with detected binaries and free ports immediately at startup.
+                  </span>
+                </span>
+                <input type="checkbox" bind:checked={draft.autoStartServices} />
+              </label>
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Native Windows Toast notifications</span>
+                  <span class="check-row-desc">
+                    Alerts on service errors, share tunnels, SQL imports, backups, and updates when unfocused.
+                  </span>
+                </span>
+                <input type="checkbox" bind:checked={draft.notificationsEnabled} />
+              </label>
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Check for updates on launch</span>
+                  <span class="check-row-desc">
+                    Checks GitHub Releases and verifies downloads with a SHA-256 checksum.
+                  </span>
+                </span>
+                <input type="checkbox" bind:checked={draft.autoCheckUpdates} />
+              </label>
+            </div>
+            <div class="field-block">
+              <UiFormField
+                label="Global hotkey"
+                forId="settings-global-hotkey"
+                hint="Optional shortcut to toggle the window, e.g. Ctrl+Alt+Space."
+              >
+                <input
+                  id="settings-global-hotkey"
+                  class="ui-input mono"
+                  type="text"
+                  placeholder="Leave blank to disable"
+                  bind:value={draft.globalHotkey}
+                />
+              </UiFormField>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">Updates &amp; notifications</h2>
+              <UiStatusDot tone={updateTone} label={updateStateLabel} />
+            </div>
+            <div class="section-body">
+              <div class="row-wrap">
+                <UiButton size="sm" icon="refresh" loading={checkingUpdates} onclick={runUpdateCheck}>
+                  {checkingUpdates ? 'Checking…' : 'Check for updates'}
+                </UiButton>
+                {#if updateStatus?.available}
+                  <UiButton
+                    variant="primary"
+                    size="sm"
+                    icon="download"
+                    loading={installingUpdate}
+                    onclick={runUpdateInstall}
+                  >
+                    {installingUpdate ? 'Downloading…' : `Install v${updateStatus.latestVersion}`}
+                  </UiButton>
+                {/if}
+                {#if updateStatus?.state === 'ready'}
+                  <UiButton variant="primary" size="sm" onclick={() => coreApi.restartToUpdate()}>
+                    Restart to apply update
+                  </UiButton>
+                {/if}
+                {#if coreApi.isDesktop()}
+                  <UiButton size="sm" onclick={sendTestToast}>Send test notification</UiButton>
+                {/if}
+              </div>
+              {#if updateStatus && !updateStatus.signed}
+                <p class="form-hint section-note">Downloads are verified by checksum only.</p>
+              {/if}
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">About dev0</h2>
+              <span class="mono muted about-ver">v{version}</span>
+            </div>
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Version</span>
+                <span class="kv-val mono">{version}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Platform</span>
+                <span class="kv-val mono">{platform}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Runtime</span>
+                <span class="kv-val mono">{goVersion}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Config file</span>
+                <span class="kv-val mono" title={paths.configFile}>{paths.configFile}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Secrets store</span>
+                <UiStatusDot tone={secretsTone} label={secretsStatus} />
+              </div>
+            </div>
+            <div class="row-wrap section-actions">
+              <UiButton size="sm" onclick={() => coreApi.windowHideToTray()}>Test hide to tray</UiButton>
+              <UiButton variant="danger" size="sm" onclick={requestQuitApp}>Exit dev0 completely</UiButton>
+            </div>
+          </section>
+        {:else if tab === 'appearance'}
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">Appearance</h2>
+            </div>
+            <div class="section-body form-stack">
+              <div class="form-grid-2">
+                <UiFormField label="Theme mode" forId="settings-theme">
+                  <UiSelect
+                    id="settings-theme"
+                    items={THEME_ITEMS}
+                    value={draft.theme}
+                    fullWidth
+                    onValueChange={(v) => {
+                      draft.theme = v as ThemeMode;
+                      scheduleAppearanceApply();
+                    }}
+                  />
+                </UiFormField>
+                <UiFormField label="Density" forId="settings-density">
+                  <UiSelect
+                    id="settings-density"
+                    items={DENSITY_ITEMS}
+                    value={draft.density}
+                    fullWidth
+                    onValueChange={(v) => {
+                      draft.density = v as Density;
+                      scheduleAppearanceApply();
+                    }}
+                  />
+                </UiFormField>
+              </div>
+              <UiFormField
+                label="Base font size (12–18 px)"
+                forId="settings-font-size"
+                error={fontSizeError || undefined}
+              >
+                <input
+                  id="settings-font-size"
+                  class="ui-input mono font-size-in"
+                  type="text"
+                  inputmode="numeric"
+                  aria-invalid={Boolean(fontSizeError)}
+                  value={fontSizeDraft}
+                  oninput={(e) => handleFontSizeInput((e.currentTarget as HTMLInputElement).value)}
+                />
+              </UiFormField>
+              <UiFormField
+                label="Custom accent color"
+                forId="accent-override-hex"
+                hint="Optional 6-digit hex color, e.g. #E5A93B."
+                error={accentError || undefined}
+              >
+                <div class="accent-row">
+                  <input
+                    class="accent-picker"
+                    type="color"
+                    aria-label="Pick custom accent color"
+                    value={effectiveAccentHex}
+                    oninput={(e) => handleAccentPicker((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <input
+                    id="accent-override-hex"
+                    class="ui-input mono"
+                    type="text"
+                    spellcheck="false"
+                    placeholder="Theme default"
+                    aria-invalid={Boolean(accentError)}
+                    bind:value={draft.accentOverride}
+                    oninput={scheduleAppearanceApply}
+                  />
+                  <UiButton size="sm" disabled={!accentRaw} onclick={resetAccent}>Reset to default</UiButton>
+                </div>
+                {#if !accentError}
+                  <div class="contrast-readout" aria-live="polite">
+                    <span
+                      class="badge {accentContrast.darkRatio >= 4.5
+                        ? 'ok'
+                        : accentContrast.darkRatio >= 3
+                          ? 'warn'
+                          : 'red'}"
+                    >
+                      Dark bg {accentContrast.darkRatio.toFixed(1)}:1
+                    </span>
+                    <span
+                      class="badge {accentContrast.lightRatio >= 4.5
+                        ? 'ok'
+                        : accentContrast.lightRatio >= 3
+                          ? 'warn'
+                          : 'red'}"
+                    >
+                      Light bg {accentContrast.lightRatio.toFixed(1)}:1
+                    </span>
+                    <span class="badge {accentContrast.inkRatio >= 4.5 ? 'ok' : 'warn'}">
+                      Button ink ({accentContrast.ink}) {accentContrast.inkRatio.toFixed(1)}:1
+                    </span>
+                  </div>
+                {/if}
+              </UiFormField>
+            </div>
+            <div class="check-list section-check-tail">
+              <label class="check-row">
+                <span class="check-row-meta">
+                  <span class="check-row-title">Translucent window backdrop</span>
+                  <span class="check-row-desc">Subtle translucency on Windows 11 (requires restart).</span>
+                </span>
+                <input type="checkbox" bind:checked={draft.translucentBackdrop} />
+              </label>
+            </div>
+          </section>
+        {:else if tab === 'paths'}
+          <SettingsPathsTab
+            {draft}
+            {isNonLoopbackBind}
+            {tldError}
+            {bindError}
+            {editorsError}
+            {foundEditors}
+            {detectedEditors}
+            {customEdName}
+            {customEdArgs}
+            {customEdPath}
+            {detectedStacks}
+            {importApache}
+            {importApachePort}
+            {profileName}
+            onDraftChange={(next) => (draft = next)}
+            onAddWwwRoot={addWwwRoot}
+            onRemoveWwwRoot={removeWwwRoot}
+            onBrowseField={browseField}
+            onRemoveCustomEditor={removeCustomEditor}
+            onRetryEditors={() => loadEditors(true)}
+            onCustomEdNameChange={(v) => (customEdName = v)}
+            onCustomEdArgsChange={(v) => (customEdArgs = v)}
+            onCustomEdPathChange={(v) => (customEdPath = v)}
+            onPickCustomEditorExe={pickCustomEditorExe}
+            onAddCustomEditor={addCustomEditor}
+            onScanStacks={() => scanStacks()}
+            onBrowseAndScanStack={browseAndScanStack}
+            onImportApacheChange={(v) => (importApache = v)}
+            onImportApachePortChange={(v) => (importApachePort = v)}
+            onRunImport={runImport}
+            onProfileNameChange={(v) => (profileName = v)}
+            onSaveProfile={saveProfile}
+            onApplyProfile={applyProfile}
+            onDeleteProfile={requestDeleteProfile}
+            {onLog}
+          />
+        {:else if tab === 'safety'}
+          <SettingsSafetyTab
+            {draft}
+            {retentionDraft}
+            {retentionError}
+            {cryptoPass}
+            {cryptoBlob}
+            {knownHostsText}
+            {knownHostsLoading}
+            {knownHostsError}
+            onDraftChange={(next) => (draft = next)}
+            onRetentionDraftChange={handleRetentionInput}
+            onPruneBackups={requestPruneBackups}
+            onCryptoPassChange={(v) => (cryptoPass = v)}
+            onCryptoBlobChange={(v) => (cryptoBlob = v)}
+            onExportEncrypted={requestExportEncrypted}
+            onConfirmImport={requestImportEncrypted}
+            onReloadKnownHosts={loadKnownHosts}
+            onRevokeKnownHost={requestRevokeKnownHost}
+            {onLog}
+          />
+        {:else if tab === 'modules'}
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">Visible modules</h2>
+            </div>
+            <div class="check-list">
+              {#each modules as mod (mod.id)}
+                <label class="check-row" class:row-disabled={Boolean(mod.required)}>
+                  <span class="check-row-meta">
+                    <span class="check-row-title">{mod.label}</span>
+                    <span class="check-row-desc">{mod.description}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={isDraftModuleEnabled(mod.id, mod.required)}
+                    disabled={Boolean(mod.required)}
+                    onchange={() => stageToggleModule(mod.id)}
+                  />
+                </label>
+              {/each}
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">Keyboard shortcuts</h2>
+              <UiButton size="sm" onclick={resetKeybindings}>Reset defaults</UiButton>
+            </div>
+            <p class="form-hint section-note">
+              Format: modifier(s) + key, e.g. <span class="mono">Ctrl+K</span>, <span class="mono">Ctrl+`</span>,
+              <span class="mono">Ctrl+Shift+P</span>, <span class="mono">Alt+1</span>.
+            </p>
+            {#if keybindingConflicts.length > 0}
+              <div class="inline-banner warn" role="alert">
+                Shortcut conflict detected: {keybindingConflicts.join('; ')}
               </div>
             {/if}
-          </div>
-          <label class="check-card">
-            <input type="checkbox" bind:checked={draft.translucentBackdrop} />
-            <div>
-              <strong>Translucent Windows 11 Mica backdrop (applies on restart / new windows)</strong>
-              <div class="hint">Uses Wails v3 BackgroundTypeTranslucent + Mica on Windows 11 22621+.</div>
+            <div class="check-list">
+              {#each Object.entries(draft.keybindings) as [k, v] (k)}
+                <div class="check-row">
+                  <span class="mono check-row-title">{k}</span>
+                  <input
+                    class="ui-input mono shortcut-in"
+                    type="text"
+                    aria-label="Shortcut for {k}"
+                    value={v}
+                    oninput={(e) => {
+                      draft.keybindings = { ...draft.keybindings, [k]: (e.currentTarget as HTMLInputElement).value };
+                    }}
+                  />
+                </div>
+              {/each}
             </div>
-          </label>
-        </div>
-      </section>
-    {:else if tab === 'paths'}
-      <SettingsPathsTab
-        {draft}
-        {isNonLoopbackBind}
-        {tldError}
-        {bindError}
-        {editorsError}
-        {foundEditors}
-        {detectedEditors}
-        {customEdName}
-        {customEdArgs}
-        {customEdPath}
-        {detectedStacks}
-        {importApache}
-        {importApachePort}
-        {profileName}
-        onDraftChange={(next) => (draft = next)}
-        onAddWwwRoot={addWwwRoot}
-        onRemoveWwwRoot={removeWwwRoot}
-        onBrowseField={browseField}
-        onRemoveCustomEditor={removeCustomEditor}
-        onRetryEditors={() => loadEditors(true)}
-        onCustomEdNameChange={(v) => (customEdName = v)}
-        onCustomEdArgsChange={(v) => (customEdArgs = v)}
-        onCustomEdPathChange={(v) => (customEdPath = v)}
-        onPickCustomEditorExe={pickCustomEditorExe}
-        onAddCustomEditor={addCustomEditor}
-        onScanStacks={() => scanStacks()}
-        onBrowseAndScanStack={browseAndScanStack}
-        onImportApacheChange={(v) => (importApache = v)}
-        onImportApachePortChange={(v) => (importApachePort = v)}
-        onRunImport={runImport}
-        onProfileNameChange={(v) => (profileName = v)}
-        onSaveProfile={saveProfile}
-        onApplyProfile={applyProfile}
-        onDeleteProfile={requestDeleteProfile}
-        {onLog}
-      />
-    {:else if tab === 'safety'}
-      <SettingsSafetyTab
-        {draft}
-        {retentionDraft}
-        {retentionError}
-        {cryptoPass}
-        {cryptoBlob}
-        {knownHostsText}
-        {knownHostsLoading}
-        {knownHostsError}
-        onDraftChange={(next) => (draft = next)}
-        onRetentionDraftChange={handleRetentionInput}
-        onPruneBackups={requestPruneBackups}
-        onCryptoPassChange={(v) => (cryptoPass = v)}
-        onCryptoBlobChange={(v) => (cryptoBlob = v)}
-        onExportEncrypted={requestExportEncrypted}
-        onConfirmImport={requestImportEncrypted}
-        onReloadKnownHosts={loadKnownHosts}
-        onRevokeKnownHost={requestRevokeKnownHost}
-        {onLog}
-      />
-    {:else if tab === 'modules'}
-      <section class="panel">
-        <div class="panel-head">
-          <span>Visible modules</span>
-          <span class="mono muted">Staged until Save settings</span>
-        </div>
-        <div class="panel-body module-grid">
-          {#each modules as mod (mod.id)}
-            <label class="module-toggle">
-              <input
-                type="checkbox"
-                checked={isDraftModuleEnabled(mod.id, mod.required)}
-                disabled={Boolean(mod.required)}
-                onchange={() => stageToggleModule(mod.id)}
-              />
-              <div>
-                <strong>{mod.label}</strong>
-                <div class="hint">{mod.description}</div>
+          </section>
+        {/if}
+
+        {#if profileExport}
+          <section class="settings-section" bind:this={exportPanelEl}>
+            <div class="section-head">
+              <h2 class="section-title">Secret-free profile export</h2>
+              <div class="row-gap-sm">
+                <UiButton size="sm" icon="copy" onclick={() => void copyProfileExport()}>Copy</UiButton>
+                {#if coreApi.isDesktop()}
+                  <UiButton variant="primary" size="sm" icon="save" onclick={saveProfileFile}>Save file…</UiButton>
+                {/if}
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="close"
+                  ariaLabel="Close export"
+                  onclick={() => (profileExport = '')}
+                />
               </div>
-            </label>
-          {/each}
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head">
-          <span>Keyboard shortcuts</span>
-          <button class="btn btn-sm" type="button" onclick={resetKeybindings}>Reset defaults</button>
-        </div>
-        <div class="panel-body form-stack">
-          <div class="hint">
-            Format: modifier(s) + key, e.g. <span class="mono">Ctrl+K</span>, <span class="mono">Ctrl+`</span>,
-            <span class="mono">Ctrl+Shift+P</span>, <span class="mono">Alt+1</span>.
-          </div>
-          {#if keybindingConflicts.length > 0}
-            <div class="warn-note" role="alert">
-              Shortcut conflict detected: {keybindingConflicts.join('; ')}
             </div>
-          {/if}
-          {#each Object.entries(draft.keybindings) as [k, v] (k)}
-            <div class="shortcut-row">
-              <span class="mono">{k}</span>
-              <input
-                class="shortcut-in"
-                type="text"
-                aria-label="Shortcut for {k}"
-                value={v}
-                oninput={(e) => {
-                  draft.keybindings = { ...draft.keybindings, [k]: (e.currentTarget as HTMLInputElement).value };
-                }}
-              />
+            <div class="section-body">
+              <textarea
+                class="ui-textarea mono w-full readonly-area"
+                aria-label="Secret-free profile export JSON"
+                readonly
+                value={profileExport}></textarea>
             </div>
-          {/each}
-        </div>
-      </section>
-    {/if}
-
-    {#if profileExport}
-      <section class="panel" bind:this={exportPanelEl}>
-        <div class="panel-head">
-          <span>Secret-free profile export</span>
-          <div class="actions">
-            <button class="btn btn-sm" type="button" onclick={() => void copyProfileExport()}>Copy</button>
-            {#if coreApi.isDesktop()}
-              <button class="btn btn-sm btn-primary" type="button" onclick={saveProfileFile}>Save file…</button>
-            {/if}
-            <button class="btn btn-sm" type="button" onclick={() => (profileExport = '')}>Close</button>
-          </div>
-        </div>
-        <textarea class="readonly-area" aria-label="Secret-free profile export JSON" readonly value={profileExport}
-        ></textarea>
-      </section>
-    {/if}
+          </section>
+        {/if}
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1250,99 +1331,93 @@
 />
 
 <style>
-  .settings-sub {
-    overflow-wrap: anywhere;
-  }
-  .val-banner {
-    padding: 8px 12px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    border: 1px solid var(--red-border);
-    color: var(--red);
-    font-size: 0.8929rem;
-  }
-  .val-err {
-    font-size: 0.8571rem;
-    color: var(--red);
-  }
-  .warn-note {
-    font-size: 0.8571rem;
-    color: var(--banner-warn-fg);
-    background: var(--accent-bg);
-    border: 1px solid var(--accent-border);
-    border-radius: 5px;
-    padding: 8px 10px;
-  }
-  .settings-shell {
+  .settings-split {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: grid;
-    grid-template-columns: 196px 1fr;
-    gap: 16px;
-    align-items: start;
+    grid-template-columns: 204px minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .settings-rail {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-ctx);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 8px 0;
   }
   .stab-rail {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    position: sticky;
-    top: 0;
   }
   .stab {
+    width: 100%;
     text-align: left;
-    padding: 9px 12px;
-    border-radius: 5px;
-    font-size: 1rem;
+    padding: 9px 14px;
+    font-size: 0.9286rem;
+    font-weight: 500;
     color: var(--text-2);
-    border: 1px solid transparent;
+    background: transparent;
   }
   .stab:hover {
-    background: var(--surface);
+    background: var(--surface-hover);
     color: var(--text);
   }
-  .stab.active {
-    background: var(--accent-bg);
-    color: var(--accent);
-    border-color: var(--accent-border);
+  .stab.sel-row {
     font-weight: 600;
   }
-  .stab-body {
+  .settings-content {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 28px;
+    max-width: 760px;
     min-width: 0;
+  }
+  .settings-section {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .section-body {
+    padding-top: 12px;
+  }
+  .section-note {
+    margin: 8px 0 0;
+  }
+  .section-actions {
+    padding-top: 12px;
+  }
+  .section-check-tail {
+    margin-top: 8px;
+  }
+  .field-block {
+    padding-top: 14px;
+  }
+  .check-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .check-row {
+    cursor: pointer;
+  }
+  .check-row.row-disabled {
+    cursor: default;
+    opacity: 0.72;
+  }
+  .check-row input[type='checkbox'] {
+    flex: none;
+    accent-color: var(--accent);
   }
   .form-stack {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
+    gap: 14px;
   }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 1rem;
-    min-width: 0;
-  }
-  .field span,
-  .field label {
-    color: var(--text-2);
-    font-size: 0.9286rem;
-  }
-  input[type='text'],
-  select,
-  textarea {
-    padding: 8px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 1rem;
-    min-width: 0;
-  }
-  input.mono,
-  textarea,
-  .shortcut-in {
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
+  .font-size-in {
+    max-width: 180px;
   }
   .accent-row {
     display: flex;
@@ -1351,10 +1426,10 @@
     gap: 8px;
   }
   .accent-picker {
-    width: 40px;
-    height: 36px;
+    width: 38px;
+    height: var(--input-h);
     padding: 2px;
-    border-radius: 5px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     cursor: pointer;
@@ -1368,83 +1443,49 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-top: 2px;
+    margin-top: 4px;
   }
-  .check-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: var(--panel-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    cursor: pointer;
-  }
-  .hint {
+  .about-ver {
     font-size: 0.8571rem;
-    color: var(--muted);
-    margin-top: 2px;
-    line-height: 1.4;
   }
-  .about-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: var(--control-gap);
-  }
-  .module-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--control-gap);
-  }
-  .module-toggle {
+  .kv-list {
     display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: var(--panel-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    font-size: 1rem;
-    cursor: pointer;
-  }
-  .shortcut-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
+    flex-direction: column;
   }
   .shortcut-in {
     width: 180px;
+    flex: none;
   }
   .readonly-area {
-    width: 100%;
-    min-height: 140px;
-    border: none;
-    padding: 12px 14px;
-    background: var(--bg-deep);
-    color: var(--term-text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
+    min-height: 148px;
+    resize: vertical;
   }
   @media (max-width: 980px) {
-    .settings-shell,
-    .module-grid,
-    .about-grid {
-      grid-template-columns: 1fr;
+    .settings-split {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .settings-rail {
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+      padding: 0;
+      overflow-x: auto;
+      overflow-y: hidden;
     }
     .stab-rail {
-      position: static;
       flex-direction: row;
-      overflow-x: auto;
       white-space: nowrap;
-      padding-bottom: 4px;
-      gap: 4px;
     }
     .stab {
+      width: auto;
       flex: none;
-      padding: 6px 10px;
-      font-size: 0.9286rem;
+      padding: 9px 12px;
+    }
+    .stab.sel-row::before {
+      top: auto;
+      right: 0;
+      width: auto;
+      height: var(--indicator-w);
     }
   }
 </style>

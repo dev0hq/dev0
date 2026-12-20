@@ -26,8 +26,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Run govulncheck
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
       - name: Run npm audit (frontend)
         working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Run npm audit (docs)
+        working-directory: docs
         run: npm audit --audit-level=high

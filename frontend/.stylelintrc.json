@@ -10,7 +10,20 @@
     {
       "files": ["src/styles/tokens.css"],
       "rules": {
-        "color-no-hex": null
+        "color-no-hex": null,
+        "declaration-property-value-disallowed-list": [
+          {
+            "/^font(-family)?$/": ["/\\bInter\\b/i"],
+            "/^font-size$/": ["/^(?:[0-9]|10)(?:\\.\\d+)?px$/"],
+            "/^(color|background(-color)?|border(-[a-z]+)*-color|outline-color|fill|stroke|box-shadow)$/": [
+              "/#000(?:000)?\\b/i",
+              "/rgba?\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\b/i"
+            ]
+          },
+          {
+            "message": "DESIGN.md violation: no Inter font, no font-size < 11px, and no pure black (#000 / rgb(0,0,0))."
+          }
+        ]
       }
     }
   ],
@@ -34,13 +47,14 @@
       {
         "/^font(-family)?$/": ["/\\bInter\\b/i"],
         "/^font-size$/": ["/^(?:[0-9]|10)(?:\\.\\d+)?px$/"],
+        "/^border(-(?:top|bottom)-(?:left|right))?-radius$/": ["/\\b[1-9]\\d*(?:\\.\\d+)?px\\b/"],
         "/^(color|background(-color)?|border(-[a-z]+)*-color|outline-color|fill|stroke|box-shadow)$/": [
           "/#000(?:000)?\\b/i",
           "/rgba?\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\b/i"
         ]
       },
       {
-        "message": "DESIGN.md violation: no Inter font, no font-size < 11px, and no pure black (#000 / rgb(0,0,0))."
+        "message": "DESIGN.md violation: no Inter font, no font-size < 11px, no hardcoded border-radius in px (use --radius-*), and no pure black (#000 / rgb(0,0,0))."
       }
     ]
   }

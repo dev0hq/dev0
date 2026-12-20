@@ -3,6 +3,16 @@
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import Icon from '../components/Icon.svelte';
   import XTermPane from '../components/XTermPane.svelte';
+  import {
+    UiButton,
+    UiEmptyState,
+    UiSelect,
+    UiStatusDot,
+    UiTabs,
+    UiToolbar,
+    type UiSelectItem,
+    type UiTabItem,
+  } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { terminalApi } from '../modules/terminal/api';
   import { copyText } from '../lib/ui';
@@ -37,6 +47,11 @@
   const MAX_OUTPUT_BYTES = 64 * 1024;
   const MAX_TABS = 12;
   const DEFAULT_SHELLS: ShellOption[] = [{ id: 'powershell', label: 'PowerShell 5.1', path: 'powershell.exe' }];
+
+  const modeItems: UiTabItem[] = [
+    { id: 'interactive', label: 'Shell' },
+    { id: 'runner', label: 'Runner' },
+  ];
 
   let {
     sites,
@@ -96,6 +111,14 @@
     }
     return extras;
   });
+
+  const workDirItems = $derived<UiSelectItem[]>([
+    { value: '.', label: 'Current folder' },
+    ...sites.map((site) => ({ value: site.path, label: `${site.domain} (${site.path})` })),
+    ...allDirs.map((dir) => ({ value: dir, label: dir })),
+  ]);
+
+  const shellItems = $derived<UiSelectItem[]>(shells.map((sh) => ({ value: sh.id, label: sh.label })));
 
   function ptySessionId(tab: TerminalTab): string {
     return `${tab.id}-${tab.seq}`;
@@ -183,7 +206,7 @@
       confirmState = {
         title: `Close "${tab.title}"?`,
         message: 'This shell session is still running. Closing the tab terminates the process.',
-        detail: `${shellLabel(tab.shell)} · ${tab.workDir === '.' ? 'App working directory (.)' : tab.workDir}`,
+        detail: tab.workDir === '.' ? shellLabel(tab.shell) : `${shellLabel(tab.shell)} · ${tab.workDir}`,
         confirmLabel: 'Close tab',
         danger: true,
         run: () => closeTabImmediate(tabId),
@@ -269,7 +292,7 @@
       confirmState = {
         title: `Restart "${targetTab.title}" in new folder?`,
         message: 'Changing the working directory restarts this live shell session.',
-        detail: nextDir === '.' ? 'App working directory (.)' : nextDir,
+        detail: nextDir === '.' ? 'Current folder' : nextDir,
         confirmLabel: 'Restart in folder',
         danger: true,
         run: () => restartTab(targetTab.id, { workDir: nextDir }),
@@ -437,11 +460,11 @@
     }
   }
 
-  function dotColor(status: TerminalTab['status']): string {
-    if (status === 'connected') return 'var(--teal)';
-    if (status === 'connecting') return 'var(--accent)';
-    if (status === 'error') return 'var(--red)';
-    return 'var(--muted)';
+  function dotTone(status: TerminalTab['status']): 'ok' | 'warn' | 'err' | 'off' {
+    if (status === 'connected') return 'ok';
+    if (status === 'connecting') return 'warn';
+    if (status === 'error') return 'err';
+    return 'off';
   }
 
   $effect(() => {
@@ -488,97 +511,66 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="term-root">
-  <div class="page-head">
-    <div>
-      <h1>Terminal</h1>
-      <p class="page-sub">Multi-tab Windows ConPTY shells (with active runtime PATH) or bounded command runner.</p>
-    </div>
-    <div class="actions">
-      <button
-        class="btn btn-sm"
-        class:btn-primary={mode === 'interactive'}
-        type="button"
-        aria-pressed={mode === 'interactive'}
-        onclick={() => setMode('interactive')}
-      >
-        Interactive (ConPTY)
-      </button>
-      <button
-        class="btn btn-sm"
-        class:btn-primary={mode === 'runner'}
-        type="button"
-        aria-pressed={mode === 'runner'}
-        onclick={() => setMode('runner')}
-      >
-        Command runner
-      </button>
+<div class="workbench">
+  <UiToolbar title="Terminal">
+    {#snippet actions()}
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="Terminal mode"
+        items={modeItems}
+        value={mode}
+        onValueChange={(next) => setMode(next as 'interactive' | 'runner')}
+      />
       {#if mode === 'interactive'}
-        <button class="btn btn-sm" type="button" onclick={requestRestartActive}>Restart shell</button>
+        <UiButton size="sm" icon="refresh" onclick={requestRestartActive}>Restart</UiButton>
       {/if}
-    </div>
-  </div>
+    {/snippet}
+  </UiToolbar>
 
-  <div class="bar">
-    <select
-      aria-label="Working directory"
+  <div class="term-controls">
+    <UiSelect
+      compact
+      mono
+      maxWidth="280px"
+      ariaLabel="Working directory"
+      items={workDirItems}
       value={currentWorkDir}
-      title={currentWorkDir === '.' ? 'App working directory (.)' : currentWorkDir}
-      onchange={(e) => {
-        const sel = e.currentTarget as HTMLSelectElement;
-        const next = sel.value;
-        sel.value = currentWorkDir;
-        handleWorkDirChange(next);
-      }}
-    >
-      <option value=".">Current folder (app cwd: .)</option>
-      {#each sites as site (site.path)}
-        <option value={site.path}>{site.domain} ({site.path})</option>
-      {/each}
-      {#each allDirs as dir (dir)}
-        <option value={dir}>{dir}</option>
-      {/each}
-    </select>
-    <button class="btn btn-sm" type="button" aria-label="Browse working directory" onclick={browseWorkDir}>
-      Browse…
-    </button>
+      onValueChange={handleWorkDirChange}
+    />
+    <UiButton size="sm" ariaLabel="Browse working directory" onclick={browseWorkDir}>Browse…</UiButton>
     {#if mode === 'interactive'}
-      <select
-        aria-label="Shell executable"
+      <UiSelect
+        compact
+        ariaLabel="Shell executable"
+        items={shellItems}
         value={currentShell}
-        onchange={(e) => {
-          const sel = e.currentTarget as HTMLSelectElement;
-          const next = sel.value;
-          sel.value = currentShell;
-          handleShellChange(next);
-        }}
-      >
-        {#each shells as sh (sh.id)}
-          <option value={sh.id}>{sh.label}</option>
-        {/each}
-      </select>
-      <span
-        class="cwd-hint mono muted"
-        title={currentWorkDir === '.' ? 'Uses dev0 process working directory (.)' : currentWorkDir}
-      >
-        {currentWorkDir === '.' ? 'cwd: .' : currentWorkDir}
-      </span>
+        onValueChange={handleShellChange}
+      />
     {:else}
       <input
+        class="ui-input runner-cmd mono flex-1"
         type="text"
         aria-label="Command to execute"
         placeholder="Command (e.g. git status, php -v, go test ./...)"
         bind:value={command}
         onkeydown={handleCommandKeydown}
       />
-      <button class="btn btn-primary btn-sm" type="button" disabled={running || !command.trim()} onclick={runCmd}>
+      <UiButton
+        variant="primary"
+        size="sm"
+        icon="play"
+        loading={running}
+        disabled={running || !command.trim()}
+        onclick={runCmd}
+      >
         {running ? 'Running…' : 'Run'}
-      </button>
+      </UiButton>
     {/if}
   </div>
 
-  <!-- Interactive tabs stay mounted (hidden via CSS) when viewing Command runner -->
-  <div class="panel term-panel" class:hidden={mode !== 'interactive'}>
+  <!-- Interactive tabs stay mounted (hidden via CSS) when viewing Runner -->
+  <div class="wb-pane flex-1" class:hidden={mode !== 'interactive'}>
     <div class="term-tabbar">
       <div class="term-tabs" role="tablist" aria-label="Local terminal tabs">
         {#each tabs as tab, idx (tab.id)}
@@ -621,7 +613,7 @@
                 }}
                 onkeydown={(e) => handleTabKeydown(e, idx)}
               >
-                <span class="dot" style="background:{dotColor(tab.status)};"></span>
+                <UiStatusDot tone={dotTone(tab.status)} title={tab.status} />
                 <span class="tab-title">{tab.title}</span>
               </button>
             {/if}
@@ -637,36 +629,33 @@
         {/each}
       </div>
       <div class="term-tab-acts">
-        <button
-          class="term-act-btn"
-          type="button"
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="copy"
+          ariaLabel="Duplicate active terminal tab"
           title="Duplicate active tab"
-          aria-label="Duplicate active terminal tab"
           disabled={!activeTab}
           onclick={duplicateActiveTab}
-        >
-          Duplicate
-        </button>
-        <button
-          class="term-icon-add"
-          type="button"
+        />
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="plus"
+          ariaLabel="New terminal tab"
           title="New terminal tab (Ctrl+Shift+T)"
-          aria-label="New terminal tab"
           onclick={() => createTab()}
-        >
-          <Icon name="plus" size={14} />
-        </button>
+        />
       </div>
     </div>
 
     <div class="term-stage">
       {#if tabs.length === 0}
-        <div class="empty-state">
-          <p>No terminal tabs open.</p>
-          <button class="btn btn-sm btn-primary" type="button" onclick={() => createTab()}>
-            <Icon name="plus" size={13} /> Open terminal tab
-          </button>
-        </div>
+        <UiEmptyState centered icon="terminal" title="No terminal tabs open">
+          {#snippet action()}
+            <UiButton variant="primary" size="sm" icon="plus" onclick={() => createTab()}>New tab</UiButton>
+          {/snippet}
+        </UiEmptyState>
       {:else if initialized}
         {#each tabs as tab (tab.id)}
           <div
@@ -702,22 +691,26 @@
   </div>
 
   {#if mode === 'runner'}
-    <div class="panel runner-panel">
-      <div class="panel-head">
-        <div class="runner-head-left">
+    <div class="wb-pane flex-1">
+      <div class="wb-pane-head">
+        <div class="row-gap min-w-0">
           <span>Output</span>
           {#if lastExit}
-            <span class="badge {lastExit.exitCode === 0 ? 'ok' : 'red'}">
-              exit {lastExit.exitCode} ({lastExit.durationMs} ms)
-            </span>
+            <UiStatusDot
+              tone={lastExit.exitCode === 0 ? 'ok' : 'err'}
+              label="exit {lastExit.exitCode} · {lastExit.durationMs} ms"
+              mono
+            />
           {/if}
         </div>
-        <div class="actions">
-          <span class="mono muted cwd-pill">{runnerWorkDir === '.' ? 'app cwd (.)' : runnerWorkDir}</span>
-          <button class="btn btn-sm" type="button" disabled={!output} onclick={copyRunnerOutput}>Copy output</button>
-          <button class="btn btn-sm" type="button" disabled={!output && !lastExit} onclick={clearRunnerOutput}>
-            Clear output
-          </button>
+        <div class="row-gap-sm">
+          {#if runnerWorkDir !== '.'}
+            <span class="mono muted cwd-label truncate" title={runnerWorkDir}>{runnerWorkDir}</span>
+          {/if}
+          <UiButton variant="ghost" size="sm" icon="copy" disabled={!output} onclick={copyRunnerOutput}>Copy</UiButton>
+          <UiButton variant="ghost" size="sm" disabled={!output && !lastExit} onclick={clearRunnerOutput}>
+            Clear
+          </UiButton>
         </div>
       </div>
       <pre class="term">{output || '(cleared)'}</pre>
@@ -725,52 +718,55 @@
   {/if}
 
   {#if historyError || history.length > 0}
-    <div class="panel hist-panel">
-      <div class="panel-head">
+    <div class="hist-pane">
+      <div class="wb-pane-head hist-head">
         <span>Recent commands</span>
-        <span class="mono muted">{history.length}</span>
+        <span class="muted hist-count">{history.length}</span>
       </div>
       {#if historyError}
-        <div class="hist-err">
-          <span>Could not load command history: {historyError}</span>
-          <button class="btn btn-sm" type="button" onclick={loadHistory}>Retry</button>
+        <div class="inline-banner err">
+          <span class="truncate">Could not load command history: {historyError}</span>
+          <UiButton size="sm" variant="ghost" onclick={loadHistory}>Retry</UiButton>
         </div>
       {/if}
       {#if history.length > 0}
         <div class="hist">
           {#each history as item, idx (`${idx}-${item.command}-${item.workDir}`)}
             {#if mode === 'runner'}
-              <button class="hrow hrow-btn" type="button" onclick={() => selectRunnerHistoryItem(item)}>
-                <span class="mono hcmd">{item.command}</span>
-                <span class="badge {item.exitCode === 0 ? 'ok' : 'red'}">
-                  exit {item.exitCode} ({item.durationMs} ms)
-                </span>
+              <button class="list-row hrow-btn" type="button" onclick={() => selectRunnerHistoryItem(item)}>
+                <span class="mono truncate flex-1">{item.command}</span>
+                <UiStatusDot
+                  tone={item.exitCode === 0 ? 'ok' : 'err'}
+                  label="exit {item.exitCode} · {item.durationMs} ms"
+                  mono
+                />
               </button>
             {:else}
-              <div class="hrow">
-                <span class="mono hcmd" title={item.command}>{item.command}</span>
-                <div class="hrow-right">
-                  <span class="badge {item.exitCode === 0 ? 'ok' : 'red'}">
-                    exit {item.exitCode} ({item.durationMs} ms)
-                  </span>
-                  <button
-                    class="btn btn-sm"
-                    type="button"
-                    aria-label="Paste {item.command} into terminal"
+              <div class="list-row">
+                <span class="mono truncate flex-1" title={item.command}>{item.command}</span>
+                <UiStatusDot
+                  tone={item.exitCode === 0 ? 'ok' : 'err'}
+                  label="exit {item.exitCode} · {item.durationMs} ms"
+                  mono
+                />
+                <div class="row-hover-actions">
+                  <UiButton
+                    size="sm"
+                    variant="ghost"
+                    ariaLabel="Paste {item.command} into terminal"
                     disabled={!activeTab || activeTab.status !== 'connected'}
                     onclick={() => void sendHistoryToPTY(item, false)}
                   >
                     Paste
-                  </button>
-                  <button
-                    class="btn btn-sm btn-primary"
-                    type="button"
-                    aria-label="Send and run {item.command} in terminal"
+                  </UiButton>
+                  <UiButton
+                    size="sm"
+                    ariaLabel="Send and run {item.command} in terminal"
                     disabled={!activeTab || activeTab.status !== 'connected'}
                     onclick={() => void sendHistoryToPTY(item, true)}
                   >
                     Send
-                  </button>
+                  </UiButton>
                 </div>
               </div>
             {/if}
@@ -797,84 +793,38 @@
 />
 
 <style>
-  .term-root {
+  .term-controls {
     display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    gap: var(--control-gap);
-  }
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--control-gap);
-    flex: none;
-  }
-  .bar select,
-  .bar input {
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-    min-width: 0;
-  }
-  .bar select {
-    max-width: 300px;
-  }
-  .bar input {
-    flex: 1;
-    min-width: 180px;
-    font-family: var(--font-mono);
-  }
-  .cwd-hint {
-    font-size: 0.8571rem;
-    max-width: 280px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .cwd-pill {
-    font-size: 0.8571rem;
-    max-width: 220px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .term-panel {
-    flex: 1;
-    min-height: 180px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .runner-panel {
-    flex: 1;
-    min-height: 180px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .runner-head-left {
-    display: inline-flex;
     align-items: center;
     gap: 8px;
+    padding: 6px 14px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    flex: none;
+  }
+  .runner-cmd {
+    height: var(--input-h-sm);
+    min-width: 180px;
+    font-size: 0.8571rem;
+  }
+  .cwd-label {
+    font-size: 0.8571rem;
+    max-width: 240px;
+    font-weight: 400;
   }
   .hidden {
     display: none;
   }
   .term-tabbar {
-    height: 32px;
+    height: 34px;
     flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     background: var(--bg-ctx);
     border-bottom: 1px solid var(--border);
-    padding-right: 4px;
+    padding-right: 6px;
     gap: 6px;
   }
   .term-tabs {
@@ -889,7 +839,7 @@
     display: inline-flex;
     align-items: center;
     border-right: 1px solid var(--border);
-    max-width: 190px;
+    max-width: 196px;
     flex: none;
     padding-right: 4px;
     border-bottom: 2px solid transparent;
@@ -915,15 +865,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 120px;
+    max-width: 128px;
   }
   .tab-rename-in {
-    width: 120px;
+    width: 124px;
     height: 22px;
     margin: 0 4px 0 6px;
     padding: 0 6px;
     font-size: 0.8571rem;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--accent);
     background: var(--bg-deep);
     color: var(--text);
@@ -934,7 +884,7 @@
     color: var(--muted);
     width: 20px;
     height: 20px;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     flex: none;
   }
   .term-tab-x:hover {
@@ -944,55 +894,22 @@
   .term-tab-acts {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     flex: none;
-  }
-  .term-act-btn {
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 3px;
-    font-size: 0.7857rem;
-    color: var(--text-2);
-    border: 1px solid var(--border-strong);
-    white-space: nowrap;
-  }
-  .term-act-btn:hover:not(:disabled) {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  .term-act-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .term-icon-add {
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border-radius: 4px;
-    color: var(--text-2);
-  }
-  .term-icon-add:hover {
-    background: var(--surface-2);
-    color: var(--text);
   }
   .term-stage {
     flex: 1;
     min-height: 0;
     position: relative;
     background: var(--term-bg);
+    display: flex;
+    flex-direction: column;
   }
   .term-pane {
     position: absolute;
     inset: 0;
     display: flex;
     flex-direction: column;
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
   }
   .term {
     margin: 0;
@@ -1007,50 +924,24 @@
     white-space: pre-wrap;
     overflow: auto;
   }
-  .hist-panel {
+  .hist-pane {
     flex: none;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .hist-head {
+    min-height: 30px;
+  }
+  .hist-count {
+    font-size: 0.8571rem;
+    font-weight: 400;
   }
   .hist {
-    max-height: 160px;
+    max-height: 148px;
     overflow-y: auto;
   }
-  .hist-err {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: var(--list-row-pad);
-    font-size: 0.8571rem;
-    color: var(--red);
-    background: var(--red-bg);
-    border-bottom: 1px solid var(--red-border);
-  }
-  .hrow {
+  .hrow-btn {
     width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: var(--list-row-pad);
-    border-bottom: 1px solid var(--border);
     text-align: left;
-  }
-  .hrow-btn:hover {
-    background: var(--surface-hover);
-  }
-  .hrow:last-child {
-    border-bottom: none;
-  }
-  .hcmd {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .hrow-right {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
   }
 </style>

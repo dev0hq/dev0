@@ -23,8 +23,8 @@ func TestSyncNginxVhosts(t *testing.T) {
 		t.Fatalf("expected 2 sites, got %d", res.SitesCount)
 	}
 	nginxConf, err := os.ReadFile(filepath.Join(res.NginxDir, "nginx.conf"))
-	if err != nil || !strings.Contains(string(nginxConf), "include mime.types;") {
-		t.Fatalf("expected include mime.types; in nginx.conf, got: %s (%v)", string(nginxConf), err)
+	if err != nil || !strings.Contains(string(nginxConf), "include mime.types;") || !strings.Contains(string(nginxConf), "map $http_upgrade $connection_upgrade") {
+		t.Fatalf("expected include mime.types; and upgrade map in nginx.conf, got: %s (%v)", string(nginxConf), err)
 	}
 	mimeFile, err := os.ReadFile(filepath.Join(res.NginxDir, "mime.types"))
 	if err != nil || !strings.Contains(string(mimeFile), "text/css") {
@@ -72,7 +72,7 @@ func TestEnsureNginxBaseFilesUpgradesLegacyMimeInclude(t *testing.T) {
 		t.Fatalf("read upgraded nginx.conf: %v", err)
 	}
 	got := string(gotBytes)
-	want := "worker_processes 1;\r\nhttp {\r\n    include mime.types;\r\n    # include mime.types;\r\n    default_type application/octet-stream;\r\n}\r\n"
+	want := "worker_processes 1;\r\nhttp {\r\n    include mime.types;\r\n    map $http_upgrade $connection_upgrade {\r\n        default upgrade;\r\n        '' close;\r\n    }\r\n    # include mime.types;\r\n    default_type application/octet-stream;\r\n}\r\n"
 	if got != want {
 		t.Fatalf("unexpected upgraded nginx.conf:\ngot:  %q\nwant: %q", got, want)
 	}

@@ -42,8 +42,11 @@ Schema source: [`internal/config/config.go`](../internal/config/config.go). Miss
 | `globalHotkey` | `string` | `""` | System-wide shortcut accelerator |
 | `safeModeDefault` | `bool` | `true` | Default Redis/DB safe mode state |
 | `enabledModules` | `string[]` | all 10 built-ins | `services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings` |
+| `disabledModules` | `string[]` | `[]` | Explicitly disabled module IDs (takes precedence over `enabledModules`) |
 | `keybindings` | `Record<string, string>` | ``{ palette: "Ctrl+K", logs: "Ctrl+`", refresh: "Ctrl+R" }`` | In-app shortcut accelerators |
 | `hooks` | `Record<string, string>` | `{}` | Optional global lifecycle commands |
+| `servicePorts` | `Record<string, int>` | `{}` | Per-service port overrides keyed by service ID (`1–65535`) |
+| `serviceBinaries` | `Record<string, string>` | `{}` | Per-service executable path overrides keyed by service ID (no UNC paths) |
 
 ---
 
@@ -106,6 +109,12 @@ Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/
 | `downloadSha256` | `string` | SHA-256 digest for archive verification |
 | `version` | `string` | Optional version label |
 | `enabled` | `bool` | Whether the service is active |
+| `dependsOn` | `string[]` | Service IDs started before this service (reverse order on stop) |
+| `restartPolicy` | `string` | `never` \| `on-failure` \| `always` (capped exponential backoff) |
+| `autoStart` | `bool` | Optional per-service auto-start override |
+| `stopBinary` | `string` | Optional helper executable in the same directory as the daemon binary (filename only; no `:`, `/`, or `\`) |
+| `stopArgs` | `string[]` | Optional graceful shutdown arguments before Job Object termination |
+| `stopTimeoutSec` | `int` | Seconds to wait for graceful stop before forcing exit |
 
 ### Guardrails
 

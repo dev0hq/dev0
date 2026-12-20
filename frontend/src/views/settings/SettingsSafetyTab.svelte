@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { UiButton, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import { copyText } from '../../lib/ui';
   import type { Config } from '../../lib/types';
@@ -32,6 +33,12 @@
     onRevokeKnownHost: (rawLine: string, hostLabel: string) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
+
+  const BACKUP_SCHEDULE_ITEMS: UiSelectItem[] = [
+    { value: 'off', label: 'Off (manual only)' },
+    { value: 'hourly', label: 'Every hour (local DBs)' },
+    { value: 'daily', label: 'Daily (local DBs)' },
+  ];
 
   let {
     draft,
@@ -125,63 +132,66 @@
   }
 </script>
 
-<section class="panel">
-  <div class="panel-head"><span>Database and Redis safety</span><span class="mono muted">Guardrails</span></div>
-  <div class="panel-body form-stack">
-    <label class="check-card">
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Database and Redis safety</h2>
+  </div>
+  <div class="check-list">
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Enable Safe Mode by default</span>
+        <span class="check-row-desc">
+          Blocks unguarded DELETE/UPDATE without WHERE, DROP/TRUNCATE, Redis FLUSHALL/FLUSHDB, and blocking KEYS *.
+        </span>
+      </span>
       <input
         type="checkbox"
         checked={draft.safeModeDefault}
         onchange={(e) => patch({ safeModeDefault: (e.currentTarget as HTMLInputElement).checked })}
       />
-      <div>
-        <strong>Enable Safe Mode by default</strong>
-        <div class="hint">
-          Blocks unguarded DELETE/UPDATE without WHERE, DROP/TRUNCATE, Redis FLUSHALL/FLUSHDB, and blocking KEYS *.
-        </div>
-      </div>
     </label>
-    <div class="row-2">
-      <label class="field">
-        <span>Backup retention count (1–100)</span>
+  </div>
+  <div class="section-body form-stack">
+    <div class="form-grid-2">
+      <UiFormField
+        label="Backup retention count (1–100)"
+        forId="settings-retention"
+        error={retentionError || undefined}
+      >
         <input
-          class="mono"
+          id="settings-retention"
+          class="ui-input mono"
           type="text"
           inputmode="numeric"
           aria-invalid={Boolean(retentionError)}
           value={retentionDraft}
           oninput={(e) => onRetentionDraftChange((e.currentTarget as HTMLInputElement).value)}
         />
-        {#if retentionError}
-          <span class="val-err">{retentionError}</span>
-        {/if}
-      </label>
-      <label class="field">
-        <span>Automatic backup schedule</span>
-        <select
-          value={draft.backupSchedule}
-          onchange={(e) => patch({ backupSchedule: (e.currentTarget as HTMLSelectElement).value })}
-        >
-          <option value="off">Off (manual only)</option>
-          <option value="hourly">Every hour (local DBs)</option>
-          <option value="daily">Daily (local DBs)</option>
-        </select>
-      </label>
+      </UiFormField>
+      <UiFormField label="Automatic backup schedule" forId="settings-backup-schedule">
+        <UiSelect
+          id="settings-backup-schedule"
+          items={BACKUP_SCHEDULE_ITEMS}
+          value={draft.backupSchedule ?? 'off'}
+          fullWidth
+          onValueChange={(v) => patch({ backupSchedule: v })}
+        />
+      </UiFormField>
     </div>
-    <div>
-      <button class="btn btn-danger" type="button" onclick={onPruneBackups}>Prune old backups now</button>
+    <div class="row-wrap">
+      <UiButton variant="danger" size="sm" icon="trash" onclick={onPruneBackups}>Prune old backups now</UiButton>
     </div>
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-head">
-    <span>Encrypted profile sync (AES-256-GCM)</span>
-    <span class="mono muted">Move settings, hosts & DBs</span>
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Encrypted profile sync</h2>
   </div>
-  <div class="panel-body form-stack">
+  <div class="section-body form-stack">
     <div class="path-picker">
       <input
+        class="ui-input flex-1"
         type={showPass ? 'text' : 'password'}
         aria-label="Encrypted profile passphrase"
         autocomplete="new-password"
@@ -189,108 +199,130 @@
         value={cryptoPass}
         oninput={(e) => onCryptoPassChange((e.currentTarget as HTMLInputElement).value)}
       />
-      <button class="btn btn-sm" type="button" aria-pressed={showPass} onclick={() => (showPass = !showPass)}>
+      <UiButton size="sm" ariaPressed={showPass} onclick={() => (showPass = !showPass)}>
         {showPass ? 'Hide' : 'Show'}
-      </button>
-      <button
-        class="btn btn-sm btn-primary"
-        type="button"
-        disabled={cryptoPass.length < 12}
-        onclick={onExportEncrypted}
-      >
+      </UiButton>
+      <UiButton size="sm" icon="upload" disabled={cryptoPass.length < 12} onclick={onExportEncrypted}>
         Export encrypted
-      </button>
-      <button
-        class="btn btn-sm"
-        type="button"
+      </UiButton>
+      <UiButton
+        size="sm"
+        icon="download"
         disabled={cryptoPass.length < 12 || !cryptoBlob.trim()}
         onclick={onConfirmImport}
       >
         Import encrypted
-      </button>
+      </UiButton>
     </div>
-    <div class="hint">
-      Passphrase length: <strong class="mono">{cryptoPass.length}</strong> characters (minimum 12 for export and import).
-      Passphrase is cleared only after a successful export or import.
-    </div>
+    <p class="form-hint">
+      Length: <span class="mono">{cryptoPass.length}</span> characters (minimum 12). Cleared automatically after a successful
+      export or import.
+    </p>
     <textarea
-      class="readonly-area"
+      class="ui-textarea mono w-full blob-area"
       aria-label="Encrypted profile JSON bundle"
       spellcheck="false"
       placeholder="Paste encrypted .dev0profile JSON here to import, or click Export encrypted."
       value={cryptoBlob}
       oninput={(e) => onCryptoBlobChange((e.currentTarget as HTMLTextAreaElement).value)}></textarea>
     {#if cryptoBlob.trim()}
-      <div class="actions">
-        <button class="btn btn-sm" type="button" onclick={() => void copyBlob()}>Copy bundle</button>
+      <div class="row-wrap">
+        <UiButton size="sm" icon="copy" onclick={() => void copyBlob()}>Copy bundle</UiButton>
         {#if coreApi.isDesktop()}
-          <button class="btn btn-sm" type="button" onclick={() => void saveBlobFile()}>Save file…</button>
+          <UiButton size="sm" icon="save" onclick={() => void saveBlobFile()}>Save file…</UiButton>
         {/if}
-        <button class="btn btn-sm" type="button" onclick={() => onCryptoBlobChange('')}>Clear</button>
+        <UiButton size="sm" variant="ghost" onclick={() => onCryptoBlobChange('')}>Clear</UiButton>
       </div>
     {/if}
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-head">
-    <span>Trusted SSH known_hosts</span>
-    <div class="actions">
-      <button class="btn btn-sm" type="button" onclick={openKnownHostsFolder}>Open folder</button>
-      <button class="btn btn-sm" type="button" disabled={knownHostsLoading} onclick={onReloadKnownHosts}>
-        Refresh
-      </button>
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Trusted SSH hosts</h2>
+    <div class="row-gap-sm">
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="external"
+        title="Open known_hosts folder"
+        ariaLabel="Open known_hosts folder"
+        onclick={openKnownHostsFolder}
+      />
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="refresh"
+        disabled={knownHostsLoading}
+        title="Refresh known_hosts"
+        ariaLabel="Refresh known_hosts"
+        onclick={onReloadKnownHosts}
+      />
     </div>
   </div>
-  <div class="panel-body form-stack">
+  <div class="section-body form-stack">
     <div class="path-picker">
       <input
+        class="ui-input flex-1"
         type="text"
         aria-label="Filter trusted SSH hosts"
         placeholder="Filter trusted hosts…"
         bind:value={knownFilter}
       />
       {#if knownFilter}
-        <button class="btn btn-sm" type="button" onclick={() => (knownFilter = '')}>Clear</button>
+        <UiButton size="sm" variant="ghost" onclick={() => (knownFilter = '')}>Clear</UiButton>
       {/if}
     </div>
 
     {#if knownHostsError}
-      <div class="err-banner" role="alert">
+      <div class="inline-banner err" role="alert">
         <span>Failed to read known_hosts: {knownHostsError}</span>
-        <button class="btn btn-sm" type="button" onclick={onReloadKnownHosts}>Retry</button>
+        <UiButton size="sm" onclick={onReloadKnownHosts}>Retry</UiButton>
       </div>
     {/if}
 
     {#if knownHostsLoading}
-      <div class="skel-list" aria-label="Loading known_hosts">
-        <div class="skel" style="height: 36px;"></div>
-        <div class="skel" style="height: 36px;"></div>
+      <div class="stack-sm" aria-label="Loading known_hosts">
+        <div class="skel skel-row"></div>
+        <div class="skel skel-row"></div>
       </div>
     {:else if knownRows.length === 0}
-      <div class="empty-note">No trusted SSH fingerprints yet.</div>
+      <p class="form-hint">No trusted SSH host keys recorded yet.</p>
     {:else if filteredKnownRows.length === 0}
-      <div class="empty-note">No matching known_hosts entries.</div>
+      <p class="form-hint">No matching host key entries.</p>
     {:else}
-      <div class="kh-list">
+      <div class="hairline-list">
         {#each filteredKnownRows as row (row.raw)}
-          <div class="kh-row">
-            <div class="kh-meta">
-              <div class="kh-top">
-                <strong class="mono">{row.host}</strong>
+          <div class="list-row kh-row">
+            <div class="list-row-main">
+              <div class="row-wrap">
+                <span class="list-row-title mono">{row.host}</span>
                 {#if row.keyType}
-                  <span class="badge off">{row.keyType}</span>
+                  <span class="mono muted key-type">{row.keyType}</span>
                 {/if}
               </div>
-              <div class="mono muted kh-key" title={row.raw}>
+              <span class="list-row-sub mono" title={row.raw}>
                 {row.keyPreview}{row.comment ? ` · ${row.comment}` : ''}
-              </div>
+              </span>
             </div>
-            <div class="actions">
-              <button class="btn btn-sm" type="button" onclick={() => void copyKnownHost(row)}>Copy</button>
-              <button class="btn btn-sm btn-danger" type="button" onclick={() => onRevokeKnownHost(row.raw, row.host)}>
-                Revoke
-              </button>
+            <div class="row-hover-actions">
+              <UiButton
+                variant="icon"
+                size="sm"
+                icon="copy"
+                title="Copy host key line"
+                ariaLabel="Copy key for {row.host}"
+                onclick={() => void copyKnownHost(row)}
+              />
+              <UiButton
+                variant="icon"
+                size="sm"
+                icon="trash"
+                title="Revoke host key"
+                ariaLabel="Revoke key for {row.host}"
+                className="danger"
+                onclick={() => onRevokeKnownHost(row.raw, row.host)}
+              />
             </div>
           </div>
         {/each}
@@ -300,74 +332,29 @@
 </section>
 
 <style>
+  .settings-section {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .section-body {
+    padding-top: 12px;
+  }
   .form-stack {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
+    gap: 14px;
   }
-  .row-2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--control-gap);
-  }
-  .field {
+  .check-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    font-size: 1rem;
-    min-width: 0;
   }
-  .field span {
-    color: var(--text-2);
-    font-size: 0.9286rem;
-  }
-  input[type='text'],
-  input[type='password'],
-  select,
-  textarea {
-    padding: 8px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 1rem;
-    min-width: 0;
-  }
-  input.mono {
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-  }
-  .val-err {
-    font-size: 0.8571rem;
-    color: var(--red);
-  }
-  .err-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    border: 1px solid var(--red-border);
-    color: var(--red);
-    font-size: 0.8571rem;
-  }
-  .check-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: var(--panel-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
+  .check-row {
     cursor: pointer;
   }
-  .hint {
-    font-size: 0.8571rem;
-    color: var(--muted);
-    margin-top: 2px;
-    line-height: 1.4;
+  .check-row input[type='checkbox'] {
+    flex: none;
+    accent-color: var(--accent);
   }
   .path-picker {
     display: flex;
@@ -376,71 +363,25 @@
     align-items: center;
   }
   .path-picker input {
-    flex: 1;
     min-width: 180px;
   }
-  .readonly-area {
-    width: 100%;
+  .blob-area {
     min-height: 120px;
-    padding: 10px 12px;
-    background: var(--bg-deep);
-    color: var(--term-text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    border: 1px solid var(--border);
-    border-radius: 5px;
     resize: vertical;
   }
-  .skel-list {
+  .skel-row {
+    height: 40px;
+  }
+  .hairline-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-  }
-  .empty-note {
-    padding: var(--panel-pad);
-    border: 1px dashed var(--border-strong);
-    border-radius: 5px;
-    color: var(--muted);
-    font-size: 0.9286rem;
-  }
-  .kh-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    border-top: 1px solid var(--border);
   }
   .kh-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    flex-wrap: wrap;
+    padding-left: 0;
+    padding-right: 0;
   }
-  .kh-meta {
-    min-width: 0;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .kh-top {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .kh-key {
-    font-size: 0.8571rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  @media (max-width: 980px) {
-    .row-2 {
-      grid-template-columns: 1fr;
-    }
+  .key-type {
+    font-size: 0.7857rem;
   }
 </style>

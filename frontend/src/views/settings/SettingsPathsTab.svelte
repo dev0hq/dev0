@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { UiButton, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { Config, DetectedStack, EditorInfo } from '../../lib/types';
 
@@ -78,6 +79,19 @@
     onLog,
   }: Props = $props();
 
+  const editorSelectItems = $derived.by((): UiSelectItem[] => {
+    const items: UiSelectItem[] = [{ value: '', label: 'First detected editor' }];
+    for (const ed of foundEditors) {
+      items.push({ value: ed.id, label: `${ed.name} (${ed.source})` });
+    }
+    for (const ce of draft.customEditors ?? []) {
+      if (!detectedEditors.some((d) => d.id === ce.id && d.found)) {
+        items.push({ value: ce.id, label: `${ce.name} (custom)` });
+      }
+    }
+    return items;
+  });
+
   function patch(fields: Partial<Config>) {
     onDraftChange({ ...draft, ...fields });
   }
@@ -91,376 +105,341 @@
   }
 </script>
 
-<section class="panel">
-  <div class="panel-head"><span>Paths and local stack</span><span class="mono muted">config.json</span></div>
-  <div class="panel-body form-stack">
-    <div class="field">
-      <div class="field-top">
-        <span>Project root directories</span>
-        <button class="btn btn-sm btn-primary" type="button" onclick={onAddWwwRoot}>Add folder</button>
-      </div>
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Paths and local stack</h2>
+    <UiButton size="sm" icon="plus" onclick={onAddWwwRoot}>Add project root</UiButton>
+  </div>
+  <div class="section-body form-stack">
+    <div class="form-field">
+      <span class="form-label">Project root directories</span>
       {#if draft.wwwRoots.length === 0}
-        <div class="empty-roots">No root folders selected yet. Click Add folder to choose your projects directory.</div>
+        <p class="form-hint">No root folders selected yet. Add a folder containing your local projects.</p>
       {:else}
-        <div class="roots-list">
+        <div class="hairline-list">
           {#each draft.wwwRoots as root, idx (root)}
-            <div class="root-row">
-              <span class="mono root-path" title={root}>{root}</span>
-              <div class="actions">
-                <button class="btn btn-sm" type="button" onclick={() => openAbs(root)}>Open</button>
-                <button class="btn btn-sm" type="button" onclick={() => onRemoveWwwRoot(idx)}>Remove</button>
+            <div class="list-row path-row">
+              <span class="mono truncate flex-1" title={root}>{root}</span>
+              <div class="row-gap-sm">
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="external"
+                  title="Open folder"
+                  ariaLabel="Open {root}"
+                  onclick={() => openAbs(root)}
+                />
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="trash"
+                  title="Remove folder"
+                  ariaLabel="Remove {root}"
+                  className="danger"
+                  onclick={() => onRemoveWwwRoot(idx)}
+                />
               </div>
             </div>
           {/each}
         </div>
       {/if}
     </div>
-    <div class="row-2">
-      <label class="field">
-        <span>Local TLD</span>
+
+    <div class="form-grid-2">
+      <UiFormField label="Local TLD" forId="settings-tld" error={tldError || undefined}>
         <input
-          class="mono"
+          id="settings-tld"
+          class="ui-input mono"
           type="text"
           spellcheck="false"
           aria-invalid={Boolean(tldError)}
           value={draft.tld}
           oninput={(e) => patch({ tld: (e.currentTarget as HTMLInputElement).value })}
         />
-        {#if tldError}
-          <span class="val-err">{tldError}</span>
-        {/if}
-      </label>
-      <label class="field">
-        <span>Default bind address</span>
+      </UiFormField>
+      <UiFormField label="Default bind address" forId="settings-bind" error={bindError || undefined}>
         <input
-          class="mono"
+          id="settings-bind"
+          class="ui-input mono"
           type="text"
           spellcheck="false"
           aria-invalid={Boolean(bindError)}
           value={draft.bindAddress}
           oninput={(e) => patch({ bindAddress: (e.currentTarget as HTMLInputElement).value })}
         />
-        {#if bindError}
-          <span class="val-err">{bindError}</span>
-        {/if}
-      </label>
+      </UiFormField>
     </div>
+
     {#if isNonLoopbackBind && !bindError}
-      <div class="warn-note">
-        Warning: bind address "{draft.bindAddress}" is not loopback (127.0.0.1 or ::1). Services may be exposed to your
+      <div class="inline-banner warn">
+        Bind address "{draft.bindAddress}" is not loopback (127.0.0.1 or ::1). Services may be reachable on your
         network.
       </div>
     {/if}
-    <div class="row-2">
-      <label class="field">
-        <span>Managed runtimes directory</span>
+
+    <div class="form-grid-2">
+      <UiFormField label="Managed runtimes directory" forId="settings-runtime-dir">
         <div class="path-picker">
           <input
-            class="mono"
+            id="settings-runtime-dir"
+            class="ui-input mono flex-1"
             type="text"
             spellcheck="false"
             value={draft.runtimeDir}
             oninput={(e) => patch({ runtimeDir: (e.currentTarget as HTMLInputElement).value })}
           />
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => onBrowseField('runtimeDir', 'Select managed runtimes folder')}
-          >
+          <UiButton size="sm" onclick={() => onBrowseField('runtimeDir', 'Select managed runtimes folder')}>
             Browse
-          </button>
+          </UiButton>
         </div>
-      </label>
-      <label class="field">
-        <span>DB backup directory</span>
+      </UiFormField>
+      <UiFormField label="DB backup directory" forId="settings-backup-dir">
         <div class="path-picker">
           <input
-            class="mono"
+            id="settings-backup-dir"
+            class="ui-input mono flex-1"
             type="text"
             spellcheck="false"
             value={draft.backupDir}
             oninput={(e) => patch({ backupDir: (e.currentTarget as HTMLInputElement).value })}
           />
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => onBrowseField('backupDir', 'Select DB backup folder')}
-          >
-            Browse
-          </button>
+          <UiButton size="sm" onclick={() => onBrowseField('backupDir', 'Select DB backup folder')}>Browse</UiButton>
         </div>
-      </label>
+      </UiFormField>
     </div>
-    <div class="actions">
-      <button class="btn btn-sm" type="button" onclick={() => openKey('base')}>Open config folder</button>
-      <button class="btn btn-sm" type="button" onclick={() => openKey('services')}>Open services.d</button>
-      <button class="btn btn-sm" type="button" onclick={() => openKey('runtimes')}>Open runtimes</button>
-      <button class="btn btn-sm" type="button" onclick={() => openKey('backups')}>Open backups</button>
+
+    <div class="row-wrap">
+      <UiButton size="sm" variant="ghost" icon="external" onclick={() => openKey('base')}>Open config folder</UiButton>
+      <UiButton size="sm" variant="ghost" icon="external" onclick={() => openKey('services')}>Open services.d</UiButton>
+      <UiButton size="sm" variant="ghost" icon="external" onclick={() => openKey('runtimes')}>Open runtimes</UiButton>
+      <UiButton size="sm" variant="ghost" icon="external" onclick={() => openKey('backups')}>Open backups</UiButton>
     </div>
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-head"><span>Default IDE / editor</span><span class="mono muted">Auto-detected + custom</span></div>
-  <div class="panel-body form-stack">
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Default editor</h2>
+  </div>
+  <div class="section-body form-stack">
     {#if editorsError}
-      <div class="err-banner" role="alert">
+      <div class="inline-banner err" role="alert">
         <span>Failed to detect installed editors: {editorsError}</span>
         {#if onRetryEditors}
-          <button class="btn btn-sm" type="button" onclick={onRetryEditors}>Retry</button>
+          <UiButton size="sm" onclick={onRetryEditors}>Retry</UiButton>
         {/if}
       </div>
     {/if}
-    <label class="field">
-      <span>Global default editor (override per project in .dev0.json)</span>
-      <select
-        value={draft.defaultEditor}
-        onchange={(e) => patch({ defaultEditor: (e.currentTarget as HTMLSelectElement).value })}
-      >
-        <option value="">First detected editor</option>
-        {#each foundEditors as ed (ed.id)}
-          <option value={ed.id}>{ed.name} ({ed.source})</option>
-        {/each}
-        {#each draft.customEditors ?? [] as ce (ce.id)}
-          {#if !detectedEditors.some((d) => d.id === ce.id && d.found)}
-            <option value={ce.id}>{ce.name} (custom)</option>
-          {/if}
-        {/each}
-      </select>
-    </label>
+    <UiFormField
+      label="Global default editor"
+      forId="settings-default-editor"
+      hint="Can be overridden per project in .dev0.json."
+    >
+      <UiSelect
+        id="settings-default-editor"
+        items={editorSelectItems}
+        value={draft.defaultEditor ?? ''}
+        fullWidth
+        onValueChange={(v) => patch({ defaultEditor: v })}
+      />
+    </UiFormField>
+
     {#if (draft.customEditors ?? []).length > 0}
-      <div class="roots-list">
+      <div class="hairline-list">
         {#each draft.customEditors ?? [] as ce (ce.id)}
-          <div class="root-row">
-            <span class="mono root-path" title={ce.path}><strong>{ce.name}</strong> — {ce.path}</span>
-            <button class="btn btn-sm" type="button" onclick={() => onRemoveCustomEditor(ce.id)}>Remove</button>
+          <div class="list-row path-row">
+            <div class="list-row-main">
+              <span class="list-row-title">{ce.name}</span>
+              <span class="list-row-sub mono" title={ce.path}>{ce.path}</span>
+            </div>
+            <UiButton
+              variant="icon"
+              size="sm"
+              icon="trash"
+              title="Remove custom editor"
+              ariaLabel="Remove {ce.name}"
+              className="danger"
+              onclick={() => onRemoveCustomEditor(ce.id)}
+            />
           </div>
         {/each}
       </div>
     {/if}
-    <div class="row-2">
-      <label class="field">
-        <span>Editor name</span>
+
+    <div class="form-grid-2">
+      <UiFormField label="Custom editor name" forId="custom-editor-name">
         <input
+          id="custom-editor-name"
+          class="ui-input"
           type="text"
           placeholder="Fleet, Rider"
           value={customEdName}
           oninput={(e) => onCustomEdNameChange((e.currentTarget as HTMLInputElement).value)}
         />
-      </label>
-      <label class="field">
-        <span>Launch arguments</span>
+      </UiFormField>
+      <UiFormField label="Launch arguments" forId="custom-editor-args">
         <input
-          class="mono"
+          id="custom-editor-args"
+          class="ui-input mono"
           type="text"
           spellcheck="false"
           placeholder={'{{.Path}}'}
           value={customEdArgs}
           oninput={(e) => onCustomEdArgsChange((e.currentTarget as HTMLInputElement).value)}
         />
-      </label>
+      </UiFormField>
     </div>
-    <div class="field">
-      <label for="custom-editor-path">Executable path (.exe / .cmd)</label>
+
+    <UiFormField label="Executable path (.exe / .cmd)" forId="custom-editor-path">
       <div class="path-picker">
         <input
           id="custom-editor-path"
-          class="mono"
+          class="ui-input mono flex-1"
           type="text"
           spellcheck="false"
           placeholder="C:\path\to\editor.exe"
           value={customEdPath}
           oninput={(e) => onCustomEdPathChange((e.currentTarget as HTMLInputElement).value)}
         />
-        <button class="btn btn-sm" type="button" onclick={onPickCustomEditorExe}>Browse</button>
-        <button
-          class="btn btn-sm btn-primary"
-          type="button"
+        <UiButton size="sm" onclick={onPickCustomEditorExe}>Browse</UiButton>
+        <UiButton
+          size="sm"
+          icon="plus"
           disabled={!customEdName.trim() || !customEdPath.trim()}
           onclick={onAddCustomEditor}
         >
           Add editor
-        </button>
+        </UiButton>
       </div>
-    </div>
+    </UiFormField>
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-head">
-    <span>Import from Laragon / XAMPP</span>
-    <div class="actions">
-      <button class="btn btn-sm" type="button" onclick={onScanStacks}>Scan</button>
-      <button class="btn btn-sm" type="button" onclick={onBrowseAndScanStack}>Browse folder</button>
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Import from Laragon / XAMPP</h2>
+    <div class="row-gap-sm">
+      <UiButton size="sm" icon="search" onclick={onScanStacks}>Scan</UiButton>
+      <UiButton size="sm" onclick={onBrowseAndScanStack}>Browse folder</UiButton>
     </div>
   </div>
-  <div class="panel-body form-stack">
+  <div class="section-body form-stack">
     {#if detectedStacks.length === 0}
-      <div class="empty-roots">
-        Click Scan to find Laragon or XAMPP installs (imports www/htdocs folders and optional Apache .htaccess preset).
-      </div>
+      <p class="form-hint">
+        Scan to detect Laragon or XAMPP installs and import project folders and optional Apache presets.
+      </p>
     {:else}
-      <div class="row-2">
-        <label class="chk-inline">
+      <div class="form-grid-2">
+        <label class="check-row stack-check">
+          <span class="check-row-meta">
+            <span class="check-row-title">Install Apache preset when found</span>
+          </span>
           <input
             type="checkbox"
             checked={importApache}
             onchange={(e) => onImportApacheChange((e.currentTarget as HTMLInputElement).checked)}
-          /> Install Apache preset when found
+          />
         </label>
-        <label class="field">
-          <span>Apache port</span>
+        <UiFormField label="Apache port" forId="import-apache-port">
           <input
-            class="mono"
+            id="import-apache-port"
+            class="ui-input mono"
             type="number"
             min="1"
             max="65535"
             value={importApachePort}
             oninput={(e) => onImportApachePortChange(Number((e.currentTarget as HTMLInputElement).value) || 8080)}
           />
-        </label>
+        </UiFormField>
       </div>
-      {#each detectedStacks as st (st.rootDir)}
-        <div class="root-row">
-          <div>
-            <strong class="mono">{st.kind.toUpperCase()}: {st.rootDir}</strong>
-            <div class="hint">{st.siteCount} sites · Services: {Object.keys(st.services).join(', ') || 'none'}</div>
+      <div class="hairline-list">
+        {#each detectedStacks as st (st.rootDir)}
+          <div class="list-row path-row">
+            <div class="list-row-main">
+              <span class="list-row-title mono">{st.kind.toUpperCase()}: {st.rootDir}</span>
+              <span class="list-row-sub">
+                {st.siteCount} sites · Services: {Object.keys(st.services).join(', ') || 'none'}
+              </span>
+            </div>
+            <UiButton size="sm" onclick={() => onRunImport(st)}>Import</UiButton>
           </div>
-          <button class="btn btn-sm btn-primary" type="button" onclick={() => onRunImport(st)}>Import</button>
-        </div>
-      {/each}
+        {/each}
+      </div>
     {/if}
   </div>
 </section>
 
-<section class="panel">
-  <div class="panel-head"><span>Stack profiles</span><span class="mono muted">Quick PHP + IDE presets</span></div>
-  <div class="panel-body form-stack">
+<section class="settings-section">
+  <div class="section-head">
+    <h2 class="section-title">Stack profiles</h2>
+  </div>
+  <div class="section-body form-stack">
     {#if (draft.profiles ?? []).length > 0}
-      <div class="roots-list">
+      <div class="hairline-list">
         {#each draft.profiles ?? [] as p (p.name)}
-          <div class="root-row">
-            <span class="mono root-path">
-              <strong>{p.name}</strong> · PHP {p.activePhp || 'default'} · {p.defaultEditor || 'auto IDE'}
-            </span>
-            <div class="actions">
-              <button class="btn btn-sm btn-primary" type="button" onclick={() => onApplyProfile(p.name)}>Apply</button>
-              <button class="btn btn-sm btn-danger" type="button" onclick={() => onDeleteProfile(p.name)}>
-                Delete
-              </button>
+          <div class="list-row path-row">
+            <div class="list-row-main">
+              <span class="list-row-title">{p.name}</span>
+              <span class="list-row-sub mono">PHP {p.activePhp || 'default'} · {p.defaultEditor || 'auto IDE'}</span>
+            </div>
+            <div class="row-gap-sm">
+              <UiButton size="sm" onclick={() => onApplyProfile(p.name)}>Apply</UiButton>
+              <span class="row-hover-actions">
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="trash"
+                  title="Delete profile"
+                  ariaLabel="Delete profile {p.name}"
+                  className="danger"
+                  onclick={() => onDeleteProfile(p.name)}
+                />
+              </span>
             </div>
           </div>
         {/each}
       </div>
     {:else}
-      <div class="empty-roots">
-        No stack profiles saved yet. Save your active PHP version and default editor as a reusable preset below.
-      </div>
+      <p class="form-hint">
+        No stack profiles saved yet. Save your active PHP version and default editor as a reusable preset.
+      </p>
     {/if}
     <div class="path-picker">
       <input
+        class="ui-input flex-1"
         type="text"
         aria-label="New stack profile name"
         placeholder="Profile name (e.g. Legacy PHP 7.2)"
         value={profileName}
         oninput={(e) => onProfileNameChange((e.currentTarget as HTMLInputElement).value)}
       />
-      <button class="btn btn-sm btn-primary" type="button" disabled={!profileName.trim()} onclick={onSaveProfile}>
-        Save current
-      </button>
+      <UiButton size="sm" icon="save" disabled={!profileName.trim()} onclick={onSaveProfile}>Save current</UiButton>
     </div>
   </div>
 </section>
 
 <style>
+  .settings-section {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .section-body {
+    padding-top: 12px;
+  }
   .form-stack {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
+    gap: 14px;
   }
-  .row-2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--control-gap);
-  }
-  .field {
+  .hairline-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    font-size: 1rem;
-    min-width: 0;
+    border-top: 1px solid var(--border);
   }
-  .field span,
-  .field label {
-    color: var(--text-2);
-    font-size: 0.9286rem;
-  }
-  .field-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-  }
-  input[type='text'],
-  input[type='number'],
-  select {
-    padding: 8px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 1rem;
-    min-width: 0;
-  }
-  input.mono {
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-  }
-  .val-err {
-    font-size: 0.8571rem;
-    color: var(--red);
-  }
-  .err-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    border: 1px solid var(--red-border);
-    color: var(--red);
-    font-size: 0.8571rem;
-  }
-  .roots-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .root-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    flex-wrap: wrap;
-  }
-  .root-path {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-    flex: 1;
-  }
-  .empty-roots {
-    padding: var(--panel-pad);
-    border: 1px dashed var(--border-strong);
-    border-radius: 5px;
-    color: var(--muted);
-    font-size: 0.9286rem;
+  .path-row {
+    padding-left: 0;
+    padding-right: 0;
   }
   .path-picker {
     display: flex;
@@ -469,33 +448,15 @@
     align-items: center;
   }
   .path-picker input {
-    flex: 1;
     min-width: 160px;
   }
-  .chk-inline {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.9286rem;
-    color: var(--text-2);
+  .stack-check {
+    border-bottom: none;
+    padding: 4px 0;
+    cursor: pointer;
   }
-  .hint {
-    font-size: 0.8571rem;
-    color: var(--muted);
-    margin-top: 2px;
-    line-height: 1.4;
-  }
-  .warn-note {
-    font-size: 0.8571rem;
-    color: var(--banner-warn-fg);
-    background: var(--accent-bg);
-    border: 1px solid var(--accent-border);
-    border-radius: 5px;
-    padding: 8px 10px;
-  }
-  @media (max-width: 980px) {
-    .row-2 {
-      grid-template-columns: 1fr;
-    }
+  .stack-check input[type='checkbox'] {
+    flex: none;
+    accent-color: var(--accent);
   }
 </style>

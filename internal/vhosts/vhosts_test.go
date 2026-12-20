@@ -234,7 +234,7 @@ func TestRenderNginxVhostValidatesInputs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderNginxVhost proxy IPv6: %v", err)
 	}
-	for _, want := range []string{"proxy_pass http://[::1]:5173;", "proxy_http_version 1.1;", "proxy_set_header Upgrade $http_upgrade;", `proxy_set_header Connection "upgrade";`} {
+	for _, want := range []string{"proxy_pass http://[::1]:5173;", "proxy_http_version 1.1;", "proxy_set_header Upgrade $http_upgrade;", "proxy_set_header Connection $connection_upgrade;"} {
 		if !strings.Contains(wsConf, want) {
 			t.Fatalf("expected %q in proxy nginx config:\n%s", want, wsConf)
 		}

@@ -127,7 +127,7 @@
       {/each}
     {/if}
   </div>
-  <div class="foot mono muted">
+  <div class="foot muted">
     <span>Up/Down navigate</span>
     <span>Enter run</span>
     <span>Esc close</span>
@@ -155,8 +155,9 @@
   }
   .group-head {
     padding: 6px 16px 4px;
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     font-size: 0.7857rem;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--muted);
@@ -164,6 +165,7 @@
     border-bottom: 1px solid var(--border);
   }
   .item {
+    position: relative;
     width: 100%;
     display: flex;
     justify-content: space-between;
@@ -201,9 +203,18 @@
   }
   .item:hover,
   .item.sel {
-    background: var(--accent-bg);
+    background: var(--surface-2);
     color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--accent-border);
+  }
+  .item.sel::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--indicator-w);
+    background: var(--accent);
+    pointer-events: none;
   }
   .foot {
     display: flex;

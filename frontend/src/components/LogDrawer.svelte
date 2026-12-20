@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConfirmModal from './ConfirmModal.svelte';
+  import Icon from './Icon.svelte';
   import { logStore } from '../lib/logStore.svelte';
 
   interface Props {
@@ -75,7 +76,7 @@
       onclick={onToggle}
       title={`Toggle system log drawer (${shortcut})`}
     >
-      <span class="mono">System log ({logs.length})</span>
+      <span class="drawer-title">System log <span class="drawer-count">({logs.length})</span></span>
       {#if errCount > 0}
         <span class="badge red">{errCount} err</span>
       {/if}
@@ -83,13 +84,36 @@
         <span class="badge warn">{warnCount} warn</span>
       {/if}
     </button>
-    <div class="actions">
+    <div class="drawer-actions">
       {#if onClear && logs.length > 0 && !collapsed}
-        <button class="btn btn-sm" type="button" onclick={() => (confirmClear = true)}>Clear</button>
+        <button
+          class="btn-icon danger"
+          type="button"
+          title="Clear system log buffer"
+          aria-label="Clear system log buffer"
+          onclick={() => (confirmClear = true)}
+        >
+          <Icon name="trash" size={14} />
+        </button>
       {/if}
-      <button class="btn btn-sm" type="button" onclick={onOpenLogs}>Open Logs</button>
-      <button class="btn btn-sm" type="button" aria-expanded={!collapsed} onclick={onToggle}>
-        {collapsed ? 'Expand' : 'Collapse'}
+      <button
+        class="btn-icon"
+        type="button"
+        title="Open full Logs view"
+        aria-label="Open full Logs view"
+        onclick={onOpenLogs}
+      >
+        <Icon name="external" size={14} />
+      </button>
+      <button
+        class="btn-icon"
+        type="button"
+        title={collapsed ? `Expand system log drawer (${shortcut})` : `Collapse system log drawer (${shortcut})`}
+        aria-label={collapsed ? 'Expand system log drawer' : 'Collapse system log drawer'}
+        aria-expanded={!collapsed}
+        onclick={onToggle}
+      >
+        <Icon name={collapsed ? 'chevron-up' : 'chevron-down'} size={14} />
       </button>
     </div>
   </div>
@@ -146,7 +170,7 @@
     position: absolute;
     top: -3px;
     left: 0;
-    z-index: 5;
+    z-index: var(--z-sticky);
     touch-action: none;
   }
   .resize-grip:hover,
@@ -159,9 +183,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 4px 14px;
+    padding: 4px 12px 4px 14px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
+    font-family: var(--font-ui);
   }
   .head-toggle {
     display: inline-flex;
@@ -170,9 +195,27 @@
     min-height: 28px;
     text-align: left;
     color: var(--text);
+    font-family: var(--font-ui);
   }
-  .head-toggle:hover .mono {
+  .drawer-title {
+    font-family: var(--font-ui);
+    font-size: 0.9286rem;
+    font-weight: 600;
+  }
+  .drawer-count {
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .head-toggle:hover .drawer-title {
     color: var(--accent);
+  }
+  .drawer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
   }
   .log-lines {
     flex: 1;

@@ -35,6 +35,10 @@ events {
 http {
     include mime.types;
     default_type application/octet-stream;
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        '' close;
+    }
     sendfile on;
     keepalive_timeout 65;
     server_names_hash_bucket_size 64;
@@ -101,6 +105,7 @@ var (
 	reNginxHTTPOpen    = regexp.MustCompile(`(?m)^([ \t]*)http[ \t]*\{[^\r\n]*(\r?\n)`)
 	reNginxMimeInclude = regexp.MustCompile(`(?m)^[^#\r\n]*\binclude\s+['"]?(?:[^'"\s#;]+/)?mime\.types['"]?\s*;`)
 	reNginxTypesBlock  = regexp.MustCompile(`(?m)^[^#\r\n]*\btypes\s*\{`)
+	reNginxUpgradeMap  = regexp.MustCompile(`(?m)^[^#\r\n]*\bmap\s+\$http_upgrade\s+\$connection_upgrade\b`)
 )
 
 func ensureNginxMimeInclude(raw string) (string, bool) {
@@ -115,6 +120,25 @@ func ensureNginxMimeInclude(raw string) (string, bool) {
 	newline := raw[sub[4]:sub[5]]
 	insertAt := sub[1]
 	updated := raw[:insertAt] + indent + "    include mime.types;" + newline + raw[insertAt:]
+	return updated, true
+}
+
+func ensureNginxUpgradeMap(raw string) (string, bool) {
+	if reNginxUpgradeMap.MatchString(raw) {
+		return raw, false
+	}
+	sub := reNginxHTTPOpen.FindStringSubmatchIndex(raw)
+	if sub == nil {
+		return raw, false
+	}
+	indent := raw[sub[2]:sub[3]]
+	newline := raw[sub[4]:sub[5]]
+	insertAt := sub[1]
+	block := indent + "    map $http_upgrade $connection_upgrade {" + newline +
+		indent + "        default upgrade;" + newline +
+		indent + "        '' close;" + newline +
+		indent + "    }" + newline
+	updated := raw[:insertAt] + block + raw[insertAt:]
 	return updated, true
 }
 
@@ -157,8 +181,18 @@ func EnsureNginxBaseFiles(baseDir string) (string, string, error) {
 		if rerr != nil {
 			return "", "", fmt.Errorf("read nginx.conf: %w", rerr)
 		}
-		if updated, changed := ensureNginxMimeInclude(string(raw)); changed {
-			if err := fsutil.WriteAtomicTemp(nginxDir, "nginx.conf.tmp-*", rootConf, []byte(updated), 0o644); err != nil {
+		cur := string(raw)
+		changed := false
+		if updated, c := ensureNginxUpgradeMap(cur); c {
+			cur = updated
+			changed = true
+		}
+		if updated, c := ensureNginxMimeInclude(cur); c {
+			cur = updated
+			changed = true
+		}
+		if changed {
+			if err := fsutil.WriteAtomicTemp(nginxDir, "nginx.conf.tmp-*", rootConf, []byte(cur), 0o644); err != nil {
 				return "", "", err
 			}
 		}

@@ -1,11 +1,24 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
+  import Icon from '../components/Icon.svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
   import SchemaErBackupsSection from './database/SchemaErBackupsSection.svelte';
   import { coreApi } from '../lib/coreApi';
-  import { UiDialog } from '../components/ui';
+  import {
+    UiButton,
+    UiDialog,
+    UiDropdownMenu,
+    UiEmptyState,
+    UiSplitPane,
+    UiStatusDot,
+    UiTabs,
+    UiToolbar,
+    UiTooltip,
+    type UiMenuItem,
+    type UiTabItem,
+  } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { shouldHandleWindowEvent } from '../lib/window';
@@ -113,7 +126,7 @@
   let importingSQL = $state(false);
   let activeTable = $state('');
   let tableCols = $state.raw<ColumnInfo[]>([]);
-  let gridView = $state<'data' | 'schema'>('data');
+  let bottomTab = $state<'data' | 'schema' | 'diff' | 'backups'>('data');
   let erDiagram = $state.raw<ERDiagram | null>(null);
   let editCell = $state<{ pkCol: string; pkVal: unknown; col: string; val: string; isNull: boolean } | null>(null);
   let inspectCell = $state<{ col: string; raw: string; formatted: string; isJSON: boolean; isNull: boolean } | null>(
@@ -196,6 +209,96 @@
     );
   });
   const editIsMultiline = $derived(Boolean(editCell && (editCell.val.includes('\n') || editCell.val.length > 80)));
+
+  const activeEnvTone = $derived<'ok' | 'warn' | 'err'>(
+    active?.env === 'production' ? 'err' : active?.env === 'staging' ? 'warn' : 'ok',
+  );
+
+  const bottomTabItems = $derived<UiTabItem[]>([
+    { id: 'data', label: 'Data', icon: 'table', count: result ? result.rowCount : undefined },
+    { id: 'schema', label: 'Schema', icon: 'layers', count: tableCols.length || undefined },
+    { id: 'diff', label: 'Diff / ER', icon: 'git-branch' },
+    { id: 'backups', label: 'Backups', icon: 'archive', count: backups.length || undefined },
+  ]);
+
+  const dbToolbarMenuItems = $derived.by<UiMenuItem[]>(() => [
+    {
+      id: 'new-conn',
+      label: 'New connection',
+      icon: 'plus',
+      onSelect: () => {
+        if (editingId) cancelEditConn();
+        formOpen = true;
+      },
+    },
+    { kind: 'separator', id: 'sep-io' },
+    {
+      id: 'import-sql',
+      label: importingSQL ? 'Importing…' : 'Import .sql',
+      icon: 'upload',
+      disabled: !active || active.readOnly || importingSQL,
+      onSelect: () => void importSQLPicker(),
+    },
+    {
+      id: 'snapshot',
+      label: dumping ? 'Saving…' : active?.engine === 'sqlite' ? 'Snapshot' : 'Dump .sql',
+      icon: 'download',
+      disabled: !active || dumping,
+      onSelect: () => void snapshot(),
+    },
+    { kind: 'separator', id: 'sep-refresh' },
+    {
+      id: 'refresh',
+      label: 'Refresh connections',
+      icon: 'refresh',
+      onSelect: () => void refresh(true),
+    },
+  ]);
+
+  const exportMenuItems = $derived.by<UiMenuItem[]>(() => {
+    const items: UiMenuItem[] = [
+      {
+        id: 'csv',
+        label: 'Export CSV',
+        icon: 'download',
+        disabled: !result,
+        onSelect: () => void exportAs('csv'),
+      },
+      {
+        id: 'json',
+        label: 'Export JSON',
+        icon: 'code',
+        disabled: !result,
+        onSelect: () => void exportAs('json'),
+      },
+    ];
+    if (exported) {
+      items.push({ kind: 'separator', id: 'sep-exp' });
+      if (coreApi.isDesktop()) {
+        items.push({
+          id: 'save-exp',
+          label: 'Save export to file…',
+          icon: 'save',
+          onSelect: () => void saveExportToFile(),
+        });
+      }
+      items.push(
+        {
+          id: 'copy-exp',
+          label: 'Copy export',
+          icon: 'copy',
+          onSelect: () => void copyExport(),
+        },
+        {
+          id: 'hide-exp',
+          label: 'Hide export preview',
+          icon: 'close',
+          onSelect: () => (exported = ''),
+        },
+      );
+    }
+    return items;
+  });
 
   function autofocusNode(node: HTMLElement) {
     queueMicrotask(() => {
@@ -311,7 +414,6 @@
         result = null;
         activeTable = '';
         tableCols = [];
-        formOpen = true;
       } else if (!nextSQL.some((c) => c.id === selectedId)) {
         await pickConn(nextSQL[0].id);
       } else if (selectedId) {
@@ -338,7 +440,7 @@
     diffResult = null;
     activeTable = '';
     tableCols = [];
-    gridView = 'data';
+    bottomTab = 'data';
     editCell = null;
     inspectCell = null;
     insertOpen = false;
@@ -561,6 +663,7 @@
     const connId = active.id;
     const seq = ++describeSeq;
     activeTable = tbl;
+    bottomTab = 'data';
     editCell = null;
     inspectCell = null;
     insertOpen = false;
@@ -723,7 +826,7 @@
     errorMsg = '';
     inspectCell = null;
     editCell = null;
-    gridView = 'data';
+    bottomTab = 'data';
     gridLimit = QUERY_PAGE_SIZE;
     gridOffset = offset;
     lastGridMode = 'query';
@@ -1026,465 +1129,638 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="page-head">
-  <div>
-    <h1>Databases</h1>
-    <p class="page-sub">
-      MySQL, PostgreSQL, and SQLite (direct or over SSH tunnel) with Safe Mode, backups, and schema diff.
-    </p>
-  </div>
-  <div class="actions">
-    <span class="badge {safeModeDefault ? 'ok' : 'warn'}">
-      {safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'}
-    </span>
-    <button class="btn" type="button" disabled={!active || active.readOnly || importingSQL} onclick={importSQLPicker}>
-      {importingSQL ? 'Importing…' : 'Import .sql'}
-    </button>
-    {#if active}
-      <button class="btn" type="button" disabled={dumping} onclick={snapshot}>
-        {dumping ? 'Saving…' : active.engine === 'sqlite' ? 'Snapshot' : 'Dump .sql'}
-      </button>
-    {/if}
-    {#if runningId}
-      <button class="btn" type="button" onclick={cancelInFlightQuery}>Cancel query</button>
-    {:else}
-      <button class="btn btn-primary" type="button" disabled={!active || !sql.trim()} onclick={() => runQuery(0)}>
-        Run query
-      </button>
-    {/if}
-  </div>
-</div>
-
-{#if loadErr}
-  <div class="banner err-banner">
-    <span>Failed to load database state: {loadErr}</span>
-    <button class="btn btn-sm" type="button" onclick={() => refresh(true)}>Retry</button>
-  </div>
-{/if}
-
-{#if active?.readOnly || active?.env === 'production'}
-  <div class="banner prod">
-    <span>
-      {#if active.env === 'production'}
-        {active.readOnly
-          ? 'Production connection (read-only locked). Safe Mode blocks writes and DDL.'
-          : 'Production connection (writes UNLOCKED). Safe Mode blocks unguarded writes and DDL.'}
-      {:else}
-        Read-only lock active. Safe Mode blocks writes and DDL.
-      {/if}
-    </span>
-    <span class="badge red">
-      {active.env === 'production' && active.readOnly
-        ? 'PRODUCTION · READ-ONLY'
-        : active.readOnly
-          ? 'READ-ONLY'
-          : 'PRODUCTION'}
-    </span>
-  </div>
-{/if}
-
-<div class="split-2">
-  <DbConnectionsPanel
-    {sqlConns}
-    {sshHosts}
-    {engines}
-    {selectedId}
-    loading={loadingConns}
-    bind:form
-    {password}
-    {formErr}
-    {editingId}
-    {testingId}
-    formOpen={formOpen || sqlConns.length === 0}
-    onPickConn={pickConn}
-    onPopOutConn={coreApi.isDesktop() ? (c) => void coreApi.openModuleWindow('database', c.id) : undefined}
-    onEditConn={startEditConn}
-    onCancelEdit={cancelEditConn}
-    onTestConn={testConn}
-    onDeleteConn={(c) => (deleteConnTarget = c)}
-    onToggleForm={() => {
-      if (formOpen && editingId) cancelEditConn();
-      formOpen = !formOpen;
-    }}
-    onPickSQLiteFile={pickSQLiteFile}
-    onPasswordChange={(v) => (password = v)}
-    onSave={saveConn}
-  />
-
-  <section
-    class="panel"
-    class:drop-active={draggingSQL}
-    data-file-drop-target
-    aria-label="SQL editor and dump dropzone"
-    ondragenter={handleSQLDragEnter}
-    ondragover={handleSQLDragOver}
-    ondragleave={handleSQLDragLeave}
-    ondrop={handleSQLDrop}
-  >
-    <div class="panel-head">
-      <span>{draggingSQL ? 'Drop .sql file to import' : `Tables (${tables.length}) and SQL editor`}</span>
-      <div class="head-tools">
-        {#if result}
-          <span class="mono muted" style="font-size:0.8571rem;">
-            {result.rowCount} rows in {result.durationMs} ms
-          </span>
-        {/if}
-        <button class="btn btn-sm" type="button" disabled={!active} aria-expanded={historyOpen} onclick={toggleHistory}>
-          History
-        </button>
-      </div>
-    </div>
-
-    {#if dropNotice}
-      <div class="notice">{dropNotice}</div>
-    {/if}
-
-    {#if historyOpen}
-      <div class="history-pop" role="group" aria-label="Query history">
-        <div class="history-head">
-          <span class="mono muted" style="font-size:0.8571rem;">Recent queries</span>
-          <button class="btn btn-sm" type="button" onclick={() => (historyOpen = false)}>Close</button>
-        </div>
-        {#if historyLoading}
-          <div class="skel hist-skel"></div>
-          <div class="skel hist-skel"></div>
-        {:else if historyErr}
-          <div class="err-inline">{historyErr}</div>
-        {:else if historyItems.length === 0}
-          <div class="muted" style="font-size:0.8571rem;">No saved queries for this connection yet.</div>
-        {:else}
-          <div class="history-list">
-            {#each historyItems as item (item.id)}
-              <button class="history-item" type="button" onclick={() => restoreHistoryItem(item.statement)}>
-                <span class="mono history-sql">{item.statement}</span>
-                <span class="mono muted history-meta">{item.durationMs} ms</span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    <div class="tbl-bar">
-      <input
-        class="tbl-filter"
-        type="text"
-        aria-label="Filter tables"
-        placeholder="Filter tables…"
-        bind:value={tableFilter}
-      />
-      {#if tables.length > 0}
-        <span class="mono muted" style="font-size:0.8571rem;">{filteredTables.length}/{tables.length}</span>
-      {/if}
-    </div>
-    <div class="tbl-chips">
-      {#if loadingTables}
-        <div class="skel chip-skel"></div>
-        <div class="skel chip-skel"></div>
-        <div class="skel chip-skel"></div>
-      {:else if tables.length === 0}
-        <span class="muted" style="font-size:0.8571rem;">
-          {active ? 'No tables found in this database.' : 'Select a connection to browse tables.'}
+<div class="workbench">
+  <UiToolbar title="Database">
+    {#snippet meta()}
+      {#if active}
+        <UiStatusDot tone={activeEnvTone} label={active.label} title={active.env} />
+        <span class="mono muted truncate">
+          {active.engine}{active.engine === 'sqlite' ? '' : ` · ${active.host}:${active.port}`}
         </span>
-      {:else if filteredTables.length === 0}
-        <span class="muted" style="font-size:0.8571rem;">No tables match "{tableFilter}".</span>
       {:else}
-        {#each filteredTables as tbl (tbl)}
-          <button
-            class="btn btn-sm"
-            class:btn-primary={activeTable === tbl}
-            type="button"
-            onclick={() => selectTable(tbl)}
-          >
-            {tbl}
-          </button>
-        {/each}
+        <span class="muted">No connection</span>
       {/if}
+    {/snippet}
+    {#snippet actions()}
+      <UiTooltip content={safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'} side="bottom">
+        {#snippet child({ props })}
+          <span {...props} class="safe-icon" class:safe-on={safeModeDefault} class:safe-off={!safeModeDefault}>
+            <Icon name={safeModeDefault ? 'shield' : 'alert-triangle'} size={15} />
+          </span>
+        {/snippet}
+      </UiTooltip>
+      <UiButton
+        variant="icon"
+        icon="history"
+        active={historyOpen}
+        disabled={!active}
+        title="Query history"
+        ariaLabel="Query history"
+        onclick={toggleHistory}
+      />
+      {#if runningId}
+        <UiButton size="sm" icon="stop" onclick={cancelInFlightQuery}>Cancel</UiButton>
+      {:else}
+        <UiButton
+          variant="primary"
+          size="sm"
+          icon="play"
+          disabled={!active || !sql.trim()}
+          title="Run query (Ctrl+Enter)"
+          onclick={() => runQuery(0)}
+        >
+          Run
+        </UiButton>
+      {/if}
+      <UiDropdownMenu
+        triggerClass="btn-icon"
+        triggerIcon="more-horizontal"
+        align="end"
+        ariaLabel="Database actions"
+        items={dbToolbarMenuItems}
+      />
+    {/snippet}
+  </UiToolbar>
+
+  {#if loadErr}
+    <div class="inline-banner err">
+      <span class="truncate">Failed to load database state: {loadErr}</span>
+      <UiButton size="sm" onclick={() => refresh(true)}>Retry</UiButton>
     </div>
+  {/if}
 
-    <textarea
-      bind:this={sqlInputEl}
-      class="sql"
-      aria-label="SQL query editor"
-      placeholder="Select a table above or enter a SQL query (Ctrl+Enter to run)"
-      bind:value={sql}
-      onkeydown={(e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && active && sql.trim() && !runningId) {
-          e.preventDefault();
-          void runQuery(0);
-        }
-      }}></textarea>
-
-    {#if errorMsg}<div class="err">{errorMsg}</div>{/if}
-
-    {#if activeTable || result}
-      <div class="export-bar">
-        <div class="seg" role="group" aria-label="Grid view">
-          <button
-            class="btn btn-sm"
-            class:btn-primary={gridView === 'data'}
-            type="button"
-            aria-pressed={gridView === 'data'}
-            onclick={() => (gridView = 'data')}
-          >
-            Data
-          </button>
-          <button
-            class="btn btn-sm"
-            class:btn-primary={gridView === 'schema'}
-            type="button"
-            aria-pressed={gridView === 'schema'}
-            disabled={!activeTable}
-            onclick={() => (gridView = 'schema')}
-          >
-            Schema{tableCols.length > 0 ? ` (${tableCols.length})` : ''}
-          </button>
-        </div>
-
-        {#if gridView === 'data' && result}
-          <button class="btn btn-sm" type="button" onclick={() => exportAs('csv')}>CSV</button>
-          <button class="btn btn-sm" type="button" onclick={() => exportAs('json')}>JSON</button>
-          {#if activeTable && tableCols.length > 0 && active && !active.readOnly}
-            <button class="btn btn-sm" type="button" onclick={openInsertModal}>Insert row</button>
-          {/if}
-          <div class="pager">
-            <span class="mono muted" style="font-size:0.8571rem;">{showingRange}</span>
-            <button
-              class="btn btn-sm"
-              type="button"
-              disabled={gridOffset === 0 || Boolean(runningId)}
-              onclick={() => pageGrid(-1)}
-            >
-              Prev
-            </button>
-            <button
-              class="btn btn-sm"
-              type="button"
-              disabled={!hasMoreRows || Boolean(runningId)}
-              onclick={() => pageGrid(1)}
-            >
-              Next
-            </button>
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    {#if gridView === 'schema'}
-      <div class="grid-scroll">
-        {#if !activeTable || tableCols.length === 0}
-          <div class="empty-state">
-            <p>Select a table to inspect its columns and constraints.</p>
-          </div>
+  {#if active?.readOnly || active?.env === 'production'}
+    <div class="inline-banner {active.env === 'production' ? 'err' : 'warn'}">
+      <span>
+        {#if active.env === 'production'}
+          {active.readOnly
+            ? 'Production connection (read-only locked). Safe Mode blocks writes and DDL.'
+            : 'Production connection (writes unlocked). Safe Mode blocks unguarded writes and DDL.'}
         {:else}
-          <table>
-            <thead>
-              <tr>
-                <th>Column</th>
-                <th>Type</th>
-                <th>Nullable</th>
-                <th>PK</th>
-                <th>Default</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each tableCols as col (col.name)}
-                <tr>
-                  <td class="mono">{col.name}</td>
-                  <td class="mono muted">{col.type}</td>
-                  <td>{col.nullable ? 'yes' : 'no'}</td>
-                  <td>
-                    {#if col.primaryKey}<span class="badge warn">PK</span>{:else}<span class="muted">—</span>{/if}
-                  </td>
-                  <td class="mono muted">{col.default ?? '—'}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          Read-only lock active. Safe Mode blocks writes and DDL.
         {/if}
-      </div>
-    {:else if runningId}
-      <div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
-        <div class="skel row-skel"></div>
-        <div class="skel row-skel"></div>
-        <div class="skel row-skel"></div>
-      </div>
-    {:else if result}
-      <div class="grid-scroll">
-        <table class="data-grid">
-          <thead>
-            <tr>
-              {#each result.columns as col, cIdx (cIdx)}<th>{col}</th>{/each}
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each result.rows as row, rIdx (rIdx)}
-              {@const previewRow = previewRows[rIdx]}
-              <tr>
-                {#each row as cell, cIdx (cIdx)}
-                  {@const colName = result.columns[cIdx]}
-                  {@const preview = previewRow[cIdx]}
-                  {@const cellEditable = canEditRows && colName !== pkCol}
-                  <td
-                    class="mono cell-td"
-                    class:editable={cellEditable}
-                    title={preview.isNull
-                      ? 'SQL NULL'
-                      : preview.isTrunc
-                        ? `${cellEditable ? 'Double-click to edit · ' : ''}Click to inspect (${preview.length} chars)`
-                        : cellEditable
-                          ? 'Click to inspect · Double-click to edit'
-                          : 'Click to inspect'}
-                    onclick={() => openCellInspector(colName, cell)}
-                    ondblclick={() => {
-                      if (cellEditable) openCellEditor(row[pkIdx], colName, cell);
-                    }}
-                  >
-                    {#if preview.isNull}
-                      <span class="null-badge">NULL</span>
-                    {:else}
-                      {preview.text}
-                    {/if}
-                  </td>
-                {/each}
-                <td class="row-btns">
-                  <button class="btn btn-sm" type="button" onclick={() => copyRowJSON(row)}>Copy</button>
-                  {#if canEditRows}
-                    <button class="btn btn-sm btn-danger" type="button" onclick={() => requestDeleteRow(row[pkIdx])}>
-                      Del
-                    </button>
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
+      </span>
+      <span class="mono banner-tag">
+        {active.env === 'production' && active.readOnly ? 'PROD · RO' : active.readOnly ? 'RO' : 'PROD'}
+      </span>
+    </div>
+  {/if}
 
-      {#if inspectCell}
-        <div class="inspector-bar" role="group" aria-label={`Inspect column ${inspectCell.col}`}>
-          <div class="inspector-head">
-            <span class="mono">
-              <strong>{inspectCell.col}</strong>
-              {#if inspectCell.isNull}
-                <span class="null-badge">NULL</span>
-              {:else if inspectCell.isJSON}
-                <span class="badge off">JSON</span>
-              {/if}
-            </span>
-            <div class="inline">
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => inspectCell && safeCopy(inspectCell.raw, 'Cell value copied')}
-              >
-                Copy cell
-              </button>
-              <button class="btn btn-sm" type="button" onclick={() => (inspectCell = null)}>Close</button>
-            </div>
-          </div>
-          <pre class="inspector-body">{inspectCell.formatted}</pre>
-        </div>
-      {/if}
+  {#if dropNotice}
+    <div class="inline-banner warn">{dropNotice}</div>
+  {/if}
 
-      {#if editCell}
-        <div class="editor-bar" role="region" aria-label={`Edit ${activeTable}.${editCell.col}`}>
-          <div class="editor-head">
-            <span class="mono muted">{activeTable}.{editCell.col} ({editCell.pkCol}={String(editCell.pkVal)})</span>
-            <label class="chk">
-              <input type="checkbox" bind:checked={editCell.isNull} />
-              Set NULL
-            </label>
-          </div>
-          <div class="editor-controls">
-            {#if editIsMultiline}
-              <textarea
-                use:autofocusNode
-                class="editor-ta"
-                aria-label={`New value for ${activeTable}.${editCell.col}`}
-                disabled={editCell.isNull}
-                bind:value={editCell.val}
-                onkeydown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    void saveCellEdit();
-                  }
-                  if (e.key === 'Escape') editCell = null;
-                }}></textarea>
-            {:else}
-              <input
-                use:autofocusNode
-                class="editor-in"
-                aria-label={`New value for ${activeTable}.${editCell.col}`}
-                disabled={editCell.isNull}
-                bind:value={editCell.val}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') void saveCellEdit();
-                  if (e.key === 'Escape') editCell = null;
-                }}
-              />
+  <div class="wb-body">
+    <UiSplitPane
+      storageKey="dbSplit"
+      defaultSize={250}
+      minFirst={190}
+      maxFirst={400}
+      minSecond={360}
+      ariaLabel="Resize database sidebar"
+    >
+      {#snippet first()}
+        <aside class="wb-sidebar db-sidebar">
+          <DbConnectionsPanel
+            {sqlConns}
+            {sshHosts}
+            {engines}
+            {selectedId}
+            loading={loadingConns}
+            bind:form
+            {password}
+            {formErr}
+            {editingId}
+            {testingId}
+            {formOpen}
+            onPickConn={pickConn}
+            onPopOutConn={coreApi.isDesktop() ? (c) => void coreApi.openModuleWindow('database', c.id) : undefined}
+            onEditConn={startEditConn}
+            onCancelEdit={cancelEditConn}
+            onTestConn={testConn}
+            onDeleteConn={(c) => (deleteConnTarget = c)}
+            onToggleForm={() => {
+              if (formOpen && editingId) cancelEditConn();
+              formOpen = !formOpen;
+            }}
+            onPickSQLiteFile={pickSQLiteFile}
+            onPasswordChange={(v) => (password = v)}
+            onSave={saveConn}
+          />
+
+          <div class="wb-sidebar-head">
+            <span class="sidebar-title">Tables</span>
+            {#if tables.length > 0}
+              <span class="mono muted sidebar-count">{filteredTables.length}/{tables.length}</span>
             {/if}
-            <button class="btn btn-sm btn-primary" type="button" onclick={saveCellEdit}>Save</button>
-            <button class="btn btn-sm" type="button" onclick={() => (editCell = null)}>Cancel</button>
           </div>
-        </div>
-      {/if}
-    {/if}
 
-    {#if exported}
-      <div class="export-bar">
-        <span class="mono muted" style="flex:1;">Export preview ({exportedFormat.toUpperCase()})</span>
-        {#if coreApi.isDesktop()}
-          <button class="btn btn-sm btn-primary" type="button" onclick={saveExportToFile}>Save to file…</button>
-        {/if}
-        <button class="btn btn-sm" type="button" onclick={copyExport}>Copy export</button>
-        <button class="btn btn-sm" type="button" onclick={() => (exported = '')}>Hide</button>
-      </div>
-      <textarea class="sql" aria-label="Export preview" readonly value={exported}></textarea>
-    {/if}
-  </section>
+          <div class="sidebar-search">
+            <span class="search-ico" aria-hidden="true">
+              <Icon name="search" size={13} />
+            </span>
+            <input
+              class="search-in"
+              type="text"
+              aria-label="Filter tables"
+              placeholder="Filter tables…"
+              bind:value={tableFilter}
+            />
+          </div>
+
+          <div class="wb-sidebar-list">
+            {#if loadingTables}
+              <div class="tbl-skel-wrap">
+                <div class="skel tbl-skel"></div>
+                <div class="skel tbl-skel"></div>
+                <div class="skel tbl-skel"></div>
+              </div>
+            {:else if tables.length === 0}
+              <div class="sidebar-empty-note muted">
+                {active ? 'No tables found.' : 'Select a connection.'}
+              </div>
+            {:else if filteredTables.length === 0}
+              <div class="sidebar-empty-note muted">No match for "{tableFilter}".</div>
+            {:else}
+              {#each filteredTables as tbl (tbl)}
+                <button
+                  class="list-row tbl-row"
+                  class:sel-row={activeTable === tbl}
+                  type="button"
+                  aria-pressed={activeTable === tbl}
+                  onclick={() => selectTable(tbl)}
+                >
+                  <span class="tbl-ico" aria-hidden="true">
+                    <Icon name="table" size={13} />
+                  </span>
+                  <span class="mono tbl-name" title={tbl}>{tbl}</span>
+                </button>
+              {/each}
+            {/if}
+          </div>
+        </aside>
+      {/snippet}
+
+      {#snippet second()}
+        <section
+          class="db-main-pane"
+          class:drop-active={draggingSQL}
+          data-file-drop-target
+          aria-label="SQL editor and dump dropzone"
+          ondragenter={handleSQLDragEnter}
+          ondragover={handleSQLDragOver}
+          ondragleave={handleSQLDragLeave}
+          ondrop={handleSQLDrop}
+        >
+          <UiSplitPane
+            direction="vertical"
+            storageKey="dbEditorSplit"
+            defaultSize={200}
+            minFirst={110}
+            maxFirst={460}
+            minSecond={160}
+            ariaLabel="Resize SQL editor"
+          >
+            {#snippet first()}
+              <div class="wb-pane sql-pane">
+                <div class="wb-pane-head sql-head">
+                  <div class="row-gap min-w-0">
+                    <span class="pane-label">
+                      {draggingSQL ? 'Drop .sql to import' : activeTable ? activeTable : 'SQL'}
+                    </span>
+                    {#if !draggingSQL && result}
+                      <span class="mono muted pane-metrics">{result.rowCount} rows · {result.durationMs} ms</span>
+                    {/if}
+                  </div>
+                  <div class="row-gap-sm">
+                    {#if sql}
+                      <UiButton
+                        variant="icon"
+                        size="sm"
+                        icon="eraser"
+                        title="Clear editor"
+                        ariaLabel="Clear SQL editor"
+                        onclick={() => (sql = '')}
+                      />
+                    {/if}
+                    <UiButton
+                      variant="icon"
+                      size="sm"
+                      icon="history"
+                      active={historyOpen}
+                      disabled={!active}
+                      title="Query history"
+                      ariaLabel="Query history"
+                      onclick={toggleHistory}
+                    />
+                  </div>
+                </div>
+                <textarea
+                  bind:this={sqlInputEl}
+                  class="sql-editor"
+                  aria-label="SQL query editor"
+                  placeholder="Select a table on the left or write SQL (Ctrl+Enter to run)"
+                  bind:value={sql}
+                  onkeydown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && active && sql.trim() && !runningId) {
+                      e.preventDefault();
+                      void runQuery(0);
+                    }
+                  }}></textarea>
+                {#if errorMsg}
+                  <div class="inline-banner err db-err" role="alert">
+                    <span class="err-text">{errorMsg}</span>
+                    <UiButton
+                      variant="icon"
+                      size="sm"
+                      icon="close"
+                      ariaLabel="Dismiss error"
+                      onclick={() => (errorMsg = '')}
+                    />
+                  </div>
+                {/if}
+              </div>
+            {/snippet}
+
+            {#snippet second()}
+              <div class="wb-pane results-pane">
+                <div class="wb-pane-head db-tabs-bar">
+                  <UiTabs
+                    variant="underline"
+                    size="sm"
+                    ariaLabel="Database result tabs"
+                    items={bottomTabItems}
+                    value={bottomTab}
+                    onValueChange={(v) => (bottomTab = v as 'data' | 'schema' | 'diff' | 'backups')}
+                  />
+                  {#if bottomTab === 'data' && result}
+                    <div class="row-gap-sm tab-bar-actions">
+                      {#if activeTable && tableCols.length > 0 && active && !active.readOnly}
+                        <UiButton size="sm" variant="ghost" icon="plus" onclick={openInsertModal}>Insert</UiButton>
+                      {/if}
+                      <span class="mono muted pane-metrics">{showingRange}</span>
+                      <UiButton
+                        variant="icon"
+                        size="sm"
+                        icon="chevron-left"
+                        disabled={gridOffset === 0 || Boolean(runningId)}
+                        title="Previous page"
+                        ariaLabel="Previous page"
+                        onclick={() => pageGrid(-1)}
+                      />
+                      <UiButton
+                        variant="icon"
+                        size="sm"
+                        icon="chevron-right"
+                        disabled={!hasMoreRows || Boolean(runningId)}
+                        title="Next page"
+                        ariaLabel="Next page"
+                        onclick={() => pageGrid(1)}
+                      />
+                      <UiDropdownMenu
+                        triggerClass="btn-icon sm"
+                        triggerIcon="more-horizontal"
+                        triggerIconSize={14}
+                        align="end"
+                        ariaLabel="Data actions"
+                        items={exportMenuItems}
+                      />
+                    </div>
+                  {/if}
+                </div>
+
+                <div class="db-tab-body">
+                  {#if bottomTab === 'schema'}
+                    <div class="grid-scroll">
+                      {#if !activeTable || tableCols.length === 0}
+                        <UiEmptyState
+                          centered
+                          icon="layers"
+                          title="No table selected"
+                          description="Select a table from the sidebar to inspect its columns and constraints."
+                        />
+                      {:else}
+                        <table class="schema-table">
+                          <thead>
+                            <tr>
+                              <th>Column</th>
+                              <th>Type</th>
+                              <th>Nullable</th>
+                              <th>PK</th>
+                              <th>Default</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {#each tableCols as col (col.name)}
+                              <tr>
+                                <td class="mono">{col.name}</td>
+                                <td class="mono muted">{col.type}</td>
+                                <td>{col.nullable ? 'yes' : 'no'}</td>
+                                <td>
+                                  {#if col.primaryKey}<span class="pk-tag mono">PK</span>{:else}<span class="muted">
+                                      —
+                                    </span>{/if}
+                                </td>
+                                <td class="mono muted">{col.default ?? '—'}</td>
+                              </tr>
+                            {/each}
+                          </tbody>
+                        </table>
+                      {/if}
+                    </div>
+                  {:else if bottomTab === 'diff'}
+                    <SchemaErBackupsSection
+                      mode="diff"
+                      {active}
+                      {diffTargetConns}
+                      {diffTargetId}
+                      {diffResult}
+                      {erDiagram}
+                      {backups}
+                      {diffing}
+                      {loadingER}
+                      {pruning}
+                      onDiffTargetChange={(id) => (diffTargetId = id)}
+                      onRunDiff={runDiff}
+                      onLoadER={loadER}
+                      onRestoreBackup={(b) => (restoreTarget = b)}
+                      onRestoreSQL={(b) => (restoreSQLTarget = b)}
+                      onDeleteBackup={(b) => (deleteBackupTarget = b)}
+                      onPruneBackups={() => (pruneConfirmOpen = true)}
+                      {onLog}
+                    />
+                  {:else if bottomTab === 'backups'}
+                    <SchemaErBackupsSection
+                      mode="backups"
+                      {active}
+                      {diffTargetConns}
+                      {diffTargetId}
+                      {diffResult}
+                      {erDiagram}
+                      {backups}
+                      {diffing}
+                      {loadingER}
+                      {pruning}
+                      onDiffTargetChange={(id) => (diffTargetId = id)}
+                      onRunDiff={runDiff}
+                      onLoadER={loadER}
+                      onRestoreBackup={(b) => (restoreTarget = b)}
+                      onRestoreSQL={(b) => (restoreSQLTarget = b)}
+                      onDeleteBackup={(b) => (deleteBackupTarget = b)}
+                      onPruneBackups={() => (pruneConfirmOpen = true)}
+                      {onLog}
+                    />
+                  {:else if runningId}
+                    <div class="grid-skel-wrap">
+                      <div class="skel row-skel"></div>
+                      <div class="skel row-skel"></div>
+                      <div class="skel row-skel"></div>
+                    </div>
+                  {:else if !result}
+                    <UiEmptyState
+                      centered
+                      icon="table"
+                      title={active ? 'No query result' : 'No connection selected'}
+                      description={active
+                        ? 'Select a table from the sidebar or run a query above.'
+                        : 'Add a connection to browse tables and run SQL.'}
+                    >
+                      {#snippet action()}
+                        {#if !active}
+                          <UiButton
+                            variant="primary"
+                            size="sm"
+                            icon="plus"
+                            onclick={() => {
+                              if (editingId) cancelEditConn();
+                              formOpen = true;
+                            }}
+                          >
+                            New connection
+                          </UiButton>
+                        {/if}
+                      {/snippet}
+                    </UiEmptyState>
+                  {:else}
+                    <div class="grid-scroll">
+                      <table class="data-grid">
+                        <thead>
+                          <tr>
+                            {#each result.columns as col, cIdx (cIdx)}<th class="mono">{col}</th>{/each}
+                            <th class="col-actions-head" aria-label="Row actions"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {#each result.rows as row, rIdx (rIdx)}
+                            {@const previewRow = previewRows[rIdx]}
+                            <tr>
+                              {#each row as cell, cIdx (cIdx)}
+                                {@const colName = result.columns[cIdx]}
+                                {@const preview = previewRow[cIdx]}
+                                {@const cellEditable = canEditRows && colName !== pkCol}
+                                <td
+                                  class="mono cell-td"
+                                  class:editable={cellEditable}
+                                  title={preview.isNull
+                                    ? 'SQL NULL'
+                                    : preview.isTrunc
+                                      ? `${cellEditable ? 'Double-click to edit · ' : ''}Click to inspect (${preview.length} chars)`
+                                      : cellEditable
+                                        ? 'Click to inspect · Double-click to edit'
+                                        : 'Click to inspect'}
+                                  onclick={() => openCellInspector(colName, cell)}
+                                  ondblclick={() => {
+                                    if (cellEditable) openCellEditor(row[pkIdx], colName, cell);
+                                  }}
+                                >
+                                  {#if preview.isNull}
+                                    <span class="null-badge">NULL</span>
+                                  {:else}
+                                    {preview.text}
+                                  {/if}
+                                </td>
+                              {/each}
+                              <td class="col-actions-cell">
+                                <div class="row-hover-actions">
+                                  <UiButton
+                                    variant="icon"
+                                    size="sm"
+                                    icon="copy"
+                                    title="Copy row as JSON"
+                                    ariaLabel="Copy row as JSON"
+                                    onclick={() => copyRowJSON(row)}
+                                  />
+                                  {#if canEditRows}
+                                    <UiButton
+                                      variant="icon"
+                                      size="sm"
+                                      icon="trash"
+                                      className="danger"
+                                      title="Delete row"
+                                      ariaLabel="Delete row"
+                                      onclick={() => requestDeleteRow(row[pkIdx])}
+                                    />
+                                  {/if}
+                                </div>
+                              </td>
+                            </tr>
+                          {/each}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {#if inspectCell}
+                      <div class="inspector-bar" role="group" aria-label={`Inspect column ${inspectCell.col}`}>
+                        <div class="inspector-head">
+                          <span class="mono row-gap-sm">
+                            <strong>{inspectCell.col}</strong>
+                            {#if inspectCell.isNull}
+                              <span class="null-badge">NULL</span>
+                            {:else if inspectCell.isJSON}
+                              <span class="badge off">JSON</span>
+                            {/if}
+                          </span>
+                          <div class="row-gap-sm">
+                            <UiButton
+                              size="sm"
+                              icon="copy"
+                              onclick={() => inspectCell && safeCopy(inspectCell.raw, 'Cell value copied')}
+                            >
+                              Copy
+                            </UiButton>
+                            <UiButton
+                              variant="icon"
+                              size="sm"
+                              icon="close"
+                              ariaLabel="Close inspector"
+                              onclick={() => (inspectCell = null)}
+                            />
+                          </div>
+                        </div>
+                        <pre class="inspector-body">{inspectCell.formatted}</pre>
+                      </div>
+                    {/if}
+
+                    {#if editCell}
+                      <div class="editor-bar" role="region" aria-label={`Edit ${activeTable}.${editCell.col}`}>
+                        <div class="editor-head">
+                          <span class="mono muted">
+                            {activeTable}.{editCell.col} ({editCell.pkCol}={String(editCell.pkVal)})
+                          </span>
+                          <label class="chk">
+                            <input type="checkbox" bind:checked={editCell.isNull} />
+                            <span>Set NULL</span>
+                          </label>
+                        </div>
+                        <div class="editor-controls">
+                          {#if editIsMultiline}
+                            <textarea
+                              use:autofocusNode
+                              class="ui-textarea mono flex-1 editor-ta"
+                              aria-label={`New value for ${activeTable}.${editCell.col}`}
+                              disabled={editCell.isNull}
+                              bind:value={editCell.val}
+                              onkeydown={(e) => {
+                                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void saveCellEdit();
+                                }
+                                if (e.key === 'Escape') editCell = null;
+                              }}></textarea>
+                          {:else}
+                            <input
+                              use:autofocusNode
+                              class="ui-input mono flex-1"
+                              aria-label={`New value for ${activeTable}.${editCell.col}`}
+                              disabled={editCell.isNull}
+                              bind:value={editCell.val}
+                              onkeydown={(e) => {
+                                if (e.key === 'Enter') void saveCellEdit();
+                                if (e.key === 'Escape') editCell = null;
+                              }}
+                            />
+                          {/if}
+                          <UiButton variant="primary" size="sm" onclick={saveCellEdit}>Save</UiButton>
+                          <UiButton size="sm" onclick={() => (editCell = null)}>Cancel</UiButton>
+                        </div>
+                      </div>
+                    {/if}
+
+                    {#if exported}
+                      <div class="export-bar">
+                        <span class="mono muted flex-1">Export preview ({exportedFormat.toUpperCase()})</span>
+                        {#if coreApi.isDesktop()}
+                          <UiButton variant="primary" size="sm" icon="save" onclick={saveExportToFile}>
+                            Save file…
+                          </UiButton>
+                        {/if}
+                        <UiButton size="sm" icon="copy" onclick={copyExport}>Copy</UiButton>
+                        <UiButton
+                          variant="icon"
+                          size="sm"
+                          icon="close"
+                          ariaLabel="Hide export preview"
+                          onclick={() => (exported = '')}
+                        />
+                      </div>
+                      <textarea class="export-ta" aria-label="Export preview" readonly value={exported}></textarea>
+                    {/if}
+                  {/if}
+                </div>
+              </div>
+            {/snippet}
+          </UiSplitPane>
+        </section>
+      {/snippet}
+    </UiSplitPane>
+  </div>
 </div>
 
-<SchemaErBackupsSection
-  {active}
-  {diffTargetConns}
-  {diffTargetId}
-  {diffResult}
-  {erDiagram}
-  {backups}
-  {diffing}
-  {loadingER}
-  {pruning}
-  onDiffTargetChange={(id) => (diffTargetId = id)}
-  onRunDiff={runDiff}
-  onLoadER={loadER}
-  onRestoreBackup={(b) => (restoreTarget = b)}
-  onRestoreSQL={(b) => (restoreSQLTarget = b)}
-  onDeleteBackup={(b) => (deleteBackupTarget = b)}
-  onPruneBackups={() => (pruneConfirmOpen = true)}
-  {onLog}
-/>
+<UiDialog open={historyOpen} onClose={() => (historyOpen = false)} title="Query history" width="620px">
+  {#if historyLoading}
+    <div class="stack-sm">
+      <div class="skel hist-skel"></div>
+      <div class="skel hist-skel"></div>
+      <div class="skel hist-skel"></div>
+    </div>
+  {:else if historyErr}
+    <div class="field-error" role="alert">{historyErr}</div>
+  {:else if historyItems.length === 0}
+    <UiEmptyState
+      centered
+      icon="history"
+      title="No saved queries"
+      description="Executed queries for this connection appear here."
+    />
+  {:else}
+    <div class="history-list">
+      {#each historyItems as item (item.id)}
+        <button class="list-row history-item" type="button" onclick={() => restoreHistoryItem(item.statement)}>
+          <span class="mono history-sql">{item.statement}</span>
+          <span class="mono muted history-meta">{item.durationMs} ms</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+</UiDialog>
 
 <UiDialog
   open={insertOpen}
   onClose={() => {
     if (!inserting) insertOpen = false;
   }}
-  ariaLabel={`Insert row into ${activeTable}`}
+  title={`Insert row — ${activeTable}`}
   level="modal"
   width="560px"
-  padding="18px"
   dismissible={!inserting}
 >
   <form
-    class="insert-form"
+    class="stack"
     onsubmit={(e) => {
       e.preventDefault();
       void submitInsertRow();
     }}
   >
-    <h2>Insert row — {activeTable}</h2>
     <div class="insert-fields">
       {#each tableCols as col (col.name)}
         {#if insertValues[col.name]}
@@ -1494,6 +1770,7 @@
             </label>
             <input
               id={`ins-${col.name}`}
+              class="ui-input mono"
               disabled={insertValues[col.name].omit || insertValues[col.name].isNull}
               placeholder={insertValues[col.name].omit
                 ? 'Use default / auto'
@@ -1505,7 +1782,7 @@
             <div class="insert-flags">
               <label class="chk">
                 <input type="checkbox" bind:checked={insertValues[col.name].omit} />
-                Omit
+                <span>Omit</span>
               </label>
               <label class="chk">
                 <input
@@ -1513,19 +1790,19 @@
                   disabled={insertValues[col.name].omit}
                   bind:checked={insertValues[col.name].isNull}
                 />
-                NULL
+                <span>NULL</span>
               </label>
             </div>
           </div>
         {/if}
       {/each}
     </div>
-    {#if insertErr}<div class="err-inline" role="alert">{insertErr}</div>{/if}
-    <div class="actions" style="justify-content:flex-end;">
-      <button class="btn" type="button" disabled={inserting} onclick={() => (insertOpen = false)}>Cancel</button>
-      <button class="btn btn-primary" type="submit" disabled={inserting}>
+    {#if insertErr}<div class="field-error" role="alert">{insertErr}</div>{/if}
+    <div class="form-actions">
+      <UiButton disabled={inserting} onclick={() => (insertOpen = false)}>Cancel</UiButton>
+      <UiButton variant="primary" type="submit" disabled={inserting} loading={inserting}>
         {inserting ? 'Inserting…' : 'Insert row'}
-      </button>
+      </UiButton>
     </div>
   </form>
 </UiDialog>
@@ -1601,94 +1878,333 @@
 />
 
 <style>
-  .split-2 {
-    display: grid;
-    grid-template-columns: 360px minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-  .head-tools {
-    display: flex;
+  .safe-icon {
+    display: inline-flex;
     align-items: center;
-    gap: var(--control-gap);
+    justify-content: center;
+    width: 26px;
+    height: 26px;
   }
-  .inline {
+  .safe-icon.safe-on {
+    color: var(--teal);
+  }
+  .safe-icon.safe-off {
+    color: var(--accent);
+  }
+  .banner-tag {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    flex: none;
+  }
+  .db-sidebar {
+    height: 100%;
+  }
+  .sidebar-title {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .sidebar-count {
+    font-size: 0.7857rem;
+  }
+  .sidebar-search {
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-  .tbl-bar {
-    display: flex;
-    align-items: center;
-    gap: var(--control-gap);
-    padding: 8px 14px;
+    padding: 0 10px;
+    height: 32px;
     border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
+    flex: none;
   }
-  .tbl-filter {
+  .search-ico {
+    color: var(--muted);
+    display: inline-flex;
+    flex: none;
+  }
+  .search-in {
     flex: 1;
     min-width: 0;
-    padding: 5px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
+    border: none;
+    background: transparent;
     color: var(--text);
     font-size: 0.8571rem;
+    padding: 0;
+    outline: none;
   }
-  .tbl-chips {
+  .search-in::placeholder {
+    color: var(--muted);
+  }
+  .tbl-skel-wrap {
     display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    padding: 8px 14px;
-    max-height: 112px;
-    overflow-y: auto;
-    border-bottom: 1px solid var(--border);
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
   }
-  .chip-skel {
-    width: 78px;
-    height: 28px;
+  .tbl-skel {
+    height: 24px;
+    width: 100%;
+  }
+  .sidebar-empty-note {
+    padding: 12px;
+    font-size: 0.8571rem;
+  }
+  .tbl-row {
+    width: 100%;
+    text-align: left;
+    gap: 7px;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+  .tbl-ico {
+    color: var(--muted);
+    display: inline-flex;
+    flex: none;
+  }
+  .tbl-row.sel-row .tbl-ico {
+    color: var(--accent);
+  }
+  .tbl-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8571rem;
+  }
+  .db-main-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  .db-main-pane.drop-active {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+  }
+  .sql-pane,
+  .results-pane {
+    height: 100%;
+  }
+  .sql-head {
+    min-height: 34px;
+  }
+  .pane-label {
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pane-metrics {
+    font-size: 0.7857rem;
+    white-space: nowrap;
+  }
+  .sql-editor {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    padding: 10px 14px;
+    border: none;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.9286rem;
+    line-height: 1.5;
+    margin: 0;
+    resize: none;
+  }
+  .sql-editor:focus-visible {
+    outline: none;
+  }
+  .db-err {
+    border-top: 1px solid var(--red-border);
+    border-bottom: none;
+    max-height: 88px;
+    overflow-y: auto;
+  }
+  .err-text {
+    overflow-wrap: anywhere;
+    min-width: 0;
+    flex: 1;
+  }
+  .db-tabs-bar {
+    padding: 0 10px 0 0;
+    gap: 8px;
+    min-height: 34px;
+  }
+  .tab-bar-actions {
+    flex: none;
+    min-width: 0;
+  }
+  .db-tab-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .grid-skel-wrap {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .row-skel {
     height: 24px;
     width: 100%;
   }
-  .hist-skel {
-    height: 28px;
-    width: 100%;
+  .grid-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
-  .history-pop {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 14px;
+  .grid-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
     background: var(--bg-ctx);
-    border-bottom: 1px solid var(--border);
+    padding: 7px 12px;
+    white-space: nowrap;
   }
-  .history-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+  .data-grid tbody tr {
+    content-visibility: auto;
+    contain-intrinsic-size: 0 28px;
   }
-  .history-list {
+  .data-grid tbody tr:hover {
+    background: var(--row-hover);
+  }
+  .data-grid td,
+  .schema-table td {
+    padding: 5px 12px;
+  }
+  .cell-td {
+    cursor: pointer;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8571rem;
+  }
+  .cell-td.editable:hover {
+    background: var(--surface-2);
+  }
+  .null-badge {
+    font-style: italic;
+    color: var(--muted);
+    background: var(--surface-2);
+    padding: 1px 5px;
+    border-radius: var(--radius-xs);
+    font-size: 0.7857rem;
+  }
+  .pk-tag {
+    color: var(--accent);
+    font-size: 0.7857rem;
+    font-weight: 600;
+  }
+  .col-actions-head,
+  .col-actions-cell {
+    width: 62px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .inspector-bar,
+  .editor-bar {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-height: 180px;
-    overflow-y: auto;
+    gap: 8px;
+    padding: 8px 14px;
+    background: var(--bg-ctx);
+    border-top: 1px solid var(--border-strong);
+    flex: none;
   }
-  .history-item {
+  .inspector-head,
+  .editor-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 10px;
-    padding: 6px 8px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--bg-deep);
-    text-align: left;
-    min-width: 0;
   }
-  .history-item:hover {
-    border-color: var(--accent);
+  .inspector-body {
+    margin: 0;
+    max-height: 150px;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-deep);
+    color: var(--term-text);
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .editor-controls {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .editor-ta {
+    min-height: 70px;
+    resize: vertical;
+  }
+  .export-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    background: var(--bg-ctx);
+    border-top: 1px solid var(--border);
+    font-size: 0.8571rem;
+    flex: none;
+  }
+  .export-ta {
+    width: 100%;
+    height: 120px;
+    padding: 8px 14px;
+    border: none;
+    border-top: 1px solid var(--border);
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    resize: vertical;
+    flex: none;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8571rem;
+    color: var(--text-2);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .chk input {
+    margin: 0;
+  }
+  .hist-skel {
+    height: 30px;
+    width: 100%;
+  }
+  .history-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 55dvh;
+    overflow-y: auto;
+    border-top: 1px solid var(--border);
+  }
+  .history-item {
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    justify-content: space-between;
   }
   .history-sql {
     font-size: 0.8571rem;
@@ -1701,180 +2217,6 @@
   .history-meta {
     font-size: 0.7857rem;
     flex: none;
-  }
-  .sql {
-    width: 100%;
-    min-height: 92px;
-    padding: 12px 14px;
-    border: none;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-    margin: 0;
-    resize: vertical;
-  }
-  .export-bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--control-gap);
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .seg {
-    display: inline-flex;
-    gap: 4px;
-  }
-  .pager {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-  }
-  .grid-scroll {
-    overflow: auto;
-    max-height: 320px;
-  }
-  .grid-scroll thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--bg-ctx);
-  }
-  .data-grid tbody tr {
-    content-visibility: auto;
-    contain-intrinsic-size: 0 28px;
-  }
-  .cell-td {
-    cursor: pointer;
-    max-width: 340px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .cell-td.editable:hover {
-    background: var(--surface-hover);
-  }
-  .null-badge {
-    font-style: italic;
-    color: var(--muted);
-    background: var(--surface-2);
-    padding: 1px 6px;
-    border-radius: 3px;
-    font-size: 0.7857rem;
-  }
-  .row-btns {
-    display: flex;
-    gap: 4px;
-    white-space: nowrap;
-  }
-  .inspector-bar,
-  .editor-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 14px;
-    background: var(--bg-ctx);
-    border-top: 1px solid var(--border-strong);
-  }
-  .inspector-head,
-  .editor-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .inspector-body {
-    margin: 0;
-    max-height: 180px;
-    overflow: auto;
-    padding: 8px 10px;
-    border-radius: 4px;
-    background: var(--bg-deep);
-    color: var(--term-text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .editor-controls {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--control-gap);
-  }
-  .editor-in,
-  .editor-ta {
-    flex: 1;
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-  }
-  .editor-ta {
-    min-height: 76px;
-    resize: vertical;
-  }
-  .chk {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    white-space: nowrap;
-  }
-  .notice {
-    padding: 8px 14px;
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-    border-bottom: 1px solid var(--accent-border);
-    font-size: 0.9286rem;
-  }
-  .err {
-    padding: 10px 14px;
-    background: var(--red-bg);
-    color: var(--red);
-    font-size: 0.9286rem;
-    border-bottom: 1px solid var(--border);
-    overflow-wrap: anywhere;
-  }
-  .err-inline {
-    font-size: 0.8571rem;
-    color: var(--red);
-    overflow-wrap: anywhere;
-  }
-  .banner {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
-    border-radius: 5px;
-  }
-  .banner.prod {
-    background: var(--red-bg);
-    border: 1px solid var(--banner-prod-border);
-    color: var(--banner-prod-fg);
-  }
-  .banner.err-banner {
-    background: var(--red-bg);
-    border: 1px solid var(--red-border);
-    color: var(--red);
-  }
-  .drop-active {
-    outline: 2px dashed var(--accent);
-    outline-offset: -2px;
-  }
-  .insert-form {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
   }
   .insert-fields {
     display: flex;
@@ -1889,21 +2231,8 @@
     gap: 4px;
     font-size: 0.8571rem;
   }
-  .insert-row input:not([type='checkbox']) {
-    padding: 6px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-family: var(--font-mono);
-  }
   .insert-flags {
     display: flex;
     gap: 12px;
-  }
-  @media (max-width: 1080px) {
-    .split-2 {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

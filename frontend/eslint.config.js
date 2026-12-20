@@ -103,6 +103,10 @@ export default ts.config(
           selector: "MemberExpression[object.name='globalThis'][property.name='go']",
           message: 'Use invoke() from src/lib/invoke.ts instead of accessing globalThis.go directly.',
         },
+        {
+          selector: "SvelteElement[kind='html'][name.name='select']",
+          message: 'Use <UiSelect> from src/components/ui instead of native <select> (DESIGN.md UI Kit rule).',
+        },
       ],
     },
   },

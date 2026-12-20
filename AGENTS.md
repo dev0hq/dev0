@@ -92,3 +92,7 @@ Always run `go test ./...` for Go changes and `npm run check && npm run build` i
 ## End-to-End Delivery Workflow
 
 Follow [`.agents/skills/dev0-ship/SKILL.md`](.agents/skills/dev0-ship/SKILL.md) for the full branch → implement → verify → signed commit → PR → release runbook (and [`RELEASING.md`](RELEASING.md) for release cadence and tag rules).
+
+## PR Review
+
+Always review every pull request (and re-review updated PRs) using [`.agents/skills/dev0-pr-review/SKILL.md`](.agents/skills/dev0-pr-review/SKILL.md) before approving or merging. It enforces read-only local safety, hygiene checks, Go/Svelte/security checklists, cross-file impact tracing in a detached worktree, confirm-before-posting, and batched GitHub review comments.

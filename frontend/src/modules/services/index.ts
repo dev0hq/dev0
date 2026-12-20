@@ -41,75 +41,147 @@ const servicesModule: ModuleSpec = {
     }
     return null;
   },
-  commands: (ctx) => [
-    {
-      id: 'start-all-services',
-      label: 'Start all services',
-      group: 'Services',
-      keywords: ['start', 'all', 'daemons', 'run'],
-      action: async () => {
-        try {
-          const api = await loadServicesApi();
-          ctx.setData('services', await api.startAllServices());
-          ctx.pushLog('services', 'ok', 'Started all services');
-        } catch (err) {
-          ctx.pushLog('services', 'err', String(err));
+  commands: (ctx) => {
+    const list = ctx.getData<ServiceStatus[]>('services', []);
+    const perService = list
+      .filter((s) => s.status !== 'missing')
+      .flatMap((s) => {
+        const items = [
+          {
+            id: `svc-nav-${s.id}`,
+            label: `Service: ${s.name} (${s.status}${s.activePort ? ` :${s.activePort}` : ''})`,
+            group: 'Services',
+            keywords: [s.id, s.category],
+            action: () => {
+              void ctx.selectView('services');
+            },
+          },
+        ];
+        if (s.status === 'running') {
+          items.push(
+            {
+              id: `svc-stop-${s.id}`,
+              label: `Service: Stop ${s.name}`,
+              group: 'Services',
+              keywords: ['stop', s.id, s.name],
+              action: async () => {
+                try {
+                  const api = await loadServicesApi();
+                  await api.stopService(s.id);
+                  ctx.emit('services:refresh');
+                  ctx.pushLog('services', 'ok', `Stopped ${s.name}`);
+                } catch (err) {
+                  ctx.pushLog('services', 'err', String(err));
+                }
+              },
+            },
+            {
+              id: `svc-restart-${s.id}`,
+              label: `Service: Restart ${s.name}`,
+              group: 'Services',
+              keywords: ['restart', s.id, s.name],
+              action: async () => {
+                try {
+                  const api = await loadServicesApi();
+                  await api.restartService(s.id);
+                  ctx.emit('services:refresh');
+                  ctx.pushLog('services', 'ok', `Restarted ${s.name}`);
+                } catch (err) {
+                  ctx.pushLog('services', 'err', String(err));
+                }
+              },
+            },
+          );
+        } else {
+          items.push({
+            id: `svc-start-${s.id}`,
+            label: `Service: Start ${s.name}`,
+            group: 'Services',
+            keywords: ['start', s.id, s.name],
+            action: async () => {
+              try {
+                const api = await loadServicesApi();
+                await api.startService(s.id);
+                ctx.emit('services:refresh');
+                ctx.pushLog('services', 'ok', `Started ${s.name}`);
+              } catch (err) {
+                ctx.pushLog('services', 'err', String(err));
+              }
+            },
+          });
         }
+        return items;
+      });
+    return [
+      ...perService,
+      {
+        id: 'start-all-services',
+        label: 'Start all services',
+        group: 'Services',
+        keywords: ['start', 'all', 'daemons', 'run'],
+        action: async () => {
+          try {
+            const api = await loadServicesApi();
+            ctx.setData('services', await api.startAllServices());
+            ctx.pushLog('services', 'ok', 'Started all services');
+          } catch (err) {
+            ctx.pushLog('services', 'err', String(err));
+          }
+        },
       },
-    },
-    {
-      id: 'stop-all-services',
-      label: 'Stop all services',
-      group: 'Services',
-      keywords: ['stop', 'all', 'daemons', 'halt'],
-      action: async () => {
-        try {
+      {
+        id: 'stop-all-services',
+        label: 'Stop all services',
+        group: 'Services',
+        keywords: ['stop', 'all', 'daemons', 'halt'],
+        action: async () => {
+          try {
+            const api = await loadServicesApi();
+            ctx.setData('services', await api.stopAllServices());
+            ctx.pushLog('services', 'ok', 'Stopped all services');
+          } catch (err) {
+            ctx.pushLog('services', 'err', String(err));
+          }
+        },
+      },
+      {
+        id: 'scan-runtimes',
+        label: 'Scan installed runtimes',
+        group: 'Services',
+        keywords: ['scan', 'detect', 'php', 'nginx', 'mysql', 'binaries'],
+        action: async () => {
+          try {
+            const api = await loadServicesApi();
+            ctx.setData('services', await api.scanRuntimes());
+            ctx.pushLog('services', 'ok', 'Scanned installed runtimes');
+          } catch (err) {
+            ctx.pushLog('services', 'err', String(err));
+          }
+        },
+      },
+      {
+        id: 'reload-svc',
+        label: 'Reload services.d manifests',
+        group: 'Services',
+        action: async () => {
           const api = await loadServicesApi();
-          ctx.setData('services', await api.stopAllServices());
-          ctx.pushLog('services', 'ok', 'Stopped all services');
-        } catch (err) {
-          ctx.pushLog('services', 'err', String(err));
-        }
+          ctx.setData('services', await api.reloadManifests());
+        },
       },
-    },
-    {
-      id: 'scan-runtimes',
-      label: 'Scan installed runtimes',
-      group: 'Services',
-      keywords: ['scan', 'detect', 'php', 'nginx', 'mysql', 'binaries'],
-      action: async () => {
-        try {
-          const api = await loadServicesApi();
-          ctx.setData('services', await api.scanRuntimes());
-          ctx.pushLog('services', 'ok', 'Scanned installed runtimes');
-        } catch (err) {
-          ctx.pushLog('services', 'err', String(err));
-        }
+      {
+        id: 'open-mailpit',
+        label: 'Open Mailpit inbox viewer',
+        group: 'Tools',
+        action: () => ctx.openModal('mailpit'),
       },
-    },
-    {
-      id: 'reload-svc',
-      label: 'Reload services.d manifests',
-      group: 'Services',
-      action: async () => {
-        const api = await loadServicesApi();
-        ctx.setData('services', await api.reloadManifests());
+      {
+        id: 'open-services',
+        label: 'Open services.d folder',
+        group: 'Directory',
+        action: () => coreApi.openPath('services'),
       },
-    },
-    {
-      id: 'open-mailpit',
-      label: 'Open Mailpit inbox viewer',
-      group: 'Tools',
-      action: () => ctx.openModal('mailpit'),
-    },
-    {
-      id: 'open-services',
-      label: 'Open services.d folder',
-      group: 'Directory',
-      action: () => coreApi.openPath('services'),
-    },
-  ],
-  quickActions: [{ id: 'qa-services', label: 'Services', order: 10, onClick: (ctx) => ctx.selectView('services') }],
+    ];
+  },
   statusItems: [
     {
       id: 'services-running',

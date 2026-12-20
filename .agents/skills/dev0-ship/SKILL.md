@@ -93,7 +93,7 @@ Run checks matching every layer touched:
 
 ## Phase 5 — Review, Merge & Release
 
-1. Address CI or review findings with atomic signed commits on the same PR branch, then re-verify affected layers before pushing.
+1. Review every PR (and re-review after updates) with [`.agents/skills/dev0-pr-review/SKILL.md`](../dev0-pr-review/SKILL.md), then address CI or review findings with atomic signed commits on the same PR branch and re-verify affected layers before pushing.
 2. Once merged, sync local `main`:
    ```powershell
    git checkout main

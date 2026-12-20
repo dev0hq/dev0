@@ -28,8 +28,8 @@ const shots: Shot[] = [
     src: servicesDark,
     alt: 'dev0 Services view in dark theme showing managed local daemons with sample data',
     caption: 'Start, stop, restart, and health-probe Nginx, PHP, MySQL, PostgreSQL, Redis, Mailpit, and custom services.d manifests.',
-    width: 1553,
-    height: 915,
+    width: 1240,
+    height: 760,
   },
   {
     id: 'sites',
@@ -38,8 +38,8 @@ const shots: Shot[] = [
     src: sitesDark,
     alt: 'dev0 Sites view showing discovered .test projects, Git badges, TLS, and .env controls',
     caption: 'Auto-discovers .test projects with Git branch/dirty badges, PHP switching, .env editing, watchers, and local TLS.',
-    width: 1553,
-    height: 915,
+    width: 1240,
+    height: 760,
   },
   {
     id: 'database',
@@ -66,10 +66,10 @@ const shots: Shot[] = [
     label: 'Light',
     route: 'dev0://services?theme=light',
     src: servicesLight,
-    alt: 'dev0 Services view in light theme with warm parchment surface tokens',
-    caption: 'Same Warm Graphite token set tuned for warm parchment light mode and compact or comfortable density.',
-    width: 1553,
-    height: 915,
+    alt: 'dev0 Services view in light theme with Warm Stone surface tokens',
+    caption: 'Same Warm Graphite token set tuned for Warm Stone light mode and compact or comfortable density.',
+    width: 1240,
+    height: 760,
   },
 ];
 
@@ -77,60 +77,44 @@ const activeShotId = ref<ShotId>('services');
 
 const moduleRows = [
   {
-    slot: '01',
     name: 'Services',
     summary:
       'Lifecycle, health probes, and port-conflict ownership for Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and custom services.d/*.json daemons.',
-    tag: 'Job Objects',
   },
   {
-    slot: '02',
     name: 'Sites',
     summary:
       'Zero-config .test discovery, Git status badges, per-site PHP version switching, .env and .dev0.json editing, watchers, local TLS certs, and cloudflared/ngrok tunnels.',
-    tag: '.test + TLS',
   },
   {
-    slot: '03',
     name: 'Databases',
     summary:
       'MySQL, PostgreSQL, and SQLite explorer (local or tunneled over SSH) with dumps, scheduled backups, row editing, schema diff, and production guards.',
-    tag: 'Safe Mode ON',
   },
   {
-    slot: '04',
     name: 'Redis',
     summary:
       'Cursor-based SCAN namespace viewer, key/TTL editor, and safe-mode console that blocks FLUSHDB, FLUSHALL, CONFIG, SHUTDOWN, and EVAL by default.',
-    tag: 'SCAN only',
   },
   {
-    slot: '05',
     name: 'SSH & SFTP',
     summary:
       'Multi-tab SSH sessions, bastion hosts, TOFU known_hosts, SFTP file browser, local port-forward tunnels, and reusable deploy snippets.',
-    tag: 'Keyring auth',
   },
   {
-    slot: '06',
     name: 'HTTP & Webhooks',
     summary:
       'Local API request tester paired with a webhook catcher to inspect captured payloads and replay events directly to your .test apps.',
-    tag: 'Local replay',
   },
   {
-    slot: '07',
     name: 'Logs & Terminal',
     summary:
       'Unified live log stream (Ctrl+` drawer) plus local Windows ConPTY tabs rooted at any project directory. Pop out into standalone windows anytime.',
-    tag: 'HandleStream',
   },
   {
-    slot: '08',
     name: 'Reviews, Doctor & Mailpit',
     summary:
       'Read-only GitHub/GitLab PR/MR inbox using PATs in Credential Manager, built-in stack diagnostics (Doctor), and unread Mailpit inbox viewer.',
-    tag: 'Read-only',
   },
 ];
 
@@ -351,18 +335,17 @@ const metrics = [
         </div>
 
         <div class="d0-rack-grid">
-          <article v-for="mod in moduleRows" :key="mod.slot" class="d0-rack-cell">
-            <div class="d0-rack-top">
-              <span class="d0-slot">{{ mod.slot }}</span>
-              <span class="d0-chip">{{ mod.tag }}</span>
-            </div>
+          <article v-for="mod in moduleRows" :key="mod.name" class="d0-rack-cell">
             <h3 class="d0-cell-title">{{ mod.name }}</h3>
             <p class="d0-cell-copy">{{ mod.summary }}</p>
           </article>
         </div>
-        <div class="d0-section-foot">
+        <div class="d0-section-foot d0-split-links">
           <a class="d0-inline-link" :href="withBase('/guide/modules')">
             Read the full modules walkthrough &rarr;
+          </a>
+          <a class="d0-inline-link" :href="withBase('/ui-kit')">
+            Explore the UI Kit &rarr;
           </a>
         </div>
       </div>
@@ -851,30 +834,6 @@ const metrics = [
 
 .d0-rack-cell:hover {
   background: var(--d0-surface-hover);
-}
-
-.d0-rack-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.d0-slot {
-  font-family: var(--d0-font-mono);
-  font-size: 12px;
-  color: var(--d0-muted);
-}
-
-.d0-chip {
-  font-family: var(--d0-font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--d0-teal);
-  background: var(--d0-teal-bg);
-  padding: 2px 8px;
-  border-radius: 4px;
 }
 
 .d0-cell-title {

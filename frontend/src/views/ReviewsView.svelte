@@ -1,6 +1,22 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import Icon from '../components/Icon.svelte';
+  import {
+    UiButton,
+    UiDialog,
+    UiDropdownMenu,
+    UiEmptyState,
+    UiFormField,
+    UiSelect,
+    UiSplitPane,
+    UiStatusDot,
+    UiTabs,
+    UiToolbar,
+    type UiMenuItem,
+    type UiSelectItem,
+    type UiTabItem,
+  } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { reviewsApi } from '../modules/reviews/api';
@@ -14,6 +30,7 @@
   }
 
   const PATCH_PREVIEW_LIMIT = 32 * 1024;
+  const ALL_ACCOUNTS = '__all__';
 
   let { sites, onLog, onSitesChanged }: Props = $props();
   let accounts = $state.raw<GitAccount[]>([]);
@@ -26,7 +43,6 @@
   let expandedDiffs = $state<Record<string, boolean>>({});
   let fullPatchDiffs = $state<Record<string, boolean>>({});
   let diffFilter = $state('');
-  let diffPanelEl: HTMLElement | undefined = $state();
 
   let loadingAccounts = $state(false);
   let loadingPRs = $state(false);
@@ -44,6 +60,7 @@
   let sortBy = $state<'updated' | 'title'>('updated');
   let showPAT = $state(false);
 
+  let accountsDialogOpen = $state(false);
   let formOpen = $state(false);
   let editingAcctId = $state('');
   let provider = $state<string>('github');
@@ -54,6 +71,46 @@
 
   let prsSeq = 0;
   let diffSeq = 0;
+
+  const scopeTabItems = $derived<UiTabItem[]>([
+    { id: 'authored', label: 'Authored', disabled: loadingPRs },
+    { id: 'review', label: 'Awaiting review', disabled: loadingPRs },
+  ]);
+
+  const ciSelectItems: UiSelectItem[] = [
+    { value: 'all', label: 'All CI' },
+    { value: 'success', label: 'Success' },
+    { value: 'pending', label: 'Pending' },
+    { value: 'failed', label: 'Failed' },
+  ];
+
+  const sortSelectItems: UiSelectItem[] = [
+    { value: 'updated', label: 'Sort: Updated' },
+    { value: 'title', label: 'Sort: Title' },
+  ];
+
+  const accountSelectItems = $derived<UiSelectItem[]>([
+    { value: ALL_ACCOUNTS, label: 'All accounts' },
+    ...accounts.map((a) => ({ value: a.id, label: a.label })),
+  ]);
+
+  const providerSelectItems = $derived<UiSelectItem[]>(
+    providers.map((p) => ({
+      value: p,
+      label: p === 'github' ? 'GitHub' : p === 'gitlab' ? 'GitLab (or self-hosted)' : p,
+    })),
+  );
+
+  const toolbarMenuItems = $derived<UiMenuItem[]>([
+    { id: 'accounts', label: 'Manage accounts', icon: 'key', onSelect: openAccountsDialog },
+    {
+      id: 'refresh',
+      label: 'Refresh inbox',
+      icon: 'refresh',
+      disabled: loadingAccounts || loadingPRs,
+      onSelect: () => void refresh(true),
+    },
+  ]);
 
   function normalizeRepoSlug(raw: string): string {
     let s = raw.trim().toLowerCase();
@@ -95,11 +152,11 @@
     return map;
   });
 
-  function ciBadgeTone(status: string): string {
+  function ciDotTone(status: string): 'ok' | 'warn' | 'err' | 'off' {
     const st = status.toLowerCase();
     if (st === 'success' || st === 'passed') return 'ok';
     if (st === 'pending' || st === 'running' || st === 'queued') return 'warn';
-    if (st === 'failed' || st === 'failure' || st === 'error') return 'red';
+    if (st === 'failed' || st === 'failure' || st === 'error') return 'err';
     return 'off';
   }
 
@@ -241,6 +298,44 @@
     return out;
   });
 
+  function prMenuItems(pr: PullRequest): UiMenuItem[] {
+    const items: UiMenuItem[] = [];
+    if (pr.webUrl) {
+      items.push({
+        id: 'copy-url',
+        label: 'Copy URL',
+        icon: 'copy',
+        onSelect: () => void safeCopy(pr.webUrl, 'Copied PR URL'),
+      });
+    }
+    if (pr.headBranch) {
+      items.push({
+        id: 'copy-branch',
+        label: 'Copy branch',
+        icon: 'git-branch',
+        onSelect: () => void safeCopy(pr.headBranch, 'Copied branch'),
+      });
+    }
+    if (items.length > 0 && pr.webUrl) {
+      items.push({ id: 'sep-open', kind: 'separator' });
+      items.push({
+        id: 'open',
+        label: 'Open in browser',
+        icon: 'external',
+        onSelect: () => void openInBrowser(pr),
+      });
+    }
+    return items;
+  }
+
+  function accountMenuItems(a: GitAccount): UiMenuItem[] {
+    return [
+      { id: 'edit', label: 'Edit / rotate PAT', icon: 'edit', onSelect: () => startEditAccount(a) },
+      { id: 'sep', kind: 'separator' },
+      { id: 'remove', label: 'Remove account', icon: 'trash', danger: true, onSelect: () => (removeTarget = a) },
+    ];
+  }
+
   async function safeCopy(text: string, okMsg: string) {
     const ok = await copyText(text);
     if (ok) {
@@ -259,6 +354,14 @@
     formErr = '';
   }
 
+  function openAccountsDialog() {
+    formOpen = accounts.length === 0;
+    accountsDialogOpen = true;
+    if (accounts.length === 0) {
+      queueMicrotask(() => labelInputEl?.focus());
+    }
+  }
+
   function startEditAccount(a: GitAccount) {
     editingAcctId = a.id;
     provider = a.provider === 'gitlab' ? 'gitlab' : 'github';
@@ -267,6 +370,7 @@
     pat = '';
     formErr = '';
     formOpen = true;
+    accountsDialogOpen = true;
     queueMicrotask(() => labelInputEl?.focus());
   }
 
@@ -390,8 +494,6 @@
     fullPatchDiffs = {};
     loadingDiff = true;
     errMsg = '';
-    await tick();
-    diffPanelEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     try {
       const next = await reviewsApi.getPullRequestDiff(pr.accountId, pr.repo, pr.number);
       if (seq !== diffSeq) return;
@@ -480,9 +582,16 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && selectedPR && !removeTarget && !dirtyCheckoutTarget) {
+    if (e.key === 'Escape' && selectedPR && !removeTarget && !dirtyCheckoutTarget && !accountsDialogOpen) {
       closeDiff();
     }
+  }
+
+  function clearFilters() {
+    searchQuery = '';
+    filterAccountId = '';
+    filterCI = 'all';
+    hideDrafts = false;
   }
 
   onMount(() => {
@@ -492,428 +601,518 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<div class="page-head">
-  <div>
-    <h1>Reviews</h1>
-    <p class="page-sub">
-      Read-only GitHub and GitLab (incl. self-hosted) PR/MR inbox using PATs stored in Windows Credential Manager.
-    </p>
-  </div>
-  <div class="actions">
-    <div class="seg" role="group" aria-label="Pull request scope">
-      <button
-        class="btn {scope === 'authored' ? 'btn-primary' : ''}"
-        type="button"
-        aria-pressed={scope === 'authored'}
-        disabled={loadingPRs}
-        onclick={() => {
-          scope = 'authored';
-          void loadPRs();
-        }}
-      >
-        Authored
-      </button>
-      <button
-        class="btn {scope === 'review' ? 'btn-primary' : ''}"
-        type="button"
-        aria-pressed={scope === 'review'}
-        disabled={loadingPRs}
-        onclick={() => {
-          scope = 'review';
-          void loadPRs();
-        }}
-      >
-        Awaiting review
-      </button>
-    </div>
-    <button class="btn" type="button" disabled={loadingAccounts || loadingPRs} onclick={() => refresh(true)}>
-      {loadingAccounts || loadingPRs ? 'Refreshing…' : 'Refresh'}
-    </button>
-  </div>
-</div>
-
-{#if errMsg}
-  <div class="err-box" role="alert">{errMsg}</div>
-{/if}
-
-<div class="split-2">
-  <section class="panel">
-    <div class="panel-head">
-      <span>PAT accounts ({accounts.length})</span>
-      {#if accounts.length > 0}
-        <button
-          class="btn btn-sm"
-          type="button"
-          onclick={() => {
-            if (formOpen && editingAcctId) resetForm();
-            formOpen = !formOpen;
-          }}
-        >
-          {formOpen ? 'Hide form' : '+ Add account'}
-        </button>
-      {:else}
-        <span class="mono muted">Read-only scopes</span>
-      {/if}
-    </div>
-    <div class="panel-body stack">
-      {#if loadingAccounts && accounts.length === 0}
-        <div class="skel row-skel"></div>
-        <div class="skel row-skel"></div>
-      {:else}
-        {#each accounts as a (a.id)}
-          <div class="acct-row">
-            <div class="row-text">
-              <strong>{a.label}</strong>
-              <div class="mono muted row-sub">{a.provider} ({a.baseUrl})</div>
-            </div>
-            <div class="row-btns">
-              <button class="btn btn-sm" type="button" onclick={() => startEditAccount(a)}>Edit / PAT</button>
-              <button class="btn btn-sm btn-danger" type="button" onclick={() => (removeTarget = a)}>Remove</button>
-            </div>
-          </div>
-        {/each}
-      {/if}
-
-      {#if formOpen || accounts.length === 0}
-        <form
-          class="stack form-box"
-          class:has-divider={accounts.length > 0}
-          onsubmit={(e) => {
-            e.preventDefault();
-            void saveAccount();
-          }}
-        >
-          <div class="form-title">
-            <span>{editingAcctId ? 'Edit account / rotate PAT' : 'Connect PAT account'}</span>
-            {#if editingAcctId}
-              <button class="btn btn-sm" type="button" onclick={resetForm}>Cancel edit</button>
-            {/if}
-          </div>
-          <label class="field">
-            <span>Provider</span>
-            <select
-              bind:value={provider}
-              onchange={() => {
-                if (!editingAcctId) {
-                  baseUrl = provider === 'gitlab' ? 'https://gitlab.com' : 'https://api.github.com';
-                }
-              }}
-            >
-              {#each providers as p (p)}
-                <option value={p}>{p === 'github' ? 'GitHub' : p === 'gitlab' ? 'GitLab (or self-hosted)' : p}</option>
-              {/each}
-            </select>
-          </label>
-          <label class="field">
-            <span>Account label</span>
-            <input bind:this={labelInputEl} placeholder="Work GitLab" bind:value={label} />
-          </label>
-          <label class="field">
-            <span>Base URL</span>
-            <input placeholder="https://api.github.com" bind:value={baseUrl} />
-          </label>
-          <label class="field">
-            <span>Personal access token (read-only)</span>
-            <div style="display:flex;gap:6px;">
-              <input
-                style="flex:1;"
-                type={showPAT ? 'text' : 'password'}
-                autocomplete="new-password"
-                placeholder={editingAcctId
-                  ? 'Leave blank to keep current PAT'
-                  : provider === 'gitlab'
-                    ? 'read_api'
-                    : 'Pull requests: read'}
-                bind:value={pat}
-              />
-              <button class="btn btn-sm" type="button" onclick={() => (showPAT = !showPAT)}>
-                {showPAT ? 'Hide' : 'Show'}
-              </button>
-            </div>
-            <span class="muted hint">
-              Required scope: {provider === 'gitlab' ? 'read_api' : 'Pull requests: read'} (stored in Credential Manager).
-            </span>
-          </label>
-          {#if formErr}<div class="err-inline" role="alert">{formErr}</div>{/if}
-          <button class="btn btn-primary" type="submit">
-            {editingAcctId ? 'Save account' : 'Add PAT account'}
-          </button>
-        </form>
-      {/if}
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <span>
-        Open PRs / MRs ({filteredPRs.length}{prs.length !== filteredPRs.length ? ` / ${prs.length}` : ''}) · p.{prPage}
-      </span>
-      <div class="actions">
-        <button
-          class="btn btn-sm"
-          type="button"
-          disabled={loadingPRs || prPage <= 1}
-          onclick={() => void loadPRs(prPage - 1)}
-        >
-          Prev
-        </button>
-        <button
-          class="btn btn-sm"
-          type="button"
-          disabled={loadingPRs || prs.length === 0}
-          onclick={() => void loadPRs(prPage + 1)}
-        >
-          Next
-        </button>
-        <span class="mono muted">ETag cached</span>
-      </div>
-    </div>
-    <div class="panel-body stack">
-      {#if prs.length > 0}
-        <div class="filter-bar">
+{#snippet prListPane()}
+  <section class="wb-pane flex-1" aria-label="Pull requests inbox">
+    {#if prs.length > 0 || prPage > 1}
+      <div class="filter-bar">
+        <div class="search-wrap flex-1">
+          <span class="search-icon" aria-hidden="true">
+            <Icon name="search" size={13} />
+          </span>
           <input
-            class="filter-in"
+            class="ui-input search-in w-full"
             type="text"
             aria-label="Search pull requests"
             placeholder="Search title, repo, author, branch…"
             bind:value={searchQuery}
           />
-          {#if accounts.length > 1}
-            <select aria-label="Filter by account" bind:value={filterAccountId}>
-              <option value="">All accounts</option>
-              {#each accounts as a (a.id)}
-                <option value={a.id}>{a.label}</option>
-              {/each}
-            </select>
-          {/if}
-          <select aria-label="Filter by CI status" bind:value={filterCI}>
-            <option value="all">All CI</option>
-            <option value="success">Success</option>
-            <option value="pending">Pending</option>
-            <option value="failed">Failed</option>
-          </select>
-          <select aria-label="Sort pull requests" bind:value={sortBy}>
-            <option value="updated">Sort: Updated</option>
-            <option value="title">Sort: Title</option>
-          </select>
-          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.8571rem;">
-            <input type="checkbox" bind:checked={hideDrafts} />
-            <span>Hide drafts</span>
-          </label>
         </div>
-      {/if}
-
-      {#if loadingPRs && prs.length === 0}
-        <div class="skel pr-skel"></div>
-        <div class="skel pr-skel"></div>
-        <div class="skel pr-skel"></div>
-      {:else if prs.length === 0}
-        <div class="empty-state">
-          <p>
-            {accounts.length === 0
-              ? 'Connect a read-only GitHub or GitLab PAT to load open pull/merge requests.'
-              : 'No open pull/merge requests found for this scope.'}
-          </p>
-          {#if accounts.length === 0}
-            <button
-              class="btn btn-sm"
-              type="button"
-              onclick={() => {
-                formOpen = true;
-                queueMicrotask(() => labelInputEl?.focus());
-              }}
-            >
-              Add PAT account
-            </button>
-          {:else}
-            <button class="btn btn-sm" type="button" disabled={loadingPRs} onclick={() => refresh(true)}>
-              Refresh
-            </button>
-          {/if}
-        </div>
-      {:else if filteredPRs.length === 0}
-        <div class="empty-state">
-          <p>No pull/merge requests match your current filters.</p>
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => {
-              searchQuery = '';
-              filterAccountId = '';
-              filterCI = 'all';
-              hideDrafts = false;
-            }}
+        {#if accounts.length > 1}
+          <UiSelect
+            compact
+            ariaLabel="Filter by account"
+            items={accountSelectItems}
+            value={filterAccountId || ALL_ACCOUNTS}
+            onValueChange={(v) => (filterAccountId = v === ALL_ACCOUNTS ? '' : v)}
+          />
+        {/if}
+        <UiSelect
+          compact
+          ariaLabel="Filter by CI status"
+          items={ciSelectItems}
+          value={filterCI}
+          onValueChange={(v) => (filterCI = v as typeof filterCI)}
+        />
+        <UiSelect
+          compact
+          ariaLabel="Sort pull requests"
+          items={sortSelectItems}
+          value={sortBy}
+          onValueChange={(v) => (sortBy = v as typeof sortBy)}
+        />
+        <label class="draft-toggle">
+          <input type="checkbox" bind:checked={hideDrafts} />
+          <span>Hide drafts</span>
+        </label>
+        <div class="pager row-gap-sm">
+          <UiButton
+            size="sm"
+            variant="ghost"
+            disabled={loadingPRs || prPage <= 1}
+            onclick={() => void loadPRs(prPage - 1)}
           >
-            Clear filters
-          </button>
+            Prev
+          </UiButton>
+          <span class="pager-label">p.{prPage}</span>
+          <UiButton
+            size="sm"
+            variant="ghost"
+            disabled={loadingPRs || prs.length === 0}
+            onclick={() => void loadPRs(prPage + 1)}
+          >
+            Next
+          </UiButton>
         </div>
+      </div>
+    {/if}
+
+    <div class="wb-sidebar-list">
+      {#if loadingPRs && prs.length === 0}
+        <div class="skel-wrap">
+          <div class="skel pr-skel"></div>
+          <div class="skel pr-skel"></div>
+          <div class="skel pr-skel"></div>
+        </div>
+      {:else if prs.length === 0}
+        <UiEmptyState
+          centered
+          icon="reviews"
+          title={accounts.length === 0 ? 'No accounts connected' : 'No open pull requests'}
+          description={accounts.length === 0
+            ? 'Connect a GitHub or GitLab personal access token to load open pull and merge requests.'
+            : 'Nothing open for this scope right now.'}
+        >
+          {#snippet action()}
+            {#if accounts.length === 0}
+              <UiButton variant="primary" size="sm" icon="key" onclick={openAccountsDialog}>Add account</UiButton>
+            {:else}
+              <UiButton size="sm" icon="refresh" disabled={loadingPRs} onclick={() => void refresh(true)}>
+                Refresh
+              </UiButton>
+            {/if}
+          {/snippet}
+        </UiEmptyState>
+      {:else if filteredPRs.length === 0}
+        <UiEmptyState
+          centered
+          icon="filter"
+          title="No matching pull requests"
+          description="Adjust or clear your active filters."
+        >
+          {#snippet action()}
+            <UiButton size="sm" onclick={clearFilters}>Clear filters</UiButton>
+          {/snippet}
+        </UiEmptyState>
       {:else}
         {#each filteredPRs as pr (pr.id)}
           {@const matchedSite = matchedSiteByPR.get(pr.id) ?? null}
-          <div class="pr-row" class:sel={selectedPR?.id === pr.id}>
-            <div class="row-text">
-              <div class="pr-title-row">
-                <strong>{pr.title}</strong>
-                {#if pr.draft}<span class="badge warn">DRAFT</span>{/if}
-                <span class="badge off">{pr.provider}</span>
+          {@const menuItems = prMenuItems(pr)}
+          <div class="list-row pr-row" class:sel-row={selectedPR?.id === pr.id}>
+            <div class="list-row-main">
+              <div class="pr-title-line">
+                <span class="pr-title truncate">{pr.title}</span>
+                {#if pr.draft}
+                  <span class="pr-flag">Draft</span>
+                {/if}
                 {#if matchedSite}
-                  <span class="badge {matchedSite.git.dirty > 0 ? 'warn' : 'ok'}" title={matchedSite.path}>
-                    {matchedSite.domain}{matchedSite.git.dirty > 0 ? ` (${matchedSite.git.dirty} dirty)` : ''}
+                  <span
+                    class="site-match"
+                    title={matchedSite.git.dirty > 0
+                      ? `${matchedSite.path} (${matchedSite.git.dirty} dirty)`
+                      : matchedSite.path}
+                  >
+                    <UiStatusDot tone={matchedSite.git.dirty > 0 ? 'warn' : 'ok'} label={matchedSite.domain} mono />
                   </span>
                 {/if}
               </div>
-              <div class="mono muted row-sub">
-                {pr.repo} #{pr.number} · {pr.author}
+              <div class="list-row-sub pr-meta">
+                <span class="mono">{pr.repo}#{pr.number}</span>
+                <span class="meta-dot">·</span>
+                <span>{pr.author}</span>
                 {#if pr.headBranch}
-                  · {pr.headBranch}{pr.baseBranch ? ` → ${pr.baseBranch}` : ''}
+                  <span class="meta-dot">·</span>
+                  <span class="mono truncate">{pr.headBranch}{pr.baseBranch ? ` → ${pr.baseBranch}` : ''}</span>
                 {/if}
                 {#if pr.updatedAt}
-                  · {formatRelativeTime(pr.updatedAt)}
+                  <span class="meta-dot">·</span>
+                  <span>{formatRelativeTime(pr.updatedAt)}</span>
                 {/if}
               </div>
             </div>
-            <div class="actions">
-              <span class="badge {ciBadgeTone(pr.ciStatus)}">{pr.ciStatus || 'unknown'}</span>
-              {#if pr.webUrl}
-                <button class="btn btn-sm" type="button" onclick={() => void safeCopy(pr.webUrl, 'Copied PR URL')}>
-                  Copy URL
-                </button>
-                <button class="btn btn-sm" type="button" onclick={() => openInBrowser(pr)}>Open</button>
-              {/if}
-              {#if pr.headBranch}
-                <button class="btn btn-sm" type="button" onclick={() => void safeCopy(pr.headBranch, 'Copied branch')}>
-                  Copy branch
-                </button>
-              {/if}
-              <button class="btn btn-sm" type="button" onclick={() => viewDiff(pr)}>Diff</button>
-              {#if pr.headBranch}
-                <button
-                  class="btn btn-sm"
-                  type="button"
-                  disabled={!matchedSite || checkingOutId === pr.id}
-                  title={matchedSite
-                    ? `Checkout ${pr.headBranch} in ${matchedSite.domain}`
-                    : `No local site matches ${pr.repo}`}
-                  onclick={() => requestCheckout(pr)}
-                >
-                  {checkingOutId === pr.id ? 'Checking out…' : 'Checkout'}
-                </button>
-              {/if}
+            <div class="pr-actions">
+              <UiStatusDot tone={ciDotTone(pr.ciStatus)} label={pr.ciStatus || 'unknown'} />
+              <div class="row-hover-actions">
+                {#if pr.webUrl}
+                  <UiButton
+                    variant="icon"
+                    size="sm"
+                    icon="external"
+                    ariaLabel="Open {pr.repo}#{pr.number} in browser"
+                    title="Open in browser"
+                    onclick={() => void openInBrowser(pr)}
+                  />
+                {/if}
+                {#if pr.headBranch}
+                  <UiButton
+                    size="sm"
+                    variant="ghost"
+                    icon="git-branch"
+                    disabled={!matchedSite || checkingOutId === pr.id}
+                    title={matchedSite
+                      ? `Checkout ${pr.headBranch} in ${matchedSite.domain}`
+                      : `No local site matches ${pr.repo}`}
+                    onclick={() => requestCheckout(pr)}
+                  >
+                    {checkingOutId === pr.id ? 'Checking out…' : 'Checkout'}
+                  </UiButton>
+                {/if}
+                {#if menuItems.length > 0}
+                  <UiDropdownMenu
+                    align="end"
+                    triggerClass="btn-icon sm"
+                    triggerIcon="more-horizontal"
+                    triggerIconSize={14}
+                    ariaLabel="More actions for {pr.repo}#{pr.number}"
+                    items={menuItems}
+                  />
+                {/if}
+              </div>
+              <UiButton size="sm" onclick={() => void viewDiff(pr)}>Diff</UiButton>
             </div>
           </div>
         {/each}
       {/if}
     </div>
   </section>
-</div>
+{/snippet}
 
-{#if selectedPR}
-  <section class="panel" bind:this={diffPanelEl} aria-label="Pull request diff">
-    <div class="panel-head diff-head">
-      <span style="min-width:0;overflow-wrap:anywhere;">
-        Diff — {selectedPR.repo} #{selectedPR.number} ({indexedFilteredDiffs.length}{indexedFilteredDiffs.length !==
-        diffs.length
-          ? ` / ${diffs.length}`
-          : ''} files)
-      </span>
-      <div class="actions">
-        {#if diffs.length > 0}
-          <input
-            class="diff-filter"
-            type="text"
-            aria-label="Filter diff files"
-            placeholder="Filter files…"
-            bind:value={diffFilter}
-          />
-          <button class="btn btn-sm" type="button" onclick={() => setAllDiffs(true)}>Expand all</button>
-          <button class="btn btn-sm" type="button" onclick={() => setAllDiffs(false)}>Collapse all</button>
-        {/if}
-        <button class="btn btn-sm" type="button" onclick={closeDiff}>Close</button>
-      </div>
-    </div>
-    <div class="diff-list">
-      {#if loadingDiff}
-        <div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
-          <div class="skel row-skel"></div>
-          <div class="skel row-skel"></div>
+{#snippet diffPane()}
+  {#if selectedPR}
+    <section class="wb-pane flex-1" aria-label="Pull request diff">
+      <div class="wb-pane-head diff-head">
+        <div class="row-gap min-w-0">
+          <span>Diff</span>
+          <span class="mono truncate diff-repo">{selectedPR.repo}#{selectedPR.number}</span>
+          <span class="diff-count">
+            {indexedFilteredDiffs.length}{indexedFilteredDiffs.length !== diffs.length ? ` / ${diffs.length}` : ''} files
+          </span>
         </div>
-      {:else if diffs.length === 0}
-        <div class="muted" style="padding:12px 14px;">No file diffs returned.</div>
-      {:else if indexedFilteredDiffs.length === 0}
-        <div class="muted" style="padding:12px 14px;">No files match "{diffFilter}".</div>
-      {:else}
-        {#each indexedFilteredDiffs as { df, key, counts } (key)}
-          {@const isExpanded = Boolean(expandedDiffs[key])}
-          {@const patchText = df.patch || ''}
-          {@const showFull = Boolean(fullPatchDiffs[key])}
-          {@const isTrunc = patchText.length > PATCH_PREVIEW_LIMIT && !showFull}
-          <div class="diff-file">
-            <div class="file-head">
-              <button
-                class="mono file-name"
-                type="button"
-                aria-expanded={isExpanded}
-                onclick={() => {
-                  expandedDiffs = { ...expandedDiffs, [key]: !isExpanded };
-                }}
-              >
-                <span class="file-path" title={df.path}>{df.path}</span>
-                <span class="file-counts">
-                  <span class="add-cnt">+{counts.adds}</span>
-                  <span class="del-cnt">-{counts.dels}</span>
-                  <span class="muted">{isExpanded ? 'Hide' : 'Show'}</span>
-                </span>
-              </button>
-              <div class="file-actions">
-                <button class="btn btn-sm" type="button" onclick={() => safeCopy(df.path, 'Copied file path')}>
-                  Copy path
+        <div class="row-gap-sm">
+          {#if diffs.length > 0}
+            <input
+              class="ui-input diff-filter"
+              type="text"
+              aria-label="Filter diff files"
+              placeholder="Filter files…"
+              bind:value={diffFilter}
+            />
+            <UiButton size="sm" variant="ghost" onclick={() => setAllDiffs(true)}>Expand all</UiButton>
+            <UiButton size="sm" variant="ghost" onclick={() => setAllDiffs(false)}>Collapse all</UiButton>
+          {/if}
+          <UiButton
+            variant="icon"
+            size="sm"
+            icon="close"
+            ariaLabel="Close diff"
+            title="Close (Esc)"
+            onclick={closeDiff}
+          />
+        </div>
+      </div>
+      <div class="diff-list">
+        {#if loadingDiff}
+          <div class="skel-wrap">
+            <div class="skel row-skel"></div>
+            <div class="skel row-skel"></div>
+          </div>
+        {:else if diffs.length === 0}
+          <div class="diff-note">No file diffs returned.</div>
+        {:else if indexedFilteredDiffs.length === 0}
+          <div class="diff-note">No files match "{diffFilter}".</div>
+        {:else}
+          {#each indexedFilteredDiffs as { df, key, counts } (key)}
+            {@const isExpanded = Boolean(expandedDiffs[key])}
+            {@const patchText = df.patch || ''}
+            {@const showFull = Boolean(fullPatchDiffs[key])}
+            {@const isTrunc = patchText.length > PATCH_PREVIEW_LIMIT && !showFull}
+            <div class="diff-file">
+              <div class="file-head">
+                <button
+                  class="file-name"
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onclick={() => {
+                    expandedDiffs = { ...expandedDiffs, [key]: !isExpanded };
+                  }}
+                >
+                  <span class="mono file-path" title={df.path}>{df.path}</span>
+                  <span class="file-counts mono">
+                    <span class="add-cnt">+{counts.adds}</span>
+                    <span class="del-cnt">-{counts.dels}</span>
+                    <span class="muted toggle-word">{isExpanded ? 'Hide' : 'Show'}</span>
+                  </span>
                 </button>
-                {#if patchText}
-                  <button class="btn btn-sm" type="button" onclick={() => safeCopy(patchText, 'Copied file patch')}>
-                    Copy patch
-                  </button>
-                {/if}
-              </div>
-            </div>
-            {#if isExpanded}
-              {#if !patchText}
-                <div class="muted" style="padding:12px 14px;background:var(--bg-deep);font-size:0.8571rem;">
-                  (binary or empty diff)
-                </div>
-              {:else}
-                <div class="patch" role="region" aria-label={`Patch for ${df.path}`}>
-                  {#each getPatchLines(df, showFull) as { line, kind }, lIdx (lIdx)}
-                    <div class="diff-line {kind}">{line || ' '}</div>
-                  {/each}
-                  {#if isTrunc}
-                    <div class="diff-line hunk">
-                      … (truncated at 32 KiB of {patchText.length} chars)
-                    </div>
+                <div class="row-gap-sm file-actions">
+                  <UiButton
+                    variant="icon"
+                    size="sm"
+                    icon="copy"
+                    ariaLabel="Copy file path"
+                    title="Copy path"
+                    onclick={() => void safeCopy(df.path, 'Copied file path')}
+                  />
+                  {#if patchText}
+                    <UiButton size="sm" variant="ghost" onclick={() => void safeCopy(patchText, 'Copied file patch')}>
+                      Copy patch
+                    </UiButton>
                   {/if}
                 </div>
-                {#if patchText.length > PATCH_PREVIEW_LIMIT}
-                  <div class="patch-actions">
-                    <button
-                      class="btn btn-sm"
-                      type="button"
-                      onclick={() => {
-                        fullPatchDiffs = { ...fullPatchDiffs, [key]: !fullPatchDiffs[key] };
-                      }}
-                    >
-                      {fullPatchDiffs[key]
-                        ? 'Show 32 KiB preview'
-                        : `Show full patch (${Math.ceil(patchText.length / 1024)} KiB)`}
-                    </button>
+              </div>
+              {#if isExpanded}
+                {#if !patchText}
+                  <div class="diff-binary">(binary or empty diff)</div>
+                {:else}
+                  <div class="patch" role="region" aria-label={`Patch for ${df.path}`}>
+                    {#each getPatchLines(df, showFull) as { line, kind }, lIdx (lIdx)}
+                      <div class="diff-line {kind}">{line || ' '}</div>
+                    {/each}
+                    {#if isTrunc}
+                      <div class="diff-line hunk">
+                        … (truncated at 32 KiB of {patchText.length} chars)
+                      </div>
+                    {/if}
                   </div>
+                  {#if patchText.length > PATCH_PREVIEW_LIMIT}
+                    <div class="patch-actions">
+                      <UiButton
+                        size="sm"
+                        onclick={() => {
+                          fullPatchDiffs = { ...fullPatchDiffs, [key]: !fullPatchDiffs[key] };
+                        }}
+                      >
+                        {fullPatchDiffs[key]
+                          ? 'Show 32 KiB preview'
+                          : `Show full patch (${Math.ceil(patchText.length / 1024)} KiB)`}
+                      </UiButton>
+                    </div>
+                  {/if}
                 {/if}
               {/if}
-            {/if}
-          </div>
-        {/each}
+            </div>
+          {/each}
+        {/if}
+      </div>
+    </section>
+  {/if}
+{/snippet}
+
+<div class="workbench">
+  <UiToolbar title="Reviews">
+    {#snippet meta()}
+      {#if accounts.length > 0}
+        <span>{filteredPRs.length}{prs.length !== filteredPRs.length ? ` / ${prs.length}` : ''} open</span>
+      {:else}
+        <span>No accounts</span>
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="Pull request scope"
+        items={scopeTabItems}
+        value={scope}
+        onValueChange={(next) => {
+          scope = next as 'authored' | 'review';
+          void loadPRs();
+        }}
+      />
+      <UiButton size="sm" icon="key" onclick={openAccountsDialog}>
+        Accounts{accounts.length > 0 ? ` (${accounts.length})` : ''}
+      </UiButton>
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="refresh"
+        loading={loadingAccounts || loadingPRs}
+        disabled={loadingAccounts || loadingPRs}
+        ariaLabel="Refresh pull requests"
+        title="Refresh"
+        onclick={() => void refresh(true)}
+      />
+      <UiDropdownMenu
+        align="end"
+        triggerClass="btn-icon sm"
+        triggerIcon="more-horizontal"
+        triggerIconSize={14}
+        ariaLabel="More reviews actions"
+        items={toolbarMenuItems}
+      />
+    {/snippet}
+  </UiToolbar>
+
+  {#if errMsg}
+    <div class="inline-banner err" role="alert">
+      <span class="truncate">{errMsg}</span>
+      <UiButton size="sm" variant="ghost" onclick={() => (errMsg = '')}>Dismiss</UiButton>
+    </div>
+  {/if}
+
+  <div class="wb-body">
+    {#if selectedPR}
+      <UiSplitPane
+        direction="vertical"
+        storageKey="reviews-diff-split"
+        defaultSize={280}
+        minFirst={140}
+        minSecond={180}
+        ariaLabel="Resize pull requests and diff"
+        first={prListPane}
+        second={diffPane}
+      />
+    {:else}
+      {@render prListPane()}
+    {/if}
+  </div>
+</div>
+
+<UiDialog
+  open={accountsDialogOpen}
+  onClose={() => {
+    accountsDialogOpen = false;
+    formErr = '';
+  }}
+  title="Accounts"
+  description="GitHub and GitLab personal access tokens stored in Windows Credential Manager."
+  width="560px"
+>
+  <div class="stack">
+    <div class="row-between">
+      <span class="acct-count">{accounts.length} connected</span>
+      {#if accounts.length > 0}
+        <UiButton
+          size="sm"
+          icon={formOpen ? 'close' : 'plus'}
+          onclick={() => {
+            if (formOpen && editingAcctId) resetForm();
+            formOpen = !formOpen;
+          }}
+        >
+          {formOpen ? 'Hide form' : 'Add account'}
+        </UiButton>
       {/if}
     </div>
-  </section>
-{/if}
+
+    {#if loadingAccounts && accounts.length === 0}
+      <div class="stack-sm">
+        <div class="skel row-skel"></div>
+        <div class="skel row-skel"></div>
+      </div>
+    {:else if accounts.length > 0}
+      <div class="acct-list">
+        {#each accounts as a (a.id)}
+          <div class="list-row">
+            <div class="list-row-main">
+              <span class="list-row-title">{a.label}</span>
+              <span class="list-row-sub mono">{a.provider} · {a.baseUrl}</span>
+            </div>
+            <div class="row-gap-sm">
+              <UiButton size="sm" variant="ghost" onclick={() => startEditAccount(a)}>Edit</UiButton>
+              <UiDropdownMenu
+                align="end"
+                triggerClass="btn-icon sm"
+                triggerIcon="more-horizontal"
+                triggerIconSize={14}
+                ariaLabel="Actions for {a.label}"
+                items={accountMenuItems(a)}
+              />
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if formOpen || accounts.length === 0}
+      <form
+        class="stack"
+        class:form-divider={accounts.length > 0}
+        onsubmit={(e) => {
+          e.preventDefault();
+          void saveAccount();
+        }}
+      >
+        <div class="row-between">
+          <span class="form-title">{editingAcctId ? 'Edit account / rotate PAT' : 'Connect PAT account'}</span>
+          {#if editingAcctId}
+            <UiButton size="sm" variant="ghost" onclick={resetForm}>Cancel edit</UiButton>
+          {/if}
+        </div>
+        <div class="form-grid-2">
+          <UiFormField label="Provider">
+            <UiSelect
+              fullWidth
+              ariaLabel="Git provider"
+              items={providerSelectItems}
+              value={provider}
+              onValueChange={(next) => {
+                provider = next;
+                if (!editingAcctId) {
+                  baseUrl = provider === 'gitlab' ? 'https://gitlab.com' : 'https://api.github.com';
+                }
+              }}
+            />
+          </UiFormField>
+          <UiFormField label="Account label" forId="reviews-acct-label">
+            <input
+              id="reviews-acct-label"
+              class="ui-input w-full"
+              bind:this={labelInputEl}
+              placeholder="Work GitLab"
+              bind:value={label}
+            />
+          </UiFormField>
+        </div>
+        <UiFormField label="Base URL" forId="reviews-acct-url">
+          <input
+            id="reviews-acct-url"
+            class="ui-input mono w-full"
+            placeholder="https://api.github.com"
+            bind:value={baseUrl}
+          />
+        </UiFormField>
+        <UiFormField
+          label="Personal access token"
+          forId="reviews-acct-pat"
+          hint={`Required scope: ${provider === 'gitlab' ? 'read_api' : 'Pull requests: read'}.`}
+          error={formErr || undefined}
+        >
+          <div class="row-gap-sm">
+            <input
+              id="reviews-acct-pat"
+              class="ui-input mono flex-1"
+              type={showPAT ? 'text' : 'password'}
+              autocomplete="new-password"
+              placeholder={editingAcctId
+                ? 'Leave blank to keep current PAT'
+                : provider === 'gitlab'
+                  ? 'read_api'
+                  : 'Pull requests: read'}
+              bind:value={pat}
+            />
+            <UiButton size="sm" onclick={() => (showPAT = !showPAT)}>
+              {showPAT ? 'Hide' : 'Show'}
+            </UiButton>
+          </div>
+        </UiFormField>
+        <div class="form-actions">
+          <UiButton type="submit" variant="primary">
+            {editingAcctId ? 'Save account' : 'Add account'}
+          </UiButton>
+        </div>
+      </form>
+    {/if}
+  </div>
+</UiDialog>
 
 <ConfirmModal
   open={removeTarget !== null}
@@ -940,121 +1139,159 @@
 />
 
 <style>
-  .split-2 {
-    display: grid;
-    grid-template-columns: 330px minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    flex: none;
   }
-  .seg {
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 180px;
+  }
+  .search-icon {
+    position: absolute;
+    left: 9px;
+    color: var(--muted);
     display: inline-flex;
-    gap: 6px;
+    pointer-events: none;
   }
-  .stack {
+  .search-in {
+    height: var(--input-h-sm);
+    padding-left: 28px;
+    font-size: 0.8571rem;
+  }
+  .draft-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.8571rem;
+    color: var(--text-2);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .pager {
+    margin-left: auto;
+  }
+  .pager-label {
+    font-size: 0.8571rem;
+    color: var(--muted);
+    min-width: 24px;
+    text-align: center;
+  }
+  .pr-row {
+    padding: var(--list-row-pad);
+    gap: 12px;
+  }
+  .pr-title-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .pr-title {
+    font-weight: 600;
+    color: var(--text);
+    min-width: 0;
+  }
+  .pr-flag {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    color: var(--muted);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xs);
+    padding: 0 5px;
+    flex: none;
+  }
+  .site-match {
+    display: inline-flex;
+    flex: none;
+  }
+  .pr-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .meta-dot {
+    color: var(--border-strong);
+    flex: none;
+  }
+  .pr-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+  }
+  .skel-wrap {
     display: flex;
     flex-direction: column;
-    gap: var(--control-gap);
-    padding: var(--panel-pad);
+    gap: 8px;
+    padding: 12px 14px;
   }
-  .form-box.has-divider {
-    padding-top: 10px;
+  .row-skel {
+    height: 40px;
+    width: 100%;
+  }
+  .pr-skel {
+    height: 52px;
+    width: 100%;
+  }
+  .acct-count {
+    font-size: 0.8571rem;
+    color: var(--muted);
+  }
+  .acct-list {
+    border-top: 1px solid var(--border);
+  }
+  .form-divider {
+    padding-top: 12px;
     border-top: 1px solid var(--border);
   }
   .form-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
     font-size: 0.8571rem;
     font-weight: 600;
     color: var(--text-2);
   }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 0.8571rem;
+  .diff-head {
+    flex-wrap: nowrap;
+  }
+  .diff-repo {
     color: var(--text-2);
+    font-weight: 500;
   }
-  .hint {
-    font-size: 0.7857rem;
-  }
-  input,
-  select {
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.9286rem;
-  }
-  .filter-bar {
-    display: flex;
-    gap: var(--control-gap);
-    flex-wrap: wrap;
-  }
-  .filter-in {
-    flex: 1;
-    min-width: 180px;
-    padding: 6px 10px;
+  .diff-count {
     font-size: 0.8571rem;
+    font-weight: 400;
+    color: var(--muted);
+    flex: none;
   }
   .diff-filter {
-    padding: 4px 8px;
-    font-size: 0.8571rem;
+    height: var(--input-h-sm);
     width: 160px;
-  }
-  .row-skel {
-    height: 44px;
-    width: 100%;
-  }
-  .pr-skel {
-    height: 60px;
-    width: 100%;
-  }
-  .acct-row,
-  .pr-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: var(--list-row-pad);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    background: var(--bg-ctx);
-    min-width: 0;
-  }
-  .pr-row.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg);
-  }
-  .row-text {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .row-sub {
     font-size: 0.8571rem;
-    overflow-wrap: anywhere;
-  }
-  .row-btns {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .pr-title-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .diff-head {
-    flex-wrap: wrap;
   }
   .diff-list {
-    max-height: 420px;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+  }
+  .diff-note {
+    padding: 16px 14px;
+    font-size: 0.8571rem;
+    color: var(--muted);
+  }
+  .diff-binary {
+    padding: 12px 14px;
+    background: var(--bg-deep);
+    font-size: 0.8571rem;
+    color: var(--muted);
   }
   .diff-file {
     border-bottom: 1px solid var(--border);
@@ -1066,7 +1303,6 @@
     background: var(--bg-ctx);
     border-bottom: 1px solid var(--border);
     padding-right: 10px;
-    flex-wrap: wrap;
   }
   .file-name {
     flex: 1;
@@ -1075,11 +1311,9 @@
     justify-content: space-between;
     align-items: center;
     gap: 10px;
-    padding: 8px 14px;
-    border: none;
+    padding: 7px 14px;
     font-weight: 600;
     text-align: left;
-    cursor: pointer;
     color: var(--text);
   }
   .file-path {
@@ -1097,6 +1331,10 @@
     flex: none;
     white-space: nowrap;
   }
+  .toggle-word {
+    font-family: var(--font-ui);
+    font-weight: 400;
+  }
   .add-cnt {
     color: var(--teal);
   }
@@ -1104,8 +1342,6 @@
     color: var(--red);
   }
   .file-actions {
-    display: flex;
-    gap: 6px;
     flex: none;
   }
   .patch {
@@ -1141,23 +1377,5 @@
     padding: 8px 14px;
     background: var(--bg-ctx);
     border-top: 1px solid var(--border);
-  }
-  .err-inline {
-    font-size: 0.8571rem;
-    color: var(--red);
-    overflow-wrap: anywhere;
-  }
-  .err-box {
-    padding: 10px 14px;
-    border-radius: 5px;
-    background: var(--red-bg);
-    color: var(--red);
-    border: 1px solid var(--red-border);
-    overflow-wrap: anywhere;
-  }
-  @media (max-width: 1080px) {
-    .split-2 {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

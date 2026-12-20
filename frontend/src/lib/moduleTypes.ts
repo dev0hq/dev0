@@ -47,6 +47,7 @@ export interface ModalSpec {
 export interface QuickActionSpec {
   id: string;
   label: string;
+  icon?: string;
   order?: number;
   onClick: (ctx: ShellContext) => void;
 }
