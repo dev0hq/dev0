@@ -102,12 +102,23 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 	// Remove stale generated configs whose domains disappeared.
 	var customTpl *template.Template
 	customTplPath := filepath.Join(nginxDir, "vhost.tmpl")
-	if rawTpl, terr := fsutil.ReadFileCapped(customTplPath, 64<<10); terr == nil && len(rawTpl) > 0 {
-		parsed, perr := template.New("custom-vhost").Parse(string(rawTpl))
-		if perr != nil {
-			return VhostSyncResult{}, fmt.Errorf("parse custom nginx template %s: %w", customTplPath, perr)
+	if tplInfo, lerr := os.Lstat(customTplPath); lerr == nil {
+		if tplInfo.Mode()&os.ModeSymlink != 0 || !tplInfo.Mode().IsRegular() {
+			return VhostSyncResult{}, fmt.Errorf("custom nginx template %s must be a regular non-symlink file", customTplPath)
 		}
-		customTpl = parsed
+		rawTpl, terr := fsutil.ReadFileCapped(customTplPath, 64<<10)
+		if terr != nil {
+			return VhostSyncResult{}, fmt.Errorf("read custom nginx template %s: %w", customTplPath, terr)
+		}
+		if len(rawTpl) > 0 {
+			parsed, perr := template.New("custom-vhost").Parse(string(rawTpl))
+			if perr != nil {
+				return VhostSyncResult{}, fmt.Errorf("parse custom nginx template %s: %w", customTplPath, perr)
+			}
+			customTpl = parsed
+		}
+	} else if !os.IsNotExist(lerr) {
+		return VhostSyncResult{}, fmt.Errorf("stat custom nginx template %s: %w", customTplPath, lerr)
 	}
 	keep := make(map[string]bool, len(sites))
 	for _, s := range sites {

@@ -580,7 +580,16 @@ func (api *SSHAPI) SFTPDownloadFile(hostID, remotePath, localPath string) error 
 	if strings.TrimSpace(localPath) == "" || isUNCOrDevicePath(localPath) {
 		return fmt.Errorf("invalid download destination path")
 	}
-	return wrapTOFU(mgr.SFTPDownloadToLocalFile(hostID, remotePath, filepath.Clean(localPath)))
+	cleanLocal := filepath.Clean(localPath)
+	if err := rejectSymlink(filepath.Dir(cleanLocal)); err != nil {
+		return err
+	}
+	if _, lerr := os.Lstat(cleanLocal); lerr == nil {
+		if err := rejectSymlink(cleanLocal); err != nil {
+			return err
+		}
+	}
+	return wrapTOFU(mgr.SFTPDownloadToLocalFile(hostID, remotePath, cleanLocal))
 }
 
 func (api *SSHAPI) ListSnippets() ([]store.Snippet, error) {

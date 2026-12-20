@@ -166,6 +166,10 @@ func TestToCurlIncludesAuthAndBody(t *testing.T) {
 			t.Fatalf("expected %q in curl output %q", sub, curl)
 		}
 	}
+	injected := ToCurl(Request{Method: "GET;id", URL: "https://api.example.test"})
+	if !containsStr(injected, `'-X' 'GET;ID'`) && !containsStr(injected, `-X 'GET;ID'`) {
+		t.Fatalf("expected unsafe method quoted in %q", injected)
+	}
 }
 
 func containsStr(s, sub string) bool {

@@ -168,7 +168,8 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 		}
 		if ch == '\'' {
 			inSingle = true
-			inSingleEscape = false
+			// Fail closed: MySQL treats backslash as an escape inside single-quoted strings by default.
+			inSingleEscape = true
 			continue
 		}
 		if ch == '"' {

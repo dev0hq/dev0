@@ -512,6 +512,23 @@ func ValidateCommand(commandLine string, readOnly, safeMode bool) error {
 	if readOnly && !readOnlyAllowedCommands[op] {
 		return fmt.Errorf("blocked by read-only lock: %s is not in the read-only command allowlist", op)
 	}
+	if readOnly && len(parts) > 1 {
+		sub := strings.ToUpper(parts[1])
+		switch op {
+		case "SLOWLOG":
+			if sub != "GET" && sub != "LEN" {
+				return fmt.Errorf("blocked by read-only lock: SLOWLOG %s is not permitted", sub)
+			}
+		case "MEMORY":
+			if sub != "USAGE" && sub != "STATS" && sub != "DOCTOR" && sub != "HELP" {
+				return fmt.Errorf("blocked by read-only lock: MEMORY %s is not permitted", sub)
+			}
+		case "LATENCY":
+			if sub != "LATEST" && sub != "HISTORY" && sub != "GRAPH" && sub != "DOCTOR" && sub != "HELP" {
+				return fmt.Errorf("blocked by read-only lock: LATENCY %s is not permitted", sub)
+			}
+		}
+	}
 	return nil
 }
 

@@ -131,7 +131,18 @@ func ToCurl(req Request) string {
 	if method == "" {
 		method = http.MethodGet
 	}
-	parts := []string{"curl", "-X", method, shellQuote(strings.TrimSpace(req.URL))}
+	safeMethod := true
+	for i := 0; i < len(method); i++ {
+		if method[i] < 'A' || method[i] > 'Z' {
+			safeMethod = false
+			break
+		}
+	}
+	methodArg := method
+	if !safeMethod {
+		methodArg = shellQuote(method)
+	}
+	parts := []string{"curl", "-X", methodArg, shellQuote(strings.TrimSpace(req.URL))}
 	hdrs := make(map[string]string, len(req.Headers)+1)
 	for k, v := range req.Headers {
 		if strings.TrimSpace(k) != "" {
@@ -351,12 +362,19 @@ func (w *WebhookServer) SetMock(mock WebhookMock) {
 	if mock.DelayMs > 10000 {
 		mock.DelayMs = 10000
 	}
+	if mock.Headers != nil {
+		cp := make(map[string]string, len(mock.Headers))
+		for k, v := range mock.Headers {
+			cp[k] = v
+		}
+		mock.Headers = cp
+	}
 	w.mu.Lock()
 	w.mock = mock
 	w.mu.Unlock()
 }
 
-// GetMock returns the active webhook mock configuration (without exposing HMACSecret? Keep editable in local UI).
+// GetMock returns a copy of the active webhook mock configuration.
 func (w *WebhookServer) GetMock() WebhookMock {
 	w.mu.Lock()
 	defer w.mu.Unlock()

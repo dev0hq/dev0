@@ -1,23 +1,45 @@
 package ssh
 
 import (
-	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/store"
 )
+
+func stripSSHComment(line string) string {
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '"':
+			inQuote = !inQuote
+		case '#':
+			if !inQuote {
+				return strings.TrimSpace(line[:i])
+			}
+		}
+	}
+	return strings.TrimSpace(line)
+}
 
 // ParseSSHConfig parses an OpenSSH config file into candidate SSHHost profiles,
 // skipping wildcard Host patterns and Match blocks.
 func ParseSSHConfig(path string) ([]store.SSHHost, error) {
-	f, err := os.Open(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("ssh config %s must be a regular non-symlink file", path)
+	}
+	raw, err := fsutil.ReadFileCapped(path, 256<<10)
+	if err != nil {
+		return nil, err
+	}
 
 	home, _ := os.UserHomeDir()
 	expand := func(p string) string {
@@ -56,14 +78,10 @@ func ParseSSHConfig(path string) ([]store.SSHHost, error) {
 		skip = false
 	}
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+	for _, rawLine := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		line := stripSSHComment(strings.TrimSpace(rawLine))
+		if line == "" {
 			continue
-		}
-		if idx := strings.IndexByte(line, '#'); idx > 0 {
-			line = strings.TrimSpace(line[:idx])
 		}
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
@@ -106,12 +124,8 @@ func ParseSSHConfig(path string) ([]store.SSHHost, error) {
 				current.KeyPath = expand(strings.Trim(val, `"`))
 				current.AuthType = "key"
 			}
-		case "proxyjump":
-			if current != nil && !skip && !strings.EqualFold(val, "none") {
-				current.Folder = "jump:" + val
-			}
 		}
 	}
 	flush()
-	return out, scanner.Err()
+	return out, nil
 }

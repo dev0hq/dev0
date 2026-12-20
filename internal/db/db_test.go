@@ -252,6 +252,13 @@ func TestDBPoolReuseEvictAndConfigChange(t *testing.T) {
 	}
 }
 
+func TestValidateQueryBlocksMySQLBackslashEscapeBypass(t *testing.T) {
+	sql := `SELECT 'x\' /* '; DROP TABLE users; -- */`
+	if err := ValidateQuery(sql, true, true); err == nil {
+		t.Fatal("expected ValidateQuery to fail closed on backslash-escaped quote bypass")
+	}
+}
+
 func TestSnapshotSQLiteOnlineWALBackup(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "live.db")

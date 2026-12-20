@@ -242,7 +242,7 @@ func (api *RuntimeAPI) InstallServiceRuntimeVersion(serviceID, version, url, exp
 			return nil, fmt.Errorf("invalid runtime version %q", version)
 		}
 		for _, r := range ver {
-			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-') {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '_' && r != '-' {
 				return nil, fmt.Errorf("invalid runtime version %q", version)
 			}
 		}

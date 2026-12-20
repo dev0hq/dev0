@@ -263,22 +263,31 @@ func (m *Manager) SFTPUploadLocalFile(hostID, localPath, remotePath string) erro
 	defer func() { _ = in.Close() }()
 
 	cleanRemote := path.Clean(strings.TrimSpace(remotePath))
+	if cleanRemote == "" || cleanRemote == "." || cleanRemote == "/" {
+		return fmt.Errorf("invalid remote destination path %q", remotePath)
+	}
 	return m.withSFTP(hostID, func(sc *sftp.Client) error {
 		if _, serr := in.Seek(0, io.SeekStart); serr != nil {
 			return serr
 		}
 		randBuf := make([]byte, 8)
-		_, _ = rand.Read(randBuf)
+		if _, rerr := rand.Read(randBuf); rerr != nil {
+			return fmt.Errorf("generate temp upload name: %w", rerr)
+		}
 		tmpPath := path.Join(path.Dir(cleanRemote), ".dev0-up-"+hex.EncodeToString(randBuf))
 		out, err := sc.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
 		if err != nil {
 			return err
 		}
-		_, cerr := io.Copy(out, io.LimitReader(in, maxSFTPTransferBytes))
+		written, cerr := io.Copy(out, io.LimitReader(in, maxSFTPTransferBytes+1))
 		clErr := out.Close()
 		if cerr != nil {
 			_ = sc.Remove(tmpPath)
 			return cerr
+		}
+		if written > maxSFTPTransferBytes {
+			_ = sc.Remove(tmpPath)
+			return fmt.Errorf("upload exceeds %d MiB limit", maxSFTPTransferBytes>>20)
 		}
 		if clErr != nil {
 			_ = sc.Remove(tmpPath)
@@ -297,6 +306,9 @@ func (m *Manager) SFTPUploadLocalFile(hostID, localPath, remotePath string) erro
 // SFTPDownloadToLocalFile streams a remote regular file (capped at 256 MiB) to localPath atomically.
 func (m *Manager) SFTPDownloadToLocalFile(hostID, remotePath, localPath string) error {
 	cleanRemote := path.Clean(strings.TrimSpace(remotePath))
+	if cleanRemote == "" || cleanRemote == "." || cleanRemote == "/" {
+		return fmt.Errorf("invalid remote file path %q", remotePath)
+	}
 	return m.withSFTP(hostID, func(sc *sftp.Client) error {
 		info, err := sc.Lstat(cleanRemote)
 		if err != nil {
@@ -325,9 +337,14 @@ func (m *Manager) SFTPDownloadToLocalFile(hostID, remotePath, localPath string) 
 				_ = os.Remove(tmpName)
 			}
 		}()
-		if _, err := io.Copy(tmp, io.LimitReader(in, maxSFTPTransferBytes)); err != nil {
+		written, err := io.Copy(tmp, io.LimitReader(in, maxSFTPTransferBytes+1))
+		if err != nil {
 			_ = tmp.Close()
 			return err
+		}
+		if written > maxSFTPTransferBytes {
+			_ = tmp.Close()
+			return fmt.Errorf("download exceeds %d MiB limit", maxSFTPTransferBytes>>20)
 		}
 		if err := tmp.Sync(); err != nil {
 			_ = tmp.Close()

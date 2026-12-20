@@ -12,11 +12,13 @@ import (
 // WatchFile tails path incrementally using bounded polling (500ms), handling truncation
 // and rotation cleanly without external OS watcher dependencies.
 func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)) error {
-	info, err := os.Stat(path)
-	if err != nil {
+	const maxPartialBytes = 256 << 10
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
 		return err
 	}
 	offset := info.Size()
+	lastInfo := info
 	parser, ok := parsers.Get(parserName)
 	if !ok {
 		parser = parsePlain
@@ -31,14 +33,15 @@ func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			st, err := os.Stat(path)
-			if err != nil {
+			st, err := os.Lstat(path)
+			if err != nil || !st.Mode().IsRegular() {
 				continue
 			}
 			size := st.Size()
-			if size < offset {
+			if !os.SameFile(lastInfo, st) || size < offset {
 				offset = 0
 				partial = ""
+				lastInfo = st
 			}
 			if size == offset {
 				continue
@@ -66,7 +69,11 @@ func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)
 			combined := partial + string(buf[:n])
 			lines := strings.Split(combined, "\n")
 			if !strings.HasSuffix(combined, "\n") {
-				partial = lines[len(lines)-1]
+				tail := lines[len(lines)-1]
+				if len(tail) > maxPartialBytes {
+					tail = tail[len(tail)-maxPartialBytes:]
+				}
+				partial = tail
 				lines = lines[:len(lines)-1]
 			} else {
 				partial = ""

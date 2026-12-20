@@ -525,6 +525,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 					}
 				}
 			}
+			_ = rows.Err()
 		}
 		if rows, err := handle.QueryContext(ctx, `SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name`, table); err == nil {
 			defer func() { _ = rows.Close() }()
@@ -538,6 +539,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 					}
 				}
 			}
+			_ = rows.Err()
 		}
 	case "mysql":
 		var tblName, createDDL string
@@ -562,6 +564,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 					}
 				}
 			}
+			_ = rows.Err()
 		}
 		if rows, err := handle.QueryContext(ctx, `SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ?`, table); err == nil {
 			defer func() { _ = rows.Close() }()
@@ -571,6 +574,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 					out.Triggers = append(out.Triggers, name)
 				}
 			}
+			_ = rows.Err()
 		}
 	case "postgres":
 		if rows, err := handle.QueryContext(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 ORDER BY indexname`, table); err == nil {
@@ -581,6 +585,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 					out.Indexes = append(out.Indexes, def)
 				}
 			}
+			_ = rows.Err()
 		}
 		if rows, err := handle.QueryContext(ctx, `SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = current_schema() AND event_object_table = $1 ORDER BY trigger_name`, table); err == nil {
 			defer func() { _ = rows.Close() }()
@@ -590,6 +595,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 					out.Triggers = append(out.Triggers, name)
 				}
 			}
+			_ = rows.Err()
 		}
 	}
 	return out, nil

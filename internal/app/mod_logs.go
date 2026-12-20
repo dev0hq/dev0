@@ -207,6 +207,17 @@ func (api *LogsAPI) TailLogFile(path, parserName string, maxLines int) ([]logs.E
 	return logs.TailFile(clean, parserName, maxLines)
 }
 
+func normalizeLogWatchKey(p string) string {
+	cleaned := filepath.Clean(strings.TrimSpace(p))
+	if resolved, err := canonicalPath(cleaned); err == nil {
+		cleaned = resolved
+	}
+	if strings.EqualFold(filepath.VolumeName(cleaned), cleaned) || strings.Contains(cleaned, `\`) {
+		return strings.ToLower(cleaned)
+	}
+	return strings.ToLower(cleaned)
+}
+
 // WatchLogFile begins streaming newly appended lines from path into the unified log buffer.
 func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	buf, deps, err := api.m.state()
@@ -217,16 +228,17 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	if err != nil {
 		return err
 	}
+	key := normalizeLogWatchKey(clean)
 	baseCtx := deps.StopCtx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 	api.m.mu.Lock()
-	if prev, ok := api.m.watches[clean]; ok {
+	if prev, ok := api.m.watches[key]; ok {
 		prev()
 	}
 	ctx, cancel := context.WithCancel(baseCtx)
-	api.m.watches[clean] = cancel
+	api.m.watches[key] = cancel
 	api.m.mu.Unlock()
 
 	go func() {
@@ -241,11 +253,11 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 
 // StopLogFileWatch stops live polling for path.
 func (api *LogsAPI) StopLogFileWatch(path string) {
+	key := normalizeLogWatchKey(path)
 	api.m.mu.Lock()
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if cancel, ok := api.m.watches[clean]; ok {
+	if cancel, ok := api.m.watches[key]; ok {
 		cancel()
-		delete(api.m.watches, clean)
+		delete(api.m.watches, key)
 	}
 	api.m.mu.Unlock()
 }

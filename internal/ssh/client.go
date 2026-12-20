@@ -45,7 +45,8 @@ func readBoundedSSHKey(keyPath string) ([]byte, error) {
 	return raw, nil
 }
 
-func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) (*xssh.ClientConfig, error) {
+func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) (*xssh.ClientConfig, func(), error) {
+	cleanup := func() {}
 	var auths []xssh.AuthMethod
 	switch strings.ToLower(h.AuthType) {
 	case "password":
@@ -60,18 +61,20 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 	case "agent":
 		agentConn, err := dialSSHAgent()
 		if err != nil {
-			return nil, err
+			cleanup()
+			return nil, func() {}, err
 		}
 		ag := agent.NewClient(agentConn)
 		signers, serr := ag.Signers()
 		if serr != nil {
 			_ = agentConn.Close()
-			return nil, fmt.Errorf("list SSH agent keys: %w", serr)
+			return nil, cleanup, fmt.Errorf("list SSH agent keys: %w", serr)
 		}
 		if len(signers) == 0 {
 			_ = agentConn.Close()
-			return nil, errors.New("SSH agent has no loaded keys")
+			return nil, cleanup, errors.New("SSH agent has no loaded keys")
 		}
+		cleanup = func() { _ = agentConn.Close() }
 		auths = append(auths, xssh.PublicKeysCallback(ag.Signers))
 	case "key":
 		keyPath := h.KeyPath
@@ -81,7 +84,8 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 		}
 		raw, err := readBoundedSSHKey(keyPath)
 		if err != nil {
-			return nil, fmt.Errorf("read SSH key %s: %w", keyPath, err)
+			cleanup()
+			return nil, func() {}, fmt.Errorf("read SSH key %s: %w", keyPath, err)
 		}
 		var signer xssh.Signer
 		if secret != "" {
@@ -90,7 +94,8 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 			signer, err = xssh.ParsePrivateKey(raw)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("parse SSH key: %w", err)
+			cleanup()
+			return nil, func() {}, fmt.Errorf("parse SSH key: %w", err)
 		}
 		// Automatically attach sibling OpenSSH certificate (<key>-cert.pub) when present.
 		certPath := strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + "-cert.pub"
@@ -118,14 +123,15 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 		}
 	}
 	if len(auths) == 0 {
-		return nil, errors.New("no SSH auth method configured")
+		cleanup()
+		return nil, func() {}, errors.New("no SSH auth method configured")
 	}
 	return &xssh.ClientConfig{
 		User:            h.Username,
 		Auth:            auths,
 		HostKeyCallback: cb,
 		Timeout:         12 * time.Second,
-	}, nil
+	}, cleanup, nil
 }
 
 // Connect returns an existing healthy SSH client or dials a new one (supporting jump hosts).
@@ -154,10 +160,11 @@ func (m *Manager) connectEntry(hostID string, visited map[string]bool) (*clientE
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := buildClientConfig(h, secret, m.hostKeyCallback())
+	cfg, cleanupAuth, err := buildClientConfig(h, secret, m.hostKeyCallback())
 	if err != nil {
 		return nil, err
 	}
+	defer cleanupAuth()
 	addr := net.JoinHostPort(h.Host, strconv.Itoa(h.Port))
 	var client *xssh.Client
 	if h.JumpHostID != "" {

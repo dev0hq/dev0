@@ -119,3 +119,16 @@ func TestTokenizeCommandQuotedAndEscaped(t *testing.T) {
 		t.Fatal("expected error for unterminated quote")
 	}
 }
+
+func TestValidateCommandBlocksMutatingSubcommandsReadOnly(t *testing.T) {
+	for _, blocked := range []string{"SLOWLOG RESET", "MEMORY PURGE", "LATENCY RESET"} {
+		if err := ValidateCommand(blocked, true, true); err == nil {
+			t.Fatalf("expected %q blocked in read-only mode", blocked)
+		}
+	}
+	for _, allowed := range []string{"SLOWLOG GET 5", "MEMORY STATS", "LATENCY LATEST"} {
+		if err := ValidateCommand(allowed, true, true); err != nil {
+			t.Fatalf("expected %q allowed in read-only mode, got %v", allowed, err)
+		}
+	}
+}

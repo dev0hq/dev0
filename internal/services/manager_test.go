@@ -166,7 +166,7 @@ func TestTopologicalOrderAndCycleDetection(t *testing.T) {
 	for i, m := range ordered {
 		pos[m.ID] = i
 	}
-	if !(pos["mysql"] < pos["php"] && pos["php"] < pos["nginx"]) {
+	if pos["mysql"] >= pos["php"] || pos["php"] >= pos["nginx"] {
 		t.Fatalf("unexpected dependency order: %+v", pos)
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,19 +56,64 @@ type HTTPEnvironment struct {
 }
 
 // HTTPModule owns the local API tester, collections/history/environments, and persistent webhook catcher.
+type inFlightHTTP struct {
+	cancel context.CancelFunc
+}
+
 type HTTPModule struct {
 	mu       sync.RWMutex
 	deps     Deps
 	webhooks *httpclient.WebhookServer
-	inFlight map[string]context.CancelFunc
+	inFlight map[string]*inFlightHTTP
 	api      *HTTPAPI
 }
 
 // NewHTTPModule constructs the HTTP module with its bound Wails RPC struct.
 func NewHTTPModule() *HTTPModule {
-	m := &HTTPModule{inFlight: make(map[string]context.CancelFunc)}
+	m := &HTTPModule{inFlight: make(map[string]*inFlightHTTP)}
 	m.api = &HTTPAPI{m: m}
 	return m
+}
+
+func isSensitiveHTTPKey(k string) bool {
+	low := strings.ToLower(strings.TrimSpace(k))
+	switch low {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token":
+		return true
+	}
+	return strings.Contains(low, "token") || strings.Contains(low, "secret") || strings.Contains(low, "password") || strings.Contains(low, "passwd") || strings.Contains(low, "api_key") || strings.Contains(low, "apikey")
+}
+
+func redactHTTPRequest(req httpclient.Request) httpclient.Request {
+	out := req
+	out.AuthToken = ""
+	if strings.EqualFold(out.AuthType, "basic") {
+		out.AuthUser = ""
+	}
+	if req.Headers != nil {
+		hdrs := make(map[string]string, len(req.Headers))
+		for k, v := range req.Headers {
+			if isSensitiveHTTPKey(k) {
+				hdrs[k] = ""
+			} else {
+				hdrs[k] = v
+			}
+		}
+		out.Headers = hdrs
+	}
+	return out
+}
+
+func redactHTTPEnvVars(vars map[string]string) map[string]string {
+	out := make(map[string]string, len(vars))
+	for k, v := range vars {
+		if isSensitiveHTTPKey(k) {
+			out[k] = ""
+		} else {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (m *HTTPModule) Manifest() ModuleManifest {
@@ -168,7 +214,7 @@ func (m *HTTPModule) Init(deps Deps) error {
 	m.deps = deps
 	m.webhooks = wh
 	if m.inFlight == nil {
-		m.inFlight = make(map[string]context.CancelFunc)
+		m.inFlight = make(map[string]*inFlightHTTP)
 	}
 	m.mu.Unlock()
 	return nil
@@ -178,8 +224,8 @@ func (m *HTTPModule) Close() error {
 	m.mu.Lock()
 	wh := m.webhooks
 	m.webhooks = nil
-	for id, cancel := range m.inFlight {
-		cancel()
+	for id, entry := range m.inFlight {
+		entry.cancel()
 		delete(m.inFlight, id)
 	}
 	m.mu.Unlock()
@@ -218,22 +264,25 @@ func (api *HTTPAPI) SendHTTPRequestTracked(requestID string, req httpclient.Requ
 	var cancel context.CancelFunc
 	if requestID != "" {
 		ctx, cancel = context.WithCancel(ctx)
+		entry := &inFlightHTTP{cancel: cancel}
 		api.m.mu.Lock()
 		if prev, ok := api.m.inFlight[requestID]; ok {
-			prev()
+			prev.cancel()
 		}
-		api.m.inFlight[requestID] = cancel
+		api.m.inFlight[requestID] = entry
 		api.m.mu.Unlock()
 		defer func() {
 			cancel()
 			api.m.mu.Lock()
-			delete(api.m.inFlight, requestID)
+			if cur, ok := api.m.inFlight[requestID]; ok && cur == entry {
+				delete(api.m.inFlight, requestID)
+			}
 			api.m.mu.Unlock()
 		}()
 	}
 	resp, serr := httpclient.SendWithContext(ctx, req)
 	if serr == nil && deps.DB != nil && deps.DB.SQL() != nil {
-		if raw, merr := json.Marshal(req); merr == nil {
+		if raw, merr := json.Marshal(redactHTTPRequest(req)); merr == nil {
 			_, _ = deps.DB.SQL().Exec(
 				`INSERT INTO http_history (request_json, status, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
 				string(raw), resp.Status, resp.DurationMs, time.Now().UTC().Format(time.RFC3339),
@@ -248,8 +297,8 @@ func (api *HTTPAPI) SendHTTPRequestTracked(requestID string, req httpclient.Requ
 
 func (api *HTTPAPI) CancelHTTPRequest(requestID string) {
 	api.m.mu.Lock()
-	if cancel, ok := api.m.inFlight[requestID]; ok {
-		cancel()
+	if entry, ok := api.m.inFlight[requestID]; ok {
+		entry.cancel()
 		delete(api.m.inFlight, requestID)
 	}
 	api.m.mu.Unlock()
@@ -363,6 +412,7 @@ func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error
 		}
 	}
 	r.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	r.Request = redactHTTPRequest(r.Request)
 	raw, err := json.Marshal(r.Request)
 	if err != nil {
 		return HTTPSavedRequest{}, err
@@ -460,6 +510,7 @@ func (api *HTTPAPI) SaveHTTPEnvironment(env HTTPEnvironment) (HTTPEnvironment, e
 	if env.Variables == nil {
 		env.Variables = map[string]string{}
 	}
+	env.Variables = redactHTTPEnvVars(env.Variables)
 	env.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	raw, err := json.Marshal(env.Variables)
 	if err != nil {
@@ -517,7 +568,9 @@ func (api *HTTPAPI) GetWebhookMock() httpclient.WebhookMock {
 	if err != nil {
 		return httpclient.WebhookMock{}
 	}
-	return wh.GetMock()
+	m := wh.GetMock()
+	m.HMACSecret = ""
+	return m
 }
 
 func (api *HTTPAPI) WebhookStatus() WebhookSnapshot {
