@@ -348,12 +348,22 @@ func (a *App) Services() []application.Service {
 // StartMinimized reports whether the initial window should be created hidden.
 func (a *App) StartMinimized() bool { return a.getConfig().StartMinimized }
 
-// CLICommands returns all `--cli` subcommands contributed by registered modules.
-func (a *App) CLICommands() []CLICommand { return a.host.CLICommands() }
+// CLICommands returns all `--cli` subcommands contributed by registered modules and top-level helpers.
+func (a *App) CLICommands() []CLICommand {
+	return append(a.host.CLICommands(), a.coreCLICommands()...)
+}
 
-// RunCLI executes the named CLI subcommand if registered by a module.
+// RunCLI executes the named CLI subcommand if registered by core or a module.
 func (a *App) RunCLI(name string, args []string) (any, bool, error) {
+	if res, ok, err := a.runCoreCLI(name, args); ok {
+		return res, true, err
+	}
 	return a.host.RunCLI(name, args)
+}
+
+// IsMCPEnabled reports whether the opt-in local MCP bridge is enabled in config.json.
+func (a *App) IsMCPEnabled() bool {
+	return a.getConfig().MCPEnabled
 }
 
 // PrepareTray creates the native system tray before wailsApp.Run() so Wails v3 sees custom

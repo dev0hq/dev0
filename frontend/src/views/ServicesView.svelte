@@ -4,8 +4,10 @@
   import Icon from '../components/Icon.svelte';
   import { UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
+  import PresetInspectModal from './services/PresetInspectModal.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
   import RuntimesModal from './services/RuntimesModal.svelte';
+  import ScheduledJobsModal from './services/ScheduledJobsModal.svelte';
   import ServicePresetModal from './services/ServicePresetModal.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
   import { runtimeApi } from '../lib/coreApi';
@@ -17,6 +19,7 @@
     PHPABI,
     PHPExtensionDLL,
     PHPIniSettings,
+    PHPPoolStatus,
     PHPVersion,
     PortOwner,
     ServiceManifest,
@@ -57,6 +60,7 @@
   let confirmStopAll = $state(false);
 
   let phpVersions = $state.raw<PHPVersion[]>([]);
+  let phpPools = $state.raw<PHPPoolStatus[]>([]);
   let showPHPPanel = $state(false);
   let selectedPHPDir = $state('');
   let pendingPHPDir = $state<string | null>(null);
@@ -85,6 +89,9 @@
   let presetSeq = 0;
 
   let showRuntimesModal = $state(false);
+  let showScheduledJobsModal = $state(false);
+  let showInspectModal = $state(false);
+  let inspectTab = $state<'minio' | 'meili'>('minio');
   let runtimesTab = $state<'node' | 'php'>('node');
   let nodeVersions = $state.raw<NodeVersion[]>([]);
   let composerStatus = $state.raw<ComposerStatus | null>(null);
@@ -689,8 +696,48 @@
     }
   }
 
+  async function refreshPHPPools() {
+    try {
+      phpPools = await servicesApi.listPHPPools();
+    } catch {
+      // Non-fatal in browser preview
+    }
+  }
+
+  async function togglePHPPool(pool: PHPPoolStatus) {
+    busy = `pool-${pool.version}`;
+    try {
+      if (pool.status === 'running') {
+        await servicesApi.stopPHPPool(pool.version);
+        onLog('services', 'info', `Stopped PHP ${pool.version} pool`);
+      } else {
+        await servicesApi.startPHPPool(pool.version);
+        onLog('services', 'ok', `Started PHP ${pool.version} pool on :${pool.port}`);
+      }
+      await refreshPHPPools();
+    } catch (err) {
+      onLog('services', 'err', `PHP ${pool.version} pool error: ${String(err)}`);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function syncSitePools() {
+    busy = 'sync-pools';
+    try {
+      phpPools = await servicesApi.syncSitePHPPools();
+      onLog('services', 'ok', `Synced ${phpPools.length} PHP pool(s)`);
+    } catch (err) {
+      onLog('services', 'err', `PHP pool sync warning: ${String(err)}`);
+      await refreshPHPPools();
+    } finally {
+      busy = '';
+    }
+  }
+
   onMount(() => {
     void refreshExtras(false);
+    void refreshPHPPools();
   });
 </script>
 
@@ -736,6 +783,23 @@
         <Icon name="cpu" size={13} />
         <span>Runtimes</span>
       </button>
+      <button class="btn btn-sm" type="button" onclick={() => (showScheduledJobsModal = true)}>
+        <Icon name="clock" size={13} />
+        <span>Jobs</span>
+      </button>
+      {#if services.some((s) => s.id === 'minio' || s.id === 'meilisearch')}
+        <button
+          class="btn btn-sm"
+          type="button"
+          onclick={() => {
+            inspectTab = services.some((s) => s.id === 'minio') ? 'minio' : 'meili';
+            showInspectModal = true;
+          }}
+        >
+          <Icon name="search" size={13} />
+          <span>Inspect</span>
+        </button>
+      {/if}
       <button
         class="btn btn-sm"
         class:php-open={showPHPPanel}
@@ -845,6 +909,56 @@
         onScan={scanInstalled}
         {onLog}
       />
+
+      {#if phpPools.length > 0}
+        <section class="pools-strip" aria-label="Concurrent PHP pools">
+          <div class="pools-head">
+            <strong class="pools-title">PHP Pools</strong>
+            <span class="mono muted pools-meta">
+              {phpPools.filter((p) => p.status === 'running').length}/{phpPools.length} active
+            </span>
+            <button class="btn btn-sm" type="button" disabled={busy !== ''} onclick={syncSitePools}>
+              Sync pools
+            </button>
+          </div>
+          <div class="pools-list">
+            {#each phpPools as pool (pool.version)}
+              <div class="pool-row">
+                <UiStatusDot
+                  tone={pool.status === 'running'
+                    ? 'ok'
+                    : pool.status === 'conflict' || pool.status === 'error'
+                      ? 'err'
+                      : 'idle'}
+                  label="PHP {pool.version}"
+                  mono={true}
+                />
+                <span class="mono muted">:{pool.port}</span>
+                <span class="mono muted">{pool.siteCount} site{pool.siteCount === 1 ? '' : 's'}</span>
+                {#if pool.status === 'running' && pool.memoryMb}
+                  <span class="mono muted">{pool.memoryMb.toFixed(1)} MB</span>
+                {/if}
+                {#if pool.status !== 'missing'}
+                  <button
+                    class="btn-icon sm pool-btn"
+                    type="button"
+                    disabled={busy !== ''}
+                    title={pool.status === 'running'
+                      ? `Stop PHP ${pool.version} pool`
+                      : `Start PHP ${pool.version} pool`}
+                    aria-label={pool.status === 'running'
+                      ? `Stop PHP ${pool.version} pool`
+                      : `Start PHP ${pool.version} pool`}
+                    onclick={() => void togglePHPPool(pool)}
+                  >
+                    <Icon name={pool.status === 'running' ? 'stop' : 'play'} size={12} />
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
 
       {#if showPHPPanel}
         <PhpIniPanel
@@ -987,6 +1101,15 @@
   onClose={closeRuntimesModal}
 />
 
+<ScheduledJobsModal open={showScheduledJobsModal} onClose={() => (showScheduledJobsModal = false)} {onLog} />
+
+<PresetInspectModal
+  open={showInspectModal}
+  initialTab={inspectTab}
+  onClose={() => (showInspectModal = false)}
+  {onLog}
+/>
+
 <style>
   .meta-item {
     display: inline-flex;
@@ -1060,5 +1183,43 @@
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
+  }
+  .pools-strip {
+    border-top: 1px solid var(--border);
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pools-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pools-title {
+    font-size: 0.8571rem;
+    font-weight: 600;
+  }
+  .pools-meta {
+    font-size: 0.7857rem;
+    margin-right: auto;
+  }
+  .pools-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .pool-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    font-size: 0.7857rem;
+  }
+  .pool-btn {
+    margin-left: 2px;
   }
 </style>

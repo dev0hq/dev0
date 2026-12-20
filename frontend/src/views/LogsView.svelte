@@ -16,7 +16,7 @@
   import { logsApi } from '../modules/logs/api';
   import { cachedFetch } from '../lib/ttlCache';
   import { copyText } from '../lib/ui';
-  import type { LogEntry } from '../lib/types';
+  import type { ErrorGroup, LogEntry, LogFilterPreset } from '../lib/types';
 
   interface Props {
     liveLogs: LogEntry[];
@@ -69,6 +69,11 @@
   let loadingFile = $state(false);
   let listErr = $state('');
   let tailErr = $state('');
+  let groupedMode = $state(false);
+  let errorGroups = $state.raw<ErrorGroup[]>([]);
+  let presets = $state.raw<LogFilterPreset[]>([]);
+  let selectedPresetId = $state('');
+  let savingPreset = $state(false);
   let expandedKey = $state<string | null>(null);
   let confirmClear = $state(false);
   let copyHint = $state('');
@@ -574,8 +579,73 @@
     }
   }
 
+  async function refreshPresets() {
+    try {
+      presets = await logsApi.listLogFilterPresets();
+    } catch {
+      presets = [];
+    }
+  }
+
+  async function refreshGroups() {
+    if (!groupedMode) return;
+    try {
+      errorGroups = await logsApi.groupLogEntries(source, minLevelMode ? level : '', debouncedSearch, 500);
+    } catch {
+      errorGroups = [];
+    }
+  }
+
+  function applyPreset(id: string) {
+    selectedPresetId = id;
+    const p = presets.find((x) => x.id === id);
+    if (!p) return;
+    source = p.source || 'all';
+    level = p.level || 'all';
+    minLevelMode = Boolean(p.minLevel);
+    search = p.search || '';
+    debouncedSearch = p.search || '';
+    if (groupedMode) void refreshGroups();
+  }
+
+  async function saveCurrentPreset() {
+    const nameParts = [source !== 'all' ? source : 'all', level !== 'all' ? level : 'all'];
+    if (search.trim()) nameParts.push(search.trim().slice(0, 18));
+    const name = nameParts.join(' · ');
+    savingPreset = true;
+    try {
+      const saved = await logsApi.saveLogFilterPreset({
+        id: '',
+        name,
+        source,
+        level,
+        minLevel: minLevelMode ? level : '',
+        search,
+      });
+      await refreshPresets();
+      selectedPresetId = saved.id;
+      onLog?.('logs', 'ok', `Saved log preset "${saved.name}"`);
+    } catch (err) {
+      onLog?.('logs', 'err', `Failed to save preset: ${String(err)}`);
+    } finally {
+      savingPreset = false;
+    }
+  }
+
+  async function removeSelectedPreset() {
+    if (!selectedPresetId) return;
+    try {
+      await logsApi.deleteLogFilterPreset(selectedPresetId);
+      selectedPresetId = '';
+      await refreshPresets();
+    } catch (err) {
+      onLog?.('logs', 'err', `Failed to delete preset: ${String(err)}`);
+    }
+  }
+
   onMount(() => {
     void refreshFiles(false);
+    void refreshPresets();
   });
   onDestroy(() => {
     destroyed = true;
@@ -769,6 +839,54 @@
       <input type="checkbox" bind:checked={useRegex} />
       <span>Regex</span>
     </label>
+
+    {#if mode === 'buffer'}
+      <button
+        class="btn btn-sm"
+        class:grouped-active={groupedMode}
+        type="button"
+        aria-pressed={groupedMode}
+        onclick={() => {
+          groupedMode = !groupedMode;
+          if (groupedMode) void refreshGroups();
+        }}
+      >
+        Grouped
+      </button>
+    {/if}
+
+    {#if presets.length > 0}
+      <UiSelect
+        items={presets.map((p) => ({ value: p.id, label: p.name }))}
+        value={selectedPresetId}
+        compact={true}
+        maxWidth="160px"
+        placeholder="Presets"
+        ariaLabel="Apply saved log filter preset"
+        onValueChange={applyPreset}
+      />
+      {#if selectedPresetId}
+        <button
+          class="btn-icon sm"
+          type="button"
+          title="Delete selected preset"
+          aria-label="Delete selected preset"
+          onclick={() => void removeSelectedPreset()}
+        >
+          <Icon name="trash" size={12} />
+        </button>
+      {/if}
+    {/if}
+    <button
+      class="btn-icon sm"
+      type="button"
+      disabled={savingPreset}
+      title="Save current filters as preset"
+      aria-label="Save current filters as preset"
+      onclick={() => void saveCurrentPreset()}
+    >
+      <Icon name="plus" size={12} />
+    </button>
   </div>
 
   {#if compiledFilter.regexTooLong}
@@ -797,6 +915,51 @@
           </div>
         </div>
       {/each}
+    {:else if groupedMode && mode === 'buffer'}
+      {#if errorGroups.length === 0}
+        <UiEmptyState
+          icon="logs"
+          title="No grouped errors"
+          description="Repeated warnings and errors appear here grouped by stack fingerprint."
+          centered={true}
+        />
+      {:else}
+        {#each errorGroups as grp (grp.fingerprint)}
+          {@const gKey = `grp-${grp.fingerprint}`}
+          {@const isExpanded = expandedKey === gKey}
+          <div class="entry" class:is-expanded={isExpanded}>
+            <div class="row">
+              <span class="badge {grp.level === 'err' ? 'red' : 'warn'} mono">×{grp.count}</span>
+              <span class="mono src" title={grp.source}>{grp.source}</span>
+              <span class="mono muted ts">{grp.lastTs}</span>
+              <span class="mono msg">{grp.sampleMessage}</span>
+              <div class="row-hover-actions">
+                {#if grp.details}
+                  <button
+                    class="btn-icon sm"
+                    class:active={isExpanded}
+                    type="button"
+                    aria-label="Toggle error group details"
+                    onclick={() => (expandedKey = isExpanded ? null : gKey)}
+                  >
+                    <Icon name="doc" size={12} />
+                  </button>
+                {/if}
+              </div>
+            </div>
+            {#if grp.details && isExpanded}
+              <div class="details-wrap">
+                <div class="details-head">
+                  <span class="mono muted">
+                    Fingerprint {grp.fingerprint} · first {grp.firstTs} · last {grp.lastTs}
+                  </span>
+                </div>
+                <pre class="details">{grp.details}</pre>
+              </div>
+            {/if}
+          </div>
+        {/each}
+      {/if}
     {:else if displayedRows.length === 0}
       <UiEmptyState
         icon="logs"
@@ -838,6 +1001,13 @@
               <span>{entry.level}</span>
             </span>
             <span class="mono msg">{entry.message}</span>
+            {#if entry.fields && Object.keys(entry.fields).length > 0}
+              <div class="field-chips">
+                {#each Object.entries(entry.fields).slice(0, 4) as [fk, fv] (fk)}
+                  <span class="field-chip mono" title="{fk}={fv}">{fk}={fv}</span>
+                {/each}
+              </div>
+            {/if}
             <div class="row-hover-actions">
               <button
                 class="btn-icon sm"
@@ -1096,5 +1266,28 @@
   .skel-msg {
     height: 12px;
     flex: 1;
+  }
+  .grouped-active {
+    background: var(--surface-2);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .field-chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: 340px;
+    overflow: hidden;
+  }
+  .field-chip {
+    font-size: 0.7857rem;
+    padding: 0 5px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-2);
+    color: var(--muted);
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

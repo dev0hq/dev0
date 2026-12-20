@@ -150,6 +150,29 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--mcp" {
+		allowFlag := false
+		for _, arg := range os.Args[2:] {
+			if arg == "--allow" {
+				allowFlag = true
+			}
+		}
+		appMCP, err := app.New()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "init error: %v\n", err)
+			os.Exit(1)
+		}
+		defer appMCP.Shutdown()
+		if !appMCP.IsMCPEnabled() && !allowFlag {
+			fmt.Fprintln(os.Stderr, "MCP bridge is disabled by default (opt-in). Enable \"mcpEnabled\": true in Settings or pass --allow: dev0.exe --mcp --allow")
+			os.Exit(2)
+		}
+		if err := appMCP.ServeMCP(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "mcp error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	var appSvc *app.App
 	instanceKey, err := app.LoadOrCreateInstanceKey()

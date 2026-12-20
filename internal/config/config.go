@@ -80,12 +80,15 @@ type EditorConfig struct {
 	Args []string `json:"args,omitempty"`
 }
 
-// StackProfile captures a switchable dev0 stack preset (PHP version, default editor, services).
+// StackProfile captures a switchable dev0 stack preset (PHP version, default editor, web server, node version, ports, services).
 type StackProfile struct {
-	Name            string   `json:"name"`
-	ActivePHP       string   `json:"activePhp,omitempty"`
-	DefaultEditor   string   `json:"defaultEditor,omitempty"`
-	EnabledServices []string `json:"enabledServices,omitempty"`
+	Name            string         `json:"name"`
+	ActivePHP       string         `json:"activePhp,omitempty"`
+	DefaultEditor   string         `json:"defaultEditor,omitempty"`
+	WebServer       string         `json:"webServer,omitempty"`
+	NodeVersion     string         `json:"nodeVersion,omitempty"`
+	ServicePorts    map[string]int `json:"servicePorts,omitempty"`
+	EnabledServices []string       `json:"enabledServices,omitempty"`
 }
 
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
@@ -104,6 +107,8 @@ type Config struct {
 	BackupDir            string            `json:"backupDir"`
 	BackupRetention      int               `json:"backupRetention"`
 	BackupSchedule       string            `json:"backupSchedule,omitempty"` // off | hourly | daily
+	LogRotateMaxMB       int               `json:"logRotateMaxMb,omitempty"`
+	LogRotateKeep        int               `json:"logRotateKeep,omitempty"`
 	ActivePHP            string            `json:"activePhp,omitempty"`
 	DefaultEditor        string            `json:"defaultEditor,omitempty"`
 	CustomEditors        []EditorConfig    `json:"customEditors,omitempty"`
@@ -115,6 +120,7 @@ type Config struct {
 	MinimizeToTray       bool              `json:"minimizeToTray"`
 	NotificationsEnabled bool              `json:"notificationsEnabled"`
 	AutoCheckUpdates     bool              `json:"autoCheckUpdates"`
+	MCPEnabled           bool              `json:"mcpEnabled,omitempty"`
 	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
 	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
 	SafeModeDefault      bool              `json:"safeModeDefault"`
@@ -191,6 +197,8 @@ func Defaults(p Paths) Config {
 		RuntimeDir:           p.RuntimesDir,
 		BackupDir:            p.BackupsDir,
 		BackupRetention:      10,
+		LogRotateMaxMB:       10,
+		LogRotateKeep:        3,
 		LaunchAtStartup:      false,
 		StartMinimized:       false,
 		AutoStartServices:    false,
@@ -286,6 +294,12 @@ func Validate(cfg Config) error {
 	}
 	if sched := strings.ToLower(strings.TrimSpace(cfg.BackupSchedule)); sched != "" && sched != "off" && sched != "hourly" && sched != "daily" {
 		return fmt.Errorf("invalid backupSchedule %q (use off, hourly, or daily)", cfg.BackupSchedule)
+	}
+	if cfg.LogRotateMaxMB < 0 || cfg.LogRotateMaxMB > 512 {
+		return fmt.Errorf("logRotateMaxMb must be between 0 and 512 (got %d)", cfg.LogRotateMaxMB)
+	}
+	if cfg.LogRotateKeep < 0 || cfg.LogRotateKeep > 20 {
+		return fmt.Errorf("logRotateKeep must be between 0 and 20 (got %d)", cfg.LogRotateKeep)
 	}
 	hotkey := strings.TrimSpace(cfg.GlobalHotkey)
 	if len(hotkey) > 64 || hasControlChars(hotkey) {
@@ -386,6 +400,12 @@ func Normalize(cfg Config, p Paths) Config {
 		cfg.BackupSchedule = strings.ToLower(strings.TrimSpace(cfg.BackupSchedule))
 	default:
 		cfg.BackupSchedule = "off"
+	}
+	if cfg.LogRotateMaxMB <= 0 || cfg.LogRotateMaxMB > 512 {
+		cfg.LogRotateMaxMB = 10
+	}
+	if cfg.LogRotateKeep <= 0 || cfg.LogRotateKeep > 20 {
+		cfg.LogRotateKeep = 3
 	}
 	if cfg.DisabledModules != nil {
 		seen := make(map[string]bool, len(cfg.DisabledModules))
@@ -538,6 +558,12 @@ func (c Config) Clone() Config {
 		for i, p := range c.Profiles {
 			if p.EnabledServices != nil {
 				p.EnabledServices = slices.Clone(p.EnabledServices)
+			}
+			if p.ServicePorts != nil {
+				p.ServicePorts = make(map[string]int, len(c.Profiles[i].ServicePorts))
+				for k, v := range c.Profiles[i].ServicePorts {
+					p.ServicePorts[k] = v
+				}
 			}
 			out.Profiles[i] = p
 		}

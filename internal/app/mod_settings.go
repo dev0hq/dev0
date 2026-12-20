@@ -144,6 +144,19 @@ func (api *ProfilesAPI) ApplyStackProfile(name string) (config.Config, error) {
 	if target.DefaultEditor != "" {
 		cfg.DefaultEditor = target.DefaultEditor
 	}
+	if ws := strings.ToLower(strings.TrimSpace(target.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" {
+		cfg.WebServer = ws
+	}
+	if len(target.ServicePorts) > 0 {
+		if cfg.ServicePorts == nil {
+			cfg.ServicePorts = make(map[string]int, len(target.ServicePorts))
+		}
+		for k, v := range target.ServicePorts {
+			if v >= 1 && v <= 65535 {
+				cfg.ServicePorts[k] = v
+			}
+		}
+	}
 	saved, err := deps.SaveConfig(cfg)
 	if err != nil {
 		return config.Config{}, err

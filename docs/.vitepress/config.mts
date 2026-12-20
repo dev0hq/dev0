@@ -109,6 +109,7 @@ export default defineConfig({
           { text: 'Modules Overview', link: '/guide/modules' },
           { text: 'Custom Services (services.d)', link: '/guide/custom-services' },
           { text: 'Security & Guardrails', link: '/guide/security' },
+          { text: 'Local MCP Bridge', link: '/guide/mcp' },
         ],
       },
       {

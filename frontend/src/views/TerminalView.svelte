@@ -7,6 +7,7 @@
     UiButton,
     UiEmptyState,
     UiSelect,
+    UiSplitPane,
     UiStatusDot,
     UiTabs,
     UiToolbar,
@@ -14,10 +15,11 @@
     type UiTabItem,
   } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
+  import { sitesApi } from '../modules/sites/api';
   import { terminalApi } from '../modules/terminal/api';
   import { copyText } from '../lib/ui';
   import { makeWindowInstanceTag } from '../lib/window';
-  import type { ExecResult, ShellOption, Site } from '../lib/types';
+  import type { ExecResult, ProjectTask, ShellOption, Site } from '../lib/types';
 
   interface OpenRequest {
     seq: number;
@@ -68,6 +70,9 @@
   let customDirs = $state.raw<string[]>([]);
   let tabs = $state.raw<TerminalTab[]>([]);
   let activeTabId = $state('');
+  let splitMode = $state<'none' | 'horizontal' | 'vertical'>('none');
+  let secondaryTabId = $state('');
+  let siteTasks = $state.raw<ProjectTask[]>([]);
   let tabIdSeq = 0;
   let tabNumSeq = 0;
   let initialized = $state(false);
@@ -96,6 +101,40 @@
     run: () => void;
   } | null>(null);
 
+  function toggleSplit(next: 'horizontal' | 'vertical') {
+    if (splitMode === next) {
+      splitMode = 'none';
+      return;
+    }
+    splitMode = next;
+    if (!secondaryTabId || secondaryTabId === activeTabId || !tabs.some((t) => t.id === secondaryTabId)) {
+      const other = tabs.find((t) => t.id !== activeTabId);
+      if (other) {
+        secondaryTabId = other.id;
+      } else {
+        createTab();
+        secondaryTabId = tabs[tabs.length - 1]?.id ?? '';
+      }
+    }
+  }
+
+  $effect(() => {
+    const dir = currentWorkDir;
+    if (!dir || dir === '.') {
+      siteTasks = [];
+      return;
+    }
+    void sitesApi
+      .listSiteTasks(dir)
+      .then((list) => {
+        if (currentWorkDir === dir) siteTasks = list;
+      })
+      .catch(() => {
+        if (currentWorkDir === dir) siteTasks = [];
+      });
+  });
+
+  const secondaryTab = $derived(tabs.find((t) => t.id === secondaryTabId) ?? null);
   const activeTab = $derived(tabs.find((t) => t.id === activeTabId) ?? null);
   const currentWorkDir = $derived(mode === 'interactive' ? (activeTab?.workDir ?? '.') : runnerWorkDir);
   const currentShell = $derived(activeTab?.shell ?? shells[0]?.id ?? 'powershell');
@@ -523,6 +562,24 @@
         onValueChange={(next) => setMode(next as 'interactive' | 'runner')}
       />
       {#if mode === 'interactive'}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          active={splitMode === 'horizontal'}
+          title="Split horizontally"
+          onclick={() => toggleSplit('horizontal')}
+        >
+          Split H
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="ghost"
+          active={splitMode === 'vertical'}
+          title="Split vertically"
+          onclick={() => toggleSplit('vertical')}
+        >
+          Split V
+        </UiButton>
         <UiButton size="sm" icon="refresh" onclick={requestRestartActive}>Restart</UiButton>
       {/if}
     {/snippet}
@@ -539,6 +596,26 @@
       onValueChange={handleWorkDirChange}
     />
     <UiButton size="sm" ariaLabel="Browse working directory" onclick={browseWorkDir}>Browse…</UiButton>
+    {#if siteTasks.length > 0}
+      <UiSelect
+        compact
+        mono
+        maxWidth="180px"
+        ariaLabel="Run project task"
+        placeholder="Tasks…"
+        items={siteTasks.map((t) => ({ value: t.command, label: `${t.source}: ${t.name}` }))}
+        value=""
+        onValueChange={(cmd) => {
+          if (!cmd) return;
+          if (mode === 'runner') {
+            command = cmd;
+            void runCmd();
+          } else if (activeTab) {
+            void terminalApi.writeLocalPTY(ptySessionId(activeTab), `${cmd}\r`);
+          }
+        }}
+      />
+    {/if}
     {#if mode === 'interactive'}
       <UiSelect
         compact
@@ -656,6 +733,60 @@
             <UiButton variant="primary" size="sm" icon="plus" onclick={() => createTab()}>New tab</UiButton>
           {/snippet}
         </UiEmptyState>
+      {:else if initialized && splitMode !== 'none' && secondaryTab && activeTab && secondaryTab.id !== activeTab.id}
+        <UiSplitPane
+          direction={splitMode}
+          storageKey={`termSplit-${splitMode}`}
+          defaultSize={420}
+          minFirst={180}
+          minSecond={180}
+          ariaLabel="Resize split terminal panes"
+        >
+          {#snippet first()}
+            {@const sessId = ptySessionId(activeTab)}
+            <div class="split-pane-box active-pane">
+              <XTermPane
+                streamName="pty:local"
+                streamOpen={{ sessionId: sessId, workDir: activeTab.workDir, shellId: activeTab.shell }}
+                dataEvent={`pty:data:${sessId}`}
+                exitEvent={`pty:exit:${sessId}`}
+                active={isActive && mode === 'interactive'}
+                {fontSize}
+                onStart={(cols, rows) =>
+                  terminalApi.startLocalPTYWithShell(sessId, activeTab.workDir, activeTab.shell, cols, rows)}
+                onInput={(data) => terminalApi.writeLocalPTY(sessId, data)}
+                onResize={(cols, rows) => terminalApi.resizeLocalPTY(sessId, cols, rows)}
+                onClose={() => terminalApi.closeLocalPTY(sessId)}
+                onReconnect={() => restartTab(activeTab.id)}
+                onStatus={(st) => {
+                  tabs = tabs.map((t) => (t.id === activeTab.id ? { ...t, status: st } : t));
+                }}
+              />
+            </div>
+          {/snippet}
+          {#snippet second()}
+            {@const sessId = ptySessionId(secondaryTab)}
+            <div class="split-pane-box">
+              <XTermPane
+                streamName="pty:local"
+                streamOpen={{ sessionId: sessId, workDir: secondaryTab.workDir, shellId: secondaryTab.shell }}
+                dataEvent={`pty:data:${sessId}`}
+                exitEvent={`pty:exit:${sessId}`}
+                active={isActive && mode === 'interactive'}
+                {fontSize}
+                onStart={(cols, rows) =>
+                  terminalApi.startLocalPTYWithShell(sessId, secondaryTab.workDir, secondaryTab.shell, cols, rows)}
+                onInput={(data) => terminalApi.writeLocalPTY(sessId, data)}
+                onResize={(cols, rows) => terminalApi.resizeLocalPTY(sessId, cols, rows)}
+                onClose={() => terminalApi.closeLocalPTY(sessId)}
+                onReconnect={() => restartTab(secondaryTab.id)}
+                onStatus={(st) => {
+                  tabs = tabs.map((t) => (t.id === secondaryTab.id ? { ...t, status: st } : t));
+                }}
+              />
+            </div>
+          {/snippet}
+        </UiSplitPane>
       {:else if initialized}
         {#each tabs as tab (tab.id)}
           <div
@@ -943,5 +1074,16 @@
   .hrow-btn {
     width: 100%;
     text-align: left;
+  }
+  .split-pane-box {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .split-pane-box.active-pane {
+    box-shadow: inset 2px 0 0 var(--accent);
   }
 </style>

@@ -46,6 +46,87 @@ export class CommandResult {
 }
 
 /**
+ * GeneratedKeyInfo describes a newly generated Ed25519 SSH keypair.
+ */
+export class GeneratedKeyInfo {
+    "name": string;
+    "privatePath": string;
+    "publicPath": string;
+    "publicKey": string;
+    "fingerprint": string;
+
+    /** Creates a new GeneratedKeyInfo instance. */
+    constructor($$source: Partial<GeneratedKeyInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("privatePath" in $$source)) {
+            this["privatePath"] = "";
+        }
+        if (!("publicPath" in $$source)) {
+            this["publicPath"] = "";
+        }
+        if (!("publicKey" in $$source)) {
+            this["publicKey"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GeneratedKeyInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GeneratedKeyInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new GeneratedKeyInfo($$parsedSource as Partial<GeneratedKeyInfo>);
+    }
+}
+
+/**
+ * MultiHostResult summarizes one host's execution inside a multi-host snippet run.
+ */
+export class MultiHostResult {
+    "hostId": string;
+    "label": string;
+    "output": string;
+    "exitCode": number;
+    "error"?: string;
+    "durationMs": number;
+
+    /** Creates a new MultiHostResult instance. */
+    constructor($$source: Partial<MultiHostResult> = {}) {
+        if (!("hostId" in $$source)) {
+            this["hostId"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("output" in $$source)) {
+            this["output"] = "";
+        }
+        if (!("exitCode" in $$source)) {
+            this["exitCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MultiHostResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MultiHostResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MultiHostResult($$parsedSource as Partial<MultiHostResult>);
+    }
+}
+
+/**
  * SFTPEntry describes one file or directory returned over SFTP.
  */
 export class SFTPEntry {
@@ -86,6 +167,42 @@ export class SFTPEntry {
     static createFrom($$source: any = {}): SFTPEntry {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new SFTPEntry($$parsedSource as Partial<SFTPEntry>);
+    }
+}
+
+/**
+ * SFTPTextFile holds remote text content plus its mtime for conflict detection.
+ */
+export class SFTPTextFile {
+    "path": string;
+    "content": string;
+    "size": number;
+    "modTimeUnix": number;
+
+    /** Creates a new SFTPTextFile instance. */
+    constructor($$source: Partial<SFTPTextFile> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("content" in $$source)) {
+            this["content"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("modTimeUnix" in $$source)) {
+            this["modTimeUnix"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SFTPTextFile instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SFTPTextFile {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SFTPTextFile($$parsedSource as Partial<SFTPTextFile>);
     }
 }
 

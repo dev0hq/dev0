@@ -6,6 +6,7 @@
   import SshWorkspacePane from './ssh/SshWorkspacePane.svelte';
   import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
   import HostEditorModal from './ssh/HostEditorModal.svelte';
+  import SshV18Modals from './ssh/SshV18Modals.svelte';
   import { coreApi } from '../lib/coreApi';
   import { UiButton, UiDialog, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
@@ -142,8 +143,21 @@
     editingExisting && hostForm.id ? tunnels.filter((t) => t.hostId === hostForm.id).length : 0,
   );
 
+  let keygenOpen = $state(false);
+  let multiHostOpen = $state(false);
+  let sftpEditModalOpen = $state(false);
+  let sftpEditMtime = $state(0);
+
   const toolbarMenuItems = $derived<UiMenuItem[]>([
     { id: 'import', label: 'Import ~/.ssh/config', icon: 'download', onSelect: () => void importConfig() },
+    { id: 'keygen', label: 'Generate Ed25519 key…', icon: 'key', onSelect: () => (keygenOpen = true) },
+    {
+      id: 'multi-host',
+      label: 'Run multi-host snippet…',
+      icon: 'terminal',
+      disabled: hosts.length === 0,
+      onSelect: () => (multiHostOpen = true),
+    },
     ...(activeHost
       ? [
           { id: 'sep-host', kind: 'separator' as const },
@@ -713,12 +727,14 @@
     const seq = ++sftpSeq;
     sftpError = '';
     try {
-      const content = await sshApi.sftpReadFile(targetHostId, entry.path);
+      const txt = await sshApi.sftpReadText(targetHostId, entry.path);
       if (seq !== sftpSeq || activeHost?.id !== targetHostId) return;
       sftpHostId = targetHostId;
       sftpFile = entry.path;
-      sftpContent = content;
-      sftpSavedContent = content;
+      sftpContent = txt.content;
+      sftpSavedContent = txt.content;
+      sftpEditMtime = txt.modTimeUnix;
+      sftpEditModalOpen = true;
     } catch (err) {
       if (seq !== sftpSeq) return;
       const msg = String(err);
@@ -1080,6 +1096,21 @@
     {/if}
   </div>
 </div>
+
+<SshV18Modals
+  {hosts}
+  sftpEditOpen={sftpEditModalOpen}
+  sftpHost={activeHost}
+  sftpPath={sftpFile}
+  bind:sftpContent
+  bind:sftpModTime={sftpEditMtime}
+  onCloseSftpEdit={() => (sftpEditModalOpen = false)}
+  {keygenOpen}
+  onCloseKeygen={() => (keygenOpen = false)}
+  {multiHostOpen}
+  onCloseMultiHost={() => (multiHostOpen = false)}
+  {onLog}
+/>
 
 <HostEditorModal
   open={editorOpen}

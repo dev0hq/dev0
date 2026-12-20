@@ -73,13 +73,15 @@ func jsonDepthWithin(data []byte, maxDepth int) bool {
 
 // Entry is a parsed log line displayed in the unified Log Viewer and docked drawer.
 type Entry struct {
-	ID      int64  `json:"id"`
-	TS      string `json:"ts"`
-	Source  string `json:"source"`
-	Level   string `json:"level"` // info, ok, warn, err, debug
-	Message string `json:"message"`
-	Raw     string `json:"raw"`
-	Details string `json:"details,omitempty"` // folded stack trace or pretty JSON
+	ID          int64             `json:"id"`
+	TS          string            `json:"ts"`
+	Source      string            `json:"source"`
+	Level       string            `json:"level"` // info, ok, warn, err, debug
+	Message     string            `json:"message"`
+	Raw         string            `json:"raw"`
+	Details     string            `json:"details,omitempty"` // folded stack trace or pretty JSON
+	Fields      map[string]string `json:"fields,omitempty"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
 }
 
 // Parser converts a raw log line into a structured Entry.
@@ -96,6 +98,7 @@ func init() {
 	_ = parsers.Register("json", parseJSON)
 	_ = parsers.Register("laravel", parseLaravel)
 	_ = parsers.Register("nginx", parseNginx)
+	_ = parsers.Register("auto", parseAuto)
 }
 
 // RegisterParser lets extensions add custom log formats (e.g., Symfony, Zap, Caddy).
@@ -186,6 +189,7 @@ func parseJSON(source, raw string) Entry {
 			details = string(pretty)
 		}
 	}
+	fields := extractJSONScalarFields(redactedObj, 12)
 	return Entry{
 		TS:      time.Now().Format("15:04:05"),
 		Source:  source,
@@ -193,6 +197,7 @@ func parseJSON(source, raw string) Entry {
 		Message: msg,
 		Raw:     clean,
 		Details: details,
+		Fields:  fields,
 	}
 }
 

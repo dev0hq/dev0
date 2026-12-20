@@ -2,12 +2,20 @@ import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/interna
 import { invoke } from '../../lib/invoke';
 import type {
   ComposerStatus,
+  MailpitExtractedAction,
   MailpitMessageDetail,
   MailpitMessagePage,
   MailpitMessageSummary,
+  MeiliIndex,
+  MeiliSearchResult,
   NodeVersion,
   PHPABI,
   PHPExtensionDLL,
+  PHPPoolStatus,
+  S3Bucket,
+  S3Object,
+  ScheduledJob,
+  ScheduledJobRun,
   ServiceManifest,
   ServiceStatus,
   SiteNodeVersion,
@@ -138,5 +146,78 @@ export const servicesApi = {
   installPHPExtensionDLL: (phpDir: string, sourcePath: string, enableInIni: boolean) =>
     invoke<PHPExtensionDLL>('ServicesAPI', 'InstallPHPExtensionDLL', () =>
       wailsServices.InstallPHPExtensionDLL(phpDir, sourcePath, enableInIni),
+    ),
+  listPHPPools: () =>
+    invoke<PHPPoolStatus[]>(
+      'ServicesAPI',
+      'ListPHPPools',
+      () => wailsServices.ListPHPPools(),
+      () => [],
+    ),
+  startPHPPool: (version: string) =>
+    invoke<PHPPoolStatus>('ServicesAPI', 'StartPHPPool', () => wailsServices.StartPHPPool(version)),
+  stopPHPPool: (version: string) =>
+    invoke<void>('ServicesAPI', 'StopPHPPool', () => wailsServices.StopPHPPool(version)),
+  syncSitePHPPools: () =>
+    invoke<PHPPoolStatus[]>('ServicesAPI', 'SyncSitePHPPools', () => wailsServices.SyncSitePHPPools()),
+  mailpitGetHeaders: (id: string) =>
+    invoke<Record<string, string[]>>('ServicesAPI', 'MailpitGetHeaders', () => wailsServices.MailpitGetHeaders(id)),
+  mailpitExtractQuickActions: (id: string) =>
+    invoke<MailpitExtractedAction[]>(
+      'ServicesAPI',
+      'MailpitExtractQuickActions',
+      () => wailsServices.MailpitExtractQuickActions(id),
+      () => [],
+    ),
+  mailpitSaveAttachment: (msgID: string, partID: string, fileName: string) =>
+    invoke<string>('ServicesAPI', 'MailpitSaveAttachment', () =>
+      wailsServices.MailpitSaveAttachment(msgID, partID, fileName),
+    ),
+  listScheduledJobs: () =>
+    invoke<ScheduledJob[]>(
+      'ServicesAPI',
+      'ListScheduledJobs',
+      () => wailsServices.ListScheduledJobs(),
+      () => [],
+    ),
+  saveScheduledJob: (job: ScheduledJob) =>
+    invoke<ScheduledJob>('ServicesAPI', 'SaveScheduledJob', () =>
+      wailsServices.SaveScheduledJob(job as unknown as Parameters<typeof wailsServices.SaveScheduledJob>[0]),
+    ),
+  deleteScheduledJob: (id: string) =>
+    invoke<void>('ServicesAPI', 'DeleteScheduledJob', () => wailsServices.DeleteScheduledJob(id)),
+  runScheduledJobNow: (id: string) =>
+    invoke<ScheduledJobRun>('ServicesAPI', 'RunScheduledJobNow', () => wailsServices.RunScheduledJobNow(id)),
+  listScheduledJobRuns: (jobId = '', limit = 30) =>
+    invoke<ScheduledJobRun[]>(
+      'ServicesAPI',
+      'ListScheduledJobRuns',
+      () => wailsServices.ListScheduledJobRuns(jobId, limit),
+      () => [],
+    ),
+  inspectMinIOBuckets: (endpoint: string, accessKey: string, secretKey: string) =>
+    invoke<S3Bucket[]>(
+      'ServicesAPI',
+      'InspectMinIOBuckets',
+      () => wailsServices.InspectMinIOBuckets(endpoint, accessKey, secretKey),
+      () => [],
+    ),
+  inspectMinIOObjects: (endpoint: string, bucket: string, prefix: string, accessKey: string, secretKey: string) =>
+    invoke<S3Object[]>(
+      'ServicesAPI',
+      'InspectMinIOObjects',
+      () => wailsServices.InspectMinIOObjects(endpoint, bucket, prefix, accessKey, secretKey),
+      () => [],
+    ),
+  inspectMeilisearchIndexes: (endpoint: string, apiKey: string) =>
+    invoke<MeiliIndex[]>(
+      'ServicesAPI',
+      'InspectMeilisearchIndexes',
+      () => wailsServices.InspectMeilisearchIndexes(endpoint, apiKey),
+      () => [],
+    ),
+  searchMeilisearchIndex: (endpoint: string, indexUID: string, query: string, apiKey: string) =>
+    invoke<MeiliSearchResult>('ServicesAPI', 'SearchMeilisearchIndex', () =>
+      wailsServices.SearchMeilisearchIndex(endpoint, indexUID, query, apiKey),
     ),
 };

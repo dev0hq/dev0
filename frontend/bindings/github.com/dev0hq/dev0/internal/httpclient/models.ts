@@ -6,6 +6,219 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * AssertionResult reports the pass/fail outcome of evaluating one AssertionRule.
+ */
+export class AssertionResult {
+    "ruleId": string;
+    "passed": boolean;
+    "actual": string;
+    "message": string;
+
+    /** Creates a new AssertionResult instance. */
+    constructor($$source: Partial<AssertionResult> = {}) {
+        if (!("ruleId" in $$source)) {
+            this["ruleId"] = "";
+        }
+        if (!("passed" in $$source)) {
+            this["passed"] = false;
+        }
+        if (!("actual" in $$source)) {
+            this["actual"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AssertionResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AssertionResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AssertionResult($$parsedSource as Partial<AssertionResult>);
+    }
+}
+
+/**
+ * AssertionRule validates an HTTP response status, header, JSON path, or body substring.
+ */
+export class AssertionRule {
+    "id": string;
+    "requestId": string;
+
+    /**
+     * status | header | jsonPath | bodyContains
+     */
+    "kind": string;
+
+    /**
+     * header name or JSON dot path
+     */
+    "target": string;
+
+    /**
+     * eq | neq | contains | exists
+     */
+    "operator": string;
+    "expected": string;
+
+    /** Creates a new AssertionRule instance. */
+    constructor($$source: Partial<AssertionRule> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("requestId" in $$source)) {
+            this["requestId"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("operator" in $$source)) {
+            this["operator"] = "";
+        }
+        if (!("expected" in $$source)) {
+            this["expected"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AssertionRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AssertionRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AssertionRule($$parsedSource as Partial<AssertionRule>);
+    }
+}
+
+/**
+ * ExtractorRule extracts a value from an HTTP response into a named variable.
+ */
+export class ExtractorRule {
+    "id": string;
+    "requestId": string;
+    "targetVar": string;
+
+    /**
+     * json | header
+     */
+    "source": string;
+    "expression": string;
+    "isSecret": boolean;
+
+    /** Creates a new ExtractorRule instance. */
+    constructor($$source: Partial<ExtractorRule> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("requestId" in $$source)) {
+            this["requestId"] = "";
+        }
+        if (!("targetVar" in $$source)) {
+            this["targetVar"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("expression" in $$source)) {
+            this["expression"] = "";
+        }
+        if (!("isSecret" in $$source)) {
+            this["isSecret"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExtractorRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExtractorRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ExtractorRule($$parsedSource as Partial<ExtractorRule>);
+    }
+}
+
+/**
+ * GraphQLRequest defines a GraphQL HTTP POST request.
+ */
+export class GraphQLRequest {
+    "url": string;
+    "query": string;
+    "variables"?: string;
+    "operationName"?: string;
+    "headers"?: { [_ in string]?: string };
+    "authType"?: string;
+    "authUser"?: string;
+    "authToken"?: string;
+    "authHeader"?: string;
+    "timeoutSec"?: number;
+
+    /** Creates a new GraphQLRequest instance. */
+    constructor($$source: Partial<GraphQLRequest> = {}) {
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("query" in $$source)) {
+            this["query"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GraphQLRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GraphQLRequest {
+        const $$createField4_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField4_0($$parsedSource["headers"]);
+        }
+        return new GraphQLRequest($$parsedSource as Partial<GraphQLRequest>);
+    }
+}
+
+/**
+ * GraphQLTypeSummary summarizes one GraphQL schema type returned by introspection.
+ */
+export class GraphQLTypeSummary {
+    "name": string;
+    "kind": string;
+    "fields"?: string[];
+
+    /** Creates a new GraphQLTypeSummary instance. */
+    constructor($$source: Partial<GraphQLTypeSummary> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GraphQLTypeSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GraphQLTypeSummary {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("fields" in $$parsedSource) {
+            $$parsedSource["fields"] = $$createField2_0($$parsedSource["fields"]);
+        }
+        return new GraphQLTypeSummary($$parsedSource as Partial<GraphQLTypeSummary>);
+    }
+}
+
+/**
  * Request describes a manual HTTP request executed from the dev0 API tester.
  */
 export class Request {
@@ -153,6 +366,48 @@ export class WebhookEvent {
 }
 
 /**
+ * WebhookForwardRule auto-replays matching webhook events to a local .test / loopback URL.
+ */
+export class WebhookForwardRule {
+    "id": string;
+    "name": string;
+    "pathPrefix": string;
+    "headerName"?: string;
+    "headerValue"?: string;
+    "targetUrl": string;
+    "enabled": boolean;
+
+    /** Creates a new WebhookForwardRule instance. */
+    constructor($$source: Partial<WebhookForwardRule> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("pathPrefix" in $$source)) {
+            this["pathPrefix"] = "";
+        }
+        if (!("targetUrl" in $$source)) {
+            this["targetUrl"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WebhookForwardRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WebhookForwardRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WebhookForwardRule($$parsedSource as Partial<WebhookForwardRule>);
+    }
+}
+
+/**
  * WebhookMock configures custom webhook responses, optional delay, and HMAC-SHA256 verification.
  */
 export class WebhookMock {
@@ -187,3 +442,4 @@ export class WebhookMock {
 
 // Private type creation functions
 const $$createType0 = $Create.Map($Create.Any, $Create.Any);
+const $$createType1 = $Create.Array($Create.Any);

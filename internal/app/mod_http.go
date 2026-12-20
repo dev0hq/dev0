@@ -61,11 +61,12 @@ type inFlightHTTP struct {
 }
 
 type HTTPModule struct {
-	mu       sync.RWMutex
-	deps     Deps
-	webhooks *httpclient.WebhookServer
-	inFlight map[string]*inFlightHTTP
-	api      *HTTPAPI
+	mu          sync.RWMutex
+	deps        Deps
+	webhooks    *httpclient.WebhookServer
+	inFlight    map[string]*inFlightHTTP
+	sessionVars map[string]string
+	api         *HTTPAPI
 }
 
 // NewHTTPModule constructs the HTTP module with its bound Wails RPC struct.
@@ -164,6 +165,35 @@ func (m *HTTPModule) Migrations() []store.Migration {
 				captured_at TEXT NOT NULL
 			);`,
 		},
+		{
+			Version: 2,
+			DDL: `
+			CREATE TABLE IF NOT EXISTS http_extractors (
+				id TEXT PRIMARY KEY,
+				request_id TEXT NOT NULL DEFAULT '',
+				target_var TEXT NOT NULL,
+				source TEXT NOT NULL DEFAULT 'json',
+				expression TEXT NOT NULL,
+				is_secret INTEGER NOT NULL DEFAULT 0
+			);
+			CREATE TABLE IF NOT EXISTS http_assertions (
+				id TEXT PRIMARY KEY,
+				request_id TEXT NOT NULL DEFAULT '',
+				kind TEXT NOT NULL,
+				target TEXT NOT NULL DEFAULT '',
+				operator TEXT NOT NULL DEFAULT 'eq',
+				expected TEXT NOT NULL DEFAULT ''
+			);
+			CREATE TABLE IF NOT EXISTS webhook_forward_rules (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				path_prefix TEXT NOT NULL DEFAULT '',
+				header_name TEXT NOT NULL DEFAULT '',
+				header_value TEXT NOT NULL DEFAULT '',
+				target_url TEXT NOT NULL,
+				enabled INTEGER NOT NULL DEFAULT 1
+			);`,
+		},
 	}
 }
 
@@ -208,6 +238,7 @@ func (m *HTTPModule) Init(deps Deps) error {
 					`DELETE FROM http_webhooks WHERE id NOT IN (SELECT id FROM http_webhooks ORDER BY rowid DESC LIMIT 100)`,
 				)
 			}
+			m.autoForwardWebhook(wh, ev, deps)
 		})
 	}
 	m.mu.Lock()
@@ -215,6 +246,9 @@ func (m *HTTPModule) Init(deps Deps) error {
 	m.webhooks = wh
 	if m.inFlight == nil {
 		m.inFlight = make(map[string]*inFlightHTTP)
+	}
+	if m.sessionVars == nil {
+		m.sessionVars = make(map[string]string)
 	}
 	m.mu.Unlock()
 	return nil

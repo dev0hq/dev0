@@ -42,6 +42,41 @@ export class Attachment {
 }
 
 /**
+ * ExtractedAction represents a detected OTP code or verification/reset URL inside an email.
+ */
+export class ExtractedAction {
+    /**
+     * otp | link
+     */
+    "kind": string;
+    "label": string;
+    "value": string;
+
+    /** Creates a new ExtractedAction instance. */
+    constructor($$source: Partial<ExtractedAction> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExtractedAction instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExtractedAction {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ExtractedAction($$parsedSource as Partial<ExtractedAction>);
+    }
+}
+
+/**
  * MessageDetail contains full email body preview, headers, tags, and attachment metadata.
  */
 export class MessageDetail {

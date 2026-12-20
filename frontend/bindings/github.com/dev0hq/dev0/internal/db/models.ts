@@ -227,6 +227,132 @@ export class ForeignKeyEdge {
 }
 
 /**
+ * ImportDataRequest configures a streaming CSV or JSON table import.
+ */
+export class ImportDataRequest {
+    "connectionId": string;
+    "database"?: string;
+    "table": string;
+    "filePath": string;
+
+    /**
+     * csv | json
+     */
+    "format": string;
+    "columnMap"?: { [_ in string]?: string };
+    "hasHeader": boolean;
+    "confirmProd": boolean;
+
+    /** Creates a new ImportDataRequest instance. */
+    constructor($$source: Partial<ImportDataRequest> = {}) {
+        if (!("connectionId" in $$source)) {
+            this["connectionId"] = "";
+        }
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("filePath" in $$source)) {
+            this["filePath"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("hasHeader" in $$source)) {
+            this["hasHeader"] = false;
+        }
+        if (!("confirmProd" in $$source)) {
+            this["confirmProd"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportDataRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportDataRequest {
+        const $$createField5_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columnMap" in $$parsedSource) {
+            $$parsedSource["columnMap"] = $$createField5_0($$parsedSource["columnMap"]);
+        }
+        return new ImportDataRequest($$parsedSource as Partial<ImportDataRequest>);
+    }
+}
+
+/**
+ * ImportDataResult summarizes a completed CSV or JSON table import.
+ */
+export class ImportDataResult {
+    "rowsInserted": number;
+    "durationMs": number;
+
+    /** Creates a new ImportDataResult instance. */
+    constructor($$source: Partial<ImportDataResult> = {}) {
+        if (!("rowsInserted" in $$source)) {
+            this["rowsInserted"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportDataResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportDataResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ImportDataResult($$parsedSource as Partial<ImportDataResult>);
+    }
+}
+
+/**
+ * ImportPreview shows detected columns and sample rows before importing CSV or JSON data into a table.
+ */
+export class ImportPreview {
+    "format": string;
+    "columns": string[];
+    "sampleRows": string[][];
+    "totalEstimate": number;
+
+    /** Creates a new ImportPreview instance. */
+    constructor($$source: Partial<ImportPreview> = {}) {
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("sampleRows" in $$source)) {
+            this["sampleRows"] = [];
+        }
+        if (!("totalEstimate" in $$source)) {
+            this["totalEstimate"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportPreview instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportPreview {
+        const $$createField1_0 = $$createType7;
+        const $$createField2_0 = $$createType8;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
+        }
+        if ("sampleRows" in $$parsedSource) {
+            $$parsedSource["sampleRows"] = $$createField2_0($$parsedSource["sampleRows"]);
+        }
+        return new ImportPreview($$parsedSource as Partial<ImportPreview>);
+    }
+}
+
+/**
  * ImportResult summarizes a .sql dump import.
  */
 export class ImportResult {
@@ -287,7 +413,7 @@ export class PlanNode {
      * Creates a new PlanNode instance from a string or object.
      */
     static createFrom($$source: any = {}): PlanNode {
-        const $$createField7_0 = $$createType6;
+        const $$createField7_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extra" in $$parsedSource) {
             $$parsedSource["extra"] = $$createField7_0($$parsedSource["extra"]);
@@ -339,8 +465,8 @@ export class QueryPlan {
      */
     static createFrom($$source: any = {}): QueryPlan {
         const $$createField4_0 = $$createType7;
-        const $$createField5_0 = $$createType9;
-        const $$createField6_0 = $$createType11;
+        const $$createField5_0 = $$createType11;
+        const $$createField6_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
@@ -398,8 +524,8 @@ export class QueryResult {
      */
     static createFrom($$source: any = {}): QueryResult {
         const $$createField0_0 = $$createType7;
-        const $$createField1_0 = $$createType9;
-        const $$createField8_0 = $$createType13;
+        const $$createField1_0 = $$createType11;
+        const $$createField8_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -444,7 +570,7 @@ export class QueryResultSet {
      */
     static createFrom($$source: any = {}): QueryResultSet {
         const $$createField0_0 = $$createType7;
-        const $$createField1_0 = $$createType9;
+        const $$createField1_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -482,8 +608,8 @@ export class RowEdit {
      * Creates a new RowEdit instance from a string or object.
      */
     static createFrom($$source: any = {}): RowEdit {
-        const $$createField1_0 = $$createType6;
-        const $$createField4_0 = $$createType6;
+        const $$createField1_0 = $$createType9;
+        const $$createField4_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("key" in $$parsedSource) {
             $$parsedSource["key"] = $$createField1_0($$parsedSource["key"]);
@@ -611,9 +737,11 @@ const $$createType4 = ColumnInfo.createFrom;
 const $$createType5 = $Create.Array($$createType4);
 const $$createType6 = $Create.Map($Create.Any, $Create.Any);
 const $$createType7 = $Create.Array($Create.Any);
-const $$createType8 = $Create.Array($Create.Any);
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = PlanNode.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $Create.Map($Create.Any, $Create.Any);
+const $$createType10 = $Create.Array($Create.Any);
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = QueryResultSet.createFrom;
+const $$createType12 = PlanNode.createFrom;
 const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = QueryResultSet.createFrom;
+const $$createType15 = $Create.Array($$createType14);

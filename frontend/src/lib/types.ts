@@ -134,6 +134,9 @@ export interface StackProfile {
   name: string;
   activePhp?: string;
   defaultEditor?: string;
+  webServer?: string;
+  nodeVersion?: string;
+  servicePorts?: Record<string, number>;
   enabledServices?: string[];
 }
 
@@ -219,6 +222,8 @@ export interface Config {
   backupDir: string;
   backupRetention: number;
   backupSchedule?: 'off' | 'hourly' | 'daily' | string;
+  logRotateMaxMb?: number;
+  logRotateKeep?: number;
   activePhp?: string;
   defaultEditor?: string;
   customEditors?: EditorConfig[];
@@ -230,6 +235,7 @@ export interface Config {
   minimizeToTray: boolean;
   notificationsEnabled?: boolean;
   autoCheckUpdates?: boolean;
+  mcpEnabled?: boolean;
   translucentBackdrop?: boolean;
   globalHotkey?: string;
   safeModeDefault: boolean;
@@ -324,7 +330,24 @@ export interface ServiceStatus {
   restartPolicy?: string;
   autoStart?: boolean;
   downloadUrl?: string;
+  memoryMb?: number;
+  cpuPercent?: number;
+  processCount?: number;
+  memoryHistory?: number[];
   candidates: DetectedBinary[];
+}
+
+export interface PHPPoolStatus {
+  version: string;
+  port: number;
+  binaryPath: string;
+  status: 'running' | 'stopped' | 'conflict' | 'missing' | 'error' | string;
+  pid: number;
+  memoryMb?: number;
+  cpuPercent?: number;
+  processCount?: number;
+  lastError?: string;
+  siteCount: number;
 }
 
 export interface WatcherSpec {
@@ -392,6 +415,10 @@ export interface WatcherStatus {
   workDir: string;
   status: string;
   pid: number;
+  memoryMb?: number;
+  cpuPercent?: number;
+  processCount?: number;
+  memoryHistory?: number[];
   lastError?: string;
 }
 
@@ -441,6 +468,58 @@ export interface LogEntry {
   message: string;
   raw: string;
   details?: string;
+  fields?: Record<string, string>;
+  fingerprint?: string;
+}
+
+export interface LogFilterPreset {
+  id: string;
+  name: string;
+  source: string;
+  level: string;
+  minLevel: string;
+  search: string;
+  createdAt?: string;
+}
+
+export interface ErrorGroup {
+  fingerprint: string;
+  level: string;
+  source: string;
+  sampleMessage: string;
+  details?: string;
+  count: number;
+  firstTs: string;
+  lastTs: string;
+}
+
+export interface MailpitExtractedAction {
+  kind: 'otp' | 'link' | string;
+  label: string;
+  value: string;
+}
+
+export interface ImportPreview {
+  format: string;
+  columns: string[];
+  sampleRows: string[][];
+  totalEstimate: number;
+}
+
+export interface ImportDataRequest {
+  connectionId: string;
+  database?: string;
+  table: string;
+  filePath: string;
+  format: 'csv' | 'json' | string;
+  columnMap?: Record<string, string>;
+  hasHeader: boolean;
+  confirmProd: boolean;
+}
+
+export interface ImportDataResult {
+  rowsInserted: number;
+  durationMs: number;
 }
 
 export interface LogQueryResult {
@@ -846,6 +925,152 @@ export interface WebhookSnapshot {
   running: boolean;
   port: number;
   events: WebhookEvent[];
+}
+
+export interface StreamFrame {
+  kind: 'open' | 'message' | 'sent' | 'event' | 'error' | 'closed' | string;
+  event?: string;
+  id?: string;
+  data?: string;
+  timestamp: string;
+}
+
+export interface GraphQLRequestSpec {
+  url: string;
+  query: string;
+  variables?: string;
+  operationName?: string;
+  headers?: Record<string, string>;
+  authType?: string;
+  authUser?: string;
+  authToken?: string;
+  authHeader?: string;
+  timeoutSec?: number;
+}
+
+export interface GraphQLTypeSummary {
+  name: string;
+  kind: string;
+  fields?: string[];
+}
+
+export interface ExtractorRule {
+  id: string;
+  requestId: string;
+  targetVar: string;
+  source: 'json' | 'header' | string;
+  expression: string;
+  isSecret: boolean;
+}
+
+export interface AssertionRule {
+  id: string;
+  requestId: string;
+  kind: 'status' | 'header' | 'jsonPath' | 'bodyContains' | string;
+  target: string;
+  operator: 'eq' | 'neq' | 'contains' | 'exists' | string;
+  expected: string;
+}
+
+export interface AssertionResult {
+  ruleId: string;
+  passed: boolean;
+  actual: string;
+  message: string;
+}
+
+export interface HTTPRuleEvalResult {
+  extracted: Record<string, string>;
+  secretVarNames?: string[];
+  assertions: AssertionResult[];
+}
+
+export interface WebhookForwardRule {
+  id: string;
+  name: string;
+  pathPrefix: string;
+  headerName?: string;
+  headerValue?: string;
+  targetUrl: string;
+  enabled: boolean;
+}
+
+export interface SFTPTextFile {
+  path: string;
+  content: string;
+  size: number;
+  modTimeUnix: number;
+}
+
+export interface GeneratedKeyInfo {
+  name: string;
+  privatePath: string;
+  publicPath: string;
+  publicKey: string;
+  fingerprint: string;
+}
+
+export interface MultiHostResult {
+  hostId: string;
+  label: string;
+  output: string;
+  exitCode: number;
+  error?: string;
+  durationMs: number;
+}
+
+export interface ProjectTask {
+  id: string;
+  source: 'npm' | 'composer' | 'make' | 'taskfile' | 'artisan' | string;
+  name: string;
+  command: string;
+  description?: string;
+}
+
+export interface ScheduledJob {
+  id: string;
+  name: string;
+  site?: string;
+  command: string;
+  workDir?: string;
+  schedule: string;
+  timeoutSec: number;
+  enabled: boolean;
+  lastRunAt?: string;
+  lastStatus?: string;
+  lastError?: string;
+}
+
+export interface ScheduledJobRun {
+  id: string;
+  jobId: string;
+  startedAt: string;
+  finishedAt: string;
+  exitCode: number;
+  status: string;
+  output: string;
+}
+
+export interface S3Bucket {
+  name: string;
+  creationDate: string;
+}
+
+export interface S3Object {
+  key: string;
+  size: number;
+  lastModified: string;
+}
+
+export interface MeiliIndex {
+  uid: string;
+  primaryKey?: string;
+}
+
+export interface MeiliSearchResult {
+  hits: Record<string, unknown>[];
+  estimatedTotalHits: number;
+  processingTimeMs: number;
 }
 
 import type { ModuleManifest } from './moduleTypes';

@@ -2,7 +2,17 @@ import * as wailsSSH from '../../../bindings/github.com/dev0hq/dev0/internal/app
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
-import type { SavedTunnel, SFTPEntry, Snippet, SSHCommandResult, SSHHost, SSHTunnelStatus } from '../../lib/types';
+import type {
+  GeneratedKeyInfo,
+  MultiHostResult,
+  SavedTunnel,
+  SFTPEntry,
+  SFTPTextFile,
+  Snippet,
+  SSHCommandResult,
+  SSHHost,
+  SSHTunnelStatus,
+} from '../../lib/types';
 
 export const sshApi = {
   listSSHHosts: () =>
@@ -107,4 +117,16 @@ export const sshApi = {
     invoke<void>('SSHAPI', 'SFTPUploadFile', () => wailsSSH.SFTPUploadFile(hostId, localPath, remotePath)),
   sftpDownloadFile: (hostId: string, remotePath: string, localPath: string) =>
     invoke<void>('SSHAPI', 'SFTPDownloadFile', () => wailsSSH.SFTPDownloadFile(hostId, remotePath, localPath)),
+  sftpReadText: (hostId: string, remotePath: string) =>
+    invoke<SFTPTextFile>('SSHAPI', 'SFTPReadText', () => wailsSSH.SFTPReadText(hostId, remotePath)),
+  sftpWriteText: (hostId: string, remotePath: string, content: string, expectedModTime: number, confirmProd: boolean) =>
+    invoke<number>('SSHAPI', 'SFTPWriteText', () =>
+      wailsSSH.SFTPWriteText(hostId, remotePath, content, expectedModTime, confirmProd),
+    ),
+  generateSSHKey: (name: string, passphrase: string, comment: string) =>
+    invoke<GeneratedKeyInfo>('SSHAPI', 'GenerateSSHKey', () => wailsSSH.GenerateSSHKey(name, passphrase, comment)),
+  runMultiHostSnippet: (hostIds: string[], command: string, confirmProd: boolean) =>
+    invoke<MultiHostResult[]>('SSHAPI', 'RunMultiHostSnippet', () =>
+      wailsSSH.RunMultiHostSnippet(hostIds, command, confirmProd),
+    ),
 };

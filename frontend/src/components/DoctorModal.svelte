@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { runtimeApi } from '../lib/coreApi';
+  import { servicesApi } from '../modules/services/api';
   import { copyText } from '../lib/ui';
   import { UiButton, UiDialog } from './ui';
   import type { DoctorReport } from '../lib/types';
@@ -13,6 +14,7 @@
 
   let { open, onClose, onNavigate }: Props = $props();
   let report = $state<DoctorReport | null>(null);
+  let stackRamMb = $state(0);
   let busy = $state(false);
   let errorMsg = $state('');
   let copyNote = $state('');
@@ -34,6 +36,7 @@
     if (!report) return '';
     const parts = [`Logs ${formatBytes(report.logsBytes)}`, `Backups ${formatBytes(report.backupsBytes)}`];
     if (report.runtimesBytes !== undefined) parts.push(`Runtimes ${formatBytes(report.runtimesBytes)}`);
+    if (stackRamMb > 0) parts.push(`Stack RAM ${stackRamMb.toFixed(1)} MB`);
     if (report.certExpiry) parts.push(`CA expires ${report.certExpiry}`);
     return parts.join(' · ');
   });
@@ -43,9 +46,10 @@
     busy = true;
     errorMsg = '';
     try {
-      const next = await runtimeApi.runDoctor();
+      const [next, svcs] = await Promise.all([runtimeApi.runDoctor(), servicesApi.listServices().catch(() => [])]);
       if (seq !== runSeq || !open) return;
       report = next;
+      stackRamMb = svcs.reduce((sum, s) => sum + (s.status === 'running' ? (s.memoryMb ?? 0) : 0), 0);
     } catch (err) {
       if (seq !== runSeq || !open) return;
       errorMsg = String(err);
@@ -107,6 +111,7 @@
     } else {
       runSeq += 1;
       report = null;
+      stackRamMb = 0;
       errorMsg = '';
       busy = false;
       clearCopyTimer();

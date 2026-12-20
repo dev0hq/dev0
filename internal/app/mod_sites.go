@@ -699,3 +699,19 @@ func (api *SitesAPI) StopShareTunnel(site string) error {
 }
 
 func (api *SitesAPI) ListShareTunnels() []share.TunnelInfo { return api.m.ListShareTunnels() }
+
+// ListSiteTasks auto-discovers runnable npm, composer, make, taskfile, and artisan tasks inside sitePath.
+func (api *SitesAPI) ListSiteTasks(sitePath string) ([]vhosts.ProjectTask, error) {
+	if _, _, err := api.m.state(); err != nil {
+		return nil, err
+	}
+	clean, err := canonicalPath(sitePath)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(clean)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("site path is not an accessible directory")
+	}
+	return vhosts.DiscoverProjectTasks(clean), nil
+}

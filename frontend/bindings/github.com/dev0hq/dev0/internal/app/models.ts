@@ -260,6 +260,47 @@ export class HTTPHistoryItem {
 }
 
 /**
+ * HTTPRuleEvalResult returns extracted variables (with sensitive values redacted from persistence) and assertion outcomes.
+ */
+export class HTTPRuleEvalResult {
+    "extracted": { [_ in string]?: string };
+    "secretVarNames"?: string[];
+    "assertions": httpclient$0.AssertionResult[];
+
+    /** Creates a new HTTPRuleEvalResult instance. */
+    constructor($$source: Partial<HTTPRuleEvalResult> = {}) {
+        if (!("extracted" in $$source)) {
+            this["extracted"] = {};
+        }
+        if (!("assertions" in $$source)) {
+            this["assertions"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPRuleEvalResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPRuleEvalResult {
+        const $$createField0_0 = $$createType15;
+        const $$createField1_0 = $$createType17;
+        const $$createField2_0 = $$createType19;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("extracted" in $$parsedSource) {
+            $$parsedSource["extracted"] = $$createField0_0($$parsedSource["extracted"]);
+        }
+        if ("secretVarNames" in $$parsedSource) {
+            $$parsedSource["secretVarNames"] = $$createField1_0($$parsedSource["secretVarNames"]);
+        }
+        if ("assertions" in $$parsedSource) {
+            $$parsedSource["assertions"] = $$createField2_0($$parsedSource["assertions"]);
+        }
+        return new HTTPRuleEvalResult($$parsedSource as Partial<HTTPRuleEvalResult>);
+    }
+}
+
+/**
  * HTTPSavedRequest persists a reusable request definition inside a collection.
  */
 export class HTTPSavedRequest {
@@ -300,6 +341,54 @@ export class HTTPSavedRequest {
             $$parsedSource["request"] = $$createField3_0($$parsedSource["request"]);
         }
         return new HTTPSavedRequest($$parsedSource as Partial<HTTPSavedRequest>);
+    }
+}
+
+/**
+ * LogFilterPreset persists a reusable log filter configuration in SQLite.
+ */
+export class LogFilterPreset {
+    "id": string;
+    "name": string;
+    "source": string;
+    "level": string;
+    "minLevel": string;
+    "search": string;
+    "createdAt": string;
+
+    /** Creates a new LogFilterPreset instance. */
+    constructor($$source: Partial<LogFilterPreset> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("minLevel" in $$source)) {
+            this["minLevel"] = "";
+        }
+        if (!("search" in $$source)) {
+            this["search"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogFilterPreset instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogFilterPreset {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LogFilterPreset($$parsedSource as Partial<LogFilterPreset>);
     }
 }
 
@@ -403,8 +492,8 @@ export class PullRequestBatch {
      * Creates a new PullRequestBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestBatch {
-        const $$createField0_0 = $$createType18;
-        const $$createField1_0 = $$createType19;
+        const $$createField0_0 = $$createType21;
+        const $$createField1_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
@@ -617,7 +706,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType21;
+        const $$createField2_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -644,8 +733,10 @@ const $$createType13 = logs$0.Entry.createFrom;
 const $$createType14 = $Create.Array($$createType13);
 const $$createType15 = $Create.Map($Create.Any, $Create.Any);
 const $$createType16 = httpclient$0.Request.createFrom;
-const $$createType17 = githost$0.PullRequest.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = $Create.Array($Create.Any);
-const $$createType20 = httpclient$0.WebhookEvent.createFrom;
+const $$createType17 = $Create.Array($Create.Any);
+const $$createType18 = httpclient$0.AssertionResult.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = githost$0.PullRequest.createFrom;
 const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = httpclient$0.WebhookEvent.createFrom;
+const $$createType23 = $Create.Array($$createType22);

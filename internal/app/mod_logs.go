@@ -2,16 +2,32 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/logs"
+	"github.com/dev0hq/dev0/internal/store"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// LogFilterPreset persists a reusable log filter configuration in SQLite.
+type LogFilterPreset struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	Level     string `json:"level"`
+	MinLevel  string `json:"minLevel"`
+	Search    string `json:"search"`
+	CreatedAt string `json:"createdAt"`
+}
 
 // LogsModule exposes the unified ring buffer and confined file tailer.
 type LogsModule struct {
@@ -44,6 +60,23 @@ func (m *LogsModule) Manifest() ModuleManifest {
 		Icon:           "logs",
 		Order:          30,
 		DefaultEnabled: true,
+	}
+}
+
+func (m *LogsModule) Migrations() []store.Migration {
+	return []store.Migration{
+		{
+			Version: 1,
+			DDL: `CREATE TABLE IF NOT EXISTS log_filter_presets (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				source TEXT NOT NULL DEFAULT 'all',
+				level TEXT NOT NULL DEFAULT 'all',
+				min_level TEXT NOT NULL DEFAULT '',
+				search TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL
+			);`,
+		},
 	}
 }
 
@@ -267,4 +300,113 @@ func (api *LogsAPI) ListLogParsers() []string {
 		return []string{}
 	}
 	return logs.RegisteredParsers()
+}
+
+// ListLogFilterPresets returns all saved log filter presets ordered by name.
+func (api *LogsAPI) ListLogFilterPresets() ([]LogFilterPreset, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return []LogFilterPreset{}, nil
+	}
+	rows, err := deps.DB.SQL().Query(`SELECT id, name, source, level, min_level, search, created_at FROM log_filter_presets ORDER BY name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]LogFilterPreset, 0)
+	for rows.Next() {
+		var p LogFilterPreset
+		if err := rows.Scan(&p.ID, &p.Name, &p.Source, &p.Level, &p.MinLevel, &p.Search, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SaveLogFilterPreset inserts or updates a saved log filter preset.
+func (api *LogsAPI) SaveLogFilterPreset(p LogFilterPreset) (LogFilterPreset, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return LogFilterPreset{}, err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return LogFilterPreset{}, fmt.Errorf("database unavailable")
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		return LogFilterPreset{}, fmt.Errorf("preset name is required")
+	}
+	if len(p.Name) > 80 {
+		p.Name = p.Name[:80]
+	}
+	if strings.TrimSpace(p.ID) == "" {
+		var b [8]byte
+		_, _ = rand.Read(b[:])
+		p.ID = hex.EncodeToString(b[:])
+	}
+	if strings.TrimSpace(p.Source) == "" {
+		p.Source = "all"
+	}
+	if strings.TrimSpace(p.Level) == "" {
+		p.Level = "all"
+	}
+	p.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	_, err = deps.DB.SQL().Exec(
+		`INSERT INTO log_filter_presets (id, name, source, level, min_level, search, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, source=excluded.source, level=excluded.level, min_level=excluded.min_level, search=excluded.search`,
+		p.ID, p.Name, p.Source, p.Level, p.MinLevel, p.Search, p.CreatedAt,
+	)
+	if err != nil {
+		return LogFilterPreset{}, err
+	}
+	return p, nil
+}
+
+// DeleteLogFilterPreset removes a saved log filter preset by ID.
+func (api *LogsAPI) DeleteLogFilterPreset(id string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return nil
+	}
+	_, err = deps.DB.SQL().Exec(`DELETE FROM log_filter_presets WHERE id = ?`, strings.TrimSpace(id))
+	return err
+}
+
+// GroupLogEntries collapses matching warn/err log entries from the ring buffer into ErrorGroups.
+func (api *LogsAPI) GroupLogEntries(source, minLevel, search string, limit int) []logs.ErrorGroup {
+	buf, _, err := api.m.state()
+	if err != nil || buf == nil {
+		return []logs.ErrorGroup{}
+	}
+	entries, qerr := buf.QueryWithOptions(source, "all", minLevel, search, limit)
+	if qerr != nil {
+		return []logs.ErrorGroup{}
+	}
+	return logs.GroupErrors(entries)
+}
+
+// TailMergedLogFiles tails and merges multiple validated log files sorted by timestamp.
+func (api *LogsAPI) TailMergedLogFiles(paths []string, limit int) ([]logs.Entry, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	wwwRoots := deps.Config().WWWRoots
+	cleanPaths := make([]string, 0, len(paths))
+	for _, p := range paths {
+		clean, verr := validateTailLogPath(p, deps.Paths.LogsDir, wwwRoots)
+		if verr != nil {
+			return nil, verr
+		}
+		cleanPaths = append(cleanPaths, clean)
+	}
+	return logs.TailMergedFiles(cleanPaths, limit)
 }

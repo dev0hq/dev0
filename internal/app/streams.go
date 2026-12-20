@@ -62,6 +62,8 @@ func (a *App) RegisterStreams(w *application.App) {
 	w.HandleStream("pty:ssh", a.handleSSHPTYStream)
 	w.HandleStream("logs:live", a.handleLogsStream)
 	w.HandleStream("redis:pubsub", a.handleRedisPubSubStream)
+	w.HandleStream("http:ws", a.handleHTTPWebSocketStream)
+	w.HandleStream("http:sse", a.handleHTTPSSEStream)
 }
 
 func (a *App) handleLocalPTYStream(conn *application.StreamConn) {

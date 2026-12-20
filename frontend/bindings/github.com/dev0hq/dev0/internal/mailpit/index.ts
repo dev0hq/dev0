@@ -3,6 +3,7 @@
 
 export {
     Attachment,
+    ExtractedAction,
     MessageDetail,
     MessagePage,
     MessageSummary

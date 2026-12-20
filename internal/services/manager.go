@@ -41,19 +41,27 @@ type ServiceStatus struct {
 	RestartPolicy string                      `json:"restartPolicy,omitempty"`
 	AutoStart     *bool                       `json:"autoStart,omitempty"`
 	DownloadURL   string                      `json:"downloadUrl,omitempty"`
+	MemoryMB      float64                     `json:"memoryMb,omitempty"`
+	CPUPercent    float64                     `json:"cpuPercent,omitempty"`
+	ProcessCount  int                         `json:"processCount,omitempty"`
+	MemoryHistory []float64                   `json:"memoryHistory,omitempty"`
 	Candidates    []downloader.DetectedBinary `json:"candidates"`
 }
 
 // WatcherStatus describes a per-site background command (queue:work, vite dev, air, etc.).
 type WatcherStatus struct {
-	ID        string `json:"id"`
-	Site      string `json:"site"`
-	Name      string `json:"name"`
-	Command   string `json:"command"`
-	WorkDir   string `json:"workDir"`
-	Status    string `json:"status"` // running, stopped, error
-	PID       int    `json:"pid"`
-	LastError string `json:"lastError,omitempty"`
+	ID            string    `json:"id"`
+	Site          string    `json:"site"`
+	Name          string    `json:"name"`
+	Command       string    `json:"command"`
+	WorkDir       string    `json:"workDir"`
+	Status        string    `json:"status"` // running, stopped, error
+	PID           int       `json:"pid"`
+	MemoryMB      float64   `json:"memoryMb,omitempty"`
+	CPUPercent    float64   `json:"cpuPercent,omitempty"`
+	ProcessCount  int       `json:"processCount,omitempty"`
+	MemoryHistory []float64 `json:"memoryHistory,omitempty"`
+	LastError     string    `json:"lastError,omitempty"`
 }
 
 const (
@@ -85,6 +93,7 @@ type procEntry struct {
 	binary    string
 	source    string
 	gen       uint64
+	telemetry telemetryState
 }
 
 type watcherEntry struct {
@@ -96,6 +105,7 @@ type watcherEntry struct {
 	stopped   bool
 	startedAt time.Time
 	stoppedAt time.Time
+	telemetry telemetryState
 }
 
 // LogSink receives lifecycle messages emitted by services and watchers.
@@ -116,6 +126,8 @@ type Manager struct {
 	scanner        *downloader.Scanner
 	job            *winproc.JobObject
 	procs          map[string]*procEntry
+	phpPools       map[string]*procEntry
+	poolErrs       map[string]string
 	watchers       map[string]*watcherEntry
 	portOvrs       map[string]int
 	binOvrs        map[string]string
@@ -123,6 +135,8 @@ type Manager struct {
 	stopGen        map[string]uint64
 	restarts       map[string]int
 	candidates     map[string][]downloader.DetectedBinary
+	logRotateMaxMB int
+	logRotateKeep  int
 	onLog          LogSink
 	onState        StateCallback
 	runtimeBinDirs func() []string
@@ -144,21 +158,25 @@ func NewManager(paths config.Paths, bindAddr string, manifests []config.ServiceM
 		bindAddr = "127.0.0.1"
 	}
 	m := &Manager{
-		stopCh:     make(chan struct{}),
-		paths:      paths,
-		bindAddr:   bindAddr,
-		manifests:  manifests,
-		scanner:    downloader.NewScanner(paths.RuntimesDir),
-		job:        job,
-		procs:      make(map[string]*procEntry),
-		watchers:   make(map[string]*watcherEntry),
-		portOvrs:   make(map[string]int),
-		binOvrs:    make(map[string]string),
-		lastErr:    make(map[string]string),
-		stopGen:    make(map[string]uint64),
-		restarts:   make(map[string]int),
-		candidates: make(map[string][]downloader.DetectedBinary),
-		onLog:      onLog,
+		stopCh:         make(chan struct{}),
+		paths:          paths,
+		bindAddr:       bindAddr,
+		manifests:      manifests,
+		scanner:        downloader.NewScanner(paths.RuntimesDir),
+		job:            job,
+		procs:          make(map[string]*procEntry),
+		phpPools:       make(map[string]*procEntry),
+		poolErrs:       make(map[string]string),
+		watchers:       make(map[string]*watcherEntry),
+		portOvrs:       make(map[string]int),
+		binOvrs:        make(map[string]string),
+		lastErr:        make(map[string]string),
+		stopGen:        make(map[string]uint64),
+		restarts:       make(map[string]int),
+		candidates:     make(map[string][]downloader.DetectedBinary),
+		logRotateMaxMB: defaultLogRotateMB,
+		logRotateKeep:  defaultLogRotateKeep,
+		onLog:          onLog,
 	}
 	m.ScanRuntimes()
 	return m, nil
@@ -286,6 +304,9 @@ func cloneServiceStatuses(in []ServiceStatus) []ServiceStatus {
 		if out[i].Healthy != nil {
 			v := *out[i].Healthy
 			out[i].Healthy = &v
+		}
+		if len(out[i].MemoryHistory) > 0 {
+			out[i].MemoryHistory = append([]float64(nil), out[i].MemoryHistory...)
 		}
 	}
 	return out
@@ -436,11 +457,17 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 		idx   int
 		probe string
 	}
+	type telemetryTarget struct {
+		idx   int
+		entry *procEntry
+		job   *winproc.JobObject
+	}
 	m.mu.RLock()
 	bindAddr := m.bindAddr
 	out := make([]ServiceStatus, 0, len(m.manifests))
 	var toProbe []int
 	var toHealth []healthTarget
+	var toSample []telemetryTarget
 	for _, mf := range m.manifests {
 		st, proc := m.serviceMetaLocked(mf)
 		if proc != nil {
@@ -459,6 +486,9 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 				st.ActivePort = proc.port
 				st.BinaryPath = proc.binary
 				st.Source = proc.source
+				if proc.job != nil {
+					toSample = append(toSample, telemetryTarget{idx: len(out), entry: proc, job: proc.job})
+				}
 				if mf.HealthProbe != "" {
 					vars := m.templateVars(mf, proc.port, bindAddr)
 					rendered := renderProbe(mf.HealthProbe, vars)
@@ -480,6 +510,17 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 		out = append(out, st)
 	}
 	m.mu.RUnlock()
+
+	if len(toSample) > 0 {
+		now := time.Now()
+		for _, ts := range toSample {
+			memMB, cpuPct, procs, hist := ts.entry.telemetry.sample(ts.job, now)
+			out[ts.idx].MemoryMB = memMB
+			out[ts.idx].CPUPercent = cpuPct
+			out[ts.idx].ProcessCount = procs
+			out[ts.idx].MemoryHistory = hist
+		}
+	}
 
 	if len(toHealth) > 0 {
 		workers := min(len(toHealth), statusProbeWorkers)
@@ -698,22 +739,6 @@ func topologicalOrder(manifests []config.ServiceManifest) ([]config.ServiceManif
 	return out, nil
 }
 
-func openServiceLog(logPath string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return nil, err
-	}
-	if info, err := os.Stat(logPath); err == nil && info.Size() > maxServiceLogBytes {
-		backup := logPath + ".1"
-		_ = os.Remove(backup)
-		if err := os.Rename(logPath, backup); err != nil {
-			if tf, terr := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644); terr == nil {
-				return tf, nil
-			}
-		}
-	}
-	return os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-}
-
 // Start launches a managed service using its rendered ArgsTemplate inside a per-service Job Object.
 func (m *Manager) Start(id string) (ServiceStatus, error) {
 	mf, ok := m.findManifest(id)
@@ -837,7 +862,10 @@ func (m *Manager) startManifestWithGen(mf config.ServiceManifest, gen uint64, ma
 
 	var lf *os.File
 	logPath := filepath.Join(m.paths.LogsDir, id+".log")
-	if f, err := openServiceLog(logPath); err == nil {
+	m.mu.RLock()
+	rotMaxBytes, rotKeep := m.logRotateSettingsLocked()
+	m.mu.RUnlock()
+	if f, err := openServiceLogWithRotation(logPath, rotMaxBytes, rotKeep); err == nil {
 		lf = f
 		cmd.Stdout = lf
 		cmd.Stderr = lf
@@ -1204,6 +1232,7 @@ func (m *Manager) StopAll() {
 	for _, id := range wIDs {
 		_ = m.StopWatcher(id)
 	}
+	m.StopAllPHPPools()
 }
 
 // Close shuts down every managed daemon, cancels pending restarts, releases Job Objects, and waits.

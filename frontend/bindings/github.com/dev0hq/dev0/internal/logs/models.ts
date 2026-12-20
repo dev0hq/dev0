@@ -24,6 +24,8 @@ export class Entry {
      * folded stack trace or pretty JSON
      */
     "details"?: string;
+    "fields"?: { [_ in string]?: string };
+    "fingerprint"?: string;
 
     /** Creates a new Entry instance. */
     constructor($$source: Partial<Entry> = {}) {
@@ -53,7 +55,63 @@ export class Entry {
      * Creates a new Entry instance from a string or object.
      */
     static createFrom($$source: any = {}): Entry {
+        const $$createField7_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("fields" in $$parsedSource) {
+            $$parsedSource["fields"] = $$createField7_0($$parsedSource["fields"]);
+        }
         return new Entry($$parsedSource as Partial<Entry>);
     }
 }
+
+/**
+ * ErrorGroup aggregates repeated warn/err entries sharing a normalized stack/message fingerprint.
+ */
+export class ErrorGroup {
+    "fingerprint": string;
+    "level": string;
+    "source": string;
+    "sampleMessage": string;
+    "details"?: string;
+    "count": number;
+    "firstTs": string;
+    "lastTs": string;
+
+    /** Creates a new ErrorGroup instance. */
+    constructor($$source: Partial<ErrorGroup> = {}) {
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("sampleMessage" in $$source)) {
+            this["sampleMessage"] = "";
+        }
+        if (!("count" in $$source)) {
+            this["count"] = 0;
+        }
+        if (!("firstTs" in $$source)) {
+            this["firstTs"] = "";
+        }
+        if (!("lastTs" in $$source)) {
+            this["lastTs"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ErrorGroup instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ErrorGroup {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ErrorGroup($$parsedSource as Partial<ErrorGroup>);
+    }
+}
+
+// Private type creation functions
+const $$createType0 = $Create.Map($Create.Any, $Create.Any);

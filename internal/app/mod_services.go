@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/mailpit"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/vhosts"
@@ -53,6 +56,7 @@ func (m *ServicesModule) Init(deps Deps) error {
 		return err
 	}
 	mgr.LoadOverrides(cfg.ServicePorts, cfg.ServiceBinaries)
+	mgr.SetLogRotation(cfg.LogRotateMaxMB, cfg.LogRotateKeep)
 	mgr.SetRuntimeBinDirs(deps.RuntimeBinDirs)
 	mgr.SetOnStateChange(func(id, event, detail string) {
 		if deps.OnServiceStateChanged != nil {
@@ -89,6 +93,9 @@ func (m *ServicesModule) OnConfigChanged(prev, next config.Config) {
 		}
 	}
 	mgr.SyncOverrides(next.ServicePorts, next.ServiceBinaries)
+	if prev.LogRotateMaxMB != next.LogRotateMaxMB || prev.LogRotateKeep != next.LogRotateKeep {
+		mgr.SetLogRotation(next.LogRotateMaxMB, next.LogRotateKeep)
+	}
 }
 
 func (m *ServicesModule) prepareServiceStart(id string, deps Deps) {
@@ -108,6 +115,7 @@ func (m *ServicesModule) Start(ctx context.Context) {
 		m.prepareServiceStart("nginx", deps)
 		go mgr.StartAll()
 	}
+	m.startScheduler(ctx, deps)
 }
 
 func (m *ServicesModule) Bootstrap(_ context.Context) any {
@@ -135,6 +143,7 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 }
 
 func (m *ServicesModule) Close() error {
+	m.stopScheduler()
 	m.mu.Lock()
 	mgr := m.svcMgr
 	m.svcMgr = nil
@@ -583,4 +592,60 @@ func (api *ServicesAPI) MailpitDeleteAll() error {
 	}
 	deps.Log("mailpit", "info", "cleared Mailpit inbox")
 	return nil
+}
+
+// MailpitGetHeaders retrieves raw email headers for a Mailpit message.
+func (api *ServicesAPI) MailpitGetHeaders(id string) (map[string][]string, error) {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return nil, err
+	}
+	return mailpit.GetHeaders(base, id)
+}
+
+// MailpitExtractQuickActions detects OTP codes and verification/reset links in a message.
+func (api *ServicesAPI) MailpitExtractQuickActions(id string) ([]mailpit.ExtractedAction, error) {
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return nil, err
+	}
+	msg, err := mailpit.GetMessage(base, id)
+	if err != nil {
+		return nil, err
+	}
+	return mailpit.ExtractQuickActions(msg.Text, msg.HTML), nil
+}
+
+// MailpitSaveAttachment downloads an email attachment into %AppData%\dev0\downloads\mailpit safely.
+func (api *ServicesAPI) MailpitSaveAttachment(msgID, partID, fileName string) (string, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return "", err
+	}
+	base, err := api.m.mailpitBaseURL()
+	if err != nil {
+		return "", err
+	}
+	data, _, err := mailpit.DownloadAttachment(base, msgID, partID)
+	if err != nil {
+		return "", err
+	}
+	cleanName := filepath.Base(strings.TrimSpace(fileName))
+	if cleanName == "" || cleanName == "." || cleanName == ".." {
+		cleanName = "attachment-" + partID + ".bin"
+	}
+	cleanName = strings.NewReplacer(":", "_", "/", "_", "\\", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(cleanName)
+	dlDir := filepath.Join(deps.Paths.BaseDir, "downloads", "mailpit")
+	if err := os.MkdirAll(dlDir, 0o755); err != nil {
+		return "", err
+	}
+	target := filepath.Join(dlDir, cleanName)
+	if _, err := canonicalPath(target); err != nil {
+		return "", fmt.Errorf("invalid attachment destination: %w", err)
+	}
+	if err := fsutil.WriteAtomicTemp(dlDir, "mailpit-dl-*.tmp", target, data, 0o600); err != nil {
+		return "", err
+	}
+	deps.Log("mailpit", "ok", fmt.Sprintf("saved attachment %s (%d bytes)", cleanName, len(data)))
+	return target, nil
 }

@@ -10,6 +10,167 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as downloader$0 from "../downloader/models.js";
 
 /**
+ * PHPPoolStatus reports the live state of a concurrent per-version PHP-CGI pool.
+ */
+export class PHPPoolStatus {
+    "version": string;
+    "port": number;
+    "binaryPath": string;
+
+    /**
+     * running, stopped, conflict, missing, error
+     */
+    "status": string;
+    "pid": number;
+    "memoryMb"?: number;
+    "cpuPercent"?: number;
+    "processCount"?: number;
+    "lastError"?: string;
+    "siteCount": number;
+
+    /** Creates a new PHPPoolStatus instance. */
+    constructor($$source: Partial<PHPPoolStatus> = {}) {
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("binaryPath" in $$source)) {
+            this["binaryPath"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("pid" in $$source)) {
+            this["pid"] = 0;
+        }
+        if (!("siteCount" in $$source)) {
+            this["siteCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PHPPoolStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PHPPoolStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PHPPoolStatus($$parsedSource as Partial<PHPPoolStatus>);
+    }
+}
+
+/**
+ * ScheduledJob defines a recurring local command supervised inside a Windows Job Object.
+ */
+export class ScheduledJob {
+    "id": string;
+    "name": string;
+    "site"?: string;
+    "command": string;
+    "workDir"?: string;
+
+    /**
+     * @hourly | @daily | @every Nm | 5-field cron
+     */
+    "schedule": string;
+    "timeoutSec": number;
+    "enabled": boolean;
+    "lastRunAt"?: string;
+
+    /**
+     * ok | err | timeout
+     */
+    "lastStatus"?: string;
+    "lastError"?: string;
+
+    /** Creates a new ScheduledJob instance. */
+    constructor($$source: Partial<ScheduledJob> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("schedule" in $$source)) {
+            this["schedule"] = "";
+        }
+        if (!("timeoutSec" in $$source)) {
+            this["timeoutSec"] = 0;
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduledJob instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ScheduledJob {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScheduledJob($$parsedSource as Partial<ScheduledJob>);
+    }
+}
+
+/**
+ * ScheduledJobRun records a single execution result of a ScheduledJob.
+ */
+export class ScheduledJobRun {
+    "id": string;
+    "jobId": string;
+    "startedAt": string;
+    "finishedAt": string;
+    "exitCode": number;
+
+    /**
+     * ok | err | timeout
+     */
+    "status": string;
+    "output": string;
+
+    /** Creates a new ScheduledJobRun instance. */
+    constructor($$source: Partial<ScheduledJobRun> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("jobId" in $$source)) {
+            this["jobId"] = "";
+        }
+        if (!("startedAt" in $$source)) {
+            this["startedAt"] = "";
+        }
+        if (!("finishedAt" in $$source)) {
+            this["finishedAt"] = "";
+        }
+        if (!("exitCode" in $$source)) {
+            this["exitCode"] = 0;
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("output" in $$source)) {
+            this["output"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduledJobRun instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ScheduledJobRun {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScheduledJobRun($$parsedSource as Partial<ScheduledJobRun>);
+    }
+}
+
+/**
  * ServiceStatus describes the live state of one managed service manifest.
  */
 export class ServiceStatus {
@@ -37,6 +198,10 @@ export class ServiceStatus {
     "restartPolicy"?: string;
     "autoStart"?: boolean | null;
     "downloadUrl"?: string;
+    "memoryMb"?: number;
+    "cpuPercent"?: number;
+    "processCount"?: number;
+    "memoryHistory"?: number[];
     "candidates": downloader$0.DetectedBinary[];
 
     /** Creates a new ServiceStatus instance. */
@@ -90,7 +255,8 @@ export class ServiceStatus {
     static createFrom($$source: any = {}): ServiceStatus {
         const $$createField6_0 = $$createType0;
         const $$createField16_0 = $$createType1;
-        const $$createField20_0 = $$createType3;
+        const $$createField23_0 = $$createType2;
+        const $$createField24_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField6_0($$parsedSource["ports"]);
@@ -98,8 +264,11 @@ export class ServiceStatus {
         if ("dependsOn" in $$parsedSource) {
             $$parsedSource["dependsOn"] = $$createField16_0($$parsedSource["dependsOn"]);
         }
+        if ("memoryHistory" in $$parsedSource) {
+            $$parsedSource["memoryHistory"] = $$createField23_0($$parsedSource["memoryHistory"]);
+        }
         if ("candidates" in $$parsedSource) {
-            $$parsedSource["candidates"] = $$createField20_0($$parsedSource["candidates"]);
+            $$parsedSource["candidates"] = $$createField24_0($$parsedSource["candidates"]);
         }
         return new ServiceStatus($$parsedSource as Partial<ServiceStatus>);
     }
@@ -120,6 +289,10 @@ export class WatcherStatus {
      */
     "status": string;
     "pid": number;
+    "memoryMb"?: number;
+    "cpuPercent"?: number;
+    "processCount"?: number;
+    "memoryHistory"?: number[];
     "lastError"?: string;
 
     /** Creates a new WatcherStatus instance. */
@@ -153,7 +326,11 @@ export class WatcherStatus {
      * Creates a new WatcherStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): WatcherStatus {
+        const $$createField10_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("memoryHistory" in $$parsedSource) {
+            $$parsedSource["memoryHistory"] = $$createField10_0($$parsedSource["memoryHistory"]);
+        }
         return new WatcherStatus($$parsedSource as Partial<WatcherStatus>);
     }
 }
@@ -161,5 +338,6 @@ export class WatcherStatus {
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = $Create.Array($Create.Any);
-const $$createType2 = downloader$0.DetectedBinary.createFrom;
-const $$createType3 = $Create.Array($$createType2);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = downloader$0.DetectedBinary.createFrom;
+const $$createType4 = $Create.Array($$createType3);

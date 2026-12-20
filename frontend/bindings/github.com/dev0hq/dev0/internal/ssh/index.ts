@@ -3,6 +3,9 @@
 
 export {
     CommandResult,
+    GeneratedKeyInfo,
+    MultiHostResult,
     SFTPEntry,
+    SFTPTextFile,
     TunnelStatus
 } from "./models.js";

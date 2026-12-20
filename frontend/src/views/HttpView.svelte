@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import HttpRealtimePanel from './http/HttpRealtimePanel.svelte';
+  import HttpRulesDialog from './http/HttpRulesDialog.svelte';
   import { httpApi } from '../modules/http/api';
   import {
     UiButton,
@@ -58,7 +60,8 @@
   ];
 
   let { sites, prefill = null, onLog }: Props = $props();
-  let activeMode = $state<'client' | 'webhooks'>('client');
+  let activeMode = $state<'client' | 'graphql' | 'ws' | 'sse' | 'webhooks'>('client');
+  let importOpen = $state(false);
   let reqTab = $state<'body' | 'headers' | 'auth'>('headers');
   let method = $state('GET');
   let url = $state('http://127.0.0.1:8025/api/v1/messages');
@@ -171,8 +174,11 @@
   const whActiveBody = $derived(whFormatted || whSelected?.body || '');
 
   const modeTabs = $derived<UiTabItem[]>([
-    { id: 'client', label: 'HTTP Client', icon: 'send' },
-    { id: 'webhooks', label: 'Webhook Catcher', icon: 'zap', count: whEvents.length || undefined },
+    { id: 'client', label: 'HTTP', icon: 'send' },
+    { id: 'graphql', label: 'GraphQL', icon: 'code' },
+    { id: 'ws', label: 'WS', icon: 'activity' },
+    { id: 'sse', label: 'SSE', icon: 'activity' },
+    { id: 'webhooks', label: 'Webhooks', icon: 'zap', count: whEvents.length || undefined },
   ]);
 
   const reqTabs = $derived<UiTabItem[]>([
@@ -798,7 +804,7 @@
         ariaLabel="HTTP workspace mode"
         items={modeTabs}
         value={activeMode}
-        onValueChange={(v) => (activeMode = v as 'client' | 'webhooks')}
+        onValueChange={(v) => (activeMode = v as 'client' | 'graphql' | 'ws' | 'sse' | 'webhooks')}
       />
     {/snippet}
     {#snippet actions()}
@@ -815,6 +821,7 @@
           />
         {/if}
         <UiButton size="sm" variant="ghost" icon="copy" onclick={copyAsCurl}>Copy cURL</UiButton>
+        <UiButton size="sm" variant="ghost" icon="upload" onclick={() => (importOpen = true)}>Import</UiButton>
         <UiButton
           size="sm"
           variant="ghost"
@@ -826,7 +833,7 @@
         >
           Paste cURL
         </UiButton>
-      {:else}
+      {:else if activeMode === 'webhooks'}
         <input
           class="ui-input mono port-in"
           type="number"
@@ -1084,6 +1091,8 @@
           </section>
         {/snippet}
       </UiSplitPane>
+    {:else if activeMode === 'graphql' || activeMode === 'ws' || activeMode === 'sse'}
+      <HttpRealtimePanel mode={activeMode} {onLog} />
     {:else}
       {#if whRunning}
         <div class="inline-banner ok">
@@ -1322,6 +1331,8 @@
     {/if}
   </div>
 </div>
+
+<HttpRulesDialog {importOpen} onCloseImport={() => (importOpen = false)} onImported={() => {}} {onLog} />
 
 <UiDialog
   open={pasteCurlOpen}

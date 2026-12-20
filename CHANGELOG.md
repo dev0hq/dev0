@@ -6,6 +6,53 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-20
+
+### Added
+
+- **Stack profile switching & local scheduled jobs:** extended `config.StackProfile` with `webServer`, `nodeVersion`, and `servicePorts` (`ApplyStackProfile` applies them atomically); added `internal/services/scheduler.go` (`@hourly`/`@daily`/`@every Nm`/5-field cron matcher, Windows Job Object supervised runner with overlap guard, timeout, and `64 KiB` output cap); added SQLite `scheduled_jobs` & `scheduled_job_runs` migrations and 5 `ServicesAPI` RPCs (`internal/app/mod_services_sched.go`); wired `ScheduledJobsModal.svelte` into `ServicesView.svelte`.
+- **Expanded headless CLI & opt-in read-first MCP bridge:** added `up`, `down`, `status`, `run <site> <task>`, and `diag [outPath]` (secret-redacted `.zip` diagnostics bundle via `store.Redact`) in `internal/app/cli_v19.go`; added pure-stdlib JSON-RPC 2.0 MCP stdio server (`internal/app/mcp_server.go`) gated behind `config.MCPEnabled` (default `false`) or explicit `--mcp --allow`, exposing strictly read-only Safe-Mode-enforced tools (`doctor`, `services_status`, `sites_list`, `logs_tail`, read-only `db_query` / `redis_cmd`, `mailpit_list`); added opt-in MCP & log rotation controls in `SettingsSafetyTab.svelte`.
+- **Zero-dep preset companion inspectors:** added pure-stdlib `internal/presetsinspect/` (minimal AWS SigV4 MinIO/S3 bucket/object lister and Meilisearch index/search client strictly restricted to loopback hosts via `netguard.IsLoopbackHost`); exposed 4 `ServicesAPI` RPCs (`internal/app/mod_services_inspect.go`) with session-only credentials and wired `PresetInspectModal.svelte` into `ServicesView.svelte`.
+- **Go fuzz targets:** added `FuzzValidateQuery` (`internal/db`), `FuzzDNSHandleQuery` (`internal/vhosts`), `FuzzLogParsers` (`internal/logs`), and `FuzzServiceManifestValidate` (`internal/config`).
+
+### Security
+
+- Kept the local MCP bridge strictly opt-in (`mcpEnabled: false` by default) and enforced read-only + Safe Mode checks on every `db_query` and `redis_cmd` invocation regardless of connection flags.
+- Redacted all secrets in `dev0.exe --cli diag` bundles, scheduled job outputs/errors, and MCP responses via `store.Redact`.
+- Restricted MinIO/S3 and Meilisearch companion inspectors strictly to loopback hosts with `http.ErrUseLastResponse` and zero credential persistence.
+
+## [1.8.0] - 2026-12-20
+
+### Added
+
+- **WebSocket, SSE & GraphQL client:** promoted `github.com/coder/websocket` and added `internal/httpclient/realtime.go` (`ValidateRealtimeURL`, `DialWebSocket` capped at `256 KiB`, `StreamSSE` with `netguard` SSRF protection for non-local targets) and `internal/httpclient/graphql.go` (`SendGraphQL`, `IntrospectGraphQL`); added Wails `HandleStream` endpoints `http:ws` and `http:sse` in `internal/app/streams_http.go`; exposed `SendGraphQL` & `IntrospectGraphQL` on `HTTPAPI`; wired `GraphQL | WS | SSE` modes via `HttpRealtimePanel.svelte`.
+- **API import, extractors, assertions & local webhook routing:** added `internal/httpclient/import.go` (OpenAPI 3.x JSON, Postman v2.1 JSON, cURL parser capped at `2 MiB` & depth-checked) and `internal/httpclient/rules.go` (`EvaluateExtractors`, `EvaluateAssertions`, `MatchWebhookForwardRules`); added SQLite migration v2 (`http_extractors`, `http_assertions`, `webhook_forward_rules`) and `internal/app/mod_http_v18.go` RPCs (secret/sensitive extracted variables kept strictly in ephemeral session memory); added non-blocking local-only webhook auto-forwarding inside `wh.SetOnEvent`; added `HttpRulesDialog.svelte` Import `<UiDialog>`.
+- **Inline SFTP editor, Ed25519 keygen & multi-host snippet runner:** added `internal/ssh/sftp_edit.go` (`SFTPReadText` capped at `2 MiB` rejecting symlinks/binary files, atomic `SFTPWriteTextAtomic` with mtime conflict detection, bounded `RunMultiHostSnippet`) and `internal/ssh/keygen.go` (`GenerateEd25519Key` with exclusive `0600`/`0644` creation); exposed `SFTPReadText`, `SFTPWriteText`, `GenerateSSHKey`, and `RunMultiHostSnippet` (with `confirmProd` production guards) in `internal/app/mod_ssh_v18.go`; wired `SshV18Modals.svelte` into `SshView.svelte`.
+- **Split ConPTY panes & project task runner:** added `internal/vhosts/tasks.go` (`DiscoverProjectTasks` reading `package.json`, `composer.json`, `Makefile`, `Taskfile.yml`, and `artisan` via `fsutil.ReadFileCapped`); exposed `ListSiteTasks` on `SitesAPI`; added horizontal/vertical `<UiSplitPane>` split ConPTY panes with `2px` `--accent` focus indicator and project task selector in `TerminalView.svelte`.
+
+### Security
+
+- Guarded external WS/SSE targets with `netguard.NewDialContext`, enforced `256 KiB` message caps, and restricted webhook auto-forward targets strictly to local loopback / `*.test` URLs.
+- Kept extracted secret/sensitive HTTP variables exclusively in ephemeral session memory (`[session-only]` returned to UI, never persisted to SQLite).
+- Enforced `0600` exclusive creation without overwriting on Ed25519 SSH key generation, `2 MiB` regular-file + mtime conflict checks on SFTP inline edits, and explicit `confirmProd` guards on production SFTP writes and multi-host snippet runs.
+
+## [1.7.0] - 2026-12-20
+
+### Added
+
+- **Concurrent per-site PHP pools:** added `internal/services/php_pools.go` (`StartPHPPool`, `StopPHPPool`, `StopAllPHPPools`, `ListPHPPools`, `SyncPHPPools`) managing dedicated loopback-bound PHP-CGI FastCGI pools per version inside Windows Job Objects; exposed `ListPHPPools`, `StartPHPPool`, `StopPHPPool`, and `SyncSitePHPPools` on `ServicesAPI`; added compact PHP Pools strip in `ServicesView.svelte` and resolved pool `:port` badges in `SitesView.svelte`.
+- **Native Job Object CPU & RAM telemetry:** added `internal/winproc/telemetry_{windows,other}.go` querying `QueryInformationJobObject` and `GetProcessMemoryInfo` with zero PowerShell spawning; added `telemetryState` sampling (`memoryMb`, `cpuPercent`, `processCount`, 24-point `memoryHistory`) across `ServiceStatus`, `WatcherStatus`, and `PHPPoolStatus`; rendered tabular telemetry & inline SVG sparklines in `ServiceTable.svelte` and total managed stack RAM in `DoctorModal.svelte`.
+- **Structured logs, error grouping & rotation:** added configurable `logRotateMaxMb` / `logRotateKeep` in `config.Config` wired to `openServiceLogWithRotation` (`fsutil.UniqueBackupPath` / `PruneBackups`); extended `logs.Entry` with redacted flat JSON `fields` and `fingerprint`; added `internal/logs/structured.go` (`GroupErrors`, `TailMergedFiles`, `parseAuto`); added SQLite `log_filter_presets` migration & 5 `LogsAPI` RPCs; added Grouped Errors toggle, JSON field chips, and saved filter presets in `LogsView.svelte`.
+- **Mailpit headers, attachments & OTP quick-copy:** added `internal/mailpit/extras.go` (`GetHeaders`, `DownloadAttachment` capped at `25 MiB` with timeout/redirect blocking, `ExtractQuickActions` for OTP codes & verification/reset links); exposed `MailpitGetHeaders`, `MailpitExtractQuickActions`, and `MailpitSaveAttachment` (atomic writes to `%AppData%\dev0\downloads\mailpit`) on `ServicesAPI`; updated `MailpitModal.svelte` with `Headers` tab, attachment save buttons, and one-click OTP/link copy pills.
+- **Database ergonomics wave 2:** added `internal/db/import_data.go` (`PreviewDataFile`, chunked parameterized streaming `ImportDataFile` for CSV/JSON/NDJSON with `Env == "production"` & read-only guards, `GetSchemaCompletion`, `ListForeignKeys`); exposed 4 new `DBAPI` RPCs; installed `@codemirror/autocomplete` (0 audit vulns) and wired schema-aware SQL completion into `UiCodeEditor.svelte`; added CSV/JSON Import `<UiDialog>`, JSON Cell Inspector editor, and one-click Foreign Key jump buttons in `DatabaseView.svelte`.
+
+### Security
+
+- Enforced loopback-only binds, non-UNC regular-file checks, and port-collision rejection for concurrent PHP pools.
+- Redacted JSON log field values via `store.Redact` and validated all merged log paths via `validateTailLogPath`.
+- Validated Mailpit message/part IDs against traversal, enforced `25 MiB` attachment caps with `http.ErrUseLastResponse`, and sanitized attachment filenames with `canonicalPath` + `fsutil.WriteAtomicTemp`.
+- Enforced `BeginCriticalOp()`, `canonicalPath`, `readOnly`, and explicit `confirmProd` checks on streaming CSV/JSON database imports with parameterized batch inserts.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

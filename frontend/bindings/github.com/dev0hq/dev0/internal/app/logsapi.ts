@@ -22,21 +22,46 @@ export function ClearLogs(): $CancellablePromise<void> {
     return $Call.ByID(2100059291);
 }
 
+/**
+ * DeleteLogFilterPreset removes a saved log filter preset by ID.
+ */
+export function DeleteLogFilterPreset(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1338606895, id);
+}
+
+/**
+ * GroupLogEntries collapses matching warn/err log entries from the ring buffer into ErrorGroups.
+ */
+export function GroupLogEntries(source: string, minLevel: string, search: string, limit: number): $CancellablePromise<logs$0.ErrorGroup[]> {
+    return $Call.ByID(414670556, source, minLevel, search, limit).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function ListLogFiles(): $CancellablePromise<string[]> {
     return $Call.ByID(3972444006).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType2($result);
+    });
+}
+
+/**
+ * ListLogFilterPresets returns all saved log filter presets ordered by name.
+ */
+export function ListLogFilterPresets(): $CancellablePromise<$models.LogFilterPreset[]> {
+    return $Call.ByID(180700683).then(($result: any) => {
+        return $$createType4($result);
     });
 }
 
 export function ListLogParsers(): $CancellablePromise<string[]> {
     return $Call.ByID(1482191289).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType2($result);
     });
 }
 
 export function QueryLogs(source: string, level: string, search: string, limit: number): $CancellablePromise<logs$0.Entry[]> {
     return $Call.ByID(3265699374, source, level, search, limit).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType6($result);
     });
 }
 
@@ -45,6 +70,15 @@ export function QueryLogs(source: string, level: string, search: string, limit: 
  */
 export function QueryLogsChecked(source: string, level: string, minLevel: string, search: string, limit: number): $CancellablePromise<$models.LogQueryResult> {
     return $Call.ByID(3766833023, source, level, minLevel, search, limit).then(($result: any) => {
+        return $$createType7($result);
+    });
+}
+
+/**
+ * SaveLogFilterPreset inserts or updates a saved log filter preset.
+ */
+export function SaveLogFilterPreset(p: $models.LogFilterPreset): $CancellablePromise<$models.LogFilterPreset> {
+    return $Call.ByID(1515696001, p).then(($result: any) => {
         return $$createType3($result);
     });
 }
@@ -58,7 +92,16 @@ export function StopLogFileWatch(path: string): $CancellablePromise<void> {
 
 export function TailLogFile(path: string, parserName: string, maxLines: number): $CancellablePromise<logs$0.Entry[]> {
     return $Call.ByID(3852682047, path, parserName, maxLines).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType6($result);
+    });
+}
+
+/**
+ * TailMergedLogFiles tails and merges multiple validated log files sorted by timestamp.
+ */
+export function TailMergedLogFiles(paths: string[], limit: number): $CancellablePromise<logs$0.Entry[]> {
+    return $Call.ByID(1682770360, paths, limit).then(($result: any) => {
+        return $$createType6($result);
     });
 }
 
@@ -70,7 +113,11 @@ export function WatchLogFile(path: string, parserName: string): $CancellableProm
 }
 
 // Private type creation functions
-const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = logs$0.Entry.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = $models.LogQueryResult.createFrom;
+const $$createType0 = logs$0.ErrorGroup.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = $models.LogFilterPreset.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = logs$0.Entry.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $models.LogQueryResult.createFrom;

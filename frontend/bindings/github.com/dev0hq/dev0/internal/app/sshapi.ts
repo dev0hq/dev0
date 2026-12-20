@@ -37,33 +37,42 @@ export function DeleteTunnelProfile(id: string): $CancellablePromise<void> {
     return $Call.ByID(1919447656, id);
 }
 
+/**
+ * GenerateSSHKey generates a new OpenSSH Ed25519 keypair in ~/.ssh/.
+ */
+export function GenerateSSHKey(name: string, passphrase: string, comment: string): $CancellablePromise<ssh$0.GeneratedKeyInfo> {
+    return $Call.ByID(604084304, name, passphrase, comment).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 export function ImportSSHConfig(): $CancellablePromise<store$0.SSHHost[]> {
     return $Call.ByID(849256637).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
 export function ListSSHHosts(): $CancellablePromise<store$0.SSHHost[]> {
     return $Call.ByID(4252822655).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
 export function ListSSHTunnels(): $CancellablePromise<ssh$0.TunnelStatus[]> {
     return $Call.ByID(439084967).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
 export function ListSavedTunnels(): $CancellablePromise<$models.SavedTunnel[]> {
     return $Call.ByID(1843700316).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
 export function ListSnippets(): $CancellablePromise<store$0.Snippet[]> {
     return $Call.ByID(953178148).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType8($result);
     });
 }
 
@@ -71,15 +80,24 @@ export function ResizeSSHPTY(sessionID: string, cols: number, rows: number): $Ca
     return $Call.ByID(2925237883, sessionID, cols, rows);
 }
 
+/**
+ * RunMultiHostSnippet runs a command across multiple SSH hosts concurrently, enforcing confirmProd if any host is production.
+ */
+export function RunMultiHostSnippet(hostIDs: string[], command: string, confirmProd: boolean): $CancellablePromise<ssh$0.MultiHostResult[]> {
+    return $Call.ByID(3416311847, hostIDs, command, confirmProd).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
 export function RunSSHCommand(hostID: string, command: string): $CancellablePromise<ssh$0.CommandResult> {
     return $Call.ByID(3089175544, hostID, command).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType11($result);
     });
 }
 
 export function RunSSHCommandChecked(hostID: string, command: string, confirmProd: boolean): $CancellablePromise<ssh$0.CommandResult> {
     return $Call.ByID(1194313505, hostID, command, confirmProd).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType11($result);
     });
 }
 
@@ -97,7 +115,7 @@ export function SFTPDownloadFile(hostID: string, remotePath: string, localPath: 
 
 export function SFTPList(hostID: string, dir: string): $CancellablePromise<ssh$0.SFTPEntry[]> {
     return $Call.ByID(2978186739, hostID, dir).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType13($result);
     });
 }
 
@@ -107,6 +125,15 @@ export function SFTPMkdir(hostID: string, dir: string): $CancellablePromise<void
 
 export function SFTPReadFile(hostID: string, path: string): $CancellablePromise<string> {
     return $Call.ByID(3158920017, hostID, path);
+}
+
+/**
+ * SFTPReadText reads a remote regular text file (max 2 MiB) for inline CodeMirror editing.
+ */
+export function SFTPReadText(hostID: string, remotePath: string): $CancellablePromise<ssh$0.SFTPTextFile> {
+    return $Call.ByID(3041182408, hostID, remotePath).then(($result: any) => {
+        return $$createType14($result);
+    });
 }
 
 export function SFTPRename(hostID: string, oldPath: string, newPath: string): $CancellablePromise<void> {
@@ -121,33 +148,40 @@ export function SFTPWriteFile(hostID: string, path: string, content: string): $C
     return $Call.ByID(3286722488, hostID, path, content);
 }
 
+/**
+ * SFTPWriteText writes remote text atomically with mtime conflict detection and production guard.
+ */
+export function SFTPWriteText(hostID: string, remotePath: string, content: string, expectedModTime: number, confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(2982897565, hostID, remotePath, content, expectedModTime, confirmProd);
+}
+
 export function SaveSSHHost(h: store$0.SSHHost, secret: string): $CancellablePromise<store$0.SSHHost> {
     return $Call.ByID(3059981497, h, secret).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
 export function SaveSnippet(s: store$0.Snippet): $CancellablePromise<store$0.Snippet> {
     return $Call.ByID(322045964, s).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
 export function SaveTunnelProfile(t: $models.SavedTunnel): $CancellablePromise<$models.SavedTunnel> {
     return $Call.ByID(2840236570, t).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
 export function StartRemoteSSHTunnel(id: string, hostID: string, remotePort: number, localAddr: string): $CancellablePromise<ssh$0.TunnelStatus> {
     return $Call.ByID(2704372900, id, hostID, remotePort, localAddr).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
 export function StartSOCKSTunnel(id: string, hostID: string, localPort: number): $CancellablePromise<ssh$0.TunnelStatus> {
     return $Call.ByID(2034300685, id, hostID, localPort).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -157,7 +191,7 @@ export function StartSSHPTY(sessionID: string, hostID: string, cols: number, row
 
 export function StartSSHTunnel(id: string, hostID: string, localPort: number, remoteAddr: string): $CancellablePromise<ssh$0.TunnelStatus> {
     return $Call.ByID(2965337778, id, hostID, localPort, remoteAddr).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -178,14 +212,18 @@ export function WriteSSHPTY(sessionID: string, data: string): $CancellablePromis
 }
 
 // Private type creation functions
-const $$createType0 = store$0.SSHHost.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = ssh$0.TunnelStatus.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $models.SavedTunnel.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = store$0.Snippet.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = ssh$0.CommandResult.createFrom;
-const $$createType9 = ssh$0.SFTPEntry.createFrom;
+const $$createType0 = ssh$0.GeneratedKeyInfo.createFrom;
+const $$createType1 = store$0.SSHHost.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = ssh$0.TunnelStatus.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = $models.SavedTunnel.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = store$0.Snippet.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = ssh$0.MultiHostResult.createFrom;
 const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = ssh$0.CommandResult.createFrom;
+const $$createType12 = ssh$0.SFTPEntry.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = ssh$0.SFTPTextFile.createFrom;
