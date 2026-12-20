@@ -3,6 +3,8 @@
 
 export {
     PHPPoolStatus,
+    ScheduledJob,
+    ScheduledJobRun,
     ServiceStatus,
     WatcherStatus
 } from "./models.js";

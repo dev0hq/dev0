@@ -44,6 +44,7 @@ export class Config {
     "minimizeToTray": boolean;
     "notificationsEnabled": boolean;
     "autoCheckUpdates": boolean;
+    "mcpEnabled"?: boolean;
     "translucentBackdrop": boolean;
     "globalHotkey"?: string;
     "safeModeDefault": boolean;
@@ -128,13 +129,13 @@ export class Config {
         const $$createField4_0 = $$createType0;
         const $$createField18_0 = $$createType2;
         const $$createField19_0 = $$createType4;
-        const $$createField30_0 = $$createType0;
         const $$createField31_0 = $$createType0;
-        const $$createField32_0 = $$createType5;
+        const $$createField32_0 = $$createType0;
         const $$createField33_0 = $$createType5;
-        const $$createField34_0 = $$createType6;
-        const $$createField35_0 = $$createType5;
+        const $$createField34_0 = $$createType5;
+        const $$createField35_0 = $$createType6;
         const $$createField36_0 = $$createType5;
+        const $$createField37_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField4_0($$parsedSource["wwwRoots"]);
@@ -146,25 +147,25 @@ export class Config {
             $$parsedSource["profiles"] = $$createField19_0($$parsedSource["profiles"]);
         }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField30_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField31_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField31_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField32_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField32_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField33_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField33_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField34_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField34_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField35_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField35_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField36_0($$parsedSource["serviceBinaries"]);
         }
         if ("siteNodeVersions" in $$parsedSource) {
-            $$parsedSource["siteNodeVersions"] = $$createField36_0($$parsedSource["siteNodeVersions"]);
+            $$parsedSource["siteNodeVersions"] = $$createField37_0($$parsedSource["siteNodeVersions"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
@@ -432,12 +433,15 @@ export class ServiceManifest {
 }
 
 /**
- * StackProfile captures a switchable dev0 stack preset (PHP version, default editor, services).
+ * StackProfile captures a switchable dev0 stack preset (PHP version, default editor, web server, node version, ports, services).
  */
 export class StackProfile {
     "name": string;
     "activePhp"?: string;
     "defaultEditor"?: string;
+    "webServer"?: string;
+    "nodeVersion"?: string;
+    "servicePorts"?: { [_ in string]?: number };
     "enabledServices"?: string[];
 
     /** Creates a new StackProfile instance. */
@@ -453,10 +457,14 @@ export class StackProfile {
      * Creates a new StackProfile instance from a string or object.
      */
     static createFrom($$source: any = {}): StackProfile {
-        const $$createField3_0 = $$createType0;
+        const $$createField5_0 = $$createType6;
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("servicePorts" in $$parsedSource) {
+            $$parsedSource["servicePorts"] = $$createField5_0($$parsedSource["servicePorts"]);
+        }
         if ("enabledServices" in $$parsedSource) {
-            $$parsedSource["enabledServices"] = $$createField3_0($$parsedSource["enabledServices"]);
+            $$parsedSource["enabledServices"] = $$createField6_0($$parsedSource["enabledServices"]);
         }
         return new StackProfile($$parsedSource as Partial<StackProfile>);
     }

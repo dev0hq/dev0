@@ -62,6 +62,115 @@ export class PHPPoolStatus {
 }
 
 /**
+ * ScheduledJob defines a recurring local command supervised inside a Windows Job Object.
+ */
+export class ScheduledJob {
+    "id": string;
+    "name": string;
+    "site"?: string;
+    "command": string;
+    "workDir"?: string;
+
+    /**
+     * @hourly | @daily | @every Nm | 5-field cron
+     */
+    "schedule": string;
+    "timeoutSec": number;
+    "enabled": boolean;
+    "lastRunAt"?: string;
+
+    /**
+     * ok | err | timeout
+     */
+    "lastStatus"?: string;
+    "lastError"?: string;
+
+    /** Creates a new ScheduledJob instance. */
+    constructor($$source: Partial<ScheduledJob> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("schedule" in $$source)) {
+            this["schedule"] = "";
+        }
+        if (!("timeoutSec" in $$source)) {
+            this["timeoutSec"] = 0;
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduledJob instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ScheduledJob {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScheduledJob($$parsedSource as Partial<ScheduledJob>);
+    }
+}
+
+/**
+ * ScheduledJobRun records a single execution result of a ScheduledJob.
+ */
+export class ScheduledJobRun {
+    "id": string;
+    "jobId": string;
+    "startedAt": string;
+    "finishedAt": string;
+    "exitCode": number;
+
+    /**
+     * ok | err | timeout
+     */
+    "status": string;
+    "output": string;
+
+    /** Creates a new ScheduledJobRun instance. */
+    constructor($$source: Partial<ScheduledJobRun> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("jobId" in $$source)) {
+            this["jobId"] = "";
+        }
+        if (!("startedAt" in $$source)) {
+            this["startedAt"] = "";
+        }
+        if (!("finishedAt" in $$source)) {
+            this["finishedAt"] = "";
+        }
+        if (!("exitCode" in $$source)) {
+            this["exitCode"] = 0;
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("output" in $$source)) {
+            this["output"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduledJobRun instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ScheduledJobRun {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScheduledJobRun($$parsedSource as Partial<ScheduledJobRun>);
+    }
+}
+
+/**
  * ServiceStatus describes the live state of one managed service manifest.
  */
 export class ServiceStatus {

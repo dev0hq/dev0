@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-20
+
+### Added
+
+- **Stack profile switching & local scheduled jobs:** extended `config.StackProfile` with `webServer`, `nodeVersion`, and `servicePorts` (`ApplyStackProfile` applies them atomically); added `internal/services/scheduler.go` (`@hourly`/`@daily`/`@every Nm`/5-field cron matcher, Windows Job Object supervised runner with overlap guard, timeout, and `64 KiB` output cap); added SQLite `scheduled_jobs` & `scheduled_job_runs` migrations and 5 `ServicesAPI` RPCs (`internal/app/mod_services_sched.go`); wired `ScheduledJobsModal.svelte` into `ServicesView.svelte`.
+- **Expanded headless CLI & opt-in read-first MCP bridge:** added `up`, `down`, `status`, `run <site> <task>`, and `diag [outPath]` (secret-redacted `.zip` diagnostics bundle via `store.Redact`) in `internal/app/cli_v19.go`; added pure-stdlib JSON-RPC 2.0 MCP stdio server (`internal/app/mcp_server.go`) gated behind `config.MCPEnabled` (default `false`) or explicit `--mcp --allow`, exposing strictly read-only Safe-Mode-enforced tools (`doctor`, `services_status`, `sites_list`, `logs_tail`, read-only `db_query` / `redis_cmd`, `mailpit_list`); added opt-in MCP & log rotation controls in `SettingsSafetyTab.svelte`.
+- **Zero-dep preset companion inspectors:** added pure-stdlib `internal/presetsinspect/` (minimal AWS SigV4 MinIO/S3 bucket/object lister and Meilisearch index/search client strictly restricted to loopback hosts via `netguard.IsLoopbackHost`); exposed 4 `ServicesAPI` RPCs (`internal/app/mod_services_inspect.go`) with session-only credentials and wired `PresetInspectModal.svelte` into `ServicesView.svelte`.
+- **Go fuzz targets:** added `FuzzValidateQuery` (`internal/db`), `FuzzDNSHandleQuery` (`internal/vhosts`), `FuzzLogParsers` (`internal/logs`), and `FuzzServiceManifestValidate` (`internal/config`).
+
+### Security
+
+- Kept the local MCP bridge strictly opt-in (`mcpEnabled: false` by default) and enforced read-only + Safe Mode checks on every `db_query` and `redis_cmd` invocation regardless of connection flags.
+- Redacted all secrets in `dev0.exe --cli diag` bundles, scheduled job outputs/errors, and MCP responses via `store.Redact`.
+- Restricted MinIO/S3 and Meilisearch companion inspectors strictly to loopback hosts with `http.ErrUseLastResponse` and zero credential persistence.
+
 ## [1.8.0] - 2026-12-20
 
 ### Added

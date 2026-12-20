@@ -4,8 +4,10 @@
   import Icon from '../components/Icon.svelte';
   import { UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
+  import PresetInspectModal from './services/PresetInspectModal.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
   import RuntimesModal from './services/RuntimesModal.svelte';
+  import ScheduledJobsModal from './services/ScheduledJobsModal.svelte';
   import ServicePresetModal from './services/ServicePresetModal.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
   import { runtimeApi } from '../lib/coreApi';
@@ -87,6 +89,9 @@
   let presetSeq = 0;
 
   let showRuntimesModal = $state(false);
+  let showScheduledJobsModal = $state(false);
+  let showInspectModal = $state(false);
+  let inspectTab = $state<'minio' | 'meili'>('minio');
   let runtimesTab = $state<'node' | 'php'>('node');
   let nodeVersions = $state.raw<NodeVersion[]>([]);
   let composerStatus = $state.raw<ComposerStatus | null>(null);
@@ -778,6 +783,23 @@
         <Icon name="cpu" size={13} />
         <span>Runtimes</span>
       </button>
+      <button class="btn btn-sm" type="button" onclick={() => (showScheduledJobsModal = true)}>
+        <Icon name="clock" size={13} />
+        <span>Jobs</span>
+      </button>
+      {#if services.some((s) => s.id === 'minio' || s.id === 'meilisearch')}
+        <button
+          class="btn btn-sm"
+          type="button"
+          onclick={() => {
+            inspectTab = services.some((s) => s.id === 'minio') ? 'minio' : 'meili';
+            showInspectModal = true;
+          }}
+        >
+          <Icon name="search" size={13} />
+          <span>Inspect</span>
+        </button>
+      {/if}
       <button
         class="btn btn-sm"
         class:php-open={showPHPPanel}
@@ -1077,6 +1099,15 @@
     void handleInstallDLL(dir, src, enable);
   }}
   onClose={closeRuntimesModal}
+/>
+
+<ScheduledJobsModal open={showScheduledJobsModal} onClose={() => (showScheduledJobsModal = false)} {onLog} />
+
+<PresetInspectModal
+  open={showInspectModal}
+  initialTab={inspectTab}
+  onClose={() => (showInspectModal = false)}
+  {onLog}
 />
 
 <style>

@@ -134,6 +134,9 @@ export interface StackProfile {
   name: string;
   activePhp?: string;
   defaultEditor?: string;
+  webServer?: string;
+  nodeVersion?: string;
+  servicePorts?: Record<string, number>;
   enabledServices?: string[];
 }
 
@@ -232,6 +235,7 @@ export interface Config {
   minimizeToTray: boolean;
   notificationsEnabled?: boolean;
   autoCheckUpdates?: boolean;
+  mcpEnabled?: boolean;
   translucentBackdrop?: boolean;
   globalHotkey?: string;
   safeModeDefault: boolean;
@@ -1021,6 +1025,52 @@ export interface ProjectTask {
   name: string;
   command: string;
   description?: string;
+}
+
+export interface ScheduledJob {
+  id: string;
+  name: string;
+  site?: string;
+  command: string;
+  workDir?: string;
+  schedule: string;
+  timeoutSec: number;
+  enabled: boolean;
+  lastRunAt?: string;
+  lastStatus?: string;
+  lastError?: string;
+}
+
+export interface ScheduledJobRun {
+  id: string;
+  jobId: string;
+  startedAt: string;
+  finishedAt: string;
+  exitCode: number;
+  status: string;
+  output: string;
+}
+
+export interface S3Bucket {
+  name: string;
+  creationDate: string;
+}
+
+export interface S3Object {
+  key: string;
+  size: number;
+  lastModified: string;
+}
+
+export interface MeiliIndex {
+  uid: string;
+  primaryKey?: string;
+}
+
+export interface MeiliSearchResult {
+  hits: Record<string, unknown>[];
+  estimatedTotalHits: number;
+  processingTimeMs: number;
 }
 
 import type { ModuleManifest } from './moduleTypes';

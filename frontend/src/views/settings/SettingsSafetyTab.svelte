@@ -186,6 +186,55 @@
 
 <section class="settings-section">
   <div class="section-head">
+    <h2 class="section-title">Logs & Local MCP Bridge</h2>
+  </div>
+  <div class="section-body form-stack">
+    <div class="form-grid-2">
+      <UiFormField label="Log rotate max size (MB)" forId="settings-log-max-mb">
+        <input
+          id="settings-log-max-mb"
+          class="ui-input mono"
+          type="number"
+          min="1"
+          max="512"
+          value={draft.logRotateMaxMb ?? 10}
+          oninput={(e) => {
+            const n = Number((e.currentTarget as HTMLInputElement).value);
+            if (Number.isFinite(n) && n >= 1 && n <= 512) patch({ logRotateMaxMb: Math.round(n) });
+          }}
+        />
+      </UiFormField>
+      <UiFormField label="Rotated log backups kept" forId="settings-log-keep">
+        <input
+          id="settings-log-keep"
+          class="ui-input mono"
+          type="number"
+          min="1"
+          max="20"
+          value={draft.logRotateKeep ?? 3}
+          oninput={(e) => {
+            const n = Number((e.currentTarget as HTMLInputElement).value);
+            if (Number.isFinite(n) && n >= 1 && n <= 20) patch({ logRotateKeep: Math.round(n) });
+          }}
+        />
+      </UiFormField>
+    </div>
+    <label class="check-row">
+      <input
+        type="checkbox"
+        checked={Boolean(draft.mcpEnabled)}
+        onchange={(e) => patch({ mcpEnabled: (e.currentTarget as HTMLInputElement).checked })}
+      />
+      <span>Enable opt-in local read-first MCP bridge (<code>dev0.exe --mcp</code>)</span>
+    </label>
+    <p class="form-hint">
+      Disabled by default. Exposes strictly read-only, Safe-Mode-enforced tools over stdio with zero telemetry.
+    </p>
+  </div>
+</section>
+
+<section class="settings-section">
+  <div class="section-head">
     <h2 class="section-title">Encrypted profile sync</h2>
   </div>
   <div class="section-body form-stack">
