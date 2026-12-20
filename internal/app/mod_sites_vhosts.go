@@ -249,8 +249,6 @@ func (api *SitesAPI) SetLoopbackDNS(enabled bool, port int) (vhosts.DNSStatus, e
 		return vhosts.DNSStatus{}, err
 	}
 
-	StopSitesDNS(api.m)
-
 	var status vhosts.DNSStatus
 	if enabled {
 		domains := vhosts.CollectSiteDomains(api.m.sitesWithAliases(deps))
@@ -258,19 +256,34 @@ func (api *SitesAPI) SetLoopbackDNS(enabled bool, port int) (vhosts.DNSStatus, e
 		if serr != nil {
 			return vhosts.DNSStatus{}, serr
 		}
+		sitesDNSMu.Lock()
+		prev := sitesDNSServers[api.m]
+		sitesDNSMu.Unlock()
+		samePort := prev != nil && prev.Status().Port == port
+		if samePort {
+			StopSitesDNS(api.m)
+		}
 		ctx := deps.StopCtx
 		if ctx == nil {
 			ctx = context.Background()
 		}
 		if serr := srv.Start(ctx); serr != nil {
+			if samePort {
+				deps.Log("dns", "err", fmt.Sprintf("previous loopback DNS on port %d was stopped and failed to restart: %v", port, serr))
+			}
 			return vhosts.DNSStatus{}, serr
 		}
 		sitesDNSMu.Lock()
+		old := sitesDNSServers[api.m]
 		sitesDNSServers[api.m] = srv
 		sitesDNSMu.Unlock()
+		if old != nil && old != srv {
+			_ = old.Stop()
+		}
 		status = srv.Status()
 		deps.Log("dns", "ok", fmt.Sprintf("loopback DNS listening on %s for *.%s", status.ListenAddr, status.TLD))
 	} else {
+		StopSitesDNS(api.m)
 		status = vhosts.DNSStatus{
 			Running: false,
 			Port:    port,
@@ -283,7 +296,10 @@ func (api *SitesAPI) SetLoopbackDNS(enabled bool, port int) (vhosts.DNSStatus, e
 		next := cfg.Clone()
 		next.DNSEnabled = enabled
 		next.DNSPort = port
-		_, _ = deps.SaveConfig(next)
+		if _, serr := deps.SaveConfig(next); serr != nil {
+			deps.Log("dns", "err", fmt.Sprintf("failed to persist DNS settings: %v", serr))
+			return status, fmt.Errorf("persist DNS settings: %w", serr)
+		}
 	}
 	return status, nil
 }

@@ -554,16 +554,17 @@
     color: var(--text);
   }
   .gw-badge {
-    font-size: 0.7143rem;
+    font-size: 0.7857rem;
     padding: 1px 6px;
     border-radius: var(--radius-full);
     border: 1px solid var(--border);
     color: var(--text-2);
-    background: var(--panel);
+    background: var(--surface);
   }
   .gw-badge-warn {
-    color: var(--amber);
-    border-color: var(--amber);
+    color: var(--accent);
+    border-color: var(--accent-border);
+    background: var(--accent-bg);
   }
   .gw-error {
     padding: 8px 10px;

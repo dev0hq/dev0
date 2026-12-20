@@ -71,10 +71,16 @@
   const isBusy = $derived(busyOp !== '');
   const envHint = $derived(TOKEN_ENV_HINT[effectiveProvider] ?? 'Passed strictly via environment variable');
 
+  let tokenCheckSeq = 0;
+
   async function refreshTokenState(target: string) {
+    const seq = ++tokenCheckSeq;
     try {
-      hasStoredToken = await onHasToken(target);
+      const stored = await onHasToken(target);
+      if (seq !== tokenCheckSeq || !open) return;
+      hasStoredToken = stored;
     } catch (err) {
+      if (seq !== tokenCheckSeq || !open) return;
       hasStoredToken = false;
       errorMsg = String(err);
     }
@@ -84,6 +90,7 @@
     if (open) {
       void refreshTokenState(effectiveProvider);
     } else {
+      tokenCheckSeq++;
       tokenInput = '';
       errorMsg = '';
       confirmDelete = false;

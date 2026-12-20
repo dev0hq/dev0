@@ -103,11 +103,6 @@
     { value: 'caddy', label: 'Caddy (auto TLS)' },
     { value: 'apache', label: 'Apache (.htaccess)' },
   ];
-  type VhostConfig = Config & {
-    webServer?: 'nginx' | 'caddy' | 'apache' | string;
-    dnsEnabled?: boolean;
-    dnsPort?: number;
-  };
   const DARK_CANVAS = '#141311';
   const LIGHT_CANVAS = '#f3f0ea';
 
@@ -141,7 +136,7 @@
 
   let fontSizeDraft = $state(untrack(() => String(cfg.fontSize ?? 14)));
   let retentionDraft = $state(untrack(() => String(cfg.backupRetention ?? 10)));
-  let dnsPortDraft = $state(untrack(() => String((cfg as VhostConfig).dnsPort ?? 5353)));
+  let dnsPortDraft = $state(untrack(() => String(cfg.dnsPort ?? 5353)));
 
   let profileExport = $state('');
   let exportPanelEl = $state<HTMLElement | undefined>(undefined);
@@ -239,8 +234,8 @@
     return '';
   });
 
-  const draftWebServer = $derived(((draft as VhostConfig).webServer ?? 'nginx').toLowerCase() || 'nginx');
-  const draftDnsEnabled = $derived(Boolean((draft as VhostConfig).dnsEnabled));
+  const draftWebServer = $derived((draft.webServer ?? 'nginx').toLowerCase() || 'nginx');
+  const draftDnsEnabled = $derived(Boolean(draft.dnsEnabled));
 
   const keybindingConflicts = $derived.by(() => {
     const seen = new Map<string, string[]>();
@@ -299,7 +294,7 @@
         baselineObj = cloneConfig(incoming);
         fontSizeDraft = String(incoming.fontSize ?? 14);
         retentionDraft = String(incoming.backupRetention ?? 10);
-        dnsPortDraft = String((incoming as VhostConfig).dnsPort ?? 5353);
+        dnsPortDraft = String(incoming.dnsPort ?? 5353);
       }
     });
   });
@@ -365,16 +360,16 @@
     if (!/^\d+$/.test(trimmed)) return;
     const n = Number(trimmed);
     if (n === 53 || (n >= 1024 && n <= 65535)) {
-      (draft as VhostConfig).dnsPort = n;
+      draft.dnsPort = n;
     }
   }
 
   function setWebServer(val: string) {
-    (draft as VhostConfig).webServer = val;
+    draft.webServer = val;
   }
 
   function setDnsEnabled(enabled: boolean) {
-    (draft as VhostConfig).dnsEnabled = enabled;
+    draft.dnsEnabled = enabled;
   }
 
   function handleAccentPicker(val: string) {
@@ -455,7 +450,7 @@
         draft = cloneConfig(baselineObj);
         fontSizeDraft = String(baselineObj.fontSize ?? 14);
         retentionDraft = String(baselineObj.backupRetention ?? 10);
-        dnsPortDraft = String((baselineObj as VhostConfig).dnsPort ?? 5353);
+        dnsPortDraft = String(baselineObj.dnsPort ?? 5353);
         onApplyAppearance(appearanceSlice(baselineObj));
       },
     };
@@ -488,7 +483,7 @@
       baselineObj = cloneConfig(clean);
       fontSizeDraft = String(clean.fontSize);
       retentionDraft = String(clean.backupRetention);
-      dnsPortDraft = String((clean as VhostConfig).dnsPort ?? 5353);
+      dnsPortDraft = String(clean.dnsPort ?? 5353);
     } finally {
       saving = false;
     }
