@@ -26,7 +26,7 @@ Prerelease tags containing `-` (e.g., `v1.1.0-rc.1`) are automatically marked as
    - Windows exe metadata in `build/windows/info.json` and `build/windows/wails.exe.manifest`
    - Default `APP_VERSION` / `APP_FILE_VERSION` defines in `build/windows/installer/dev0.nsi` (for manual local `makensis` runs without `-D` overrides)
 3. **Update [CHANGELOG.md](CHANGELOG.md):** Move entries from `Unreleased` under the new `## [X.Y.Z] - YYYY-MM-DD` section.
-4. **Review and update [README.md](README.md):** Check that **What's Inside**, **Install** (versioned filenames & architectures), **Measured Footprint** binary sizes, **Desktop Shell**, **Privacy & Network Activity**, **Scope & Known Limitations**, and **Tech Stack** match the release — no stale version numbers, outdated "read-only" / single-arch claims, or missing integrations.
+4. **Review and update [README.md](README.md) & visual assets:** Check that **What's Inside**, **Install** (versioned filenames & architectures), **Measured Footprint** binary sizes, **Desktop Shell**, **Privacy & Network Activity**, **Scope & Known Limitations**, and **Tech Stack** match the release — no stale version numbers, outdated "read-only" / single-arch claims, or missing integrations. Whenever UI views change noticeably, also recapture the 5 `1240×760` screenshots in `docs/assets/*.png` and rebuild `docs/assets/demo.gif` (`960×588`, 5 frames, `2200 ms`, `loop=0`).
 5. **Run local verification:**
    ```powershell
    gofmt -l .
