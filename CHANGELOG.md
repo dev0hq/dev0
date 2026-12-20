@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-20
+
+### Added
+
+- **Interactive PR/MR write actions & CI logs:** added `ReviewWriter` interface (`Approve`, `RequestChanges`, `PostComment`, `MergePR`, `GetCILogs`), `ReviewCapabilities`, and redacted `ScopeError` in `internal/githost/githost.go` and `internal/githost/writer.go`; exposed 6 new `ReviewsAPI` RPCs (`GetReviewCapabilities`, `ApprovePR`, `RequestChangesPR`, `PostPRComment`, `MergePR`, `GetPRChecksLogs`); regenerated Wails bindings, promoted `ReviewCapabilities` into `frontend/src/lib/types.ts`, and added interactive controls, `UiAlertDialog` confirmations (with required Request Changes comment and `UiSelect` merge strategy), CI logs viewer (`UiCodeEditor`), and actionable HTTP `403` scope-error banners in `ReviewsView.svelte` (calling `EvictAccount(acct.ID)` on every write mutation).
+- **Multi-forge providers:** registered `bitbucket` (`internal/githost/bitbucket.go`), `gitea` & `forgejo` (`internal/githost/gitea.go`), and `azuredevops` (`internal/githost/azuredevops.go`) via `RegisterProvider`, all implementing `Provider`, `PaginatedProvider`, and `ReviewWriter` with `EvictAccount` invalidation and SSRF-safe clients; updated `SaveGitAccount` defaults/validation (`github`, `gitlab`, `bitbucket` defaulted; explicit `BaseURL` required for `gitea`, `forgejo`, `azuredevops`); and updated `ReviewsView.svelte` edit preservation, labels, BaseURL defaults/placeholders, and PAT scope hints for all 6 providers.
+- **Documentation:** updated `docs/configuration.md`, `docs/architecture.md`, and `docs/reference/cli.md` for `v1.3.0`–`v1.6.0` additions (`siteNodeVersions`, `webServer`/`dnsEnabled`/`dnsPort`, `services.d/` presets, Ed25519ph updater manifest & `scripts/sign-update`, Redis topology modes, `internal/nodemgr`, `internal/phpmgr` DLLs, `internal/vhosts` loopback DNS & Caddy/Apache, `internal/share` `zrok`/`localtunnel` env-only auth, `redis:pubsub`, and multi-forge `ReviewWriter`).
+
+### Security
+
+- Kept all forge PATs strictly in `store.SecretStore` (Windows Credential Manager) and redacted raw/base64 tokens from errors via `store.Redact`.
+- Enforced `ValidateBaseURL` and `netguard` SSRF protection across all providers, and stripped `Authorization`/`PRIVATE-TOKEN` headers on GitHub CI log redirects.
+
 ## [1.5.0] - 2026-12-20
 
 ### Added
