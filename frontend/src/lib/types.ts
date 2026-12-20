@@ -240,6 +240,9 @@ export interface Config {
   servicePorts?: Record<string, number>;
   serviceBinaries?: Record<string, string>;
   siteNodeVersions?: Record<string, string>;
+  webServer?: 'nginx' | 'caddy' | 'apache' | string;
+  dnsEnabled?: boolean;
+  dnsPort?: number;
 }
 
 export interface UpdateStatus {
@@ -369,6 +372,7 @@ export interface Site {
   id: string;
   name: string;
   domain: string;
+  aliases?: string[];
   path: string;
   docRoot: string;
   runtime: string;
@@ -389,6 +393,33 @@ export interface WatcherStatus {
   status: string;
   pid: number;
   lastError?: string;
+}
+
+export interface WorktreeInfo {
+  path: string;
+  head: string;
+  branch: string;
+  isMain: boolean;
+  detached: boolean;
+  bare: boolean;
+  locked: boolean;
+  prunable: boolean;
+}
+
+export interface ShareTunnelRequest {
+  site: string;
+  provider: string;
+  localUrl: string;
+  subdomain?: string;
+  domain?: string;
+}
+
+export interface DNSStatus {
+  running: boolean;
+  listenAddr: string;
+  port: number;
+  tld: string;
+  queries: number;
 }
 
 export interface ShareTunnelInfo {
@@ -633,8 +664,11 @@ export interface ShellOption {
 }
 
 export interface VhostSyncResult {
+  webServer?: string;
   nginxDir: string;
+  caddyFile?: string;
   apacheFile: string;
+  apacheError?: string;
   sitesCount: number;
   validated: boolean;
   reloaded: boolean;

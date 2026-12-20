@@ -1,14 +1,18 @@
 import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
+import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wscaffold from '../../../bindings/github.com/dev0hq/dev0/internal/scaffold/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
 import type {
+  DNSStatus,
   QuickAppRequest,
   QuickAppResult,
   RegisteredSite,
   ShareTunnelInfo,
+  ShareTunnelRequest,
   Site,
   VhostSyncResult,
+  WorktreeInfo,
 } from '../../lib/types';
 
 export const sitesApi = {
@@ -105,5 +109,61 @@ export const sitesApi = {
       'ListShareTunnels',
       () => wailsSites.ListShareTunnels(),
       () => [],
+    ),
+  getSiteAliases: (siteID: string) =>
+    invoke<string[]>(
+      'SitesAPI',
+      'GetSiteAliases',
+      () => wailsSites.GetSiteAliases(siteID),
+      () => [],
+    ),
+  setSiteAliases: (siteID: string, aliases: string[]) =>
+    invoke<void>('SitesAPI', 'SetSiteAliases', () => wailsSites.SetSiteAliases(siteID, aliases)),
+  getDNSStatus: () =>
+    invoke<DNSStatus>(
+      'SitesAPI',
+      'GetDNSStatus',
+      () => wailsSites.GetDNSStatus(),
+      () => ({ running: false, listenAddr: '', port: 5353, tld: 'test', queries: 0 }),
+    ),
+  setLoopbackDNS: (enabled: boolean, port: number) =>
+    invoke<DNSStatus>('SitesAPI', 'SetLoopbackDNS', () => wailsSites.SetLoopbackDNS(enabled, port)),
+  generateWebServerConfig: (server: string) =>
+    invoke<string>('SitesAPI', 'GenerateWebServerConfig', () => wailsSites.GenerateWebServerConfig(server)),
+  gitStageFiles: (repoPath: string, paths: string[]) =>
+    invoke<void>('SitesAPI', 'GitStageFiles', () => wailsSites.GitStageFiles(repoPath, paths)),
+  gitUnstageFiles: (repoPath: string, paths: string[]) =>
+    invoke<void>('SitesAPI', 'GitUnstageFiles', () => wailsSites.GitUnstageFiles(repoPath, paths)),
+  gitCommit: (repoPath: string, message: string) =>
+    invoke<string>('SitesAPI', 'GitCommit', () => wailsSites.GitCommit(repoPath, message)),
+  gitPush: (repoPath: string, remote: string, branch: string, setUpstream: boolean) =>
+    invoke<void>('SitesAPI', 'GitPush', () => wailsSites.GitPush(repoPath, remote, branch, setUpstream)),
+  gitFetch: (repoPath: string, remote: string) =>
+    invoke<void>('SitesAPI', 'GitFetch', () => wailsSites.GitFetch(repoPath, remote)),
+  gitDeleteBranch: (repoPath: string, branch: string, force: boolean) =>
+    invoke<void>('SitesAPI', 'GitDeleteBranch', () => wailsSites.GitDeleteBranch(repoPath, branch, force)),
+  gitListWorktrees: (repoPath: string) =>
+    invoke<WorktreeInfo[]>(
+      'SitesAPI',
+      'GitListWorktrees',
+      () => wailsSites.GitListWorktrees(repoPath),
+      () => [],
+    ),
+  gitRemoveWorktree: (repoPath: string, wtPath: string, force: boolean) =>
+    invoke<void>('SitesAPI', 'GitRemoveWorktree', () => wailsSites.GitRemoveWorktree(repoPath, wtPath, force)),
+  setTunnelToken: (provider: string, token: string) =>
+    invoke<void>('SitesAPI', 'SetTunnelToken', () => wailsSites.SetTunnelToken(provider, token)),
+  deleteTunnelToken: (provider: string) =>
+    invoke<void>('SitesAPI', 'DeleteTunnelToken', () => wailsSites.DeleteTunnelToken(provider)),
+  hasTunnelToken: (provider: string) =>
+    invoke<boolean>(
+      'SitesAPI',
+      'HasTunnelToken',
+      () => wailsSites.HasTunnelToken(provider),
+      () => false,
+    ),
+  startShareWithOptions: (req: ShareTunnelRequest) =>
+    invoke<ShareTunnelInfo>('SitesAPI', 'StartShareWithOptions', () =>
+      wailsSites.StartShareWithOptions(req as unknown as wapp.ShareTunnelRequest),
     ),
 };

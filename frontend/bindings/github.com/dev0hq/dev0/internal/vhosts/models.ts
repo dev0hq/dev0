@@ -13,6 +13,46 @@ import * as config$0 from "../config/models.js";
 import * as gitlocal$0 from "../gitlocal/models.js";
 
 /**
+ * DNSStatus reports the current state of the wildcard loopback DNS responder.
+ */
+export class DNSStatus {
+    "running": boolean;
+    "listenAddr": string;
+    "port": number;
+    "tld": string;
+    "queries": number;
+
+    /** Creates a new DNSStatus instance. */
+    constructor($$source: Partial<DNSStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("listenAddr" in $$source)) {
+            this["listenAddr"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("tld" in $$source)) {
+            this["tld"] = "";
+        }
+        if (!("queries" in $$source)) {
+            this["queries"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DNSStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DNSStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DNSStatus($$parsedSource as Partial<DNSStatus>);
+    }
+}
+
+/**
  * GitStatus aliases gitlocal.Status so site payloads stay backwards-compatible.
  */
 export const GitStatus = gitlocal$0.Status;
@@ -29,6 +69,7 @@ export class Site {
     "id": string;
     "name": string;
     "domain": string;
+    "aliases"?: string[];
     "path": string;
     "docRoot": string;
 
@@ -83,24 +124,30 @@ export class Site {
      * Creates a new Site instance from a string or object.
      */
     static createFrom($$source: any = {}): Site {
-        const $$createField10_0 = $$createType0;
-        const $$createField11_0 = $$createType2;
+        const $$createField3_0 = $$createType0;
+        const $$createField11_0 = $$createType1;
+        const $$createField12_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("aliases" in $$parsedSource) {
+            $$parsedSource["aliases"] = $$createField3_0($$parsedSource["aliases"]);
+        }
         if ("git" in $$parsedSource) {
-            $$parsedSource["git"] = $$createField10_0($$parsedSource["git"]);
+            $$parsedSource["git"] = $$createField11_0($$parsedSource["git"]);
         }
         if ("manifest" in $$parsedSource) {
-            $$parsedSource["manifest"] = $$createField11_0($$parsedSource["manifest"]);
+            $$parsedSource["manifest"] = $$createField12_0($$parsedSource["manifest"]);
         }
         return new Site($$parsedSource as Partial<Site>);
     }
 }
 
 /**
- * VhostSyncResult summarizes generated Nginx and Apache config files.
+ * VhostSyncResult summarizes generated Nginx, Caddy, and Apache config files.
  */
 export class VhostSyncResult {
+    "webServer"?: string;
     "nginxDir": string;
+    "caddyFile"?: string;
     "apacheFile": string;
     "apacheError"?: string;
     "sitesCount": number;
@@ -139,6 +186,7 @@ export class VhostSyncResult {
 }
 
 // Private type creation functions
-const $$createType0 = gitlocal$0.Status.createFrom;
-const $$createType1 = config$0.ProjectManifest.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);
+const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = gitlocal$0.Status.createFrom;
+const $$createType2 = config$0.ProjectManifest.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);

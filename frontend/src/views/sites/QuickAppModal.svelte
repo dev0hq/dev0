@@ -30,8 +30,15 @@
   const TEMPLATE_ITEMS: UiSelectItem[] = [
     { value: 'php', label: 'PHP starter' },
     { value: 'laravel', label: 'Laravel (composer)' },
+    { value: 'symfony', label: 'Symfony starter' },
     { value: 'wordpress', label: 'WordPress (latest.zip)' },
     { value: 'vite', label: 'Vite (npm)' },
+    { value: 'react', label: 'React starter' },
+    { value: 'vue', label: 'Vue starter' },
+    { value: 'svelte', label: 'Svelte starter' },
+    { value: 'nextjs', label: 'Next.js starter' },
+    { value: 'express', label: 'Express (Node.js)' },
+    { value: 'django', label: 'Django (Python)' },
     { value: 'go', label: 'Go API' },
     { value: 'static', label: 'Static HTML' },
   ];

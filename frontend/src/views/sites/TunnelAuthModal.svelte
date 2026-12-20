@@ -54,7 +54,9 @@
   let errorMsg = $state('');
   let confirmDelete = $state(false);
 
-  const effectiveProvider = $derived(provider || (providers.includes(initialProvider) ? initialProvider : providers[0] ?? 'cloudflared'));
+  const effectiveProvider = $derived(
+    provider || (providers.includes(initialProvider) ? initialProvider : (providers[0] ?? 'cloudflared')),
+  );
   const providerItems = $derived.by((): UiSelectItem[] => providers.map((p) => ({ value: p, label: p })));
   const cleanSubdomain = $derived(subdomain.trim().toLowerCase());
   const cleanDomain = $derived(customDomain.trim().toLowerCase());
@@ -158,7 +160,9 @@
   {open}
   onClose={handleClose}
   title="Tunnel authentication & named URL"
-  description={siteDomain ? `Configure provider credentials for ${siteDomain}.` : 'Manage tunnel auth tokens stored in Windows Credential Manager.'}
+  description={siteDomain
+    ? `Configure provider credentials for ${siteDomain}.`
+    : 'Manage tunnel auth tokens stored in Windows Credential Manager.'}
   level="dialog"
   width="480px"
   padding="20px"
@@ -201,7 +205,11 @@
       {/if}
     </div>
 
-    <UiFormField label="Auth token" forId="ta-token" hint="{envHint}. Never passed on the command line or returned to the UI.">
+    <UiFormField
+      label="Auth token"
+      forId="ta-token"
+      hint="{envHint}. Never passed on the command line or returned to the UI."
+    >
       <div class="row-wrap ta-token-row">
         <input
           id="ta-token"

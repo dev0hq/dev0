@@ -17,8 +17,10 @@
     type UiMenuItem,
     type UiTabItem,
   } from '../components/ui';
+  import GitWriteControls from './sites/GitWriteControls.svelte';
   import QuickAppModal from './sites/QuickAppModal.svelte';
   import SiteWatchersPanel from './sites/SiteWatchersPanel.svelte';
+  import TunnelAuthModal, { type TunnelStartPayload } from './sites/TunnelAuthModal.svelte';
   import { coreApi, runtimeApi } from '../lib/coreApi';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { servicesApi } from '../modules/services/api';
@@ -82,6 +84,8 @@
   let watcherName = $state('dev');
   let watcherCmd = $state('npm run dev');
   let shareProvider = $state('cloudflared');
+  let shareProviders = $state<string[]>(['cloudflared', 'ngrok', 'zrok', 'localtunnel']);
+  let tunnelAuthOpen = $state(false);
 
   let editors = $state.raw<EditorInfo[]>([]);
   let phpVersions = $state.raw<PHPVersion[]>([]);
@@ -655,6 +659,30 @@
     }
   }
 
+  async function startShareWithOpts(payload: TunnelStartPayload) {
+    if (!selected) return;
+    const localUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`;
+    await sitesApi.startShareWithOptions({
+      site: selected.domain,
+      provider: payload.provider,
+      localUrl,
+      subdomain: payload.subdomain || undefined,
+      domain: payload.domain || undefined,
+    });
+    onLog('share', 'ok', `Started ${payload.provider} tunnel for ${selected.domain}`);
+    onRefresh();
+  }
+
+  async function openTunnelAuth() {
+    try {
+      const list = await sitesApi.listShareProviders();
+      if (list.length > 0) shareProviders = list;
+    } catch {
+      // keep default provider list
+    }
+    tunnelAuthOpen = true;
+  }
+
   async function submitRegisterSite() {
     const dom = regDomain.trim().toLowerCase();
     const p = regPath.trim();
@@ -972,6 +1000,11 @@
                 {:else}
                   <span class="mono muted ro-label">Read-only</span>
                 {/if}
+              {:else if activeTab === 'share'}
+                <button class="btn btn-sm" type="button" onclick={openTunnelAuth}>
+                  <Icon name="lock" size={12} />
+                  <span>Tunnel auth</span>
+                </button>
               {/if}
             </div>
           </div>
@@ -1003,6 +1036,40 @@
                   {onRefresh}
                   {onLog}
                 />
+                {#if activeTab === 'watchers' && selected.git.isRepo}
+                  <div class="git-write-wrap">
+                    <GitWriteControls
+                      repoPath={selected.path}
+                      currentBranch={selected.git.branch}
+                      branches={gitBranches}
+                      onStageFiles={(repo, paths) => sitesApi.gitStageFiles(repo, paths)}
+                      onUnstageFiles={(repo, paths) => sitesApi.gitUnstageFiles(repo, paths)}
+                      onCommit={async (repo, msg) => {
+                        const hash = await sitesApi.gitCommit(repo, msg);
+                        onRefresh();
+                        return hash;
+                      }}
+                      onPush={async (repo, remote, branch, setUpstream) => {
+                        await sitesApi.gitPush(repo, remote, branch, setUpstream);
+                        onRefresh();
+                      }}
+                      onFetch={async (repo, remote) => {
+                        await sitesApi.gitFetch(repo, remote);
+                        onRefresh();
+                      }}
+                      onDeleteBranch={async (repo, branch, force) => {
+                        await sitesApi.gitDeleteBranch(repo, branch, force);
+                        onRefresh();
+                      }}
+                      onRefreshWorktrees={(repo) => sitesApi.gitListWorktrees(repo)}
+                      onRemoveWorktree={async (repo, wtPath, force) => {
+                        await sitesApi.gitRemoveWorktree(repo, wtPath, force);
+                        onRefresh();
+                      }}
+                      {onLog}
+                    />
+                  </div>
+                {/if}
               </div>
             {:else}
               <UiCodeEditor
@@ -1129,6 +1196,19 @@
   onTLSChange={(v) => (qaTLS = v)}
   onCreateDBChange={(v) => (qaCreateDB = v)}
   onDBEngineChange={(v) => (qaDBEngine = v)}
+/>
+
+<TunnelAuthModal
+  open={tunnelAuthOpen}
+  providers={shareProviders}
+  initialProvider={shareProvider}
+  siteDomain={selected?.domain ?? ''}
+  onClose={() => (tunnelAuthOpen = false)}
+  onHasToken={(provider) => sitesApi.hasTunnelToken(provider)}
+  onSaveToken={(provider, token) => sitesApi.setTunnelToken(provider, token)}
+  onDeleteToken={(provider) => sitesApi.deleteTunnelToken(provider)}
+  onStartTunnel={selected ? startShareWithOpts : undefined}
+  {onLog}
 />
 
 <ConfirmModal
@@ -1298,5 +1378,8 @@
   .reg-tls-row {
     padding: 8px 0;
     cursor: pointer;
+  }
+  .git-write-wrap {
+    margin-top: 12px;
   }
 </style>

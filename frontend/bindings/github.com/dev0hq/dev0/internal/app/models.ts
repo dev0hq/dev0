@@ -517,6 +517,41 @@ export class SavedTunnel {
 }
 
 /**
+ * ShareTunnelRequest configures an optional named/reserved share tunnel start.
+ * Auth tokens are loaded server-side from SecretStore and never accepted or returned here.
+ */
+export class ShareTunnelRequest {
+    "site": string;
+    "provider": string;
+    "localUrl": string;
+    "subdomain"?: string;
+    "domain"?: string;
+
+    /** Creates a new ShareTunnelRequest instance. */
+    constructor($$source: Partial<ShareTunnelRequest> = {}) {
+        if (!("site" in $$source)) {
+            this["site"] = "";
+        }
+        if (!("provider" in $$source)) {
+            this["provider"] = "";
+        }
+        if (!("localUrl" in $$source)) {
+            this["localUrl"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ShareTunnelRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ShareTunnelRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ShareTunnelRequest($$parsedSource as Partial<ShareTunnelRequest>);
+    }
+}
+
+/**
  * UpdateStatus reports the current Wails v3 updater state to the frontend.
  */
 export class UpdateStatus {

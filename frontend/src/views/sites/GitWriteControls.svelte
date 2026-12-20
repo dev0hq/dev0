@@ -191,12 +191,7 @@
       <h3 class="gw-title">Stage &amp; unstage</h3>
       {#if dirtyFiles.length > 0}
         <div class="row-gap-sm">
-          <UiButton
-            size="sm"
-            variant="ghost"
-            disabled={isBusy}
-            onclick={() => (selectedPaths = [...dirtyFiles])}
-          >
+          <UiButton size="sm" variant="ghost" disabled={isBusy} onclick={() => (selectedPaths = [...dirtyFiles])}>
             Select all
           </UiButton>
           <UiButton
@@ -270,8 +265,7 @@
         rows="2"
         placeholder="Describe staged changes"
         disabled={isBusy}
-        bind:value={commitMessage}
-      ></textarea>
+        bind:value={commitMessage}></textarea>
     </UiFormField>
     <div class="row-wrap gw-row">
       <UiButton
@@ -305,13 +299,7 @@
         <input type="checkbox" disabled={isBusy} bind:checked={setUpstream} />
         <span>Set upstream (-u)</span>
       </label>
-      <UiButton
-        size="sm"
-        icon="download"
-        loading={busyOp === 'fetch'}
-        disabled={isBusy}
-        onclick={handleFetch}
-      >
+      <UiButton size="sm" icon="download" loading={busyOp === 'fetch'} disabled={isBusy} onclick={handleFetch}>
         Fetch
       </UiButton>
       <UiButton
