@@ -31,9 +31,29 @@ export class DBConnection {
     "readOnly": boolean;
 
     /**
-     * "", disable, require, verify-ca, verify-full
+     * "", disable, require, skip-verify, verify-ca, verify-full
      */
     "tlsMode": string;
+
+    /**
+     * "", standalone, sentinel, cluster
+     */
+    "mode"?: string;
+
+    /**
+     * Redis Sentinel master name
+     */
+    "masterName"?: string;
+
+    /**
+     * Redis Sentinel host:port seeds
+     */
+    "sentinelAddrs"?: string[];
+
+    /**
+     * Redis Cluster host:port seeds
+     */
+    "clusterAddrs"?: string[];
     "createdAt": string;
 
     /** Creates a new DBConnection instance. */
@@ -88,7 +108,15 @@ export class DBConnection {
      * Creates a new DBConnection instance from a string or object.
      */
     static createFrom($$source: any = {}): DBConnection {
+        const $$createField15_0 = $$createType0;
+        const $$createField16_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sentinelAddrs" in $$parsedSource) {
+            $$parsedSource["sentinelAddrs"] = $$createField15_0($$parsedSource["sentinelAddrs"]);
+        }
+        if ("clusterAddrs" in $$parsedSource) {
+            $$parsedSource["clusterAddrs"] = $$createField16_0($$parsedSource["clusterAddrs"]);
+        }
         return new DBConnection($$parsedSource as Partial<DBConnection>);
     }
 }
@@ -356,3 +384,6 @@ export class Snippet {
         return new Snippet($$parsedSource as Partial<Snippet>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = $Create.Array($Create.Any);

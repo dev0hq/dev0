@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
 import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
@@ -8,60 +7,20 @@ import type {
   ColumnInfo,
   DBConnection,
   ERDiagram,
+  ExportProgress,
+  ExportResult,
   ImportResult,
+  PlanNode,
   QueryBookmark,
+  QueryPlan,
   QueryResult,
+  QueryResultSet,
   RowEdit,
   SchemaDiff,
   TableDetails,
 } from '../../lib/types';
 
-/** Local contract types pending integrator binding regeneration + promotion to lib/types.ts. */
-export interface QueryResultSet {
-  columns: string[];
-  rows: unknown[][];
-  rowCount: number;
-  truncated?: boolean;
-  warning?: string;
-}
-
-export interface PlanNode {
-  id: string;
-  parentId?: string;
-  op: string;
-  relation?: string;
-  detail?: string;
-  cost?: number;
-  rows?: number;
-  extra?: Record<string, unknown>;
-}
-
-export interface QueryPlan {
-  engine: string;
-  format: string;
-  statement: string;
-  rawJson?: string;
-  columns?: string[];
-  rawRows?: unknown[][];
-  nodes: PlanNode[];
-  durationMs: number;
-}
-
-export interface ExportProgress {
-  rows: number;
-  bytes: number;
-  format: string;
-  outPath: string;
-  done?: boolean;
-}
-
-export interface ExportResult {
-  outPath: string;
-  format: string;
-  rows: number;
-  bytes: number;
-  durationMs: number;
-}
+export type { ExportProgress, ExportResult, PlanNode, QueryPlan, QueryResultSet };
 
 export const databaseApi = {
   listDBConnections: () =>
@@ -200,11 +159,7 @@ export const databaseApi = {
   dumpDatabaseAdvanced: (connId: string, gzipOut: boolean, tables: string[]) =>
     invoke<BackupInfo>('DBAPI', 'DumpDatabaseAdvanced', () => wailsDB.DumpDatabaseAdvanced(connId, gzipOut, tables)),
   explainDBQuery: (connId: string, sqlText: string) =>
-    invoke<QueryPlan>('DBAPI', 'ExplainDBQuery', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.ExplainDBQuery', connId, sqlText),
-    ),
+    invoke<QueryPlan>('DBAPI', 'ExplainDBQuery', () => wailsDB.ExplainDBQuery(connId, sqlText)),
   exportQueryToFile: (connId: string, query: string, format: 'csv' | 'json' | 'sql', outPath: string) =>
-    invoke<ExportResult>('DBAPI', 'ExportQueryToFile', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.ExportQueryToFile', connId, query, format, outPath),
-    ),
+    invoke<ExportResult>('DBAPI', 'ExportQueryToFile', () => wailsDB.ExportQueryToFile(connId, query, format, outPath)),
 };

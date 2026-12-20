@@ -28,14 +28,6 @@
   import { copyText, loadPref, savePref } from '../lib/ui';
   import type { DBConnection, RedisKeyDetail, RedisKeyInfo, SSHHost } from '../lib/types';
 
-  // Temporary local intersection until @integrator adds topology fields to DBConnection in types.ts.
-  type RedisDBConnection = DBConnection & {
-    mode?: string;
-    masterName?: string;
-    sentinelAddrs?: string[];
-    clusterAddrs?: string[];
-  };
-
   interface Props {
     onLog: (source: string, level: string, message: string) => void;
     safeModeDefault?: boolean;
@@ -156,7 +148,7 @@
   let inspectSeq = 0;
   let cliSeq = 0;
 
-  const redisConns = $derived(connections.filter((c) => c.engine === 'redis') as RedisDBConnection[]);
+  const redisConns = $derived(connections.filter((c) => c.engine === 'redis'));
   const activeConn = $derived(redisConns.find((c) => c.id === selectedId) ?? null);
   const activeMode = $derived(
     activeConn?.mode === 'sentinel' || activeConn?.mode === 'cluster' ? activeConn.mode : 'standalone',
@@ -415,7 +407,7 @@
     formErr = '';
   }
 
-  function startEditConn(c: RedisDBConnection) {
+  function startEditConn(c: DBConnection) {
     editingId = c.id;
     label = c.label;
     host = c.host;
@@ -528,7 +520,7 @@
     const pw = password;
     const targetEnv = env;
     const targetReadOnly = targetEnv === 'production' ? true : readOnly;
-    const payload: RedisDBConnection = {
+    const payload: DBConnection = {
       id: editingId || '',
       label: label.trim(),
       engine: 'redis',
@@ -879,7 +871,9 @@
         <UiStatusDot tone={activeEnvTone} label={activeConn.label} title={activeConn.env} />
         <span class="mono muted truncate">
           {#if activeMode === 'sentinel'}
-            sentinel:{activeConn.masterName || '?'} · db{activeConn.databaseName || '0'}{activeConn.sshHostId ? ' · SSH' : ''}
+            sentinel:{activeConn.masterName || '?'} · db{activeConn.databaseName || '0'}{activeConn.sshHostId
+              ? ' · SSH'
+              : ''}
           {:else if activeMode === 'cluster'}
             cluster ({activeConn.clusterAddrs?.length || 1} seeds) · db0{activeConn.sshHostId ? ' · SSH' : ''}
           {:else}
@@ -1325,9 +1319,8 @@
               id="redis-sentinels"
               class="ui-textarea mono"
               rows="2"
-              placeholder={'127.0.0.1:26379\n127.0.0.1:26380'}
-              bind:value={sentinelAddrsText}
-            ></textarea>
+              placeholder="127.0.0.1:26379&#10;127.0.0.1:26380"
+              bind:value={sentinelAddrsText}></textarea>
           </UiFormField>
         </div>
       {:else}
@@ -1337,9 +1330,8 @@
               id="redis-clusters"
               class="ui-textarea mono"
               rows="2"
-              placeholder={'127.0.0.1:7000\n127.0.0.1:7001'}
-              bind:value={clusterAddrsText}
-            ></textarea>
+              placeholder="127.0.0.1:7000&#10;127.0.0.1:7001"
+              bind:value={clusterAddrsText}></textarea>
           </UiFormField>
         </div>
       {/if}

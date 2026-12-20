@@ -187,7 +187,7 @@
       type="submit"
       icon="refresh"
       disabled={!conn || !streamKey.trim() || loading}
-      loading={loading}
+      {loading}
     >
       Load
     </UiButton>
@@ -205,7 +205,12 @@
 
   <div class="stream-list">
     {#if !conn}
-      <UiEmptyState centered icon="layers" title="No connection" description="Select a Redis connection to inspect streams." />
+      <UiEmptyState
+        centered
+        icon="layers"
+        title="No connection"
+        description="Select a Redis connection to inspect streams."
+      />
     {:else if !result}
       <UiEmptyState
         centered
@@ -271,8 +276,7 @@
               class="ui-textarea mono fields-ta"
               rows="2"
               placeholder={'{"user":"ada","action":"login"}'}
-              bind:value={addFieldsText}
-            ></textarea>
+              bind:value={addFieldsText}></textarea>
           </UiFormField>
         </div>
         <UiButton

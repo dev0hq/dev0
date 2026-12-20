@@ -525,6 +525,10 @@ export interface DBConnection {
   env: string;
   readOnly: boolean;
   tlsMode?: string;
+  mode?: string;
+  masterName?: string;
+  sentinelAddrs?: string[];
+  clusterAddrs?: string[];
   createdAt?: string;
 }
 
@@ -536,6 +540,14 @@ export interface ColumnInfo {
   default?: string;
 }
 
+export interface QueryResultSet {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated?: boolean;
+  warning?: string;
+}
+
 export interface QueryResult {
   columns: string[];
   rows: unknown[][];
@@ -545,6 +557,45 @@ export interface QueryResult {
   executedSql: string;
   truncated?: boolean;
   warning?: string;
+  resultSets?: QueryResultSet[];
+}
+
+export interface PlanNode {
+  id: string;
+  parentId?: string;
+  op: string;
+  relation?: string;
+  detail?: string;
+  cost?: number;
+  rows?: number;
+  extra?: Record<string, unknown>;
+}
+
+export interface QueryPlan {
+  engine: string;
+  format: string;
+  statement: string;
+  rawJson?: string;
+  columns?: string[];
+  rawRows?: unknown[][];
+  nodes: PlanNode[];
+  durationMs: number;
+}
+
+export interface ExportProgress {
+  rows: number;
+  bytes: number;
+  format: string;
+  outPath: string;
+  done?: boolean;
+}
+
+export interface ExportResult {
+  outPath: string;
+  format: string;
+  rows: number;
+  bytes: number;
+  durationMs: number;
 }
 
 export interface QueryBookmark {
@@ -608,6 +659,25 @@ export interface RedisSlowLogEntry {
   time: string;
   durationUs: number;
   args: string[];
+}
+
+export interface RedisStreamEntry {
+  id: string;
+  values: Record<string, string>;
+}
+
+export interface RedisStreamRangeResult {
+  key: string;
+  length: number;
+  entries: RedisStreamEntry[];
+}
+
+export interface RedisPubSubMessage {
+  kind: 'message' | 'pmessage' | string;
+  channel: string;
+  pattern?: string;
+  payload: string;
+  timestamp: string;
 }
 
 export interface GitAccount {

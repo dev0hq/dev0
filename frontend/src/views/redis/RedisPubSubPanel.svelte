@@ -20,20 +20,29 @@
 
   let channelsInput = $state('');
   let patternsInput = $state('*');
-  let state = $state<'idle' | 'connecting' | 'live' | 'error'>('idle');
+  let connState = $state<'idle' | 'connecting' | 'live' | 'error'>('idle');
   let paused = $state(false);
   let messages = $state.raw<RedisPubSubMessage[]>([]);
   let droppedTotal = $state(0);
   let pausedCount = $state(0);
   let errMsg = $state('');
 
-  let socket: WailsSocket | null = null;
+  type StreamSocket = WailsSocket | WebSocket;
+  let socket: StreamSocket | null = null;
   let lastConnId = '';
   const textEncoder = new TextEncoder();
   const textDecoder = new TextDecoder();
 
   const statusTone = $derived<'ok' | 'warn' | 'err' | 'off'>(
-    state === 'live' ? (paused ? 'warn' : 'ok') : state === 'connecting' ? 'warn' : state === 'error' ? 'err' : 'off',
+    connState === 'live'
+      ? paused
+        ? 'warn'
+        : 'ok'
+      : connState === 'connecting'
+        ? 'warn'
+        : connState === 'error'
+          ? 'err'
+          : 'off',
   );
 
   $effect(() => {
@@ -45,7 +54,7 @@
       droppedTotal = 0;
       pausedCount = 0;
       errMsg = '';
-      state = 'idle';
+      connState = 'idle';
     }
   });
 
@@ -56,7 +65,7 @@
       .filter(Boolean);
   }
 
-  function sendCtrl(ws: WailsSocket, payload: Record<string, unknown>) {
+  function sendCtrl(ws: StreamSocket, payload: Record<string, unknown>) {
     const body = textEncoder.encode(JSON.stringify(payload));
     const frame = new Uint8Array(1 + body.byteLength);
     frame[0] = FRAME_CTRL;
@@ -77,8 +86,8 @@
         // Ignore teardown errors.
       }
     }
-    if (state !== 'error') {
-      state = 'idle';
+    if (connState !== 'error') {
+      connState = 'idle';
     }
   }
 
@@ -99,12 +108,12 @@
     }
     if (!isDesktop('RedisAPI')) {
       errMsg = 'Live Pub/Sub streaming requires the desktop runtime.';
-      state = 'error';
+      connState = 'error';
       return;
     }
 
     const connId = conn.id;
-    state = 'connecting';
+    connState = 'connecting';
     paused = false;
     pausedCount = 0;
 
@@ -132,13 +141,13 @@
           return;
         }
         if (ctrl.type === 'ready') {
-          state = 'live';
+          connState = 'live';
           onLog('redis', 'ok', `Pub/Sub subscribed (${channels.length} ch, ${patterns.length} pat)`);
         } else if (ctrl.type === 'dropped') {
           droppedTotal += ctrl.count ?? 0;
         } else if (ctrl.type === 'error') {
           errMsg = ctrl.message || 'Pub/Sub stream error';
-          state = 'error';
+          connState = 'error';
           stopStream();
         } else if (ctrl.type === 'closed') {
           stopStream();
@@ -165,15 +174,15 @@
     ws.onerror = () => {
       if (socket !== ws) return;
       errMsg = 'Pub/Sub WebSocket connection error.';
-      state = 'error';
+      connState = 'error';
       socket = null;
     };
 
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null;
-      if (state === 'live' || state === 'connecting') {
-        state = 'idle';
+      if (connState === 'live' || connState === 'connecting') {
+        connState = 'idle';
       }
     };
   }
@@ -188,41 +197,41 @@
     class="pubsub-bar"
     onsubmit={(e) => {
       e.preventDefault();
-      if (state === 'live' || state === 'connecting') {
+      if (connState === 'live' || connState === 'connecting') {
         stopStream();
       } else {
         startStream();
       }
     }}
   >
-    <UiStatusDot tone={statusTone} label={state} title={`Pub/Sub: ${state}`} />
+    <UiStatusDot tone={statusTone} label={connState} title={`Pub/Sub: ${connState}`} />
     <input
       class="ui-input mono target-in"
       aria-label="Pub/Sub channels"
       placeholder="Channels (comma-sep)"
       bind:value={channelsInput}
-      disabled={state === 'live' || state === 'connecting'}
+      disabled={connState === 'live' || connState === 'connecting'}
     />
     <input
       class="ui-input mono target-in"
       aria-label="Pub/Sub patterns"
       placeholder="Patterns (e.g. events.*)"
       bind:value={patternsInput}
-      disabled={state === 'live' || state === 'connecting'}
+      disabled={connState === 'live' || connState === 'connecting'}
     />
     <UiButton
-      variant={state === 'live' || state === 'connecting' ? 'danger' : 'primary'}
+      variant={connState === 'live' || connState === 'connecting' ? 'danger' : 'primary'}
       size="sm"
       type="submit"
-      icon={state === 'live' || state === 'connecting' ? 'stop' : 'play'}
+      icon={connState === 'live' || connState === 'connecting' ? 'stop' : 'play'}
       disabled={!conn}
     >
-      {state === 'live' || state === 'connecting' ? 'Stop' : 'Subscribe'}
+      {connState === 'live' || connState === 'connecting' ? 'Stop' : 'Subscribe'}
     </UiButton>
     <UiButton
       size="sm"
       icon={paused ? 'play' : 'pause'}
-      disabled={state !== 'live'}
+      disabled={connState !== 'live'}
       onclick={() => {
         paused = !paused;
         if (!paused) pausedCount = 0;
@@ -268,7 +277,7 @@
       <UiEmptyState
         centered
         icon="zap"
-        title={state === 'live' ? 'Listening for messages…' : 'Not subscribed'}
+        title={connState === 'live' ? 'Listening for messages…' : 'Not subscribed'}
         description="Enter channels or glob patterns (max 32 total) and click Subscribe."
       />
     {:else}

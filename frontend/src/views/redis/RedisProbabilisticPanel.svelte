@@ -276,7 +276,13 @@
     {#if bitErr}
       <div class="inline-banner err" role="alert">
         <span class="err-wrap">{bitErr}</span>
-        <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss bitmap error" onclick={() => (bitErr = '')} />
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="close"
+          ariaLabel="Dismiss bitmap error"
+          onclick={() => (bitErr = '')}
+        />
       </div>
     {/if}
 
@@ -293,7 +299,14 @@
         <input id="bit-end" class="ui-input mono num-sm" type="number" bind:value={bitEnd} />
       </UiFormField>
       <UiFormField label="Unit" forId="bit-unit">
-        <UiSelect id="bit-unit" compact ariaLabel="BITCOUNT unit" items={UNIT_OPTIONS} value={bitUnit} onValueChange={(v) => (bitUnit = v)} />
+        <UiSelect
+          id="bit-unit"
+          compact
+          ariaLabel="BITCOUNT unit"
+          items={UNIT_OPTIONS}
+          value={bitUnit}
+          onValueChange={(v) => (bitUnit = v)}
+        />
       </UiFormField>
       <UiButton variant="primary" size="sm" disabled={!conn || !bitKey.trim() || bitBusy} onclick={runBitCount}>
         BITCOUNT
