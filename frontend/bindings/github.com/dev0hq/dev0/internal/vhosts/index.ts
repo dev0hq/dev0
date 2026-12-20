@@ -4,6 +4,7 @@
 export {
     DNSStatus,
     GitStatus,
+    ProjectTask,
     Site,
     VhostSyncResult
 } from "./models.js";

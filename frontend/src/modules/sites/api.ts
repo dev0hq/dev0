@@ -5,6 +5,7 @@ import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/
 import { invoke } from '../../lib/invoke';
 import type {
   DNSStatus,
+  ProjectTask,
   QuickAppRequest,
   QuickAppResult,
   RegisteredSite,
@@ -165,5 +166,12 @@ export const sitesApi = {
   startShareWithOptions: (req: ShareTunnelRequest) =>
     invoke<ShareTunnelInfo>('SitesAPI', 'StartShareWithOptions', () =>
       wailsSites.StartShareWithOptions(req as unknown as wapp.ShareTunnelRequest),
+    ),
+  listSiteTasks: (sitePath: string) =>
+    invoke<ProjectTask[]>(
+      'SitesAPI',
+      'ListSiteTasks',
+      () => wailsSites.ListSiteTasks(sitePath),
+      () => [],
     ),
 };

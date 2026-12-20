@@ -923,6 +923,106 @@ export interface WebhookSnapshot {
   events: WebhookEvent[];
 }
 
+export interface StreamFrame {
+  kind: 'open' | 'message' | 'sent' | 'event' | 'error' | 'closed' | string;
+  event?: string;
+  id?: string;
+  data?: string;
+  timestamp: string;
+}
+
+export interface GraphQLRequestSpec {
+  url: string;
+  query: string;
+  variables?: string;
+  operationName?: string;
+  headers?: Record<string, string>;
+  authType?: string;
+  authUser?: string;
+  authToken?: string;
+  authHeader?: string;
+  timeoutSec?: number;
+}
+
+export interface GraphQLTypeSummary {
+  name: string;
+  kind: string;
+  fields?: string[];
+}
+
+export interface ExtractorRule {
+  id: string;
+  requestId: string;
+  targetVar: string;
+  source: 'json' | 'header' | string;
+  expression: string;
+  isSecret: boolean;
+}
+
+export interface AssertionRule {
+  id: string;
+  requestId: string;
+  kind: 'status' | 'header' | 'jsonPath' | 'bodyContains' | string;
+  target: string;
+  operator: 'eq' | 'neq' | 'contains' | 'exists' | string;
+  expected: string;
+}
+
+export interface AssertionResult {
+  ruleId: string;
+  passed: boolean;
+  actual: string;
+  message: string;
+}
+
+export interface HTTPRuleEvalResult {
+  extracted: Record<string, string>;
+  secretVarNames?: string[];
+  assertions: AssertionResult[];
+}
+
+export interface WebhookForwardRule {
+  id: string;
+  name: string;
+  pathPrefix: string;
+  headerName?: string;
+  headerValue?: string;
+  targetUrl: string;
+  enabled: boolean;
+}
+
+export interface SFTPTextFile {
+  path: string;
+  content: string;
+  size: number;
+  modTimeUnix: number;
+}
+
+export interface GeneratedKeyInfo {
+  name: string;
+  privatePath: string;
+  publicPath: string;
+  publicKey: string;
+  fingerprint: string;
+}
+
+export interface MultiHostResult {
+  hostId: string;
+  label: string;
+  output: string;
+  exitCode: number;
+  error?: string;
+  durationMs: number;
+}
+
+export interface ProjectTask {
+  id: string;
+  source: 'npm' | 'composer' | 'make' | 'taskfile' | 'artisan' | string;
+  name: string;
+  command: string;
+  description?: string;
+}
+
 import type { ModuleManifest } from './moduleTypes';
 
 export type { ModuleManifest };

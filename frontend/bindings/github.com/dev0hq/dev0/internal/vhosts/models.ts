@@ -63,6 +63,47 @@ export const GitStatus = gitlocal$0.Status;
 export type GitStatus = gitlocal$0.Status;
 
 /**
+ * ProjectTask describes an auto-discovered runnable script or shortcut inside a local project.
+ */
+export class ProjectTask {
+    "id": string;
+
+    /**
+     * npm | composer | make | taskfile | artisan
+     */
+    "source": string;
+    "name": string;
+    "command": string;
+    "description"?: string;
+
+    /** Creates a new ProjectTask instance. */
+    constructor($$source: Partial<ProjectTask> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProjectTask instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProjectTask {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ProjectTask($$parsedSource as Partial<ProjectTask>);
+    }
+}
+
+/**
  * Site describes an auto-discovered or manually configured local project.
  */
 export class Site {

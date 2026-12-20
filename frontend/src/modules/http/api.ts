@@ -3,13 +3,19 @@ import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/ap
 import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
 import { invoke } from '../../lib/invoke';
 import type {
+  AssertionRule,
+  ExtractorRule,
+  GraphQLRequestSpec,
+  GraphQLTypeSummary,
   HTTPCollection,
   HTTPEnvironment,
   HTTPHistoryItem,
   HTTPRequestSpec,
   HTTPResponseSpec,
+  HTTPRuleEvalResult,
   HTTPSavedRequest,
   WebhookEvent,
+  WebhookForwardRule,
   WebhookMock,
   WebhookSnapshot,
 } from '../../lib/types';
@@ -128,4 +134,62 @@ export const httpApi = {
     ),
   deleteWebhookEvent: (eventId: string) =>
     invoke<void>('HTTPAPI', 'DeleteWebhookEvent', () => wailsHTTP.DeleteWebhookEvent(eventId)),
+  sendGraphQL: (req: GraphQLRequestSpec) =>
+    invoke<HTTPResponseSpec>('HTTPAPI', 'SendGraphQL', () =>
+      wailsHTTP.SendGraphQL(req as unknown as Parameters<typeof wailsHTTP.SendGraphQL>[0]),
+    ),
+  introspectGraphQL: (url: string, headers: Record<string, string>) =>
+    invoke<GraphQLTypeSummary[]>(
+      'HTTPAPI',
+      'IntrospectGraphQL',
+      () => wailsHTTP.IntrospectGraphQL(url, headers),
+      () => [],
+    ),
+  importHTTPCollection: (collectionName: string, raw: string, format: string) =>
+    invoke<number>('HTTPAPI', 'ImportHTTPCollection', () =>
+      wailsHTTP.ImportHTTPCollection(collectionName, raw, format),
+    ),
+  listHTTPExtractors: (requestId = '') =>
+    invoke<ExtractorRule[]>(
+      'HTTPAPI',
+      'ListHTTPExtractors',
+      () => wailsHTTP.ListHTTPExtractors(requestId),
+      () => [],
+    ),
+  saveHTTPExtractor: (rule: ExtractorRule) =>
+    invoke<ExtractorRule>('HTTPAPI', 'SaveHTTPExtractor', () =>
+      wailsHTTP.SaveHTTPExtractor(rule as unknown as Parameters<typeof wailsHTTP.SaveHTTPExtractor>[0]),
+    ),
+  deleteHTTPExtractor: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPExtractor', () => wailsHTTP.DeleteHTTPExtractor(id)),
+  listHTTPAssertions: (requestId = '') =>
+    invoke<AssertionRule[]>(
+      'HTTPAPI',
+      'ListHTTPAssertions',
+      () => wailsHTTP.ListHTTPAssertions(requestId),
+      () => [],
+    ),
+  saveHTTPAssertion: (rule: AssertionRule) =>
+    invoke<AssertionRule>('HTTPAPI', 'SaveHTTPAssertion', () =>
+      wailsHTTP.SaveHTTPAssertion(rule as unknown as Parameters<typeof wailsHTTP.SaveHTTPAssertion>[0]),
+    ),
+  deleteHTTPAssertion: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPAssertion', () => wailsHTTP.DeleteHTTPAssertion(id)),
+  evaluateHTTPRules: (resp: HTTPResponseSpec, requestId = '') =>
+    invoke<HTTPRuleEvalResult>('HTTPAPI', 'EvaluateHTTPRules', () =>
+      wailsHTTP.EvaluateHTTPRules(resp as unknown as whttp.Response, requestId),
+    ),
+  listWebhookForwardRules: () =>
+    invoke<WebhookForwardRule[]>(
+      'HTTPAPI',
+      'ListWebhookForwardRules',
+      () => wailsHTTP.ListWebhookForwardRules(),
+      () => [],
+    ),
+  saveWebhookForwardRule: (rule: WebhookForwardRule) =>
+    invoke<WebhookForwardRule>('HTTPAPI', 'SaveWebhookForwardRule', () =>
+      wailsHTTP.SaveWebhookForwardRule(rule as unknown as Parameters<typeof wailsHTTP.SaveWebhookForwardRule>[0]),
+    ),
+  deleteWebhookForwardRule: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteWebhookForwardRule', () => wailsHTTP.DeleteWebhookForwardRule(id)),
 };

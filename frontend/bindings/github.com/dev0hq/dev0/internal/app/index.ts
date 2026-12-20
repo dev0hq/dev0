@@ -33,6 +33,7 @@ export {
     HTTPCollection,
     HTTPEnvironment,
     HTTPHistoryItem,
+    HTTPRuleEvalResult,
     HTTPSavedRequest,
     LogFilterPreset,
     LogQueryResult,

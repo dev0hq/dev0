@@ -188,9 +188,18 @@ export function ListShareTunnels(): $CancellablePromise<share$0.TunnelInfo[]> {
     });
 }
 
+/**
+ * ListSiteTasks auto-discovers runnable npm, composer, make, taskfile, and artisan tasks inside sitePath.
+ */
+export function ListSiteTasks(sitePath: string): $CancellablePromise<vhosts$0.ProjectTask[]> {
+    return $Call.ByID(1899077279, sitePath).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
 export function ListSites(): $CancellablePromise<vhosts$0.Site[]> {
     return $Call.ByID(3977241796).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
@@ -203,7 +212,7 @@ export function PreviewHostsBlock(): $CancellablePromise<string> {
  */
 export function QuickCreateApp(req: scaffold$0.Request): $CancellablePromise<scaffold$0.Result> {
     return $Call.ByID(2617988838, req).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -277,7 +286,7 @@ export function SyncHostsElevated(): $CancellablePromise<void> {
 
 export function SyncVhostsNow(reload: boolean): $CancellablePromise<vhosts$0.VhostSyncResult> {
     return $Call.ByID(439254466, reload).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
@@ -299,6 +308,8 @@ const $$createType5 = store$0.RegisteredSite.createFrom;
 const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = share$0.TunnelInfo.createFrom;
 const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $Create.Array($$createType0);
-const $$createType10 = scaffold$0.Result.createFrom;
-const $$createType11 = vhosts$0.VhostSyncResult.createFrom;
+const $$createType9 = vhosts$0.ProjectTask.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = $Create.Array($$createType0);
+const $$createType12 = scaffold$0.Result.createFrom;
+const $$createType13 = vhosts$0.VhostSyncResult.createFrom;

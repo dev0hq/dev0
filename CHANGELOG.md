@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-20
+
+### Added
+
+- **WebSocket, SSE & GraphQL client:** promoted `github.com/coder/websocket` and added `internal/httpclient/realtime.go` (`ValidateRealtimeURL`, `DialWebSocket` capped at `256 KiB`, `StreamSSE` with `netguard` SSRF protection for non-local targets) and `internal/httpclient/graphql.go` (`SendGraphQL`, `IntrospectGraphQL`); added Wails `HandleStream` endpoints `http:ws` and `http:sse` in `internal/app/streams_http.go`; exposed `SendGraphQL` & `IntrospectGraphQL` on `HTTPAPI`; wired `GraphQL | WS | SSE` modes via `HttpRealtimePanel.svelte`.
+- **API import, extractors, assertions & local webhook routing:** added `internal/httpclient/import.go` (OpenAPI 3.x JSON, Postman v2.1 JSON, cURL parser capped at `2 MiB` & depth-checked) and `internal/httpclient/rules.go` (`EvaluateExtractors`, `EvaluateAssertions`, `MatchWebhookForwardRules`); added SQLite migration v2 (`http_extractors`, `http_assertions`, `webhook_forward_rules`) and `internal/app/mod_http_v18.go` RPCs (secret/sensitive extracted variables kept strictly in ephemeral session memory); added non-blocking local-only webhook auto-forwarding inside `wh.SetOnEvent`; added `HttpRulesDialog.svelte` Import `<UiDialog>`.
+- **Inline SFTP editor, Ed25519 keygen & multi-host snippet runner:** added `internal/ssh/sftp_edit.go` (`SFTPReadText` capped at `2 MiB` rejecting symlinks/binary files, atomic `SFTPWriteTextAtomic` with mtime conflict detection, bounded `RunMultiHostSnippet`) and `internal/ssh/keygen.go` (`GenerateEd25519Key` with exclusive `0600`/`0644` creation); exposed `SFTPReadText`, `SFTPWriteText`, `GenerateSSHKey`, and `RunMultiHostSnippet` (with `confirmProd` production guards) in `internal/app/mod_ssh_v18.go`; wired `SshV18Modals.svelte` into `SshView.svelte`.
+- **Split ConPTY panes & project task runner:** added `internal/vhosts/tasks.go` (`DiscoverProjectTasks` reading `package.json`, `composer.json`, `Makefile`, `Taskfile.yml`, and `artisan` via `fsutil.ReadFileCapped`); exposed `ListSiteTasks` on `SitesAPI`; added horizontal/vertical `<UiSplitPane>` split ConPTY panes with `2px` `--accent` focus indicator and project task selector in `TerminalView.svelte`.
+
+### Security
+
+- Guarded external WS/SSE targets with `netguard.NewDialContext`, enforced `256 KiB` message caps, and restricted webhook auto-forward targets strictly to local loopback / `*.test` URLs.
+- Kept extracted secret/sensitive HTTP variables exclusively in ephemeral session memory (`[session-only]` returned to UI, never persisted to SQLite).
+- Enforced `0600` exclusive creation without overwriting on Ed25519 SSH key generation, `2 MiB` regular-file + mtime conflict checks on SFTP inline edits, and explicit `confirmProd` guards on production SFTP writes and multi-host snippet runs.
+
 ## [1.7.0] - 2026-12-20
 
 ### Added
