@@ -6,6 +6,69 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * PHPABI describes the binary compatibility profile of a local PHP installation.
+ */
+export class PHPABI {
+    /**
+     * e.g. "8.3.16"
+     */
+    "version": string;
+
+    /**
+     * e.g. "8.3"
+     */
+    "majorMinor": string;
+
+    /**
+     * "TS" or "NTS"
+     */
+    "threadSafety": string;
+
+    /**
+     * "x64", "x86", or "arm64"
+     */
+    "architecture": string;
+
+    /**
+     * "VS16", "VS17", "VC15", etc.
+     */
+    "compiler": string;
+    "extDir": string;
+
+    /** Creates a new PHPABI instance. */
+    constructor($$source: Partial<PHPABI> = {}) {
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("majorMinor" in $$source)) {
+            this["majorMinor"] = "";
+        }
+        if (!("threadSafety" in $$source)) {
+            this["threadSafety"] = "";
+        }
+        if (!("architecture" in $$source)) {
+            this["architecture"] = "";
+        }
+        if (!("compiler" in $$source)) {
+            this["compiler"] = "";
+        }
+        if (!("extDir" in $$source)) {
+            this["extDir"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PHPABI instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PHPABI {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PHPABI($$parsedSource as Partial<PHPABI>);
+    }
+}
+
+/**
  * PHPExtension describes a toggleable PHP extension line inside php.ini.
  */
 export class PHPExtension {
@@ -42,6 +105,54 @@ export class PHPExtension {
     static createFrom($$source: any = {}): PHPExtension {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new PHPExtension($$parsedSource as Partial<PHPExtension>);
+    }
+}
+
+/**
+ * PHPExtensionDLL describes an installed php_*.dll file in a PHP ext/ directory.
+ */
+export class PHPExtensionDLL {
+    "name": string;
+    "fileName": string;
+    "path": string;
+    "size": number;
+    "enabled": boolean;
+
+    /**
+     * "extension" or "zend_extension"
+     */
+    "lineKind": string;
+
+    /** Creates a new PHPExtensionDLL instance. */
+    constructor($$source: Partial<PHPExtensionDLL> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("lineKind" in $$source)) {
+            this["lineKind"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PHPExtensionDLL instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PHPExtensionDLL {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PHPExtensionDLL($$parsedSource as Partial<PHPExtensionDLL>);
     }
 }
 

@@ -1,27 +1,11 @@
 <script lang="ts" module>
-  export interface PHPABI {
-    version: string;
-    majorMinor: string;
-    threadSafety: string;
-    architecture: string;
-    compiler: string;
-    extDir: string;
-  }
-
-  export interface PHPExtensionDLL {
-    name: string;
-    fileName: string;
-    path: string;
-    size: number;
-    enabled: boolean;
-    lineKind: string;
-  }
+  export type { PHPABI, PHPExtensionDLL } from '../../lib/types';
 </script>
 
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
   import { UiButton, UiEmptyState, UiFormField, UiSelect, UiStatusDot } from '../../components/ui';
-  import type { PHPVersion } from '../../lib/types';
+  import type { PHPABI, PHPExtensionDLL, PHPVersion } from '../../lib/types';
 
   interface Props {
     phpVersions: PHPVersion[];

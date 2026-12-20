@@ -1,26 +1,10 @@
 <script lang="ts" module>
-  export interface NodeVersion {
-    version: string;
-    dir: string;
-    nodeExe: string;
-    npmExe?: string;
-    source: string;
-    active: boolean;
-  }
-
-  export interface ComposerStatus {
-    installed: boolean;
-    path?: string;
-    pharPath?: string;
-    version?: string;
-    source?: string;
-    shaVerified?: boolean;
-    sha256?: string;
-  }
+  export type { ComposerStatus, NodeVersion } from '../../lib/types';
 </script>
 
 <script lang="ts">
   import { UiButton, UiEmptyState, UiFormField, UiStatusDot } from '../../components/ui';
+  import type { ComposerStatus, NodeVersion } from '../../lib/types';
 
   interface Props {
     nodeVersions: NodeVersion[];

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { UiButton, UiDialog, UiEmptyState, UiStatusDot } from '../../components/ui';
-  import type { ServicePresetManifest } from '../../modules/services/api';
+  import type { ServiceManifest } from '../../lib/types';
 
   interface Props {
     open: boolean;
-    presets: ServicePresetManifest[];
+    presets: ServiceManifest[];
     installedIds: string[];
     loading?: boolean;
     installingId?: string;

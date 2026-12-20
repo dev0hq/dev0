@@ -1,31 +1,18 @@
-import { Call as $Call } from '@wailsio/runtime';
 import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi';
 import { invoke } from '../../lib/invoke';
 import type {
+  ComposerStatus,
   MailpitMessageDetail,
   MailpitMessagePage,
   MailpitMessageSummary,
+  NodeVersion,
+  PHPABI,
+  PHPExtensionDLL,
+  ServiceManifest,
   ServiceStatus,
+  SiteNodeVersion,
   WatcherStatus,
 } from '../../lib/types';
-
-export interface ServicePresetManifest {
-  id: string;
-  name: string;
-  category: string;
-  binaryNames: string[];
-  detectGlobs?: string[];
-  defaultPorts: number[];
-  argsTemplate?: string[];
-  env?: Record<string, string>;
-  logPaths?: string[];
-  healthProbe?: string;
-  downloadUrl?: string;
-  downloadSha256?: string;
-  version?: string;
-  enabled: boolean;
-  builtIn: boolean;
-}
 
 export const servicesApi = {
   listServices: () =>
@@ -106,14 +93,50 @@ export const servicesApi = {
     invoke<void>('ServicesAPI', 'MailpitMarkRead', () => wailsServices.MailpitMarkRead(id, read)),
   mailpitMarkAllRead: () => invoke<void>('ServicesAPI', 'MailpitMarkAllRead', () => wailsServices.MailpitMarkAllRead()),
   listServicePresets: () =>
-    invoke<ServicePresetManifest[]>(
+    invoke<ServiceManifest[]>(
       'ServicesAPI',
       'ListServicePresets',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.ServicesAPI.ListServicePresets'),
+      () => wailsServices.ListServicePresets(),
       () => [],
     ),
   installServicePreset: (id: string) =>
-    invoke<ServicePresetManifest>('ServicesAPI', 'InstallServicePreset', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.ServicesAPI.InstallServicePreset', id),
+    invoke<ServiceManifest>('ServicesAPI', 'InstallServicePreset', () => wailsServices.InstallServicePreset(id)),
+  listNodeVersions: () =>
+    invoke<NodeVersion[]>(
+      'ServicesAPI',
+      'ListNodeVersions',
+      () => wailsServices.ListNodeVersions(),
+      () => [],
+    ),
+  getSiteNodeVersion: (sitePath: string) =>
+    invoke<SiteNodeVersion>(
+      'ServicesAPI',
+      'GetSiteNodeVersion',
+      () => wailsServices.GetSiteNodeVersion(sitePath),
+      () => ({ version: '', source: '' }),
+    ),
+  setSiteNodeVersion: (siteKey: string, version: string) =>
+    invoke<void>('ServicesAPI', 'SetSiteNodeVersion', () => wailsServices.SetSiteNodeVersion(siteKey, version)),
+  getComposerStatus: () =>
+    invoke<ComposerStatus>(
+      'ServicesAPI',
+      'GetComposerStatus',
+      () => wailsServices.GetComposerStatus(),
+      () => ({ installed: false }),
+    ),
+  installComposer: (expectedSHA256: string) =>
+    invoke<ComposerStatus>('ServicesAPI', 'InstallComposer', () => wailsServices.InstallComposer(expectedSHA256)),
+  inspectPHPABI: (phpExe: string) =>
+    invoke<PHPABI>('ServicesAPI', 'InspectPHPABI', () => wailsServices.InspectPHPABI(phpExe)),
+  listPHPExtensionDLLs: (phpDir: string) =>
+    invoke<PHPExtensionDLL[]>(
+      'ServicesAPI',
+      'ListPHPExtensionDLLs',
+      () => wailsServices.ListPHPExtensionDLLs(phpDir),
+      () => [],
+    ),
+  installPHPExtensionDLL: (phpDir: string, sourcePath: string, enableInIni: boolean) =>
+    invoke<PHPExtensionDLL>('ServicesAPI', 'InstallPHPExtensionDLL', () =>
+      wailsServices.InstallPHPExtensionDLL(phpDir, sourcePath, enableInIni),
     ),
 };

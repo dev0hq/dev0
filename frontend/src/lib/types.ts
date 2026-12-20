@@ -40,6 +40,48 @@ export interface PHPIniSettings {
   directives: Record<string, string>;
 }
 
+export interface PHPABI {
+  version: string;
+  majorMinor: string;
+  threadSafety: string;
+  architecture: string;
+  compiler: string;
+  extDir: string;
+}
+
+export interface PHPExtensionDLL {
+  name: string;
+  fileName: string;
+  path: string;
+  size: number;
+  enabled: boolean;
+  lineKind: string;
+}
+
+export interface NodeVersion {
+  version: string;
+  dir: string;
+  nodeExe: string;
+  npmExe?: string;
+  source: string;
+  active: boolean;
+}
+
+export interface SiteNodeVersion {
+  version: string;
+  source: string;
+}
+
+export interface ComposerStatus {
+  installed: boolean;
+  path?: string;
+  pharPath?: string;
+  version?: string;
+  source?: string;
+  shaVerified?: boolean;
+  sha256?: string;
+}
+
 export interface PHPIniPatch {
   extensions: Record<string, boolean>;
   directives: Record<string, string>;
@@ -197,6 +239,7 @@ export interface Config {
   hooks: Record<string, string>;
   servicePorts?: Record<string, number>;
   serviceBinaries?: Record<string, string>;
+  siteNodeVersions?: Record<string, string>;
 }
 
 export interface UpdateStatus {
@@ -231,6 +274,30 @@ export interface DetectedBinary {
   source: string;
   path: string;
   version: string;
+}
+
+export interface ServiceManifest {
+  id: string;
+  name: string;
+  category: string;
+  binaryNames: string[];
+  detectGlobs?: string[];
+  defaultPorts: number[];
+  argsTemplate?: string[];
+  env?: Record<string, string>;
+  logPaths?: string[];
+  healthProbe?: string;
+  downloadUrl?: string;
+  downloadSha256?: string;
+  version?: string;
+  enabled: boolean;
+  builtIn: boolean;
+  dependsOn?: string[];
+  restartPolicy?: string;
+  autoStart?: boolean;
+  stopBinary?: string;
+  stopArgs?: string[];
+  stopTimeoutSec?: number;
 }
 
 export interface ServiceStatus {
