@@ -12,6 +12,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as gitlocal$0 from "../gitlocal/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as scaffold$0 from "../scaffold/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -23,19 +26,56 @@ import * as store$0 from "../store/models.js";
 // @ts-ignore: Unused imports
 import * as vhosts$0 from "../vhosts/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 export function CreateSiteScaffold(name: string, templateKind: string): $CancellablePromise<vhosts$0.Site> {
     return $Call.ByID(3543537977, name, templateKind).then(($result: any) => {
         return $$createType0($result);
     });
 }
 
+/**
+ * DeleteTunnelToken removes a stored tunnel provider auth token from SecretStore.
+ */
+export function DeleteTunnelToken(provider: string): $CancellablePromise<void> {
+    return $Call.ByID(111065966, provider);
+}
+
 export function EnableSiteTLS(domain: string): $CancellablePromise<string> {
     return $Call.ByID(2284152297, domain);
 }
 
+/**
+ * GenerateWebServerConfig writes virtual host configuration for the selected web server
+ * ("nginx", "caddy", or "apache"; defaults to cfg.WebServer) and returns the generated file content.
+ */
+export function GenerateWebServerConfig(server: string): $CancellablePromise<string> {
+    return $Call.ByID(2216440094, server);
+}
+
+/**
+ * GetDNSStatus returns the live status of the non-elevated wildcard loopback DNS responder.
+ */
+export function GetDNSStatus(): $CancellablePromise<vhosts$0.DNSStatus> {
+    return $Call.ByID(3024576513).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * GetSiteAliases returns the persisted subdomain aliases for a registered site ID.
+ */
+export function GetSiteAliases(siteID: string): $CancellablePromise<string[]> {
+    return $Call.ByID(1174762833, siteID).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
 export function GitBranches(dir: string): $CancellablePromise<string[]> {
     return $Call.ByID(1077193928, dir).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -43,8 +83,22 @@ export function GitCheckout(dir: string, branch: string): $CancellablePromise<st
     return $Call.ByID(2442215664, dir, branch);
 }
 
+/**
+ * GitCommit commits staged changes with message and returns the new HEAD commit hash.
+ */
+export function GitCommit(repoPath: string, message: string): $CancellablePromise<string> {
+    return $Call.ByID(2498594929, repoPath, message);
+}
+
 export function GitCreateWorktree(repoDir: string, branch: string): $CancellablePromise<string> {
     return $Call.ByID(3514430221, repoDir, branch);
+}
+
+/**
+ * GitDeleteBranch deletes a local branch (refusing HEAD, checked-out, or invalid refs).
+ */
+export function GitDeleteBranch(repoPath: string, branch: string, force: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3661111647, repoPath, branch, force);
 }
 
 /**
@@ -54,17 +108,68 @@ export function GitDiff(dir: string): $CancellablePromise<string> {
     return $Call.ByID(4187715619, dir);
 }
 
+/**
+ * GitFetch fetches updates from remote (defaults to origin).
+ */
+export function GitFetch(repoPath: string, remote: string): $CancellablePromise<void> {
+    return $Call.ByID(839353852, repoPath, remote);
+}
+
+/**
+ * GitListWorktrees lists all worktrees registered for repoPath.
+ */
+export function GitListWorktrees(repoPath: string): $CancellablePromise<gitlocal$0.WorktreeInfo[]> {
+    return $Call.ByID(2791019526, repoPath).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
 export function GitPull(dir: string): $CancellablePromise<string> {
     return $Call.ByID(3579714699, dir);
+}
+
+/**
+ * GitPush pushes commits to remote (defaults to origin) with optional branch and upstream tracking.
+ */
+export function GitPush(repoPath: string, remote: string, branch: string, setUpstream: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3481859104, repoPath, remote, branch, setUpstream);
+}
+
+/**
+ * GitRemoveWorktree removes a linked worktree after verifying both paths sit inside configured site roots.
+ */
+export function GitRemoveWorktree(repoPath: string, wtPath: string, force: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1146198265, repoPath, wtPath, force);
+}
+
+/**
+ * GitStageFiles stages repo-relative paths inside a configured site root.
+ */
+export function GitStageFiles(repoPath: string, paths: string[]): $CancellablePromise<void> {
+    return $Call.ByID(3322762565, repoPath, paths);
 }
 
 export function GitStash(dir: string, action: string): $CancellablePromise<string> {
     return $Call.ByID(3313660117, dir, action);
 }
 
+/**
+ * GitUnstageFiles unstages repo-relative paths inside a configured site root.
+ */
+export function GitUnstageFiles(repoPath: string, paths: string[]): $CancellablePromise<void> {
+    return $Call.ByID(4100417242, repoPath, paths);
+}
+
+/**
+ * HasTunnelToken reports whether a non-empty auth token is saved for provider without returning the secret.
+ */
+export function HasTunnelToken(provider: string): $CancellablePromise<boolean> {
+    return $Call.ByID(3340265315, provider);
+}
+
 export function ListRegisteredSites(): $CancellablePromise<store$0.RegisteredSite[]> {
     return $Call.ByID(3580750036).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType6($result);
     });
 }
 
@@ -73,19 +178,19 @@ export function ListRegisteredSites(): $CancellablePromise<store$0.RegisteredSit
  */
 export function ListShareProviders(): $CancellablePromise<string[]> {
     return $Call.ByID(883153927).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
 export function ListShareTunnels(): $CancellablePromise<share$0.TunnelInfo[]> {
     return $Call.ByID(3887393990).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType8($result);
     });
 }
 
 export function ListSites(): $CancellablePromise<vhosts$0.Site[]> {
     return $Call.ByID(3977241796).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType9($result);
     });
 }
 
@@ -98,7 +203,7 @@ export function PreviewHostsBlock(): $CancellablePromise<string> {
  */
 export function QuickCreateApp(req: scaffold$0.Request): $CancellablePromise<scaffold$0.Result> {
     return $Call.ByID(2617988838, req).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType10($result);
     });
 }
 
@@ -108,7 +213,7 @@ export function ReadSiteEnv(projectDir: string): $CancellablePromise<string> {
 
 export function RegisterSite(site: store$0.RegisteredSite): $CancellablePromise<store$0.RegisteredSite> {
     return $Call.ByID(2603709566, site).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType5($result);
     });
 }
 
@@ -123,9 +228,42 @@ export function RenderSiteNginxVhost(domain: string): $CancellablePromise<string
     return $Call.ByID(1222980375, domain);
 }
 
+/**
+ * SetLoopbackDNS enables or disables the wildcard loopback DNS responder and persists settings.
+ */
+export function SetLoopbackDNS(enabled: boolean, port: number): $CancellablePromise<vhosts$0.DNSStatus> {
+    return $Call.ByID(2775562504, enabled, port).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * SetSiteAliases validates and persists subdomain aliases for a registered site ID.
+ */
+export function SetSiteAliases(siteID: string, aliases: string[]): $CancellablePromise<void> {
+    return $Call.ByID(3715711701, siteID, aliases);
+}
+
+/**
+ * SetTunnelToken saves a tunnel provider auth token strictly in SecretStore (Windows Credential Manager).
+ */
+export function SetTunnelToken(provider: string, token: string): $CancellablePromise<void> {
+    return $Call.ByID(3436471115, provider, token);
+}
+
 export function StartShareTunnel(site: string, provider: string, localURL: string): $CancellablePromise<share$0.TunnelInfo> {
     return $Call.ByID(4158405805, site, provider, localURL).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType7($result);
+    });
+}
+
+/**
+ * StartShareWithOptions starts a share tunnel with optional subdomain/domain, pulling any saved
+ * auth token from SecretStore and passing it strictly via process environment variables.
+ */
+export function StartShareWithOptions(req: $models.ShareTunnelRequest): $CancellablePromise<share$0.TunnelInfo> {
+    return $Call.ByID(2065163191, req).then(($result: any) => {
+        return $$createType7($result);
     });
 }
 
@@ -139,7 +277,7 @@ export function SyncHostsElevated(): $CancellablePromise<void> {
 
 export function SyncVhostsNow(reload: boolean): $CancellablePromise<vhosts$0.VhostSyncResult> {
     return $Call.ByID(439254466, reload).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType11($result);
     });
 }
 
@@ -153,11 +291,14 @@ export function WriteSiteEnv(projectDir: string, content: string): $CancellableP
 
 // Private type creation functions
 const $$createType0 = vhosts$0.Site.createFrom;
-const $$createType1 = $Create.Array($Create.Any);
-const $$createType2 = store$0.RegisteredSite.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = share$0.TunnelInfo.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $Create.Array($$createType0);
-const $$createType7 = scaffold$0.Result.createFrom;
-const $$createType8 = vhosts$0.VhostSyncResult.createFrom;
+const $$createType1 = vhosts$0.DNSStatus.createFrom;
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = store$0.RegisteredSite.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = share$0.TunnelInfo.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $Create.Array($$createType0);
+const $$createType10 = scaffold$0.Result.createFrom;
+const $$createType11 = vhosts$0.VhostSyncResult.createFrom;

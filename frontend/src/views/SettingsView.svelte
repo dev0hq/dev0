@@ -98,6 +98,11 @@
     { value: 'comfortable', label: 'Comfortable' },
     { value: 'compact', label: 'Compact' },
   ];
+  const WEB_SERVER_ITEMS: UiSelectItem[] = [
+    { value: 'nginx', label: 'Nginx (default)' },
+    { value: 'caddy', label: 'Caddy (auto TLS)' },
+    { value: 'apache', label: 'Apache (.htaccess)' },
+  ];
   const DARK_CANVAS = '#141311';
   const LIGHT_CANVAS = '#f3f0ea';
 
@@ -131,6 +136,7 @@
 
   let fontSizeDraft = $state(untrack(() => String(cfg.fontSize ?? 14)));
   let retentionDraft = $state(untrack(() => String(cfg.backupRetention ?? 10)));
+  let dnsPortDraft = $state(untrack(() => String(cfg.dnsPort ?? 5353)));
 
   let profileExport = $state('');
   let exportPanelEl = $state<HTMLElement | undefined>(undefined);
@@ -220,6 +226,17 @@
     return '';
   });
 
+  const dnsPortError = $derived.by(() => {
+    const trimmed = dnsPortDraft.trim();
+    if (!/^\d+$/.test(trimmed)) return 'Enter port 53 or a number between 1024 and 65535.';
+    const n = Number(trimmed);
+    if (n !== 53 && (n < 1024 || n > 65535)) return 'DNS port must be 53 or between 1024 and 65535.';
+    return '';
+  });
+
+  const draftWebServer = $derived((draft.webServer ?? 'nginx').toLowerCase() || 'nginx');
+  const draftDnsEnabled = $derived(Boolean(draft.dnsEnabled));
+
   const keybindingConflicts = $derived.by(() => {
     const seen = new Map<string, string[]>();
     for (const [k, v] of Object.entries(draft.keybindings ?? {})) {
@@ -237,7 +254,9 @@
     return conflicts;
   });
 
-  const hardValidationError = $derived(accentError || fontSizeError || tldError || bindError || retentionError);
+  const hardValidationError = $derived(
+    accentError || fontSizeError || tldError || bindError || retentionError || dnsPortError,
+  );
 
   const secretsTone = $derived.by((): 'ok' | 'warn' | 'err' | 'off' => {
     const low = secretsStatus.toLowerCase();
@@ -275,6 +294,7 @@
         baselineObj = cloneConfig(incoming);
         fontSizeDraft = String(incoming.fontSize ?? 14);
         retentionDraft = String(incoming.backupRetention ?? 10);
+        dnsPortDraft = String(incoming.dnsPort ?? 5353);
       }
     });
   });
@@ -332,6 +352,24 @@
     if (n >= 1 && n <= 100) {
       draft.backupRetention = n;
     }
+  }
+
+  function handleDnsPortInput(val: string) {
+    dnsPortDraft = val;
+    const trimmed = val.trim();
+    if (!/^\d+$/.test(trimmed)) return;
+    const n = Number(trimmed);
+    if (n === 53 || (n >= 1024 && n <= 65535)) {
+      draft.dnsPort = n;
+    }
+  }
+
+  function setWebServer(val: string) {
+    draft.webServer = val;
+  }
+
+  function setDnsEnabled(enabled: boolean) {
+    draft.dnsEnabled = enabled;
   }
 
   function handleAccentPicker(val: string) {
@@ -412,6 +450,7 @@
         draft = cloneConfig(baselineObj);
         fontSizeDraft = String(baselineObj.fontSize ?? 14);
         retentionDraft = String(baselineObj.backupRetention ?? 10);
+        dnsPortDraft = String(baselineObj.dnsPort ?? 5353);
         onApplyAppearance(appearanceSlice(baselineObj));
       },
     };
@@ -444,6 +483,7 @@
       baselineObj = cloneConfig(clean);
       fontSizeDraft = String(clean.fontSize);
       retentionDraft = String(clean.backupRetention);
+      dnsPortDraft = String(clean.dnsPort ?? 5353);
     } finally {
       saving = false;
     }
@@ -964,7 +1004,7 @@
                 <span class="check-row-meta">
                   <span class="check-row-title">Check for updates on launch</span>
                   <span class="check-row-desc">
-                    Checks GitHub Releases and verifies downloads with a SHA-256 checksum.
+                    Checks GitHub Releases for new versions and verifies downloaded updates.
                   </span>
                 </span>
                 <input type="checkbox" bind:checked={draft.autoCheckUpdates} />
@@ -1017,8 +1057,19 @@
                   <UiButton size="sm" onclick={sendTestToast}>Send test notification</UiButton>
                 {/if}
               </div>
-              {#if updateStatus && !updateStatus.signed}
-                <p class="form-hint section-note">Downloads are verified by checksum only.</p>
+              {#if updateStatus}
+                <div class="update-trust-row">
+                  {#if updateStatus.signed}
+                    <span class="badge ok">Signed (Ed25519)</span>
+                    <span class="form-hint">Updates require a valid Ed25519 signature and SHA-512 digest.</span>
+                  {:else}
+                    <span class="badge warn">Unsigned (checksum only)</span>
+                    <span class="form-hint">Updates are verified by SHA-256 checksum only.</span>
+                  {/if}
+                </div>
+                {#if updateStatus.error}
+                  <p class="form-hint section-note update-err">{updateStatus.error}</p>
+                {/if}
               {/if}
             </div>
           </section>
@@ -1203,6 +1254,59 @@
             onDeleteProfile={requestDeleteProfile}
             {onLog}
           />
+          <section class="settings-section">
+            <div class="section-head">
+              <h2 class="section-title">Web server &amp; loopback DNS</h2>
+            </div>
+            <div class="section-body form-stack">
+              <div class="form-grid-2">
+                <UiFormField
+                  label="Web server"
+                  forId="settings-web-server"
+                  hint="Virtual host config format generated for local sites."
+                >
+                  <UiSelect
+                    id="settings-web-server"
+                    items={WEB_SERVER_ITEMS}
+                    value={draftWebServer}
+                    fullWidth
+                    onValueChange={setWebServer}
+                  />
+                </UiFormField>
+                <UiFormField
+                  label="Loopback DNS port"
+                  forId="settings-dns-port"
+                  hint="Default 5353 requires no elevation. Port 53 requires elevated setup."
+                  error={dnsPortError || undefined}
+                >
+                  <input
+                    id="settings-dns-port"
+                    class="ui-input mono"
+                    type="text"
+                    inputmode="numeric"
+                    aria-invalid={Boolean(dnsPortError)}
+                    value={dnsPortDraft}
+                    oninput={(e) => handleDnsPortInput((e.currentTarget as HTMLInputElement).value)}
+                  />
+                </UiFormField>
+              </div>
+              <div class="check-list">
+                <label class="check-row">
+                  <span class="check-row-meta">
+                    <span class="check-row-title">Enable wildcard loopback DNS</span>
+                    <span class="check-row-desc">
+                      Responds with 127.0.0.1 / ::1 for *.{draft.tld || 'test'} and registered site aliases on 127.0.0.1.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={draftDnsEnabled}
+                    onchange={(e) => setDnsEnabled((e.currentTarget as HTMLInputElement).checked)}
+                  />
+                </label>
+              </div>
+            </div>
+          </section>
         {:else if tab === 'safety'}
           <SettingsSafetyTab
             {draft}
@@ -1386,6 +1490,16 @@
   }
   .section-note {
     margin: 8px 0 0;
+  }
+  .update-trust-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .update-err {
+    color: var(--red);
   }
   .section-actions {
     padding-top: 12px;

@@ -1,7 +1,9 @@
 import * as wailsReviews from '../../../bindings/github.com/dev0hq/dev0/internal/app/reviewsapi';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
-import type { DiffFile, GitAccount, PullRequest, PullRequestBatch } from '../../lib/types';
+import type { DiffFile, GitAccount, PullRequest, PullRequestBatch, ReviewCapabilities } from '../../lib/types';
+
+export type { ReviewCapabilities };
 
 export const reviewsApi = {
   listGitAccounts: () =>
@@ -36,10 +38,34 @@ export const reviewsApi = {
       'ReviewsAPI',
       'RegisteredGitProviders',
       () => wailsReviews.RegisteredGitProviders(),
-      () => ['github', 'gitlab'],
+      () => ['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo', 'azuredevops'],
     ),
   getPullRequestDiff: (accountId: string, repo: string, num: number) =>
     invoke<DiffFile[]>('ReviewsAPI', 'GetPullRequestDiff', () => wailsReviews.GetPullRequestDiff(accountId, repo, num)),
+  getReviewCapabilities: (accountId: string) =>
+    invoke<ReviewCapabilities>(
+      'ReviewsAPI',
+      'GetReviewCapabilities',
+      () => wailsReviews.GetReviewCapabilities(accountId),
+      () => ({
+        canApprove: false,
+        canRequestChanges: false,
+        canComment: false,
+        canMerge: false,
+        canViewCILogs: false,
+        notes: 'Requires desktop runtime',
+      }),
+    ),
+  approvePR: (accountId: string, repo: string, num: number, body = '') =>
+    invoke<void>('ReviewsAPI', 'ApprovePR', () => wailsReviews.ApprovePR(accountId, repo, num, body)),
+  requestChangesPR: (accountId: string, repo: string, num: number, body: string) =>
+    invoke<void>('ReviewsAPI', 'RequestChangesPR', () => wailsReviews.RequestChangesPR(accountId, repo, num, body)),
+  postPRComment: (accountId: string, repo: string, num: number, body: string) =>
+    invoke<void>('ReviewsAPI', 'PostPRComment', () => wailsReviews.PostPRComment(accountId, repo, num, body)),
+  mergePR: (accountId: string, repo: string, num: number, method: '' | 'merge' | 'squash' | 'rebase') =>
+    invoke<void>('ReviewsAPI', 'MergePR', () => wailsReviews.MergePR(accountId, repo, num, method)),
+  getPRChecksLogs: (accountId: string, repo: string, num: number) =>
+    invoke<string>('ReviewsAPI', 'GetPRChecksLogs', () => wailsReviews.GetPRChecksLogs(accountId, repo, num)),
   checkoutBranch: (dir: string, branch: string) =>
     invoke<string>('ReviewsAPI', 'CheckoutBranch', () => wailsReviews.CheckoutBranch(dir, branch)),
 };

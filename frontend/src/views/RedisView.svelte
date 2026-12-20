@@ -2,6 +2,9 @@
   import { onMount } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import RedisStreamsPanel from './redis/RedisStreamsPanel.svelte';
+  import RedisProbabilisticPanel from './redis/RedisProbabilisticPanel.svelte';
+  import RedisPubSubPanel from './redis/RedisPubSubPanel.svelte';
   import {
     UiButton,
     UiDialog,
@@ -82,6 +85,10 @@
     'XLEN',
     'XRANGE',
     'XREVRANGE',
+    'XINFO',
+    'BITCOUNT',
+    'BITPOS',
+    'GETBIT',
   ]);
 
   let { onLog, safeModeDefault = true }: Props = $props();
@@ -109,13 +116,17 @@
   let formErr = $state('');
 
   let formOpen = $state(false);
-  let inspectorTab = $state<'value' | 'console'>('value');
+  let inspectorTab = $state<'value' | 'console' | 'streams' | 'prob' | 'pubsub'>('value');
   let editingId = $state('');
   let label = $state('');
   let host = $state('127.0.0.1');
   let port = $state(6379);
   let username = $state('');
   let dbIndex = $state('0');
+  let redisMode = $state<'standalone' | 'sentinel' | 'cluster'>('standalone');
+  let masterName = $state('');
+  let sentinelAddrsText = $state('');
+  let clusterAddrsText = $state('');
   let sshHostId = $state('');
   let tlsMode = $state('');
   let env = $state<'local' | 'staging' | 'production'>('local');
@@ -139,6 +150,9 @@
 
   const redisConns = $derived(connections.filter((c) => c.engine === 'redis'));
   const activeConn = $derived(redisConns.find((c) => c.id === selectedId) ?? null);
+  const activeMode = $derived(
+    activeConn?.mode === 'sentinel' || activeConn?.mode === 'cluster' ? activeConn.mode : 'standalone',
+  );
   const filteredKeys = $derived.by(() => {
     const q = keyFilter.trim().toLowerCase();
     return keys.filter((k) => {
@@ -172,6 +186,13 @@
     { value: 'list', label: 'list' },
     { value: 'set', label: 'set' },
     { value: 'zset', label: 'zset' },
+    { value: 'stream', label: 'stream' },
+  ];
+
+  const MODE_OPTIONS: UiSelectItem[] = [
+    { value: 'standalone', label: 'Standalone' },
+    { value: 'sentinel', label: 'Sentinel' },
+    { value: 'cluster', label: 'Cluster' },
   ];
 
   const ENV_OPTIONS: UiSelectItem[] = [
@@ -183,13 +204,18 @@
   const TLS_OPTIONS: UiSelectItem[] = [
     { value: '', label: 'auto' },
     { value: 'disable', label: 'disable' },
+    { value: 'skip-verify', label: 'skip-verify' },
     { value: 'require', label: 'require' },
+    { value: 'verify-ca', label: 'verify-ca' },
     { value: 'verify-full', label: 'verify-full' },
   ];
 
   const INSPECTOR_TABS: UiTabItem[] = [
     { id: 'value', label: 'Value', icon: 'code' },
     { id: 'console', label: 'Console', icon: 'terminal' },
+    { id: 'streams', label: 'Streams', icon: 'layers' },
+    { id: 'prob', label: 'HLL / Bitmap', icon: 'hash' },
+    { id: 'pubsub', label: 'Pub/Sub', icon: 'zap' },
   ];
 
   const connSelectItems = $derived<UiSelectItem[]>(redisConns.map((c) => ({ value: c.id, label: c.label })));
@@ -355,6 +381,13 @@
     }
   }
 
+  function parseAddrList(raw: string): string[] {
+    return raw
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
   function resetForm() {
     editingId = '';
     label = '';
@@ -362,6 +395,10 @@
     port = 6379;
     username = '';
     dbIndex = '0';
+    redisMode = 'standalone';
+    masterName = '';
+    sentinelAddrsText = '';
+    clusterAddrsText = '';
     sshHostId = '';
     tlsMode = '';
     env = 'local';
@@ -376,7 +413,11 @@
     host = c.host;
     port = c.port || 6379;
     username = c.username || '';
-    dbIndex = c.databaseName || '0';
+    redisMode = c.mode === 'sentinel' || c.mode === 'cluster' ? c.mode : 'standalone';
+    dbIndex = redisMode === 'cluster' ? '0' : c.databaseName || '0';
+    masterName = c.masterName || '';
+    sentinelAddrsText = (c.sentinelAddrs ?? []).join('\n');
+    clusterAddrsText = (c.clusterAddrs ?? []).join('\n');
     sshHostId = c.sshHostId || '';
     tlsMode = c.tlsMode || '';
     env = c.env === 'staging' || c.env === 'production' ? c.env : 'local';
@@ -435,16 +476,43 @@
 
   async function saveConn() {
     formErr = '';
-    if (!label.trim() || !host.trim()) {
-      formErr = 'Enter both a label and host for the Redis connection.';
+    if (!label.trim()) {
+      formErr = 'Enter a label for the Redis connection.';
       return;
     }
-    const p = Number(port);
-    if (!Number.isInteger(p) || p < 1 || p > 65535) {
-      formErr = 'Enter a valid port (1–65535).';
-      return;
+    const sentinelAddrs = parseAddrList(sentinelAddrsText);
+    const clusterAddrs = parseAddrList(clusterAddrsText);
+    let cleanHost = host.trim();
+    let p = Number(port);
+    if (redisMode === 'standalone') {
+      if (!cleanHost) {
+        formErr = 'Enter a host for the Redis connection.';
+        return;
+      }
+      if (!Number.isInteger(p) || p < 1 || p > 65535) {
+        formErr = 'Enter a valid port (1–65535).';
+        return;
+      }
+    } else if (redisMode === 'sentinel') {
+      if (!masterName.trim()) {
+        formErr = 'Sentinel mode requires a master name.';
+        return;
+      }
+      if (sentinelAddrs.length === 0) {
+        formErr = 'Enter at least one Sentinel address (host:port).';
+        return;
+      }
+      if (!cleanHost) cleanHost = sentinelAddrs[0].split(':')[0] || '127.0.0.1';
+      if (!Number.isInteger(p) || p < 1 || p > 65535) p = 26379;
+    } else if (redisMode === 'cluster') {
+      if (clusterAddrs.length === 0) {
+        formErr = 'Enter at least one Cluster seed address (host:port).';
+        return;
+      }
+      if (!cleanHost) cleanHost = clusterAddrs[0].split(':')[0] || '127.0.0.1';
+      if (!Number.isInteger(p) || p < 1 || p > 65535) p = 6379;
     }
-    const cleanDB = dbIndex.trim() || '0';
+    const cleanDB = redisMode === 'cluster' ? '0' : dbIndex.trim() || '0';
     if (!/^\d+$/.test(cleanDB)) {
       formErr = 'Database index must be a non-negative integer.';
       return;
@@ -452,25 +520,27 @@
     const pw = password;
     const targetEnv = env;
     const targetReadOnly = targetEnv === 'production' ? true : readOnly;
+    const payload: DBConnection = {
+      id: editingId || '',
+      label: label.trim(),
+      engine: 'redis',
+      host: cleanHost,
+      port: p,
+      username: username.trim(),
+      databaseName: cleanDB,
+      filePath: '',
+      secretRef: '',
+      sshHostId,
+      env: targetEnv,
+      readOnly: targetReadOnly,
+      tlsMode: tlsMode || '',
+      mode: redisMode,
+      masterName: redisMode === 'sentinel' ? masterName.trim() : '',
+      sentinelAddrs: redisMode === 'sentinel' ? sentinelAddrs : [],
+      clusterAddrs: redisMode === 'cluster' ? clusterAddrs : [],
+    };
     try {
-      const saved = await databaseApi.saveDBConnection(
-        {
-          id: editingId || '',
-          label: label.trim(),
-          engine: 'redis',
-          host: host.trim(),
-          port: p,
-          username: username.trim(),
-          databaseName: cleanDB,
-          filePath: '',
-          secretRef: '',
-          sshHostId,
-          env: targetEnv,
-          readOnly: targetReadOnly,
-          tlsMode: tlsMode || '',
-        },
-        pw,
-      );
+      const saved = await databaseApi.saveDBConnection(payload as DBConnection, pw);
       resetForm();
       formOpen = false;
       onLog('redis', 'ok', `Saved Redis connection "${saved.label}"`);
@@ -800,7 +870,15 @@
       {#if activeConn}
         <UiStatusDot tone={activeEnvTone} label={activeConn.label} title={activeConn.env} />
         <span class="mono muted truncate">
-          {activeConn.host}:{activeConn.port}/db{activeConn.databaseName || '0'}{activeConn.sshHostId ? ' · SSH' : ''}
+          {#if activeMode === 'sentinel'}
+            sentinel:{activeConn.masterName || '?'} · db{activeConn.databaseName || '0'}{activeConn.sshHostId
+              ? ' · SSH'
+              : ''}
+          {:else if activeMode === 'cluster'}
+            cluster ({activeConn.clusterAddrs?.length || 1} seeds) · db0{activeConn.sshHostId ? ' · SSH' : ''}
+          {:else}
+            {activeConn.host}:{activeConn.port}/db{activeConn.databaseName || '0'}{activeConn.sshHostId ? ' · SSH' : ''}
+          {/if}
         </span>
       {:else}
         <span class="muted">No connection</span>
@@ -1012,7 +1090,7 @@
               ariaLabel="Redis inspector tabs"
               items={INSPECTOR_TABS}
               value={inspectorTab}
-              onValueChange={(v) => (inspectorTab = v as 'value' | 'console')}
+              onValueChange={(v) => (inspectorTab = v as 'value' | 'console' | 'streams' | 'prob' | 'pubsub')}
             />
             {#if inspectorTab === 'value' && detail && detailTTL}
               <div class="row-gap-sm min-w-0">
@@ -1137,7 +1215,7 @@
             {:else}
               <pre class="redis-viewer">{detailPreview}</pre>
             {/if}
-          {:else}
+          {:else if inspectorTab === 'console'}
             <div class="cli-quick-bar">
               {#each ['PING', 'DBSIZE'] as qCmd (qCmd)}
                 <UiButton
@@ -1173,6 +1251,17 @@
                 Run
               </UiButton>
             </div>
+          {:else if inspectorTab === 'streams'}
+            <RedisStreamsPanel
+              conn={activeConn}
+              initialKey={detail?.type === 'stream' ? detail.key : ''}
+              {onLog}
+              onGuardMutation={guardProdMutation}
+            />
+          {:else if inspectorTab === 'prob'}
+            <RedisProbabilisticPanel conn={activeConn} {onLog} onGuardMutation={guardProdMutation} />
+          {:else if inspectorTab === 'pubsub'}
+            <RedisPubSubPanel conn={activeConn} {onLog} />
           {/if}
         </section>
       {/snippet}
@@ -1200,14 +1289,64 @@
       <UiFormField label="Label" forId="redis-label" required>
         <input id="redis-label" class="ui-input" placeholder="local-redis" bind:value={label} />
       </UiFormField>
-      <UiFormField label="Host" forId="redis-host" required>
-        <input id="redis-host" class="ui-input mono" placeholder="127.0.0.1" bind:value={host} />
+      <UiFormField label="Topology mode" forId="redis-mode">
+        <UiSelect
+          id="redis-mode"
+          fullWidth
+          ariaLabel="Redis topology mode"
+          items={MODE_OPTIONS}
+          value={redisMode}
+          onValueChange={(v) => {
+            redisMode = v as 'standalone' | 'sentinel' | 'cluster';
+            if (redisMode === 'cluster') dbIndex = '0';
+          }}
+        />
       </UiFormField>
-      <UiFormField label="Port" forId="redis-port" required>
-        <input id="redis-port" class="ui-input mono" type="number" min="1" max="65535" bind:value={port} />
+      {#if redisMode === 'standalone'}
+        <UiFormField label="Host" forId="redis-host" required>
+          <input id="redis-host" class="ui-input mono" placeholder="127.0.0.1" bind:value={host} />
+        </UiFormField>
+        <UiFormField label="Port" forId="redis-port" required>
+          <input id="redis-port" class="ui-input mono" type="number" min="1" max="65535" bind:value={port} />
+        </UiFormField>
+      {:else if redisMode === 'sentinel'}
+        <UiFormField label="Master name" forId="redis-master" required>
+          <input id="redis-master" class="ui-input mono" placeholder="mymaster" bind:value={masterName} />
+        </UiFormField>
+        <div class="span-2">
+          <UiFormField label="Sentinel addresses (host:port, comma or newline)" forId="redis-sentinels" required>
+            <textarea
+              id="redis-sentinels"
+              class="ui-textarea mono"
+              rows="2"
+              placeholder="127.0.0.1:26379&#10;127.0.0.1:26380"
+              bind:value={sentinelAddrsText}></textarea>
+          </UiFormField>
+        </div>
+      {:else}
+        <div class="span-2">
+          <UiFormField label="Cluster seed addresses (host:port, comma or newline)" forId="redis-clusters" required>
+            <textarea
+              id="redis-clusters"
+              class="ui-textarea mono"
+              rows="2"
+              placeholder="127.0.0.1:7000&#10;127.0.0.1:7001"
+              bind:value={clusterAddrsText}></textarea>
+          </UiFormField>
+        </div>
+      {/if}
+      <UiFormField label={redisMode === 'cluster' ? 'DB index (fixed 0)' : 'DB index'} forId="redis-db">
+        <input
+          id="redis-db"
+          class="ui-input mono"
+          inputmode="numeric"
+          placeholder="0"
+          disabled={redisMode === 'cluster'}
+          bind:value={dbIndex}
+        />
       </UiFormField>
-      <UiFormField label="DB index" forId="redis-db">
-        <input id="redis-db" class="ui-input mono" inputmode="numeric" placeholder="0" bind:value={dbIndex} />
+      <UiFormField label="Username (ACL, optional)" forId="redis-user">
+        <input id="redis-user" class="ui-input mono" placeholder="default" bind:value={username} />
       </UiFormField>
       <UiFormField label="Password (Keyring)" forId="redis-pass">
         <input

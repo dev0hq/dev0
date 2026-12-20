@@ -12,20 +12,111 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as config$0 from "../config/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as mailpit$0 from "../mailpit/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as nodemgr$0 from "../nodemgr/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as phpmgr$0 from "../phpmgr/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as services$0 from "../services/models.js";
 
+/**
+ * GetComposerStatus detects Composer in dev0 managed runtimes or on PATH.
+ */
+export function GetComposerStatus(): $CancellablePromise<nodemgr$0.ComposerStatus> {
+    return $Call.ByID(1076089636).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * GetSiteNodeVersion returns the pinned Node.js version from sitePath's .nvmrc or .node-version.
+ */
+export function GetSiteNodeVersion(sitePath: string): $CancellablePromise<nodemgr$0.SiteNodeVersion> {
+    return $Call.ByID(1093905125, sitePath).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * InspectPHPABI parses `php -i` ABI metadata for a discovered PHP executable.
+ */
+export function InspectPHPABI(phpExe: string): $CancellablePromise<phpmgr$0.PHPABI> {
+    return $Call.ByID(245391246, phpExe).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
+ * InstallComposer downloads and SHA-256 verifies Composer's PHAR into runtimes/composer/.
+ */
+export function InstallComposer(expectedSHA256: string): $CancellablePromise<nodemgr$0.ComposerStatus> {
+    return $Call.ByID(1844284857, expectedSHA256).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * InstallPHPExtensionDLL validates and installs a local .dll or .zip extension into a discovered PHP version's ext/ directory.
+ */
+export function InstallPHPExtensionDLL(phpDir: string, sourcePath: string, enableInIni: boolean): $CancellablePromise<phpmgr$0.PHPExtensionDLL> {
+    return $Call.ByID(906187554, phpDir, sourcePath, enableInIni).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
+ * InstallServicePreset writes services.d/<id>.json for an opt-in preset and reloads service manifests
+ * so the newly installed service appears immediately.
+ */
+export function InstallServicePreset(id: string): $CancellablePromise<config$0.ServiceManifest> {
+    return $Call.ByID(2791273433, id).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * ListNodeVersions discovers local Node.js runtimes from managed storage, nvm/fnm/volta, and PATH.
+ */
+export function ListNodeVersions(): $CancellablePromise<nodemgr$0.NodeVersion[]> {
+    return $Call.ByID(1741019205).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+/**
+ * ListPHPExtensionDLLs lists php_*.dll files installed in a discovered PHP version's ext/ directory.
+ */
+export function ListPHPExtensionDLLs(phpDir: string): $CancellablePromise<phpmgr$0.PHPExtensionDLL[]> {
+    return $Call.ByID(56168788, phpDir).then(($result: any) => {
+        return $$createType7($result);
+    });
+}
+
+/**
+ * ListServicePresets returns the opt-in service manifests available to install into services.d/.
+ */
+export function ListServicePresets(): $CancellablePromise<config$0.ServiceManifest[]> {
+    return $Call.ByID(865262753).then(($result: any) => {
+        return $$createType8($result);
+    });
+}
+
 export function ListServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(749448996).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
 }
 
 export function ListWatchers(): $CancellablePromise<services$0.WatcherStatus[]> {
     return $Call.ByID(942370981).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType12($result);
     });
 }
 
@@ -39,7 +130,7 @@ export function MailpitDeleteMessage(id: string): $CancellablePromise<void> {
 
 export function MailpitGetMessage(id: string): $CancellablePromise<mailpit$0.MessageDetail> {
     return $Call.ByID(3658922535, id).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType13($result);
     });
 }
 
@@ -49,7 +140,7 @@ export function MailpitGetRawMessage(id: string): $CancellablePromise<string> {
 
 export function MailpitListMessages(): $CancellablePromise<mailpit$0.MessageSummary[]> {
     return $Call.ByID(3415192280).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType15($result);
     });
 }
 
@@ -63,7 +154,7 @@ export function MailpitMarkRead(id: string, read: boolean): $CancellablePromise<
 
 export function MailpitSearchMessages(query: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
     return $Call.ByID(115707876, query, start, limit).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType16($result);
     });
 }
 
@@ -73,55 +164,63 @@ export function MailpitUnread(): $CancellablePromise<number> {
 
 export function ReloadManifests(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2552955849).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
 }
 
 export function RestartService(id: string): $CancellablePromise<services$0.ServiceStatus> {
     return $Call.ByID(3941378658, id).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType9($result);
     });
 }
 
 export function ScanRuntimes(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(745753624).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
 }
 
 export function SetServiceBinary(id: string, binaryPath: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1652582258, id, binaryPath).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
 }
 
 export function SetServicePort(id: string, port: number): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1986299272, id, port).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
+}
+
+/**
+ * SetSiteNodeVersion persists a per-site Node.js version override in config.json.
+ * Passing an empty version clears the override for siteKey.
+ */
+export function SetSiteNodeVersion(siteKey: string, version: string): $CancellablePromise<void> {
+    return $Call.ByID(1708637785, siteKey, version);
 }
 
 export function StartAllServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(3606722407).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
 }
 
 export function StartService(id: string): $CancellablePromise<services$0.ServiceStatus> {
     return $Call.ByID(2692905531, id).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType9($result);
     });
 }
 
 export function StartWatcher(site: string, name: string, command: string, workDir: string): $CancellablePromise<services$0.WatcherStatus> {
     return $Call.ByID(260911824, site, name, command, workDir).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType11($result);
     });
 }
 
 export function StopAllServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(569968011).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType10($result);
     });
 }
 
@@ -134,11 +233,20 @@ export function StopWatcher(id: string): $CancellablePromise<void> {
 }
 
 // Private type creation functions
-const $$createType0 = services$0.ServiceStatus.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = services$0.WatcherStatus.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = mailpit$0.MessageDetail.createFrom;
-const $$createType5 = mailpit$0.MessageSummary.createFrom;
+const $$createType0 = nodemgr$0.ComposerStatus.createFrom;
+const $$createType1 = nodemgr$0.SiteNodeVersion.createFrom;
+const $$createType2 = phpmgr$0.PHPABI.createFrom;
+const $$createType3 = phpmgr$0.PHPExtensionDLL.createFrom;
+const $$createType4 = config$0.ServiceManifest.createFrom;
+const $$createType5 = nodemgr$0.NodeVersion.createFrom;
 const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = mailpit$0.MessagePage.createFrom;
+const $$createType7 = $Create.Array($$createType3);
+const $$createType8 = $Create.Array($$createType4);
+const $$createType9 = services$0.ServiceStatus.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = services$0.WatcherStatus.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = mailpit$0.MessageDetail.createFrom;
+const $$createType14 = mailpit$0.MessageSummary.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = mailpit$0.MessagePage.createFrom;

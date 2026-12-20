@@ -17,8 +17,9 @@ import (
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
 var (
-	tldPattern    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	accentPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	tldPattern              = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	accentPattern           = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	nodeVersionValuePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.*_/\-]{0,63}$`)
 )
 
 // ValidateLoopbackBindAddress ensures addr parses strictly as a loopback IP literal (127.0.0.1 or ::1).
@@ -96,6 +97,9 @@ type Config struct {
 	WWWRoots             []string          `json:"wwwRoots"`
 	TLD                  string            `json:"tld"`
 	BindAddress          string            `json:"bindAddress"`
+	WebServer            string            `json:"webServer,omitempty"` // nginx | caddy | apache
+	DNSEnabled           bool              `json:"dnsEnabled,omitempty"`
+	DNSPort              int               `json:"dnsPort,omitempty"`
 	RuntimeDir           string            `json:"runtimeDir"`
 	BackupDir            string            `json:"backupDir"`
 	BackupRetention      int               `json:"backupRetention"`
@@ -120,6 +124,7 @@ type Config struct {
 	Hooks                map[string]string `json:"hooks,omitempty"`
 	ServicePorts         map[string]int    `json:"servicePorts,omitempty"`
 	ServiceBinaries      map[string]string `json:"serviceBinaries,omitempty"`
+	SiteNodeVersions     map[string]string `json:"siteNodeVersions,omitempty"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -180,6 +185,9 @@ func Defaults(p Paths) Config {
 		WWWRoots:             []string{defaultWWW},
 		TLD:                  "test",
 		BindAddress:          "127.0.0.1",
+		WebServer:            "nginx",
+		DNSEnabled:           false,
+		DNSPort:              5353,
 		RuntimeDir:           p.RuntimesDir,
 		BackupDir:            p.BackupsDir,
 		BackupRetention:      10,
@@ -267,6 +275,12 @@ func Validate(cfg Config) error {
 			return err
 		}
 	}
+	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws != "" && ws != "nginx" && ws != "caddy" && ws != "apache" {
+		return fmt.Errorf("invalid webServer %q (use nginx, caddy, or apache)", cfg.WebServer)
+	}
+	if cfg.DNSPort != 0 && cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
+		return fmt.Errorf("dnsPort must be 53 or between 1024 and 65535 (got %d)", cfg.DNSPort)
+	}
 	if cfg.BackupRetention != 0 && (cfg.BackupRetention < 1 || cfg.BackupRetention > 100) {
 		return fmt.Errorf("backupRetention must be between 1 and 100 (got %d)", cfg.BackupRetention)
 	}
@@ -312,6 +326,16 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid override binary %q for service %q", bin, id)
 		}
 	}
+	for siteKey, ver := range cfg.SiteNodeVersions {
+		key := strings.TrimSpace(siteKey)
+		if key == "" || len(key) > 260 || hasControlChars(key) || strings.HasPrefix(key, `\\`) || strings.HasPrefix(key, `//`) {
+			return fmt.Errorf("invalid siteNodeVersions key %q", siteKey)
+		}
+		trimmed := strings.TrimSpace(ver)
+		if trimmed == "" || strings.Contains(trimmed, "..") || hasControlChars(trimmed) || !nodeVersionValuePattern.MatchString(trimmed) {
+			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
+		}
+	}
 	return nil
 }
 
@@ -338,6 +362,15 @@ func Normalize(cfg Config, p Paths) Config {
 		cfg.BindAddress = validated
 	} else {
 		cfg.BindAddress = "127.0.0.1"
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.WebServer)) {
+	case "nginx", "caddy", "apache":
+		cfg.WebServer = strings.ToLower(strings.TrimSpace(cfg.WebServer))
+	default:
+		cfg.WebServer = "nginx"
+	}
+	if cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
+		cfg.DNSPort = 5353
 	}
 	if strings.TrimSpace(cfg.RuntimeDir) == "" {
 		cfg.RuntimeDir = p.RuntimesDir
@@ -531,6 +564,12 @@ func (c Config) Clone() Config {
 		out.ServiceBinaries = make(map[string]string, len(c.ServiceBinaries))
 		for k, v := range c.ServiceBinaries {
 			out.ServiceBinaries[k] = v
+		}
+	}
+	if c.SiteNodeVersions != nil {
+		out.SiteNodeVersions = make(map[string]string, len(c.SiteNodeVersions))
+		for k, v := range c.SiteNodeVersions {
+			out.SiteNodeVersions[k] = v
 		}
 	}
 	return out

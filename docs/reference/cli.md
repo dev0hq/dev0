@@ -59,3 +59,7 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | `go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
 | `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |
+
+## Release Helper (`scripts/sign-update`)
+
+Pure-stdlib Go helper used by `.github/workflows/release.yml` to generate and verify Wails v3.1.0 `ed25519ph` updater manifests (`manifest.json`) for portable Windows `amd64` and `arm64` executables (reading `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` from environment variables).

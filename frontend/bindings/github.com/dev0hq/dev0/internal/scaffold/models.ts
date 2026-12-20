@@ -12,7 +12,7 @@ export class Request {
     "name": string;
 
     /**
-     * php | laravel | wordpress | vite | go | static
+     * php | laravel | wordpress | vite | go | static | react | vue | svelte | nextjs | symfony | express | django
      */
     "template": string;
     "wwwRoot": string;

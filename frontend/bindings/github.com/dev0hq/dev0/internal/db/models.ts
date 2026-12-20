@@ -151,6 +151,46 @@ export class ERTable {
 }
 
 /**
+ * ExportResult summarizes a completed streaming disk export.
+ */
+export class ExportResult {
+    "outPath": string;
+    "format": string;
+    "rows": number;
+    "bytes": number;
+    "durationMs": number;
+
+    /** Creates a new ExportResult instance. */
+    constructor($$source: Partial<ExportResult> = {}) {
+        if (!("outPath" in $$source)) {
+            this["outPath"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = 0;
+        }
+        if (!("bytes" in $$source)) {
+            this["bytes"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExportResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExportResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ExportResult($$parsedSource as Partial<ExportResult>);
+    }
+}
+
+/**
  * ForeignKeyEdge links a table.column to a referenced table.column for ER diagrams.
  */
 export class ForeignKeyEdge {
@@ -219,6 +259,103 @@ export class ImportResult {
 }
 
 /**
+ * PlanNode represents one normalized step in a database query execution plan.
+ */
+export class PlanNode {
+    "id": string;
+    "parentId"?: string;
+    "op": string;
+    "relation"?: string;
+    "detail"?: string;
+    "cost"?: number | null;
+    "rows"?: number | null;
+    "extra"?: { [_ in string]?: any };
+
+    /** Creates a new PlanNode instance. */
+    constructor($$source: Partial<PlanNode> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("op" in $$source)) {
+            this["op"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlanNode instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PlanNode {
+        const $$createField7_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("extra" in $$parsedSource) {
+            $$parsedSource["extra"] = $$createField7_0($$parsedSource["extra"]);
+        }
+        return new PlanNode($$parsedSource as Partial<PlanNode>);
+    }
+}
+
+/**
+ * QueryPlan holds raw and normalized EXPLAIN output returned by ExplainQuery.
+ */
+export class QueryPlan {
+    "engine": string;
+
+    /**
+     * sqlite | json | text
+     */
+    "format": string;
+    "statement": string;
+    "rawJson"?: string;
+    "columns"?: string[];
+    "rawRows"?: any[][];
+    "nodes": PlanNode[];
+    "durationMs": number;
+
+    /** Creates a new QueryPlan instance. */
+    constructor($$source: Partial<QueryPlan> = {}) {
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("statement" in $$source)) {
+            this["statement"] = "";
+        }
+        if (!("nodes" in $$source)) {
+            this["nodes"] = [];
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QueryPlan instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QueryPlan {
+        const $$createField4_0 = $$createType7;
+        const $$createField5_0 = $$createType9;
+        const $$createField6_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
+        }
+        if ("rawRows" in $$parsedSource) {
+            $$parsedSource["rawRows"] = $$createField5_0($$parsedSource["rawRows"]);
+        }
+        if ("nodes" in $$parsedSource) {
+            $$parsedSource["nodes"] = $$createField6_0($$parsedSource["nodes"]);
+        }
+        return new QueryPlan($$parsedSource as Partial<QueryPlan>);
+    }
+}
+
+/**
  * QueryResult holds paginated rows returned by an executed query.
  */
 export class QueryResult {
@@ -230,6 +367,7 @@ export class QueryResult {
     "executedSql": string;
     "truncated"?: boolean;
     "warning"?: string;
+    "resultSets"?: QueryResultSet[];
 
     /** Creates a new QueryResult instance. */
     constructor($$source: Partial<QueryResult> = {}) {
@@ -259,8 +397,9 @@ export class QueryResult {
      * Creates a new QueryResult instance from a string or object.
      */
     static createFrom($$source: any = {}): QueryResult {
-        const $$createField0_0 = $$createType6;
-        const $$createField1_0 = $$createType8;
+        const $$createField0_0 = $$createType7;
+        const $$createField1_0 = $$createType9;
+        const $$createField8_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -268,7 +407,52 @@ export class QueryResult {
         if ("rows" in $$parsedSource) {
             $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
         }
+        if ("resultSets" in $$parsedSource) {
+            $$parsedSource["resultSets"] = $$createField8_0($$parsedSource["resultSets"]);
+        }
         return new QueryResult($$parsedSource as Partial<QueryResult>);
+    }
+}
+
+/**
+ * QueryResultSet holds rows returned by a single result set within a query execution.
+ */
+export class QueryResultSet {
+    "columns": string[];
+    "rows": any[][];
+    "rowCount": number;
+    "truncated"?: boolean;
+    "warning"?: string;
+
+    /** Creates a new QueryResultSet instance. */
+    constructor($$source: Partial<QueryResultSet> = {}) {
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = [];
+        }
+        if (!("rowCount" in $$source)) {
+            this["rowCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QueryResultSet instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QueryResultSet {
+        const $$createField0_0 = $$createType7;
+        const $$createField1_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
+        }
+        if ("rows" in $$parsedSource) {
+            $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
+        }
+        return new QueryResultSet($$parsedSource as Partial<QueryResultSet>);
     }
 }
 
@@ -298,8 +482,8 @@ export class RowEdit {
      * Creates a new RowEdit instance from a string or object.
      */
     static createFrom($$source: any = {}): RowEdit {
-        const $$createField1_0 = $$createType9;
-        const $$createField4_0 = $$createType9;
+        const $$createField1_0 = $$createType6;
+        const $$createField4_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("key" in $$parsedSource) {
             $$parsedSource["key"] = $$createField1_0($$parsedSource["key"]);
@@ -353,9 +537,9 @@ export class SchemaDiff {
      * Creates a new SchemaDiff instance from a string or object.
      */
     static createFrom($$source: any = {}): SchemaDiff {
-        const $$createField0_0 = $$createType6;
-        const $$createField1_0 = $$createType6;
-        const $$createField2_0 = $$createType6;
+        const $$createField0_0 = $$createType7;
+        const $$createField1_0 = $$createType7;
+        const $$createField2_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("missingInTarget" in $$parsedSource) {
             $$parsedSource["missingInTarget"] = $$createField0_0($$parsedSource["missingInTarget"]);
@@ -405,8 +589,8 @@ export class TableDetails {
      * Creates a new TableDetails instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDetails {
-        const $$createField2_0 = $$createType6;
-        const $$createField3_0 = $$createType6;
+        const $$createField2_0 = $$createType7;
+        const $$createField3_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField2_0($$parsedSource["indexes"]);
@@ -425,7 +609,11 @@ const $$createType2 = ForeignKeyEdge.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = ColumnInfo.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $Create.Array($Create.Any);
+const $$createType6 = $Create.Map($Create.Any, $Create.Any);
 const $$createType7 = $Create.Array($Create.Any);
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $Create.Map($Create.Any, $Create.Any);
+const $$createType8 = $Create.Array($Create.Any);
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = PlanNode.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = QueryResultSet.createFrom;
+const $$createType13 = $Create.Array($$createType12);

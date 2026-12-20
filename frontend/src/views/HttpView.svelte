@@ -4,6 +4,7 @@
   import { httpApi } from '../modules/http/api';
   import {
     UiButton,
+    UiCodeEditor,
     UiDialog,
     UiDropdownMenu,
     UiEmptyState,
@@ -12,6 +13,7 @@
     UiSplitPane,
     UiTabs,
     UiToolbar,
+    type CodeEditorLang,
     type UiMenuItem,
     type UiSelectItem,
     type UiTabItem,
@@ -253,6 +255,36 @@
     }
     return false;
   }
+
+  function getHeaderValue(headers: Record<string, string> | undefined, name: string): string {
+    if (!headers) return '';
+    const needle = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === needle) return v;
+    }
+    return '';
+  }
+
+  function detectBodyLang(content: string, contentType?: string): CodeEditorLang {
+    if (!content || content === '(empty body)' || content === 'Loading payload…') return 'text';
+    if (contentType && /json/i.test(contentType)) return 'json';
+    const first = firstNonWsChar(content);
+    if (first === '{' || first === '[') return 'json';
+    return 'text';
+  }
+
+  const reqBodyLang = $derived<CodeEditorLang>(
+    detectBodyLang(reqBody, getHeaderValue(parseHeaders(headersText), 'content-type')),
+  );
+  const respBodyLang = $derived<CodeEditorLang>(
+    detectBodyLang(respActiveBody, getHeaderValue(resp?.headers, 'content-type')),
+  );
+  const whBodyLang = $derived<CodeEditorLang>(
+    detectBodyLang(whActiveBody, getHeaderValue(whSelected?.headers, 'content-type')),
+  );
+  const replayBodyLang = $derived<CodeEditorLang>(
+    detectBodyLang(replayResp?.body ?? '', getHeaderValue(replayResp?.headers, 'content-type')),
+  );
 
   function firstNonWsChar(s: string): string {
     for (let i = 0; i < s.length; i++) {
@@ -912,13 +944,15 @@
                 bind:value={headersText}
                 onkeydown={handleSendShortcut}></textarea>
             {:else if reqTab === 'body'}
-              <textarea
-                id="http-req-body"
-                class="http-editor"
-                aria-label="Request body"
+              <UiCodeEditor
+                ariaLabel="Request body"
+                lang={reqBodyLang}
                 placeholder="Request payload (Ctrl+Enter to send)"
                 bind:value={reqBody}
-                onkeydown={handleSendShortcut}></textarea>
+                onRun={() => {
+                  if (!sending) void sendReq();
+                }}
+              />
               {#if jsonHintErr}
                 <div class="inline-banner err">{jsonHintErr}</div>
               {/if}
@@ -1031,7 +1065,7 @@
               </div>
 
               {#if respTab === 'body'}
-                <pre class="http-viewer">{respPreview}</pre>
+                <UiCodeEditor value={respPreview} lang={respBodyLang} readOnly ariaLabel="Response body" />
               {:else}
                 <div class="http-hdr-scroll">
                   {#if respHeadersList.length === 0}
@@ -1182,7 +1216,7 @@
                       </div>
                     </div>
                     {#if whTab === 'body'}
-                      <pre class="http-viewer">{whPreview}</pre>
+                      <UiCodeEditor value={whPreview} lang={whBodyLang} readOnly ariaLabel="Webhook body" />
                     {:else}
                       <div class="http-hdr-scroll">
                         {#if whHeadersList.length === 0}
@@ -1254,7 +1288,12 @@
                         </div>
                       </div>
                       {#if replayTab === 'body'}
-                        <pre class="http-viewer">{replayResp.body || '(empty body)'}</pre>
+                        <UiCodeEditor
+                          value={replayResp.body || '(empty body)'}
+                          lang={replayBodyLang}
+                          readOnly
+                          ariaLabel="Replay response body"
+                        />
                       {:else}
                         <div class="http-hdr-scroll">
                           {#each replayHeadersList as [k, v] (k)}
@@ -1404,20 +1443,6 @@
   }
   .http-editor:focus-visible {
     outline: none;
-  }
-  .http-viewer {
-    margin: 0;
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 12px 14px;
-    background: var(--bg-deep);
-    color: var(--term-text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
   .http-hdr-scroll {
     flex: 1;

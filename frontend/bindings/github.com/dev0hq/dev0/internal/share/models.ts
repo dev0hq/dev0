@@ -13,6 +13,8 @@ export class TunnelInfo {
     "provider": string;
     "localUrl": string;
     "publicUrl": string;
+    "subdomain"?: string;
+    "domain"?: string;
     "pid": number;
     "startedAt": string;
 

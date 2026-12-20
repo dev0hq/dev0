@@ -51,6 +51,7 @@ type sitesFlight struct {
 
 var (
 	validDomainRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	validAliasRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
 
 	sitesCacheGen atomic.Uint64
 	sitesCacheMu  sync.Mutex
@@ -69,6 +70,12 @@ func InvalidateSitesCache() {
 func cloneSites(in []Site) []Site {
 	out := make([]Site, len(in))
 	copy(out, in)
+	for i := range out {
+		if len(in[i].Aliases) > 0 {
+			out[i].Aliases = make([]string, len(in[i].Aliases))
+			copy(out[i].Aliases, in[i].Aliases)
+		}
+	}
 	return out
 }
 
@@ -80,6 +87,7 @@ type Site struct {
 	ID         string                  `json:"id"`
 	Name       string                  `json:"name"`
 	Domain     string                  `json:"domain"`
+	Aliases    []string                `json:"aliases,omitempty"`
 	Path       string                  `json:"path"`
 	DocRoot    string                  `json:"docRoot"`
 	Runtime    string                  `json:"runtime"` // php, node, go, static, proxy
@@ -409,4 +417,53 @@ func ValidateLocalDomain(domain, tld string) error {
 		return fmt.Errorf("domain %q must end with .%s", domain, t)
 	}
 	return nil
+}
+
+// ValidateAlias checks a single site alias hostname strictly.
+// Aliases must be lowercase ASCII DNS hostnames (max 253 chars, labels max 63 chars),
+// without wildcards, whitespace, or control characters.
+func ValidateAlias(alias string) error {
+	if alias == "" {
+		return fmt.Errorf("alias must not be empty")
+	}
+	if len(alias) > 253 {
+		return fmt.Errorf("alias %q exceeds max length 253", alias)
+	}
+	for _, r := range alias {
+		if r <= 0x20 || r == 0x7f || r == '*' {
+			return fmt.Errorf("invalid alias %q: contains forbidden character", alias)
+		}
+	}
+	if alias != strings.ToLower(alias) {
+		return fmt.Errorf("invalid alias %q: must be lowercase", alias)
+	}
+	if !validAliasRe.MatchString(alias) {
+		return fmt.Errorf("invalid alias %q", alias)
+	}
+	for _, label := range strings.Split(alias, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return fmt.Errorf("invalid alias %q: label exceeds 63 characters", alias)
+		}
+	}
+	return nil
+}
+
+// ValidateAliases validates a list of site aliases and rejects duplicates.
+func ValidateAliases(aliases []string) ([]string, error) {
+	if len(aliases) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(aliases))
+	out := make([]string, 0, len(aliases))
+	for _, raw := range aliases {
+		if err := ValidateAlias(raw); err != nil {
+			return nil, err
+		}
+		if _, dup := seen[raw]; dup {
+			return nil, fmt.Errorf("duplicate alias %q", raw)
+		}
+		seen[raw] = struct{}{}
+		out = append(out, raw)
+	}
+	return out, nil
 }

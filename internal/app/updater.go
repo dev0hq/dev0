@@ -2,18 +2,26 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
-const updaterCheckInterval = 6 * time.Hour
+const (
+	updaterCheckInterval = 6 * time.Hour
+	updaterManifestURL   = "https://github.com/dev0hq/dev0/releases/latest/download/manifest.json"
+)
 
 // UpdaterPublicKeyBase64 can be injected at release build time via:
 // -ldflags "-X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=<base64>"
@@ -63,34 +71,88 @@ func decodeReleaseEvent(e *application.CustomEvent) (updater.Release, bool) {
 	return updater.Release{}, false
 }
 
-func (a *App) initUpdater(w *application.App) {
-	if w == nil || w.Updater == nil {
-		return
+// decodeUpdaterPublicKey validates a base64-encoded Ed25519 public key (raw
+// 32-byte key or PKIX DER/PEM). Empty input returns (nil, nil), indicating an
+// unsigned checksum-only build. Any non-empty invalid input returns an error so
+// callers fail closed instead of downgrading to unsigned updates.
+func decodeUpdaterPublicKey(keyB64 string) ([]byte, error) {
+	trimmed := strings.TrimSpace(keyB64)
+	if trimmed == "" {
+		return nil, nil
 	}
-	provider, err := github.New(github.Config{
-		Repository:    "dev0hq/dev0",
-		ChecksumAsset: "SHA256SUMS.txt",
-	})
+	raw, err := base64.StdEncoding.DecodeString(trimmed)
 	if err != nil {
-		a.log("updater", "warn", fmt.Sprintf("github updater init failed: %v", err))
-		return
+		return nil, fmt.Errorf("invalid base64: %w", err)
 	}
-	autoCheck := a.getConfig().AutoCheckUpdates
+	if len(raw) == ed25519.PublicKeySize {
+		return raw, nil
+	}
+	der := raw
+	if block, _ := pem.Decode(raw); block != nil {
+		der = block.Bytes
+	}
+	pubAny, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return nil, fmt.Errorf("expected 32-byte Ed25519 key or PKIX DER/PEM: %w", err)
+	}
+	pub, ok := pubAny.(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("expected Ed25519 public key, got %T", pubAny)
+	}
+	return []byte(pub), nil
+}
+
+func buildUpdaterConfig(currentVersion string, autoCheck bool, keyB64 string) (updater.Config, error) {
+	pubKey, err := decodeUpdaterPublicKey(keyB64)
+	if err != nil {
+		return updater.Config{}, fmt.Errorf("invalid embedded updater public key: %w", err)
+	}
+	if len(pubKey) == 0 && strings.TrimSpace(keyB64) != "" {
+		return updater.Config{}, errors.New("embedded updater public key decoded to empty bytes")
+	}
+
+	var provider updater.Provider
+	if len(pubKey) > 0 {
+		// Use Wails v3.1.0's Update Manifest endpoint provider when a public key
+		// is pinned: providers/github only parses SHA256SUMS.txt and never populates
+		// Verification.Signature, which fails closed when Config.PublicKey is set.
+		provider, err = endpoint.New(endpoint.Config{
+			URL: updaterManifestURL,
+		})
+		if err != nil {
+			return updater.Config{}, fmt.Errorf("endpoint updater init failed: %w", err)
+		}
+	} else {
+		provider, err = github.New(github.Config{
+			Repository:    "dev0hq/dev0",
+			ChecksumAsset: "SHA256SUMS.txt",
+		})
+		if err != nil {
+			return updater.Config{}, fmt.Errorf("github updater init failed: %w", err)
+		}
+	}
+
 	cfg := updater.Config{
-		CurrentVersion: strings.TrimPrefix(AppVersion, "v"),
+		CurrentVersion: strings.TrimPrefix(currentVersion, "v"),
 		Providers:      []updater.Provider{provider},
+		PublicKey:      pubKey,
 		Window:         updater.WindowNone,
 	}
 	if autoCheck {
 		cfg.CheckInterval = updaterCheckInterval
 	}
-	if keyB64 := strings.TrimSpace(UpdaterPublicKeyBase64); keyB64 != "" {
-		rawKey, derr := base64.StdEncoding.DecodeString(keyB64)
-		if derr != nil {
-			a.log("updater", "warn", fmt.Sprintf("invalid embedded updater public key: %v", derr))
-			return
-		}
-		cfg.PublicKey = rawKey
+	return cfg, nil
+}
+
+func (a *App) initUpdater(w *application.App) {
+	if w == nil || w.Updater == nil {
+		return
+	}
+	autoCheck := a.getConfig().AutoCheckUpdates
+	cfg, err := buildUpdaterConfig(AppVersion, autoCheck, UpdaterPublicKeyBase64)
+	if err != nil {
+		a.log("updater", "warn", err.Error())
+		return
 	}
 	if err := w.Updater.Init(cfg); err != nil {
 		a.log("updater", "warn", fmt.Sprintf("updater init failed: %v", err))
@@ -141,12 +203,16 @@ func (a *App) initUpdater(w *application.App) {
 func (a *App) GetUpdateStatus() UpdateStatus {
 	w, _ := a.getWails()
 	latestVer, notes := a.cachedUpdateRelease()
+	pubKey, keyErr := decodeUpdaterPublicKey(UpdaterPublicKeyBase64)
 	st := UpdateStatus{
 		State:          string(updater.StateUnconfigured),
 		CurrentVersion: strings.TrimPrefix(AppVersion, "v"),
 		LatestVersion:  latestVer,
 		Notes:          notes,
-		Signed:         strings.TrimSpace(UpdaterPublicKeyBase64) != "",
+		Signed:         keyErr == nil && len(pubKey) > 0,
+	}
+	if keyErr != nil {
+		st.Error = fmt.Sprintf("invalid embedded updater public key: %v", keyErr)
 	}
 	if w == nil || w.Updater == nil {
 		return st

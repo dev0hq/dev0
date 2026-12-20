@@ -52,3 +52,55 @@ export class Status {
         return new Status($$parsedSource as Partial<Status>);
     }
 }
+
+/**
+ * WorktreeInfo describes a Git worktree reported by `git worktree list --porcelain`.
+ */
+export class WorktreeInfo {
+    "path": string;
+    "head": string;
+    "branch": string;
+    "isMain": boolean;
+    "detached": boolean;
+    "bare": boolean;
+    "locked": boolean;
+    "prunable": boolean;
+
+    /** Creates a new WorktreeInfo instance. */
+    constructor($$source: Partial<WorktreeInfo> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("head" in $$source)) {
+            this["head"] = "";
+        }
+        if (!("branch" in $$source)) {
+            this["branch"] = "";
+        }
+        if (!("isMain" in $$source)) {
+            this["isMain"] = false;
+        }
+        if (!("detached" in $$source)) {
+            this["detached"] = false;
+        }
+        if (!("bare" in $$source)) {
+            this["bare"] = false;
+        }
+        if (!("locked" in $$source)) {
+            this["locked"] = false;
+        }
+        if (!("prunable" in $$source)) {
+            this["prunable"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorktreeInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorktreeInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorktreeInfo($$parsedSource as Partial<WorktreeInfo>);
+    }
+}

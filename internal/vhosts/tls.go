@@ -97,16 +97,31 @@ func EnsureLocalCA(certsDir string, allowedTLDs ...string) (certPath, keyPath st
 
 // GenerateSiteCert signs a leaf TLS certificate for a local domain using the local Root CA.
 func GenerateSiteCert(certsDir, domain string, allowedTLDs ...string) (certPath, keyPath string, err error) {
+	return GenerateSiteCertWithAliases(certsDir, domain, nil, allowedTLDs...)
+}
+
+// GenerateSiteCertWithAliases signs a leaf TLS certificate for a local domain and its validated aliases.
+func GenerateSiteCertWithAliases(certsDir, domain string, aliases []string, allowedTLDs ...string) (certPath, keyPath string, err error) {
 	tlds := normalizeAllowedTLDs(allowedTLDs)
-	valid := false
-	for _, tld := range tlds {
-		if ValidateLocalDomain(domain, tld) == nil {
-			valid = true
-			break
+	validDomain := func(name string) bool {
+		for _, tld := range tlds {
+			if ValidateLocalDomain(name, tld) == nil {
+				return true
+			}
 		}
+		return false
 	}
-	if !valid {
+	if !validDomain(domain) {
 		return "", "", fmt.Errorf("domain %q is not permitted under allowed local TLDs %v", domain, tlds)
+	}
+	validatedAliases, err := ValidateAliases(aliases)
+	if err != nil {
+		return "", "", err
+	}
+	for _, a := range validatedAliases {
+		if !validDomain(a) {
+			return "", "", fmt.Errorf("alias %q is not permitted under allowed local TLDs %v", a, tlds)
+		}
 	}
 	caCertPath, caKeyPath, err := EnsureLocalCA(certsDir, tlds...)
 	if err != nil {
@@ -145,10 +160,21 @@ func GenerateSiteCert(certsDir, domain string, allowedTLDs ...string) (certPath,
 	if err != nil {
 		return "", "", fmt.Errorf("generate site cert serial: %w", err)
 	}
+	dnsNames := []string{domain, "*." + domain}
+	seenSAN := map[string]struct{}{
+		domain:        {},
+		"*." + domain: {},
+	}
+	for _, a := range validatedAliases {
+		if _, dup := seenSAN[a]; !dup {
+			seenSAN[a] = struct{}{}
+			dnsNames = append(dnsNames, a)
+		}
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: domain},
-		DNSNames:     []string{domain, "*." + domain},
+		DNSNames:     dnsNames,
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().AddDate(2, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

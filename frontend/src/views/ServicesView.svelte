@@ -5,11 +5,23 @@
   import { UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
+  import RuntimesModal from './services/RuntimesModal.svelte';
+  import ServicePresetModal from './services/ServicePresetModal.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
   import { runtimeApi } from '../lib/coreApi';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { servicesApi } from '../modules/services/api';
-  import type { PHPIniSettings, PHPVersion, PortOwner, ServiceStatus } from '../lib/types';
+  import type {
+    ComposerStatus,
+    NodeVersion,
+    PHPABI,
+    PHPExtensionDLL,
+    PHPIniSettings,
+    PHPVersion,
+    PortOwner,
+    ServiceManifest,
+    ServiceStatus,
+  } from '../lib/types';
 
   interface Props {
     services: ServiceStatus[];
@@ -64,6 +76,28 @@
   let installBusy = $state(false);
   let installPhase = $state<'resolve' | 'install' | ''>('');
   let installSeq = 0;
+
+  let showPresetModal = $state(false);
+  let presets = $state.raw<ServiceManifest[]>([]);
+  let presetsLoading = $state(false);
+  let presetInstallingId = $state('');
+  let presetError = $state('');
+  let presetSeq = 0;
+
+  let showRuntimesModal = $state(false);
+  let runtimesTab = $state<'node' | 'php'>('node');
+  let nodeVersions = $state.raw<NodeVersion[]>([]);
+  let composerStatus = $state.raw<ComposerStatus | null>(null);
+  let rtPHPDir = $state('');
+  let phpABI = $state.raw<PHPABI | null>(null);
+  let phpDLLs = $state.raw<PHPExtensionDLL[]>([]);
+  let nodeRuntimesLoading = $state(false);
+  let phpRuntimesLoading = $state(false);
+  let runtimesBusy = $state('');
+  let nodeRuntimesError = $state('');
+  let phpRuntimesError = $state('');
+  let runtimesNodeSeq = 0;
+  let runtimesPHPSeq = 0;
 
   interface ActOpts {
     refreshServices?: boolean;
@@ -408,6 +442,157 @@
     installPhase = '';
   }
 
+  async function loadPresets() {
+    const seq = ++presetSeq;
+    presetsLoading = true;
+    presetError = '';
+    try {
+      const list = await servicesApi.listServicePresets();
+      if (seq !== presetSeq) return;
+      presets = list;
+    } catch (err) {
+      if (seq !== presetSeq) return;
+      presetError = String(err);
+      onLog('services', 'err', `Failed to load service presets: ${String(err)}`);
+    } finally {
+      if (seq === presetSeq) presetsLoading = false;
+    }
+  }
+
+  function openPresetModal() {
+    showPresetModal = true;
+    void loadPresets();
+  }
+
+  function closePresetModal() {
+    if (presetInstallingId !== '') return;
+    presetSeq++;
+    showPresetModal = false;
+    presetError = '';
+  }
+
+  async function installPreset(id: string) {
+    if (presetInstallingId !== '') return;
+    presetInstallingId = id;
+    presetError = '';
+    try {
+      const mf = await servicesApi.installServicePreset(id);
+      invalidateCache('services:ports');
+      const next = await servicesApi.listServices();
+      onUpdate(next);
+      await refreshPortOwners(true);
+      onLog('services', 'ok', `Added preset ${mf.name} (${mf.id})`);
+    } catch (err) {
+      presetError = String(err);
+      onLog('services', 'err', `Failed to add preset ${id}: ${String(err)}`);
+    } finally {
+      presetInstallingId = '';
+    }
+  }
+
+  async function refreshNodeRuntimes() {
+    const seq = ++runtimesNodeSeq;
+    nodeRuntimesLoading = true;
+    nodeRuntimesError = '';
+    try {
+      const [nodes, composer] = await Promise.all([servicesApi.listNodeVersions(), servicesApi.getComposerStatus()]);
+      if (seq !== runtimesNodeSeq) return;
+      nodeVersions = nodes;
+      composerStatus = composer;
+    } catch (err) {
+      if (seq !== runtimesNodeSeq) return;
+      nodeRuntimesError = String(err);
+      onLog('runtimes', 'err', `Failed to inspect Node/Composer: ${String(err)}`);
+    } finally {
+      if (seq === runtimesNodeSeq) nodeRuntimesLoading = false;
+    }
+  }
+
+  async function refreshPHPRuntimes(dirOverride?: string) {
+    const seq = ++runtimesPHPSeq;
+    const targetDir = dirOverride ?? (rtPHPDir || selectedPHPDir || phpVersions[0]?.dir || '');
+    rtPHPDir = targetDir;
+    if (!targetDir) {
+      phpABI = null;
+      phpDLLs = [];
+      phpRuntimesLoading = false;
+      phpRuntimesError = '';
+      return;
+    }
+    const chosen = phpVersions.find((v) => v.dir === targetDir);
+    phpRuntimesLoading = true;
+    phpRuntimesError = '';
+    try {
+      const [abi, dlls] = await Promise.all([
+        chosen?.phpExe ? servicesApi.inspectPHPABI(chosen.phpExe) : Promise.resolve(null),
+        servicesApi.listPHPExtensionDLLs(targetDir),
+      ]);
+      if (seq !== runtimesPHPSeq) return;
+      phpABI = abi;
+      phpDLLs = dlls;
+    } catch (err) {
+      if (seq !== runtimesPHPSeq) return;
+      phpABI = null;
+      phpDLLs = [];
+      phpRuntimesError = String(err);
+      onLog('php', 'err', `Failed to inspect PHP extensions: ${String(err)}`);
+    } finally {
+      if (seq === runtimesPHPSeq) phpRuntimesLoading = false;
+    }
+  }
+
+  function openRuntimesModal(tab: 'node' | 'php' = 'node') {
+    runtimesTab = tab;
+    showRuntimesModal = true;
+    nodeRuntimesError = '';
+    phpRuntimesError = '';
+    void refreshNodeRuntimes();
+    void refreshPHPRuntimes();
+  }
+
+  function closeRuntimesModal() {
+    if (runtimesBusy !== '') return;
+    runtimesNodeSeq++;
+    runtimesPHPSeq++;
+    showRuntimesModal = false;
+    nodeRuntimesLoading = false;
+    phpRuntimesLoading = false;
+    nodeRuntimesError = '';
+    phpRuntimesError = '';
+  }
+
+  async function handleInstallComposer(expectedSHA256: string) {
+    if (runtimesBusy !== '') return;
+    runtimesBusy = 'composer';
+    nodeRuntimesError = '';
+    try {
+      const next = await servicesApi.installComposer(expectedSHA256);
+      composerStatus = next;
+      onLog('composer', 'ok', next.version ? `Installed Composer v${next.version}` : 'Installed Composer PHAR');
+    } catch (err) {
+      nodeRuntimesError = String(err);
+      onLog('composer', 'err', `Composer install failed: ${String(err)}`);
+    } finally {
+      runtimesBusy = '';
+    }
+  }
+
+  async function handleInstallDLL(phpDir: string, sourcePath: string, enableInIni: boolean) {
+    if (runtimesBusy !== '') return;
+    runtimesBusy = 'dll';
+    phpRuntimesError = '';
+    try {
+      const installed = await servicesApi.installPHPExtensionDLL(phpDir, sourcePath, enableInIni);
+      onLog('php', 'ok', `Installed extension ${installed.fileName}`);
+      await refreshPHPRuntimes(phpDir);
+    } catch (err) {
+      phpRuntimesError = String(err);
+      onLog('php', 'err', `Extension DLL install failed: ${String(err)}`);
+    } finally {
+      runtimesBusy = '';
+    }
+  }
+
   async function openInstall(svc: ServiceStatus) {
     const seq = ++installSeq;
     installSvc = svc;
@@ -543,6 +728,14 @@
     {/snippet}
 
     {#snippet actions()}
+      <button class="btn btn-sm" type="button" disabled={busy !== ''} onclick={openPresetModal}>
+        <Icon name="plus" size={13} />
+        <span>Add Preset</span>
+      </button>
+      <button class="btn btn-sm" type="button" disabled={busy !== ''} onclick={() => openRuntimesModal('node')}>
+        <Icon name="cpu" size={13} />
+        <span>Runtimes</span>
+      </button>
       <button
         class="btn btn-sm"
         class:php-open={showPHPPanel}
@@ -748,6 +941,50 @@
   onResolveLatest={resolveLatest}
   onInstall={runInstall}
   onClose={closeInstall}
+/>
+
+<ServicePresetModal
+  open={showPresetModal}
+  {presets}
+  installedIds={services.map((s) => s.id)}
+  loading={presetsLoading}
+  installingId={presetInstallingId}
+  error={presetError}
+  onInstall={installPreset}
+  onRetry={loadPresets}
+  onClose={closePresetModal}
+/>
+
+<RuntimesModal
+  open={showRuntimesModal}
+  {nodeVersions}
+  {composerStatus}
+  {phpVersions}
+  selectedPHPDir={rtPHPDir || selectedPHPDir}
+  {phpABI}
+  {phpDLLs}
+  nodeLoading={nodeRuntimesLoading}
+  phpLoading={phpRuntimesLoading}
+  busy={runtimesBusy}
+  nodeError={nodeRuntimesError}
+  phpError={phpRuntimesError}
+  initialTab={runtimesTab}
+  onSelectPHPDir={(dir) => {
+    void refreshPHPRuntimes(dir);
+  }}
+  onRefreshNode={() => {
+    void refreshNodeRuntimes();
+  }}
+  onInstallComposer={(sha) => {
+    void handleInstallComposer(sha);
+  }}
+  onRefreshPHP={() => {
+    void refreshPHPRuntimes();
+  }}
+  onInstallDLL={(dir, src, enable) => {
+    void handleInstallDLL(dir, src, enable);
+  }}
+  onClose={closeRuntimesModal}
 />
 
 <style>

@@ -22,6 +22,13 @@ import * as store$0 from "../store/models.js";
 import * as $models from "./models.js";
 
 /**
+ * ApprovePR approves a pull/merge request and evicts the account's ETag cache.
+ */
+export function ApprovePR(accountID: string, repo: string, $number: number, body: string): $CancellablePromise<void> {
+    return $Call.ByID(117695916, accountID, repo, $number, body);
+}
+
+/**
  * CheckoutBranch fetches branch from origin and switches a local site directory onto it.
  */
 export function CheckoutBranch(projectDir: string, branch: string): $CancellablePromise<string> {
@@ -32,48 +39,88 @@ export function DeleteGitAccount(id: string): $CancellablePromise<void> {
     return $Call.ByID(3675364781, id);
 }
 
+/**
+ * GetPRChecksLogs fetches bounded (<= 1 MiB) CI check-run or pipeline job logs for a pull/merge request.
+ */
+export function GetPRChecksLogs(accountID: string, repo: string, $number: number): $CancellablePromise<string> {
+    return $Call.ByID(3230810303, accountID, repo, $number);
+}
+
 export function GetPullRequestDiff(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.DiffFile[]> {
     return $Call.ByID(3493092414, accountID, repo, $number).then(($result: any) => {
         return $$createType1($result);
     });
 }
 
+/**
+ * GetReviewCapabilities reports which interactive review actions are supported for accountID.
+ */
+export function GetReviewCapabilities(accountID: string): $CancellablePromise<githost$0.ReviewCapabilities> {
+    return $Call.ByID(2838243293, accountID).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
 export function ListGitAccounts(): $CancellablePromise<store$0.GitAccount[]> {
     return $Call.ByID(652740115).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
 export function ListPullRequests(scope: string): $CancellablePromise<githost$0.PullRequest[]> {
     return $Call.ByID(1998591980, scope).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
 export function ListPullRequestsDetailed(scope: string, page: number): $CancellablePromise<$models.PullRequestBatch> {
     return $Call.ByID(3553649572, scope, page).then(($result: any) => {
-        return $$createType6($result);
-    });
-}
-
-export function RegisteredGitProviders(): $CancellablePromise<string[]> {
-    return $Call.ByID(4148255775).then(($result: any) => {
         return $$createType7($result);
     });
 }
 
+/**
+ * MergePR merges a pull/merge request with method ("", "merge", "squash", "rebase")
+ * and evicts the account's ETag cache.
+ */
+export function MergePR(accountID: string, repo: string, $number: number, method: string): $CancellablePromise<void> {
+    return $Call.ByID(374163565, accountID, repo, $number, method);
+}
+
+/**
+ * PostPRComment posts a comment on a pull/merge request and evicts the account's ETag cache.
+ */
+export function PostPRComment(accountID: string, repo: string, $number: number, body: string): $CancellablePromise<void> {
+    return $Call.ByID(3610596390, accountID, repo, $number, body);
+}
+
+export function RegisteredGitProviders(): $CancellablePromise<string[]> {
+    return $Call.ByID(4148255775).then(($result: any) => {
+        return $$createType8($result);
+    });
+}
+
+/**
+ * RequestChangesPR requests changes on a pull/merge request (or posts a prefixed note on GitLab CE)
+ * and evicts the account's ETag cache.
+ */
+export function RequestChangesPR(accountID: string, repo: string, $number: number, body: string): $CancellablePromise<void> {
+    return $Call.ByID(2789027541, accountID, repo, $number, body);
+}
+
 export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<store$0.GitAccount> {
     return $Call.ByID(2294797247, acct, pat).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = githost$0.DiffFile.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = store$0.GitAccount.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = githost$0.PullRequest.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $models.PullRequestBatch.createFrom;
-const $$createType7 = $Create.Array($Create.Any);
+const $$createType2 = githost$0.ReviewCapabilities.createFrom;
+const $$createType3 = store$0.GitAccount.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = githost$0.PullRequest.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $models.PullRequestBatch.createFrom;
+const $$createType8 = $Create.Array($Create.Any);

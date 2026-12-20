@@ -6,9 +6,13 @@ export {
     ColumnInfo,
     ERDiagram,
     ERTable,
+    ExportResult,
     ForeignKeyEdge,
     ImportResult,
+    PlanNode,
+    QueryPlan,
     QueryResult,
+    QueryResultSet,
     RowEdit,
     SchemaDiff,
     TableDetails

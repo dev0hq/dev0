@@ -3,5 +3,6 @@
 
 export {
     DiffFile,
-    PullRequest
+    PullRequest,
+    ReviewCapabilities
 } from "./models.js";

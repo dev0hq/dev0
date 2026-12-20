@@ -14,7 +14,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// ReviewsModule owns read-only GitHub/GitLab PR/MR accounts and branch checkout.
+// ReviewsModule owns GitHub/GitLab PR/MR accounts, review actions, CI logs, and branch checkout.
 type ReviewsModule struct {
 	mu     sync.RWMutex
 	active bool
@@ -33,7 +33,7 @@ func (m *ReviewsModule) Manifest() ModuleManifest {
 	return ModuleManifest{
 		ID:             "reviews",
 		Label:          "Reviews",
-		Description:    "Read-only GitHub and GitLab PR/MR inbox via PAT in Credential Manager",
+		Description:    "GitHub and GitLab PR/MR inbox, review actions, and CI logs via PAT in Credential Manager",
 		Icon:           "reviews",
 		Order:          80,
 		DefaultEnabled: true,
@@ -106,10 +106,17 @@ func (api *ReviewsAPI) SaveGitAccount(acct store.GitAccount, pat string) (store.
 	acct.SecretRef = existingRef
 
 	if strings.TrimSpace(acct.BaseURL) == "" {
-		if strings.EqualFold(acct.Provider, "gitlab") {
+		switch strings.ToLower(strings.TrimSpace(acct.Provider)) {
+		case "gitlab":
 			acct.BaseURL = "https://gitlab.com"
-		} else {
+		case "bitbucket":
+			acct.BaseURL = "https://api.bitbucket.org/2.0"
+		case "github", "":
 			acct.BaseURL = "https://api.github.com"
+		case "gitea", "forgejo", "azuredevops":
+			return store.GitAccount{}, fmt.Errorf("base URL is required for %s accounts", acct.Provider)
+		default:
+			return store.GitAccount{}, fmt.Errorf("base URL is required for provider %q", acct.Provider)
 		}
 	}
 	validBase, err := githost.ValidateBaseURL(acct.BaseURL)
@@ -254,6 +261,153 @@ func (api *ReviewsAPI) GetPullRequestDiff(accountID, repo string, number int) ([
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return githost.GetPullRequestDiff(ctx, acct, tok, repo, number)
+}
+
+func (api *ReviewsAPI) resolveAccountAndToken(accountID, repo string, number int) (Deps, store.GitAccount, string, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return Deps{}, store.GitAccount{}, "", err
+	}
+	cleanID := strings.TrimSpace(accountID)
+	if cleanID == "" {
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("accountID is required")
+	}
+	cleanRepo := strings.TrimSpace(repo)
+	if cleanRepo == "" {
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("repository is required")
+	}
+	if number <= 0 {
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("PR/MR number must be positive (got %d)", number)
+	}
+	acct, ok, err := deps.DB.GetGitAccount(cleanID)
+	if err != nil {
+		return Deps{}, store.GitAccount{}, "", err
+	}
+	if !ok {
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("git account %q not found", cleanID)
+	}
+	tok, err := deps.Secrets.Get(acct.SecretRef)
+	if err != nil {
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("load PAT from Credential Manager: %w", err)
+	}
+	if strings.TrimSpace(tok) == "" {
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("PAT missing for git account %q", acct.Label)
+	}
+	return deps, acct, tok, nil
+}
+
+// GetReviewCapabilities reports which interactive review actions are supported for accountID.
+func (api *ReviewsAPI) GetReviewCapabilities(accountID string) (githost.ReviewCapabilities, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return githost.ReviewCapabilities{}, err
+	}
+	cleanID := strings.TrimSpace(accountID)
+	if cleanID == "" {
+		return githost.ReviewCapabilities{}, fmt.Errorf("accountID is required")
+	}
+	acct, ok, err := deps.DB.GetGitAccount(cleanID)
+	if err != nil {
+		return githost.ReviewCapabilities{}, err
+	}
+	if !ok {
+		return githost.ReviewCapabilities{}, fmt.Errorf("git account %q not found", cleanID)
+	}
+	return githost.GetReviewCapabilities(acct), nil
+}
+
+// ApprovePR approves a pull/merge request and evicts the account's ETag cache.
+func (api *ReviewsAPI) ApprovePR(accountID, repo string, number int, body string) error {
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := githost.ApprovePR(ctx, acct, tok, strings.TrimSpace(repo), number, body); err != nil {
+		return err
+	}
+	deps.Log("reviews", "ok", fmt.Sprintf("approved %s#%d via %s", strings.TrimSpace(repo), number, acct.Label))
+	return nil
+}
+
+// RequestChangesPR requests changes on a pull/merge request (or posts a prefixed note on GitLab CE)
+// and evicts the account's ETag cache.
+func (api *ReviewsAPI) RequestChangesPR(accountID, repo string, number int, body string) error {
+	if strings.TrimSpace(body) == "" {
+		return fmt.Errorf("a comment is required to request changes")
+	}
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := githost.RequestChangesPR(ctx, acct, tok, strings.TrimSpace(repo), number, body); err != nil {
+		return err
+	}
+	deps.Log("reviews", "ok", fmt.Sprintf("requested changes on %s#%d via %s", strings.TrimSpace(repo), number, acct.Label))
+	return nil
+}
+
+// PostPRComment posts a comment on a pull/merge request and evicts the account's ETag cache.
+func (api *ReviewsAPI) PostPRComment(accountID, repo string, number int, body string) error {
+	if strings.TrimSpace(body) == "" {
+		return fmt.Errorf("comment body cannot be empty")
+	}
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := githost.PostPRComment(ctx, acct, tok, strings.TrimSpace(repo), number, body); err != nil {
+		return err
+	}
+	deps.Log("reviews", "ok", fmt.Sprintf("posted comment on %s#%d via %s", strings.TrimSpace(repo), number, acct.Label))
+	return nil
+}
+
+// MergePR merges a pull/merge request with method ("", "merge", "squash", "rebase")
+// and evicts the account's ETag cache.
+func (api *ReviewsAPI) MergePR(accountID, repo string, number int, method string) error {
+	cleanMethod := strings.ToLower(strings.TrimSpace(method))
+	switch cleanMethod {
+	case "", "merge", "squash", "rebase":
+	default:
+		return fmt.Errorf("unsupported merge method %q (allowed: merge, squash, rebase)", method)
+	}
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := githost.MergePR(ctx, acct, tok, strings.TrimSpace(repo), number, cleanMethod); err != nil {
+		return err
+	}
+	labelMethod := cleanMethod
+	if labelMethod == "" {
+		labelMethod = "default"
+	}
+	deps.Log("reviews", "ok", fmt.Sprintf("merged %s#%d (%s) via %s", strings.TrimSpace(repo), number, labelMethod, acct.Label))
+	return nil
+}
+
+// GetPRChecksLogs fetches bounded (<= 1 MiB) CI check-run or pipeline job logs for a pull/merge request.
+func (api *ReviewsAPI) GetPRChecksLogs(accountID, repo string, number int) (string, error) {
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	logs, err := githost.GetPRChecksLogs(ctx, acct, tok, strings.TrimSpace(repo), number)
+	if err != nil {
+		return "", err
+	}
+	deps.Log("reviews", "ok", fmt.Sprintf("loaded CI logs for %s#%d (%d bytes)", strings.TrimSpace(repo), number, len(logs)))
+	return logs, nil
 }
 
 // CheckoutBranch fetches branch from origin and switches a local site directory onto it.

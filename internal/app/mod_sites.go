@@ -53,10 +53,12 @@ func (m *SitesModule) Init(deps Deps) error {
 	m.deps = deps
 	m.shareM = share.NewManager()
 	m.mu.Unlock()
+	_ = EnsureSitesAliasesColumn(deps.DB)
 	return nil
 }
 
 func (m *SitesModule) Close() error {
+	StopSitesDNS(m)
 	m.mu.Lock()
 	sm := m.shareM
 	m.shareM = nil
@@ -136,6 +138,15 @@ func (m *SitesModule) ListSites() []vhosts.Site {
 		}
 		seen[strings.ToLower(rs.Domain)] = true
 		sites = append(sites, vhosts.BuildSiteFromPath(rs.ID, rs.Domain, rs.Path, rs.Runtime, rs.ProxyPort, rs.TLSEnabled, cfg.TLD, deps.Paths.CertsDir, true))
+	}
+	if aliasesByID := m.loadAliasesMap(deps.DB); len(aliasesByID) > 0 {
+		for i := range sites {
+			if len(sites[i].Aliases) == 0 {
+				if aliases, ok := aliasesByID[sites[i].ID]; ok {
+					sites[i].Aliases = aliases
+				}
+			}
+		}
 	}
 	return sites
 }
@@ -285,10 +296,7 @@ func (api *SitesAPI) PreviewHostsBlock() (string, error) {
 	}
 	cfg := deps.Config()
 	sites := api.ListSites()
-	domains := make([]string, 0, len(sites))
-	for _, s := range sites {
-		domains = append(domains, s.Domain)
-	}
+	domains := vhosts.CollectSiteDomains(sites)
 	existing, _ := fsutil.ReadFileCapped(vhosts.DefaultWindowsHostsPath(), 16<<20)
 	return vhosts.MergeHostsBlock(string(existing), domains, cfg.BindAddress)
 }
@@ -305,9 +313,9 @@ func (api *SitesAPI) SyncHostsElevated() error {
 	}
 	sites := api.ListSites()
 	domains := make([]string, 0, len(sites))
-	for _, s := range sites {
-		if vhosts.ValidateLocalDomain(s.Domain, cfg.TLD) == nil {
-			domains = append(domains, s.Domain)
+	for _, d := range vhosts.CollectSiteDomains(sites) {
+		if vhosts.ValidateLocalDomain(d, cfg.TLD) == nil {
+			domains = append(domains, d)
 		}
 	}
 	data, err := json.Marshal(map[string]any{"domains": domains, "bindAddress": bindAddr})
@@ -372,7 +380,11 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 		versions = deps.ListPHPVersions()
 	}
 	sites := api.ListSites()
-	res, err := vhosts.SyncNginxVhosts(deps.Paths.BaseDir, deps.Paths.CertsDir, cfg.BindAddress, sites, func(s vhosts.Site) int {
+	webServer := strings.ToLower(strings.TrimSpace(cfg.WebServer))
+	if webServer == "" {
+		webServer = "nginx"
+	}
+	res, err := vhosts.SyncVhosts(webServer, deps.Paths.BaseDir, deps.Paths.CertsDir, cfg.BindAddress, sites, func(s vhosts.Site) int {
 		sitePHP := ""
 		if s.Manifest != nil {
 			sitePHP = s.Manifest.PHPVersion
@@ -382,22 +394,26 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 	if err != nil {
 		return res, err
 	}
-	nginxExe := ""
-	if deps.RuntimeBinPaths != nil {
-		for _, bin := range deps.RuntimeBinPaths() {
-			base := strings.ToLower(filepath.Base(bin))
-			if base == "nginx.exe" || base == "nginx" {
-				nginxExe = bin
-				break
+	if webServer == "nginx" {
+		nginxExe := ""
+		if deps.RuntimeBinPaths != nil {
+			for _, bin := range deps.RuntimeBinPaths() {
+				base := strings.ToLower(filepath.Base(bin))
+				if base == "nginx.exe" || base == "nginx" {
+					nginxExe = bin
+					break
+				}
 			}
 		}
+		res.Validated, res.Reloaded, res.TestOutput = vhosts.ValidateAndReloadNginx(nginxExe, res.NginxDir, reload)
+		level := "ok"
+		if nginxExe != "" && !res.Validated {
+			level = "warn"
+		}
+		deps.Log("vhosts", level, fmt.Sprintf("wrote %d vhosts (valid=%v reloaded=%v)", res.SitesCount, res.Validated, res.Reloaded))
+	} else {
+		deps.Log("vhosts", "ok", fmt.Sprintf("wrote %d %s vhosts", res.SitesCount, webServer))
 	}
-	res.Validated, res.Reloaded, res.TestOutput = vhosts.ValidateAndReloadNginx(nginxExe, res.NginxDir, reload)
-	level := "ok"
-	if nginxExe != "" && !res.Validated {
-		level = "warn"
-	}
-	deps.Log("vhosts", level, fmt.Sprintf("wrote %d vhosts (valid=%v reloaded=%v)", res.SitesCount, res.Validated, res.Reloaded))
 	return res, nil
 }
 

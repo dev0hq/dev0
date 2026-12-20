@@ -88,6 +88,41 @@ func MergeHostsBlock(existing string, domains []string, bindAddr string) (string
 	return trimmed + "\n\n" + block.String() + "\n", nil
 }
 
+// CollectSiteDomains returns a sorted, deduplicated list of primary domains and valid aliases across sites.
+func CollectSiteDomains(sites []Site) []string {
+	seen := make(map[string]struct{}, len(sites))
+	out := make([]string, 0, len(sites))
+	add := func(raw string) {
+		clean := strings.ToLower(strings.TrimSpace(raw))
+		if clean == "" {
+			return
+		}
+		if err := ValidateDomain(clean); err != nil {
+			return
+		}
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	for _, s := range sites {
+		add(s.Domain)
+		for _, a := range s.Aliases {
+			if ValidateAlias(a) == nil {
+				add(a)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// MergeSitesHostsBlock updates the managed hosts block using each site's domain and aliases.
+func MergeSitesHostsBlock(existing string, sites []Site, bindAddr string) (string, error) {
+	return MergeHostsBlock(existing, CollectSiteDomains(sites), bindAddr)
+}
+
 // DefaultWindowsHostsPath returns the Windows system hosts file location.
 func DefaultWindowsHostsPath() string {
 	return defaultWindowsHostsPath()

@@ -5,5 +5,7 @@ export {
     KeyDetail,
     KeyInfo,
     ScanResult,
-    SlowLogEntry
+    SlowLogEntry,
+    StreamEntry,
+    StreamRangeResult
 } from "./models.js";

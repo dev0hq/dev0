@@ -16,6 +16,13 @@ export class Config {
     "wwwRoots": string[];
     "tld": string;
     "bindAddress": string;
+
+    /**
+     * nginx | caddy | apache
+     */
+    "webServer"?: string;
+    "dnsEnabled"?: boolean;
+    "dnsPort"?: number;
     "runtimeDir": string;
     "backupDir": string;
     "backupRetention": number;
@@ -44,6 +51,7 @@ export class Config {
     "hooks"?: { [_ in string]?: string };
     "servicePorts"?: { [_ in string]?: number };
     "serviceBinaries"?: { [_ in string]?: string };
+    "siteNodeVersions"?: { [_ in string]?: string };
 
     /** Creates a new Config instance. */
     constructor($$source: Partial<Config> = {}) {
@@ -116,41 +124,45 @@ export class Config {
      */
     static createFrom($$source: any = {}): Config {
         const $$createField4_0 = $$createType0;
-        const $$createField13_0 = $$createType2;
-        const $$createField14_0 = $$createType4;
-        const $$createField25_0 = $$createType0;
-        const $$createField26_0 = $$createType0;
-        const $$createField27_0 = $$createType5;
-        const $$createField28_0 = $$createType5;
-        const $$createField29_0 = $$createType6;
+        const $$createField16_0 = $$createType2;
+        const $$createField17_0 = $$createType4;
+        const $$createField28_0 = $$createType0;
+        const $$createField29_0 = $$createType0;
         const $$createField30_0 = $$createType5;
+        const $$createField31_0 = $$createType5;
+        const $$createField32_0 = $$createType6;
+        const $$createField33_0 = $$createType5;
+        const $$createField34_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField4_0($$parsedSource["wwwRoots"]);
         }
         if ("customEditors" in $$parsedSource) {
-            $$parsedSource["customEditors"] = $$createField13_0($$parsedSource["customEditors"]);
+            $$parsedSource["customEditors"] = $$createField16_0($$parsedSource["customEditors"]);
         }
         if ("profiles" in $$parsedSource) {
-            $$parsedSource["profiles"] = $$createField14_0($$parsedSource["profiles"]);
+            $$parsedSource["profiles"] = $$createField17_0($$parsedSource["profiles"]);
         }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField25_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField28_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField26_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField29_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField27_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField30_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField28_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField31_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField29_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField32_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField30_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField33_0($$parsedSource["serviceBinaries"]);
+        }
+        if ("siteNodeVersions" in $$parsedSource) {
+            $$parsedSource["siteNodeVersions"] = $$createField34_0($$parsedSource["siteNodeVersions"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
@@ -311,6 +323,113 @@ export class ProjectManifest {
 }
 
 /**
+ * ServiceManifest declares a managed local service so new daemons (Caddy, Meilisearch,
+ * MinIO, MongoDB, etc.) can be added by dropping a single JSON file in services.d/.
+ */
+export class ServiceManifest {
+    "id": string;
+    "name": string;
+
+    /**
+     * web, runtime, database, cache, mail, search, custom
+     */
+    "category": string;
+    "binaryNames": string[];
+    "detectGlobs"?: string[];
+    "defaultPorts": number[];
+    "argsTemplate"?: string[];
+    "env"?: { [_ in string]?: string };
+    "logPaths"?: string[];
+
+    /**
+     * tcp:<port> or http:<url>
+     */
+    "healthProbe"?: string;
+    "downloadUrl"?: string;
+    "downloadSha256"?: string;
+    "version"?: string;
+    "enabled": boolean;
+    "builtIn": boolean;
+    "dependsOn"?: string[];
+
+    /**
+     * never | on-failure | always
+     */
+    "restartPolicy"?: string;
+    "autoStart"?: boolean | null;
+    "stopBinary"?: string;
+    "stopArgs"?: string[];
+    "stopTimeoutSec"?: number;
+
+    /** Creates a new ServiceManifest instance. */
+    constructor($$source: Partial<ServiceManifest> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("category" in $$source)) {
+            this["category"] = "";
+        }
+        if (!("binaryNames" in $$source)) {
+            this["binaryNames"] = [];
+        }
+        if (!("defaultPorts" in $$source)) {
+            this["defaultPorts"] = [];
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("builtIn" in $$source)) {
+            this["builtIn"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServiceManifest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ServiceManifest {
+        const $$createField3_0 = $$createType0;
+        const $$createField4_0 = $$createType0;
+        const $$createField5_0 = $$createType9;
+        const $$createField6_0 = $$createType0;
+        const $$createField7_0 = $$createType5;
+        const $$createField8_0 = $$createType0;
+        const $$createField15_0 = $$createType0;
+        const $$createField19_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("binaryNames" in $$parsedSource) {
+            $$parsedSource["binaryNames"] = $$createField3_0($$parsedSource["binaryNames"]);
+        }
+        if ("detectGlobs" in $$parsedSource) {
+            $$parsedSource["detectGlobs"] = $$createField4_0($$parsedSource["detectGlobs"]);
+        }
+        if ("defaultPorts" in $$parsedSource) {
+            $$parsedSource["defaultPorts"] = $$createField5_0($$parsedSource["defaultPorts"]);
+        }
+        if ("argsTemplate" in $$parsedSource) {
+            $$parsedSource["argsTemplate"] = $$createField6_0($$parsedSource["argsTemplate"]);
+        }
+        if ("env" in $$parsedSource) {
+            $$parsedSource["env"] = $$createField7_0($$parsedSource["env"]);
+        }
+        if ("logPaths" in $$parsedSource) {
+            $$parsedSource["logPaths"] = $$createField8_0($$parsedSource["logPaths"]);
+        }
+        if ("dependsOn" in $$parsedSource) {
+            $$parsedSource["dependsOn"] = $$createField15_0($$parsedSource["dependsOn"]);
+        }
+        if ("stopArgs" in $$parsedSource) {
+            $$parsedSource["stopArgs"] = $$createField19_0($$parsedSource["stopArgs"]);
+        }
+        return new ServiceManifest($$parsedSource as Partial<ServiceManifest>);
+    }
+}
+
+/**
  * StackProfile captures a switchable dev0 stack preset (PHP version, default editor, services).
  */
 export class StackProfile {
@@ -395,3 +514,4 @@ const $$createType5 = $Create.Map($Create.Any, $Create.Any);
 const $$createType6 = $Create.Map($Create.Any, $Create.Any);
 const $$createType7 = WatcherSpec.createFrom;
 const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $Create.Array($Create.Any);

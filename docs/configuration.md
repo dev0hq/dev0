@@ -47,6 +47,10 @@ Schema source: [`internal/config/config.go`](../internal/config/config.go). Miss
 | `hooks` | `Record<string, string>` | `{}` | Optional global lifecycle commands |
 | `servicePorts` | `Record<string, int>` | `{}` | Per-service port overrides keyed by service ID (`1–65535`) |
 | `serviceBinaries` | `Record<string, string>` | `{}` | Per-service executable path overrides keyed by service ID (no UNC paths) |
+| `siteNodeVersions` | `Record<string, string>` | `{}` | Per-site Node.js version overrides persisted by `SetSiteNodeVersion` |
+| `webServer` | `"nginx" \| "caddy" \| "apache"` | `"nginx"` | Selected vhost/TLS config generator (`SyncVhosts`) |
+| `dnsEnabled` | `bool` | `false` | Enable non-elevated wildcard loopback UDP DNS responder |
+| `dnsPort` | `int` | `5353` | Loopback DNS port (`53` or `1024–65535`; default `5353` requires no elevation) |
 
 ---
 
@@ -91,7 +95,7 @@ Example:
 
 ## 3. Service Manifest (`%AppData%\dev0\services.d\*.json`)
 
-Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go). Use a built-in ID (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) to override defaults, or a new lowercase ID matching `^[a-z0-9][a-z0-9_-]*$`.
+Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go) and opt-in presets in [`internal/config/presets.go`](../internal/config/presets.go). The 6 built-in defaults (`nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`) remain clean; 5 opt-in presets (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`) can be installed atomically into `services.d/` via **Services → Add Preset**. Use a built-in ID to override defaults, or a new lowercase ID matching `^[a-z0-9][a-z0-9_-]*$`.
 
 | Key | Type | Notes |
 | --- | --- | --- |
@@ -120,3 +124,10 @@ Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/
 
 - Max manifest size: `512 KiB` per file (`200` manifest files max).
 - Blocked `env` keys: `PATH`, `COMSPEC`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `APPDATA`, `USERPROFILE`, `HOME`, `PHPRC`, `PHP_INI_SCAN_DIR`.
+
+---
+
+## 4. Updater Signing & Redis Topology
+
+- **Free Ed25519ph updater signing:** release CI reads `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` (GitHub Repository **Secrets**) and runs `scripts/sign-update` to emit a Wails v3.1.0 `manifest.json` (`sha512` / `ed25519ph`). Signed builds configure `endpoint.Provider` and fail closed on invalid keys; unsigned builds skip signing cleanly with a CI notice and use `SHA256SUMS.txt`. Zero paid Authenticode is required.
+- **Redis connection topology (`DBConnection`):** supports `mode` (`""` / `"standalone"` / `"sentinel"` / `"cluster"`), `masterName`, `sentinelAddrs`, and `clusterAddrs` backed by `redis.UniversalClient` (DB index is fixed to `0` in cluster mode). Passwords stay strictly in Windows Credential Manager.

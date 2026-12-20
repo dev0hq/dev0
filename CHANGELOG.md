@@ -6,6 +6,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-20
+
+### Added
+
+- **Database power tools:** added multi-result-set SQL (`QueryResultSet`, `QueryResult.ResultSets`, `rows.NextResultSet()` capped at `maxResultSets=32` with `UiTabs` switcher in `DatabaseView.svelte`); added Safe Mode/Read-Only `EXPLAIN` (`ExplainDBQuery` + `QueryPlanView.svelte` normalizing SQLite, Postgres JSON, MySQL JSON, and fallback rows into `[]PlanNode`); added streaming 64 KiB disk export (`internal/db/export.go` `StreamExportQuery`, `ExportQueryToFile` for `csv`/`json`/`sql` >5,000 rows with `db:export-progress` events and atomic temp file write/rename); and added interactive pan/zoom SVG `ERDiagram.svelte` consuming `BuildERDiagram` with crow's-foot/one-tick markers and table highlighting.
+- **Redis power tools:** refactored `internal/redisx` pool from `*redis.Client` to `redis.UniversalClient` supporting Standalone, Sentinel, and Cluster modes (DB 0 enforced in cluster mode, persisted on `store.DBConnection` with idempotent SQLite migration via `EnsureRedisTopologyColumns`); added Streams (`XRANGE`/`XADD`/`XDEL`), HyperLogLog (`PFCOUNT`/`PFADD`), and Bitmap (`BITCOUNT`/`GETBIT`/`SETBIT`) operations & panels (`RedisStreamsPanel.svelte`, `RedisProbabilisticPanel.svelte`); added live Pub/Sub streaming via Wails `HandleStream` endpoint `redis:pubsub` (`RedisPubSubPanel.svelte`, `PubSubRing(256)` drop-oldest backpressure, max 32 targets); exposed 8 new `RedisAPI` RPCs, regenerated Wails bindings, and promoted DB/Redis types into `frontend/src/lib/types.ts`.
+
+### Security
+
+- Strictly blocked `EXPLAIN ANALYZE`/`ANALYSE`/`FORMAT=ANALYZE` (including Postgres parenthesized options, MySQL, comments, and `=` bypasses) in Safe Mode and Read-Only mode (`internal/db/guard.go`), and validated inner SQL verbs.
+- Guarded `ExportQueryToFile` with `BeginCriticalOp()`, `db.ValidateQuery(query, true, true)`, and `validateExportOutputPath` (`canonicalPath`, rejecting traversal, symlinks, UNC, relative, root, and Windows system paths).
+- Preserved Safe Mode, `confirmProd` confirmations, and read-only command allowlist across all new Redis Streams, HyperLogLog, and Bitmap operations; drained all `len(cleanCh)`/`len(cleanPat)` subscription acknowledgements with capped early-message buffering before firing `onReady` (`internal/redisx/pubsub.go`).
+
+## [1.4.0] - 2026-12-20
+
+### Added
+
+- **CodeMirror 6 workbench editor:** added local CodeMirror 6 packages (`@codemirror/{commands,lang-json,lang-sql,language,search,state,view}`, `@lezer/highlight`) and `UiCodeEditor.svelte` themed strictly to `tokens.css` variables (zero hex colors, zero hardcoded radii, custom `env`/`conf` modes, `Decoration.line` unified diff highlighting, `Ctrl+F` search panel, `Mod-Enter`/`Mod-S` hooks, clean teardown and loop guard). Wired into `SitesView.svelte` (`.env`, diff, manifest, vhost, hosts), `DatabaseView.svelte` (SQL), `HttpView.svelte` (JSON/body), and `ReviewsView.svelte` (read-only unified diff).
+- **Subdomain aliases, loopback DNS & Caddy/Apache TLS:** added validated `Aliases []string` on `vhosts.Site` with idempotent SQLite migration (`aliases_json`) propagated through `ListSites()`, hosts sync, and leaf certificate SANs; added pure-stdlib non-elevated RFC 1035 UDP loopback DNS responder (`internal/vhosts/dns.go`, default `127.0.0.1:5353`, bounded 512B packets, pointer-loop rejection); added injection-safe Caddyfile (`internal/vhosts/caddy.go`) and Apache `<VirtualHost>` (`internal/vhosts/apache.go`) generators dispatched via `vhosts.SyncVhosts()` and `config.Config` (`webServer`, `dnsEnabled`, `dnsPort`); exposed 5 new `SitesAPI` RPCs and added **Web server & loopback DNS** controls in Settings.
+- **Local Git write ops, 7 scaffolds & `zrok`/`localtunnel` auth:** added `StageFiles`, `UnstageFiles`, `Commit` (`-F -`), `Push`, `Fetch`, `DeleteBranch`, `ListWorktrees`, and `RemoveWorktree` in `internal/gitlocal/gitlocal.go` (preserving `safeGitConfigArgs`, `nonInteractiveEnv`, `--` separators, and main-worktree protection); added 7 offline framework scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`) in `internal/scaffold/scaffold.go` and `QuickAppModal.svelte`; registered `zrok` and `localtunnel` providers in `internal/share/`; exposed 12 new `SitesAPI` RPCs, regenerated Wails bindings, mirrored types in `frontend/src/lib/types.ts`, and mounted `GitWriteControls.svelte` and `TunnelAuthModal.svelte` in `SitesView.svelte`.
+
+### Security
+
+- Stored all tunnel provider auth tokens strictly in `store.SecretStore` (Windows Credential Manager) and passed them exclusively via process environment variables (`TUNNEL_TOKEN`, `NGROK_AUTHTOKEN`, `ZROK_ENABLE_TOKEN`, `LOCALTUNNEL_AUTH_TOKEN`), never CLI argv, config, SQLite, or RPC responses.
+- Preserved existing loopback DNS listener on cross-port bind failures and surfaced `SaveConfig` errors instead of discarding them (`internal/app/mod_sites_vhosts.go`).
+- Guarded `TunnelAuthModal.svelte` `onHasToken` lookups with a monotonic `tokenCheckSeq` counter to prevent stale async overwrites across rapid provider switches.
+
+## [1.3.0] - 2026-12-20
+
+### Added
+
+- **Free Ed25519ph updater signing & CI:** added pure-stdlib `scripts/sign-update` signing/verification helper emitting Wails v3.1.0 `manifest.json` (`ed25519ph` / `sha512`), wired `.github/workflows/release.yml` using `DEV0_UPDATER_PRIVKEY` / `DEV0_UPDATER_PUBKEY` (gracefully skipping when unset), added fail-closed `decodeUpdaterPublicKey` and `endpoint.Provider` config in `internal/app/updater.go` (plus `updater_test.go`), and surfaced signed/unsigned status badges in Settings.
+- **Windows ARM64 & WinGet CI:** added `windows-arm64` build & parameterized NSIS installer matrix (`APP_ARCH`, `APP_EXE_PATH`, `OUT_FILE`) in `.github/workflows/release.yml` and `build/windows/installer/dev0.nsi`, added `arm64` blocks to `packaging/scoop/dev0.json.tmpl` and `packaging/winget/dev0hq.dev0.installer.yaml`, and added `publish-winget` guarded by `WINGET_TOKEN` with Microsoft Authenticode signature verification of `wingetcreate.exe`.
+- **Opt-in service preset gallery & release resolvers:** added `ServicePresets()` and atomic `InstallServicePreset()` in `internal/config/presets.go` (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`) while keeping `BuiltInServices()` at 6 defaults, added checksum-verified HTTPS resolvers for `caddy`, `meilisearch`, `composer`, and `node` in `internal/downloader/releases.go`, exposed `ListServicePresets` / `InstallServicePreset` on `ServicesAPI`, and added the **Add Preset** dialog in Services.
+- **Node/NVM, Composer PHAR & PHP extension DLL manager:** added `internal/nodemgr/` (`ScanVersions`, `ReadSiteNodeVersion`, `DetectComposer`, mandatory SHA-256 HTTPS `InstallComposer`), added `internal/phpmgr/dlls.go` (`InspectABI`, `ListExtensionDLLs`, strict zip-slip/overflow-safe/ABI-checked `InstallExtensionDLL`), persisted `siteNodeVersions` in `config.Config`, exposed 8 new `ServicesAPI` RPCs, regenerated Wails bindings, mirrored types in `frontend/src/lib/types.ts`, and added the **Runtimes & Extensions** modal (`RuntimesModal.svelte`, `NodeRuntimesPanel.svelte`, `PhpExtensionsPanel.svelte`) with independent Node/PHP loading and error states.
+
+### Security
+
+- Verified Microsoft Authenticode signature (`Valid`, `O=Microsoft Corporation`) on downloaded `wingetcreate.exe` before invoking it with `WINGET_TOKEN` in `.github/workflows/release.yml`.
+- Guarded `totalUncompressed` against `uint64` wraparound before adding `f.UncompressedSize64` when scanning PHP extension zip archives (`internal/phpmgr/dlls.go`).
+- Kept `internal/app/updater.go` strictly fail-closed on non-empty/malformed `UpdaterPublicKeyBase64` with zero fallback to the unsigned GitHub provider.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added

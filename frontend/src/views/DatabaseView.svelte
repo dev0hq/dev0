@@ -4,25 +4,30 @@
   import Icon from '../components/Icon.svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
+  import ERDiagramView from './database/ERDiagram.svelte';
+  import QueryPlanView from './database/QueryPlanView.svelte';
   import SchemaErBackupsSection from './database/SchemaErBackupsSection.svelte';
   import { coreApi } from '../lib/coreApi';
   import {
     UiButton,
+    UiCodeEditor,
     UiDialog,
     UiDropdownMenu,
     UiEmptyState,
+    UiSelect,
     UiSplitPane,
     UiStatusDot,
     UiTabs,
     UiToolbar,
     UiTooltip,
     type UiMenuItem,
+    type UiSelectItem,
     type UiTabItem,
   } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { shouldHandleWindowEvent } from '../lib/window';
-  import { databaseApi } from '../modules/database/api';
+  import { databaseApi, type ExportProgress, type QueryPlan, type QueryResultSet } from '../modules/database/api';
   import { sshApi } from '../modules/ssh/api';
   import type { QueryHistoryEntry } from '../../bindings/github.com/dev0hq/dev0/internal/store/models';
   import type {
@@ -126,8 +131,19 @@
   let importingSQL = $state(false);
   let activeTable = $state('');
   let tableCols = $state.raw<ColumnInfo[]>([]);
-  let bottomTab = $state<'data' | 'schema' | 'diff' | 'backups'>('data');
+  let bottomTab = $state<'data' | 'schema' | 'plan' | 'er' | 'diff' | 'backups'>('data');
   let erDiagram = $state.raw<ERDiagram | null>(null);
+  let activeResultSetIdx = $state(0);
+  let queryPlan = $state.raw<QueryPlan | null>(null);
+  let explaining = $state(false);
+  let planErr = $state('');
+  let streamExportOpen = $state(false);
+  let streamExportFormat = $state<'csv' | 'json' | 'sql'>('csv');
+  let streamExportDir = $state('');
+  let streamExportName = $state('');
+  let streamExporting = $state(false);
+  let streamExportErr = $state('');
+  let streamExportProgress = $state.raw<ExportProgress | null>(null);
   let editCell = $state<{ pkCol: string; pkVal: unknown; col: string; val: string; isNull: boolean } | null>(null);
   let inspectCell = $state<{ col: string; raw: string; formatted: string; isJSON: boolean; isNull: boolean } | null>(
     null,
@@ -141,7 +157,7 @@
   let historyLoading = $state(false);
   let historyItems = $state.raw<QueryHistoryEntry[]>([]);
   let historyErr = $state('');
-  let sqlInputEl: HTMLTextAreaElement | undefined = $state();
+  let sqlEditorRef: UiCodeEditor | undefined = $state();
 
   let lastGridMode = $state<'table' | 'query' | null>(null);
   let lastGridTable = $state('');
@@ -153,6 +169,7 @@
   let tablesSeq = 0;
   let describeSeq = 0;
   let erSeq = 0;
+  let planSeq = 0;
   let diffSeq = 0;
   let historySeq = 0;
 
@@ -162,8 +179,30 @@
   const sqlConns = $derived(connections.filter((c) => c.engine !== 'redis'));
   const diffTargetConns = $derived(sqlConns.filter((c) => c.id !== selectedId));
   const active = $derived(sqlConns.find((c) => c.id === selectedId) ?? null);
+  const resultSets = $derived.by<QueryResultSet[]>(() => {
+    if (!result) return [];
+    const multi = (result as QueryResult & { resultSets?: QueryResultSet[] }).resultSets;
+    if (Array.isArray(multi) && multi.length > 0) return multi;
+    return [
+      {
+        columns: result.columns,
+        rows: result.rows,
+        rowCount: result.rowCount,
+        truncated: result.truncated,
+        warning: result.warning,
+      },
+    ];
+  });
+  const activeResultSet = $derived<QueryResultSet | null>(resultSets[activeResultSetIdx] ?? resultSets[0] ?? null);
+  const resultSetTabs = $derived<UiTabItem[]>(
+    resultSets.map((set, idx) => ({
+      id: String(idx),
+      label: `Result ${idx + 1}`,
+      count: set.rowCount,
+    })),
+  );
   const pkCol = $derived(tableCols.find((c) => c.primaryKey)?.name ?? '');
-  const pkIdx = $derived(pkCol && result ? result.columns.indexOf(pkCol) : -1);
+  const pkIdx = $derived(pkCol && activeResultSet ? activeResultSet.columns.indexOf(pkCol) : -1);
   const canEditRows = $derived(Boolean(activeTable && pkCol && pkIdx >= 0 && active && !active.readOnly));
   const filteredTables = $derived.by(() => {
     const q = tableFilter.trim().toLowerCase();
@@ -171,19 +210,19 @@
     return tables.filter((t) => t.toLowerCase().includes(q));
   });
   const hasMoreRows = $derived.by(() => {
-    if (!result) return false;
-    const truncated = Boolean((result as QueryResult & { truncated?: boolean }).truncated);
-    return truncated || result.rows.length >= gridLimit;
+    if (!activeResultSet) return false;
+    const truncated = Boolean(activeResultSet.truncated);
+    return truncated || activeResultSet.rows.length >= gridLimit;
   });
   const showingRange = $derived.by(() => {
-    if (!result) return '';
-    if (result.columns.length === 0 && result.affectedRows >= 0) {
+    if (!result || !activeResultSet) return '';
+    if (activeResultSet.columns.length === 0 && result.affectedRows >= 0) {
       return `${result.affectedRows} affected`;
     }
-    if (result.rows.length === 0) {
+    if (activeResultSet.rows.length === 0) {
       return gridOffset > 0 ? `Showing 0 (offset ${gridOffset})` : 'Showing 0 rows';
     }
-    return `Showing ${gridOffset + 1}–${gridOffset + result.rows.length}`;
+    return `Showing ${gridOffset + 1}–${gridOffset + activeResultSet.rows.length}`;
   });
   interface CellPreview {
     isNull: boolean;
@@ -193,8 +232,8 @@
   }
 
   const previewRows = $derived.by<CellPreview[][]>(() => {
-    if (!result) return [];
-    return result.rows.map((row) =>
+    if (!activeResultSet) return [];
+    return activeResultSet.rows.map((row) =>
       row.map((cell) => {
         if (cell === null) return { isNull: true, text: 'NULL', isTrunc: false, length: 4 };
         const rawStr = String(cell);
@@ -214,9 +253,17 @@
     active?.env === 'production' ? 'err' : active?.env === 'staging' ? 'warn' : 'ok',
   );
 
+  const exportFormatItems: UiSelectItem[] = [
+    { value: 'csv', label: 'CSV (RFC 4180)' },
+    { value: 'json', label: 'JSON array' },
+    { value: 'sql', label: 'SQL INSERTs' },
+  ];
+
   const bottomTabItems = $derived<UiTabItem[]>([
-    { id: 'data', label: 'Data', icon: 'table', count: result ? result.rowCount : undefined },
+    { id: 'data', label: 'Data', icon: 'table', count: activeResultSet ? activeResultSet.rowCount : undefined },
     { id: 'schema', label: 'Schema', icon: 'layers', count: tableCols.length || undefined },
+    { id: 'plan', label: 'Plan', icon: 'zap', count: queryPlan ? queryPlan.nodes.length : undefined },
+    { id: 'er', label: 'ER', icon: 'git-branch', count: erDiagram ? erDiagram.tables.length : undefined },
     { id: 'diff', label: 'Diff / ER', icon: 'git-branch' },
     { id: 'backups', label: 'Backups', icon: 'archive', count: backups.length || undefined },
   ]);
@@ -272,6 +319,15 @@
         onSelect: () => void exportAs('json'),
       },
     ];
+    if (coreApi.isDesktop()) {
+      items.push({
+        id: 'stream-export',
+        label: 'Stream export to file…',
+        icon: 'save',
+        disabled: !active || !(sql.trim() || lastGridQuery || activeTable),
+        onSelect: () => openStreamExportDialog(),
+      });
+    }
     if (exported) {
       items.push({ kind: 'separator', id: 'sep-exp' });
       if (coreApi.isDesktop()) {
@@ -435,6 +491,9 @@
     tables = [];
     tableFilter = '';
     result = null;
+    activeResultSetIdx = 0;
+    queryPlan = null;
+    planErr = '';
     exported = '';
     erDiagram = null;
     diffResult = null;
@@ -455,6 +514,7 @@
     querySeq++;
     describeSeq++;
     erSeq++;
+    planSeq++;
     diffSeq++;
     historySeq++;
     cancelInFlightQuery();
@@ -616,7 +676,7 @@
   function restoreHistoryItem(stmt: string) {
     sql = stmt;
     historyOpen = false;
-    queueMicrotask(() => sqlInputEl?.focus());
+    queueMicrotask(() => sqlEditorRef?.focus());
   }
 
   async function loadER() {
@@ -652,6 +712,7 @@
       const next = await databaseApi.previewDBTable(connId, tbl, TABLE_PAGE_SIZE, offset);
       if (qSeq !== querySeq || active?.id !== connId) return;
       result = next;
+      activeResultSetIdx = 0;
     } catch (err) {
       if (qSeq !== querySeq || active?.id !== connId) return;
       errorMsg = String(err);
@@ -781,9 +842,9 @@
   }
 
   function copyRowJSON(row: unknown[]) {
-    if (!result) return;
+    if (!activeResultSet) return;
     const obj: Record<string, unknown> = {};
-    result.columns.forEach((col, idx) => {
+    activeResultSet.columns.forEach((col, idx) => {
       obj[col] = row[idx];
     });
     void safeCopy(JSON.stringify(obj, null, 2), 'Row copied as JSON');
@@ -836,12 +897,116 @@
       const next = await databaseApi.runDBQuery(qid, connId, sqlText, QUERY_PAGE_SIZE, offset);
       if (seq !== querySeq) return;
       result = next;
+      activeResultSetIdx = 0;
       if (historyOpen) void loadHistory();
     } catch (err) {
       if (seq !== querySeq) return;
       errorMsg = String(err);
     } finally {
       if (seq === querySeq) runningId = '';
+    }
+  }
+
+  async function explainQuery() {
+    const sqlText = sql.trim();
+    if (!active || !sqlText) return;
+    const connId = active.id;
+    const seq = ++planSeq;
+    explaining = true;
+    planErr = '';
+    bottomTab = 'plan';
+    try {
+      const next = await databaseApi.explainDBQuery(connId, sqlText);
+      if (seq !== planSeq || active?.id !== connId) return;
+      queryPlan = next;
+    } catch (err) {
+      if (seq !== planSeq || active?.id !== connId) return;
+      planErr = String(err);
+      queryPlan = null;
+    } finally {
+      if (seq === planSeq) explaining = false;
+    }
+  }
+
+  function resolveExportQuery(): string {
+    if (sql.trim()) return sql.trim();
+    if (lastGridMode === 'query' && lastGridQuery.trim()) return lastGridQuery.trim();
+    if (activeTable && active) {
+      const q = active.engine === 'mysql' ? `\`${activeTable}\`` : `"${activeTable}"`;
+      return `SELECT * FROM ${q}`;
+    }
+    return '';
+  }
+
+  function openStreamExportDialog() {
+    streamExportErr = '';
+    streamExportProgress = null;
+    const base = activeTable || 'query';
+    streamExportName = `${base}.${streamExportFormat}`;
+    streamExportOpen = true;
+  }
+
+  function updateStreamExportFormat(fmt: 'csv' | 'json' | 'sql') {
+    streamExportFormat = fmt;
+    const stem = streamExportName.replace(/\.(csv|json|sql)$/i, '') || activeTable || 'query';
+    streamExportName = `${stem}.${fmt}`;
+  }
+
+  async function pickStreamExportDir() {
+    try {
+      const dir = await coreApi.pickDirectory('Choose export folder', streamExportDir);
+      if (dir) streamExportDir = dir;
+    } catch (err) {
+      streamExportErr = String(err);
+    }
+  }
+
+  function joinExportPath(dir: string, fileName: string): string {
+    const d = dir.trim().replace(/[\\/]+$/, '');
+    const sep = d.includes('\\') ? '\\' : '/';
+    return `${d}${sep}${fileName.trim()}`;
+  }
+
+  async function submitStreamExport() {
+    if (!active || streamExporting) return;
+    const query = resolveExportQuery();
+    if (!query) {
+      streamExportErr = 'Enter a SELECT query or select a table to export.';
+      return;
+    }
+    if (!streamExportDir.trim()) {
+      streamExportErr = 'Choose an export folder.';
+      return;
+    }
+    const name = streamExportName.trim();
+    if (!name || /[\\/]|\.\./.test(name)) {
+      streamExportErr = 'Enter a valid file name without path separators.';
+      return;
+    }
+    streamExporting = true;
+    streamExportErr = '';
+    streamExportProgress = null;
+    try {
+      const outPath = joinExportPath(streamExportDir, name);
+      const res = await databaseApi.exportQueryToFile(active.id, query, streamExportFormat, outPath);
+      onLog(
+        'db',
+        'ok',
+        `Streamed ${res.rows.toLocaleString()} rows (${formatBytes(res.bytes)}) to ${res.outPath} in ${res.durationMs} ms`,
+      );
+      streamExportOpen = false;
+    } catch (err) {
+      streamExportErr = String(err);
+    } finally {
+      streamExporting = false;
+    }
+  }
+
+  function handleBottomTabChange(next: string) {
+    const tab = next as 'data' | 'schema' | 'plan' | 'er' | 'diff' | 'backups';
+    bottomTab = tab;
+    if (tab === 'er' && active && !erDiagram && !loadingER) {
+      void loadER();
     }
   }
 
@@ -1085,6 +1250,7 @@
     if (
       e.key === 'Escape' &&
       !insertOpen &&
+      !streamExportOpen &&
       !deleteConnTarget &&
       !deleteRowTarget &&
       !restoreTarget &&
@@ -1102,6 +1268,7 @@
   });
 
   let offFileDrop: (() => void) | null = null;
+  let offExportProgress: (() => void) | null = null;
   onMount(() => {
     void refresh(false);
     if (coreApi.isDesktop()) {
@@ -1118,11 +1285,19 @@
         }
         pendingSQLImport = { kind: 'path', filePath: sqlFile.path, fileName: sqlFile.name };
       });
+      offExportProgress = Events.On('db:export-progress', (event) => {
+        const p = event.data as ExportProgress | undefined;
+        if (p && typeof p.rows === 'number') {
+          streamExportProgress = p;
+        }
+      });
     }
   });
   onDestroy(() => {
     offFileDrop?.();
     offFileDrop = null;
+    offExportProgress?.();
+    offExportProgress = null;
     cancelInFlightQuery();
   });
 </script>
@@ -1158,6 +1333,16 @@
         ariaLabel="Query history"
         onclick={toggleHistory}
       />
+      <UiButton
+        size="sm"
+        icon="zap"
+        disabled={!active || !sql.trim() || explaining}
+        loading={explaining}
+        title="Explain query plan (safe read-only, no ANALYZE)"
+        onclick={explainQuery}
+      >
+        Explain
+      </UiButton>
       {#if runningId}
         <UiButton size="sm" icon="stop" onclick={cancelInFlightQuery}>Cancel</UiButton>
       {:else}
@@ -1355,18 +1540,16 @@
                     />
                   </div>
                 </div>
-                <textarea
-                  bind:this={sqlInputEl}
-                  class="sql-editor"
-                  aria-label="SQL query editor"
+                <UiCodeEditor
+                  bind:this={sqlEditorRef}
+                  ariaLabel="SQL query editor"
+                  lang="sql"
                   placeholder="Select a table on the left or write SQL (Ctrl+Enter to run)"
                   bind:value={sql}
-                  onkeydown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && active && sql.trim() && !runningId) {
-                      e.preventDefault();
-                      void runQuery(0);
-                    }
-                  }}></textarea>
+                  onRun={() => {
+                    if (active && sql.trim() && !runningId) void runQuery(0);
+                  }}
+                />
                 {#if errorMsg}
                   <div class="inline-banner err db-err" role="alert">
                     <span class="err-text">{errorMsg}</span>
@@ -1391,7 +1574,7 @@
                     ariaLabel="Database result tabs"
                     items={bottomTabItems}
                     value={bottomTab}
-                    onValueChange={(v) => (bottomTab = v as 'data' | 'schema' | 'diff' | 'backups')}
+                    onValueChange={handleBottomTabChange}
                   />
                   {#if bottomTab === 'data' && result}
                     <div class="row-gap-sm tab-bar-actions">
@@ -1468,6 +1651,21 @@
                         </table>
                       {/if}
                     </div>
+                  {:else if bottomTab === 'plan'}
+                    <QueryPlanView
+                      plan={queryPlan}
+                      loading={explaining}
+                      error={planErr}
+                      onRunExplain={active && sql.trim() ? () => void explainQuery() : undefined}
+                    />
+                  {:else if bottomTab === 'er'}
+                    <ERDiagramView
+                      diagram={erDiagram}
+                      loading={loadingER}
+                      onRefresh={active ? () => void loadER() : undefined}
+                      onSelectTable={(tbl) => void selectTable(tbl)}
+                      onCopyMermaid={(mermaid) => void safeCopy(mermaid, 'Copied Mermaid ER diagram')}
+                    />
                   {:else if bottomTab === 'diff'}
                     <SchemaErBackupsSection
                       mode="diff"
@@ -1542,72 +1740,96 @@
                       {/snippet}
                     </UiEmptyState>
                   {:else}
-                    <div class="grid-scroll">
-                      <table class="data-grid">
-                        <thead>
-                          <tr>
-                            {#each result.columns as col, cIdx (cIdx)}<th class="mono">{col}</th>{/each}
-                            <th class="col-actions-head" aria-label="Row actions"></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {#each result.rows as row, rIdx (rIdx)}
-                            {@const previewRow = previewRows[rIdx]}
+                    {#if resultSets.length > 1}
+                      <div class="result-sets-bar">
+                        <UiTabs
+                          variant="segmented"
+                          size="sm"
+                          ariaLabel="Query result sets"
+                          items={resultSetTabs}
+                          value={String(activeResultSetIdx)}
+                          onValueChange={(v) => {
+                            activeResultSetIdx = Number(v) || 0;
+                            inspectCell = null;
+                            editCell = null;
+                          }}
+                        />
+                        <span class="mono muted pane-metrics">{resultSets.length} result sets</span>
+                      </div>
+                    {/if}
+                    {#if activeResultSet?.warning || (resultSets.length === 1 && result.warning)}
+                      <div class="inline-banner warn">
+                        <span>{activeResultSet?.warning || result.warning}</span>
+                      </div>
+                    {/if}
+                    {#if activeResultSet}
+                      <div class="grid-scroll">
+                        <table class="data-grid">
+                          <thead>
                             <tr>
-                              {#each row as cell, cIdx (cIdx)}
-                                {@const colName = result.columns[cIdx]}
-                                {@const preview = previewRow[cIdx]}
-                                {@const cellEditable = canEditRows && colName !== pkCol}
-                                <td
-                                  class="mono cell-td"
-                                  class:editable={cellEditable}
-                                  title={preview.isNull
-                                    ? 'SQL NULL'
-                                    : preview.isTrunc
-                                      ? `${cellEditable ? 'Double-click to edit · ' : ''}Click to inspect (${preview.length} chars)`
-                                      : cellEditable
-                                        ? 'Click to inspect · Double-click to edit'
-                                        : 'Click to inspect'}
-                                  onclick={() => openCellInspector(colName, cell)}
-                                  ondblclick={() => {
-                                    if (cellEditable) openCellEditor(row[pkIdx], colName, cell);
-                                  }}
-                                >
-                                  {#if preview.isNull}
-                                    <span class="null-badge">NULL</span>
-                                  {:else}
-                                    {preview.text}
-                                  {/if}
-                                </td>
-                              {/each}
-                              <td class="col-actions-cell">
-                                <div class="row-hover-actions">
-                                  <UiButton
-                                    variant="icon"
-                                    size="sm"
-                                    icon="copy"
-                                    title="Copy row as JSON"
-                                    ariaLabel="Copy row as JSON"
-                                    onclick={() => copyRowJSON(row)}
-                                  />
-                                  {#if canEditRows}
+                              {#each activeResultSet.columns as col, cIdx (cIdx)}<th class="mono">{col}</th>{/each}
+                              <th class="col-actions-head" aria-label="Row actions"></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {#each activeResultSet.rows as row, rIdx (rIdx)}
+                              {@const previewRow = previewRows[rIdx]}
+                              <tr>
+                                {#each row as cell, cIdx (cIdx)}
+                                  {@const colName = activeResultSet.columns[cIdx]}
+                                  {@const preview = previewRow[cIdx]}
+                                  {@const cellEditable = canEditRows && colName !== pkCol}
+                                  <td
+                                    class="mono cell-td"
+                                    class:editable={cellEditable}
+                                    title={preview.isNull
+                                      ? 'SQL NULL'
+                                      : preview.isTrunc
+                                        ? `${cellEditable ? 'Double-click to edit · ' : ''}Click to inspect (${preview.length} chars)`
+                                        : cellEditable
+                                          ? 'Click to inspect · Double-click to edit'
+                                          : 'Click to inspect'}
+                                    onclick={() => openCellInspector(colName, cell)}
+                                    ondblclick={() => {
+                                      if (cellEditable) openCellEditor(row[pkIdx], colName, cell);
+                                    }}
+                                  >
+                                    {#if preview.isNull}
+                                      <span class="null-badge">NULL</span>
+                                    {:else}
+                                      {preview.text}
+                                    {/if}
+                                  </td>
+                                {/each}
+                                <td class="col-actions-cell">
+                                  <div class="row-hover-actions">
                                     <UiButton
                                       variant="icon"
                                       size="sm"
-                                      icon="trash"
-                                      className="danger"
-                                      title="Delete row"
-                                      ariaLabel="Delete row"
-                                      onclick={() => requestDeleteRow(row[pkIdx])}
+                                      icon="copy"
+                                      title="Copy row as JSON"
+                                      ariaLabel="Copy row as JSON"
+                                      onclick={() => copyRowJSON(row)}
                                     />
-                                  {/if}
-                                </div>
-                              </td>
-                            </tr>
-                          {/each}
-                        </tbody>
-                      </table>
-                    </div>
+                                    {#if canEditRows}
+                                      <UiButton
+                                        variant="icon"
+                                        size="sm"
+                                        icon="trash"
+                                        className="danger"
+                                        title="Delete row"
+                                        ariaLabel="Delete row"
+                                        onclick={() => requestDeleteRow(row[pkIdx])}
+                                      />
+                                    {/if}
+                                  </div>
+                                </td>
+                              </tr>
+                            {/each}
+                          </tbody>
+                        </table>
+                      </div>
+                    {/if}
 
                     {#if inspectCell}
                       <div class="inspector-bar" role="group" aria-label={`Inspect column ${inspectCell.col}`}>
@@ -1802,6 +2024,71 @@
       <UiButton disabled={inserting} onclick={() => (insertOpen = false)}>Cancel</UiButton>
       <UiButton variant="primary" type="submit" disabled={inserting} loading={inserting}>
         {inserting ? 'Inserting…' : 'Insert row'}
+      </UiButton>
+    </div>
+  </form>
+</UiDialog>
+
+<UiDialog
+  open={streamExportOpen}
+  onClose={() => {
+    if (!streamExporting) streamExportOpen = false;
+  }}
+  title="Stream export query to file"
+  level="modal"
+  width="520px"
+  dismissible={!streamExporting}
+>
+  <form
+    class="stack"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void submitStreamExport();
+    }}
+  >
+    <div class="form-field">
+      <span class="form-label">Format</span>
+      <UiSelect
+        ariaLabel="Export format"
+        items={exportFormatItems}
+        value={streamExportFormat}
+        onValueChange={(v) => updateStreamExportFormat((v as 'csv' | 'json' | 'sql') || 'csv')}
+      />
+    </div>
+    <div class="form-field">
+      <label class="form-label" for="stream-export-dir">Destination folder</label>
+      <div class="row-gap-sm">
+        <input
+          id="stream-export-dir"
+          class="ui-input mono flex-1"
+          disabled={streamExporting}
+          placeholder="Select folder…"
+          bind:value={streamExportDir}
+        />
+        <UiButton size="sm" disabled={streamExporting} onclick={pickStreamExportDir}>Browse…</UiButton>
+      </div>
+    </div>
+    <div class="form-field">
+      <label class="form-label" for="stream-export-name">File name</label>
+      <input
+        id="stream-export-name"
+        class="ui-input mono"
+        disabled={streamExporting}
+        placeholder={`query.${streamExportFormat}`}
+        bind:value={streamExportName}
+      />
+    </div>
+    {#if streamExportProgress}
+      <div class="export-progress mono muted">
+        {streamExportProgress.rows.toLocaleString()} rows · {formatBytes(streamExportProgress.bytes)}
+        {streamExportProgress.done ? ' · Done' : ''}
+      </div>
+    {/if}
+    {#if streamExportErr}<div class="field-error" role="alert">{streamExportErr}</div>{/if}
+    <div class="form-actions">
+      <UiButton disabled={streamExporting} onclick={() => (streamExportOpen = false)}>Cancel</UiButton>
+      <UiButton variant="primary" type="submit" disabled={streamExporting} loading={streamExporting}>
+        {streamExporting ? 'Exporting…' : 'Export'}
       </UiButton>
     </div>
   </form>
@@ -2007,23 +2294,6 @@
     font-size: 0.7857rem;
     white-space: nowrap;
   }
-  .sql-editor {
-    flex: 1;
-    min-height: 0;
-    width: 100%;
-    padding: 10px 14px;
-    border: none;
-    background: var(--bg-deep);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-    line-height: 1.5;
-    margin: 0;
-    resize: none;
-  }
-  .sql-editor:focus-visible {
-    outline: none;
-  }
   .db-err {
     border-top: 1px solid var(--red-border);
     border-bottom: none;
@@ -2050,6 +2320,23 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  .result-sets-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    background: var(--bg-ctx);
+    border-bottom: 1px solid var(--border);
+    flex: none;
+  }
+  .export-progress {
+    font-size: 0.7857rem;
+    padding: 6px 10px;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
   }
   .grid-skel-wrap {
     padding: 12px 14px;

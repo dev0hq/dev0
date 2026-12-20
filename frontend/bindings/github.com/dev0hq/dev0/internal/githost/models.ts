@@ -120,3 +120,44 @@ export class PullRequest {
         return new PullRequest($$parsedSource as Partial<PullRequest>);
     }
 }
+
+/**
+ * ReviewCapabilities describes interactive review actions supported by a Git account's provider.
+ */
+export class ReviewCapabilities {
+    "canApprove": boolean;
+    "canRequestChanges": boolean;
+    "canComment": boolean;
+    "canMerge": boolean;
+    "canViewCILogs": boolean;
+    "notes"?: string;
+
+    /** Creates a new ReviewCapabilities instance. */
+    constructor($$source: Partial<ReviewCapabilities> = {}) {
+        if (!("canApprove" in $$source)) {
+            this["canApprove"] = false;
+        }
+        if (!("canRequestChanges" in $$source)) {
+            this["canRequestChanges"] = false;
+        }
+        if (!("canComment" in $$source)) {
+            this["canComment"] = false;
+        }
+        if (!("canMerge" in $$source)) {
+            this["canMerge"] = false;
+        }
+        if (!("canViewCILogs" in $$source)) {
+            this["canViewCILogs"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ReviewCapabilities instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ReviewCapabilities {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ReviewCapabilities($$parsedSource as Partial<ReviewCapabilities>);
+    }
+}

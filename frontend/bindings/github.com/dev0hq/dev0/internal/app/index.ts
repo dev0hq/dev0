@@ -39,6 +39,7 @@ export {
     PullRequestBatch,
     QueryBookmark,
     SavedTunnel,
+    ShareTunnelRequest,
     UpdateStatus,
     WebhookSnapshot
 } from "./models.js";

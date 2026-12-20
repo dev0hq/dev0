@@ -145,7 +145,78 @@ export class SlowLogEntry {
     }
 }
 
+/**
+ * StreamEntry represents one entry inside a Redis stream.
+ */
+export class StreamEntry {
+    "id": string;
+    "values": { [_ in string]?: string };
+
+    /** Creates a new StreamEntry instance. */
+    constructor($$source: Partial<StreamEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("values" in $$source)) {
+            this["values"] = {};
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamEntry {
+        const $$createField1_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("values" in $$parsedSource) {
+            $$parsedSource["values"] = $$createField1_0($$parsedSource["values"]);
+        }
+        return new StreamEntry($$parsedSource as Partial<StreamEntry>);
+    }
+}
+
+/**
+ * StreamRangeResult holds stream length metadata plus the requested XRANGE slice.
+ */
+export class StreamRangeResult {
+    "key": string;
+    "length": number;
+    "entries": StreamEntry[];
+
+    /** Creates a new StreamRangeResult instance. */
+    constructor($$source: Partial<StreamRangeResult> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("length" in $$source)) {
+            this["length"] = 0;
+        }
+        if (!("entries" in $$source)) {
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamRangeResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamRangeResult {
+        const $$createField2_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
+        }
+        return new StreamRangeResult($$parsedSource as Partial<StreamRangeResult>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = KeyInfo.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = $Create.Map($Create.Any, $Create.Any);
+const $$createType4 = StreamEntry.createFrom;
+const $$createType5 = $Create.Array($$createType4);

@@ -81,31 +81,50 @@ export function DumpDatabaseNow(connID: string): $CancellablePromise<db$0.Backup
     });
 }
 
+/**
+ * ExplainDBQuery runs a safe read-only EXPLAIN against connID and returns a structured QueryPlan.
+ */
+export function ExplainDBQuery(connID: string, sqlText: string): $CancellablePromise<db$0.QueryPlan> {
+    return $Call.ByID(1720585437, connID, sqlText).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
 export function ExportQuery(res: db$0.QueryResult, format: string): $CancellablePromise<string> {
     return $Call.ByID(3710061188, res, format);
 }
 
+/**
+ * ExportQueryToFile streams a read-only query result directly to outPath in csv, json, or sql format.
+ * It guards against traversal/symlinks/UNC/relative paths, tracks a critical operation, and emits db:export-progress.
+ */
+export function ExportQueryToFile(connID: string, query: string, format: string, outPath: string): $CancellablePromise<db$0.ExportResult> {
+    return $Call.ByID(2549919947, connID, query, format, outPath).then(($result: any) => {
+        return $$createType5($result);
+    });
+}
+
 export function GetDBERDiagram(connID: string): $CancellablePromise<db$0.ERDiagram> {
     return $Call.ByID(2045417968, connID).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
 export function GetDBTableDetails(connID: string, table: string): $CancellablePromise<db$0.TableDetails> {
     return $Call.ByID(4244051950, connID, table).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
 export function ImportSQLDump(connID: string, filePath: string): $CancellablePromise<db$0.ImportResult> {
     return $Call.ByID(1019022499, connID, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
 export function ImportSQLText(connID: string, fileName: string, sqlText: string): $CancellablePromise<db$0.ImportResult> {
     return $Call.ByID(1401614426, connID, fileName, sqlText).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
@@ -115,37 +134,37 @@ export function InsertDBRow(connID: string, table: string, values: { [_ in strin
 
 export function ListDBBackups(): $CancellablePromise<db$0.BackupInfo[]> {
     return $Call.ByID(881034731).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType9($result);
     });
 }
 
 export function ListDBConnections(): $CancellablePromise<store$0.DBConnection[]> {
     return $Call.ByID(1091723237).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
 export function ListDBTables(id: string): $CancellablePromise<string[]> {
     return $Call.ByID(1989036081, id).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function ListQueryBookmarks(connID: string): $CancellablePromise<$models.QueryBookmark[]> {
     return $Call.ByID(1264364115, connID).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
 export function ListQueryHistory(connID: string): $CancellablePromise<store$0.QueryHistoryEntry[]> {
     return $Call.ByID(1296469474, connID).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType16($result);
     });
 }
 
 export function PreviewDBTable(connID: string, table: string, limit: number, offset: number): $CancellablePromise<db$0.QueryResult> {
     return $Call.ByID(1539901176, connID, table, limit, offset).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType17($result);
     });
 }
 
@@ -158,7 +177,7 @@ export function PruneBackupsNow(): $CancellablePromise<number> {
 
 export function RegisteredDBEngines(): $CancellablePromise<string[]> {
     return $Call.ByID(2389838139).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -168,31 +187,31 @@ export function RestoreDB(connID: string, backupPath: string): $CancellablePromi
 
 export function RestoreSQLDump(connID: string, backupPath: string): $CancellablePromise<db$0.ImportResult> {
     return $Call.ByID(2235657490, connID, backupPath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
 export function RunDBQuery(queryID: string, connID: string, sqlText: string, limit: number, offset: number): $CancellablePromise<db$0.QueryResult> {
     return $Call.ByID(3147793667, queryID, connID, sqlText, limit, offset).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType17($result);
     });
 }
 
 export function SaveDBConnection(c: store$0.DBConnection, password: string): $CancellablePromise<store$0.DBConnection> {
     return $Call.ByID(1997912741, c, password).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType10($result);
     });
 }
 
 export function SaveQueryBookmark(b: $models.QueryBookmark): $CancellablePromise<$models.QueryBookmark> {
     return $Call.ByID(1719980617, b).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
 export function SearchQueryHistory(connID: string, search: string, limit: number): $CancellablePromise<store$0.QueryHistoryEntry[]> {
     return $Call.ByID(3224235742, connID, search, limit).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType16($result);
     });
 }
 
@@ -219,15 +238,17 @@ const $$createType0 = db$0.ColumnInfo.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = db$0.SchemaDiff.createFrom;
 const $$createType3 = db$0.BackupInfo.createFrom;
-const $$createType4 = db$0.ERDiagram.createFrom;
-const $$createType5 = db$0.TableDetails.createFrom;
-const $$createType6 = db$0.ImportResult.createFrom;
-const $$createType7 = $Create.Array($$createType3);
-const $$createType8 = store$0.DBConnection.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $Create.Array($Create.Any);
-const $$createType11 = $models.QueryBookmark.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = store$0.QueryHistoryEntry.createFrom;
+const $$createType4 = db$0.QueryPlan.createFrom;
+const $$createType5 = db$0.ExportResult.createFrom;
+const $$createType6 = db$0.ERDiagram.createFrom;
+const $$createType7 = db$0.TableDetails.createFrom;
+const $$createType8 = db$0.ImportResult.createFrom;
+const $$createType9 = $Create.Array($$createType3);
+const $$createType10 = store$0.DBConnection.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = $Create.Array($Create.Any);
+const $$createType13 = $models.QueryBookmark.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = db$0.QueryResult.createFrom;
+const $$createType15 = store$0.QueryHistoryEntry.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = db$0.QueryResult.createFrom;

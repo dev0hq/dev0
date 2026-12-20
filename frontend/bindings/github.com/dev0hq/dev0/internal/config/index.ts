@@ -7,6 +7,7 @@ export {
     EditorConfig,
     Paths,
     ProjectManifest,
+    ServiceManifest,
     StackProfile,
     ThemeMode,
     WatcherSpec

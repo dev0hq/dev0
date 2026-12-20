@@ -8,7 +8,7 @@ flowchart TD
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, tray, hotkeys, updater, streams)"]
     Mods["Backend Modules (mod_services, mod_sites, mod_logs, mod_ssh, mod_db, mod_redis, mod_http, mod_reviews, mod_terminal, mod_settings)"]
     Core["Core & Foundation (config, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (services, vhosts, gitlocal, db, redisx, ssh, httpclient, githost, share, pty, downloader, phpmgr, mailpit, doctor, ports, editors, importer, logs, scaffold)"]
+    Sub["Subsystems (services, vhosts, gitlocal, db, redisx, ssh, httpclient, githost, share, pty, downloader, nodemgr, phpmgr, mailpit, doctor, ports, editors, importer, logs, scaffold)"]
     FE["frontend/src (App.svelte shell + auto-discovered modules/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC) + HandleStream"]
 
@@ -36,7 +36,14 @@ flowchart TD
    - Frontend modules under `frontend/src/modules/<id>/index.ts` are auto-discovered via `import.meta.glob` in `frontend/src/lib/moduleLoader.ts`.
 5. **Streaming & RPC:**
    - Typed RPC uses Wails v3 generated bindings under `frontend/bindings/`.
-   - High-throughput bidirectional/live feeds use `HandleStream`: `pty:local`, `pty:ssh`, and `logs:live` ([`internal/app/streams.go`](../internal/app/streams.go)).
+   - High-throughput bidirectional/live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, and `redis:pubsub` ([`internal/app/streams.go`](../internal/app/streams.go)).
+6. **Runtime, vhost & tunnel subsystems (`v1.3`–`v1.6`):**
+   - `internal/nodemgr/` discovers Node.js installs (`nvm-windows`, `fnm`, `volta`, managed, `PATH`), reads `.nvmrc`/`.node-version`, and installs SHA-256 verified Composer PHARs.
+   - `internal/phpmgr/dlls.go` parses `php -i` ABI metadata (`TS`/`NTS`, arch, compiler) and installs zip-slip/overflow-safe, ABI-checked `php_*.dll` extensions.
+   - `internal/vhosts/` supports site `Aliases` (hosts + leaf TLS SANs), a non-elevated RFC 1035 UDP loopback DNS responder (`127.0.0.1:5353`), and selectable `nginx` / `caddy` / `apache` vhost generators.
+   - `internal/share/` supports `cloudflared`, `ngrok`, `zrok`, and `localtunnel` with auth tokens loaded from `store.SecretStore` and passed strictly via environment variables (never CLI argv).
+   - `internal/githost/` exposes `ReviewWriter` (`Approve`, `RequestChanges`, `PostComment`, `MergePR`, `GetCILogs`) with ETag cache eviction across `github`, `gitlab`, `bitbucket`, `gitea`, `forgejo`, and `azuredevops`.
+   - `internal/app/updater.go` uses Wails v3 `endpoint.Provider` + `ed25519ph` `manifest.json` verification when signed (`scripts/sign-update`), failing closed on invalid keys.
 6. **Build modes:**
    - Default desktop app (`-tags production -ldflags "-H windowsgui"`).
    - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:18080`, no auth).

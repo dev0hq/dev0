@@ -7,13 +7,20 @@ import type {
   ColumnInfo,
   DBConnection,
   ERDiagram,
+  ExportProgress,
+  ExportResult,
   ImportResult,
+  PlanNode,
   QueryBookmark,
+  QueryPlan,
   QueryResult,
+  QueryResultSet,
   RowEdit,
   SchemaDiff,
   TableDetails,
 } from '../../lib/types';
+
+export type { ExportProgress, ExportResult, PlanNode, QueryPlan, QueryResultSet };
 
 export const databaseApi = {
   listDBConnections: () =>
@@ -151,4 +158,8 @@ export const databaseApi = {
     invoke<ImportResult>('DBAPI', 'RestoreSQLDump', () => wailsDB.RestoreSQLDump(connId, backupPath)),
   dumpDatabaseAdvanced: (connId: string, gzipOut: boolean, tables: string[]) =>
     invoke<BackupInfo>('DBAPI', 'DumpDatabaseAdvanced', () => wailsDB.DumpDatabaseAdvanced(connId, gzipOut, tables)),
+  explainDBQuery: (connId: string, sqlText: string) =>
+    invoke<QueryPlan>('DBAPI', 'ExplainDBQuery', () => wailsDB.ExplainDBQuery(connId, sqlText)),
+  exportQueryToFile: (connId: string, query: string, format: 'csv' | 'json' | 'sql', outPath: string) =>
+    invoke<ExportResult>('DBAPI', 'ExportQueryToFile', () => wailsDB.ExportQueryToFile(connId, query, format, outPath)),
 };
