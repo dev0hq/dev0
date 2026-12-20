@@ -1,6 +1,6 @@
 <script lang="ts">
   import { UiDialog } from './ui';
-  import type { CommandEntry } from '../lib/modules';
+  import type { CommandEntry } from '../lib/moduleTypes';
 
   interface Props {
     open: boolean;
