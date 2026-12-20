@@ -364,6 +364,11 @@ jobs:
           $version = $tag.TrimStart('v')
           $toolPath = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
           Invoke-WebRequest -Uri 'https://aka.ms/wingetcreate/latest' -OutFile $toolPath
+          $sig = Get-AuthenticodeSignature -FilePath $toolPath
+          if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            Remove-Item -Force -ErrorAction SilentlyContinue $toolPath
+            throw "wingetcreate.exe Authenticode verification failed (Status=$($sig.Status), Subject=$($sig.SignerCertificate.Subject))"
+          }
           $amd64Url = "https://github.com/dev0hq/dev0/releases/download/$tag/dev0-$tag-windows-amd64-installer.exe|x64|user"
           $arm64Url = "https://github.com/dev0hq/dev0/releases/download/$tag/dev0-$tag-windows-arm64-installer.exe|arm64|user"
           & $toolPath update dev0hq.dev0 --version $version --urls $amd64Url $arm64Url --submit --token $env:WINGET_TOKEN

@@ -230,7 +230,7 @@
     padding: 2px 6px;
     border: 1px solid var(--border);
     border-radius: var(--radius-xs);
-    background: var(--surface-1);
+    background: var(--surface);
     color: var(--text);
   }
   .abi-dir {
@@ -252,7 +252,7 @@
     gap: 10px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
-    background: var(--surface-1);
+    background: var(--surface);
   }
   .ext-title {
     font-size: 0.8571rem;

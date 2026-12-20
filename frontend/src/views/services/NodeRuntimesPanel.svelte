@@ -178,7 +178,7 @@
     gap: 10px;
     padding: 10px 12px;
     border-bottom: 1px solid var(--border);
-    background: var(--surface-1);
+    background: var(--surface);
   }
   .rt-title {
     font-size: 0.9286rem;

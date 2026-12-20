@@ -450,10 +450,10 @@ func extractSingleExtensionDLLFromZip(zipPath string) (dllName string, data []by
 		if rel == "" || f.FileInfo().IsDir() {
 			continue
 		}
-		totalUncompressed += f.UncompressedSize64
-		if totalUncompressed > maxExtZipTotalSize {
+		if f.UncompressedSize64 > maxExtZipTotalSize || maxExtZipTotalSize-totalUncompressed < f.UncompressedSize64 {
 			return "", nil, "", fmt.Errorf("extension zip exceeds max uncompressed size (%d bytes)", maxExtZipTotalSize)
 		}
+		totalUncompressed += f.UncompressedSize64
 		base := filepath.Base(filepath.FromSlash(rel))
 		if strings.EqualFold(filepath.Ext(base), ".dll") && strings.HasPrefix(strings.ToLower(base), "php_") {
 			if !strictDLLNameRe.MatchString(base) {

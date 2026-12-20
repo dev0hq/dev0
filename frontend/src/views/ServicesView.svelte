@@ -91,9 +91,11 @@
   let rtPHPDir = $state('');
   let phpABI = $state.raw<PHPABI | null>(null);
   let phpDLLs = $state.raw<PHPExtensionDLL[]>([]);
-  let runtimesLoading = $state(false);
+  let nodeRuntimesLoading = $state(false);
+  let phpRuntimesLoading = $state(false);
   let runtimesBusy = $state('');
-  let runtimesError = $state('');
+  let nodeRuntimesError = $state('');
+  let phpRuntimesError = $state('');
   let runtimesNodeSeq = 0;
   let runtimesPHPSeq = 0;
 
@@ -490,8 +492,8 @@
 
   async function refreshNodeRuntimes() {
     const seq = ++runtimesNodeSeq;
-    runtimesLoading = true;
-    runtimesError = '';
+    nodeRuntimesLoading = true;
+    nodeRuntimesError = '';
     try {
       const [nodes, composer] = await Promise.all([servicesApi.listNodeVersions(), servicesApi.getComposerStatus()]);
       if (seq !== runtimesNodeSeq) return;
@@ -499,10 +501,10 @@
       composerStatus = composer;
     } catch (err) {
       if (seq !== runtimesNodeSeq) return;
-      runtimesError = String(err);
+      nodeRuntimesError = String(err);
       onLog('runtimes', 'err', `Failed to inspect Node/Composer: ${String(err)}`);
     } finally {
-      if (seq === runtimesNodeSeq) runtimesLoading = false;
+      if (seq === runtimesNodeSeq) nodeRuntimesLoading = false;
     }
   }
 
@@ -513,11 +515,13 @@
     if (!targetDir) {
       phpABI = null;
       phpDLLs = [];
+      phpRuntimesLoading = false;
+      phpRuntimesError = '';
       return;
     }
     const chosen = phpVersions.find((v) => v.dir === targetDir);
-    runtimesLoading = true;
-    runtimesError = '';
+    phpRuntimesLoading = true;
+    phpRuntimesError = '';
     try {
       const [abi, dlls] = await Promise.all([
         chosen?.phpExe ? servicesApi.inspectPHPABI(chosen.phpExe) : Promise.resolve(null),
@@ -530,17 +534,18 @@
       if (seq !== runtimesPHPSeq) return;
       phpABI = null;
       phpDLLs = [];
-      runtimesError = String(err);
+      phpRuntimesError = String(err);
       onLog('php', 'err', `Failed to inspect PHP extensions: ${String(err)}`);
     } finally {
-      if (seq === runtimesPHPSeq) runtimesLoading = false;
+      if (seq === runtimesPHPSeq) phpRuntimesLoading = false;
     }
   }
 
   function openRuntimesModal(tab: 'node' | 'php' = 'node') {
     runtimesTab = tab;
     showRuntimesModal = true;
-    runtimesError = '';
+    nodeRuntimesError = '';
+    phpRuntimesError = '';
     void refreshNodeRuntimes();
     void refreshPHPRuntimes();
   }
@@ -550,19 +555,22 @@
     runtimesNodeSeq++;
     runtimesPHPSeq++;
     showRuntimesModal = false;
-    runtimesError = '';
+    nodeRuntimesLoading = false;
+    phpRuntimesLoading = false;
+    nodeRuntimesError = '';
+    phpRuntimesError = '';
   }
 
   async function handleInstallComposer(expectedSHA256: string) {
     if (runtimesBusy !== '') return;
     runtimesBusy = 'composer';
-    runtimesError = '';
+    nodeRuntimesError = '';
     try {
       const next = await servicesApi.installComposer(expectedSHA256);
       composerStatus = next;
       onLog('composer', 'ok', next.version ? `Installed Composer v${next.version}` : 'Installed Composer PHAR');
     } catch (err) {
-      runtimesError = String(err);
+      nodeRuntimesError = String(err);
       onLog('composer', 'err', `Composer install failed: ${String(err)}`);
     } finally {
       runtimesBusy = '';
@@ -572,13 +580,13 @@
   async function handleInstallDLL(phpDir: string, sourcePath: string, enableInIni: boolean) {
     if (runtimesBusy !== '') return;
     runtimesBusy = 'dll';
-    runtimesError = '';
+    phpRuntimesError = '';
     try {
       const installed = await servicesApi.installPHPExtensionDLL(phpDir, sourcePath, enableInIni);
       onLog('php', 'ok', `Installed extension ${installed.fileName}`);
       await refreshPHPRuntimes(phpDir);
     } catch (err) {
-      runtimesError = String(err);
+      phpRuntimesError = String(err);
       onLog('php', 'err', `Extension DLL install failed: ${String(err)}`);
     } finally {
       runtimesBusy = '';
@@ -955,9 +963,11 @@
   selectedPHPDir={rtPHPDir || selectedPHPDir}
   {phpABI}
   {phpDLLs}
-  loading={runtimesLoading}
+  nodeLoading={nodeRuntimesLoading}
+  phpLoading={phpRuntimesLoading}
   busy={runtimesBusy}
-  error={runtimesError}
+  nodeError={nodeRuntimesError}
+  phpError={phpRuntimesError}
   initialTab={runtimesTab}
   onSelectPHPDir={(dir) => {
     void refreshPHPRuntimes(dir);

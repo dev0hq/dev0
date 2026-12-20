@@ -13,8 +13,12 @@
     phpABI: PHPABI | null;
     phpDLLs: PHPExtensionDLL[];
     loading?: boolean;
+    nodeLoading?: boolean;
+    phpLoading?: boolean;
     busy?: string;
     error?: string;
+    nodeError?: string;
+    phpError?: string;
     initialTab?: 'node' | 'php';
     onSelectPHPDir: (dir: string) => void;
     onRefreshNode: () => void;
@@ -33,8 +37,12 @@
     phpABI,
     phpDLLs,
     loading = false,
+    nodeLoading,
+    phpLoading,
     busy = '',
     error = '',
+    nodeError,
+    phpError,
     initialTab = 'node',
     onSelectPHPDir,
     onRefreshNode,
@@ -82,9 +90,9 @@
       <NodeRuntimesPanel
         {nodeVersions}
         {composerStatus}
-        {loading}
+        loading={nodeLoading ?? loading}
         {busy}
-        {error}
+        error={nodeError ?? error}
         onRefresh={onRefreshNode}
         {onInstallComposer}
       />
@@ -94,9 +102,9 @@
         {selectedPHPDir}
         abi={phpABI}
         dlls={phpDLLs}
-        {loading}
+        loading={phpLoading ?? loading}
         {busy}
-        {error}
+        error={phpError ?? error}
         {onSelectPHPDir}
         onRefresh={onRefreshPHP}
         {onInstallDLL}

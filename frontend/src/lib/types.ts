@@ -294,7 +294,7 @@ export interface ServiceManifest {
   builtIn: boolean;
   dependsOn?: string[];
   restartPolicy?: string;
-  autoStart?: boolean;
+  autoStart?: boolean | null;
   stopBinary?: string;
   stopArgs?: string[];
   stopTimeoutSec?: number;
