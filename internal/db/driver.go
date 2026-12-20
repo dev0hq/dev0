@@ -42,6 +42,7 @@ const (
 	maxQueryRows   = 5000
 	maxQueryBytes  = 16 << 20 // 16 MiB total result bytes
 	maxCellBytes   = 64 << 10 // 64 KiB per cell
+	maxResultSets  = 32       // cap result sets per multi-statement execution
 	maxExportBytes = 16 << 20 // 16 MiB CSV/JSON export cap
 	maxDBPools     = 16
 	dbPoolIdleTTL  = 2 * time.Minute
@@ -60,16 +61,50 @@ func systemCertPool() (*x509.CertPool, error) {
 	return sysCertPool, sysCertPoolErr
 }
 
+// QueryResultSet holds rows returned by a single result set within a query execution.
+type QueryResultSet struct {
+	Columns   []string `json:"columns"`
+	Rows      [][]any  `json:"rows"`
+	RowCount  int      `json:"rowCount"`
+	Truncated bool     `json:"truncated,omitempty"`
+	Warning   string   `json:"warning,omitempty"`
+}
+
 // QueryResult holds paginated rows returned by an executed query.
 type QueryResult struct {
-	Columns      []string `json:"columns"`
-	Rows         [][]any  `json:"rows"`
-	RowCount     int      `json:"rowCount"`
-	AffectedRows int64    `json:"affectedRows"`
-	DurationMs   int64    `json:"durationMs"`
-	ExecutedSQL  string   `json:"executedSql"`
-	Truncated    bool     `json:"truncated,omitempty"`
-	Warning      string   `json:"warning,omitempty"`
+	Columns      []string         `json:"columns"`
+	Rows         [][]any          `json:"rows"`
+	RowCount     int              `json:"rowCount"`
+	AffectedRows int64            `json:"affectedRows"`
+	DurationMs   int64            `json:"durationMs"`
+	ExecutedSQL  string           `json:"executedSql"`
+	Truncated    bool             `json:"truncated,omitempty"`
+	Warning      string           `json:"warning,omitempty"`
+	ResultSets   []QueryResultSet `json:"resultSets,omitempty"`
+}
+
+// PlanNode represents one normalized step in a database query execution plan.
+type PlanNode struct {
+	ID       string         `json:"id"`
+	ParentID string         `json:"parentId,omitempty"`
+	Op       string         `json:"op"`
+	Relation string         `json:"relation,omitempty"`
+	Detail   string         `json:"detail,omitempty"`
+	Cost     *float64       `json:"cost,omitempty"`
+	Rows     *int64         `json:"rows,omitempty"`
+	Extra    map[string]any `json:"extra,omitempty"`
+}
+
+// QueryPlan holds raw and normalized EXPLAIN output returned by ExplainQuery.
+type QueryPlan struct {
+	Engine     string     `json:"engine"`
+	Format     string     `json:"format"` // sqlite | json | text
+	Statement  string     `json:"statement"`
+	RawJSON    string     `json:"rawJson,omitempty"`
+	Columns    []string   `json:"columns,omitempty"`
+	RawRows    [][]any    `json:"rawRows,omitempty"`
+	Nodes      []PlanNode `json:"nodes"`
+	DurationMs int64      `json:"durationMs"`
 }
 
 // DialFunc opens a network connection (optionally tunneled over SSH).
@@ -808,82 +843,13 @@ func (m *Manager) RunQuery(queryID string, conn store.DBConnection, password, sq
 	start := time.Now()
 	verb := firstSQLVerb(execSQL)
 	if verb == "SELECT" || verb == "WITH" || verb == "SHOW" || verb == "PRAGMA" || verb == "EXPLAIN" {
-		rows, err := handle.QueryContext(ctx, execSQL)
+		res, err := queryAllResultSets(ctx, handle, execSQL)
 		if err != nil {
 			return QueryResult{}, err
 		}
-		defer func() { _ = rows.Close() }()
-		cols, err := rows.Columns()
-		if err != nil {
-			return QueryResult{}, err
-		}
-		data := make([][]any, 0, 64)
-		raw := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range raw {
-			ptrs[i] = &raw[i]
-		}
-		totalBytes := 0
-		truncated := false
-		warning := ""
-		for rows.Next() {
-			if len(data) >= maxQueryRows {
-				truncated = true
-				warning = fmt.Sprintf("result truncated at %d rows", maxQueryRows)
-				break
-			}
-			for i := range raw {
-				raw[i] = nil
-			}
-			if err := rows.Scan(ptrs...); err != nil {
-				return QueryResult{}, err
-			}
-			norm := make([]any, len(cols))
-			for i, v := range raw {
-				switch val := v.(type) {
-				case []byte:
-					if len(val) > maxCellBytes {
-						s := string(val[:maxCellBytes]) + "... [truncated]"
-						norm[i] = s
-						totalBytes += len(s)
-					} else {
-						s := string(val)
-						norm[i] = s
-						totalBytes += len(s)
-					}
-				case string:
-					if len(val) > maxCellBytes {
-						s := val[:maxCellBytes] + "... [truncated]"
-						norm[i] = s
-						totalBytes += len(s)
-					} else {
-						norm[i] = val
-						totalBytes += len(val)
-					}
-				default:
-					norm[i] = val
-					totalBytes += 16
-				}
-			}
-			data = append(data, norm)
-			if totalBytes >= maxQueryBytes {
-				truncated = true
-				warning = fmt.Sprintf("result truncated at %d MiB", maxQueryBytes>>20)
-				break
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return QueryResult{}, err
-		}
-		return QueryResult{
-			Columns:     cols,
-			Rows:        data,
-			RowCount:    len(data),
-			DurationMs:  time.Since(start).Milliseconds(),
-			ExecutedSQL: execSQL,
-			Truncated:   truncated,
-			Warning:     warning,
-		}, nil
+		res.DurationMs = time.Since(start).Milliseconds()
+		res.ExecutedSQL = execSQL
+		return res, nil
 	}
 
 	res, err := handle.ExecContext(ctx, execSQL)
@@ -899,6 +865,513 @@ func (m *Manager) RunQuery(queryID string, conn store.DBConnection, password, sq
 		DurationMs:   time.Since(start).Milliseconds(),
 		ExecutedSQL:  execSQL,
 	}, nil
+}
+
+func scanResultSet(rows *sql.Rows, cols []string, byteBudget int) (QueryResultSet, int, error) {
+	data := make([][]any, 0, 64)
+	raw := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range raw {
+		ptrs[i] = &raw[i]
+	}
+	totalBytes := 0
+	truncated := false
+	warning := ""
+	if byteBudget <= 0 {
+		return QueryResultSet{
+			Columns:   cols,
+			Rows:      data,
+			RowCount:  0,
+			Truncated: true,
+			Warning:   fmt.Sprintf("result truncated at %d MiB", maxQueryBytes>>20),
+		}, 0, nil
+	}
+	for rows.Next() {
+		if len(data) >= maxQueryRows {
+			truncated = true
+			warning = fmt.Sprintf("result truncated at %d rows", maxQueryRows)
+			break
+		}
+		for i := range raw {
+			raw[i] = nil
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return QueryResultSet{}, totalBytes, err
+		}
+		norm := make([]any, len(cols))
+		for i, v := range raw {
+			switch val := v.(type) {
+			case []byte:
+				if len(val) > maxCellBytes {
+					s := string(val[:maxCellBytes]) + "... [truncated]"
+					norm[i] = s
+					totalBytes += len(s)
+				} else {
+					s := string(val)
+					norm[i] = s
+					totalBytes += len(s)
+				}
+			case string:
+				if len(val) > maxCellBytes {
+					s := val[:maxCellBytes] + "... [truncated]"
+					norm[i] = s
+					totalBytes += len(s)
+				} else {
+					norm[i] = val
+					totalBytes += len(val)
+				}
+			default:
+				norm[i] = val
+				totalBytes += 16
+			}
+		}
+		data = append(data, norm)
+		if totalBytes >= byteBudget {
+			truncated = true
+			warning = fmt.Sprintf("result truncated at %d MiB", maxQueryBytes>>20)
+			break
+		}
+	}
+	return QueryResultSet{
+		Columns:   cols,
+		Rows:      data,
+		RowCount:  len(data),
+		Truncated: truncated,
+		Warning:   warning,
+	}, totalBytes, nil
+}
+
+func queryAllResultSets(ctx context.Context, handle *sql.DB, execSQL string) (QueryResult, error) {
+	rows, err := handle.QueryContext(ctx, execSQL)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	sets := make([]QueryResultSet, 0, 1)
+	totalBytes := 0
+	var extraWarning string
+
+	for {
+		if len(sets) >= maxResultSets {
+			extraWarning = fmt.Sprintf("result sets truncated at %d", maxResultSets)
+			break
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			return QueryResult{}, err
+		}
+		if len(cols) > 0 || len(sets) == 0 {
+			rs, usedBytes, err := scanResultSet(rows, cols, maxQueryBytes-totalBytes)
+			if err != nil {
+				return QueryResult{}, err
+			}
+			totalBytes += usedBytes
+			sets = append(sets, rs)
+			if totalBytes >= maxQueryBytes {
+				break
+			}
+		}
+		if !rows.NextResultSet() {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return QueryResult{}, err
+	}
+
+	out := QueryResult{ResultSets: sets}
+	if len(sets) > 0 {
+		first := sets[0]
+		out.Columns = first.Columns
+		out.Rows = first.Rows
+		out.RowCount = first.RowCount
+		out.Truncated = first.Truncated
+		out.Warning = first.Warning
+	}
+	if extraWarning != "" {
+		out.Truncated = true
+		if out.Warning != "" {
+			out.Warning += "; " + extraWarning
+		} else {
+			out.Warning = extraWarning
+		}
+	}
+	return out, nil
+}
+
+// ExplainQuery executes a read-only EXPLAIN against handle and returns a normalized QueryPlan.
+// It strictly blocks write statements, multi-statement SQL, and EXPLAIN ANALYZE/ANALYSE.
+func ExplainQuery(ctx context.Context, handle *sql.DB, engine, sqlStr string) (QueryPlan, error) {
+	trimmed := strings.TrimSpace(sqlStr)
+	if trimmed == "" {
+		return QueryPlan{}, fmt.Errorf("query is empty")
+	}
+	stmts, unclosed := scanAndSplitSQL(trimmed)
+	if unclosed {
+		return QueryPlan{}, fmt.Errorf("blocked: SQL contains unterminated string literal or comment")
+	}
+	if len(stmts) != 1 {
+		return QueryPlan{}, fmt.Errorf("EXPLAIN supports a single SQL statement")
+	}
+	if err := ValidateQuery(trimmed, true, true); err != nil {
+		return QueryPlan{}, err
+	}
+
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	stmt := strings.TrimRight(trimmed, "; \t\r\n")
+	format := "text"
+	if firstSQLVerb(stmt) != "EXPLAIN" {
+		switch eng {
+		case "sqlite":
+			stmt = "EXPLAIN QUERY PLAN " + stmt
+			format = "sqlite"
+		case "postgres":
+			stmt = "EXPLAIN (FORMAT JSON) " + stmt
+			format = "json"
+		case "mysql":
+			stmt = "EXPLAIN FORMAT=JSON " + stmt
+			format = "json"
+		default:
+			stmt = "EXPLAIN " + stmt
+		}
+	} else {
+		if eng == "sqlite" {
+			format = "sqlite"
+		} else if eng == "postgres" || eng == "mysql" {
+			if strings.Contains(strings.ToUpper(stmt), "JSON") {
+				format = "json"
+			}
+		}
+	}
+
+	start := time.Now()
+	qr, err := queryAllResultSets(ctx, handle, stmt)
+	if err != nil {
+		return QueryPlan{}, err
+	}
+	plan := QueryPlan{
+		Engine:     eng,
+		Format:     format,
+		Statement:  stmt,
+		Columns:    qr.Columns,
+		RawRows:    qr.Rows,
+		Nodes:      make([]PlanNode, 0),
+		DurationMs: time.Since(start).Milliseconds(),
+	}
+
+	switch {
+	case eng == "sqlite" && isSQLiteQueryPlanCols(qr.Columns):
+		plan.Format = "sqlite"
+		plan.Nodes = parseSQLitePlanRows(qr.Rows)
+	case eng == "postgres" && len(qr.Rows) > 0 && len(qr.Rows[0]) > 0:
+		if raw, ok := extractJSONText(qr.Rows); ok {
+			if nodes, err := parsePostgresPlanJSON(raw); err == nil {
+				plan.Format = "json"
+				plan.RawJSON = raw
+				plan.Nodes = nodes
+			}
+		}
+	case eng == "mysql" && len(qr.Rows) > 0 && len(qr.Rows[0]) > 0:
+		if raw, ok := extractJSONText(qr.Rows); ok {
+			if nodes, err := parseMySQLPlanJSON(raw); err == nil {
+				plan.Format = "json"
+				plan.RawJSON = raw
+				plan.Nodes = nodes
+			}
+		}
+	}
+	if len(plan.Nodes) == 0 && len(qr.Rows) > 0 {
+		plan.Nodes = parseFallbackPlanRows(qr.Columns, qr.Rows)
+	}
+	return plan, nil
+}
+
+// ExplainQuery acquires a pooled handle for conn and executes a safe read-only EXPLAIN.
+func (m *Manager) ExplainQuery(ctx context.Context, conn store.DBConnection, password, sqlStr string) (QueryPlan, error) {
+	if err := ValidateQuery(sqlStr, true, true); err != nil {
+		return QueryPlan{}, err
+	}
+	handle, release, err := m.acquire(conn, password)
+	if err != nil {
+		return QueryPlan{}, err
+	}
+	defer release()
+	return ExplainQuery(ctx, handle, conn.Engine, sqlStr)
+}
+
+func isSQLiteQueryPlanCols(cols []string) bool {
+	if len(cols) < 4 {
+		return false
+	}
+	return strings.EqualFold(cols[0], "id") &&
+		strings.EqualFold(cols[1], "parent") &&
+		strings.EqualFold(cols[3], "detail")
+}
+
+func parseSQLitePlanRows(rows [][]any) []PlanNode {
+	nodes := make([]PlanNode, 0, len(rows))
+	for _, r := range rows {
+		if len(r) < 4 {
+			continue
+		}
+		id := fmt.Sprint(r[0])
+		parent := fmt.Sprint(r[1])
+		if parent == "0" {
+			parent = ""
+		}
+		detail := fmt.Sprint(r[3])
+		op, rel := parseSQLiteDetail(detail)
+		nodes = append(nodes, PlanNode{
+			ID:       id,
+			ParentID: parent,
+			Op:       op,
+			Relation: rel,
+			Detail:   detail,
+		})
+	}
+	return nodes
+}
+
+func parseSQLiteDetail(detail string) (op, relation string) {
+	fields := strings.Fields(detail)
+	if len(fields) == 0 {
+		return "STEP", ""
+	}
+	upper0 := strings.ToUpper(fields[0])
+	switch upper0 {
+	case "SCAN":
+		if len(fields) >= 2 {
+			rel := fields[1]
+			if strings.EqualFold(rel, "TABLE") && len(fields) >= 3 {
+				rel = fields[2]
+			}
+			return "SCAN", rel
+		}
+		return "SCAN", ""
+	case "SEARCH":
+		if len(fields) >= 2 {
+			rel := fields[1]
+			if strings.EqualFold(rel, "TABLE") && len(fields) >= 3 {
+				rel = fields[2]
+			}
+			return "SEARCH", rel
+		}
+		return "SEARCH", ""
+	case "USE":
+		if len(fields) >= 3 {
+			return strings.ToUpper(strings.Join(fields[:3], " ")), ""
+		}
+		return upper0, ""
+	default:
+		return upper0, ""
+	}
+}
+
+func extractJSONText(rows [][]any) (string, bool) {
+	var sb strings.Builder
+	for i, r := range rows {
+		if len(r) == 0 || r[0] == nil {
+			continue
+		}
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(fmt.Sprint(r[0]))
+	}
+	raw := strings.TrimSpace(sb.String())
+	if raw == "" || (raw[0] != '{' && raw[0] != '[') {
+		return "", false
+	}
+	return raw, true
+}
+
+func parsePostgresPlanJSON(raw string) ([]PlanNode, error) {
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		return nil, err
+	}
+	nodes := make([]PlanNode, 0)
+	seq := 0
+	var walk func(node map[string]any, parentID string)
+	walk = func(node map[string]any, parentID string) {
+		if node == nil {
+			return
+		}
+		seq++
+		id := strconv.Itoa(seq)
+		op, _ := node["Node Type"].(string)
+		if op == "" {
+			op = "Plan"
+		}
+		rel, _ := node["Relation Name"].(string)
+		if alias, ok := node["Alias"].(string); ok && alias != "" && alias != rel {
+			if rel != "" {
+				rel = rel + " (" + alias + ")"
+			} else {
+				rel = alias
+			}
+		}
+		var cost *float64
+		if v, ok := node["Total Cost"].(float64); ok {
+			c := v
+			cost = &c
+		}
+		var rowEst *int64
+		if v, ok := node["Plan Rows"].(float64); ok {
+			n := int64(v)
+			rowEst = &n
+		}
+		var details []string
+		for _, k := range []string{"Index Name", "Index Cond", "Filter", "Hash Cond", "Join Type", "Sort Key"} {
+			if v, ok := node[k]; ok && v != nil {
+				details = append(details, fmt.Sprintf("%s: %v", k, v))
+			}
+		}
+		extra := make(map[string]any)
+		for k, v := range node {
+			if k == "Plans" || k == "Node Type" || k == "Relation Name" || k == "Total Cost" || k == "Plan Rows" {
+				continue
+			}
+			extra[k] = v
+		}
+		pn := PlanNode{
+			ID:       id,
+			ParentID: parentID,
+			Op:       op,
+			Relation: rel,
+			Detail:   strings.Join(details, " · "),
+			Cost:     cost,
+			Rows:     rowEst,
+		}
+		if len(extra) > 0 {
+			pn.Extra = extra
+		}
+		nodes = append(nodes, pn)
+		if children, ok := node["Plans"].([]any); ok {
+			for _, ch := range children {
+				if cm, ok := ch.(map[string]any); ok {
+					walk(cm, id)
+				}
+			}
+		}
+	}
+	for _, entry := range entries {
+		if root, ok := entry["Plan"].(map[string]any); ok {
+			walk(root, "")
+		}
+	}
+	return nodes, nil
+}
+
+func parseMySQLPlanJSON(raw string) ([]PlanNode, error) {
+	var root map[string]any
+	if err := json.Unmarshal([]byte(raw), &root); err != nil {
+		return nil, err
+	}
+	nodes := make([]PlanNode, 0)
+	seq := 0
+	var walk func(obj map[string]any, parentID, fallbackOp string)
+	walk = func(obj map[string]any, parentID, fallbackOp string) {
+		if obj == nil {
+			return
+		}
+		if qb, ok := obj["query_block"].(map[string]any); ok {
+			seq++
+			id := strconv.Itoa(seq)
+			var cost *float64
+			if ci, ok := qb["cost_info"].(map[string]any); ok {
+				if s, ok := ci["query_cost"].(string); ok {
+					if f, err := strconv.ParseFloat(s, 64); err == nil {
+						cost = &f
+					}
+				}
+			}
+			nodes = append(nodes, PlanNode{ID: id, ParentID: parentID, Op: "QUERY BLOCK", Cost: cost})
+			walk(qb, id, "STEP")
+			return
+		}
+		if tbl, ok := obj["table"].(map[string]any); ok {
+			seq++
+			id := strconv.Itoa(seq)
+			name, _ := tbl["table_name"].(string)
+			access, _ := tbl["access_type"].(string)
+			op := "TABLE"
+			if access != "" {
+				op = strings.ToUpper(access)
+			}
+			var rowEst *int64
+			if r, ok := tbl["rows_examined_per_scan"].(float64); ok {
+				n := int64(r)
+				rowEst = &n
+			}
+			var cost *float64
+			if ci, ok := tbl["cost_info"].(map[string]any); ok {
+				if s, ok := ci["read_cost"].(string); ok {
+					if f, err := strconv.ParseFloat(s, 64); err == nil {
+						cost = &f
+					}
+				}
+			}
+			var details []string
+			if k, ok := tbl["key"].(string); ok && k != "" {
+				details = append(details, "key: "+k)
+			}
+			if ac, ok := tbl["attached_condition"].(string); ok && ac != "" {
+				details = append(details, "filter: "+ac)
+			}
+			nodes = append(nodes, PlanNode{
+				ID:       id,
+				ParentID: parentID,
+				Op:       op,
+				Relation: name,
+				Detail:   strings.Join(details, " · "),
+				Cost:     cost,
+				Rows:     rowEst,
+			})
+			return
+		}
+		if nl, ok := obj["nested_loop"].([]any); ok {
+			for _, item := range nl {
+				if im, ok := item.(map[string]any); ok {
+					walk(im, parentID, fallbackOp)
+				}
+			}
+		}
+		for _, k := range []string{"ordering_operation", "grouping_operation", "duplicates_removal"} {
+			if sub, ok := obj[k].(map[string]any); ok {
+				seq++
+				id := strconv.Itoa(seq)
+				nodes = append(nodes, PlanNode{ID: id, ParentID: parentID, Op: strings.ToUpper(strings.ReplaceAll(k, "_", " "))})
+				walk(sub, id, fallbackOp)
+			}
+		}
+	}
+	walk(root, "", "QUERY")
+	return nodes, nil
+}
+
+func parseFallbackPlanRows(cols []string, rows [][]any) []PlanNode {
+	nodes := make([]PlanNode, 0, len(rows))
+	for i, r := range rows {
+		parts := make([]string, 0, len(r))
+		for j, cell := range r {
+			if cell == nil {
+				continue
+			}
+			if j < len(cols) && cols[j] != "" {
+				parts = append(parts, fmt.Sprintf("%s=%v", cols[j], cell))
+			} else {
+				parts = append(parts, fmt.Sprint(cell))
+			}
+		}
+		nodes = append(nodes, PlanNode{
+			ID:     strconv.Itoa(i + 1),
+			Op:     "STEP",
+			Detail: strings.Join(parts, " · "),
+		})
+	}
+	return nodes
 }
 
 func sanitizeCSVCell(cell string) string {

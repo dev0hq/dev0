@@ -396,18 +396,47 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 		if idx < len(tokens) && tokens[idx].upper == "QUERY" && idx+1 < len(tokens) && tokens[idx+1].upper == "PLAN" {
 			idx += 2
 		}
-		// Check EXPLAIN ANALYZE and EXPLAIN (ANALYZE ...) options before inner query.
+		// Inspect EXPLAIN options (MySQL FORMAT=..., Postgres (ANALYZE ...), etc.) before the inner SQL verb.
+		// Fail closed on ANALYZE/ANALYSE anywhere before the inner statement because it executes the query.
 		for idx < len(tokens) {
 			tok := tokens[idx]
-			if tok.upper == "ANALYZE" {
+			if tok.upper == "ANALYZE" || tok.upper == "ANALYSE" {
 				if readOnly {
 					return fmt.Errorf("blocked by read-only lock: EXPLAIN ANALYZE executes statements")
 				}
 				if safeMode {
 					return fmt.Errorf("blocked by Safe Mode: EXPLAIN ANALYZE executes statements")
 				}
+				idx++
+				continue
 			}
-			if tok.depth > baseDepth || tok.upper == "ANALYZE" || tok.upper == "VERBOSE" || tok.upper == "COSTS" || tok.upper == "BUFFERS" || tok.upper == "FORMAT" || tok.upper == "SETTINGS" || tok.upper == "TIMING" || tok.upper == "SUMMARY" || tok.upper == "WAL" {
+			if tok.depth > baseDepth {
+				idx++
+				continue
+			}
+			if tok.upper == "FORMAT" {
+				idx++
+				if idx < len(tokens) && tokens[idx].depth == baseDepth && tokens[idx].upper == "=" {
+					idx++
+				}
+				if idx < len(tokens) && tokens[idx].depth == baseDepth {
+					val := tokens[idx].upper
+					if val == "ANALYZE" || val == "ANALYSE" {
+						if readOnly {
+							return fmt.Errorf("blocked by read-only lock: EXPLAIN ANALYZE executes statements")
+						}
+						if safeMode {
+							return fmt.Errorf("blocked by Safe Mode: EXPLAIN ANALYZE executes statements")
+						}
+					}
+					idx++
+				}
+				continue
+			}
+			switch tok.upper {
+			case "VERBOSE", "COSTS", "BUFFERS", "SETTINGS", "TIMING", "SUMMARY", "WAL",
+				"MEMORY", "SERIALIZE", "GENERIC_PLAN", "EXTENDED", "PARTITIONS",
+				"TRUE", "FALSE", "ON", "OFF", "=":
 				idx++
 				continue
 			}
@@ -576,6 +605,9 @@ func InjectPagination(sqlText string, limit, offset int) string {
 	}
 	if hasTopLevelLimit(trimmed) {
 		return trimmed
+	}
+	if stmts, unclosed := scanAndSplitSQL(trimmed); unclosed || len(stmts) > 1 {
+		return sqlText
 	}
 	return fmt.Sprintf("%s LIMIT %d OFFSET %d", trimmed, limit, offset)
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -515,6 +517,126 @@ func (api *DBAPI) ExportQuery(res db.QueryResult, format string) (string, error)
 		return db.ExportJSON(res)
 	}
 	return db.ExportCSV(res)
+}
+
+func validateExportOutputPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("export output path is empty")
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") || isUNCOrDevicePath(trimmed) {
+		return "", fmt.Errorf("invalid or network export output path")
+	}
+	if !filepath.IsAbs(trimmed) {
+		return "", fmt.Errorf("export output path must be absolute")
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("export output path must not contain traversal segments")
+		}
+	}
+	clean := filepath.Clean(trimmed)
+	if info, err := os.Lstat(clean); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to write export through symlink %q", filepath.Base(clean))
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("export output path points to a directory")
+		}
+	}
+	parent := filepath.Dir(clean)
+	if err := rejectSymlink(parent); err != nil {
+		return "", err
+	}
+	pInfo, err := os.Stat(parent)
+	if err != nil {
+		return "", fmt.Errorf("export destination directory: %w", err)
+	}
+	if !pInfo.IsDir() {
+		return "", fmt.Errorf("export destination parent is not a directory")
+	}
+	canon, err := canonicalPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("resolve export output path: %w", err)
+	}
+	if canon == filepath.Dir(canon) {
+		return "", fmt.Errorf("export output path cannot be a filesystem root")
+	}
+	if runtime.GOOS == "windows" {
+		lower := strings.ToLower(canon)
+		for _, env := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)"} {
+			if rawBase := strings.TrimSpace(os.Getenv(env)); rawBase != "" {
+				base := strings.ToLower(filepath.Clean(rawBase))
+				if baseCanon, cerr := canonicalPath(rawBase); cerr == nil {
+					base = strings.ToLower(baseCanon)
+				}
+				if lower == base || strings.HasPrefix(lower, base+string(filepath.Separator)) {
+					return "", fmt.Errorf("export output path cannot be inside %s", env)
+				}
+			}
+		}
+	}
+	return canon, nil
+}
+
+// ExplainDBQuery runs a safe read-only EXPLAIN against connID and returns a structured QueryPlan.
+func (api *DBAPI) ExplainDBQuery(connID, sqlText string) (db.QueryPlan, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.QueryPlan{}, err
+	}
+	if err := db.ValidateQuery(sqlText, true, true); err != nil {
+		return db.QueryPlan{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.QueryPlan{}, err
+	}
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
+	defer cancel()
+	return sqlMgr.ExplainQuery(ctx, c, pw, sqlText)
+}
+
+// ExportQueryToFile streams a read-only query result directly to outPath in csv, json, or sql format.
+// It guards against traversal/symlinks/UNC/relative paths, tracks a critical operation, and emits db:export-progress.
+func (api *DBAPI) ExportQueryToFile(connID, query, format, outPath string) (db.ExportResult, error) {
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	if err := db.ValidateQuery(query, true, true); err != nil {
+		return db.ExportResult{}, err
+	}
+	cleanPath, err := validateExportOutputPath(outPath)
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
+	defer cancel()
+	res, err := sqlMgr.StreamExportQuery(ctx, c, pw, query, format, cleanPath, func(p db.ExportProgress) {
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("db:export-progress", p)
+		}
+	})
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	deps.Log("db", "ok", fmt.Sprintf("exported %d rows (%s) to %s (%d ms)", res.Rows, res.Format, filepath.Base(res.OutPath), res.DurationMs))
+	return res, nil
 }
 
 func (api *DBAPI) DiffDBSchemas(sourceConnID, targetConnID string) (db.SchemaDiff, error) {
