@@ -3,10 +3,10 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "1.1.0"
+  !define APP_VERSION "1.2.0"
 !endif
 !ifndef APP_FILE_VERSION
-  !define APP_FILE_VERSION "1.1.0.0"
+  !define APP_FILE_VERSION "1.2.0.0"
 !endif
 
 !define APP_NAME "dev0"

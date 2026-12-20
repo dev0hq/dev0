@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-20
+
+### Added
+
+- **Warm Graphite Workbench UI Kit:** updated `DESIGN.md` (dials `VARIANCE 3 | MOTION 2 | DENSITY 9`, Rack Line Workbench signature element, 8 rules), expanded `tokens.css` (`wb-*`, `.btn-icon`, `.list-row`, `.sel-row`, `.form-field`, `.check-row`), zero-dep `Icon.svelte` (`1.75` stroke), `BrandMark.svelte`, and 14 `bits-ui` / Svelte 5 primitives under `frontend/src/components/ui/` (`UiButton`, `UiContextMenu`, `UiDialog`, `UiAlertDialog`, `UiDropdownMenu`, `UiEmptyState`, `UiFormField`, `UiPopover`, `UiSelect`, `UiSplitPane`, `UiStatusDot`, `UiTabs`, `UiToolbar`, `UiTooltip`).
+- **Automated design guardrails:** ESLint bans native `<select>` elements across `frontend/src/`; Stylelint bans hardcoded `border-radius: Npx` outside `tokens.css`.
+- **Desktop shell & all 10 views migrated:** calm `TitleBar` (`BrandMark`, `Doctor` icon, `"Search…"`), collapsible `56px`/`176px` navigation rail with persisted expand toggle and `UiContextMenu`, flat `TrayPopover` (`100dvh`), simplified user-facing copy, and unified hairline workbench layouts across Services, Sites, Logs, SSH, Databases, Redis, HTTP, Reviews, Terminal, Settings, and modals.
+- **Interactive UI Kit docs & refreshed site:** added `docs/ui-kit.md` and `UiKitShowcase.vue` (live dark/light, comfortable/compact, and accent contrast preview), updated `docs/.vitepress/config.mts` sidebar and `Architecture` `activeMatch`, cleaned `WorkbenchHome.vue` (removed slot numbers/chips, linked `/ui-kit`, Warm Stone copy, uniform `1240×760`), recaptured all 5 `docs/assets/*.png` screenshots from the v1.2 UI with synthetic sample data, and documented `servicePorts`, `serviceBinaries`, `disabledModules`, lifecycle manifest fields, and all 11 `--cli` subcommands in `docs/{configuration,architecture,reference/cli}.md`.
+- **PR review workflow:** added `.agents/skills/dev0-pr-review/` and linked it from `AGENTS.md` and `dev0-ship`.
+
+### Fixed
+
+- Fixed `SitesView.svelte` right-pane height (`flex-1`) so the `.env` editor fills available height, stopped runtime labels from wrapping onto two lines, and kept `+ Quick App` as the sole solid primary action (`Save .env` turns amber only when dirty).
+- Moved per-service command palette entries from `frontend/src/App.svelte` into `frontend/src/modules/services/index.ts`, pruned unused `updater:` emits, and tuned dark `--red` from `#f0736f` to `#eb7672` (`<80%` saturation).
+- Fixed Nginx WebSocket proxy header handling by replacing unconditional `Connection "upgrade"` with `map $http_upgrade $connection_upgrade` in `baseNginxConf` and legacy `nginx.conf` upgrades (`internal/vhosts/nginx.go`, `internal/vhosts/write.go`).
+
+### Security
+
+- Added `dbDeps()` nil-DB guards to all HTTP CRUD handlers and wrapped `DeleteHTTPCollection` in a SQL transaction (`internal/app/mod_http.go`).
+- Required all composite primary key columns in `buildPKWhereClause` and checked `res.RowsAffected()` errors in `ApplyBatchEdits` (`internal/db/editor.go`).
+- Verified SOCKS5 clients explicitly offer `0x00` NO AUTH before accepting (`internal/ssh/tunnel.go`).
+- Rejected UNC prefixes in `CustomEditors[i].Path` (`internal/config/config.go`) and rejected `:`, `/`, `\`, `..`, and absolute paths in `StopBinary` (`internal/services/manager.go`).
+- Pinned `govulncheck@v1.11.0` and added `docs` `npm audit --audit-level=high` to `.github/workflows/security-audit.yml`.
+
 ## [1.1.0] - 2026-12-20
 
 ### Security
