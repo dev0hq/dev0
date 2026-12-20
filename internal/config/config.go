@@ -17,8 +17,9 @@ import (
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
 var (
-	tldPattern    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	accentPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	tldPattern              = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	accentPattern           = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	nodeVersionValuePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.*_/\-]{0,63}$`)
 )
 
 // ValidateLoopbackBindAddress ensures addr parses strictly as a loopback IP literal (127.0.0.1 or ::1).
@@ -120,6 +121,7 @@ type Config struct {
 	Hooks                map[string]string `json:"hooks,omitempty"`
 	ServicePorts         map[string]int    `json:"servicePorts,omitempty"`
 	ServiceBinaries      map[string]string `json:"serviceBinaries,omitempty"`
+	SiteNodeVersions     map[string]string `json:"siteNodeVersions,omitempty"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -310,6 +312,16 @@ func Validate(cfg Config) error {
 		trimmed := strings.TrimSpace(bin)
 		if trimmed == "" || hasControlChars(trimmed) || strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, `//`) {
 			return fmt.Errorf("invalid override binary %q for service %q", bin, id)
+		}
+	}
+	for siteKey, ver := range cfg.SiteNodeVersions {
+		key := strings.TrimSpace(siteKey)
+		if key == "" || len(key) > 260 || hasControlChars(key) || strings.HasPrefix(key, `\\`) || strings.HasPrefix(key, `//`) {
+			return fmt.Errorf("invalid siteNodeVersions key %q", siteKey)
+		}
+		trimmed := strings.TrimSpace(ver)
+		if trimmed == "" || strings.Contains(trimmed, "..") || hasControlChars(trimmed) || !nodeVersionValuePattern.MatchString(trimmed) {
+			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
 	return nil
@@ -531,6 +543,12 @@ func (c Config) Clone() Config {
 		out.ServiceBinaries = make(map[string]string, len(c.ServiceBinaries))
 		for k, v := range c.ServiceBinaries {
 			out.ServiceBinaries[k] = v
+		}
+	}
+	if c.SiteNodeVersions != nil {
+		out.SiteNodeVersions = make(map[string]string, len(c.SiteNodeVersions))
+		for k, v := range c.SiteNodeVersions {
+			out.SiteNodeVersions[k] = v
 		}
 	}
 	return out
