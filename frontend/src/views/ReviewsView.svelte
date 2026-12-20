@@ -4,6 +4,7 @@
   import Icon from '../components/Icon.svelte';
   import {
     UiButton,
+    UiCodeEditor,
     UiDialog,
     UiDropdownMenu,
     UiEmptyState,
@@ -173,18 +174,7 @@
     return `${Math.floor(hrs / 24)}d ago`;
   }
 
-  interface DiffLine {
-    line: string;
-    kind: 'add' | 'del' | 'hunk' | 'meta' | 'ctx';
-  }
-  interface CachedPatchLines {
-    preview: DiffLine[];
-    full?: DiffLine[];
-    truncated: boolean;
-  }
-
   const diffCountsCache = new WeakMap<DiffFile, { adds: number; dels: number }>();
-  const patchLinesCache = new WeakMap<DiffFile, CachedPatchLines>();
 
   function diffCounts(df: DiffFile): { adds: number; dels: number } {
     const cached = diffCountsCache.get(df);
@@ -216,41 +206,6 @@
     const out = { adds, dels };
     diffCountsCache.set(df, out);
     return out;
-  }
-
-  function diffLineKind(line: string): 'add' | 'del' | 'hunk' | 'meta' | 'ctx' {
-    if (line.startsWith('@@')) return 'hunk';
-    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git')) return 'meta';
-    if (line.startsWith('+')) return 'add';
-    if (line.startsWith('-')) return 'del';
-    return 'ctx';
-  }
-
-  function splitClassifiedLines(text: string): DiffLine[] {
-    const parts = text.split('\n');
-    const out: DiffLine[] = new Array(parts.length);
-    for (let i = 0; i < parts.length; i++) {
-      const line = parts[i];
-      out[i] = { line, kind: diffLineKind(line) };
-    }
-    return out;
-  }
-
-  function getPatchLines(df: DiffFile, showFull: boolean): DiffLine[] {
-    const patchText = df.patch || '';
-    if (!patchText) return [];
-    let entry = patchLinesCache.get(df);
-    if (!entry) {
-      const truncated = patchText.length > PATCH_PREVIEW_LIMIT;
-      const previewText = truncated ? patchText.slice(0, PATCH_PREVIEW_LIMIT) : patchText;
-      entry = { preview: splitClassifiedLines(previewText), truncated };
-      patchLinesCache.set(df, entry);
-    }
-    if (showFull && entry.truncated) {
-      if (!entry.full) entry.full = splitClassifiedLines(patchText);
-      return entry.full;
-    }
-    return entry.preview;
   }
 
   function diffKey(df: DiffFile, idx: number): string {
@@ -872,12 +827,18 @@
                 {#if !patchText}
                   <div class="diff-binary">(binary or empty diff)</div>
                 {:else}
-                  <div class="patch" role="region" aria-label={`Patch for ${df.path}`}>
-                    {#each getPatchLines(df, showFull) as { line, kind }, lIdx (lIdx)}
-                      <div class="diff-line {kind}">{line || ' '}</div>
-                    {/each}
+                  {@const displayedPatch = isTrunc ? patchText.slice(0, PATCH_PREVIEW_LIMIT) : patchText}
+                  <div class="patch-wrap">
+                    <UiCodeEditor
+                      value={displayedPatch}
+                      lang="diff"
+                      readOnly
+                      lineNumbers={false}
+                      maxHeight="480px"
+                      ariaLabel={`Patch for ${df.path}`}
+                    />
                     {#if isTrunc}
-                      <div class="diff-line hunk">
+                      <div class="diff-trunc-note mono">
                         … (truncated at 32 KiB of {patchText.length} chars)
                       </div>
                     {/if}
@@ -1344,34 +1305,15 @@
   .file-actions {
     flex: none;
   }
-  .patch {
+  .patch-wrap {
     background: var(--bg-deep);
-    color: var(--term-text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    overflow-x: auto;
-    padding: 6px 0;
   }
-  .diff-line {
-    padding: 0 14px;
-    white-space: pre;
-    line-height: 1.5;
-  }
-  .diff-line.add {
-    background: var(--teal-bg);
-    color: var(--teal);
-  }
-  .diff-line.del {
-    background: var(--red-bg);
-    color: var(--red);
-  }
-  .diff-line.hunk {
-    color: var(--muted);
+  .diff-trunc-note {
+    padding: 4px 12px;
     background: var(--surface);
-  }
-  .diff-line.meta {
-    color: var(--muted);
-    font-weight: 600;
+    color: var(--accent);
+    font-size: 0.7857rem;
+    border-top: 1px solid var(--border);
   }
   .patch-actions {
     padding: 8px 14px;

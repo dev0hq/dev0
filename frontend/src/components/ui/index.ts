@@ -3,6 +3,7 @@ import { Tooltip } from 'bits-ui';
 export const TooltipProvider = Tooltip.Provider;
 export { default as UiAlertDialog } from './UiAlertDialog.svelte';
 export { default as UiButton } from './UiButton.svelte';
+export { default as UiCodeEditor, type CodeEditorLang } from './UiCodeEditor.svelte';
 export { default as UiContextMenu } from './UiContextMenu.svelte';
 export { default as UiDialog } from './UiDialog.svelte';
 export {

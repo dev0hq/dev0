@@ -8,6 +8,7 @@
   import { coreApi } from '../lib/coreApi';
   import {
     UiButton,
+    UiCodeEditor,
     UiDialog,
     UiDropdownMenu,
     UiEmptyState,
@@ -141,7 +142,7 @@
   let historyLoading = $state(false);
   let historyItems = $state.raw<QueryHistoryEntry[]>([]);
   let historyErr = $state('');
-  let sqlInputEl: HTMLTextAreaElement | undefined = $state();
+  let sqlEditorRef: UiCodeEditor | undefined = $state();
 
   let lastGridMode = $state<'table' | 'query' | null>(null);
   let lastGridTable = $state('');
@@ -616,7 +617,7 @@
   function restoreHistoryItem(stmt: string) {
     sql = stmt;
     historyOpen = false;
-    queueMicrotask(() => sqlInputEl?.focus());
+    queueMicrotask(() => sqlEditorRef?.focus());
   }
 
   async function loadER() {
@@ -1355,18 +1356,16 @@
                     />
                   </div>
                 </div>
-                <textarea
-                  bind:this={sqlInputEl}
-                  class="sql-editor"
-                  aria-label="SQL query editor"
+                <UiCodeEditor
+                  bind:this={sqlEditorRef}
+                  ariaLabel="SQL query editor"
+                  lang="sql"
                   placeholder="Select a table on the left or write SQL (Ctrl+Enter to run)"
                   bind:value={sql}
-                  onkeydown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && active && sql.trim() && !runningId) {
-                      e.preventDefault();
-                      void runQuery(0);
-                    }
-                  }}></textarea>
+                  onRun={() => {
+                    if (active && sql.trim() && !runningId) void runQuery(0);
+                  }}
+                />
                 {#if errorMsg}
                   <div class="inline-banner err db-err" role="alert">
                     <span class="err-text">{errorMsg}</span>
@@ -2006,23 +2005,6 @@
   .pane-metrics {
     font-size: 0.7857rem;
     white-space: nowrap;
-  }
-  .sql-editor {
-    flex: 1;
-    min-height: 0;
-    width: 100%;
-    padding: 10px 14px;
-    border: none;
-    background: var(--bg-deep);
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-    line-height: 1.5;
-    margin: 0;
-    resize: none;
-  }
-  .sql-editor:focus-visible {
-    outline: none;
   }
   .db-err {
     border-top: 1px solid var(--red-border);

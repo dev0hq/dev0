@@ -3,6 +3,7 @@
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import Icon from '../components/Icon.svelte';
   import {
+    UiCodeEditor,
     UiDialog,
     UiDropdownMenu,
     UiEmptyState,
@@ -12,6 +13,7 @@
     UiStatusDot,
     UiTabs,
     UiToolbar,
+    type CodeEditorLang,
     type UiMenuItem,
     type UiTabItem,
   } from '../components/ui';
@@ -210,6 +212,14 @@
     if (editorMode === 'vhost') return `Nginx vhost for ${selected?.domain ?? 'site'} (read-only)`;
     if (editorMode === 'manifest') return `.dev0.json manifest for ${selected?.name ?? 'site'} (read-only)`;
     return `.env file for ${selected?.domain ?? 'site'}`;
+  });
+
+  const editorLang = $derived.by<CodeEditorLang>(() => {
+    if (editorMode === 'env') return 'env';
+    if (editorMode === 'gitdiff') return 'diff';
+    if (editorMode === 'manifest') return 'json';
+    if (editorMode === 'vhost' || editorMode === 'hosts') return 'conf';
+    return 'text';
   });
 
   function siteMenuItems(site: Site): UiMenuItem[] {
@@ -995,20 +1005,18 @@
                 />
               </div>
             {:else}
-              <textarea
-                class="site-editor"
-                aria-label={editorAriaLabel}
-                spellcheck="false"
-                readonly={isReadOnly}
+              <UiCodeEditor
+                ariaLabel={editorAriaLabel}
+                lang={editorLang}
+                readOnly={isReadOnly}
+                lineNumbers={true}
                 bind:value={editorText}
-                onkeydown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                    e.preventDefault();
-                    if (editorMode === 'env' && !envLoading && !envLoadError && selected) {
-                      void saveEnv();
-                    }
+                onSave={() => {
+                  if (editorMode === 'env' && !envLoading && !envLoadError && selected) {
+                    void saveEnv();
                   }
-                }}></textarea>
+                }}
+              />
               <div class="status-note mono truncate" class:is-error={statusError} role="status" title={statusMsg}>
                 {statusMsg}
               </div>
@@ -1275,22 +1283,6 @@
   }
   .ro-label {
     font-size: 0.7857rem;
-  }
-  .site-editor {
-    flex: 1;
-    width: 100%;
-    min-height: 0;
-    border: none;
-    background: var(--bg-deep);
-    color: var(--text);
-    padding: 12px 14px;
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-    line-height: 1.5;
-    resize: none;
-  }
-  .site-editor:focus-visible {
-    outline: none;
   }
   .status-note {
     padding: 6px 14px;
