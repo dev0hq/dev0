@@ -139,21 +139,31 @@ func (c *Client) Subscribe(
 		_ = ps.Close()
 	}()
 
-	// Wait for initial subscription confirmation so connection/auth errors surface immediately.
-	if _, err := ps.Receive(ctx); err != nil {
+	// Wait for all subscription confirmations so connection/auth/target errors surface before ready.
+	var earlyMsgs []PubSubMessage
+	initialExpected := len(cleanPat)
+	if len(cleanCh) > 0 {
+		initialExpected = len(cleanCh)
+	}
+	if err := awaitSubAcks(ctx, ps, initialExpected, &earlyMsgs); err != nil {
 		return fmt.Errorf("subscribe failed: %w", err)
 	}
 	if len(cleanCh) > 0 && len(cleanPat) > 0 {
 		if err := ps.PSubscribe(ctx, cleanPat...); err != nil {
 			return fmt.Errorf("psubscribe failed: %w", err)
 		}
-		if _, err := ps.Receive(ctx); err != nil {
+		if err := awaitSubAcks(ctx, ps, len(cleanPat), &earlyMsgs); err != nil {
 			return fmt.Errorf("psubscribe confirmation failed: %w", err)
 		}
 	}
 
 	if onReady != nil {
 		onReady(cleanCh, cleanPat)
+	}
+	if onMsg != nil {
+		for _, m := range earlyMsgs {
+			onMsg(m)
+		}
 	}
 
 	msgCh := ps.Channel(redis.WithChannelSize(PubSubQueueCap))
@@ -183,4 +193,32 @@ func (c *Client) Subscribe(
 			}
 		}
 	}
+}
+
+func awaitSubAcks(ctx context.Context, ps *redis.PubSub, expected int, early *[]PubSubMessage) error {
+	for acked := 0; acked < expected; {
+		raw, err := ps.Receive(ctx)
+		if err != nil {
+			return err
+		}
+		switch msg := raw.(type) {
+		case *redis.Subscription:
+			acked++
+		case *redis.Message:
+			if len(*early) < PubSubQueueCap {
+				kind := "message"
+				if strings.TrimSpace(msg.Pattern) != "" {
+					kind = "pmessage"
+				}
+				*early = append(*early, PubSubMessage{
+					Kind:      kind,
+					Channel:   msg.Channel,
+					Pattern:   msg.Pattern,
+					Payload:   truncateRedisText(msg.Payload, maxRedisStringBytes),
+					Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+				})
+			}
+		}
+	}
+	return nil
 }
