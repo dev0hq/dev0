@@ -28,8 +28,8 @@ const shots: Shot[] = [
     src: servicesDark,
     alt: 'dev0 Services view in dark theme showing managed local daemons with sample data',
     caption: 'Start, stop, restart, and health-probe Nginx, PHP, MySQL, PostgreSQL, Redis, Mailpit, and custom services.d manifests.',
-    width: 1553,
-    height: 915,
+    width: 1240,
+    height: 760,
   },
   {
     id: 'sites',
@@ -38,8 +38,8 @@ const shots: Shot[] = [
     src: sitesDark,
     alt: 'dev0 Sites view showing discovered .test projects, Git badges, TLS, and .env controls',
     caption: 'Auto-discovers .test projects with Git branch/dirty badges, PHP switching, .env editing, watchers, and local TLS.',
-    width: 1553,
-    height: 915,
+    width: 1240,
+    height: 760,
   },
   {
     id: 'database',
@@ -66,10 +66,10 @@ const shots: Shot[] = [
     label: 'Light',
     route: 'dev0://services?theme=light',
     src: servicesLight,
-    alt: 'dev0 Services view in light theme with warm parchment surface tokens',
-    caption: 'Same Warm Graphite token set tuned for warm parchment light mode and compact or comfortable density.',
-    width: 1553,
-    height: 915,
+    alt: 'dev0 Services view in light theme with Warm Stone surface tokens',
+    caption: 'Same Warm Graphite token set tuned for Warm Stone light mode and compact or comfortable density.',
+    width: 1240,
+    height: 760,
   },
 ];
 
@@ -360,9 +360,12 @@ const metrics = [
             <p class="d0-cell-copy">{{ mod.summary }}</p>
           </article>
         </div>
-        <div class="d0-section-foot">
+        <div class="d0-section-foot d0-split-links">
           <a class="d0-inline-link" :href="withBase('/guide/modules')">
             Read the full modules walkthrough &rarr;
+          </a>
+          <a class="d0-inline-link" :href="withBase('/ui-kit')">
+            Explore the UI Kit &rarr;
           </a>
         </div>
       </div>
