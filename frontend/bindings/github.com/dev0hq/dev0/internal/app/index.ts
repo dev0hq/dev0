@@ -34,6 +34,7 @@ export {
     HTTPEnvironment,
     HTTPHistoryItem,
     HTTPSavedRequest,
+    LogFilterPreset,
     LogQueryResult,
     ModuleManifest,
     PullRequestBatch,

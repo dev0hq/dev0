@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-20
+
+### Added
+
+- **Concurrent per-site PHP pools:** added `internal/services/php_pools.go` (`StartPHPPool`, `StopPHPPool`, `StopAllPHPPools`, `ListPHPPools`, `SyncPHPPools`) managing dedicated loopback-bound PHP-CGI FastCGI pools per version inside Windows Job Objects; exposed `ListPHPPools`, `StartPHPPool`, `StopPHPPool`, and `SyncSitePHPPools` on `ServicesAPI`; added compact PHP Pools strip in `ServicesView.svelte` and resolved pool `:port` badges in `SitesView.svelte`.
+- **Native Job Object CPU & RAM telemetry:** added `internal/winproc/telemetry_{windows,other}.go` querying `QueryInformationJobObject` and `GetProcessMemoryInfo` with zero PowerShell spawning; added `telemetryState` sampling (`memoryMb`, `cpuPercent`, `processCount`, 24-point `memoryHistory`) across `ServiceStatus`, `WatcherStatus`, and `PHPPoolStatus`; rendered tabular telemetry & inline SVG sparklines in `ServiceTable.svelte` and total managed stack RAM in `DoctorModal.svelte`.
+- **Structured logs, error grouping & rotation:** added configurable `logRotateMaxMb` / `logRotateKeep` in `config.Config` wired to `openServiceLogWithRotation` (`fsutil.UniqueBackupPath` / `PruneBackups`); extended `logs.Entry` with redacted flat JSON `fields` and `fingerprint`; added `internal/logs/structured.go` (`GroupErrors`, `TailMergedFiles`, `parseAuto`); added SQLite `log_filter_presets` migration & 5 `LogsAPI` RPCs; added Grouped Errors toggle, JSON field chips, and saved filter presets in `LogsView.svelte`.
+- **Mailpit headers, attachments & OTP quick-copy:** added `internal/mailpit/extras.go` (`GetHeaders`, `DownloadAttachment` capped at `25 MiB` with timeout/redirect blocking, `ExtractQuickActions` for OTP codes & verification/reset links); exposed `MailpitGetHeaders`, `MailpitExtractQuickActions`, and `MailpitSaveAttachment` (atomic writes to `%AppData%\dev0\downloads\mailpit`) on `ServicesAPI`; updated `MailpitModal.svelte` with `Headers` tab, attachment save buttons, and one-click OTP/link copy pills.
+- **Database ergonomics wave 2:** added `internal/db/import_data.go` (`PreviewDataFile`, chunked parameterized streaming `ImportDataFile` for CSV/JSON/NDJSON with `Env == "production"` & read-only guards, `GetSchemaCompletion`, `ListForeignKeys`); exposed 4 new `DBAPI` RPCs; installed `@codemirror/autocomplete` (0 audit vulns) and wired schema-aware SQL completion into `UiCodeEditor.svelte`; added CSV/JSON Import `<UiDialog>`, JSON Cell Inspector editor, and one-click Foreign Key jump buttons in `DatabaseView.svelte`.
+
+### Security
+
+- Enforced loopback-only binds, non-UNC regular-file checks, and port-collision rejection for concurrent PHP pools.
+- Redacted JSON log field values via `store.Redact` and validated all merged log paths via `validateTailLogPath`.
+- Validated Mailpit message/part IDs against traversal, enforced `25 MiB` attachment caps with `http.ErrUseLastResponse`, and sanitized attachment filenames with `canonicalPath` + `fsutil.WriteAtomicTemp`.
+- Enforced `BeginCriticalOp()`, `canonicalPath`, `readOnly`, and explicit `confirmProd` checks on streaming CSV/JSON database imports with parameterized batch inserts.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

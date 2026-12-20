@@ -219,6 +219,8 @@ export interface Config {
   backupDir: string;
   backupRetention: number;
   backupSchedule?: 'off' | 'hourly' | 'daily' | string;
+  logRotateMaxMb?: number;
+  logRotateKeep?: number;
   activePhp?: string;
   defaultEditor?: string;
   customEditors?: EditorConfig[];
@@ -324,7 +326,24 @@ export interface ServiceStatus {
   restartPolicy?: string;
   autoStart?: boolean;
   downloadUrl?: string;
+  memoryMb?: number;
+  cpuPercent?: number;
+  processCount?: number;
+  memoryHistory?: number[];
   candidates: DetectedBinary[];
+}
+
+export interface PHPPoolStatus {
+  version: string;
+  port: number;
+  binaryPath: string;
+  status: 'running' | 'stopped' | 'conflict' | 'missing' | 'error' | string;
+  pid: number;
+  memoryMb?: number;
+  cpuPercent?: number;
+  processCount?: number;
+  lastError?: string;
+  siteCount: number;
 }
 
 export interface WatcherSpec {
@@ -392,6 +411,10 @@ export interface WatcherStatus {
   workDir: string;
   status: string;
   pid: number;
+  memoryMb?: number;
+  cpuPercent?: number;
+  processCount?: number;
+  memoryHistory?: number[];
   lastError?: string;
 }
 
@@ -441,6 +464,58 @@ export interface LogEntry {
   message: string;
   raw: string;
   details?: string;
+  fields?: Record<string, string>;
+  fingerprint?: string;
+}
+
+export interface LogFilterPreset {
+  id: string;
+  name: string;
+  source: string;
+  level: string;
+  minLevel: string;
+  search: string;
+  createdAt?: string;
+}
+
+export interface ErrorGroup {
+  fingerprint: string;
+  level: string;
+  source: string;
+  sampleMessage: string;
+  details?: string;
+  count: number;
+  firstTs: string;
+  lastTs: string;
+}
+
+export interface MailpitExtractedAction {
+  kind: 'otp' | 'link' | string;
+  label: string;
+  value: string;
+}
+
+export interface ImportPreview {
+  format: string;
+  columns: string[];
+  sampleRows: string[][];
+  totalEstimate: number;
+}
+
+export interface ImportDataRequest {
+  connectionId: string;
+  database?: string;
+  table: string;
+  filePath: string;
+  format: 'csv' | 'json' | string;
+  columnMap?: Record<string, string>;
+  hasHeader: boolean;
+  confirmProd: boolean;
+}
+
+export interface ImportDataResult {
+  rowsInserted: number;
+  durationMs: number;
 }
 
 export interface LogQueryResult {

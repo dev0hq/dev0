@@ -4,7 +4,7 @@
   import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { servicesApi } from '../modules/services/api';
-  import type { MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
+  import type { MailpitExtractedAction, MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
 
   interface Props {
     open: boolean;
@@ -20,7 +20,10 @@
   let messages = $state<MailpitMessageSummary[]>([]);
   let selected = $state<MailpitMessageDetail | null>(null);
   let selectedRaw = $state('');
-  let viewMode = $state<'text' | 'html' | 'raw'>('text');
+  let selectedHeaders = $state<Record<string, string[]> | null>(null);
+  let quickActions = $state<MailpitExtractedAction[]>([]);
+  let savingAttachment = $state('');
+  let viewMode = $state<'text' | 'html' | 'headers' | 'raw'>('text');
   let search = $state('');
   let pageStart = $state(0);
   let totalCount = $state(0);
@@ -178,12 +181,18 @@
   async function openMsg(id: string) {
     const seq = ++msgSeq;
     selectedRaw = '';
+    selectedHeaders = null;
+    quickActions = [];
     try {
-      const detail = await servicesApi.mailpitGetMessage(id);
+      const [detail, actions] = await Promise.all([
+        servicesApi.mailpitGetMessage(id),
+        servicesApi.mailpitExtractQuickActions(id).catch(() => [] as MailpitExtractedAction[]),
+      ]);
       if (seq !== msgSeq || !open) return;
       selected = detail;
+      quickActions = actions;
       if (!detail.html && viewMode === 'html') viewMode = 'text';
-      if (viewMode === 'raw') viewMode = 'text';
+      if (viewMode === 'raw' || viewMode === 'headers') viewMode = 'text';
       const wasUnread = messages.some((m) => m.id === id && !m.read);
       if (wasUnread) {
         messages = messages.map((m) => (m.id === id ? { ...m, read: true } : m));
@@ -220,6 +229,39 @@
       onChanged?.();
     } catch (err) {
       onLog('mailpit', 'err', String(err));
+    }
+  }
+
+  async function showHeaders() {
+    if (!selected) return;
+    if (viewMode === 'headers') {
+      viewMode = 'text';
+      return;
+    }
+    if (!selectedHeaders) {
+      const id = selected.id;
+      const seq = msgSeq;
+      try {
+        const hdrs = await servicesApi.mailpitGetHeaders(id);
+        if (seq !== msgSeq || !open || selected?.id !== id) return;
+        selectedHeaders = hdrs;
+      } catch (err) {
+        if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
+        return;
+      }
+    }
+    viewMode = 'headers';
+  }
+
+  async function saveAttachment(msgId: string, partId: string, fileName: string) {
+    savingAttachment = partId;
+    try {
+      const savedPath = await servicesApi.mailpitSaveAttachment(msgId, partId, fileName);
+      onLog('mailpit', 'ok', `Saved attachment to ${savedPath}`);
+    } catch (err) {
+      onLog('mailpit', 'err', `Attachment save failed: ${String(err)}`);
+    } finally {
+      if (savingAttachment === partId) savingAttachment = '';
     }
   }
 
@@ -467,9 +509,33 @@
                   {/each}
                 </div>
               {/if}
+              {#if quickActions.length > 0}
+                <div class="quick-actions-row">
+                  {#each quickActions as act (`${act.kind}:${act.value}`)}
+                    <button
+                      class="qa-pill mono"
+                      type="button"
+                      title="Copy {act.value}"
+                      onclick={() => void copyField(act.value, act.kind === 'otp' ? 'OTP code' : 'link')}
+                    >
+                      {act.kind === 'otp' ? `Copy ${act.value}` : `Copy ${act.label}`}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
               {#if selected.attachments && selected.attachments.length > 0}
-                <div class="meta mono muted">
-                  Attachments: {selected.attachments.map((a) => `${a.fileName} (${formatSize(a.size)})`).join(', ')}
+                <div class="meta mono muted att-list">
+                  {#each selected.attachments as att (att.partId)}
+                    <button
+                      class="att-btn mono"
+                      type="button"
+                      disabled={savingAttachment !== ''}
+                      title="Save {att.fileName} to dev0 downloads folder"
+                      onclick={() => void saveAttachment(selected!.id, att.partId, att.fileName)}
+                    >
+                      {savingAttachment === att.partId ? 'Saving…' : `${att.fileName} (${formatSize(att.size)})`}
+                    </button>
+                  {/each}
                 </div>
               {/if}
             </div>
@@ -479,6 +545,9 @@
                   {viewMode === 'html' ? 'Text' : 'HTML'}
                 </UiButton>
               {/if}
+              <UiButton size="sm" variant="ghost" onclick={showHeaders}>
+                {viewMode === 'headers' ? 'Body' : 'Headers'}
+              </UiButton>
               <UiButton
                 variant="icon"
                 size="sm"
@@ -508,6 +577,13 @@
           </div>
           {#if viewMode === 'raw'}
             <pre class="ptext">{selectedRaw || '(empty raw message)'}</pre>
+          {:else if viewMode === 'headers'}
+            <pre class="ptext">{selectedHeaders
+                ? Object.entries(selectedHeaders)
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([k, vals]) => `${k}: ${vals.join(', ')}`)
+                    .join('\n')
+                : '(no headers)'}</pre>
           {:else if viewMode === 'html' && selected.html}
             {#if hasExternalImages}
               <div class="csp-note muted">External images blocked for safety.</div>
@@ -727,6 +803,31 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--text);
+  }
+  .quick-actions-row,
+  .att-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .qa-pill,
+  .att-btn {
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 0.7857rem;
+    cursor: pointer;
+  }
+  .qa-pill {
+    border-color: var(--teal);
+    color: var(--teal);
+  }
+  .qa-pill:hover,
+  .att-btn:hover {
+    background: var(--surface-hover);
   }
 
   @media (max-width: 760px) {

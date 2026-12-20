@@ -87,6 +87,16 @@
   let shareProviders = $state<string[]>(['cloudflared', 'ngrok', 'zrok', 'localtunnel']);
   let tunnelAuthOpen = $state(false);
 
+  function resolveSitePHPPort(site: Site): number {
+    if (site.runtime !== 'php' || phpVersions.length === 0) return 0;
+    const pinned = site.manifest?.phpVersion?.trim() ?? '';
+    if (pinned) {
+      const exact = phpVersions.find((v) => v.version === pinned || v.version.startsWith(pinned));
+      if (exact && exact.port > 0) return exact.port;
+    }
+    return phpVersions[0]?.port ?? 0;
+  }
+
   let editors = $state.raw<EditorInfo[]>([]);
   let phpVersions = $state.raw<PHPVersion[]>([]);
   let pickedEditorId = $state('');
@@ -808,6 +818,7 @@
             </UiEmptyState>
           {:else}
             {#each filteredSites as site (site.domain)}
+              {@const phpPort = resolveSitePHPPort(site)}
               <div class="list-row site-row" class:sel-row={selected?.domain === site.domain}>
                 <button
                   class="list-row-main site-pick-btn"
@@ -820,7 +831,9 @@
                     <span class="mono site-runtime">
                       {site.runtime}{site.manifest?.phpVersion ? ` ${site.manifest.phpVersion}` : ''}{site.proxyPort
                         ? ` :${site.proxyPort}`
-                        : ''}
+                        : phpPort > 0
+                          ? ` :${phpPort}`
+                          : ''}
                     </span>
                     <UiStatusDot
                       tone={site.tlsEnabled ? 'ok' : 'idle'}

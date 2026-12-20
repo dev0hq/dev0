@@ -100,23 +100,32 @@ export function ListPHPExtensionDLLs(phpDir: string): $CancellablePromise<phpmgr
 }
 
 /**
+ * ListPHPPools returns all detected concurrent PHP-CGI pools with live status and telemetry.
+ */
+export function ListPHPPools(): $CancellablePromise<services$0.PHPPoolStatus[]> {
+    return $Call.ByID(3219945075).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+/**
  * ListServicePresets returns the opt-in service manifests available to install into services.d/.
  */
 export function ListServicePresets(): $CancellablePromise<config$0.ServiceManifest[]> {
     return $Call.ByID(865262753).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType10($result);
     });
 }
 
 export function ListServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(749448996).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function ListWatchers(): $CancellablePromise<services$0.WatcherStatus[]> {
     return $Call.ByID(942370981).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
@@ -128,9 +137,27 @@ export function MailpitDeleteMessage(id: string): $CancellablePromise<void> {
     return $Call.ByID(3350931710, id);
 }
 
+/**
+ * MailpitExtractQuickActions detects OTP codes and verification/reset links in a message.
+ */
+export function MailpitExtractQuickActions(id: string): $CancellablePromise<mailpit$0.ExtractedAction[]> {
+    return $Call.ByID(663233463, id).then(($result: any) => {
+        return $$createType16($result);
+    });
+}
+
+/**
+ * MailpitGetHeaders retrieves raw email headers for a Mailpit message.
+ */
+export function MailpitGetHeaders(id: string): $CancellablePromise<{ [_ in string]?: string[] }> {
+    return $Call.ByID(3209638306, id).then(($result: any) => {
+        return $$createType18($result);
+    });
+}
+
 export function MailpitGetMessage(id: string): $CancellablePromise<mailpit$0.MessageDetail> {
     return $Call.ByID(3658922535, id).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType19($result);
     });
 }
 
@@ -140,7 +167,7 @@ export function MailpitGetRawMessage(id: string): $CancellablePromise<string> {
 
 export function MailpitListMessages(): $CancellablePromise<mailpit$0.MessageSummary[]> {
     return $Call.ByID(3415192280).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType21($result);
     });
 }
 
@@ -152,9 +179,16 @@ export function MailpitMarkRead(id: string, read: boolean): $CancellablePromise<
     return $Call.ByID(3496724109, id, read);
 }
 
+/**
+ * MailpitSaveAttachment downloads an email attachment into %AppData%\dev0\downloads\mailpit safely.
+ */
+export function MailpitSaveAttachment(msgID: string, partID: string, fileName: string): $CancellablePromise<string> {
+    return $Call.ByID(3920473476, msgID, partID, fileName);
+}
+
 export function MailpitSearchMessages(query: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
     return $Call.ByID(115707876, query, start, limit).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType22($result);
     });
 }
 
@@ -164,31 +198,31 @@ export function MailpitUnread(): $CancellablePromise<number> {
 
 export function ReloadManifests(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2552955849).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function RestartService(id: string): $CancellablePromise<services$0.ServiceStatus> {
     return $Call.ByID(3941378658, id).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
 export function ScanRuntimes(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(745753624).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function SetServiceBinary(id: string, binaryPath: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1652582258, id, binaryPath).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function SetServicePort(id: string, port: number): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1986299272, id, port).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -202,26 +236,42 @@ export function SetSiteNodeVersion(siteKey: string, version: string): $Cancellab
 
 export function StartAllServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(3606722407).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
+    });
+}
+
+/**
+ * StartPHPPool starts a dedicated loopback PHP-CGI pool for version.
+ */
+export function StartPHPPool(version: string): $CancellablePromise<services$0.PHPPoolStatus> {
+    return $Call.ByID(363679310, version).then(($result: any) => {
+        return $$createType8($result);
     });
 }
 
 export function StartService(id: string): $CancellablePromise<services$0.ServiceStatus> {
     return $Call.ByID(2692905531, id).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
 export function StartWatcher(site: string, name: string, command: string, workDir: string): $CancellablePromise<services$0.WatcherStatus> {
     return $Call.ByID(260911824, site, name, command, workDir).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
 export function StopAllServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(569968011).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
+}
+
+/**
+ * StopPHPPool stops a running concurrent PHP-CGI pool for version.
+ */
+export function StopPHPPool(version: string): $CancellablePromise<void> {
+    return $Call.ByID(1633109266, version);
 }
 
 export function StopService(id: string): $CancellablePromise<void> {
@@ -230,6 +280,15 @@ export function StopService(id: string): $CancellablePromise<void> {
 
 export function StopWatcher(id: string): $CancellablePromise<void> {
     return $Call.ByID(3914964436, id);
+}
+
+/**
+ * SyncSitePHPPools starts PHP-CGI pools for all versions referenced by discovered PHP sites.
+ */
+export function SyncSitePHPPools(): $CancellablePromise<services$0.PHPPoolStatus[]> {
+    return $Call.ByID(3089770131).then(($result: any) => {
+        return $$createType9($result);
+    });
 }
 
 // Private type creation functions
@@ -241,12 +300,18 @@ const $$createType4 = config$0.ServiceManifest.createFrom;
 const $$createType5 = nodemgr$0.NodeVersion.createFrom;
 const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = $Create.Array($$createType3);
-const $$createType8 = $Create.Array($$createType4);
-const $$createType9 = services$0.ServiceStatus.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = services$0.WatcherStatus.createFrom;
+const $$createType8 = services$0.PHPPoolStatus.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $Create.Array($$createType4);
+const $$createType11 = services$0.ServiceStatus.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = mailpit$0.MessageDetail.createFrom;
-const $$createType14 = mailpit$0.MessageSummary.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = mailpit$0.MessagePage.createFrom;
+const $$createType13 = services$0.WatcherStatus.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = mailpit$0.ExtractedAction.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $Create.Array($Create.Any);
+const $$createType18 = $Create.Map($Create.Any, $$createType17);
+const $$createType19 = mailpit$0.MessageDetail.createFrom;
+const $$createType20 = mailpit$0.MessageSummary.createFrom;
+const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = mailpit$0.MessagePage.createFrom;

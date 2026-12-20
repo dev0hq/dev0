@@ -1,6 +1,6 @@
 import * as wailsLogs from '../../../bindings/github.com/dev0hq/dev0/internal/app/logsapi';
 import { invoke } from '../../lib/invoke';
-import type { LogEntry, LogQueryResult } from '../../lib/types';
+import type { ErrorGroup, LogEntry, LogFilterPreset, LogQueryResult } from '../../lib/types';
 
 export const logsApi = {
   queryLogs: (source: string, level: string, search: string, limit: number) =>
@@ -48,5 +48,32 @@ export const logsApi = {
       'ListLogParsers',
       () => wailsLogs.ListLogParsers(),
       () => ['plain', 'nginx', 'laravel', 'json'],
+    ),
+  listLogFilterPresets: () =>
+    invoke<LogFilterPreset[]>(
+      'LogsAPI',
+      'ListLogFilterPresets',
+      () => wailsLogs.ListLogFilterPresets(),
+      () => [],
+    ),
+  saveLogFilterPreset: (preset: LogFilterPreset) =>
+    invoke<LogFilterPreset>('LogsAPI', 'SaveLogFilterPreset', () =>
+      wailsLogs.SaveLogFilterPreset(preset as unknown as Parameters<typeof wailsLogs.SaveLogFilterPreset>[0]),
+    ),
+  deleteLogFilterPreset: (id: string) =>
+    invoke<void>('LogsAPI', 'DeleteLogFilterPreset', () => wailsLogs.DeleteLogFilterPreset(id)),
+  groupLogEntries: (source: string, minLevel: string, search: string, limit: number) =>
+    invoke<ErrorGroup[]>(
+      'LogsAPI',
+      'GroupLogEntries',
+      () => wailsLogs.GroupLogEntries(source, minLevel, search, limit),
+      () => [],
+    ),
+  tailMergedLogFiles: (paths: string[], limit: number) =>
+    invoke<LogEntry[]>(
+      'LogsAPI',
+      'TailMergedLogFiles',
+      () => wailsLogs.TailMergedLogFiles(paths, limit),
+      () => [],
     ),
 };

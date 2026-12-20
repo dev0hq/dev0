@@ -9,6 +9,10 @@ import type {
   ERDiagram,
   ExportProgress,
   ExportResult,
+  ForeignKeyEdge,
+  ImportDataRequest,
+  ImportDataResult,
+  ImportPreview,
   ImportResult,
   PlanNode,
   QueryBookmark,
@@ -162,4 +166,24 @@ export const databaseApi = {
     invoke<QueryPlan>('DBAPI', 'ExplainDBQuery', () => wailsDB.ExplainDBQuery(connId, sqlText)),
   exportQueryToFile: (connId: string, query: string, format: 'csv' | 'json' | 'sql', outPath: string) =>
     invoke<ExportResult>('DBAPI', 'ExportQueryToFile', () => wailsDB.ExportQueryToFile(connId, query, format, outPath)),
+  previewDBImportFile: (filePath: string, format: 'csv' | 'json' | '') =>
+    invoke<ImportPreview>('DBAPI', 'PreviewDBImportFile', () => wailsDB.PreviewDBImportFile(filePath, format)),
+  importDBTableData: (req: ImportDataRequest) =>
+    invoke<ImportDataResult>('DBAPI', 'ImportDBTableData', () =>
+      wailsDB.ImportDBTableData(req as unknown as Parameters<typeof wailsDB.ImportDBTableData>[0]),
+    ),
+  getDBSchemaCompletion: (connId: string, database: string) =>
+    invoke<Record<string, string[]>>(
+      'DBAPI',
+      'GetDBSchemaCompletion',
+      () => wailsDB.GetDBSchemaCompletion(connId, database),
+      () => ({}),
+    ),
+  getDBForeignKeys: (connId: string, database: string, table: string) =>
+    invoke<ForeignKeyEdge[]>(
+      'DBAPI',
+      'GetDBForeignKeys',
+      () => wailsDB.GetDBForeignKeys(connId, database, table),
+      () => [],
+    ),
 };

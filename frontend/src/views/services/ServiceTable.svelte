@@ -68,6 +68,22 @@
     return 'idle';
   }
 
+  function sparklinePoints(history: number[] | undefined): string {
+    if (!history || history.length < 2) return '';
+    const w = 52;
+    const h = 14;
+    const maxV = Math.max(...history, 1);
+    const minV = Math.min(...history, 0);
+    const span = Math.max(maxV - minV, 1);
+    return history
+      .map((val, idx) => {
+        const x = (idx / (history.length - 1)) * w;
+        const y = h - 1 - ((val - minV) / span) * (h - 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }
+
   function rowMenuItems(svc: ServiceStatus, owner: PortOwner | undefined, displayPort: number): UiMenuItem[] {
     const items: UiMenuItem[] = [];
     if (svc.status === 'missing') {
@@ -318,6 +334,18 @@
                 {#if svc.status === 'running' && svc.pid > 0}
                   <span class="mono muted pid-hint">PID {svc.pid}</span>
                 {/if}
+                {#if svc.status === 'running' && (svc.memoryMb || svc.cpuPercent)}
+                  <div class="telemetry-row">
+                    <span class="mono muted telemetry-text">
+                      {(svc.memoryMb ?? 0).toFixed(1)} MB · {(svc.cpuPercent ?? 0).toFixed(1)}%
+                    </span>
+                    {#if svc.memoryHistory && svc.memoryHistory.length >= 2}
+                      <svg class="sparkline" viewBox="0 0 52 14" width="52" height="14" aria-hidden="true">
+                        <polyline points={sparklinePoints(svc.memoryHistory)} />
+                      </svg>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             </td>
             <td class="col-right">
@@ -478,6 +506,26 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
+  }
+  .telemetry-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .telemetry-text {
+    font-size: 0.7857rem;
+    white-space: nowrap;
+  }
+  .sparkline {
+    display: block;
+    overflow: visible;
+  }
+  .sparkline polyline {
+    fill: none;
+    stroke: var(--teal);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .pid-hint {
     font-size: 0.7857rem;

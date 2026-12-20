@@ -2,12 +2,14 @@ import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/interna
 import { invoke } from '../../lib/invoke';
 import type {
   ComposerStatus,
+  MailpitExtractedAction,
   MailpitMessageDetail,
   MailpitMessagePage,
   MailpitMessageSummary,
   NodeVersion,
   PHPABI,
   PHPExtensionDLL,
+  PHPPoolStatus,
   ServiceManifest,
   ServiceStatus,
   SiteNodeVersion,
@@ -138,5 +140,31 @@ export const servicesApi = {
   installPHPExtensionDLL: (phpDir: string, sourcePath: string, enableInIni: boolean) =>
     invoke<PHPExtensionDLL>('ServicesAPI', 'InstallPHPExtensionDLL', () =>
       wailsServices.InstallPHPExtensionDLL(phpDir, sourcePath, enableInIni),
+    ),
+  listPHPPools: () =>
+    invoke<PHPPoolStatus[]>(
+      'ServicesAPI',
+      'ListPHPPools',
+      () => wailsServices.ListPHPPools(),
+      () => [],
+    ),
+  startPHPPool: (version: string) =>
+    invoke<PHPPoolStatus>('ServicesAPI', 'StartPHPPool', () => wailsServices.StartPHPPool(version)),
+  stopPHPPool: (version: string) =>
+    invoke<void>('ServicesAPI', 'StopPHPPool', () => wailsServices.StopPHPPool(version)),
+  syncSitePHPPools: () =>
+    invoke<PHPPoolStatus[]>('ServicesAPI', 'SyncSitePHPPools', () => wailsServices.SyncSitePHPPools()),
+  mailpitGetHeaders: (id: string) =>
+    invoke<Record<string, string[]>>('ServicesAPI', 'MailpitGetHeaders', () => wailsServices.MailpitGetHeaders(id)),
+  mailpitExtractQuickActions: (id: string) =>
+    invoke<MailpitExtractedAction[]>(
+      'ServicesAPI',
+      'MailpitExtractQuickActions',
+      () => wailsServices.MailpitExtractQuickActions(id),
+      () => [],
+    ),
+  mailpitSaveAttachment: (msgID: string, partID: string, fileName: string) =>
+    invoke<string>('ServicesAPI', 'MailpitSaveAttachment', () =>
+      wailsServices.MailpitSaveAttachment(msgID, partID, fileName),
     ),
 };

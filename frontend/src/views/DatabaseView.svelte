@@ -36,6 +36,8 @@
     DBConnection,
     DroppedFileInfo,
     ERDiagram,
+    ForeignKeyEdge,
+    ImportPreview,
     QueryResult,
     SchemaDiff,
     SSHHost,
@@ -148,6 +150,86 @@
   let inspectCell = $state<{ col: string; raw: string; formatted: string; isJSON: boolean; isNull: boolean } | null>(
     null,
   );
+  let sqlSchema = $state.raw<Record<string, string[]>>({});
+  let tableFKs = $state.raw<ForeignKeyEdge[]>([]);
+  let importOpen = $state(false);
+  let importPath = $state('');
+  let importFormat = $state<'csv' | 'json'>('csv');
+  let importTable = $state('');
+  let importHasHeader = $state(true);
+  let importConfirmProd = $state(false);
+  let importPreview = $state.raw<ImportPreview | null>(null);
+  let importBusy = $state(false);
+  let importErr = $state('');
+
+  const fkByColumn = $derived.by(() => {
+    const map = new Map<string, ForeignKeyEdge>();
+    for (const fk of tableFKs) {
+      map.set(fk.fromColumn.toLowerCase(), fk);
+    }
+    return map;
+  });
+
+  function quoteIdentForActive(ident: string): string {
+    return active?.engine === 'mysql' ? `\`${ident.replace(/`/g, '``')}\`` : `"${ident.replace(/"/g, '""')}"`;
+  }
+
+  function jumpForeignKey(fk: ForeignKeyEdge, cellVal: unknown) {
+    if (!active || cellVal === null || cellVal === undefined) return;
+    const isNum =
+      typeof cellVal === 'number' || (typeof cellVal === 'string' && /^-?\d+(\.\d+)?$/.test(cellVal.trim()));
+    const literal = isNum ? String(cellVal).trim() : `'${String(cellVal).replace(/'/g, "''")}'`;
+    const q = `SELECT * FROM ${quoteIdentForActive(fk.toTable)} WHERE ${quoteIdentForActive(fk.toColumn)} = ${literal} LIMIT 50;`;
+    sql = q;
+    void runQuery(0, q);
+  }
+
+  function openImportDialog() {
+    importOpen = true;
+    importTable = activeTable || tables[0] || '';
+    importPreview = null;
+    importErr = '';
+    importConfirmProd = false;
+  }
+
+  async function previewImportFile() {
+    if (!importPath.trim()) return;
+    importBusy = true;
+    importErr = '';
+    try {
+      importPreview = await databaseApi.previewDBImportFile(importPath.trim(), importFormat);
+    } catch (err) {
+      importPreview = null;
+      importErr = String(err);
+    } finally {
+      importBusy = false;
+    }
+  }
+
+  async function runDataImport() {
+    if (!active || !importPath.trim() || !importTable) return;
+    importBusy = true;
+    importErr = '';
+    try {
+      const res = await databaseApi.importDBTableData({
+        connectionId: active.id,
+        table: importTable,
+        filePath: importPath.trim(),
+        format: importFormat,
+        hasHeader: importHasHeader,
+        confirmProd: active.env === 'production' ? importConfirmProd : false,
+      });
+      onLog('db', 'ok', `Imported ${res.rowsInserted} row(s) into ${importTable} (${res.durationMs} ms)`);
+      importOpen = false;
+      if (activeTable === importTable) {
+        await loadTablePreview(active.id, importTable, 0);
+      }
+    } catch (err) {
+      importErr = String(err);
+    } finally {
+      importBusy = false;
+    }
+  }
   let insertOpen = $state(false);
   let insertErr = $state('');
   let inserting = $state(false);
@@ -499,6 +581,8 @@
     diffResult = null;
     activeTable = '';
     tableCols = [];
+    sqlSchema = {};
+    tableFKs = [];
     bottomTab = 'data';
     editCell = null;
     inspectCell = null;
@@ -524,6 +608,12 @@
       const nextTables = await databaseApi.listDBTables(id);
       if (seq !== tablesSeq) return;
       tables = nextTables;
+      void databaseApi
+        .getDBSchemaCompletion(id, '')
+        .then((schema) => {
+          if (seq === tablesSeq) sqlSchema = schema;
+        })
+        .catch(() => {});
     } catch (err) {
       if (seq !== tablesSeq) return;
       tables = [];
@@ -739,7 +829,17 @@
         if (seq !== describeSeq || active?.id !== connId) return;
         tableCols = [];
       });
-    await Promise.all([describePromise, loadTablePreview(connId, tbl, 0)]);
+    const fkPromise = databaseApi
+      .getDBForeignKeys(connId, '', tbl)
+      .then((fks) => {
+        if (seq !== describeSeq || active?.id !== connId) return;
+        tableFKs = fks;
+      })
+      .catch(() => {
+        if (seq !== describeSeq || active?.id !== connId) return;
+        tableFKs = [];
+      });
+    await Promise.all([describePromise, fkPromise, loadTablePreview(connId, tbl, 0)]);
   }
 
   /** Safely refreshes the grid after a row write without ever re-executing mutating editor SQL. */
@@ -1531,6 +1631,15 @@
                     <UiButton
                       variant="icon"
                       size="sm"
+                      icon="upload"
+                      disabled={!active || active.readOnly}
+                      title="Import CSV or JSON into table"
+                      ariaLabel="Import CSV or JSON"
+                      onclick={openImportDialog}
+                    />
+                    <UiButton
+                      variant="icon"
+                      size="sm"
                       icon="history"
                       active={historyOpen}
                       disabled={!active}
@@ -1544,6 +1653,7 @@
                   bind:this={sqlEditorRef}
                   ariaLabel="SQL query editor"
                   lang="sql"
+                  {sqlSchema}
                   placeholder="Select a table on the left or write SQL (Ctrl+Enter to run)"
                   bind:value={sql}
                   onRun={() => {
@@ -1797,7 +1907,22 @@
                                     {#if preview.isNull}
                                       <span class="null-badge">NULL</span>
                                     {:else}
+                                      {@const fk = activeTable ? fkByColumn.get(colName.toLowerCase()) : undefined}
                                       {preview.text}
+                                      {#if fk}
+                                        <button
+                                          class="fk-jump-btn"
+                                          type="button"
+                                          title="Jump to {fk.toTable}.{fk.toColumn} = {preview.text}"
+                                          aria-label="Follow foreign key to {fk.toTable}.{fk.toColumn}"
+                                          onclick={(e) => {
+                                            e.stopPropagation();
+                                            jumpForeignKey(fk, cell);
+                                          }}
+                                        >
+                                          <Icon name="arrow-right" size={11} />
+                                        </button>
+                                      {/if}
                                     {/if}
                                   </td>
                                 {/each}
@@ -1859,7 +1984,19 @@
                             />
                           </div>
                         </div>
-                        <pre class="inspector-body">{inspectCell.formatted}</pre>
+                        {#if inspectCell.isJSON}
+                          <div class="inspector-json">
+                            <UiCodeEditor
+                              ariaLabel="JSON cell inspector"
+                              lang="json"
+                              readOnly={true}
+                              maxHeight="220px"
+                              value={inspectCell.formatted}
+                            />
+                          </div>
+                        {:else}
+                          <pre class="inspector-body">{inspectCell.formatted}</pre>
+                        {/if}
                       </div>
                     {/if}
 
@@ -1937,6 +2074,88 @@
     </UiSplitPane>
   </div>
 </div>
+
+<UiDialog open={importOpen} onClose={() => (importOpen = false)} title="Import CSV / JSON" width="600px">
+  <div class="insert-fields">
+    <div class="insert-row">
+      <label class="muted" for="imp-table">Target table</label>
+      <UiSelect
+        items={tables.map((t) => ({ value: t, label: t }))}
+        value={importTable}
+        mono={true}
+        ariaLabel="Target table for import"
+        onValueChange={(next) => (importTable = next)}
+      />
+    </div>
+    <div class="insert-row">
+      <label class="muted" for="imp-format">Format</label>
+      <UiSelect
+        items={[
+          { value: 'csv', label: 'CSV' },
+          { value: 'json', label: 'JSON / NDJSON' },
+        ]}
+        value={importFormat}
+        ariaLabel="Import file format"
+        onValueChange={(next) => (importFormat = next === 'json' ? 'json' : 'csv')}
+      />
+    </div>
+    <div class="insert-row">
+      <label class="muted" for="imp-path">Local file path</label>
+      <input id="imp-path" class="ui-input mono" type="text" placeholder="C:\data\users.csv" bind:value={importPath} />
+    </div>
+    {#if importFormat === 'csv'}
+      <label class="check-row">
+        <input type="checkbox" bind:checked={importHasHeader} />
+        <span>First row contains column headers</span>
+      </label>
+    {/if}
+    {#if active?.env === 'production'}
+      <label class="check-row">
+        <input type="checkbox" bind:checked={importConfirmProd} />
+        <span>I confirm importing into production connection "{active.label}"</span>
+      </label>
+    {/if}
+    {#if importErr}
+      <div class="field-error" role="alert">{importErr}</div>
+    {/if}
+    {#if importPreview}
+      <div class="mono muted import-est">
+        {importPreview.columns.length} column(s) · ~{importPreview.totalEstimate} row(s)
+      </div>
+      <div class="import-preview-wrap">
+        <table class="grid mono">
+          <thead>
+            <tr>
+              {#each importPreview.columns as c (c)}<th>{c}</th>{/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each importPreview.sampleRows as sr, ri (ri)}
+              <tr>
+                {#each sr as val, ci (ci)}<td>{val}</td>{/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+    <div class="row-gap-sm import-actions">
+      <UiButton size="sm" disabled={importBusy || !importPath.trim()} onclick={previewImportFile}>Preview</UiButton>
+      <UiButton
+        variant="primary"
+        size="sm"
+        disabled={importBusy ||
+          !importPath.trim() ||
+          !importTable ||
+          (active?.env === 'production' && !importConfirmProd)}
+        onclick={runDataImport}
+      >
+        {importBusy ? 'Importing…' : 'Import rows'}
+      </UiButton>
+      <UiButton size="sm" variant="ghost" onclick={() => (importOpen = false)}>Cancel</UiButton>
+    </div>
+  </div>
+</UiDialog>
 
 <UiDialog open={historyOpen} onClose={() => (historyOpen = false)} title="Query history" width="620px">
   {#if historyLoading}
@@ -2521,5 +2740,39 @@
   .insert-flags {
     display: flex;
     gap: 12px;
+  }
+  .fk-jump-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 6px;
+    padding: 1px 3px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--accent);
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  .fk-jump-btn:hover {
+    background: var(--surface-hover);
+  }
+  .inspector-json {
+    border-top: 1px solid var(--border);
+    max-height: 240px;
+    overflow: auto;
+  }
+  .import-est {
+    font-size: 0.7857rem;
+  }
+  .import-preview-wrap {
+    max-height: 180px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .import-actions {
+    justify-content: flex-end;
+    padding-top: 4px;
   }
 </style>

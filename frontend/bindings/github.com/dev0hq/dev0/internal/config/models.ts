@@ -31,6 +31,8 @@ export class Config {
      * off | hourly | daily
      */
     "backupSchedule"?: string;
+    "logRotateMaxMb"?: number;
+    "logRotateKeep"?: number;
     "activePhp"?: string;
     "defaultEditor"?: string;
     "customEditors"?: EditorConfig[];
@@ -124,45 +126,45 @@ export class Config {
      */
     static createFrom($$source: any = {}): Config {
         const $$createField4_0 = $$createType0;
-        const $$createField16_0 = $$createType2;
-        const $$createField17_0 = $$createType4;
-        const $$createField28_0 = $$createType0;
-        const $$createField29_0 = $$createType0;
-        const $$createField30_0 = $$createType5;
-        const $$createField31_0 = $$createType5;
-        const $$createField32_0 = $$createType6;
+        const $$createField18_0 = $$createType2;
+        const $$createField19_0 = $$createType4;
+        const $$createField30_0 = $$createType0;
+        const $$createField31_0 = $$createType0;
+        const $$createField32_0 = $$createType5;
         const $$createField33_0 = $$createType5;
-        const $$createField34_0 = $$createType5;
+        const $$createField34_0 = $$createType6;
+        const $$createField35_0 = $$createType5;
+        const $$createField36_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField4_0($$parsedSource["wwwRoots"]);
         }
         if ("customEditors" in $$parsedSource) {
-            $$parsedSource["customEditors"] = $$createField16_0($$parsedSource["customEditors"]);
+            $$parsedSource["customEditors"] = $$createField18_0($$parsedSource["customEditors"]);
         }
         if ("profiles" in $$parsedSource) {
-            $$parsedSource["profiles"] = $$createField17_0($$parsedSource["profiles"]);
+            $$parsedSource["profiles"] = $$createField19_0($$parsedSource["profiles"]);
         }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField28_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField30_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField29_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField31_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField30_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField32_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField31_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField33_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField32_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField34_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField33_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField35_0($$parsedSource["serviceBinaries"]);
         }
         if ("siteNodeVersions" in $$parsedSource) {
-            $$parsedSource["siteNodeVersions"] = $$createField34_0($$parsedSource["siteNodeVersions"]);
+            $$parsedSource["siteNodeVersions"] = $$createField36_0($$parsedSource["siteNodeVersions"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }

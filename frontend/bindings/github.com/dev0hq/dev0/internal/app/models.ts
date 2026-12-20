@@ -304,6 +304,54 @@ export class HTTPSavedRequest {
 }
 
 /**
+ * LogFilterPreset persists a reusable log filter configuration in SQLite.
+ */
+export class LogFilterPreset {
+    "id": string;
+    "name": string;
+    "source": string;
+    "level": string;
+    "minLevel": string;
+    "search": string;
+    "createdAt": string;
+
+    /** Creates a new LogFilterPreset instance. */
+    constructor($$source: Partial<LogFilterPreset> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("minLevel" in $$source)) {
+            this["minLevel"] = "";
+        }
+        if (!("search" in $$source)) {
+            this["search"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogFilterPreset instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogFilterPreset {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LogFilterPreset($$parsedSource as Partial<LogFilterPreset>);
+    }
+}
+
+/**
  * LogQueryResult returns matched entries alongside any regex compilation error.
  */
 export class LogQueryResult {

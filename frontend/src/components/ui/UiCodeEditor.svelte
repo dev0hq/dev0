@@ -15,6 +15,7 @@
     type ViewUpdate,
   } from '@codemirror/view';
   import { HighlightStyle, StreamLanguage, bracketMatching, syntaxHighlighting } from '@codemirror/language';
+  import { autocompletion, completionKeymap } from '@codemirror/autocomplete';
   import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
   import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
   import { sql } from '@codemirror/lang-sql';
@@ -288,10 +289,10 @@
     },
   );
 
-  function languageExtension(lang: CodeEditorLang): Extension {
+  function languageExtension(lang: CodeEditorLang, sqlSchema?: Record<string, string[]>): Extension {
     switch (lang) {
       case 'sql':
-        return sql();
+        return [sql(sqlSchema ? { schema: sqlSchema } : undefined), autocompletion({ activateOnTyping: true })];
       case 'json':
         return json();
       case 'env':
@@ -511,6 +512,24 @@
       backgroundColor: 'var(--surface-2)',
       color: 'var(--text)',
     },
+    '.cm-tooltip': {
+      backgroundColor: 'var(--surface)',
+      border: '1px solid var(--border-strong)',
+      borderRadius: 'var(--radius-md)',
+      color: 'var(--text)',
+      boxShadow: 'var(--shadow-sm)',
+      zIndex: 'var(--z-floating)',
+    },
+    '.cm-tooltip-autocomplete > ul > li': {
+      fontFamily: 'var(--font-mono)',
+      fontSize: '0.8571rem',
+      padding: '3px 8px',
+      color: 'var(--text-2)',
+    },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+      backgroundColor: 'var(--surface-2)',
+      color: 'var(--accent)',
+    },
   });
 </script>
 
@@ -531,6 +550,7 @@
     onSave?: () => void;
     ariaLabel?: string;
     className?: string;
+    sqlSchema?: Record<string, string[]>;
   }
 
   let {
@@ -546,6 +566,7 @@
     onSave,
     ariaLabel = 'Code editor',
     className = '',
+    sqlSchema,
   }: Props = $props();
 
   let hostEl: HTMLDivElement | undefined = $state();
@@ -619,8 +640,8 @@
         highlightSelectionMatches(),
         history(),
         search({ top: true }),
-        keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
-        langCompartment.of(languageExtension(lang)),
+        keymap.of([...completionKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+        langCompartment.of(languageExtension(lang, sqlSchema)),
         readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
         lineNumbersCompartment.of(lineNumbers ? [lineNumbersExt(), highlightActiveLineGutter()] : []),
         placeholderCompartment.of(placeholder ? placeholderExt(placeholder) : []),
@@ -660,9 +681,10 @@
 
   $effect(() => {
     const nextLang = lang;
+    const nextSchema = sqlSchema;
     untrack(() => {
       view?.dispatch({
-        effects: langCompartment.reconfigure(languageExtension(nextLang)),
+        effects: langCompartment.reconfigure(languageExtension(nextLang, nextSchema)),
       });
     });
   });
