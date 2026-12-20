@@ -918,3 +918,73 @@ func (api *DBAPI) PruneBackupsNow() (int, error) {
 	}
 	return db.PruneBackups(cfg.BackupDir, cfg.BackupRetention)
 }
+
+// PreviewDBImportFile inspects up to 10 sample rows from a regular CSV or JSON file.
+func (api *DBAPI) PreviewDBImportFile(filePath, format string) (db.ImportPreview, error) {
+	if _, _, err := api.m.state(); err != nil {
+		return db.ImportPreview{}, err
+	}
+	clean, err := canonicalPath(filePath)
+	if err != nil {
+		return db.ImportPreview{}, err
+	}
+	return db.PreviewDataFile(clean, format)
+}
+
+// ImportDBTableData streams a CSV or JSON file into a table using chunked parameterized transactions.
+func (api *DBAPI) ImportDBTableData(req db.ImportDataRequest) (db.ImportDataResult, error) {
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	clean, err := canonicalPath(req.FilePath)
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	req.FilePath = clean
+	c, pw, err := deps.ResolveConn(req.ConnectionID)
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := sqlMgr.ImportDataFile(ctx, c, pw, req)
+	if err == nil {
+		deps.Log("db", "ok", fmt.Sprintf("imported %d row(s) into %s (%d ms)", res.RowsInserted, req.Table, res.DurationMs))
+	}
+	return res, err
+}
+
+// GetDBSchemaCompletion returns table -> column names for schema-aware SQL autocomplete.
+func (api *DBAPI) GetDBSchemaCompletion(connID, database string) (map[string][]string, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(database) != "" {
+		c.DatabaseName = strings.TrimSpace(database)
+	}
+	return sqlMgr.GetSchemaCompletion(c, pw)
+}
+
+// GetDBForeignKeys returns foreign key edges for a table (or entire database if table is empty).
+func (api *DBAPI) GetDBForeignKeys(connID, database, table string) ([]db.ForeignKeyEdge, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(database) != "" {
+		c.DatabaseName = strings.TrimSpace(database)
+	}
+	return sqlMgr.ListForeignKeys(c, pw, table)
+}
