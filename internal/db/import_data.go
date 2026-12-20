@@ -288,19 +288,23 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 		if err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, stmtSQL)
-		if err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		for _, row := range rows {
-			if _, err := stmt.ExecContext(ctx, row...); err != nil {
-				_ = stmt.Close()
-				_ = tx.Rollback()
+		execErr := func() error {
+			stmt, err := tx.PrepareContext(ctx, stmtSQL)
+			if err != nil {
 				return err
 			}
+			defer func() { _ = stmt.Close() }()
+			for _, row := range rows {
+				if _, err := stmt.ExecContext(ctx, row...); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+		if execErr != nil {
+			_ = tx.Rollback()
+			return execErr
 		}
-		_ = stmt.Close()
 		if err := tx.Commit(); err != nil {
 			return err
 		}

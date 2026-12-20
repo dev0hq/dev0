@@ -258,7 +258,7 @@ func ListMeilisearchIndexes(endpoint, apiKey string) ([]MeiliIndex, error) {
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("Meilisearch /indexes HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("meilisearch /indexes HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
 		Results []MeiliIndex `json:"results"`
@@ -301,7 +301,7 @@ func SearchMeilisearchIndex(endpoint, indexUID, query, apiKey string) (MeiliSear
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode >= 300 {
-		return MeiliSearchResult{}, fmt.Errorf("Meilisearch search HTTP %d", resp.StatusCode)
+		return MeiliSearchResult{}, fmt.Errorf("meilisearch search HTTP %d", resp.StatusCode)
 	}
 	var out MeiliSearchResult
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxPreviewBytes*16)).Decode(&out); err != nil {

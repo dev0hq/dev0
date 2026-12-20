@@ -94,9 +94,10 @@ func DialWebSocket(ctx context.Context, rawURL string, headers map[string]string
 	if err != nil {
 		return nil, err
 	}
-	if u.Scheme == "http" {
+	switch u.Scheme {
+	case "http":
 		u.Scheme = "ws"
-	} else if u.Scheme == "https" {
+	case "https":
 		u.Scheme = "wss"
 	}
 	hdr := make(http.Header)
@@ -111,7 +112,10 @@ func DialWebSocket(ctx context.Context, rawURL string, headers map[string]string
 		HTTPClient: newRealtimeHTTPClient(u, 20*time.Second),
 		HTTPHeader: hdr,
 	}
-	conn, _, err := websocket.Dial(ctx, u.String(), opts)
+	conn, resp, err := websocket.Dial(ctx, u.String(), opts)
+	if resp != nil && resp.Body != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return nil, err
 	}
