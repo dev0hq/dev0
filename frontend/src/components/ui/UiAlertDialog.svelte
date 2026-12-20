@@ -82,13 +82,13 @@
   :global(.ui-alert-title) {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 18px;
+    font-size: 1.2857rem;
     font-weight: 700;
     line-height: 1.25;
   }
   :global(.ui-alert-desc) {
     margin: 0;
-    font-size: 14px;
+    font-size: 1rem;
     color: var(--text-2);
     line-height: 1.5;
   }

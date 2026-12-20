@@ -185,7 +185,7 @@
         type={showPass ? 'text' : 'password'}
         aria-label="Encrypted profile passphrase"
         autocomplete="new-password"
-        placeholder="Passphrase (12+ chars export, 6+ legacy import)"
+        placeholder="Passphrase (12+ characters required)"
         value={cryptoPass}
         oninput={(e) => onCryptoPassChange((e.currentTarget as HTMLInputElement).value)}
       />
@@ -314,12 +314,12 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    font-size: 14px;
+    font-size: 1rem;
     min-width: 0;
   }
   .field span {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   input[type='text'],
   input[type='password'],
@@ -330,15 +330,15 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 14px;
+    font-size: 1rem;
     min-width: 0;
   }
   input.mono {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .val-err {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
   }
   .err-banner {
@@ -351,7 +351,7 @@
     background: var(--red-bg);
     border: 1px solid var(--red-border);
     color: var(--red);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .check-card {
     display: flex;
@@ -364,7 +364,7 @@
     cursor: pointer;
   }
   .hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
     margin-top: 2px;
     line-height: 1.4;
@@ -386,7 +386,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     border: 1px solid var(--border);
     border-radius: 5px;
     resize: vertical;
@@ -401,7 +401,7 @@
     border: 1px dashed var(--border-strong);
     border-radius: 5px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .kh-list {
     display: flex;
@@ -433,7 +433,7 @@
     flex-wrap: wrap;
   }
   .kh-key {
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

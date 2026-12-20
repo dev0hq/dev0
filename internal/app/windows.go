@@ -53,6 +53,14 @@ func (a *App) fitWindowBounds(w *application.App, reqW, reqH, minW, minH int) (i
 	return width, height
 }
 
+func (a *App) windowBackgroundColour() application.RGBA {
+	cfg := a.getConfig()
+	if strings.EqualFold(string(cfg.Theme), "light") {
+		return application.NewRGB(243, 240, 234)
+	}
+	return application.NewRGB(20, 19, 17)
+}
+
 func (a *App) windowAppearanceOptions() (application.BackgroundType, application.WindowsWindow) {
 	cfg := a.getConfig()
 	bg := application.BackgroundTypeSolid
@@ -117,7 +125,7 @@ func (a *App) setupTrayPopover(w *application.App) *application.WebviewWindow {
 		Hidden:           true,
 		AlwaysOnTop:      true,
 		BackgroundType:   bg,
-		BackgroundColour: application.NewRGB(20, 19, 17),
+		BackgroundColour: a.windowBackgroundColour(),
 		Windows:          winOpts,
 	})
 	popover.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -253,6 +261,16 @@ func (a *App) OpenModuleWindow(moduleID, targetID string) error {
 			}
 		}
 		winName = "module-database-" + target
+	case "redis":
+		title, winName, reqW, reqH, minW, minH, singleton = "dev0 — Redis", "module-redis", 1020, 660, 680, 420, true
+	case "http":
+		title, winName, reqW, reqH, minW, minH, singleton = "dev0 — HTTP & Webhooks", "module-http", 1040, 680, 700, 440, true
+	case "reviews":
+		title, winName, reqW, reqH, minW, minH, singleton = "dev0 — Reviews", "module-reviews", 1020, 660, 680, 420, true
+	case "sites":
+		title, winName, reqW, reqH, minW, minH, singleton = "dev0 — Sites", "module-sites", 1060, 680, 720, 440, true
+	case "services":
+		title, winName, reqW, reqH, minW, minH, singleton = "dev0 — Services", "module-services", 980, 640, 680, 420, true
 	default:
 		return fmt.Errorf("module %q does not support pop-out windows", mod)
 	}
@@ -285,7 +303,7 @@ func (a *App) OpenModuleWindow(moduleID, targetID string) error {
 		Frameless:        true,
 		EnableFileDrop:   true,
 		BackgroundType:   bg,
-		BackgroundColour: application.NewRGB(20, 19, 17),
+		BackgroundColour: a.windowBackgroundColour(),
 		Windows:          winOpts,
 	})
 	a.attachFileDropHandler(win)

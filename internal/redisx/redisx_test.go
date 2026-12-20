@@ -100,3 +100,35 @@ func TestRedisPoolReuseEvictAndConfigChange(t *testing.T) {
 		t.Fatalf("expected new *redis.Client after EvictPool")
 	}
 }
+
+func TestTokenizeCommandQuotedAndEscaped(t *testing.T) {
+	toks, err := TokenizeCommand(`SET "user:name" "Ada \"Lovelace\"" 'single arg'`)
+	if err != nil {
+		t.Fatalf("TokenizeCommand: %v", err)
+	}
+	want := []string{"SET", "user:name", `Ada "Lovelace"`, "single arg"}
+	if len(toks) != len(want) {
+		t.Fatalf("len=%d want=%d (%v)", len(toks), len(want), toks)
+	}
+	for i := range want {
+		if toks[i] != want[i] {
+			t.Fatalf("tok[%d]=%q want %q", i, toks[i], want[i])
+		}
+	}
+	if _, err := TokenizeCommand(`SET foo "unterminated`); err == nil {
+		t.Fatal("expected error for unterminated quote")
+	}
+}
+
+func TestValidateCommandBlocksMutatingSubcommandsReadOnly(t *testing.T) {
+	for _, blocked := range []string{"SLOWLOG RESET", "MEMORY PURGE", "LATENCY RESET"} {
+		if err := ValidateCommand(blocked, true, true); err == nil {
+			t.Fatalf("expected %q blocked in read-only mode", blocked)
+		}
+	}
+	for _, allowed := range []string{"SLOWLOG GET 5", "MEMORY STATS", "LATENCY LATEST"} {
+		if err := ValidateCommand(allowed, true, true); err != nil {
+			t.Fatalf("expected %q allowed in read-only mode, got %v", allowed, err)
+		}
+	}
+}

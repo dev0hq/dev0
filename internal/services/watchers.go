@@ -9,8 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/winproc"
 )
+
+// SetRuntimeBinDirs registers a callback supplying managed runtime binary directories for watcher PATH.
+func (m *Manager) SetRuntimeBinDirs(fn func() []string) {
+	m.mu.Lock()
+	m.runtimeBinDirs = fn
+	m.mu.Unlock()
+}
 
 // StartWatcher launches a per-site watcher command inside its own Job Object.
 func (m *Manager) StartWatcher(site, name, command, workDir string) (WatcherStatus, error) {
@@ -80,6 +88,14 @@ func (m *Manager) StartWatcher(site, name, command, workDir string) (WatcherStat
 
 	cmd := exec.Command(systemCmdExe(), "/C", command)
 	winproc.ConfigureHiddenProcessGroup(cmd)
+	m.mu.RLock()
+	binFn := m.runtimeBinDirs
+	m.mu.RUnlock()
+	if binFn != nil {
+		if dirs := binFn(); len(dirs) > 0 {
+			cmd.Env = editors.MergePathEnv(os.Environ(), dirs)
+		}
+	}
 	if cleanWorkDir != "" {
 		cmd.Dir = cleanWorkDir
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
+
+const updaterCheckInterval = 6 * time.Hour
 
 // UpdaterPublicKeyBase64 can be injected at release build time via:
 // -ldflags "-X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=<base64>"
@@ -28,6 +31,38 @@ type UpdateStatus struct {
 	Error          string `json:"error,omitempty"`
 }
 
+func (a *App) setCachedUpdateRelease(version, notes string) {
+	a.updaterMu.Lock()
+	a.latestUpdateVersion = strings.TrimSpace(version)
+	a.latestUpdateNotes = notes
+	a.updaterMu.Unlock()
+}
+
+func (a *App) cachedUpdateRelease() (string, string) {
+	a.updaterMu.RLock()
+	defer a.updaterMu.RUnlock()
+	return a.latestUpdateVersion, a.latestUpdateNotes
+}
+
+func decodeReleaseEvent(e *application.CustomEvent) (updater.Release, bool) {
+	if e == nil || e.Data == nil {
+		return updater.Release{}, false
+	}
+	if rel, ok := e.Data.(*updater.Release); ok && rel != nil {
+		return *rel, true
+	}
+	if rel, ok := e.Data.(updater.Release); ok {
+		return rel, true
+	}
+	var rel updater.Release
+	if raw, err := json.Marshal(e.Data); err == nil {
+		if err := json.Unmarshal(raw, &rel); err == nil && rel.Version != "" {
+			return rel, true
+		}
+	}
+	return updater.Release{}, false
+}
+
 func (a *App) initUpdater(w *application.App) {
 	if w == nil || w.Updater == nil {
 		return
@@ -40,10 +75,14 @@ func (a *App) initUpdater(w *application.App) {
 		a.log("updater", "warn", fmt.Sprintf("github updater init failed: %v", err))
 		return
 	}
+	autoCheck := a.getConfig().AutoCheckUpdates
 	cfg := updater.Config{
 		CurrentVersion: strings.TrimPrefix(AppVersion, "v"),
 		Providers:      []updater.Provider{provider},
 		Window:         updater.WindowNone,
+	}
+	if autoCheck {
+		cfg.CheckInterval = updaterCheckInterval
 	}
 	if keyB64 := strings.TrimSpace(UpdaterPublicKeyBase64); keyB64 != "" {
 		rawKey, derr := base64.StdEncoding.DecodeString(keyB64)
@@ -58,6 +97,20 @@ func (a *App) initUpdater(w *application.App) {
 		return
 	}
 
+	w.Event.On(updater.EventUpdateAvailable, func(e *application.CustomEvent) {
+		if rel, ok := decodeReleaseEvent(e); ok {
+			a.setCachedUpdateRelease(rel.Version, rel.Notes)
+			a.log("updater", "info", fmt.Sprintf("update available: %s", rel.Version))
+			a.emitEvent("shell:update-available", map[string]any{
+				"version": rel.Version,
+				"notes":   rel.Notes,
+			})
+			a.Notify("dev0-alert", "dev0 update available", fmt.Sprintf("Version %s is available.", rel.Version))
+		}
+	})
+	w.Event.On(updater.EventNoUpdate, func(_ *application.CustomEvent) {
+		a.setCachedUpdateRelease("", "")
+	})
 	w.Event.On(updater.EventDownloadProgress, func(e *application.CustomEvent) {
 		a.emitEvent("shell:update-progress", e.Data)
 	})
@@ -67,14 +120,19 @@ func (a *App) initUpdater(w *application.App) {
 	})
 	w.Event.On(updater.EventError, func(e *application.CustomEvent) {
 		a.emitEvent("shell:update-error", e.Data)
+		a.log("updater", "warn", fmt.Sprintf("updater error: %v", e.Data))
 	})
 
-	if a.getConfig().AutoCheckUpdates {
+	if autoCheck {
 		go func() {
-			time.Sleep(8 * time.Second)
-			if st, cerr := a.CheckForUpdates(); cerr == nil && st.Available {
-				a.Notify("dev0-alert", "dev0 update available", fmt.Sprintf("Version %s is available.", st.LatestVersion))
+			timer := time.NewTimer(8 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-a.stopCtx.Done():
+				return
 			}
+			_, _ = a.CheckForUpdates()
 		}()
 	}
 }
@@ -82,9 +140,12 @@ func (a *App) initUpdater(w *application.App) {
 // GetUpdateStatus returns a snapshot of the built-in Wails v3 updater state.
 func (a *App) GetUpdateStatus() UpdateStatus {
 	w, _ := a.getWails()
+	latestVer, notes := a.cachedUpdateRelease()
 	st := UpdateStatus{
 		State:          string(updater.StateUnconfigured),
 		CurrentVersion: strings.TrimPrefix(AppVersion, "v"),
+		LatestVersion:  latestVer,
+		Notes:          notes,
 		Signed:         strings.TrimSpace(UpdaterPublicKeyBase64) != "",
 	}
 	if w == nil || w.Updater == nil {
@@ -112,12 +173,16 @@ func (a *App) CheckForUpdates() (UpdateStatus, error) {
 	}
 	st.State = string(w.Updater.State())
 	if rel != nil {
+		a.setCachedUpdateRelease(rel.Version, rel.Notes)
 		st.Available = true
 		st.LatestVersion = rel.Version
 		st.Notes = rel.Notes
 		a.log("updater", "info", fmt.Sprintf("update available: %s", rel.Version))
 	} else {
+		a.setCachedUpdateRelease("", "")
 		st.Available = false
+		st.LatestVersion = ""
+		st.Notes = ""
 		a.log("updater", "ok", "dev0 is up to date")
 	}
 	return st, nil

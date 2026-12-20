@@ -50,6 +50,11 @@ type Provider interface {
 	GetDiff(ctx context.Context, acct store.GitAccount, token string, repo string, number int) ([]DiffFile, error)
 }
 
+// PaginatedProvider is optionally implemented by providers supporting paged PR/MR listing.
+type PaginatedProvider interface {
+	ListPRsPage(ctx context.Context, acct store.GitAccount, token string, scope string, page int) ([]PullRequest, error)
+}
+
 const (
 	etagCacheMaxEntries = 64
 	etagCacheMaxBytes   = 32 << 20 // 32 MiB
@@ -284,11 +289,22 @@ func RegisterProvider(name string, p Provider) error {
 // RegisteredProviders returns available Git host provider names.
 func RegisteredProviders() []string { return providers.Keys() }
 
-// ListPullRequests queries a connected account's provider.
+// ListPullRequests queries a connected account's provider (page 1).
 func ListPullRequests(ctx context.Context, acct store.GitAccount, token, scope string) ([]PullRequest, error) {
+	return ListPullRequestsPage(ctx, acct, token, scope, 1)
+}
+
+// ListPullRequestsPage queries page (1-based) of open PRs/MRs from a connected provider.
+func ListPullRequestsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	if page < 1 {
+		page = 1
+	}
 	p, ok := providers.Get(strings.ToLower(acct.Provider))
 	if !ok {
 		return nil, fmt.Errorf("unsupported git provider %q", acct.Provider)
+	}
+	if pp, ok := p.(PaginatedProvider); ok {
+		return pp.ListPRsPage(ctx, acct, token, scope, page)
 	}
 	return p.ListPRs(ctx, acct, token, scope)
 }
@@ -351,6 +367,13 @@ func (g *githubProvider) apiBase(acct store.GitAccount) (string, error) {
 }
 
 func (g *githubProvider) ListPRs(ctx context.Context, acct store.GitAccount, token, scope string) ([]PullRequest, error) {
+	return g.ListPRsPage(ctx, acct, token, scope, 1)
+}
+
+func (g *githubProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	if page < 1 {
+		page = 1
+	}
 	base, err := g.apiBase(acct)
 	if err != nil {
 		return nil, err
@@ -359,12 +382,13 @@ func (g *githubProvider) ListPRs(ctx context.Context, acct store.GitAccount, tok
 	if scope == "review" {
 		q = "is:pr is:open review-requested:@me"
 	}
-	u := base + "/search/issues?q=" + url.QueryEscape(q) + "&per_page=30"
-	body, err := doCachedGET(ctx, g.client, acct.ID, u, map[string]string{
+	u := fmt.Sprintf("%s/search/issues?q=%s&per_page=30&page=%d", base, url.QueryEscape(q), page)
+	headers := map[string]string{
 		"Authorization": "Bearer " + token,
 		"Accept":        "application/vnd.github+json",
 		"User-Agent":    "dev0",
-	})
+	}
+	body, err := doCachedGET(ctx, g.client, acct.ID, u, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -403,6 +427,66 @@ func (g *githubProvider) ListPRs(ctx context.Context, acct store.GitAccount, tok
 			Provider:  "github",
 			Scope:     scope,
 		})
+	}
+	// Enrich head/base branches and combined commit CI status in a bounded worker pool.
+	if len(out) > 0 {
+		workers := min(len(out), 4)
+		jobs := make(chan int, len(out))
+		for i := range out {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					pr := &out[i]
+					if !githubRepoRe.MatchString(pr.Repo) {
+						continue
+					}
+					detailURL := fmt.Sprintf("%s/repos/%s/pulls/%d", base, pr.Repo, pr.Number)
+					raw, derr := doCachedGET(ctx, g.client, acct.ID, detailURL, headers)
+					if derr != nil {
+						continue
+					}
+					var detail struct {
+						Head struct {
+							Ref string `json:"ref"`
+							SHA string `json:"sha"`
+						} `json:"head"`
+						Base struct {
+							Ref string `json:"ref"`
+						} `json:"base"`
+					}
+					if json.Unmarshal(raw, &detail) != nil {
+						continue
+					}
+					pr.HeadBranch = detail.Head.Ref
+					pr.BaseBranch = detail.Base.Ref
+					if detail.Head.SHA != "" {
+						statusURL := fmt.Sprintf("%s/repos/%s/commits/%s/status", base, pr.Repo, url.PathEscape(detail.Head.SHA))
+						if sraw, serr := doCachedGET(ctx, g.client, acct.ID, statusURL, headers); serr == nil {
+							var status struct {
+								State string `json:"state"`
+							}
+							if json.Unmarshal(sraw, &status) == nil {
+								switch status.State {
+								case "success":
+									pr.CIStatus = "success"
+								case "failure", "error":
+									pr.CIStatus = "failed"
+								case "pending":
+									pr.CIStatus = "pending"
+								}
+							}
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
 	}
 	return out, nil
 }
@@ -457,6 +541,13 @@ func (g *gitlabProvider) apiBase(acct store.GitAccount) (string, error) {
 }
 
 func (g *gitlabProvider) ListPRs(ctx context.Context, acct store.GitAccount, token, scope string) ([]PullRequest, error) {
+	return g.ListPRsPage(ctx, acct, token, scope, 1)
+}
+
+func (g *gitlabProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	if page < 1 {
+		page = 1
+	}
 	base, err := g.apiBase(acct)
 	if err != nil {
 		return nil, err
@@ -465,7 +556,7 @@ func (g *gitlabProvider) ListPRs(ctx context.Context, acct store.GitAccount, tok
 	if scope == "review" {
 		param = "scope=all&reviewer_username=me"
 	}
-	u := base + "/merge_requests?state=opened&per_page=30&" + param
+	u := fmt.Sprintf("%s/merge_requests?state=opened&per_page=30&page=%d&%s", base, page, param)
 	body, err := doCachedGET(ctx, g.client, acct.ID, u, map[string]string{
 		"PRIVATE-TOKEN": token,
 		"User-Agent":    "dev0",

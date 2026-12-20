@@ -85,7 +85,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
     display: inline-flex;
     align-items: center;
     justify-content: space-between;
@@ -96,7 +96,7 @@
     height: var(--input-h-sm);
     padding: 0 7px 0 8px;
     border-radius: var(--radius-sm);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   :global(.ui-select-trigger:hover:not([data-disabled])) {
     border-color: color-mix(in srgb, var(--border-strong) 72%, var(--text));
@@ -133,7 +133,7 @@
     overflow-y: auto;
   }
   :global(.ui-select-item) {
-    font-size: 12px;
+    font-size: 0.8571rem;
     padding: 6px 8px;
   }
   :global(.ui-select-item[data-selected]) {

@@ -186,6 +186,54 @@ export class QueryHistoryEntry {
 }
 
 /**
+ * RegisteredSite represents a manually registered project stored in the sites table.
+ */
+export class RegisteredSite {
+    "id": string;
+    "domain": string;
+    "path": string;
+    "runtime": string;
+    "proxyPort": number;
+    "tlsEnabled": boolean;
+    "createdAt": string;
+
+    /** Creates a new RegisteredSite instance. */
+    constructor($$source: Partial<RegisteredSite> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("runtime" in $$source)) {
+            this["runtime"] = "";
+        }
+        if (!("proxyPort" in $$source)) {
+            this["proxyPort"] = 0;
+        }
+        if (!("tlsEnabled" in $$source)) {
+            this["tlsEnabled"] = false;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RegisteredSite instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RegisteredSite {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RegisteredSite($$parsedSource as Partial<RegisteredSite>);
+    }
+}
+
+/**
  * SSHHost represents a saved SSH server profile (secrets live in KeyringStore under SecretRef).
  */
 export class SSHHost {

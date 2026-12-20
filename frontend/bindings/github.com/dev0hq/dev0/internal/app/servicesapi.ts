@@ -43,9 +43,27 @@ export function MailpitGetMessage(id: string): $CancellablePromise<mailpit$0.Mes
     });
 }
 
+export function MailpitGetRawMessage(id: string): $CancellablePromise<string> {
+    return $Call.ByID(2505562005, id);
+}
+
 export function MailpitListMessages(): $CancellablePromise<mailpit$0.MessageSummary[]> {
     return $Call.ByID(3415192280).then(($result: any) => {
         return $$createType6($result);
+    });
+}
+
+export function MailpitMarkAllRead(): $CancellablePromise<void> {
+    return $Call.ByID(4150723952);
+}
+
+export function MailpitMarkRead(id: string, read: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3496724109, id, read);
+}
+
+export function MailpitSearchMessages(query: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
+    return $Call.ByID(115707876, query, start, limit).then(($result: any) => {
+        return $$createType7($result);
     });
 }
 
@@ -123,3 +141,4 @@ const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = mailpit$0.MessageDetail.createFrom;
 const $$createType5 = mailpit$0.MessageSummary.createFrom;
 const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = mailpit$0.MessagePage.createFrom;

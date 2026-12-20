@@ -1259,14 +1259,14 @@
     background: var(--red-bg);
     border: 1px solid var(--red-border);
     color: var(--red);
-    font-size: 12.5px;
+    font-size: 0.8929rem;
   }
   .val-err {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
   }
   .warn-note {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--banner-warn-fg);
     background: var(--accent-bg);
     border: 1px solid var(--accent-border);
@@ -1290,7 +1290,7 @@
     text-align: left;
     padding: 9px 12px;
     border-radius: 5px;
-    font-size: 14px;
+    font-size: 1rem;
     color: var(--text-2);
     border: 1px solid transparent;
   }
@@ -1319,13 +1319,13 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    font-size: 14px;
+    font-size: 1rem;
     min-width: 0;
   }
   .field span,
   .field label {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   input[type='text'],
   select,
@@ -1335,14 +1335,14 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 14px;
+    font-size: 1rem;
     min-width: 0;
   }
   input.mono,
   textarea,
   .shortcut-in {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .accent-row {
     display: flex;
@@ -1381,7 +1381,7 @@
     cursor: pointer;
   }
   .hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
     margin-top: 2px;
     line-height: 1.4;
@@ -1404,7 +1404,7 @@
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--bg-ctx);
-    font-size: 14px;
+    font-size: 1rem;
     cursor: pointer;
   }
   .shortcut-row {
@@ -1425,7 +1425,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   @media (max-width: 980px) {
     .settings-shell,
@@ -1444,7 +1444,7 @@
     .stab {
       flex: none;
       padding: 6px 10px;
-      font-size: 13px;
+      font-size: 0.9286rem;
     }
   }
 </style>

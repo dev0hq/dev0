@@ -4,5 +4,6 @@
 export {
     KeyDetail,
     KeyInfo,
-    ScanResult
+    ScanResult,
+    SlowLogEntry
 } from "./models.js";

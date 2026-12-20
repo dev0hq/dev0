@@ -53,6 +53,9 @@ export class Report {
     "checks": Check[];
     "logsBytes": number;
     "backupsBytes": number;
+    "runtimesBytes": number;
+    "certExpiry"?: string;
+    "certThumbprint"?: string;
 
     /** Creates a new Report instance. */
     constructor($$source: Partial<Report> = {}) {
@@ -64,6 +67,9 @@ export class Report {
         }
         if (!("backupsBytes" in $$source)) {
             this["backupsBytes"] = 0;
+        }
+        if (!("runtimesBytes" in $$source)) {
+            this["runtimesBytes"] = 0;
         }
 
         Object.assign(this, $$source);

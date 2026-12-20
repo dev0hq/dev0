@@ -191,7 +191,7 @@
   }
   .qa-form h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: 1.1429rem;
   }
   .qa-preview {
     display: flex;
@@ -202,7 +202,7 @@
     border-radius: 5px;
     border: 1px solid var(--border);
     background: var(--bg-deep);
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
   }
   .preview-path {
@@ -217,7 +217,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
   }
   .qa-field input,
@@ -227,17 +227,17 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .field-err {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
   }
   .qa-chk {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .qa-actions {
     display: flex;

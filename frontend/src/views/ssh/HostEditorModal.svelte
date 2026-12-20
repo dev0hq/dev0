@@ -74,7 +74,9 @@
   const secretLabel = $derived(
     hostForm.authType === 'password'
       ? 'SSH password (Windows Credential Manager)'
-      : 'Key passphrase (optional, Windows Credential Manager)',
+      : hostForm.authType === 'agent'
+        ? 'SSH agent uses your loaded OS keys (no secret stored)'
+        : 'Key passphrase (optional, Windows Credential Manager)',
   );
 
   const secretPlaceholder = $derived(
@@ -198,6 +200,7 @@
             onchange={(e) => patch({ authType: (e.currentTarget as HTMLSelectElement).value as SSHHost['authType'] })}
           >
             <option value="key">SSH private key</option>
+            <option value="agent">SSH Agent (OpenSSH / Pageant)</option>
             <option value="password">Password</option>
           </select>
         </label>
@@ -229,16 +232,18 @@
             </div>
           </label>
         {/if}
-        <label class="field span-all">
-          <span>{secretLabel}</span>
-          <input
-            type="password"
-            autocomplete="new-password"
-            placeholder={secretPlaceholder}
-            value={hostSecret}
-            oninput={(e) => onSecretChange((e.currentTarget as HTMLInputElement).value)}
-          />
-        </label>
+        {#if hostForm.authType !== 'agent'}
+          <label class="field span-all">
+            <span>{secretLabel}</span>
+            <input
+              type="password"
+              autocomplete="new-password"
+              placeholder={secretPlaceholder}
+              value={hostSecret}
+              oninput={(e) => onSecretChange((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+        {/if}
       </div>
 
       {#if validationError}
@@ -270,7 +275,7 @@
   }
   .host-modal h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: 1.1429rem;
   }
   .warn-banner {
     padding: 8px 10px;
@@ -278,7 +283,7 @@
     border: 1px solid var(--accent-border);
     background: var(--accent-bg);
     color: var(--banner-warn-fg);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .form-body {
     display: flex;
@@ -297,7 +302,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     min-width: 0;
   }
@@ -309,11 +314,11 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
     min-width: 0;
   }
   .val-msg {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
   }
   .modal-foot {

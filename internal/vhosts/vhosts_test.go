@@ -64,7 +64,7 @@ func TestGenerateSiteCertAndRenderNginx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderNginxVhost: %v", err)
 	}
-	if !strings.Contains(conf, "listen 127.0.0.1:443 ssl;") || !strings.Contains(conf, "fastcgi_pass 127.0.0.1:9000;") {
+	if !strings.Contains(conf, "listen 127.0.0.1:443 ssl;") || !strings.Contains(conf, "http2 on;") || !strings.Contains(conf, "return 301 https://$host$request_uri;") || !strings.Contains(conf, "client_max_body_size 100m;") || !strings.Contains(conf, "fastcgi_pass 127.0.0.1:9000;") {
 		t.Fatalf("unexpected nginx config:\n%s", conf)
 	}
 }
@@ -227,8 +227,17 @@ func TestRenderNginxVhostValidatesInputs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderNginxVhost IPv6: %v", err)
 	}
-	if !strings.Contains(conf, "listen [::1]:80;") {
-		t.Fatalf("expected bracketed IPv6 listen directive:\n%s", conf)
+	if !strings.Contains(conf, "listen [::1]:80;") || !strings.Contains(conf, "fastcgi_pass [::1]:9000;") {
+		t.Fatalf("expected bracketed IPv6 listen and fastcgi_pass directives:\n%s", conf)
+	}
+	wsConf, err := RenderNginxVhost(Site{Domain: "vite.test", Runtime: "node", ProxyPort: 5173}, "::1", certsDir, 9000)
+	if err != nil {
+		t.Fatalf("RenderNginxVhost proxy IPv6: %v", err)
+	}
+	for _, want := range []string{"proxy_pass http://[::1]:5173;", "proxy_http_version 1.1;", "proxy_set_header Upgrade $http_upgrade;", `proxy_set_header Connection "upgrade";`} {
+		if !strings.Contains(wsConf, want) {
+			t.Fatalf("expected %q in proxy nginx config:\n%s", want, wsConf)
+		}
 	}
 }
 

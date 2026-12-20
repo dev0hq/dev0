@@ -90,11 +90,16 @@ export class SFTPEntry {
 }
 
 /**
- * TunnelStatus describes an active local port-forward tunnel over an SSH session.
+ * TunnelStatus describes an active local (-L), remote (-R), or SOCKS (-D) SSH tunnel.
  */
 export class TunnelStatus {
     "id": string;
     "hostId": string;
+
+    /**
+     * local | remote | socks
+     */
+    "kind"?: string;
     "localAddr": string;
     "remoteAddr": string;
     "active": boolean;

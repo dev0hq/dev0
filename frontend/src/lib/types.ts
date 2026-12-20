@@ -103,23 +103,47 @@ export interface ReleaseAsset {
   pageUrl: string;
 }
 
+export interface MailpitAttachment {
+  partId: string;
+  fileName: string;
+  contentType: string;
+  size: number;
+}
+
 export interface MailpitMessageSummary {
   id: string;
   from: string;
   to: string;
+  cc?: string;
+  bcc?: string;
+  replyTo?: string;
   subject: string;
   snippet: string;
+  tags?: string[];
+  attachments?: number;
   read: boolean;
   created: string;
   size: number;
+}
+
+export interface MailpitMessagePage {
+  total: number;
+  unread: number;
+  start: number;
+  messages: MailpitMessageSummary[];
 }
 
 export interface MailpitMessageDetail {
   id: string;
   from: string;
   to: string;
+  cc?: string;
+  bcc?: string;
+  replyTo?: string;
   subject: string;
   created: string;
+  tags?: string[];
+  attachments?: MailpitAttachment[];
   text: string;
   html: string;
 }
@@ -136,6 +160,9 @@ export interface DoctorReport {
   checks: DoctorCheck[];
   logsBytes: number;
   backupsBytes: number;
+  runtimesBytes?: number;
+  certExpiry?: string;
+  certThumbprint?: string;
 }
 
 export interface Config {
@@ -168,6 +195,8 @@ export interface Config {
   disabledModules?: string[];
   keybindings: Record<string, string>;
   hooks: Record<string, string>;
+  servicePorts?: Record<string, number>;
+  serviceBinaries?: Record<string, string>;
 }
 
 export interface UpdateStatus {
@@ -220,6 +249,10 @@ export interface ServiceStatus {
   builtIn: boolean;
   enabled: boolean;
   healthProbe?: string;
+  healthy?: boolean;
+  dependsOn?: string[];
+  restartPolicy?: string;
+  autoStart?: boolean;
   downloadUrl?: string;
   candidates: DetectedBinary[];
 }
@@ -255,6 +288,16 @@ export interface GitStatus {
   summary: string;
 }
 
+export interface RegisteredSite {
+  id: string;
+  domain: string;
+  path: string;
+  runtime: string;
+  proxyPort: number;
+  tlsEnabled: boolean;
+  createdAt?: string;
+}
+
 export interface Site {
   id: string;
   name: string;
@@ -265,6 +308,7 @@ export interface Site {
   proxyPort: number;
   tlsEnabled: boolean;
   hasEnv: boolean;
+  manual?: boolean;
   git: GitStatus;
   manifest?: ProjectManifest | null;
 }
@@ -301,6 +345,11 @@ export interface LogEntry {
   details?: string;
 }
 
+export interface LogQueryResult {
+  entries: LogEntry[];
+  error?: string;
+}
+
 export interface SSHHost {
   id: string;
   label: string;
@@ -327,10 +376,23 @@ export interface SSHCommandResult {
 export interface SSHTunnelStatus {
   id: string;
   hostId: string;
+  kind?: 'local' | 'remote' | 'socks' | string;
   localAddr: string;
   remoteAddr: string;
   active: boolean;
   startedAt: string;
+}
+
+export interface SavedTunnel {
+  id: string;
+  label: string;
+  hostId: string;
+  kind: 'local' | 'remote' | 'socks' | string;
+  localPort: number;
+  remotePort: number;
+  remoteAddr: string;
+  localAddr: string;
+  createdAt?: string;
 }
 
 export interface SFTPEntry {
@@ -383,6 +445,32 @@ export interface QueryResult {
   affectedRows: number;
   durationMs: number;
   executedSql: string;
+  truncated?: boolean;
+  warning?: string;
+}
+
+export interface QueryBookmark {
+  id: string;
+  connectionId: string;
+  name: string;
+  statement: string;
+  createdAt?: string;
+}
+
+export interface RowEdit {
+  op: 'update' | 'delete' | 'insert' | string;
+  key?: Record<string, unknown>;
+  targetCol?: string;
+  newVal?: unknown;
+  values?: Record<string, unknown>;
+}
+
+export interface TableDetails {
+  table: string;
+  ddl: string;
+  indexes: string[];
+  triggers: string[];
+  rowCount: number;
 }
 
 export interface SchemaDiff {
@@ -417,6 +505,13 @@ export interface RedisKeyDetail {
   value: string;
 }
 
+export interface RedisSlowLogEntry {
+  id: number;
+  time: string;
+  durationUs: number;
+  args: string[];
+}
+
 export interface GitAccount {
   id: string;
   provider: 'github' | 'gitlab' | string;
@@ -443,6 +538,12 @@ export interface PullRequest {
   accountId: string;
   provider: string;
   scope: string;
+}
+
+export interface PullRequestBatch {
+  items: PullRequest[];
+  errors?: string[];
+  page: number;
 }
 
 export interface DiffFile {
@@ -496,6 +597,12 @@ export interface HTTPRequestSpec {
   url: string;
   headers: Record<string, string>;
   body: string;
+  timeoutSec?: number;
+  authType?: 'none' | 'bearer' | 'basic' | 'api-key' | string;
+  authUser?: string;
+  authToken?: string;
+  authHeader?: string;
+  multipart?: Record<string, string>;
 }
 
 export interface HTTPResponseSpec {
@@ -506,6 +613,36 @@ export interface HTTPResponseSpec {
   body: string;
 }
 
+export interface HTTPCollection {
+  id: string;
+  name: string;
+  parentId: string;
+  createdAt?: string;
+}
+
+export interface HTTPSavedRequest {
+  id: string;
+  collectionId: string;
+  name: string;
+  request: HTTPRequestSpec;
+  updatedAt?: string;
+}
+
+export interface HTTPHistoryItem {
+  id: number;
+  request: HTTPRequestSpec;
+  status: number;
+  durationMs: number;
+  executedAt: string;
+}
+
+export interface HTTPEnvironment {
+  id: string;
+  name: string;
+  variables: Record<string, string>;
+  updatedAt?: string;
+}
+
 export interface WebhookEvent {
   id: string;
   time: string;
@@ -513,6 +650,16 @@ export interface WebhookEvent {
   path: string;
   headers: Record<string, string>;
   body: string;
+  hmacValid?: boolean | null;
+}
+
+export interface WebhookMock {
+  status: number;
+  headers?: Record<string, string>;
+  body?: string;
+  delayMs?: number;
+  hmacHeader?: string;
+  hmacSecret?: string;
 }
 
 export interface WebhookSnapshot {

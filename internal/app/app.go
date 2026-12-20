@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -48,42 +49,45 @@ type BootstrapPayload struct {
 
 // App is the slim Wails v3 shell facade owning config, lifecycle, window controls, and ModuleHost.
 type App struct {
-	wailsApp           *application.App
-	mainWin            *application.WebviewWindow
-	popoverWin         *application.WebviewWindow
-	popoverCreating    atomic.Bool
-	sysTray            *application.SystemTray
-	trayMenu           *application.Menu
-	trayMu             sync.Mutex
-	trayIconState      string
-	trayDirtyCh        chan struct{}
-	trayFullDirty      atomic.Bool
-	trayWorkerOnce     sync.Once
-	trayCacheMu        sync.Mutex
-	traySlowLoaded     bool
-	trayCachedSites    []vhosts.Site
-	trayCachedPHP      []phpmgr.PHPVersion
-	traySitesAt        time.Time
-	trayPHPAt          time.Time
-	trayLastRefreshAt  time.Time
-	notifier           *notifications.NotificationService
-	iconBytes          []byte
-	activeGlobalHotkey string
-	ctxMu              sync.RWMutex
-	paths              config.Paths
-	cfgMu              sync.RWMutex
-	cfg                config.Config
-	db                 *store.DB
-	secrets            store.SecretStore
-	logBuf             *logs.RingBuffer
-	host               *ModuleHost
-	shellAPI           *ShellAPI
-	runtimeAPI         *RuntimeAPI
-	knownHostsFallback sync.RWMutex
-	stopCtx            context.Context
-	stopCancel         context.CancelFunc
-	stopOnce           sync.Once
-	quitting           atomic.Bool
+	wailsApp            *application.App
+	mainWin             *application.WebviewWindow
+	popoverWin          *application.WebviewWindow
+	popoverCreating     atomic.Bool
+	sysTray             *application.SystemTray
+	trayMenu            *application.Menu
+	trayMu              sync.Mutex
+	trayIconState       string
+	trayDirtyCh         chan struct{}
+	trayFullDirty       atomic.Bool
+	trayWorkerOnce      sync.Once
+	trayCacheMu         sync.Mutex
+	traySlowLoaded      bool
+	trayCachedSites     []vhosts.Site
+	trayCachedPHP       []phpmgr.PHPVersion
+	traySitesAt         time.Time
+	trayPHPAt           time.Time
+	trayLastRefreshAt   time.Time
+	notifier            *notifications.NotificationService
+	iconBytes           []byte
+	activeGlobalHotkey  string
+	ctxMu               sync.RWMutex
+	paths               config.Paths
+	cfgMu               sync.RWMutex
+	cfg                 config.Config
+	db                  *store.DB
+	secrets             store.SecretStore
+	logBuf              *logs.RingBuffer
+	host                *ModuleHost
+	shellAPI            *ShellAPI
+	runtimeAPI          *RuntimeAPI
+	knownHostsFallback  sync.RWMutex
+	updaterMu           sync.RWMutex
+	latestUpdateVersion string
+	latestUpdateNotes   string
+	stopCtx             context.Context
+	stopCancel          context.CancelFunc
+	stopOnce            sync.Once
+	quitting            atomic.Bool
 }
 
 // SetIconBytes stores embedded application icon bytes used for the Wails v3 native system tray.
@@ -373,8 +377,25 @@ func (a *App) Startup() {
 			prefH := int(float64(scr.Size.Height) * 0.78)
 			width, height = a.fitWindowBounds(w, min(prefW, 1220), min(prefH, 740), 860, 520)
 		}
+		restoredMax := false
+		if a.db != nil {
+			if raw, ok, _ := a.db.GetKV("window_bounds"); ok {
+				var wb struct {
+					Width     int  `json:"width"`
+					Height    int  `json:"height"`
+					Maximized bool `json:"maximized"`
+				}
+				if json.Unmarshal([]byte(raw), &wb) == nil && wb.Width >= 860 && wb.Height >= 520 {
+					width, height = a.fitWindowBounds(w, wb.Width, wb.Height, 860, 520)
+					restoredMax = wb.Maximized
+				}
+			}
+		}
 		win.SetSize(width, height)
 		win.Center()
+		if restoredMax {
+			win.Maximise()
+		}
 		a.attachFileDropHandler(win)
 	}
 
@@ -399,8 +420,28 @@ func (a *App) Startup() {
 	a.UpdateTrayStatus()
 }
 
+func (a *App) persistWindowBounds() {
+	_, win := a.getWails()
+	if win == nil || a.db == nil {
+		return
+	}
+	w, h := win.Size()
+	if w < 860 || h < 520 {
+		return
+	}
+	raw, err := json.Marshal(map[string]any{
+		"width":     w,
+		"height":    h,
+		"maximized": win.IsMaximised(),
+	})
+	if err == nil {
+		_ = a.db.SetKV("window_bounds", string(raw))
+	}
+}
+
 // BeforeClose hides the window to the system tray when MinimizeToTray is enabled.
 func (a *App) BeforeClose() bool {
+	a.persistWindowBounds()
 	if a.quitting.Load() || !a.getConfig().MinimizeToTray {
 		return false
 	}
@@ -412,6 +453,7 @@ func (a *App) BeforeClose() bool {
 
 // Shutdown cleanly stops global hotkeys, tray, active modules in reverse order, and SQLite.
 func (a *App) Shutdown() {
+	a.persistWindowBounds()
 	a.stopOnce.Do(func() {
 		if a.stopCancel != nil {
 			a.stopCancel()
@@ -652,6 +694,9 @@ func (a *App) GetConfig() config.Config { return a.getConfig() }
 
 // SaveConfig validates, persists, reconciles enabled modules, and notifies active modules.
 func (a *App) SaveConfig(next config.Config) (config.Config, error) {
+	if err := config.Validate(next); err != nil {
+		return config.Config{}, err
+	}
 	prev := a.getConfig()
 	normalized := config.Normalize(next, a.paths)
 	if err := validateSafeDir("backup directory", normalized.BackupDir); err != nil {
@@ -675,6 +720,9 @@ func (a *App) SaveConfig(next config.Config) (config.Config, error) {
 	if w, _ := a.getWails(); w != nil {
 		a.syncKeyBindings(w, prev, normalized)
 		a.syncGlobalHotkey(w, prev.GlobalHotkey, normalized.GlobalHotkey)
+	}
+	if normalized.AutoCheckUpdates != prev.AutoCheckUpdates {
+		a.logBuf.Append("updater", "info", "auto-check updates preference saved (applies on next restart)")
 	}
 	if err := a.host.ReconcileConfig(normalized); err != nil {
 		a.logBuf.Append("config", "warn", fmt.Sprintf("module reconcile warning: %v", err))
@@ -746,18 +794,22 @@ func (a *App) SaveLastView(view string) error {
 	return a.db.SetKV("last_view", clean)
 }
 
-// GetSecretsHealth probes the active OS keyring and reports its status.
-func (a *App) GetSecretsHealth() string {
-	if a.secrets == nil {
+func probeSecretsHealth(s store.SecretStore) string {
+	if s == nil {
 		return "Keyring unavailable: secret store not initialized"
 	}
-	if _, err := a.secrets.Get("dev0_health_probe"); err != nil && !store.IsSecretNotFound(err) {
+	if _, err := s.Get("dev0_health_probe"); err != nil && !store.IsSecretNotFound(err) {
 		return fmt.Sprintf("Keyring error: %v", err)
 	}
 	if runtime.GOOS == "windows" {
 		return "Windows Credential Manager ready"
 	}
 	return "OS keyring ready"
+}
+
+// GetSecretsHealth probes the active OS keyring and reports its status.
+func (a *App) GetSecretsHealth() string {
+	return probeSecretsHealth(a.secrets)
 }
 
 // OpenPath opens one of the well-known dev0 data directories in Windows Explorer.

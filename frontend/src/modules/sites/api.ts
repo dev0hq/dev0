@@ -1,7 +1,15 @@
 import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
 import type * as wscaffold from '../../../bindings/github.com/dev0hq/dev0/internal/scaffold/models';
+import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
-import type { QuickAppRequest, QuickAppResult, ShareTunnelInfo, Site, VhostSyncResult } from '../../lib/types';
+import type {
+  QuickAppRequest,
+  QuickAppResult,
+  RegisteredSite,
+  ShareTunnelInfo,
+  Site,
+  VhostSyncResult,
+} from '../../lib/types';
 
 export const sitesApi = {
   listSites: () =>
@@ -11,6 +19,19 @@ export const sitesApi = {
       () => wailsSites.ListSites(),
       () => [],
     ),
+  listRegisteredSites: () =>
+    invoke<RegisteredSite[]>(
+      'SitesAPI',
+      'ListRegisteredSites',
+      () => wailsSites.ListRegisteredSites(),
+      () => [],
+    ),
+  registerSite: (site: RegisteredSite) =>
+    invoke<RegisteredSite>('SitesAPI', 'RegisterSite', () =>
+      wailsSites.RegisterSite(site as unknown as wstore.RegisteredSite),
+    ),
+  removeRegisteredSite: (id: string) =>
+    invoke<void>('SitesAPI', 'RemoveRegisteredSite', () => wailsSites.RemoveRegisteredSite(id)),
   readSiteEnv: (dir: string) =>
     invoke<string>(
       'SitesAPI',

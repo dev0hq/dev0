@@ -17,6 +17,10 @@ import * as ssh$0 from "../ssh/models.js";
 // @ts-ignore: Unused imports
 import * as store$0 from "../store/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 export function CloseSSHPTY(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(3626432515, sessionID);
 }
@@ -27,6 +31,16 @@ export function DeleteSSHHost(id: string): $CancellablePromise<void> {
 
 export function DeleteSnippet(id: string): $CancellablePromise<void> {
     return $Call.ByID(3088000958, id);
+}
+
+export function DeleteTunnelProfile(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1919447656, id);
+}
+
+export function ImportSSHConfig(): $CancellablePromise<store$0.SSHHost[]> {
+    return $Call.ByID(849256637).then(($result: any) => {
+        return $$createType1($result);
+    });
 }
 
 export function ListSSHHosts(): $CancellablePromise<store$0.SSHHost[]> {
@@ -41,9 +55,15 @@ export function ListSSHTunnels(): $CancellablePromise<ssh$0.TunnelStatus[]> {
     });
 }
 
+export function ListSavedTunnels(): $CancellablePromise<$models.SavedTunnel[]> {
+    return $Call.ByID(1843700316).then(($result: any) => {
+        return $$createType5($result);
+    });
+}
+
 export function ListSnippets(): $CancellablePromise<store$0.Snippet[]> {
     return $Call.ByID(953178148).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
@@ -53,18 +73,48 @@ export function ResizeSSHPTY(sessionID: string, cols: number, rows: number): $Ca
 
 export function RunSSHCommand(hostID: string, command: string): $CancellablePromise<ssh$0.CommandResult> {
     return $Call.ByID(3089175544, hostID, command).then(($result: any) => {
-        return $$createType6($result);
-    });
-}
-
-export function SFTPList(hostID: string, dir: string): $CancellablePromise<ssh$0.SFTPEntry[]> {
-    return $Call.ByID(2978186739, hostID, dir).then(($result: any) => {
         return $$createType8($result);
     });
 }
 
+export function RunSSHCommandChecked(hostID: string, command: string, confirmProd: boolean): $CancellablePromise<ssh$0.CommandResult> {
+    return $Call.ByID(1194313505, hostID, command, confirmProd).then(($result: any) => {
+        return $$createType8($result);
+    });
+}
+
+export function SFTPChmod(hostID: string, path: string, mode: number): $CancellablePromise<void> {
+    return $Call.ByID(1338708436, hostID, path, mode);
+}
+
+export function SFTPDelete(hostID: string, path: string, isDir: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3654150808, hostID, path, isDir);
+}
+
+export function SFTPDownloadFile(hostID: string, remotePath: string, localPath: string): $CancellablePromise<void> {
+    return $Call.ByID(1324782193, hostID, remotePath, localPath);
+}
+
+export function SFTPList(hostID: string, dir: string): $CancellablePromise<ssh$0.SFTPEntry[]> {
+    return $Call.ByID(2978186739, hostID, dir).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
+export function SFTPMkdir(hostID: string, dir: string): $CancellablePromise<void> {
+    return $Call.ByID(1863430746, hostID, dir);
+}
+
 export function SFTPReadFile(hostID: string, path: string): $CancellablePromise<string> {
     return $Call.ByID(3158920017, hostID, path);
+}
+
+export function SFTPRename(hostID: string, oldPath: string, newPath: string): $CancellablePromise<void> {
+    return $Call.ByID(3240432673, hostID, oldPath, newPath);
+}
+
+export function SFTPUploadFile(hostID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
+    return $Call.ByID(3776808280, hostID, localPath, remotePath);
 }
 
 export function SFTPWriteFile(hostID: string, path: string, content: string): $CancellablePromise<void> {
@@ -79,7 +129,25 @@ export function SaveSSHHost(h: store$0.SSHHost, secret: string): $CancellablePro
 
 export function SaveSnippet(s: store$0.Snippet): $CancellablePromise<store$0.Snippet> {
     return $Call.ByID(322045964, s).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+export function SaveTunnelProfile(t: $models.SavedTunnel): $CancellablePromise<$models.SavedTunnel> {
+    return $Call.ByID(2840236570, t).then(($result: any) => {
         return $$createType4($result);
+    });
+}
+
+export function StartRemoteSSHTunnel(id: string, hostID: string, remotePort: number, localAddr: string): $CancellablePromise<ssh$0.TunnelStatus> {
+    return $Call.ByID(2704372900, id, hostID, remotePort, localAddr).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+export function StartSOCKSTunnel(id: string, hostID: string, localPort: number): $CancellablePromise<ssh$0.TunnelStatus> {
+    return $Call.ByID(2034300685, id, hostID, localPort).then(($result: any) => {
+        return $$createType2($result);
     });
 }
 
@@ -114,8 +182,10 @@ const $$createType0 = store$0.SSHHost.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = ssh$0.TunnelStatus.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = store$0.Snippet.createFrom;
+const $$createType4 = $models.SavedTunnel.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = ssh$0.CommandResult.createFrom;
-const $$createType7 = ssh$0.SFTPEntry.createFrom;
-const $$createType8 = $Create.Array($$createType7);
+const $$createType6 = store$0.Snippet.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = ssh$0.CommandResult.createFrom;
+const $$createType9 = ssh$0.SFTPEntry.createFrom;
+const $$createType10 = $Create.Array($$createType9);

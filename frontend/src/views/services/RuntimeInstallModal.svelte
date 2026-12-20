@@ -55,7 +55,7 @@
       }}
     >
       <h3>Install {service.name}</h3>
-      <p class="muted" style="margin:0;font-size:13px;">
+      <p class="muted" style="margin:0;font-size:0.9286rem;">
         Downloads an HTTPS Windows .zip archive into your managed runtimes folder with zip-slip protection and required
         SHA-256 verification.
       </p>
@@ -87,9 +87,9 @@
           oninput={(e) => onSHAChange((e.currentTarget as HTMLInputElement).value)}
         />
       </label>
-      {#if !urlValid}
+      {#if installURL.trim() && !urlValid}
         <div class="err-hint" role="alert">Enter a valid https:// archive URL.</div>
-      {:else if !shaValid}
+      {:else if installSHA.trim() && !shaValid}
         <div class="err-hint" role="alert">Enter a valid 64-character hex SHA-256 checksum to enable install.</div>
       {/if}
       <div class="actions" style="justify-content:flex-end;">
@@ -110,13 +110,13 @@
   }
   .inst-form h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: 1.1429rem;
   }
   .dir-field {
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .dir-field input {
     height: var(--input-h);
@@ -126,10 +126,10 @@
     background: var(--bg-deep);
     color: var(--text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .err-hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     margin-top: 2px;
   }

@@ -92,7 +92,7 @@
       <div class="skel row-skel"></div>
       <div class="skel row-skel"></div>
     {:else if sqlConns.length === 0}
-      <div class="muted" style="font-size:13px;">No saved connections yet. Add one below.</div>
+      <div class="muted" style="font-size:0.9286rem;">No saved connections yet. Add one below.</div>
     {:else}
       {#each sqlConns as c (c.id)}
         {@const badge = badgeMeta(c)}
@@ -315,7 +315,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 600;
     color: var(--text-2);
   }
@@ -326,12 +326,12 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     min-width: 0;
   }
   .err-inline {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     overflow-wrap: anywhere;
   }
@@ -344,7 +344,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .chk-wrap {
     display: flex;
@@ -358,14 +358,14 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--text-2);
   }
   .chk input {
     width: auto;
   }
   .hint {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .row-card {
     display: flex;
@@ -407,7 +407,7 @@
     white-space: nowrap;
   }
   .row-sub {
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

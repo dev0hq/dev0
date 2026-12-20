@@ -42,6 +42,8 @@ export class Config {
     "disabledModules": string[];
     "keybindings"?: { [_ in string]?: string };
     "hooks"?: { [_ in string]?: string };
+    "servicePorts"?: { [_ in string]?: number };
+    "serviceBinaries"?: { [_ in string]?: string };
 
     /** Creates a new Config instance. */
     constructor($$source: Partial<Config> = {}) {
@@ -120,6 +122,8 @@ export class Config {
         const $$createField26_0 = $$createType0;
         const $$createField27_0 = $$createType5;
         const $$createField28_0 = $$createType5;
+        const $$createField29_0 = $$createType6;
+        const $$createField30_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField4_0($$parsedSource["wwwRoots"]);
@@ -141,6 +145,12 @@ export class Config {
         }
         if ("hooks" in $$parsedSource) {
             $$parsedSource["hooks"] = $$createField28_0($$parsedSource["hooks"]);
+        }
+        if ("servicePorts" in $$parsedSource) {
+            $$parsedSource["servicePorts"] = $$createField29_0($$parsedSource["servicePorts"]);
+        }
+        if ("serviceBinaries" in $$parsedSource) {
+            $$parsedSource["serviceBinaries"] = $$createField30_0($$parsedSource["serviceBinaries"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
@@ -276,7 +286,7 @@ export class ProjectManifest {
      */
     static createFrom($$source: any = {}): ProjectManifest {
         const $$createField7_0 = $$createType0;
-        const $$createField8_0 = $$createType7;
+        const $$createField8_0 = $$createType8;
         const $$createField9_0 = $$createType0;
         const $$createField10_0 = $$createType5;
         const $$createField11_0 = $$createType5;
@@ -382,5 +392,6 @@ const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = StackProfile.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $Create.Map($Create.Any, $Create.Any);
-const $$createType6 = WatcherSpec.createFrom;
-const $$createType7 = $Create.Array($$createType6);
+const $$createType6 = $Create.Map($Create.Any, $Create.Any);
+const $$createType7 = WatcherSpec.createFrom;
+const $$createType8 = $Create.Array($$createType7);

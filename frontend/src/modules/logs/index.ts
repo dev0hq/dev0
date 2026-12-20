@@ -20,7 +20,7 @@ const logsModule: ModuleSpec = {
       id: 'toggle-log-drawer',
       label: 'Toggle system log drawer',
       group: 'Logs',
-      shortcut: 'Ctrl+`',
+      shortcut: ctx.cfg.keybindings?.logs || 'Ctrl+`',
       keywords: ['drawer', 'console', 'output', 'logs'],
       action: () => ctx.toggleLogs(),
     },

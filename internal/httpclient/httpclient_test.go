@@ -148,3 +148,39 @@ func TestIsLocalURLStrictHostCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestToCurlIncludesAuthAndBody(t *testing.T) {
+	curl := ToCurl(Request{
+		Method:    "POST",
+		URL:       "https://api.example.test/v1/items",
+		AuthType:  "bearer",
+		AuthToken: "tok123",
+		Headers:   map[string]string{"Content-Type": "application/json"},
+		Body:      `{"ok":true}`,
+	})
+	if curl == "" || curl[0:4] != "curl" {
+		t.Fatalf("unexpected curl: %q", curl)
+	}
+	for _, sub := range []string{"-X POST", "Bearer tok123", "Content-Type: application/json", `{"ok":true}`} {
+		if !containsStr(curl, sub) {
+			t.Fatalf("expected %q in curl output %q", sub, curl)
+		}
+	}
+	injected := ToCurl(Request{Method: "GET;id", URL: "https://api.example.test"})
+	if !containsStr(injected, `'-X' 'GET;ID'`) && !containsStr(injected, `-X 'GET;ID'`) {
+		t.Fatalf("expected unsafe method quoted in %q", injected)
+	}
+}
+
+func containsStr(s, sub string) bool {
+	return len(s) >= len(sub) && (s == sub || (len(sub) > 0 && findSub(s, sub)))
+}
+
+func findSub(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

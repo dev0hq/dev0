@@ -14,8 +14,16 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // @ts-ignore: Unused imports
 import * as redisx$0 from "../redisx/models.js";
 
+export function RedisDeleteKeys(connID: string, keys: string[], confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(2845048837, connID, keys, confirmProd);
+}
+
 export function RedisExec(connID: string, commandLine: string): $CancellablePromise<string> {
     return $Call.ByID(4088798911, connID, commandLine);
+}
+
+export function RedisExecConfirmed(connID: string, commandLine: string, confirmProd: boolean): $CancellablePromise<string> {
+    return $Call.ByID(2784934144, connID, commandLine, confirmProd);
 }
 
 export function RedisGetKey(connID: string, key: string): $CancellablePromise<redisx$0.KeyDetail> {
@@ -24,12 +32,36 @@ export function RedisGetKey(connID: string, key: string): $CancellablePromise<re
     });
 }
 
+export function RedisInfo(connID: string, section: string): $CancellablePromise<string> {
+    return $Call.ByID(820606490, connID, section);
+}
+
+export function RedisRenameKey(connID: string, oldKey: string, newKey: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(573517659, connID, oldKey, newKey, confirmProd);
+}
+
 export function RedisScan(connID: string, pattern: string, cursor: number, count: number): $CancellablePromise<redisx$0.ScanResult> {
     return $Call.ByID(1424336775, connID, pattern, cursor, count).then(($result: any) => {
         return $$createType1($result);
     });
 }
 
+export function RedisSetKey(connID: string, key: string, value: string, ttlSeconds: number, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2476109209, connID, key, value, ttlSeconds, confirmProd);
+}
+
+export function RedisSetTTL(connID: string, key: string, ttlSeconds: number, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1896051706, connID, key, ttlSeconds, confirmProd);
+}
+
+export function RedisSlowLog(connID: string, limit: number): $CancellablePromise<redisx$0.SlowLogEntry[]> {
+    return $Call.ByID(1730135123, connID, limit).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = redisx$0.KeyDetail.createFrom;
 const $$createType1 = redisx$0.ScanResult.createFrom;
+const $$createType2 = redisx$0.SlowLogEntry.createFrom;
+const $$createType3 = $Create.Array($$createType2);

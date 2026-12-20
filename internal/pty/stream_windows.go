@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -152,7 +153,15 @@ func initShellCache() {
 		out := []ShellOption{
 			{ID: "powershell", Label: "PowerShell 5.1", Path: psExe},
 		}
-		for _, cand := range []string{`C:\Program Files\PowerShell\7\pwsh.exe`, `C:\Program Files (x86)\PowerShell\7\pwsh.exe`} {
+		home, _ := os.UserHomeDir()
+		pwshCands := []string{
+			`C:\Program Files\PowerShell\7\pwsh.exe`,
+			`C:\Program Files (x86)\PowerShell\7\pwsh.exe`,
+		}
+		if home != "" {
+			pwshCands = append(pwshCands, filepath.Join(home, "scoop", "apps", "pwsh", "current", "pwsh.exe"))
+		}
+		for _, cand := range pwshCands {
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				out = append(out, ShellOption{ID: "pwsh", Label: "PowerShell 7", Path: cand})
 				execMap["pwsh"] = shellExecSpec{exe: cand, args: "-NoLogo"}
@@ -164,12 +173,33 @@ func initShellCache() {
 			out = append(out, ShellOption{ID: "cmd", Label: "Command Prompt", Path: cmdExe})
 			execMap["cmd"] = shellExecSpec{exe: cmdExe, args: ""}
 		}
-		for _, cand := range []string{`C:\Program Files\Git\bin\bash.exe`, `C:\Program Files (x86)\Git\bin\bash.exe`} {
+		gitBashCands := []string{
+			`C:\Program Files\Git\bin\bash.exe`,
+			`C:\Program Files (x86)\Git\bin\bash.exe`,
+		}
+		if home != "" {
+			gitBashCands = append(gitBashCands, filepath.Join(home, "scoop", "apps", "git", "current", "bin", "bash.exe"))
+		}
+		for _, cand := range gitBashCands {
 			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
 				out = append(out, ShellOption{ID: "gitbash", Label: "Git Bash", Path: cand})
 				execMap["gitbash"] = shellExecSpec{exe: cand, args: "--login -i"}
 				break
 			}
+		}
+		wslExe := filepath.Join(systemWindowsDirectory(), "System32", "wsl.exe")
+		if st, err := os.Stat(wslExe); err == nil && !st.IsDir() {
+			out = append(out, ShellOption{ID: "wsl", Label: "WSL", Path: wslExe})
+			execMap["wsl"] = shellExecSpec{exe: wslExe, args: ""}
+		}
+		msysExe := `C:\msys64\usr\bin\bash.exe`
+		if st, err := os.Stat(msysExe); err == nil && !st.IsDir() {
+			out = append(out, ShellOption{ID: "msys2", Label: "MSYS2 Bash", Path: msysExe})
+			execMap["msys2"] = shellExecSpec{exe: msysExe, args: "--login -i"}
+		}
+		if nuExe, err := exec.LookPath("nu.exe"); err == nil {
+			out = append(out, ShellOption{ID: "nu", Label: "Nushell", Path: nuExe})
+			execMap["nu"] = shellExecSpec{exe: nuExe, args: ""}
 		}
 		cachedShells = out
 		cachedExec = execMap

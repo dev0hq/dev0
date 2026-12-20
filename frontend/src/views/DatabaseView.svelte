@@ -5,7 +5,7 @@
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
   import SchemaErBackupsSection from './database/SchemaErBackupsSection.svelte';
   import { coreApi } from '../lib/coreApi';
-  import { focusTrap } from '../lib/focusTrap';
+  import { UiDialog } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { shouldHandleWindowEvent } from '../lib/window';
@@ -831,6 +831,41 @@
     }
   }
 
+  let deleteBackupTarget = $state<BackupInfo | null>(null);
+  let restoreSQLTarget = $state<BackupInfo | null>(null);
+
+  async function confirmDeleteBackup() {
+    const tgt = deleteBackupTarget;
+    deleteBackupTarget = null;
+    if (!tgt) return;
+    try {
+      await databaseApi.deleteDBBackup(tgt.path);
+      invalidateCache('db:backups');
+      backups = await cachedFetch('db:backups', 30_000, () => databaseApi.listDBBackups(), true);
+      onLog('backup', 'ok', `Deleted backup ${tgt.name}`);
+    } catch (err) {
+      errorMsg = String(err);
+      onLog('backup', 'err', String(err));
+    }
+  }
+
+  async function confirmRestoreSQL() {
+    const tgt = restoreSQLTarget;
+    restoreSQLTarget = null;
+    if (!tgt || !active) return;
+    const connId = active.id;
+    try {
+      const res = await databaseApi.restoreSQLDump(connId, tgt.path);
+      onLog('backup', 'ok', `Restored ${res.statements} SQL statements from ${tgt.name} (${res.durationMs} ms)`);
+      if (active?.id === connId) {
+        await pickConn(connId);
+      }
+    } catch (err) {
+      errorMsg = String(err);
+      onLog('backup', 'err', String(err));
+    }
+  }
+
   async function confirmRestoreBackup() {
     const tgt = restoreTarget;
     restoreTarget = null;
@@ -1090,7 +1125,7 @@
       <span>{draggingSQL ? 'Drop .sql file to import' : `Tables (${tables.length}) and SQL editor`}</span>
       <div class="head-tools">
         {#if result}
-          <span class="mono muted" style="font-size:12px;">
+          <span class="mono muted" style="font-size:0.8571rem;">
             {result.rowCount} rows in {result.durationMs} ms
           </span>
         {/if}
@@ -1107,7 +1142,7 @@
     {#if historyOpen}
       <div class="history-pop" role="group" aria-label="Query history">
         <div class="history-head">
-          <span class="mono muted" style="font-size:12px;">Recent queries</span>
+          <span class="mono muted" style="font-size:0.8571rem;">Recent queries</span>
           <button class="btn btn-sm" type="button" onclick={() => (historyOpen = false)}>Close</button>
         </div>
         {#if historyLoading}
@@ -1116,7 +1151,7 @@
         {:else if historyErr}
           <div class="err-inline">{historyErr}</div>
         {:else if historyItems.length === 0}
-          <div class="muted" style="font-size:12px;">No saved queries for this connection yet.</div>
+          <div class="muted" style="font-size:0.8571rem;">No saved queries for this connection yet.</div>
         {:else}
           <div class="history-list">
             {#each historyItems as item (item.id)}
@@ -1139,7 +1174,7 @@
         bind:value={tableFilter}
       />
       {#if tables.length > 0}
-        <span class="mono muted" style="font-size:12px;">{filteredTables.length}/{tables.length}</span>
+        <span class="mono muted" style="font-size:0.8571rem;">{filteredTables.length}/{tables.length}</span>
       {/if}
     </div>
     <div class="tbl-chips">
@@ -1148,11 +1183,11 @@
         <div class="skel chip-skel"></div>
         <div class="skel chip-skel"></div>
       {:else if tables.length === 0}
-        <span class="muted" style="font-size:12px;">
+        <span class="muted" style="font-size:0.8571rem;">
           {active ? 'No tables found in this database.' : 'Select a connection to browse tables.'}
         </span>
       {:else if filteredTables.length === 0}
-        <span class="muted" style="font-size:12px;">No tables match "{tableFilter}".</span>
+        <span class="muted" style="font-size:0.8571rem;">No tables match "{tableFilter}".</span>
       {:else}
         {#each filteredTables as tbl (tbl)}
           <button
@@ -1213,7 +1248,7 @@
             <button class="btn btn-sm" type="button" onclick={openInsertModal}>Insert row</button>
           {/if}
           <div class="pager">
-            <span class="mono muted" style="font-size:12px;">{showingRange}</span>
+            <span class="mono muted" style="font-size:0.8571rem;">{showingRange}</span>
             <button
               class="btn btn-sm"
               type="button"
@@ -1425,84 +1460,75 @@
   onRunDiff={runDiff}
   onLoadER={loadER}
   onRestoreBackup={(b) => (restoreTarget = b)}
+  onRestoreSQL={(b) => (restoreSQLTarget = b)}
+  onDeleteBackup={(b) => (deleteBackupTarget = b)}
   onPruneBackups={() => (pruneConfirmOpen = true)}
   {onLog}
 />
 
-{#if insertOpen}
-  <div
-    class="veil"
-    role="presentation"
-    onclick={(e) => {
-      if (e.target === e.currentTarget && !inserting) insertOpen = false;
+<UiDialog
+  open={insertOpen}
+  onClose={() => {
+    if (!inserting) insertOpen = false;
+  }}
+  ariaLabel={`Insert row into ${activeTable}`}
+  level="modal"
+  width="560px"
+  padding="18px"
+  dismissible={!inserting}
+>
+  <form
+    class="insert-form"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void submitInsertRow();
     }}
   >
-    <div
-      class="modal modal-scroll"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Insert row into ${activeTable}`}
-      use:focusTrap={{
-        active: insertOpen,
-        onEscape: () => {
-          if (!inserting) insertOpen = false;
-        },
-      }}
-    >
-      <form
-        class="insert-form"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void submitInsertRow();
-        }}
-      >
-        <h2>Insert row — {activeTable}</h2>
-        <div class="insert-fields">
-          {#each tableCols as col (col.name)}
-            {#if insertValues[col.name]}
-              <div class="insert-row">
-                <label for={`ins-${col.name}`} class="mono">
-                  {col.name} <span class="muted">({col.type}{col.primaryKey ? ', PK' : ''})</span>
-                </label>
+    <h2>Insert row — {activeTable}</h2>
+    <div class="insert-fields">
+      {#each tableCols as col (col.name)}
+        {#if insertValues[col.name]}
+          <div class="insert-row">
+            <label for={`ins-${col.name}`} class="mono">
+              {col.name} <span class="muted">({col.type}{col.primaryKey ? ', PK' : ''})</span>
+            </label>
+            <input
+              id={`ins-${col.name}`}
+              disabled={insertValues[col.name].omit || insertValues[col.name].isNull}
+              placeholder={insertValues[col.name].omit
+                ? 'Use default / auto'
+                : insertValues[col.name].isNull
+                  ? 'NULL'
+                  : col.type}
+              bind:value={insertValues[col.name].val}
+            />
+            <div class="insert-flags">
+              <label class="chk">
+                <input type="checkbox" bind:checked={insertValues[col.name].omit} />
+                Omit
+              </label>
+              <label class="chk">
                 <input
-                  id={`ins-${col.name}`}
-                  disabled={insertValues[col.name].omit || insertValues[col.name].isNull}
-                  placeholder={insertValues[col.name].omit
-                    ? 'Use default / auto'
-                    : insertValues[col.name].isNull
-                      ? 'NULL'
-                      : col.type}
-                  bind:value={insertValues[col.name].val}
+                  type="checkbox"
+                  disabled={insertValues[col.name].omit}
+                  bind:checked={insertValues[col.name].isNull}
                 />
-                <div class="insert-flags">
-                  <label class="chk">
-                    <input type="checkbox" bind:checked={insertValues[col.name].omit} />
-                    Omit
-                  </label>
-                  <label class="chk">
-                    <input
-                      type="checkbox"
-                      disabled={insertValues[col.name].omit}
-                      bind:checked={insertValues[col.name].isNull}
-                    />
-                    NULL
-                  </label>
-                </div>
-              </div>
-            {/if}
-          {/each}
-        </div>
-        {#if insertErr}<div class="err-inline">{insertErr}</div>{/if}
-        <div class="actions" style="justify-content:flex-end;">
-          <button class="btn" type="button" disabled={inserting} onclick={() => (insertOpen = false)}>Cancel</button>
-          <button class="btn btn-primary" type="submit" disabled={inserting}>
-            {inserting ? 'Inserting…' : 'Insert row'}
-          </button>
-        </div>
-      </form>
+                NULL
+              </label>
+            </div>
+          </div>
+        {/if}
+      {/each}
     </div>
-  </div>
-{/if}
+    {#if insertErr}<div class="err-inline" role="alert">{insertErr}</div>{/if}
+    <div class="actions" style="justify-content:flex-end;">
+      <button class="btn" type="button" disabled={inserting} onclick={() => (insertOpen = false)}>Cancel</button>
+      <button class="btn btn-primary" type="submit" disabled={inserting}>
+        {inserting ? 'Inserting…' : 'Insert row'}
+      </button>
+    </div>
+  </form>
+</UiDialog>
 
 <ConfirmModal
   open={deleteConnTarget !== null}
@@ -1532,6 +1558,26 @@
   danger={true}
   onCancel={() => (restoreTarget = null)}
   onConfirm={confirmRestoreBackup}
+/>
+
+<ConfirmModal
+  open={restoreSQLTarget !== null}
+  title="Restore SQL dump?"
+  message={`Execute SQL dump "${restoreSQLTarget?.name ?? ''}" against "${active?.label ?? ''}" [${active?.env ?? ''}]? This may modify or overwrite data.`}
+  confirmLabel="Restore SQL"
+  danger={true}
+  onCancel={() => (restoreSQLTarget = null)}
+  onConfirm={confirmRestoreSQL}
+/>
+
+<ConfirmModal
+  open={deleteBackupTarget !== null}
+  title="Delete backup file?"
+  message={`Permanently delete "${deleteBackupTarget?.name ?? ''}" from disk?`}
+  confirmLabel="Delete backup"
+  danger={true}
+  onCancel={() => (deleteBackupTarget = null)}
+  onConfirm={confirmDeleteBackup}
 />
 
 <ConfirmModal
@@ -1586,7 +1632,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .tbl-chips {
     display: flex;
@@ -1645,7 +1691,7 @@
     border-color: var(--accent);
   }
   .history-sql {
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1653,7 +1699,7 @@
     flex: 1;
   }
   .history-meta {
-    font-size: 11px;
+    font-size: 0.7857rem;
     flex: none;
   }
   .sql {
@@ -1665,7 +1711,7 @@
     background: var(--bg-deep);
     color: var(--text);
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
     margin: 0;
     resize: vertical;
   }
@@ -1717,7 +1763,7 @@
     background: var(--surface-2);
     padding: 1px 6px;
     border-radius: 3px;
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   .row-btns {
     display: flex;
@@ -1750,7 +1796,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -1769,7 +1815,7 @@
     background: var(--bg-deep);
     color: var(--text);
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .editor-ta {
     min-height: 76px;
@@ -1779,7 +1825,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     white-space: nowrap;
   }
@@ -1788,18 +1834,18 @@
     background: var(--accent-bg);
     color: var(--banner-warn-fg);
     border-bottom: 1px solid var(--accent-border);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .err {
     padding: 10px 14px;
     background: var(--red-bg);
     color: var(--red);
-    font-size: 13px;
+    font-size: 0.9286rem;
     border-bottom: 1px solid var(--border);
     overflow-wrap: anywhere;
   }
   .err-inline {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     overflow-wrap: anywhere;
   }
@@ -1825,31 +1871,6 @@
     outline: 2px dashed var(--accent);
     outline-offset: -2px;
   }
-  .veil {
-    position: fixed;
-    inset: 0;
-    background: var(--overlay);
-    display: grid;
-    place-items: center;
-    z-index: 85;
-  }
-  .modal {
-    width: 520px;
-    max-width: 92vw;
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    box-shadow: var(--shadow-lg);
-  }
-  .modal h2 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 18px;
-  }
   .insert-form {
     display: flex;
     flex-direction: column;
@@ -1866,7 +1887,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .insert-row input:not([type='checkbox']) {
     padding: 6px 10px;

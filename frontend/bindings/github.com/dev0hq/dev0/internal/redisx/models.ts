@@ -105,6 +105,47 @@ export class ScanResult {
     }
 }
 
+/**
+ * SlowLogEntry represents a single entry returned by Redis SLOWLOG GET.
+ */
+export class SlowLogEntry {
+    "id": number;
+    "time": string;
+    "durationUs": number;
+    "args": string[];
+
+    /** Creates a new SlowLogEntry instance. */
+    constructor($$source: Partial<SlowLogEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = 0;
+        }
+        if (!("time" in $$source)) {
+            this["time"] = "";
+        }
+        if (!("durationUs" in $$source)) {
+            this["durationUs"] = 0;
+        }
+        if (!("args" in $$source)) {
+            this["args"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SlowLogEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SlowLogEntry {
+        const $$createField3_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("args" in $$parsedSource) {
+            $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
+        }
+        return new SlowLogEntry($$parsedSource as Partial<SlowLogEntry>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = KeyInfo.createFrom;
 const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);

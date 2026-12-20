@@ -108,6 +108,14 @@
 
   onDestroy(clearCopyTimer);
 
+  function formatBytes(b: number | undefined): string {
+    const n = b ?? 0;
+    if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
+    if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
+    if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
+    return `${n} B`;
+  }
+
   function badge(status: string) {
     if (status === 'ok') return 'ok';
     if (status === 'err') return 'red';
@@ -171,6 +179,16 @@
           <button class="btn btn-sm" type="button" onclick={run}>Re-run</button>
         </div>
       {:else}
+        <div class="storage-strip mono muted">
+          <span>Logs: {formatBytes(report.logsBytes)}</span>
+          <span>Backups: {formatBytes(report.backupsBytes)}</span>
+          {#if report.runtimesBytes !== undefined}
+            <span>Runtimes: {formatBytes(report.runtimesBytes)}</span>
+          {/if}
+          {#if report.certExpiry}
+            <span>CA expires: {report.certExpiry}</span>
+          {/if}
+        </div>
         {#each report.checks as chk (chk.id)}
           {@const fix = chk.status !== 'ok' && onNavigate ? actionFor(chk.id) : null}
           <div class="row">
@@ -260,13 +278,23 @@
     flex: none;
   }
   .summary {
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--text-2);
     margin-top: 2px;
   }
   .detail {
-    font-size: 12px;
+    font-size: 0.8571rem;
     margin-top: 4px;
     word-break: break-word;
+  }
+  .storage-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-deep);
+    font-size: 0.8571rem;
   }
 </style>

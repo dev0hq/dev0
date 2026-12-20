@@ -237,6 +237,11 @@ func main() {
 		bgType = application.BackgroundTypeTranslucent
 		winOpts.BackdropType = application.Mica
 	}
+	cfg := appSvc.GetConfig()
+	bgColour := application.NewRGB(20, 19, 17)
+	if cfg.Theme == config.ThemeLight {
+		bgColour = application.NewRGB(243, 240, 234)
+	}
 	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
 		Title:            "dev0",
@@ -249,7 +254,7 @@ func main() {
 		EnableFileDrop:   true,
 		Hidden:           appSvc.StartMinimized(),
 		BackgroundType:   bgType,
-		BackgroundColour: application.NewRGB(20, 19, 17),
+		BackgroundColour: bgColour,
 		Windows:          winOpts,
 	})
 

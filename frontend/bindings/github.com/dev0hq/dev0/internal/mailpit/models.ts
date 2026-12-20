@@ -6,14 +6,55 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
- * MessageDetail contains full email body preview.
+ * Attachment describes an email attachment returned by Mailpit's API.
+ */
+export class Attachment {
+    "partId": string;
+    "fileName": string;
+    "contentType": string;
+    "size": number;
+
+    /** Creates a new Attachment instance. */
+    constructor($$source: Partial<Attachment> = {}) {
+        if (!("partId" in $$source)) {
+            this["partId"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("contentType" in $$source)) {
+            this["contentType"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Attachment instance from a string or object.
+     */
+    static createFrom($$source: any = {}): Attachment {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Attachment($$parsedSource as Partial<Attachment>);
+    }
+}
+
+/**
+ * MessageDetail contains full email body preview, headers, tags, and attachment metadata.
  */
 export class MessageDetail {
     "id": string;
     "from": string;
     "to": string;
+    "cc"?: string;
+    "bcc"?: string;
+    "replyTo"?: string;
     "subject": string;
     "created": string;
+    "tags"?: string[];
+    "attachments"?: Attachment[];
     "text": string;
     "html": string;
 
@@ -48,8 +89,56 @@ export class MessageDetail {
      * Creates a new MessageDetail instance from a string or object.
      */
     static createFrom($$source: any = {}): MessageDetail {
+        const $$createField8_0 = $$createType0;
+        const $$createField9_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
+        }
+        if ("attachments" in $$parsedSource) {
+            $$parsedSource["attachments"] = $$createField9_0($$parsedSource["attachments"]);
+        }
         return new MessageDetail($$parsedSource as Partial<MessageDetail>);
+    }
+}
+
+/**
+ * MessagePage holds paginated Mailpit message results and inbox counters.
+ */
+export class MessagePage {
+    "total": number;
+    "unread": number;
+    "start": number;
+    "messages": MessageSummary[];
+
+    /** Creates a new MessagePage instance. */
+    constructor($$source: Partial<MessagePage> = {}) {
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("unread" in $$source)) {
+            this["unread"] = 0;
+        }
+        if (!("start" in $$source)) {
+            this["start"] = 0;
+        }
+        if (!("messages" in $$source)) {
+            this["messages"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MessagePage instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MessagePage {
+        const $$createField3_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("messages" in $$parsedSource) {
+            $$parsedSource["messages"] = $$createField3_0($$parsedSource["messages"]);
+        }
+        return new MessagePage($$parsedSource as Partial<MessagePage>);
     }
 }
 
@@ -60,8 +149,13 @@ export class MessageSummary {
     "id": string;
     "from": string;
     "to": string;
+    "cc"?: string;
+    "bcc"?: string;
+    "replyTo"?: string;
     "subject": string;
     "snippet": string;
+    "tags"?: string[];
+    "attachments"?: number;
     "read": boolean;
     "created": string;
     "size": number;
@@ -100,7 +194,18 @@ export class MessageSummary {
      * Creates a new MessageSummary instance from a string or object.
      */
     static createFrom($$source: any = {}): MessageSummary {
+        const $$createField8_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
+        }
         return new MessageSummary($$parsedSource as Partial<MessageSummary>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = Attachment.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = MessageSummary.createFrom;
+const $$createType4 = $Create.Array($$createType3);

@@ -8,7 +8,7 @@
   import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
   import HostEditorModal from './ssh/HostEditorModal.svelte';
   import { coreApi } from '../lib/coreApi';
-  import { focusTrap } from '../lib/focusTrap';
+  import { UiDialog } from '../components/ui';
   import { cachedFetch, invalidateCache } from '../lib/ttlCache';
   import { sshApi } from '../modules/ssh/api';
   import { copyText, loadPref, savePref } from '../lib/ui';
@@ -895,6 +895,26 @@
       <button class="wt-btn primary" type="button" onclick={openNewHostModal}>
         <Icon name="plus" size={14} /> New Host
       </button>
+      <button
+        class="wt-btn"
+        type="button"
+        onclick={async () => {
+          try {
+            const imported = await sshApi.importSSHConfig();
+            invalidateCache('ssh:hosts');
+            onLog(
+              'ssh',
+              'ok',
+              `Imported ${imported.length} host${imported.length === 1 ? '' : 's'} from ~/.ssh/config`,
+            );
+            await refresh(true, true);
+          } catch (err) {
+            onLog('ssh', 'err', `SSH config import failed: ${String(err)}`);
+          }
+        }}
+      >
+        Import config
+      </button>
       {#if activeHost}
         <button class="wt-btn" type="button" onclick={() => openEditHostModal(activeHost)}>Edit Host</button>
       {/if}
@@ -944,7 +964,7 @@
       </span>
       <div class="actions" style="flex:none;">
         {#if onOpenSafetySettings}
-          <button class="btn btn-sm" type="button" onclick={onOpenSafetySettings}>Settings -> Safety</button>
+          <button class="btn btn-sm" type="button" onclick={onOpenSafetySettings}>Settings → Safety</button>
         {/if}
         <button class="btn btn-sm" type="button" onclick={() => (hostKeyChangedMsg = '')}>Dismiss</button>
       </div>
@@ -1109,57 +1129,51 @@
   onSecretChange={(val) => (hostSecret = val)}
 />
 
-{#if tofuModal}
-  <div
-    class="veil"
-    role="presentation"
-    onclick={(e) => {
-      if (e.target === e.currentTarget) cancelTofu();
-    }}
-  >
-    <div
-      class="modal modal-scroll"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Verify host key"
-      use:focusTrap={{ active: Boolean(tofuModal), initialFocus: '.tofu-cancel', onEscape: cancelTofu }}
-    >
-      <h2>Verify host key fingerprint</h2>
-      <p style="margin:0;font-size:13px;">
-        First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint
-        out-of-band before trusting.
-      </p>
-      <div class="tofu-warn">
-        Accepting an unverified or unexpected host key can expose credentials to a man-in-the-middle (MITM) attack.
-      </div>
-      <div class="fp-row">
-        <pre class="fp">{tofuModal.fp}</pre>
-        <button class="btn btn-sm" type="button" onclick={() => void copyTofuFingerprint()}>Copy fingerprint</button>
-      </div>
-      <div class="tofu-note">
-        If a previously trusted host rotated keys (<code>HOST KEY CHANGED</code>), revoke the old entry in
-        {#if onOpenSafetySettings}
-          <button
-            class="link-btn"
-            type="button"
-            onclick={() => {
-              cancelTofu();
-              onOpenSafetySettings();
-            }}
-          >
-            Settings -> Safety
-          </button>
-        {:else}
-          Settings -> Safety
-        {/if}.
-      </div>
-      <div class="actions" style="justify-content:flex-end;">
-        <button class="btn tofu-cancel" type="button" onclick={cancelTofu}>Cancel</button>
-        <button class="btn btn-primary" type="button" onclick={trustAndRetry}>Trust and connect</button>
-      </div>
+<UiDialog
+  open={Boolean(tofuModal)}
+  onClose={cancelTofu}
+  ariaLabel="Verify host key"
+  level="top"
+  width="520px"
+  padding="18px"
+  initialFocus=".tofu-cancel"
+>
+  {#if tofuModal}
+    <h2>Verify host key fingerprint</h2>
+    <p style="margin:0;font-size:0.9286rem;">
+      First connection to <strong>{tofuModal.host}</strong> ({tofuModal.keyType}). Confirm this fingerprint out-of-band
+      before trusting.
+    </p>
+    <div class="tofu-warn">
+      Accepting an unverified or unexpected host key can expose credentials to a man-in-the-middle (MITM) attack.
     </div>
-  </div>
-{/if}
+    <div class="fp-row">
+      <pre class="fp">{tofuModal.fp}</pre>
+      <button class="btn btn-sm" type="button" onclick={() => void copyTofuFingerprint()}>Copy fingerprint</button>
+    </div>
+    <div class="tofu-note">
+      If a previously trusted host rotated keys (<code>HOST KEY CHANGED</code>), revoke the old entry in
+      {#if onOpenSafetySettings}
+        <button
+          class="link-btn"
+          type="button"
+          onclick={() => {
+            cancelTofu();
+            onOpenSafetySettings();
+          }}
+        >
+          Settings → Safety
+        </button>
+      {:else}
+        Settings → Safety
+      {/if}.
+    </div>
+    <div class="actions" style="justify-content:flex-end;">
+      <button class="btn tofu-cancel" type="button" onclick={cancelTofu}>Cancel</button>
+      <button class="btn btn-primary" type="button" onclick={trustAndRetry}>Trust and connect</button>
+    </div>
+  {/if}
+</UiDialog>
 
 <ConfirmModal
   open={confirmState !== null}
@@ -1215,7 +1229,7 @@
   .wt-title {
     font-family: var(--font-display);
     font-weight: 700;
-    font-size: 13px;
+    font-size: 0.9286rem;
     margin: 0 4px;
     white-space: nowrap;
   }
@@ -1223,14 +1237,14 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .env-pill {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     font-weight: 600;
     text-transform: uppercase;
     padding: 1px 5px;
@@ -1264,7 +1278,7 @@
     height: 26px;
     padding: 0 9px;
     border-radius: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     border: 1px solid transparent;
     display: inline-flex;
@@ -1293,7 +1307,7 @@
     justify-content: space-between;
     gap: 10px;
     padding: var(--list-row-pad);
-    font-size: 12px;
+    font-size: 0.8571rem;
     flex: none;
     border-bottom: 1px solid var(--border);
   }
@@ -1344,7 +1358,7 @@
     text-align: left;
     padding: 7px 10px;
     border-radius: 4px;
-    font-size: 12.5px;
+    font-size: 0.8929rem;
     color: var(--text);
   }
   .ctx-menu button:hover {
@@ -1354,37 +1368,13 @@
     color: var(--red);
   }
 
-  .veil {
-    position: fixed;
-    inset: 0;
-    background: var(--overlay);
-    display: grid;
-    place-items: center;
-    z-index: 100;
-  }
-  .modal {
-    width: min(520px, 94vw);
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    box-shadow: var(--shadow-lg);
-  }
-  .modal h2 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: 17px;
-  }
   .tofu-warn {
     padding: 8px 10px;
     border-radius: 5px;
     border: 1px solid var(--red-border);
     background: var(--red-bg);
     color: var(--red);
-    font-size: 12px;
+    font-size: 0.8571rem;
     line-height: 1.45;
   }
   .fp-row {
@@ -1402,11 +1392,11 @@
     border: 1px solid var(--border);
     border-radius: 5px;
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
     overflow-x: auto;
   }
   .tofu-note {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
     line-height: 1.45;
   }

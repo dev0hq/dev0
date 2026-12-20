@@ -387,13 +387,13 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    font-size: 14px;
+    font-size: 1rem;
     min-width: 0;
   }
   .field span,
   .field label {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .field-top {
     display: flex;
@@ -409,15 +409,15 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 14px;
+    font-size: 1rem;
     min-width: 0;
   }
   input.mono {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .val-err {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
   }
   .err-banner {
@@ -430,7 +430,7 @@
     background: var(--red-bg);
     border: 1px solid var(--red-border);
     color: var(--red);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .roots-list {
     display: flex;
@@ -460,7 +460,7 @@
     border: 1px dashed var(--border-strong);
     border-radius: 5px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .path-picker {
     display: flex;
@@ -476,17 +476,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--text-2);
   }
   .hint {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
     margin-top: 2px;
     line-height: 1.4;
   }
   .warn-note {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--banner-warn-fg);
     background: var(--accent-bg);
     border: 1px solid var(--accent-border);

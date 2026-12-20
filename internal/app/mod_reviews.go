@@ -156,43 +156,83 @@ func (api *ReviewsAPI) DeleteGitAccount(id string) error {
 	return deps.DB.DeleteGitAccount(id)
 }
 
+// PullRequestBatch returns PR/MR results alongside per-account fetch errors.
+type PullRequestBatch struct {
+	Items  []githost.PullRequest `json:"items"`
+	Errors []string              `json:"errors,omitempty"`
+	Page   int                   `json:"page"`
+}
+
 func (api *ReviewsAPI) ListPullRequests(scope string) ([]githost.PullRequest, error) {
-	deps, err := api.m.state()
+	batch, err := api.ListPullRequestsDetailed(scope, 1)
 	if err != nil {
 		return nil, err
+	}
+	if len(batch.Items) == 0 && len(batch.Errors) > 0 {
+		return nil, fmt.Errorf("%s", batch.Errors[0])
+	}
+	return batch.Items, nil
+}
+
+func (api *ReviewsAPI) ListPullRequestsDetailed(scope string, page int) (PullRequestBatch, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return PullRequestBatch{}, err
+	}
+	if page < 1 {
+		page = 1
 	}
 	accts, err := deps.DB.ListGitAccounts()
 	if err != nil {
-		return nil, err
+		return PullRequestBatch{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	out := make([]githost.PullRequest, 0)
-	var firstErr error
+	enabled := make([]store.GitAccount, 0, len(accts))
 	for _, acct := range accts {
-		if !acct.Enabled {
-			continue
+		if acct.Enabled {
+			enabled = append(enabled, acct)
 		}
-		tok, err := deps.Secrets.Get(acct.SecretRef)
-		if err != nil || tok == "" {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("PAT missing for %s", acct.Label)
-			}
-			continue
-		}
-		prs, err := githost.ListPullRequests(ctx, acct, tok, scope)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		out = append(out, prs...)
 	}
-	if len(out) == 0 && firstErr != nil {
-		return nil, firstErr
+	if len(enabled) == 0 {
+		return PullRequestBatch{Items: []githost.PullRequest{}, Page: page}, nil
 	}
-	return out, nil
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	type acctResult struct {
+		prs []githost.PullRequest
+		err string
+	}
+	results := make([]acctResult, len(enabled))
+	var wg sync.WaitGroup
+	wg.Add(len(enabled))
+	for i, acct := range enabled {
+		go func(idx int, a store.GitAccount) {
+			defer wg.Done()
+			tok, gerr := deps.Secrets.Get(a.SecretRef)
+			if gerr != nil || tok == "" {
+				results[idx].err = fmt.Sprintf("%s: PAT missing", a.Label)
+				return
+			}
+			prs, lerr := githost.ListPullRequestsPage(ctx, a, tok, scope, page)
+			if lerr != nil {
+				results[idx].err = fmt.Sprintf("%s: %v", a.Label, lerr)
+				return
+			}
+			results[idx].prs = prs
+		}(i, acct)
+	}
+	wg.Wait()
+
+	out := make([]githost.PullRequest, 0)
+	errs := make([]string, 0)
+	for _, r := range results {
+		if r.err != "" {
+			errs = append(errs, r.err)
+		}
+		out = append(out, r.prs...)
+	}
+	return PullRequestBatch{Items: out, Errors: errs, Page: page}, nil
 }
 
 func (api *ReviewsAPI) GetPullRequestDiff(accountID, repo string, number int) ([]githost.DiffFile, error) {

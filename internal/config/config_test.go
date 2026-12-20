@@ -240,3 +240,96 @@ func TestLoadMigratesLegacyEnabledModulesToDisabledModules(t *testing.T) {
 		t.Fatal("future modules must not be disabled after migration")
 	}
 }
+
+func TestValidateConfigRejectsInvalidValues(t *testing.T) {
+	paths, err := ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := Defaults(paths)
+	if err := Validate(base); err != nil {
+		t.Fatalf("expected defaults valid, got %v", err)
+	}
+	cases := []struct {
+		name string
+		mod  func(*Config)
+	}{
+		{"bad theme", func(c *Config) { c.Theme = "neon" }},
+		{"bad density", func(c *Config) { c.Density = "giant" }},
+		{"font too small", func(c *Config) { c.FontSize = 8 }},
+		{"font too large", func(c *Config) { c.FontSize = 24 }},
+		{"bad accent", func(c *Config) { c.AccentOverride = "red" }},
+		{"bad tld", func(c *Config) { c.TLD = "bad/tld" }},
+		{"non-loopback bind", func(c *Config) { c.BindAddress = "0.0.0.0" }},
+		{"bad retention", func(c *Config) { c.BackupRetention = 500 }},
+		{"bad schedule", func(c *Config) { c.BackupSchedule = "weekly" }},
+		{"unc wwwRoot", func(c *Config) { c.WWWRoots = []string{`\\server\share`} }},
+		{"bad service port", func(c *Config) { c.ServicePorts = map[string]int{"redis": 70000} }},
+		{"bad service port key", func(c *Config) { c.ServicePorts = map[string]int{"BAD!": 6379} }},
+		{"unc service binary", func(c *Config) { c.ServiceBinaries = map[string]string{"redis": `\\host\redis.exe`} }},
+		{"empty custom editor", func(c *Config) { c.CustomEditors = []EditorConfig{{ID: "", Path: ""}} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := base.Clone()
+			tc.mod(&c)
+			if err := Validate(c); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+	// Clone must deep-copy ServicePorts and ServiceBinaries.
+	base.ServicePorts = map[string]int{"redis": 6380}
+	base.ServiceBinaries = map[string]string{"redis": `C:\redis\redis-server.exe`}
+	cloned := base.Clone()
+	cloned.ServicePorts["redis"] = 6381
+	cloned.ServiceBinaries["redis"] = `D:\other\redis-server.exe`
+	if base.ServicePorts["redis"] != 6380 || base.ServiceBinaries["redis"] != `C:\redis\redis-server.exe` {
+		t.Fatal("Clone shared ServicePorts or ServiceBinaries map")
+	}
+}
+
+func TestBuiltInServicesAndLifecycleValidation(t *testing.T) {
+	for _, m := range BuiltInServices() {
+		if err := m.Validate(); err != nil {
+			t.Fatalf("built-in service %s failed validation: %v", m.ID, err)
+		}
+		if m.ID == "mailpit" && m.HealthProbe != "http:http://{{.ListenHost}}:{{.Port}}/api/v1/messages" {
+			t.Fatalf("expected templated Mailpit healthProbe, got %q", m.HealthProbe)
+		}
+	}
+	base := ServiceManifest{
+		ID:             "api",
+		Name:           "API",
+		BinaryNames:    []string{"api.exe"},
+		DefaultPorts:   []int{8080},
+		DependsOn:      []string{"postgres"},
+		RestartPolicy:  "on-failure",
+		StopTimeoutSec: 5,
+		StopBinary:     "api-ctl.exe",
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("expected valid lifecycle manifest, got %v", err)
+	}
+	cases := []struct {
+		name string
+		mod  func(*ServiceManifest)
+	}{
+		{"self depend", func(m *ServiceManifest) { m.DependsOn = []string{"api"} }},
+		{"bad dep id", func(m *ServiceManifest) { m.DependsOn = []string{"BAD!"} }},
+		{"bad restart policy", func(m *ServiceManifest) { m.RestartPolicy = "forever" }},
+		{"timeout too high", func(m *ServiceManifest) { m.StopTimeoutSec = 99 }},
+		{"negative timeout", func(m *ServiceManifest) { m.StopTimeoutSec = -1 }},
+		{"slash in stopBinary", func(m *ServiceManifest) { m.StopBinary = `sub\ctl.exe` }},
+		{"dotdot in stopBinary", func(m *ServiceManifest) { m.StopBinary = `..ctl.exe` }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := base
+			tc.mod(&m)
+			if err := m.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}

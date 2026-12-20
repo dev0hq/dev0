@@ -25,10 +25,11 @@ func (e *ErrHostKeyUnknown) Error() string {
 	return fmt.Sprintf("unknown host key for %s (%s %s)", e.Host, e.KeyType, e.Fingerprint)
 }
 
-// TunnelStatus describes an active local port-forward tunnel over an SSH session.
+// TunnelStatus describes an active local (-L), remote (-R), or SOCKS (-D) SSH tunnel.
 type TunnelStatus struct {
 	ID         string `json:"id"`
 	HostID     string `json:"hostId"`
+	Kind       string `json:"kind,omitempty"` // local | remote | socks
 	LocalAddr  string `json:"localAddr"`
 	RemoteAddr string `json:"remoteAddr"`
 	Active     bool   `json:"active"`

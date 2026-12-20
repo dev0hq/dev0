@@ -2,7 +2,11 @@ package doctor
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io/fs"
 	"os"
@@ -16,6 +20,7 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/phpmgr"
+	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/vhosts"
 	"github.com/dev0hq/dev0/internal/winproc"
 )
@@ -39,16 +44,32 @@ type Check struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
+// Options supplies runtime context for extended diagnostics.
+type Options struct {
+	Services      []services.ServiceStatus
+	PHPVersions   []phpmgr.PHPVersion
+	NginxExe      string
+	SecretsHealth string
+}
+
 // Report bundles all diagnostic checks plus disk usage numbers.
 type Report struct {
-	Checks       []Check `json:"checks"`
-	LogsBytes    int64   `json:"logsBytes"`
-	BackupsBytes int64   `json:"backupsBytes"`
+	Checks         []Check `json:"checks"`
+	LogsBytes      int64   `json:"logsBytes"`
+	BackupsBytes   int64   `json:"backupsBytes"`
+	RuntimesBytes  int64   `json:"runtimesBytes"`
+	CertExpiry     string  `json:"certExpiry,omitempty"`
+	CertThumbprint string  `json:"certThumbprint,omitempty"`
 }
 
 // Run evaluates Root CA trust, hosts sync drift, wwwRoots, missing composer extensions, and disk usage.
 func Run(cfg config.Config, paths config.Paths, sites []vhosts.Site, phpIniPath string) Report {
-	checks := make([]Check, 0, 6)
+	return RunWithOptions(cfg, paths, sites, phpIniPath, Options{})
+}
+
+// RunWithOptions runs baseline plus extended environment diagnostics (nginx -t, ports, tools, keyring, cert expiry, runtimes).
+func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, phpIniPath string, opts Options) Report {
+	checks := make([]Check, 0, 12)
 
 	// 1. Project roots exist
 	missingRoots := 0
@@ -65,31 +86,57 @@ func Run(cfg config.Config, paths config.Paths, sites []vhosts.Site, phpIniPath 
 		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "ok", Summary: fmt.Sprintf("%d roots accessible", len(cfg.WWWRoots))})
 	}
 
-	// 2. Local Root CA cert & trust
+	// 2. Local Root CA cert, expiry, thumbprint & trust
 	caPath := filepath.Join(paths.CertsDir, "dev0-root-ca.crt")
-	if _, err := os.Stat(caPath); err != nil {
+	certExpiry := ""
+	certThumbprint := ""
+	if rawCA, err := os.ReadFile(caPath); err != nil {
 		checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Not generated yet", Detail: "Enable TLS on any site or click Trust Root CA in Sites."})
-	} else if runtime.GOOS == "windows" {
-		trusted, checkErr := isRootCATrusted("dev0 Local Development CA")
-		if checkErr != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), certutilTimeout)
-			defer cancel()
-			out := winproc.NewCappedBuffer(maxCertutilOutBytes)
-			cmd := exec.CommandContext(ctx, systemCertutilExe(), "-user", "-store", "Root", "dev0 Local Development CA")
-			cmd.WaitDelay = certutilWaitDelay
-			winproc.ConfigureHiddenWindow(cmd)
-			cmd.Stdout = out
-			cmd.Stderr = out
-			err := cmd.Run()
-			trusted = err == nil && strings.Contains(out.String(), "dev0 Local Development CA")
-		}
-		if trusted {
-			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "ok", Summary: "Trusted in Windows User Root store"})
-		} else {
-			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: "Click Trust Root CA in Sites."})
-		}
 	} else {
-		checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "ok", Summary: "Certificate present"})
+		expiryNote := ""
+		expiryWarn := false
+		if blk, _ := pem.Decode(rawCA); blk != nil {
+			if cert, perr := x509.ParseCertificate(blk.Bytes); perr == nil {
+				certExpiry = cert.NotAfter.UTC().Format("2006-01-02")
+				sum := sha256.Sum256(cert.Raw)
+				certThumbprint = strings.ToUpper(hex.EncodeToString(sum[:8]))
+				daysLeft := int(time.Until(cert.NotAfter).Hours() / 24)
+				expiryNote = fmt.Sprintf("expires %s (%dd) · SHA-256 %s…", certExpiry, daysLeft, certThumbprint)
+				if daysLeft < 30 {
+					expiryWarn = true
+				}
+			}
+		}
+		if runtime.GOOS == "windows" {
+			trusted, checkErr := isRootCATrusted("dev0 Local Development CA")
+			if checkErr != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), certutilTimeout)
+				defer cancel()
+				out := winproc.NewCappedBuffer(maxCertutilOutBytes)
+				cmd := exec.CommandContext(ctx, systemCertutilExe(), "-user", "-store", "Root", "dev0 Local Development CA")
+				cmd.WaitDelay = certutilWaitDelay
+				winproc.ConfigureHiddenWindow(cmd)
+				cmd.Stdout = out
+				cmd.Stderr = out
+				err := cmd.Run()
+				trusted = err == nil && strings.Contains(out.String(), "dev0 Local Development CA")
+			}
+			if trusted {
+				status := "ok"
+				if expiryWarn {
+					status = "warn"
+				}
+				checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: "Trusted in Windows User Root store", Detail: expiryNote})
+			} else {
+				checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: strings.TrimSpace("Click Trust Root CA in Sites. " + expiryNote)})
+			}
+		} else {
+			status := "ok"
+			if expiryWarn {
+				status = "warn"
+			}
+			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: "Certificate present", Detail: expiryNote})
+		}
 	}
 
 	// 3. Hosts sync drift
@@ -131,9 +178,84 @@ func Run(cfg config.Config, paths config.Paths, sites []vhosts.Site, phpIniPath 
 		})
 	}
 
-	// 5. Disk usage for logs/ and backups/
+	// 5. Nginx config validation (when nginx binary & nginx.conf exist)
+	nginxDir := filepath.Join(paths.BaseDir, "conf", "nginx")
+	if _, err := os.Stat(filepath.Join(nginxDir, "nginx.conf")); err == nil && strings.TrimSpace(opts.NginxExe) != "" {
+		ok, _, msg := vhosts.ValidateAndReloadNginx(opts.NginxExe, nginxDir, false)
+		if ok {
+			checks = append(checks, Check{ID: "nginx", Title: "Nginx configuration", Status: "ok", Summary: "nginx -t passed"})
+		} else {
+			checks = append(checks, Check{ID: "nginx", Title: "Nginx configuration", Status: "err", Summary: "nginx -t failed", Detail: msg})
+		}
+	}
+
+	// 6. Service port conflicts
+	if len(opts.Services) > 0 {
+		var conflicts []string
+		for _, st := range opts.Services {
+			if st.Status == "conflict" {
+				conflicts = append(conflicts, fmt.Sprintf("%s (:%d)", st.Name, st.ActivePort))
+			}
+		}
+		if len(conflicts) > 0 {
+			checks = append(checks, Check{ID: "ports", Title: "Service ports", Status: "warn", Summary: fmt.Sprintf("%d port conflict(s)", len(conflicts)), Detail: strings.Join(conflicts, ", ")})
+		} else {
+			checks = append(checks, Check{ID: "ports", Title: "Service ports", Status: "ok", Summary: "No service port conflicts detected"})
+		}
+	}
+
+	// 7. Developer CLI tools availability
+	tools := []string{"git", "composer", "node", "mysqldump", "pg_dump"}
+	var foundTools, missingTools []string
+	for _, t := range tools {
+		if _, err := exec.LookPath(t); err == nil {
+			foundTools = append(foundTools, t)
+		} else {
+			missingTools = append(missingTools, t)
+		}
+	}
+	toolStatus := "ok"
+	if len(missingTools) == len(tools) {
+		toolStatus = "warn"
+	}
+	toolDetail := ""
+	if len(missingTools) > 0 {
+		toolDetail = "Missing on PATH: " + strings.Join(missingTools, ", ")
+	}
+	checks = append(checks, Check{ID: "tools", Title: "CLI tools", Status: toolStatus, Summary: fmt.Sprintf("%d/%d tools found on PATH", len(foundTools), len(tools)), Detail: toolDetail})
+
+	// 8. Credential Manager / OS keyring health
+	if strings.TrimSpace(opts.SecretsHealth) != "" {
+		st := "ok"
+		if strings.Contains(strings.ToLower(opts.SecretsHealth), "error") || strings.Contains(strings.ToLower(opts.SecretsHealth), "unavailable") {
+			st = "err"
+		}
+		checks = append(checks, Check{ID: "keyring", Title: "Credential store", Status: st, Summary: opts.SecretsHealth})
+	}
+
+	// 9. Per-site pinned PHP versions
+	if len(opts.PHPVersions) > 0 && len(sites) > 0 {
+		installed := make(map[string]bool, len(opts.PHPVersions))
+		for _, v := range opts.PHPVersions {
+			installed[strings.TrimSpace(v.Version)] = true
+		}
+		var badPins []string
+		for _, s := range sites {
+			if s.Manifest != nil && strings.TrimSpace(s.Manifest.PHPVersion) != "" && !installed[strings.TrimSpace(s.Manifest.PHPVersion)] {
+				badPins = append(badPins, fmt.Sprintf("%s (wants %s)", s.Domain, s.Manifest.PHPVersion))
+			}
+		}
+		if len(badPins) > 0 {
+			checks = append(checks, Check{ID: "site-php", Title: "Per-site PHP versions", Status: "warn", Summary: fmt.Sprintf("%d site(s) pin missing PHP", len(badPins)), Detail: strings.Join(badPins, ", ")})
+		} else {
+			checks = append(checks, Check{ID: "site-php", Title: "Per-site PHP versions", Status: "ok", Summary: "All pinned PHP versions installed"})
+		}
+	}
+
+	// 10. Disk usage for logs/, backups/, and runtimes/
 	logsBytes := dirSize(paths.LogsDir)
 	backupsBytes := dirSize(cfg.BackupDir)
+	runtimesBytes := dirSize(cfg.RuntimeDir)
 	diskStatus := "ok"
 	if logsBytes+backupsBytes > 1<<30 {
 		diskStatus = "warn"
@@ -142,10 +264,17 @@ func Run(cfg config.Config, paths config.Paths, sites []vhosts.Site, phpIniPath 
 		ID:      "disk",
 		Title:   "Storage usage",
 		Status:  diskStatus,
-		Summary: fmt.Sprintf("Logs: %s · Backups: %s", formatBytes(logsBytes), formatBytes(backupsBytes)),
+		Summary: fmt.Sprintf("Logs: %s · Backups: %s · Runtimes: %s", formatBytes(logsBytes), formatBytes(backupsBytes), formatBytes(runtimesBytes)),
 	})
 
-	return Report{Checks: checks, LogsBytes: logsBytes, BackupsBytes: backupsBytes}
+	return Report{
+		Checks:         checks,
+		LogsBytes:      logsBytes,
+		BackupsBytes:   backupsBytes,
+		RuntimesBytes:  runtimesBytes,
+		CertExpiry:     certExpiry,
+		CertThumbprint: certThumbprint,
+	}
 }
 
 func parseHostsSet(content string) map[string]struct{} {

@@ -283,7 +283,7 @@
               {#if sftpDirty}
                 <span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes"></span>
               {/if}
-              <span class="mono trunc" style="font-size:12px;">{sftpFile}</span>
+              <span class="mono trunc" style="font-size:0.8571rem;">{sftpFile}</span>
             </span>
             <button class="btn btn-sm btn-primary" type="button" disabled={!sftpMatchesActive} onclick={onSftpSave}>
               Save{sftpTargetHost ? ` (${sftpTargetHost.label})` : ''}
@@ -362,7 +362,7 @@
                   <span class="env-pill {envBadgeClass(th.env)}">{envShort(th.env)}</span>
                 {/if}
               </div>
-              <div class="mono" style="font-size:12px;">{t.localAddr} -> {t.remoteAddr}</div>
+              <div class="mono" style="font-size:0.8571rem;">{t.localAddr} -> {t.remoteAddr}</div>
               <div class="actions" style="margin-top:4px;">
                 <button class="btn btn-sm" type="button" onclick={() => void copyTunnelAddr(t.localAddr)}>Copy</button>
                 <button class="btn btn-sm btn-danger" type="button" onclick={() => onStopTunnel(t.id)}>Stop</button>
@@ -416,7 +416,7 @@
                   <span class="env-pill warn">prod-guard</span>
                 {/if}
               </div>
-              <div class="mono muted trunc" style="font-size:12px;">{s.command}</div>
+              <div class="mono muted trunc" style="font-size:0.8571rem;">{s.command}</div>
               <div class="actions" style="margin-top:4px;">
                 <button
                   class="btn btn-sm btn-primary"
@@ -458,7 +458,7 @@
   }
   .drawer-title {
     text-transform: uppercase;
-    font-size: 11px;
+    font-size: 0.7857rem;
     letter-spacing: 0.06em;
   }
   .wt-drawer-body {
@@ -483,13 +483,13 @@
     border: 1px solid var(--border-strong);
     background: var(--surface);
     color: var(--text);
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .host-ctx {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     padding: 6px 8px;
     border-radius: 4px;
     border: 1px solid var(--border);
@@ -499,7 +499,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     min-width: 0;
   }
   .dot {
@@ -523,7 +523,7 @@
   }
   .env-pill {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 0.7857rem;
     padding: 0 5px;
     border-radius: 3px;
     text-transform: uppercase;
@@ -543,12 +543,12 @@
     color: var(--teal);
   }
   .drawer-empty {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
     padding: 8px 4px;
   }
   .drawer-hint {
-    font-size: 11px;
+    font-size: 0.7857rem;
     color: var(--muted);
   }
   .err-text {
@@ -561,7 +561,7 @@
     gap: 6px;
     padding: 6px 8px;
     border-radius: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     background: var(--red-bg);
     border: 1px solid var(--red-border);
@@ -587,7 +587,7 @@
     gap: 6px;
     padding: var(--list-row-pad);
     border-radius: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     text-align: left;
     color: var(--text);
     content-visibility: auto;
@@ -603,7 +603,7 @@
     min-width: 0;
   }
   .sftp-size {
-    font-size: 11px;
+    font-size: 0.7857rem;
     flex: none;
   }
   .fi {
@@ -632,7 +632,7 @@
     border: 1px solid var(--border-strong);
     background: var(--term-bg);
     color: var(--term-fg);
-    font-size: 12px;
+    font-size: 0.8571rem;
     resize: vertical;
   }
   .tun-card {

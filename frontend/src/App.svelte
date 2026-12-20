@@ -406,7 +406,7 @@
   const commands = $derived.by<CommandEntry[]>(() => {
     if (!shellCtx) return [];
     const sitesList = getData<Site[]>('sites', []);
-    const siteCmds: CommandEntry[] = sitesList.slice(0, 25).map((s) => {
+    const siteCmds: CommandEntry[] = sitesList.map((s) => {
       const url = `${s.tlsEnabled ? 'https' : 'http'}://${s.domain}`;
       return {
         id: `site-open-${s.domain}`,
@@ -421,15 +421,76 @@
     const svcsList = getData<ServiceStatus[]>('services', []);
     const svcCmds: CommandEntry[] = svcsList
       .filter((s) => s.status !== 'missing')
-      .map((s) => ({
-        id: `svc-nav-${s.id}`,
-        label: `Service: ${s.name} (${s.status}${s.activePort ? ` :${s.activePort}` : ''})`,
-        group: 'Services',
-        keywords: [s.id, s.category],
-        action: () => {
-          void selectView('services');
-        },
-      }));
+      .flatMap((s) => {
+        const items: CommandEntry[] = [
+          {
+            id: `svc-nav-${s.id}`,
+            label: `Service: ${s.name} (${s.status}${s.activePort ? ` :${s.activePort}` : ''})`,
+            group: 'Services',
+            keywords: [s.id, s.category],
+            action: () => {
+              void selectView('services');
+            },
+          },
+        ];
+        if (s.status === 'running') {
+          items.push(
+            {
+              id: `svc-stop-${s.id}`,
+              label: `Service: Stop ${s.name}`,
+              group: 'Services',
+              keywords: ['stop', s.id, s.name],
+              action: () => {
+                void import('./modules/services/api').then(({ servicesApi }) =>
+                  servicesApi
+                    .stopService(s.id)
+                    .then(() => {
+                      emit('services:refresh');
+                      showToast('ok', `Stopped ${s.name}`);
+                    })
+                    .catch((err) => showToast('err', String(err))),
+                );
+              },
+            },
+            {
+              id: `svc-restart-${s.id}`,
+              label: `Service: Restart ${s.name}`,
+              group: 'Services',
+              keywords: ['restart', s.id, s.name],
+              action: () => {
+                void import('./modules/services/api').then(({ servicesApi }) =>
+                  servicesApi
+                    .restartService(s.id)
+                    .then(() => {
+                      emit('services:refresh');
+                      showToast('ok', `Restarted ${s.name}`);
+                    })
+                    .catch((err) => showToast('err', String(err))),
+                );
+              },
+            },
+          );
+        } else {
+          items.push({
+            id: `svc-start-${s.id}`,
+            label: `Service: Start ${s.name}`,
+            group: 'Services',
+            keywords: ['start', s.id, s.name],
+            action: () => {
+              void import('./modules/services/api').then(({ servicesApi }) =>
+                servicesApi
+                  .startService(s.id)
+                  .then(() => {
+                    emit('services:refresh');
+                    showToast('ok', `Started ${s.name}`);
+                  })
+                  .catch((err) => showToast('err', String(err))),
+              );
+            },
+          });
+        }
+        return items;
+      });
     const themeCmds: CommandEntry[] = (['system', 'dark', 'light'] as ThemeMode[]).map((mode) => ({
       id: `theme-${mode}`,
       label: `Theme: ${mode[0].toUpperCase() + mode.slice(1)}`,
@@ -625,8 +686,49 @@
           invalidateCache();
           emit('shell:refresh');
         }),
+        Events.On('shell:update-available', (event) => {
+          const data = event.data as { version?: string; notes?: string } | undefined;
+          const ver = data?.version?.trim() ?? '';
+          if (ver) {
+            showToast('info', `Update available: v${ver}`);
+          }
+          emit('updater:status', data);
+        }),
+        Events.On('shell:update-progress', (event) => {
+          emit('updater:progress', event.data);
+        }),
+        Events.On('shell:update-error', (event) => {
+          const data = event.data as { message?: string } | string | undefined;
+          const msg = typeof data === 'string' ? data : data?.message || 'Update check failed';
+          pushLog('updater', 'warn', msg);
+          emit('updater:error', data);
+        }),
         Events.On('shell:update-ready', () => {
           showToast('info', 'Update staged — restart dev0 from Settings to apply.');
+        }),
+        Events.On('shell:second-instance', (event) => {
+          if (windowMode !== 'main') return;
+          const payloadData = event.data as { args?: string[] } | undefined;
+          const args = Array.isArray(payloadData?.args) ? payloadData.args : [];
+          for (const raw of args) {
+            if (typeof raw !== 'string') continue;
+            if (!raw.toLowerCase().startsWith('dev0://')) continue;
+            try {
+              const parsed = new URL(raw);
+              if (parsed.protocol !== 'dev0:') continue;
+              const target = parsed.hostname.trim().toLowerCase();
+              const sub = parsed.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+              if (target === 'modal' && sub && allModals.some((m) => m.id === sub)) {
+                void openModal(sub);
+                continue;
+              }
+              if (target && visibleModules.some((m) => m.id === target)) {
+                void selectView(target);
+              }
+            } catch {
+              pushLog('app', 'warn', `Ignored malformed URI: ${raw}`);
+            }
+          }
         }),
       );
 
@@ -699,9 +801,12 @@
         onSetTheme={setTheme}
       />
       {#if loadError}
-        <div class="fatal">
+        <div class="fatal" role="alert">
           <h1>Startup failed</h1>
           <p>{loadError}</p>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" onclick={() => window.location.reload()}>Retry</button>
+          </div>
         </div>
       {:else if payload && cfg && shellCtx}
         <main class="main">
@@ -800,7 +905,7 @@
                     class:active={activeView === mod.id}
                     type="button"
                     aria-current={activeView === mod.id ? 'page' : undefined}
-                    aria-label={mod.label}
+                    aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
                     onclick={() => selectView(mod.id)}
                     oncontextmenu={(e) => openRailContextMenu(e, mod)}
                   >
@@ -831,7 +936,7 @@
                     class:active={activeView === mod.id}
                     type="button"
                     aria-current={activeView === mod.id ? 'page' : undefined}
-                    aria-label={mod.label}
+                    aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
                     onclick={() => selectView(mod.id)}
                     oncontextmenu={(e) => openRailContextMenu(e, mod)}
                   >
@@ -867,6 +972,7 @@
 
           <LogDrawer
             collapsed={logCollapsed}
+            shortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
             onOpenLogs={() => selectView('logs')}
             onToggle={toggleLogs}
             onClear={clearAllLogs}
@@ -940,7 +1046,7 @@
             >
               Theme: {cfg.theme}
             </button>
-            <span>{payload.goVersion}</span>
+            <span class="status-meta">{payload.goVersion}</span>
           </div>
         </footer>
 
@@ -1101,17 +1207,25 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     padding: 0 14px;
     background: var(--bg-deep);
     border-top: 1px solid var(--border);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--muted);
+    overflow: hidden;
+    white-space: nowrap;
   }
   .status-group {
     display: flex;
     align-items: center;
     gap: 16px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .status-group > * {
+    flex: none;
   }
   .status-ok {
     color: var(--teal);
@@ -1124,7 +1238,7 @@
   }
   .status-link {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: inherit;
   }
   .status-link:hover {
@@ -1136,7 +1250,7 @@
   }
   .rail-ctx-menu {
     position: fixed;
-    z-index: 90;
+    z-index: var(--z-dialog);
     min-width: 184px;
     padding: 4px;
     background: var(--surface);
@@ -1151,7 +1265,7 @@
     text-align: left;
     padding: 6px 10px;
     border-radius: var(--radius-sm);
-    font-size: 13px;
+    font-size: 0.9286rem;
     color: var(--text);
   }
   .rail-ctx-menu button:hover {
@@ -1161,6 +1275,14 @@
   @media (max-width: 980px) {
     .shell {
       grid-template-columns: 56px 1fr;
+    }
+    .status-group {
+      gap: 10px;
+    }
+  }
+  @media (max-width: 880px) {
+    .status-meta {
+      display: none;
     }
   }
 </style>

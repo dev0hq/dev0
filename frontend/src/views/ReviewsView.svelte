@@ -17,7 +17,9 @@
 
   let { sites, onLog, onSitesChanged }: Props = $props();
   let accounts = $state.raw<GitAccount[]>([]);
+  let providers = $state.raw<string[]>(['github', 'gitlab']);
   let prs = $state.raw<PullRequest[]>([]);
+  let prPage = $state(1);
   let diffs = $state.raw<DiffFile[]>([]);
   let scope = $state<'authored' | 'review'>('authored');
   let selectedPR = $state.raw<PullRequest | null>(null);
@@ -38,10 +40,13 @@
   let searchQuery = $state('');
   let filterAccountId = $state('');
   let filterCI = $state<'all' | 'success' | 'pending' | 'failed'>('all');
+  let hideDrafts = $state(false);
+  let sortBy = $state<'updated' | 'title'>('updated');
+  let showPAT = $state(false);
 
   let formOpen = $state(false);
   let editingAcctId = $state('');
-  let provider = $state<'github' | 'gitlab'>('github');
+  let provider = $state<string>('github');
   let label = $state('');
   let baseUrl = $state('https://api.github.com');
   let pat = $state('');
@@ -197,7 +202,8 @@
 
   const filteredPRs = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
-    return prs.filter((pr) => {
+    const list = prs.filter((pr) => {
+      if (hideDrafts && pr.draft) return false;
       if (filterAccountId && pr.accountId !== filterAccountId) return false;
       if (filterCI !== 'all') {
         const st = pr.ciStatus.toLowerCase();
@@ -218,6 +224,10 @@
         String(pr.number).includes(q)
       );
     });
+    if (sortBy === 'title') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    return [...list].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   });
 
   const indexedFilteredDiffs = $derived.by(() => {
@@ -264,8 +274,12 @@
     loadingAccounts = true;
     errMsg = '';
     try {
-      const nextAccounts = await cachedFetch('reviews:accounts', 45_000, () => reviewsApi.listGitAccounts(), force);
+      const [nextAccounts, nextProviders] = await Promise.all([
+        cachedFetch('reviews:accounts', 45_000, () => reviewsApi.listGitAccounts(), force),
+        cachedFetch('reviews:providers', 60_000, () => reviewsApi.registeredGitProviders(), false),
+      ]);
       accounts = nextAccounts;
+      if (nextProviders.length > 0) providers = nextProviders;
       if (filterAccountId && !nextAccounts.some((a) => a.id === filterAccountId)) {
         filterAccountId = '';
       }
@@ -275,7 +289,7 @@
         closeDiff();
         formOpen = true;
       } else {
-        await loadPRs();
+        await loadPRs(prPage);
       }
     } catch (err) {
       errMsg = String(err);
@@ -285,7 +299,7 @@
     }
   }
 
-  async function loadPRs() {
+  async function loadPRs(page = 1) {
     if (accounts.length === 0) {
       prs = [];
       closeDiff();
@@ -293,12 +307,17 @@
     }
     const seq = ++prsSeq;
     const reqScope = scope;
+    const targetPage = Math.max(1, page);
+    prPage = targetPage;
     loadingPRs = true;
     errMsg = '';
     try {
-      const next = await reviewsApi.listPullRequests(reqScope);
+      const batch = await reviewsApi.listPullRequestsDetailed(reqScope, targetPage);
       if (seq !== prsSeq) return;
-      prs = next;
+      prs = batch.items ?? [];
+      if (batch.errors && batch.errors.length > 0) {
+        errMsg = batch.errors.join(' · ');
+      }
     } catch (err) {
       if (seq !== prsSeq) return;
       errMsg = String(err);
@@ -514,7 +533,7 @@
 </div>
 
 {#if errMsg}
-  <div class="err-box">{errMsg}</div>
+  <div class="err-box" role="alert">{errMsg}</div>
 {/if}
 
 <div class="split-2">
@@ -580,8 +599,9 @@
                 }
               }}
             >
-              <option value="github">GitHub</option>
-              <option value="gitlab">GitLab (or self-hosted)</option>
+              {#each providers as p (p)}
+                <option value={p}>{p === 'github' ? 'GitHub' : p === 'gitlab' ? 'GitLab (or self-hosted)' : p}</option>
+              {/each}
             </select>
           </label>
           <label class="field">
@@ -594,21 +614,27 @@
           </label>
           <label class="field">
             <span>Personal access token (read-only)</span>
-            <input
-              type="password"
-              autocomplete="new-password"
-              placeholder={editingAcctId
-                ? 'Leave blank to keep current PAT'
-                : provider === 'gitlab'
-                  ? 'read_api'
-                  : 'Pull requests: read'}
-              bind:value={pat}
-            />
+            <div style="display:flex;gap:6px;">
+              <input
+                style="flex:1;"
+                type={showPAT ? 'text' : 'password'}
+                autocomplete="new-password"
+                placeholder={editingAcctId
+                  ? 'Leave blank to keep current PAT'
+                  : provider === 'gitlab'
+                    ? 'read_api'
+                    : 'Pull requests: read'}
+                bind:value={pat}
+              />
+              <button class="btn btn-sm" type="button" onclick={() => (showPAT = !showPAT)}>
+                {showPAT ? 'Hide' : 'Show'}
+              </button>
+            </div>
             <span class="muted hint">
               Required scope: {provider === 'gitlab' ? 'read_api' : 'Pull requests: read'} (stored in Credential Manager).
             </span>
           </label>
-          {#if formErr}<div class="err-inline">{formErr}</div>{/if}
+          {#if formErr}<div class="err-inline" role="alert">{formErr}</div>{/if}
           <button class="btn btn-primary" type="submit">
             {editingAcctId ? 'Save account' : 'Add PAT account'}
           </button>
@@ -619,8 +645,28 @@
 
   <section class="panel">
     <div class="panel-head">
-      <span>Open PRs / MRs ({filteredPRs.length}{prs.length !== filteredPRs.length ? ` / ${prs.length}` : ''})</span>
-      <span class="mono muted">ETag cached</span>
+      <span>
+        Open PRs / MRs ({filteredPRs.length}{prs.length !== filteredPRs.length ? ` / ${prs.length}` : ''}) · p.{prPage}
+      </span>
+      <div class="actions">
+        <button
+          class="btn btn-sm"
+          type="button"
+          disabled={loadingPRs || prPage <= 1}
+          onclick={() => void loadPRs(prPage - 1)}
+        >
+          Prev
+        </button>
+        <button
+          class="btn btn-sm"
+          type="button"
+          disabled={loadingPRs || prs.length === 0}
+          onclick={() => void loadPRs(prPage + 1)}
+        >
+          Next
+        </button>
+        <span class="mono muted">ETag cached</span>
+      </div>
     </div>
     <div class="panel-body stack">
       {#if prs.length > 0}
@@ -646,6 +692,14 @@
             <option value="pending">Pending</option>
             <option value="failed">Failed</option>
           </select>
+          <select aria-label="Sort pull requests" bind:value={sortBy}>
+            <option value="updated">Sort: Updated</option>
+            <option value="title">Sort: Title</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.8571rem;">
+            <input type="checkbox" bind:checked={hideDrafts} />
+            <span>Hide drafts</span>
+          </label>
         </div>
       {/if}
 
@@ -687,6 +741,7 @@
               searchQuery = '';
               filterAccountId = '';
               filterCI = 'all';
+              hideDrafts = false;
             }}
           >
             Clear filters
@@ -710,7 +765,7 @@
               <div class="mono muted row-sub">
                 {pr.repo} #{pr.number} · {pr.author}
                 {#if pr.headBranch}
-                  · {pr.headBranch}{pr.baseBranch ? ` -> ${pr.baseBranch}` : ''}
+                  · {pr.headBranch}{pr.baseBranch ? ` → ${pr.baseBranch}` : ''}
                 {/if}
                 {#if pr.updatedAt}
                   · {formatRelativeTime(pr.updatedAt)}
@@ -720,7 +775,15 @@
             <div class="actions">
               <span class="badge {ciBadgeTone(pr.ciStatus)}">{pr.ciStatus || 'unknown'}</span>
               {#if pr.webUrl}
+                <button class="btn btn-sm" type="button" onclick={() => void safeCopy(pr.webUrl, 'Copied PR URL')}>
+                  Copy URL
+                </button>
                 <button class="btn btn-sm" type="button" onclick={() => openInBrowser(pr)}>Open</button>
+              {/if}
+              {#if pr.headBranch}
+                <button class="btn btn-sm" type="button" onclick={() => void safeCopy(pr.headBranch, 'Copied branch')}>
+                  Copy branch
+                </button>
               {/if}
               <button class="btn btn-sm" type="button" onclick={() => viewDiff(pr)}>Diff</button>
               {#if pr.headBranch}
@@ -814,7 +877,7 @@
             </div>
             {#if isExpanded}
               {#if !patchText}
-                <div class="muted" style="padding:12px 14px;background:var(--bg-deep);font-size:12px;">
+                <div class="muted" style="padding:12px 14px;background:var(--bg-deep);font-size:0.8571rem;">
                   (binary or empty diff)
                 </div>
               {:else}
@@ -901,7 +964,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 600;
     color: var(--text-2);
   }
@@ -909,11 +972,11 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--text-2);
   }
   .hint {
-    font-size: 11px;
+    font-size: 0.7857rem;
   }
   input,
   select {
@@ -923,7 +986,7 @@
     border: 1px solid var(--border-strong);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 13px;
+    font-size: 0.9286rem;
   }
   .filter-bar {
     display: flex;
@@ -934,11 +997,11 @@
     flex: 1;
     min-width: 180px;
     padding: 6px 10px;
-    font-size: 12px;
+    font-size: 0.8571rem;
   }
   .diff-filter {
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     width: 160px;
   }
   .row-skel {
@@ -972,7 +1035,7 @@
     overflow-wrap: anywhere;
   }
   .row-sub {
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow-wrap: anywhere;
   }
   .row-btns {
@@ -1029,7 +1092,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
+    font-size: 0.8571rem;
     font-weight: 500;
     flex: none;
     white-space: nowrap;
@@ -1049,7 +1112,7 @@
     background: var(--bg-deep);
     color: var(--term-text);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 0.8571rem;
     overflow-x: auto;
     padding: 6px 0;
   }
@@ -1080,7 +1143,7 @@
     border-top: 1px solid var(--border);
   }
   .err-inline {
-    font-size: 12px;
+    font-size: 0.8571rem;
     color: var(--red);
     overflow-wrap: anywhere;
   }

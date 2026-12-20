@@ -577,7 +577,7 @@ func (a *App) refreshTrayNow(forceSlow bool) {
 				statuses = sm.ListStatuses()
 				for _, st := range statuses {
 					if st.ID == "mailpit" && st.Status == "running" {
-						mailpitUnread = mailpit.UnreadCount(st.ActivePort)
+						mailpitUnread = mailpit.UnreadCountForAddr(a.getConfig().BindAddress, st.ActivePort)
 						break
 					}
 				}

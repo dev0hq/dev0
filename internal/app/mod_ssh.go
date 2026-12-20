@@ -6,14 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// SavedTunnel persists a reusable local (-L), remote (-R), or SOCKS (-D) SSH tunnel profile.
+type SavedTunnel struct {
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	HostID     string `json:"hostId"`
+	Kind       string `json:"kind"` // local | remote | socks
+	LocalPort  int    `json:"localPort"`
+	RemotePort int    `json:"remotePort"`
+	RemoteAddr string `json:"remoteAddr"`
+	LocalAddr  string `json:"localAddr"`
+	CreatedAt  string `json:"createdAt"`
+}
 
 // SSHModule owns SSH hosts, TOFU verification, tunnels, SFTP, snippets, and interactive SSH PTY sessions.
 type SSHModule struct {
@@ -73,6 +89,41 @@ func (m *SSHModule) Close() error {
 		mgr.Close()
 	}
 	return nil
+}
+
+func (m *SSHModule) Migrations() []store.Migration {
+	return []store.Migration{
+		{
+			Version: 1,
+			DDL: `CREATE TABLE IF NOT EXISTS ssh_saved_tunnels (
+				id TEXT PRIMARY KEY,
+				label TEXT NOT NULL,
+				host_id TEXT NOT NULL,
+				kind TEXT NOT NULL DEFAULT 'local',
+				local_port INTEGER NOT NULL DEFAULT 0,
+				remote_port INTEGER NOT NULL DEFAULT 0,
+				remote_addr TEXT NOT NULL DEFAULT '',
+				local_addr TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL
+			);`,
+		},
+	}
+}
+
+func (m *SSHModule) CLICommands() []CLICommand {
+	return []CLICommand{
+		{
+			Name:    "ssh",
+			Summary: "List saved SSH hosts",
+			Run: func(_ []string) (any, error) {
+				_, deps, err := m.state()
+				if err != nil {
+					return nil, err
+				}
+				return deps.DB.ListSSHHosts()
+			},
+		},
+	}
 }
 
 func (m *SSHModule) Service() application.Service { return application.NewService(m.api) }
@@ -254,21 +305,86 @@ func (api *SSHAPI) TrustSSHHostChallenge(challengeID string) error {
 	return mgr.TrustHostChallenge(challengeID)
 }
 
+func wrapTOFU(err error) error {
+	if err == nil {
+		return nil
+	}
+	var unk *ssh.ErrHostKeyUnknown
+	if errors.As(err, &unk) {
+		return encodeTOFUError(unk)
+	}
+	return err
+}
+
+func looksDestructiveSSHCommand(cmd string) bool {
+	lower := strings.ToLower(cmd)
+	for _, pat := range []string{"rm -rf", "shutdown", "reboot", "mkfs", "dd if=", "drop database", "truncate table", "systemctl stop"} {
+		if strings.Contains(lower, pat) {
+			return true
+		}
+	}
+	return false
+}
+
 func (api *SSHAPI) RunSSHCommand(hostID, command string) (ssh.CommandResult, error) {
+	return api.RunSSHCommandChecked(hostID, command, false)
+}
+
+func (api *SSHAPI) RunSSHCommandChecked(hostID, command string, confirmProd bool) (ssh.CommandResult, error) {
 	mgr, deps, err := api.m.state()
 	if err != nil {
 		return ssh.CommandResult{}, err
 	}
+	if h, ok, gerr := deps.DB.GetSSHHost(hostID); gerr == nil && ok && strings.EqualFold(h.Env, "production") && !confirmProd {
+		if looksDestructiveSSHCommand(command) {
+			return ssh.CommandResult{}, fmt.Errorf("destructive command on production host %q requires explicit confirmation", h.Label)
+		}
+	}
 	res, err := mgr.RunCommand(hostID, command)
 	if err != nil {
-		var unk *ssh.ErrHostKeyUnknown
-		if errors.As(err, &unk) {
-			return ssh.CommandResult{}, encodeTOFUError(unk)
-		}
-		return ssh.CommandResult{}, err
+		return ssh.CommandResult{}, wrapTOFU(err)
 	}
 	deps.Log("ssh", "info", fmt.Sprintf("ran command on %s (exit %d, %d ms)", hostID, res.ExitCode, res.DurationMs))
 	return res, nil
+}
+
+func (api *SSHAPI) ImportSSHConfig() ([]store.SSHHost, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	cfgPath := filepath.Join(home, ".ssh", "config")
+	cands, err := ssh.ParseSSHConfig(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	existing, _ := deps.DB.ListSSHHosts()
+	seen := make(map[string]bool, len(existing))
+	for _, h := range existing {
+		seen[strings.ToLower(h.Label)] = true
+	}
+	imported := make([]store.SSHHost, 0)
+	for _, h := range cands {
+		if seen[strings.ToLower(h.Label)] {
+			continue
+		}
+		id, ierr := store.NewSecretRef("ssh")
+		if ierr != nil {
+			return imported, ierr
+		}
+		h.ID = id
+		if err := deps.DB.SaveSSHHost(h); err != nil {
+			continue
+		}
+		seen[strings.ToLower(h.Label)] = true
+		imported = append(imported, h)
+	}
+	deps.Log("ssh", "ok", fmt.Sprintf("imported %d SSH hosts from ~/.ssh/config", len(imported)))
+	return imported, nil
 }
 
 func (api *SSHAPI) StartSSHTunnel(id, hostID string, localPort int, remoteAddr string) (ssh.TunnelStatus, error) {
@@ -277,10 +393,97 @@ func (api *SSHAPI) StartSSHTunnel(id, hostID string, localPort int, remoteAddr s
 		return ssh.TunnelStatus{}, err
 	}
 	st, err := mgr.StartTunnel(id, hostID, localPort, remoteAddr)
-	if err == nil {
-		deps.Log("ssh", "ok", fmt.Sprintf("tunnel %s -> %s", st.LocalAddr, remoteAddr))
+	if err != nil {
+		return ssh.TunnelStatus{}, wrapTOFU(err)
 	}
-	return st, err
+	deps.Log("ssh", "ok", fmt.Sprintf("tunnel %s -> %s", st.LocalAddr, remoteAddr))
+	return st, nil
+}
+
+func (api *SSHAPI) StartRemoteSSHTunnel(id, hostID string, remotePort int, localAddr string) (ssh.TunnelStatus, error) {
+	mgr, deps, err := api.m.state()
+	if err != nil {
+		return ssh.TunnelStatus{}, err
+	}
+	st, err := mgr.StartRemoteTunnel(id, hostID, remotePort, localAddr)
+	if err != nil {
+		return ssh.TunnelStatus{}, wrapTOFU(err)
+	}
+	deps.Log("ssh", "ok", fmt.Sprintf("reverse tunnel %s -> %s", st.RemoteAddr, localAddr))
+	return st, nil
+}
+
+func (api *SSHAPI) StartSOCKSTunnel(id, hostID string, localPort int) (ssh.TunnelStatus, error) {
+	mgr, deps, err := api.m.state()
+	if err != nil {
+		return ssh.TunnelStatus{}, err
+	}
+	st, err := mgr.StartSOCKSTunnel(id, hostID, localPort)
+	if err != nil {
+		return ssh.TunnelStatus{}, wrapTOFU(err)
+	}
+	deps.Log("ssh", "ok", fmt.Sprintf("SOCKS5 proxy listening on %s", st.LocalAddr))
+	return st, nil
+}
+
+func (api *SSHAPI) ListSavedTunnels() ([]SavedTunnel, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := deps.DB.SQL().Query(`SELECT id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at FROM ssh_saved_tunnels ORDER BY label`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]SavedTunnel, 0)
+	for rows.Next() {
+		var t SavedTunnel
+		if err := rows.Scan(&t.ID, &t.Label, &t.HostID, &t.Kind, &t.LocalPort, &t.RemotePort, &t.RemoteAddr, &t.LocalAddr, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (api *SSHAPI) SaveTunnelProfile(t SavedTunnel) (SavedTunnel, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return SavedTunnel{}, err
+	}
+	if strings.TrimSpace(t.Label) == "" || strings.TrimSpace(t.HostID) == "" {
+		return SavedTunnel{}, fmt.Errorf("tunnel label and hostId are required")
+	}
+	if t.ID == "" {
+		t.ID, err = store.NewSecretRef("tun")
+		if err != nil {
+			return SavedTunnel{}, err
+		}
+	}
+	if t.Kind == "" {
+		t.Kind = "local"
+	}
+	if t.CreatedAt == "" {
+		t.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	_, err = deps.DB.SQL().Exec(
+		`INSERT INTO ssh_saved_tunnels (id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET label=excluded.label, host_id=excluded.host_id, kind=excluded.kind,
+		 local_port=excluded.local_port, remote_port=excluded.remote_port, remote_addr=excluded.remote_addr, local_addr=excluded.local_addr`,
+		t.ID, t.Label, t.HostID, t.Kind, t.LocalPort, t.RemotePort, t.RemoteAddr, t.LocalAddr, t.CreatedAt,
+	)
+	return t, err
+}
+
+func (api *SSHAPI) DeleteTunnelProfile(id string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	_, err = deps.DB.SQL().Exec(`DELETE FROM ssh_saved_tunnels WHERE id = ?`, id)
+	return err
 }
 
 func (api *SSHAPI) StopSSHTunnel(id string) error {
@@ -304,7 +507,8 @@ func (api *SSHAPI) SFTPList(hostID, dir string) ([]ssh.SFTPEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return mgr.SFTPList(hostID, dir)
+	entries, err := mgr.SFTPList(hostID, dir)
+	return entries, wrapTOFU(err)
 }
 
 func (api *SSHAPI) SFTPReadFile(hostID, path string) (string, error) {
@@ -312,7 +516,8 @@ func (api *SSHAPI) SFTPReadFile(hostID, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return mgr.SFTPReadFile(hostID, path)
+	data, err := mgr.SFTPReadFile(hostID, path)
+	return data, wrapTOFU(err)
 }
 
 func (api *SSHAPI) SFTPWriteFile(hostID, path, content string) error {
@@ -320,7 +525,71 @@ func (api *SSHAPI) SFTPWriteFile(hostID, path, content string) error {
 	if err != nil {
 		return err
 	}
-	return mgr.SFTPWriteFile(hostID, path, content)
+	return wrapTOFU(mgr.SFTPWriteFile(hostID, path, content))
+}
+
+func (api *SSHAPI) SFTPMkdir(hostID, dir string) error {
+	mgr, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	return wrapTOFU(mgr.SFTPMkdir(hostID, dir))
+}
+
+func (api *SSHAPI) SFTPRename(hostID, oldPath, newPath string) error {
+	mgr, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	return wrapTOFU(mgr.SFTPRename(hostID, oldPath, newPath))
+}
+
+func (api *SSHAPI) SFTPDelete(hostID, path string, isDir bool) error {
+	mgr, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	return wrapTOFU(mgr.SFTPDelete(hostID, path, isDir))
+}
+
+func (api *SSHAPI) SFTPChmod(hostID, path string, mode uint32) error {
+	mgr, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	return wrapTOFU(mgr.SFTPChmod(hostID, path, mode))
+}
+
+func (api *SSHAPI) SFTPUploadFile(hostID, localPath, remotePath string) error {
+	mgr, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	cleanLocal, err := validateRegularFilePath("SFTP upload file", localPath)
+	if err != nil {
+		return err
+	}
+	return wrapTOFU(mgr.SFTPUploadLocalFile(hostID, cleanLocal, remotePath))
+}
+
+func (api *SSHAPI) SFTPDownloadFile(hostID, remotePath, localPath string) error {
+	mgr, _, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(localPath) == "" || isUNCOrDevicePath(localPath) {
+		return fmt.Errorf("invalid download destination path")
+	}
+	cleanLocal := filepath.Clean(localPath)
+	if err := rejectSymlink(filepath.Dir(cleanLocal)); err != nil {
+		return err
+	}
+	if _, lerr := os.Lstat(cleanLocal); lerr == nil {
+		if err := rejectSymlink(cleanLocal); err != nil {
+			return err
+		}
+	}
+	return wrapTOFU(mgr.SFTPDownloadToLocalFile(hostID, remotePath, cleanLocal))
 }
 
 func (api *SSHAPI) ListSnippets() ([]store.Snippet, error) {

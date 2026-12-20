@@ -2,7 +2,18 @@
 
 package winproc
 
-import "os/exec"
+import (
+	"os/exec"
+	"syscall"
+)
+
+// SendGracefulStop sends SIGTERM to cmd on non-Windows platforms and reports whether a signal was sent.
+func SendGracefulStop(cmd *exec.Cmd) bool {
+	if cmd == nil || cmd.Process == nil {
+		return false
+	}
+	return cmd.Process.Signal(syscall.SIGTERM) == nil
+}
 
 // ConfigureHiddenWindow is a no-op on non-Windows platforms.
 func ConfigureHiddenWindow(_ *exec.Cmd) {}

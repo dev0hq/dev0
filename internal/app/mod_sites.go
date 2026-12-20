@@ -108,14 +108,36 @@ func (m *SitesModule) state() (*share.Manager, Deps, error) {
 	return m.shareM, m.deps, nil
 }
 
-// ListSites discovers sites even if called by core tools like Doctor.
+// ListSites merges auto-discovered sites with manually registered SQLite sites.
 func (m *SitesModule) ListSites() []vhosts.Site {
 	_, deps, err := m.state()
 	if err != nil {
 		return []vhosts.Site{}
 	}
 	cfg := deps.Config()
-	return vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, deps.Paths.CertsDir)
+	sites := vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, deps.Paths.CertsDir)
+	if deps.DB == nil {
+		return sites
+	}
+	registered, rerr := deps.DB.ListRegisteredSites()
+	if rerr != nil || len(registered) == 0 {
+		return sites
+	}
+	seen := make(map[string]bool, len(sites))
+	for _, s := range sites {
+		seen[strings.ToLower(s.Domain)] = true
+	}
+	for _, rs := range registered {
+		if seen[strings.ToLower(rs.Domain)] {
+			continue
+		}
+		if _, serr := os.Stat(rs.Path); serr != nil {
+			continue
+		}
+		seen[strings.ToLower(rs.Domain)] = true
+		sites = append(sites, vhosts.BuildSiteFromPath(rs.ID, rs.Domain, rs.Path, rs.Runtime, rs.ProxyPort, rs.TLSEnabled, cfg.TLD, deps.Paths.CertsDir, true))
+	}
+	return sites
 }
 
 func (m *SitesModule) ListShareTunnels() []share.TunnelInfo {
@@ -143,6 +165,61 @@ type SitesAPI struct {
 }
 
 func (api *SitesAPI) ListSites() []vhosts.Site { return api.m.ListSites() }
+
+func (api *SitesAPI) ListRegisteredSites() ([]store.RegisteredSite, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	return deps.DB.ListRegisteredSites()
+}
+
+func (api *SitesAPI) RegisterSite(site store.RegisteredSite) (store.RegisteredSite, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return store.RegisteredSite{}, err
+	}
+	cleanDir, err := validateExistingLocalDir(site.Path)
+	if err != nil {
+		return store.RegisteredSite{}, fmt.Errorf("invalid site directory: %w", err)
+	}
+	cfg := deps.Config()
+	cleanDomain := strings.ToLower(strings.TrimSpace(site.Domain))
+	if err := vhosts.ValidateLocalDomain(cleanDomain, cfg.TLD); err != nil {
+		return store.RegisteredSite{}, err
+	}
+	if site.ProxyPort < 0 || site.ProxyPort > 65535 {
+		return store.RegisteredSite{}, fmt.Errorf("invalid proxy port %d", site.ProxyPort)
+	}
+	if strings.TrimSpace(site.ID) == "" {
+		id, ierr := store.NewSecretRef("site")
+		if ierr != nil {
+			return store.RegisteredSite{}, ierr
+		}
+		site.ID = id
+	}
+	site.Path = cleanDir
+	site.Domain = cleanDomain
+	if err := deps.DB.SaveRegisteredSite(site); err != nil {
+		return store.RegisteredSite{}, err
+	}
+	vhosts.InvalidateSitesCache()
+	deps.Log("sites", "ok", fmt.Sprintf("registered site %s -> %s", site.Domain, site.Path))
+	return site, nil
+}
+
+func (api *SitesAPI) RemoveRegisteredSite(id string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if err := deps.DB.DeleteRegisteredSite(id); err != nil {
+		return err
+	}
+	vhosts.InvalidateSitesCache()
+	deps.Log("sites", "info", "removed manually registered site")
+	return nil
+}
 
 func (api *SitesAPI) ReadSiteEnv(projectDir string) (string, error) {
 	_, deps, err := api.m.state()

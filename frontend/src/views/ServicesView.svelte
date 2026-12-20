@@ -35,6 +35,7 @@
 
   let busy = $state('');
   let initialLoading = $state(false);
+  let svcQuery = $state('');
   let portEditId = $state('');
   let portEditVal = $state('');
   let portOwners = $state.raw<Record<number, PortOwner>>({});
@@ -77,6 +78,17 @@
     installedServices.length > 0 && installedServices.every((s) => s.status === 'running'),
   );
   const hasApache = $derived(services.some((s) => s.id === 'apache'));
+  const filteredServices = $derived.by(() => {
+    const q = svcQuery.trim().toLowerCase();
+    if (!q) return services;
+    return services.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        s.status.toLowerCase().includes(q),
+    );
+  });
 
   const iniDirtyCount = $derived.by(() => {
     if (!iniState) return 0;
@@ -457,6 +469,24 @@
         Add Apache
       </button>
     {/if}
+    <button
+      class="btn"
+      type="button"
+      disabled={busy !== ''}
+      onclick={() =>
+        act(
+          'reload',
+          async () => {
+            const next = await servicesApi.reloadManifests();
+            onUpdate(next);
+            onLog('services', 'ok', `Reloaded ${next.length} service manifests`);
+            return next;
+          },
+          { refreshPorts: true },
+        )}
+    >
+      {busy === 'reload' ? 'Reloading…' : 'Reload manifests'}
+    </button>
     <button class="btn" type="button" disabled={busy !== ''} onclick={scanInstalled}>
       {busy === 'scan' ? 'Scanning…' : 'Scan installed'}
     </button>
@@ -523,8 +553,21 @@
   </button>
 </div>
 
+<div class="svc-filter-bar">
+  <input
+    type="search"
+    aria-label="Filter services"
+    placeholder="Filter services by name, id, category, or status…"
+    bind:value={svcQuery}
+  />
+  {#if svcQuery}
+    <button class="btn btn-sm" type="button" onclick={() => (svcQuery = '')}>Clear</button>
+  {/if}
+  <span class="mono muted">{filteredServices.length} / {services.length}</span>
+</div>
+
 <ServiceTable
-  {services}
+  services={filteredServices}
   {portOwners}
   {portEditId}
   {portEditVal}
@@ -671,5 +714,21 @@
   }
   .metric-note.err {
     color: var(--red);
+  }
+  .svc-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .svc-filter-bar input {
+    flex: 1;
+    max-width: 360px;
+    height: var(--input-h-sm);
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-deep);
+    color: var(--text);
+    font-size: 0.9286rem;
   }
 </style>

@@ -223,6 +223,12 @@ func (api *RuntimeAPI) ResolveLatestRuntime(serviceID string) (downloader.Releas
 }
 
 func (api *RuntimeAPI) InstallServiceRuntime(serviceID, url, expectedSHA256 string) ([]services.ServiceStatus, error) {
+	return api.InstallServiceRuntimeVersion(serviceID, "", url, expectedSHA256)
+}
+
+// InstallServiceRuntimeVersion installs a SHA-256 verified archive into runtimes/<id>/ (or
+// runtimes/<id>/<version>/ for side-by-side multi-version runtimes).
+func (api *RuntimeAPI) InstallServiceRuntimeVersion(serviceID, version, url, expectedSHA256 string) ([]services.ServiceStatus, error) {
 	deps := api.deps()
 	id := strings.ToLower(strings.TrimSpace(serviceID))
 	if err := downloader.ValidateServiceID(id); err != nil {
@@ -230,6 +236,18 @@ func (api *RuntimeAPI) InstallServiceRuntime(serviceID, url, expectedSHA256 stri
 	}
 	runtimeDir := deps.Config().RuntimeDir
 	dest := filepath.Join(runtimeDir, id)
+	ver := strings.TrimSpace(version)
+	if ver != "" {
+		if strings.Contains(ver, "..") || strings.ContainsAny(ver, `/\`) {
+			return nil, fmt.Errorf("invalid runtime version %q", version)
+		}
+		for _, r := range ver {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '_' && r != '-' {
+				return nil, fmt.Errorf("invalid runtime version %q", version)
+			}
+		}
+		dest = filepath.Join(dest, ver)
+	}
 	if ok, err := isPathWithin(runtimeDir, dest); err != nil || !ok {
 		return nil, fmt.Errorf("invalid runtime destination for %q", id)
 	}
@@ -303,12 +321,13 @@ func (api *RuntimeAPI) InstallApachePreset(port int) ([]services.ServiceStatus, 
 	return []services.ServiceStatus{}, nil
 }
 
-// RunDoctor executes stack diagnostics using the active PHP ini and discovered sites.
+// RunDoctor executes stack diagnostics using the active PHP ini, services, nginx, keyring, and discovered sites.
 func (api *RuntimeAPI) RunDoctor() doctor.Report {
 	deps := api.deps()
 	cfg := deps.Config()
+	phpVersions := api.ListPHPVersions()
 	iniPath := ""
-	for _, v := range api.ListPHPVersions() {
+	for _, v := range phpVersions {
 		if cfg.ActivePHP != "" && v.Version == cfg.ActivePHP && v.IniPath != "" {
 			iniPath = v.IniPath
 			break
@@ -317,6 +336,25 @@ func (api *RuntimeAPI) RunDoctor() doctor.Report {
 			iniPath = v.IniPath
 		}
 	}
+	var svcs []services.ServiceStatus
+	if deps.ListServiceStatuses != nil {
+		svcs = deps.ListServiceStatuses()
+	}
+	nginxExe := ""
+	if deps.RuntimeBinPaths != nil {
+		for _, bin := range deps.RuntimeBinPaths() {
+			base := strings.ToLower(filepath.Base(bin))
+			if base == "nginx.exe" || base == "nginx" {
+				nginxExe = bin
+				break
+			}
+		}
+	}
 	sites := deps.ListSites()
-	return doctor.Run(cfg, deps.Paths, sites, iniPath)
+	return doctor.RunWithOptions(cfg, deps.Paths, sites, iniPath, doctor.Options{
+		Services:      svcs,
+		PHPVersions:   phpVersions,
+		NginxExe:      nginxExe,
+		SecretsHealth: probeSecretsHealth(deps.Secrets),
+	})
 }
