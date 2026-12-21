@@ -9,7 +9,7 @@
 
 Secrets (API tokens, SSH passwords, DB passwords) are **never** stored in these files — they live in the OS keyring / Windows Credential Manager (`internal/store/secrets.go`).
 
-Editor JSON Schemas (v2 base): [`/schemas/dev0.v2.schema.json`](/schemas/dev0.v2.schema.json) and [`/schemas/service.v2.schema.json`](/schemas/service.v2.schema.json).
+Editor JSON Schemas (v3): [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.json) and [`/schemas/service.v3.schema.json`](/schemas/service.v3.schema.json).
 
 ---
 
@@ -172,7 +172,7 @@ When `config.Load` reads `config.json`:
 
 ## 2. Per-Project Manifest (`.dev0.json` v3)
 
-Schema source: [`internal/config/workspace_v3.go`](../internal/config/workspace_v3.go) (base v2 fields in [`internal/config/workspace_v2.go`](../internal/config/workspace_v2.go) and [`/schemas/dev0.v2.schema.json`](/schemas/dev0.v2.schema.json)).
+Schema source: [`internal/config/workspace_v3.go`](../internal/config/workspace_v3.go) (base v2 fields in [`internal/config/workspace_v2.go`](../internal/config/workspace_v2.go) and [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.json)).
 
 v3 adds two optional sections on top of v2:
 
@@ -185,7 +185,7 @@ Existing `v2` manifests auto-adapt to v3 in memory; `workspace migrate` writes a
 
 ## 3. Service Manifest (`%AppData%\dev0\services.d\*.json`)
 
-Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go), presets in [`internal/config/presets.go`](../internal/config/presets.go), and [`/schemas/service.v2.schema.json`](/schemas/service.v2.schema.json).
+Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go), presets in [`internal/config/presets.go`](../internal/config/presets.go), and [`/schemas/service.v3.schema.json`](/schemas/service.v3.schema.json).
 
 - 6 built-in defaults: `nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`.
 - 5 opt-in presets: `caddy`, `meilisearch`, `minio`, `mongodb`, `apache` (installed via **Services → Add Preset**).
