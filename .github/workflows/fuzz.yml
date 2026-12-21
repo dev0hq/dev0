@@ -1,0 +1,44 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go fuzz targets (30s each)
+        run: |
+          set -euo pipefail
+          targets=(
+            "./internal/db:FuzzValidateQuery"
+            "./internal/vhosts:FuzzDNSHandleQuery"
+            "./internal/logs:FuzzLogParsers"
+            "./internal/config:FuzzServiceManifestValidate"
+            "./internal/workspace:FuzzWorkspaceManifest"
+            "./internal/plugins:FuzzPluginJSONRPC"
+            "./internal/httpclient:FuzzImportParsers"
+            "./internal/app:FuzzMCPFrame"
+          )
+          for entry in "${targets[@]}"; do
+            pkg="${entry%%:*}"
+            fn="${entry##*:}"
+            echo "::group::Fuzz ${pkg} ${fn}"
+            go test -tags purego -fuzz="^${fn}$" -fuzztime=30s "${pkg}"
+            echo "::endgroup::"
+          done

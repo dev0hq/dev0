@@ -113,6 +113,9 @@ func (api *ServicesAPI) ListScheduledJobs() []services.ScheduledJob {
 		j.Enabled = en != 0
 		out = append(out, j)
 	}
+	if err := rows.Err(); err != nil {
+		return []services.ScheduledJob{}
+	}
 	return out
 }
 
@@ -236,6 +239,9 @@ func (api *ServicesAPI) ListScheduledJobRuns(jobID string, limit int) []services
 			continue
 		}
 		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return []services.ScheduledJobRun{}
 	}
 	return out
 }

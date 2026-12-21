@@ -14,6 +14,9 @@ import (
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
+// CurrentSchemaVersion is the active on-disk schema version for config.json.
+const CurrentSchemaVersion = 2
+
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
 var (
@@ -93,6 +96,7 @@ type StackProfile struct {
 
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
 type Config struct {
+	SchemaVersion        int               `json:"schemaVersion,omitempty"`
 	Theme                ThemeMode         `json:"theme"`
 	AccentOverride       string            `json:"accentOverride,omitempty"`
 	Density              Density           `json:"density"`
@@ -185,6 +189,7 @@ func Defaults(p Paths) Config {
 		defaultWWW = `D:\www`
 	}
 	return Config{
+		SchemaVersion:        CurrentSchemaVersion,
 		Theme:                ThemeSystem,
 		Density:              DensityComfortable,
 		FontSize:             14,
@@ -220,15 +225,16 @@ func Defaults(p Paths) Config {
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default file.
+// Load reads config.json layered over defaults. Missing config.json creates a default v2 file.
+// Legacy v1 flat files are backed up and atomically migrated to schemaVersion 2.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
 	}
-	cfg := Defaults(p)
 	data, err := fsutil.ReadFileCapped(p.ConfigFile, maxConfigFileBytes)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			cfg := Defaults(p)
 			if saveErr := Save(p, cfg); saveErr != nil {
 				return Config{}, saveErr
 			}
@@ -236,27 +242,36 @@ func Load(p Paths) (Config, error) {
 		}
 		return Config{}, fmt.Errorf("read config %s: %w", p.ConfigFile, err)
 	}
-	var rawKeys map[string]json.RawMessage
-	_ = json.Unmarshal(data, &rawKeys)
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	version, err := peekSchemaVersion(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", p.ConfigFile, err)
+	}
+	if version > CurrentSchemaVersion {
+		return Config{}, fmt.Errorf("unsupported config schemaVersion %d (max supported: %d)", version, CurrentSchemaVersion)
+	}
+	if version < 0 {
+		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
+	}
+	if version == CurrentSchemaVersion {
+		cfg, err := decodeConfigV2(data, p)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
+		}
+		return Normalize(cfg, p), nil
+	}
+	// Migrate v1 (unversioned or schemaVersion 1) flat JSON to canonical v2 format.
+	cfg, err := decodeConfigV1(data, p)
+	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
-	_, hasDisabled := rawKeys["disabledModules"]
-	_, hasEnabled := rawKeys["enabledModules"]
-	if !hasDisabled && hasEnabled && len(cfg.EnabledModules) > 0 {
-		enabledSet := make(map[string]bool, len(cfg.EnabledModules))
-		for _, id := range cfg.EnabledModules {
-			enabledSet[strings.TrimSpace(strings.ToLower(id))] = true
-		}
-		migrated := make([]string, 0)
-		for _, defID := range DefaultEnabledModules {
-			if defID != "settings" && !enabledSet[defID] {
-				migrated = append(migrated, defID)
-			}
-		}
-		cfg.DisabledModules = migrated
-	}
+	cfg.SchemaVersion = CurrentSchemaVersion
 	cfg = Normalize(cfg, p)
+	if err := backupV1Config(p.ConfigFile, data); err != nil {
+		return Config{}, fmt.Errorf("backup v1 config %s: %w", p.ConfigFile, err)
+	}
+	if err := Save(p, cfg); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -355,6 +370,9 @@ func Validate(cfg Config) error {
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
 func Normalize(cfg Config, p Paths) Config {
+	if cfg.SchemaVersion <= 0 {
+		cfg.SchemaVersion = CurrentSchemaVersion
+	}
 	switch cfg.Theme {
 	case ThemeSystem, ThemeDark, ThemeLight:
 	default:
@@ -475,15 +493,15 @@ func Normalize(cfg Config, p Paths) Config {
 	return cfg
 }
 
-// Save writes config.json atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 2 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, err := marshalConfigV2(cfg)
 	if err != nil {
-		return fmt.Errorf("marshal config: %w", err)
+		return err
 	}
 	if err := fsutil.WriteAtomicTemp(filepath.Dir(p.ConfigFile), "config-*.tmp", p.ConfigFile, data, 0o600); err != nil {
 		return fmt.Errorf("commit config: %w", err)

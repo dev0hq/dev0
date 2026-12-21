@@ -4,6 +4,7 @@
 import * as DBAPI from "./dbapi.js";
 import * as HTTPAPI from "./httpapi.js";
 import * as LogsAPI from "./logsapi.js";
+import * as PluginsAPI from "./pluginsapi.js";
 import * as ProfilesAPI from "./profilesapi.js";
 import * as RedisAPI from "./redisapi.js";
 import * as ReviewsAPI from "./reviewsapi.js";
@@ -13,10 +14,12 @@ import * as ServicesAPI from "./servicesapi.js";
 import * as ShellAPI from "./shellapi.js";
 import * as SitesAPI from "./sitesapi.js";
 import * as TerminalAPI from "./terminalapi.js";
+import * as WorkspacesAPI from "./workspacesapi.js";
 export {
     DBAPI,
     HTTPAPI,
     LogsAPI,
+    PluginsAPI,
     ProfilesAPI,
     RedisAPI,
     ReviewsAPI,
@@ -25,7 +28,8 @@ export {
     ServicesAPI,
     ShellAPI,
     SitesAPI,
-    TerminalAPI
+    TerminalAPI,
+    WorkspacesAPI
 };
 
 export {
@@ -38,8 +42,11 @@ export {
     LogFilterPreset,
     LogQueryResult,
     ModuleManifest,
+    PluginApproval,
+    PluginInfo,
     PullRequestBatch,
     QueryBookmark,
+    SavedQuery,
     SavedTunnel,
     ShareTunnelRequest,
     UpdateStatus,

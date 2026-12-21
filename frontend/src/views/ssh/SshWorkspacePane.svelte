@@ -396,7 +396,8 @@
     border-radius: var(--radius-xs);
     flex: none;
   }
-  .wt-tab-x:hover {
+  .wt-tab-x:hover,
+  .wt-tab-x:focus-visible {
     color: var(--text);
     background: var(--surface-2);
   }

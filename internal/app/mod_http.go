@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -212,7 +213,12 @@ func (m *HTTPModule) CLICommands() []CLICommand {
 func (m *HTTPModule) Init(deps Deps) error {
 	wh := httpclient.NewWebhookServer()
 	if deps.DB != nil && deps.DB.SQL() != nil {
-		if rows, err := deps.DB.SQL().Query(`SELECT event_json FROM http_webhooks ORDER BY rowid ASC LIMIT 100`); err == nil {
+		func() {
+			rows, err := deps.DB.SQL().Query(`SELECT event_json FROM http_webhooks ORDER BY rowid ASC LIMIT 100`)
+			if err != nil {
+				return
+			}
+			defer func() { _ = rows.Close() }()
 			var seeded []httpclient.WebhookEvent
 			for rows.Next() {
 				var raw string
@@ -223,11 +229,10 @@ func (m *HTTPModule) Init(deps Deps) error {
 					}
 				}
 			}
-			_ = rows.Close()
-			if len(seeded) > 0 {
+			if rows.Err() == nil && len(seeded) > 0 {
 				wh.SeedEvents(seeded)
 			}
-		}
+		}()
 		wh.SetOnEvent(func(ev httpclient.WebhookEvent) {
 			if raw, err := json.Marshal(ev); err == nil {
 				_, _ = deps.DB.SQL().Exec(
@@ -424,12 +429,7 @@ func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, e
 	if err != nil {
 		return nil, err
 	}
-	var rows interface {
-		Next() bool
-		Scan(...any) error
-		Close() error
-		Err() error
-	}
+	var rows *sql.Rows
 	if collectionID == "" {
 		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, updated_at FROM http_requests ORDER BY name`)
 	} else {
@@ -449,7 +449,10 @@ func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, e
 		_ = json.Unmarshal([]byte(raw), &r.Request)
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error) {

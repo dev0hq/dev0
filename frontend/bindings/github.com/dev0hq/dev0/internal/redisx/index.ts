@@ -4,8 +4,11 @@
 export {
     KeyDetail,
     KeyInfo,
+    KeyMemoryEntry,
+    MemoryStats,
     ScanResult,
     SlowLogEntry,
+    SlowlogEntry,
     StreamEntry,
     StreamRangeResult
 } from "./models.js";

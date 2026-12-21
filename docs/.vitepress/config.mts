@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'dev0',
 
     nav: [
-      { text: 'Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
+      { text: 'Guide', link: '/guide/getting-started', activeMatch: '/(guide|migration)/' },
       { text: 'Reference', link: '/configuration', activeMatch: '/(configuration|reference)/' },
       { text: 'Architecture', link: '/architecture', activeMatch: '/(architecture|ui-kit|contributing)/' },
       { text: 'Releases', link: `${GITHUB_REPO}/releases` },
@@ -105,11 +105,19 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Getting Started', link: '/guide/getting-started' },
+          { text: 'Declarative Workspaces', link: '/guide/workspaces' },
+          { text: 'Packs & Plugins', link: '/guide/plugins' },
           { text: 'Migrating from Laragon or XAMPP', link: '/guide/migration' },
           { text: 'Modules Overview', link: '/guide/modules' },
           { text: 'Custom Services (services.d)', link: '/guide/custom-services' },
           { text: 'Security & Guardrails', link: '/guide/security' },
           { text: 'Local MCP Bridge', link: '/guide/mcp' },
+        ],
+      },
+      {
+        text: 'Migration',
+        items: [
+          { text: 'Upgrading v1 → v2', link: '/migration/v1-to-v2' },
         ],
       },
       {

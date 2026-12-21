@@ -1,6 +1,6 @@
 <script lang="ts">
   import { UiDialog } from './ui';
-  import type { CommandEntry } from '../lib/modules';
+  import type { CommandEntry } from '../lib/moduleTypes';
 
   interface Props {
     open: boolean;
@@ -145,9 +145,11 @@
     font-size: 1rem;
     color: var(--text);
   }
-  input:focus {
-    outline: none;
+  input:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
     border-bottom-color: var(--accent);
+    box-shadow: inset 0 -1px 0 var(--accent);
   }
   .results {
     max-height: min(360px, 56vh);
@@ -158,8 +160,6 @@
     font-family: var(--font-ui);
     font-size: 0.7857rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--muted);
     background: var(--bg-ctx);
     border-bottom: 1px solid var(--border);

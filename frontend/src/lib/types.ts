@@ -685,6 +685,30 @@ export interface QueryBookmark {
   createdAt?: string;
 }
 
+export interface SavedQuery {
+  id: string;
+  folder: string;
+  title: string;
+  connId: string;
+  sqlText: string;
+  updatedAt?: string;
+}
+
+export interface IndexInfo {
+  name: string;
+  columns?: string[];
+  unique: boolean;
+  primary?: boolean;
+  ddl?: string;
+}
+
+export interface TableDDL {
+  engine: string;
+  table: string;
+  createSql: string;
+  indexes: IndexInfo[];
+}
+
 export interface RowEdit {
   op: 'update' | 'delete' | 'insert' | string;
   key?: Record<string, unknown>;
@@ -738,6 +762,25 @@ export interface RedisSlowLogEntry {
   time: string;
   durationUs: number;
   args: string[];
+}
+
+export interface RedisSlowlogV2Entry {
+  id: number;
+  timestamp: string;
+  durationUs: number;
+  args: string[];
+}
+
+export interface RedisKeyMemoryEntry {
+  key: string;
+  type: string;
+  bytes: number;
+}
+
+export interface RedisMemoryStats {
+  sampledKeys: number;
+  totalBytes: number;
+  topKeys: RedisKeyMemoryEntry[];
 }
 
 export interface RedisStreamEntry {

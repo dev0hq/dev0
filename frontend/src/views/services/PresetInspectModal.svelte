@@ -114,9 +114,27 @@
 
     {#if tab === 'minio'}
       <div class="pi-row">
-        <input class="ui-input mono" type="text" placeholder="http://127.0.0.1:9100" bind:value={s3Endpoint} />
-        <input class="ui-input mono" type="text" placeholder="Access key" bind:value={s3Access} />
-        <input class="ui-input mono" type="password" placeholder="Secret key (session only)" bind:value={s3Secret} />
+        <input
+          class="ui-input mono"
+          type="text"
+          aria-label="S3 endpoint URL"
+          placeholder="http://127.0.0.1:9100"
+          bind:value={s3Endpoint}
+        />
+        <input
+          class="ui-input mono"
+          type="text"
+          aria-label="S3 access key"
+          placeholder="Access key"
+          bind:value={s3Access}
+        />
+        <input
+          class="ui-input mono"
+          type="password"
+          aria-label="S3 secret key (session only)"
+          placeholder="Secret key (session only)"
+          bind:value={s3Secret}
+        />
         <UiButton variant="primary" size="sm" disabled={busy} onclick={loadBuckets}>List</UiButton>
       </div>
       {#if s3Buckets.length > 0}
@@ -144,10 +162,17 @@
       {/if}
     {:else}
       <div class="pi-row">
-        <input class="ui-input mono" type="text" placeholder="http://127.0.0.1:7700" bind:value={meiliEndpoint} />
+        <input
+          class="ui-input mono"
+          type="text"
+          aria-label="Meilisearch endpoint URL"
+          placeholder="http://127.0.0.1:7700"
+          bind:value={meiliEndpoint}
+        />
         <input
           class="ui-input mono"
           type="password"
+          aria-label="Meilisearch API key (optional, session only)"
           placeholder="API key (optional, session only)"
           bind:value={meiliKey}
         />
@@ -166,7 +191,13 @@
           {/each}
         </div>
         <div class="pi-row">
-          <input class="ui-input" type="text" placeholder="Search query…" bind:value={meiliQuery} />
+          <input
+            class="ui-input"
+            type="text"
+            aria-label="Meilisearch search query"
+            placeholder="Search query…"
+            bind:value={meiliQuery}
+          />
           <UiButton size="sm" disabled={busy || !meiliActiveIdx} onclick={runSearch}>Search</UiButton>
         </div>
       {/if}

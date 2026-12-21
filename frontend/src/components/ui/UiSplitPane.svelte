@@ -181,6 +181,9 @@
   .ui-split-handle:focus-visible,
   .ui-split.dragging > .ui-split-handle {
     background: var(--accent);
-    outline: none;
+  }
+  .ui-split-handle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
 </style>

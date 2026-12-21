@@ -46,5 +46,16 @@ export default defineConfig({
   plugins: [svelte(), preloadFontsPlugin()],
   build: {
     target: 'es2022',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('/bits-ui/') || id.includes('\\bits-ui\\')) return 'vendor-bits-ui';
+          if (id.includes('/@floating-ui/') || id.includes('\\@floating-ui\\')) return 'vendor-bits-ui';
+          if (id.includes('/floating-ui-core/') || id.includes('\\floating-ui-core\\')) return 'vendor-bits-ui';
+          if (id.includes('/runed/') || id.includes('\\runed\\')) return 'vendor-bits-ui';
+        },
+      },
+    },
   },
 });

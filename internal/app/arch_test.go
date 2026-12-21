@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -344,5 +345,61 @@ func TestArchFileNaming(t *testing.T) {
 				t.Errorf("frontend/src/modules/%s is missing required file %s", entry.Name(), req)
 			}
 		}
+	}
+}
+
+// TestArchMaxGoFileLOC prevents new > 1,000 LOC non-test Go source files outside
+// an explicit grandfathered list of legacy files so future modules stay cohesive.
+func TestArchMaxGoFileLOC(t *testing.T) {
+	const maxGoFileLOC = 1000
+	root := repoRoot(t)
+
+	// Explicit legacy allowlist. Keep empty once monoliths are split; remove entries as files shrink.
+	grandfathered := map[string]string{}
+
+	countLines := func(data []byte) int {
+		if len(data) == 0 {
+			return 0
+		}
+		n := bytes.Count(data, []byte("\n"))
+		if data[len(data)-1] != '\n' {
+			n++
+		}
+		return n
+	}
+
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "dist", "build", "bindings", "frontend":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if _, allowed := grandfathered[relSlash]; allowed {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if lines := countLines(data); lines > maxGoFileLOC {
+			t.Errorf("%s has %d LOC (limit %d); split into smaller cohesive files", relSlash, lines, maxGoFileLOC)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repo: %v", err)
 	}
 }

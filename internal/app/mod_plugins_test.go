@@ -1,0 +1,222 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/dev0hq/dev0/internal/plugins"
+)
+
+func setupPluginsTestModule(t *testing.T) (*PluginsModule, string) {
+	t.Helper()
+	a, _ := newTestApp(t)
+	mod := NewPluginsModule()
+	if mod.Manifest().DefaultEnabled {
+		t.Fatal("expected PluginsModule to be disabled by default")
+	}
+	if err := a.db.ApplyModuleMigrations(mod.Manifest().ID, mod.Migrations()); err != nil {
+		t.Fatalf("ApplyModuleMigrations: %v", err)
+	}
+	if err := mod.Init(Deps{
+		DB:      a.db,
+		Paths:   a.paths,
+		StopCtx: context.Background(),
+		Log:     func(src, lvl, msg string) { a.logBuf.Append(src, lvl, msg) },
+	}); err != nil {
+		t.Fatalf("PluginsModule.Init: %v", err)
+	}
+	t.Cleanup(func() { _ = mod.Close() })
+	return mod, a.paths.BaseDir
+}
+
+func writeTestPluginBinary(t *testing.T, baseDir, id string, caps []string) (string, string, []byte) {
+	t.Helper()
+	pluginDir := filepath.Join(baseDir, plugins.PluginsDirName, id)
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entryName := "plugin-bin"
+	if runtime.GOOS == "windows" {
+		entryName += ".exe"
+	}
+	entryPath := filepath.Join(pluginDir, entryName)
+
+	srcDir := t.TempDir()
+	src := `package main
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 4096), 1<<20)
+	for sc.Scan() {
+		var req struct {
+			ID     int64           ` + "`json:\"id\"`" + `
+			Method string          ` + "`json:\"method\"`" + `
+			Params json.RawMessage ` + "`json:\"params\"`" + `
+		}
+		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+			continue
+		}
+		resp := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"result":  map[string]any{"ok": true, "method": req.Method},
+		}
+		b, _ := json.Marshal(resp)
+		fmt.Println(string(b))
+	}
+}
+`
+	srcFile := filepath.Join(srcDir, "main.go")
+	if err := os.WriteFile(srcFile, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-o", entryPath, srcFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build plugin fixture: %v\n%s", err, string(out))
+	}
+
+	binBytes, err := os.ReadFile(entryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(binBytes)
+	hexSum := hex.EncodeToString(sum[:])
+
+	writePluginManifestFile(t, pluginDir, id, entryName, hexSum, caps)
+	return pluginDir, entryPath, binBytes
+}
+
+func writePluginManifestFile(t *testing.T, pluginDir, id, entryName, sha string, caps []string) {
+	t.Helper()
+	m := plugins.PluginManifest{
+		ID:           id,
+		Name:         "Fixture Plugin",
+		Version:      "1.0.0",
+		Entry:        entryName,
+		SHA256:       sha,
+		Capabilities: caps,
+	}
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, plugins.ManifestFileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPluginsModuleApprovalLifecycleAndGuards(t *testing.T) {
+	mod, baseDir := setupPluginsTestModule(t)
+
+	// Add a declarative Tier A pack.
+	packsDir := filepath.Join(baseDir, plugins.PacksDirName)
+	if err := os.MkdirAll(packsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	packJSON := `{"id":"demo-pack","name":"Demo Pack","httpTemplates":[{"id":"ping","name":"Ping","method":"GET","url":"http://127.0.0.1:8080/ping"}]}`
+	if err := os.WriteFile(filepath.Join(packsDir, "demo.json"), []byte(packJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	packs, err := mod.api.ListPacks()
+	if err != nil || len(packs) != 1 || packs[0].ID != "demo-pack" {
+		t.Fatalf("ListPacks: packs=%+v err=%v", packs, err)
+	}
+
+	caps := []string{plugins.CapReadSites}
+	pluginDir, entryPath, binBytes := writeTestPluginBinary(t, baseDir, "fixture-echo", caps)
+
+	list, err := mod.api.ListPlugins()
+	if err != nil || len(list) != 1 || list[0].Approved || !list[0].DigestOK {
+		t.Fatalf("ListPlugins before approval: list=%+v err=%v", list, err)
+	}
+
+	// Refuse start when unapproved.
+	if _, err := mod.api.StartPlugin("fixture-echo"); !errors.Is(err, ErrPluginNotApproved) {
+		t.Fatalf("expected ErrPluginNotApproved, got %v", err)
+	}
+
+	// Approve plugin.
+	approval, err := mod.api.ApprovePlugin("fixture-echo")
+	if err != nil || approval.ID != "fixture-echo" {
+		t.Fatalf("ApprovePlugin: approval=%+v err=%v", approval, err)
+	}
+
+	// Tamper binary -> StartPlugin must refuse even though approval row exists.
+	tampered := append([]byte(nil), binBytes...)
+	tampered[0] ^= 0xAA
+	if err := os.WriteFile(entryPath, tampered, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.StartPlugin("fixture-echo"); err == nil {
+		t.Fatal("expected StartPlugin to refuse tampered binary")
+	}
+
+	// Restore binary and add an unapproved capability -> StartPlugin must refuse.
+	if err := os.WriteFile(entryPath, binBytes, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(binBytes)
+	writePluginManifestFile(t, pluginDir, "fixture-echo", filepath.Base(entryPath), hex.EncodeToString(sum[:]), []string{plugins.CapReadSites, plugins.CapDBDriver})
+	if _, err := mod.api.StartPlugin("fixture-echo"); err == nil {
+		t.Fatal("expected StartPlugin to refuse expanded capabilities")
+	}
+
+	// Restore approved manifest -> start, call, stop, revoke.
+	writePluginManifestFile(t, pluginDir, "fixture-echo", filepath.Base(entryPath), hex.EncodeToString(sum[:]), caps)
+	st, err := mod.api.StartPlugin("fixture-echo")
+	if err != nil || st.State != plugins.StateRunning {
+		t.Fatalf("StartPlugin approved: st=%+v err=%v", st, err)
+	}
+	res, err := mod.api.CallPluginAction("fixture-echo", "hello", json.RawMessage(`{"x":1}`))
+	if err != nil || !strings.Contains(string(res), `"ok":true`) {
+		t.Fatalf("CallPluginAction: res=%s err=%v", string(res), err)
+	}
+	if err := mod.api.StopPlugin("fixture-echo"); err != nil {
+		t.Fatalf("StopPlugin: %v", err)
+	}
+
+	// CLI subcommands: list, packs, verify.
+	cmds := mod.CLICommands()
+	if len(cmds) != 1 || cmds[0].Name != "plugins" {
+		t.Fatalf("unexpected CLI commands: %+v", cmds)
+	}
+	for _, sub := range []string{"list", "packs", "verify"} {
+		out, err := cmds[0].Run([]string{sub})
+		if err != nil || out == nil {
+			t.Fatalf("CLI plugins %s: out=%v err=%v", sub, out, err)
+		}
+	}
+
+	// Revoke removes approval and blocks restart.
+	if err := mod.api.RevokePlugin("fixture-echo"); err != nil {
+		t.Fatalf("RevokePlugin: %v", err)
+	}
+	if _, err := mod.api.StartPlugin("fixture-echo"); !errors.Is(err, ErrPluginNotApproved) {
+		t.Fatalf("expected ErrPluginNotApproved after revoke, got %v", err)
+	}
+}
+
+func TestPluginsModuleDisabledGuard(t *testing.T) {
+	mod := NewPluginsModule()
+	if _, err := mod.api.ListPacks(); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("expected ErrModuleDisabled, got %v", err)
+	}
+	if _, err := mod.api.StartPlugin("any"); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("expected ErrModuleDisabled, got %v", err)
+	}
+}

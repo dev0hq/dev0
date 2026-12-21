@@ -157,10 +157,46 @@ jobs:
       - name: Verify headless server build
         run: go build -tags server -o build/bin/dev0-server-ci.exe .
 
+  verify-cross-platform:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go vet (Linux, purego)
+        env:
+          GOOS: linux
+        run: go vet -tags purego ./internal/...
+
+      - name: Go vet (macOS, purego)
+        env:
+          GOOS: darwin
+        run: go vet -tags purego ./internal/...
+
+      - name: Go test (Linux, purego portable packages)
+        run: >-
+          go test -tags purego
+          ./internal/config/...
+          ./internal/workspace/...
+          ./internal/plugins/...
+          ./internal/db/...
+          ./internal/logs/...
+          ./internal/httpclient/...
+          ./internal/presetsinspect/...
+
   # Required status check in .github/rulesets/main-protection.json.
   # Always runs so docs/Pages-only PRs pass quickly instead of hanging on a skipped workflow.
   verify:
-    needs: [changes, frontend, verify-windows]
+    needs: [changes, frontend, verify-windows, verify-cross-platform]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -171,6 +207,7 @@ jobs:
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           WINDOWS_RESULT: ${{ needs.verify-windows.result }}
+          CROSS_RESULT: ${{ needs.verify-cross-platform.result }}
         run: |
           set -euo pipefail
           if [ "$CHANGES_RESULT" != "success" ]; then
@@ -178,7 +215,7 @@ jobs:
             exit 1
           fi
           if [ "$CODE_CHANGED" = "false" ]; then
-            echo "Docs/Pages-only change; skipped frontend and Windows Go checks."
+            echo "Docs/Pages-only change; skipped frontend and Go checks."
             exit 0
           fi
           if [ "$CODE_CHANGED" != "true" ]; then
@@ -186,7 +223,10 @@ jobs:
             exit 1
           fi
           if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ]; then
-            echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT)."
+            echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT, verify-cross-platform=$CROSS_RESULT)."
             exit 1
           fi
-          echo "All required CI jobs succeeded."
+          if [ "$CROSS_RESULT" != "success" ]; then
+            echo "::warning::Informational cross-platform check finished with status '$CROSS_RESULT' (non-blocking in beta.2)."
+          fi
+          echo "All required CI jobs succeeded (verify-cross-platform=$CROSS_RESULT)."

@@ -21,6 +21,7 @@
   let errMsg = $state('');
 
   async function refresh() {
+    errMsg = '';
     try {
       const [j, r] = await Promise.all([servicesApi.listScheduledJobs(), servicesApi.listScheduledJobRuns('', 15)]);
       jobs = j;
@@ -95,10 +96,28 @@
 <UiDialog {open} {onClose} title="Scheduled Jobs" width="700px">
   <div class="sj-stack">
     <div class="sj-form">
-      <input class="ui-input" type="text" placeholder="Name (e.g. Cache warm)" bind:value={name} />
-      <input class="ui-input mono" type="text" placeholder="@hourly or */15 * * * *" bind:value={schedule} />
-      <input class="ui-input mono" type="text" placeholder="Command" bind:value={command} />
-      <input class="ui-input mono" type="text" placeholder="Work dir (optional)" bind:value={workDir} />
+      <input
+        class="ui-input"
+        type="text"
+        aria-label="Job name"
+        placeholder="Name (e.g. Cache warm)"
+        bind:value={name}
+      />
+      <input
+        class="ui-input mono"
+        type="text"
+        aria-label="Cron schedule"
+        placeholder="@hourly or */15 * * * *"
+        bind:value={schedule}
+      />
+      <input class="ui-input mono" type="text" aria-label="Command" placeholder="Command" bind:value={command} />
+      <input
+        class="ui-input mono"
+        type="text"
+        aria-label="Working directory (optional)"
+        placeholder="Work dir (optional)"
+        bind:value={workDir}
+      />
       <UiButton variant="primary" size="sm" disabled={busy !== '' || !name.trim() || !command.trim()} onclick={addJob}>
         Add
       </UiButton>
@@ -107,12 +126,25 @@
       <div class="field-error" role="alert">{errMsg}</div>
     {/if}
     {#if jobs.length === 0}
-      <UiEmptyState
-        icon="clock"
-        title="No scheduled jobs"
-        description="Add a local cron command supervised inside a Job Object."
-        centered
-      />
+      {#if errMsg}
+        <UiEmptyState
+          icon="alert-circle"
+          title="Could not load scheduled jobs"
+          description="Check the error above and retry."
+          centered
+        >
+          {#snippet action()}
+            <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
+          {/snippet}
+        </UiEmptyState>
+      {:else}
+        <UiEmptyState
+          icon="clock"
+          title="No scheduled jobs"
+          description="Add a local cron command supervised inside a Job Object."
+          centered
+        />
+      {/if}
     {:else}
       <div class="sj-list">
         {#each jobs as job (job.id)}

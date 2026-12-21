@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
@@ -23,6 +24,7 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "down", Summary: "Stop all running services and watchers"},
 		{Name: "status", Summary: "Show compact JSON status of services, PHP pools, watchers, and sites"},
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
+		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
 	}
 }
@@ -69,6 +71,9 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 		return a.buildCLIStatus(), true, nil
 	case "run":
 		res, err := a.runCLISiteTask(args)
+		return res, true, err
+	case "config":
+		res, err := a.runCLIConfig(args)
 		return res, true, err
 	case "diag":
 		outPath := ""
@@ -168,6 +173,40 @@ func (a *App) runCLISiteTask(args []string) (any, error) {
 		"command":  chosen.Command,
 		"exitCode": exitCode,
 		"output":   store.Redact(buf.String()),
+	}, err
+}
+
+// CLIConfigValidationReport describes the outcome of `--cli config validate`.
+type CLIConfigValidationReport struct {
+	Valid         bool   `json:"valid"`
+	Path          string `json:"path"`
+	SchemaVersion int    `json:"schemaVersion"`
+	NeedsMigrate  bool   `json:"needsMigrate,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+func (a *App) runCLIConfig(args []string) (any, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("usage: dev0.exe --cli config <path|validate>")
+	}
+	switch strings.ToLower(strings.TrimSpace(args[0])) {
+	case "path":
+		return a.paths, nil
+	case "validate":
+		return a.validateCLIConfig()
+	default:
+		return nil, fmt.Errorf("unknown config subcommand %q (use path or validate)", args[0])
+	}
+}
+
+func (a *App) validateCLIConfig() (CLIConfigValidationReport, error) {
+	vr, err := config.ValidateFile(a.paths)
+	return CLIConfigValidationReport{
+		Valid:         vr.Valid,
+		Path:          vr.Path,
+		SchemaVersion: vr.SchemaVersion,
+		NeedsMigrate:  vr.NeedsMigrate,
+		Error:         vr.Error,
 	}, err
 }
 

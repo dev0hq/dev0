@@ -325,7 +325,7 @@
           />
         </UiFormField>
         {#if form.tlsMode === 'disable'}
-          <div class="field-error span-2">Warning: TLS disabled — credentials and query data travel in plaintext.</div>
+          <div class="field-error span-2">Warning: TLS disabled. Credentials and query data travel in plaintext.</div>
         {/if}
       {/if}
 
@@ -381,8 +381,6 @@
   .sidebar-title {
     font-size: 0.7857rem;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .sidebar-count {

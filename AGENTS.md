@@ -9,18 +9,20 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 ## Directory Map
 
 - `main.go` — Wails v3 bootstrap (`application.New`, `Services: appSvc.Services()`, `AssetFileServerFS`), embedded `frontend/dist`, elevated CLI flag (`--sync-hosts`), and dynamic `--cli` dispatch via `ModuleHost`.
-- `internal/app/` — Slim shell facade (`app.go`, `shell_api.go`, `module.go`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`, `lifecycle.go`, `hotkeys.go`, `notifications.go`, `single_instance.go`, `streams.go`, `tray.go`, `updater.go`, `windows.go`, plus `arch_test.go`, `module_test.go`, `security_test.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_redis.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, plus core `ShellAPI` and `RuntimeAPI`). `AppVersion` lives in `internal/app/app.go`.
-- `internal/config/` — `config.json` loading/paths (`ResolvePaths`), `Config.Clone()`, encrypted profile sync (`encrypted.go`), and declarative `ServiceManifest` loader (`services.d/*.json`).
+- `internal/app/` — Slim shell facade (`app.go`, `shell_api.go`, `module.go` with capability interfaces `ConfigStore`/`SiteReader`/`ServiceController`/`DBResolver`/`RuntimeProvider`, `event_bus.go` typed lock-free `EventBus`, `module_host.go`, `modules.go`, `security.go`, `mod_runtime.go`, `lifecycle.go`, `hotkeys.go`, `notifications.go`, `single_instance.go`, `streams.go`, `streams_http.go`, `tray.go`, `updater.go`, `windows.go`, `cli_v19.go`, `cli_v2.go`, `mcp_server.go`, `mcp_v2.go`, plus `arch_test.go`, `module_test.go`, `security_test.go`, `migration_v2_test.go`, `event_bus_test.go`) plus self-contained backend modules (`mod_services.go`, `mod_sites.go`, `mod_logs.go`, `mod_ssh.go`, `mod_db.go`, `mod_db_v2.go`, `mod_redis.go`, `mod_redis_v2.go`, `mod_http.go`, `mod_reviews.go`, `mod_terminal.go`, `mod_settings.go`, `mod_workspaces.go`, `mod_plugins.go`). Each module exposes its own Wails RPC struct (`ServicesAPI`, `SitesAPI`, `SSHAPI`, `DBAPI`, `RedisAPI`, `HTTPAPI`, `ReviewsAPI`, `LogsAPI`, `TerminalAPI`, `ProfilesAPI`, `WorkspacesAPI`, `PluginsAPI`, plus core `ShellAPI` and `RuntimeAPI`). `AppVersion` lives in `internal/app/app.go`.
+- `internal/config/` — `config.json` `schemaVersion: 2` sectioned layout, lossless v1 auto-migration & read-only `ValidateFile` (`schema_v2.go`), `.dev0.json` v2 workspace manifest (`workspace_v2.go`), paths (`ResolvePaths`), `Config.Clone()`, encrypted profile sync (`encrypted.go`), and declarative `ServiceManifest` loader (`services.d/*.json`, `presets.go`).
+- `internal/workspace/` — Declarative workspace inspection, `.dev0.lock` generation & drift detection (`lockfile.go`), fail-closed SHA-256 trust store (`trust.go`), and workspace doctor (`workspace.go`).
+- `internal/plugins/` — Tier A declarative JSON packs (`packs.go` for `packs.d/`) and Tier B out-of-process stdio JSON-RPC plugins (`manifest.go`, `rpc.go`, `supervisor.go` for `plugins.d/`).
 - `internal/registry/` — Generic thread-safe `Registry[T]` shared by extensible subsystems.
 - `internal/winproc/` — Shared Windows process helpers (`ConfigureHiddenWindow`, `ConfigureHiddenProcessGroup`, `JobObject`, `CappedBuffer`) with non-Windows stubs.
 - `internal/fsutil/` — Shared capped reads (`ReadFileCapped`, `ReadDirCapped`), atomic temp writes (`WriteAtomicTemp`), and backup naming/pruning (`UniqueBackupPath`, `PruneBackups`).
 - `internal/gitlocal/` — Hardened local Git status inspection (cached), diff, branches, checkout, fetch+checkout, pull, stash, and worktrees.
-- `internal/services/` — Managed daemon lifecycle (`manager.go`), per-site watchers (`watchers.go`), and health probes/arg templating (`probes.go`).
-- `internal/vhosts/` — Split `.test` site discovery (`discovery.go`), `.env` (`env.go`), hosts sync (`hosts.go`), Nginx/Apache generation (`nginx.go`, `write.go`), local CA/leaf TLS (`tls.go`), and UAC elevation helpers (`elevate_*.go`).
+- `internal/services/` — Split managed daemon engine (`manager.go`, `env.go`, `status.go`, `supervisor.go`, `lifecycle.go`), per-site watchers (`watchers.go`), health probes/arg templating (`probes.go`), concurrent PHP pools (`php_pools.go`), and cron scheduler (`scheduler.go`).
+- `internal/vhosts/` — Split `.test` site discovery (`discovery.go`), `.env` (`env.go`), hosts sync (`hosts.go`), Nginx/Caddy/Apache generation (`nginx.go`, `caddy.go`, `apache.go`, `write.go`), loopback DNS (`dns.go`), project task discovery (`tasks.go`), local CA/leaf TLS (`tls.go`), and UAC elevation helpers (`elevate_*.go`).
 - `internal/downloader/` — Runtime release metadata and SHA-256 verified archive downloads.
-- `internal/phpmgr/` — Installed PHP version discovery and `php.ini` patching.
-- `internal/db/` — Database driver registry (MySQL, PostgreSQL, SQLite), backup, dump, import, row/ER editor (`editor.go`), schema diff, and production guard.
-- `internal/redisx/` — Cursor-based `SCAN` Redis client and safe-mode helpers.
+- `internal/phpmgr/` — Installed PHP version discovery, `php.ini` patching, and ABI-checked extension DLL installs (`dlls.go`).
+- `internal/db/` — Split database driver engine (`driver.go`, `sqlite.go`, `mysql.go`, `postgres.go`, `schema.go`, `query.go`), DDL inspector (`ddl.go`), backup, dump, streaming export (`export.go`), CSV/JSON import (`import_data.go`), row/ER editor (`editor.go`), schema diff, and production guard.
+- `internal/redisx/` — Cursor-based `SCAN` Redis client (`redis.UniversalClient` standalone/sentinel/cluster), Pub/Sub streaming (`pubsub.go`), memory/slowlog diagnostics (`stats.go`), and safe-mode helpers.
 - `internal/ssh/` — Split SSH host manager (`manager.go`), TOFU `known_hosts` (`known_hosts.go`), client/keepalive/exec (`client.go`), port forwards (`tunnel.go`), SFTP (`sftp.go`), and PTY sessions (`pty.go`).
 - `internal/githost/` — Read-only GitHub/GitLab PR/MR provider registry (tokens via Windows Credential Manager).
 - `internal/httpclient/` — Local API request tester and webhook catcher/replayer.
@@ -32,13 +34,11 @@ Instructions and repository map for AI coding agents working in `github.com/dev0
 - `frontend/src/lib/moduleTypes.ts`, `moduleRegistry.ts`, `moduleLoader.ts` — Module contract, pure Node-testable registry helpers, and Vite `import.meta.glob('../modules/*/index.ts')` auto-discovery.
 - `frontend/src/lib/invoke.ts`, `coreApi.ts`, `version.ts`, & `fallbackBoot.ts` — Multi-service Wails v3 RPC helper (native WebView bridge detection), shell/runtime APIs (`ShellAPI`, `RuntimeAPI`) backed by `@wailsio/runtime` and `frontend/bindings/`, single frontend fallback version constant, and browser-preview fallback boot payload.
 - `build/Taskfile.yml`, `build/windows/Taskfile.yml`, & `lefthook.yml` — Taskfile build/packaging shortcuts (`generate:bindings`, `build:frontend`, `build:server`, `package`) and local Git hooks mirroring CI & PR hygiene.
-- `docs/` — Extended docs (`configuration.md`, `architecture.md`).
-- `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts).
-- `frontend/src/lib/backend.ts` — Compatibility barrel composing `coreApi` + module `api.ts` exports.
-- `frontend/src/lib/modules.ts` — Compatibility re-export of `moduleTypes.ts` and `moduleRegistry.ts`.
+- `docs/` — VitePress docs site (`configuration.md`, `architecture.md`, `migration/v1-to-v2.md`, `guide/{workspaces,plugins,mcp}.md`, `reference/cli.md`, `public/schemas/*.v2.schema.json`).
+- `frontend/src/modules/<id>/` — Self-contained frontend modules (`index.ts`, `api.ts`, `View.svelte`, optional modal hosts). *(v1 compatibility barrels `frontend/src/lib/backend.ts` and `frontend/src/lib/modules.ts` were retired in `v2.0.0`.)*
 - `frontend/src/lib/types.ts` — Shared TypeScript interfaces with union narrowing aligned to Go JSON tags.
 - `frontend/src/styles/tokens.css` — All theme tokens (`dark`, `light`, `compact`) and shared utility classes. No Tailwind CSS is used.
-- `frontend/src/views/` & `frontend/src/components/` — Module views (with sub-components under `views/ssh/`, `views/services/`, `views/settings/`, `views/sites/`, `views/database/`) and shared UI modals/components.
+- `frontend/src/views/` & `frontend/src/components/` — Decomposed module views (`views/{database,reviews,redis,http,settings,sites,logs,ssh,terminal}/`, each `.svelte <= 550 LOC`), shell components (`components/shell/`), lazy-loaded CodeMirror engine (`components/ui/codeEditorEngine.ts` + `UiCodeEditor.svelte`), and shared UI primitives.
 
 ## Key Extension Points
 

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev0.sh/schemas/dev0.v2.schema.json",
+  "title": "dev0 Workspace Manifest v2",
+  "description": "Declarative per-project .dev0.json v2 manifest for dev0 workspaces.",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 2,
+      "description": "Manifest schema version. Must be 2 for v2 manifests."
+    },
+    "name": {
+      "type": "string",
+      "description": "Human-readable workspace name."
+    },
+    "domain": {
+      "type": "string",
+      "description": "Local domain name (for example myapp.test)."
+    },
+    "runtime": {
+      "type": "string",
+      "description": "Primary runtime hint (for example php, node, static, proxy)."
+    },
+    "editor": {
+      "type": "string",
+      "description": "Preferred editor identifier."
+    },
+    "proxyPort": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Optional upstream localhost port for reverse-proxy sites."
+    },
+    "docRoot": {
+      "type": "string",
+      "description": "Relative document root subdirectory (for example public)."
+    },
+    "runtimes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Desired runtime versions for this workspace.",
+      "properties": {
+        "php": { "type": "string" },
+        "node": { "type": "string" },
+        "composer": { "type": "string" }
+      }
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "description": "Local service IDs required by this workspace."
+    },
+    "watchers": {
+      "type": "array",
+      "description": "Background per-site watcher commands (executed only when workspace is trusted).",
+      "items": {
+        "type": "object",
+        "required": ["name", "command"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "workDir": { "type": "string" },
+          "autoStart": { "type": "boolean" }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "description": "Named project tasks (executed only when workspace is trusted).",
+      "items": {
+        "type": "object",
+        "required": ["name", "command"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "workDir": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Workspace database metadata.",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["mysql", "mariadb", "postgres", "postgresql", "sqlite", "sqlite3"]
+        },
+        "name": { "type": "string" },
+        "seedCommand": { "type": "string" }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Non-privileged environment variable overrides."
+    },
+    "routes": {
+      "type": "array",
+      "description": "Local reverse-proxy route entries.",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "pattern": "^/" },
+          "target": { "type": "string" },
+          "proxyPass": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Lifecycle hook commands (executed only when workspace is trusted)."
+    },
+    "logFiles": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Relative paths to project log files surfaced in the Logs view."
+    }
+  }
+}

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/redisx"
-	"github.com/dev0hq/dev0/internal/store"
 )
 
 type mcpRequest struct {
@@ -35,6 +33,7 @@ type mcpToolSpec struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	mutating    bool
 }
 
 func mcpTools() []mcpToolSpec {
@@ -101,79 +100,11 @@ func mcpTools() []mcpToolSpec {
 
 // ServeMCP runs a minimal, opt-in, read-first JSON-RPC 2.0 MCP server over stdio.
 func (a *App) ServeMCP(in io.Reader, out io.Writer) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 64<<10), 4<<20)
-	enc := json.NewEncoder(out)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var req mcpRequest
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			_ = enc.Encode(mcpResponse{JSONRPC: "2.0", ID: nil, Error: &mcpError{Code: -32700, Message: "parse error"}})
-			continue
-		}
-		if req.ID == nil && strings.HasPrefix(req.Method, "notifications/") {
-			continue
-		}
-		resp := a.handleMCPRequest(req)
-		if err := enc.Encode(resp); err != nil {
-			return err
-		}
-	}
-	return scanner.Err()
+	return a.ServeMCPWithPolicy(in, out, DefaultMCPPolicy())
 }
 
 func (a *App) handleMCPRequest(req mcpRequest) mcpResponse {
-	switch req.Method {
-	case "initialize":
-		return mcpResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"protocolVersion": "2024-11-05",
-				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "dev0-mcp", "version": AppVersion},
-			},
-		}
-	case "tools/list":
-		return mcpResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  map[string]any{"tools": mcpTools()},
-		}
-	case "tools/call":
-		var p struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: "invalid params"}}
-		}
-		res, err := a.callMCPTool(p.Name, p.Arguments)
-		if err != nil {
-			return mcpResponse{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Result: map[string]any{
-					"isError": true,
-					"content": []map[string]any{{"type": "text", "text": store.Redact(err.Error())}},
-				},
-			}
-		}
-		raw, _ := json.MarshalIndent(res, "", "  ")
-		return mcpResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"content": []map[string]any{{"type": "text", "text": store.Redact(string(raw))}},
-			},
-		}
-	default:
-		return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32601, Message: "method not found: " + req.Method}}
-	}
+	return a.handleMCPRequestWithPolicy(req, DefaultMCPPolicy())
 }
 
 func (a *App) callMCPTool(name string, args map[string]any) (any, error) {

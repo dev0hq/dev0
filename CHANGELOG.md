@@ -6,6 +6,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+Major architecture, configuration, CLI, extensibility, and performance release covering all five `v2.0.0` pillars. Existing `v1.9.0` data, SQLite databases, and OS keyring / Credential Manager secrets migrate losslessly.
+
+### Added
+
+- **Pillar 1 — Config v2 & CLI v2:**
+  - `config.json` `schemaVersion: 2` canonical sectioned layout (`ui`, `network`, `runtimes`, `backupsAndLogs`, `desktop`, `safety`, `mcp`, `modules`, `overrides`) in `internal/config/schema_v2.go`, preserving explicit `false` overrides of default-`true` booleans, writing timestamped `config.v1.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) backups on first load, rejecting `schemaVersion > 2`, and providing read-only `config.ValidateFile`.
+  - Unified `--cli` v2 JSON envelope (`{ ok, version: 2, command, data, error }`) in `internal/app/cli_v2.go` with `--legacy-json` escape hatch, plus `config path` and strictly read-only `config validate` subcommands.
+- **Pillar 2 — Modular Architecture & Frontend Performance:**
+  - Typed, copy-on-write lock-free `EventBus` (`internal/app/event_bus.go`), narrow capability interfaces (`ConfigStore`, `SiteReader`, `ServiceController`, `DBResolver`, `RuntimeProvider`) satisfied by `*app.Deps` (`internal/app/module.go`), end-to-end v1 → v2 migration test (`internal/app/migration_v2_test.go`), and `TestArchMaxGoFileLOC` (`<= 1,000 LOC` cap for new non-test Go files).
+  - Decomposed `internal/db/driver.go` (`driver.go`, `sqlite.go`, `mysql.go`, `postgres.go`, `schema.go`, `query.go`) and `internal/services/manager.go` (`manager.go`, `env.go`, `status.go`, `supervisor.go`, `lifecycle.go`) into focused files (`<= 500 LOC`).
+  - Decomposed all major Svelte monoliths (`DatabaseView`, `ReviewsView`, `RedisView`, `HttpView`, `SettingsView`, `SitesView`, `LogsView`, `SshView`, `TerminalView`, and `App.svelte`) into cohesive sub-components (`<= 550 LOC`) under `views/<area>/` and `components/shell/`.
+  - Extracted `codeEditorEngine.ts` with dynamic `@codemirror/lang-sql` and `@codemirror/lang-json` imports (`UiCodeEditor.svelte` `153 LOC`, zero static CodeMirror imports) and split `bits-ui` / `@floating-ui` / `runed` into `vendor-bits-ui` (`frontend/vite.config.ts`), cutting eager `index-*.js` from `796.7 KB` → `74.6 kB` (`24.9 kB` gzip).
+- **Pillar 3 — Declarative Workspaces & Packs/Plugins:**
+  - Added `internal/workspace`, `internal/config/workspace_v2.go`, `internal/app/mod_workspaces.go`, and public Draft 2020-12 JSON Schemas (`docs/public/schemas/dev0.v2.schema.json`, `service.v2.schema.json`) supporting `.dev0.json` v2 (`runtimes`, `tasks`, `database`, `routes`), deterministic `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, and `--cli workspace <status|doctor|lock|migrate|trust-status> [dir]`.
+  - Added `internal/plugins` and opt-in `internal/app/mod_plugins.go` (`DefaultEnabled: false`) supporting Tier A zero-code `packs.d/*.json` packs and Tier B out-of-process stdio JSON-RPC `plugins.d/<id>/` plugins with SHA-256 verification, strict capability allowlist, `plugin_approvals` opt-in, redacted stderr logging, and `--cli plugins <list|packs|verify [id]>`. MongoDB stays out-of-core as an optional preset/plugin.
+- **Pillar 4 — MCP v2 & Database/Redis Tooling:**
+  - Upgraded MCP server (`internal/app/mcp_v2.go`) with `resources` (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), `prompts` (`diagnose_site`, `inspect_slow_query`), fail-closed `MCPPolicy` (`read-only` default vs `interactive-write` requiring `ConfirmWrite`), and loopback-only Streamable HTTP handler (`NewMCPLoopbackHandler`) with ephemeral constant-time Bearer auth and `1 MiB` body cap.
+  - Added SQLite `saved_queries` migration v2 (`ListSavedQueries`, `SaveQuery`, `DeleteSavedQuery`) and `GetDBTableDDL` (`internal/db/ddl.go`, `internal/app/mod_db_v2.go`).
+  - Added bounded `SCAN` + `MEMORY USAGE` sampler (`RedisMemoryStats`) and read-only `SLOWLOG` viewer (`RedisSlowlog`, capped at `128`) in `internal/redisx/stats.go` and `internal/app/mod_redis_v2.go`.
+  - Added fuzz targets for MCP (`mcp_fuzz_test.go`), workspaces (`workspace/fuzz_test.go`), plugins (`plugins/fuzz_test.go`), and HTTP imports (`httpclient/import_fuzz_test.go`).
+- **Pillar 5 — Documentation, Migration & POSIX Beta:**
+  - Added VitePress guides for [v1 → v2 migration](docs/migration/v1-to-v2.md), [declarative workspaces](docs/guide/workspaces.md), and [packs & plugins](docs/guide/plugins.md); updated MCP, CLI, configuration, architecture, README, and `AGENTS.md`.
+  - Verified clean non-Windows cross-platform parity via `GOOS=linux go vet -tags purego ./internal/...` (**macOS / Linux POSIX Beta**; Windows 10/11 remains primary).
+
+### Breaking Changes
+
+- **`--cli` output format:** stdout is now wrapped in the v2 JSON envelope (`ok`, `version: 2`, `command`, `data`, `error`). Pass `--legacy-json` anywhere in CLI args for v1 raw JSON stdout and error-text stderr.
+- **`config.json` on-disk layout:** migrated automatically to sectioned `schemaVersion: 2` on first load (timestamped v1 backup preserved as `config.v1.<YYYYMMDD-HHMMSS>.bak.json` for rollback).
+- **Retired frontend compatibility shims:** deleted `frontend/src/lib/backend.ts` and `frontend/src/lib/modules.ts`; import from `modules/<id>/api.ts`, `lib/coreApi.ts`, `lib/moduleTypes.ts`, and `lib/moduleRegistry.ts`.
+
+### Migration Notes
+
+- See [`docs/migration/v1-to-v2.md`](docs/migration/v1-to-v2.md) for upgrade verification (`dev0.exe --cli config validate`), `.dev0.json` v2 migration (`workspace migrate`), and clean rollback steps to `v1.9.0`.
+
+### Security
+
+- Enforced fail-closed trust approval (`trusted_workspaces`, constant-time SHA-256) before executing workspace-declared `watchers`, `tasks`, or `hooks`.
+- Enforced fail-closed plugin approval (`plugin_approvals`, mandatory SHA-256 verification, capability allowlist, `1 MiB` JSON-RPC frame cap, redacted stderr logs) with `plugins` disabled by default.
+- Enforced fail-closed `MCPPolicy` (`read-only` default), Safe Mode checks on all DB/Redis calls, loopback-only `RemoteAddr` checks, and constant-time ephemeral Bearer token validation on the Streamable HTTP MCP handler.
+- Refused symlinks, traversal, and non-regular files across `.dev0.lock`, `packs.d/`, `plugins.d/`, and config backups (`0600`).
+
 ## [1.9.0] - 2026-12-20
 
 ### Added

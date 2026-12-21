@@ -283,7 +283,7 @@ func (s *Scheduler) RunNow(job ScheduledJob) (ScheduledJobRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, systemCmdExe(), "/C", job.Command)
+	cmd := exec.CommandContext(ctx, systemCmdExe(), systemCmdFlag(), job.Command)
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	if dir := strings.TrimSpace(job.WorkDir); dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {

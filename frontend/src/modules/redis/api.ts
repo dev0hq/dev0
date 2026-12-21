@@ -2,14 +2,24 @@ import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/a
 import { invoke } from '../../lib/invoke';
 import type {
   RedisKeyDetail,
+  RedisKeyMemoryEntry,
+  RedisMemoryStats,
   RedisPubSubMessage,
   RedisScanResult,
   RedisSlowLogEntry,
+  RedisSlowlogV2Entry,
   RedisStreamEntry,
   RedisStreamRangeResult,
 } from '../../lib/types';
 
-export type { RedisPubSubMessage, RedisStreamEntry, RedisStreamRangeResult };
+export type {
+  RedisKeyMemoryEntry,
+  RedisMemoryStats,
+  RedisPubSubMessage,
+  RedisSlowlogV2Entry,
+  RedisStreamEntry,
+  RedisStreamRangeResult,
+};
 
 export const redisApi = {
   redisScan: (connId: string, pattern: string, cursor: number, count: number) =>
@@ -50,4 +60,8 @@ export const redisApi = {
     invoke<number>('RedisAPI', 'RedisGetBit', () => wailsRedis.RedisGetBit(connId, key, offset)),
   redisSetBit: (connId: string, key: string, offset: number, value: number, confirmProd: boolean) =>
     invoke<number>('RedisAPI', 'RedisSetBit', () => wailsRedis.RedisSetBit(connId, key, offset, value, confirmProd)),
+  redisMemoryStats: (connId: string, maxKeys = 500) =>
+    invoke<RedisMemoryStats>('RedisAPI', 'RedisMemoryStats', () => wailsRedis.RedisMemoryStats(connId, maxKeys)),
+  redisSlowlog: (connId: string, count = 64) =>
+    invoke<RedisSlowlogV2Entry[]>('RedisAPI', 'RedisSlowlog', () => wailsRedis.RedisSlowlog(connId, count)),
 };

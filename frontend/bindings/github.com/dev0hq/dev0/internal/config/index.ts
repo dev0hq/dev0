@@ -10,5 +10,10 @@ export {
     ServiceManifest,
     StackProfile,
     ThemeMode,
-    WatcherSpec
+    WatcherSpec,
+    WorkspaceDatabaseV2,
+    WorkspaceManifestV2,
+    WorkspaceRouteV2,
+    WorkspaceRuntimesV2,
+    WorkspaceTaskV2
 } from "./models.js";

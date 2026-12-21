@@ -119,30 +119,45 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--cli" {
+		sub, subArgs, legacyJSON := app.ParseCLIArgs(os.Args[2:])
+		writeCLI := func(stdout []byte, stderr string) {
+			if len(stdout) > 0 {
+				_, _ = os.Stdout.Write(stdout)
+			}
+			if stderr != "" {
+				fmt.Fprint(os.Stderr, stderr)
+			}
+		}
 		appCLI, err := app.New()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "init error: %v\n", err)
-			os.Exit(1)
+			stdout, stderr, code := app.FormatCLIResponse(sub, nil, fmt.Errorf("init error: %w", err), legacyJSON)
+			writeCLI(stdout, stderr)
+			os.Exit(code)
 		}
 		exitCode := 0
-		sub := ""
-		if len(os.Args) > 2 {
-			sub = os.Args[2]
-		}
-		if res, ok, err := appCLI.RunCLI(sub, os.Args[min(len(os.Args), 3):]); ok {
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "%s error: %v\n", sub, err)
-				exitCode = 1
-			} else {
-				data, _ := json.MarshalIndent(res, "", "  ")
-				fmt.Println(string(data))
-			}
+		if res, ok, err := appCLI.RunCLI(sub, subArgs); ok {
+			var stdout []byte
+			var stderr string
+			stdout, stderr, exitCode = app.FormatCLIResponse(sub, res, err, legacyJSON)
+			writeCLI(stdout, stderr)
 		} else {
 			names := make([]string, 0)
 			for _, cmd := range appCLI.CLICommands() {
 				names = append(names, cmd.Name)
 			}
-			fmt.Printf("Usage: dev0.exe --cli [%s]\n", strings.Join(names, "|"))
+			usage := fmt.Sprintf("Usage: dev0.exe --cli [--legacy-json] [%s]", strings.Join(names, "|"))
+			if legacyJSON {
+				fmt.Println(usage)
+			} else {
+				msg := usage
+				if sub != "" {
+					msg = fmt.Sprintf("unknown command %q; %s", sub, usage)
+				}
+				var stdout []byte
+				var stderr string
+				stdout, stderr, exitCode = app.FormatCLIResponse(sub, map[string]any{"commands": names}, fmt.Errorf("%s", msg), false)
+				writeCLI(stdout, stderr)
+			}
 		}
 		appCLI.Shutdown()
 		if exitCode != 0 {
