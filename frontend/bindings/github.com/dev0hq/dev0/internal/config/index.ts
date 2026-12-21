@@ -3,16 +3,21 @@
 
 export {
     Config,
+    DaemonConfig,
     Density,
     EditorConfig,
     Paths,
     ProjectManifest,
+    ProxyConfig,
+    RemotesConfig,
     ServiceManifest,
     StackProfile,
     ThemeMode,
     WatcherSpec,
     WorkspaceDatabaseV2,
-    WorkspaceManifestV2,
+    WorkspaceManifestV3,
+    WorkspaceProxyV3,
+    WorkspaceRemoteV3,
     WorkspaceRouteV2,
     WorkspaceRuntimesV2,
     WorkspaceTaskV2

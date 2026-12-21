@@ -7,6 +7,7 @@ import * as LogsAPI from "./logsapi.js";
 import * as PluginsAPI from "./pluginsapi.js";
 import * as ProfilesAPI from "./profilesapi.js";
 import * as RedisAPI from "./redisapi.js";
+import * as RemotesAPI from "./remotesapi.js";
 import * as ReviewsAPI from "./reviewsapi.js";
 import * as RuntimeAPI from "./runtimeapi.js";
 import * as SSHAPI from "./sshapi.js";
@@ -22,6 +23,7 @@ export {
     PluginsAPI,
     ProfilesAPI,
     RedisAPI,
+    RemotesAPI,
     ReviewsAPI,
     RuntimeAPI,
     SSHAPI,
@@ -50,6 +52,9 @@ export {
     PluginInfo,
     PullRequestBatch,
     QueryBookmark,
+    RemoteLogsResult,
+    RemoteServiceActionResult,
+    RemoteStatusReport,
     SavedQuery,
     SavedTunnel,
     ShareTunnelRequest,

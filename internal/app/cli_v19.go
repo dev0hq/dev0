@@ -23,6 +23,7 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "up", Summary: "Start all auto-start local services"},
 		{Name: "down", Summary: "Stop all running services and watchers"},
 		{Name: "status", Summary: "Show compact JSON status of services, PHP pools, watchers, and sites"},
+		{Name: "top", Summary: "Show live snapshot of services, watchers, memory/CPU, and dev0d status"},
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
 		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
@@ -69,6 +70,16 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 		return sm.api.StopAllServices(), true, nil
 	case "status":
 		return a.buildCLIStatus(), true, nil
+	case "top":
+		deps := Deps{Host: a.host}
+		if sm := a.servicesMod(); sm != nil {
+			deps.ListServiceStatuses = sm.api.ListServices
+		}
+		snap := BuildTopSnapshot(deps)
+		if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "--table") {
+			return map[string]any{"table": FormatTopTable(snap), "snapshot": snap}, true, nil
+		}
+		return snap, true, nil
 	case "run":
 		res, err := a.runCLISiteTask(args)
 		return res, true, err

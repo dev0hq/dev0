@@ -310,7 +310,14 @@ func TestReverseProxyWebSocketSSEAndTap(t *testing.T) {
 	if resp.Header.Get("X-Forwarded-Proto-Seen") != "http" {
 		t.Fatalf("X-Forwarded-Proto = %q, want http", resp.Header.Get("X-Forwarded-Proto-Seen"))
 	}
-	ev := tapped.Load()
+	var ev *TapEvent
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if ev = tapped.Load(); ev != nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	if ev == nil || ev.StatusCode != http.StatusCreated || string(ev.ReqBody) != "hello=dev0" || ev.RouteDomain != "api.test" {
 		t.Fatalf("unexpected TapEvent: %+v", ev)
 	}

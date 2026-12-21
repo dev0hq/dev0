@@ -141,9 +141,13 @@ export class DriftItem {
 export class Inspection {
     "path": string;
     "hasManifest": boolean;
+
+    /**
+     * kept for frontend binding compatibility; reflects migration from v2 in v3.0.0
+     */
     "migratedFromV1": boolean;
     "manifestSha256"?: string;
-    "manifest"?: config$0.WorkspaceManifestV2 | null;
+    "manifest"?: config$0.WorkspaceManifestV3 | null;
     "lockExists": boolean;
     "lock"?: Lockfile | null;
     "trust": TrustStatus;
@@ -358,7 +362,7 @@ const $$createType0 = DoctorCheck.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = LockDriftReport.createFrom;
 const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = config$0.WorkspaceManifestV2.createFrom;
+const $$createType4 = config$0.WorkspaceManifestV3.createFrom;
 const $$createType5 = $Create.Nullable($$createType4);
 const $$createType6 = Lockfile.createFrom;
 const $$createType7 = $Create.Nullable($$createType6);
