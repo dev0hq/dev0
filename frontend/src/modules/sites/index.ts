@@ -43,6 +43,8 @@ const sitesModule: ModuleSpec = {
   description: 'Auto-discovered .test projects, Git badges, .env, .dev0.json, watchers',
   icon: 'sites',
   order: 20,
+  group: 'stack',
+  groupOrder: 20,
   defaultEnabled: true,
   load: () => import('./View.svelte'),
   commands: (ctx) => [
@@ -80,7 +82,7 @@ const sitesModule: ModuleSpec = {
         try {
           const api = await loadSitesApi();
           await api.syncHostsElevated();
-          ctx.pushLog('hosts', 'ok', 'Synced Windows hosts file');
+          ctx.pushLog('hosts', 'ok', 'Synced system hosts file');
         } catch (err) {
           ctx.pushLog('hosts', 'err', String(err));
         }

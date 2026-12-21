@@ -6,6 +6,8 @@ const databaseModule: ModuleSpec = {
   description: 'MySQL, PostgreSQL, SQLite over SSH with backups and schema diff',
   icon: 'database',
   order: 50,
+  group: 'data',
+  groupOrder: 10,
   defaultEnabled: true,
   keepAlive: true,
   load: () => import('./View.svelte'),

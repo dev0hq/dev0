@@ -10,9 +10,10 @@
     open: boolean;
     onClose: () => void;
     onNavigate?: (view: string) => void;
+    onReport?: (report: DoctorReport) => void;
   }
 
-  let { open, onClose, onNavigate }: Props = $props();
+  let { open, onClose, onNavigate, onReport }: Props = $props();
   let report = $state<DoctorReport | null>(null);
   let stackRamMb = $state(0);
   let busy = $state(false);
@@ -49,6 +50,7 @@
       const [next, svcs] = await Promise.all([runtimeApi.runDoctor(), servicesApi.listServices().catch(() => [])]);
       if (seq !== runSeq || !open) return;
       report = next;
+      onReport?.(next);
       stackRamMb = svcs.reduce((sum, s) => sum + (s.status === 'running' ? (s.memoryMb ?? 0) : 0), 0);
     } catch (err) {
       if (seq !== runSeq || !open) return;

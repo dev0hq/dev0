@@ -91,7 +91,7 @@
 <style>
   .window.popout-window {
     display: grid;
-    grid-template-rows: 40px 1fr;
+    grid-template-rows: var(--titlebar-h, 38px) 1fr;
     height: 100dvh;
     background: var(--bg);
     border: 1px solid var(--border);

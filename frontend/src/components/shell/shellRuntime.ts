@@ -40,6 +40,7 @@ export interface ShellEventHandlers {
   windowMode: 'main' | 'module' | 'popover';
   popoutModuleId: string;
   getVisibleModules: () => ModuleSpec[];
+  getRailTopModules?: () => ModuleSpec[];
   getAllModalIds: () => Set<string>;
   getTheme: () => Config | null;
   onConfigChanged: (next: Config) => void;
@@ -65,7 +66,8 @@ export function attachShellListeners(h: ShellEventHandlers): () => void {
   const onKey = (e: KeyboardEvent) => {
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
-      const target = h.getVisibleModules()[parseInt(e.key, 10) - 1];
+      const navList = h.getRailTopModules ? h.getRailTopModules() : h.getVisibleModules();
+      const target = navList[parseInt(e.key, 10) - 1];
       if (target && h.windowMode === 'main') {
         e.preventDefault();
         h.onSelectView(target.id);

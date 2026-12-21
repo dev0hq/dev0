@@ -6,6 +6,8 @@ const terminalModule: ModuleSpec = {
   description: 'Local Windows ConPTY tabs rooted at any project directory',
   icon: 'terminal',
   order: 90,
+  group: 'remote',
+  groupOrder: 10,
   defaultEnabled: true,
   keepAlive: true,
   load: () => import('./View.svelte'),

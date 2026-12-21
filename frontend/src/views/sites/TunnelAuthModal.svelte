@@ -169,7 +169,7 @@
   title="Tunnel authentication & named URL"
   description={siteDomain
     ? `Configure provider credentials for ${siteDomain}.`
-    : 'Manage tunnel auth tokens stored in Windows Credential Manager.'}
+    : 'Manage tunnel auth tokens stored in the OS keyring.'}
   level="dialog"
   width="480px"
   padding="20px"
@@ -195,7 +195,7 @@
       <div class="row-gap-sm">
         <Icon name="shield" size={14} />
         <span class="ta-status-text">
-          {hasStoredToken ? 'Auth token stored in Credential Manager' : 'No auth token saved'}
+          {hasStoredToken ? 'Auth token stored in OS keyring' : 'No auth token saved'}
         </span>
       </div>
       {#if hasStoredToken}
@@ -289,7 +289,7 @@
 <UiAlertDialog
   open={confirmDelete}
   title="Remove saved token?"
-  description="This deletes the stored {effectiveProvider} auth token from Windows Credential Manager."
+  description="This deletes the stored {effectiveProvider} auth token from the OS keyring."
   dismissible={!isBusy}
   onClose={() => (confirmDelete = false)}
 >

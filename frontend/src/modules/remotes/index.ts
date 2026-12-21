@@ -8,6 +8,8 @@ const remotesModule: ModuleSpec = {
   icon: 'server',
   iconComponent: RemotesIcon,
   order: 16,
+  group: 'remote',
+  groupOrder: 30,
   defaultEnabled: true,
   keepAlive: false,
   load: () => import('./View.svelte'),

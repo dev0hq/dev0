@@ -3,6 +3,7 @@
   import BrandMark from './BrandMark.svelte';
   import TraySitesList from './shell/TraySitesList.svelte';
   import WorkspaceSwitcher from './shell/WorkspaceSwitcher.svelte';
+  import { UiStatusDot } from './ui';
   import { coreApi, runtimeApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { servicesApi } from '../modules/services/api';
@@ -23,9 +24,17 @@
   let unmounted = false;
 
   const runningCount = $derived(services.filter((s) => s.status === 'running').length);
+  const allRunning = $derived(services.length > 0 && runningCount === services.length);
   const conflictCount = $derived(services.filter((s) => s.status === 'conflict' || s.status === 'error').length);
   const mailpitRunning = $derived(services.some((s) => s.id === 'mailpit' && s.status === 'running'));
   const runningWatchers = $derived(watchers.filter((w) => w.status === 'running').length);
+
+  function serviceTone(status: string): 'ok' | 'err' | 'off' | 'idle' {
+    if (status === 'running') return 'ok';
+    if (status === 'conflict' || status === 'error') return 'err';
+    if (status === 'missing') return 'off';
+    return 'idle';
+  }
 
   function flashNotice(msg: string) {
     notice = msg;
@@ -166,13 +175,19 @@
       <div>
         <strong>dev0</strong>
         <div class="sub mono">
-          {runningCount}/{services.length} running{#if conflictCount > 0}
-            · <span class="err-inline">
+          <span>{runningCount}/{services.length} running</span>
+          {#if conflictCount > 0}
+            <span class="err-inline">
               {conflictCount}
               {conflictCount === 1 ? 'issue' : 'issues'}
-            </span>{/if}{#if tunnels.length > 0}
-            · {tunnels.length} tunnel{tunnels.length === 1 ? '' : 's'}{/if}{#if runningWatchers > 0}
-            · {runningWatchers} watch{/if}
+            </span>
+          {/if}
+          {#if tunnels.length > 0}
+            <span>{tunnels.length} tunnel{tunnels.length === 1 ? '' : 's'}</span>
+          {/if}
+          {#if runningWatchers > 0}
+            <span>{runningWatchers} watch</span>
+          {/if}
         </div>
       </div>
     </div>
@@ -221,19 +236,14 @@
       onError={(msg) => (loadErr = msg)}
       onOpenWorkspaces={coreApi.isDesktop() ? () => void coreApi.openModuleWindow('workspaces') : undefined}
     />
-  </div>
-
-  <div class="pop-actions">
     <button
-      class="btn btn-sm btn-primary"
+      class="btn btn-sm"
+      class:btn-primary={!allRunning}
       type="button"
-      onclick={startAll}
-      disabled={Boolean(busy) || (services.length > 0 && runningCount === services.length)}
+      onclick={allRunning ? stopAll : startAll}
+      disabled={Boolean(busy) || services.length === 0}
     >
-      Start all
-    </button>
-    <button class="btn btn-sm" type="button" onclick={stopAll} disabled={Boolean(busy) || runningCount === 0}>
-      Stop all
+      {allRunning ? 'Stop all' : 'Start all'}
     </button>
   </div>
 
@@ -242,13 +252,7 @@
     <div class="svc-list">
       {#each services as svc (svc.id)}
         <div class="svc-row">
-          <span
-            class="dot"
-            class:on={svc.status === 'running'}
-            class:err={svc.status === 'conflict' || svc.status === 'error'}
-            class:miss={svc.status === 'missing'}
-            title={svc.status}
-          ></span>
+          <UiStatusDot tone={serviceTone(svc.status)} title={svc.status} />
           <span class="svc-name" title={svc.lastError || svc.name}>{svc.name}</span>
           <span class="svc-port mono muted">{svc.activePort ? `:${svc.activePort}` : ''}</span>
           <div class="svc-btns">
@@ -288,7 +292,9 @@
       <button class="btn btn-sm" type="button" onclick={openWorkbench}>Open dev0</button>
       {#if coreApi.isDesktop()}
         <button class="btn btn-sm" type="button" onclick={() => void coreApi.openModuleWindow('logs')}>Logs</button>
-        <button class="btn btn-sm" type="button" onclick={() => void coreApi.openModuleWindow('terminal')}>Term</button>
+        <button class="btn btn-sm" type="button" onclick={() => void coreApi.openModuleWindow('terminal')}>
+          Terminal
+        </button>
       {/if}
     </div>
     <button class="btn btn-sm" type="button" onclick={() => coreApi.quitApp()}>Quit</button>
@@ -330,6 +336,9 @@
     min-width: 0;
   }
   .sub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-size: 0.7857rem;
     color: var(--muted);
     white-space: nowrap;
@@ -361,11 +370,8 @@
   .pop-ws-row {
     display: flex;
     align-items: center;
-  }
-  .pop-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
+    justify-content: space-between;
+    gap: 8px;
   }
   .pop-section {
     display: flex;
@@ -386,7 +392,7 @@
   }
   .svc-row {
     display: grid;
-    grid-template-columns: 8px 1fr auto auto;
+    grid-template-columns: auto 1fr auto auto;
     align-items: center;
     gap: 6px;
     padding: 5px 4px;
@@ -403,21 +409,6 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: var(--radius-full);
-    background: var(--muted);
-  }
-  .dot.on {
-    background: var(--teal);
-  }
-  .dot.err {
-    background: var(--red);
-  }
-  .dot.miss {
-    opacity: 0.4;
   }
   .svc-name {
     overflow: hidden;

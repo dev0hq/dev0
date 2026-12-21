@@ -2,9 +2,8 @@
   import Icon from './Icon.svelte';
   import BrandMark from './BrandMark.svelte';
   import WorkspaceSwitcher from './shell/WorkspaceSwitcher.svelte';
-  import { UiDropdownMenu, type UiMenuItem } from './ui';
   import { coreApi } from '../lib/coreApi';
-  import type { QuickActionSpec, ShellContext } from '../lib/moduleTypes';
+  import type { ShellContext } from '../lib/moduleTypes';
   import type { ThemeMode } from '../lib/types';
 
   interface Props {
@@ -14,7 +13,6 @@
     windowName?: string;
     popoutTitle?: string;
     paletteShortcut?: string;
-    quickActions?: QuickActionSpec[];
     ctx?: ShellContext | null;
     onOpenPalette: () => void;
     onSetTheme?: (mode: ThemeMode) => void;
@@ -27,7 +25,6 @@
     windowName = 'main',
     popoutTitle = '',
     paletteShortcut = 'Ctrl+K',
-    quickActions = [],
     ctx = null,
     onOpenPalette,
     onPopOut,
@@ -63,20 +60,9 @@
     void coreApi.windowClose();
   }
 
-  const compactMenuItems = $derived<UiMenuItem[]>(
-    ctx
-      ? quickActions.map((act) => ({
-          id: act.id,
-          label: act.label,
-          icon: act.icon,
-          onSelect: () => act.onClick(ctx),
-        }))
-      : [],
-  );
-
   function handleTitlebarDblClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, select, a, nav, .win-controls, .compact-menu, .ws-switcher')) {
+    if (target?.closest('button, input, select, a, nav, .win-controls, .ws-switcher')) {
       return;
     }
     handleToggleMaximize();
@@ -87,24 +73,9 @@
 <header class="titlebar" ondblclick={handleTitlebarDblClick}>
   <div class="top-left">
     <div class="brand">
-      <BrandMark size={20} />
+      <BrandMark size={18} />
       <span class="brand-name">{popoutTitle || 'dev0'}</span>
     </div>
-    {#if !popoutTitle && ready && ctx && quickActions.length > 0}
-      <nav class="title-menus" aria-label="App quick actions">
-        {#each quickActions as act (act.id)}
-          <button class="menu-item" type="button" onclick={() => act.onClick(ctx!)}>
-            {#if act.icon}
-              <Icon name={act.icon} size={13} />
-            {/if}
-            <span>{act.label}</span>
-          </button>
-        {/each}
-      </nav>
-      <div class="compact-menu">
-        <UiDropdownMenu label="Menu" items={compactMenuItems} showChevron={true} ariaLabel="Open quick actions menu" />
-      </div>
-    {/if}
   </div>
 
   {#if !popoutTitle}
@@ -140,7 +111,13 @@
       />
     {/if}
     {#if onPopOut && !popoutTitle}
-      <button class="win-btn pop-btn" type="button" title="Pop out active view" aria-label="Pop out" onclick={onPopOut}>
+      <button
+        class="btn-icon pop-btn"
+        type="button"
+        title="Pop out active view"
+        aria-label="Pop out"
+        onclick={onPopOut}
+      >
         <Icon name="external" size={13} />
       </button>
     {/if}
@@ -188,6 +165,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    height: var(--titlebar-h, 38px);
     padding: 0 0 0 12px;
     background: var(--bg-deep);
     border-bottom: 1px solid var(--border);
@@ -197,7 +175,7 @@
   .top-left {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     flex: none;
   }
@@ -206,40 +184,10 @@
     align-items: center;
     gap: 8px;
     font-family: var(--font-display);
-    font-weight: 700;
+    font-weight: 600;
     font-size: 1rem;
+    letter-spacing: -0.015em;
     white-space: nowrap;
-  }
-  .title-menus {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    --wails-draggable: no-drag;
-  }
-  .compact-menu {
-    display: none;
-    --wails-draggable: no-drag;
-  }
-  .menu-item,
-  :global(.compact-menu .menu-item) {
-    height: 26px;
-    padding: 0 9px;
-    border-radius: var(--radius-sm);
-    font-family: var(--font-ui);
-    font-size: 0.8571rem;
-    font-weight: 500;
-    color: var(--text-2);
-    white-space: nowrap;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .menu-item:hover,
-  .menu-item:focus-visible,
-  :global(.compact-menu .menu-item:hover),
-  :global(.compact-menu .menu-item:focus-visible) {
-    background: var(--surface-2);
-    color: var(--text);
   }
   .search-trigger {
     --wails-draggable: no-drag;
@@ -249,13 +197,13 @@
     gap: 12px;
     flex: 1;
     min-width: 140px;
-    max-width: 340px;
-    height: 26px;
+    max-width: 320px;
+    height: 24px;
     padding: 0 6px 0 9px;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: var(--surface);
-    border: 1px solid var(--border);
-    color: var(--text-2);
+    border: 1px solid transparent;
+    color: var(--muted);
     font-family: var(--font-ui);
     font-size: 0.8571rem;
   }
@@ -271,17 +219,22 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .search-trigger:hover {
-    border-color: var(--border-strong);
+  .search-trigger:hover,
+  .search-trigger:focus-visible {
+    background: var(--surface-2);
+    border-color: var(--border);
     color: var(--text);
   }
   .top-right {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     height: 100%;
     flex: none;
     --wails-draggable: no-drag;
+  }
+  .pop-btn {
+    margin-right: 4px;
   }
   .win-controls {
     display: flex;
@@ -298,9 +251,6 @@
     place-items: center;
     color: var(--text-2);
   }
-  .pop-btn {
-    width: 32px;
-  }
   .win-btn:hover {
     background: var(--surface-2);
     color: var(--text);
@@ -308,15 +258,5 @@
   .win-btn.close:hover {
     background: var(--win-close-bg);
     color: var(--win-close-fg);
-  }
-
-  @media (max-width: 1060px) {
-    .title-menus {
-      display: none;
-    }
-    .compact-menu {
-      display: flex;
-      align-items: center;
-    }
   }
 </style>

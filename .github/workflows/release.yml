@@ -268,12 +268,16 @@ jobs:
 
   linux-release:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
         with:
@@ -337,6 +341,13 @@ jobs:
           export CGO_ENABLED=1
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          expected_elf="x86-64"
+          if [[ "$TARGET_ARCH" == "arm64" ]]; then
+            expected_elf="ARM aarch64"
+          fi
+          file build/bin/dev0 build/bin/dev0d
+          file build/bin/dev0 | grep -q "$expected_elf"
+          file build/bin/dev0d | grep -q "$expected_elf"
           tar -C build/bin -czf "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0 dev0d
           tar -C build/bin -czf "dist-release/dev0d-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0d
 
@@ -387,6 +398,8 @@ jobs:
             "dev0d-${TAG}-darwin-amd64.tar.gz"
             "dev0-${TAG}-linux-amd64.tar.gz"
             "dev0d-${TAG}-linux-amd64.tar.gz"
+            "dev0-${TAG}-linux-arm64.tar.gz"
+            "dev0d-${TAG}-linux-arm64.tar.gz"
           )
           for artifact in "${expected[@]}"; do
             if [[ ! -f "dist-release/${artifact}" ]]; then

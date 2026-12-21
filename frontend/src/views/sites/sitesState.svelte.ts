@@ -323,8 +323,8 @@ export function createSitesState(deps: SitesStateDeps) {
   async function syncHostsElevated() {
     try {
       await sitesApi.syncHostsElevated();
-      setStatus('Synced Windows hosts file', false);
-      deps.onLog('hosts', 'ok', 'Synced Windows hosts file');
+      setStatus('Synced system hosts file', false);
+      deps.onLog('hosts', 'ok', 'Synced system hosts file');
     } catch (err) {
       setStatus(String(err), true);
       deps.onLog('hosts', 'err', String(err));

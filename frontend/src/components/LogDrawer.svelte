@@ -57,67 +57,67 @@
   }
 </script>
 
-<section class="log-drawer" aria-label="System log drawer">
-  {#if !collapsed && onResizeHeight}
-    <div
-      class="resize-grip"
-      class:dragging
-      role="separator"
-      aria-orientation="horizontal"
-      aria-label="Resize system log drawer"
-      onpointerdown={startResize}
-    ></div>
-  {/if}
-  <div class="log-head">
-    <button
-      class="head-toggle"
-      type="button"
-      aria-expanded={!collapsed}
-      onclick={onToggle}
-      title={`Toggle system log drawer (${shortcut})`}
-    >
-      <span class="drawer-title">System log <span class="drawer-count">({logs.length})</span></span>
-      {#if errCount > 0}
-        <span class="badge red">{errCount} err</span>
-      {/if}
-      {#if warnCount > 0}
-        <span class="badge warn">{warnCount} warn</span>
-      {/if}
-    </button>
-    <div class="drawer-actions">
-      {#if onClear && logs.length > 0 && !collapsed}
-        <button
-          class="btn-icon danger"
-          type="button"
-          title="Clear system log buffer"
-          aria-label="Clear system log buffer"
-          onclick={() => (confirmClear = true)}
-        >
-          <Icon name="trash" size={14} />
-        </button>
-      {/if}
+{#if !collapsed}
+  <section class="log-drawer" aria-label="System log drawer">
+    {#if onResizeHeight}
+      <div
+        class="resize-grip"
+        class:dragging
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize system log drawer"
+        onpointerdown={startResize}
+      ></div>
+    {/if}
+    <div class="log-head">
       <button
-        class="btn-icon"
+        class="head-toggle"
         type="button"
-        title="Open full Logs view"
-        aria-label="Open full Logs view"
-        onclick={onOpenLogs}
-      >
-        <Icon name="external" size={14} />
-      </button>
-      <button
-        class="btn-icon"
-        type="button"
-        title={collapsed ? `Expand system log drawer (${shortcut})` : `Collapse system log drawer (${shortcut})`}
-        aria-label={collapsed ? 'Expand system log drawer' : 'Collapse system log drawer'}
-        aria-expanded={!collapsed}
+        aria-expanded={true}
         onclick={onToggle}
+        title={`Collapse system log drawer (${shortcut})`}
       >
-        <Icon name={collapsed ? 'chevron-up' : 'chevron-down'} size={14} />
+        <span class="drawer-title">System log <span class="drawer-count">({logs.length})</span></span>
+        {#if errCount > 0}
+          <span class="badge err">{errCount} err</span>
+        {/if}
+        {#if warnCount > 0}
+          <span class="badge warn">{warnCount} warn</span>
+        {/if}
       </button>
+      <div class="drawer-actions">
+        {#if onClear && logs.length > 0}
+          <button
+            class="btn-icon sm danger"
+            type="button"
+            title="Clear system log buffer"
+            aria-label="Clear system log buffer"
+            onclick={() => (confirmClear = true)}
+          >
+            <Icon name="trash" size={13} />
+          </button>
+        {/if}
+        <button
+          class="btn-icon sm"
+          type="button"
+          title="Open full Logs view"
+          aria-label="Open full Logs view"
+          onclick={onOpenLogs}
+        >
+          <Icon name="external" size={13} />
+        </button>
+        <button
+          class="btn-icon sm"
+          type="button"
+          title={`Collapse system log drawer (${shortcut})`}
+          aria-label="Collapse system log drawer"
+          aria-expanded={true}
+          onclick={onToggle}
+        >
+          <Icon name="chevron-down" size={13} />
+        </button>
+      </div>
     </div>
-  </div>
-  {#if !collapsed}
     <div class="log-lines">
       {#if logs.length === 0}
         <div class="log-empty muted">No system log entries yet.</div>
@@ -137,8 +137,8 @@
         {/if}
       {/if}
     </div>
-  {/if}
-</section>
+  </section>
+{/if}
 
 <ConfirmModal
   open={confirmClear}
@@ -178,21 +178,21 @@
     background: var(--accent-border);
   }
   .log-head {
-    min-height: 40px;
+    min-height: 32px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 4px 12px 4px 14px;
+    padding: 2px 10px 2px 14px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg-deep);
     font-family: var(--font-ui);
   }
   .head-toggle {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-height: 28px;
+    min-height: 24px;
     text-align: left;
     color: var(--text);
     font-family: var(--font-ui);

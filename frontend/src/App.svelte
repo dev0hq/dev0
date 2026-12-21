@@ -25,7 +25,6 @@
   import { DISCOVERED_MODULES } from './lib/moduleLoader';
   import {
     collectModals,
-    collectQuickActions,
     collectStatusItems,
     getKeepAliveIds,
     getVisibleModules,
@@ -255,10 +254,10 @@
     };
   });
 
-  const quickActions = $derived(shellCtx ? collectQuickActions(visibleModules, shellCtx) : []);
   const partitionedStatus = $derived(
     partitionStatusItems(shellCtx ? collectStatusItems(visibleModules, shellCtx) : []),
   );
+  const drawerVisible = $derived(!logCollapsed && activeView !== 'logs');
   const commands = $derived(
     shellCtx
       ? buildShellCommands({
@@ -345,6 +344,7 @@
       windowMode,
       popoutModuleId,
       getVisibleModules: () => visibleModules,
+      getRailTopModules: () => rail.top,
       getAllModalIds: () => new Set(allModals.map((m) => m.id)),
       getTheme: () => cfg,
       onConfigChanged: (next) => (cfg = next),
@@ -401,7 +401,6 @@
         minimizeToTray={cfg?.minimizeToTray ?? true}
         windowName={currentWindowName}
         paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
-        {quickActions}
         ctx={shellCtx}
         onOpenPalette={() => (paletteOpen = true)}
         onPopOut={coreApi.isDesktop() && isPopoutModule(activeView)
@@ -421,16 +420,17 @@
       {:else}
         <div
           class="shell"
-          class:log-collapsed={logCollapsed}
+          class:log-collapsed={!drawerVisible}
           class:rail-expanded={railExpanded}
-          style:grid-template-rows={logCollapsed ? undefined : `1fr ${logDrawerHeight}px`}
+          style:grid-template-rows={drawerVisible ? `1fr ${logDrawerHeight}px` : undefined}
         >
           <ShellRail
-            top={rail.top}
+            groups={rail.groups}
             bottom={rail.bottom}
             ctx={shellCtx}
             {activeView}
             expanded={railExpanded}
+            paletteShortcut={cfg?.keybindings?.palette || 'Ctrl+K'}
             onSelectView={(id) => void selectView(id)}
             onToggleExpanded={toggleRail}
           />
@@ -445,7 +445,7 @@
             {/each}
           </main>
           <LogDrawer
-            collapsed={logCollapsed}
+            collapsed={!drawerVisible}
             shortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
             onOpenLogs={() => selectView('logs')}
             onToggle={toggleLogs}
@@ -456,8 +456,11 @@
         <ShellStatusBar
           left={partitionedStatus.left}
           right={partitionedStatus.right}
-          goVersion={payload.goVersion}
           ctx={shellCtx}
+          {logCollapsed}
+          logShortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
+          showLogToggle={activeView !== 'logs'}
+          onToggleLogs={toggleLogs}
         />
         {#each allModals as modal (modal.id)}
           {#if openModals[modal.id] && loadedModals[modal.id]}
@@ -475,7 +478,7 @@
 <style>
   .window {
     display: grid;
-    grid-template-rows: 40px 1fr 28px;
+    grid-template-rows: var(--titlebar-h, 38px) 1fr var(--statusbar-h, 26px);
     height: 100dvh;
     background: var(--bg);
     border: 1px solid var(--border);
@@ -491,7 +494,7 @@
     grid-template-columns: var(--rail-w-expanded) minmax(0, 1fr);
   }
   .shell.log-collapsed {
-    grid-template-rows: 1fr 40px;
+    grid-template-rows: 1fr 0px;
   }
   .main {
     grid-row: 1 / 2;

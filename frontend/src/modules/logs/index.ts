@@ -6,6 +6,8 @@ const logsModule: ModuleSpec = {
   description: 'Unified live tail with level, regex, JSON pretty-print, and stack folding',
   icon: 'logs',
   order: 30,
+  group: 'inspect',
+  groupOrder: 10,
   defaultEnabled: true,
   load: () => import('./View.svelte'),
   commands: (ctx) => [

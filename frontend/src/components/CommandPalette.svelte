@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiDialog } from './ui';
+  import { UiDialog, UiEmptyState } from './ui';
   import type { CommandEntry } from '../lib/moduleTypes';
   import type { Site } from '../lib/types';
   import { workspacesApi } from '../modules/workspaces/api';
@@ -181,47 +181,47 @@
   {/if}
   <div class="results" id="cmd-listbox" role="listbox">
     {#if pickerMode === 'workspaces' && wsLoading}
-      <div class="empty-state">
-        <p>Loading local workspaces…</p>
-      </div>
+      <UiEmptyState centered={false} title="Loading local workspaces…" />
     {:else if filtered.length === 0}
-      <div class="empty-state">
-        <p>
-          {pickerMode === 'workspaces'
-            ? query.trim()
-              ? `No workspace matches "${query.trim()}".`
-              : 'No local sites available to switch.'
-            : `No command matches "${query.trim()}".`}
-        </p>
-        {#if query.trim()}
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => {
-              query = '';
-              inputEl?.focus();
-            }}
-          >
-            Clear search
-          </button>
-        {:else if pickerMode === 'workspaces'}
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => {
-              pickerMode = 'commands';
-              wsError = '';
-              inputEl?.focus();
-            }}
-          >
-            Back to commands
-          </button>
-        {/if}
-      </div>
+      <UiEmptyState
+        centered={false}
+        title={pickerMode === 'workspaces'
+          ? query.trim()
+            ? `No workspace matches "${query.trim()}".`
+            : 'No local sites available to switch.'
+          : `No command matches "${query.trim()}".`}
+      >
+        {#snippet action()}
+          {#if query.trim()}
+            <button
+              class="btn btn-sm"
+              type="button"
+              onclick={() => {
+                query = '';
+                inputEl?.focus();
+              }}
+            >
+              Clear search
+            </button>
+          {:else if pickerMode === 'workspaces'}
+            <button
+              class="btn btn-sm"
+              type="button"
+              onclick={() => {
+                pickerMode = 'commands';
+                wsError = '';
+                inputEl?.focus();
+              }}
+            >
+              Back to commands
+            </button>
+          {/if}
+        {/snippet}
+      </UiEmptyState>
     {:else}
       {#each filtered as cmd, idx (cmd.id)}
         {#if idx === 0 || filtered[idx - 1].group !== cmd.group}
-          <div class="group-head">{cmd.group}</div>
+          <div class="group-head" class:group-sep={idx > 0}>{cmd.group}</div>
         {/if}
         <button
           bind:this={itemEls[idx]}
@@ -280,13 +280,16 @@
     overflow-y: auto;
   }
   .group-head {
-    padding: 6px 16px 4px;
+    padding: 8px 16px 4px;
     font-family: var(--font-ui);
     font-size: 0.7857rem;
     font-weight: 600;
     color: var(--muted);
-    background: var(--bg-ctx);
-    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .group-head.group-sep {
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
   }
   .item {
     position: relative;
@@ -295,14 +298,10 @@
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    padding: 9px 16px;
+    padding: 8px 16px;
     font-size: 0.9286rem;
-    border-bottom: 1px solid var(--border);
     color: var(--text-2);
     text-align: left;
-  }
-  .item:last-child {
-    border-bottom: none;
   }
   .label {
     min-width: 0;

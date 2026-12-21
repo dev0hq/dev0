@@ -52,6 +52,8 @@ export interface QuickActionSpec {
   onClick: (ctx: ShellContext) => void;
 }
 
+export type ModuleGroup = 'stack' | 'data' | 'remote' | 'inspect';
+
 export type ShellEventHandler = (payload?: unknown) => void;
 
 /** Core shell context passed to every module view, command, status item, and modal. */
@@ -99,6 +101,10 @@ export interface ModuleSpec {
   /** Optional custom Svelte icon component ({ size?: number }) avoiding Icon.svelte edits. */
   iconComponent?: Component<{ size?: number }>;
   order: number;
+  /** Optional left-rail domain cluster. */
+  group?: ModuleGroup;
+  /** Optional intra-cluster display order (overrides backend manifest order inside the cluster). */
+  groupOrder?: number;
   defaultEnabled?: boolean;
   pinnedBottom?: boolean;
   keepAlive?: boolean;

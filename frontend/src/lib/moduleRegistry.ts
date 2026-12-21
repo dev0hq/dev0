@@ -1,6 +1,7 @@
 import type {
   CommandEntry,
   ModalSpec,
+  ModuleGroup,
   ModuleManifest,
   ModuleSpec,
   QuickActionSpec,
@@ -8,9 +9,29 @@ import type {
   StatusItemSpec,
 } from './moduleTypes.ts';
 
+export const RAIL_GROUPS: ReadonlyArray<{ id: ModuleGroup; label: string }> = [
+  { id: 'stack', label: 'Local Stack' },
+  { id: 'data', label: 'Data & API' },
+  { id: 'remote', label: 'Remote & Shell' },
+  { id: 'inspect', label: 'Inspect & Code' },
+];
+
+export interface RailCluster {
+  id: ModuleGroup | 'other';
+  label: string;
+  modules: ModuleSpec[];
+}
+
 function compareModules(a: ModuleSpec, b: ModuleSpec): number {
   if (a.order !== b.order) return a.order - b.order;
   return a.id.localeCompare(b.id);
+}
+
+function compareClusterModules(a: ModuleSpec, b: ModuleSpec): number {
+  const aOrd = a.groupOrder ?? a.order;
+  const bOrd = b.groupOrder ?? b.order;
+  if (aOrd !== bOrd) return aOrd - bOrd;
+  return compareModules(a, b);
 }
 
 /** Sort specs deterministically and reject duplicate IDs. */
@@ -70,9 +91,42 @@ export function getVisibleModules(specs: ModuleSpec[], enabledIds?: string[], di
   return specs.filter((m) => enabled.has(m.id));
 }
 
-export function partitionRailModules(visible: ModuleSpec[]): { top: ModuleSpec[]; bottom: ModuleSpec[] } {
+/** Group top rail modules into canonical domain clusters, omitting empty clusters. */
+export function groupRailModules(top: ModuleSpec[]): RailCluster[] {
+  const buckets = new Map<ModuleGroup | 'other', ModuleSpec[]>();
+  for (const mod of top) {
+    const key: ModuleGroup | 'other' = mod.group ?? 'other';
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(mod);
+  }
+  const clusters: RailCluster[] = [];
+  for (const group of RAIL_GROUPS) {
+    const list = buckets.get(group.id);
+    if (list && list.length > 0) {
+      clusters.push({ id: group.id, label: group.label, modules: [...list].sort(compareClusterModules) });
+    }
+  }
+  const other = buckets.get('other');
+  if (other && other.length > 0) {
+    clusters.push({ id: 'other', label: '', modules: [...other].sort(compareClusterModules) });
+  }
+  return clusters;
+}
+
+export function partitionRailModules(visible: ModuleSpec[]): {
+  top: ModuleSpec[];
+  groups: RailCluster[];
+  bottom: ModuleSpec[];
+} {
+  const rawTop = visible.filter((m) => !m.pinnedBottom);
+  const groups = groupRailModules(rawTop);
   return {
-    top: visible.filter((m) => !m.pinnedBottom),
+    top: groups.flatMap((g) => g.modules),
+    groups,
     bottom: visible.filter((m) => Boolean(m.pinnedBottom)),
   };
 }

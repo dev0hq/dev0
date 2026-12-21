@@ -8,6 +8,8 @@ const pluginsModule: ModuleSpec = {
   icon: 'code',
   iconComponent: PluginsIcon,
   order: 105,
+  group: 'inspect',
+  groupOrder: 30,
   defaultEnabled: false,
   keepAlive: false,
   load: () => import('./View.svelte'),

@@ -8,6 +8,8 @@ const workspacesModule: ModuleSpec = {
   icon: 'layers',
   iconComponent: WorkspacesIcon,
   order: 15,
+  group: 'stack',
+  groupOrder: 30,
   defaultEnabled: true,
   keepAlive: false,
   load: () => import('./View.svelte'),

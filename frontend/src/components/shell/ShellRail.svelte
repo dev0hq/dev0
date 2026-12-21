@@ -2,41 +2,81 @@
   import Icon from '../Icon.svelte';
   import { UiContextMenu, UiTooltip } from '../ui';
   import { coreApi } from '../../lib/coreApi';
+  import type { RailCluster } from '../../lib/moduleRegistry';
   import type { ModuleSpec, ShellContext } from '../../lib/moduleTypes';
   import { isPopoutModule } from '../../lib/window';
   import { buildRailCtxItems } from './shellHelpers';
 
   interface Props {
-    top: ModuleSpec[];
+    groups: RailCluster[];
     bottom: ModuleSpec[];
     ctx: ShellContext;
     activeView: string;
     expanded: boolean;
+    paletteShortcut?: string;
     onSelectView: (id: string) => void;
     onToggleExpanded: () => void;
   }
 
-  let { top, bottom, ctx, activeView, expanded, onSelectView, onToggleExpanded }: Props = $props();
+  let {
+    groups,
+    bottom,
+    ctx,
+    activeView,
+    expanded,
+    paletteShortcut = 'Ctrl+K',
+    onSelectView,
+    onToggleExpanded,
+  }: Props = $props();
+
+  const indexedGroups = $derived.by(() => {
+    let offset = 0;
+    return groups.map((group) => {
+      const startIdx = offset;
+      offset += group.modules.length;
+      return { ...group, startIdx };
+    });
+  });
+
+  function shortcutHint(shortcutIdx: number | null): string {
+    if (shortcutIdx === null) return paletteShortcut;
+    return shortcutIdx < 9 ? `Ctrl+${shortcutIdx + 1}` : paletteShortcut;
+  }
 </script>
 
-{#snippet railButtonContent(mod: ModuleSpec, railBadge: { tone: 'ok' | 'warn' | 'err'; title?: string } | null)}
+{#snippet railButtonContent(
+  mod: ModuleSpec,
+  railBadge: { tone: 'ok' | 'warn' | 'err'; title?: string } | null,
+  shortcutIdx: number | null,
+)}
   {@const CustomIcon = mod.iconComponent}
+  {@const showAlertDot = Boolean(railBadge && railBadge.tone !== 'ok')}
+  {@const showOverflowHint = expanded && shortcutIdx !== null && shortcutIdx >= 9}
   {#if CustomIcon}
-    <CustomIcon size={18} />
+    <CustomIcon size={16} />
   {:else}
-    <Icon name={mod.icon} size={18} />
+    <Icon name={mod.icon} size={16} />
   {/if}
   {#if expanded}
     <span class="rail-label">{mod.label}</span>
   {/if}
-  {#if railBadge}
+  {#if showAlertDot && railBadge}
     <span class="rail-dot {railBadge.tone}" aria-hidden="true"></span>
+  {:else if showOverflowHint}
+    <span class="rail-hint" aria-hidden="true">{paletteShortcut}</span>
   {/if}
 {/snippet}
 
 {#snippet railItem(mod: ModuleSpec, shortcutIdx: number | null)}
-  {@const railBadge = mod.badge?.(ctx) ?? null}
-  {@const tipContent = `${mod.label}${shortcutIdx !== null && shortcutIdx < 9 ? ` · Ctrl+${shortcutIdx + 1}` : ''}${coreApi.isDesktop() && isPopoutModule(mod.id) ? ' · Right-click to pop out' : ''}${railBadge?.title ? ` — ${railBadge.title}` : ''}`}
+  {@const rawBadge = mod.badge?.(ctx) ?? null}
+  {@const railBadge = rawBadge && rawBadge.tone !== 'ok' ? rawBadge : null}
+  {@const hint = shortcutHint(shortcutIdx)}
+  {@const tipParts = [
+    `${mod.label} (${hint})`,
+    coreApi.isDesktop() && isPopoutModule(mod.id) ? 'Right-click to pop out' : '',
+    railBadge?.title ?? '',
+  ].filter(Boolean)}
+  {@const tipContent = tipParts.join(' — ')}
   {#if coreApi.isDesktop() && isPopoutModule(mod.id)}
     <UiContextMenu items={buildRailCtxItems(mod, onSelectView)}>
       <UiTooltip side="right" disabled={expanded && !railBadge?.title} content={tipContent}>
@@ -50,7 +90,7 @@
             aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
             onclick={() => onSelectView(mod.id)}
           >
-            {@render railButtonContent(mod, railBadge)}
+            {@render railButtonContent(mod, railBadge, shortcutIdx)}
           </button>
         {/snippet}
       </UiTooltip>
@@ -67,7 +107,7 @@
           aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
           onclick={() => onSelectView(mod.id)}
         >
-          {@render railButtonContent(mod, railBadge)}
+          {@render railButtonContent(mod, railBadge, shortcutIdx)}
         </button>
       {/snippet}
     </UiTooltip>
@@ -75,10 +115,20 @@
 {/snippet}
 
 <nav class="rail" class:expanded aria-label="Primary modules">
-  {#each top as mod, idx (mod.id)}
-    {@render railItem(mod, idx)}
+  {#each indexedGroups as group, groupIdx (group.id)}
+    {#if expanded && group.label}
+      <div class="rail-group-head" class:first={groupIdx === 0}>{group.label}</div>
+    {:else if groupIdx > 0}
+      <div class="rail-sep" role="separator"></div>
+    {/if}
+    {#each group.modules as mod, modIdx (mod.id)}
+      {@render railItem(mod, group.startIdx + modIdx)}
+    {/each}
   {/each}
   <div class="rail-spacer"></div>
+  {#if bottom.length > 0}
+    <div class="rail-sep rail-bottom-sep" role="separator"></div>
+  {/if}
   {#each bottom as mod (mod.id)}
     {@render railItem(mod, null)}
   {/each}
@@ -109,14 +159,39 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    padding: 6px 0 0;
-    gap: 2px;
+    padding: 4px 0 0;
+    gap: 1px;
     overflow-y: auto;
     overflow-x: hidden;
   }
+  .rail-group-head {
+    padding: 10px 12px 3px;
+    font-family: var(--font-ui);
+    font-size: 0.7857rem;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    user-select: none;
+    flex: none;
+  }
+  .rail-group-head.first {
+    padding-top: 4px;
+  }
+  .rail-sep {
+    height: 1px;
+    margin: 4px 10px;
+    background: var(--border);
+    flex: none;
+  }
+  .rail.expanded .rail-bottom-sep {
+    margin: 4px 12px;
+  }
   .rail-btn {
     width: 100%;
-    height: 40px;
+    height: var(--rail-item-h, 38px);
     flex: none;
     display: flex;
     align-items: center;
@@ -130,14 +205,14 @@
   }
   .rail.expanded .rail-btn {
     justify-content: flex-start;
-    padding: 0 14px;
+    padding: 0 12px;
   }
   .rail-btn:focus-visible {
     outline-offset: -2px;
   }
   .rail-label {
     font-size: 0.9286rem;
-    font-weight: 500;
+    font-weight: 400;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -145,12 +220,19 @@
     flex: 1;
     text-align: left;
   }
+  .rail-hint {
+    font-family: var(--font-mono);
+    font-size: 0.7857rem;
+    color: var(--muted);
+    opacity: 0.75;
+    flex: none;
+  }
   .rail-dot {
     position: absolute;
-    top: 9px;
-    right: 12px;
-    width: 7px;
-    height: 7px;
+    top: 8px;
+    right: 10px;
+    width: 6px;
+    height: 6px;
     border-radius: var(--radius-full);
     pointer-events: none;
   }
@@ -158,9 +240,6 @@
     position: static;
     flex: none;
     margin-left: auto;
-  }
-  .rail-dot.ok {
-    background: var(--teal);
   }
   .rail-dot.warn {
     background: var(--accent);
@@ -190,10 +269,11 @@
     pointer-events: none;
   }
   .rail-toggle {
-    margin-top: 4px;
+    margin-top: 2px;
     border-top: 1px solid var(--border);
   }
   .rail-spacer {
     flex: 1;
+    min-height: 8px;
   }
 </style>

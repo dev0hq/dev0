@@ -144,9 +144,8 @@
         aria-label="Switch active workspace"
         title={activeDir || 'Switch active workspace'}
       >
-        <span class="ws-dot" class:on={Boolean(activeDir)}></span>
-        <Icon name="layers" size={12} />
-        <span class="ws-pill-label mono">{switching ? 'Switching…' : activeLabel}</span>
+        <span class="ws-dot" class:on={Boolean(activeDir)} aria-hidden="true"></span>
+        <span class="ws-pill-label">{switching ? 'Switching…' : activeLabel}</span>
         <Icon name="chevron-down" size={11} />
       </button>
     {/snippet}
@@ -163,15 +162,17 @@
   .ws-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 24px;
+    gap: 6px;
+    height: 26px;
     max-width: 170px;
-    padding: 0 7px;
+    padding: 0 8px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--text-2);
-    font-size: 0.7857rem;
+    font-family: var(--font-ui);
+    font-size: 0.8571rem;
+    font-weight: 400;
     cursor: pointer;
     min-width: 0;
   }
@@ -180,12 +181,10 @@
   }
   .ws-pill:hover,
   .ws-pill:focus-visible {
-    border-color: var(--border-strong);
     background: var(--surface-2);
     color: var(--text);
   }
   .ws-pill.active {
-    border-color: var(--accent-border);
     color: var(--text);
   }
   .ws-pill.busy {
@@ -202,9 +201,11 @@
     height: 6px;
     border-radius: var(--radius-full);
     background: var(--muted);
+    opacity: 0.5;
     flex: none;
   }
   .ws-dot.on {
     background: var(--teal);
+    opacity: 1;
   }
 </style>

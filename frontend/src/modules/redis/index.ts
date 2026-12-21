@@ -6,6 +6,8 @@ const redisModule: ModuleSpec = {
   description: 'Cursor-based SCAN namespace viewer, TTL inspector, and safe-mode console',
   icon: 'redis',
   order: 60,
+  group: 'data',
+  groupOrder: 20,
   defaultEnabled: true,
   keepAlive: true,
   load: () => import('./View.svelte'),

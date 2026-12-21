@@ -1,14 +1,39 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
+  import { logStore } from '../../lib/logStore.svelte';
   import type { ShellContext, StatusItemSpec } from '../../lib/moduleTypes';
 
   interface Props {
     left: StatusItemSpec[];
     right: StatusItemSpec[];
-    goVersion: string;
     ctx: ShellContext;
+    logCollapsed?: boolean;
+    logShortcut?: string;
+    showLogToggle?: boolean;
+    onToggleLogs?: () => void;
   }
 
-  let { left, right, goVersion, ctx }: Props = $props();
+  let {
+    left,
+    right,
+    ctx,
+    logCollapsed = true,
+    logShortcut = 'Ctrl+`',
+    showLogToggle = true,
+    onToggleLogs,
+  }: Props = $props();
+
+  const logs = $derived(logStore.items);
+  const logCounts = $derived.by(() => {
+    let err = 0;
+    let warn = 0;
+    for (let i = 0; i < logs.length; i++) {
+      const lvl = logs[i].level;
+      if (lvl === 'err') err++;
+      else if (lvl === 'warn') warn++;
+    }
+    return { err, warn };
+  });
 </script>
 
 {#snippet statusList(items: StatusItemSpec[])}
@@ -45,7 +70,26 @@
   </div>
   <div class="status-group">
     {@render statusList(right)}
-    <span class="status-meta">{goVersion}</span>
+    {#if showLogToggle && onToggleLogs}
+      <button
+        class="status-link status-logs"
+        class:active={!logCollapsed}
+        type="button"
+        aria-expanded={!logCollapsed}
+        aria-label={`Toggle system log drawer (${logs.length} entries)`}
+        title={`Toggle system log drawer (${logShortcut})`}
+        onclick={onToggleLogs}
+      >
+        <Icon name="logs" size={12} />
+        <span>Logs <span class="status-count">({logs.length})</span></span>
+        {#if logCounts.err > 0}
+          <span class="status-err status-count">{logCounts.err} err</span>
+        {/if}
+        {#if logCounts.warn > 0}
+          <span class="status-warn status-count">{logCounts.warn} warn</span>
+        {/if}
+      </button>
+    {/if}
   </div>
 </footer>
 
@@ -55,11 +99,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 0 14px;
+    height: var(--statusbar-h, 26px);
+    padding: 0 12px;
     background: var(--bg-deep);
     border-top: 1px solid var(--border);
     font-family: var(--font-ui);
-    font-size: 0.8571rem;
+    font-size: 0.7857rem;
     color: var(--muted);
     overflow: hidden;
     white-space: nowrap;
@@ -67,7 +112,7 @@
   .status-group {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
     min-width: 0;
     overflow: hidden;
   }
@@ -85,25 +130,31 @@
   }
   .status-link {
     font-family: var(--font-ui);
-    font-size: 0.8571rem;
+    font-size: 0.7857rem;
     color: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 20px;
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
   }
   .status-link:hover,
   .status-link:focus-visible {
-    text-decoration: underline;
+    color: var(--text);
+    background: var(--surface-2);
   }
-  .status-meta {
+  .status-logs.active {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+  .status-count {
     font-family: var(--font-mono);
     font-size: 0.7857rem;
   }
   @media (max-width: 980px) {
     .status-group {
       gap: 10px;
-    }
-  }
-  @media (max-width: 880px) {
-    .status-meta {
-      display: none;
     }
   }
 </style>

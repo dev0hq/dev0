@@ -6,6 +6,8 @@ const httpModule: ModuleSpec = {
   description: 'Local API request tester and webhook catcher/replayer',
   icon: 'http',
   order: 70,
+  group: 'data',
+  groupOrder: 30,
   defaultEnabled: true,
   keepAlive: true,
   load: () => import('./View.svelte'),

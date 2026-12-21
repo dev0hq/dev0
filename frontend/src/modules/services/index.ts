@@ -21,6 +21,8 @@ const servicesModule: ModuleSpec = {
   description: 'Managed local daemons declared in services.d/*.json',
   icon: 'services',
   order: 10,
+  group: 'stack',
+  groupOrder: 10,
   defaultEnabled: true,
   load: () => import('./View.svelte'),
   badge: (ctx) => {
@@ -186,7 +188,8 @@ const servicesModule: ModuleSpec = {
     {
       id: 'services-running',
       order: 10,
-      tone: () => 'ok',
+      tone: (ctx) =>
+        ctx.getData<ServiceStatus[]>('services', []).some((s) => s.status === 'running') ? 'ok' : 'muted',
       label: (ctx) => {
         const list = ctx.getData<ServiceStatus[]>('services', []);
         const running = list.filter((s) => s.status === 'running').length;
@@ -197,7 +200,16 @@ const servicesModule: ModuleSpec = {
     {
       id: 'services-mailpit',
       order: 30,
-      label: (ctx) => `Mailpit: ${ctx.getData<number>('mailpitUnread', 0)} unread`,
+      visible: (ctx) => {
+        const unread = ctx.getData<number>('mailpitUnread', 0);
+        if (unread > 0) return true;
+        return ctx.getData<ServiceStatus[]>('services', []).some((s) => s.id === 'mailpit' && s.status === 'running');
+      },
+      tone: (ctx) => (ctx.getData<number>('mailpitUnread', 0) > 0 ? 'warn' : 'muted'),
+      label: (ctx) => {
+        const unread = ctx.getData<number>('mailpitUnread', 0);
+        return unread > 0 ? `Mailpit: ${unread} unread` : 'Mailpit';
+      },
       onClick: (ctx) => ctx.openModal('mailpit'),
     },
     {

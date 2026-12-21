@@ -94,8 +94,11 @@
   --panel-pad: 14px 16px;
   --control-gap: 10px;
   --list-row-pad: 8px 12px;
-  --rail-w: 56px;
-  --rail-w-expanded: 176px;
+  --rail-w: 48px;
+  --rail-w-expanded: 172px;
+  --rail-item-h: 38px;
+  --titlebar-h: 38px;
+  --statusbar-h: 26px;
   --toolbar-h: 44px;
   --sidebar-w: 240px;
   --indicator-w: 2px;
@@ -148,6 +151,7 @@
   --panel-pad: 10px 12px;
   --control-gap: 6px;
   --list-row-pad: 5px 10px;
+  --rail-item-h: 36px;
   --toolbar-h: 38px;
 }
 
@@ -1376,7 +1380,6 @@ tr:last-child td {
   .ui-floating-item,
   .rail,
   .rail-btn,
-  .menu-item,
   .stab,
   .wt-btn {
     transition:
@@ -1469,8 +1472,6 @@ tr:last-child td {
 header.titlebar {
   app-region: drag;
 }
-header.titlebar .title-menus,
-header.titlebar .compact-menu,
 header.titlebar .search-trigger,
 header.titlebar .top-right {
   app-region: no-drag;
