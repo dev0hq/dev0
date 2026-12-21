@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton, UiDialog, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { UiButton, UiDialog, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
   import { copyText } from '../../lib/ui';
   import type { RemoteLogsResult } from './api';
 
@@ -9,16 +9,35 @@
     service: string;
     lines: number;
     loading: boolean;
+    streaming?: boolean;
+    streamBusy?: boolean;
     error: string;
     result: RemoteLogsResult | null;
     onLinesChange: (n: number) => void;
     onRefresh: () => void;
+    onToggleLive?: () => void;
     onClose: () => void;
     onLog: (level: string, message: string) => void;
   }
 
-  let { open, devboxName, service, lines, loading, error, result, onLinesChange, onRefresh, onClose, onLog }: Props =
-    $props();
+  let {
+    open,
+    devboxName,
+    service,
+    lines,
+    loading,
+    streaming = false,
+    streamBusy = false,
+    error,
+    result,
+    onLinesChange,
+    onRefresh,
+    onToggleLive,
+    onClose,
+    onLog,
+  }: Props = $props();
+
+  let viewerEl: HTMLPreElement | undefined = $state();
 
   const LINE_OPTIONS: UiSelectItem[] = [
     { value: '50', label: '50 lines' },
@@ -31,6 +50,12 @@
 
   const logText = $derived((result?.lines ?? []).join('\n'));
 
+  $effect(() => {
+    if (streaming && logText && viewerEl) {
+      viewerEl.scrollTop = viewerEl.scrollHeight;
+    }
+  });
+
   async function handleCopy() {
     if (!logText) return;
     const ok = await copyText(logText);
@@ -41,7 +66,7 @@
 <UiDialog
   {open}
   title="Logs: {service}"
-  description="{devboxName} · bounded redacted tail"
+  description="{devboxName} · bounded redacted {streaming ? 'live stream (multiplexed into Logs)' : 'tail'}"
   width="780px"
   level="modal"
   {onClose}
@@ -53,17 +78,34 @@
         value={String(lines)}
         compact
         mono
+        disabled={streaming}
         ariaLabel="Tail line count"
         onValueChange={(v) => onLinesChange(Number(v) || 200)}
       />
-      <UiButton size="sm" icon="refresh" {loading} onclick={onRefresh}>Refresh</UiButton>
+      {#if onToggleLive}
+        <UiButton
+          size="sm"
+          variant={streaming ? 'danger' : 'primary'}
+          icon={streaming ? 'stop' : 'play'}
+          loading={streamBusy}
+          onclick={onToggleLive}
+        >
+          {streaming ? 'Stop live' : 'Live tail'}
+        </UiButton>
+      {/if}
+      <UiButton size="sm" icon="refresh" {loading} disabled={streaming} onclick={onRefresh}>Refresh</UiButton>
       <UiButton size="sm" icon="copy" disabled={!logText} onclick={() => void handleCopy()}>Copy</UiButton>
     </div>
     <div class="row-gap-sm">
+      {#if streaming}
+        <UiStatusDot tone="ok" label="Streaming" />
+      {/if}
       {#if result}
         <span class="mono muted logs-meta">{result.supervisor}</span>
         <span class="mono muted logs-meta">{result.lines.length} lines</span>
-        <span class="mono muted logs-meta">{result.durationMs}ms</span>
+        {#if !streaming}
+          <span class="mono muted logs-meta">{result.durationMs}ms</span>
+        {/if}
         {#if result.truncated}
           <span class="badge warn">Truncated</span>
         {/if}
@@ -81,9 +123,11 @@
   {#if loading && !result}
     <div class="logs-state muted">Fetching redacted log tail…</div>
   {:else if result && result.lines.length === 0 && !error}
-    <div class="logs-state muted">No log lines returned for {service}.</div>
+    <div class="logs-state muted">
+      {streaming ? `Waiting for live log lines from ${service}…` : `No log lines returned for ${service}.`}
+    </div>
   {:else if result}
-    <pre class="logs-viewer mono">{logText}</pre>
+    <pre class="logs-viewer mono" bind:this={viewerEl}>{logText}</pre>
   {/if}
 </UiDialog>
 

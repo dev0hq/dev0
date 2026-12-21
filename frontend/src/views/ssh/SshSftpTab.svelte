@@ -1,26 +1,36 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiButton } from '../../components/ui';
+  import { UiButton, UiDialog, UiDropdownMenu, UiFormField, type UiMenuItem } from '../../components/ui';
   import type { SFTPEntry, SSHHost } from '../../lib/types';
   import { fileIconKind, formatSftpSize } from './sshDrawerHelpers';
+  import { formatEntryOctalMode } from './sshSftpState.svelte';
+
+  type PromptKind = 'mkdir' | 'rename' | 'chmod';
+
+  interface PromptState {
+    kind: PromptKind;
+    entry: SFTPEntry | null;
+    value: string;
+    error: string;
+  }
 
   interface Props {
     activeHost: SSHHost | null;
     sftpDir: string;
     sftpEntries: SFTPEntry[];
     sftpLoading: boolean;
+    sftpBusy?: boolean;
     sftpError: string;
-    sftpFile: string;
-    sftpContent: string;
-    sftpSavedContent: string;
-    sftpMatchesActive: boolean;
-    sftpTargetHost: SSHHost | null;
     onSftpDirChange: (v: string) => void;
-    onSftpContentChange: (v: string) => void;
     onSftpUp: () => void;
     onSftpLoad: () => void;
     onSftpOpen: (entry: SFTPEntry) => void;
-    onSftpSave: () => void;
+    onSftpUpload: () => void;
+    onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpMkdir: (name: string) => string | null;
+    onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
+    onSftpChmod: (entry: SFTPEntry, modeOctal: string) => string | null;
+    onSftpDelete: (entry: SFTPEntry) => void;
   }
 
   let {
@@ -28,21 +38,90 @@
     sftpDir,
     sftpEntries,
     sftpLoading,
+    sftpBusy = false,
     sftpError,
-    sftpFile,
-    sftpContent,
-    sftpSavedContent,
-    sftpMatchesActive,
-    sftpTargetHost,
     onSftpDirChange,
-    onSftpContentChange,
     onSftpUp,
     onSftpLoad,
     onSftpOpen,
-    onSftpSave,
+    onSftpUpload,
+    onSftpDownload,
+    onSftpMkdir,
+    onSftpRename,
+    onSftpChmod,
+    onSftpDelete,
   }: Props = $props();
 
-  const sftpDirty = $derived(Boolean(sftpFile) && sftpContent !== sftpSavedContent);
+  let prompt = $state<PromptState | null>(null);
+
+  function openMkdirPrompt() {
+    prompt = { kind: 'mkdir', entry: null, value: '', error: '' };
+  }
+
+  function openRenamePrompt(entry: SFTPEntry) {
+    prompt = { kind: 'rename', entry, value: entry.name, error: '' };
+  }
+
+  function openChmodPrompt(entry: SFTPEntry) {
+    prompt = { kind: 'chmod', entry, value: formatEntryOctalMode(entry.mode, entry.isDir), error: '' };
+  }
+
+  function submitPrompt() {
+    if (!prompt) return;
+    let err: string | null = null;
+    if (prompt.kind === 'mkdir') {
+      err = onSftpMkdir(prompt.value);
+    } else if (prompt.kind === 'rename' && prompt.entry) {
+      err = onSftpRename(prompt.entry, prompt.value);
+    } else if (prompt.kind === 'chmod' && prompt.entry) {
+      err = onSftpChmod(prompt.entry, prompt.value);
+    }
+    if (err) {
+      prompt = { ...prompt, error: err };
+      return;
+    }
+    prompt = null;
+  }
+
+  function entryMenuItems(entry: SFTPEntry): UiMenuItem[] {
+    const items: UiMenuItem[] = [];
+    if (!entry.isDir) {
+      items.push({
+        id: 'edit',
+        label: 'Edit in CodeMirror',
+        icon: 'code',
+        onSelect: () => onSftpOpen(entry),
+      });
+      items.push({
+        id: 'download',
+        label: 'Download…',
+        icon: 'download',
+        onSelect: () => onSftpDownload(entry),
+      });
+      items.push({ id: 'sep-1', kind: 'separator' });
+    }
+    items.push(
+      { id: 'rename', label: 'Rename…', icon: 'edit', onSelect: () => openRenamePrompt(entry) },
+      { id: 'chmod', label: 'Chmod…', icon: 'shield', onSelect: () => openChmodPrompt(entry) },
+      { id: 'sep-2', kind: 'separator' },
+      { id: 'delete', label: 'Delete', icon: 'trash', danger: true, onSelect: () => onSftpDelete(entry) },
+    );
+    return items;
+  }
+
+  const promptTitle = $derived.by(() => {
+    if (!prompt) return '';
+    if (prompt.kind === 'mkdir') return 'New remote folder';
+    if (prompt.kind === 'rename') return `Rename "${prompt.entry?.name ?? ''}"`;
+    return `Chmod "${prompt.entry?.name ?? ''}"`;
+  });
+
+  const promptLabel = $derived.by(() => {
+    if (!prompt) return '';
+    if (prompt.kind === 'mkdir') return 'Folder name';
+    if (prompt.kind === 'rename') return 'New name';
+    return 'Octal mode (e.g. 0644, 0755)';
+  });
 </script>
 
 <div class="wt-drawer-body">
@@ -52,7 +131,7 @@
       size="sm"
       icon="arrow-up"
       ariaLabel="Parent directory"
-      disabled={!activeHost}
+      disabled={!activeHost || sftpBusy}
       onclick={onSftpUp}
     />
     <input
@@ -66,7 +145,19 @@
         if (e.key === 'Enter') onSftpLoad();
       }}
     />
-    <UiButton size="sm" disabled={!activeHost || sftpLoading} onclick={onSftpLoad}>Go</UiButton>
+    <UiButton size="sm" disabled={!activeHost || sftpLoading || sftpBusy} onclick={onSftpLoad}>Go</UiButton>
+  </div>
+
+  <div class="sftp-actions">
+    <UiButton size="sm" variant="ghost" icon="upload" disabled={!activeHost || sftpBusy} onclick={onSftpUpload}>
+      Upload
+    </UiButton>
+    <UiButton size="sm" variant="ghost" icon="folder" disabled={!activeHost || sftpBusy} onclick={openMkdirPrompt}>
+      New folder
+    </UiButton>
+    {#if activeHost?.env === 'production'}
+      <span class="badge err sftp-prod-tag">PROD</span>
+    {/if}
   </div>
 
   {#if sftpError}
@@ -91,44 +182,64 @@
     {:else}
       {#each sftpEntries as e (e.path)}
         {@const kind = fileIconKind(e)}
-        <button class="sftp-row mono" type="button" onclick={() => onSftpOpen(e)}>
-          <span class="sftp-name truncate">
-            <span class="fi fi-{kind}"><Icon name={kind} size={14} /></span>
-            <span class="truncate">{e.name}</span>
-          </span>
-          <span class="muted sftp-size">{e.isDir ? '' : formatSftpSize(e.size)}</span>
-        </button>
+        <div class="sftp-item">
+          <button
+            class="sftp-row mono"
+            type="button"
+            disabled={sftpBusy}
+            title={e.mode ? `${e.path} (${e.mode})` : e.path}
+            onclick={() => onSftpOpen(e)}
+          >
+            <span class="sftp-name truncate">
+              <span class="fi fi-{kind}"><Icon name={kind} size={14} /></span>
+              <span class="truncate">{e.name}</span>
+            </span>
+            <span class="muted sftp-size">{e.isDir ? '' : formatSftpSize(e.size)}</span>
+          </button>
+          <div class="sftp-row-menu">
+            <UiDropdownMenu
+              align="end"
+              triggerClass="btn-icon sm"
+              triggerIcon="more-horizontal"
+              triggerIconSize={13}
+              ariaLabel="Actions for {e.name}"
+              items={entryMenuItems(e)}
+            />
+          </div>
+        </div>
       {/each}
     {/if}
   </div>
-
-  {#if sftpFile}
-    <div class="sftp-edit">
-      <div class="row-between">
-        <span class="sftp-file-meta truncate">
-          {#if sftpDirty}
-            <span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes"></span>
-          {/if}
-          <span class="mono sftp-file-path truncate">{sftpFile}</span>
-        </span>
-        <UiButton size="sm" variant="primary" disabled={!sftpMatchesActive} onclick={onSftpSave}>
-          Save{sftpTargetHost ? ` (${sftpTargetHost.label})` : ''}
-        </UiButton>
-      </div>
-      {#if !sftpMatchesActive}
-        <div class="drawer-hint">
-          Switch back to {sftpTargetHost ? sftpTargetHost.label : 'the original host'} to save changes.
-        </div>
-      {/if}
-      <textarea
-        class="mono sftp-ta"
-        spellcheck="false"
-        aria-label="Remote file editor for {sftpFile}"
-        value={sftpContent}
-        oninput={(e) => onSftpContentChange((e.currentTarget as HTMLTextAreaElement).value)}></textarea>
-    </div>
-  {/if}
 </div>
+
+<UiDialog open={prompt !== null} title={promptTitle} width="400px" onClose={() => (prompt = null)}>
+  {#if prompt}
+    <form
+      class="sftp-prompt-form"
+      onsubmit={(e) => {
+        e.preventDefault();
+        submitPrompt();
+      }}
+    >
+      <UiFormField label={promptLabel} forId="sftp-prompt-input" error={prompt.error || undefined}>
+        <input
+          id="sftp-prompt-input"
+          class="ui-input mono w-full"
+          type="text"
+          spellcheck="false"
+          value={prompt.value}
+          oninput={(e) => {
+            if (prompt) prompt = { ...prompt, value: (e.currentTarget as HTMLInputElement).value, error: '' };
+          }}
+        />
+      </UiFormField>
+      <div class="sftp-prompt-actions">
+        <UiButton size="sm" variant="ghost" onclick={() => (prompt = null)}>Cancel</UiButton>
+        <UiButton type="submit" size="sm" variant="primary" disabled={!prompt.value.trim()}>Apply</UiButton>
+      </div>
+    </form>
+  {/if}
+</UiDialog>
 
 <style>
   .wt-drawer-body {
@@ -146,30 +257,19 @@
     border-radius: var(--radius-sm);
     font-size: 0.8571rem;
   }
-  .dirty-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: var(--radius-full);
-    background: var(--accent);
-    flex: none;
-  }
-  .sftp-file-meta {
-    display: inline-flex;
+  .sftp-actions {
+    display: flex;
     align-items: center;
-    gap: 5px;
-    min-width: 0;
+    gap: 4px;
+    flex-wrap: wrap;
   }
-  .sftp-file-path {
-    font-size: 0.8571rem;
+  .sftp-prod-tag {
+    margin-left: auto;
   }
   .drawer-empty {
     font-size: 0.8571rem;
     color: var(--muted);
     padding: 8px 4px;
-  }
-  .drawer-hint {
-    font-size: 0.7857rem;
-    color: var(--muted);
   }
   .drawer-err {
     display: flex;
@@ -196,11 +296,25 @@
     flex: 1;
     display: flex;
     flex-direction: column;
+    gap: 2px;
     min-height: 0;
     overflow-y: auto;
   }
+  .sftp-item {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: var(--radius-sm);
+    content-visibility: auto;
+    contain-intrinsic-size: 0 28px;
+  }
+  .sftp-item:hover,
+  .sftp-item:focus-within {
+    background: var(--surface-hover);
+  }
   .sftp-row {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -210,11 +324,15 @@
     font-size: 0.8571rem;
     text-align: left;
     color: var(--text);
-    content-visibility: auto;
-    contain-intrinsic-size: 0 28px;
   }
-  .sftp-row:hover {
-    background: var(--surface-hover);
+  .sftp-row-menu {
+    flex: none;
+    opacity: 0.35;
+    transition: opacity 0.12s ease;
+  }
+  .sftp-item:hover .sftp-row-menu,
+  .sftp-item:focus-within .sftp-row-menu {
+    opacity: 1;
   }
   .sftp-name {
     display: inline-flex;
@@ -237,22 +355,14 @@
   .fi-code {
     color: var(--teal);
   }
-  .sftp-edit {
+  .sftp-prompt-form {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    border-top: 1px solid var(--border);
-    padding-top: 8px;
+    gap: 12px;
   }
-  .sftp-ta {
-    width: 100%;
-    min-height: 120px;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--term-bg);
-    color: var(--term-fg);
-    font-size: 0.8571rem;
-    resize: vertical;
+  .sftp-prompt-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
   }
 </style>

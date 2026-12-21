@@ -95,6 +95,7 @@
     onClearFilters={ctrl.clearFilters}
     onOpenInBrowser={(pr) => void ctrl.openInBrowser(pr)}
     onRequestCheckout={ctrl.requestCheckout}
+    onRequestWorktreeCheckout={ctrl.requestWorktreeCheckout}
     onViewDiff={(pr) => void ctrl.viewDiff(pr)}
     onOpenCILogs={(pr) => void ctrl.openCILogs(pr)}
     onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
@@ -295,6 +296,8 @@
   actionBusy={ctrl.actionBusy}
   removeTarget={ctrl.removeTarget}
   dirtyCheckoutTarget={ctrl.dirtyCheckoutTarget}
+  worktreeCleanupTarget={ctrl.worktreeCleanupTarget}
+  worktreeCleanupBusy={ctrl.worktreeCleanupBusy}
   approveDialogOpen={ctrl.approveDialogOpen}
   bind:approveBody={ctrl.approveBody}
   requestChangesDialogOpen={ctrl.requestChangesDialogOpen}
@@ -313,6 +316,13 @@
     ctrl.dirtyCheckoutTarget = null;
     if (tgt) void ctrl.performCheckout(tgt.pr, tgt.site);
   }}
+  onConfirmWorktreeCheckout={() => {
+    const tgt = ctrl.dirtyCheckoutTarget;
+    ctrl.dirtyCheckoutTarget = null;
+    if (tgt) void ctrl.performWorktreeCheckout(tgt.pr, tgt.site);
+  }}
+  onCancelWorktreeCleanup={() => (ctrl.worktreeCleanupTarget = null)}
+  onConfirmWorktreeCleanup={(force) => void ctrl.confirmWorktreeCleanup(force)}
   onCloseApprove={() => (ctrl.approveDialogOpen = false)}
   onSubmitApprove={ctrl.submitApprove}
   onCloseRequestChanges={() => (ctrl.requestChangesDialogOpen = false)}

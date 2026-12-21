@@ -45,6 +45,9 @@ type ThreadProvider interface {
 var (
 	_ ThreadProvider = (*githubProvider)(nil)
 	_ ThreadProvider = (*gitlabProvider)(nil)
+	_ ThreadProvider = (*giteaProvider)(nil)
+	_ ThreadProvider = (*bitbucketProvider)(nil)
+	_ ThreadProvider = (*azureDevOpsProvider)(nil)
 )
 
 func lookupThreadProvider(providerName string) (ThreadProvider, error) {

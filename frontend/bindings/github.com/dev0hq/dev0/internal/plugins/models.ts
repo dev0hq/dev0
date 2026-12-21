@@ -479,6 +479,58 @@ export class RegistryEntry {
 }
 
 /**
+ * RegistryEntryStatus pairs a RegistryEntry with local installation and update diff metadata.
+ */
+export class RegistryEntryStatus {
+    "entry": RegistryEntry;
+    "installed": boolean;
+    "installedVersion"?: string;
+    "installedSha256"?: string;
+    "updateAvailable": boolean;
+    "shaChanged": boolean;
+    "addedCapabilities"?: string[];
+    "removedCapabilities"?: string[];
+
+    /** Creates a new RegistryEntryStatus instance. */
+    constructor($$source: Partial<RegistryEntryStatus> = {}) {
+        if (!("entry" in $$source)) {
+            this["entry"] = (new RegistryEntry());
+        }
+        if (!("installed" in $$source)) {
+            this["installed"] = false;
+        }
+        if (!("updateAvailable" in $$source)) {
+            this["updateAvailable"] = false;
+        }
+        if (!("shaChanged" in $$source)) {
+            this["shaChanged"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RegistryEntryStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RegistryEntryStatus {
+        const $$createField0_0 = $$createType17;
+        const $$createField6_0 = $$createType9;
+        const $$createField7_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entry" in $$parsedSource) {
+            $$parsedSource["entry"] = $$createField0_0($$parsedSource["entry"]);
+        }
+        if ("addedCapabilities" in $$parsedSource) {
+            $$parsedSource["addedCapabilities"] = $$createField6_0($$parsedSource["addedCapabilities"]);
+        }
+        if ("removedCapabilities" in $$parsedSource) {
+            $$parsedSource["removedCapabilities"] = $$createField7_0($$parsedSource["removedCapabilities"]);
+        }
+        return new RegistryEntryStatus($$parsedSource as Partial<RegistryEntryStatus>);
+    }
+}
+
+/**
  * RegistryInstallResult summarizes an installed artifact. Installed plugins are never auto-approved.
  */
 export class RegistryInstallResult {
@@ -578,3 +630,4 @@ const $$createType13 = PanelTable.createFrom;
 const $$createType14 = $Create.Array($$createType13);
 const $$createType15 = PanelAction.createFrom;
 const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = RegistryEntry.createFrom;

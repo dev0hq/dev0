@@ -277,8 +277,8 @@
     </div>
   </div>
   <div class="row-wrap section-actions">
-    <UiButton size="sm" onclick={() => coreApi.windowHideToTray()}>Test hide to tray</UiButton>
-    <UiButton variant="danger" size="sm" onclick={onRequestQuitApp}>Exit dev0 completely</UiButton>
+    <UiButton size="sm" variant="ghost" onclick={() => coreApi.windowHideToTray()}>Test hide to tray</UiButton>
+    <UiButton size="sm" variant="ghost" className="danger" onclick={onRequestQuitApp}>Exit dev0 completely</UiButton>
   </div>
 </section>
 

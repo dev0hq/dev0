@@ -3,8 +3,9 @@
   import { coreApi } from '../../lib/coreApi';
   import type { Config, DetectedStack, EditorInfo } from '../../lib/types';
   import SettingsPathsTab from './SettingsPathsTab.svelte';
+  import SettingsRemotesSection from './SettingsRemotesSection.svelte';
   import SettingsWebServerSection from './SettingsWebServerSection.svelte';
-  import { DEFAULT_PROXY_CONFIG } from './settingsHelpers';
+  import { DEFAULT_PROXY_CONFIG, DEFAULT_REMOTES_CONFIG } from './settingsHelpers';
   import {
     applyExternalStackImport,
     applyStackProfileEntry,
@@ -35,10 +36,13 @@
     proxyHttpPortError: string;
     proxyHttpsPortDraft: string;
     proxyHttpsPortError: string;
+    remotesTimeoutDraft: string;
+    remotesTimeoutError: string;
     onDraftChange: (next: Config) => void;
     onDnsPortInput: (val: string) => void;
     onProxyHttpPortInput: (val: string) => void;
     onProxyHttpsPortInput: (val: string) => void;
+    onRemotesTimeoutInput: (val: string) => void;
     onMergeServerFields: (next: Config, fields: Array<keyof Config>) => void;
     onImported: (next: Config) => Promise<void>;
     onConfirm: (spec: ConfirmSpec) => void;
@@ -56,10 +60,13 @@
     proxyHttpPortError,
     proxyHttpsPortDraft,
     proxyHttpsPortError,
+    remotesTimeoutDraft,
+    remotesTimeoutError,
     onDraftChange,
     onDnsPortInput,
     onProxyHttpPortInput,
     onProxyHttpsPortInput,
+    onRemotesTimeoutInput,
     onMergeServerFields,
     onImported,
     onConfirm,
@@ -255,4 +262,15 @@
     })}
   {onDnsPortInput}
   onDnsEnabledChange={(v) => onDraftChange({ ...draft, dnsEnabled: v })}
+/>
+<SettingsRemotesSection
+  {draft}
+  {remotesTimeoutDraft}
+  {remotesTimeoutError}
+  {onRemotesTimeoutInput}
+  onAllowAutoTunnelChange={(enabled) =>
+    onDraftChange({
+      ...draft,
+      remotes: { ...DEFAULT_REMOTES_CONFIG, ...(draft.remotes ?? {}), allowAutoTunnel: enabled },
+    })}
 />

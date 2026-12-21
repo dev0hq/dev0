@@ -2,17 +2,62 @@ import type { UiSelectItem } from '../../components/ui';
 import type { Config, UpdateStatus } from '../../lib/types';
 import { loadPref } from '../../lib/ui';
 
-export type SettingsTab = 'general' | 'appearance' | 'paths' | 'safety' | 'modules';
+export type SettingsTab = 'general' | 'appearance' | 'stack' | 'security' | 'ai' | 'modules';
 
-export const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
-  { id: 'general', label: 'General & Tray' },
-  { id: 'appearance', label: 'Appearance' },
-  { id: 'paths', label: 'Paths & Stack' },
-  { id: 'safety', label: 'Safety & SSH' },
-  { id: 'modules', label: 'Modules & Shortcuts' },
+export interface SettingsTabMeta {
+  id: SettingsTab;
+  label: string;
+  keywords: string;
+}
+
+export const SETTINGS_TABS: readonly SettingsTabMeta[] = [
+  {
+    id: 'general',
+    label: 'General & Daemon',
+    keywords: 'startup tray autostart dev0d daemon idle updates notifications hotkey about go version',
+  },
+  {
+    id: 'appearance',
+    label: 'Appearance',
+    keywords: 'theme dark light system density compact comfortable font size accent color contrast wcag backdrop',
+  },
+  {
+    id: 'stack',
+    label: 'Stack & Network',
+    keywords:
+      'paths www roots tld bind address web server nginx caddy apache native proxy ports dns editor profiles remotes timeout tunnel',
+  },
+  {
+    id: 'security',
+    label: 'Security & Vault',
+    keywords: 'safety safe mode backup retention schedule log rotation profile export encrypted vault ssh known_hosts',
+  },
+  {
+    id: 'ai',
+    label: 'AI & MCP Hub',
+    keywords: 'mcp ai bridge loopback http port token claude cursor vscode approvals audit write',
+  },
+  {
+    id: 'modules',
+    label: 'Modules & Shortcuts',
+    keywords: 'modules tabs enable disable plugins remotes keybindings keyboard shortcuts',
+  },
 ];
 
 export const ALLOWED_SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_TABS.map((t) => t.id);
+
+export function normalizeSettingsTab(raw: string): SettingsTab | null {
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'paths') return 'stack';
+  if (clean === 'safety') return 'security';
+  return (ALLOWED_SETTINGS_TABS as readonly string[]).includes(clean) ? (clean as SettingsTab) : null;
+}
+
+export function filterSettingsTabs(query: string): readonly SettingsTabMeta[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return SETTINGS_TABS;
+  return SETTINGS_TABS.filter((t) => t.label.toLowerCase().includes(q) || t.keywords.includes(q));
+}
 
 export const DEFAULT_KEYBINDINGS: Record<string, string> = {
   palette: 'Ctrl+K',
@@ -110,8 +155,16 @@ export function plainEqual(a: unknown, b: unknown): boolean {
 }
 
 export function loadSettingsTab(): SettingsTab {
-  const raw = loadPref('settingsTab', 'general');
-  return (ALLOWED_SETTINGS_TABS as readonly string[]).includes(raw) ? (raw as SettingsTab) : 'general';
+  return normalizeSettingsTab(loadPref('settingsTab', 'general')) ?? 'general';
+}
+
+export function validateMcpPort(val: string): string {
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (!/^\d+$/.test(trimmed)) return 'Port must be 0 (ephemeral) or between 1 and 65535.';
+  const n = Number(trimmed);
+  if (n < 0 || n > 65535) return 'Port must be 0 (ephemeral) or between 1 and 65535.';
+  return '';
 }
 
 export function validateFontSize(val: string): string {

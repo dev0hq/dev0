@@ -95,6 +95,59 @@ func mcpTools() []mcpToolSpec {
 			Description: "List recent messages captured in local Mailpit.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
+		{
+			Name:        "service_restart",
+			Description: "Restart a managed local service (opt-in interactive-write; requires human approval).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"serviceId"},
+				"properties": map[string]any{
+					"serviceId": map[string]any{"type": "string"},
+				},
+			},
+			mutating: true,
+		},
+		{
+			Name:        "workspace_up",
+			Description: "Bring up a SHA-256 trusted local workspace (opt-in interactive-write; requires human approval).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"path"},
+				"properties": map[string]any{
+					"path": map[string]any{"type": "string"},
+				},
+			},
+			mutating: true,
+		},
+		{
+			Name:        "db_write_query",
+			Description: "Execute a mutating SQL statement (opt-in interactive-write; Safe Mode, confirmProd, and human approval enforced).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"connId", "sql"},
+				"properties": map[string]any{
+					"connId":      map[string]any{"type": "string"},
+					"sql":         map[string]any{"type": "string"},
+					"limit":       map[string]any{"type": "integer"},
+					"confirmProd": map[string]any{"type": "boolean"},
+				},
+			},
+			mutating: true,
+		},
+		{
+			Name:        "redis_write_cmd",
+			Description: "Execute a mutating Redis command (opt-in interactive-write; Safe Mode, confirmProd, and human approval enforced).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"connId", "command"},
+				"properties": map[string]any{
+					"connId":      map[string]any{"type": "string"},
+					"command":     map[string]any{"type": "string"},
+					"confirmProd": map[string]any{"type": "boolean"},
+				},
+			},
+			mutating: true,
+		},
 	}
 }
 
@@ -107,12 +160,43 @@ func (a *App) handleMCPRequest(req mcpRequest) mcpResponse {
 	return a.handleMCPRequestWithPolicy(req, DefaultMCPPolicy())
 }
 
+func isMCPProdEnv(env string) bool {
+	low := strings.ToLower(strings.TrimSpace(env))
+	return low == "prod" || low == "production"
+}
+
+func (a *App) checkMCPConnWriteGuard(connID string, confirmProd bool) error {
+	if a.db == nil {
+		return fmt.Errorf("connection store unavailable")
+	}
+	conn, ok, err := a.db.GetDBConnection(connID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("connection %q not found", connID)
+	}
+	if conn.ReadOnly {
+		return fmt.Errorf("connection %q is marked read-only", conn.Label)
+	}
+	if isMCPProdEnv(conn.Env) && !confirmProd {
+		return fmt.Errorf("mutating MCP operation on production connection %q requires confirmProd=true", conn.Label)
+	}
+	return nil
+}
+
 func (a *App) callMCPTool(name string, args map[string]any) (any, error) {
 	strArg := func(key string) string {
 		if v, ok := args[key].(string); ok {
 			return strings.TrimSpace(v)
 		}
 		return ""
+	}
+	boolArg := func(key string) bool {
+		if v, ok := args[key].(bool); ok {
+			return v
+		}
+		return false
 	}
 	intArg := func(key string, def, maxV int) int {
 		if v, ok := args[key].(float64); ok && int(v) > 0 {
@@ -160,16 +244,9 @@ func (a *App) callMCPTool(name string, args map[string]any) (any, error) {
 		if err := db.ValidateQuery(sqlText, true, true); err != nil {
 			return nil, fmt.Errorf("MCP read-only policy rejected query: %w", err)
 		}
-		if a.host == nil {
-			return nil, moduleDisabledError("database")
-		}
-		modAny, ok := a.host.Get("database")
-		if !ok {
-			return nil, moduleDisabledError("database")
-		}
-		dm, ok := modAny.(*DBModule)
-		if !ok {
-			return nil, fmt.Errorf("database module unavailable")
+		dm, err := a.requireDBModule()
+		if err != nil {
+			return nil, err
 		}
 		return dm.api.RunDBQuery("mcp", connID, sqlText, intArg("limit", 50, 200), 0)
 	case "redis_cmd":
@@ -181,16 +258,9 @@ func (a *App) callMCPTool(name string, args map[string]any) (any, error) {
 		if err := redisx.ValidateCommand(cmdText, true, true); err != nil {
 			return nil, fmt.Errorf("MCP read-only policy rejected command: %w", err)
 		}
-		if a.host == nil {
-			return nil, moduleDisabledError("redis")
-		}
-		modAny, ok := a.host.Get("redis")
-		if !ok {
-			return nil, moduleDisabledError("redis")
-		}
-		rm, ok := modAny.(*RedisModule)
-		if !ok {
-			return nil, fmt.Errorf("redis module unavailable")
+		rm, err := a.requireRedisModule()
+		if err != nil {
+			return nil, err
 		}
 		return rm.api.RedisExec(connID, cmdText)
 	case "mailpit_list":
@@ -198,7 +268,99 @@ func (a *App) callMCPTool(name string, args map[string]any) (any, error) {
 			return sm.api.MailpitListMessages()
 		}
 		return []any{}, nil
+	case "service_restart":
+		serviceID := strArg("serviceId")
+		if serviceID == "" {
+			return nil, fmt.Errorf("serviceId is required")
+		}
+		sm := a.servicesMod()
+		if sm == nil {
+			return nil, moduleDisabledError("services")
+		}
+		return sm.api.RestartService(serviceID)
+	case "workspace_up":
+		projectDir := strArg("path")
+		if projectDir == "" {
+			return nil, fmt.Errorf("path is required")
+		}
+		if a.host == nil {
+			return nil, moduleDisabledError("workspaces")
+		}
+		modAny, ok := a.host.Get("workspaces")
+		if !ok {
+			return nil, moduleDisabledError("workspaces")
+		}
+		wm, ok := modAny.(*WorkspacesModule)
+		if !ok {
+			return nil, fmt.Errorf("workspaces module unavailable")
+		}
+		return wm.api.WorkspaceUp(projectDir)
+	case "db_write_query":
+		connID := strArg("connId")
+		sqlText := strArg("sql")
+		if connID == "" || sqlText == "" {
+			return nil, fmt.Errorf("connId and sql are required")
+		}
+		// Always enforce Safe Mode on MCP write queries to prevent unguarded DELETE/UPDATE/DROP/TRUNCATE.
+		if err := db.ValidateQuery(sqlText, false, true); err != nil {
+			return nil, fmt.Errorf("MCP Safe Mode rejected query: %w", err)
+		}
+		if err := a.checkMCPConnWriteGuard(connID, boolArg("confirmProd")); err != nil {
+			return nil, err
+		}
+		dm, err := a.requireDBModule()
+		if err != nil {
+			return nil, err
+		}
+		return dm.api.RunDBQuery("mcp-write", connID, sqlText, intArg("limit", 50, 200), 0)
+	case "redis_write_cmd":
+		connID := strArg("connId")
+		cmdText := strArg("command")
+		if connID == "" || cmdText == "" {
+			return nil, fmt.Errorf("connId and command are required")
+		}
+		if err := redisx.ValidateCommand(cmdText, false, true); err != nil {
+			return nil, fmt.Errorf("MCP Safe Mode rejected command: %w", err)
+		}
+		if err := a.checkMCPConnWriteGuard(connID, boolArg("confirmProd")); err != nil {
+			return nil, err
+		}
+		rm, err := a.requireRedisModule()
+		if err != nil {
+			return nil, err
+		}
+		return rm.api.RedisExec(connID, cmdText)
 	default:
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
+}
+
+func (a *App) requireDBModule() (*DBModule, error) {
+	if a.host == nil {
+		return nil, moduleDisabledError("database")
+	}
+	modAny, ok := a.host.Get("database")
+	if !ok {
+		return nil, moduleDisabledError("database")
+	}
+	dm, ok := modAny.(*DBModule)
+	if !ok {
+		return nil, fmt.Errorf("database module unavailable")
+	}
+	return dm, nil
+}
+
+func (a *App) requireRedisModule() (*RedisModule, error) {
+	if a.host == nil {
+		return nil, moduleDisabledError("redis")
+	}
+	modAny, ok := a.host.Get("redis")
+	if !ok {
+		return nil, moduleDisabledError("redis")
+	}
+	rm, ok := modAny.(*RedisModule)
+	if !ok {
+		return nil, fmt.Errorf("redis module unavailable")
+	}
+	return rm, nil
 }

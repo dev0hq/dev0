@@ -62,6 +62,51 @@ func BuildLogsCommand(supervisor, unit string, lines int) (string, error) {
 	}
 }
 
+// BuildFollowLogsCommand builds a safe streaming follow command (journalctl -f / supervisorctl tail -f)
+// for a remote service unit.
+func BuildFollowLogsCommand(supervisor, unit string, lines int) (string, error) {
+	sup, err := ValidateSupervisor(supervisor)
+	if err != nil {
+		return "", err
+	}
+	name, err := ValidateServiceName(unit)
+	if err != nil {
+		return "", err
+	}
+	if lines == 0 {
+		lines = 100
+	}
+	n, err := NormalizeLogLines(lines)
+	if err != nil {
+		return "", err
+	}
+	quoted := ShellQuote(name)
+	switch sup {
+	case SupervisorSystemd:
+		return fmt.Sprintf("journalctl --user -u %s -f -n %d --no-pager --output=short-iso", quoted, n), nil
+	case SupervisorSupervisord:
+		return fmt.Sprintf("supervisorctl tail -f %s", quoted), nil
+	default:
+		return "", fmt.Errorf("unsupported supervisor %q", supervisor)
+	}
+}
+
+// SanitizeLogLine bounds a single streamed log line to MaxLogLineBytes, strips unsafe control
+// characters, and applies redact when non-nil.
+func SanitizeLogLine(line string, redact RedactFunc) (string, bool) {
+	truncated := false
+	line = strings.TrimRight(line, "\r\n")
+	if len(line) > MaxLogLineBytes {
+		line = line[:MaxLogLineBytes]
+		truncated = true
+	}
+	line = stripUnsafeControlChars(line)
+	if redact != nil {
+		line = redact(line)
+	}
+	return line, truncated
+}
+
 // ParseLogLines splits raw log output into bounded, sanitized lines, retaining the trailing
 // maxLines entries and running redact on each line when non-nil.
 func ParseLogLines(raw string, maxLines int, redact RedactFunc) ([]string, bool) {

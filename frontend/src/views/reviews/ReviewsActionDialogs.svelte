@@ -2,13 +2,15 @@
   import ConfirmModal from '../../components/ConfirmModal.svelte';
   import { UiAlertDialog, UiButton, UiDialog, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { GitAccount, PullRequest } from '../../lib/types';
-  import type { DirtyCheckoutTarget, MergeMethod } from './reviewsHelpers';
+  import type { DirtyCheckoutTarget, MergeMethod, WorktreeCleanupTarget } from './reviewsHelpers';
 
   interface Props {
     selectedPR: PullRequest | null;
     actionBusy: string;
     removeTarget: GitAccount | null;
     dirtyCheckoutTarget: DirtyCheckoutTarget | null;
+    worktreeCleanupTarget: WorktreeCleanupTarget | null;
+    worktreeCleanupBusy?: boolean;
     approveDialogOpen: boolean;
     approveBody: string;
     requestChangesDialogOpen: boolean;
@@ -23,6 +25,9 @@
     onConfirmRemove: () => void;
     onCancelDirtyCheckout: () => void;
     onConfirmDirtyCheckout: () => void;
+    onConfirmWorktreeCheckout: () => void;
+    onCancelWorktreeCleanup: () => void;
+    onConfirmWorktreeCleanup: (force: boolean) => void;
     onCloseApprove: () => void;
     onSubmitApprove: () => void;
     onCloseRequestChanges: () => void;
@@ -38,6 +43,8 @@
     actionBusy,
     removeTarget,
     dirtyCheckoutTarget,
+    worktreeCleanupTarget,
+    worktreeCleanupBusy = false,
     approveDialogOpen,
     approveBody = $bindable(),
     requestChangesDialogOpen,
@@ -52,6 +59,9 @@
     onConfirmRemove,
     onCancelDirtyCheckout,
     onConfirmDirtyCheckout,
+    onConfirmWorktreeCheckout,
+    onCancelWorktreeCleanup,
+    onConfirmWorktreeCleanup,
     onCloseApprove,
     onSubmitApprove,
     onCloseRequestChanges,
@@ -79,15 +89,48 @@
   onConfirm={onConfirmRemove}
 />
 
-<ConfirmModal
+<UiAlertDialog
   open={dirtyCheckoutTarget !== null}
   title={`Uncommitted changes in ${dirtyCheckoutTarget?.site.domain ?? ''}`}
-  message={`"${dirtyCheckoutTarget?.site.domain ?? ''}" has ${dirtyCheckoutTarget?.site.git.dirty ?? 0} uncommitted change(s). Still fetch and checkout "${dirtyCheckoutTarget?.pr.headBranch ?? ''}"?`}
-  confirmLabel="Checkout anyway"
-  danger={true}
-  onCancel={onCancelDirtyCheckout}
-  onConfirm={onConfirmDirtyCheckout}
-/>
+  description={`"${dirtyCheckoutTarget?.site.domain ?? ''}" has ${dirtyCheckoutTarget?.site.git.dirty ?? 0} uncommitted change(s). Checkout "${dirtyCheckoutTarget?.pr.headBranch ?? ''}" in a clean sibling worktree to preserve your active working tree.`}
+  onClose={onCancelDirtyCheckout}
+>
+  {#snippet actions()}
+    <UiButton size="sm" variant="ghost" onclick={onCancelDirtyCheckout}>Cancel</UiButton>
+    <UiButton size="sm" variant="danger" onclick={onConfirmDirtyCheckout}>Checkout anyway</UiButton>
+    <UiButton size="sm" variant="primary" icon="git-branch" onclick={onConfirmWorktreeCheckout}>
+      Checkout in new worktree…
+    </UiButton>
+  {/snippet}
+</UiAlertDialog>
+
+<UiAlertDialog
+  open={worktreeCleanupTarget !== null}
+  title={`Clean up review worktree for "${worktreeCleanupTarget?.branch ?? ''}"?`}
+  description="This pull request was merged. Remove the disposable review worktree now, or keep it on disk."
+  dismissible={!worktreeCleanupBusy}
+  onClose={onCancelWorktreeCleanup}
+>
+  {#snippet body()}
+    {#if worktreeCleanupTarget}
+      <div class="mono muted wt-cleanup-path">{worktreeCleanupTarget.worktreePath}</div>
+    {/if}
+  {/snippet}
+  {#snippet actions()}
+    <UiButton size="sm" variant="ghost" disabled={worktreeCleanupBusy} onclick={onCancelWorktreeCleanup}>
+      Keep worktree
+    </UiButton>
+    <UiButton
+      size="sm"
+      variant="danger"
+      icon="trash"
+      loading={worktreeCleanupBusy}
+      onclick={() => onConfirmWorktreeCleanup(false)}
+    >
+      Remove worktree
+    </UiButton>
+  {/snippet}
+</UiAlertDialog>
 
 <UiAlertDialog
   open={approveDialogOpen}
@@ -199,3 +242,10 @@
     </UiButton>
   {/snippet}
 </UiAlertDialog>
+
+<style>
+  .wt-cleanup-path {
+    font-size: 0.7857rem;
+    overflow-wrap: anywhere;
+  }
+</style>

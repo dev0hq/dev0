@@ -32,17 +32,33 @@ export function CallPluginAction(id: string, method: string, params: json$0.RawM
 }
 
 /**
+ * CheckRegistryUpdates fetches indexURL and diffs every entry against locally installed plugins and packs.
+ */
+export function CheckRegistryUpdates(indexURL: string): $CancellablePromise<plugins$0.RegistryEntryStatus[]> {
+    return $Call.ByID(1378229439, indexURL).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
+ * DeleteRegistryBookmark removes a saved registry bookmark by ID.
+ */
+export function DeleteRegistryBookmark(id: string): $CancellablePromise<void> {
+    return $Call.ByID(421892060, id);
+}
+
+/**
  * InstallFromRegistry downloads, verifies SHA-256 in constant time, and installs an entry without auto-enabling or auto-approving.
  */
 export function InstallFromRegistry(entry: plugins$0.RegistryEntry): $CancellablePromise<plugins$0.RegistryInstallResult> {
     return $Call.ByID(424225728, entry).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
 export function ListPacks(): $CancellablePromise<plugins$0.Pack[]> {
     return $Call.ByID(3181283974).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -51,13 +67,31 @@ export function ListPacks(): $CancellablePromise<plugins$0.Pack[]> {
  */
 export function ListPluginRegistry(indexURL: string): $CancellablePromise<plugins$0.RegistryEntry[]> {
     return $Call.ByID(2035518132, indexURL).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
 export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
     return $Call.ByID(1808565504).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType9($result);
+    });
+}
+
+/**
+ * ListRegistryBookmarks returns saved registry index bookmarks from SQLite.
+ */
+export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBookmark[]> {
+    return $Call.ByID(1947499720).then(($result: any) => {
+        return $$createType11($result);
+    });
+}
+
+/**
+ * OfficialRegistryPreset returns the built-in Official dev0 Registry preset metadata.
+ */
+export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBookmark> {
+    return $Call.ByID(3177956425).then(($result: any) => {
+        return $$createType10($result);
     });
 }
 
@@ -66,7 +100,7 @@ export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
  */
 export function ProxyPluginLoopbackHTTP(pluginID: string, method: string, rawURL: string, body: string): $CancellablePromise<plugins$0.LoopbackHTTPResponse> {
     return $Call.ByID(2509780686, pluginID, method, rawURL, body).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType12($result);
     });
 }
 
@@ -82,7 +116,7 @@ export function QueryPluginDB(pluginID: string, query: string): $CancellableProm
  */
 export function RenderPluginPanel(pluginID: string): $CancellablePromise<plugins$0.PluginPanelSchema> {
     return $Call.ByID(4292097171, pluginID).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType13($result);
     });
 }
 
@@ -90,9 +124,25 @@ export function RevokePlugin(id: string): $CancellablePromise<void> {
     return $Call.ByID(535847513, id);
 }
 
+/**
+ * SaveRegistryBookmark validates rawURL and persists a named registry bookmark in SQLite.
+ */
+export function SaveRegistryBookmark(name: string, rawURL: string): $CancellablePromise<$models.RegistryBookmark> {
+    return $Call.ByID(4280830342, name, rawURL).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
+/**
+ * SetPluginAutoStart toggles opt-in SHA-verified auto-start for an approved plugin.
+ */
+export function SetPluginAutoStart(id: string, enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(514026460, id, enabled);
+}
+
 export function StartPlugin(id: string): $CancellablePromise<plugins$0.PluginStatus> {
     return $Call.ByID(1879926343, id).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType14($result);
     });
 }
 
@@ -100,15 +150,44 @@ export function StopPlugin(id: string): $CancellablePromise<void> {
     return $Call.ByID(3189725747, id);
 }
 
+/**
+ * UninstallPack deletes a declarative JSON pack under packs.d/ with symlink-safe checks.
+ */
+export function UninstallPack(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1194180403, id);
+}
+
+/**
+ * UninstallPlugin stops the plugin process if running, removes its approval, and deletes its
+ * contained directory under plugins.d/ with symlink-safe checks.
+ */
+export function UninstallPlugin(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1061505157, id);
+}
+
+/**
+ * UpdateFromRegistry stops any running plugin, revokes old approval (never auto-approves updates),
+ * verifies SHA-256, and replaces the local pack or plugin.
+ */
+export function UpdateFromRegistry(entry: plugins$0.RegistryEntry): $CancellablePromise<plugins$0.RegistryInstallResult> {
+    return $Call.ByID(2356172290, entry).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = $models.PluginApproval.createFrom;
-const $$createType1 = plugins$0.RegistryInstallResult.createFrom;
-const $$createType2 = plugins$0.Pack.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = plugins$0.RegistryEntry.createFrom;
+const $$createType1 = plugins$0.RegistryEntryStatus.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = plugins$0.RegistryInstallResult.createFrom;
+const $$createType4 = plugins$0.Pack.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $models.PluginInfo.createFrom;
+const $$createType6 = plugins$0.RegistryEntry.createFrom;
 const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = plugins$0.LoopbackHTTPResponse.createFrom;
-const $$createType9 = plugins$0.PluginPanelSchema.createFrom;
-const $$createType10 = plugins$0.PluginStatus.createFrom;
+const $$createType8 = $models.PluginInfo.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $models.RegistryBookmark.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = plugins$0.LoopbackHTTPResponse.createFrom;
+const $$createType13 = plugins$0.PluginPanelSchema.createFrom;
+const $$createType14 = plugins$0.PluginStatus.createFrom;

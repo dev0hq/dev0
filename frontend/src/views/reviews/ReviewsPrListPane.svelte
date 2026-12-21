@@ -39,6 +39,7 @@
     onClearFilters: () => void;
     onOpenInBrowser: (pr: PullRequest) => void;
     onRequestCheckout: (pr: PullRequest) => void;
+    onRequestWorktreeCheckout?: (pr: PullRequest) => void;
     onViewDiff: (pr: PullRequest) => void;
     onOpenCILogs: (pr: PullRequest) => void;
     onCopyText: (text: string, okMsg: string) => void;
@@ -65,6 +66,7 @@
     onClearFilters,
     onOpenInBrowser,
     onRequestCheckout,
+    onRequestWorktreeCheckout,
     onViewDiff,
     onOpenCILogs,
     onCopyText,
@@ -87,7 +89,7 @@
     ...accounts.map((a) => ({ value: a.id, label: a.label })),
   ]);
 
-  function prMenuItems(pr: PullRequest): UiMenuItem[] {
+  function prMenuItems(pr: PullRequest, matchedSite: Site | null): UiMenuItem[] {
     const items: UiMenuItem[] = [
       {
         id: 'ci-logs',
@@ -96,6 +98,14 @@
         onSelect: () => onOpenCILogs(pr),
       },
     ];
+    if (matchedSite && pr.headBranch && onRequestWorktreeCheckout) {
+      items.push({
+        id: 'checkout-worktree',
+        label: 'Checkout in new worktree…',
+        icon: 'git-branch',
+        onSelect: () => onRequestWorktreeCheckout(pr),
+      });
+    }
     if (pr.webUrl) {
       items.push({
         id: 'copy-url',
@@ -228,7 +238,7 @@
     {:else}
       {#each filteredPRs as pr (pr.id)}
         {@const matchedSite = matchedSiteByPR.get(pr.id) ?? null}
-        {@const menuItems = prMenuItems(pr)}
+        {@const menuItems = prMenuItems(pr, matchedSite)}
         <div class="list-row pr-row" class:sel-row={selectedPRId === pr.id}>
           <div class="list-row-main">
             <div class="pr-title-line">

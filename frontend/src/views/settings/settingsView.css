@@ -18,6 +18,22 @@
   padding: 8px 0;
 }
 
+.settings-rail-search {
+  padding: 0 10px 8px;
+}
+
+.settings-rail-search input {
+  width: 100%;
+  height: var(--input-h-sm);
+  font-size: 0.8571rem;
+}
+
+.settings-rail-empty {
+  padding: 8px 14px;
+  font-size: 0.7857rem;
+  color: var(--muted);
+}
+
 .stab-rail {
   display: flex;
   flex-direction: column;

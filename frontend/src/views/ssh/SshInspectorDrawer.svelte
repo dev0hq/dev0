@@ -12,12 +12,8 @@
     sftpDir: string;
     sftpEntries: SFTPEntry[];
     sftpLoading?: boolean;
+    sftpBusy?: boolean;
     sftpError?: string;
-    sftpFile: string;
-    sftpContent: string;
-    sftpSavedContent?: string;
-    sftpMatchesActive: boolean;
-    sftpTargetHost: SSHHost | null;
     tunnels: SSHTunnelStatus[];
     savedTunnels?: SavedTunnel[];
     tunKind?: 'local' | 'remote' | 'socks';
@@ -35,11 +31,15 @@
     envShort?: (env: string) => string;
     onClose: () => void;
     onSftpDirChange: (v: string) => void;
-    onSftpContentChange: (v: string) => void;
     onSftpUp: () => void;
     onSftpLoad: () => void;
     onSftpOpen: (entry: SFTPEntry) => void;
-    onSftpSave: () => void;
+    onSftpUpload: () => void;
+    onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpMkdir: (name: string) => string | null;
+    onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
+    onSftpChmod: (entry: SFTPEntry, modeOctal: string) => string | null;
+    onSftpDelete: (entry: SFTPEntry) => void;
     onTunKindChange?: (v: 'local' | 'remote' | 'socks') => void;
     onTunLocalChange: (v: number) => void;
     onTunRemoteChange: (v: string) => void;
@@ -67,12 +67,8 @@
     sftpDir,
     sftpEntries,
     sftpLoading = false,
+    sftpBusy = false,
     sftpError = '',
-    sftpFile,
-    sftpContent,
-    sftpSavedContent = '',
-    sftpMatchesActive,
-    sftpTargetHost,
     tunnels,
     savedTunnels = [],
     tunKind = 'local',
@@ -90,11 +86,15 @@
     envShort = (env) => (env === 'production' ? 'prod' : env === 'staging' ? 'stg' : 'loc'),
     onClose,
     onSftpDirChange,
-    onSftpContentChange,
     onSftpUp,
     onSftpLoad,
     onSftpOpen,
-    onSftpSave,
+    onSftpUpload,
+    onSftpDownload,
+    onSftpMkdir,
+    onSftpRename,
+    onSftpChmod,
+    onSftpDelete,
     onTunKindChange = () => {},
     onTunLocalChange,
     onTunRemoteChange,
@@ -129,18 +129,18 @@
       {sftpDir}
       {sftpEntries}
       {sftpLoading}
+      {sftpBusy}
       {sftpError}
-      {sftpFile}
-      {sftpContent}
-      {sftpSavedContent}
-      {sftpMatchesActive}
-      {sftpTargetHost}
       {onSftpDirChange}
-      {onSftpContentChange}
       {onSftpUp}
       {onSftpLoad}
       {onSftpOpen}
-      {onSftpSave}
+      {onSftpUpload}
+      {onSftpDownload}
+      {onSftpMkdir}
+      {onSftpRename}
+      {onSftpChmod}
+      {onSftpDelete}
     />
   {:else if drawerTab === 'tunnels'}
     <SshTunnelsTab

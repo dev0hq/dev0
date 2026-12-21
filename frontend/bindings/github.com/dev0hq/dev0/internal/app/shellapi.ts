@@ -168,6 +168,16 @@ export function StartMCPLoopbackServer(mode: string): $CancellablePromise<[$mode
 }
 
 /**
+ * StartMCPLoopbackServerOnPort starts the opt-in loopback MCP HTTP hub on 127.0.0.1:<port> (exposed on ShellAPI).
+ */
+export function StartMCPLoopbackServerOnPort(mode: string, port: number): $CancellablePromise<[$models.MCPHubStatus, string]> {
+    return $Call.ByID(2485613418, mode, port).then(($result: any) => {
+        $result[0] = $$createType2($result[0]);
+        return $result;
+    });
+}
+
+/**
  * StopMCPLoopbackServer stops the opt-in loopback MCP HTTP hub (exposed on ShellAPI).
  */
 export function StopMCPLoopbackServer(): $CancellablePromise<void> {

@@ -31,6 +31,7 @@ type PluginApproval struct {
 	SHA256       string   `json:"sha256"`
 	Capabilities []string `json:"capabilities"`
 	ApprovedAt   string   `json:"approvedAt"`
+	AutoStart    bool     `json:"autoStart"`
 }
 
 // PluginInfo combines discovered plugin metadata, approval status, digest verification, and runtime state.
@@ -41,6 +42,7 @@ type PluginInfo struct {
 	ApprovedSHA256 string                 `json:"approvedSha256,omitempty"`
 	ApprovedCaps   []string               `json:"approvedCapabilities,omitempty"`
 	ApprovedAt     string                 `json:"approvedAt,omitempty"`
+	AutoStart      bool                   `json:"autoStart"`
 	DigestOK       bool                   `json:"digestOk"`
 	VerifyError    string                 `json:"verifyError,omitempty"`
 	Running        bool                   `json:"running"`
@@ -95,6 +97,16 @@ func (m *PluginsModule) Migrations() []store.Migration {
 				sha256 TEXT NOT NULL,
 				capabilities_json TEXT NOT NULL,
 				approved_at TEXT NOT NULL
+			);`,
+		},
+		{
+			Version: 2,
+			DDL: `ALTER TABLE plugin_approvals ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0;
+			CREATE TABLE IF NOT EXISTS plugin_registry_bookmarks (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				url TEXT NOT NULL UNIQUE,
+				created_at TEXT NOT NULL
 			);`,
 		},
 	}
@@ -205,6 +217,7 @@ func (api *PluginsAPI) ListPlugins() ([]PluginInfo, error) {
 		if app, ok := approvals[p.Manifest.ID]; ok {
 			info.Approved, info.ApprovedSHA256 = true, app.SHA256
 			info.ApprovedCaps, info.ApprovedAt = app.Capabilities, app.ApprovedAt
+			info.AutoStart = app.AutoStart
 		}
 		if sup != nil {
 			if st, ok := sup.Status(p.Manifest.ID); ok {
@@ -555,16 +568,18 @@ func getPluginApproval(db *store.DB, id string) (PluginApproval, bool, error) {
 	}
 	var a PluginApproval
 	var capsJSON string
+	var autoStartInt int
 	err := db.SQL().QueryRow(
-		`SELECT id, sha256, capabilities_json, approved_at FROM plugin_approvals WHERE id = ?`,
+		`SELECT id, sha256, capabilities_json, approved_at, COALESCE(auto_start, 0) FROM plugin_approvals WHERE id = ?`,
 		id,
-	).Scan(&a.ID, &a.SHA256, &capsJSON, &a.ApprovedAt)
+	).Scan(&a.ID, &a.SHA256, &capsJSON, &a.ApprovedAt, &autoStartInt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PluginApproval{}, false, nil
 	}
 	if err != nil {
 		return PluginApproval{}, false, fmt.Errorf("query plugin approval: %w", err)
 	}
+	a.AutoStart = autoStartInt != 0
 	if err := json.Unmarshal([]byte(capsJSON), &a.Capabilities); err != nil {
 		return PluginApproval{}, false, fmt.Errorf("decode approved capabilities: %w", err)
 	}
@@ -576,7 +591,7 @@ func loadPluginApprovals(db *store.DB) (map[string]PluginApproval, error) {
 	if db == nil || db.SQL() == nil {
 		return out, nil
 	}
-	rows, err := db.SQL().Query(`SELECT id, sha256, capabilities_json, approved_at FROM plugin_approvals`)
+	rows, err := db.SQL().Query(`SELECT id, sha256, capabilities_json, approved_at, COALESCE(auto_start, 0) FROM plugin_approvals`)
 	if err != nil {
 		return nil, fmt.Errorf("list plugin approvals: %w", err)
 	}
@@ -584,9 +599,11 @@ func loadPluginApprovals(db *store.DB) (map[string]PluginApproval, error) {
 	for rows.Next() {
 		var a PluginApproval
 		var capsJSON string
-		if err := rows.Scan(&a.ID, &a.SHA256, &capsJSON, &a.ApprovedAt); err != nil {
+		var autoStartInt int
+		if err := rows.Scan(&a.ID, &a.SHA256, &capsJSON, &a.ApprovedAt, &autoStartInt); err != nil {
 			return nil, fmt.Errorf("scan plugin approval: %w", err)
 		}
+		a.AutoStart = autoStartInt != 0
 		if err := json.Unmarshal([]byte(capsJSON), &a.Capabilities); err != nil {
 			return nil, fmt.Errorf("decode approved capabilities for %s: %w", a.ID, err)
 		}

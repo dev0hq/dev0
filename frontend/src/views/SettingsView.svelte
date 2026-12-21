@@ -2,39 +2,27 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import { UiButton, UiToolbar } from '../components/ui';
-  import SettingsGeneralTab from './settings/SettingsGeneralTab.svelte';
-  import SettingsAppearanceTab from './settings/SettingsAppearanceTab.svelte';
-  import SettingsPathsPanel from './settings/SettingsPathsPanel.svelte';
-  import SettingsSafetyPanel from './settings/SettingsSafetyPanel.svelte';
-  import SettingsModulesTab from './settings/SettingsModulesTab.svelte';
   import SettingsProfileExportPanel from './settings/SettingsProfileExportPanel.svelte';
+  import SettingsSectionRouter from './settings/SettingsSectionRouter.svelte';
   import { coreApi } from '../lib/coreApi';
   import { cachedFetch } from '../lib/ttlCache';
   import type { ModuleSpec } from '../lib/moduleTypes';
   import { copyText, savePref } from '../lib/ui';
   import type { Config, Paths } from '../lib/types';
   import {
-    ALLOWED_SETTINGS_TABS,
     appearanceSlice,
     cloneConfig,
     DEFAULT_DAEMON_CONFIG,
     DEFAULT_KEYBINDINGS,
     DEFAULT_PROXY_CONFIG,
     DEFAULT_REMOTES_CONFIG,
+    filterSettingsTabs,
     loadSettingsTab,
+    normalizeSettingsTab,
     plainEqual,
-    SETTINGS_TABS,
-    validateAccent,
-    validateBindAddress,
-    validateDaemonIdleTimeout,
-    validateDnsPort,
-    validateFontSize,
-    validateProxyPort,
-    validateRemotesTimeout,
-    validateRetention,
-    validateTld,
     type SettingsTab,
   } from './settings/settingsHelpers';
+  import { createSettingsNumberDrafts, parseBoundedInt } from './settings/settingsNumberDrafts.svelte';
   import './settings/settingsView.css';
   import {
     computeNextTabIndex,
@@ -99,21 +87,13 @@
   };
 
   let tab = $state<SettingsTab>(loadSettingsTab());
+  let railSearch = $state('');
   let draft = $state<Config>(untrack(() => snapshotClone(cfg)));
   let lastCfgRef: Config = untrack(() => cfg);
   let baselineObj = $state<Config>(untrack(() => snapshotClone(cfg)));
   let saving = $state(false);
   let saveFailed = $state(false);
   let lastTabReqSeq = 0;
-  let fontSizeDraft = $state(untrack(() => String(cfg.fontSize ?? 14)));
-  let retentionDraft = $state(untrack(() => String(cfg.backupRetention ?? 10)));
-  let dnsPortDraft = $state(untrack(() => String(cfg.dnsPort ?? 5353)));
-  let proxyHttpPortDraft = $state(untrack(() => String(cfg.proxy?.httpPort ?? DEFAULT_PROXY_CONFIG.httpPort)));
-  let proxyHttpsPortDraft = $state(untrack(() => String(cfg.proxy?.httpsPort ?? DEFAULT_PROXY_CONFIG.httpsPort)));
-  let remotesTimeoutDraft = $state(
-    untrack(() => String(cfg.remotes?.defaultTimeoutSec ?? DEFAULT_REMOTES_CONFIG.defaultTimeoutSec)),
-  );
-  let daemonIdleDraft = $state(untrack(() => String(cfg.daemon?.idleTimeoutSec ?? 300)));
   let profileExport = $state('');
   let exportPanelRef = $state<{ scrollIntoView: () => void } | undefined>(undefined);
   let secretsStatus = $state('Checking');
@@ -121,42 +101,13 @@
   let appearanceTimer: ReturnType<typeof setTimeout> | undefined;
   let confirmState = $state<ConfirmState | null>(null);
 
+  const nums = createSettingsNumberDrafts(untrack(() => cfg));
+  const errs = $derived(nums.validateAll(draft));
+  const visibleTabs = $derived(filterSettingsTabs(railSearch));
   const isDirty = $derived(!plainEqual(draft, baselineObj));
   const isNonLoopbackBind = $derived(
     (draft.bindAddress ?? '').trim() !== '127.0.0.1' && (draft.bindAddress ?? '').trim() !== '::1',
   );
-  const accentError = $derived(validateAccent(draft.accentOverride ?? ''));
-  const fontSizeError = $derived(validateFontSize(fontSizeDraft));
-  const retentionError = $derived(validateRetention(retentionDraft));
-  const tldError = $derived(validateTld(draft.tld ?? ''));
-  const bindError = $derived(validateBindAddress(draft.bindAddress ?? ''));
-  const dnsPortError = $derived(validateDnsPort(dnsPortDraft));
-  const proxyHttpPortError = $derived(validateProxyPort(proxyHttpPortDraft, 'Proxy HTTP port'));
-  const proxyHttpsPortError = $derived(validateProxyPort(proxyHttpsPortDraft, 'Proxy HTTPS port'));
-  const remotesTimeoutError = $derived(validateRemotesTimeout(remotesTimeoutDraft));
-  const daemonIdleError = $derived(validateDaemonIdleTimeout(daemonIdleDraft));
-  const hardValidationError = $derived(
-    accentError ||
-      fontSizeError ||
-      tldError ||
-      bindError ||
-      retentionError ||
-      dnsPortError ||
-      proxyHttpPortError ||
-      proxyHttpsPortError ||
-      remotesTimeoutError ||
-      daemonIdleError,
-  );
-
-  function syncDraftNumbers(c: Config) {
-    fontSizeDraft = String(c.fontSize ?? 14);
-    retentionDraft = String(c.backupRetention ?? 10);
-    dnsPortDraft = String(c.dnsPort ?? 5353);
-    proxyHttpPortDraft = String(c.proxy?.httpPort ?? DEFAULT_PROXY_CONFIG.httpPort);
-    proxyHttpsPortDraft = String(c.proxy?.httpsPort ?? DEFAULT_PROXY_CONFIG.httpsPort);
-    remotesTimeoutDraft = String(c.remotes?.defaultTimeoutSec ?? DEFAULT_REMOTES_CONFIG.defaultTimeoutSec);
-    daemonIdleDraft = String(c.daemon?.idleTimeoutSec ?? 300);
-  }
 
   $effect(() => {
     const incoming = cfg;
@@ -166,7 +117,7 @@
       if (plainEqual(draft, baselineObj)) {
         draft = snapshotClone(incoming);
         baselineObj = snapshotClone(incoming);
-        syncDraftNumbers(incoming);
+        nums.sync(incoming);
       }
     });
   });
@@ -176,7 +127,8 @@
     if (!req || req.seq === lastTabReqSeq) return;
     untrack(() => {
       lastTabReqSeq = req.seq;
-      if ((ALLOWED_SETTINGS_TABS as readonly string[]).includes(req.tab)) setTab(req.tab as SettingsTab);
+      const mapped = normalizeSettingsTab(req.tab);
+      if (mapped) setTab(mapped);
     });
   });
 
@@ -195,30 +147,24 @@
 
   function scheduleAppearanceApply() {
     clearAppearanceTimer();
-    if (accentError || fontSizeError) return;
+    if (errs.accentError || errs.fontSizeError) return;
     appearanceTimer = setTimeout(() => {
       appearanceTimer = undefined;
-      if (!accentError && !fontSizeError) onApplyAppearance(appearanceSlice(draft));
+      if (!errs.accentError && !errs.fontSizeError) onApplyAppearance(appearanceSlice(draft));
     }, 120);
-  }
-
-  function parseBoundedInt(val: string, apply: (n: number) => void, valid: (n: number) => boolean) {
-    if (!/^\d+$/.test(val.trim())) return;
-    const n = Number(val.trim());
-    if (valid(n)) apply(n);
   }
 
   function setTab(next: SettingsTab) {
     tab = next;
     savePref('settingsTab', next);
-    if (next === 'safety') void loadSecretsHealth();
+    if (next === 'security') void loadSecretsHealth();
   }
 
   function handleTabKeydown(e: KeyboardEvent, idx: number) {
-    const nextIdx = computeNextTabIndex(e.key, idx);
+    const nextIdx = computeNextTabIndex(e.key, idx, visibleTabs.length);
     if (nextIdx >= 0) {
       e.preventDefault();
-      const target = SETTINGS_TABS[nextIdx];
+      const target = visibleTabs[nextIdx];
       setTab(target.id);
       queueMicrotask(() => document.getElementById(`stab-${target.id}`)?.focus());
     }
@@ -243,7 +189,7 @@
         clearAppearanceTimer();
         saveFailed = false;
         draft = snapshotClone(baselineObj);
-        syncDraftNumbers(baselineObj);
+        nums.sync(baselineObj);
         onApplyAppearance(appearanceSlice(baselineObj));
       },
     };
@@ -251,7 +197,7 @@
 
   async function save() {
     if (saving) return;
-    if (hardValidationError) return void onLog('config', 'warn', hardValidationError);
+    if (errs.hardError) return void onLog('config', 'warn', errs.hardError);
     clearAppearanceTimer();
     saving = true;
     saveFailed = false;
@@ -264,7 +210,7 @@
       invalidateAfterSave();
       draft = cloneConfig(clean);
       baselineObj = cloneConfig(clean);
-      syncDraftNumbers(clean);
+      nums.sync(clean);
     } finally {
       saving = false;
     }
@@ -274,7 +220,7 @@
     if (!isActive || confirmState) return;
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      if (!saving && !hardValidationError) void save();
+      if (!saving && !errs.hardError) void save();
     }
   }
 
@@ -331,13 +277,12 @@
       {/if}
     {/snippet}
     {#snippet actions()}
-      {#if isDirty}<UiButton size="sm" onclick={requestDiscardChanges}>Discard</UiButton>{/if}
-      <UiButton size="sm" icon="download" onclick={doExport}>Export profile</UiButton>
+      {#if isDirty}<UiButton size="sm" variant="ghost" onclick={requestDiscardChanges}>Discard</UiButton>{/if}
       <UiButton
         variant="primary"
         size="sm"
-        disabled={saving || Boolean(hardValidationError)}
-        title={hardValidationError || 'Save settings (Ctrl+S)'}
+        disabled={saving || Boolean(errs.hardError)}
+        title={errs.hardError || 'Save settings (Ctrl+S)'}
         onclick={() => void save()}
       >
         {saving ? 'Saving…' : 'Save settings'}
@@ -345,171 +290,162 @@
     {/snippet}
   </UiToolbar>
 
-  {#if hardValidationError}
-    <div class="inline-banner err" role="alert">Fix before saving: {hardValidationError}</div>
+  {#if errs.hardError}
+    <div class="inline-banner err" role="alert">Fix before saving: {errs.hardError}</div>
   {/if}
 
   <div class="settings-split">
     <nav class="settings-rail" aria-label="Settings sections">
-      <div class="stab-rail" role="tablist" aria-label="Settings sections">
-        {#each SETTINGS_TABS as st, idx (st.id)}
-          <button
-            id="stab-{st.id}"
-            class="stab"
-            class:sel-row={tab === st.id}
-            type="button"
-            role="tab"
-            tabindex={tab === st.id ? 0 : -1}
-            aria-selected={tab === st.id}
-            onclick={() => setTab(st.id)}
-            onkeydown={(e) => handleTabKeydown(e, idx)}
-          >
-            {st.label}
-          </button>
-        {/each}
+      <div class="settings-rail-search">
+        <input
+          class="ui-input"
+          type="search"
+          aria-label="Filter settings sections"
+          placeholder="Filter sections…"
+          bind:value={railSearch}
+        />
       </div>
+      {#if visibleTabs.length === 0}
+        <div class="settings-rail-empty">No matching section.</div>
+      {:else}
+        <div class="stab-rail" role="tablist" aria-label="Settings sections">
+          {#each visibleTabs as st, idx (st.id)}
+            <button
+              id="stab-{st.id}"
+              class="stab"
+              class:sel-row={tab === st.id}
+              type="button"
+              role="tab"
+              tabindex={tab === st.id ? 0 : -1}
+              aria-selected={tab === st.id}
+              onclick={() => setTab(st.id)}
+              onkeydown={(e) => handleTabKeydown(e, idx)}
+            >
+              {st.label}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </nav>
 
     <div class="wb-scroll">
       <div class="settings-content">
-        {#if tab === 'general'}
-          <SettingsGeneralTab
-            {draft}
-            {paths}
-            {version}
-            {platform}
-            {goVersion}
-            {osAutostart}
-            {secretsStatus}
-            {daemonIdleDraft}
-            {daemonIdleError}
-            onDraftChange={(next) => (draft = next)}
-            onDaemonIdleInput={(val) => {
-              daemonIdleDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => (draft.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(draft.daemon ?? {}), idleTimeoutSec: n }),
-                (n) => n >= 0 && n <= 86400,
-              );
-            }}
-            onRequestQuitApp={() =>
-              (confirmState = {
-                title: 'Exit dev0 completely?',
-                message: 'Closing dev0 stops managed local services and terminates active terminal or SSH sessions.',
-                confirmLabel: 'Exit dev0',
-                danger: true,
-                run: () => void coreApi.quitApp(),
-              })}
-            {onLog}
-          />
-        {:else if tab === 'appearance'}
-          <SettingsAppearanceTab
-            {draft}
-            {fontSizeDraft}
-            {fontSizeError}
-            {accentError}
-            onDraftChange={(next) => (draft = next)}
-            onFontSizeInput={(val) => {
-              fontSizeDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => {
-                  draft.fontSize = n;
-                  scheduleAppearanceApply();
-                },
-                (n) => n >= 12 && n <= 18,
-              );
-            }}
-            onScheduleAppearanceApply={scheduleAppearanceApply}
-          />
-        {:else if tab === 'paths'}
-          <SettingsPathsPanel
-            {draft}
-            {isNonLoopbackBind}
-            {tldError}
-            {bindError}
-            {dnsPortDraft}
-            {dnsPortError}
-            {proxyHttpPortDraft}
-            {proxyHttpPortError}
-            {proxyHttpsPortDraft}
-            {proxyHttpsPortError}
-            onDraftChange={(next) => (draft = next)}
-            onDnsPortInput={(val) => {
-              dnsPortDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => (draft.dnsPort = n),
-                (n) => n === 53 || (n >= 1024 && n <= 65535),
-              );
-            }}
-            onProxyHttpPortInput={(val) => {
-              proxyHttpPortDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpPort: n }),
-                (n) => n >= 1 && n <= 65535,
-              );
-            }}
-            onProxyHttpsPortInput={(val) => {
-              proxyHttpsPortDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpsPort: n }),
-                (n) => n >= 1 && n <= 65535,
-              );
-            }}
-            onMergeServerFields={mergeServerFields}
-            {onImported}
-            onConfirm={(spec) => (confirmState = spec)}
-            {onLog}
-          />
-        {:else if tab === 'safety'}
-          <SettingsSafetyPanel
-            {draft}
-            {retentionDraft}
-            {retentionError}
-            {remotesTimeoutDraft}
-            {remotesTimeoutError}
-            onDraftChange={(next) => (draft = next)}
-            onRetentionDraftChange={(val) => {
-              retentionDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => (draft.backupRetention = n),
-                (n) => n >= 1 && n <= 100,
-              );
-            }}
-            onRemotesTimeoutInput={(val) => {
-              remotesTimeoutDraft = val;
-              parseBoundedInt(
-                val,
-                (n) => (draft.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(draft.remotes ?? {}), defaultTimeoutSec: n }),
-                (n) => n >= 5 && n <= 600,
-              );
-            }}
-            onReplaceConfig={async (next) => {
-              const normalized = snapshotClone(next);
-              draft = normalized;
-              baselineObj = cloneConfig(normalized);
-              syncDraftNumbers(normalized);
-              await onImported(next);
-            }}
-            onConfirm={(spec) => (confirmState = spec)}
-            {onLog}
-          />
-        {:else if tab === 'modules'}
-          <SettingsModulesTab
-            {draft}
-            {modules}
-            onToggleModule={stageToggleModule}
-            onResetKeybindings={() => {
-              draft.keybindings = { ...DEFAULT_KEYBINDINGS };
-              onLog('config', 'info', 'Reset keyboard shortcuts to defaults (click Save settings to persist)');
-            }}
-            onKeybindingChange={(k, v) => (draft.keybindings = { ...draft.keybindings, [k]: v })}
-          />
-        {/if}
+        <SettingsSectionRouter
+          {tab}
+          {draft}
+          {paths}
+          {version}
+          {platform}
+          {goVersion}
+          {modules}
+          {osAutostart}
+          {secretsStatus}
+          {isNonLoopbackBind}
+          fontSizeDraft={nums.fontSize}
+          fontSizeError={errs.fontSizeError}
+          accentError={errs.accentError}
+          tldError={errs.tldError}
+          bindError={errs.bindError}
+          dnsPortDraft={nums.dnsPort}
+          dnsPortError={errs.dnsPortError}
+          proxyHttpPortDraft={nums.proxyHttpPort}
+          proxyHttpPortError={errs.proxyHttpPortError}
+          proxyHttpsPortDraft={nums.proxyHttpsPort}
+          proxyHttpsPortError={errs.proxyHttpsPortError}
+          remotesTimeoutDraft={nums.remotesTimeout}
+          remotesTimeoutError={errs.remotesTimeoutError}
+          daemonIdleDraft={nums.daemonIdle}
+          daemonIdleError={errs.daemonIdleError}
+          retentionDraft={nums.retention}
+          retentionError={errs.retentionError}
+          onDraftChange={(next) => (draft = next)}
+          onDaemonIdleInput={(val) => {
+            nums.daemonIdle = val;
+            parseBoundedInt(
+              val,
+              (n) => (draft.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(draft.daemon ?? {}), idleTimeoutSec: n }),
+              (n) => n >= 0 && n <= 86400,
+            );
+          }}
+          onFontSizeInput={(val) => {
+            nums.fontSize = val;
+            parseBoundedInt(
+              val,
+              (n) => {
+                draft.fontSize = n;
+                scheduleAppearanceApply();
+              },
+              (n) => n >= 12 && n <= 18,
+            );
+          }}
+          onScheduleAppearanceApply={scheduleAppearanceApply}
+          onDnsPortInput={(val) => {
+            nums.dnsPort = val;
+            parseBoundedInt(
+              val,
+              (n) => (draft.dnsPort = n),
+              (n) => n === 53 || (n >= 1024 && n <= 65535),
+            );
+          }}
+          onProxyHttpPortInput={(val) => {
+            nums.proxyHttpPort = val;
+            parseBoundedInt(
+              val,
+              (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpPort: n }),
+              (n) => n >= 1 && n <= 65535,
+            );
+          }}
+          onProxyHttpsPortInput={(val) => {
+            nums.proxyHttpsPort = val;
+            parseBoundedInt(
+              val,
+              (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpsPort: n }),
+              (n) => n >= 1 && n <= 65535,
+            );
+          }}
+          onRemotesTimeoutInput={(val) => {
+            nums.remotesTimeout = val;
+            parseBoundedInt(
+              val,
+              (n) => (draft.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(draft.remotes ?? {}), defaultTimeoutSec: n }),
+              (n) => n >= 5 && n <= 600,
+            );
+          }}
+          onRetentionDraftChange={(val) => {
+            nums.retention = val;
+            parseBoundedInt(
+              val,
+              (n) => (draft.backupRetention = n),
+              (n) => n >= 1 && n <= 100,
+            );
+          }}
+          onMergeServerFields={mergeServerFields}
+          {onImported}
+          onExportPlainProfile={doExport}
+          onReplaceConfig={async (next) => {
+            const normalized = snapshotClone(next);
+            draft = normalized;
+            baselineObj = cloneConfig(normalized);
+            nums.sync(normalized);
+            await onImported(next);
+          }}
+          onToggleModule={stageToggleModule}
+          onResetKeybindings={() => {
+            draft.keybindings = { ...DEFAULT_KEYBINDINGS };
+            onLog('config', 'info', 'Reset keyboard shortcuts to defaults (click Save settings to persist)');
+          }}
+          onKeybindingChange={(k, v) => (draft.keybindings = { ...draft.keybindings, [k]: v })}
+          onRequestQuitApp={() =>
+            (confirmState = {
+              title: 'Exit dev0 completely?',
+              message: 'Closing dev0 stops managed local services and terminates active terminal or SSH sessions.',
+              confirmLabel: 'Exit dev0',
+              danger: true,
+              run: () => void coreApi.quitApp(),
+            })}
+          onConfirm={(spec) => (confirmState = spec)}
+          {onLog}
+        />
 
         {#if profileExport}
           <SettingsProfileExportPanel

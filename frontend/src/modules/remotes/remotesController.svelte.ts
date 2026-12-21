@@ -5,6 +5,8 @@ import {
   remotesApi,
   shortSha,
   type Devbox,
+  type RemoteLogBatchEvent,
+  type RemoteLogEndedEvent,
   type RemoteLogsResult,
   type RemoteStatusReport,
   type TrustStatus,
@@ -50,6 +52,9 @@ export class RemotesController {
   logsLoading = $state(false);
   logsErr = $state('');
   logsResult = $state<RemoteLogsResult | null>(null);
+  logsStreaming = $state(false);
+  logsStreamId = $state('');
+  logsStreamBusy = $state(false);
 
   private readonly deps: RemotesControllerDeps;
 
@@ -274,11 +279,84 @@ export class RemotesController {
   };
 
   openLogs = (box: Devbox, service: string) => {
+    if (this.logsStreamId) void this.stopLiveLogs();
     this.logsService = service;
     this.logsResult = null;
     this.logsErr = '';
     this.logsOpen = true;
     void this.fetchLogs(box, service, this.logsLines);
+  };
+
+  closeLogs = () => {
+    this.logsOpen = false;
+    if (this.logsStreamId) void this.stopLiveLogs();
+  };
+
+  toggleLiveLogs = async (box: Devbox, service: string) => {
+    if (this.logsStreamBusy) return;
+    if (this.logsStreaming && this.logsStreamId) {
+      await this.stopLiveLogs();
+      return;
+    }
+    this.logsStreamBusy = true;
+    this.logsErr = '';
+    try {
+      const info = await remotesApi.streamRemoteLogs(box.id, service, this.logsLines);
+      this.logsStreamId = info.streamId;
+      this.logsStreaming = true;
+      if (!this.logsResult) {
+        this.logsResult = {
+          id: box.id,
+          service,
+          supervisor: box.supervisor,
+          lines: [],
+          truncated: false,
+          exitCode: 0,
+          durationMs: 0,
+        };
+      }
+      this.deps.pushLog('remotes', 'info', `Live log stream started (${info.source})`);
+    } catch (err) {
+      this.logsErr = String(err);
+      this.deps.pushLog('remotes', 'err', this.logsErr);
+    } finally {
+      this.logsStreamBusy = false;
+    }
+  };
+
+  stopLiveLogs = async () => {
+    const id = this.logsStreamId;
+    this.logsStreaming = false;
+    this.logsStreamId = '';
+    if (!id) return;
+    try {
+      await remotesApi.stopRemoteLogStream(id);
+    } catch (err) {
+      this.deps.pushLog('remotes', 'warn', String(err));
+    }
+  };
+
+  applyLogBatch = (ev: RemoteLogBatchEvent) => {
+    if (!this.logsOpen || !this.logsStreamId || ev.streamId !== this.logsStreamId) return;
+    const prev = this.logsResult;
+    const merged = [...(prev?.lines ?? []), ...(ev.lines ?? [])];
+    const capped = merged.length > 2000 ? merged.slice(merged.length - 2000) : merged;
+    this.logsResult = {
+      id: prev?.id ?? ev.devboxId,
+      service: prev?.service ?? ev.service,
+      supervisor: prev?.supervisor ?? this.selected?.supervisor ?? 'systemd',
+      lines: capped,
+      truncated: Boolean(prev?.truncated) || merged.length > 2000,
+      exitCode: prev?.exitCode ?? 0,
+      durationMs: prev?.durationMs ?? 0,
+    };
+  };
+
+  applyLogEnded = (ev: RemoteLogEndedEvent) => {
+    if (!this.logsStreamId || ev.streamId !== this.logsStreamId) return;
+    this.logsStreaming = false;
+    this.logsStreamId = '';
+    if (ev.error) this.logsErr = ev.error;
   };
 
   requestValidateTunnels = (box: Devbox) => {

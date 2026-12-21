@@ -510,6 +510,7 @@ export class MCPAuditEntry {
 export class MCPHubStatus {
     "running": boolean;
     "url": string;
+    "port"?: number;
     "mode": string;
     "tokenPreview": string;
     "auditCount": number;
@@ -640,6 +641,7 @@ export class PluginApproval {
     "sha256": string;
     "capabilities": string[];
     "approvedAt": string;
+    "autoStart": boolean;
 
     /** Creates a new PluginApproval instance. */
     constructor($$source: Partial<PluginApproval> = {}) {
@@ -654,6 +656,9 @@ export class PluginApproval {
         }
         if (!("approvedAt" in $$source)) {
             this["approvedAt"] = "";
+        }
+        if (!("autoStart" in $$source)) {
+            this["autoStart"] = false;
         }
 
         Object.assign(this, $$source);
@@ -682,6 +687,7 @@ export class PluginInfo {
     "approvedSha256"?: string;
     "approvedCapabilities"?: string[];
     "approvedAt"?: string;
+    "autoStart": boolean;
     "digestOk": boolean;
     "verifyError"?: string;
     "running": boolean;
@@ -700,6 +706,9 @@ export class PluginInfo {
         }
         if (!("approved" in $$source)) {
             this["approved"] = false;
+        }
+        if (!("autoStart" in $$source)) {
+            this["autoStart"] = false;
         }
         if (!("digestOk" in $$source)) {
             this["digestOk"] = false;
@@ -805,6 +814,80 @@ export class QueryBookmark {
     static createFrom($$source: any = {}): QueryBookmark {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new QueryBookmark($$parsedSource as Partial<QueryBookmark>);
+    }
+}
+
+/**
+ * RegistryBookmark stores a user-saved plugin/pack registry index URL.
+ */
+export class RegistryBookmark {
+    "id": string;
+    "name": string;
+    "url": string;
+    "official"?: boolean;
+    "createdAt"?: string;
+
+    /** Creates a new RegistryBookmark instance. */
+    constructor($$source: Partial<RegistryBookmark> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RegistryBookmark instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RegistryBookmark {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RegistryBookmark($$parsedSource as Partial<RegistryBookmark>);
+    }
+}
+
+/**
+ * RemoteLogStreamInfo describes an active bounded remote log follow stream.
+ */
+export class RemoteLogStreamInfo {
+    "streamId": string;
+    "devboxId": string;
+    "service": string;
+    "source": string;
+    "active": boolean;
+
+    /** Creates a new RemoteLogStreamInfo instance. */
+    constructor($$source: Partial<RemoteLogStreamInfo> = {}) {
+        if (!("streamId" in $$source)) {
+            this["streamId"] = "";
+        }
+        if (!("devboxId" in $$source)) {
+            this["devboxId"] = "";
+        }
+        if (!("service" in $$source)) {
+            this["service"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteLogStreamInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteLogStreamInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemoteLogStreamInfo($$parsedSource as Partial<RemoteLogStreamInfo>);
     }
 }
 

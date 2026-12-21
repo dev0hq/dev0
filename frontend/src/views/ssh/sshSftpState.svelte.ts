@@ -1,3 +1,4 @@
+import { coreApi } from '../../lib/coreApi';
 import { sshApi } from '../../modules/ssh/api';
 import type { SFTPEntry, SSHHost } from '../../lib/types';
 import type { ConfirmState } from './sshHelpers';
@@ -9,15 +10,60 @@ export interface SftpControllerDeps {
   onLog: (source: string, level: string, message: string) => void;
 }
 
+export function joinRemotePath(dir: string, name: string): string {
+  const cleanName = name.trim().replace(/^\/+/, '');
+  const cleanDir = dir.trim();
+  if (!cleanDir || cleanDir === '.') return cleanName;
+  if (cleanDir === '/') return `/${cleanName}`;
+  return `${cleanDir.replace(/\/+$/, '')}/${cleanName}`;
+}
+
+export function parentRemoteDir(path: string): string {
+  const trimmed = path.replace(/\/+$/, '');
+  const idx = trimmed.lastIndexOf('/');
+  if (idx < 0) return '.';
+  if (idx === 0) return '/';
+  return trimmed.slice(0, idx);
+}
+
+export function basenameLocalPath(localPath: string): string {
+  const parts = localPath.replace(/[/\\]+$/, '').split(/[/\\]/);
+  return parts[parts.length - 1] ?? '';
+}
+
+export function joinLocalPath(dir: string, name: string): string {
+  const sep = dir.includes('\\') ? '\\' : '/';
+  const cleanDir = dir.replace(/[/\\]+$/, '');
+  return `${cleanDir}${sep}${name}`;
+}
+
+export function parseOctalMode(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^[0-7]{3,4}$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 8);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 0o7777 ? parsed : null;
+}
+
+export function formatEntryOctalMode(modeStr: string, isDir: boolean): string {
+  if (/^[0-7]{3,4}$/.test(modeStr.trim())) return modeStr.trim();
+  const perms = modeStr.trim().slice(-9);
+  if (perms.length === 9 && /^[rwxstST-]+$/.test(perms)) {
+    const triad = (s: string) =>
+      (s[0] === 'r' ? 4 : 0) + (s[1] === 'w' ? 2 : 0) + (s[2] === 'x' || s[2] === 's' || s[2] === 't' ? 1 : 0);
+    return `0${triad(perms.slice(0, 3))}${triad(perms.slice(3, 6))}${triad(perms.slice(6, 9))}`;
+  }
+  return isDir ? '0755' : '0644';
+}
+
 export function createSftpState(deps: SftpControllerDeps) {
   let hostId = $state('');
   let dir = $state('.');
   let entries = $state.raw<SFTPEntry[]>([]);
   let loading = $state(false);
+  let busy = $state(false);
   let error = $state('');
   let file = $state('');
   let content = $state('');
-  let savedContent = $state('');
   let editModalOpen = $state(false);
   let editMtime = $state(0);
   let seq = 0;
@@ -32,7 +78,7 @@ export function createSftpState(deps: SftpControllerDeps) {
       error = '';
       file = '';
       content = '';
-      savedContent = '';
+      editModalOpen = false;
     }
     if (isSftpOpen && curId && curId !== lastSyncedHostId) {
       lastSyncedHostId = curId;
@@ -57,7 +103,7 @@ export function createSftpState(deps: SftpControllerDeps) {
       if (hostId !== targetHostId) {
         file = '';
         content = '';
-        savedContent = '';
+        editModalOpen = false;
       }
       hostId = targetHostId;
       entries = [...list].sort((a, b) => {
@@ -100,7 +146,6 @@ export function createSftpState(deps: SftpControllerDeps) {
       hostId = targetHostId;
       file = entry.path;
       content = txt.content;
-      savedContent = txt.content;
       editMtime = txt.modTimeUnix;
       editModalOpen = true;
     } catch (err) {
@@ -111,44 +156,200 @@ export function createSftpState(deps: SftpControllerDeps) {
     }
   }
 
-  function saveFile() {
-    const activeHost = deps.getActiveHost();
-    if (!activeHost || !file || !hostId || activeHost.id !== hostId) return;
-    const host = activeHost;
-    const targetPath = file;
-    const targetContent = content;
-    const performWrite = async () => {
-      if (hostId !== host.id) return;
+  function runWithProdGuard(
+    host: SSHHost,
+    opts: { title: string; message: string; detail: string; confirmLabel: string; alwaysConfirm?: boolean },
+    fn: () => Promise<void>,
+  ) {
+    const execute = async () => {
+      busy = true;
+      error = '';
       try {
-        await sshApi.sftpWriteFile(host.id, targetPath, targetContent);
-        if (hostId === host.id && file === targetPath) {
-          savedContent = targetContent;
-        }
-        deps.onLog('sftp', 'ok', `Saved ${targetPath} on ${host.label}`);
+        await fn();
       } catch (err) {
-        deps.onLog('sftp', 'err', String(err));
+        const msg = String(err);
+        error = msg;
+        deps.onHostKeyChanged(msg);
+        deps.onLog('sftp', 'err', msg);
+      } finally {
+        busy = false;
       }
     };
-    if (host.env === 'production') {
+    if (opts.alwaysConfirm || host.env === 'production') {
       deps.onConfirm({
-        title: `Overwrite file on production (${host.label})?`,
-        message: 'This host is tagged production. Confirm before saving changes over SFTP.',
-        detail: targetPath,
-        confirmLabel: 'Save file',
+        title: opts.title,
+        message: host.env === 'production' ? `${opts.message} This host is tagged production.` : opts.message,
+        detail: opts.detail,
+        confirmLabel: opts.confirmLabel,
         danger: true,
-        run: performWrite,
+        run: execute,
       });
       return;
     }
-    void performWrite();
+    void execute();
+  }
+
+  async function uploadFile() {
+    const host = deps.getActiveHost();
+    if (!host || busy) return;
+    let localPath: string;
+    try {
+      localPath = await coreApi.pickFile(`Upload file to ${host.label}`);
+    } catch (err) {
+      deps.onLog('sftp', 'err', String(err));
+      return;
+    }
+    if (!localPath.trim()) return;
+    const base = basenameLocalPath(localPath);
+    if (!base) return;
+    const remotePath = joinRemotePath(dir, base);
+    runWithProdGuard(
+      host,
+      {
+        title: `Upload to production (${host.label})?`,
+        message: 'Confirm uploading a local file over SFTP.',
+        detail: `${localPath} → ${remotePath}`,
+        confirmLabel: 'Upload file',
+      },
+      async () => {
+        await sshApi.sftpUploadFile(host.id, localPath, remotePath);
+        deps.onLog('sftp', 'ok', `Uploaded ${base} to ${remotePath} on ${host.label}`);
+        await load();
+      },
+    );
+  }
+
+  async function downloadEntry(entry: SFTPEntry) {
+    const host = deps.getActiveHost();
+    if (!host || entry.isDir || busy) return;
+    let destDir: string;
+    try {
+      destDir = await coreApi.pickDirectory(`Download "${entry.name}" to folder`);
+    } catch (err) {
+      deps.onLog('sftp', 'err', String(err));
+      return;
+    }
+    if (!destDir.trim()) return;
+    const localPath = joinLocalPath(destDir, entry.name);
+    busy = true;
+    error = '';
+    try {
+      await sshApi.sftpDownloadFile(host.id, entry.path, localPath);
+      deps.onLog('sftp', 'ok', `Downloaded ${entry.path} to ${localPath}`);
+    } catch (err) {
+      const msg = String(err);
+      error = msg;
+      deps.onLog('sftp', 'err', msg);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function mkdir(name: string): string | null {
+    const host = deps.getActiveHost();
+    if (!host) return 'No active host selected.';
+    const clean = name.trim();
+    if (!clean || clean === '.' || clean === '..' || /[/\\]/.test(clean)) {
+      return 'Enter a valid folder name without slashes.';
+    }
+    const target = joinRemotePath(dir, clean);
+    runWithProdGuard(
+      host,
+      {
+        title: `Create folder on production (${host.label})?`,
+        message: 'Confirm creating a remote directory over SFTP.',
+        detail: target,
+        confirmLabel: 'Create folder',
+      },
+      async () => {
+        await sshApi.sftpMkdir(host.id, target);
+        deps.onLog('sftp', 'ok', `Created directory ${target} on ${host.label}`);
+        await load();
+      },
+    );
+    return null;
+  }
+
+  function renameEntry(entry: SFTPEntry, nextName: string): string | null {
+    const host = deps.getActiveHost();
+    if (!host) return 'No active host selected.';
+    const clean = nextName.trim();
+    if (!clean || clean === '.' || clean === '..' || /[/\\]/.test(clean)) {
+      return 'Enter a valid name without slashes.';
+    }
+    if (clean === entry.name) return null;
+    const target = joinRemotePath(parentRemoteDir(entry.path), clean);
+    runWithProdGuard(
+      host,
+      {
+        title: `Rename on production (${host.label})?`,
+        message: 'Confirm renaming this remote path over SFTP.',
+        detail: `${entry.path} → ${target}`,
+        confirmLabel: 'Rename',
+      },
+      async () => {
+        await sshApi.sftpRename(host.id, entry.path, target);
+        deps.onLog('sftp', 'ok', `Renamed ${entry.path} to ${target} on ${host.label}`);
+        await load();
+      },
+    );
+    return null;
+  }
+
+  function chmodEntry(entry: SFTPEntry, modeOctal: string): string | null {
+    const host = deps.getActiveHost();
+    if (!host) return 'No active host selected.';
+    const parsed = parseOctalMode(modeOctal);
+    if (parsed === null) {
+      return 'Enter a 3- or 4-digit octal permission (e.g. 0644 or 0755).';
+    }
+    const formatted = parsed.toString(8).padStart(4, '0');
+    runWithProdGuard(
+      host,
+      {
+        title: `Change permissions on production (${host.label})?`,
+        message: `Confirm chmod ${formatted} over SFTP.`,
+        detail: entry.path,
+        confirmLabel: 'Apply chmod',
+      },
+      async () => {
+        await sshApi.sftpChmod(host.id, entry.path, parsed);
+        deps.onLog('sftp', 'ok', `Changed mode of ${entry.path} to ${formatted} on ${host.label}`);
+        await load();
+      },
+    );
+    return null;
+  }
+
+  function deleteEntry(entry: SFTPEntry) {
+    const host = deps.getActiveHost();
+    if (!host) return;
+    runWithProdGuard(
+      host,
+      {
+        title: `Delete ${entry.isDir ? 'folder' : 'file'} on ${host.label}?`,
+        message: entry.isDir
+          ? 'Permanently delete this remote directory (must be empty) over SFTP.'
+          : 'Permanently delete this remote file over SFTP.',
+        detail: entry.path,
+        confirmLabel: 'Delete',
+        alwaysConfirm: true,
+      },
+      async () => {
+        await sshApi.sftpDelete(host.id, entry.path, entry.isDir);
+        if (file === entry.path) {
+          file = '';
+          content = '';
+          editModalOpen = false;
+        }
+        deps.onLog('sftp', 'ok', `Deleted ${entry.path} on ${host.label}`);
+        await load();
+      },
+    );
   }
 
   function markSynced(id: string) {
     lastSyncedHostId = id;
-  }
-
-  function markContentSaved(nextContent: string) {
-    savedContent = nextContent;
   }
 
   return {
@@ -167,6 +368,9 @@ export function createSftpState(deps: SftpControllerDeps) {
     get loading() {
       return loading;
     },
+    get busy() {
+      return busy;
+    },
     get error() {
       return error;
     },
@@ -178,9 +382,6 @@ export function createSftpState(deps: SftpControllerDeps) {
     },
     set content(v: string) {
       content = v;
-    },
-    get savedContent() {
-      return savedContent;
     },
     get editModalOpen() {
       return editModalOpen;
@@ -196,10 +397,14 @@ export function createSftpState(deps: SftpControllerDeps) {
     },
     resetForHostChange,
     markSynced,
-    markContentSaved,
     load,
     up,
     openEntry,
-    saveFile,
+    uploadFile,
+    downloadEntry,
+    mkdir,
+    renameEntry,
+    chmodEntry,
+    deleteEntry,
   };
 }

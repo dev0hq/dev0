@@ -6,6 +6,7 @@ import type { DiffFile, GitAccount, PullRequest, PullRequestThread, Site } from 
 import {
   diffCounts,
   diffKey,
+  filterAndSortPRs,
   isScopeDeniedMessage,
   normalizeRepoSlug,
   parseAccountFetchErrors,
@@ -17,6 +18,7 @@ import {
   type ReviewScope,
   type ReviewSortBy,
   type ScopeErrorState,
+  type WorktreeCleanupTarget,
 } from './reviewsHelpers';
 
 export interface ReviewsControllerOptions {
@@ -61,7 +63,10 @@ export class ReviewsController {
   scopeErr = $state<ScopeErrorState | null>(null);
   removeTarget = $state<GitAccount | null>(null);
   dirtyCheckoutTarget = $state<DirtyCheckoutTarget | null>(null);
+  worktreeCleanupTarget = $state<WorktreeCleanupTarget | null>(null);
+  worktreeCleanupBusy = $state(false);
   checkingOutId = $state('');
+  private createdWorktrees = new Map<string, WorktreeCleanupTarget>();
 
   capabilities = $state.raw<ReviewCapabilities | null>(null);
   actionBusy = $state('');
@@ -93,7 +98,8 @@ export class ReviewsController {
       this.requestChangesDialogOpen ||
       this.commentDialogOpen ||
       this.mergeDialogOpen ||
-      this.ciLogsDialogOpen,
+      this.ciLogsDialogOpen ||
+      this.worktreeCleanupTarget !== null,
   );
 
   siteByRemoteSlug = $derived.by(() => {
@@ -115,30 +121,15 @@ export class ReviewsController {
     return map;
   });
 
-  filteredPRs = $derived.by(() => {
-    const q = this.searchQuery.trim().toLowerCase();
-    const list = this.prs.filter((pr) => {
-      if (this.hideDrafts && pr.draft) return false;
-      if (this.filterAccountId && pr.accountId !== this.filterAccountId) return false;
-      if (this.filterCI !== 'all') {
-        const st = pr.ciStatus.toLowerCase();
-        if (this.filterCI === 'failed' && st !== 'failed' && st !== 'failure' && st !== 'error') return false;
-        if (this.filterCI === 'pending' && st !== 'pending' && st !== 'running' && st !== 'queued') return false;
-        if (this.filterCI === 'success' && st !== 'success' && st !== 'passed') return false;
-      }
-      if (!q) return true;
-      return (
-        pr.title.toLowerCase().includes(q) ||
-        pr.repo.toLowerCase().includes(q) ||
-        pr.author.toLowerCase().includes(q) ||
-        pr.headBranch.toLowerCase().includes(q) ||
-        String(pr.number).includes(q)
-      );
-    });
-    return this.sortBy === 'title'
-      ? [...list].sort((a, b) => a.title.localeCompare(b.title))
-      : [...list].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  });
+  filteredPRs = $derived(
+    filterAndSortPRs(this.prs, {
+      searchQuery: this.searchQuery,
+      filterAccountId: this.filterAccountId,
+      filterCI: this.filterCI,
+      hideDrafts: this.hideDrafts,
+      sortBy: this.sortBy,
+    }),
+  );
 
   indexedFilteredDiffs = $derived.by<IndexedDiffItem[]>(() => {
     const q = this.diffFilter.trim().toLowerCase();
@@ -430,6 +421,7 @@ export class ReviewsController {
         try {
           await reviewsApi.mergePR(pr.accountId, pr.repo, pr.number, method);
           this.closeDiff();
+          void this.promptPostMergeWorktreeCleanup(pr);
           return `Merged ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number} (${method}).`;
         } finally {
           this.mergeDialogOpen = false;
@@ -437,6 +429,52 @@ export class ReviewsController {
       },
       true,
     );
+  };
+
+  private promptPostMergeWorktreeCleanup = async (pr: PullRequest) => {
+    const tracked = this.createdWorktrees.get(pr.id);
+    if (tracked) {
+      this.worktreeCleanupTarget = tracked;
+      return;
+    }
+    const match = this.matchedSiteByPR.get(pr.id) ?? null;
+    if (!match || !pr.headBranch) return;
+    try {
+      const wts = await reviewsApi.listReviewWorktrees(match.path);
+      const linked = wts.find((w) => !w.isMain && w.branch === pr.headBranch);
+      if (linked) {
+        this.worktreeCleanupTarget = {
+          repoDir: match.path,
+          siteDomain: match.domain,
+          branch: pr.headBranch,
+          worktreePath: linked.path,
+        };
+      }
+    } catch {
+      // Best-effort post-merge check.
+    }
+  };
+
+  confirmWorktreeCleanup = async (force = false) => {
+    const tgt = this.worktreeCleanupTarget;
+    if (!tgt || this.worktreeCleanupBusy) return;
+    this.worktreeCleanupBusy = true;
+    this.errMsg = '';
+    try {
+      await reviewsApi.removeReviewWorktree(tgt.repoDir, tgt.worktreePath, force);
+      for (const [k, v] of this.createdWorktrees.entries()) {
+        if (v.worktreePath === tgt.worktreePath) this.createdWorktrees.delete(k);
+      }
+      this.worktreeCleanupTarget = null;
+      this.okMsg = `Removed review worktree for ${tgt.branch}.`;
+      this.opts.onLog('reviews', 'ok', `removed review worktree ${tgt.worktreePath}`);
+      this.opts.onSitesChanged?.();
+    } catch (err) {
+      this.errMsg = `Failed to remove worktree: ${String(err)}`;
+      this.opts.onLog('reviews', 'err', this.errMsg);
+    } finally {
+      this.worktreeCleanupBusy = false;
+    }
   };
 
   openCILogs = async (pr: PullRequest) => {
@@ -491,6 +529,38 @@ export class ReviewsController {
     } finally {
       this.checkingOutId = '';
     }
+  };
+
+  performWorktreeCheckout = async (pr: PullRequest, match: Site) => {
+    this.checkingOutId = pr.id;
+    this.errMsg = '';
+    try {
+      const wtPath = await reviewsApi.checkoutBranchWorktree(match.path, pr.headBranch);
+      this.createdWorktrees.set(pr.id, {
+        repoDir: match.path,
+        siteDomain: match.domain,
+        branch: pr.headBranch,
+        worktreePath: wtPath,
+      });
+      this.okMsg = `Checked out ${pr.headBranch} in new worktree: ${wtPath}`;
+      this.opts.onLog('reviews', 'ok', this.okMsg);
+      this.opts.onSitesChanged?.();
+    } catch (err) {
+      this.errMsg = `Worktree checkout failed for ${match.domain}: ${String(err)}`;
+      this.opts.onLog('reviews', 'err', this.errMsg);
+    } finally {
+      this.checkingOutId = '';
+    }
+  };
+
+  requestWorktreeCheckout = (pr: PullRequest) => {
+    const match = this.matchedSiteByPR.get(pr.id) ?? null;
+    if (!match) {
+      this.errMsg = `No local site matched remote ${pr.repo}.`;
+      this.opts.onLog('reviews', 'warn', this.errMsg);
+      return;
+    }
+    void this.performWorktreeCheckout(pr, match);
   };
 
   requestCheckout = (pr: PullRequest) => {

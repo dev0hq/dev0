@@ -52,6 +52,8 @@ export {
     PluginInfo,
     PullRequestBatch,
     QueryBookmark,
+    RegistryBookmark,
+    RemoteLogStreamInfo,
     RemoteLogsResult,
     RemoteServiceActionResult,
     RemoteStatusReport,

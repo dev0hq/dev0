@@ -48,6 +48,7 @@ type MCPPendingWrite struct {
 type MCPHubStatus struct {
 	Running      bool   `json:"running"`
 	URL          string `json:"url"`
+	Port         int    `json:"port,omitempty"`
 	Mode         string `json:"mode"`
 	TokenPreview string `json:"tokenPreview"`
 	AuditCount   int    `json:"auditCount"`
@@ -66,11 +67,13 @@ type mcpHubState struct {
 	server       *http.Server
 	listener     net.Listener
 	url          string
+	port         int
 	mode         string
 	token        string // held strictly in memory; never written to disk or logs
 	lastErr      string
 	stopCh       chan struct{}
 	writeTimeout time.Duration
+	bus          *EventBus
 	audit        []MCPAuditEntry
 	pending      map[string]*pendingMCPWriteItem
 	pendingOrder []string
@@ -93,10 +96,42 @@ func (a *App) mcpHub() *mcpHubState {
 	}
 	st := &mcpHubState{
 		writeTimeout: defaultMCPWriteTimeout,
+		bus:          NewEventBus(),
 		pending:      make(map[string]*pendingMCPWriteItem),
 	}
 	mcpHubRegistry[a] = st
 	return st
+}
+
+// MCPBus returns the EventBus used to publish mcp:write-pending and mcp:hub-updated events.
+func (a *App) MCPBus() *EventBus {
+	if a == nil {
+		return nil
+	}
+	if a.host != nil {
+		a.host.mu.RLock()
+		hostBus := a.host.deps.Bus
+		a.host.mu.RUnlock()
+		if hostBus != nil {
+			return hostBus
+		}
+	}
+	h := a.mcpHub()
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	if h.bus == nil {
+		h.bus = NewEventBus()
+	}
+	bus := h.bus
+	h.mu.Unlock()
+	return bus
+}
+
+func (a *App) emitMCPHubUpdated(st MCPHubStatus) {
+	Publish(a.MCPBus(), "mcp:hub-updated", st)
+	a.emitEvent("mcp:hub-updated", st)
 }
 
 func (a *App) existingMCPHub() *mcpHubState {
@@ -197,6 +232,7 @@ func (h *mcpHubState) statusLocked() MCPHubStatus {
 	return MCPHubStatus{
 		Running:      h.running,
 		URL:          h.url,
+		Port:         h.port,
 		Mode:         h.mode,
 		TokenPreview: maskMCPToken(h.token),
 		AuditCount:   len(h.audit),
@@ -257,7 +293,13 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 	h.pending[id] = item
 	h.pendingOrder = append(h.pendingOrder, id)
 	h.recordAuditLocked(item.entry.Tool, mode, "pending", "awaiting user approval")
+	stAfterQueue := h.statusLocked()
 	h.mu.Unlock()
+
+	Publish(a.MCPBus(), "mcp:write-pending", item.entry)
+	a.emitEvent("mcp:write-pending", item.entry)
+	a.emitMCPHubUpdated(stAfterQueue)
+	a.Notify("mcp", "MCP write approval required", fmt.Sprintf("Tool %s requested write access (60s timeout)", item.entry.Tool))
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -268,10 +310,17 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 			return approved
 		case <-timer.C:
 			h.mu.Lock()
+			var stTimeout MCPHubStatus
+			removedAny := false
 			if _, removed := h.removePendingLocked(id); removed {
+				removedAny = true
 				h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
+				stTimeout = h.statusLocked()
 			}
 			h.mu.Unlock()
+			if removedAny {
+				a.emitMCPHubUpdated(stTimeout)
+			}
 			return false
 		}
 	}
@@ -288,10 +337,17 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 		return false
 	case <-timer.C:
 		h.mu.Lock()
+		var stTimeout MCPHubStatus
+		removedAny := false
 		if _, removed := h.removePendingLocked(id); removed {
+			removedAny = true
 			h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
+			stTimeout = h.statusLocked()
 		}
 		h.mu.Unlock()
+		if removedAny {
+			a.emitMCPHubUpdated(stTimeout)
+		}
 		return false
 	}
 }
@@ -300,11 +356,20 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 // 127.0.0.1:0 port with a freshly generated in-memory Bearer token. The full token is returned
 // once for UI memory copy and is never written to disk or logs.
 func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) {
+	return a.StartMCPLoopbackServerOnPort(mode, 0)
+}
+
+// StartMCPLoopbackServerOnPort starts the opt-in loopback Streamable HTTP MCP hub strictly bound
+// to 127.0.0.1:<port> (port=0 picks an ephemeral OS port) with a freshly generated in-memory Bearer token.
+func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus, string, error) {
 	if a == nil {
 		return MCPHubStatus{}, "", errors.New("app unavailable")
 	}
 	if !a.IsMCPEnabled() {
 		return a.GetMCPHubStatus(), "", errors.New("local MCP bridge is disabled in settings")
+	}
+	if port < 0 || port > 65535 {
+		return a.GetMCPHubStatus(), "", fmt.Errorf("invalid loopback MCP port %d (use 0 for ephemeral or 1-65535)", port)
 	}
 	normalizedMode, err := normalizeMCPHubMode(mode)
 	if err != nil {
@@ -324,9 +389,17 @@ func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) 
 	if err != nil {
 		return a.GetMCPHubStatus(), "", err
 	}
-	ln, err := net.Listen("tcp", mcpHubListenAddr)
+	listenAddr := mcpHubListenAddr
+	if port > 0 {
+		listenAddr = fmt.Sprintf("127.0.0.1:%d", port)
+	}
+	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		return a.GetMCPHubStatus(), "", fmt.Errorf("bind loopback mcp server: %w", err)
+		return a.GetMCPHubStatus(), "", fmt.Errorf("bind loopback mcp server on %s: %w", listenAddr, err)
+	}
+	boundPort := port
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		boundPort = tcpAddr.Port
 	}
 	url := "http://" + ln.Addr().String() + "/mcp"
 
@@ -359,6 +432,7 @@ func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) 
 	h.server = srv
 	h.listener = ln
 	h.url = url
+	h.port = boundPort
 	h.mode = normalizedMode
 	h.token = token
 	h.lastErr = ""
@@ -367,6 +441,7 @@ func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) 
 	status := h.statusLocked()
 	h.mu.Unlock()
 
+	a.emitMCPHubUpdated(status)
 	if a.logBuf != nil {
 		a.log("mcp", "info", fmt.Sprintf("started loopback MCP hub at %s (%s)", url, normalizedMode))
 	}
@@ -376,11 +451,15 @@ func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) 
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			redacted := store.Redact(serveErr.Error())
 			h.mu.Lock()
+			var stErr MCPHubStatus
+			changed := false
 			if h.server == srv {
+				changed = true
 				h.running = false
 				h.server = nil
 				h.listener = nil
 				h.url = ""
+				h.port = 0
 				h.token = ""
 				h.lastErr = redacted
 				if h.stopCh != nil {
@@ -388,8 +467,12 @@ func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) 
 					h.stopCh = nil
 				}
 				h.recordAuditLocked("mcp_hub", h.mode, "error", redacted)
+				stErr = h.statusLocked()
 			}
 			h.mu.Unlock()
+			if changed {
+				a.emitMCPHubUpdated(stErr)
+			}
 			if a.logBuf != nil {
 				a.log("mcp", "err", "loopback MCP hub exited: "+redacted)
 			}
@@ -416,6 +499,7 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.server = nil
 	h.listener = nil
 	h.url = ""
+	h.port = 0
 	h.mode = ""
 	h.token = ""
 	h.stopCh = nil
@@ -434,7 +518,12 @@ func (a *App) StopMCPLoopbackServer() error {
 	if wasRunning {
 		h.recordAuditLocked("mcp_hub", mode, "stopped", "loopback MCP hub stopped")
 	}
+	stAfterStop := h.statusLocked()
 	h.mu.Unlock()
+
+	if wasRunning {
+		a.emitMCPHubUpdated(stAfterStop)
+	}
 
 	if srv == nil {
 		return nil
@@ -523,18 +612,25 @@ func (a *App) ResolveMCPWrite(id string, approve bool) error {
 		summary = "approved by user"
 	}
 	h.recordAuditLocked(item.entry.Tool, h.mode, status, summary)
+	stAfterResolve := h.statusLocked()
 	h.mu.Unlock()
 
 	select {
 	case item.decision <- approve:
 	default:
 	}
+	a.emitMCPHubUpdated(stAfterResolve)
 	return nil
 }
 
 // StartMCPLoopbackServer starts the opt-in loopback MCP HTTP hub (exposed on ShellAPI).
 func (s *ShellAPI) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) {
 	return s.a.StartMCPLoopbackServer(mode)
+}
+
+// StartMCPLoopbackServerOnPort starts the opt-in loopback MCP HTTP hub on 127.0.0.1:<port> (exposed on ShellAPI).
+func (s *ShellAPI) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus, string, error) {
+	return s.a.StartMCPLoopbackServerOnPort(mode, port)
 }
 
 // StopMCPLoopbackServer stops the opt-in loopback MCP HTTP hub (exposed on ShellAPI).

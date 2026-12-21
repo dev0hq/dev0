@@ -12,6 +12,8 @@
     onStop,
     onOpenPanel,
     onOpenDbQuery,
+    onToggleAutoStart,
+    onUninstall,
   }: {
     plugin: PluginInfo;
     busy: boolean;
@@ -22,6 +24,8 @@
     onStop: () => void;
     onOpenPanel: () => void;
     onOpenDbQuery?: () => void;
+    onToggleAutoStart?: (enabled: boolean) => void;
+    onUninstall?: () => void;
   } = $props();
 
   function shortHash(sha?: string): string {
@@ -92,8 +96,31 @@
       {:else}
         <UiButton size="sm" icon="play" disabled={busy || !canStart} onclick={onStart}>Start</UiButton>
       {/if}
+      {#if onUninstall}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="trash"
+          ariaLabel="Uninstall {p.manifest.name}"
+          title="Uninstall plugin"
+          disabled={busy}
+          onclick={onUninstall}
+        />
+      {/if}
     </div>
   </div>
+
+  {#if p.approved && onToggleAutoStart}
+    <label class="pl-autostart">
+      <input
+        type="checkbox"
+        checked={Boolean(p.autoStart)}
+        disabled={busy || !p.digestOk || hasCapDrift || hasShaDrift}
+        onchange={(e) => onToggleAutoStart((e.currentTarget as HTMLInputElement).checked)}
+      />
+      <span>Auto-start on launch (SHA-256 verified before every start)</span>
+    </label>
+  {/if}
 
   {#if p.manifest.description}
     <p class="pl-desc">{p.manifest.description}</p>
@@ -157,6 +184,18 @@
     margin: 0;
     font-size: 0.8571rem;
     color: var(--text-2);
+  }
+  .pl-autostart {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.7857rem;
+    color: var(--text-2);
+    cursor: pointer;
+    width: fit-content;
+  }
+  .pl-autostart input[type='checkbox'] {
+    accent-color: var(--accent);
   }
   .pl-meta {
     display: flex;

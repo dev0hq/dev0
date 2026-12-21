@@ -2,9 +2,7 @@
   import { onMount } from 'svelte';
   import { coreApi } from '../../lib/coreApi';
   import type { Config } from '../../lib/types';
-  import SettingsRemotesSection from './SettingsRemotesSection.svelte';
   import SettingsSafetyTab from './SettingsSafetyTab.svelte';
-  import { DEFAULT_REMOTES_CONFIG } from './settingsHelpers';
   import { exportEncryptedBundle, importEncryptedBundle, pruneBackupsAndInvalidate } from './settingsActions';
 
   interface ConfirmSpec {
@@ -20,11 +18,9 @@
     draft: Config;
     retentionDraft: string;
     retentionError: string;
-    remotesTimeoutDraft: string;
-    remotesTimeoutError: string;
     onDraftChange: (next: Config) => void;
     onRetentionDraftChange: (val: string) => void;
-    onRemotesTimeoutInput: (val: string) => void;
+    onExportPlainProfile: () => void;
     onReplaceConfig: (next: Config) => Promise<void>;
     onConfirm: (spec: ConfirmSpec) => void;
     onLog: (source: string, level: string, message: string) => void;
@@ -34,11 +30,9 @@
     draft,
     retentionDraft,
     retentionError,
-    remotesTimeoutDraft,
-    remotesTimeoutError,
     onDraftChange,
     onRetentionDraftChange,
-    onRemotesTimeoutInput,
+    onExportPlainProfile,
     onReplaceConfig,
     onConfirm,
     onLog,
@@ -156,6 +150,7 @@
     })}
   onCryptoPassChange={(v) => (cryptoPass = v)}
   onCryptoBlobChange={(v) => (cryptoBlob = v)}
+  {onExportPlainProfile}
   onExportEncrypted={requestExportEncrypted}
   onConfirmImport={requestImportEncrypted}
   onReloadKnownHosts={loadKnownHosts}
@@ -175,15 +170,4 @@
       },
     })}
   {onLog}
-/>
-<SettingsRemotesSection
-  {draft}
-  {remotesTimeoutDraft}
-  {remotesTimeoutError}
-  {onRemotesTimeoutInput}
-  onAllowAutoTunnelChange={(enabled) =>
-    onDraftChange({
-      ...draft,
-      remotes: { ...DEFAULT_REMOTES_CONFIG, ...(draft.remotes ?? {}), allowAutoTunnel: enabled },
-    })}
 />

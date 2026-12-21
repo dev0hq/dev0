@@ -15,6 +15,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as githost$0 from "../githost/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as gitlocal$0 from "../gitlocal/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as store$0 from "../store/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -33,6 +36,14 @@ export function ApprovePR(accountID: string, repo: string, $number: number, body
  */
 export function CheckoutBranch(projectDir: string, branch: string): $CancellablePromise<string> {
     return $Call.ByID(1631311129, projectDir, branch);
+}
+
+/**
+ * CheckoutBranchWorktree creates a disposable sibling Git worktree on branch inside the matching
+ * wwwRoot so dirty main repositories remain untouched during PR review.
+ */
+export function CheckoutBranchWorktree(projectDir: string, branch: string): $CancellablePromise<string> {
+    return $Call.ByID(2505610564, projectDir, branch);
 }
 
 export function DeleteGitAccount(id: string): $CancellablePromise<void> {
@@ -89,6 +100,15 @@ export function ListPullRequestsDetailed(scope: string, page: number): $Cancella
 }
 
 /**
+ * ListReviewWorktrees returns linked Git worktrees registered under projectDir.
+ */
+export function ListReviewWorktrees(projectDir: string): $CancellablePromise<gitlocal$0.WorktreeInfo[]> {
+    return $Call.ByID(1971917201, projectDir).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
+/**
  * MergePR merges a pull/merge request with method ("", "merge", "squash", "rebase")
  * and evicts the account's ETag cache.
  */
@@ -112,8 +132,15 @@ export function PostPRComment(accountID: string, repo: string, $number: number, 
 
 export function RegisteredGitProviders(): $CancellablePromise<string[]> {
     return $Call.ByID(4148255775).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
+}
+
+/**
+ * RemoveReviewWorktree safely removes a linked review worktree (refusing the main worktree).
+ */
+export function RemoveReviewWorktree(projectDir: string, worktreePath: string, force: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1807280524, projectDir, worktreePath, force);
 }
 
 /**
@@ -135,7 +162,7 @@ export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $Cancella
  */
 export function TestGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<$models.GitAccountTestResult> {
     return $Call.ByID(1053309846, acct, pat).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -149,5 +176,7 @@ const $$createType5 = $Create.Array($$createType4);
 const $$createType6 = githost$0.PullRequest.createFrom;
 const $$createType7 = $Create.Array($$createType6);
 const $$createType8 = $models.PullRequestBatch.createFrom;
-const $$createType9 = $Create.Array($Create.Any);
-const $$createType10 = $models.GitAccountTestResult.createFrom;
+const $$createType9 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = $Create.Array($Create.Any);
+const $$createType12 = $models.GitAccountTestResult.createFrom;

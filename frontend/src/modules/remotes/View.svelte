@@ -10,6 +10,7 @@
   import RemoteFormModal from './RemoteFormModal.svelte';
   import RemoteLogsDrawer from './RemoteLogsDrawer.svelte';
   import RemoteSidebar from './RemoteSidebar.svelte';
+  import type { RemoteLogBatchEvent, RemoteLogEndedEvent } from './api';
   import { RemotesController } from './remotesController.svelte';
 
   let { ctx }: { ctx: ShellContext } = $props();
@@ -19,6 +20,8 @@
   });
 
   let offTunnels: (() => void) | null = null;
+  let offLogBatch: (() => void) | null = null;
+  let offLogEnded: (() => void) | null = null;
   onMount(() => {
     void ctrl.refresh();
     if (coreApi.isDesktop()) {
@@ -27,11 +30,26 @@
           ctrl.applyLiveTunnels(ev.data as SSHTunnelStatus[]);
         }
       });
+      offLogBatch = Events.On('remotes:log-batch', (ev) => {
+        if (ev.data && typeof ev.data === 'object') {
+          ctrl.applyLogBatch(ev.data as RemoteLogBatchEvent);
+        }
+      });
+      offLogEnded = Events.On('remotes:log-ended', (ev) => {
+        if (ev.data && typeof ev.data === 'object') {
+          ctrl.applyLogEnded(ev.data as RemoteLogEndedEvent);
+        }
+      });
     }
   });
   onDestroy(() => {
     offTunnels?.();
     offTunnels = null;
+    offLogBatch?.();
+    offLogBatch = null;
+    offLogEnded?.();
+    offLogEnded = null;
+    void ctrl.stopLiveLogs();
   });
 </script>
 
@@ -161,6 +179,8 @@
   service={ctrl.logsService}
   lines={ctrl.logsLines}
   loading={ctrl.logsLoading}
+  streaming={ctrl.logsStreaming}
+  streamBusy={ctrl.logsStreamBusy}
   error={ctrl.logsErr}
   result={ctrl.logsResult}
   onLinesChange={(n) => {
@@ -169,7 +189,8 @@
   }}
   onRefresh={() =>
     ctrl.selected && ctrl.logsService && void ctrl.fetchLogs(ctrl.selected, ctrl.logsService, ctrl.logsLines)}
-  onClose={() => (ctrl.logsOpen = false)}
+  onToggleLive={() => ctrl.selected && ctrl.logsService && void ctrl.toggleLiveLogs(ctrl.selected, ctrl.logsService)}
+  onClose={ctrl.closeLogs}
   onLog={(lvl, msg) => ctx.pushLog('remotes', lvl, msg)}
 />
 

@@ -14,6 +14,7 @@ export {
     PluginState,
     PluginStatus,
     RegistryEntry,
+    RegistryEntryStatus,
     RegistryInstallResult,
     ScaffoldTemplate
 } from "./models.js";

@@ -5,15 +5,26 @@
   import PanelPreview from './PanelPreview.svelte';
   import PluginCard from './PluginCard.svelte';
   import PluginDbQueryDrawer from './PluginDbQueryDrawer.svelte';
+  import PluginsPackList from './PluginsPackList.svelte';
   import RegistryTab from './RegistryTab.svelte';
-  import { pluginsApi, type PluginInfo, type PluginPack, type PluginPanelSchema, type RegistryEntry } from './api';
+  import {
+    pluginsApi,
+    type PluginInfo,
+    type PluginPack,
+    type PluginPanelSchema,
+    type RegistryBookmark,
+    type RegistryEntry,
+    type RegistryEntryStatus,
+  } from './api';
 
   let { ctx }: { ctx: ShellContext } = $props();
 
   let activeTab = $state<'plugins' | 'packs' | 'registry'>('plugins');
   let plugins = $state.raw<PluginInfo[]>([]);
   let packs = $state.raw<PluginPack[]>([]);
-  let registryEntries = $state.raw<RegistryEntry[]>([]);
+  let registryEntries = $state.raw<RegistryEntryStatus[]>([]);
+  let bookmarks = $state.raw<RegistryBookmark[]>([]);
+  let officialPreset = $state<RegistryBookmark | null>(null);
   let registryUrl = $state('');
   let registryLoading = $state(false);
   let installingId = $state('');
@@ -23,6 +34,7 @@
   let loadErr = $state('');
   let approveTarget = $state<PluginInfo | null>(null);
   let revokeTarget = $state<PluginInfo | null>(null);
+  let uninstallTarget = $state<{ kind: 'plugin' | 'pack'; id: string; name: string } | null>(null);
   let panelPlugin = $state<PluginInfo | null>(null);
   let panelSchema = $state.raw<PluginPanelSchema | null>(null);
   let panelLoading = $state(false);
@@ -30,10 +42,16 @@
   let dbQueryPlugin = $state<PluginInfo | null>(null);
 
   const tabItems = $derived<UiTabItem[]>([
-    { id: 'plugins', label: 'Plugins', icon: 'code', count: plugins.length },
-    { id: 'packs', label: 'Packs', icon: 'layers', count: packs.length },
-    { id: 'registry', label: 'Registry', icon: 'globe', count: registryEntries.length },
+    { id: 'plugins', label: 'Plugins', count: plugins.length },
+    { id: 'packs', label: 'Packs', count: packs.length },
+    { id: 'registry', label: 'Registry', count: registryEntries.length },
   ]);
+
+  const approveAddedCaps = $derived.by(() => {
+    if (!approveTarget?.approved) return [] as string[];
+    const prev = new Set(approveTarget.approvedCapabilities ?? []);
+    return (approveTarget.manifest.capabilities ?? []).filter((c) => !prev.has(c));
+  });
 
   function clearPanelIf(id: string) {
     if (panelPlugin?.manifest.id === id) {
@@ -50,12 +68,19 @@
     errMsg = '';
     loadErr = '';
     try {
-      const [pluginsRes, packsRes] = await Promise.allSettled([pluginsApi.listPlugins(), pluginsApi.listPacks()]);
+      const [pluginsRes, packsRes, bmRes, presetRes] = await Promise.allSettled([
+        pluginsApi.listPlugins(),
+        pluginsApi.listPacks(),
+        pluginsApi.listRegistryBookmarks(),
+        pluginsApi.officialRegistryPreset(),
+      ]);
       const errs: string[] = [];
       if (pluginsRes.status === 'fulfilled') plugins = pluginsRes.value;
       else errs.push(`Plugins: ${String(pluginsRes.reason)}`);
       if (packsRes.status === 'fulfilled') packs = packsRes.value;
       else errs.push(`Packs: ${String(packsRes.reason)}`);
+      if (bmRes.status === 'fulfilled') bookmarks = bmRes.value;
+      if (presetRes.status === 'fulfilled') officialPreset = presetRes.value;
       if (errs.length > 0) {
         const msg = errs.join(' · ');
         errMsg = msg;
@@ -102,6 +127,18 @@
     );
   }
 
+  function confirmUninstall() {
+    const tgt = uninstallTarget;
+    uninstallTarget = null;
+    if (!tgt) return;
+    if (tgt.kind === 'plugin') {
+      clearPanelIf(tgt.id);
+      void runPluginOp(tgt.id, `Uninstalled plugin "${tgt.name}"`, () => pluginsApi.uninstallPlugin(tgt.id));
+    } else {
+      void runPluginOp(tgt.id, `Uninstalled pack "${tgt.name}"`, () => pluginsApi.uninstallPack(tgt.id));
+    }
+  }
+
   async function openPanel(p: PluginInfo) {
     panelPlugin = p;
     panelLoading = true;
@@ -132,12 +169,14 @@
     }
   }
 
-  async function loadRegistry() {
-    if (!registryUrl.trim()) return;
+  async function loadRegistry(overrideUrl?: string) {
+    const url = (overrideUrl ?? registryUrl).trim();
+    if (!url) return;
+    registryUrl = url;
     registryLoading = true;
     errMsg = '';
     try {
-      registryEntries = await pluginsApi.listPluginRegistry(registryUrl.trim());
+      registryEntries = await pluginsApi.checkRegistryUpdates(url);
     } catch (err) {
       errMsg = String(err);
       ctx.pushLog('plugins', 'err', errMsg);
@@ -146,13 +185,41 @@
     }
   }
 
-  async function installEntry(entry: RegistryEntry) {
+  async function saveBookmark(name: string, url: string) {
+    errMsg = '';
+    try {
+      await pluginsApi.saveRegistryBookmark(name, url);
+      bookmarks = await pluginsApi.listRegistryBookmarks();
+      ctx.pushLog('plugins', 'ok', `Saved registry bookmark "${name}"`);
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('plugins', 'err', errMsg);
+    }
+  }
+
+  async function deleteBookmark(id: string) {
+    errMsg = '';
+    try {
+      await pluginsApi.deleteRegistryBookmark(id);
+      bookmarks = await pluginsApi.listRegistryBookmarks();
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('plugins', 'err', errMsg);
+    }
+  }
+
+  async function installOrUpdateEntry(entry: RegistryEntry, isUpdate: boolean) {
     installingId = entry.id;
     errMsg = '';
     try {
-      const res = await pluginsApi.installFromRegistry(entry);
-      ctx.pushLog('plugins', 'ok', `Installed ${res.kind} "${res.id}" v${res.version} (unapproved)`);
+      const res = isUpdate ? await pluginsApi.updateFromRegistry(entry) : await pluginsApi.installFromRegistry(entry);
+      ctx.pushLog(
+        'plugins',
+        'ok',
+        `${isUpdate ? 'Updated' : 'Installed'} ${res.kind} "${res.id}" v${res.version} (approval required)`,
+      );
       await refresh();
+      if (registryUrl.trim()) await loadRegistry();
       activeTab = res.kind === 'pack' ? 'packs' : 'plugins';
     } catch (err) {
       errMsg = String(err);
@@ -170,6 +237,16 @@
     {#snippet meta()}
       <span class="muted">{plugins.length} plugins, {packs.length} packs</span>
     {/snippet}
+    {#snippet center()}
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="Plugins, packs, and registry tabs"
+        items={tabItems}
+        value={activeTab}
+        onValueChange={(v) => (activeTab = v as 'plugins' | 'packs' | 'registry')}
+      />
+    {/snippet}
     {#snippet actions()}
       <UiButton size="sm" icon="refresh" {loading} onclick={() => void refresh()}>Refresh</UiButton>
     {/snippet}
@@ -181,17 +258,6 @@
       <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
     </div>
   {/if}
-
-  <div class="pl-tabs-bar">
-    <UiTabs
-      variant="underline"
-      size="sm"
-      ariaLabel="Plugins, packs, and registry tabs"
-      items={tabItems}
-      value={activeTab}
-      onValueChange={(v) => (activeTab = v as 'plugins' | 'packs' | 'registry')}
-    />
-  </div>
 
   <div class="pl-body">
     {#if activeTab === 'plugins'}
@@ -219,25 +285,24 @@
       {/if}
 
       {#if plugins.length === 0 && !loading}
-        {#if loadErr}
-          <UiEmptyState
-            icon="alert-circle"
-            title="Could not load plugins"
-            description="Retry reading plugins.d after checking permissions or logs."
-            centered={true}
-          >
-            {#snippet action()}
+        <UiEmptyState
+          icon={loadErr ? 'alert-circle' : 'code'}
+          title={loadErr ? 'Could not load plugins' : 'No plugins discovered'}
+          description={loadErr
+            ? 'Retry reading plugins after checking permissions or logs.'
+            : 'Install extensions from the Registry tab or place approved binaries in your plugins directory.'}
+          centered={true}
+        >
+          {#snippet action()}
+            {#if loadErr}
               <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
-            {/snippet}
-          </UiEmptyState>
-        {:else}
-          <UiEmptyState
-            icon="code"
-            title="No plugins discovered"
-            description="Place out-of-process stdio JSON-RPC plugins in plugins.d/. Each plugin requires explicit SHA-256 and capability approval before starting."
-            centered={true}
-          />
-        {/if}
+            {:else}
+              <UiButton size="sm" variant="primary" icon="globe" onclick={() => (activeTab = 'registry')}>
+                Browse registry
+              </UiButton>
+            {/if}
+          {/snippet}
+        </UiEmptyState>
       {:else}
         {#each plugins as p (p.manifest.id)}
           <PluginCard
@@ -258,6 +323,13 @@
             }}
             onOpenPanel={() => void openPanel(p)}
             onOpenDbQuery={() => (dbQueryPlugin = p)}
+            onToggleAutoStart={(enabled) =>
+              void runPluginOp(
+                p.manifest.id,
+                `${enabled ? 'Enabled' : 'Disabled'} auto-start for "${p.manifest.name}"`,
+                () => pluginsApi.setPluginAutoStart(p.manifest.id, enabled),
+              )}
+            onUninstall={() => (uninstallTarget = { kind: 'plugin', id: p.manifest.id, name: p.manifest.name })}
           />
         {/each}
       {/if}
@@ -265,55 +337,27 @@
       <RegistryTab
         bind:indexUrl={registryUrl}
         entries={registryEntries}
+        {bookmarks}
+        {officialPreset}
         loading={registryLoading}
         {installingId}
         onLoad={() => void loadRegistry()}
-        onInstall={(entry) => void installEntry(entry)}
+        onSelectPreset={(url) => void loadRegistry(url)}
+        onSaveBookmark={(name, url) => void saveBookmark(name, url)}
+        onDeleteBookmark={(id) => void deleteBookmark(id)}
+        onInstall={(entry) => void installOrUpdateEntry(entry, false)}
+        onUpdate={(entry) => void installOrUpdateEntry(entry, true)}
       />
-    {:else if packs.length === 0 && !loading}
-      {#if loadErr}
-        <UiEmptyState
-          icon="alert-circle"
-          title="Could not load packs"
-          description="Retry reading packs.d after checking permissions or logs."
-          centered={true}
-        >
-          {#snippet action()}
-            <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
-          {/snippet}
-        </UiEmptyState>
-      {:else}
-        <UiEmptyState
-          icon="layers"
-          title="No declarative packs found"
-          description="Add declarative JSON extension packs under packs.d/ (zero executable code)."
-          centered={true}
-        />
-      {/if}
     {:else}
-      {#each packs as pack (pack.id)}
-        <article class="pl-card">
-          <div class="pl-card-head">
-            <div class="row-gap min-w-0">
-              <strong class="pl-name">{pack.name}</strong>
-              <span class="mono muted pl-id">{pack.id}{pack.version ? ` · v${pack.version}` : ''}</span>
-              <span class="pl-badge ok">Declarative</span>
-            </div>
-          </div>
-          {#if pack.description}
-            <p class="pl-desc">{pack.description}</p>
-          {/if}
-          <div class="pl-caps">
-            <span class="pl-badge mono">{pack.serviceManifests?.length ?? 0} services</span>
-            <span class="pl-badge mono">{pack.logParsers?.length ?? 0} log parsers</span>
-            <span class="pl-badge mono">{pack.httpTemplates?.length ?? 0} HTTP templates</span>
-            <span class="pl-badge mono">{pack.scaffolds?.length ?? 0} scaffolds</span>
-          </div>
-          {#if pack.filePath}
-            <div class="mono muted pl-path truncate" title={pack.filePath}>{pack.filePath}</div>
-          {/if}
-        </article>
-      {/each}
+      <PluginsPackList
+        {packs}
+        {loading}
+        {loadErr}
+        {busyId}
+        onRefresh={() => void refresh()}
+        onBrowseRegistry={() => (activeTab = 'registry')}
+        onUninstallPack={(pack) => (uninstallTarget = { kind: 'pack', id: pack.id, name: pack.name })}
+      />
     {/if}
   </div>
 </div>
@@ -321,7 +365,7 @@
 <UiAlertDialog
   open={approveTarget !== null}
   title="Approve plugin execution?"
-  description="Out-of-process plugins run on your machine with the capabilities listed below. Approval pins this exact binary SHA-256 digest and capability set."
+  description="Out-of-process plugins run locally with the capabilities listed below. Approval pins this exact binary SHA-256 digest and capability set."
   onClose={() => (approveTarget = null)}
 >
   {#snippet body()}
@@ -332,7 +376,13 @@
         </div>
         <div>Entry: {approveTarget.manifest.entry}</div>
         <div>SHA-256: {approveTarget.manifest.sha256}</div>
+        {#if approveTarget.approved && approveTarget.approvedSha256 && approveTarget.approvedSha256.toLowerCase() !== approveTarget.manifest.sha256.toLowerCase()}
+          <div>Previous SHA-256: {approveTarget.approvedSha256}</div>
+        {/if}
         <div>Capabilities: {(approveTarget.manifest.capabilities ?? []).join(', ') || 'none'}</div>
+        {#if approveAddedCaps.length > 0}
+          <div>Added capabilities: {approveAddedCaps.join(', ')}</div>
+        {/if}
       </div>
     {/if}
   {/snippet}
@@ -354,13 +404,21 @@
   {/snippet}
 </UiAlertDialog>
 
+<UiAlertDialog
+  open={uninstallTarget !== null}
+  title={`Uninstall ${uninstallTarget?.kind ?? 'item'} "${uninstallTarget?.name ?? ''}"?`}
+  description={uninstallTarget?.kind === 'plugin'
+    ? 'Stops the plugin process, revokes approval, and permanently deletes its plugin folder.'
+    : 'Permanently deletes this declarative pack file.'}
+  onClose={() => (uninstallTarget = null)}
+>
+  {#snippet actions()}
+    <UiButton onclick={() => (uninstallTarget = null)}>Cancel</UiButton>
+    <UiButton variant="danger" onclick={confirmUninstall}>Uninstall</UiButton>
+  {/snippet}
+</UiAlertDialog>
+
 <style>
-  .pl-tabs-bar {
-    padding: 0 12px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
-    flex: none;
-  }
   .pl-body {
     flex: 1;
     min-height: 0;
@@ -369,54 +427,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-  }
-  .pl-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    padding: var(--panel-pad);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .pl-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .pl-name {
-    font-size: 1rem;
-    font-weight: 600;
-  }
-  .pl-id,
-  .pl-path {
-    font-size: 0.7857rem;
-  }
-  .pl-desc {
-    margin: 0;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-  }
-  .pl-caps {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .pl-badge {
-    font-size: 0.7857rem;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-2);
-  }
-  .pl-badge.ok {
-    border-color: color-mix(in srgb, var(--teal) 40%, var(--border));
-    background: var(--teal-bg);
-    color: var(--teal);
   }
   .pl-dialog-meta {
     font-size: 0.7857rem;

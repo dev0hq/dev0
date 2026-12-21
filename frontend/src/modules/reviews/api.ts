@@ -19,6 +19,17 @@ export interface GitAccountTestResult {
   error?: string;
 }
 
+export interface ReviewWorktreeInfo {
+  path: string;
+  head: string;
+  branch: string;
+  detached: boolean;
+  bare: boolean;
+  locked: boolean;
+  prunable: boolean;
+  isMain: boolean;
+}
+
 export const reviewsApi = {
   listGitAccounts: () =>
     invoke<GitAccount[]>(
@@ -102,4 +113,17 @@ export const reviewsApi = {
     invoke<string>('ReviewsAPI', 'GetPRChecksLogs', () => wailsReviews.GetPRChecksLogs(accountId, repo, num)),
   checkoutBranch: (dir: string, branch: string) =>
     invoke<string>('ReviewsAPI', 'CheckoutBranch', () => wailsReviews.CheckoutBranch(dir, branch)),
+  checkoutBranchWorktree: (dir: string, branch: string) =>
+    invoke<string>('ReviewsAPI', 'CheckoutBranchWorktree', () => wailsReviews.CheckoutBranchWorktree(dir, branch)),
+  listReviewWorktrees: (dir: string) =>
+    invoke<ReviewWorktreeInfo[]>(
+      'ReviewsAPI',
+      'ListReviewWorktrees',
+      () => wailsReviews.ListReviewWorktrees(dir),
+      () => [],
+    ),
+  removeReviewWorktree: (repoDir: string, worktreePath: string, force = false) =>
+    invoke<void>('ReviewsAPI', 'RemoveReviewWorktree', () =>
+      wailsReviews.RemoveReviewWorktree(repoDir, worktreePath, force),
+    ),
 };

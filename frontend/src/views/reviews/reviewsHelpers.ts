@@ -42,6 +42,47 @@ export interface DirtyCheckoutTarget {
   site: Site;
 }
 
+export interface WorktreeCleanupTarget {
+  repoDir: string;
+  siteDomain: string;
+  branch: string;
+  worktreePath: string;
+}
+
+export function filterAndSortPRs(
+  prs: PullRequest[],
+  opts: {
+    searchQuery: string;
+    filterAccountId: string;
+    filterCI: ReviewFilterCI;
+    hideDrafts: boolean;
+    sortBy: ReviewSortBy;
+  },
+): PullRequest[] {
+  const q = opts.searchQuery.trim().toLowerCase();
+  const list = prs.filter((pr) => {
+    if (opts.hideDrafts && pr.draft) return false;
+    if (opts.filterAccountId && pr.accountId !== opts.filterAccountId) return false;
+    if (opts.filterCI !== 'all') {
+      const st = pr.ciStatus.toLowerCase();
+      if (opts.filterCI === 'failed' && st !== 'failed' && st !== 'failure' && st !== 'error') return false;
+      if (opts.filterCI === 'pending' && st !== 'pending' && st !== 'running' && st !== 'queued') return false;
+      if (opts.filterCI === 'success' && st !== 'success' && st !== 'passed') return false;
+    }
+    if (!q) return true;
+    return (
+      pr.title.toLowerCase().includes(q) ||
+      pr.repo.toLowerCase().includes(q) ||
+      pr.author.toLowerCase().includes(q) ||
+      pr.headBranch.toLowerCase().includes(q) ||
+      String(pr.number).includes(q)
+    );
+  });
+  return opts.sortBy === 'title'
+    ? [...list].sort((a, b) => a.title.localeCompare(b.title))
+    : [...list].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
 export interface IndexedDiffItem {
   df: DiffFile;
   key: string;

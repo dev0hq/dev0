@@ -61,12 +61,14 @@ type RemoteCommandRunner func(hostID, command string) (ssh.CommandResult, error)
 // RemotesModule manages declarative remote SSH devboxes, fail-closed SHA-256 trust pinning,
 // safe systemd/supervisord control, bounded log tailing, and loopback tunnel validation.
 type RemotesModule struct {
-	mu         sync.RWMutex
-	active     bool
-	deps       Deps
-	api        *RemotesAPI
-	runner     RemoteCommandRunner
-	tunnelCtrl RemoteTunnelController
+	mu           sync.RWMutex
+	active       bool
+	deps         Deps
+	api          *RemotesAPI
+	runner       RemoteCommandRunner
+	streamRunner RemoteLogStreamRunner
+	tunnelCtrl   RemoteTunnelController
+	logStreams   map[string]*remoteLogStream
 }
 
 var (
@@ -124,6 +126,9 @@ func (m *RemotesModule) Init(deps Deps) error {
 	m.mu.Lock()
 	m.deps = deps
 	m.active = true
+	if m.logStreams == nil {
+		m.logStreams = make(map[string]*remoteLogStream)
+	}
 	m.mu.Unlock()
 	return nil
 }
@@ -131,7 +136,15 @@ func (m *RemotesModule) Init(deps Deps) error {
 func (m *RemotesModule) Close() error {
 	m.mu.Lock()
 	m.active = false
+	streams := make([]*remoteLogStream, 0, len(m.logStreams))
+	for id, st := range m.logStreams {
+		streams = append(streams, st)
+		delete(m.logStreams, id)
+	}
 	m.mu.Unlock()
+	for _, st := range streams {
+		st.cancel()
+	}
 	return nil
 }
 

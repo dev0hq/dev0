@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -506,4 +507,85 @@ func (api *ReviewsAPI) CheckoutBranch(projectDir, branch string) (string, error)
 		return "", err
 	}
 	return gitlocal.FetchAndCheckout(cleanDir, branch)
+}
+
+func matchingWWWRootFor(cleanDir string, roots []string) string {
+	for _, r := range roots {
+		if strings.TrimSpace(r) == "" {
+			continue
+		}
+		if _, err := validateDirInRoots(cleanDir, []string{r}); err == nil {
+			if abs, aerr := filepath.Abs(strings.TrimSpace(r)); aerr == nil {
+				return abs
+			}
+			return strings.TrimSpace(r)
+		}
+	}
+	return filepath.Dir(cleanDir)
+}
+
+// CheckoutBranchWorktree creates a disposable sibling Git worktree on branch inside the matching
+// wwwRoot so dirty main repositories remain untouched during PR review.
+func (api *ReviewsAPI) CheckoutBranchWorktree(projectDir, branch string) (string, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return "", err
+	}
+	roots := deps.Config().WWWRoots
+	cleanDir, err := validateDirInRoots(projectDir, roots)
+	if err != nil {
+		return "", err
+	}
+	root := matchingWWWRootFor(cleanDir, roots)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	wtPath, err := gitlocal.CheckoutBranchWorktree(ctx, cleanDir, branch, root)
+	if err != nil {
+		return "", err
+	}
+	if deps.Log != nil {
+		deps.Log("reviews", "ok", fmt.Sprintf("checked out %s in new worktree %s", strings.TrimSpace(branch), wtPath))
+	}
+	return wtPath, nil
+}
+
+// ListReviewWorktrees returns linked Git worktrees registered under projectDir.
+func (api *ReviewsAPI) ListReviewWorktrees(projectDir string) ([]gitlocal.WorktreeInfo, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	cleanDir, err := validateDirInRoots(projectDir, deps.Config().WWWRoots)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return gitlocal.ListWorktrees(ctx, cleanDir)
+}
+
+// RemoveReviewWorktree safely removes a linked review worktree (refusing the main worktree).
+func (api *ReviewsAPI) RemoveReviewWorktree(projectDir, worktreePath string, force bool) error {
+	deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	roots := deps.Config().WWWRoots
+	cleanRepo, err := validateDirInRoots(projectDir, roots)
+	if err != nil {
+		return err
+	}
+	cleanWT, err := validateDirInRoots(worktreePath, roots)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := gitlocal.RemoveWorktree(ctx, cleanRepo, cleanWT, force); err != nil {
+		return err
+	}
+	if deps.Log != nil {
+		deps.Log("reviews", "ok", fmt.Sprintf("removed review worktree %s", cleanWT))
+	}
+	return nil
 }

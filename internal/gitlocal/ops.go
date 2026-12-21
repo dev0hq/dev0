@@ -55,6 +55,71 @@ func AddWorktree(repoDir, branch, wwwRoot string) (string, error) {
 	return target, nil
 }
 
+// CheckoutBranchWorktree fetches branch from origin when available and creates a sibling linked
+// Git worktree inside wwwRoot without touching the main working tree (ideal for dirty repos).
+func CheckoutBranchWorktree(ctx context.Context, repoDir, branch, wwwRoot string) (string, error) {
+	cleanRepo, err := validateDir(repoDir)
+	if err != nil {
+		return "", err
+	}
+	cleanRoot, err := validateDir(wwwRoot)
+	if err != nil {
+		return "", err
+	}
+	cleanBranch, err := validateBranch(cleanRepo, branch)
+	if err != nil {
+		return "", err
+	}
+
+	// Best-effort fetch of the requested branch from origin; local-only repos continue smoothly.
+	fetchArgs := make([]string, 0, len(safeGitConfigArgs)+7)
+	fetchArgs = append(fetchArgs, safeGitConfigArgs...)
+	fetchArgs = append(fetchArgs, "-C", cleanRepo, "fetch", "origin", "--", cleanBranch)
+	_, _, _ = runGitCtx(ctx, gitPullTimeout, maxGitMetaBytes, "", fetchArgs...)
+
+	slug := sanitizeSlug(cleanBranch)
+	target := filepath.Join(cleanRoot, filepath.Base(cleanRepo)+"-"+slug)
+	if rel, err := filepath.Rel(cleanRoot, target); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errors.New("computed worktree path escapes wwwRoot")
+	}
+	if _, err := os.Stat(target); err == nil {
+		return target, nil
+	}
+
+	hasRef := func(ref string) bool {
+		verifyArgs := make([]string, 0, len(readOnlyGitConfigArgs)+7)
+		verifyArgs = append(verifyArgs, "--no-optional-locks")
+		verifyArgs = append(verifyArgs, readOnlyGitConfigArgs...)
+		verifyArgs = append(verifyArgs, "-C", cleanRepo, "show-ref", "--verify", "--quiet", ref)
+		_, _, _, verr := runGitSplitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, verifyArgs...)
+		return verr == nil
+	}
+
+	var args []string
+	switch {
+	case hasRef("refs/heads/" + cleanBranch):
+		args = append(args, safeGitConfigArgs...)
+		args = append(args, "-C", cleanRepo, "worktree", "add", "--", target, cleanBranch)
+	case hasRef("refs/remotes/origin/" + cleanBranch):
+		args = append(args, safeGitConfigArgs...)
+		args = append(args, "-C", cleanRepo, "worktree", "add", "-b", cleanBranch, "--", target, "origin/"+cleanBranch)
+	default:
+		return AddWorktree(cleanRepo, cleanBranch, cleanRoot)
+	}
+
+	out, truncated, err := runGitCtx(ctx, gitLocalTimeout, maxGitMetaBytes, "", args...)
+	if err != nil {
+		msg := strings.TrimSpace(formatOutput(out, truncated, "[output truncated]"))
+		if msg != "" {
+			return "", fmt.Errorf("git worktree add failed: %s: %w", msg, err)
+		}
+		return "", fmt.Errorf("git worktree add failed: %w", err)
+	}
+	Invalidate(cleanRepo)
+	Invalidate(target)
+	return target, nil
+}
+
 func sanitizeSlug(name string) string {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	var b strings.Builder

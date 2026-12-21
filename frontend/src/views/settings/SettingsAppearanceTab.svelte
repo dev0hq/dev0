@@ -33,7 +33,9 @@
     const lightRatio = contrastRatio(hex, LIGHT_CANVAS);
     const ink = accentInkFor(hex);
     const inkRatio = contrastRatio(hex, ink);
-    return { hex, darkRatio, lightRatio, ink, inkRatio };
+    const activeRatio = draft.theme === 'light' ? lightRatio : darkRatio;
+    const wcagFail = Boolean(accentRaw) && (activeRatio < 4.5 || inkRatio < 4.5);
+    return { hex, darkRatio, lightRatio, ink, inkRatio, activeRatio, wcagFail };
   });
 
   function patchDraft<K extends keyof Config>(key: K, value: Config[K]) {
@@ -136,6 +138,16 @@
             Button ink ({accentContrast.ink}) {accentContrast.inkRatio.toFixed(1)}:1
           </span>
         </div>
+        {#if accentContrast.wcagFail}
+          <div class="inline-banner warn wcag-warn" role="alert">
+            <span>
+              WCAG AA contrast warning: custom accent {accentContrast.hex} is below 4.5:1 ({accentContrast.activeRatio.toFixed(
+                1,
+              )}:1 on {draft.theme === 'light' ? 'light' : 'dark'} canvas, {accentContrast.inkRatio.toFixed(1)}:1 button
+              ink). Pick a higher-contrast color or reset to default.
+            </span>
+          </div>
+        {/if}
       {/if}
     </UiFormField>
   </div>
@@ -210,5 +222,8 @@
     flex-wrap: wrap;
     gap: 6px;
     margin-top: 4px;
+  }
+  .wcag-warn {
+    margin-top: 8px;
   }
 </style>

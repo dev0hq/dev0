@@ -6,11 +6,12 @@ import { settingsApi } from '../../modules/settings/api';
 import type { Config, DetectedStack, EditorInfo } from '../../lib/types';
 import { SETTINGS_TABS } from './settingsHelpers';
 
-export function computeNextTabIndex(key: string, idx: number): number {
-  if (key === 'ArrowRight' || key === 'ArrowDown') return (idx + 1) % SETTINGS_TABS.length;
-  if (key === 'ArrowLeft' || key === 'ArrowUp') return (idx - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+export function computeNextTabIndex(key: string, idx: number, count = SETTINGS_TABS.length): number {
+  if (count <= 0) return -1;
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (idx + 1) % count;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (idx - 1 + count) % count;
   if (key === 'Home') return 0;
-  if (key === 'End') return SETTINGS_TABS.length - 1;
+  if (key === 'End') return count - 1;
   return -1;
 }
 

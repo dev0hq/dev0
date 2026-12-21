@@ -3,7 +3,6 @@
   import { coreApi } from '../../lib/coreApi';
   import { copyText } from '../../lib/ui';
   import type { Config } from '../../lib/types';
-  import SettingsMcpHubModal from './SettingsMcpHubModal.svelte';
 
   interface KnownHostRow {
     raw: string;
@@ -28,6 +27,7 @@
     onPruneBackups: () => void;
     onCryptoPassChange: (v: string) => void;
     onCryptoBlobChange: (v: string) => void;
+    onExportPlainProfile: () => void;
     onExportEncrypted: () => void;
     onConfirmImport: () => void;
     onReloadKnownHosts: () => void;
@@ -55,6 +55,7 @@
     onPruneBackups,
     onCryptoPassChange,
     onCryptoBlobChange,
+    onExportPlainProfile,
     onExportEncrypted,
     onConfirmImport,
     onReloadKnownHosts,
@@ -64,7 +65,6 @@
 
   let showPass = $state(false);
   let knownFilter = $state('');
-  let mcpHubOpen = $state(false);
 
   function patch(fields: Partial<Config>) {
     onDraftChange({ ...draft, ...fields });
@@ -188,29 +188,9 @@
 
 <section class="settings-section">
   <div class="section-head">
-    <h2 class="section-title">Logs & Local MCP Bridge</h2>
-  </div>
-  <div class="check-list">
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Enable opt-in local read-first MCP bridge</span>
-        <span class="check-row-desc">
-          Allows <code>dev0 --mcp</code> over stdio. Disabled by default; exposes strictly read-only, Safe-Mode-enforced tools
-          with zero telemetry.
-        </span>
-      </span>
-      <input
-        type="checkbox"
-        checked={Boolean(draft.mcpEnabled)}
-        onchange={(e) => patch({ mcpEnabled: (e.currentTarget as HTMLInputElement).checked })}
-      />
-    </label>
+    <h2 class="section-title">Log rotation</h2>
   </div>
   <div class="section-body form-stack">
-    <div class="row-wrap">
-      <UiButton size="sm" icon="plug" onclick={() => (mcpHubOpen = true)}>Open MCP Hub…</UiButton>
-      <span class="form-hint">Loopback HTTP server, live write approvals, and audit log.</span>
-    </div>
     <div class="form-grid-2">
       <UiFormField label="Log rotate max size (MB)" forId="settings-log-max-mb">
         <input
@@ -246,7 +226,10 @@
 
 <section class="settings-section">
   <div class="section-head">
-    <h2 class="section-title">Encrypted profile sync</h2>
+    <h2 class="section-title">Profile export &amp; encrypted sync</h2>
+    <UiButton size="sm" variant="ghost" icon="download" onclick={onExportPlainProfile}>
+      Export secret-free JSON
+    </UiButton>
   </div>
   <div class="section-body form-stack">
     <div class="path-picker">
@@ -390,13 +373,6 @@
     {/if}
   </div>
 </section>
-
-<SettingsMcpHubModal
-  open={mcpHubOpen}
-  mcpEnabled={Boolean(draft.mcpEnabled)}
-  onClose={() => (mcpHubOpen = false)}
-  {onLog}
-/>
 
 <style>
   .settings-section {

@@ -29,6 +29,25 @@ export interface RegistryInstallResult {
   approved: boolean;
 }
 
+export interface RegistryEntryStatus {
+  entry: RegistryEntry;
+  installed: boolean;
+  installedVersion?: string;
+  installedSha256?: string;
+  updateAvailable: boolean;
+  shaChanged: boolean;
+  addedCapabilities?: string[];
+  removedCapabilities?: string[];
+}
+
+export interface RegistryBookmark {
+  id: string;
+  name: string;
+  url: string;
+  official?: boolean;
+  createdAt?: string;
+}
+
 export interface PanelCard {
   id: string;
   label: string;
@@ -117,4 +136,48 @@ export const pluginsApi = {
     invoke<LoopbackHTTPResponse>('PluginsAPI', 'ProxyPluginLoopbackHTTP', () =>
       wailsPlugins.ProxyPluginLoopbackHTTP(pluginID, method, rawURL, body),
     ),
+  uninstallPlugin: (id: string) =>
+    invoke<void>('PluginsAPI', 'UninstallPlugin', () => wailsPlugins.UninstallPlugin(id)),
+  uninstallPack: (id: string) => invoke<void>('PluginsAPI', 'UninstallPack', () => wailsPlugins.UninstallPack(id)),
+  setPluginAutoStart: (id: string, enabled: boolean) =>
+    invoke<void>('PluginsAPI', 'SetPluginAutoStart', () => wailsPlugins.SetPluginAutoStart(id, enabled)),
+  checkRegistryUpdates: (indexURL: string) =>
+    invoke<RegistryEntryStatus[]>(
+      'PluginsAPI',
+      'CheckRegistryUpdates',
+      () => wailsPlugins.CheckRegistryUpdates(indexURL) as unknown as Promise<RegistryEntryStatus[]>,
+      () => [],
+    ),
+  updateFromRegistry: (entry: RegistryEntry) =>
+    invoke<RegistryInstallResult>(
+      'PluginsAPI',
+      'UpdateFromRegistry',
+      () =>
+        wailsPlugins.UpdateFromRegistry(
+          entry as unknown as wplugins.RegistryEntry,
+        ) as unknown as Promise<RegistryInstallResult>,
+    ),
+  officialRegistryPreset: () =>
+    invoke<RegistryBookmark>(
+      'PluginsAPI',
+      'OfficialRegistryPreset',
+      () => wailsPlugins.OfficialRegistryPreset(),
+      () => ({
+        id: 'official-dev0',
+        name: 'Official dev0 Registry',
+        url: 'https://dev0hq.github.io/plugin-registry/index.json',
+        official: true,
+      }),
+    ),
+  listRegistryBookmarks: () =>
+    invoke<RegistryBookmark[]>(
+      'PluginsAPI',
+      'ListRegistryBookmarks',
+      () => wailsPlugins.ListRegistryBookmarks(),
+      () => [],
+    ),
+  saveRegistryBookmark: (name: string, url: string) =>
+    invoke<RegistryBookmark>('PluginsAPI', 'SaveRegistryBookmark', () => wailsPlugins.SaveRegistryBookmark(name, url)),
+  deleteRegistryBookmark: (id: string) =>
+    invoke<void>('PluginsAPI', 'DeleteRegistryBookmark', () => wailsPlugins.DeleteRegistryBookmark(id)),
 };

@@ -110,8 +110,6 @@
   const selectedHost = $derived(res.hosts.find((h) => h.id === selectedId) ?? null);
   const activeTab = $derived(tabsState.tabs.find((t) => t.tabId === tabsState.activeTabId) ?? null);
   const activeHost = $derived(activeTab ? (res.hosts.find((h) => h.id === activeTab.hostId) ?? null) : selectedHost);
-  const sftpMatchesActive = $derived(Boolean(activeHost && sftp.hostId && activeHost.id === sftp.hostId));
-  const sftpTargetHost = $derived(res.hosts.find((h) => h.id === sftp.hostId) ?? null);
   const editorActiveTabCount = $derived(
     res.editingExisting && res.hostForm.id ? tabsState.tabs.filter((t) => t.hostId === res.hostForm.id).length : 0,
   );
@@ -321,12 +319,8 @@
         sftpDir={sftp.dir}
         sftpEntries={sftp.entries}
         sftpLoading={sftp.loading}
+        sftpBusy={sftp.busy}
         sftpError={sftp.error}
-        sftpFile={sftp.file}
-        sftpContent={sftp.content}
-        sftpSavedContent={sftp.savedContent}
-        {sftpMatchesActive}
-        {sftpTargetHost}
         tunnels={res.tunnels}
         savedTunnels={res.savedTunnels}
         tunKind={res.tunKind}
@@ -344,11 +338,15 @@
         {envShort}
         onClose={() => (drawerTab = 'none')}
         onSftpDirChange={(v) => (sftp.dir = v)}
-        onSftpContentChange={(v) => (sftp.content = v)}
         onSftpUp={sftp.up}
         onSftpLoad={sftp.load}
         onSftpOpen={sftp.openEntry}
-        onSftpSave={sftp.saveFile}
+        onSftpUpload={() => void sftp.uploadFile()}
+        onSftpDownload={(entry) => void sftp.downloadEntry(entry)}
+        onSftpMkdir={sftp.mkdir}
+        onSftpRename={sftp.renameEntry}
+        onSftpChmod={sftp.chmodEntry}
+        onSftpDelete={sftp.deleteEntry}
         onTunKindChange={(v) => (res.tunKind = v)}
         onTunLocalChange={(v) => (res.tunLocal = v)}
         onTunRemoteChange={(v) => (res.tunRemote = v)}
@@ -390,7 +388,6 @@
   bind:sftpContent={sftp.content}
   bind:sftpModTime={sftp.editMtime}
   onCloseSftpEdit={() => (sftp.editModalOpen = false)}
-  onSftpSaved={sftp.markContentSaved}
   {keygenOpen}
   onCloseKeygen={() => (keygenOpen = false)}
   {multiHostOpen}

@@ -19,6 +19,27 @@ export interface RemoteWithTrust {
   trust: TrustStatus;
   activeTunnels: SSHTunnelStatus[];
 }
+export interface RemoteLogStreamInfo {
+  streamId: string;
+  devboxId: string;
+  service: string;
+  source: string;
+  active: boolean;
+}
+export interface RemoteLogBatchEvent {
+  streamId: string;
+  devboxId: string;
+  service: string;
+  source: string;
+  lines: string[];
+}
+export interface RemoteLogEndedEvent {
+  streamId: string;
+  devboxId: string;
+  service: string;
+  source: string;
+  error?: string;
+}
 
 export const DEVBOX_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export const SERVICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$/;
@@ -308,6 +329,24 @@ export const remotesApi = {
     ),
   getRemoteLogs: (id: string, service: string, lines: number) =>
     invoke<RemoteLogsResult>('RemotesAPI', 'GetRemoteLogs', () => wailsRemotes.GetRemoteLogs(id, service, lines)),
+  streamRemoteLogs: (id: string, service: string, lines: number) =>
+    invoke<RemoteLogStreamInfo>('RemotesAPI', 'StreamRemoteLogs', () =>
+      wailsRemotes.StreamRemoteLogs(id, service, lines),
+    ),
+  stopRemoteLogStream: (streamId: string) =>
+    invoke<void>(
+      'RemotesAPI',
+      'StopRemoteLogStream',
+      () => wailsRemotes.StopRemoteLogStream(streamId),
+      () => undefined,
+    ),
+  listRemoteLogStreams: () =>
+    invoke<RemoteLogStreamInfo[]>(
+      'RemotesAPI',
+      'ListRemoteLogStreams',
+      () => wailsRemotes.ListRemoteLogStreams(),
+      () => [],
+    ),
   validateRemoteTunnels: (id: string, confirmProd: boolean) =>
     invoke<TunnelValidationResult>(
       'RemotesAPI',
