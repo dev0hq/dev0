@@ -891,6 +891,74 @@ export class WebhookSnapshot {
     }
 }
 
+/**
+ * WorkspaceActionResult reports structured per-step status for workspace up, down, and switch actions.
+ */
+export class WorkspaceActionResult {
+    "action": string;
+    "path": string;
+    "active": boolean;
+    "trusted": boolean;
+    "servicesStarted": string[];
+    "watchersStarted": string[];
+    "watchersStopped": string[];
+    "errors": string[];
+
+    /** Creates a new WorkspaceActionResult instance. */
+    constructor($$source: Partial<WorkspaceActionResult> = {}) {
+        if (!("action" in $$source)) {
+            this["action"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+        if (!("trusted" in $$source)) {
+            this["trusted"] = false;
+        }
+        if (!("servicesStarted" in $$source)) {
+            this["servicesStarted"] = [];
+        }
+        if (!("watchersStarted" in $$source)) {
+            this["watchersStarted"] = [];
+        }
+        if (!("watchersStopped" in $$source)) {
+            this["watchersStopped"] = [];
+        }
+        if (!("errors" in $$source)) {
+            this["errors"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceActionResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceActionResult {
+        const $$createField4_0 = $$createType17;
+        const $$createField5_0 = $$createType17;
+        const $$createField6_0 = $$createType17;
+        const $$createField7_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("servicesStarted" in $$parsedSource) {
+            $$parsedSource["servicesStarted"] = $$createField4_0($$parsedSource["servicesStarted"]);
+        }
+        if ("watchersStarted" in $$parsedSource) {
+            $$parsedSource["watchersStarted"] = $$createField5_0($$parsedSource["watchersStarted"]);
+        }
+        if ("watchersStopped" in $$parsedSource) {
+            $$parsedSource["watchersStopped"] = $$createField6_0($$parsedSource["watchersStopped"]);
+        }
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField7_0($$parsedSource["errors"]);
+        }
+        return new WorkspaceActionResult($$parsedSource as Partial<WorkspaceActionResult>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = config$0.Paths.createFrom;
 const $$createType1 = config$0.Config.createFrom;

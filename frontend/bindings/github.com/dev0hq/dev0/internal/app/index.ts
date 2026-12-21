@@ -51,5 +51,6 @@ export {
     SavedTunnel,
     ShareTunnelRequest,
     UpdateStatus,
-    WebhookSnapshot
+    WebhookSnapshot,
+    WorkspaceActionResult
 } from "./models.js";

@@ -88,6 +88,40 @@ export class LogParser {
 }
 
 /**
+ * LoopbackHTTPResponse captures a bounded response from a loopback-only proxied HTTP call.
+ */
+export class LoopbackHTTPResponse {
+    "statusCode": number;
+    "headers"?: { [_ in string]?: string };
+    "body": string;
+    "truncated"?: boolean;
+
+    /** Creates a new LoopbackHTTPResponse instance. */
+    constructor($$source: Partial<LoopbackHTTPResponse> = {}) {
+        if (!("statusCode" in $$source)) {
+            this["statusCode"] = 0;
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LoopbackHTTPResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LoopbackHTTPResponse {
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField1_0($$parsedSource["headers"]);
+        }
+        return new LoopbackHTTPResponse($$parsedSource as Partial<LoopbackHTTPResponse>);
+    }
+}
+
+/**
  * Pack is a Tier A declarative JSON extension pack (zero executable code).
  */
 export class Pack {
@@ -139,6 +173,114 @@ export class Pack {
 }
 
 /**
+ * PanelAction describes a safe RPC action button bound to a plugin method name.
+ */
+export class PanelAction {
+    "id": string;
+    "label": string;
+    "method": string;
+    "tone"?: string;
+
+    /** Creates a new PanelAction instance. */
+    constructor($$source: Partial<PanelAction> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PanelAction instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PanelAction {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PanelAction($$parsedSource as Partial<PanelAction>);
+    }
+}
+
+/**
+ * PanelCard describes a strictly typed metric/status card rendered without raw HTML.
+ */
+export class PanelCard {
+    "id": string;
+    "label": string;
+    "value": string;
+    "tone"?: string;
+    "hint"?: string;
+
+    /** Creates a new PanelCard instance. */
+    constructor($$source: Partial<PanelCard> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PanelCard instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PanelCard {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PanelCard($$parsedSource as Partial<PanelCard>);
+    }
+}
+
+/**
+ * PanelTable describes a strictly typed tabular dataset rendered without raw HTML.
+ */
+export class PanelTable {
+    "id": string;
+    "title"?: string;
+    "columns": string[];
+    "rows": string[][];
+
+    /** Creates a new PanelTable instance. */
+    constructor($$source: Partial<PanelTable> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PanelTable instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PanelTable {
+        const $$createField2_0 = $$createType9;
+        const $$createField3_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField2_0($$parsedSource["columns"]);
+        }
+        if ("rows" in $$parsedSource) {
+            $$parsedSource["rows"] = $$createField3_0($$parsedSource["rows"]);
+        }
+        return new PanelTable($$parsedSource as Partial<PanelTable>);
+    }
+}
+
+/**
  * PluginManifest describes a Tier B out-of-process stdio JSON-RPC plugin.
  */
 export class PluginManifest {
@@ -184,6 +326,45 @@ export class PluginManifest {
             $$parsedSource["capabilities"] = $$createField5_0($$parsedSource["capabilities"]);
         }
         return new PluginManifest($$parsedSource as Partial<PluginManifest>);
+    }
+}
+
+/**
+ * PluginPanelSchema is the strictly typed UI schema returned by ui:panel plugins (zero raw HTML).
+ */
+export class PluginPanelSchema {
+    "title": string;
+    "cards"?: PanelCard[];
+    "tables"?: PanelTable[];
+    "actions"?: PanelAction[];
+
+    /** Creates a new PluginPanelSchema instance. */
+    constructor($$source: Partial<PluginPanelSchema> = {}) {
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginPanelSchema instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginPanelSchema {
+        const $$createField1_0 = $$createType12;
+        const $$createField2_0 = $$createType14;
+        const $$createField3_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("cards" in $$parsedSource) {
+            $$parsedSource["cards"] = $$createField1_0($$parsedSource["cards"]);
+        }
+        if ("tables" in $$parsedSource) {
+            $$parsedSource["tables"] = $$createField2_0($$parsedSource["tables"]);
+        }
+        if ("actions" in $$parsedSource) {
+            $$parsedSource["actions"] = $$createField3_0($$parsedSource["actions"]);
+        }
+        return new PluginPanelSchema($$parsedSource as Partial<PluginPanelSchema>);
     }
 }
 
@@ -247,6 +428,101 @@ export class PluginStatus {
 }
 
 /**
+ * RegistryEntry describes a single installable pack or plugin in a read-only registry index.
+ */
+export class RegistryEntry {
+    "id": string;
+    "name": string;
+    "kind": string;
+    "version": string;
+    "description"?: string;
+    "capabilities"?: string[];
+    "downloadUrl": string;
+    "sha256": string;
+    "homepage"?: string;
+
+    /** Creates a new RegistryEntry instance. */
+    constructor($$source: Partial<RegistryEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("downloadUrl" in $$source)) {
+            this["downloadUrl"] = "";
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RegistryEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RegistryEntry {
+        const $$createField5_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("capabilities" in $$parsedSource) {
+            $$parsedSource["capabilities"] = $$createField5_0($$parsedSource["capabilities"]);
+        }
+        return new RegistryEntry($$parsedSource as Partial<RegistryEntry>);
+    }
+}
+
+/**
+ * RegistryInstallResult summarizes an installed artifact. Installed plugins are never auto-approved.
+ */
+export class RegistryInstallResult {
+    "id": string;
+    "kind": string;
+    "version": string;
+    "path": string;
+    "sha256": string;
+    "approved": boolean;
+
+    /** Creates a new RegistryInstallResult instance. */
+    constructor($$source: Partial<RegistryInstallResult> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
+        }
+        if (!("approved" in $$source)) {
+            this["approved"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RegistryInstallResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RegistryInstallResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RegistryInstallResult($$parsedSource as Partial<RegistryInstallResult>);
+    }
+}
+
+/**
  * ScaffoldTemplate declares a static project file template with zero command execution.
  */
 export class ScaffoldTemplate {
@@ -295,3 +571,10 @@ const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = ScaffoldTemplate.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = PanelCard.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = PanelTable.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = PanelAction.createFrom;
+const $$createType16 = $Create.Array($$createType15);

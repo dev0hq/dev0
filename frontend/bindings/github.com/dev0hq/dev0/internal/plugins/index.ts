@@ -4,9 +4,16 @@
 export {
     HTTPTemplate,
     LogParser,
+    LoopbackHTTPResponse,
     Pack,
+    PanelAction,
+    PanelCard,
+    PanelTable,
     PluginManifest,
+    PluginPanelSchema,
     PluginState,
     PluginStatus,
+    RegistryEntry,
+    RegistryInstallResult,
     ScaffoldTemplate
 } from "./models.js";

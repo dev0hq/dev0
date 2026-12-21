@@ -15,6 +15,17 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // @ts-ignore: Unused imports
 import * as workspace$0 from "../workspace/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
+/**
+ * ActiveWorkspace returns the currently active workspace directory, if any.
+ */
+export function ActiveWorkspace(): $CancellablePromise<string> {
+    return $Call.ByID(2997152113);
+}
+
 /**
  * GenerateWorkspaceLock records the current .dev0.json SHA-256 and resolved runtimes in .dev0.lock.
  */
@@ -66,10 +77,40 @@ export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspa
 }
 
 /**
+ * WorkspaceDown stops active watchers associated with projectDir without requiring trust.
+ */
+export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
+    return $Call.ByID(2923498879, projectDir).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
  * WorkspaceStatus returns fail-closed trust status for projectDir.
  */
 export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspace$0.TrustStatus> {
     return $Call.ByID(3222445845, projectDir).then(($result: any) => {
+        return $$createType5($result);
+    });
+}
+
+/**
+ * WorkspaceSwitch brings up projectDir (enforcing fail-closed trust) and records it as the active
+ * workspace in memory and kv_state. Untrusted workspaces are rejected without updating active state.
+ */
+export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
+    return $Call.ByID(2396300851, projectDir).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * WorkspaceUp loads projectDir's .dev0.json manifest, enforces fail-closed trust before running
+ * any declared watcher/command, starts declared services that are not already running, and
+ * launches declared watchers. Untrusted workspaces are rejected without executing commands.
+ */
+export function WorkspaceUp(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
+    return $Call.ByID(1771697686, projectDir).then(($result: any) => {
         return $$createType4($result);
     });
 }
@@ -79,4 +120,5 @@ const $$createType0 = workspace$0.Lockfile.createFrom;
 const $$createType1 = workspace$0.Inspection.createFrom;
 const $$createType2 = workspace$0.TrustRecord.createFrom;
 const $$createType3 = workspace$0.DoctorReport.createFrom;
-const $$createType4 = workspace$0.TrustStatus.createFrom;
+const $$createType4 = $models.WorkspaceActionResult.createFrom;
+const $$createType5 = workspace$0.TrustStatus.createFrom;
