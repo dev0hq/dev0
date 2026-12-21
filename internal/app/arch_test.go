@@ -348,10 +348,10 @@ func TestArchFileNaming(t *testing.T) {
 	}
 }
 
-// TestArchMaxGoFileLOC prevents new > 1,000 LOC non-test Go source files outside
+// TestArchMaxGoFileLOC prevents new > 800 LOC non-test Go source files outside
 // an explicit grandfathered list of legacy files so future modules stay cohesive.
 func TestArchMaxGoFileLOC(t *testing.T) {
-	const maxGoFileLOC = 1000
+	const maxGoFileLOC = 800
 	root := repoRoot(t)
 
 	// Explicit legacy allowlist. Keep empty once monoliths are split; remove entries as files shrink.
