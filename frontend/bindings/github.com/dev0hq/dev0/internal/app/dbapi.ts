@@ -231,6 +231,20 @@ export function PreviewDBTable(connID: string, table: string, limit: number, off
 }
 
 /**
+ * PreviewTableAlterSQL builds a validated, dialect-aware ALTER TABLE / index SQL preview without executing it.
+ */
+export function PreviewTableAlterSQL(engine: string, table: string, op: db$0.TableAlterOp): $CancellablePromise<string> {
+    return $Call.ByID(369133430, engine, table, op);
+}
+
+/**
+ * PreviewTableCreateSQL builds a validated, dialect-aware CREATE TABLE SQL preview without executing it.
+ */
+export function PreviewTableCreateSQL(engine: string, table: string, cols: db$0.ColumnSpec[]): $CancellablePromise<string> {
+    return $Call.ByID(3078104098, engine, table, cols);
+}
+
+/**
  * PruneBackupsNow deletes snapshots older than cfg.BackupRetention.
  */
 export function PruneBackupsNow(): $CancellablePromise<number> {

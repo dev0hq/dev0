@@ -207,6 +207,41 @@ export class SFTPTextFile {
 }
 
 /**
+ * SSHConfigHost holds a read-only parsed host entry from OpenSSH config.
+ */
+export class SSHConfigHost {
+    "alias": string;
+    "hostName": string;
+    "user"?: string;
+    "port": number;
+    "identityFile"?: string;
+    "proxyJump"?: string;
+
+    /** Creates a new SSHConfigHost instance. */
+    constructor($$source: Partial<SSHConfigHost> = {}) {
+        if (!("alias" in $$source)) {
+            this["alias"] = "";
+        }
+        if (!("hostName" in $$source)) {
+            this["hostName"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SSHConfigHost instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SSHConfigHost {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SSHConfigHost($$parsedSource as Partial<SSHConfigHost>);
+    }
+}
+
+/**
  * TunnelStatus describes an active local (-L), remote (-R), or SOCKS (-D) SSH tunnel.
  */
 export class TunnelStatus {

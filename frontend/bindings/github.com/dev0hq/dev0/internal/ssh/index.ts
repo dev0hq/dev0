@@ -7,5 +7,6 @@ export {
     MultiHostResult,
     SFTPEntry,
     SFTPTextFile,
+    SSHConfigHost,
     TunnelStatus
 } from "./models.js";

@@ -4,6 +4,7 @@
 export {
     BackupInfo,
     ColumnInfo,
+    ColumnSpec,
     ERDiagram,
     ERTable,
     ExportResult,
@@ -19,6 +20,7 @@ export {
     QueryResultSet,
     RowEdit,
     SchemaDiff,
+    TableAlterOp,
     TableDDL,
     TableDetails
 } from "./models.js";

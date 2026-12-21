@@ -455,6 +455,131 @@ export class LogQueryResult {
 }
 
 /**
+ * MCPAuditEntry records a single redacted MCP tool or hub lifecycle event.
+ */
+export class MCPAuditEntry {
+    "id": string;
+    "time": string;
+    "tool": string;
+    "mode": string;
+    "status": string;
+    "summary": string;
+
+    /** Creates a new MCPAuditEntry instance. */
+    constructor($$source: Partial<MCPAuditEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("time" in $$source)) {
+            this["time"] = "";
+        }
+        if (!("tool" in $$source)) {
+            this["tool"] = "";
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPAuditEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPAuditEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPAuditEntry($$parsedSource as Partial<MCPAuditEntry>);
+    }
+}
+
+/**
+ * MCPHubStatus reports the live state of the opt-in loopback MCP HTTP hub.
+ */
+export class MCPHubStatus {
+    "running": boolean;
+    "url": string;
+    "mode": string;
+    "tokenPreview": string;
+    "auditCount": number;
+    "pendingCount": number;
+    "error"?: string;
+
+    /** Creates a new MCPHubStatus instance. */
+    constructor($$source: Partial<MCPHubStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("tokenPreview" in $$source)) {
+            this["tokenPreview"] = "";
+        }
+        if (!("auditCount" in $$source)) {
+            this["auditCount"] = 0;
+        }
+        if (!("pendingCount" in $$source)) {
+            this["pendingCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPHubStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPHubStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPHubStatus($$parsedSource as Partial<MCPHubStatus>);
+    }
+}
+
+/**
+ * MCPPendingWrite describes a mutating MCP tool call awaiting user approval.
+ */
+export class MCPPendingWrite {
+    "id": string;
+    "tool": string;
+    "argsJSON": string;
+    "createdAt": string;
+
+    /** Creates a new MCPPendingWrite instance. */
+    constructor($$source: Partial<MCPPendingWrite> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("tool" in $$source)) {
+            this["tool"] = "";
+        }
+        if (!("argsJSON" in $$source)) {
+            this["argsJSON"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPPendingWrite instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPPendingWrite {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPPendingWrite($$parsedSource as Partial<MCPPendingWrite>);
+    }
+}
+
+/**
  * ModuleManifest is the backend single source of truth describing a feature module.
  */
 export class ModuleManifest {
