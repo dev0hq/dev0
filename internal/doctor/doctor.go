@@ -107,35 +107,36 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 				}
 			}
 		}
-		if runtime.GOOS == "windows" {
-			trusted, checkErr := isRootCATrusted("dev0 Local Development CA")
-			if checkErr != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), certutilTimeout)
-				defer cancel()
-				out := winproc.NewCappedBuffer(maxCertutilOutBytes)
-				cmd := exec.CommandContext(ctx, systemCertutilExe(), "-user", "-store", "Root", "dev0 Local Development CA")
-				cmd.WaitDelay = certutilWaitDelay
-				winproc.ConfigureHiddenWindow(cmd)
-				cmd.Stdout = out
-				cmd.Stderr = out
-				err := cmd.Run()
-				trusted = err == nil && strings.Contains(out.String(), "dev0 Local Development CA")
-			}
-			if trusted {
-				status := "ok"
-				if expiryWarn {
-					status = "warn"
-				}
-				checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: "Trusted in Windows User Root store", Detail: expiryNote})
-			} else {
-				checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: strings.TrimSpace("Click Trust Root CA in Sites. " + expiryNote)})
-			}
-		} else {
+		trusted, checkErr := isRootCATrusted("dev0 Local Development CA")
+		if checkErr != nil && runtime.GOOS == "windows" {
+			ctx, cancel := context.WithTimeout(context.Background(), certutilTimeout)
+			defer cancel()
+			out := winproc.NewCappedBuffer(maxCertutilOutBytes)
+			cmd := exec.CommandContext(ctx, systemCertutilExe(), "-user", "-store", "Root", "dev0 Local Development CA")
+			cmd.WaitDelay = certutilWaitDelay
+			winproc.ConfigureHiddenWindow(cmd)
+			cmd.Stdout = out
+			cmd.Stderr = out
+			err := cmd.Run()
+			trusted = err == nil && strings.Contains(out.String(), "dev0 Local Development CA")
+		}
+		if trusted {
 			status := "ok"
 			if expiryWarn {
 				status = "warn"
 			}
-			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: "Certificate present", Detail: expiryNote})
+			summary := "Trusted in system certificate store"
+			switch runtime.GOOS {
+			case "windows":
+				summary = "Trusted in Windows User Root store"
+			case "darwin":
+				summary = "Trusted in macOS Keychain"
+			case "linux":
+				summary = "Trusted in system/NSS certificate store"
+			}
+			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: summary, Detail: expiryNote})
+		} else {
+			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: strings.TrimSpace("Click Trust Root CA in Sites. " + expiryNote)})
 		}
 	}
 
