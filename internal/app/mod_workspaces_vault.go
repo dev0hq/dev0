@@ -12,6 +12,7 @@ import (
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/pty"
+	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/workspace"
 )
 
@@ -235,7 +236,7 @@ func (m *WorkspacesModule) runTrustedHook(deps Deps, canon, hookName string, man
 		return true, fmt.Errorf("hook %q failed: %w", hookName, rErr)
 	}
 	if execRes.ExitCode != 0 {
-		detail := strings.TrimSpace(execRes.Output)
+		detail := strings.TrimSpace(store.Redact(execRes.Output))
 		if len(detail) > 200 {
 			detail = detail[:200] + "..."
 		}

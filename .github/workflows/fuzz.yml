@@ -38,6 +38,8 @@ jobs:
             "./internal/daemon:FuzzDaemonIPCFrame"
             "./internal/proxy:FuzzProxyRouter"
             "./internal/proxy:FuzzFastCGIRecord"
+            "./internal/db:FuzzPreviewFilterSQL"
+            "./internal/httpclient:FuzzHTTPVarInterpolate"
           )
           for entry in "${targets[@]}"; do
             pkg="${entry%%:*}"
