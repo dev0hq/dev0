@@ -176,7 +176,7 @@ jobs:
 
   macos-release:
     needs: verify
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -233,6 +233,7 @@ jobs:
           export GOOS=darwin
           export GOARCH="$TARGET_ARCH"
           export CGO_ENABLED=1
+          export MACOSX_DEPLOYMENT_TARGET=12.0
           if [[ "$TARGET_ARCH" == "amd64" ]]; then
             export CGO_CFLAGS="-arch x86_64"
             export CGO_LDFLAGS="-arch x86_64"
@@ -400,7 +401,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: stage-release
+    needs: [stage-release, windows-release, macos-release, linux-release]
+    if: ${{ !cancelled() && needs.stage-release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -422,7 +424,7 @@ jobs:
 
   publish-scoop:
     needs: [stage-release, publish]
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -490,7 +492,7 @@ jobs:
 
   publish-winget:
     needs: [stage-release, publish]
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:
