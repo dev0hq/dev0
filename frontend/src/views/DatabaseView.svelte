@@ -12,6 +12,8 @@
   import DbSqlEditorPane from './database/DbSqlEditorPane.svelte';
   import DbStreamExportDialog from './database/DbStreamExportDialog.svelte';
   import DbTablesSidebar from './database/DbTablesSidebar.svelte';
+  import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
+  import TableDdlModal from './database/TableDdlModal.svelte';
   import { coreApi } from '../lib/coreApi';
   import { shouldHandleWindowEvent } from '../lib/window';
   import type { DroppedFileInfo } from '../lib/types';
@@ -44,6 +46,8 @@
   const currentWindowName = $derived(windowName.trim() || 'main');
   const isPopout = $derived(currentWindowName !== 'main');
   let sqlEditorPaneRef: DbSqlEditorPane | undefined = $state();
+  let savedQueriesOpen = $state(false);
+  let ddlModalOpen = $state(false);
 
   const ctrl = new DbController({
     onLog: (source, level, message) => onLog(source, level, message),
@@ -157,6 +161,23 @@
       </UiTooltip>
       <UiButton
         variant="icon"
+        icon="bookmark"
+        active={savedQueriesOpen}
+        title="Saved queries"
+        ariaLabel="Saved queries"
+        onclick={() => (savedQueriesOpen = !savedQueriesOpen)}
+      />
+      <UiButton
+        size="sm"
+        icon="code"
+        disabled={!ctrl.active || !ctrl.activeTable}
+        title="Inspect table DDL and indexes"
+        onclick={() => (ddlModalOpen = true)}
+      >
+        DDL
+      </UiButton>
+      <UiButton
+        variant="icon"
         icon="history"
         active={ctrl.historyOpen}
         disabled={!ctrl.active}
@@ -226,105 +247,127 @@
     <div class="inline-banner warn">{ctrl.dropNotice}</div>
   {/if}
 
-  <div class="wb-body">
-    <UiSplitPane
-      storageKey="dbSplit"
-      defaultSize={250}
-      minFirst={190}
-      maxFirst={400}
-      minSecond={360}
-      ariaLabel="Resize database sidebar"
-    >
-      {#snippet first()}
-        <aside class="wb-sidebar db-sidebar">
-          <DbConnectionsPanel
-            sqlConns={ctrl.sqlConns}
-            sshHosts={ctrl.sshHosts}
-            engines={ctrl.engines}
-            selectedId={ctrl.selectedId}
-            loading={ctrl.loadingConns}
-            bind:form={ctrl.form}
-            password={ctrl.password}
-            formErr={ctrl.formErr}
-            editingId={ctrl.editingId}
-            testingId={ctrl.testingId}
-            formOpen={ctrl.formOpen}
-            onPickConn={ctrl.pickConn}
-            onPopOutConn={coreApi.isDesktop() ? (c) => void coreApi.openModuleWindow('database', c.id) : undefined}
-            onEditConn={ctrl.startEditConn}
-            onCancelEdit={ctrl.cancelEditConn}
-            onTestConn={ctrl.testConn}
-            onDeleteConn={(c) => (ctrl.deleteConnTarget = c)}
-            onToggleForm={() => {
-              if (ctrl.formOpen && ctrl.editingId) ctrl.cancelEditConn();
-              ctrl.formOpen = !ctrl.formOpen;
-            }}
-            onPickSQLiteFile={ctrl.pickSQLiteFile}
-            onPasswordChange={(v) => (ctrl.password = v)}
-            onSave={ctrl.saveConn}
-          />
-          <DbTablesSidebar
-            hasActive={Boolean(ctrl.active)}
-            tables={ctrl.tables}
-            filteredTables={ctrl.filteredTables}
-            bind:tableFilter={ctrl.tableFilter}
-            activeTable={ctrl.activeTable}
-            loadingTables={ctrl.loadingTables}
-            onSelectTable={ctrl.selectTable}
-          />
-        </aside>
-      {/snippet}
+  <div class="wb-body db-wb-row">
+    <div class="db-split-wrap">
+      <UiSplitPane
+        storageKey="dbSplit"
+        defaultSize={250}
+        minFirst={190}
+        maxFirst={400}
+        minSecond={360}
+        ariaLabel="Resize database sidebar"
+      >
+        {#snippet first()}
+          <aside class="wb-sidebar db-sidebar">
+            <DbConnectionsPanel
+              sqlConns={ctrl.sqlConns}
+              sshHosts={ctrl.sshHosts}
+              engines={ctrl.engines}
+              selectedId={ctrl.selectedId}
+              loading={ctrl.loadingConns}
+              bind:form={ctrl.form}
+              password={ctrl.password}
+              formErr={ctrl.formErr}
+              editingId={ctrl.editingId}
+              testingId={ctrl.testingId}
+              formOpen={ctrl.formOpen}
+              onPickConn={ctrl.pickConn}
+              onPopOutConn={coreApi.isDesktop() ? (c) => void coreApi.openModuleWindow('database', c.id) : undefined}
+              onEditConn={ctrl.startEditConn}
+              onCancelEdit={ctrl.cancelEditConn}
+              onTestConn={ctrl.testConn}
+              onDeleteConn={(c) => (ctrl.deleteConnTarget = c)}
+              onToggleForm={() => {
+                if (ctrl.formOpen && ctrl.editingId) ctrl.cancelEditConn();
+                ctrl.formOpen = !ctrl.formOpen;
+              }}
+              onPickSQLiteFile={ctrl.pickSQLiteFile}
+              onPasswordChange={(v) => (ctrl.password = v)}
+              onSave={ctrl.saveConn}
+            />
+            <DbTablesSidebar
+              hasActive={Boolean(ctrl.active)}
+              tables={ctrl.tables}
+              filteredTables={ctrl.filteredTables}
+              bind:tableFilter={ctrl.tableFilter}
+              activeTable={ctrl.activeTable}
+              loadingTables={ctrl.loadingTables}
+              onSelectTable={ctrl.selectTable}
+            />
+          </aside>
+        {/snippet}
 
-      {#snippet second()}
-        <section
-          class="db-main-pane"
-          class:drop-active={ctrl.draggingSQL}
-          data-file-drop-target
-          aria-label="SQL editor and dump dropzone"
-          ondragenter={ctrl.handleSQLDragEnter}
-          ondragover={ctrl.handleSQLDragOver}
-          ondragleave={ctrl.handleSQLDragLeave}
-          ondrop={ctrl.handleSQLDrop}
-        >
-          <UiSplitPane
-            direction="vertical"
-            storageKey="dbEditorSplit"
-            defaultSize={200}
-            minFirst={110}
-            maxFirst={460}
-            minSecond={160}
-            ariaLabel="Resize SQL editor"
+        {#snippet second()}
+          <section
+            class="db-main-pane"
+            class:drop-active={ctrl.draggingSQL}
+            data-file-drop-target
+            aria-label="SQL editor and dump dropzone"
+            ondragenter={ctrl.handleSQLDragEnter}
+            ondragover={ctrl.handleSQLDragOver}
+            ondragleave={ctrl.handleSQLDragLeave}
+            ondrop={ctrl.handleSQLDrop}
           >
-            {#snippet first()}
-              <DbSqlEditorPane
-                bind:this={sqlEditorPaneRef}
-                bind:sql={ctrl.sql}
-                sqlSchema={ctrl.sqlSchema}
-                draggingSQL={ctrl.draggingSQL}
-                activeTable={ctrl.activeTable}
-                result={ctrl.result}
-                errorMsg={ctrl.errorMsg}
-                hasActive={Boolean(ctrl.active)}
-                isReadOnly={Boolean(ctrl.active?.readOnly)}
-                historyOpen={ctrl.historyOpen}
-                running={Boolean(ctrl.runningId)}
-                onRun={() => void ctrl.runQuery(0)}
-                onClear={() => (ctrl.sql = '')}
-                onOpenImport={() => (ctrl.importOpen = true)}
-                onToggleHistory={ctrl.toggleHistory}
-                onDismissError={() => (ctrl.errorMsg = '')}
-              />
-            {/snippet}
+            <UiSplitPane
+              direction="vertical"
+              storageKey="dbEditorSplit"
+              defaultSize={200}
+              minFirst={110}
+              maxFirst={460}
+              minSecond={160}
+              ariaLabel="Resize SQL editor"
+            >
+              {#snippet first()}
+                <DbSqlEditorPane
+                  bind:this={sqlEditorPaneRef}
+                  bind:sql={ctrl.sql}
+                  sqlSchema={ctrl.sqlSchema}
+                  draggingSQL={ctrl.draggingSQL}
+                  activeTable={ctrl.activeTable}
+                  result={ctrl.result}
+                  errorMsg={ctrl.errorMsg}
+                  hasActive={Boolean(ctrl.active)}
+                  isReadOnly={Boolean(ctrl.active?.readOnly)}
+                  historyOpen={ctrl.historyOpen}
+                  running={Boolean(ctrl.runningId)}
+                  onRun={() => void ctrl.runQuery(0)}
+                  onClear={() => (ctrl.sql = '')}
+                  onOpenImport={() => (ctrl.importOpen = true)}
+                  onToggleHistory={ctrl.toggleHistory}
+                  onDismissError={() => (ctrl.errorMsg = '')}
+                />
+              {/snippet}
 
-            {#snippet second()}
-              <DbBottomPane {ctrl} {onLog} />
-            {/snippet}
-          </UiSplitPane>
-        </section>
-      {/snippet}
-    </UiSplitPane>
+              {#snippet second()}
+                <DbBottomPane {ctrl} {onLog} />
+              {/snippet}
+            </UiSplitPane>
+          </section>
+        {/snippet}
+      </UiSplitPane>
+    </div>
+    <SavedQueriesPanel
+      open={savedQueriesOpen}
+      connId={ctrl.active?.id ?? ''}
+      currentSql={ctrl.sql}
+      onLoadSql={(sqlText, title) => {
+        ctrl.sql = sqlText;
+        sqlEditorPaneRef?.focus();
+        onLog('db', 'info', `Loaded saved query "${title}"`);
+      }}
+      onClose={() => (savedQueriesOpen = false)}
+      {onLog}
+    />
   </div>
 </div>
+
+<TableDdlModal
+  open={ddlModalOpen}
+  connId={ctrl.active?.id ?? ''}
+  table={ctrl.activeTable}
+  onClose={() => (ddlModalOpen = false)}
+  {onLog}
+/>
 
 <DbImportDialog
   open={ctrl.importOpen}
@@ -384,6 +427,17 @@
     font-size: 0.7857rem;
     font-weight: 600;
     flex: none;
+  }
+  .db-wb-row {
+    display: flex;
+    flex-direction: row;
+    min-width: 0;
+  }
+  .db-split-wrap {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
   }
   .db-sidebar {
     height: 100%;

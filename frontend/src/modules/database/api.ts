@@ -20,7 +20,9 @@ import type {
   QueryResult,
   QueryResultSet,
   RowEdit,
+  SavedQuery,
   SchemaDiff,
+  TableDDL,
   TableDetails,
 } from '../../lib/types';
 
@@ -186,4 +188,18 @@ export const databaseApi = {
       () => wailsDB.GetDBForeignKeys(connId, database, table),
       () => [],
     ),
+  listSavedQueries: (connId: string) =>
+    invoke<SavedQuery[]>(
+      'DBAPI',
+      'ListSavedQueries',
+      () => wailsDB.ListSavedQueries(connId),
+      () => [],
+    ),
+  saveQuery: (q: SavedQuery) =>
+    invoke<SavedQuery>('DBAPI', 'SaveQuery', () =>
+      wailsDB.SaveQuery(q as unknown as Parameters<typeof wailsDB.SaveQuery>[0]),
+    ),
+  deleteSavedQuery: (id: string) => invoke<void>('DBAPI', 'DeleteSavedQuery', () => wailsDB.DeleteSavedQuery(id)),
+  getDBTableDDL: (connId: string, table: string) =>
+    invoke<TableDDL>('DBAPI', 'GetDBTableDDL', () => wailsDB.GetDBTableDDL(connId, table)),
 };

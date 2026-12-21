@@ -3,10 +3,11 @@
   import RedisToolbarHeader from './redis/RedisToolbarHeader.svelte';
   import RedisKeysSidebar from './redis/RedisKeysSidebar.svelte';
   import RedisInspectorPane from './redis/RedisInspectorPane.svelte';
+  import RedisStatsTab from './redis/RedisStatsTab.svelte';
   import RedisConnectionDialog from './redis/RedisConnectionDialog.svelte';
   import RedisSetKeyDialog from './redis/RedisSetKeyDialog.svelte';
   import RedisConfirmModals from './redis/RedisConfirmModals.svelte';
-  import { UiSplitPane, type UiSelectItem } from '../components/ui';
+  import { UiSplitPane, UiTabs, type UiSelectItem } from '../components/ui';
   import { invalidateCache } from '../lib/ttlCache';
   import { databaseApi } from '../modules/database/api';
   import { redisApi } from '../modules/redis/api';
@@ -53,6 +54,7 @@
   let formOpen = $state(false);
   let editingConn = $state<DBConnection | null>(null);
   let inspectorTab = $state<RedisInspectorTab>('value');
+  let mainPaneMode = $state<'explorer' | 'stats'>('explorer');
   let loadingConns = $state(false);
   let testingId = $state('');
   let scanning = $state(false);
@@ -67,6 +69,10 @@
   let inspectSeq = 0;
   let cliSeq = 0;
 
+  const MODE_TABS = [
+    { id: 'explorer', label: 'Explorer' },
+    { id: 'stats', label: 'Stats & Slowlog' },
+  ];
   const redisConns = $derived(connections.filter((c) => c.engine === 'redis'));
   const activeConn = $derived(redisConns.find((c) => c.id === selectedId) ?? null);
   const connSelectItems = $derived<UiSelectItem[]>(redisConns.map((c) => ({ value: c.id, label: c.label })));
@@ -75,19 +81,20 @@
     ...sshHosts.map((h) => ({ value: h.id, label: `SSH: ${h.label}` })),
   ]);
 
+  const openConnForm = (c: DBConnection | null = null) => ((editingConn = c), (formOpen = true));
+  const openKeyEditor = (d?: RedisKeyDetail) => {
+    editKeyName = d?.key ?? '';
+    editKeyValue = d?.value ?? '';
+    editKeyTTL = d && d.ttlMs > 0 ? Math.ceil(d.ttlMs / 1000) : 0;
+    editKeyOpen = true;
+  };
   const connMenuItems = $derived(
     buildConnMenuItems({
       activeConn,
       testingId,
-      onNewConn: () => {
-        editingConn = null;
-        formOpen = true;
-      },
+      onNewConn: () => openConnForm(),
       onTestConn: (c) => void testConn(c),
-      onEditConn: (c) => {
-        editingConn = c;
-        formOpen = true;
-      },
+      onEditConn: openConnForm,
       onDeleteConn: (c) => (deleteConnTarget = c),
       onRefresh: () => void refresh(true),
     }),
@@ -99,12 +106,7 @@
       activeConn,
       onCopyKey: (k) => void safeCopy(k, 'Key name copied'),
       onCopyVal: (v) => void safeCopy(v, 'Value copied'),
-      onEditKey: (d) => {
-        editKeyName = d.key;
-        editKeyValue = d.value;
-        editKeyTTL = d.ttlMs > 0 ? Math.ceil(d.ttlMs / 1000) : 0;
-        editKeyOpen = true;
-      },
+      onEditKey: openKeyEditor,
       onDeleteKey: (k) => (pendingDeleteKey = k),
     }),
   );
@@ -371,12 +373,7 @@
     {safeModeDefault}
     {connMenuItems}
     {errMsg}
-    onNewKey={() => {
-      editKeyName = '';
-      editKeyValue = '';
-      editKeyTTL = 0;
-      editKeyOpen = true;
-    }}
+    onNewKey={() => openKeyEditor()}
     onDismissErr={() => (errMsg = '')}
   />
 
@@ -406,14 +403,8 @@
           {loadingMore}
           {detail}
           onSelectConn={selectConn}
-          onNewConn={() => {
-            editingConn = null;
-            formOpen = true;
-          }}
-          onEditConn={(c) => {
-            editingConn = c;
-            formOpen = true;
-          }}
+          onNewConn={() => openConnForm()}
+          onEditConn={openConnForm}
           onPatternChange={(v) => (pattern = v)}
           onKeyFilterChange={(v) => (keyFilter = v)}
           onKeyTypeFilterChange={(v) => (keyTypeFilter = v)}
@@ -422,35 +413,59 @@
         />
       {/snippet}
       {#snippet second()}
-        <RedisInspectorPane
-          {inspectorTab}
-          {activeConn}
-          {selectedId}
-          {detail}
-          {inspecting}
-          {renameVal}
-          {ttlVal}
-          {cliCmd}
-          {cliOut}
-          {cliRunning}
-          {keyMenuItems}
-          onTabChange={(t) => (inspectorTab = t)}
-          onRefreshKey={inspect}
-          onCopy={(text, msg) => void safeCopy(text, msg)}
-          onClearCliOut={() => (cliOut = '')}
-          onRenameValChange={(v) => (renameVal = v)}
-          onTtlValChange={(v) => (ttlVal = v)}
-          onRename={renameActiveKey}
-          onUpdateTTL={updateActiveTTL}
-          onCliCmdChange={(v) => (cliCmd = v)}
-          onRunCli={requestRunCli}
-          onLoadServerInfo={() =>
-            activeConn && void runCliCall(() => redisApi.redisInfo(activeConn.id, ''), activeConn.id)}
-          onLoadSlowLog={() => activeConn && void runCliCall(() => fetchSlowLogFormatted(activeConn.id), activeConn.id)}
-          onCliKeydown={handleCliKeydown}
-          onGuardMutation={guardProdMutation}
-          {onLog}
-        />
+        <div class="wb-pane" style="height: 100%">
+          <div class="wb-pane-head">
+            <UiTabs
+              variant="segmented"
+              size="sm"
+              ariaLabel="Redis pane mode"
+              items={MODE_TABS}
+              value={mainPaneMode}
+              onValueChange={(v) => (mainPaneMode = v as 'explorer' | 'stats')}
+            />
+          </div>
+          {#if mainPaneMode === 'stats'}
+            <RedisStatsTab
+              conn={activeConn}
+              onInspectKey={(k) => {
+                mainPaneMode = 'explorer';
+                void inspect(k);
+              }}
+              {onLog}
+            />
+          {:else}
+            <RedisInspectorPane
+              {inspectorTab}
+              {activeConn}
+              {selectedId}
+              {detail}
+              {inspecting}
+              {renameVal}
+              {ttlVal}
+              {cliCmd}
+              {cliOut}
+              {cliRunning}
+              {keyMenuItems}
+              onTabChange={(t) => (inspectorTab = t)}
+              onRefreshKey={inspect}
+              onCopy={(text, msg) => void safeCopy(text, msg)}
+              onClearCliOut={() => (cliOut = '')}
+              onRenameValChange={(v) => (renameVal = v)}
+              onTtlValChange={(v) => (ttlVal = v)}
+              onRename={renameActiveKey}
+              onUpdateTTL={updateActiveTTL}
+              onCliCmdChange={(v) => (cliCmd = v)}
+              onRunCli={requestRunCli}
+              onLoadServerInfo={() =>
+                activeConn && void runCliCall(() => redisApi.redisInfo(activeConn.id, ''), activeConn.id)}
+              onLoadSlowLog={() =>
+                activeConn && void runCliCall(() => fetchSlowLogFormatted(activeConn.id), activeConn.id)}
+              onCliKeydown={handleCliKeydown}
+              onGuardMutation={guardProdMutation}
+              {onLog}
+            />
+          {/if}
+        </div>
       {/snippet}
     </UiSplitPane>
   </div>
