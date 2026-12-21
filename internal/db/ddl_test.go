@@ -205,6 +205,6 @@ func TestQueryMySQLCreateSQLTableAndView(t *testing.T) {
 type stubCreateConnector struct{ d stubCreateDriver }
 
 func (c stubCreateConnector) Connect(context.Context) (driver.Conn, error) {
-	return stubCreateConn{d: c.d}, nil
+	return stubCreateConn(c), nil
 }
 func (c stubCreateConnector) Driver() driver.Driver { return c.d }

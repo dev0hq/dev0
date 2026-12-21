@@ -175,10 +175,6 @@ func (g *gitlabProvider) preferredAuthMode(accountID, token string) gitlabAuthMo
 	return gitlabAuthPrivateToken
 }
 
-func (g *gitlabProvider) authHeaders(accountID, token string) map[string]string {
-	return gitlabHeadersForMode(token, g.preferredAuthMode(accountID, token))
-}
-
 func (g *gitlabProvider) doGETWithAuth(ctx context.Context, acct store.GitAccount, token, reqURL string) ([]byte, gitlabAuthMode, error) {
 	mode := g.preferredAuthMode(acct.ID, token)
 	body, err := doCachedGET(ctx, g.httpClient(), acct.ID, reqURL, gitlabHeadersForMode(token, mode))
