@@ -210,7 +210,26 @@ export interface DoctorReport {
   certThumbprint?: string;
 }
 
+export interface DaemonConfig {
+  enabled: boolean;
+  autoStart: boolean;
+  idleTimeoutSec: number;
+}
+
+export interface RemotesConfig {
+  defaultTimeoutSec: number;
+  allowAutoTunnel: boolean;
+}
+
+export interface ProxyConfig {
+  engine: 'nginx' | 'caddy' | 'apache' | 'native' | string;
+  httpPort: number;
+  httpsPort: number;
+  trafficCapture: boolean;
+}
+
 export interface Config {
+  schemaVersion?: number;
   theme: ThemeMode;
   accentOverride?: string;
   density: Density;
@@ -246,9 +265,12 @@ export interface Config {
   servicePorts?: Record<string, number>;
   serviceBinaries?: Record<string, string>;
   siteNodeVersions?: Record<string, string>;
-  webServer?: 'nginx' | 'caddy' | 'apache' | string;
+  webServer?: 'nginx' | 'caddy' | 'apache' | 'native' | string;
   dnsEnabled?: boolean;
   dnsPort?: number;
+  daemon?: DaemonConfig;
+  remotes?: RemotesConfig;
+  proxy?: ProxyConfig;
 }
 
 export interface UpdateStatus {

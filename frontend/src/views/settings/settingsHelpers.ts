@@ -35,7 +35,34 @@ export const WEB_SERVER_ITEMS: UiSelectItem[] = [
   { value: 'nginx', label: 'Nginx (default)' },
   { value: 'caddy', label: 'Caddy (auto TLS)' },
   { value: 'apache', label: 'Apache (.htaccess)' },
+  { value: 'native', label: 'Native Go (SNI + FastCGI)' },
 ];
+
+export const DEFAULT_DAEMON_CONFIG: NonNullable<Config['daemon']> = {
+  enabled: false,
+  autoStart: false,
+  idleTimeoutSec: 300,
+};
+
+export const DEFAULT_REMOTES_CONFIG: NonNullable<Config['remotes']> = {
+  defaultTimeoutSec: 30,
+  allowAutoTunnel: false,
+};
+
+export const DEFAULT_PROXY_CONFIG: NonNullable<Config['proxy']> = {
+  engine: 'nginx',
+  httpPort: 80,
+  httpsPort: 443,
+  trafficCapture: false,
+};
+
+export function validateDaemonIdleTimeout(val: string): string {
+  const trimmed = val.trim();
+  if (!/^\d+$/.test(trimmed)) return 'Enter a whole number between 0 and 86400 seconds.';
+  const n = Number(trimmed);
+  if (n < 0 || n > 86400) return 'Idle timeout must be between 0 and 86400 seconds.';
+  return '';
+}
 
 export const DARK_CANVAS = '#141311';
 export const LIGHT_CANVAS = '#f3f0ea';
