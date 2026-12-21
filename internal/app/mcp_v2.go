@@ -230,17 +230,21 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 		}
 		if spec, ok := lookupMCPTool(p.Name); ok {
 			if err := policy.AllowCall(spec.Name, spec.mutating, rawArgs); err != nil {
+				a.recordMCPAudit(spec.Name, policy.normalizedMode(), "denied", err.Error())
 				return mcpToolErrorResponse(req.ID, err)
 			}
 		}
 		res, err := a.callMCPTool(p.Name, argsMap)
 		if err != nil {
+			a.recordMCPAudit(p.Name, policy.normalizedMode(), "error", err.Error())
 			return mcpToolErrorResponse(req.ID, err)
 		}
 		raw, err := json.MarshalIndent(res, "", "  ")
 		if err != nil {
+			a.recordMCPAudit(p.Name, policy.normalizedMode(), "error", err.Error())
 			return mcpToolErrorResponse(req.ID, err)
 		}
+		a.recordMCPAudit(p.Name, policy.normalizedMode(), "ok", "tool call succeeded")
 		return mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -440,6 +444,7 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
 		if !isLoopbackRemoteAddr(r.RemoteAddr) {
+			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "rejected non-loopback client")
 			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
 			return
 		}
@@ -449,12 +454,14 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 			return
 		}
 		if !tokenValid {
+			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "missing server bearer token")
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		presented, ok := bearerToken(r.Header.Get("Authorization"))
 		if !ok || subtle.ConstantTimeCompare([]byte(presented), expectedToken) != 1 {
+			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "unauthorized bearer token")
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
