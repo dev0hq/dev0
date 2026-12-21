@@ -221,11 +221,14 @@ func Create(req Request, phpExe string) (Result, error) {
 	appURL := scheme + "://" + domain
 
 	notes := ""
-	manifest := config.ProjectManifest{
-		Name:       name,
-		Domain:     domain,
-		PHPVersion: strings.TrimSpace(req.PHPVersion),
-		Editor:     strings.TrimSpace(req.Editor),
+	manifest := config.WorkspaceManifestV3{
+		SchemaVersion: config.WorkspaceSchemaVersionV3,
+		Name:          name,
+		Domain:        domain,
+		Editor:        strings.TrimSpace(req.Editor),
+		Runtimes: config.WorkspaceRuntimesV2{
+			PHP: strings.TrimSpace(req.PHPVersion),
+		},
 	}
 
 	switch tmpl {
@@ -368,10 +371,14 @@ func Create(req Request, phpExe string) (Result, error) {
 		}
 	}
 
+	if err := manifest.Validate(); err != nil {
+		return Result{}, fmt.Errorf("validate .dev0.json: %w", err)
+	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return Result{}, fmt.Errorf("marshal .dev0.json: %w", err)
 	}
+	data = append(data, '\n')
 	if err := fsutil.WriteAtomicTemp(dir, ".dev0.json.tmp-*", filepath.Join(dir, ".dev0.json"), data, 0o644); err != nil {
 		return Result{}, fmt.Errorf("write .dev0.json: %w", err)
 	}

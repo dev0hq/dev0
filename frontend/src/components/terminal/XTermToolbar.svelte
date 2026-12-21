@@ -119,11 +119,14 @@
     padding-right: 4px;
   }
   .st-btn {
-    padding: 1px 6px;
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0 7px;
     border-radius: var(--radius-xs);
     border: 1px solid transparent;
     color: var(--muted);
-    font-family: var(--font-mono);
+    font-family: var(--font-ui);
     font-size: 0.7857rem;
   }
   .st-btn:hover,

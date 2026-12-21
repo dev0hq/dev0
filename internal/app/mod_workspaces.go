@@ -35,7 +35,7 @@ type WorkspaceActionResult struct {
 	Errors          []string `json:"errors"`
 }
 
-// WorkspacesModule manages declarative .dev0.json v2 workspaces, lockfiles, and trust approvals.
+// WorkspacesModule manages declarative .dev0.json v3 workspaces, lockfiles, and trust approvals.
 type WorkspacesModule struct {
 	mu        sync.RWMutex
 	active    bool
@@ -63,7 +63,7 @@ func (m *WorkspacesModule) Manifest() ModuleManifest {
 	return ModuleManifest{
 		ID:             "workspaces",
 		Label:          "Workspaces",
-		Description:    "Declarative .dev0.json v2 manifests, lockfile drift, and fail-closed trust approval",
+		Description:    "Declarative .dev0.json v3 manifests, lockfile drift, and fail-closed trust approval",
 		Icon:           "folder",
 		Order:          15,
 		DefaultEnabled: true,
@@ -222,7 +222,7 @@ func (b *sqliteTrustBackend) Delete(canonicalPath string) error {
 }
 
 // WorkspacesAPI exposes workspace inspection, trust approval, drift doctor, lockfile,
-// and v1-to-v2 migration RPC methods to Wails.
+// and v2-to-v3 migration RPC methods to Wails.
 type WorkspacesAPI struct {
 	m *WorkspacesModule
 }
@@ -315,7 +315,7 @@ func (api *WorkspacesAPI) GenerateWorkspaceLock(projectDir string) (workspace.Lo
 	return lf, nil
 }
 
-// MigrateWorkspaceManifest atomically upgrades a v1 .dev0.json to schemaVersion 2 with backup.
+// MigrateWorkspaceManifest atomically upgrades a v2 .dev0.json to schemaVersion 3 with backup.
 func (api *WorkspacesAPI) MigrateWorkspaceManifest(projectDir string) error {
 	if _, err := api.m.state(); err != nil {
 		return err
@@ -433,6 +433,32 @@ func (api *WorkspacesAPI) WorkspaceUp(projectDir string) (WorkspaceActionResult,
 		res.ServicesStarted = append(res.ServicesStarted, id)
 	}
 
+	if wantPHP := strings.TrimSpace(manifest.Runtimes.PHP); wantPHP != "" {
+		if svcMod == nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("start php pool %q: services module unavailable", wantPHP))
+		} else {
+			poolRunning := false
+			for _, pool := range svcMod.api.ListPHPPools() {
+				if strings.EqualFold(pool.Status, "running") && phpVersionMatches(pool.Version, wantPHP) {
+					poolRunning = true
+					break
+				}
+			}
+			if !poolRunning {
+				st, perr := svcMod.api.StartPHPPool(wantPHP)
+				if perr != nil {
+					res.Errors = append(res.Errors, fmt.Sprintf("start php pool %q: %v", wantPHP, perr))
+				} else {
+					ver := strings.TrimSpace(st.Version)
+					if ver == "" {
+						ver = wantPHP
+					}
+					res.ServicesStarted = append(res.ServicesStarted, "php:"+ver)
+				}
+			}
+		}
+	}
+
 	siteKey := workspaceWatcherSite(canon)
 	var tracked []string
 	for _, w := range manifest.Watchers {
@@ -496,48 +522,13 @@ func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResul
 	}
 	res.Path = canon
 
-	siteKey := workspaceWatcherSite(canon)
-	idSet := make(map[string]struct{})
-	api.m.mu.Lock()
-	for _, id := range api.m.watchers[canon] {
-		if id != "" {
-			idSet[id] = struct{}{}
-		}
-	}
-	delete(api.m.watchers, canon)
+	stopped, stopErrs := api.m.stopWatchersForDir(deps, canon)
+	res.WatchersStopped = append(res.WatchersStopped, stopped...)
+	res.Errors = append(res.Errors, stopErrs...)
+
+	api.m.mu.RLock()
 	wasActive := api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
-	api.m.mu.Unlock()
-
-	svcMod := workspaceServicesModule(deps)
-	if svcMod != nil {
-		for _, w := range svcMod.ListWatchers() {
-			if w.Status != "running" && w.PID <= 0 {
-				continue
-			}
-			if strings.EqualFold(w.Site, siteKey) || (w.WorkDir != "" && sameWorkspacePath(w.WorkDir, canon)) {
-				idSet[w.ID] = struct{}{}
-			}
-		}
-	}
-
-	ids := make([]string, 0, len(idSet))
-	for id := range idSet {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-
-	for _, id := range ids {
-		if svcMod == nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("stop watcher %q: services module unavailable", id))
-			continue
-		}
-		if serr := svcMod.api.StopWatcher(id); serr != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("stop watcher %q: %v", id, serr))
-			continue
-		}
-		res.WatchersStopped = append(res.WatchersStopped, id)
-	}
-
+	api.m.mu.RUnlock()
 	if wasActive {
 		if serr := api.m.setActiveWorkspace(deps, ""); serr != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("clear active workspace: %v", serr))
@@ -547,24 +538,110 @@ func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResul
 	return res, nil
 }
 
-// WorkspaceSwitch brings up projectDir (enforcing fail-closed trust) and records it as the active
-// workspace in memory and kv_state. Untrusted workspaces are rejected without updating active state.
+// WorkspaceSwitch stops the prior active workspace's watchers (after validating and verifying
+// fail-closed trust on projectDir), brings up projectDir, and persists it as active.
 func (api *WorkspacesAPI) WorkspaceSwitch(projectDir string) (WorkspaceActionResult, error) {
-	res, err := api.WorkspaceUp(projectDir)
-	res.Action = "switch"
+	res := newWorkspaceActionResult("switch")
+	deps, err := api.m.state()
 	if err != nil {
 		return res, err
 	}
-	deps, serr := api.m.state()
-	if serr != nil {
-		res.Errors = append(res.Errors, serr.Error())
-		return res, serr
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	res.Path = canon
+	manifest, _, err := config.LoadWorkspaceManifest(canon)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	if manifest == nil {
+		err = errors.New("no .dev0.json manifest found")
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	if _, err := api.m.RequireTrusted(canon); err != nil {
+		res.Trusted = false
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+
+	prevActive, _ := api.ActiveWorkspace()
+	var prevStopped, prevErrs []string
+	if prevActive != "" && !sameWorkspacePath(prevActive, canon) {
+		prevStopped, prevErrs = api.m.stopWatchersForDir(deps, prevActive)
+	}
+
+	res, err = api.WorkspaceUp(canon)
+	res.Action = "switch"
+	if len(prevStopped) > 0 {
+		res.WatchersStopped = append(prevStopped, res.WatchersStopped...)
+	}
+	if len(prevErrs) > 0 {
+		res.Errors = append(prevErrs, res.Errors...)
+	}
+	if err != nil {
+		return res, err
 	}
 	if serr := api.m.setActiveWorkspace(deps, res.Path); serr != nil {
 		res.Errors = append(res.Errors, fmt.Sprintf("persist active workspace: %v", serr))
 	}
 	res.Active = true
 	return res, nil
+}
+
+func (m *WorkspacesModule) stopWatchersForDir(deps Deps, targetDir string) ([]string, []string) {
+	siteKey := workspaceWatcherSite(targetDir)
+	idSet := make(map[string]struct{})
+	m.mu.Lock()
+	for dir, ids := range m.watchers {
+		if sameWorkspacePath(dir, targetDir) {
+			for _, id := range ids {
+				if id != "" {
+					idSet[id] = struct{}{}
+				}
+			}
+			delete(m.watchers, dir)
+		}
+	}
+	m.mu.Unlock()
+
+	svcMod := workspaceServicesModule(deps)
+	if svcMod != nil {
+		for _, w := range svcMod.ListWatchers() {
+			if w.Status != "running" && w.PID <= 0 {
+				continue
+			}
+			if strings.EqualFold(w.Site, siteKey) || (w.WorkDir != "" && sameWorkspacePath(w.WorkDir, targetDir)) {
+				idSet[w.ID] = struct{}{}
+			}
+		}
+	}
+	ids := make([]string, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var stopped, errs []string
+	for _, id := range ids {
+		if svcMod == nil {
+			errs = append(errs, fmt.Sprintf("stop watcher %q: services module unavailable", id))
+			continue
+		}
+		if serr := svcMod.api.StopWatcher(id); serr != nil {
+			errs = append(errs, fmt.Sprintf("stop watcher %q: %v", id, serr))
+			continue
+		}
+		stopped = append(stopped, id)
+	}
+	return stopped, errs
 }
 
 func newWorkspaceActionResult(action string) WorkspaceActionResult {
@@ -653,71 +730,4 @@ func sameWorkspacePath(a, b string) bool {
 		return strings.EqualFold(ca, cb)
 	}
 	return ca == cb
-}
-
-// resolveWorkspaceRuntimes collects declared runtime versions and optional binary SHA-256
-// hashes using only read-only metadata discovery (never executing project commands).
-func resolveWorkspaceRuntimes(deps Deps, manifest *config.WorkspaceManifestV3) map[string]workspace.ResolvedRuntime {
-	out := make(map[string]workspace.ResolvedRuntime)
-	if manifest == nil {
-		return out
-	}
-
-	if wantPHP := strings.TrimSpace(manifest.Runtimes.PHP); wantPHP != "" {
-		rt := workspace.ResolvedRuntime{Version: wantPHP}
-		if deps.ListPHPVersions != nil {
-			for _, v := range deps.ListPHPVersions() {
-				if v.Version == wantPHP || strings.HasPrefix(v.Version, wantPHP+".") {
-					rt.Version = v.Version
-					rt.Path = v.PHPExe
-					if v.PHPExe != "" {
-						if sha, err := workspace.HashFileSHA256(v.PHPExe); err == nil {
-							rt.SHA256 = sha
-						}
-					}
-					break
-				}
-			}
-		}
-		out["php"] = rt
-	}
-
-	if wantNode := strings.TrimSpace(manifest.Runtimes.Node); wantNode != "" {
-		rt := workspace.ResolvedRuntime{Version: wantNode}
-		if bin := findRuntimeBinary(deps, "node.exe", "node"); bin != "" {
-			rt.Path = bin
-			if sha, err := workspace.HashFileSHA256(bin); err == nil {
-				rt.SHA256 = sha
-			}
-		}
-		out["node"] = rt
-	}
-
-	if wantComposer := strings.TrimSpace(manifest.Runtimes.Composer); wantComposer != "" {
-		rt := workspace.ResolvedRuntime{Version: wantComposer}
-		if bin := findRuntimeBinary(deps, "composer.phar", "composer.bat", "composer"); bin != "" {
-			rt.Path = bin
-			if sha, err := workspace.HashFileSHA256(bin); err == nil {
-				rt.SHA256 = sha
-			}
-		}
-		out["composer"] = rt
-	}
-
-	return out
-}
-
-func findRuntimeBinary(deps Deps, names ...string) string {
-	if deps.RuntimeBinDirs == nil {
-		return ""
-	}
-	for _, dir := range deps.RuntimeBinDirs() {
-		for _, name := range names {
-			cand := filepath.Join(dir, name)
-			if info, err := os.Lstat(cand); err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
-				return cand
-			}
-		}
-	}
-	return ""
 }

@@ -215,6 +215,11 @@ func resolveShellExecutable(shellID string) (string, string) {
 	return spec.exe, spec.args
 }
 
+// DefaultShellID returns the OS-native default shell identifier on Windows.
+func DefaultShellID() string {
+	return "powershell"
+}
+
 // AvailableShells returns installed local shell options for interactive ConPTY sessions.
 func AvailableShells() []ShellOption {
 	initShellCache()

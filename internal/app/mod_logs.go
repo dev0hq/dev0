@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -244,15 +245,19 @@ func (api *LogsAPI) TailLogFile(path, parserName string, maxLines int) ([]logs.E
 	return logs.TailFile(clean, parserName, maxLines)
 }
 
-func normalizeLogWatchKey(p string) string {
+func normalizeLogWatchKeyForOS(goos, p string) string {
 	cleaned := filepath.Clean(strings.TrimSpace(p))
 	if resolved, err := canonicalPath(cleaned); err == nil {
 		cleaned = resolved
 	}
-	if strings.EqualFold(filepath.VolumeName(cleaned), cleaned) || strings.Contains(cleaned, `\`) {
+	if goos == "windows" {
 		return strings.ToLower(cleaned)
 	}
-	return strings.ToLower(cleaned)
+	return cleaned
+}
+
+func normalizeLogWatchKey(p string) string {
+	return normalizeLogWatchKeyForOS(runtime.GOOS, p)
 }
 
 // WatchLogFile begins streaming newly appended lines from path into the unified log buffer.
@@ -289,7 +294,7 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	go func() {
 		werr := logs.WatchFile(ctx, clean, parserName, func(e logs.Entry) {
 			if buf != nil {
-				buf.Append(e.Source, e.Level, e.Raw)
+				buf.AppendEntry(e)
 			}
 		})
 		api.m.mu.Lock()

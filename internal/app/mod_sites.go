@@ -472,15 +472,31 @@ func (api *SitesAPI) CreateSiteScaffold(name, templateKind string) (vhosts.Site,
 			return vhosts.Site{}, err
 		}
 	}
-	manifestBytes, err := json.MarshalIndent(map[string]any{
-		"name":     clean,
-		"runtime":  kind,
-		"services": []string{"nginx"},
-	}, "", "  ")
+	tld := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(cfg.TLD)), ".")
+	if tld == "" {
+		tld = "test"
+	}
+	manifest := config.WorkspaceManifestV3{
+		SchemaVersion: config.WorkspaceSchemaVersionV3,
+		Name:          clean,
+		Domain:        strings.ToLower(clean) + "." + tld,
+		Runtime:       kind,
+		Services:      []string{"nginx"},
+	}
+	if kind == "php" || kind == "laravel" {
+		manifest.Runtime = "php"
+		manifest.DocRoot = "public"
+		manifest.Services = []string{"nginx", "php"}
+	}
+	if err := manifest.Validate(); err != nil {
+		return vhosts.Site{}, fmt.Errorf("validate .dev0.json: %w", err)
+	}
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return vhosts.Site{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".dev0.json"), manifestBytes, 0o644); err != nil {
+	manifestBytes = append(manifestBytes, '\n')
+	if err := fsutil.WriteAtomicTemp(dir, ".dev0.json.tmp-*", filepath.Join(dir, ".dev0.json"), manifestBytes, 0o644); err != nil {
 		return vhosts.Site{}, err
 	}
 	vhosts.InvalidateSitesCache()

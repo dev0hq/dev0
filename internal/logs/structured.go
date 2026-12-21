@@ -195,6 +195,11 @@ func TailMergedFiles(paths []string, maxLines int) ([]Entry, error) {
 		return nil, firstErr
 	}
 	sort.SliceStable(merged, func(i, j int) bool {
+		mi := entryTimestampMilli(merged[i].entry)
+		mj := entryTimestampMilli(merged[j].entry)
+		if mi > 0 && mj > 0 && mi != mj {
+			return mi < mj
+		}
 		ti, tj := merged[i].entry.TS, merged[j].entry.TS
 		if ti != "" && tj != "" && ti != tj {
 			return ti < tj
@@ -209,4 +214,11 @@ func TailMergedFiles(paths []string, maxLines int) ([]Entry, error) {
 		out[i] = item.entry
 	}
 	return out, nil
+}
+
+func entryTimestampMilli(e Entry) int64 {
+	if e.TSUnixMilli > 0 {
+		return e.TSUnixMilli
+	}
+	return parseTimestampUnixMilli(e.TS)
 }

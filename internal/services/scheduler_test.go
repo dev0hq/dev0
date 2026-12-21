@@ -1,6 +1,8 @@
 package services
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,5 +54,51 @@ func TestSchedulerRunNowAndOverlap(t *testing.T) {
 	}
 	if run.Status != "ok" || saved.ID != run.ID {
 		t.Fatalf("unexpected run: %+v saved=%+v", run, saved)
+	}
+}
+
+func TestNextMinuteBoundaryDelay(t *testing.T) {
+	cases := []struct {
+		now  time.Time
+		want time.Duration
+	}{
+		{time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC), time.Minute},
+		{time.Date(2026, 12, 21, 10, 0, 15, 500_000_000, time.UTC), 44*time.Second + 500*time.Millisecond},
+		{time.Date(2026, 12, 21, 10, 0, 59, 900_000_000, time.UTC), 100 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		if got := nextMinuteBoundaryDelay(tc.now); got != tc.want {
+			t.Fatalf("nextMinuteBoundaryDelay(%v) = %v, want %v", tc.now, got, tc.want)
+		}
+	}
+}
+
+func TestSchedulerRunNowInjectsRuntimeBinDirs(t *testing.T) {
+	customDir := t.TempDir()
+	sched := NewScheduler(nil, nil, nil)
+	defer sched.Close()
+	sched.SetRuntimeBinDirs(func() []string {
+		return []string{customDir}
+	})
+
+	cmd := "echo $PATH"
+	if runtime.GOOS == "windows" {
+		cmd = "echo %PATH%"
+	}
+	run, err := sched.RunNow(ScheduledJob{
+		ID:         "j-path",
+		Name:       "check-path",
+		Command:    cmd,
+		TimeoutSec: 15,
+		Enabled:    true,
+	})
+	if err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	if run.Status != "ok" {
+		t.Fatalf("unexpected status: %+v", run)
+	}
+	if !strings.Contains(strings.ToLower(run.Output), strings.ToLower(customDir)) {
+		t.Fatalf("expected custom runtime bin dir %q in PATH output, got %q", customDir, run.Output)
 	}
 }

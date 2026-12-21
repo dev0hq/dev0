@@ -154,7 +154,7 @@
         ctx.pushLog('workspaces', 'ok', `Revoked trust for ${dir}`);
       } else {
         await workspacesApi.migrateWorkspaceManifest(dir);
-        ctx.pushLog('workspaces', 'ok', `Migrated .dev0.json to v2 in ${dir}`);
+        ctx.pushLog('workspaces', 'ok', `Migrated .dev0.json to v3 in ${dir}`);
       }
       await inspect(dir);
     } catch (err) {
@@ -222,7 +222,7 @@
       {#if inspection}
         <span class="mono muted truncate">{inspection.manifest?.name || inspection.path}</span>
       {:else}
-        <span class="muted">.dev0.json v2</span>
+        <span class="muted">.dev0.json v3</span>
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -275,7 +275,7 @@
         <UiEmptyState
           icon="layers"
           title="Inspect a workspace manifest"
-          description="Enter or browse to a project folder to verify .dev0.json v2 trust, drift, lockfile, and .env.example keys."
+          description="Enter or browse to a project folder to verify .dev0.json v3 trust, drift, lockfile, and .env.example keys."
           centered={true}
         />
       {/if}
@@ -307,12 +307,12 @@
     ? 'Approve workspace trust?'
     : confirmAction === 'revoke'
       ? 'Revoke workspace trust?'
-      : 'Migrate .dev0.json to v2?'}
+      : 'Migrate .dev0.json to v3?'}
   description={confirmAction === 'trust'
     ? 'Trust pins this workspace to the exact SHA-256 digest of its current .dev0.json. Any future edit will require re-approval.'
     : confirmAction === 'revoke'
       ? 'Revoking trust blocks execution of workspace-declared commands until re-approved.'
-      : 'Upgrades .dev0.json to schemaVersion 2 atomically and saves a backup copy of the v1 manifest.'}
+      : 'Upgrades .dev0.json to schemaVersion 3 atomically and saves a backup copy of the v2 manifest.'}
   onClose={() => (confirmAction = null)}
 >
   {#snippet body()}
@@ -332,7 +332,7 @@
         ? 'Approve & pin digest'
         : confirmAction === 'revoke'
           ? 'Revoke trust'
-          : 'Migrate to v2'}
+          : 'Migrate to v3'}
     </UiButton>
   {/snippet}
 </UiAlertDialog>

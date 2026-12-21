@@ -139,6 +139,9 @@ func (m *TerminalModule) Init(deps Deps) error {
 	m.mu.Lock()
 	m.deps = deps
 	m.shell = pty.NewLocalShell()
+	if deps.RuntimeBinDirs != nil {
+		m.shell.SetRuntimeBinDirs(deps.RuntimeBinDirs)
+	}
 	m.stream = pty.NewStreamManager()
 	m.mu.Unlock()
 	return nil
@@ -193,7 +196,7 @@ func (api *TerminalAPI) ListShells() []pty.ShellOption {
 }
 
 func (api *TerminalAPI) StartLocalPTY(sessionID, workDir string, cols, rows int) error {
-	return api.StartLocalPTYWithShell(sessionID, workDir, "powershell", cols, rows)
+	return api.StartLocalPTYWithShell(sessionID, workDir, pty.DefaultShellID(), cols, rows)
 }
 
 func (api *TerminalAPI) StartLocalPTYWithShell(sessionID, workDir, shell string, cols, rows int) error {

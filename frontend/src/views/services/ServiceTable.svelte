@@ -4,7 +4,7 @@
   import { copyText } from '../../lib/ui';
   import type { PortOwner, ServiceStatus } from '../../lib/types';
   import ServicePortCell from './ServicePortCell.svelte';
-  import { buildRowMenuItems, sparklinePoints } from './serviceTableHelpers';
+  import { buildRowMenuItems } from './serviceTableHelpers';
 
   interface Props {
     services: ServiceStatus[];
@@ -192,15 +192,9 @@
                   <span class="mono muted pid-hint">PID {svc.pid}</span>
                 {/if}
                 {#if svc.status === 'running' && (svc.memoryMb || svc.cpuPercent)}
-                  <div class="telemetry-row">
-                    <span class="mono muted telemetry-text">
-                      {(svc.memoryMb ?? 0).toFixed(1)} MB · {(svc.cpuPercent ?? 0).toFixed(1)}%
-                    </span>
-                    {#if svc.memoryHistory && svc.memoryHistory.length >= 2}
-                      <svg class="sparkline" viewBox="0 0 52 14" width="52" height="14" aria-hidden="true">
-                        <polyline points={sparklinePoints(svc.memoryHistory)} />
-                      </svg>
-                    {/if}
+                  <div class="telemetry-row mono muted">
+                    <span class="telemetry-text">{(svc.memoryMb ?? 0).toFixed(1)} MB</span>
+                    <span class="telemetry-text">{(svc.cpuPercent ?? 0).toFixed(1)}%</span>
                   </div>
                 {/if}
               </div>
@@ -373,24 +367,15 @@
     gap: 2px;
   }
   .telemetry-row {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 13px;
   }
   .telemetry-text {
     font-size: 0.7857rem;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
-  }
-  .sparkline {
-    display: block;
-    overflow: visible;
-  }
-  .sparkline polyline {
-    fill: none;
-    stroke: var(--teal);
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
   .pid-hint {
     font-size: 0.7857rem;

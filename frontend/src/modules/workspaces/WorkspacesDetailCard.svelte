@@ -56,7 +56,7 @@
         <span class="ws-badge active">Active</span>
       {/if}
       {#if inspection.migratedFromV1}
-        <span class="ws-badge warn">v1 manifest</span>
+        <span class="ws-badge warn">v2 manifest</span>
       {:else if inspection.manifest?.schemaVersion}
         <span class="ws-badge mono">v{inspection.manifest.schemaVersion}</span>
       {/if}
@@ -130,7 +130,7 @@
             loading={busyAction === 'migrate'}
             onclick={() => onConfirm('migrate')}
           >
-            Migrate v1 → v2
+            Migrate v2 → v3
           </UiButton>
         {/if}
       {/if}

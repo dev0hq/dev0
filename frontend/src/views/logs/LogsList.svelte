@@ -91,9 +91,11 @@
           {#if grp.details && isExpanded}
             <div class="details-wrap">
               <div class="details-head">
-                <span class="mono muted">
-                  Fingerprint {grp.fingerprint} · first {grp.firstTs} · last {grp.lastTs}
-                </span>
+                <div class="details-meta mono muted">
+                  <span>Fingerprint {grp.fingerprint}</span>
+                  <span>first {grp.firstTs}</span>
+                  <span>last {grp.lastTs}</span>
+                </div>
               </div>
               <pre class="details">{grp.details}</pre>
             </div>
@@ -281,6 +283,12 @@
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
     font-size: 0.7857rem;
+  }
+  .details-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
   }
   .details {
     margin: 0;

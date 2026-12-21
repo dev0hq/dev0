@@ -73,6 +73,9 @@ func (m *ServicesModule) startScheduler(ctx context.Context, deps Deps) {
 		},
 		deps.Log,
 	)
+	if deps.RuntimeBinDirs != nil {
+		sched.SetRuntimeBinDirs(deps.RuntimeBinDirs)
+	}
 	servicesSchedMu.Lock()
 	if prev := servicesScheds[m]; prev != nil {
 		prev.Close()
@@ -136,6 +139,15 @@ func (api *ServicesAPI) SaveScheduledJob(job services.ScheduledJob) (services.Sc
 	}
 	if err := services.ValidateSchedule(job.Schedule); err != nil {
 		return services.ScheduledJob{}, err
+	}
+	if wd := strings.TrimSpace(job.WorkDir); wd != "" {
+		validatedDir, verr := validateScheduledJobWorkDir(wd)
+		if verr != nil {
+			return services.ScheduledJob{}, verr
+		}
+		job.WorkDir = validatedDir
+	} else {
+		job.WorkDir = ""
 	}
 	if job.TimeoutSec <= 0 {
 		job.TimeoutSec = 120
@@ -214,8 +226,25 @@ func (api *ServicesAPI) RunScheduledJobNow(id string) (services.ScheduledJobRun,
 				)
 			}
 		}, deps.Log)
+		if deps.RuntimeBinDirs != nil {
+			sched.SetRuntimeBinDirs(deps.RuntimeBinDirs)
+		}
 	}
 	return sched.RunNow(*target)
+}
+
+func validateScheduledJobWorkDir(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.ContainsAny(trimmed, "\x00\r\n") || isUNCOrDevicePath(trimmed) {
+		return "", fmt.Errorf("invalid or network job workDir %q", raw)
+	}
+	slash := strings.ReplaceAll(trimmed, `\`, "/")
+	for _, seg := range strings.Split(slash, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("job workDir cannot contain parent path traversal: %q", raw)
+		}
+	}
+	return validateExistingLocalDir(trimmed)
 }
 
 // ListScheduledJobRuns returns recent run records for jobID (or all jobs if empty).

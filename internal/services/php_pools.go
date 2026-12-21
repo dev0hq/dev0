@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,36 @@ func normalizePHPVersionKey(ver string) string {
 	return strings.ToLower(strings.TrimSpace(ver))
 }
 
+func phpPoolGenKey(key string) string {
+	return "php-pool:" + key
+}
+
+func setEnvVar(base []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(base)+1)
+	replaced := false
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		match := ok && (k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)))
+		if match {
+			if !replaced {
+				out = append(out, prefix+value)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, prefix+value)
+	}
+	return out
+}
+
+func phpPoolEnv(base []string) []string {
+	return setEnvVar(base, "PHP_FCGI_MAX_REQUESTS", "0")
+}
+
 func safePHPPoolLogName(ver string) string {
 	r := strings.NewReplacer(":", "-", "/", "-", "\\", "-", " ", "_", "..", "_")
 	return "php-pool-" + r.Replace(ver) + ".log"
@@ -51,6 +82,27 @@ func (m *Manager) StartPHPPool(version, cgiExe string, port int) (PHPPoolStatus,
 	if key == "" {
 		return PHPPoolStatus{}, fmt.Errorf("PHP pool version cannot be empty")
 	}
+	genKey := phpPoolGenKey(key)
+	m.mu.Lock()
+	if m.stopGen == nil {
+		m.stopGen = make(map[string]uint64)
+	}
+	if m.restarts == nil {
+		m.restarts = make(map[string]int)
+	}
+	m.stopGen[genKey]++
+	gen := m.stopGen[genKey]
+	m.restarts[genKey] = 0
+	m.mu.Unlock()
+	return m.startPHPPoolWithGen(version, cgiExe, port, gen, true)
+}
+
+func (m *Manager) startPHPPoolWithGen(version, cgiExe string, port int, gen uint64, manual bool) (PHPPoolStatus, error) {
+	key := normalizePHPVersionKey(version)
+	if key == "" {
+		return PHPPoolStatus{}, fmt.Errorf("PHP pool version cannot be empty")
+	}
+	genKey := phpPoolGenKey(key)
 	if port < 1024 || port > 65535 {
 		return PHPPoolStatus{}, fmt.Errorf("PHP pool port %d must be between 1024 and 65535", port)
 	}
@@ -83,6 +135,11 @@ func (m *Manager) StartPHPPool(version, cgiExe string, port int) (PHPPoolStatus,
 	if m.closed {
 		m.mu.Unlock()
 		return st, fmt.Errorf("service manager is closed")
+	}
+	if !manual && m.stopGen[genKey] != gen {
+		m.mu.Unlock()
+		st.Status = "stopped"
+		return st, nil
 	}
 	if m.phpPools == nil {
 		m.phpPools = make(map[string]*procEntry)
@@ -122,6 +179,7 @@ func (m *Manager) StartPHPPool(version, cgiExe string, port int) (PHPPoolStatus,
 		port:     port,
 		binary:   cleanExe,
 		source:   "php-pool",
+		gen:      gen,
 	}
 	m.phpPools[key] = entry
 	fallbackJob := m.job
@@ -153,6 +211,7 @@ func (m *Manager) StartPHPPool(version, cgiExe string, port int) (PHPPoolStatus,
 	cmd := exec.Command(cleanExe, "-b", listenAddr)
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	cmd.Dir = filepath.Dir(cleanExe)
+	cmd.Env = phpPoolEnv(os.Environ())
 
 	var lf *os.File
 	logPath := filepath.Join(m.paths.LogsDir, safePHPPoolLogName(key))
@@ -224,10 +283,22 @@ func (m *Manager) StartPHPPool(version, cgiExe string, port int) (PHPPoolStatus,
 		defer m.wg.Done()
 		defer close(entry.done)
 		waitErr := cmd.Wait()
+		ranFor := time.Since(startedAt)
+
+		var (
+			job           *winproc.JobObject
+			wasStopping   bool
+			isClosed      bool
+			shouldRestart bool
+			exhausted     bool
+			attempt       int
+			backoff       time.Duration
+		)
 		m.mu.Lock()
-		job := entry.job
+		job = entry.job
 		entry.job = nil
-		wasStopping := entry.stopping
+		wasStopping = entry.stopping
+		isClosed = m.closed
 		if m.phpPools[key] == entry {
 			delete(m.phpPools, key)
 			if waitErr != nil && !wasStopping {
@@ -237,14 +308,69 @@ func (m *Manager) StartPHPPool(version, cgiExe string, port int) (PHPPoolStatus,
 				m.poolErrs[key] = waitErr.Error()
 			}
 		}
+		if !isClosed && !wasStopping && m.stopGen[genKey] == entry.gen {
+			if ranFor >= stableRunResetAfter {
+				m.restarts[genKey] = 0
+			}
+			if m.restarts[genKey] < maxAutoRestarts {
+				m.restarts[genKey]++
+				attempt = m.restarts[genKey]
+				backoff = min(30*time.Second, restartBackoffBase*time.Duration(1<<uint(attempt-1)))
+				shouldRestart = true
+				m.wg.Add(1)
+			} else {
+				exhausted = true
+				if m.poolErrs == nil {
+					m.poolErrs = make(map[string]string)
+				}
+				if m.poolErrs[key] == "" {
+					m.poolErrs[key] = fmt.Sprintf("PHP %s pool stopped after %d restart attempts", version, maxAutoRestarts)
+				}
+			}
+		}
 		m.mu.Unlock()
 		if job != nil {
 			_ = job.Close()
 		}
 		if waitErr != nil && !wasStopping {
 			m.log("php:"+key, "warn", fmt.Sprintf("PHP %s pool exited unexpectedly: %v", version, waitErr))
+			if !isClosed {
+				m.notifyState("php:"+key, "crashed", fmt.Sprintf("PHP %s pool exited unexpectedly: %v", version, waitErr))
+			}
+		} else if !wasStopping && !isClosed {
+			m.log("php:"+key, "warn", fmt.Sprintf("PHP %s pool exited unexpectedly", version))
+			m.notifyState("php:"+key, "crashed", fmt.Sprintf("PHP %s pool exited unexpectedly", version))
 		} else {
 			m.log("php:"+key, "info", fmt.Sprintf("stopped PHP %s pool", version))
+		}
+		if exhausted {
+			m.log("php:"+key, "err", fmt.Sprintf("PHP %s pool reached max auto-restarts (%d); giving up", version, maxAutoRestarts))
+			m.notifyState("php:"+key, "restart-exhausted", fmt.Sprintf("PHP %s pool stopped after %d restart attempts", version, maxAutoRestarts))
+		}
+		if shouldRestart {
+			m.log("php:"+key, "info", fmt.Sprintf("scheduling auto-restart for PHP %s pool (attempt %d/%d in %s)", version, attempt, maxAutoRestarts, backoff))
+			restartGen := entry.gen
+			go func() {
+				defer m.wg.Done()
+				timer := time.NewTimer(backoff)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-m.stopCh:
+					return
+				}
+				m.mu.RLock()
+				cancelled := m.closed || m.stopGen[genKey] != restartGen
+				m.mu.RUnlock()
+				if cancelled {
+					return
+				}
+				if _, err := m.startPHPPoolWithGen(version, cleanExe, port, restartGen, false); err != nil {
+					m.log("php:"+key, "err", fmt.Sprintf("auto-restart failed for PHP %s pool: %v", version, err))
+					return
+				}
+				m.notifyState("php:"+key, "restarted", fmt.Sprintf("PHP %s pool auto-restarted (attempt %d/%d)", version, attempt, maxAutoRestarts))
+			}()
 		}
 	}()
 
@@ -259,7 +385,18 @@ func (m *Manager) StopPHPPool(version string) error {
 	if key == "" {
 		return nil
 	}
+	genKey := phpPoolGenKey(key)
 	m.mu.Lock()
+	if m.stopGen == nil {
+		m.stopGen = make(map[string]uint64)
+	}
+	m.stopGen[genKey]++
+	if m.restarts != nil {
+		m.restarts[genKey] = 0
+	}
+	if m.poolErrs != nil {
+		delete(m.poolErrs, key)
+	}
 	entry := m.phpPools[key]
 	if entry == nil {
 		m.mu.Unlock()
@@ -271,9 +408,6 @@ func (m *Manager) StopPHPPool(version string) error {
 	cmd := entry.cmd
 	entry.cmd = nil
 	delete(m.phpPools, key)
-	if m.poolErrs != nil {
-		delete(m.poolErrs, key)
-	}
 	m.mu.Unlock()
 
 	var err error

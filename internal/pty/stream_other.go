@@ -154,6 +154,32 @@ func resolvePOSIXShell(shellID string) string {
 	return cachedPosixShell[0].Path
 }
 
+// DefaultShellID returns the OS-native default shell identifier ($SHELL / bash / sh) on POSIX.
+func DefaultShellID() string {
+	initPOSIXShellCache()
+	if envShell := strings.TrimSpace(os.Getenv("SHELL")); envShell != "" && filepath.IsAbs(envShell) {
+		if st, err := os.Stat(envShell); err == nil && !st.IsDir() {
+			base := strings.ToLower(filepath.Base(envShell))
+			for _, opt := range cachedPosixShell {
+				if strings.EqualFold(opt.Path, filepath.Clean(envShell)) || strings.EqualFold(opt.ID, base) {
+					return opt.ID
+				}
+			}
+		}
+	}
+	for _, preferred := range []string{"bash", "sh"} {
+		for _, opt := range cachedPosixShell {
+			if strings.EqualFold(opt.ID, preferred) {
+				return opt.ID
+			}
+		}
+	}
+	if len(cachedPosixShell) > 0 {
+		return cachedPosixShell[0].ID
+	}
+	return "sh"
+}
+
 // AvailableShells returns installed POSIX shell options for interactive sessions.
 func AvailableShells() []ShellOption {
 	initPOSIXShellCache()

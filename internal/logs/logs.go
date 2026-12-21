@@ -75,6 +75,7 @@ func jsonDepthWithin(data []byte, maxDepth int) bool {
 type Entry struct {
 	ID          int64             `json:"id"`
 	TS          string            `json:"ts"`
+	TSUnixMilli int64             `json:"tsUnixMilli,omitempty"`
 	Source      string            `json:"source"`
 	Level       string            `json:"level"` // info, ok, warn, err, debug
 	Message     string            `json:"message"`
@@ -111,6 +112,59 @@ func RegisteredParsers() []string {
 	return parsers.Keys()
 }
 
+var timestampLayouts = []string{
+	time.RFC3339Nano,
+	time.RFC3339,
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05",
+	"2006-01-02T15:04:05",
+	"2006/01/02 15:04:05",
+}
+
+func parseTimestampUnixMilli(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	for _, layout := range timestampLayouts {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			return parsed.UnixMilli()
+		}
+	}
+	return 0
+}
+
+func extractJSONTimestamp(obj map[string]any) (string, int64) {
+	for _, key := range []string{"timestamp", "time", "ts", "@timestamp"} {
+		val, ok := obj[key]
+		if !ok || val == nil {
+			continue
+		}
+		switch t := val.(type) {
+		case string:
+			trimmed := strings.TrimSpace(t)
+			if trimmed == "" {
+				continue
+			}
+			if ms := parseTimestampUnixMilli(trimmed); ms > 0 {
+				return trimmed, ms
+			}
+		case float64:
+			if t >= 1e12 && t < 1e15 {
+				ms := int64(t)
+				return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05"), ms
+			}
+			if t >= 1e9 && t < 1e12 {
+				ms := int64(t * 1000)
+				return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05"), ms
+			}
+		}
+	}
+	now := time.Now()
+	return now.Format("15:04:05"), now.UnixMilli()
+}
+
 func parsePlain(source, raw string) Entry {
 	clean := store.Redact(strings.TrimRight(raw, "\r\n"))
 	level := "info"
@@ -123,7 +177,15 @@ func parsePlain(source, raw string) Entry {
 	case strings.Contains(lower, "debug"):
 		level = "debug"
 	}
-	return Entry{TS: time.Now().Format("15:04:05"), Source: source, Level: level, Message: clean, Raw: clean}
+	now := time.Now()
+	return Entry{
+		TS:          now.Format("15:04:05"),
+		TSUnixMilli: now.UnixMilli(),
+		Source:      source,
+		Level:       level,
+		Message:     clean,
+		Raw:         clean,
+	}
 }
 
 var sensitiveJSONKeyRe = regexp.MustCompile(`(?i)^(password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|authorization|private-token|cookie)$`)
@@ -190,14 +252,16 @@ func parseJSON(source, raw string) Entry {
 		}
 	}
 	fields := extractJSONScalarFields(redactedObj, 12)
+	ts, tsMilli := extractJSONTimestamp(redactedObj)
 	return Entry{
-		TS:      time.Now().Format("15:04:05"),
-		Source:  source,
-		Level:   lvl,
-		Message: msg,
-		Raw:     clean,
-		Details: details,
-		Fields:  fields,
+		TS:          ts,
+		TSUnixMilli: tsMilli,
+		Source:      source,
+		Level:       lvl,
+		Message:     msg,
+		Raw:         clean,
+		Details:     details,
+		Fields:      fields,
 	}
 }
 
@@ -208,11 +272,12 @@ func parseLaravel(source, raw string) Entry {
 		return parsePlain(source, raw)
 	}
 	return Entry{
-		TS:      m[1],
-		Source:  source,
-		Level:   normalizeLevel(m[2]),
-		Message: m[3],
-		Raw:     clean,
+		TS:          m[1],
+		TSUnixMilli: parseTimestampUnixMilli(m[1]),
+		Source:      source,
+		Level:       normalizeLevel(m[2]),
+		Message:     m[3],
+		Raw:         clean,
 	}
 }
 
@@ -223,11 +288,12 @@ func parseNginx(source, raw string) Entry {
 		return parsePlain(source, raw)
 	}
 	return Entry{
-		TS:      m[1],
-		Source:  source,
-		Level:   normalizeLevel(m[2]),
-		Message: clean,
-		Raw:     clean,
+		TS:          m[1],
+		TSUnixMilli: parseTimestampUnixMilli(m[1]),
+		Source:      source,
+		Level:       normalizeLevel(m[2]),
+		Message:     clean,
+		Raw:         clean,
 	}
 }
 
@@ -304,18 +370,74 @@ func (r *RingBuffer) Subscribe(fn func(Entry)) func() {
 	}
 }
 
-// Append adds a structured entry with secret redaction.
+// Append adds a plain structured entry with secret redaction.
 func (r *RingBuffer) Append(source, level, message string) Entry {
-	redacted := store.Redact(truncateLogString(message, maxLogMessageBytes))
+	now := time.Now()
+	return r.AppendEntry(Entry{
+		TS:          now.Format("15:04:05"),
+		TSUnixMilli: now.UnixMilli(),
+		Source:      source,
+		Level:       level,
+		Message:     message,
+		Raw:         message,
+	})
+}
+
+// AppendEntry adds a pre-parsed Entry while preserving Details, Fields, Fingerprint, TS,
+// and TSUnixMilli, and enforcing truncation and secret redaction across all text fields.
+func (r *RingBuffer) AppendEntry(entry Entry) Entry {
+	now := time.Now()
+	ts := strings.TrimSpace(entry.TS)
+	if ts == "" {
+		ts = now.Format("15:04:05")
+	}
+	tsMilli := entry.TSUnixMilli
+	if tsMilli <= 0 {
+		tsMilli = parseTimestampUnixMilli(ts)
+	}
+	if tsMilli <= 0 {
+		tsMilli = now.UnixMilli()
+	}
+	msg := store.Redact(truncateLogString(entry.Message, maxLogMessageBytes))
+	raw := entry.Raw
+	if raw == "" {
+		raw = msg
+	} else {
+		raw = store.Redact(truncateLogString(raw, maxLogMessageBytes))
+	}
+	details := ""
+	if entry.Details != "" {
+		details = store.Redact(truncateLogString(entry.Details, maxStackDetailsBytes))
+	}
+	var fields map[string]string
+	if len(entry.Fields) > 0 {
+		fields = make(map[string]string, len(entry.Fields))
+		for k, v := range entry.Fields {
+			rk := store.Redact(k)
+			rv := store.Redact(v)
+			if sensitiveJSONKeyRe.MatchString(k) {
+				rv = "[REDACTED]"
+			}
+			if len(rv) > maxFieldValueLen {
+				rv = rv[:maxFieldValueLen] + "…"
+			}
+			fields[rk] = rv
+		}
+	}
+
 	r.mu.Lock()
 	r.nextID++
 	e := Entry{
-		ID:      r.nextID,
-		TS:      time.Now().Format("15:04:05"),
-		Source:  source,
-		Level:   normalizeLevel(level),
-		Message: redacted,
-		Raw:     redacted,
+		ID:          r.nextID,
+		TS:          ts,
+		TSUnixMilli: tsMilli,
+		Source:      entry.Source,
+		Level:       normalizeLevel(entry.Level),
+		Message:     msg,
+		Raw:         raw,
+		Details:     details,
+		Fields:      fields,
+		Fingerprint: entry.Fingerprint,
 	}
 	if r.count < r.maxSize {
 		r.entries[(r.head+r.count)%r.maxSize] = e

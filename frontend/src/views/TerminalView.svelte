@@ -2,15 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import XTermPane from '../components/XTermPane.svelte';
-  import {
-    UiButton,
-    UiEmptyState,
-    UiSelect,
-    UiSplitPane,
-    UiTabs,
-    UiToolbar,
-    type UiSelectItem,
-  } from '../components/ui';
+  import { UiButton, UiEmptyState, UiSelect, UiTabs, UiToolbar, type UiSelectItem } from '../components/ui';
+  import { loadPref, savePref } from '../lib/ui';
   import { makeWindowInstanceTag } from '../lib/window';
   import { sitesApi } from '../modules/sites/api';
   import { terminalApi } from '../modules/terminal/api';
@@ -47,6 +40,91 @@
 
   let siteTasks = $state.raw<ProjectTask[]>([]);
   let lastOpenSeq = 0;
+  let stageEl = $state<HTMLDivElement | null>(null);
+  let splitDragging = $state(false);
+  let splitSizes = $state<{ horizontal: number; vertical: number }>({
+    horizontal: clampSplitSize(Number(loadPref('termSplit-horizontal', '')) || 420),
+    vertical: clampSplitSize(Number(loadPref('termSplit-vertical', '')) || 260),
+  });
+
+  const SPLIT_MIN = 180;
+  const SPLIT_DEFAULT_H = 420;
+  const SPLIT_DEFAULT_V = 260;
+
+  function clampSplitSize(val: number, total?: number): number {
+    const maxAllowed = total && total > SPLIT_MIN * 2 ? total - SPLIT_MIN : Math.max(SPLIT_MIN, val);
+    return Math.round(Math.max(SPLIT_MIN, Math.min(maxAllowed, val)));
+  }
+
+  const isSplitActive = $derived(
+    Boolean(
+      ts.initialized &&
+      ts.splitMode !== 'none' &&
+      ts.secondaryTab &&
+      ts.activeTab &&
+      ts.secondaryTab.id !== ts.activeTab.id,
+    ),
+  );
+
+  const activeSplitSize = $derived(ts.splitMode === 'vertical' ? splitSizes.vertical : splitSizes.horizontal);
+
+  function updateSplitSize(dir: 'horizontal' | 'vertical', next: number, total?: number) {
+    const clamped = clampSplitSize(next, total);
+    splitSizes = { ...splitSizes, [dir]: clamped };
+    savePref(`termSplit-${dir}`, String(clamped));
+  }
+
+  function onSplitPointerDown(e: PointerEvent) {
+    if (!stageEl || ts.splitMode === 'none') return;
+    const dir = ts.splitMode;
+    e.preventDefault();
+    splitDragging = true;
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const rect = stageEl.getBoundingClientRect();
+
+    function onMove(ev: PointerEvent) {
+      const next =
+        dir === 'horizontal'
+          ? clampSplitSize(ev.clientX - rect.left, rect.width)
+          : clampSplitSize(ev.clientY - rect.top, rect.height);
+      splitSizes = { ...splitSizes, [dir]: next };
+    }
+
+    function onUp() {
+      splitDragging = false;
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+      savePref(`termSplit-${dir}`, String(splitSizes[dir]));
+    }
+
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  }
+
+  function onSplitKeyDown(e: KeyboardEvent) {
+    if (ts.splitMode === 'none') return;
+    const dir = ts.splitMode;
+    const step = e.shiftKey ? 24 : 8;
+    const decKey = dir === 'horizontal' ? 'ArrowLeft' : 'ArrowUp';
+    const incKey = dir === 'horizontal' ? 'ArrowRight' : 'ArrowDown';
+    if (e.key !== decKey && e.key !== incKey && e.key !== 'Home') return;
+    e.preventDefault();
+    const total = stageEl ? (dir === 'horizontal' ? stageEl.clientWidth : stageEl.clientHeight) : undefined;
+    const def = dir === 'horizontal' ? SPLIT_DEFAULT_H : SPLIT_DEFAULT_V;
+    const cur = splitSizes[dir];
+    if (e.key === 'Home') updateSplitSize(dir, def, total);
+    else if (e.key === decKey) updateSplitSize(dir, cur - step, total);
+    else updateSplitSize(dir, cur + step, total);
+  }
+
+  function resetSplitSize() {
+    if (ts.splitMode === 'none') return;
+    const dir = ts.splitMode;
+    updateSplitSize(dir, dir === 'horizontal' ? SPLIT_DEFAULT_H : SPLIT_DEFAULT_V);
+  }
 
   const allDirs = $derived.by(() => {
     const seen = new Set<string>(['.']);
@@ -264,51 +342,61 @@
       onTabKeydown={ts.handleTabKeydown}
     />
 
-    <div class="term-stage">
+    <div
+      bind:this={stageEl}
+      class="term-stage"
+      class:split-h={isSplitActive && ts.splitMode === 'horizontal'}
+      class:split-v={isSplitActive && ts.splitMode === 'vertical'}
+      class:dragging={splitDragging}
+      style:grid-template-columns={isSplitActive && ts.splitMode === 'horizontal'
+        ? `${activeSplitSize}px 1px minmax(0, 1fr)`
+        : undefined}
+      style:grid-template-rows={isSplitActive && ts.splitMode === 'vertical'
+        ? `${activeSplitSize}px 1px minmax(0, 1fr)`
+        : undefined}
+    >
       {#if ts.tabs.length === 0}
         <UiEmptyState centered icon="terminal" title="No terminal tabs open">
           {#snippet action()}
             <UiButton variant="primary" size="sm" icon="plus" onclick={() => ts.createTab()}>New tab</UiButton>
           {/snippet}
         </UiEmptyState>
-      {:else if ts.initialized && ts.splitMode !== 'none' && ts.secondaryTab && ts.activeTab && ts.secondaryTab.id !== ts.activeTab.id}
-        <UiSplitPane
-          direction={ts.splitMode}
-          storageKey={`termSplit-${ts.splitMode}`}
-          defaultSize={420}
-          minFirst={180}
-          minSecond={180}
-          ariaLabel="Resize split terminal panes"
-        >
-          {#snippet first()}
-            <div class="split-pane-box active-pane">
-              {#key ptySessionId(ts.activeTab!)}
-                {@render xtermFor(ts.activeTab!, isActive && ts.mode === 'interactive')}
-              {/key}
-            </div>
-          {/snippet}
-          {#snippet second()}
-            <div class="split-pane-box">
-              {#key ptySessionId(ts.secondaryTab!)}
-                {@render xtermFor(ts.secondaryTab!, isActive && ts.mode === 'interactive')}
-              {/key}
-            </div>
-          {/snippet}
-        </UiSplitPane>
       {:else if ts.initialized}
         {#each ts.tabs as tab (tab.id)}
+          {@const isPrimary = tab.id === ts.activeTabId}
+          {@const isSecondary = isSplitActive && tab.id === ts.secondaryTab?.id}
+          {@const isVisible = isPrimary || isSecondary}
           <div
             id="term-panel-{tab.id}"
             class="term-pane"
-            class:hidden={tab.id !== ts.activeTabId}
+            class:hidden={!isVisible}
+            class:pane-first={isPrimary}
+            class:pane-second={isSecondary}
+            class:active-pane={isSplitActive && isPrimary}
             role="tabpanel"
             aria-labelledby="term-tab-{tab.id}"
           >
             {#key ptySessionId(tab)}
-              {@render xtermFor(tab, isActive && ts.mode === 'interactive' && tab.id === ts.activeTabId)}
+              {@render xtermFor(tab, isActive && ts.mode === 'interactive' && isPrimary)}
             {/key}
           </div>
         {/each}
+        {#if isSplitActive}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <div
+            class="term-split-handle"
+            role="separator"
+            tabindex="0"
+            aria-label="Resize split terminal panes"
+            aria-orientation={ts.splitMode === 'horizontal' ? 'vertical' : 'horizontal'}
+            aria-valuemin={SPLIT_MIN}
+            aria-valuenow={activeSplitSize}
+            onpointerdown={onSplitPointerDown}
+            onkeydown={onSplitKeyDown}
+            ondblclick={resetSplitSize}
+          ></div>
+        {/if}
       {/if}
     </div>
   </div>
@@ -373,24 +461,75 @@
     min-height: 0;
     position: relative;
     background: var(--term-bg);
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .term-stage.dragging {
+    user-select: none;
   }
   .term-pane {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .split-pane-box {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
+    grid-column: 1;
+    grid-row: 1;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
-  .split-pane-box.active-pane {
+  .term-stage.split-h > .term-pane.pane-first {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .term-stage.split-h > .term-pane.pane-second {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .term-stage.split-v > .term-pane.pane-first {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .term-stage.split-v > .term-pane.pane-second {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .term-pane.active-pane {
     box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .term-split-handle {
+    position: relative;
+    background: var(--border);
+    z-index: var(--z-sticky);
+    touch-action: none;
+  }
+  .term-split-handle::after {
+    content: '';
+    position: absolute;
+  }
+  .term-stage.split-h > .term-split-handle {
+    grid-column: 2;
+    grid-row: 1;
+    cursor: col-resize;
+  }
+  .term-stage.split-h > .term-split-handle::after {
+    inset: 0 -3px;
+  }
+  .term-stage.split-v > .term-split-handle {
+    grid-column: 1;
+    grid-row: 2;
+    cursor: row-resize;
+  }
+  .term-stage.split-v > .term-split-handle::after {
+    inset: -3px 0;
+  }
+  .term-split-handle:hover,
+  .term-split-handle:focus-visible,
+  .term-stage.dragging > .term-split-handle {
+    background: var(--accent);
+  }
+  .term-split-handle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
 </style>

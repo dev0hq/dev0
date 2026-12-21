@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/nodemgr"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -249,5 +252,189 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	}
 	if _, err := run([]string{"down", dir}); err != nil {
 		t.Fatalf("expected CLI workspace down to succeed, got %v", err)
+	}
+}
+
+func TestWorkspaceSwitchStopsPriorWatchersAndRefusesUntrustedWithoutDisruptingActive(t *testing.T) {
+	a, _ := newTestApp(t)
+	wsMod := testMod[*WorkspacesModule](t, a, "workspaces")
+	svcMod := testMod[*ServicesModule](t, a, "services")
+
+	sleepCmd := "sleep 30"
+	if runtime.GOOS == "windows" {
+		sleepCmd = "ping -n 30 127.0.0.1 >nul"
+	}
+
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+	wsUntrusted := t.TempDir()
+
+	manifestA := `{"schemaVersion":3,"name":"ws-a","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
+	manifestB := `{"schemaVersion":3,"name":"ws-b","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
+	manifestUntrusted := `{"schemaVersion":3,"name":"ws-evil","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
+
+	if err := os.WriteFile(filepath.Join(wsA, config.WorkspaceManifestFilename), []byte(manifestA), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsB, config.WorkspaceManifestFilename), []byte(manifestB), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsUntrusted, config.WorkspaceManifestFilename), []byte(manifestUntrusted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := wsMod.api.TrustWorkspace(wsA); err != nil {
+		t.Fatalf("TrustWorkspace(A): %v", err)
+	}
+	if _, err := wsMod.api.TrustWorkspace(wsB); err != nil {
+		t.Fatalf("TrustWorkspace(B): %v", err)
+	}
+
+	resA, err := wsMod.api.WorkspaceSwitch(wsA)
+	if err != nil {
+		t.Fatalf("WorkspaceSwitch(A): %v", err)
+	}
+	if len(resA.WatchersStarted) != 1 {
+		t.Fatalf("expected 1 watcher started for A, got %+v", resA)
+	}
+	watcherAID := resA.WatchersStarted[0]
+
+	// Switching to an untrusted workspace MUST fail closed and keep A's watcher running.
+	if _, err := wsMod.api.WorkspaceSwitch(wsUntrusted); err == nil {
+		t.Fatal("expected WorkspaceSwitch to reject untrusted target")
+	}
+	active, _ := wsMod.api.ActiveWorkspace()
+	if !sameWorkspacePath(active, wsA) {
+		t.Fatalf("expected active workspace to remain A after failed switch, got %q", active)
+	}
+	foundARunning := false
+	for _, w := range svcMod.ListWatchers() {
+		if w.ID == watcherAID && w.Status == "running" {
+			foundARunning = true
+		}
+	}
+	if !foundARunning {
+		t.Fatalf("expected A's watcher %q to stay running after failed switch", watcherAID)
+	}
+
+	// Switching to trusted B MUST stop A's watcher and start B's watcher.
+	resB, err := wsMod.api.WorkspaceSwitch(wsB)
+	if err != nil {
+		t.Fatalf("WorkspaceSwitch(B): %v", err)
+	}
+	if len(resB.WatchersStopped) != 1 || resB.WatchersStopped[0] != watcherAID {
+		t.Fatalf("expected A's watcher %q stopped on switch, got %+v", watcherAID, resB.WatchersStopped)
+	}
+	if len(resB.WatchersStarted) != 1 {
+		t.Fatalf("expected B's watcher started, got %+v", resB)
+	}
+	for _, w := range svcMod.ListWatchers() {
+		if w.ID == watcherAID && w.Status == "running" {
+			t.Fatalf("expected A's watcher %q no longer running after switch to B", watcherAID)
+		}
+	}
+
+	// Clean up B's watcher.
+	if _, err := wsMod.api.WorkspaceDown(wsB); err != nil {
+		t.Fatalf("WorkspaceDown(B): %v", err)
+	}
+}
+
+func TestResolveWorkspaceRuntimesUsesRealScannedNodeVersion(t *testing.T) {
+	prevScan := scanNodeVersions
+	t.Cleanup(func() { scanNodeVersions = prevScan })
+
+	tmp := t.TempDir()
+	node20 := filepath.Join(tmp, "node20.exe")
+	node22 := filepath.Join(tmp, "node22.exe")
+	if err := os.WriteFile(node20, []byte("fake-node-20"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(node22, []byte("fake-node-22"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scanNodeVersions = func(_ string) []nodemgr.NodeVersion {
+		return []nodemgr.NodeVersion{
+			{Version: "22.11.0", NodeExe: node22, Active: true},
+			{Version: "20.18.1", NodeExe: node20, Active: false},
+		}
+	}
+
+	// Manifest requests "20" -> resolves to exact installed "20.18.1" + real binary SHA-256.
+	rt := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV3{
+		SchemaVersion: config.WorkspaceSchemaVersionV3,
+		Runtimes:      config.WorkspaceRuntimesV2{Node: "20"},
+	})
+	if rt["node"].Version != "20.18.1" || rt["node"].Path != node20 || rt["node"].SHA256 == "" {
+		t.Fatalf("expected resolved real Node 20.18.1 with SHA-256, got %+v", rt["node"])
+	}
+
+	// Manifest requests uninstalled "18" -> reports actual active installed "22.11.0" instead of faking "18".
+	rtMismatch := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV3{
+		SchemaVersion: config.WorkspaceSchemaVersionV3,
+		Runtimes:      config.WorkspaceRuntimesV2{Node: "18"},
+	})
+	if rtMismatch["node"].Version != "22.11.0" || rtMismatch["node"].Path != node22 {
+		t.Fatalf("expected active installed Node 22.11.0 rather than faked 18, got %+v", rtMismatch["node"])
+	}
+}
+
+func TestWorkspaceUpStartsDeclaredPHPPool(t *testing.T) {
+	a, _ := newTestApp(t)
+	wsMod := testMod[*WorkspacesModule](t, a, "workspaces")
+	svcMod := testMod[*ServicesModule](t, a, "services")
+	t.Cleanup(func() {
+		_ = svcMod.api.StopPHPPool("8.3")
+	})
+
+	// 1. Declared PHP version 8.3: starts the pool if installed on the host, or records a clear start error if absent.
+	wsDir := t.TempDir()
+	manifest := `{"schemaVersion":3,"name":"php-ws","runtimes":{"php":"8.3"}}`
+	if err := os.WriteFile(filepath.Join(wsDir, config.WorkspaceManifestFilename), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wsMod.api.TrustWorkspace(wsDir); err != nil {
+		t.Fatalf("TrustWorkspace: %v", err)
+	}
+	res, err := wsMod.api.WorkspaceUp(wsDir)
+	if err != nil {
+		t.Fatalf("WorkspaceUp: %v", err)
+	}
+	startedPool := false
+	for _, s := range res.ServicesStarted {
+		if strings.HasPrefix(s, "php:8.3") {
+			startedPool = true
+		}
+	}
+	erroredPool := false
+	for _, e := range res.Errors {
+		if strings.Contains(e, `start php pool "8.3"`) {
+			erroredPool = true
+		}
+	}
+	if !startedPool && !erroredPool {
+		t.Fatalf("expected WorkspaceUp to start or attempt PHP pool 8.3, got res=%+v", res)
+	}
+
+	// 2. Non-existent PHP version deterministically records the start php pool attempt error.
+	wsMissing := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wsMissing, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":3,"name":"php-missing","runtimes":{"php":"99.9"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wsMod.api.TrustWorkspace(wsMissing); err != nil {
+		t.Fatalf("TrustWorkspace(missing): %v", err)
+	}
+	resMissing, err := wsMod.api.WorkspaceUp(wsMissing)
+	if err != nil {
+		t.Fatalf("WorkspaceUp(missing): %v", err)
+	}
+	foundMissingErr := false
+	for _, e := range resMissing.Errors {
+		if strings.Contains(e, `start php pool "99.9"`) {
+			foundMissingErr = true
+		}
+	}
+	if !foundMissingErr {
+		t.Fatalf("expected WorkspaceUp to attempt starting PHP pool 99.9, got res=%+v", resMissing)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/winproc"
 )
 
@@ -161,15 +162,31 @@ func ScheduleMatches(expr string, t time.Time) (bool, error) {
 
 // Scheduler runs enabled ScheduledJobs at minute ticks inside supervised Job Objects with overlap protection.
 type Scheduler struct {
-	mu      sync.Mutex
-	running map[string]bool
-	load    func() []ScheduledJob
-	onRun   func(ScheduledJobRun, string)
-	onLog   LogSink
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
-	started bool
-	closed  bool
+	mu             sync.Mutex
+	running        map[string]bool
+	load           func() []ScheduledJob
+	onRun          func(ScheduledJobRun, string)
+	onLog          LogSink
+	runtimeBinDirs func() []string
+	stopCh         chan struct{}
+	wg             sync.WaitGroup
+	started        bool
+	closed         bool
+}
+
+// SetRuntimeBinDirs registers a callback supplying managed runtime binary directories for job PATH.
+func (s *Scheduler) SetRuntimeBinDirs(fn func() []string) {
+	s.mu.Lock()
+	s.runtimeBinDirs = fn
+	s.mu.Unlock()
+}
+
+func nextMinuteBoundaryDelay(now time.Time) time.Duration {
+	next := now.Truncate(time.Minute).Add(time.Minute)
+	if d := next.Sub(now); d > 0 {
+		return d
+	}
+	return time.Minute
 }
 
 // NewScheduler constructs a local cron job scheduler.
@@ -196,16 +213,17 @@ func (s *Scheduler) Start(ctx context.Context) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
+		timer := time.NewTimer(nextMinuteBoundaryDelay(time.Now()))
+		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-s.stopCh:
 				return
-			case now := <-ticker.C:
+			case now := <-timer.C:
 				s.Tick(now)
+				timer.Reset(nextMinuteBoundaryDelay(time.Now()))
 			}
 		}
 	}()
@@ -285,6 +303,14 @@ func (s *Scheduler) RunNow(job ScheduledJob) (ScheduledJobRun, error) {
 
 	cmd := exec.CommandContext(ctx, systemCmdExe(), systemCmdFlag(), job.Command)
 	winproc.ConfigureHiddenProcessGroup(cmd)
+	s.mu.Lock()
+	binFn := s.runtimeBinDirs
+	s.mu.Unlock()
+	if binFn != nil {
+		if dirs := binFn(); len(dirs) > 0 {
+			cmd.Env = editors.MergePathEnv(os.Environ(), dirs)
+		}
+	}
 	if dir := strings.TrimSpace(job.WorkDir); dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			cmd.Dir = dir

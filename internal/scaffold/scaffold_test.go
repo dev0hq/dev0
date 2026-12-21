@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/workspace"
 )
 
 func TestCreatePHPAndUpsertEnv(t *testing.T) {
@@ -45,8 +48,25 @@ func TestCreatePHPAndUpsertEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected .dev0.json: %v", err)
 	}
-	if !strings.Contains(string(manifestBytes), `"phpVersion": "8.3"`) || !strings.Contains(string(manifestBytes), `"editor": "phpstorm"`) {
+	if !strings.Contains(string(manifestBytes), `"schemaVersion": 3`) ||
+		!strings.Contains(string(manifestBytes), `"php": "8.3"`) ||
+		!strings.Contains(string(manifestBytes), `"editor": "phpstorm"`) {
 		t.Fatalf("unexpected manifest: %s", string(manifestBytes))
+	}
+	parsed, migrated, err := config.LoadWorkspaceManifest(res.Dir)
+	if err != nil || parsed == nil || migrated {
+		t.Fatalf("LoadWorkspaceManifest failed: parsed=%+v migrated=%v err=%v", parsed, migrated, err)
+	}
+	if parsed.SchemaVersion != config.WorkspaceSchemaVersionV3 || parsed.Runtimes.PHP != "8.3" {
+		t.Fatalf("unexpected parsed v3 manifest: %+v", parsed)
+	}
+	insp, err := workspace.Inspect(res.Dir, nil)
+	if err != nil || !insp.HasManifest || insp.MigratedFromV1 {
+		t.Fatalf("workspace.Inspect failed: insp=%+v err=%v", insp, err)
+	}
+	doc, err := workspace.Doctor(res.Dir, nil, nil)
+	if err != nil || !doc.OK {
+		t.Fatalf("workspace.Doctor failed: doc=%+v err=%v", doc, err)
 	}
 }
 
@@ -273,6 +293,15 @@ func TestCreateNewFrameworkScaffolds(t *testing.T) {
 			}
 			if !strings.Contains(string(manifest), tc.wantRuntime) {
 				t.Errorf("manifest missing %s:\n%s", tc.wantRuntime, string(manifest))
+			}
+			if !strings.Contains(string(manifest), `"schemaVersion": 3`) {
+				t.Errorf("manifest missing schemaVersion 3:\n%s", string(manifest))
+			}
+			if insp, err := workspace.Inspect(res.Dir, nil); err != nil || !insp.HasManifest || insp.MigratedFromV1 {
+				t.Errorf("workspace.Inspect(%s) failed: insp=%+v err=%v", tc.template, insp, err)
+			}
+			if doc, err := workspace.Doctor(res.Dir, nil, nil); err != nil || !doc.OK {
+				t.Errorf("workspace.Doctor(%s) failed: doc=%+v err=%v", tc.template, doc, err)
 			}
 		})
 	}

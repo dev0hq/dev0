@@ -61,9 +61,23 @@
   let qaBusy = $state(false);
   let confirmMigrateSite = $state<Site | null>(null);
 
+  function normalizeWatcherPath(raw?: string): string {
+    const clean = (raw ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!clean) return '';
+    return /^[a-z]:\//i.test(clean) ? clean.toLowerCase() : clean;
+  }
+
+  function watcherMatchesSite(w: WatcherStatus, site: Site): boolean {
+    if (w.site === site.name) return true;
+    const sitePath = normalizeWatcherPath(site.path);
+    const watchDir = normalizeWatcherPath(w.workDir);
+    if (!sitePath || !watchDir) return false;
+    return watchDir === sitePath || watchDir.startsWith(`${sitePath}/`);
+  }
+
   const isReadOnly = $derived(st.editorMode !== 'env' || st.envLoading || Boolean(st.envLoadError));
   const isEditorTab = $derived(st.activeTab !== 'watchers' && st.activeTab !== 'share');
-  const selectedWatchers = $derived(st.selected ? watchers.filter((w) => w.site === st.selected?.name) : []);
+  const selectedWatchers = $derived(st.selected ? watchers.filter((w) => watcherMatchesSite(w, st.selected!)) : []);
   const selectedShareTunnels = $derived(st.selected ? shareTunnels.filter((t) => t.site === st.selected?.domain) : []);
   const resolvedEditor = $derived.by(() => {
     const want = st.pickedEditorId || st.selected?.manifest?.editor || defaultEditor;

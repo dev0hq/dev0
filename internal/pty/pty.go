@@ -14,7 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/winproc"
 )
 
 const (
@@ -83,13 +85,42 @@ type ExecResult struct {
 // LocalShell executes interactive-style quick commands rooted in a chosen project directory
 // without blocking the Wails UI thread. Full ConPTY streaming hooks can plug in over the same IDs.
 type LocalShell struct {
-	mu      sync.RWMutex
-	history []ExecResult
+	mu             sync.RWMutex
+	history        []ExecResult
+	runtimeBinDirs func() []string
+	execTimeout    time.Duration
 }
 
 // NewLocalShell returns an initialized LocalShell runner.
 func NewLocalShell() *LocalShell {
 	return &LocalShell{}
+}
+
+// SetRuntimeBinDirs registers a callback supplying managed runtime binary directories for Runner PATH.
+func (l *LocalShell) SetRuntimeBinDirs(fn func() []string) {
+	l.mu.Lock()
+	l.runtimeBinDirs = fn
+	l.mu.Unlock()
+}
+
+func (l *LocalShell) getRuntimeBinDirs() []string {
+	l.mu.RLock()
+	fn := l.runtimeBinDirs
+	l.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+func (l *LocalShell) timeoutDuration() time.Duration {
+	l.mu.RLock()
+	d := l.execTimeout
+	l.mu.RUnlock()
+	if d > 0 {
+		return d
+	}
+	return defaultExecTimeout
 }
 
 func validateWorkDir(workDir string) (string, error) {
@@ -121,14 +152,19 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 		return ExecResult{}, err
 	}
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), defaultExecTimeout)
+	timeout := l.timeoutDuration()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, resolvePowerShellPath(), "-NoProfile", "-Command", cmdStr)
+		cmd = exec.Command(resolvePowerShellPath(), "-NoProfile", "-Command", cmdStr)
 	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", cmdStr)
+		cmd = exec.Command("sh", "-c", cmdStr)
+	}
+	winproc.ConfigureHiddenProcessGroup(cmd)
+	if dirs := l.getRuntimeBinDirs(); len(dirs) > 0 {
+		cmd.Env = editors.MergePathEnv(os.Environ(), dirs)
 	}
 	cmd.Dir = dir
 	cmd.WaitDelay = execWaitDelay
@@ -136,7 +172,31 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 	cmd.Stdout = outBuf
 	cmd.Stderr = outBuf
 
-	err = cmd.Run()
+	jobObj, _ := winproc.NewJobObject()
+	err = cmd.Start()
+	if err == nil {
+		if jobObj != nil {
+			_ = jobObj.Assign(cmd)
+		}
+		waitDone := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				if jobObj != nil {
+					_ = jobObj.Close()
+				} else if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+			case <-waitDone:
+			}
+		}()
+		err = cmd.Wait()
+		close(waitDone)
+	}
+	if jobObj != nil {
+		_ = jobObj.Close()
+	}
+
 	exitCode := 0
 	if err != nil {
 		var ee *exec.ExitError
@@ -151,7 +211,7 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 		if exitCode == 0 {
 			exitCode = -1
 		}
-		output += fmt.Sprintf("\n...[command timed out after %s]", defaultExecTimeout)
+		output += fmt.Sprintf("\n...[command timed out after %s]", timeout)
 	}
 	res := ExecResult{
 		Command:    cmdStr,
