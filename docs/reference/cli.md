@@ -17,7 +17,11 @@ Starting in `v2.0.0`, every `--cli` command emits a uniform indented JSON envelo
 
 On failure, `ok` is `false`, `error` contains the message, stdout remains valid JSON, and the process exits with code `1`.
 
-To keep v1 scripts working unchanged (raw JSON on stdout, error text on stderr), pass `--legacy-json` anywhere after `--cli`:
+::: warning Deprecated for `v3.0.0`
+`--legacy-json` is **deprecated and will be removed in `v3.0.0`**. Invoking it now prepends `deprecated: --legacy-json will be removed in v3.0.0; migrate to the v2 JSON envelope` to `stderr` while preserving raw JSON stdout and exit codes. Migrate scripts to the v2 JSON envelope above.
+:::
+
+To temporarily keep v1 scripts working (raw JSON on stdout, error text plus deprecation warning on stderr), pass `--legacy-json` anywhere after `--cli`:
 
 ```powershell
 dev0.exe --cli sites --legacy-json
@@ -30,6 +34,9 @@ dev0.exe --cli --legacy-json doctor
 dev0.exe --cli doctor                     # Run stack diagnostics
 dev0.exe --cli config validate            # Read-only validation (no v1->v2 disk mutation)
 dev0.exe --cli workspace status .         # Inspect .dev0.json v2, trust, and .dev0.lock drift
+dev0.exe --cli workspace up .             # Start declared services & watchers (trust required)
+dev0.exe --cli workspace down .           # Stop active workspace watchers
+dev0.exe --cli workspace switch .         # Bring up workspace and persist as active
 dev0.exe --cli plugins verify             # Verify Tier B plugin SHA-256 & approvals
 ```
 
@@ -48,7 +55,7 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `http` | `http` (`mod_http.go`) | Show webhook catcher status |
 | `doctor` | `settings` (`mod_settings.go`) | Stack diagnostics (runtimes, ports, paths) |
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
-| `workspace` | `workspaces` (`mod_workspaces.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status> [dir]` — declarative `.dev0.json` v2 workflows |
+| `workspace` | `workspaces` (`mod_workspaces.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v2 workflows and live orchestration |
 | `plugins` | `plugins` (`mod_plugins.go`) | `plugins <list\|packs\|verify [id]>` — inspect packs/plugins *(requires `plugins` module enabled)* |
 | `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` read-only (reports `valid`, `path`, `schemaVersion`, `needsMigrate`, `error`) |
 | `up` | core (`cli_v19.go`) | Start all auto-start local services |
@@ -61,7 +68,7 @@ See [Declarative Workspaces](../guide/workspaces.md) and [Packs & Plugins](../gu
 
 ## Opt-In MCP Bridge (`--mcp`)
 
-`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing 7 read-only, Safe-Mode-enforced tools, 3 resources (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), and 2 prompts (`diagnose_site`, `inspect_slow_query`). It is disabled by default — set `"mcp": { "enabled": true }` in **Settings → Safety** or pass `dev0.exe --mcp --allow`. A loopback-only Streamable HTTP handler (`NewMCPLoopbackHandler`) with ephemeral Bearer auth is also available. See [Local MCP Bridge](../guide/mcp.md).
+`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing 7 read-only, Safe-Mode-enforced tools, 3 resources (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), and 2 prompts (`diagnose_site`, `inspect_slow_query`). It is disabled by default — set `"mcp": { "enabled": true }` in **Settings → Safety** or pass `dev0.exe --mcp --allow`. In-GUI management of the loopback-only Streamable HTTP Hub (`127.0.0.1:0`, ephemeral Bearer token, live `interactive-write` approval modal, redacted audit log) is available under **Settings → Safety → MCP Hub**. See [Local MCP Bridge](../guide/mcp.md).
 
 ## Privileged One-Shot Helper Flags
 

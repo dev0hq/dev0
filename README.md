@@ -76,14 +76,14 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | **Services** | Start, stop, restart, auto-restart (`dependsOn`), health-probe, native Job Object CPU/RAM telemetry, concurrent per-version PHP-CGI pools, local cron scheduled jobs, and loopback MinIO/S3 & Meilisearch inspectors — plus opt-in presets (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
 | **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, Nginx/Caddy/Apache TLS vhosts, CodeMirror 6 `.env`/config editor, project task discovery, local Git write ops & worktrees, scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`, etc.), watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel` with Credential Manager auth). |
 | **Logs** | Unified live tail across services and app events, structured JSON field chips, stack-trace error grouping, configurable log rotation, saved filter presets, plus a collapsible bottom drawer (``Ctrl+` ``). |
-| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, SFTP file browser with inline CodeMirror 6 editor (mtime conflict checks), Ed25519 key generator, multi-host snippet runner, port-forward tunnels, and reusable deploy snippets. |
-| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with schema-aware SQL autocomplete (`@codemirror/autocomplete`), saved SQL queries, table DDL inspector, multi-result-set tabs, safe `EXPLAIN` query plans, streaming CSV/JSON import & disk export (>5,000 rows), JSON cell inspector, Foreign Key jump, interactive SVG ER diagrams, backups, dumps, schema diff, and read-only production guards. |
+| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, read-only `~/.ssh/config` import preview, SFTP file browser with inline CodeMirror 6 editor (mtime conflict checks), Ed25519 key generator, multi-host snippet runner, port-forward tunnels, and reusable deploy snippets. |
+| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with schema-aware SQL autocomplete (`@codemirror/autocomplete`), saved SQL queries, table DDL inspector & visual DDL/alter designer, multi-result-set tabs, safe `EXPLAIN` query plans, streaming CSV/JSON import & disk export (>5,000 rows), JSON cell inspector, Foreign Key jump, interactive SVG ER diagrams, backups, dumps, schema diff SQL export, and read-only production guards. |
 | **Redis** | Cursor-based `SCAN` namespace browser, TTL/CRUD editors, Streams, HyperLogLog, Bitmap, live Pub/Sub (`redis:pubsub`), bounded memory usage sampling, read-only `SLOWLOG`, Sentinel/Cluster modes (`redis.UniversalClient`), and safe-mode console. |
-| **HTTP & Webhooks** | HTTP, GraphQL (with schema introspection), live WebSocket & SSE streams (`http:ws`, `http:sse`), OpenAPI 3.x / Postman v2.1 / cURL import, response extractors & assertions, local-only webhook auto-forward rules, and webhook catcher/replayer. |
-| **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
-| **Terminal** | Local Windows ConPTY tabs with horizontal/vertical split panes and project-rooted task runner. |
-| **Doctor & Mailpit** | Built-in environment diagnostics (with managed stack RAM summary) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
-| **Workspaces & Plugins** | Declarative `.dev0.json` v2 manifests with `.dev0.lock` drift detection and fail-closed `trusted_workspaces` SHA-256 approval; opt-in Tier A `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC `plugins.d/` plugins (MongoDB stays out-of-core). |
+| **HTTP & Webhooks** | HTTP, GraphQL (with schema introspection), live WebSocket & SSE streams (`http:ws`, `http:sse`), opt-in loopback HTTP traffic inspector proxy with one-click replay, OpenAPI 3.x / Postman v2.1 / cURL import, response extractors & assertions, local-only webhook auto-forward rules, and webhook catcher/replayer. |
+| **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab (with `All open` default scope, **Test connection**, `/api/v4` normalization, Bearer 401 fallback, `/diffs` → `/changes` fallback, and self-hosted private-IP HTTPS support), Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
+| **Terminal** | Local Windows ConPTY tabs (and POSIX controlling PTY via `github.com/creack/pty` on macOS/Linux) with horizontal/vertical split panes and project-rooted task runner. |
+| **Doctor & Mailpit** | Built-in environment diagnostics (with managed stack RAM summary and cross-OS CA trust check) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
+| **Workspaces & Plugins** | Declarative `.dev0.json` v2 manifests with `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, live `workspace up/down/switch` with TitleBar/Tray Switcher, and `.dev0.vault` (`scrypt` + AES-256-GCM) workspace secrets; opt-in Tier A `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC `plugins.d/` plugins (`db:driver`, zero-HTML `ui:panel`, `http:loopback`, SHA-256 read-only Registry; MongoDB stays out-of-core). |
 
 ## Performance & Comparison
 
@@ -148,18 +148,19 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v2.0.0-windows-amd64-installer.exe` (or `dev0-v2.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v2.5.0-windows-amd64-installer.exe` (or `dev0-v2.5.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v2.0.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v2.5.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
-> **SmartScreen note:** Binaries are currently not Authenticode-signed (zero paid certs; releases support optional free **Ed25519ph** updater manifest signing via `DEV0_UPDATER_PUBKEY`). If Windows SmartScreen prompts, click **More info** -> **Run anyway** after verifying the SHA-256 hash.
+> **SmartScreen & updater signing:** Windows binaries are currently not Authenticode-signed (if SmartScreen prompts, click **More info** → **Run anyway** after verifying `SHA256SUMS.txt`). In-app updates support fail-closed **Ed25519ph** manifest signing (`manifest.json`, generated by `scripts/sign-update` with `DEV0_UPDATER_PRIVKEY` / `DEV0_UPDATER_PUBKEY`) for Windows `amd64`/`arm64` `.exe` artifacts.
 
-### Option 2: Portable Executable
+### Option 2: Portable Executable & macOS / Linux Artifacts
 
-Download `dev0-v2.0.0-windows-amd64.exe` (or `dev0-v2.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+- **Windows:** Download `dev0-v2.5.0-windows-amd64.exe` (or `dev0-v2.5.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+- **macOS & Linux:** Release workflows publish `dev0-v2.5.0-darwin-arm64.tar.gz`, `dev0-v2.5.0-darwin-amd64.tar.gz`, and `dev0-v2.5.0-linux-amd64.tar.gz` (verified against `SHA256SUMS.txt`) with real POSIX controlling PTY (`github.com/creack/pty`, pure Go / zero CGO) and cross-OS CA checks in Doctor.
 
 ### Option 3: Scoop / WinGet
 
@@ -237,15 +238,17 @@ Safe Mode is **enabled by default** (`safeModeDefault: true`) to prevent acciden
 
 ## CLI & Helper Flags
 
-`dev0.exe` exposes `--cli` commands returning a unified v2 JSON envelope (`{ ok, version: 2, command, data, error }`; pass `--legacy-json` for raw v1 stdout) without starting the GUI or single-instance lock:
+`dev0.exe` exposes `--cli` commands returning a unified v2 JSON envelope (`{ ok, version: 2, command, data, error }`; `--legacy-json` is deprecated and will be removed in `v3.0.0`) without starting the GUI or single-instance lock:
 
 ```powershell
 dev0.exe --cli doctor                     # Run stack diagnostics
 dev0.exe --cli config validate            # Read-only config.json v1/v2 validation
 dev0.exe --cli workspace status .         # Inspect .dev0.json v2, trust, and .dev0.lock drift
+dev0.exe --cli workspace up .             # Start declared services & watchers (trust required)
+dev0.exe --cli workspace down .           # Stop active workspace watchers
+dev0.exe --cli workspace switch .         # Bring up workspace and persist as active
 dev0.exe --cli workspace lock .           # Generate deterministic .dev0.lock
 dev0.exe --cli plugins verify             # Verify Tier B plugin SHA-256 & approvals
-dev0.exe --cli sites --legacy-json        # Legacy v1 raw JSON escape hatch
 dev0.exe --cli up                         # Start all auto-start local services
 dev0.exe --cli down                       # Stop all running services and watchers
 dev0.exe --cli diag                       # Write a secret-redacted diagnostic .zip bundle
@@ -356,8 +359,8 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 
 ## Scope & Known Limitations
 
-- **Windows 10/11 (`x64` and `arm64`)** is the primary supported desktop platform. **macOS / Linux POSIX Beta** keeps clean `*_windows.go` / `*_other.go` parity and passes `GOOS=linux go vet -tags purego ./internal/...` cross-platform checks.
-- Release binaries are currently not Authenticode-signed (SmartScreen prompt until code signing is enabled; optional free Ed25519ph signing secures in-app updates).
+- **Windows 10/11 (`x64` and `arm64`)** is the primary supported desktop platform. **macOS (`arm64` / `amd64`) & Linux (`amd64`)** ship `.tar.gz` release artifacts with POSIX controlling PTY (`github.com/creack/pty`, pure Go / zero CGO), cross-OS CA checks in Doctor, and `ci.yml` cross-platform `vet` + headless `server` builds.
+- Release binaries are currently not Authenticode-signed (SmartScreen prompt until code signing is enabled; fail-closed **Ed25519ph** manifest signing secures Windows in-app updates via `DEV0_UPDATER_PUBKEY`).
 - No Docker/WSL container orchestration is included.
 
 ## Tech Stack

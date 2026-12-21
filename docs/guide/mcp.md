@@ -51,7 +51,7 @@ All responses are automatically redacted through `store.Redact`.
 | `diagnose_site` | `domain?` | Guided read-only diagnosis referencing `dev0://sites`, `dev0://services`, `dev0://logs/recent`, and `doctor` |
 | `inspect_slow_query` | `connId` *(required)*, `sql` *(required)* | Guided read-only Safe Mode analysis (e.g., `EXPLAIN` via `db_query`) |
 
-## Loopback Streamable HTTP Transport
+## Loopback Streamable HTTP Transport & In-GUI MCP Hub
 
 In addition to stdio (`4 MiB` frame buffer), `App.NewMCPLoopbackHandler(token)` / `App.NewMCPLoopbackHandlerWithPolicy(token, policy)` expose an opt-in **loopback-only Streamable HTTP** `http.Handler`:
 
@@ -60,6 +60,18 @@ In addition to stdio (`4 MiB` frame buffer), `App.NewMCPLoopbackHandler(token)` 
 - **Ephemeral Bearer token:** Requires a non-empty in-memory Bearer token validated via `crypto/subtle.ConstantTimeCompare` (`401` + `WWW-Authenticate: Bearer` otherwise). Tokens are never persisted to disk or logs.
 - **Size limit:** Request bodies capped at `1 MiB` (`413 Request Entity Too Large`).
 - **Notifications:** JSON-RPC `notifications/*` without `id` return `202 Accepted`.
+
+### In-GUI Opt-In MCP Hub (`internal/app/mcp_hub.go`)
+
+Open **Settings → Safety → MCP Hub** (`SettingsMcpHubModal.svelte`) to manage the loopback Streamable HTTP server interactively:
+
+- **Opt-in & loopback-only:** Binds strictly to `127.0.0.1:0` (ephemeral OS-assigned free port) and refuses to start unless `mcp.enabled: true` (`IsMCPEnabled()`).
+- **Mode selector:** Choose `read-only` (default) or `interactive-write` via `UiSelect`.
+- **Ephemeral Bearer token:** Generated with `crypto/rand` (32-byte hex), held strictly in memory (never written to disk or logs), returned once to the UI for one-click **Copy**; status reports only `tokenPreview`.
+- **Live `interactive-write` approval modal:** Pending write requests appear in **Pending Write Approvals** with **Approve** / **Reject** controls (`ListPendingMCPWrites`, `ResolveMCPWrite(id, approve)`). The approval channel is fail-closed and defaults to deny on timeout (`60s`).
+- **Redacted audit log:** Bounded ring buffer of the last `200` calls (`ListMCPAuditLog`: `id`, `time`, `tool`, `mode`, `status`, `summary`), redacted via `store.Redact`.
+
+`ShellAPI` RPC methods: `StartMCPLoopbackServer(mode)`, `StopMCPLoopbackServer()`, `GetMCPHubStatus()`, `ListMCPAuditLog()`, `ListPendingMCPWrites()`, and `ResolveMCPWrite(id, approve)`.
 
 ## Example Client Configuration (stdio)
 
