@@ -1,0 +1,546 @@
+import { coreApi, runtimeApi } from '../../lib/coreApi';
+import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
+import { copyText } from '../../lib/ui';
+import { servicesApi } from '../../modules/services/api';
+import { sitesApi } from '../../modules/sites/api';
+import { terminalApi } from '../../modules/terminal/api';
+import type { EditorInfo, PHPVersion, Site } from '../../lib/types';
+import type { TunnelStartPayload } from './TunnelAuthModal.svelte';
+import { buildManifestPreview, isSafeHostname, type EditorMode, type InspectorTab } from './sitesViewHelpers';
+
+export interface PendingDiscardState {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  run: () => void;
+}
+
+export interface SitesStateDeps {
+  getDefaultEditor: () => string;
+  onRefresh: () => void;
+  onLog: (source: string, level: string, message: string) => void;
+}
+
+export function createSitesState(deps: SitesStateDeps) {
+  let selected = $state<Site | null>(null);
+  let editorMode = $state<EditorMode>('env');
+  let activeTab = $state<InspectorTab>('env');
+  let siteQuery = $state('');
+  let gitBranches = $state.raw<string[]>([]);
+  let targetBranch = $state('');
+  let worktreeName = $state('');
+  let editorText = $state('');
+  let savedEnvSnapshot = $state('');
+  let envLoading = $state(false);
+  let envLoadError = $state('');
+  let statusMsg = $state('');
+  let statusError = $state(false);
+  let watcherName = $state('dev');
+  let watcherCmd = $state('npm run dev');
+  let shareProvider = $state('cloudflared');
+  let shareProviders = $state<string[]>(['cloudflared', 'ngrok', 'zrok', 'localtunnel']);
+  let tunnelAuthOpen = $state(false);
+  let editors = $state.raw<EditorInfo[]>([]);
+  let phpVersions = $state.raw<PHPVersion[]>([]);
+  let pickedEditorId = $state('');
+  let editorSeq = 0;
+  let branchesSeq = 0;
+  let pendingDiscard = $state<PendingDiscardState | null>(null);
+
+  const envDirty = $derived(
+    editorMode === 'env' && selected !== null && !envLoading && !envLoadError && editorText !== savedEnvSnapshot,
+  );
+  const foundEditors = $derived(editors.filter((e) => e.found));
+
+  function setStatus(msg: string, isErr = false) {
+    statusMsg = msg;
+    statusError = isErr;
+  }
+
+  function guardEnvDirty(title: string, message: string, run: () => void) {
+    if (envDirty) {
+      pendingDiscard = { title, message, confirmLabel: 'Discard changes', run };
+      return;
+    }
+    run();
+  }
+
+  function syncWithSites(currentSites: Site[]) {
+    if (currentSites.length === 0) {
+      if (selected !== null) {
+        editorSeq++;
+        branchesSeq++;
+        selected = null;
+        editorText = '';
+        savedEnvSnapshot = '';
+        envLoading = false;
+        envLoadError = '';
+        gitBranches = [];
+        statusMsg = '';
+        statusError = false;
+      }
+      return;
+    }
+    if (!selected) {
+      void selectSite(currentSites[0]);
+      return;
+    }
+    const updated = currentSites.find((s) => s.domain === selected?.domain);
+    if (!updated) void selectSite(currentSites[0]);
+    else if (updated !== selected) selected = updated;
+  }
+
+  async function loadMeta(force = false) {
+    const needEditors = force || editors.length === 0;
+    const needPHP = force || phpVersions.length === 0;
+    const [edRes, phpRes] = await Promise.allSettled([
+      needEditors
+        ? cachedFetch('meta:editors', 60_000, () => runtimeApi.listEditors(), force)
+        : Promise.resolve(editors),
+      needPHP
+        ? cachedFetch('meta:phpVersions', 60_000, () => runtimeApi.listPHPVersions(), force)
+        : Promise.resolve(phpVersions),
+    ]);
+    if (needEditors) {
+      if (edRes.status === 'fulfilled') editors = edRes.value;
+      else {
+        editors = [];
+        deps.onLog('sites', 'warn', `Failed to list editors: ${String(edRes.reason)}`);
+      }
+    }
+    if (needPHP) {
+      if (phpRes.status === 'fulfilled') phpVersions = phpRes.value;
+      else {
+        phpVersions = [];
+        deps.onLog('sites', 'warn', `Failed to list PHP versions: ${String(phpRes.reason)}`);
+      }
+    }
+  }
+
+  async function loadEnvForSite(site: Site) {
+    const seq = ++editorSeq;
+    editorMode = 'env';
+    activeTab = 'env';
+    editorText = '';
+    savedEnvSnapshot = '';
+    envLoadError = '';
+    envLoading = true;
+    setStatus(`Loading .env for ${site.domain}…`, false);
+    try {
+      const text = await sitesApi.readSiteEnv(site.path);
+      if (seq !== editorSeq) return;
+      editorText = text;
+      savedEnvSnapshot = text;
+      envLoadError = '';
+      setStatus(site.hasEnv ? `Loaded ${site.path}\\.env` : 'No .env file yet. Save to create one.', false);
+    } catch (err) {
+      if (seq !== editorSeq) return;
+      editorText = '';
+      savedEnvSnapshot = '';
+      envLoadError = String(err);
+      setStatus(String(err), true);
+      deps.onLog('sites', 'err', `Failed to read .env for ${site.domain}: ${String(err)}`);
+    } finally {
+      if (seq === editorSeq) envLoading = false;
+    }
+  }
+
+  async function selectSite(site: Site) {
+    const bSeq = ++branchesSeq;
+    selected = site;
+    pickedEditorId = '';
+    void loadEnvForSite(site);
+    if (site.git.isRepo) {
+      try {
+        const branches = await sitesApi.gitBranches(site.path);
+        if (bSeq !== branchesSeq) return;
+        gitBranches = branches;
+        targetBranch = site.git.branch;
+      } catch (err) {
+        if (bSeq !== branchesSeq) return;
+        gitBranches = [];
+        deps.onLog('git', 'warn', `Failed to load branches for ${site.domain}: ${String(err)}`);
+      }
+    } else {
+      gitBranches = [];
+      targetBranch = '';
+    }
+  }
+
+  function requestSelectSite(site: Site) {
+    if (selected?.domain === site.domain) return;
+    guardEnvDirty(
+      'Discard unsaved .env changes?',
+      `Switching to ${site.domain} will discard your unsaved edits to ${selected?.domain ?? 'this site'}'s .env file.`,
+      () => void selectSite(site),
+    );
+  }
+
+  async function loadReadOnlyText(mode: EditorMode, statusOk: string, fetcher: () => Promise<string>, logSrc: string) {
+    const seq = ++editorSeq;
+    editorMode = mode;
+    activeTab = mode;
+    envLoading = false;
+    envLoadError = '';
+    try {
+      const text = await fetcher();
+      if (seq !== editorSeq) return;
+      editorText = text;
+      setStatus(statusOk, false);
+    } catch (err) {
+      if (seq !== editorSeq) return;
+      editorText = '';
+      setStatus(String(err), true);
+      deps.onLog(logSrc, 'err', String(err));
+    }
+  }
+
+  function showManifest() {
+    if (!selected) return;
+    editorSeq++;
+    editorMode = 'manifest';
+    activeTab = 'manifest';
+    envLoading = false;
+    envLoadError = '';
+    editorText = buildManifestPreview(selected, phpVersions, deps.getDefaultEditor(), foundEditors);
+    setStatus('Per-project .dev0.json manifest preview (read-only)', false);
+  }
+
+  function requestMode(mode: EditorMode) {
+    if (mode === editorMode && mode !== 'hosts' && activeTab === mode) return;
+    const apply = () => {
+      if (mode === 'env' && selected) void loadEnvForSite(selected);
+      else if (mode === 'gitdiff' && selected) {
+        const s = selected;
+        void loadReadOnlyText(
+          'gitdiff',
+          `Git diff for ${s.name} (read-only)`,
+          async () => (await sitesApi.gitDiff(s.path)) || '(working tree clean)',
+          'git',
+        );
+      } else if (mode === 'vhost' && selected) {
+        const s = selected;
+        void loadReadOnlyText(
+          'vhost',
+          `Generated Nginx vhost for ${s.domain} (read-only)`,
+          () => sitesApi.renderSiteNginxVhost(s.domain),
+          'vhosts',
+        );
+      } else if (mode === 'manifest') showManifest();
+      else if (mode === 'hosts') {
+        void loadReadOnlyText(
+          'hosts',
+          'Read-only preview of managed # BEGIN DEV0 block. Use ⋯ → Sync hosts to apply.',
+          () => sitesApi.previewHostsBlock(),
+          'hosts',
+        );
+      }
+    };
+    if (mode === editorMode) {
+      activeTab = mode;
+      if (mode === 'hosts') apply();
+      return;
+    }
+    guardEnvDirty(
+      'Discard unsaved .env changes?',
+      `Switching tabs will discard your unsaved edits to ${selected?.domain ?? 'this site'}'s .env file.`,
+      apply,
+    );
+  }
+
+  function handleTabChange(next: string) {
+    const tab = next as InspectorTab;
+    if (tab === 'watchers' || tab === 'share') {
+      activeTab = tab;
+      return;
+    }
+    if (tab === 'env' && editorMode === 'env') {
+      activeTab = 'env';
+      return;
+    }
+    requestMode(tab);
+  }
+
+  async function syncAllVhosts() {
+    try {
+      const res = await sitesApi.syncVhostsNow(true);
+      deps.onLog(
+        'vhosts',
+        res.validated ? 'ok' : 'warn',
+        `Wrote ${res.sitesCount} vhosts (validated=${res.validated}, reloaded=${res.reloaded})`,
+      );
+      setStatus(res.testOutput || `Wrote configs to ${res.nginxDir}`, !res.validated);
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('vhosts', 'err', String(err));
+    }
+  }
+
+  async function saveEnv() {
+    if (!selected || editorMode !== 'env' || envLoading || envLoadError) return;
+    try {
+      const bak = await sitesApi.writeSiteEnv(selected.path, editorText);
+      savedEnvSnapshot = editorText;
+      setStatus(bak ? `Saved with backup ${bak}` : 'Saved .env', false);
+      deps.onLog('sites', 'ok', `saved .env for ${selected.domain}`);
+      deps.onRefresh();
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('sites', 'err', String(err));
+    }
+  }
+
+  async function runGitAction(label: string, fn: () => Promise<string>): Promise<boolean> {
+    try {
+      const out = await fn();
+      deps.onLog('git', 'ok', `${label}: ${(out || 'done').trim().slice(0, 140)}`);
+      deps.onRefresh();
+      return true;
+    } catch (err) {
+      deps.onLog('git', 'err', String(err));
+      return false;
+    }
+  }
+
+  async function copySiteUrl(site: Site) {
+    const url = `${site.tlsEnabled ? 'https' : 'http'}://${site.domain}`;
+    const ok = await copyText(url);
+    deps.onLog('sites', ok ? 'ok' : 'err', ok ? `Copied ${url}` : `Failed to copy ${url}`);
+  }
+
+  function openSelectedSite() {
+    if (!selected) return;
+    if (!isSafeHostname(selected.domain)) {
+      deps.onLog('sites', 'err', `Blocked unsafe site domain: ${selected.domain}`);
+      return;
+    }
+    const scheme = selected.tlsEnabled ? 'https' : 'http';
+    void coreApi.openURL(`${scheme}://${selected.domain}`).catch((e) => deps.onLog('sites', 'err', String(e)));
+  }
+
+  async function enableTLS(site: Site) {
+    try {
+      await sitesApi.enableSiteTLS(site.domain);
+      setStatus(`Local cert created for ${site.domain}`, false);
+      deps.onLog('tls', 'ok', `Local cert created for ${site.domain}`);
+      deps.onRefresh();
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('tls', 'err', String(err));
+    }
+  }
+
+  async function openEditor(id?: string) {
+    if (!selected) return;
+    try {
+      await runtimeApi.openInEditor(selected.path, id ?? pickedEditorId);
+    } catch (err) {
+      deps.onLog('editor', 'err', String(err));
+    }
+  }
+
+  async function openShell() {
+    if (!selected) return;
+    try {
+      await runtimeApi.openStackShell(selected.path);
+    } catch (err) {
+      deps.onLog('shell', 'err', String(err));
+    }
+  }
+
+  async function startWatcher() {
+    if (!selected || !watcherCmd.trim()) return;
+    try {
+      await servicesApi.startWatcher(selected.name, watcherName || 'dev', watcherCmd, selected.path);
+      deps.onRefresh();
+    } catch (err) {
+      deps.onLog('watchers', 'err', String(err));
+    }
+  }
+
+  async function startShare() {
+    if (!selected) return;
+    const localUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`;
+    try {
+      await sitesApi.startShareTunnel(selected.domain, shareProvider, localUrl);
+      deps.onRefresh();
+    } catch (err) {
+      deps.onLog('share', 'err', String(err));
+    }
+  }
+
+  async function startShareWithOpts(payload: TunnelStartPayload) {
+    if (!selected) return;
+    const localUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`;
+    await sitesApi.startShareWithOptions({
+      site: selected.domain,
+      provider: payload.provider,
+      localUrl,
+      subdomain: payload.subdomain || undefined,
+      domain: payload.domain || undefined,
+    });
+    deps.onLog('share', 'ok', `Started ${payload.provider} tunnel for ${selected.domain}`);
+    deps.onRefresh();
+  }
+
+  async function openTunnelAuth() {
+    try {
+      const list = await sitesApi.listShareProviders();
+      if (list.length > 0) shareProviders = list;
+    } catch {
+      // keep default provider list
+    }
+    tunnelAuthOpen = true;
+  }
+
+  async function removeManualSite(site: Site) {
+    try {
+      await sitesApi.removeRegisteredSite(site.id);
+      deps.onLog('sites', 'ok', `Removed registered site ${site.domain}`);
+      deps.onRefresh();
+    } catch (err) {
+      deps.onLog('sites', 'err', String(err));
+    }
+  }
+
+  async function runQuickTask(label: string, command: string, target: Site | null = selected) {
+    if (!target) return;
+    try {
+      const res = await terminalApi.runLocalCommand(target.path, command);
+      deps.onLog('sites', res.exitCode === 0 ? 'ok' : 'warn', `${label}: exit ${res.exitCode} (${res.durationMs} ms)`);
+      if (res.output) setStatus(res.output.trim(), res.exitCode !== 0);
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('sites', 'err', String(err));
+    }
+  }
+
+  function refreshMetaAndSites() {
+    invalidateCache('meta:editors');
+    invalidateCache('meta:phpVersions');
+    deps.onRefresh();
+    void loadMeta(true);
+  }
+
+  return {
+    get selected() {
+      return selected;
+    },
+    get editorMode() {
+      return editorMode;
+    },
+    get activeTab() {
+      return activeTab;
+    },
+    get siteQuery() {
+      return siteQuery;
+    },
+    set siteQuery(v: string) {
+      siteQuery = v;
+    },
+    get gitBranches() {
+      return gitBranches;
+    },
+    get targetBranch() {
+      return targetBranch;
+    },
+    set targetBranch(v: string) {
+      targetBranch = v;
+    },
+    get worktreeName() {
+      return worktreeName;
+    },
+    set worktreeName(v: string) {
+      worktreeName = v;
+    },
+    get editorText() {
+      return editorText;
+    },
+    set editorText(v: string) {
+      editorText = v;
+    },
+    get envLoading() {
+      return envLoading;
+    },
+    get envLoadError() {
+      return envLoadError;
+    },
+    get envDirty() {
+      return envDirty;
+    },
+    get statusMsg() {
+      return statusMsg;
+    },
+    get statusError() {
+      return statusError;
+    },
+    get watcherName() {
+      return watcherName;
+    },
+    set watcherName(v: string) {
+      watcherName = v;
+    },
+    get watcherCmd() {
+      return watcherCmd;
+    },
+    set watcherCmd(v: string) {
+      watcherCmd = v;
+    },
+    get shareProvider() {
+      return shareProvider;
+    },
+    set shareProvider(v: string) {
+      shareProvider = v;
+    },
+    get shareProviders() {
+      return shareProviders;
+    },
+    get tunnelAuthOpen() {
+      return tunnelAuthOpen;
+    },
+    set tunnelAuthOpen(v: boolean) {
+      tunnelAuthOpen = v;
+    },
+    get editors() {
+      return editors;
+    },
+    get foundEditors() {
+      return foundEditors;
+    },
+    get phpVersions() {
+      return phpVersions;
+    },
+    get pickedEditorId() {
+      return pickedEditorId;
+    },
+    set pickedEditorId(v: string) {
+      pickedEditorId = v;
+    },
+    get pendingDiscard() {
+      return pendingDiscard;
+    },
+    set pendingDiscard(v: PendingDiscardState | null) {
+      pendingDiscard = v;
+    },
+    syncWithSites,
+    loadMeta,
+    requestSelectSite,
+    requestMode,
+    handleTabChange,
+    syncAllVhosts,
+    saveEnv,
+    runGitAction,
+    copySiteUrl,
+    openSelectedSite,
+    enableTLS,
+    openEditor,
+    openShell,
+    startWatcher,
+    startShare,
+    startShareWithOpts,
+    openTunnelAuth,
+    removeManualSite,
+    runQuickTask,
+    refreshMetaAndSites,
+  };
+}
