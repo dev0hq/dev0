@@ -14,6 +14,9 @@ Unicode true
 !ifndef APP_EXE_PATH
   !define APP_EXE_PATH "..\..\bin\dev0.exe"
 !endif
+!ifndef DAEMON_EXE_PATH
+  !define DAEMON_EXE_PATH "..\..\bin\dev0d.exe"
+!endif
 !ifndef OUT_FILE
   !define OUT_FILE "..\..\bin\dev0-${APP_ARCH}-installer.exe"
 !endif
@@ -21,6 +24,7 @@ Unicode true
 !define APP_NAME "dev0"
 !define COMPANY_NAME "dev0hq"
 !define APP_EXE "dev0.exe"
+!define DAEMON_EXE "dev0d.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\dev0"
 
 Name "${APP_NAME} ${APP_VERSION}"
@@ -71,9 +75,68 @@ Function un.CheckAppNotRunning
     ${EndIf}
 FunctionEnd
 
+Function StopDaemonIfRunning
+  stop_daemon_loop:
+    nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${DAEMON_EXE}" /NH 2>NUL | find /I "${DAEMON_EXE}" >NUL'
+    Pop $0
+    ${If} $0 == 0
+      DetailPrint "Stopping running ${DAEMON_EXE} daemon..."
+      nsExec::Exec 'cmd.exe /c taskkill /IM "${DAEMON_EXE}" /T >NUL 2>&1'
+      Pop $1
+      Sleep 1500
+      nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${DAEMON_EXE}" /NH 2>NUL | find /I "${DAEMON_EXE}" >NUL'
+      Pop $0
+      ${If} $0 == 0
+        nsExec::Exec 'cmd.exe /c taskkill /F /IM "${DAEMON_EXE}" /T >NUL 2>&1'
+        Pop $1
+        Sleep 500
+        nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${DAEMON_EXE}" /NH 2>NUL | find /I "${DAEMON_EXE}" >NUL'
+        Pop $0
+        ${If} $0 == 0
+          ${If} ${Silent}
+            DetailPrint "Error: ${DAEMON_EXE} is still running and could not be stopped."
+            Abort
+          ${EndIf}
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${DAEMON_EXE} is still running.$\r$\n$\r$\nPlease stop it and click Retry." IDRETRY stop_daemon_loop
+          Abort
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+Function un.StopDaemonIfRunning
+  un_stop_daemon_loop:
+    nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${DAEMON_EXE}" /NH 2>NUL | find /I "${DAEMON_EXE}" >NUL'
+    Pop $0
+    ${If} $0 == 0
+      DetailPrint "Stopping running ${DAEMON_EXE} daemon..."
+      nsExec::Exec 'cmd.exe /c taskkill /IM "${DAEMON_EXE}" /T >NUL 2>&1'
+      Pop $1
+      Sleep 1500
+      nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${DAEMON_EXE}" /NH 2>NUL | find /I "${DAEMON_EXE}" >NUL'
+      Pop $0
+      ${If} $0 == 0
+        nsExec::Exec 'cmd.exe /c taskkill /F /IM "${DAEMON_EXE}" /T >NUL 2>&1'
+        Pop $1
+        Sleep 500
+        nsExec::Exec 'cmd.exe /c tasklist /FI "IMAGENAME eq ${DAEMON_EXE}" /NH 2>NUL | find /I "${DAEMON_EXE}" >NUL'
+        Pop $0
+        ${If} $0 == 0
+          ${If} ${Silent}
+            DetailPrint "Error: ${DAEMON_EXE} is still running and could not be stopped."
+            Abort
+          ${EndIf}
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${DAEMON_EXE} is still running.$\r$\n$\r$\nPlease stop it before uninstalling and click Retry." IDRETRY un_stop_daemon_loop
+          Abort
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+FunctionEnd
+
 Section "dev0 (required)" SecMain
   SectionIn RO
   Call CheckAppNotRunning
+  Call StopDaemonIfRunning
   SetRegView 64
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${If} $0 == ""
@@ -91,6 +154,7 @@ Section "dev0 (required)" SecMain
 
   SetOutPath "$INSTDIR"
   File "/oname=${APP_EXE}" "${APP_EXE_PATH}"
+  File "/oname=${DAEMON_EXE}" "${DAEMON_EXE_PATH}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -103,7 +167,7 @@ Section "dev0 (required)" SecMain
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 24576
+  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 43008
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop
@@ -112,10 +176,12 @@ SectionEnd
 
 Section "Uninstall"
   Call un.CheckAppNotRunning
+  Call un.StopDaemonIfRunning
   SetRegView 64
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\${DAEMON_EXE}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST_KEY}"

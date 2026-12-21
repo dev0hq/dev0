@@ -157,6 +157,9 @@ jobs:
       - name: Verify headless server build
         run: go build -tags server -o build/bin/dev0-server-ci.exe .
 
+      - name: Verify dev0d daemon build (Windows)
+        run: go build -o build/bin/dev0d-ci.exe ./cmd/dev0d
+
   verify-cross-platform:
     needs: [changes, frontend]
     if: needs.changes.outputs.code == 'true'
@@ -200,6 +203,12 @@ jobs:
           CGO_ENABLED: '0'
         run: go build -tags 'server,purego' -o build/bin/dev0-server-darwin .
 
+      - name: Verify dev0d daemon build (Linux & macOS)
+        run: |
+          set -euo pipefail
+          GOOS=linux CGO_ENABLED=0 go build -o build/bin/dev0d-linux ./cmd/dev0d
+          GOOS=darwin CGO_ENABLED=0 go build -o build/bin/dev0d-darwin ./cmd/dev0d
+
       - name: Go test (Linux, purego portable packages)
         run: >-
           go test -tags purego
@@ -211,10 +220,98 @@ jobs:
           ./internal/httpclient/...
           ./internal/presetsinspect/...
 
+  e2e-smoke:
+    needs: [changes, frontend]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Build headless dev0-server
+        env:
+          CGO_ENABLED: '0'
+        run: go build -tags server -o build/bin/dev0-server .
+
+      - name: Install Playwright and Chromium
+        run: |
+          set -euo pipefail
+          npm --prefix e2e install --no-save @playwright/test
+          npx --prefix e2e playwright install --with-deps chromium
+
+      - name: Run Playwright smoke suite against dev0-server
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_SCREENSHOT_DIR: e2e/screenshots
+        run: |
+          set -euo pipefail
+          tmp_home="$(mktemp -d)"
+          export HOME="$tmp_home"
+          export XDG_CONFIG_HOME="$tmp_home/.config"
+          export XDG_DATA_HOME="$tmp_home/.local/share"
+          ./build/bin/dev0-server > build/bin/dev0-server.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            if kill -0 "$server_pid" 2>/dev/null; then
+              kill "$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 60); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              echo "::error::dev0-server exited before becoming ready."
+              cat build/bin/dev0-server.log
+              exit 1
+            fi
+            if curl -fsS http://127.0.0.1:18080/ >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::Timed out waiting for dev0-server on 127.0.0.1:18080."
+            cat build/bin/dev0-server.log
+            exit 1
+          fi
+          npx --prefix e2e playwright test --config e2e/playwright.config.mjs
+
+      - name: Upload Playwright smoke artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-smoke-artifacts
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            e2e/screenshots
+            build/bin/dev0-server.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   # Required status check in .github/rulesets/main-protection.json.
   # Always runs so docs/Pages-only PRs pass quickly instead of hanging on a skipped workflow.
   verify:
-    needs: [changes, frontend, verify-windows, verify-cross-platform]
+    needs: [changes, frontend, verify-windows, verify-cross-platform, e2e-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -226,6 +323,7 @@ jobs:
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           WINDOWS_RESULT: ${{ needs.verify-windows.result }}
           CROSS_RESULT: ${{ needs.verify-cross-platform.result }}
+          E2E_RESULT: ${{ needs.e2e-smoke.result }}
         run: |
           set -euo pipefail
           if [ "$CHANGES_RESULT" != "success" ]; then
@@ -240,11 +338,11 @@ jobs:
             echo "Unexpected code change output: '$CODE_CHANGED'."
             exit 1
           fi
-          if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ]; then
-            echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT, verify-cross-platform=$CROSS_RESULT)."
+          if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
+            echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT, e2e-smoke=$E2E_RESULT, verify-cross-platform=$CROSS_RESULT)."
             exit 1
           fi
           if [ "$CROSS_RESULT" != "success" ]; then
             echo "::warning::Informational cross-platform check finished with status '$CROSS_RESULT' (non-blocking in beta.2)."
           fi
-          echo "All required CI jobs succeeded (verify-cross-platform=$CROSS_RESULT)."
+          echo "All required CI jobs succeeded (e2e-smoke=$E2E_RESULT, verify-cross-platform=$CROSS_RESULT)."

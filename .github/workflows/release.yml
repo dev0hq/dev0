@@ -143,11 +143,15 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path build\bin | Out-Null
           $exeOut = "build\bin\dev0-$arch.exe"
+          $daemonOut = "build\bin\dev0d-$arch.exe"
           $installerOut = "build\bin\dev0-$arch-installer.exe"
+          $daemonLdflags = "-s -w -X main.version=$version"
           $env:GOOS = 'windows'
           $env:GOARCH = $arch
           $env:CGO_ENABLED = '0'
           go build -trimpath -tags production -ldflags $ldflags -o $exeOut .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -ldflags $daemonLdflags -o $daemonOut ./cmd/dev0d
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location build\windows\installer
           try {
@@ -156,6 +160,7 @@ jobs:
               "-DAPP_FILE_VERSION=$fileVersion" `
               "-DAPP_ARCH=$arch" `
               "-DAPP_EXE_PATH=..\..\bin\dev0-$arch.exe" `
+              "-DDAEMON_EXE_PATH=..\..\bin\dev0d-$arch.exe" `
               "-DOUT_FILE=..\..\bin\dev0-$arch-installer.exe" `
               dev0.nsi
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -165,6 +170,7 @@ jobs:
           $tag = $env:TAG
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           Copy-Item $exeOut "dist-release\dev0-$tag-windows-$arch.exe"
+          Copy-Item $daemonOut "dist-release\dev0d-$tag-windows-$arch.exe"
           Copy-Item $installerOut "dist-release\dev0-$tag-windows-$arch-installer.exe"
 
       - name: Upload build artifacts (${{ matrix.arch }})
@@ -232,14 +238,26 @@ jobs:
           mkdir -p build/bin dist-release
           export GOOS=darwin
           export GOARCH="$TARGET_ARCH"
-          export CGO_ENABLED=1
           export MACOSX_DEPLOYMENT_TARGET=12.0
+          clang_arch="arm64"
           if [[ "$TARGET_ARCH" == "amd64" ]]; then
-            export CGO_CFLAGS="-arch x86_64"
-            export CGO_LDFLAGS="-arch x86_64"
+            clang_arch="x86_64"
+          fi
+          export CGO_ENABLED=1
+          export CGO_CFLAGS="-arch ${clang_arch} -mmacosx-version-min=12.0"
+          export CGO_LDFLAGS="-arch ${clang_arch} -mmacosx-version-min=12.0"
+          # Work around Go 1.26 + Apple ld_prime Mach-O external linking failures on macOS 15.
+          if printf 'int main(void){return 0;}\n' | clang -x c - -arch "$clang_arch" -Wl,-ld_classic -o /tmp/dev0-ld-probe 2>/dev/null; then
+            rm -f /tmp/dev0-ld-probe
+            ldflags="${ldflags} -extldflags=-Wl,-ld_classic"
           fi
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
-          tar -C build/bin -czf "dist-release/dev0-${TAG}-darwin-${TARGET_ARCH}.tar.gz" dev0
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          file build/bin/dev0 build/bin/dev0d
+          file build/bin/dev0 | grep -q "$clang_arch"
+          file build/bin/dev0d | grep -q "$clang_arch"
+          tar -C build/bin -czf "dist-release/dev0-${TAG}-darwin-${TARGET_ARCH}.tar.gz" dev0 dev0d
+          tar -C build/bin -czf "dist-release/dev0d-${TAG}-darwin-${TARGET_ARCH}.tar.gz" dev0d
 
       - name: Upload macOS build artifacts (${{ matrix.arch }})
         uses: actions/upload-artifact@v7
@@ -318,7 +336,9 @@ jobs:
           export GOARCH="$TARGET_ARCH"
           export CGO_ENABLED=1
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
-          tar -C build/bin -czf "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          tar -C build/bin -czf "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0 dev0d
+          tar -C build/bin -czf "dist-release/dev0d-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0d
 
       - name: Upload Linux build artifacts (${{ matrix.arch }})
         uses: actions/upload-artifact@v7
@@ -329,7 +349,7 @@ jobs:
 
   stage-release:
     needs: [windows-release, macos-release, linux-release]
-    if: ${{ !cancelled() && needs.windows-release.result == 'success' }}
+    if: ${{ !cancelled() && needs.windows-release.result == 'success' && needs.macos-release.result == 'success' && needs.linux-release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -348,6 +368,32 @@ jobs:
           pattern: '*-build-*'
           merge-multiple: true
           path: dist-release
+
+      - name: Verify expected cross-OS release artifacts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          expected=(
+            "dev0-${TAG}-windows-amd64.exe"
+            "dev0d-${TAG}-windows-amd64.exe"
+            "dev0-${TAG}-windows-amd64-installer.exe"
+            "dev0-${TAG}-windows-arm64.exe"
+            "dev0d-${TAG}-windows-arm64.exe"
+            "dev0-${TAG}-windows-arm64-installer.exe"
+            "dev0-${TAG}-darwin-arm64.tar.gz"
+            "dev0d-${TAG}-darwin-arm64.tar.gz"
+            "dev0-${TAG}-darwin-amd64.tar.gz"
+            "dev0d-${TAG}-darwin-amd64.tar.gz"
+            "dev0-${TAG}-linux-amd64.tar.gz"
+            "dev0d-${TAG}-linux-amd64.tar.gz"
+          )
+          for artifact in "${expected[@]}"; do
+            if [[ ! -f "dist-release/${artifact}" ]]; then
+              echo "::error::Missing expected release artifact: ${artifact}"
+              exit 1
+            fi
+          done
 
       - name: Sign Wails v3 update manifest (Ed25519ph)
         env:

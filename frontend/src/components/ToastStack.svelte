@@ -120,8 +120,10 @@
     background: var(--text-2);
   }
   .t-btn {
-    width: 22px;
-    height: 22px;
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
     flex: none;
     border-radius: var(--radius-sm);
     display: grid;

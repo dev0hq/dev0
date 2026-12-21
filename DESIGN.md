@@ -1,6 +1,6 @@
 ---
 name: dev0
-description: "Warm Graphite Workbench — high-density Windows desktop cockpit for local services, sites, logs, SSH, databases, and Redis."
+description: "Quiet Graphite Workbench — ultra-minimal, high-density desktop cockpit for local services, sites, workspaces, logs, SSH, remotes, databases, Redis, HTTP, and PR reviews."
 colors:
   primary: "#e5a93b"
   primary-light: "#835714"
@@ -10,30 +10,30 @@ colors:
   teal-bg: "#142724"
   teal-light: "#176659"
   teal-bg-light: "#dcece8"
-  red: "#f0736f"
+  red: "#eb7672"
   red-bg: "#2c1716"
   red-border: "#6b2d2a"
   red-light: "#a82824"
   red-bg-light: "#f7dfde"
   red-border-light: "#d69b99"
-  bg: "#141311"
-  bg-deep: "#0f0e0c"
-  bg-ctx: "#181613"
+  bg: "#151412"
+  bg-deep: "#11100e"
+  bg-ctx: "#151412"
   surface: "#1c1a17"
-  surface-2: "#24211d"
+  surface-2: "#23201c"
   surface-hover: "#292520"
-  border: "#2f2b25"
+  border: "#26231e"
   border-strong: "#433d34"
   text: "#f2ede4"
   text-2: "#c2b9ac"
   muted: "#a2988a"
-  bg-light: "#f3f0ea"
-  bg-deep-light: "#e8e4dc"
-  bg-ctx-light: "#ece9e2"
+  bg-light: "#f6f4ef"
+  bg-deep-light: "#eae6de"
+  bg-ctx-light: "#f6f4ef"
   surface-light: "#fcfbf8"
   surface-2-light: "#edeae3"
   surface-hover-light: "#e5e1d8"
-  border-light: "#d4cfc5"
+  border-light: "#ded9cf"
   border-strong-light: "#b6afa3"
   text-light: "#1a1815"
   text-2-light: "#464037"
@@ -45,15 +45,16 @@ colors:
 typography:
   display:
     fontFamily: "'Bricolage Grotesque', system-ui, sans-serif"
-    fontSize: "26px"
-    fontWeight: 700
-    lineHeight: 1.15
-    letterSpacing: "-0.025em"
-  title:
-    fontFamily: "'Bricolage Grotesque', system-ui, sans-serif"
-    fontSize: "18px"
-    fontWeight: 700
+    fontSize: "16px"
+    fontWeight: 600
     lineHeight: 1.25
+    letterSpacing: "-0.015em"
+  title:
+    fontFamily: "'IBM Plex Sans', system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.2
+    letterSpacing: "-0.015em"
   body:
     fontFamily: "'IBM Plex Sans', system-ui, sans-serif"
     fontSize: "14px"
@@ -67,19 +68,19 @@ typography:
   metric:
     fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace"
     fontSize: "20px"
-    fontWeight: 700
+    fontWeight: 600
     lineHeight: 1.2
     letterSpacing: "-0.02em"
   label:
     fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace"
     fontSize: "12px"
-    fontWeight: 500
+    fontWeight: 400
     lineHeight: 1.3
 rounded:
   xs: "3px"
   sm: "4px"
-  md: "5px"
-  lg: "6px"
+  md: "4px"
+  lg: "8px"
   xl: "8px"
   full: "9999px"
 spacing:
@@ -144,6 +145,12 @@ components:
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
     padding: "2px 8px"
+  badge-err:
+    backgroundColor: "{colors.red-bg}"
+    textColor: "{colors.red}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sm}"
+    padding: "2px 8px"
   panel:
     backgroundColor: "{colors.surface}"
     rounded: "{rounded.lg}"
@@ -159,20 +166,24 @@ components:
 
 <!-- impeccable:design-map -->
 Name: dev0
-Colors: primary: primary #e5a93b; tertiary: teal #57b8a8; neutral: bg #141311; primary: primary-light #835714; tertiary: teal-light #176659; tertiary: red #f0736f; tertiary: red-light #a82824
-Fonts: Bricolage Grotesque (display, title); IBM Plex Sans (body); JetBrains Mono (mono, metric, label)
+Colors: primary: primary #e5a93b; tertiary: teal #57b8a8; neutral: bg #151412; primary: primary-light #835714; tertiary: teal-light #176659; tertiary: red #eb7672; tertiary: red-light #a82824
+Fonts: IBM Plex Sans (chrome 400/600, title, body); Bricolage Grotesque (brand wordmark, dialog titles, empty-state titles); JetBrains Mono (mono, metric, label)
 Spacing: row-pad-y-comfortable 10px, row-pad-y-compact 6px, panel-pad-comfortable 14px 16px, panel-pad-compact 10px 12px, control-gap-comfortable 10px, control-gap-compact 6px (+6 more in the frontmatter)
-Radius: xs 3px, sm 4px, md 5px, lg 6px, xl 8px, full 9999px
-North Star: "Warm Graphite Workbench"
-Dials: VARIANCE 3 | MOTION 2 | DENSITY 9
-Signature Element: "The Rack Line Workbench" — edge-to-edge 1px hairline-divided panes anchored by the geometric d0 rack monogram, a crisp 2px edge indicator + tonal step (--surface-2) for active selection, and live teal/amber/red status dots tied to daemon/session state. Sustained in titlebar mark, left rail, settings tabs, active list/table rows, inspector tabs, and tray popover.
+Radius: xs 3px, sm 4px, md 4px, lg 8px, xl 8px, full 9999px
+North Star: "Quiet Graphite Workbench"
+Dials: VARIANCE 2 | MOTION 1 | DENSITY 9
+Signature Element: "The Quiet Rack Line" — 3 disciplined tonal layers (`--bg-deep`, `--bg`, `--surface`/`--surface-2`) separated by whisper-fine 1px structural hairlines, anchored by the geometric d0 rack monogram, a crisp 2px active edge indicator + `--surface-2` tonal selection, borderless ghost secondary toolbar actions, text-first status, and live teal/amber/red status dots tied to daemon/session state. Sustained in titlebar mark, left rail, settings tabs, active list/table rows, inspector tabs, and tray popover.
 Rules:
+- The 3-Layer Surface & Structural Hairline Rule. Use strictly 3 tonal layers — L0 Frame/Well (`--bg-deep`), L1 Canvas (`--bg`, with `--bg-ctx: var(--bg)`), and L2 Lift/Selection (`--surface`/`--surface-2`). Apply softened `--border` strictly to structural pane, table, and form boundaries; zero resting shadows on flat UI (`--shadow-sm`/`--shadow-lg` exclusively on portaled overlays, dialogs, tooltips, and toasts).
+- The Borderless Ghost Toolbar Rule. Secondary `.btn` controls inside `.wb-toolbar` (non-primary, non-danger) are borderless and transparent at rest, lifting to `--surface-2` on hover or keyboard focus so toolbars recede until needed.
 - The Token-Only Color Rule. Reference colors, radii, shadows, and layers exclusively via CSS custom properties from `frontend/src/styles/tokens.css` so dark/light switching and `accentOverride` remain intact.
 - The Zero Box-in-Box Rule. Split panes use single `border-right` / `border-bottom` hairlines, never outer padded `.panel` cards around inner bordered cards.
 - The One Primary + One Overflow Rule. Every view or pane header shows at most 1 primary button, 1–2 secondary/icon actions, and places remaining actions inside a `⋯` `<UiDropdownMenu>`.
 - The No Self-Narrating Chrome Rule. No feature-list `page-sub` paragraphs, no right-side architecture tags (`ETag cached`, `Live preview`, `Guardrails`, `Stops with dev0`), and no backend implementation names (`Wails v3`, `zip-slip`, `HKCU`) in user copy.
-- The Rare Amber Rule. Solid `--accent` is reserved for the single primary action per view, focus rings, and unread/attention dots. Selected nav, list, and palette rows use `--surface-2` + a crisp `2px` edge indicator — not `--accent-bg` + `1px` `--accent-border` pills everywhere.
-- The Tabular Measurement Rule. Keep monospace (`--font-mono`) strictly for code, data, ports, PIDs, paths, hosts, versions, SQL, JSON, logs, diff text, metrics, and keycaps — never on view headers, theme toggles, section headings, or statusbar chrome.
+- The Rare Amber Rule. Solid `--accent` is reserved strictly for (1) the single primary action per view, (2) `:focus-visible` rings + text caret, and (3) `2px` active edge indicators + actionable alert/unread dots. Selected nav, list, palette, and floating menu rows (`.ui-floating-item[data-highlighted]`) use `var(--surface-2)` — not `--accent-bg`.
+- The Text-First Status & `.badge.err` Contract. Render neutral, stopped, and count metadata as plain `--text-2`/`--muted` text (use `<UiMetaRow>` flex gaps instead of ` · ` middle-dot strings). Reserve earned tint pills (`.badge.err`, `.badge.red`, `.badge.warn`) strictly for `PROD`, errors, conflicts, untrusted/drifted specs, and active warnings. Both `.badge.err` and `.badge.red` map to `--red-bg` / `--red`.
+- The Two-Weight Chrome Typography Rule. `IBM Plex Sans` (`400` Regular + `600` Semibold) owns all UI chrome (toolbars, headings, tabs, buttons, labels, body, statusbar). Reserve `Bricolage Grotesque` strictly for the Brand wordmark, `UiDialog` titles, and `UiEmptyState` titles.
+- The Tabular Measurement Rule. Keep monospace (`--font-mono`, `tabular-nums`) strictly for code, data, ports, PIDs, paths, hosts, versions, SQL, JSON, logs, diff text, metrics, and keycaps — never on view headers, theme toggles, section headings, or statusbar chrome.
 - The Zero Red Row Wall Rule. Destructive row actions live inside hover-revealed `⋯` menus or edit dialogs, never as permanent red `.btn-danger` pills repeated down a list.
 - The Layered Portal Rule. Portaled `bits-ui` menus, context menus, selects, and popovers always render on `--z-floating` (`115`), strictly above dialogs (`85–95`) and alert dialogs (`100`).
 Elevation:
@@ -187,6 +198,8 @@ Don't:
 - Don't add un-tokenized modal backdrops, hardcoded hex colors outside `tokens.css`, or fonts smaller than `11px`.
 - Don't put one-sided inset accent bars on rounded bordered cards; the `2px` edge indicator belongs exclusively on flat, unboxed rail items, underline tabs, and hairline list rows.
 - Don't use placeholder names (`John Doe`, `Acme`, `Nexus`) or marketing copy ("Command Workbench", "Elevate", "Seamless", "Next-Gen").
+Map: PRODUCT.md
+Map: .unslop-anything/chart.md
 Map: docs/ui-kit.md
 Map: frontend/src/styles/tokens.css
 Map: frontend/src/components/ui/
@@ -203,5 +216,5 @@ Accessibility:
 - Preserve readable foreground contrast when `accentOverride` is customized (avoid low-contrast light-on-light or dark-on-dark pairs).
 - Respect `prefers-reduced-motion` for transitions and spinners.
 Windows & Primitives:
-- Use `bits-ui` wrappers under `frontend/src/components/ui/` (`UiButton`, `UiDialog`, `UiAlertDialog`, `UiDropdownMenu`, `UiContextMenu`, `UiSelect`, `UiTabs`, `UiPopover`, `UiTooltip`, `UiSplitPane`, `UiFormField`, `UiStatusDot`, `UiEmptyState`, `UiToolbar`) for all workbench chrome, forms, and overlays.
+- Use `bits-ui` wrappers and shared primitives under `frontend/src/components/ui/` (`UiButton`, `UiDialog`, `UiAlertDialog`, `UiDropdownMenu`, `UiContextMenu`, `UiSelect`, `UiTabs`, `UiPopover`, `UiTooltip`, `UiSplitPane`, `UiFormField`, `UiStatusDot`, `UiSafeModeBadge`, `UiMetaRow`, `UiEmptyState`, `UiToolbar`) for all workbench chrome, forms, and overlays.
 - Keep secondary window routes (`/?window=popover`, `/?window=module`) minimal — omit redundant navigation rails and sidebar chrome.
