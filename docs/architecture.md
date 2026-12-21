@@ -4,12 +4,12 @@
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli, --sync-hosts)"]
-    Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, tray, hotkeys, updater, streams)"]
-    Mods["Backend Modules (mod_services, mod_sites, mod_logs, mod_ssh, mod_db, mod_redis, mod_http, mod_reviews, mod_terminal, mod_settings)"]
-    Core["Core & Foundation (config, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (services, vhosts, gitlocal, db, redisx, ssh, httpclient, githost, share, pty, downloader, nodemgr, phpmgr, mailpit, doctor, ports, editors, importer, logs, scaffold)"]
-    FE["frontend/src (App.svelte shell + auto-discovered modules/*)"]
+    Main["main.go (bootstrap, --cli v2, --mcp, --sync-hosts)"]
+    Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
+    Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins)"]
+    Core["Core & Foundation (config v2, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (services, vhosts, workspace, plugins, db, redisx, ssh, httpclient, githost, share, pty, ...)"]
+    FE["frontend/src (App.svelte shell + auto-discovered modules/* + decomposed views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC) + HandleStream"]
 
     Main --> Shell
@@ -27,34 +27,59 @@ flowchart TD
 1. **Acyclic DAG (`depguard` in [`.golangci.yml`](../.golangci.yml)):**
    - Packages outside `internal/app/` and `main.go` must not import `internal/app`.
    - Foundation packages (`internal/fsutil`, `internal/registry`, `internal/winproc`) must not import other `internal/*` packages.
-2. **Least-privilege separation:**
+   - Enforced by `TestArchInternalImportBoundaries` in [`internal/app/arch_test.go`](../internal/app/arch_test.go).
+2. **Modular file size cap:**
+   - `TestArchMaxGoFileLOC` ensures no new non-test Go source file exceeds `1,000 LOC`.
+3. **Least-privilege separation:**
    - `--sync-hosts` executes as an isolated one-shot process launched via UAC only when requested (`main.go`, `internal/vhosts/elevate_windows.go`). Local CA trust runs non-elevated per-user via `certutil -user`.
-3. **OS isolation:**
-   - Platform-specific code lives in `*_windows.go` / `*_other.go` pairs so non-Windows compilation stays clean.
-4. **Module discovery:**
+4. **OS isolation & POSIX Beta:**
+   - Platform-specific code lives in `*_windows.go` / `*_other.go` pairs (enforced by `TestArchWindowsOtherPairs`).
+   - macOS/Linux compile cleanly under `GOOS=linux go vet -tags purego ./internal/...` (**POSIX Beta** — Windows 10/11 remains the primary supported desktop platform).
+5. **Module discovery:**
    - Backend modules register once in `builtinModules()` ([`internal/app/modules.go`](../internal/app/modules.go)).
    - Frontend modules under `frontend/src/modules/<id>/index.ts` are auto-discovered via `import.meta.glob` in `frontend/src/lib/moduleLoader.ts`.
-5. **Streaming & RPC:**
+6. **Streaming & RPC:**
    - Typed RPC uses Wails v3 generated bindings under `frontend/bindings/`.
-   - High-throughput bidirectional/live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, and `redis:pubsub` ([`internal/app/streams.go`](../internal/app/streams.go)).
-6. **Runtime, vhost & tunnel subsystems (`v1.3`–`v1.6`):**
-   - `internal/nodemgr/` discovers Node.js installs (`nvm-windows`, `fnm`, `volta`, managed, `PATH`), reads `.nvmrc`/`.node-version`, and installs SHA-256 verified Composer PHARs.
-   - `internal/phpmgr/dlls.go` parses `php -i` ABI metadata (`TS`/`NTS`, arch, compiler) and installs zip-slip/overflow-safe, ABI-checked `php_*.dll` extensions.
-   - `internal/vhosts/` supports site `Aliases` (hosts + leaf TLS SANs), a non-elevated RFC 1035 UDP loopback DNS responder (`127.0.0.1:5353`), and selectable `nginx` / `caddy` / `apache` vhost generators.
-   - `internal/share/` supports `cloudflared`, `ngrok`, `zrok`, and `localtunnel` with auth tokens loaded from `store.SecretStore` and passed strictly via environment variables (never CLI argv).
-   - `internal/githost/` exposes `ReviewWriter` (`Approve`, `RequestChanges`, `PostComment`, `MergePR`, `GetCILogs`) with ETag cache eviction across `github`, `gitlab`, `bitbucket`, `gitea`, `forgejo`, and `azuredevops`.
-   - `internal/app/updater.go` uses Wails v3 `endpoint.Provider` + `ed25519ph` `manifest.json` verification when signed (`scripts/sign-update`), failing closed on invalid keys.
-6. **Build modes:**
+   - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
+7. **Build modes:**
    - Default desktop app (`-tags production -ldflags "-H windowsgui"`).
    - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:18080`, no auth).
    - Local test automation MCP server (`-tags mcp`, dev/testing only).
-7. **Headless `--cli` commands:**
-   - Registered through `ModuleHost` (`CLIProvider`): `services`, `sites`, `vhosts`, `logs`, `ssh`, `db`, `backups`, `redis`, `http`, `doctor`, and `profiles`. See [CLI & Helper Flags](/reference/cli).
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
 
-## Additions Through `v1.9.0`
+## What Changed in `v2.0.0` (Waves 1–4)
 
-- **Services, Telemetry & Scheduling:** `internal/winproc/telemetry_{windows,other}.go` (native Job Object CPU/RAM metrics, zero PowerShell), `internal/services/php_pools.go` (concurrent per-version PHP-CGI pools), `internal/services/scheduler.go` (Job Object supervised cron runner), and `internal/presetsinspect/` (pure-stdlib loopback-only MinIO/S3 SigV4 & Meilisearch inspectors).
-- **HTTP & Real-Time Streams:** `internal/httpclient/{realtime,graphql,import,rules}.go` (WebSocket via `coder/websocket`, SSE, GraphQL introspection, OpenAPI 3.x / Postman v2.1 / cURL import, extractors/assertions, local-only webhook auto-forward) and Wails `HandleStream` endpoints `http:ws` / `http:sse` (`internal/app/streams_http.go`).
-- **SSH, Sites & CLI/MCP:** `internal/ssh/{sftp_edit,keygen}.go` (atomic inline SFTP editor with mtime conflict check, exclusive `0600` Ed25519 keygen, bounded multi-host snippet runner), `internal/vhosts/tasks.go` (bounded project task discovery), and `internal/app/{cli_v19,mcp_server}.go` (`up`/`down`/`status`/`run`/`diag` + opt-in read-first stdio MCP bridge).
+### Wave 1 — Config v2, CLI v2, Lazy Editor & Backend Splits
+
+- **`config.json` `schemaVersion: 2` (`internal/config/schema_v2.go`):** sectioned canonical layout with lossless v1 auto-migration, timestamped `config.v1.*.bak.json` (`0600`) backup, and read-only `ValidateFile`.
+- **`--cli` v2 JSON envelope (`internal/app/cli_v2.go`):** uniform `{ ok, version: 2, command, data, error }` contract with `--legacy-json` escape hatch and read-only `config path` / `config validate`.
+- **Backend monolith splits:** decomposed `internal/db/driver.go` into `driver.go`, `sqlite.go`, `mysql.go`, `postgres.go`, `schema.go`, `query.go`; decomposed `internal/services/manager.go` into `manager.go`, `env.go`, `status.go`, `supervisor.go`, `lifecycle.go` (every file `<= 500 LOC`).
+- **Lazy CodeMirror & shim retirement:** extracted `codeEditorEngine.ts` with dynamic `@codemirror/lang-sql` and `@codemirror/lang-json` imports (`UiCodeEditor.svelte` `153 LOC`, zero static CodeMirror imports); retired `frontend/src/lib/backend.ts` and `frontend/src/lib/modules.ts`.
+
+### Wave 2 — `EventBus`, Capability Interfaces & Frontend Decomposition
+
+- **Typed in-process `EventBus` (`internal/app/event_bus.go`):** copy-on-write, lock-free dispatch (`Subscribe[T]`, `Publish[T]`) with topic isolation.
+- **Capability interfaces (`internal/app/module.go`):** narrow `ConfigStore`, `SiteReader`, `ServiceController`, `DBResolver`, and `RuntimeProvider` interfaces satisfied by `*app.Deps`, plus optional `Deps.Bus *EventBus`.
+- **End-to-end v1 → v2 migration test (`internal/app/migration_v2_test.go`)** and `TestArchMaxGoFileLOC`.
+- **Full Svelte decomposition:** decomposed `DatabaseView`, `ReviewsView`, `RedisView`, `HttpView`, `SettingsView`, `SitesView`, `LogsView`, `SshView`, `TerminalView`, and `App.svelte` into cohesive sub-components (`<= 550 LOC` each) under `views/<area>/` and `components/shell/`.
+- **Vendor chunking (`frontend/vite.config.ts`):** split `bits-ui` / `@floating-ui` / `runed` into `vendor-bits-ui`, cutting eager `index-*.js` from `796.7 KB` → `74.6 kB` (`24.9 kB` gzip).
+
+### Wave 3 — Workspaces, Plugins & MCP v2
+
+- **Declarative Workspaces (`internal/workspace`, `internal/config/workspace_v2.go`, `internal/app/mod_workspaces.go`):** `.dev0.json` v2 manifest, `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, public JSON Schemas under `docs/public/schemas/`, and `workspace` CLI subcommands.
+- **Packs & Plugins (`internal/plugins`, `internal/app/mod_plugins.go`):** Tier A declarative `packs.d/*.json` (zero executable code) and Tier B out-of-process stdio JSON-RPC `plugins.d/<id>/` with SHA-256 verification, capability allowlist, `plugin_approvals` opt-in (`DefaultEnabled: false`), and redacted stderr logging. MongoDB stays out-of-core as an optional preset/plugin.
+- **MCP v2 (`internal/app/mcp_v2.go`):** `resources` (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), `prompts` (`diagnose_site`, `inspect_slow_query`), fail-closed `MCPPolicy` (`read-only` default vs `interactive-write`), and loopback-only Streamable HTTP handler with ephemeral constant-time Bearer auth.
+
+### Wave 4 — DB, Redis & Fuzzing Hardening
+
+- **Databases (`internal/db/ddl.go`, `internal/app/mod_db_v2.go`):** SQLite `saved_queries` migration v2 (`ListSavedQueries`, `SaveQuery`, `DeleteSavedQuery`) and `GetDBTableDDL` inspector.
+- **Redis (`internal/redisx/stats.go`, `internal/app/mod_redis_v2.go`):** bounded `SCAN` + `MEMORY USAGE` sampler (`RedisMemoryStats`) and read-only `SLOWLOG` viewer (`RedisSlowlog`, capped at `128`).
+- **Fuzz targets:** added fuzz coverage across `mcp_fuzz_test.go`, `workspace/fuzz_test.go`, `plugins/fuzz_test.go`, and `httpclient/import_fuzz_test.go` alongside v1.9's SQL, DNS, log parser, and service manifest fuzzers.
+
+## Earlier Additions Through `v1.9.0`
+
+- **Services, Telemetry & Scheduling:** `internal/winproc/telemetry_{windows,other}.go`, `internal/services/php_pools.go`, `internal/services/scheduler.go`, and `internal/presetsinspect/`.
+- **HTTP & Real-Time Streams:** `internal/httpclient/{realtime,graphql,import,rules}.go` and `internal/app/streams_http.go` (`http:ws`, `http:sse`).
+- **SSH, Sites & CLI/MCP:** `internal/ssh/{sftp_edit,keygen}.go`, `internal/vhosts/tasks.go`, `internal/app/cli_v19.go`, and `internal/app/mcp_server.go`.
+- **Runtimes, Vhosts & Tunnels:** `internal/nodemgr/`, `internal/phpmgr/dlls.go`, `internal/vhosts/{dns,caddy,apache}.go`, `internal/share/` (`cloudflared`, `ngrok`, `zrok`, `localtunnel`), `internal/githost/` (`ReviewWriter` across 6 forges), and `internal/app/updater.go` (`ed25519ph`).

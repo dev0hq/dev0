@@ -1,39 +1,67 @@
 # CLI, Helper Flags & Data Layout
 
-`dev0.exe` provides JSON-output `--cli` commands that run without opening the GUI or acquiring the single-instance lock.
+`dev0.exe` provides headless `--cli` commands that run without opening the GUI or acquiring the single-instance lock.
+
+## Unified v2 JSON Envelope (`--legacy-json`)
+
+Starting in `v2.0.0`, every `--cli` command emits a uniform indented JSON envelope on stdout (`internal/app/cli_v2.go`):
+
+```json
+{
+  "ok": true,
+  "version": 2,
+  "command": "doctor",
+  "data": {}
+}
+```
+
+On failure, `ok` is `false`, `error` contains the message, stdout remains valid JSON, and the process exits with code `1`.
+
+To keep v1 scripts working unchanged (raw JSON on stdout, error text on stderr), pass `--legacy-json` anywhere after `--cli`:
+
+```powershell
+dev0.exe --cli sites --legacy-json
+dev0.exe --cli --legacy-json doctor
+```
 
 ## `--cli` Commands
 
 ```powershell
-dev0.exe --cli doctor   # Run stack diagnostics and print JSON findings
-dev0.exe --cli sites    # List discovered local sites as JSON
-dev0.exe --cli vhosts   # Regenerate Nginx vhost configs and reload
+dev0.exe --cli doctor                     # Run stack diagnostics
+dev0.exe --cli config validate            # Read-only validation (no v1->v2 disk mutation)
+dev0.exe --cli workspace status .         # Inspect .dev0.json v2, trust, and .dev0.lock drift
+dev0.exe --cli plugins verify             # Verify Tier B plugin SHA-256 & approvals
 ```
 
-Run `dev0.exe --cli` with no subcommand to print the list of registered commands discovered via `ModuleHost`.
+Run `dev0.exe --cli` with no subcommand to list all registered commands discovered via `ModuleHost`.
 
-| Command | Module | Output |
+| Command | Module | Output / Usage |
 | --- | --- | --- |
 | `services` | `services` (`mod_services.go`) | `services [list\|start\|stop\|restart] [id]` — inspect or control local daemons |
-| `sites` | `sites` (`mod_sites.go`) | JSON array of discovered `.test` sites |
-| `vhosts` | `sites` (`mod_sites.go`) | JSON sync result (`sitesCount`, `validated`, `reloaded`) |
+| `sites` | `sites` (`mod_sites.go`) | Array of discovered `.test` sites |
+| `vhosts` | `sites` (`mod_sites.go`) | Sync result (`sitesCount`, `validated`, `reloaded`) |
 | `logs` | `logs` (`mod_logs.go`) | `logs [source] [limit]` — query recent log entries |
 | `ssh` | `ssh` (`mod_ssh.go`) | List saved SSH hosts |
 | `db` | `database` (`mod_db.go`) | List configured database connections |
 | `backups` | `database` (`mod_db.go`) | `backups [list\|prune] [keep]` — manage DB backups |
 | `redis` | `redis` (`mod_redis.go`) | List configured Redis connections |
 | `http` | `http` (`mod_http.go`) | Show webhook catcher status |
-| `doctor` | `settings` (`mod_settings.go`) | JSON stack diagnostics (runtimes, ports, paths) |
+| `doctor` | `settings` (`mod_settings.go`) | Stack diagnostics (runtimes, ports, paths) |
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
+| `workspace` | `workspaces` (`mod_workspaces.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status> [dir]` — declarative `.dev0.json` v2 workflows |
+| `plugins` | `plugins` (`mod_plugins.go`) | `plugins <list\|packs\|verify [id]>` — inspect packs/plugins *(requires `plugins` module enabled)* |
+| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` read-only (reports `valid`, `path`, `schemaVersion`, `needsMigrate`, `error`) |
 | `up` | core (`cli_v19.go`) | Start all auto-start local services |
 | `down` | core (`cli_v19.go`) | Stop all running services and watchers |
-| `status` | core (`cli_v19.go`) | Compact JSON status of services, PHP pools, watchers, and sites |
+| `status` | core (`cli_v19.go`) | Compact status of services, PHP pools, watchers, and sites |
 | `run` | core (`cli_v19.go`) | `run <site> <task>` — execute a discovered project task inside the site directory |
 | `diag` | core (`cli_v19.go`) | `diag [outPath]` — emit a secret-redacted `.zip` diagnostics bundle |
 
+See [Declarative Workspaces](../guide/workspaces.md) and [Packs & Plugins](../guide/plugins.md) for detailed behavior and guardrails.
+
 ## Opt-In MCP Bridge (`--mcp`)
 
-`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing 7 strictly read-only, Safe-Mode-enforced tools (`doctor`, `services_status`, `sites_list`, `logs_tail`, `db_query`, `redis_cmd`, `mailpit_list`). It is disabled by default — enable `"mcpEnabled": true` in **Settings → Safety** or pass `dev0.exe --mcp --allow`. See [Local MCP Bridge](../guide/mcp.md).
+`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing 7 read-only, Safe-Mode-enforced tools, 3 resources (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), and 2 prompts (`diagnose_site`, `inspect_slow_query`). It is disabled by default — set `"mcp": { "enabled": true }` in **Settings → Safety** or pass `dev0.exe --mcp --allow`. A loopback-only Streamable HTTP handler (`NewMCPLoopbackHandler`) with ephemeral Bearer auth is also available. See [Local MCP Bridge](../guide/mcp.md).
 
 ## Privileged One-Shot Helper Flags
 
@@ -53,9 +81,12 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (theme, density, `wwwRoots`, TLD, loopback `bindAddress`, modules, keybindings, hooks, profiles, tray/update flags) |
-| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `kv_state`, `schema_migrations`, `module_migrations`) |
+| `config.json` | Global workbench config (`schemaVersion: 2`, sectioned layout) |
+| `config.v1.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v1 |
+| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `services.d/` | Custom or overridden `ServiceManifest` JSON files |
+| `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
+| `plugins.d/` | Tier B out-of-process stdio JSON-RPC plugins (`plugin.json` + SHA-256 verified binary) |
 | `runtimes/` | Downloaded portable runtime binaries (SHA-256 verified) |
 | `logs/` | Managed daemon logs |
 | `backups/` | Scheduled and manual database backups |
@@ -68,7 +99,8 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | `go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
 | `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |
+| `GOOS=linux go vet -tags purego ./internal/...` | POSIX Beta check | Non-Windows compilation/vet verification |
 
 ## Release Helper (`scripts/sign-update`)
 
-Pure-stdlib Go helper used by `.github/workflows/release.yml` to generate and verify Wails v3.1.0 `ed25519ph` updater manifests (`manifest.json`) for portable Windows `amd64` and `arm64` executables (reading `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` from environment variables).
+Pure-stdlib Go helper used by `.github/workflows/release.yml` to generate and verify Wails v3.1.0 `ed25519ph` updater manifests (`manifest.json`) for portable executables (reading `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` from environment variables).

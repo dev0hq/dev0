@@ -7,7 +7,7 @@
 [![CI](https://github.com/dev0hq/dev0/actions/workflows/ci.yml/badge.svg)](https://github.com/dev0hq/dev0/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dev0hq/dev0?color=57b8a8)](https://github.com/dev0hq/dev0/releases/latest)
 [![Docs](https://img.shields.io/badge/docs-dev0hq.github.io%2Fdev0-e5a93b)](https://dev0hq.github.io/dev0/)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-1f6feb)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%2FLinux%20Beta-1f6feb)
 ![Go](https://img.shields.io/badge/go-1.26+-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
@@ -77,12 +77,13 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, Nginx/Caddy/Apache TLS vhosts, CodeMirror 6 `.env`/config editor, project task discovery, local Git write ops & worktrees, scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`, etc.), watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel` with Credential Manager auth). |
 | **Logs** | Unified live tail across services and app events, structured JSON field chips, stack-trace error grouping, configurable log rotation, saved filter presets, plus a collapsible bottom drawer (``Ctrl+` ``). |
 | **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, SFTP file browser with inline CodeMirror 6 editor (mtime conflict checks), Ed25519 key generator, multi-host snippet runner, port-forward tunnels, and reusable deploy snippets. |
-| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with schema-aware SQL autocomplete (`@codemirror/autocomplete`), multi-result-set tabs, safe `EXPLAIN` query plans, streaming CSV/JSON import & disk export (>5,000 rows), JSON cell inspector, Foreign Key jump, interactive SVG ER diagrams, backups, dumps, schema diff, and read-only production guards. |
-| **Redis** | Cursor-based `SCAN` namespace browser, TTL/CRUD editors, Streams, HyperLogLog, Bitmap, live Pub/Sub (`redis:pubsub`), Sentinel/Cluster modes (`redis.UniversalClient`), and safe-mode console. |
+| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with schema-aware SQL autocomplete (`@codemirror/autocomplete`), saved SQL queries, table DDL inspector, multi-result-set tabs, safe `EXPLAIN` query plans, streaming CSV/JSON import & disk export (>5,000 rows), JSON cell inspector, Foreign Key jump, interactive SVG ER diagrams, backups, dumps, schema diff, and read-only production guards. |
+| **Redis** | Cursor-based `SCAN` namespace browser, TTL/CRUD editors, Streams, HyperLogLog, Bitmap, live Pub/Sub (`redis:pubsub`), bounded memory usage sampling, read-only `SLOWLOG`, Sentinel/Cluster modes (`redis.UniversalClient`), and safe-mode console. |
 | **HTTP & Webhooks** | HTTP, GraphQL (with schema introspection), live WebSocket & SSE streams (`http:ws`, `http:sse`), OpenAPI 3.x / Postman v2.1 / cURL import, response extractors & assertions, local-only webhook auto-forward rules, and webhook catcher/replayer. |
 | **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
 | **Terminal** | Local Windows ConPTY tabs with horizontal/vertical split panes and project-rooted task runner. |
 | **Doctor & Mailpit** | Built-in environment diagnostics (with managed stack RAM summary) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
+| **Workspaces & Plugins** | Declarative `.dev0.json` v2 manifests with `.dev0.lock` drift detection and fail-closed `trusted_workspaces` SHA-256 approval; opt-in Tier A `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC `plugins.d/` plugins (MongoDB stays out-of-core). |
 
 ## Performance & Comparison
 
@@ -104,7 +105,8 @@ Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM �
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (`v1.9.0`)** | `37.2 MB` (`amd64`) | Local `-trimpath` production binary (`v1.6.0` was `36.5 MB` / `33.6 MB arm64`) |
+| **`dev0.exe` binary size (`v1.9.0` baseline)** | `37.2 MB` (`amd64`) | Local `-trimpath` production binary (`v1.6.0` was `36.5 MB` / `33.6 MB arm64`) |
+| **Eager frontend `index.js` (`v2.0.0`)** | `74.6 kB` (`24.9 kB` gzip) | Down from `796.7 KB` via lazy CodeMirror 6 engine (`codeEditorEngine`), dynamic SQL/JSON grammars, and `vendor-bits-ui` chunking |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
@@ -142,12 +144,14 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 > Requires **Windows 10/11 (`x64` or `arm64`)** with Microsoft Edge **WebView2 Runtime** (preinstalled on Windows 11; the NSIS installer checks for it on Windows 10 and prompts you to install the Evergreen Runtime if missing).
 
+> **Frontend startup optimization (`v2.0.0`):** Extracting CodeMirror 6 into a lazy-loaded `codeEditorEngine` chunk (with dynamic `@codemirror/lang-sql` and `@codemirror/lang-json` imports) and splitting `bits-ui` / `@floating-ui` / `runed` into `vendor-bits-ui` cut eager `index-*.js` from `796.7 KB` down to `~75 KB` (`74.6 kB` raw / `24.9 kB` gzip).
+
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v1.9.0-windows-amd64-installer.exe` (or `dev0-v1.9.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v2.0.0-windows-amd64-installer.exe` (or `dev0-v2.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v1.9.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v2.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
@@ -155,7 +159,7 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 2: Portable Executable
 
-Download `dev0-v1.9.0-windows-amd64.exe` (or `dev0-v1.9.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+Download `dev0-v2.0.0-windows-amd64.exe` (or `dev0-v2.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
 
 ### Option 3: Scoop / WinGet
 
@@ -233,16 +237,19 @@ Safe Mode is **enabled by default** (`safeModeDefault: true`) to prevent acciden
 
 ## CLI & Helper Flags
 
-`dev0.exe` exposes JSON-output `--cli` commands without starting the GUI or single-instance lock:
+`dev0.exe` exposes `--cli` commands returning a unified v2 JSON envelope (`{ ok, version: 2, command, data, error }`; pass `--legacy-json` for raw v1 stdout) without starting the GUI or single-instance lock:
 
 ```powershell
-dev0.exe --cli doctor   # Run stack diagnostics and print JSON findings
-dev0.exe --cli status   # Compact JSON status of services, PHP pools, watchers, and sites
-dev0.exe --cli up       # Start all auto-start local services
-dev0.exe --cli down     # Stop all running services and watchers
-dev0.exe --cli run <site> <task>  # Run a discovered npm/composer/make/artisan task
-dev0.exe --cli diag     # Write a secret-redacted diagnostic .zip bundle
-dev0.exe --mcp --allow  # Opt-in read-first stdio MCP bridge (disabled by default)
+dev0.exe --cli doctor                     # Run stack diagnostics
+dev0.exe --cli config validate            # Read-only config.json v1/v2 validation
+dev0.exe --cli workspace status .         # Inspect .dev0.json v2, trust, and .dev0.lock drift
+dev0.exe --cli workspace lock .           # Generate deterministic .dev0.lock
+dev0.exe --cli plugins verify             # Verify Tier B plugin SHA-256 & approvals
+dev0.exe --cli sites --legacy-json        # Legacy v1 raw JSON escape hatch
+dev0.exe --cli up                         # Start all auto-start local services
+dev0.exe --cli down                       # Stop all running services and watchers
+dev0.exe --cli diag                       # Write a secret-redacted diagnostic .zip bundle
+dev0.exe --mcp --allow                    # Opt-in MCP v2 bridge (tools, resources, prompts)
 ```
 
 Privileged one-shot helper flag (invoked via UAC when triggered from the GUI; paths are validated strictly inside `%AppData%\dev0\`):
@@ -253,28 +260,29 @@ Local Root CA trust (**Trust CA** in **Sites**) runs non-elevated via `certutil.
 
 ## Per-Project Config (`.dev0.json`)
 
-Check an optional `.dev0.json` file into any project root to override discovery defaults and define site watchers:
+Check an optional `.dev0.json` v2 manifest into any project root (schema: [`docs/public/schemas/dev0.v2.schema.json`](docs/public/schemas/dev0.v2.schema.json)):
 
 ```json
 {
+  "schemaVersion": 2,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
-  "phpVersion": "8.3",
   "editor": "vscode",
   "docRoot": "public",
+  "runtimes": { "php": "8.3", "node": "22", "composer": "2" },
   "services": ["nginx", "php", "mysql", "redis"],
-  "watchers": [
-    { "name": "vite", "command": "npm run dev", "autoStart": true },
-    { "name": "queue", "command": "php artisan queue:work" }
-  ],
+  "database": { "engine": "mysql", "name": "myapp_local" },
+  "routes": [{ "path": "/api", "proxyPass": "http://127.0.0.1:8000" }],
+  "watchers": [{ "name": "vite", "command": "npm run dev", "autoStart": true }],
+  "tasks": [{ "name": "test", "command": "php artisan test" }],
   "logFiles": ["storage/logs/laravel.log"],
   "env": { "APP_ENV": "local" },
   "hooks": { "afterStart": "echo started" }
 }
 ```
 
-`proxyPort` is also supported for reverse-proxied apps. Full field details live in [docs/configuration.md](docs/configuration.md).
+Executable `watchers`, `tasks`, and `hooks` require fail-closed trust approval pinned by manifest SHA-256 (`trusted_workspaces`). Full field details live in [docs/configuration.md](docs/configuration.md) and [docs/guide/workspaces.md](docs/guide/workspaces.md).
 
 ## Add a Custom Service (`services.d`)
 
@@ -311,9 +319,12 @@ All user data lives in `%AppData%\dev0\`:
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Theme (`system`/`dark`/`light`), `accentOverride`, density, font size, `wwwRoots`, TLD, loopback `bindAddress`, `backupSchedule`, modules, keybindings, hooks, profiles, tray/hotkey/update flags |
-| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `kv_state`, `schema_migrations`, `module_migrations`) |
+| `config.json` | Global workbench config (`schemaVersion: 2` sectioned layout; auto-migrates v1 losslessly) |
+| `config.v1.*.bak.json` | Automatic timestamped backup (`0600`) created during v1 → v2 config migration |
+| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `services.d/` | Custom or overridden `ServiceManifest` JSON files |
+| `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
+| `plugins.d/` | Tier B out-of-process stdio JSON-RPC plugins (`plugin.json` + SHA-256 verified binary) |
 | `runtimes/` | Downloaded portable runtime binaries |
 | `logs/` | Managed daemon logs |
 | `backups/` | Database backups |
@@ -345,7 +356,7 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 
 ## Scope & Known Limitations
 
-- Windows 10/11 (`x64` and `arm64`) is the primary supported platform; macOS/Linux compile stubs exist only to keep packages clean.
+- **Windows 10/11 (`x64` and `arm64`)** is the primary supported desktop platform. **macOS / Linux POSIX Beta** keeps clean `*_windows.go` / `*_other.go` parity and passes `GOOS=linux go vet -tags purego ./internal/...` cross-platform checks.
 - Release binaries are currently not Authenticode-signed (SmartScreen prompt until code signing is enabled; optional free Ed25519ph signing secures in-app updates).
 - No Docker/WSL container orchestration is included.
 
