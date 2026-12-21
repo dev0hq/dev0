@@ -161,10 +161,9 @@
   <UiToolbar title="Workspaces">
     {#snippet meta()}
       {#if inspection}
-        <UiStatusDot tone={trustTone} label={trustLabel} />
         <span class="mono muted truncate">{inspection.manifest?.name || inspection.path}</span>
       {:else}
-        <span class="muted">.dev0.json v2 · fail-closed trust</span>
+        <span class="muted">.dev0.json v2</span>
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -186,6 +185,9 @@
   {#if errMsg}
     <div class="inline-banner err" role="alert">
       <span class="err-text">{errMsg}</span>
+      {#if projectDir.trim()}
+        <UiButton size="sm" onclick={() => void inspect()}>Retry</UiButton>
+      {/if}
       <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
     </div>
   {/if}
@@ -217,12 +219,21 @@
     </form>
 
     {#if !inspection}
-      <UiEmptyState
-        icon="layers"
-        title="Inspect a workspace manifest"
-        description="Enter or browse to a project folder to verify .dev0.json v2 trust, drift, lockfile, and .env.example keys."
-        centered={true}
-      />
+      {#if errMsg}
+        <UiEmptyState
+          icon="alert-circle"
+          title="Could not inspect workspace"
+          description="Check the directory path and permissions, then retry."
+          centered={true}
+        />
+      {:else}
+        <UiEmptyState
+          icon="layers"
+          title="Inspect a workspace manifest"
+          description="Enter or browse to a project folder to verify .dev0.json v2 trust, drift, lockfile, and .env.example keys."
+          centered={true}
+        />
+      {/if}
     {:else}
       <section class="ws-card">
         <div class="ws-card-head">
@@ -402,9 +413,10 @@
     background: var(--bg-deep);
     color: var(--text);
     font-size: 0.8571rem;
-    outline: none;
   }
-  .ws-path-in:focus {
+  .ws-path-in:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
     border-color: var(--accent-border);
     box-shadow: var(--focus-ring);
   }
@@ -474,8 +486,6 @@
   .ws-k {
     font-size: 0.7857rem;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .ws-v {
     font-size: 0.8571rem;
@@ -487,7 +497,6 @@
     padding: 6px 10px;
     border-radius: var(--radius-sm);
     background: var(--surface-2);
-    border: 1px solid var(--border);
   }
   .ws-dialog-meta {
     font-size: 0.7857rem;

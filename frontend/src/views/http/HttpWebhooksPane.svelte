@@ -483,8 +483,6 @@
   .sidebar-title {
     font-size: 0.7857rem;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .sidebar-count {

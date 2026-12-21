@@ -82,7 +82,8 @@
     padding: 0 10px;
     font-size: 0.8571rem;
   }
-  :global(.ui-tabs-list.variant-underline .ui-tab-trigger:hover:not([data-disabled])) {
+  :global(.ui-tabs-list.variant-underline .ui-tab-trigger:hover:not([data-disabled])),
+  :global(.ui-tabs-list.variant-underline .ui-tab-trigger:focus-visible:not([data-disabled])) {
     color: var(--text);
   }
   :global(.ui-tabs-list.variant-underline .ui-tab-trigger[data-state='active']) {

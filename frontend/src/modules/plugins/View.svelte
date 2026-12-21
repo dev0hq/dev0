@@ -20,6 +20,7 @@
   let loading = $state(false);
   let busyId = $state('');
   let errMsg = $state('');
+  let loadErr = $state('');
   let approveTarget = $state<PluginInfo | null>(null);
   let revokeTarget = $state<PluginInfo | null>(null);
 
@@ -56,13 +57,16 @@
   async function refresh() {
     loading = true;
     errMsg = '';
+    loadErr = '';
     try {
       const [nextPlugins, nextPacks] = await Promise.all([pluginsApi.listPlugins(), pluginsApi.listPacks()]);
       plugins = nextPlugins;
       packs = nextPacks;
     } catch (err) {
-      errMsg = String(err);
-      ctx.pushLog('plugins', 'err', errMsg);
+      const msg = String(err);
+      errMsg = msg;
+      loadErr = msg;
+      ctx.pushLog('plugins', 'err', msg);
     } finally {
       loading = false;
     }
@@ -140,7 +144,7 @@
 <div class="workbench">
   <UiToolbar title="Plugins">
     {#snippet meta()}
-      <span class="muted">packs.d presets · SHA-256 verified plugins.d</span>
+      <span class="muted">plugins.d and packs.d</span>
     {/snippet}
     {#snippet actions()}
       <UiButton size="sm" icon="refresh" {loading} onclick={() => void refresh()}>Refresh</UiButton>
@@ -168,12 +172,25 @@
   <div class="pl-body">
     {#if activeTab === 'plugins'}
       {#if plugins.length === 0 && !loading}
-        <UiEmptyState
-          icon="code"
-          title="No plugins discovered"
-          description="Place out-of-process stdio JSON-RPC plugins in plugins.d/. Each plugin requires explicit SHA-256 and capability approval before starting."
-          centered={true}
-        />
+        {#if loadErr}
+          <UiEmptyState
+            icon="alert-circle"
+            title="Could not load plugins"
+            description="Retry reading plugins.d after checking permissions or logs."
+            centered={true}
+          >
+            {#snippet action()}
+              <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
+            {/snippet}
+          </UiEmptyState>
+        {:else}
+          <UiEmptyState
+            icon="code"
+            title="No plugins discovered"
+            description="Place out-of-process stdio JSON-RPC plugins in plugins.d/. Each plugin requires explicit SHA-256 and capability approval before starting."
+            centered={true}
+          />
+        {/if}
       {:else}
         {#each plugins as p (p.manifest.id)}
           {@const hasCapDrift = capsMismatch(p)}
@@ -214,7 +231,7 @@
                 {#if p.approved}
                   <UiButton
                     size="sm"
-                    variant="danger"
+                    variant="default"
                     disabled={busyId === p.manifest.id}
                     onclick={() => (revokeTarget = p)}
                   >
@@ -277,12 +294,25 @@
         {/each}
       {/if}
     {:else if packs.length === 0 && !loading}
-      <UiEmptyState
-        icon="layers"
-        title="No declarative packs found"
-        description="Add declarative JSON extension packs under packs.d/ (zero executable code)."
-        centered={true}
-      />
+      {#if loadErr}
+        <UiEmptyState
+          icon="alert-circle"
+          title="Could not load packs"
+          description="Retry reading packs.d after checking permissions or logs."
+          centered={true}
+        >
+          {#snippet action()}
+            <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
+          {/snippet}
+        </UiEmptyState>
+      {:else}
+        <UiEmptyState
+          icon="layers"
+          title="No declarative packs found"
+          description="Add declarative JSON extension packs under packs.d/ (zero executable code)."
+          centered={true}
+        />
+      {/if}
     {:else}
       {#each packs as pack (pack.id)}
         <article class="pl-card">

@@ -168,7 +168,7 @@
         {:else if diffResult}
           {#if schemasMatch}
             <div class="inline-banner ok">
-              <span>Schemas match — no table or column differences detected.</span>
+              <span>Schemas match. No table or column differences detected.</span>
             </div>
           {:else}
             <div class="diff-block">
@@ -407,8 +407,6 @@
   .sub-heading {
     font-size: 0.7857rem;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   :global(.diff-select) {

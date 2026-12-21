@@ -237,6 +237,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    border-radius: var(--radius-xs);
+  }
+  .filter-search:focus-within {
+    box-shadow: inset 0 -1px 0 var(--accent);
   }
   .search-ico {
     color: var(--muted);
@@ -251,7 +255,10 @@
     color: var(--text);
     font-size: 0.8571rem;
     padding: 0;
-    outline: none;
+  }
+  .search-in:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
   }
   .search-in::placeholder {
     color: var(--muted);

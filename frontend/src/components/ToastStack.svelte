@@ -128,7 +128,8 @@
     place-items: center;
     color: var(--muted);
   }
-  .t-btn:hover {
+  .t-btn:hover,
+  .t-btn:focus-visible {
     background: var(--surface-2);
     color: var(--text);
   }

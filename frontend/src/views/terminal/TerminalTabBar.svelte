@@ -183,7 +183,8 @@
     border-radius: var(--radius-xs);
     flex: none;
   }
-  .term-tab-x:hover {
+  .term-tab-x:hover,
+  .term-tab-x:focus-visible {
     color: var(--text);
     background: var(--surface-2);
   }

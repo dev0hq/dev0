@@ -161,9 +161,27 @@
 
 <UiDialog open={keygenOpen} onClose={onCloseKeygen} title="Generate Ed25519 SSH Key" width="520px">
   <div class="dlg-stack">
-    <input class="ui-input mono" type="text" placeholder="Key filename (e.g. id_ed25519_work)" bind:value={keyName} />
-    <input class="ui-input" type="text" placeholder="Comment (optional, e.g. user@host)" bind:value={keyComment} />
-    <input class="ui-input" type="password" placeholder="Passphrase (optional)" bind:value={keyPass} />
+    <input
+      class="ui-input mono"
+      type="text"
+      aria-label="SSH key filename"
+      placeholder="Key filename (e.g. id_ed25519_work)"
+      bind:value={keyName}
+    />
+    <input
+      class="ui-input"
+      type="text"
+      aria-label="SSH key comment (optional)"
+      placeholder="Comment (optional, e.g. user@host)"
+      bind:value={keyComment}
+    />
+    <input
+      class="ui-input"
+      type="password"
+      aria-label="SSH key passphrase (optional)"
+      placeholder="Passphrase (optional)"
+      bind:value={keyPass}
+    />
     {#if keyErr}
       <div class="field-error" role="alert">{keyErr}</div>
     {/if}
@@ -205,7 +223,13 @@
         </label>
       {/each}
     </div>
-    <input class="ui-input mono" type="text" placeholder="Command to run (e.g. uptime)" bind:value={multiCmd} />
+    <input
+      class="ui-input mono"
+      type="text"
+      aria-label="Command to run across selected hosts"
+      placeholder="Command to run (e.g. uptime)"
+      bind:value={multiCmd}
+    />
     {#if hasSelectedProd}
       <label class="check-row">
         <input type="checkbox" bind:checked={multiConfirmProd} />

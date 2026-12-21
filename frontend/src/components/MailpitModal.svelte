@@ -826,7 +826,9 @@
     color: var(--teal);
   }
   .qa-pill:hover,
-  .att-btn:hover {
+  .qa-pill:focus-visible,
+  .att-btn:hover,
+  .att-btn:focus-visible {
     background: var(--surface-hover);
   }
 

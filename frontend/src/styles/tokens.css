@@ -574,8 +574,6 @@ a:hover {
 .wb-group-label {
   font-size: 0.7857rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--muted);
   padding: 10px 12px 4px;
 }

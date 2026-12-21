@@ -77,8 +77,6 @@
   .sidebar-title {
     font-size: 0.7857rem;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .sidebar-count {
@@ -94,6 +92,10 @@
     background: var(--bg-deep);
     flex: none;
   }
+  .sidebar-search:focus-within {
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 -1px 0 var(--accent);
+  }
   .search-ico {
     color: var(--muted);
     display: inline-flex;
@@ -107,7 +109,10 @@
     color: var(--text);
     font-size: 0.8571rem;
     padding: 0;
-    outline: none;
+  }
+  .search-in:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
   }
   .search-in::placeholder {
     color: var(--muted);

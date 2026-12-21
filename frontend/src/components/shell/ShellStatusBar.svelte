@@ -88,7 +88,8 @@
     font-size: 0.8571rem;
     color: inherit;
   }
-  .status-link:hover {
+  .status-link:hover,
+  .status-link:focus-visible {
     text-decoration: underline;
   }
   .status-meta {

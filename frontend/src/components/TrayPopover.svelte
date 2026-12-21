@@ -451,8 +451,7 @@
   }
   .sec-label {
     font-size: 0.7857rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-weight: 600;
     color: var(--muted);
   }
   .site-filter {
@@ -560,7 +559,8 @@
     place-items: center;
     color: var(--muted);
   }
-  .icon-btn:hover {
+  .icon-btn:hover,
+  .icon-btn:focus-visible {
     background: var(--surface-2);
     color: var(--text);
   }

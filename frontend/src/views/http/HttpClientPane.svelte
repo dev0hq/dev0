@@ -490,7 +490,8 @@
     resize: none;
   }
   .http-editor:focus-visible {
-    outline: none;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .status-label {
     font-size: 0.8571rem;

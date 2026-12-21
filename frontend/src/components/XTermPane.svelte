@@ -685,7 +685,8 @@
     font-family: var(--font-mono);
     font-size: 0.7857rem;
   }
-  .st-btn:hover {
+  .st-btn:hover,
+  .st-btn:focus-visible {
     background: var(--surface-2);
     color: var(--text);
     border-color: var(--border-strong);

@@ -493,9 +493,8 @@
     flex: none;
   }
   .drawer-title {
-    text-transform: uppercase;
     font-size: 0.7857rem;
-    letter-spacing: 0.06em;
+    font-weight: 600;
   }
   .wt-drawer-body {
     flex: 1;

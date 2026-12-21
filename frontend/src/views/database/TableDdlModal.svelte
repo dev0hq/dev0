@@ -53,7 +53,7 @@
 
 <UiDialog
   {open}
-  title={table ? `Table DDL · ${table}` : 'Table DDL'}
+  title={table ? `Table DDL: ${table}` : 'Table DDL'}
   description={ddl ? `Engine: ${ddl.engine}` : 'CREATE TABLE definition and indexes'}
   width="680px"
   ariaBusy={loading}
@@ -71,7 +71,7 @@
   {:else}
     <div class="ddl-wrap">
       <div class="ddl-toolbar">
-        <span class="mono muted">{ddl.engine} · {ddl.table}</span>
+        <span class="mono muted">{ddl.engine}, {ddl.table}</span>
         <div class="row-gap-sm">
           <UiButton size="sm" icon="copy" onclick={() => void copyDDL()}>Copy DDL</UiButton>
           <UiButton size="sm" icon="refresh" onclick={() => void loadDDL()}>Refresh</UiButton>
@@ -144,8 +144,6 @@
   .ddl-subhead {
     font-size: 0.7857rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     color: var(--muted);
   }
   .ddl-indexes {
@@ -176,7 +174,7 @@
     color: var(--text);
   }
   .ddl-badge {
-    font-size: 0.7143rem;
+    font-size: 0.7857rem;
     padding: 1px 6px;
     border-radius: var(--radius-xs);
     border: 1px solid var(--border);
@@ -197,6 +195,7 @@
   }
   .err-text {
     overflow-wrap: anywhere;
+    min-width: 0;
     flex: 1;
   }
 </style>

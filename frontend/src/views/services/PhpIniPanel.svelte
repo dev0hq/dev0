@@ -252,8 +252,6 @@
   .sub-label {
     font-size: 0.7857rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--muted);
   }
   .ext-filters {

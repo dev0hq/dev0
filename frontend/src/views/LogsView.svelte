@@ -380,10 +380,10 @@
   />
 
   {#if compiledFilter.regexTooLong}
-    <div class="inline-banner warn" role="alert">Regex exceeds 256 characters — using plain substring match.</div>
+    <div class="inline-banner warn" role="alert">Regex exceeds 256 characters. Using plain substring match.</div>
   {:else if compiledFilter.invalidRegex}
     <div class="inline-banner warn" role="alert">
-      Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''} — using plain substring match.
+      Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''}. Using plain substring match.
     </div>
   {/if}
   {#if mode === 'file' && fs.listErr}

@@ -219,7 +219,9 @@
     gap: 6px;
   }
   .menu-item:hover,
-  :global(.compact-menu .menu-item:hover) {
+  .menu-item:focus-visible,
+  :global(.compact-menu .menu-item:hover),
+  :global(.compact-menu .menu-item:focus-visible) {
     background: var(--surface-2);
     color: var(--text);
   }

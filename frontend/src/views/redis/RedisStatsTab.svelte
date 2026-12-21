@@ -30,7 +30,8 @@
   let slowlog = $state.raw<RedisSlowlogV2Entry[]>([]);
   let loadingMem = $state(false);
   let loadingSlow = $state(false);
-  let errMsg = $state('');
+  let memErr = $state('');
+  let slowErr = $state('');
   let loadedConnId = '';
 
   const maxTopBytes = $derived(memStats?.topKeys?.reduce((max, item) => Math.max(max, item.bytes), 0) || 1);
@@ -50,12 +51,12 @@
   async function loadMemory() {
     if (!conn) return;
     loadingMem = true;
-    errMsg = '';
+    memErr = '';
     try {
       memStats = await redisApi.redisMemoryStats(conn.id, Number(maxKeys) || 500);
     } catch (err) {
-      errMsg = String(err);
-      onLog('redis', 'err', `Memory stats failed: ${errMsg}`);
+      memErr = String(err);
+      onLog('redis', 'err', `Memory stats failed: ${memErr}`);
     } finally {
       loadingMem = false;
     }
@@ -64,12 +65,12 @@
   async function loadSlowlog() {
     if (!conn) return;
     loadingSlow = true;
-    errMsg = '';
+    slowErr = '';
     try {
       slowlog = await redisApi.redisSlowlog(conn.id, Number(slowCount) || 64);
     } catch (err) {
-      errMsg = String(err);
-      onLog('redis', 'err', `Slowlog failed: ${errMsg}`);
+      slowErr = String(err);
+      onLog('redis', 'err', `Slowlog failed: ${slowErr}`);
     } finally {
       loadingSlow = false;
     }
@@ -104,10 +105,30 @@
       centered={true}
     />
   {:else}
-    {#if errMsg}
+    {#if memErr}
       <div class="inline-banner err" role="alert">
-        <span class="err-text">{errMsg}</span>
-        <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
+        <span class="err-text">Memory stats failed: {memErr}</span>
+        <UiButton size="sm" onclick={() => void loadMemory()}>Retry</UiButton>
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="close"
+          ariaLabel="Dismiss memory error"
+          onclick={() => (memErr = '')}
+        />
+      </div>
+    {/if}
+    {#if slowErr}
+      <div class="inline-banner err" role="alert">
+        <span class="err-text">Slowlog failed: {slowErr}</span>
+        <UiButton size="sm" onclick={() => void loadSlowlog()}>Retry</UiButton>
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="close"
+          ariaLabel="Dismiss slowlog error"
+          onclick={() => (slowErr = '')}
+        />
       </div>
     {/if}
 
@@ -136,7 +157,13 @@
 
       {#if !memStats || (memStats.topKeys?.length ?? 0) === 0}
         <div class="muted rs-empty">
-          {loadingMem ? 'Sampling keys via SCAN + MEMORY USAGE…' : 'No key memory samples available.'}
+          {#if loadingMem}
+            Sampling keys via SCAN + MEMORY USAGE…
+          {:else if memErr}
+            Memory sampling failed. Retry above to load key sizes.
+          {:else}
+            No key memory samples available.
+          {/if}
         </div>
       {:else}
         <div class="rs-top-keys">
@@ -185,7 +212,15 @@
       </div>
 
       {#if slowlog.length === 0}
-        <div class="muted rs-empty">{loadingSlow ? 'Loading slowlog…' : 'Slowlog is empty.'}</div>
+        <div class="muted rs-empty">
+          {#if loadingSlow}
+            Loading slowlog…
+          {:else if slowErr}
+            Slowlog request failed. Retry above to reload entries.
+          {:else}
+            Slowlog is empty.
+          {/if}
+        </div>
       {:else}
         <div class="rs-table-wrap">
           <table class="rs-table">
@@ -255,10 +290,11 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    overflow-x: auto;
   }
   .rs-key-row {
     display: grid;
-    grid-template-columns: minmax(140px, 1.8fr) auto minmax(80px, 1fr) 78px;
+    grid-template-columns: minmax(0, 1.8fr) auto minmax(48px, 1fr) auto;
     align-items: center;
     gap: 8px;
     font-size: 0.8571rem;
@@ -272,7 +308,8 @@
     cursor: pointer;
     min-width: 0;
   }
-  .rs-key-name:hover {
+  .rs-key-name:hover,
+  .rs-key-name:focus-visible {
     color: var(--accent);
   }
   .rs-bar-track {

@@ -269,7 +269,8 @@
     cursor: pointer;
     vertical-align: middle;
   }
-  .fk-jump-btn:hover {
+  .fk-jump-btn:hover,
+  .fk-jump-btn:focus-visible {
     background: var(--surface-hover);
   }
 </style>

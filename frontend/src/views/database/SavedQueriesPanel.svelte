@@ -18,6 +18,7 @@
   let loading = $state(false);
   let saving = $state(false);
   let errMsg = $state('');
+  let loadErr = $state('');
   let search = $state('');
   let title = $state('');
   let folder = $state('');
@@ -50,12 +51,15 @@
   async function refresh() {
     loading = true;
     errMsg = '';
+    loadErr = '';
     try {
       items = await databaseApi.listSavedQueries(connId);
       loadedFor = connId;
     } catch (err) {
-      errMsg = String(err);
-      onLog('db', 'err', `Failed to load saved queries: ${errMsg}`);
+      const msg = String(err);
+      errMsg = msg;
+      loadErr = msg;
+      onLog('db', 'err', `Failed to load saved queries: ${msg}`);
     } finally {
       loading = false;
     }
@@ -163,16 +167,29 @@
     {#if errMsg}
       <div class="inline-banner err" role="alert">
         <span class="err-text">{errMsg}</span>
+        <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
       </div>
     {/if}
 
     <div class="sq-list">
       {#if !loading && grouped.length === 0}
-        <UiEmptyState
-          icon="bookmark"
-          title="No saved queries"
-          description="Save the current SQL editor query to reuse it later."
-        />
+        {#if loadErr && items.length === 0}
+          <UiEmptyState
+            icon="alert-circle"
+            title="Could not load saved queries"
+            description="Check connection state and retry."
+          >
+            {#snippet action()}
+              <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
+            {/snippet}
+          </UiEmptyState>
+        {:else}
+          <UiEmptyState
+            icon="bookmark"
+            title="No saved queries"
+            description="Save the current SQL editor query to reuse it later."
+          />
+        {/if}
       {:else}
         {#each grouped as [groupName, list] (groupName)}
           <div class="sq-group">
@@ -219,7 +236,8 @@
 
 <style>
   .sq-panel {
-    width: 280px;
+    width: min(280px, 42vw);
+    min-width: 200px;
     flex: none;
     height: 100%;
     border-left: 1px solid var(--border);
@@ -256,9 +274,10 @@
     background: var(--bg-deep);
     color: var(--text);
     font-size: 0.8571rem;
-    outline: none;
   }
-  .sq-in:focus {
+  .sq-in:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
     border-color: var(--accent-border);
     box-shadow: var(--focus-ring);
   }
@@ -285,21 +304,17 @@
     gap: 4px;
   }
   .sq-group-head {
-    font-size: 0.7143rem;
+    font-size: 0.7857rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--muted);
-    padding: 0 4px;
+    padding: 4px 4px 0;
   }
   .sq-row {
     display: flex;
     align-items: center;
     gap: 4px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    padding: 4px 4px 4px 8px;
+    border-bottom: 1px solid var(--border);
+    padding: 5px 4px 5px 6px;
   }
   .sq-row:hover {
     background: var(--surface-hover);
@@ -324,11 +339,13 @@
     width: 100%;
   }
   .sq-row-sql {
-    font-size: 0.7143rem;
+    font-size: 0.7857rem;
     color: var(--muted);
     width: 100%;
   }
   .err-text {
     overflow-wrap: anywhere;
+    min-width: 0;
+    flex: 1;
   }
 </style>

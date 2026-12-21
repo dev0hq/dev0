@@ -271,7 +271,8 @@
     color: var(--accent);
     font-size: 0.8571rem;
   }
-  .inline-link:hover {
+  .inline-link:hover,
+  .inline-link:focus-visible {
     text-decoration: underline;
   }
 </style>

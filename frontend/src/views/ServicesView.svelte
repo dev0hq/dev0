@@ -1133,7 +1133,8 @@
     color: var(--text-2);
     white-space: nowrap;
   }
-  .meta-btn:hover {
+  .meta-btn:hover,
+  .meta-btn:focus-visible {
     background: var(--surface-2);
     color: var(--text);
   }

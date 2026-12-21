@@ -30,7 +30,7 @@
   <div class="ws-checks">
     {#each doctor.checks as chk (chk.id)}
       <div class="ws-check-row">
-        <UiStatusDot tone={checkTone(chk.status)} />
+        <UiStatusDot tone={checkTone(chk.status)} label={chk.status} />
         <span class="mono ws-check-id">{chk.id}</span>
         <span class="ws-check-msg">{chk.message}</span>
       </div>
@@ -115,8 +115,9 @@
   }
   .ws-check-row {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 6px 8px;
     font-size: 0.8571rem;
   }
   .ws-check-id {
@@ -125,13 +126,14 @@
   }
   .ws-check-msg {
     color: var(--text);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    flex: 1 1 200px;
   }
   .ws-subhead {
     font-size: 0.7857rem;
     font-weight: 600;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     margin-top: 4px;
   }
   .ws-meta-row {

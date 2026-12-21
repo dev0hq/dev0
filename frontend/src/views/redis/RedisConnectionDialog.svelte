@@ -281,7 +281,7 @@
         />
       </UiFormField>
       {#if tlsMode === 'disable'}
-        <div class="field-error span-2">Warning: TLS disabled — credentials and values travel in plaintext.</div>
+        <div class="field-error span-2">Warning: TLS disabled. Credentials and values travel in plaintext.</div>
       {/if}
       <div class="chk-wrap span-2">
         <label class="chk">
