@@ -81,7 +81,7 @@ func TestCLIParseArgs(t *testing.T) {
 }
 
 func TestCLIFormatResponse(t *testing.T) {
-	t.Run("v2 success", func(t *testing.T) {
+	t.Run("v3 success", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("status", map[string]any{"running": 2}, nil, false)
 		if code != 0 || stderr != "" {
 			t.Fatalf("code=%d stderr=%q, want 0 and empty", code, stderr)
@@ -90,7 +90,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid json: %v (%s)", err, stdout)
 		}
-		if !env.OK || env.Version != 2 || env.Command != "status" || env.Error != "" {
+		if !env.OK || env.Version != 3 || env.Command != "status" || env.Error != "" {
 			t.Fatalf("unexpected envelope: %+v", env)
 		}
 		data, ok := env.Data.(map[string]any)
@@ -99,7 +99,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v2 preserves empty slice data", func(t *testing.T) {
+	t.Run("v3 preserves empty slice data", func(t *testing.T) {
 		stdout, _, code := FormatCLIResponse("list", []string{}, nil, false)
 		if code != 0 {
 			t.Fatalf("code=%d, want 0", code)
@@ -109,7 +109,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v2 error includes report data", func(t *testing.T) {
+	t.Run("v3 error includes report data", func(t *testing.T) {
 		report := CLIConfigValidationReport{Valid: false, Path: `C:\dev0\config.json`, SchemaVersion: 99, Error: "unsupported"}
 		stdout, stderr, code := FormatCLIResponse("config", report, errors.New("unsupported"), false)
 		if code != 1 || stderr != "" {
@@ -119,7 +119,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid json: %v", err)
 		}
-		if env.OK || env.Version != 2 || env.Command != "config" || env.Error != "unsupported" {
+		if env.OK || env.Version != 3 || env.Command != "config" || env.Error != "unsupported" {
 			t.Fatalf("unexpected envelope: %+v", env)
 		}
 		data, ok := env.Data.(map[string]any)
@@ -128,7 +128,7 @@ func TestCLIFormatResponse(t *testing.T) {
 		}
 	})
 
-	t.Run("v2 marshal error returns envelope", func(t *testing.T) {
+	t.Run("v3 marshal error returns envelope", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("bad", make(chan int), nil, false)
 		if code != 1 || stderr != "" {
 			t.Fatalf("code=%d stderr=%q, want 1 and empty", code, stderr)
@@ -137,54 +137,22 @@ func TestCLIFormatResponse(t *testing.T) {
 		if err := json.Unmarshal(stdout, &env); err != nil {
 			t.Fatalf("invalid fallback json: %v", err)
 		}
-		if env.OK || env.Version != 2 || !strings.Contains(env.Error, "marshal cli response") {
+		if env.OK || env.Version != 3 || !strings.Contains(env.Error, "marshal cli response") {
 			t.Fatalf("unexpected fallback envelope: %+v", env)
 		}
 	})
 
-	t.Run("legacy success", func(t *testing.T) {
+	t.Run("legacy-json rejected with error envelope and stderr", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("status", map[string]any{"ok": "yes"}, nil, true)
-		if code != 0 || stderr != legacyJSONDeprecationWarning {
-			t.Fatalf("code=%d stderr=%q, want 0 and %q", code, stderr, legacyJSONDeprecationWarning)
+		if code != 1 || stderr != legacyJSONRemovedError+"\n" {
+			t.Fatalf("code=%d stderr=%q, want 1 and %q", code, stderr, legacyJSONRemovedError+"\n")
 		}
-		var got map[string]any
-		if err := json.Unmarshal(stdout, &got); err != nil {
-			t.Fatalf("invalid legacy json: %v", err)
+		var env CLIEnvelope
+		if err := json.Unmarshal(stdout, &env); err != nil {
+			t.Fatalf("invalid error envelope json: %v (%s)", err, stdout)
 		}
-		if _, hasVersion := got["version"]; hasVersion {
-			t.Fatalf("legacy output must not wrap in v2 envelope: %s", stdout)
-		}
-		if got["ok"] != "yes" {
-			t.Fatalf("unexpected legacy data: %#v", got)
-		}
-	})
-
-	t.Run("legacy error", func(t *testing.T) {
-		stdout, stderr, code := FormatCLIResponse("status", nil, errors.New("boom"), true)
-		if code != 1 || len(stdout) != 0 {
-			t.Fatalf("code=%d stdout=%q, want 1 and empty", code, stdout)
-		}
-		want := legacyJSONDeprecationWarning + "status error: boom\n"
-		if stderr != want {
-			t.Fatalf("stderr = %q, want %q", stderr, want)
-		}
-	})
-
-	t.Run("legacy error empty command", func(t *testing.T) {
-		stdout, stderr, code := FormatCLIResponse("", nil, errors.New("init boom"), true)
-		if code != 1 || len(stdout) != 0 {
-			t.Fatalf("code=%d stdout=%q, want 1 and empty", code, stdout)
-		}
-		want := legacyJSONDeprecationWarning + "error: init boom\n"
-		if stderr != want {
-			t.Fatalf("stderr = %q, want %q", stderr, want)
-		}
-	})
-
-	t.Run("legacy marshal error", func(t *testing.T) {
-		stdout, stderr, code := FormatCLIResponse("bad", make(chan int), nil, true)
-		if code != 1 || len(stdout) != 0 || !strings.HasPrefix(stderr, legacyJSONDeprecationWarning+"bad error: ") {
-			t.Fatalf("unexpected result: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		if env.OK || env.Version != 3 || env.Command != "status" || env.Error != legacyJSONRemovedError {
+			t.Fatalf("unexpected legacy rejection envelope: %+v", env)
 		}
 	})
 }
@@ -250,7 +218,7 @@ func TestCLIConfigValidate(t *testing.T) {
 		}
 	})
 
-	t.Run("valid v1 config is read-only and never migrated or backed up", func(t *testing.T) {
+	t.Run("v1 unversioned config rejected without mutation", func(t *testing.T) {
 		a := newCLITestApp(t)
 		if err := os.MkdirAll(filepath.Dir(a.paths.ConfigFile), 0o755); err != nil {
 			t.Fatal(err)
@@ -260,11 +228,11 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, ok, err := a.runCoreCLI("config", []string{"validate"})
-		if !ok || err != nil {
-			t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
+		if !ok || err == nil {
+			t.Fatalf("expected error for v1 config, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if !report.Valid || report.SchemaVersion != 0 || !report.NeedsMigrate || report.Error != "" || report.Path != a.paths.ConfigFile {
+		if report.Valid || report.SchemaVersion != 0 || !strings.Contains(report.Error, "no longer supported in v3.0.0") {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
@@ -274,20 +242,27 @@ func TestCLIConfigValidate(t *testing.T) {
 		if string(after) != orig {
 			t.Fatalf("config validate mutated v1 file:\ngot:  %s\nwant: %s", after, orig)
 		}
-		entries, dirErr := os.ReadDir(filepath.Dir(a.paths.ConfigFile))
-		if dirErr != nil {
-			t.Fatal(dirErr)
+	})
+
+	t.Run("explicit schemaVersion 1 config rejected", func(t *testing.T) {
+		a := newCLITestApp(t)
+		orig := `{"schemaVersion":1,"theme":"dark","density":"compact","bindAddress":"127.0.0.1"}`
+		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		for _, e := range entries {
-			if strings.Contains(e.Name(), ".bak") {
-				t.Fatalf("config validate must not create backup files, found %s", e.Name())
-			}
+		res, ok, err := a.runCoreCLI("config", []string{"validate"})
+		if !ok || err == nil {
+			t.Fatalf("expected error for v1 config, got ok=%v err=%v", ok, err)
+		}
+		report := res.(CLIConfigValidationReport)
+		if report.Valid || report.SchemaVersion != 1 || !strings.Contains(report.Error, "no longer supported in v3.0.0") {
+			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
 
-	t.Run("valid explicit schemaVersion 1 config is read-only", func(t *testing.T) {
+	t.Run("valid v2 config is read-only and reports needsMigrate", func(t *testing.T) {
 		a := newCLITestApp(t)
-		orig := `{"schemaVersion":1,"theme":"dark","density":"compact","bindAddress":"127.0.0.1"}`
+		orig := `{"schemaVersion":2,"ui":{"theme":"dark"}}`
 		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +271,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if !report.Valid || report.SchemaVersion != 1 || !report.NeedsMigrate || report.Error != "" {
+		if !report.Valid || report.SchemaVersion != 2 || !report.NeedsMigrate || report.Error != "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
@@ -304,7 +279,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatal(readErr)
 		}
 		if string(after) != orig {
-			t.Fatalf("config validate mutated explicit v1 file:\ngot:  %s\nwant: %s", after, orig)
+			t.Fatalf("config validate mutated v2 file")
 		}
 		entries, dirErr := os.ReadDir(filepath.Dir(a.paths.ConfigFile))
 		if dirErr != nil {
@@ -317,9 +292,9 @@ func TestCLIConfigValidate(t *testing.T) {
 		}
 	})
 
-	t.Run("valid v2 config", func(t *testing.T) {
+	t.Run("valid v3 config", func(t *testing.T) {
 		a := newCLITestApp(t)
-		if err := os.WriteFile(a.paths.ConfigFile, []byte(`{"schemaVersion":2,"ui":{"theme":"dark"}}`), 0o600); err != nil {
+		if err := os.WriteFile(a.paths.ConfigFile, []byte(`{"schemaVersion":3,"ui":{"theme":"dark"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		res, ok, err := a.runCoreCLI("config", []string{"validate"})
@@ -327,7 +302,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if !report.Valid || report.SchemaVersion != 2 || report.Error != "" {
+		if !report.Valid || report.SchemaVersion != 3 || report.NeedsMigrate || report.Error != "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
@@ -399,18 +374,18 @@ func TestCLIConfigValidate(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid v1 field caught before normalize", func(t *testing.T) {
+	t.Run("invalid v2 field caught before normalize", func(t *testing.T) {
 		a := newCLITestApp(t)
-		orig := `{"theme":"neon","bindAddress":"0.0.0.0"}`
+		orig := `{"schemaVersion":2,"ui":{"theme":"neon"},"network":{"bindAddress":"0.0.0.0"}}`
 		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		res, ok, err := a.runCoreCLI("config", []string{"validate"})
 		if !ok || err == nil {
-			t.Fatalf("expected error for invalid v1 fields, got ok=%v err=%v", ok, err)
+			t.Fatalf("expected error for invalid v2 fields, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 0 || !report.NeedsMigrate || report.Error == "" {
+		if report.Valid || report.SchemaVersion != 2 || !report.NeedsMigrate || report.Error == "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
@@ -418,7 +393,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatal(readErr)
 		}
 		if string(after) != orig {
-			t.Fatalf("config validate mutated invalid v1 file:\ngot:  %s\nwant: %s", after, orig)
+			t.Fatalf("config validate mutated invalid v2 file:\ngot:  %s\nwant: %s", after, orig)
 		}
 	})
 }

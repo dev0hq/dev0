@@ -3,15 +3,14 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 // CLIVersion is the structured JSON envelope version emitted by --cli.
-const CLIVersion = 2
+const CLIVersion = 3
 
-const legacyJSONDeprecationWarning = "deprecated: --legacy-json will be removed in v3.0.0; migrate to the v2 JSON envelope\n"
+const legacyJSONRemovedError = "--legacy-json was removed in v3.0.0; use the JSON envelope output"
 
-// CLIEnvelope wraps every --cli v2 JSON response in a uniform status contract.
+// CLIEnvelope wraps every --cli JSON response in a uniform status contract.
 type CLIEnvelope struct {
 	OK      bool   `json:"ok"`
 	Version int    `json:"version"`
@@ -20,8 +19,8 @@ type CLIEnvelope struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// ParseCLIArgs extracts the CLI subcommand and remaining arguments while stripping
-// --legacy-json from anywhere in args.
+// ParseCLIArgs extracts the CLI subcommand and remaining arguments while detecting
+// removed --legacy-json flags from anywhere in args.
 func ParseCLIArgs(args []string) (sub string, subArgs []string, legacyJSON bool) {
 	filtered := make([]string, 0, len(args))
 	for _, arg := range args {
@@ -37,24 +36,18 @@ func ParseCLIArgs(args []string) (sub string, subArgs []string, legacyJSON bool)
 	return filtered[0], filtered[1:], legacyJSON
 }
 
-// FormatCLIResponse formats a CLI command result according to v2 envelope rules or
-// legacy v1 raw JSON output.
+// FormatCLIResponse formats a CLI command result using the v3 JSON envelope.
+// Passing legacyJSON=true returns a structured error envelope and stderr message.
 func FormatCLIResponse(command string, res any, err error, legacyJSON bool) (stdout []byte, stderr string, exitCode int) {
 	if legacyJSON {
-		if err != nil {
-			if strings.TrimSpace(command) == "" {
-				return nil, legacyJSONDeprecationWarning + fmt.Sprintf("error: %v\n", err), 1
-			}
-			return nil, legacyJSONDeprecationWarning + fmt.Sprintf("%s error: %v\n", command, err), 1
+		env := CLIEnvelope{
+			OK:      false,
+			Version: CLIVersion,
+			Command: command,
+			Error:   legacyJSONRemovedError,
 		}
-		data, mErr := json.MarshalIndent(res, "", "  ")
-		if mErr != nil {
-			if strings.TrimSpace(command) == "" {
-				return nil, legacyJSONDeprecationWarning + fmt.Sprintf("error: %v\n", mErr), 1
-			}
-			return nil, legacyJSONDeprecationWarning + fmt.Sprintf("%s error: %v\n", command, mErr), 1
-		}
-		return append(data, '\n'), legacyJSONDeprecationWarning, 0
+		data, _ := json.MarshalIndent(env, "", "  ")
+		return append(data, '\n'), legacyJSONRemovedError + "\n", 1
 	}
 
 	env := CLIEnvelope{

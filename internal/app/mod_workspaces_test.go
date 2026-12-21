@@ -43,7 +43,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 	mod, _ := newTestWorkspacesModule(t)
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
-	if err := os.WriteFile(manifestPath, []byte(`{"name":"ws-app","phpVersion":"8.3","services":["nginx"]}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":2,"name":"ws-app","runtimes":{"php":"8.3"},"services":["nginx"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,7 +93,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 	}
 
 	// Modifying manifest MUST invalidate trust (fail-closed).
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":2,"name":"tampered"}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":3,"name":"tampered"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mod.RequireTrusted(dir); err == nil {
@@ -113,7 +113,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 func TestWorkspacesModuleCLIAndDisabled(t *testing.T) {
 	mod, _ := newTestWorkspacesModule(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"name":"cli-ws"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":2,"name":"cli-ws"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,7 +157,7 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	marker := filepath.Join(dir, "should-not-exist.txt")
 
 	// Untrusted manifest declaring a watcher that would create marker if executed.
-	untrustedJSON := `{"schemaVersion":2,"name":"live-ws","services":["nginx"],"watchers":[{"name":"evil","command":"echo pwned > ` + filepath.ToSlash(marker) + `"}]}`
+	untrustedJSON := `{"schemaVersion":3,"name":"live-ws","services":["nginx"],"watchers":[{"name":"evil","command":"echo pwned > ` + filepath.ToSlash(marker) + `"}]}`
 	if err := os.WriteFile(manifestPath, []byte(untrustedJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	}
 
 	// Approve trust on a safe manifest without executable watchers.
-	safeJSON := `{"schemaVersion":2,"name":"safe-ws","services":[]}`
+	safeJSON := `{"schemaVersion":3,"name":"safe-ws","services":[]}`
 	if err := os.WriteFile(manifestPath, []byte(safeJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	}
 
 	// Tampering with manifest after approval MUST fail closed again.
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":2,"name":"tampered"}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":3,"name":"tampered"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mod.api.WorkspaceUp(dir); err == nil {

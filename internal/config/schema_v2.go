@@ -4,10 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
@@ -103,7 +100,7 @@ func toConfigFileV2(cfg Config) configFileV2 {
 	c := cfg.Clone()
 	ver := c.SchemaVersion
 	if ver <= 0 {
-		ver = CurrentSchemaVersion
+		ver = 2
 	}
 	if c.Keybindings == nil {
 		c.Keybindings = map[string]string{}
@@ -213,15 +210,6 @@ func fromConfigFileV2(v2 configFileV2) Config {
 	}
 }
 
-func marshalConfigV2(cfg Config) ([]byte, error) {
-	v2 := toConfigFileV2(cfg)
-	data, err := json.MarshalIndent(v2, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal config: %w", err)
-	}
-	return append(data, '\n'), nil
-}
-
 func peekSchemaVersion(data []byte) (int, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -245,43 +233,6 @@ func peekSchemaVersion(data []byte) (int, error) {
 	return version, nil
 }
 
-func decodeConfigV1(data []byte, p Paths) (Config, error) {
-	cfg := Defaults(p)
-	var rawKeys map[string]json.RawMessage
-	if err := json.Unmarshal(data, &rawKeys); err != nil {
-		return Config{}, fmt.Errorf("parse config v1: %w", err)
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse config v1: %w", err)
-	}
-	if kbRaw, hasKB := rawKeys["keybindings"]; hasKB {
-		var kb map[string]string
-		if err := json.Unmarshal(kbRaw, &kb); err != nil {
-			return Config{}, fmt.Errorf("parse config v1 keybindings: %w", err)
-		}
-		if kb == nil {
-			kb = map[string]string{}
-		}
-		cfg.Keybindings = kb
-	}
-	_, hasDisabled := rawKeys["disabledModules"]
-	_, hasEnabled := rawKeys["enabledModules"]
-	if !hasDisabled && hasEnabled && len(cfg.EnabledModules) > 0 {
-		enabledSet := make(map[string]bool, len(cfg.EnabledModules))
-		for _, id := range cfg.EnabledModules {
-			enabledSet[strings.TrimSpace(strings.ToLower(id))] = true
-		}
-		migrated := make([]string, 0)
-		for _, defID := range DefaultEnabledModules {
-			if defID != "settings" && !enabledSet[defID] {
-				migrated = append(migrated, defID)
-			}
-		}
-		cfg.DisabledModules = migrated
-	}
-	return cfg, nil
-}
-
 func decodeConfigV2(data []byte, p Paths) (Config, error) {
 	v2 := toConfigFileV2(Defaults(p))
 	if err := json.Unmarshal(data, &v2); err != nil {
@@ -303,29 +254,6 @@ func decodeConfigV2(data []byte, p Paths) (Config, error) {
 		}
 	}
 	return fromConfigFileV2(v2), nil
-}
-
-func backupV1Config(configFile string, data []byte) error {
-	dir := filepath.Dir(configFile)
-	base := filepath.Join(dir, "config.v1")
-	raw := fsutil.UniqueBackupPath(base)
-	suffix := strings.TrimPrefix(raw, base+".bak-")
-	cand := filepath.Join(dir, fmt.Sprintf("config.v1.%s.bak.json", suffix))
-	if _, err := os.Stat(cand); !errors.Is(err, os.ErrNotExist) {
-		found := false
-		for i := 1; i < 1000; i++ {
-			alt := filepath.Join(dir, fmt.Sprintf("config.v1.%s-%d.bak.json", suffix, i))
-			if _, statErr := os.Stat(alt); errors.Is(statErr, os.ErrNotExist) {
-				cand = alt
-				found = true
-				break
-			}
-		}
-		if !found {
-			cand = filepath.Join(dir, fmt.Sprintf("config.v1.%s-%d.bak.json", suffix, time.Now().UnixNano()))
-		}
-	}
-	return fsutil.WriteAtomicTemp(dir, "config-v1-bak-*.tmp", cand, data, 0o600)
 }
 
 // ValidateFile checks JSON syntax, schemaVersion, and Validate(cfg) without modifying disk.
@@ -352,12 +280,17 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Error = err.Error()
 		return report, err
 	}
+	if version < 2 {
+		err = errors.New(errConfigV1Unsupported)
+		report.Error = err.Error()
+		return report, err
+	}
 	var cfg Config
 	if version == CurrentSchemaVersion {
-		cfg, err = decodeConfigV2(data, p)
+		cfg, err = decodeConfigV3(data, p)
 	} else {
 		report.NeedsMigrate = true
-		cfg, err = decodeConfigV1(data, p)
+		cfg, err = decodeConfigV2(data, p)
 	}
 	if err != nil {
 		report.Error = err.Error()

@@ -19,7 +19,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func TestLockfileRoundTripAndDrift(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":2,"name":"demo","runtimes":{"php":"8.3","node":"22"}}`)
+	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":3,"name":"demo","runtimes":{"php":"8.3","node":"22"}}`)
 
 	// Missing lockfile reports drift.
 	missingReport := CheckLockDrift(nil, "abc", nil)
@@ -67,7 +67,7 @@ func TestLockfileRoundTripAndDrift(t *testing.T) {
 func TestTrustStoreFailClosed(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
-	writeFile(t, manifestPath, `{"schemaVersion":2,"name":"trust-demo"}`)
+	writeFile(t, manifestPath, `{"schemaVersion":3,"name":"trust-demo"}`)
 
 	// Nil backend must fail closed.
 	nilStore := NewTrustStore(nil)
@@ -95,7 +95,7 @@ func TestTrustStoreFailClosed(t *testing.T) {
 	}
 
 	// ANY single-byte modification invalidates trust!
-	writeFile(t, manifestPath, `{"schemaVersion":2,"name":"trust-demo"} `)
+	writeFile(t, manifestPath, `{"schemaVersion":3,"name":"trust-demo"} `)
 	ts, err = store.Verify(dir)
 	if err != nil || ts.Trusted {
 		t.Fatalf("expected trust invalidated after 1-byte change, got status=%+v err=%v", ts, err)
@@ -116,10 +116,10 @@ func TestTrustStoreFailClosed(t *testing.T) {
 
 func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	dir := t.TempDir()
-	// v1 manifest with a malicious command that Doctor must NEVER execute.
+	// v2 manifest with a malicious command that Doctor must NEVER execute.
 	marker := filepath.Join(dir, "pwned.txt")
 	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename),
-		`{"name":"doc-demo","phpVersion":"8.3","watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
+		`{"schemaVersion":2,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
 	writeFile(t, filepath.Join(dir, ".env.example"), "# comment\nAPP_KEY=\nexport DB_HOST=127.0.0.1\nSECRET_TOKEN=example\n")
 	writeFile(t, filepath.Join(dir, ".env"), "DB_HOST=127.0.0.1\nEXTRA_VAR=super-secret-value\n")
 
