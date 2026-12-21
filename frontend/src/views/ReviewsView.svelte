@@ -38,6 +38,7 @@
   });
 
   const scopeTabItems = $derived<UiTabItem[]>([
+    { id: 'all', label: 'All open', disabled: ctrl.loadingPRs },
     { id: 'authored', label: 'Authored', disabled: ctrl.loadingPRs },
     { id: 'review', label: 'Awaiting review', disabled: ctrl.loadingPRs },
   ]);
@@ -80,6 +81,7 @@
     matchedSiteByPR={ctrl.matchedSiteByPR}
     selectedPRId={ctrl.selectedPR?.id ?? ''}
     loadingPRs={ctrl.loadingPRs}
+    hasErrors={ctrl.accountErrors.length > 0 || Boolean(ctrl.errMsg)}
     prPage={ctrl.prPage}
     checkingOutId={ctrl.checkingOutId}
     bind:searchQuery={ctrl.searchQuery}
@@ -203,10 +205,52 @@
       <UiButton size="sm" variant="ghost" onclick={() => (ctrl.okMsg = '')}>Dismiss</UiButton>
     </div>
   {/if}
+  {#if ctrl.accountErrors.length > 0}
+    <div class="inline-banner err scope-banner" role="alert">
+      <div class="scope-banner-body">
+        <span class="scope-banner-title">
+          {ctrl.accountErrors.length === 1
+            ? 'Account fetch failed'
+            : `${ctrl.accountErrors.length} accounts failed to fetch`}
+        </span>
+        {#each ctrl.accountErrors as ae, i (`${ae.accountId || ae.label || 'err'}-${i}`)}
+          <div class="acct-err-row">
+            <span class="scope-banner-msg">
+              {#if ae.label}<strong>{ae.label}:</strong>
+              {/if}{ae.message}
+            </span>
+            <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError(ae.accountId)}>
+              Edit account
+            </UiButton>
+          </div>
+        {/each}
+      </div>
+      <div class="row-gap-sm scope-banner-actions">
+        <UiButton
+          size="sm"
+          icon="refresh"
+          loading={ctrl.loadingPRs}
+          disabled={ctrl.loadingPRs}
+          onclick={() => void ctrl.loadPRs(ctrl.prPage)}
+        >
+          Retry
+        </UiButton>
+        <UiButton size="sm" variant="ghost" onclick={() => (ctrl.accountErrors = [])}>Dismiss</UiButton>
+      </div>
+    </div>
+  {/if}
   {#if ctrl.errMsg}
     <div class="inline-banner err" role="alert">
       <span class="truncate">{ctrl.errMsg}</span>
-      <UiButton size="sm" variant="ghost" onclick={() => (ctrl.errMsg = '')}>Dismiss</UiButton>
+      <div class="row-gap-sm scope-banner-actions">
+        <UiButton size="sm" variant="ghost" icon="refresh" onclick={() => void ctrl.loadPRs(ctrl.prPage)}>
+          Retry
+        </UiButton>
+        <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError()}>
+          Edit account
+        </UiButton>
+        <UiButton size="sm" variant="ghost" onclick={() => (ctrl.errMsg = '')}>Dismiss</UiButton>
+      </div>
     </div>
   {/if}
 
@@ -235,7 +279,7 @@
   providers={ctrl.providers}
   loadingAccounts={ctrl.loadingAccounts}
   onClose={() => (ctrl.accountsDialogOpen = false)}
-  onSaved={() => ctrl.refresh(true)}
+  onSaved={() => ctrl.refresh(true, 1)}
   onRequestRemove={(a) => (ctrl.removeTarget = a)}
   {onLog}
 />
@@ -311,5 +355,11 @@
   }
   .scope-banner-actions {
     flex: none;
+  }
+  .acct-err-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
 </style>

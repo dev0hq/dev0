@@ -2,8 +2,10 @@ package githost
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -183,5 +185,256 @@ func TestValidateBaseURLRedirectsAndRepoValidation(t *testing.T) {
 	}
 	if leaked {
 		t.Fatal("token leaked on cross-origin redirect")
+	}
+}
+
+func TestGitLabScopesDedupAndAPIBaseNormalization(t *testing.T) {
+	var sawUserCalls atomic.Int32
+	var sawPaths []string
+
+	glSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "gl-pat-tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		sawPaths = append(sawPaths, r.URL.Path+"?"+r.URL.RawQuery)
+		switch r.URL.Path {
+		case "/api/v4/user":
+			sawUserCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":42,"username":"dev-alice"}`))
+		case "/api/v4/merge_requests":
+			q := r.URL.Query()
+			switch {
+			case q.Get("scope") == "all" && q.Get("reviewer_id") == "42":
+				_, _ = w.Write([]byte(`[
+					{"iid":10,"project_id":1,"title":"Shared MR","state":"opened","source_branch":"f/shared","target_branch":"main","author":{"username":"bob"},"references":{"full":"team/app!10"}},
+					{"iid":11,"project_id":1,"title":"Review only","state":"opened","source_branch":"f/rev","target_branch":"main","author":{"username":"carol"},"references":{"full":"team/app!11"}}
+				]`))
+			case q.Get("scope") == "assigned_to_me":
+				_, _ = w.Write([]byte(`[
+					{"iid":10,"project_id":1,"title":"Shared MR","state":"opened","source_branch":"f/shared","target_branch":"main","author":{"username":"bob"},"references":{"full":"team/app!10"}},
+					{"iid":12,"project_id":2,"title":"Assigned only","state":"opened","source_branch":"f/asgn","target_branch":"main","author":{"username":"dave"},"references":{"full":"team/svc!12"}}
+				]`))
+			case q.Get("scope") == "created_by_me":
+				_, _ = w.Write([]byte(`[
+					{"iid":5,"project_id":1,"title":"Authored MR","state":"opened","source_branch":"f/mine","target_branch":"main","author":{"username":"dev-alice"},"references":{"full":"team/app!5"}}
+				]`))
+			case q.Get("scope") == "all" && q.Get("reviewer_id") == "":
+				_, _ = w.Write([]byte(`[
+					{"iid":1,"project_id":1,"title":"Open A","state":"opened","author":{"username":"x"},"references":{"full":"team/app!1"}},
+					{"iid":2,"project_id":2,"title":"Open B","state":"opened","author":{"username":"y"},"references":{"full":"team/svc!2"}}
+				]`))
+			default:
+				t.Errorf("unexpected merge_requests query: %s", r.URL.RawQuery)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer glSrv.Close()
+
+	// Test trailing /api/v4 (case-insensitive & duplicated) normalization.
+	for _, suffix := range []string{"", "/api/v4", "/api/v4/", "/API/V4", "/api/v4/api/v4/"} {
+		acct := store.GitAccount{ID: "gl-norm-" + suffix, Provider: "gitlab", BaseURL: glSrv.URL + suffix}
+		mrs, err := ListPullRequestsPage(context.Background(), acct, "gl-pat-tok", "all", 1)
+		if err != nil {
+			t.Fatalf("suffix=%q scope=all failed: %v", suffix, err)
+		}
+		if len(mrs) != 2 || mrs[0].Scope != "all" {
+			t.Fatalf("suffix=%q expected 2 open MRs for scope=all, got %#v", suffix, mrs)
+		}
+		EvictAccount(acct.ID)
+	}
+
+	acct := store.GitAccount{ID: "gl-scopes", Provider: "gitlab", BaseURL: glSrv.URL + "/api/v4"}
+	defer EvictAccount(acct.ID)
+
+	// Empty scope must map to "all" (not created_by_me).
+	allDefault, err := ListPullRequestsPage(context.Background(), acct, "gl-pat-tok", "", 1)
+	if err != nil || len(allDefault) != 2 || allDefault[0].Scope != "all" {
+		t.Fatalf("expected empty scope to return 2 all MRs, got %#v err=%v", allDefault, err)
+	}
+
+	// Authored scope queries created_by_me.
+	authored, err := ListPullRequestsPage(context.Background(), acct, "gl-pat-tok", "authored", 1)
+	if err != nil || len(authored) != 1 || authored[0].Number != 5 || authored[0].Scope != "authored" {
+		t.Fatalf("unexpected authored MRs: %#v err=%v", authored, err)
+	}
+
+	// Review scope queries reviewer_id=<id> AND assigned_to_me, deduplicated by project_id!iid.
+	review, err := ListPullRequestsPage(context.Background(), acct, "gl-pat-tok", "review", 1)
+	if err != nil || len(review) != 3 {
+		t.Fatalf("expected 3 deduplicated review MRs (10,11,12), got %#v err=%v", review, err)
+	}
+	if review[0].Number != 10 || review[1].Number != 11 || review[2].Number != 12 {
+		t.Fatalf("unexpected review MR numbers: %#v", review)
+	}
+
+	// Second review call must reuse cached /api/v4/user response.
+	if _, err := ListPullRequestsPage(context.Background(), acct, "gl-pat-tok", "review", 2); err != nil {
+		t.Fatalf("second review call failed: %v", err)
+	}
+	if got := sawUserCalls.Load(); got != 1 {
+		t.Fatalf("expected /api/v4/user cached (1 call), got %d (paths=%v)", got, sawPaths)
+	}
+
+	// TestAccount verifies live user + openCount without polluting cache.
+	res := TestAccount(context.Background(), acct, "gl-pat-tok")
+	if !res.OK || res.Username != "dev-alice" || res.OpenCount != 2 || res.Error != "" {
+		t.Fatalf("unexpected TestAccount result: %+v", res)
+	}
+}
+
+func TestGitLabBearerFallbackOn401AndDiffsFallbackToChanges(t *testing.T) {
+	var userAuthHeaders []string
+	var mrAuthHeader string
+	var diffsHits atomic.Int32
+	var changesHits atomic.Int32
+
+	glSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawPath := r.URL.RawPath
+		if rawPath == "" {
+			rawPath = r.URL.Path
+		}
+		if r.Header.Get("Authorization") != "Bearer gl-oauth-tok" {
+			// Simulate OAuth token rejected when sent via PRIVATE-TOKEN.
+			if r.URL.Path == "/api/v4/user" {
+				userAuthHeaders = append(userAuthHeaders, r.Header.Get("PRIVATE-TOKEN"))
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"401 Unauthorized"}`))
+			return
+		}
+		switch rawPath {
+		case "/api/v4/user":
+			userAuthHeaders = append(userAuthHeaders, r.Header.Get("Authorization"))
+			_, _ = w.Write([]byte(`{"id":99,"username":"oauth-user"}`))
+		case "/api/v4/merge_requests":
+			mrAuthHeader = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`[{"iid":21,"project_id":7,"title":"OAuth MR","state":"opened","author":{"username":"oauth-user"},"references":{"full":"grp/proj!21"}}]`))
+		case "/api/v4/projects/grp%2Fnew/merge_requests/3/diffs":
+			diffsHits.Add(1)
+			_, _ = w.Write([]byte(`[{"new_path":"a.go","old_path":"a.go","diff":"@@ -1 +1 @@\n-x\n+y"},{"new_path":"","old_path":"deleted.go","diff":"@@ -1 +0,0 @@\n-bye"}]`))
+		case "/api/v4/projects/grp%2Fold/merge_requests/4/diffs":
+			diffsHits.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"404 Not Found"}`))
+		case "/api/v4/projects/grp%2Fold/merge_requests/4/changes":
+			changesHits.Add(1)
+			_, _ = w.Write([]byte(`{"changes":[{"new_path":"legacy.go","old_path":"legacy.go","diff":"@@ -1 +1 @@\n-1\n+2"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer glSrv.Close()
+
+	acct := store.GitAccount{ID: "gl-oauth", Provider: "gitlab", BaseURL: glSrv.URL}
+	defer EvictAccount(acct.ID)
+
+	mrs, err := ListPullRequestsPage(context.Background(), acct, "gl-oauth-tok", "review", 1)
+	if err != nil || len(mrs) != 1 || mrs[0].Number != 21 {
+		t.Fatalf("expected OAuth MR via Bearer fallback, got %#v err=%v", mrs, err)
+	}
+	if len(userAuthHeaders) < 2 || userAuthHeaders[0] != "gl-oauth-tok" || userAuthHeaders[1] != "Bearer gl-oauth-tok" {
+		t.Fatalf("expected PRIVATE-TOKEN then Bearer on /user, got %v", userAuthHeaders)
+	}
+	if mrAuthHeader != "Bearer gl-oauth-tok" {
+		t.Fatalf("expected cached Bearer header reused for /merge_requests, got %q", mrAuthHeader)
+	}
+
+	// GitLab 15.7+ /diffs succeeds without hitting /changes.
+	dNew, err := GetPullRequestDiff(context.Background(), acct, "gl-oauth-tok", "grp/new", 3)
+	if err != nil || len(dNew) != 2 || dNew[0].Path != "a.go" || dNew[1].Path != "deleted.go" {
+		t.Fatalf("unexpected /diffs result: %#v err=%v", dNew, err)
+	}
+	if changesHits.Load() != 0 {
+		t.Fatalf("did not expect /changes hit when /diffs returned 200")
+	}
+
+	// Older GitLab returns 404 on /diffs -> falls back to /changes.
+	dOld, err := GetPullRequestDiff(context.Background(), acct, "gl-oauth-tok", "grp/old", 4)
+	if err != nil || len(dOld) != 1 || dOld[0].Path != "legacy.go" {
+		t.Fatalf("unexpected /changes fallback result: %#v err=%v", dOld, err)
+	}
+	if diffsHits.Load() != 2 || changesHits.Load() != 1 {
+		t.Fatalf("expected 2 /diffs hits and 1 /changes hit, got diffs=%d changes=%d", diffsHits.Load(), changesHits.Load())
+	}
+
+	// TestAccount should succeed with Bearer fallback too.
+	res := TestAccount(context.Background(), acct, "gl-oauth-tok")
+	if !res.OK || res.Username != "oauth-user" || res.OpenCount != 1 {
+		t.Fatalf("unexpected OAuth TestAccount result: %+v", res)
+	}
+}
+
+func TestGitLabSelfHostedPrivateIPsAndGitHubAPIBaseNormalization(t *testing.T) {
+	// Self-hosted HTTPS GitLab allows RFC1918/RFC4193 private LAN/VPN IPs.
+	for _, u := range []string{
+		"https://10.0.0.5",
+		"https://172.16.10.20:8443/api/v4",
+		"https://192.168.1.50",
+		"https://[fd00::1]",
+	} {
+		if _, err := ValidateBaseURLForProvider("gitlab", u); err != nil {
+			t.Fatalf("expected HTTPS private GitLab URL %q allowed, got %v", u, err)
+		}
+	}
+	// Still block HTTP private IPs, metadata, link-local, 0.0.0.0/8, and CGNAT.
+	for _, u := range []string{
+		"http://10.0.0.5",
+		"http://192.168.1.50",
+		"https://169.254.169.254",
+		"https://[fe80::1]",
+		"https://0.0.0.0",
+		"https://0.1.2.3",
+		"https://100.64.0.1",
+	} {
+		if _, err := ValidateBaseURLForProvider("gitlab", u); err == nil {
+			t.Fatalf("expected disallowed GitLab URL %q rejected", u)
+		}
+	}
+	// Strict ValidateBaseURL remains unchanged for non-GitLab providers.
+	if _, err := ValidateBaseURL("https://10.0.0.5"); err == nil {
+		t.Fatal("expected strict ValidateBaseURL to keep rejecting RFC1918 IP")
+	}
+	if isDisallowedPrivateAllowedIP(net.ParseIP("169.254.169.254"), true) != true {
+		t.Fatal("expected metadata IP blocked even with private allowed")
+	}
+	if isDisallowedPrivateAllowedIP(net.ParseIP("10.1.2.3"), false) != false {
+		t.Fatal("expected RFC1918 IP allowed with private allowed")
+	}
+
+	// GitHub apiBase /api/v3 normalization.
+	gh := &githubProvider{}
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"https://api.github.com/api/v3", "https://api.github.com"},
+		{"https://github.company.com/api/v3/api/v3/", "https://github.company.com/api/v3"},
+		{"https://github.company.com/API/V3", "https://github.company.com/api/v3"},
+		{"https://github.com", "https://api.github.com"},
+	}
+	for _, tc := range cases {
+		got, err := gh.apiBase(store.GitAccount{Provider: "github", BaseURL: tc.in})
+		if err != nil || got != tc.want {
+			t.Fatalf("github apiBase(%q) = %q err=%v, want %q", tc.in, got, err, tc.want)
+		}
+	}
+
+	// GitHub scope=all queries involves:@me.
+	var lastQ string
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastQ = r.URL.Query().Get("q")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer ghSrv.Close()
+	if _, err := ListPullRequestsPage(context.Background(), store.GitAccount{ID: "gh-all", Provider: "github", BaseURL: ghSrv.URL}, "tok", "all", 1); err != nil {
+		t.Fatalf("github scope=all failed: %v", err)
+	}
+	if !strings.Contains(lastQ, "involves:@me") {
+		t.Fatalf("expected github scope=all query to contain involves:@me, got %q", lastQ)
 	}
 }

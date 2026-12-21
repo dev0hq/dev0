@@ -119,12 +119,17 @@ func (a *azureDevOpsProvider) ListPRsPage(ctx context.Context, acct store.GitAcc
 	params.Set("$skip", fmt.Sprintf("%d", (page-1)*30))
 	params.Set("api-version", "7.1")
 
-	if userID, uerr := a.getCurrentUserID(ctx, base, acct.ID, token); uerr == nil && userID != "" {
-		if scope == "review" {
+	normScope := normalizeScope(scope)
+	switch normScope {
+	case "review":
+		if userID, uerr := a.getCurrentUserID(ctx, base, acct.ID, token); uerr == nil && userID != "" {
 			params.Set("searchCriteria.reviewerId", userID)
-		} else {
+		}
+	case "authored":
+		if userID, uerr := a.getCurrentUserID(ctx, base, acct.ID, token); uerr == nil && userID != "" {
 			params.Set("searchCriteria.creatorId", userID)
 		}
+	default: // "all" — omit creator/reviewer filters to return all accessible active PRs
 	}
 
 	reqURL := fmt.Sprintf("%s/_apis/git/pullrequests?%s", base, params.Encode())
@@ -182,7 +187,7 @@ func (a *azureDevOpsProvider) ListPRsPage(ctx context.Context, acct store.GitAcc
 			UpdatedAt:  it.CreationDate,
 			AccountID:  acct.ID,
 			Provider:   "azuredevops",
-			Scope:      scope,
+			Scope:      normScope,
 		})
 	}
 	return out, nil

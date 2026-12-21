@@ -66,15 +66,18 @@ func (g *giteaProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, 
 	if err != nil {
 		return nil, err
 	}
+	normScope := normalizeScope(scope)
 	params := url.Values{}
 	params.Set("type", "pulls")
 	params.Set("state", "open")
 	params.Set("limit", "30")
 	params.Set("page", fmt.Sprintf("%d", page))
-	if scope == "review" {
+	switch normScope {
+	case "review":
 		params.Set("review_requested", "true")
-	} else {
+	case "authored":
 		params.Set("created", "true")
+	default: // "all" — return all accessible open PRs
 	}
 	reqURL := fmt.Sprintf("%s/repos/issues/search?%s", base, params.Encode())
 	headers := g.authHeaders(token)
@@ -119,7 +122,7 @@ func (g *giteaProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, 
 			UpdatedAt: it.UpdatedAt,
 			AccountID: acct.ID,
 			Provider:  g.name,
-			Scope:     scope,
+			Scope:     normScope,
 		})
 	}
 

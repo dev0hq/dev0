@@ -86,6 +86,24 @@ func (api *ReviewsAPI) RegisteredGitProviders() []string {
 	return githost.RegisteredProviders()
 }
 
+func defaultAndValidateGitBaseURL(provider, baseURL string) (string, error) {
+	if strings.TrimSpace(baseURL) == "" {
+		switch strings.ToLower(strings.TrimSpace(provider)) {
+		case "gitlab":
+			baseURL = "https://gitlab.com"
+		case "bitbucket":
+			baseURL = "https://api.bitbucket.org/2.0"
+		case "github", "":
+			baseURL = "https://api.github.com"
+		case "gitea", "forgejo", "azuredevops":
+			return "", fmt.Errorf("base URL is required for %s accounts", provider)
+		default:
+			return "", fmt.Errorf("base URL is required for provider %q", provider)
+		}
+	}
+	return githost.ValidateBaseURLForProvider(provider, baseURL)
+}
+
 func (api *ReviewsAPI) SaveGitAccount(acct store.GitAccount, pat string) (store.GitAccount, error) {
 	deps, err := api.m.state()
 	if err != nil {
@@ -105,21 +123,7 @@ func (api *ReviewsAPI) SaveGitAccount(acct store.GitAccount, pat string) (store.
 	}
 	acct.SecretRef = existingRef
 
-	if strings.TrimSpace(acct.BaseURL) == "" {
-		switch strings.ToLower(strings.TrimSpace(acct.Provider)) {
-		case "gitlab":
-			acct.BaseURL = "https://gitlab.com"
-		case "bitbucket":
-			acct.BaseURL = "https://api.bitbucket.org/2.0"
-		case "github", "":
-			acct.BaseURL = "https://api.github.com"
-		case "gitea", "forgejo", "azuredevops":
-			return store.GitAccount{}, fmt.Errorf("base URL is required for %s accounts", acct.Provider)
-		default:
-			return store.GitAccount{}, fmt.Errorf("base URL is required for provider %q", acct.Provider)
-		}
-	}
-	validBase, err := githost.ValidateBaseURL(acct.BaseURL)
+	validBase, err := defaultAndValidateGitBaseURL(acct.Provider, acct.BaseURL)
 	if err != nil {
 		return store.GitAccount{}, err
 	}
@@ -161,6 +165,58 @@ func (api *ReviewsAPI) DeleteGitAccount(id string) error {
 	}
 	githost.EvictAccount(id)
 	return deps.DB.DeleteGitAccount(id)
+}
+
+// GitAccountTestResult summarizes a live connectivity and scope check for a Git host account.
+type GitAccountTestResult struct {
+	OK        bool   `json:"ok"`
+	Username  string `json:"username,omitempty"`
+	OpenCount int    `json:"openCount"`
+	Error     string `json:"error,omitempty"`
+}
+
+// TestGitAccount validates credentials and base URL connectivity and returns the authenticated username and open PR/MR count.
+func (api *ReviewsAPI) TestGitAccount(acct store.GitAccount, pat string) (GitAccountTestResult, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return GitAccountTestResult{}, err
+	}
+	acct.Provider = strings.ToLower(strings.TrimSpace(acct.Provider))
+	validBase, err := defaultAndValidateGitBaseURL(acct.Provider, acct.BaseURL)
+	if err != nil {
+		return GitAccountTestResult{OK: false, Error: err.Error()}, nil
+	}
+	acct.BaseURL = validBase
+
+	token := strings.TrimSpace(pat)
+	if token == "" && strings.TrimSpace(acct.ID) != "" {
+		existing, ok, gerr := deps.DB.GetGitAccount(acct.ID)
+		if gerr != nil {
+			return GitAccountTestResult{}, gerr
+		}
+		if !ok {
+			return GitAccountTestResult{OK: false, Error: fmt.Sprintf("git account %q not found", acct.ID)}, nil
+		}
+		if existing.SecretRef != "" {
+			stored, serr := deps.Secrets.Get(existing.SecretRef)
+			if serr == nil {
+				token = strings.TrimSpace(stored)
+			}
+		}
+	}
+	if token == "" {
+		return GitAccountTestResult{OK: false, Error: "Personal access token is missing — enter a PAT to test."}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	res := githost.TestAccount(ctx, acct, token)
+	return GitAccountTestResult{
+		OK:        res.OK,
+		Username:  res.Username,
+		OpenCount: res.OpenCount,
+		Error:     res.Error,
+	}, nil
 }
 
 // PullRequestBatch returns PR/MR results alongside per-account fetch errors.

@@ -10,7 +10,7 @@
   } from '../../components/ui';
   import { invalidateCache } from '../../lib/ttlCache';
   import type { GitAccount } from '../../lib/types';
-  import { reviewsApi } from '../../modules/reviews/api';
+  import { reviewsApi, type GitAccountTestResult } from '../../modules/reviews/api';
   import {
     baseUrlPlaceholderForProvider,
     defaultBaseUrlForProvider,
@@ -41,6 +41,10 @@
   let pat = $state('');
   let showPAT = $state(false);
   let formErr = $state('');
+  let testingForm = $state(false);
+  let formTestResult = $state.raw<GitAccountTestResult | null>(null);
+  let rowTestingId = $state('');
+  let rowTestResults = $state<Record<string, GitAccountTestResult>>({});
   let labelInputEl: HTMLInputElement | undefined = $state();
 
   const providerSelectItems = $derived<UiSelectItem[]>(
@@ -57,6 +61,7 @@
     baseUrl = 'https://api.github.com';
     pat = '';
     formErr = '';
+    formTestResult = null;
   }
 
   export function prepareOpen(forceOpenForm?: boolean) {
@@ -74,6 +79,7 @@
     baseUrl = a.baseUrl;
     pat = '';
     formErr = '';
+    formTestResult = null;
     formOpen = true;
     queueMicrotask(() => labelInputEl?.focus());
   }
@@ -84,10 +90,64 @@
 
   function accountMenuItems(a: GitAccount): UiMenuItem[] {
     return [
+      { id: 'test', label: 'Test connection', icon: 'refresh', onSelect: () => void testSavedAccount(a) },
       { id: 'edit', label: 'Edit / rotate PAT', icon: 'edit', onSelect: () => startEditAccount(a) },
       { id: 'sep', kind: 'separator' },
       { id: 'remove', label: 'Remove account', icon: 'trash', danger: true, onSelect: () => onRequestRemove(a) },
     ];
+  }
+
+  function formatTestSuccess(res: GitAccountTestResult): string {
+    const who = res.username ? `Connected as @${res.username}` : 'Connection OK';
+    const count = `${res.openCount} open ${res.openCount === 1 ? 'PR/MR' : 'PRs/MRs'}`;
+    return `${who} · ${count}`;
+  }
+
+  async function testSavedAccount(a: GitAccount) {
+    if (rowTestingId) return;
+    rowTestingId = a.id;
+    try {
+      const res = await reviewsApi.testGitAccount(a, '');
+      rowTestResults = { ...rowTestResults, [a.id]: res };
+      onLog(
+        'reviews',
+        res.ok ? 'ok' : 'err',
+        res.ok ? `${a.label}: ${formatTestSuccess(res)}` : `${a.label}: ${res.error}`,
+      );
+    } catch (err) {
+      rowTestResults = { ...rowTestResults, [a.id]: { ok: false, openCount: 0, error: String(err) } };
+    } finally {
+      rowTestingId = '';
+    }
+  }
+
+  async function testFormConnection() {
+    formErr = '';
+    formTestResult = null;
+    const cleanURL = baseUrl.trim();
+    const token = pat.trim();
+    if (!editingAcctId && !token) {
+      formErr = 'Enter a personal access token to test.';
+      return;
+    }
+    if (!isAllowedGitBaseURL(cleanURL)) {
+      formErr = 'Base URL must use https:// (http:// is allowed only for 127.0.0.1, ::1, or localhost).';
+      return;
+    }
+    testingForm = true;
+    try {
+      const res = await reviewsApi.testGitAccount(
+        { id: editingAcctId || '', provider, label: label.trim() || provider, baseUrl: cleanURL, enabled: true },
+        token,
+      );
+      formTestResult = res;
+      if (!res.ok) formErr = res.error || 'Connection test failed.';
+    } catch (err) {
+      formTestResult = { ok: false, openCount: 0, error: String(err) };
+      formErr = String(err);
+    } finally {
+      testingForm = false;
+    }
   }
 
   async function saveAccount() {
@@ -166,12 +226,27 @@
     {:else if accounts.length > 0}
       <div class="acct-list">
         {#each accounts as a (a.id)}
+          {@const rowRes = rowTestResults[a.id]}
           <div class="list-row">
             <div class="list-row-main">
               <span class="list-row-title">{a.label}</span>
               <span class="list-row-sub mono">{a.provider} · {a.baseUrl}</span>
+              {#if rowRes}
+                <span class="test-status" class:ok={rowRes.ok} class:err={!rowRes.ok}>
+                  {rowRes.ok ? formatTestSuccess(rowRes) : rowRes.error || 'Connection failed'}
+                </span>
+              {/if}
             </div>
             <div class="row-gap-sm">
+              <UiButton
+                size="sm"
+                variant="ghost"
+                loading={rowTestingId === a.id}
+                disabled={Boolean(rowTestingId)}
+                onclick={() => void testSavedAccount(a)}
+              >
+                Test
+              </UiButton>
               <UiButton size="sm" variant="ghost" onclick={() => startEditAccount(a)}>Edit</UiButton>
               <UiDropdownMenu
                 align="end"
@@ -211,6 +286,7 @@
               value={provider}
               onValueChange={(next) => {
                 provider = next;
+                formTestResult = null;
                 if (!editingAcctId) {
                   baseUrl = defaultBaseUrlForProvider(provider);
                 }
@@ -256,7 +332,19 @@
           </div>
         </UiFormField>
         <div class="form-actions">
-          <UiButton type="submit" variant="primary">
+          {#if formTestResult?.ok}
+            <span class="test-status ok flex-1">{formatTestSuccess(formTestResult)}</span>
+          {/if}
+          <UiButton
+            type="button"
+            icon="refresh"
+            loading={testingForm}
+            disabled={testingForm}
+            onclick={() => void testFormConnection()}
+          >
+            Test connection
+          </UiButton>
+          <UiButton type="submit" variant="primary" disabled={testingForm}>
             {editingAcctId ? 'Save account' : 'Add account'}
           </UiButton>
         </div>
@@ -285,5 +373,15 @@
     font-size: 0.8571rem;
     font-weight: 600;
     color: var(--text-2);
+  }
+  .test-status {
+    font-size: 0.7857rem;
+    overflow-wrap: anywhere;
+  }
+  .test-status.ok {
+    color: var(--teal);
+  }
+  .test-status.err {
+    color: var(--red);
   }
 </style>

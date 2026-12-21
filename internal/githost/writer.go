@@ -708,11 +708,38 @@ func (g *githubProvider) GetCILogs(ctx context.Context, acct store.GitAccount, t
 	return finalizeCILogs(&sb, truncated), nil
 }
 
-func gitlabHeaders(token string) map[string]string {
-	return map[string]string{
-		"PRIVATE-TOKEN": token,
-		"User-Agent":    "dev0",
+func (g *gitlabProvider) doJSONWithAuth(ctx context.Context, acct store.GitAccount, token, method, reqURL string, payload any, action string) ([]byte, error) {
+	mode := g.preferredAuthMode(acct.ID, token)
+	raw, err := doJSONRequest(ctx, g.httpClient(), method, reqURL, gitlabHeadersForMode(token, mode), payload, "gitlab", action, token)
+	if err == nil {
+		return raw, nil
 	}
+	if mode == gitlabAuthPrivateToken && isHTTPStatus(err, http.StatusUnauthorized) {
+		bearerRaw, bearerErr := doJSONRequest(ctx, g.httpClient(), method, reqURL, gitlabHeadersForMode(token, gitlabAuthBearer), payload, "gitlab", action, token)
+		if bearerErr == nil {
+			glAuthCache.setMode(acct.ID, token, gitlabAuthBearer)
+			return bearerRaw, nil
+		}
+		return nil, bearerErr
+	}
+	return nil, err
+}
+
+func (g *gitlabProvider) doBoundedGETWithAuth(ctx context.Context, acct store.GitAccount, token, reqURL string, maxBytes int64, action string) ([]byte, bool, error) {
+	mode := g.preferredAuthMode(acct.ID, token)
+	raw, trunc, err := doBoundedGET(ctx, g.httpClient(), reqURL, gitlabHeadersForMode(token, mode), maxBytes, "gitlab", action, token)
+	if err == nil {
+		return raw, trunc, nil
+	}
+	if mode == gitlabAuthPrivateToken && isHTTPStatus(err, http.StatusUnauthorized) {
+		bearerRaw, bearerTrunc, bearerErr := doBoundedGET(ctx, g.httpClient(), reqURL, gitlabHeadersForMode(token, gitlabAuthBearer), maxBytes, "gitlab", action, token)
+		if bearerErr == nil {
+			glAuthCache.setMode(acct.ID, token, gitlabAuthBearer)
+			return bearerRaw, bearerTrunc, nil
+		}
+		return nil, bearerTrunc, bearerErr
+	}
+	return nil, trunc, err
 }
 
 func (g *gitlabProvider) Approve(ctx context.Context, acct store.GitAccount, token, repo string, number int, body string) error {
@@ -727,13 +754,13 @@ func (g *gitlabProvider) Approve(ctx context.Context, acct store.GitAccount, tok
 		return err
 	}
 	u := fmt.Sprintf("%s/projects/%s/merge_requests/%d/approve", base, url.PathEscape(repo), number)
-	if _, err := doJSONRequest(ctx, g.client, http.MethodPost, u, gitlabHeaders(token), map[string]any{}, "gitlab", "approve", token); err != nil {
+	if _, err := g.doJSONWithAuth(ctx, acct, token, http.MethodPost, u, map[string]any{}, "approve"); err != nil {
 		return err
 	}
-	EvictAccount(acct.ID)
+	defer EvictAccount(acct.ID)
 	if trimmed := strings.TrimSpace(body); trimmed != "" {
 		noteURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/notes", base, url.PathEscape(repo), number)
-		if _, err := doJSONRequest(ctx, g.client, http.MethodPost, noteURL, gitlabHeaders(token), map[string]string{"body": trimmed}, "gitlab", "comment", token); err != nil {
+		if _, err := g.doJSONWithAuth(ctx, acct, token, http.MethodPost, noteURL, map[string]string{"body": trimmed}, "comment"); err != nil {
 			return fmt.Errorf("MR approved, but posting comment failed: %w", err)
 		}
 	}
@@ -759,7 +786,7 @@ func (g *gitlabProvider) RequestChanges(ctx context.Context, acct store.GitAccou
 	}
 	noteBody := "**[Changes requested]** (GitLab CE note — no formal request-changes state)\n\n" + trimmed
 	u := fmt.Sprintf("%s/projects/%s/merge_requests/%d/notes", base, url.PathEscape(repo), number)
-	if _, err := doJSONRequest(ctx, g.client, http.MethodPost, u, gitlabHeaders(token), map[string]string{"body": noteBody}, "gitlab", "request_changes", token); err != nil {
+	if _, err := g.doJSONWithAuth(ctx, acct, token, http.MethodPost, u, map[string]string{"body": noteBody}, "request_changes"); err != nil {
 		return err
 	}
 	EvictAccount(acct.ID)
@@ -782,7 +809,7 @@ func (g *gitlabProvider) PostComment(ctx context.Context, acct store.GitAccount,
 		return err
 	}
 	u := fmt.Sprintf("%s/projects/%s/merge_requests/%d/notes", base, url.PathEscape(repo), number)
-	if _, err := doJSONRequest(ctx, g.client, http.MethodPost, u, gitlabHeaders(token), map[string]string{"body": trimmed}, "gitlab", "comment", token); err != nil {
+	if _, err := g.doJSONWithAuth(ctx, acct, token, http.MethodPost, u, map[string]string{"body": trimmed}, "comment"); err != nil {
 		return err
 	}
 	EvictAccount(acct.ID)
@@ -814,7 +841,7 @@ func (g *gitlabProvider) MergePR(ctx context.Context, acct store.GitAccount, tok
 		payload["merge_method"] = "rebase"
 	}
 	u := fmt.Sprintf("%s/projects/%s/merge_requests/%d/merge", base, url.PathEscape(repo), number)
-	if _, err := doJSONRequest(ctx, g.client, http.MethodPut, u, gitlabHeaders(token), payload, "gitlab", "merge", token); err != nil {
+	if _, err := g.doJSONWithAuth(ctx, acct, token, http.MethodPut, u, payload, "merge"); err != nil {
 		return err
 	}
 	EvictAccount(acct.ID)
@@ -832,11 +859,10 @@ func (g *gitlabProvider) GetCILogs(ctx context.Context, acct store.GitAccount, t
 	if err != nil {
 		return "", err
 	}
-	headers := gitlabHeaders(token)
 	enc := url.PathEscape(repo)
 
 	pipelinesURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/pipelines?per_page=5", base, enc, number)
-	pRaw, _, err := doBoundedGET(ctx, g.client, pipelinesURL, headers, maxWriteRespBytes, "gitlab", "ci_logs", token)
+	pRaw, _, err := g.doBoundedGETWithAuth(ctx, acct, token, pipelinesURL, maxWriteRespBytes, "ci_logs")
 	if err != nil {
 		return "", err
 	}
@@ -853,7 +879,7 @@ func (g *gitlabProvider) GetCILogs(ctx context.Context, acct store.GitAccount, t
 	latest := pipelines[0]
 
 	jobsURL := fmt.Sprintf("%s/projects/%s/pipelines/%d/jobs?per_page=20", base, enc, latest.ID)
-	jRaw, _, err := doBoundedGET(ctx, g.client, jobsURL, headers, maxWriteRespBytes, "gitlab", "ci_logs", token)
+	jRaw, _, err := g.doBoundedGETWithAuth(ctx, acct, token, jobsURL, maxWriteRespBytes, "ci_logs")
 	if err != nil {
 		return "", err
 	}
@@ -904,7 +930,7 @@ func (g *gitlabProvider) GetCILogs(ctx context.Context, acct store.GitAccount, t
 			break
 		}
 		traceURL := fmt.Sprintf("%s/projects/%s/jobs/%d/trace", base, enc, j.ID)
-		traceRaw, traceTrunc, terr := doBoundedGET(ctx, g.client, traceURL, headers, remaining, "gitlab", "ci_logs", token)
+		traceRaw, traceTrunc, terr := g.doBoundedGETWithAuth(ctx, acct, token, traceURL, remaining, "ci_logs")
 		if terr != nil {
 			var se *ScopeError
 			if errors.As(terr, &se) {

@@ -87,11 +87,13 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 		return nil, fmt.Errorf("bitbucket user response missing identifier")
 	}
 
+	normScope := normalizeScope(scope)
 	params := url.Values{}
 	params.Set("state", "OPEN")
 	params.Set("page", fmt.Sprintf("%d", page))
 	params.Set("pagelen", "30")
-	if scope == "review" {
+	switch normScope {
+	case "review":
 		switch {
 		case user.UUID != "":
 			params.Set("q", fmt.Sprintf(`reviewers.uuid="%s"`, user.UUID))
@@ -100,6 +102,16 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 		case user.Username != "":
 			params.Set("q", fmt.Sprintf(`reviewers.username="%s"`, user.Username))
 		}
+	case "authored":
+		switch {
+		case user.UUID != "":
+			params.Set("q", fmt.Sprintf(`author.uuid="%s"`, user.UUID))
+		case user.AccountID != "":
+			params.Set("q", fmt.Sprintf(`author.account_id="%s"`, user.AccountID))
+		case user.Username != "":
+			params.Set("q", fmt.Sprintf(`author.username="%s"`, user.Username))
+		}
+	default: // "all" — return every open PR involving/accessible to the user
 	}
 
 	reqURL := fmt.Sprintf("%s/pullrequests/%s?%s", base, url.PathEscape(userRef), params.Encode())
@@ -162,7 +174,7 @@ func (b *bitbucketProvider) ListPRsPage(ctx context.Context, acct store.GitAccou
 			UpdatedAt:  it.UpdatedOn,
 			AccountID:  acct.ID,
 			Provider:   "bitbucket",
-			Scope:      scope,
+			Scope:      normScope,
 		})
 	}
 

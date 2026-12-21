@@ -1,9 +1,17 @@
+import { Call as $Call } from '@wailsio/runtime';
 import * as wailsReviews from '../../../bindings/github.com/dev0hq/dev0/internal/app/reviewsapi';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
 import type { DiffFile, GitAccount, PullRequest, PullRequestBatch, ReviewCapabilities } from '../../lib/types';
 
 export type { ReviewCapabilities };
+
+export interface GitAccountTestResult {
+  ok: boolean;
+  username?: string;
+  openCount: number;
+  error?: string;
+}
 
 export const reviewsApi = {
   listGitAccounts: () =>
@@ -19,6 +27,11 @@ export const reviewsApi = {
     ),
   deleteGitAccount: (id: string) =>
     invoke<void>('ReviewsAPI', 'DeleteGitAccount', () => wailsReviews.DeleteGitAccount(id)),
+  // Calls ReviewsAPI.TestGitAccount via Call.ByName until Wails bindings are regenerated.
+  testGitAccount: (acct: GitAccount, pat: string) =>
+    invoke<GitAccountTestResult>('ReviewsAPI', 'TestGitAccount', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.ReviewsAPI.TestGitAccount', acct, pat),
+    ),
   listPullRequests: (scope: string) =>
     invoke<PullRequest[]>(
       'ReviewsAPI',

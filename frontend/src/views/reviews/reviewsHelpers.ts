@@ -1,12 +1,35 @@
-import type { DiffFile, PullRequest, Site } from '../../lib/types';
+import type { DiffFile, GitAccount, PullRequest, Site } from '../../lib/types';
 
 export const PATCH_PREVIEW_LIMIT = 32 * 1024;
 export const ALL_ACCOUNTS = '__all__';
 
-export type ReviewScope = 'authored' | 'review';
+export type ReviewScope = 'all' | 'authored' | 'review';
 export type ReviewFilterCI = 'all' | 'success' | 'pending' | 'failed';
 export type ReviewSortBy = 'updated' | 'title';
 export type MergeMethod = 'merge' | 'squash' | 'rebase';
+
+export interface AccountFetchError {
+  accountId: string;
+  label: string;
+  message: string;
+}
+
+export function parseAccountFetchErrors(
+  errors: string[],
+  accounts: Pick<GitAccount, 'id' | 'label'>[],
+): AccountFetchError[] {
+  return errors.map((raw) => {
+    const match = accounts.find((a) => a.label && raw.startsWith(`${a.label}: `));
+    if (match) {
+      return {
+        accountId: match.id,
+        label: match.label,
+        message: raw.slice(match.label.length + 2).trim() || raw,
+      };
+    }
+    return { accountId: '', label: '', message: raw };
+  });
+}
 
 export interface ScopeErrorState {
   accountId: string;
@@ -185,7 +208,7 @@ export function isScopeDeniedMessage(raw: string): boolean {
 export function scopeHintForProvider(prov: string): string {
   switch (prov.toLowerCase()) {
     case 'gitlab':
-      return 'Rotate this account PAT with the "api" scope to approve, comment, request changes, or merge MRs.';
+      return 'Use "read_api" to list MRs, or "api" to approve, comment, request changes, or merge. Base URL /api/v4 is auto-normalized.';
     case 'bitbucket':
       return 'Rotate this account token with "pullrequest:write" to approve, comment, request changes, or merge PRs.';
     case 'gitea':
