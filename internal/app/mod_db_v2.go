@@ -138,3 +138,13 @@ func (api *DBAPI) GetDBTableDDL(connID, table string) (db.TableDDL, error) {
 	defer cancel()
 	return sqlMgr.GetTableDDL(ctx, c, pw, table)
 }
+
+// PreviewTableCreateSQL builds a validated, dialect-aware CREATE TABLE SQL preview without executing it.
+func (api *DBAPI) PreviewTableCreateSQL(engine, table string, cols []db.ColumnSpec) (string, error) {
+	return db.BuildCreateTableSQL(engine, table, cols)
+}
+
+// PreviewTableAlterSQL builds a validated, dialect-aware ALTER TABLE / index SQL preview without executing it.
+func (api *DBAPI) PreviewTableAlterSQL(engine, table string, op db.TableAlterOp) (string, error) {
+	return db.BuildAlterTableSQL(engine, table, op)
+}

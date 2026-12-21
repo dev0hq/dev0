@@ -3,6 +3,7 @@
   import { databaseApi } from '../../modules/database/api';
   import { copyText } from '../../lib/ui';
   import type { TableDDL } from '../../lib/types';
+  import TableDdlDesignerModal from './TableDdlDesignerModal.svelte';
 
   interface Props {
     open: boolean;
@@ -17,6 +18,7 @@
   let ddl = $state.raw<TableDDL | null>(null);
   let loading = $state(false);
   let errMsg = $state('');
+  let designerOpen = $state(false);
   let reqSeq = 0;
 
   async function loadDDL() {
@@ -49,6 +51,7 @@
       void loadDDL();
     } else if (!open) {
       reqSeq++;
+      designerOpen = false;
     }
   });
 </script>
@@ -75,6 +78,7 @@
       <div class="ddl-toolbar">
         <span class="mono muted">{ddl.engine}, {ddl.table}</span>
         <div class="row-gap-sm">
+          <UiButton size="sm" onclick={() => (designerOpen = true)}>Design SQL</UiButton>
           <UiButton size="sm" icon="copy" onclick={() => void copyDDL()}>Copy DDL</UiButton>
           <UiButton size="sm" icon="refresh" onclick={() => void loadDDL()}>Refresh</UiButton>
         </div>
@@ -110,6 +114,14 @@
     </div>
   {/if}
 </UiDialog>
+
+<TableDdlDesignerModal
+  open={designerOpen}
+  engine={ddl?.engine ?? 'sqlite'}
+  table={ddl?.table ?? table}
+  onClose={() => (designerOpen = false)}
+  {onLog}
+/>
 
 <style>
   .ddl-loading,

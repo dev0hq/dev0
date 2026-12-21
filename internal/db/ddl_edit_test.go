@@ -1,0 +1,172 @@
+package db
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestBuildCreateTableSQLDialects(t *testing.T) {
+	cols := []ColumnSpec{
+		{Name: "id", Type: "BIGINT", PrimaryKey: true},
+		{Name: "email", Type: "VARCHAR(255)", Nullable: false, Unique: true},
+		{Name: "price", Type: "DECIMAL(10, 2)", Nullable: false, Default: "0.00"},
+		{Name: "status", Type: "VARCHAR(32)", Nullable: false, Default: "'active'"},
+		{Name: "created_at", Type: "TIMESTAMP", Nullable: false, Default: "CURRENT_TIMESTAMP"},
+	}
+
+	mysqlSQL, err := BuildCreateTableSQL("mysql", "users", cols)
+	if err != nil {
+		t.Fatalf("mysql: %v", err)
+	}
+	if !strings.Contains(mysqlSQL, "CREATE TABLE `users` (") {
+		t.Fatalf("expected backtick table quoting, got:\n%s", mysqlSQL)
+	}
+	if !strings.Contains(mysqlSQL, "`id` BIGINT NOT NULL PRIMARY KEY") {
+		t.Fatalf("expected inline PK, got:\n%s", mysqlSQL)
+	}
+	if !strings.Contains(mysqlSQL, "`email` VARCHAR(255) NOT NULL UNIQUE") {
+		t.Fatalf("expected UNIQUE column, got:\n%s", mysqlSQL)
+	}
+	if !strings.Contains(mysqlSQL, "DEFAULT 'active'") {
+		t.Fatalf("expected string default, got:\n%s", mysqlSQL)
+	}
+
+	for _, eng := range []string{"postgres", "sqlite"} {
+		sqlText, err := BuildCreateTableSQL(eng, "users", cols)
+		if err != nil {
+			t.Fatalf("%s: %v", eng, err)
+		}
+		if !strings.Contains(sqlText, `CREATE TABLE "users" (`) {
+			t.Fatalf("%s: expected double-quote table quoting, got:\n%s", eng, sqlText)
+		}
+	}
+
+	// Composite primary key.
+	compSQL, err := BuildCreateTableSQL("postgres", "user_roles", []ColumnSpec{
+		{Name: "user_id", Type: "BIGINT", PrimaryKey: true},
+		{Name: "role_id", Type: "BIGINT", PrimaryKey: true},
+	})
+	if err != nil {
+		t.Fatalf("composite PK: %v", err)
+	}
+	if !strings.Contains(compSQL, `PRIMARY KEY ("user_id", "role_id")`) {
+		t.Fatalf("expected composite PRIMARY KEY clause, got:\n%s", compSQL)
+	}
+}
+
+func TestBuildCreateTableSQLRejectsUnsafeInputs(t *testing.T) {
+	validCols := []ColumnSpec{{Name: "id", Type: "INT", PrimaryKey: true}}
+
+	if _, err := BuildCreateTableSQL("oracle", "users", validCols); err == nil {
+		t.Fatal("expected unsupported engine error")
+	}
+	if _, err := BuildCreateTableSQL("sqlite", "users; DROP TABLE x", validCols); err == nil {
+		t.Fatal("expected unsafe table name error")
+	}
+	if _, err := BuildCreateTableSQL("sqlite", "users", nil); err == nil {
+		t.Fatal("expected empty columns error")
+	}
+	if _, err := BuildCreateTableSQL("sqlite", "users", []ColumnSpec{
+		{Name: "id", Type: "INT"},
+		{Name: "ID", Type: "TEXT"},
+	}); err == nil {
+		t.Fatal("expected duplicate column error")
+	}
+	if _, err := BuildCreateTableSQL("mysql", "users", []ColumnSpec{
+		{Name: "bad", Type: "INT; DROP TABLE users"},
+	}); err == nil {
+		t.Fatal("expected unsafe type error")
+	}
+	if _, err := BuildCreateTableSQL("postgres", "users", []ColumnSpec{
+		{Name: "bad", Type: "TEXT", Default: "'x'); DROP TABLE users;--"},
+	}); err == nil {
+		t.Fatal("expected unsafe default error")
+	}
+	if _, err := BuildCreateTableSQL("mysql", "users", []ColumnSpec{
+		{Name: "bad", Type: "TEXT", Default: `'it\'s'`},
+	}); err == nil {
+		t.Fatal("expected backslash default error")
+	}
+}
+
+func TestBuildAlterTableSQL(t *testing.T) {
+	addSQL, err := BuildAlterTableSQL("postgres", "users", TableAlterOp{
+		Kind:   AlterOpAddColumn,
+		Column: ColumnSpec{Name: "bio", Type: "TEXT", Nullable: true},
+	})
+	if err != nil || addSQL != `ALTER TABLE "users" ADD COLUMN "bio" TEXT;` {
+		t.Fatalf("unexpected AddColumn SQL: %q (%v)", addSQL, err)
+	}
+
+	dropSQL, err := BuildAlterTableSQL("mysql", "users", TableAlterOp{
+		Kind:       AlterOpDropColumn,
+		ColumnName: "legacy_col",
+	})
+	if err != nil || dropSQL != "ALTER TABLE `users` DROP COLUMN `legacy_col`;" {
+		t.Fatalf("unexpected DropColumn SQL: %q (%v)", dropSQL, err)
+	}
+
+	idxSQL, err := BuildAlterTableSQL("sqlite", "users", TableAlterOp{
+		Kind:      AlterOpAddIndex,
+		IndexName: "idx_users_email",
+		IndexCols: []string{"email", "tenant_id"},
+		Unique:    true,
+	})
+	if err != nil || idxSQL != `CREATE UNIQUE INDEX "idx_users_email" ON "users" ("email", "tenant_id");` {
+		t.Fatalf("unexpected AddIndex SQL: %q (%v)", idxSQL, err)
+	}
+
+	dropIdxMySQL, err := BuildAlterTableSQL("mysql", "users", TableAlterOp{
+		Kind:      AlterOpDropIndex,
+		IndexName: "idx_users_email",
+	})
+	if err != nil || dropIdxMySQL != "DROP INDEX `idx_users_email` ON `users`;" {
+		t.Fatalf("unexpected MySQL DropIndex SQL: %q (%v)", dropIdxMySQL, err)
+	}
+
+	dropIdxPG, err := BuildAlterTableSQL("postgres", "users", TableAlterOp{
+		Kind:      AlterOpDropIndex,
+		IndexName: "idx_users_email",
+	})
+	if err != nil || dropIdxPG != `DROP INDEX "idx_users_email";` {
+		t.Fatalf("unexpected PG DropIndex SQL: %q (%v)", dropIdxPG, err)
+	}
+
+	if _, err := BuildAlterTableSQL("sqlite", "users", TableAlterOp{Kind: "Truncate"}); err == nil {
+		t.Fatal("expected unsupported alter op error")
+	}
+	if _, err := BuildAlterTableSQL("sqlite", "users", TableAlterOp{
+		Kind:      AlterOpAddIndex,
+		IndexName: "idx_dup",
+		IndexCols: []string{"email", "EMAIL"},
+	}); err == nil {
+		t.Fatal("expected duplicate index column error")
+	}
+}
+
+func TestExportSchemaDiffSQL(t *testing.T) {
+	diff := SchemaDiff{
+		MissingInTarget: []string{"sessions\nDROP TABLE users"},
+		MissingInSource: []string{"old_logs"},
+		ColumnDiffs:     []string{"+ users.phone (VARCHAR(32))"},
+		PatchPreview:    "ALTER TABLE `users` ADD COLUMN `phone` VARCHAR(32);",
+	}
+	script := ExportSchemaDiffSQL("mysql", diff)
+	if !strings.Contains(script, "-- dev0 schema diff migration preview (mysql)") {
+		t.Fatalf("missing header in:\n%s", script)
+	}
+	if !strings.Contains(script, "missingInTarget=1 missingInSource=1 columnDiffs=1") {
+		t.Fatalf("missing summary in:\n%s", script)
+	}
+	if strings.Contains(script, "\nDROP TABLE users") {
+		t.Fatalf("expected newline injection to be sanitized in:\n%s", script)
+	}
+	if !strings.Contains(script, "ALTER TABLE `users` ADD COLUMN `phone` VARCHAR(32);") {
+		t.Fatalf("missing patch preview in:\n%s", script)
+	}
+
+	empty := ExportSchemaDiffSQL("", SchemaDiff{})
+	if !strings.Contains(empty, "(generic)") || !strings.Contains(empty, "-- Schemas match.") {
+		t.Fatalf("unexpected empty diff script:\n%s", empty)
+	}
+}
