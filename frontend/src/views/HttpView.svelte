@@ -6,7 +6,8 @@
   import HttpClientPane from './http/HttpClientPane.svelte';
   import HttpWebhooksPane from './http/HttpWebhooksPane.svelte';
   import HttpPasteCurlDialog from './http/HttpPasteCurlDialog.svelte';
-  import { httpApi } from '../modules/http/api';
+  import HttpTrafficPanel from './http/HttpTrafficPanel.svelte';
+  import { httpApi, type CapturedExchange } from '../modules/http/api';
   import {
     UiButton,
     UiDropdownMenu,
@@ -46,7 +47,7 @@
   }
 
   let { sites, prefill = null, onLog }: Props = $props();
-  let activeMode = $state<HttpWorkspaceMode>('client');
+  let activeMode = $state<HttpWorkspaceMode | 'traffic'>('client');
   let importOpen = $state(false);
   let reqTab = $state<'body' | 'headers' | 'auth'>('headers');
   let method = $state('GET');
@@ -86,6 +87,7 @@
     { id: 'ws', label: 'WS', icon: 'activity' },
     { id: 'sse', label: 'SSE', icon: 'activity' },
     { id: 'webhooks', label: 'Webhooks', icon: 'zap', count: whEvents.length || undefined },
+    { id: 'traffic', label: 'Traffic', icon: 'activity' },
   ]);
 
   const siteOriginItems = $derived<UiSelectItem[]>(
@@ -181,6 +183,17 @@
 
   function copyAsCurl() {
     void safeCopy(buildCurlCommand(method, url, headersText, reqBody), 'Copied request as cURL');
+  }
+
+  function replayTraffic(ex: CapturedExchange) {
+    if (ALLOWED_METHODS.has(ex.method.toUpperCase())) method = ex.method.toUpperCase();
+    url = ex.url;
+    headersText = headersToText(ex.reqHeaders);
+    reqBody = ex.reqBody ?? '';
+    reqTab = reqBody && method !== 'GET' && method !== 'HEAD' ? 'body' : 'headers';
+    activeMode = 'client';
+    errMsg = '';
+    onLog('traffic', 'ok', `Loaded ${ex.method} ${sanitizeLogURL(ex.url)} into HTTP client`);
   }
 
   function applyPasteCurl(parsed: ParsedCurl) {
@@ -336,7 +349,7 @@
         ariaLabel="HTTP workspace mode"
         items={modeTabs}
         value={activeMode}
-        onValueChange={(v) => (activeMode = v as HttpWorkspaceMode)}
+        onValueChange={(v) => (activeMode = v as HttpWorkspaceMode | 'traffic')}
       />
     {/snippet}
     {#snippet actions()}
@@ -436,6 +449,8 @@
       />
     {:else if activeMode === 'graphql' || activeMode === 'ws' || activeMode === 'sse'}
       <HttpRealtimePanel mode={activeMode} {onLog} />
+    {:else if activeMode === 'traffic'}
+      <HttpTrafficPanel {sites} onReplay={replayTraffic} {onLog} />
     {:else}
       <HttpWebhooksPane
         {sites}

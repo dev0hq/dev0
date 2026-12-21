@@ -1,7 +1,30 @@
+import { Call as $Call } from '@wailsio/runtime';
 import * as wailsHTTP from '../../../bindings/github.com/dev0hq/dev0/internal/app/httpapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
 import { invoke } from '../../lib/invoke';
+
+export interface CapturedExchange {
+  id: string;
+  method: string;
+  url: string;
+  host: string;
+  statusCode: number;
+  durationMs: number;
+  reqHeaders: Record<string, string>;
+  reqBody: string;
+  respHeaders: Record<string, string>;
+  respBody: string;
+  capturedAt: string;
+  truncated: boolean;
+}
+
+export interface TrafficProxyStatus {
+  running: boolean;
+  listenAddr: string;
+  targetUrl: string;
+  count: number;
+}
 import type {
   AssertionRule,
   ExtractorRule,
@@ -192,4 +215,36 @@ export const httpApi = {
     ),
   deleteWebhookForwardRule: (id: string) =>
     invoke<void>('HTTPAPI', 'DeleteWebhookForwardRule', () => wailsHTTP.DeleteWebhookForwardRule(id)),
+  startTrafficProxy: (targetUrl: string) =>
+    invoke<TrafficProxyStatus>('HTTPAPI', 'StartTrafficProxy', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.StartTrafficProxy', targetUrl),
+    ),
+  stopTrafficProxy: () =>
+    invoke<void>(
+      'HTTPAPI',
+      'StopTrafficProxy',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.StopTrafficProxy'),
+      () => undefined,
+    ),
+  trafficProxyStatus: () =>
+    invoke<TrafficProxyStatus>(
+      'HTTPAPI',
+      'TrafficProxyStatus',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.TrafficProxyStatus'),
+      () => ({ running: false, listenAddr: '', targetUrl: '', count: 0 }),
+    ),
+  listCapturedTraffic: (limit = 200) =>
+    invoke<CapturedExchange[]>(
+      'HTTPAPI',
+      'ListCapturedTraffic',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ListCapturedTraffic', limit),
+      () => [],
+    ),
+  clearCapturedTraffic: () =>
+    invoke<void>(
+      'HTTPAPI',
+      'ClearCapturedTraffic',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ClearCapturedTraffic'),
+      () => undefined,
+    ),
 };
