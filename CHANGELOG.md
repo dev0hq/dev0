@@ -6,8 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [Unreleased]
-
 ## [2.5.0] - 2026-12-21
 
 Consolidates Wave A1–A3 reliability fixes, cross-platform GA foundations (`v2.1`), live workspace orchestration & Plugin Runtime v2 (`v2.2`), in-GUI MCP Hub, visual DDL designer, `~/.ssh/config` import & `.dev0.vault` (`v2.3`), local HTTP traffic inspector (`v2.4`), and `v3.0.0` deprecation notices.
