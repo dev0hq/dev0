@@ -233,7 +233,9 @@ func (m *HTTPModule) Init(deps Deps) error {
 				wh.SeedEvents(seeded)
 			}
 		}()
-		wh.SetOnEvent(func(ev httpclient.WebhookEvent) {
+	}
+	wh.SetOnEvent(func(ev httpclient.WebhookEvent) {
+		if deps.DB != nil && deps.DB.SQL() != nil {
 			if raw, err := json.Marshal(ev); err == nil {
 				_, _ = deps.DB.SQL().Exec(
 					`INSERT OR REPLACE INTO http_webhooks (id, event_json, captured_at) VALUES (?, ?, ?)`,
@@ -244,8 +246,19 @@ func (m *HTTPModule) Init(deps Deps) error {
 				)
 			}
 			m.autoForwardWebhook(wh, ev, deps)
-		})
-	}
+		}
+		summary := httpclient.WebhookEvent{
+			ID:        ev.ID,
+			Time:      ev.Time,
+			Method:    ev.Method,
+			Path:      ev.Path,
+			HMACValid: ev.HMACValid,
+		}
+		Publish(deps.Bus, "http:webhook-event", summary)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("http:webhook-event", summary)
+		}
+	})
 	m.mu.Lock()
 	m.deps = deps
 	m.webhooks = wh
@@ -271,6 +284,7 @@ func (m *HTTPModule) Close() error {
 	if wh != nil {
 		wh.Stop()
 	}
+	stopTrafficProxyForModule(m)
 	return nil
 }
 

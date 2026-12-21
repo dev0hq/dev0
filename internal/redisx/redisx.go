@@ -47,8 +47,26 @@ type KeyDetail struct {
 
 // ScanResult holds one page of SCAN results (never uses blocking KEYS *).
 type ScanResult struct {
-	Keys   []KeyInfo `json:"keys"`
-	Cursor uint64    `json:"cursor"`
+	Keys       []KeyInfo `json:"keys"`
+	Cursor     uint64    `json:"cursor"`
+	NextCursor string    `json:"nextCursor,omitempty"`
+}
+
+// TestResult summarizes a live Redis connection test (PING + topology + DBSIZE).
+type TestResult struct {
+	Mode      string `json:"mode"`
+	Version   string `json:"version"`
+	DBSize    int64  `json:"dbSize"`
+	LatencyMs int64  `json:"latencyMs"`
+	Shards    int    `json:"shards,omitempty"`
+}
+
+// KeyspaceDB summarizes key counts reported by INFO keyspace for one logical DB.
+type KeyspaceDB struct {
+	DB      int   `json:"db"`
+	Keys    int64 `json:"keys"`
+	Expires int64 `json:"expires"`
+	AvgTTL  int64 `json:"avgTtl"`
 }
 
 // Client wraps go-redis with optional SSH dialing and Safe Mode guards.

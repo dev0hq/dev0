@@ -5,12 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
-
-	"github.com/redis/go-redis/v9"
 )
 
 var safeModeBlockedCommands = map[string]bool{
@@ -212,41 +211,7 @@ func ValidateCommand(commandLine string, readOnly, safeMode bool) error {
 
 // Scan lists keys matching pattern using non-blocking cursor SCAN.
 func (c *Client) Scan(conn store.DBConnection, password, pattern string, cursor uint64, count int64) (ScanResult, error) {
-	if pattern == "" {
-		pattern = "*"
-	}
-	if count <= 0 || count > 500 {
-		count = 100
-	}
-	rc, release, err := c.acquire(conn, password)
-	if err != nil {
-		return ScanResult{}, err
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-
-	keys, next, err := rc.Scan(ctx, cursor, pattern, count).Result()
-	if err != nil {
-		return ScanResult{}, err
-	}
-	pipe := rc.Pipeline()
-	typeCmds := make([]*redis.StatusCmd, len(keys))
-	ttlCmds := make([]*redis.DurationCmd, len(keys))
-	for i, k := range keys {
-		typeCmds[i] = pipe.Type(ctx, k)
-		ttlCmds[i] = pipe.PTTL(ctx, k)
-	}
-	if len(keys) > 0 {
-		_, _ = pipe.Exec(ctx)
-	}
-	out := make([]KeyInfo, 0, len(keys))
-	for i, k := range keys {
-		typ, _ := typeCmds[i].Result()
-		ttl, _ := ttlCmds[i].Result()
-		out = append(out, KeyInfo{Key: k, Type: typ, TTLMs: ttl.Milliseconds()})
-	}
-	return ScanResult{Keys: out, Cursor: next}, nil
+	return c.ScanWithToken(conn, password, pattern, strconv.FormatUint(cursor, 10), count)
 }
 
 func truncateRedisText(s string, maxBytes int) string {

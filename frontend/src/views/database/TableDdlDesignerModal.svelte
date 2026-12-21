@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Call } from '@wailsio/runtime';
   import { UiButton, UiDialog, UiSelect, type UiSelectItem } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
   import { copyText } from '../../lib/ui';
+  import { databaseApi } from '../../modules/database/api';
 
   interface ColumnSpecDraft {
     id: number;
@@ -19,10 +19,11 @@
     engine: string;
     table: string;
     onClose: () => void;
+    onLoadSql?: (sql: string) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  let { open, engine, table, onClose, onLog }: Props = $props();
+  let { open, engine, table, onClose, onLoadSql, onLog }: Props = $props();
 
   const engineItems: UiSelectItem[] = [
     { value: 'mysql', label: 'MySQL' },
@@ -76,6 +77,7 @@
     if (open && !prevOpen) {
       selectedEngine = normalizeEngine(engine);
       tableName = table || 'new_table';
+      mode = table ? 'alter' : 'create';
       previewSql = '';
       errMsg = '';
     }
@@ -121,12 +123,7 @@
           unique: c.unique,
           default: c.default.trim(),
         }));
-        sql = (await Call.ByName(
-          'github.com/dev0hq/dev0/internal/app.DBAPI.PreviewTableCreateSQL',
-          selectedEngine,
-          tableName.trim(),
-          payload,
-        )) as string;
+        sql = await databaseApi.previewTableCreateSQL(selectedEngine, tableName.trim(), payload);
       } else {
         const indexCols = indexColsText
           .split(',')
@@ -147,12 +144,7 @@
           indexCols,
           unique: indexUnique,
         };
-        sql = (await Call.ByName(
-          'github.com/dev0hq/dev0/internal/app.DBAPI.PreviewTableAlterSQL',
-          selectedEngine,
-          tableName.trim(),
-          op,
-        )) as string;
+        sql = await databaseApi.previewTableAlterSQL(selectedEngine, tableName.trim(), op);
       }
       previewSql = sql;
     } catch (err) {
@@ -335,7 +327,12 @@
       <div class="preview-box">
         <div class="preview-head">
           <span class="muted">SQL Preview (not executed)</span>
-          <UiButton size="sm" icon="copy" onclick={() => void copyPreview()}>Copy SQL</UiButton>
+          <div class="row-gap-sm">
+            {#if onLoadSql}
+              <UiButton size="sm" icon="code" onclick={() => onLoadSql(previewSql)}>Load into SQL editor</UiButton>
+            {/if}
+            <UiButton size="sm" icon="copy" onclick={() => void copyPreview()}>Copy SQL</UiButton>
+          </div>
         </div>
         <pre class="ddl-preview mono">{previewSql}</pre>
       </div>

@@ -19,10 +19,12 @@ import {
   buildForeignKeyJumpSQL,
   emptyConnForm,
   formatBytes,
+  formatPKSummary,
   inspectCellValue,
   isSingleReadOnlyQuery,
   MAX_SQL_DROP_BYTES,
   QUERY_PAGE_SIZE,
+  serializeRowPK,
   TABLE_PAGE_SIZE,
   type BottomTab,
   type CellPreview,
@@ -30,6 +32,7 @@ import {
   type EditCellState,
   type InspectCellState,
   type PendingSQLImport,
+  type StagedRowEdit,
 } from './dbHelpers';
 
 export interface DbControllerOptions {
@@ -57,9 +60,12 @@ export class DbController {
   engines = $state.raw<string[]>(['mysql', 'postgres', 'sqlite']);
   backups = $state.raw<BackupInfo[]>([]);
   selectedId = $state(loadPref('dbConnId', ''));
+  pgSchemas = $state.raw<string[]>([]);
+  selectedSchema = $state('');
   tables = $state.raw<string[]>([]);
   tableFilter = $state('');
   sql = $state('');
+  queryTimeoutSec = $state(30);
   result = $state.raw<QueryResult | null>(null);
   errorMsg = $state('');
   loadErr = $state('');
@@ -98,6 +104,10 @@ export class DbController {
   planErr = $state('');
   streamExportOpen = $state(false);
   editCell = $state<EditCellState | null>(null);
+  stagedEdits = $state.raw<StagedRowEdit[]>([]);
+  batchPreviewSql = $state('');
+  batchApplying = $state(false);
+  pendingProdBatchConfirm = $state(false);
   inspectCell = $state<InspectCellState | null>(null);
   sqlSchema = $state.raw<Record<string, string[]>>({});
   tableFKs = $state.raw<ForeignKeyEdge[]>([]);
@@ -137,14 +147,14 @@ export class DbController {
   activeResultSet = $derived<QueryResultSet | null>(
     this.resultSets[this.activeResultSetIdx] ?? this.resultSets[0] ?? null,
   );
-  pkCol = $derived(this.tableCols.find((c) => c.primaryKey)?.name ?? '');
-  pkIdx = $derived(this.pkCol && this.activeResultSet ? this.activeResultSet.columns.indexOf(this.pkCol) : -1);
+  pkCols = $derived(this.tableCols.filter((c) => c.primaryKey).map((c) => c.name));
   canEditRows = $derived(
     Boolean(
       this.lastGridMode === 'table' &&
       this.activeTable &&
-      this.pkCol &&
-      this.pkIdx >= 0 &&
+      this.pkCols.length > 0 &&
+      this.activeResultSet &&
+      this.pkCols.every((c) => this.activeResultSet!.columns.includes(c)) &&
       this.active &&
       !this.active.readOnly,
     ),
@@ -258,6 +268,8 @@ export class DbController {
     if (!this.opts.getIsPopout()) savePref('dbConnId', id);
     this.errorMsg = '';
     this.dropNotice = '';
+    this.pgSchemas = [];
+    this.selectedSchema = '';
     this.tables = [];
     this.tableFilter = '';
     this.result = null;
@@ -273,6 +285,9 @@ export class DbController {
     this.tableFKs = [];
     this.bottomTab = 'data';
     this.editCell = null;
+    this.stagedEdits = [];
+    this.batchPreviewSql = '';
+    this.pendingProdBatchConfirm = false;
     this.inspectCell = null;
     this.insertOpen = false;
     this.historyOpen = false;
@@ -292,10 +307,15 @@ export class DbController {
     this.cancelInFlightQuery();
     this.loadingTables = true;
     const seq = ++this.tablesSeq;
+    const targetConn = this.sqlConns.find((c) => c.id === id);
     try {
-      const nextTables = await databaseApi.listDBTables(id);
+      const [nextTables, nextSchemas] = await Promise.all([
+        databaseApi.listDBTablesInSchema(id, ''),
+        targetConn?.engine === 'postgres' ? databaseApi.listDBSchemas(id).catch(() => []) : Promise.resolve([]),
+      ]);
       if (seq !== this.tablesSeq) return;
       this.tables = nextTables;
+      this.pgSchemas = nextSchemas;
       void databaseApi
         .getDBSchemaCompletion(id, '')
         .then((schema) => {
@@ -307,7 +327,25 @@ export class DbController {
     } catch (err) {
       if (seq !== this.tablesSeq) return;
       this.tables = [];
+      this.pgSchemas = [];
       this.errorMsg = String(err);
+    } finally {
+      if (seq === this.tablesSeq) this.loadingTables = false;
+    }
+  };
+
+  selectSchema = async (schema: string) => {
+    if (!this.active) return;
+    const connId = this.active.id;
+    this.selectedSchema = schema;
+    this.loadingTables = true;
+    const seq = ++this.tablesSeq;
+    try {
+      const nextTables = await databaseApi.listDBTablesInSchema(connId, schema);
+      if (seq !== this.tablesSeq || this.active?.id !== connId) return;
+      this.tables = nextTables;
+    } catch (err) {
+      if (seq === this.tablesSeq && this.active?.id === connId) this.errorMsg = String(err);
     } finally {
       if (seq === this.tablesSeq) this.loadingTables = false;
     }
@@ -480,6 +518,9 @@ export class DbController {
     this.activeTable = tbl;
     this.bottomTab = 'data';
     this.editCell = null;
+    this.stagedEdits = [];
+    this.batchPreviewSql = '';
+    this.pendingProdBatchConfirm = false;
     this.inspectCell = null;
     this.insertOpen = false;
     this.errorMsg = '';
@@ -526,22 +567,111 @@ export class DbController {
     void this.runQuery(0, q);
   };
 
-  openCellEditor = (pkVal: unknown, col: string, cell: unknown) => {
-    this.editCell = { pkCol: this.pkCol, pkVal, col, val: cell === null ? '' : String(cell), isNull: cell === null };
+  openCellEditor = (pkValues: Record<string, unknown>, col: string, cell: unknown) => {
+    this.editCell = {
+      pkValues,
+      pkSummary: formatPKSummary(pkValues),
+      rowKey: serializeRowPK(pkValues),
+      col,
+      val: cell === null ? '' : String(cell),
+      isNull: cell === null,
+    };
   };
 
-  saveCellEdit = async () => {
+  stageCellEdit = () => {
+    if (!this.editCell) return;
+    const ed = this.editCell;
+    const newVal: unknown = ed.isNull ? null : ed.val;
+    const id = `upd:${ed.rowKey}:${ed.col}`;
+    const entry: StagedRowEdit = {
+      id,
+      op: 'update',
+      rowKey: ed.rowKey,
+      key: ed.pkValues,
+      keySummary: ed.pkSummary,
+      targetCol: ed.col,
+      newVal,
+    };
+    this.stagedEdits = [...this.stagedEdits.filter((item) => item.id !== id), entry];
+    this.batchPreviewSql = '';
+    this.editCell = null;
+  };
+
+  saveCellEditNow = async () => {
     if (!this.active || !this.activeTable || !this.editCell) return;
+    if (this.active.env === 'production') {
+      this.stageCellEdit();
+      this.pendingProdBatchConfirm = true;
+      return;
+    }
     const connId = this.active.id;
     const table = this.activeTable;
-    const newVal: unknown = this.editCell.isNull ? null : this.editCell.val;
+    const ed = this.editCell;
+    const newVal: unknown = ed.isNull ? null : ed.val;
     try {
-      await databaseApi.updateDBRow(connId, table, this.editCell.pkCol, this.editCell.pkVal, this.editCell.col, newVal);
-      this.opts.onLog('db', 'ok', `Updated ${table}.${this.editCell.col}`);
+      await databaseApi.updateDBRowByKey(connId, table, ed.pkValues, ed.col, newVal);
+      this.opts.onLog('db', 'ok', `Updated ${table}.${ed.col} (${ed.pkSummary})`);
       this.editCell = null;
       await this.refreshGridAfterWrite(connId, table);
     } catch (err) {
       this.errorMsg = String(err);
+    }
+  };
+
+  previewBatchEdits = async () => {
+    if (!this.active || !this.activeTable || this.stagedEdits.length === 0) return;
+    try {
+      const payload = this.stagedEdits.map((e) => ({
+        op: e.op,
+        key: e.key,
+        targetCol: e.targetCol,
+        newVal: e.newVal,
+      }));
+      this.batchPreviewSql = await databaseApi.previewDBBatchEditsSQL(this.active.id, this.activeTable, payload);
+    } catch (err) {
+      this.errorMsg = String(err);
+    }
+  };
+
+  discardBatchEdits = () => {
+    this.stagedEdits = [];
+    this.batchPreviewSql = '';
+    this.pendingProdBatchConfirm = false;
+  };
+
+  requestApplyBatchEdits = () => {
+    if (!this.active || !this.activeTable || this.stagedEdits.length === 0 || this.batchApplying) return;
+    if (this.active.env === 'production') {
+      this.pendingProdBatchConfirm = true;
+      return;
+    }
+    void this.applyBatchEdits(false);
+  };
+
+  applyBatchEdits = async (confirmProd: boolean) => {
+    this.pendingProdBatchConfirm = false;
+    if (!this.active || !this.activeTable || this.stagedEdits.length === 0 || this.batchApplying) return;
+    const connId = this.active.id;
+    const table = this.activeTable;
+    const count = this.stagedEdits.length;
+    const payload = this.stagedEdits.map((e) => ({
+      op: e.op,
+      key: e.key,
+      targetCol: e.targetCol,
+      newVal: e.newVal,
+    }));
+    this.batchApplying = true;
+    this.errorMsg = '';
+    try {
+      await databaseApi.applyDBBatchEditsConfirmed(connId, table, payload, confirmProd);
+      this.stagedEdits = [];
+      this.batchPreviewSql = '';
+      this.opts.onLog('db', 'ok', `Applied ${count} staged change${count === 1 ? '' : 's'} to ${table}`);
+      await this.refreshGridAfterWrite(connId, table);
+    } catch (err) {
+      this.errorMsg = String(err);
+    } finally {
+      this.batchApplying = false;
     }
   };
 
@@ -558,14 +688,14 @@ export class DbController {
     void this.safeCopy(JSON.stringify(obj, null, 2), 'Row copied as JSON');
   };
 
-  requestDeleteRow = (pkVal: unknown) => {
-    if (!this.active || !this.activeTable || !this.pkCol) return;
+  requestDeleteRow = (pkValues: Record<string, unknown>) => {
+    if (!this.active || !this.activeTable || Object.keys(pkValues).length === 0) return;
     this.deleteRowTarget = {
       connId: this.active.id,
       connLabel: this.active.label,
       table: this.activeTable,
-      pkCol: this.pkCol,
-      pkVal,
+      pkValues,
+      pkSummary: formatPKSummary(pkValues),
     };
   };
 
@@ -574,8 +704,8 @@ export class DbController {
     this.deleteRowTarget = null;
     if (!tgt) return;
     try {
-      await databaseApi.deleteDBRow(tgt.connId, tgt.table, tgt.pkCol, tgt.pkVal);
-      this.opts.onLog('db', 'ok', `Deleted row ${tgt.pkCol}=${String(tgt.pkVal)}`);
+      await databaseApi.deleteDBRowByKey(tgt.connId, tgt.table, tgt.pkValues);
+      this.opts.onLog('db', 'ok', `Deleted row (${tgt.pkSummary}) from ${tgt.table}`);
       if (this.active?.id === tgt.connId) await this.refreshGridAfterWrite(tgt.connId, tgt.table);
     } catch (err) {
       this.errorMsg = String(err);
@@ -600,14 +730,24 @@ export class DbController {
     this.lastGridQuery = sqlText;
     this.lastGridTable = '';
     try {
-      const next = await databaseApi.runDBQuery(qid, connId, sqlText, QUERY_PAGE_SIZE, offset);
+      const next = await databaseApi.runDBQueryWithTimeout(
+        qid,
+        connId,
+        sqlText,
+        QUERY_PAGE_SIZE,
+        offset,
+        this.queryTimeoutSec,
+      );
       if (seq !== this.querySeq) return;
       this.result = next;
       this.activeResultSetIdx = 0;
       if (this.historyOpen) void this.loadHistory();
       if (!isSingleReadOnlyQuery(sqlText) && /\b(CREATE|ALTER|DROP|RENAME)\b/i.test(sqlText)) {
         const schemaSeq = this.tablesSeq;
-        void Promise.all([databaseApi.listDBTables(connId), databaseApi.getDBSchemaCompletion(connId, '')])
+        void Promise.all([
+          databaseApi.listDBTablesInSchema(connId, this.selectedSchema),
+          databaseApi.getDBSchemaCompletion(connId, ''),
+        ])
           .then(([nextTables, nextSchema]) => {
             if (schemaSeq === this.tablesSeq && this.active?.id === connId) {
               this.tables = nextTables;

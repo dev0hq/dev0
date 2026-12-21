@@ -15,6 +15,15 @@ func (m *HTTPModule) trafficProxy() *httpclient.TrafficProxy {
 		return v.(*httpclient.TrafficProxy)
 	}
 	tp := httpclient.NewTrafficProxy(store.Redact)
+	tp.SetOnRecord(func(ex httpclient.CapturedExchange) {
+		m.mu.RLock()
+		deps := m.deps
+		m.mu.RUnlock()
+		Publish(deps.Bus, "http:traffic-captured", ex)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("http:traffic-captured", ex)
+		}
+	})
 	actual, _ := trafficProxies.LoadOrStore(m, tp)
 	return actual.(*httpclient.TrafficProxy)
 }

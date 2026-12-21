@@ -45,6 +45,24 @@ func quoteIdent(engine, ident string) (string, error) {
 	return `"` + ident + `"`, nil
 }
 
+func quoteTableIdent(engine, table string) (string, error) {
+	trimmed := strings.TrimSpace(table)
+	if strings.EqualFold(engine, "postgres") {
+		if schema, name, ok := strings.Cut(trimmed, "."); ok {
+			qs, err := quoteIdent(engine, schema)
+			if err != nil {
+				return "", err
+			}
+			qn, err := quoteIdent(engine, name)
+			if err != nil {
+				return "", err
+			}
+			return qs + "." + qn, nil
+		}
+	}
+	return quoteIdent(engine, trimmed)
+}
+
 func placeholder(engine string, idx int) string {
 	if strings.EqualFold(engine, "postgres") {
 		return fmt.Sprintf("$%d", idx)
@@ -163,8 +181,8 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			}
 		}
 	case "postgres":
-		rows, err := handle.QueryContext(ctx, `
-			SELECT tc.table_name, kcu.column_name, ccu.table_name, ccu.column_name
+		q := fmt.Sprintf(`
+			SELECT tc.table_schema, tc.table_name, kcu.column_name, ccu.table_schema, ccu.table_name, ccu.column_name
 			FROM information_schema.table_constraints tc
 			JOIN information_schema.key_column_usage kcu
 			  ON tc.constraint_name = kcu.constraint_name
@@ -174,12 +192,16 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 			  ON ccu.constraint_name = tc.constraint_name
 			 AND tc.constraint_schema = ccu.constraint_schema
 			WHERE tc.constraint_type = 'FOREIGN KEY'
-			  AND tc.table_schema = current_schema()`)
+			  AND tc.table_schema %s`, fmt.Sprintf(pgUserSchemaFilter, "tc.table_schema", "tc.table_schema"))
+		rows, err := handle.QueryContext(ctx, q)
 		if err == nil {
 			defer func() { _ = rows.Close() }()
 			for rows.Next() {
+				var fromSchema, fromTbl, toSchema, toTbl string
 				var e ForeignKeyEdge
-				if err := rows.Scan(&e.FromTable, &e.FromColumn, &e.ToTable, &e.ToColumn); err == nil {
+				if err := rows.Scan(&fromSchema, &fromTbl, &e.FromColumn, &toSchema, &toTbl, &e.ToColumn); err == nil {
+					e.FromTable = formatPGQualifiedTable(fromSchema, fromTbl)
+					e.ToTable = formatPGQualifiedTable(toSchema, toTbl)
 					edges = append(edges, e)
 				}
 			}
@@ -196,7 +218,7 @@ func (m *Manager) UpdateRow(conn store.DBConnection, password, table, pkCol stri
 	if conn.ReadOnly {
 		return fmt.Errorf("connection %q is read-only", conn.Label)
 	}
-	qTbl, err := quoteIdent(conn.Engine, table)
+	qTbl, err := quoteTableIdent(conn.Engine, table)
 	if err != nil {
 		return err
 	}
@@ -217,7 +239,7 @@ func (m *Manager) DeleteRow(conn store.DBConnection, password, table, pkCol stri
 	if conn.ReadOnly {
 		return fmt.Errorf("connection %q is read-only", conn.Label)
 	}
-	qTbl, err := quoteIdent(conn.Engine, table)
+	qTbl, err := quoteTableIdent(conn.Engine, table)
 	if err != nil {
 		return err
 	}
@@ -282,7 +304,7 @@ func (m *Manager) InsertRow(conn store.DBConnection, password, table string, val
 	if len(values) == 0 {
 		return fmt.Errorf("no columns supplied")
 	}
-	qTbl, err := quoteIdent(conn.Engine, table)
+	qTbl, err := quoteTableIdent(conn.Engine, table)
 	if err != nil {
 		return err
 	}
@@ -410,7 +432,7 @@ func (m *Manager) ApplyBatchEdits(conn store.DBConnection, password, table strin
 	if len(edits) == 0 {
 		return nil
 	}
-	qTbl, err := quoteIdent(conn.Engine, table)
+	qTbl, err := quoteTableIdent(conn.Engine, table)
 	if err != nil {
 		return err
 	}
@@ -517,7 +539,7 @@ func (m *Manager) ApplyBatchEdits(conn store.DBConnection, password, table strin
 
 // GetTableDetails returns CREATE DDL, indexes, triggers, and row count for one table.
 func (m *Manager) GetTableDetails(conn store.DBConnection, password, table string) (TableDetails, error) {
-	qTbl, err := quoteIdent(conn.Engine, table)
+	qTbl, err := quoteTableIdent(conn.Engine, table)
 	if err != nil {
 		return TableDetails{}, err
 	}
@@ -599,7 +621,8 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 			_ = rows.Err()
 		}
 	case "postgres":
-		if rows, err := handle.QueryContext(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 ORDER BY indexname`, table); err == nil {
+		schemaName, tblName := splitPGTable(table)
+		if rows, err := handle.QueryContext(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = $2 ORDER BY indexname`, schemaName, tblName); err == nil {
 			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var def string
@@ -609,7 +632,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 			}
 			_ = rows.Err()
 		}
-		if rows, err := handle.QueryContext(ctx, `SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = current_schema() AND event_object_table = $1 ORDER BY trigger_name`, table); err == nil {
+		if rows, err := handle.QueryContext(ctx, `SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = $1 AND event_object_table = $2 ORDER BY trigger_name`, schemaName, tblName); err == nil {
 			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var name string
@@ -621,4 +644,103 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 		}
 	}
 	return out, nil
+}
+
+func formatSQLLiteralPreview(v any) string {
+	if v == nil {
+		return "NULL"
+	}
+	switch val := v.(type) {
+	case bool:
+		if val {
+			return "TRUE"
+		}
+		return "FALSE"
+	case int, int32, int64, uint, uint32, uint64, float32, float64:
+		return fmt.Sprint(val)
+	default:
+		s := strings.ReplaceAll(fmt.Sprint(val), "'", "''")
+		return "'" + s + "'"
+	}
+}
+
+// PreviewBatchEditsSQL builds a human-readable, transaction-wrapped SQL preview for staged row edits without executing them.
+func PreviewBatchEditsSQL(engine, table string, edits []RowEdit) (string, error) {
+	if len(edits) == 0 {
+		return "-- No staged edits.", nil
+	}
+	qTbl, err := quoteTableIdent(engine, table)
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	sb.WriteString("BEGIN;\n")
+	for _, e := range edits {
+		switch strings.ToLower(strings.TrimSpace(e.Op)) {
+		case "update":
+			qCol, err := quoteIdent(engine, e.TargetCol)
+			if err != nil {
+				return "", err
+			}
+			where, err := formatPKWherePreview(engine, e.Key)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&sb, "UPDATE %s SET %s = %s WHERE %s;\n", qTbl, qCol, formatSQLLiteralPreview(e.NewVal), where)
+		case "delete":
+			where, err := formatPKWherePreview(engine, e.Key)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&sb, "DELETE FROM %s WHERE %s;\n", qTbl, where)
+		case "insert":
+			if len(e.Values) == 0 {
+				return "", fmt.Errorf("insert edit requires values")
+			}
+			keys := make([]string, 0, len(e.Values))
+			for k := range e.Values {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			qCols := make([]string, 0, len(keys))
+			vals := make([]string, 0, len(keys))
+			for _, k := range keys {
+				qk, err := quoteIdent(engine, k)
+				if err != nil {
+					return "", err
+				}
+				qCols = append(qCols, qk)
+				vals = append(vals, formatSQLLiteralPreview(e.Values[k]))
+			}
+			fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES (%s);\n", qTbl, strings.Join(qCols, ", "), strings.Join(vals, ", "))
+		default:
+			return "", fmt.Errorf("unsupported batch edit op %q", e.Op)
+		}
+	}
+	sb.WriteString("COMMIT;")
+	return sb.String(), nil
+}
+
+func formatPKWherePreview(engine string, pkValues map[string]any) (string, error) {
+	if len(pkValues) == 0 {
+		return "", fmt.Errorf("primary key values required")
+	}
+	keys := make([]string, 0, len(pkValues))
+	for k := range pkValues {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		qk := "rowid"
+		if !strings.EqualFold(k, "rowid") {
+			var err error
+			qk, err = quoteIdent(engine, k)
+			if err != nil {
+				return "", err
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s = %s", qk, formatSQLLiteralPreview(pkValues[k])))
+	}
+	return strings.Join(parts, " AND "), nil
 }

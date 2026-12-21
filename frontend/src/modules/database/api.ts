@@ -26,6 +26,24 @@ import type {
   TableDetails,
 } from '../../lib/types';
 
+export interface ColumnSpecInput {
+  name: string;
+  type: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  default?: string;
+  unique?: boolean;
+}
+
+export interface TableAlterOpInput {
+  kind: string;
+  column: ColumnSpecInput;
+  columnName?: string;
+  indexName?: string;
+  indexCols?: string[];
+  unique?: boolean;
+}
+
 export type { ExportProgress, ExportResult, PlanNode, QueryPlan, QueryResultSet };
 
 export const databaseApi = {
@@ -42,11 +60,25 @@ export const databaseApi = {
     ),
   deleteDBConnection: (id: string) => invoke<void>('DBAPI', 'DeleteDBConnection', () => wailsDB.DeleteDBConnection(id)),
   testDBConnection: (id: string) => invoke<void>('DBAPI', 'TestDBConnection', () => wailsDB.TestDBConnection(id)),
+  listDBSchemas: (id: string) =>
+    invoke<string[]>(
+      'DBAPI',
+      'ListDBSchemas',
+      () => wailsDB.ListDBSchemas(id),
+      () => [],
+    ),
   listDBTables: (id: string) =>
     invoke<string[]>(
       'DBAPI',
       'ListDBTables',
       () => wailsDB.ListDBTables(id),
+      () => [],
+    ),
+  listDBTablesInSchema: (id: string, schema: string) =>
+    invoke<string[]>(
+      'DBAPI',
+      'ListDBTablesInSchema',
+      () => wailsDB.ListDBTablesInSchema(id, schema),
       () => [],
     ),
   listQueryHistory: (connId: string) =>
@@ -67,6 +99,17 @@ export const databaseApi = {
     invoke<QueryResult>('DBAPI', 'PreviewDBTable', () => wailsDB.PreviewDBTable(connId, table, limit, offset)),
   runDBQuery: (queryId: string, connId: string, sql: string, limit: number, offset: number) =>
     invoke<QueryResult>('DBAPI', 'RunDBQuery', () => wailsDB.RunDBQuery(queryId, connId, sql, limit, offset)),
+  runDBQueryWithTimeout: (
+    queryId: string,
+    connId: string,
+    sql: string,
+    limit: number,
+    offset: number,
+    timeoutSec: number,
+  ) =>
+    invoke<QueryResult>('DBAPI', 'RunDBQueryWithTimeout', () =>
+      wailsDB.RunDBQueryWithTimeout(queryId, connId, sql, limit, offset, timeoutSec),
+    ),
   cancelDBQuery: (queryId: string) =>
     invoke<void>(
       'DBAPI',
@@ -158,6 +201,14 @@ export const databaseApi = {
     invoke<void>('DBAPI', 'ApplyDBBatchEdits', () =>
       wailsDB.ApplyDBBatchEdits(connId, table, edits as unknown as wdb.RowEdit[]),
     ),
+  applyDBBatchEditsConfirmed: (connId: string, table: string, edits: RowEdit[], confirmProd: boolean) =>
+    invoke<void>('DBAPI', 'ApplyDBBatchEditsConfirmed', () =>
+      wailsDB.ApplyDBBatchEditsConfirmed(connId, table, edits as unknown as wdb.RowEdit[], confirmProd),
+    ),
+  previewDBBatchEditsSQL: (connId: string, table: string, edits: RowEdit[]) =>
+    invoke<string>('DBAPI', 'PreviewDBBatchEditsSQL', () =>
+      wailsDB.PreviewDBBatchEditsSQL(connId, table, edits as unknown as wdb.RowEdit[]),
+    ),
   deleteDBBackup: (backupPath: string) =>
     invoke<void>('DBAPI', 'DeleteDBBackup', () => wailsDB.DeleteDBBackup(backupPath)),
   restoreSQLDump: (connId: string, backupPath: string) =>
@@ -202,4 +253,16 @@ export const databaseApi = {
   deleteSavedQuery: (id: string) => invoke<void>('DBAPI', 'DeleteSavedQuery', () => wailsDB.DeleteSavedQuery(id)),
   getDBTableDDL: (connId: string, table: string) =>
     invoke<TableDDL>('DBAPI', 'GetDBTableDDL', () => wailsDB.GetDBTableDDL(connId, table)),
+  previewTableCreateSQL: (engine: string, table: string, cols: ColumnSpecInput[]) =>
+    invoke<string>('DBAPI', 'PreviewTableCreateSQL', () =>
+      wailsDB.PreviewTableCreateSQL(engine, table, cols as unknown as wdb.ColumnSpec[]),
+    ),
+  previewTableAlterSQL: (engine: string, table: string, op: TableAlterOpInput) =>
+    invoke<string>('DBAPI', 'PreviewTableAlterSQL', () =>
+      wailsDB.PreviewTableAlterSQL(engine, table, op as unknown as wdb.TableAlterOp),
+    ),
+  exportSchemaDiffSQL: (engine: string, diff: SchemaDiff) =>
+    invoke<string>('DBAPI', 'ExportSchemaDiffSQL', () =>
+      wailsDB.ExportSchemaDiffSQL(engine, diff as unknown as wdb.SchemaDiff),
+    ),
 };

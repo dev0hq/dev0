@@ -28,8 +28,55 @@ func (m *Manager) CancelQuery(queryID string) {
 	}
 }
 
+const (
+	defaultQueryTimeoutSec = 30
+	minQueryTimeoutSec     = 1
+	maxQueryTimeoutSec     = 300
+)
+
+// NormalizeQueryTimeout clamps a requested timeout in seconds to [1s, 300s], defaulting to 30s when <= 0.
+func NormalizeQueryTimeout(timeoutSec int) time.Duration {
+	if timeoutSec <= 0 {
+		return defaultQueryTimeoutSec * time.Second
+	}
+	if timeoutSec < minQueryTimeoutSec {
+		return minQueryTimeoutSec * time.Second
+	}
+	if timeoutSec > maxQueryTimeoutSec {
+		return maxQueryTimeoutSec * time.Second
+	}
+	return time.Duration(timeoutSec) * time.Second
+}
+
+// returnsResultRows reports whether sqlText should be executed via QueryContext (returning row sets)
+// rather than ExecContext. It handles SELECT/WITH/SHOW/PRAGMA/EXPLAIN/VALUES/TABLE/DESCRIBE/DESC
+// and any statement containing a top-level RETURNING clause (ignoring comments and string literals).
+func returnsResultRows(sqlText string) bool {
+	stmts, _ := scanAndSplitSQL(sqlText)
+	if len(stmts) == 0 || len(stmts[0].tokens) == 0 {
+		return false
+	}
+	switch stmts[0].tokens[0].upper {
+	case "SELECT", "WITH", "SHOW", "PRAGMA", "EXPLAIN", "VALUES", "TABLE", "DESCRIBE", "DESC":
+		return true
+	}
+	for _, stmt := range stmts {
+		for _, tok := range stmt.tokens {
+			if tok.depth == 0 && tok.upper == "RETURNING" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // RunQuery validates safe-mode rules, applies pagination to SELECTs, and executes with cancellation support.
 func (m *Manager) RunQuery(queryID string, conn store.DBConnection, password, sqlText string, safeMode bool, limit, offset int) (QueryResult, error) {
+	return m.RunQueryWithTimeout(queryID, conn, password, sqlText, safeMode, limit, offset, defaultQueryTimeoutSec)
+}
+
+// RunQueryWithTimeout validates safe-mode rules, applies pagination to SELECTs, and executes with a configurable timeout (1s-300s, default 30s).
+func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, password, sqlText string, safeMode bool, limit, offset, timeoutSec int) (QueryResult, error) {
 	if err := ValidateQuery(sqlText, conn.ReadOnly, safeMode); err != nil {
 		return QueryResult{}, err
 	}
@@ -40,7 +87,7 @@ func (m *Manager) RunQuery(queryID string, conn store.DBConnection, password, sq
 	}
 	defer release()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), NormalizeQueryTimeout(timeoutSec))
 	if queryID != "" {
 		m.mu.Lock()
 		prev, hadPrev := m.cancels[queryID]
@@ -64,8 +111,7 @@ func (m *Manager) RunQuery(queryID string, conn store.DBConnection, password, sq
 	}
 
 	start := time.Now()
-	verb := firstSQLVerb(execSQL)
-	if verb == "SELECT" || verb == "WITH" || verb == "SHOW" || verb == "PRAGMA" || verb == "EXPLAIN" {
+	if returnsResultRows(execSQL) {
 		res, err := queryAllResultSets(ctx, handle, execSQL)
 		if err != nil {
 			return QueryResult{}, err

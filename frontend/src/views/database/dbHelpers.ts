@@ -20,11 +20,22 @@ export interface CellPreview {
 }
 
 export interface EditCellState {
-  pkCol: string;
-  pkVal: unknown;
+  pkValues: Record<string, unknown>;
+  pkSummary: string;
+  rowKey: string;
   col: string;
   val: string;
   isNull: boolean;
+}
+
+export interface StagedRowEdit {
+  id: string;
+  op: 'update' | 'delete';
+  rowKey: string;
+  key: Record<string, unknown>;
+  keySummary: string;
+  targetCol?: string;
+  newVal?: unknown;
 }
 
 export interface InspectCellState {
@@ -39,8 +50,32 @@ export interface DeleteRowTarget {
   connId: string;
   connLabel: string;
   table: string;
-  pkCol: string;
-  pkVal: unknown;
+  pkValues: Record<string, unknown>;
+  pkSummary: string;
+}
+
+export function buildRowPKValues(pkCols: string[], columns: string[], row: unknown[]): Record<string, unknown> | null {
+  if (pkCols.length === 0) return null;
+  const out: Record<string, unknown> = {};
+  for (const col of pkCols) {
+    const idx = columns.indexOf(col);
+    if (idx < 0 || idx >= row.length) return null;
+    out[col] = row[idx];
+  }
+  return out;
+}
+
+export function formatPKSummary(pkValues: Record<string, unknown>): string {
+  return Object.keys(pkValues)
+    .sort()
+    .map((k) => `${k}=${String(pkValues[k])}`)
+    .join(', ');
+}
+
+export function serializeRowPK(pkValues: Record<string, unknown>): string {
+  const ordered: Record<string, unknown> = {};
+  for (const k of Object.keys(pkValues).sort()) ordered[k] = pkValues[k];
+  return JSON.stringify(ordered);
 }
 
 export function emptyConnForm(): DBConnection {

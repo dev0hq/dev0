@@ -7,12 +7,20 @@
     activeTable: string;
     inspectCell: InspectCellState | null;
     editCell: EditCellState | null;
+    stagedCount?: number;
+    batchPreviewSql?: string;
+    batchApplying?: boolean;
     exported: string;
     exportedFormat: 'csv' | 'json';
     onCopyText: (text: string, okMsg: string) => void;
     onCloseInspector: () => void;
-    onSaveEdit: () => void;
+    onStageEdit: () => void;
+    onSaveEditNow: () => void;
     onCancelEdit: () => void;
+    onPreviewBatchSql?: () => void;
+    onCloseBatchPreview?: () => void;
+    onDiscardBatch?: () => void;
+    onApplyBatch?: () => void;
     onSaveExportFile: () => void;
     onCopyExport: () => void;
     onCloseExport: () => void;
@@ -22,12 +30,20 @@
     activeTable,
     inspectCell,
     editCell = $bindable(),
+    stagedCount = 0,
+    batchPreviewSql = '',
+    batchApplying = false,
     exported,
     exportedFormat,
     onCopyText,
     onCloseInspector,
-    onSaveEdit,
+    onStageEdit,
+    onSaveEditNow,
     onCancelEdit,
+    onPreviewBatchSql,
+    onCloseBatchPreview,
+    onDiscardBatch,
+    onApplyBatch,
     onSaveExportFile,
     onCopyExport,
     onCloseExport,
@@ -80,7 +96,7 @@
   <div class="editor-bar" role="region" aria-label={`Edit ${activeTable}.${editCell.col}`}>
     <div class="editor-head">
       <span class="mono muted">
-        {activeTable}.{editCell.col} ({editCell.pkCol}={String(editCell.pkVal)})
+        {activeTable}.{editCell.col} ({editCell.pkSummary})
       </span>
       <label class="chk">
         <input type="checkbox" bind:checked={editCell.isNull} />
@@ -98,7 +114,7 @@
           onkeydown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault();
-              onSaveEdit();
+              onStageEdit();
             }
             if (e.key === 'Escape') onCancelEdit();
           }}></textarea>
@@ -110,15 +126,58 @@
           disabled={editCell.isNull}
           bind:value={editCell.val}
           onkeydown={(e) => {
-            if (e.key === 'Enter') onSaveEdit();
+            if (e.key === 'Enter') onStageEdit();
             if (e.key === 'Escape') onCancelEdit();
           }}
         />
       {/if}
-      <UiButton variant="primary" size="sm" onclick={onSaveEdit}>Save</UiButton>
-      <UiButton size="sm" onclick={onCancelEdit}>Cancel</UiButton>
+      <UiButton variant="primary" size="sm" onclick={onStageEdit}>Stage</UiButton>
+      <UiButton size="sm" onclick={onSaveEditNow}>Save now</UiButton>
+      <UiButton size="sm" variant="ghost" onclick={onCancelEdit}>Cancel</UiButton>
     </div>
   </div>
+{/if}
+
+{#if stagedCount > 0}
+  <div class="batch-bar" role="region" aria-label="Staged batch edits">
+    <span class="mono batch-count">
+      {stagedCount} pending change{stagedCount === 1 ? '' : 's'} on {activeTable}
+    </span>
+    <div class="row-gap-sm">
+      {#if onPreviewBatchSql}
+        <UiButton size="sm" variant="ghost" icon="code" disabled={batchApplying} onclick={onPreviewBatchSql}>
+          Preview SQL
+        </UiButton>
+      {/if}
+      {#if onDiscardBatch}
+        <UiButton size="sm" variant="ghost" disabled={batchApplying} onclick={onDiscardBatch}>Discard</UiButton>
+      {/if}
+      {#if onApplyBatch}
+        <UiButton size="sm" variant="primary" loading={batchApplying} disabled={batchApplying} onclick={onApplyBatch}>
+          {batchApplying ? 'Applying…' : 'Apply'}
+        </UiButton>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+{#if batchPreviewSql}
+  <div class="export-bar">
+    <span class="mono muted flex-1">Batch SQL preview (not executed)</span>
+    <UiButton size="sm" icon="copy" onclick={() => onCopyText(batchPreviewSql, 'Copied batch SQL preview')}>
+      Copy
+    </UiButton>
+    {#if onCloseBatchPreview}
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="close"
+        ariaLabel="Hide batch SQL preview"
+        onclick={onCloseBatchPreview}
+      />
+    {/if}
+  </div>
+  <pre class="inspector-body batch-sql-preview">{batchPreviewSql}</pre>
 {/if}
 
 {#if exported}
@@ -185,6 +244,25 @@
   .editor-ta {
     min-height: 70px;
     resize: vertical;
+  }
+  .batch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 14px;
+    background: var(--surface);
+    border-top: 1px solid var(--accent-border);
+    flex: none;
+  }
+  .batch-count {
+    font-size: 0.8571rem;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .batch-sql-preview {
+    border-top: 1px solid var(--border);
+    border-radius: 0;
   }
   .export-bar {
     display: flex;

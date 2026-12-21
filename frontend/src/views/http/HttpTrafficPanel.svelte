@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import {
     UiButton,
     UiCodeEditor,
@@ -12,6 +13,7 @@
   } from '../../components/ui';
   import HttpHeadersList from './HttpHeadersList.svelte';
   import { httpApi, type CapturedExchange } from '../../modules/http/api';
+  import { isDesktop } from '../../lib/invoke';
   import type { Site } from '../../lib/types';
   import {
     detectBodyLang,
@@ -44,7 +46,7 @@
   let detailSub = $state<'body' | 'headers'>('body');
 
   let refreshSeq = 0;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let offTrafficCaptured: (() => void) | null = null;
 
   const selected = $derived(exchanges.find((ex) => ex.id === selectedId) ?? null);
   const reqHeadersList = $derived(headerEntries(selected?.reqHeaders));
@@ -73,27 +75,27 @@
     }
   });
 
-  $effect(() => {
-    if (running) {
-      startPolling();
-      return () => stopPolling();
+  function handleTrafficPushed(payload: unknown) {
+    const ex = payload as Partial<CapturedExchange> | null;
+    if (ex && typeof ex.id === 'string' && ex.id) {
+      const next: CapturedExchange = {
+        id: ex.id,
+        method: ex.method ?? 'GET',
+        url: ex.url ?? '',
+        host: ex.host ?? '',
+        statusCode: ex.statusCode ?? 0,
+        durationMs: ex.durationMs ?? 0,
+        reqHeaders: ex.reqHeaders ?? {},
+        reqBody: ex.reqBody ?? '',
+        respHeaders: ex.respHeaders ?? {},
+        respBody: ex.respBody ?? '',
+        capturedAt: ex.capturedAt ?? new Date().toISOString(),
+        truncated: Boolean(ex.truncated),
+      };
+      exchanges = [next, ...exchanges.filter((item) => item.id !== next.id)].slice(0, 200);
+      return;
     }
-    stopPolling();
-  });
-
-  function startPolling() {
-    if (pollTimer !== null) return;
-    pollTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (running && !busy) void refresh(true);
-    }, 2000);
-  }
-
-  function stopPolling() {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    if (running && !busy) void refresh(true);
   }
 
   function shortPath(raw: string): string {
@@ -178,15 +180,21 @@
 
   onMount(() => {
     void refresh();
+    if (isDesktop('HTTPAPI')) {
+      offTrafficCaptured = Events.On('http:traffic-captured', (event) => {
+        handleTrafficPushed(event.data);
+      });
+    }
   });
 
   onDestroy(() => {
-    stopPolling();
+    offTrafficCaptured?.();
+    offTrafficCaptured = null;
   });
 </script>
 
 <div class="traffic-controls">
-  <UiStatusDot tone={running ? 'ok' : 'off'} title={running ? 'Proxy running' : 'Proxy stopped'} pulse={running} />
+  <UiStatusDot tone={running ? 'ok' : 'off'} title={running ? 'Proxy running' : 'Proxy stopped'} />
   <input
     class="ui-input mono flex-1"
     type="text"

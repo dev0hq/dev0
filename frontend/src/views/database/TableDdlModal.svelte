@@ -10,10 +10,11 @@
     connId: string;
     table: string;
     onClose: () => void;
+    onLoadSql?: (sql: string) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  let { open, connId, table, onClose, onLog }: Props = $props();
+  let { open, connId, table, onClose, onLoadSql, onLog }: Props = $props();
 
   let ddl = $state.raw<TableDDL | null>(null);
   let loading = $state(false);
@@ -120,6 +121,13 @@
   engine={ddl?.engine ?? 'sqlite'}
   table={ddl?.table ?? table}
   onClose={() => (designerOpen = false)}
+  onLoadSql={onLoadSql
+    ? (sql) => {
+        designerOpen = false;
+        onClose();
+        onLoadSql(sql);
+      }
+    : undefined}
   {onLog}
 />
 

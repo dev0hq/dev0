@@ -25,6 +25,14 @@ export function ApplyDBBatchEdits(connID: string, table: string, edits: db$0.Row
     return $Call.ByID(3030463333, connID, table, edits);
 }
 
+/**
+ * ApplyDBBatchEditsConfirmed applies staged row edits atomically inside a transaction,
+ * enforcing read-only locks and explicit confirmation on production connections.
+ */
+export function ApplyDBBatchEditsConfirmed(connID: string, table: string, edits: db$0.RowEdit[], confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(4137299086, connID, table, edits, confirmProd);
+}
+
 export function CancelDBQuery(queryID: string): $CancellablePromise<void> {
     return $Call.ByID(3943554246, queryID);
 }
@@ -111,6 +119,13 @@ export function ExportQueryToFile(connID: string, query: string, format: string,
     });
 }
 
+/**
+ * ExportSchemaDiffSQL formats a SchemaDiff into a previewable, comment-sanitized SQL migration script.
+ */
+export function ExportSchemaDiffSQL(engine: string, diff: db$0.SchemaDiff): $CancellablePromise<string> {
+    return $Call.ByID(636955220, engine, diff);
+}
+
 export function GetDBERDiagram(connID: string): $CancellablePromise<db$0.ERDiagram> {
     return $Call.ByID(2045417968, connID).then(($result: any) => {
         return $$createType6($result);
@@ -187,8 +202,26 @@ export function ListDBConnections(): $CancellablePromise<store$0.DBConnection[]>
     });
 }
 
+/**
+ * ListDBSchemas returns non-system schema names for Postgres connections (empty slice for SQLite/MySQL).
+ */
+export function ListDBSchemas(connID: string): $CancellablePromise<string[]> {
+    return $Call.ByID(3601437380, connID).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
 export function ListDBTables(id: string): $CancellablePromise<string[]> {
     return $Call.ByID(1989036081, id).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+/**
+ * ListDBTablesInSchema returns table names for connID, optionally filtered to a single Postgres schema.
+ */
+export function ListDBTablesInSchema(connID: string, schema: string): $CancellablePromise<string[]> {
+    return $Call.ByID(1543935933, connID, schema).then(($result: any) => {
         return $$createType9($result);
     });
 }
@@ -213,6 +246,13 @@ export function ListSavedQueries(connID: string): $CancellablePromise<$models.Sa
     return $Call.ByID(1232437579, connID).then(($result: any) => {
         return $$createType23($result);
     });
+}
+
+/**
+ * PreviewDBBatchEditsSQL formats staged row edits into a transaction-wrapped SQL preview without executing them.
+ */
+export function PreviewDBBatchEditsSQL(connID: string, table: string, edits: db$0.RowEdit[]): $CancellablePromise<string> {
+    return $Call.ByID(423782075, connID, table, edits);
 }
 
 /**
@@ -269,6 +309,15 @@ export function RestoreSQLDump(connID: string, backupPath: string): $Cancellable
 
 export function RunDBQuery(queryID: string, connID: string, sqlText: string, limit: number, offset: number): $CancellablePromise<db$0.QueryResult> {
     return $Call.ByID(3147793667, queryID, connID, sqlText, limit, offset).then(($result: any) => {
+        return $$createType25($result);
+    });
+}
+
+/**
+ * RunDBQueryWithTimeout executes a SQL query with an explicit timeout in seconds (1s-300s, default 30s).
+ */
+export function RunDBQueryWithTimeout(queryID: string, connID: string, sqlText: string, limit: number, offset: number, timeoutSec: number): $CancellablePromise<db$0.QueryResult> {
+    return $Call.ByID(559589974, queryID, connID, sqlText, limit, offset, timeoutSec).then(($result: any) => {
         return $$createType25($result);
     });
 }

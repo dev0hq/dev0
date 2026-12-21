@@ -3,7 +3,7 @@
   import { UiButton, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
   import type { ForeignKeyEdge, QueryResult } from '../../lib/types';
   import type { QueryResultSet } from '../../modules/database/api';
-  import type { CellPreview } from './dbHelpers';
+  import { buildRowPKValues, serializeRowPK, type CellPreview, type StagedRowEdit } from './dbHelpers';
 
   interface Props {
     hasActive: boolean;
@@ -14,17 +14,17 @@
     activeResultSetIdx: number;
     previewRows: CellPreview[][];
     activeTable: string;
-    pkCol: string;
-    pkIdx: number;
+    pkCols: string[];
     canEditRows: boolean;
+    stagedEdits?: StagedRowEdit[];
     fkByColumn: Map<string, ForeignKeyEdge>;
     onResultSetChange: (idx: number) => void;
     onNewConnection: () => void;
     onInspectCell: (col: string, cell: unknown) => void;
-    onEditCell: (pkVal: unknown, col: string, cell: unknown) => void;
+    onEditCell: (pkValues: Record<string, unknown>, col: string, cell: unknown) => void;
     onJumpFK: (fk: ForeignKeyEdge, cellVal: unknown) => void;
     onCopyRowJSON: (row: unknown[]) => void;
-    onDeleteRow: (pkVal: unknown) => void;
+    onDeleteRow: (pkValues: Record<string, unknown>) => void;
   }
 
   let {
@@ -36,9 +36,9 @@
     activeResultSetIdx,
     previewRows,
     activeTable,
-    pkCol,
-    pkIdx,
+    pkCols,
     canEditRows,
+    stagedEdits = [],
     fkByColumn,
     onResultSetChange,
     onNewConnection,
@@ -48,6 +48,26 @@
     onCopyRowJSON,
     onDeleteRow,
   }: Props = $props();
+
+  const pkColSet = $derived(new Set(pkCols.map((c) => c.toLowerCase())));
+
+  const stagedUpdateMap = $derived.by(() => {
+    const map = new Map<string, unknown>();
+    for (const ed of stagedEdits) {
+      if (ed.op === 'update' && ed.targetCol) {
+        map.set(`${ed.rowKey}::${ed.targetCol}`, ed.newVal);
+      }
+    }
+    return map;
+  });
+
+  const stagedDeleteSet = $derived.by(() => {
+    const set = new Set<string>();
+    for (const ed of stagedEdits) {
+      if (ed.op === 'delete') set.add(ed.rowKey);
+    }
+    return set;
+  });
 
   const resultSetTabs = $derived<UiTabItem[]>(
     resultSets.map((set, idx) => ({
@@ -103,53 +123,75 @@
       <table class="data-grid">
         <thead>
           <tr>
-            {#each activeResultSet.columns as col, cIdx (cIdx)}<th class="mono">{col}</th>{/each}
+            {#each activeResultSet.columns as col, cIdx (cIdx)}
+              <th class="mono">
+                {col}
+                {#if pkColSet.has(col.toLowerCase())}
+                  <span class="pk-tag">PK</span>
+                {/if}
+              </th>
+            {/each}
             <th class="col-actions-head" aria-label="Row actions"></th>
           </tr>
         </thead>
         <tbody>
           {#each activeResultSet.rows as row, rIdx (rIdx)}
             {@const previewRow = previewRows[rIdx]}
-            <tr>
+            {@const rowPK = canEditRows ? buildRowPKValues(pkCols, activeResultSet.columns, row) : null}
+            {@const rowKey = rowPK ? serializeRowPK(rowPK) : ''}
+            {@const isRowDeleted = Boolean(rowKey && stagedDeleteSet.has(rowKey))}
+            <tr class:staged-delete={isRowDeleted}>
               {#each row as cell, cIdx (cIdx)}
                 {@const colName = activeResultSet.columns[cIdx]}
                 {@const preview = previewRow[cIdx]}
-                {@const cellEditable = canEditRows && colName !== pkCol}
-                <td
-                  class="mono cell-td"
-                  class:editable={cellEditable}
-                  title={preview.isNull
-                    ? 'SQL NULL'
-                    : preview.isTrunc
-                      ? `${cellEditable ? 'Double-click to edit · ' : ''}Click to inspect (${preview.length} chars)`
-                      : cellEditable
-                        ? 'Click to inspect · Double-click to edit'
-                        : 'Click to inspect'}
-                  onclick={() => onInspectCell(colName, cell)}
-                  ondblclick={() => {
-                    if (cellEditable) onEditCell(row[pkIdx], colName, cell);
-                  }}
-                >
-                  {#if preview.isNull}
-                    <span class="null-badge">NULL</span>
-                  {:else}
-                    {@const fk = activeTable ? fkByColumn.get(colName.toLowerCase()) : undefined}
-                    {preview.text}
-                    {#if fk}
+                {@const isPKCol = pkColSet.has(colName.toLowerCase())}
+                {@const cellEditable = Boolean(canEditRows && rowPK && !isPKCol && !isRowDeleted)}
+                {@const stagedKey = rowKey ? `${rowKey}::${colName}` : ''}
+                {@const hasStagedVal = Boolean(stagedKey && stagedUpdateMap.has(stagedKey))}
+                {@const effectiveCell = hasStagedVal ? stagedUpdateMap.get(stagedKey) : cell}
+                {@const fk = activeTable ? fkByColumn.get(colName.toLowerCase()) : undefined}
+                <td class="mono cell-td" class:editable={cellEditable} class:staged-cell={hasStagedVal}>
+                  <div class="cell-inner">
+                    <button
+                      type="button"
+                      class="cell-btn mono"
+                      title={effectiveCell === null
+                        ? 'SQL NULL'
+                        : cellEditable
+                          ? 'Inspect (Enter) / Edit (Double-click or F2)'
+                          : 'Inspect cell (Enter)'}
+                      aria-label={`${colName}: ${effectiveCell === null ? 'NULL' : String(effectiveCell)}`}
+                      onclick={() => onInspectCell(colName, effectiveCell)}
+                      ondblclick={() => {
+                        if (cellEditable && rowPK) onEditCell(rowPK, colName, effectiveCell);
+                      }}
+                      onkeydown={(e) => {
+                        if (e.key === 'F2' && cellEditable && rowPK) {
+                          e.preventDefault();
+                          onEditCell(rowPK, colName, effectiveCell);
+                        }
+                      }}
+                    >
+                      {#if effectiveCell === null}
+                        <span class="null-badge">NULL</span>
+                      {:else if hasStagedVal}
+                        {String(effectiveCell)}
+                      {:else}
+                        {preview.text}
+                      {/if}
+                    </button>
+                    {#if !preview.isNull && fk}
                       <button
                         class="fk-jump-btn"
                         type="button"
                         title="Jump to {fk.toTable}.{fk.toColumn} = {preview.text}"
                         aria-label="Follow foreign key to {fk.toTable}.{fk.toColumn}"
-                        onclick={(e) => {
-                          e.stopPropagation();
-                          onJumpFK(fk, cell);
-                        }}
+                        onclick={() => onJumpFK(fk, cell)}
                       >
                         <Icon name="arrow-right" size={11} />
                       </button>
                     {/if}
-                  {/if}
+                  </div>
                 </td>
               {/each}
               <td class="col-actions-cell">
@@ -162,7 +204,7 @@
                     ariaLabel="Copy row as JSON"
                     onclick={() => onCopyRowJSON(row)}
                   />
-                  {#if canEditRows}
+                  {#if canEditRows && rowPK}
                     <UiButton
                       variant="icon"
                       size="sm"
@@ -170,7 +212,7 @@
                       className="danger"
                       title="Delete row"
                       ariaLabel="Delete row"
-                      onclick={() => onDeleteRow(row[pkIdx])}
+                      onclick={() => onDeleteRow(rowPK)}
                     />
                   {/if}
                 </div>
@@ -221,6 +263,12 @@
     padding: 7px 12px;
     white-space: nowrap;
   }
+  .pk-tag {
+    margin-left: 5px;
+    font-size: 0.7143rem;
+    color: var(--accent);
+    font-weight: 600;
+  }
   .data-grid tbody tr {
     content-visibility: auto;
     contain-intrinsic-size: 0 28px;
@@ -228,19 +276,45 @@
   .data-grid tbody tr:hover {
     background: var(--row-hover);
   }
+  .data-grid tbody tr.staged-delete {
+    opacity: 0.55;
+    text-decoration: line-through;
+  }
   .data-grid td {
-    padding: 5px 12px;
+    padding: 0;
   }
   .cell-td {
-    cursor: pointer;
     max-width: 320px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     font-size: 0.8571rem;
   }
   .cell-td.editable:hover {
     background: var(--surface-2);
+  }
+  .cell-td.staged-cell {
+    background: var(--accent-bg);
+  }
+  .cell-inner {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .cell-btn {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 12px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    font-size: inherit;
+  }
+  .cell-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .null-badge {
     font-style: italic;
@@ -253,6 +327,7 @@
   .col-actions-head,
   .col-actions-cell {
     width: 62px;
+    padding: 0 8px;
     text-align: right;
     white-space: nowrap;
   }
@@ -260,14 +335,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin-left: 6px;
+    margin-right: 6px;
     padding: 1px 3px;
     border-radius: var(--radius-xs);
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--accent);
     cursor: pointer;
-    vertical-align: middle;
+    flex: none;
   }
   .fk-jump-btn:hover,
   .fk-jump-btn:focus-visible {

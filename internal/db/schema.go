@@ -10,19 +10,33 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 )
 
-func listTablesWithHandle(ctx context.Context, handle *sql.DB, engine string) ([]string, error) {
-	var q string
-	switch strings.ToLower(engine) {
-	case "sqlite":
-		q = `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name`
-	case "mysql":
-		q = `SHOW TABLES`
-	case "postgres":
-		q = `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`
-	default:
-		return nil, fmt.Errorf("unsupported engine %q", engine)
-	}
+const pgUserSchemaFilter = `NOT IN ('pg_catalog', 'information_schema') AND %s NOT LIKE 'pg_toast%%' AND %s NOT LIKE 'pg_temp_%%'`
 
+func splitPGTable(table string) (string, string) {
+	trimmed := strings.TrimSpace(table)
+	if schema, name, ok := strings.Cut(trimmed, "."); ok && schema != "" && name != "" {
+		return schema, name
+	}
+	return "public", trimmed
+}
+
+func formatPGQualifiedTable(schema, table string) string {
+	if schema == "" || schema == "public" {
+		return table
+	}
+	return schema + "." + table
+}
+
+func listSchemasWithHandle(ctx context.Context, handle *sql.DB, engine string) ([]string, error) {
+	if !strings.EqualFold(engine, "postgres") {
+		return []string{}, nil
+	}
+	q := fmt.Sprintf(
+		`SELECT schema_name FROM information_schema.schemata
+		 WHERE schema_name %s
+		 ORDER BY CASE WHEN schema_name = 'public' THEN 0 ELSE 1 END, schema_name`,
+		fmt.Sprintf(pgUserSchemaFilter, "schema_name", "schema_name"),
+	)
 	rows, err := handle.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
@@ -39,8 +53,11 @@ func listTablesWithHandle(ctx context.Context, handle *sql.DB, engine string) ([
 	return out, rows.Err()
 }
 
-// ListTables returns table names for sqlite, mysql, or postgres.
-func (m *Manager) ListTables(conn store.DBConnection, password string) ([]string, error) {
+// ListSchemas returns non-system schema names for Postgres (empty slice for SQLite/MySQL).
+func (m *Manager) ListSchemas(conn store.DBConnection, password string) ([]string, error) {
+	if !strings.EqualFold(conn.Engine, "postgres") {
+		return []string{}, nil
+	}
 	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return nil, err
@@ -48,7 +65,97 @@ func (m *Manager) ListTables(conn store.DBConnection, password string) ([]string
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	return listTablesWithHandle(ctx, handle, conn.Engine)
+	return listSchemasWithHandle(ctx, handle, conn.Engine)
+}
+
+func listTablesWithHandle(ctx context.Context, handle *sql.DB, engine string, pgSchema ...string) ([]string, error) {
+	selectedSchema := ""
+	if len(pgSchema) > 0 {
+		selectedSchema = strings.TrimSpace(pgSchema[0])
+	}
+	switch strings.ToLower(engine) {
+	case "sqlite":
+		rows, err := handle.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		out := make([]string, 0)
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, name)
+		}
+		return out, rows.Err()
+	case "mysql":
+		rows, err := handle.QueryContext(ctx, `SHOW TABLES`)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		out := make([]string, 0)
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, name)
+		}
+		return out, rows.Err()
+	case "postgres":
+		var (
+			rows *sql.Rows
+			err  error
+		)
+		if selectedSchema != "" {
+			rows, err = handle.QueryContext(ctx,
+				`SELECT table_schema, table_name FROM information_schema.tables
+				 WHERE table_schema = $1
+				 ORDER BY table_name`, selectedSchema)
+		} else {
+			q := fmt.Sprintf(
+				`SELECT table_schema, table_name FROM information_schema.tables
+				 WHERE table_schema %s
+				 ORDER BY CASE WHEN table_schema = 'public' THEN 0 ELSE 1 END, table_schema, table_name`,
+				fmt.Sprintf(pgUserSchemaFilter, "table_schema", "table_schema"),
+			)
+			rows, err = handle.QueryContext(ctx, q)
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		out := make([]string, 0)
+		for rows.Next() {
+			var schemaName, tableName string
+			if err := rows.Scan(&schemaName, &tableName); err != nil {
+				return nil, err
+			}
+			out = append(out, formatPGQualifiedTable(schemaName, tableName))
+		}
+		return out, rows.Err()
+	default:
+		return nil, fmt.Errorf("unsupported engine %q", engine)
+	}
+}
+
+// ListTables returns table names for sqlite, mysql, or postgres (across all non-system schemas for postgres).
+func (m *Manager) ListTables(conn store.DBConnection, password string) ([]string, error) {
+	return m.ListTablesInSchema(conn, password, "")
+}
+
+// ListTablesInSchema returns table names filtered to schema on Postgres (all non-system schemas when empty).
+func (m *Manager) ListTablesInSchema(conn store.DBConnection, password, schema string) ([]string, error) {
+	handle, release, err := m.acquire(conn, password)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return listTablesWithHandle(ctx, handle, conn.Engine, schema)
 }
 
 func describeTableWithHandle(ctx context.Context, handle *sql.DB, engine, table string) ([]ColumnInfo, error) {
@@ -71,6 +178,7 @@ func describeTableWithHandle(ctx context.Context, handle *sql.DB, engine, table 
 		}
 		return cols, rows.Err()
 	case "postgres":
+		schemaName, tblName := splitPGTable(table)
 		rows, err := handle.QueryContext(ctx,
 			`SELECT c.column_name, c.data_type, c.is_nullable, COALESCE(c.column_default, ''),
 			        EXISTS (
@@ -85,8 +193,8 @@ func describeTableWithHandle(ctx context.Context, handle *sql.DB, engine, table 
 			            AND kcu.column_name = c.column_name
 			        ) AS is_pk
 			 FROM information_schema.columns c
-			 WHERE c.table_schema='public' AND c.table_name=$1
-			 ORDER BY c.ordinal_position`, table)
+			 WHERE c.table_schema = $1 AND c.table_name = $2
+			 ORDER BY c.ordinal_position`, schemaName, tblName)
 		if err != nil {
 			return nil, err
 		}
@@ -157,8 +265,8 @@ func loadSchemaMapWithHandle(ctx context.Context, handle *sql.DB, engine string)
 		}
 		return res, rows.Err()
 	case "postgres":
-		rows, err := handle.QueryContext(ctx,
-			`SELECT c.table_name, c.column_name, c.data_type, c.is_nullable, COALESCE(c.column_default, ''),
+		q := fmt.Sprintf(
+			`SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.is_nullable, COALESCE(c.column_default, ''),
 			        (pk.column_name IS NOT NULL) AS is_pk
 			 FROM information_schema.columns c
 			 LEFT JOIN (
@@ -169,25 +277,30 @@ func loadSchemaMapWithHandle(ctx context.Context, handle *sql.DB, engine string)
 			    AND tc.table_schema = kcu.table_schema
 			    AND tc.table_name = kcu.table_name
 			   WHERE tc.constraint_type = 'PRIMARY KEY'
-			     AND tc.table_schema = 'public'
+			     AND tc.table_schema %s
 			 ) pk
 			   ON pk.table_schema = c.table_schema
 			  AND pk.table_name = c.table_name
 			  AND pk.column_name = c.column_name
-			 WHERE c.table_schema = 'public'
-			 ORDER BY c.table_name, c.ordinal_position`)
+			 WHERE c.table_schema %s
+			 ORDER BY CASE WHEN c.table_schema = 'public' THEN 0 ELSE 1 END, c.table_schema, c.table_name, c.ordinal_position`,
+			fmt.Sprintf(pgUserSchemaFilter, "tc.table_schema", "tc.table_schema"),
+			fmt.Sprintf(pgUserSchemaFilter, "c.table_schema", "c.table_schema"),
+		)
+		rows, err := handle.QueryContext(ctx, q)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = rows.Close() }()
 		res := make(map[string][]ColumnInfo)
 		for rows.Next() {
-			var tbl, name, typ, nullable, dflt string
+			var schemaName, tbl, name, typ, nullable, dflt string
 			var isPK bool
-			if err := rows.Scan(&tbl, &name, &typ, &nullable, &dflt, &isPK); err != nil {
+			if err := rows.Scan(&schemaName, &tbl, &name, &typ, &nullable, &dflt, &isPK); err != nil {
 				return nil, err
 			}
-			res[tbl] = append(res[tbl], ColumnInfo{Name: name, Type: typ, Nullable: nullable == "YES", PrimaryKey: isPK, Default: dflt})
+			key := formatPGQualifiedTable(schemaName, tbl)
+			res[key] = append(res[key], ColumnInfo{Name: name, Type: typ, Nullable: nullable == "YES", PrimaryKey: isPK, Default: dflt})
 		}
 		return res, rows.Err()
 	}
@@ -221,7 +334,7 @@ func (m *Manager) LoadSchemaMap(conn store.DBConnection, password string) (map[s
 
 // PreviewTable selects a paginated slice of rows from table using strict identifier quoting.
 func (m *Manager) PreviewTable(conn store.DBConnection, password, table string, limit, offset int) (QueryResult, error) {
-	qTbl, err := quoteIdent(conn.Engine, table)
+	qTbl, err := quoteTableIdent(conn.Engine, table)
 	if err != nil {
 		return QueryResult{}, err
 	}

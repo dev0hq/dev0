@@ -3,6 +3,7 @@
   import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { DBConnection, RedisKeyDetail, RedisKeyInfo } from '../../lib/types';
   import { formatTTL, KEY_TYPE_OPTIONS, typeTag } from './redisHelpers';
+  import { buildNamespaceTree, flattenVisibleTree } from './redisNamespaceTree';
 
   interface Props {
     redisConns: DBConnection[];
@@ -14,11 +15,12 @@
     keyFilter: string;
     keyTypeFilter: string;
     keys: RedisKeyInfo[];
-    nextCursor: number;
+    nextCursorToken: string;
     hasScanned: boolean;
     scanning: boolean;
     loadingMore: boolean;
     detail: RedisKeyDetail | null;
+    selectedKeys: string[];
     onSelectConn: (id: string) => void;
     onNewConn: () => void;
     onEditConn: (c: DBConnection) => void;
@@ -27,6 +29,8 @@
     onKeyTypeFilterChange: (val: string) => void;
     onScan: (append: boolean) => void;
     onInspect: (key: string) => void;
+    onSelectedKeysChange: (next: string[]) => void;
+    onRequestBulkDelete: (targets: string[]) => void;
   }
 
   let {
@@ -39,11 +43,12 @@
     keyFilter,
     keyTypeFilter,
     keys,
-    nextCursor,
+    nextCursorToken,
     hasScanned,
     scanning,
     loadingMore,
     detail,
+    selectedKeys,
     onSelectConn,
     onNewConn,
     onEditConn,
@@ -52,7 +57,17 @@
     onKeyTypeFilterChange,
     onScan,
     onInspect,
+    onSelectedKeysChange,
+    onRequestBulkDelete,
   }: Props = $props();
+
+  let viewMode = $state<'flat' | 'tree'>('flat');
+  let selectMode = $state(false);
+  let expandedFolders = $state<Set<string>>(new Set());
+
+  const canDelete = $derived(Boolean(activeConn && !activeConn.readOnly));
+  const selectedSet = $derived(new Set(selectedKeys));
+  const hasMoreCursor = $derived(Boolean(nextCursorToken && nextCursorToken !== '0'));
 
   const filteredKeys = $derived.by(() => {
     const q = keyFilter.trim().toLowerCase();
@@ -63,6 +78,34 @@
     });
   });
   const filteredKeyRows = $derived.by(() => filteredKeys.map((item) => ({ item, ttl: formatTTL(item.ttlMs) })));
+  const treeRoots = $derived.by(() => (viewMode === 'tree' ? buildNamespaceTree(filteredKeys, ':') : []));
+  const visibleTreeNodes = $derived.by(() =>
+    viewMode === 'tree' ? flattenVisibleTree(treeRoots, expandedFolders) : [],
+  );
+
+  function toggleFolder(folderId: string) {
+    const next = new Set(expandedFolders);
+    if (next.has(folderId)) next.delete(folderId);
+    else next.add(folderId);
+    expandedFolders = next;
+  }
+
+  function toggleKeySelection(key: string) {
+    if (selectedSet.has(key)) onSelectedKeysChange(selectedKeys.filter((k) => k !== key));
+    else onSelectedKeysChange([...selectedKeys, key]);
+  }
+
+  function toggleBatchSelection(batch: string[]) {
+    const allSelected = batch.every((k) => selectedSet.has(k));
+    if (allSelected) {
+      const drop = new Set(batch);
+      onSelectedKeysChange(selectedKeys.filter((k) => !drop.has(k)));
+    } else {
+      const merged = new Set(selectedKeys);
+      for (const k of batch) merged.add(k);
+      onSelectedKeysChange([...merged]);
+    }
+  }
 </script>
 
 <aside class="wb-sidebar redis-sidebar">
@@ -144,7 +187,57 @@
       value={keyTypeFilter}
       onValueChange={onKeyTypeFilterChange}
     />
+    <UiButton
+      variant="icon"
+      size="sm"
+      icon={viewMode === 'tree' ? 'layers' : 'folder'}
+      active={viewMode === 'tree'}
+      ariaPressed={viewMode === 'tree'}
+      title={viewMode === 'tree' ? 'Switch to flat key list' : 'Group keys into : namespace tree'}
+      ariaLabel={viewMode === 'tree' ? 'Switch to flat key list' : 'Group keys into namespace tree'}
+      onclick={() => (viewMode = viewMode === 'tree' ? 'flat' : 'tree')}
+    />
+    {#if canDelete && keys.length > 0}
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="check"
+        active={selectMode || selectedKeys.length > 0}
+        ariaPressed={selectMode || selectedKeys.length > 0}
+        title="Multi-select keys for bulk delete"
+        ariaLabel="Toggle multi-select keys"
+        onclick={() => {
+          selectMode = !selectMode;
+          if (!selectMode) onSelectedKeysChange([]);
+        }}
+      />
+    {/if}
   </div>
+
+  {#if canDelete && (selectMode || selectedKeys.length > 0)}
+    <div class="bulk-bar">
+      <span class="mono muted bulk-count">{selectedKeys.length} selected</span>
+      <div class="row-gap-sm">
+        <UiButton
+          size="sm"
+          variant="ghost"
+          disabled={filteredKeys.length === 0}
+          onclick={() => toggleBatchSelection(filteredKeys.map((k) => k.key))}
+        >
+          {filteredKeys.length > 0 && filteredKeys.every((k) => selectedSet.has(k.key)) ? 'None' : 'All'}
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="danger"
+          icon="trash"
+          disabled={selectedKeys.length === 0}
+          onclick={() => onRequestBulkDelete(selectedKeys)}
+        >
+          Delete ({selectedKeys.length})
+        </UiButton>
+      </div>
+    </div>
+  {/if}
 
   <div class="wb-sidebar-list">
     {#if scanning}
@@ -171,21 +264,89 @@
       </UiEmptyState>
     {:else if filteredKeys.length === 0}
       <div class="sidebar-empty-note muted">No keys match "{keyFilter}".</div>
+    {:else if viewMode === 'tree'}
+      {#each visibleTreeNodes as node (node.id)}
+        {#if node.kind === 'folder'}
+          {@const isExpanded = expandedFolders.has(node.id)}
+          {@const allFolderSel = node.keys.length > 0 && node.keys.every((k) => selectedSet.has(k))}
+          <div class="tree-row-wrap" style={`padding-left: ${node.depth * 12}px`}>
+            {#if canDelete && (selectMode || selectedKeys.length > 0)}
+              <input
+                type="checkbox"
+                class="key-chk"
+                checked={allFolderSel}
+                aria-label={`Select namespace ${node.fullPrefix}`}
+                onchange={() => toggleBatchSelection(node.keys)}
+              />
+            {/if}
+            <button
+              class="list-row key-row folder-row"
+              type="button"
+              aria-expanded={isExpanded}
+              onclick={() => toggleFolder(node.id)}
+            >
+              <span class="folder-chev" aria-hidden="true">
+                <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={12} />
+              </span>
+              <span class="mono key-name" title={`${node.fullPrefix}:*`}>{node.label}:</span>
+              <span class="mono muted folder-count">{node.keyCount}</span>
+            </button>
+          </div>
+        {:else}
+          {@const k = node.item}
+          {@const ttl = formatTTL(k.ttlMs)}
+          <div class="tree-row-wrap" style={`padding-left: ${node.depth * 12}px`}>
+            {#if canDelete && (selectMode || selectedKeys.length > 0)}
+              <input
+                type="checkbox"
+                class="key-chk"
+                checked={selectedSet.has(k.key)}
+                aria-label={`Select key ${k.key}`}
+                onchange={() => toggleKeySelection(k.key)}
+              />
+            {/if}
+            <button
+              class="list-row key-row"
+              class:sel-row={detail?.key === k.key}
+              type="button"
+              aria-pressed={detail?.key === k.key}
+              onclick={() => onInspect(k.key)}
+            >
+              <span class="type-tag mono type-{k.type}" title={k.type}>{typeTag(k.type)}</span>
+              <span class="mono key-name" title={k.key}>{node.label}</span>
+              {#if k.ttlMs !== -1}
+                <span class="mono key-ttl ttl-{ttl.cls}">{ttl.text}</span>
+              {/if}
+            </button>
+          </div>
+        {/if}
+      {/each}
     {:else}
       {#each filteredKeyRows as { item: k, ttl } (k.key)}
-        <button
-          class="list-row key-row"
-          class:sel-row={detail?.key === k.key}
-          type="button"
-          aria-pressed={detail?.key === k.key}
-          onclick={() => onInspect(k.key)}
-        >
-          <span class="type-tag mono type-{k.type}" title={k.type}>{typeTag(k.type)}</span>
-          <span class="mono key-name" title={k.key}>{k.key}</span>
-          {#if k.ttlMs !== -1}
-            <span class="mono key-ttl ttl-{ttl.cls}">{ttl.text}</span>
+        <div class="tree-row-wrap">
+          {#if canDelete && (selectMode || selectedKeys.length > 0)}
+            <input
+              type="checkbox"
+              class="key-chk"
+              checked={selectedSet.has(k.key)}
+              aria-label={`Select key ${k.key}`}
+              onchange={() => toggleKeySelection(k.key)}
+            />
           {/if}
-        </button>
+          <button
+            class="list-row key-row"
+            class:sel-row={detail?.key === k.key}
+            type="button"
+            aria-pressed={detail?.key === k.key}
+            onclick={() => onInspect(k.key)}
+          >
+            <span class="type-tag mono type-{k.type}" title={k.type}>{typeTag(k.type)}</span>
+            <span class="mono key-name" title={k.key}>{k.key}</span>
+            {#if k.ttlMs !== -1}
+              <span class="mono key-ttl ttl-{ttl.cls}">{ttl.text}</span>
+            {/if}
+          </button>
+        </div>
       {/each}
     {/if}
   </div>
@@ -193,9 +354,10 @@
   {#if hasScanned}
     <div class="scan-foot">
       <span class="mono muted foot-meta">
-        {keys.length} loaded · {nextCursor === 0 ? 'complete' : `cursor ${nextCursor}`}
+        <span>{keys.length} loaded</span>
+        <span>{hasMoreCursor ? `cursor ${nextCursorToken}` : 'complete'}</span>
       </span>
-      {#if nextCursor !== 0}
+      {#if hasMoreCursor}
         <UiButton size="sm" disabled={loadingMore || scanning} loading={loadingMore} onclick={() => onScan(true)}>
           More
         </UiButton>
@@ -227,8 +389,8 @@
   .filter-bar {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
+    gap: 4px;
+    padding: 6px 8px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-deep);
     flex: none;
@@ -263,6 +425,29 @@
   .search-in::placeholder {
     color: var(--muted);
   }
+  .bulk-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex: none;
+  }
+  .bulk-count {
+    font-size: 0.7857rem;
+  }
+  .tree-row-wrap {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .key-chk {
+    margin: 0 0 0 8px;
+    flex: none;
+    cursor: pointer;
+  }
   .key-skel-wrap {
     display: flex;
     flex-direction: column;
@@ -278,6 +463,8 @@
     font-size: 0.8571rem;
   }
   .key-row {
+    flex: 1;
+    min-width: 0;
     width: 100%;
     text-align: left;
     gap: 8px;
@@ -285,6 +472,18 @@
     cursor: pointer;
     content-visibility: auto;
     contain-intrinsic-size: 0 30px;
+  }
+  .folder-row {
+    color: var(--text-2);
+  }
+  .folder-chev {
+    display: inline-flex;
+    color: var(--muted);
+    flex: none;
+  }
+  .folder-count {
+    font-size: 0.7857rem;
+    flex: none;
   }
   .type-tag {
     font-size: 0.7857rem;
@@ -342,6 +541,9 @@
     flex: none;
   }
   .foot-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
     font-size: 0.7857rem;
     white-space: nowrap;
   }

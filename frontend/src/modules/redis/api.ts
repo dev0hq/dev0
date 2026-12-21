@@ -12,6 +12,25 @@ import type {
   RedisStreamRangeResult,
 } from '../../lib/types';
 
+export interface RedisTestResult {
+  mode: string;
+  version: string;
+  dbSize: number;
+  latencyMs: number;
+  shards?: number;
+}
+
+export interface RedisKeyspaceDB {
+  db: number;
+  keys: number;
+  expires: number;
+  avgTtl: number;
+}
+
+export interface RedisScanCursorResult extends RedisScanResult {
+  nextCursor?: string;
+}
+
 export type {
   RedisKeyMemoryEntry,
   RedisMemoryStats,
@@ -22,8 +41,23 @@ export type {
 };
 
 export const redisApi = {
+  redisTestConnection: (id: string) =>
+    invoke<RedisTestResult>('RedisAPI', 'RedisTestConnection', () => wailsRedis.RedisTestConnection(id)),
   redisScan: (connId: string, pattern: string, cursor: number, count: number) =>
-    invoke<RedisScanResult>('RedisAPI', 'RedisScan', () => wailsRedis.RedisScan(connId, pattern, cursor, count)),
+    invoke<RedisScanCursorResult>('RedisAPI', 'RedisScan', () => wailsRedis.RedisScan(connId, pattern, cursor, count)),
+  redisScanCursor: (connId: string, pattern: string, cursorToken: string, count: number) =>
+    invoke<RedisScanCursorResult>('RedisAPI', 'RedisScanCursor', () =>
+      wailsRedis.RedisScanCursor(connId, pattern, cursorToken, count),
+    ),
+  redisKeyspaceDBs: (connId: string) =>
+    invoke<RedisKeyspaceDB[]>(
+      'RedisAPI',
+      'RedisKeyspaceDBs',
+      () => wailsRedis.RedisKeyspaceDBs(connId),
+      () => [],
+    ),
+  redisSelectDB: (connId: string, dbIndex: number) =>
+    invoke<void>('RedisAPI', 'RedisSelectDB', () => wailsRedis.RedisSelectDB(connId, dbIndex)),
   redisGetKey: (connId: string, key: string) =>
     invoke<RedisKeyDetail>('RedisAPI', 'RedisGetKey', () => wailsRedis.RedisGetKey(connId, key)),
   redisExec: (connId: string, cmd: string) =>

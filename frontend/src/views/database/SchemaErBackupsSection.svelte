@@ -1,6 +1,8 @@
 <script lang="ts">
   import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
   import { copyText } from '../../lib/ui';
+  import { databaseApi } from '../../modules/database/api';
   import type { BackupInfo, DBConnection, ERDiagram, SchemaDiff } from '../../lib/types';
 
   interface Props {
@@ -129,6 +131,29 @@
       onLog('db', 'warn', 'Clipboard write failed — copy manually.');
     }
   }
+
+  async function exportMigrationSQL() {
+    if (!active || !diffResult) return;
+    try {
+      const sqlScript = await databaseApi.exportSchemaDiffSQL(active.engine, diffResult);
+      if (coreApi.isDesktop()) {
+        const saved = await coreApi.saveFileWithDialog(
+          'Export schema diff migration SQL',
+          `${active.label.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'schema'}_migration.sql`,
+          'SQL Migration',
+          '*.sql',
+          sqlScript,
+        );
+        if (saved) {
+          onLog('db', 'ok', `Exported schema migration SQL to ${saved}`);
+        }
+      } else {
+        await handleCopy(sqlScript, 'Copied schema diff migration SQL');
+      }
+    } catch (err) {
+      onLog('db', 'err', `Failed to export migration SQL: ${String(err)}`);
+    }
+  }
 </script>
 
 <div class="sec-root" class:split-both={mode === 'both'}>
@@ -198,13 +223,18 @@
             {#if diffResult.patchPreview.trim()}
               <div class="sub-bar patch-bar">
                 <span class="sub-heading">SQL patch</span>
-                <UiButton
-                  size="sm"
-                  icon="copy"
-                  onclick={() => diffResult && handleCopy(diffResult.patchPreview, 'Copied schema diff patch')}
-                >
-                  Copy patch
-                </UiButton>
+                <div class="row-gap-sm">
+                  <UiButton size="sm" icon="download" onclick={() => void exportMigrationSQL()}>
+                    Export .sql migration
+                  </UiButton>
+                  <UiButton
+                    size="sm"
+                    icon="copy"
+                    onclick={() => diffResult && handleCopy(diffResult.patchPreview, 'Copied schema diff patch')}
+                  >
+                    Copy patch
+                  </UiButton>
+                </div>
               </div>
               <pre class="sql-preview">{diffResult.patchPreview}</pre>
             {/if}

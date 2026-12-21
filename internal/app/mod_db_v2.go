@@ -148,3 +148,51 @@ func (api *DBAPI) PreviewTableCreateSQL(engine, table string, cols []db.ColumnSp
 func (api *DBAPI) PreviewTableAlterSQL(engine, table string, op db.TableAlterOp) (string, error) {
 	return db.BuildAlterTableSQL(engine, table, op)
 }
+
+// ExportSchemaDiffSQL formats a SchemaDiff into a previewable, comment-sanitized SQL migration script.
+func (api *DBAPI) ExportSchemaDiffSQL(engine string, diff db.SchemaDiff) string {
+	return db.ExportSchemaDiffSQL(engine, diff)
+}
+
+// ListDBSchemas returns non-system schema names for Postgres connections (empty slice for SQLite/MySQL).
+func (api *DBAPI) ListDBSchemas(connID string) ([]string, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return nil, err
+	}
+	return sqlMgr.ListSchemas(c, pw)
+}
+
+// ListDBTablesInSchema returns table names for connID, optionally filtered to a single Postgres schema.
+func (api *DBAPI) ListDBTablesInSchema(connID, schema string) ([]string, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return nil, err
+	}
+	return sqlMgr.ListTablesInSchema(c, pw, schema)
+}
+
+// RunDBQueryWithTimeout executes a SQL query with an explicit timeout in seconds (1s-300s, default 30s).
+func (api *DBAPI) RunDBQueryWithTimeout(queryID, connID, sqlText string, limit, offset, timeoutSec int) (db.QueryResult, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.QueryResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.QueryResult{}, err
+	}
+	res, err := sqlMgr.RunQueryWithTimeout(queryID, c, pw, sqlText, deps.Config().SafeModeDefault, limit, offset, timeoutSec)
+	if err == nil {
+		_ = deps.DB.RecordQueryHistory(connID, sqlText, res.DurationMs)
+	}
+	return res, err
+}

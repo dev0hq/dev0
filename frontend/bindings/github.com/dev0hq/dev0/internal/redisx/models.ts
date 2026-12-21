@@ -106,6 +106,42 @@ export class KeyMemoryEntry {
 }
 
 /**
+ * KeyspaceDB summarizes key counts reported by INFO keyspace for one logical DB.
+ */
+export class KeyspaceDB {
+    "db": number;
+    "keys": number;
+    "expires": number;
+    "avgTtl": number;
+
+    /** Creates a new KeyspaceDB instance. */
+    constructor($$source: Partial<KeyspaceDB> = {}) {
+        if (!("db" in $$source)) {
+            this["db"] = 0;
+        }
+        if (!("keys" in $$source)) {
+            this["keys"] = 0;
+        }
+        if (!("expires" in $$source)) {
+            this["expires"] = 0;
+        }
+        if (!("avgTtl" in $$source)) {
+            this["avgTtl"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new KeyspaceDB instance from a string or object.
+     */
+    static createFrom($$source: any = {}): KeyspaceDB {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new KeyspaceDB($$parsedSource as Partial<KeyspaceDB>);
+    }
+}
+
+/**
  * MemoryStats summarizes bounded SCAN + MEMORY USAGE sampling.
  */
 export class MemoryStats {
@@ -147,6 +183,7 @@ export class MemoryStats {
 export class ScanResult {
     "keys": KeyInfo[];
     "cursor": number;
+    "nextCursor"?: string;
 
     /** Creates a new ScanResult instance. */
     constructor($$source: Partial<ScanResult> = {}) {
@@ -318,6 +355,43 @@ export class StreamRangeResult {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
         }
         return new StreamRangeResult($$parsedSource as Partial<StreamRangeResult>);
+    }
+}
+
+/**
+ * TestResult summarizes a live Redis connection test (PING + topology + DBSIZE).
+ */
+export class TestResult {
+    "mode": string;
+    "version": string;
+    "dbSize": number;
+    "latencyMs": number;
+    "shards"?: number;
+
+    /** Creates a new TestResult instance. */
+    constructor($$source: Partial<TestResult> = {}) {
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("dbSize" in $$source)) {
+            this["dbSize"] = 0;
+        }
+        if (!("latencyMs" in $$source)) {
+            this["latencyMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TestResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TestResult($$parsedSource as Partial<TestResult>);
     }
 }
 

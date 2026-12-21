@@ -180,9 +180,9 @@
         activeResultSetIdx={ctrl.activeResultSetIdx}
         previewRows={ctrl.previewRows}
         activeTable={ctrl.activeTable}
-        pkCol={ctrl.pkCol}
-        pkIdx={ctrl.pkIdx}
+        pkCols={ctrl.pkCols}
         canEditRows={ctrl.canEditRows}
+        stagedEdits={ctrl.stagedEdits}
         fkByColumn={ctrl.fkByColumn}
         onResultSetChange={(idx) => {
           ctrl.activeResultSetIdx = idx;
@@ -204,12 +204,20 @@
           activeTable={ctrl.activeTable}
           inspectCell={ctrl.inspectCell}
           bind:editCell={ctrl.editCell}
+          stagedCount={ctrl.stagedEdits.length}
+          batchPreviewSql={ctrl.batchPreviewSql}
+          batchApplying={ctrl.batchApplying}
           exported={ctrl.exported}
           exportedFormat={ctrl.exportedFormat}
           onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
           onCloseInspector={() => (ctrl.inspectCell = null)}
-          onSaveEdit={() => void ctrl.saveCellEdit()}
+          onStageEdit={ctrl.stageCellEdit}
+          onSaveEditNow={() => void ctrl.saveCellEditNow()}
           onCancelEdit={() => (ctrl.editCell = null)}
+          onPreviewBatchSql={() => void ctrl.previewBatchEdits()}
+          onCloseBatchPreview={() => (ctrl.batchPreviewSql = '')}
+          onDiscardBatch={ctrl.discardBatchEdits}
+          onApplyBatch={ctrl.requestApplyBatchEdits}
           onSaveExportFile={() => void ctrl.saveExportToFile()}
           onCopyExport={() => void ctrl.copyExport()}
           onCloseExport={() => (ctrl.exported = '')}

@@ -1,25 +1,37 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
+  import { UiSelect, type UiSelectItem } from '../../components/ui';
 
   interface Props {
     hasActive: boolean;
+    schemas?: string[];
+    selectedSchema?: string;
     tables: string[];
     filteredTables: string[];
     tableFilter: string;
     activeTable: string;
     loadingTables: boolean;
+    onSelectSchema?: (schema: string) => void;
     onSelectTable: (tbl: string) => void;
   }
 
   let {
     hasActive,
+    schemas = [],
+    selectedSchema = '',
     tables,
     filteredTables,
     tableFilter = $bindable(),
     activeTable,
     loadingTables,
+    onSelectSchema,
     onSelectTable,
   }: Props = $props();
+
+  const schemaItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'All schemas' },
+    ...schemas.map((s) => ({ value: s, label: s })),
+  ]);
 </script>
 
 <div class="wb-sidebar-head">
@@ -28,6 +40,19 @@
     <span class="mono muted sidebar-count">{filteredTables.length}/{tables.length}</span>
   {/if}
 </div>
+
+{#if schemas.length > 0 && onSelectSchema}
+  <div class="schema-picker-row">
+    <UiSelect
+      fullWidth
+      compact
+      ariaLabel="PostgreSQL schema"
+      items={schemaItems}
+      value={selectedSchema}
+      onValueChange={onSelectSchema}
+    />
+  </div>
+{/if}
 
 <div class="sidebar-search">
   <span class="search-ico" aria-hidden="true">
@@ -81,6 +106,12 @@
   }
   .sidebar-count {
     font-size: 0.7857rem;
+  }
+  .schema-picker-row {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
+    flex: none;
   }
   .sidebar-search {
     display: flex;

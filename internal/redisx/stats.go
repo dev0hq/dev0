@@ -91,33 +91,73 @@ func (c *Client) SampleMemoryUsage(ctx context.Context, conn store.DBConnection,
 
 	seen := make(map[string]struct{}, limit)
 	keys := make([]string, 0, limit)
-	var cursor uint64
-	for iter := 0; iter < maxMemoryScanIterations && len(keys) < limit; iter++ {
-		if err := ctx.Err(); err != nil {
-			return MemoryStats{}, err
-		}
-		batchCount := int64(min(limit-len(keys), 100))
-		if batchCount < 10 {
-			batchCount = 10
-		}
-		batch, next, err := rc.Scan(ctx, cursor, "*", batchCount).Result()
-		if err != nil {
-			return MemoryStats{}, err
-		}
-		for _, k := range batch {
-			if len(keys) >= limit {
+	scanNode := func(scanner interface {
+		Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
+	}, targetLimit int) error {
+		var cursor uint64
+		for iter := 0; iter < maxMemoryScanIterations && len(keys) < targetLimit; iter++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			batchCount := int64(min(targetLimit-len(keys), 100))
+			if batchCount < 10 {
+				batchCount = 10
+			}
+			batch, next, err := scanner.Scan(ctx, cursor, "*", batchCount).Result()
+			if err != nil {
+				return err
+			}
+			for _, k := range batch {
+				if len(keys) >= targetLimit {
+					break
+				}
+				if _, exists := seen[k]; exists {
+					continue
+				}
+				seen[k] = struct{}{}
+				keys = append(keys, k)
+			}
+			if next == 0 {
 				break
 			}
-			if _, exists := seen[k]; exists {
-				continue
+			cursor = next
+		}
+		return nil
+	}
+
+	if cc, ok := rc.(*redis.ClusterClient); ok {
+		masters, merr := collectClusterMasters(ctx, cc)
+		if merr != nil {
+			return MemoryStats{}, merr
+		}
+		if len(masters) > 0 {
+			perShard := max(limit/len(masters), 1)
+			for i, shard := range masters {
+				if len(keys) >= limit {
+					break
+				}
+				shardTarget := min(len(keys)+perShard, limit)
+				if i == len(masters)-1 {
+					shardTarget = limit
+				}
+				if err := scanNode(shard, shardTarget); err != nil {
+					return MemoryStats{}, err
+				}
 			}
-			seen[k] = struct{}{}
-			keys = append(keys, k)
+			// If earlier shards had fewer keys than their share, allow remaining capacity across shards.
+			for _, shard := range masters {
+				if len(keys) >= limit {
+					break
+				}
+				if err := scanNode(shard, limit); err != nil {
+					return MemoryStats{}, err
+				}
+			}
 		}
-		if next == 0 {
-			break
+	} else {
+		if err := scanNode(rc, limit); err != nil {
+			return MemoryStats{}, err
 		}
-		cursor = next
 	}
 
 	stats := MemoryStats{

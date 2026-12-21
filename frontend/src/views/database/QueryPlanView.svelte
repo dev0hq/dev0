@@ -74,7 +74,11 @@
     <div class="row-gap-sm min-w-0">
       {#if plan}
         <span class="plan-chip mono">{plan.engine}</span>
-        <span class="plan-meta mono muted">{plan.format} · {plan.nodes.length} steps · {plan.durationMs} ms</span>
+        <span class="plan-meta-row mono muted">
+          <span>{plan.format}</span>
+          <span>{plan.nodes.length} steps</span>
+          <span>{plan.durationMs} ms</span>
+        </span>
       {:else}
         <span class="plan-meta muted">Safe read-only EXPLAIN (ANALYZE blocked in Safe Mode)</span>
       {/if}
@@ -221,6 +225,13 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .plan-meta-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.7857rem;
+    white-space: nowrap;
   }
   .plan-body {
     flex: 1;

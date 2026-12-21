@@ -13,6 +13,7 @@
   import DbStreamExportDialog from './database/DbStreamExportDialog.svelte';
   import DbTablesSidebar from './database/DbTablesSidebar.svelte';
   import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
+  import TableDdlDesignerModal from './database/TableDdlDesignerModal.svelte';
   import TableDdlModal from './database/TableDdlModal.svelte';
   import { coreApi } from '../lib/coreApi';
   import { shouldHandleWindowEvent } from '../lib/window';
@@ -48,6 +49,7 @@
   let sqlEditorPaneRef: DbSqlEditorPane | undefined = $state();
   let savedQueriesOpen = $state(false);
   let ddlModalOpen = $state(false);
+  let ddlDesignerOpen = $state(false);
 
   const ctrl = new DbController({
     onLog: (source, level, message) => onLog(source, level, message),
@@ -65,6 +67,13 @@
         if (ctrl.editingId) ctrl.cancelEditConn();
         ctrl.formOpen = true;
       },
+    },
+    {
+      id: 'new-table',
+      label: 'New table…',
+      icon: 'code',
+      disabled: !ctrl.active,
+      onSelect: () => (ddlDesignerOpen = true),
     },
     { kind: 'separator', id: 'sep-io' },
     {
@@ -154,9 +163,16 @@
     {#snippet actions()}
       <UiTooltip content={safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'} side="bottom">
         {#snippet child({ props })}
-          <span {...props} class="safe-icon" class:safe-on={safeModeDefault} class:safe-off={!safeModeDefault}>
+          <button
+            {...props}
+            type="button"
+            class="safe-icon-btn"
+            class:safe-on={safeModeDefault}
+            class:safe-off={!safeModeDefault}
+            aria-label={safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'}
+          >
             <Icon name={safeModeDefault ? 'shield' : 'alert-triangle'} size={15} />
-          </span>
+          </button>
         {/snippet}
       </UiTooltip>
       <UiButton
@@ -170,9 +186,12 @@
       <UiButton
         size="sm"
         icon="code"
-        disabled={!ctrl.active || !ctrl.activeTable}
-        title="Inspect table DDL and indexes"
-        onclick={() => (ddlModalOpen = true)}
+        disabled={!ctrl.active}
+        title={ctrl.activeTable ? 'Inspect table DDL and indexes' : 'Open Visual DDL Designer (New table…)'}
+        onclick={() => {
+          if (ctrl.activeTable) ddlModalOpen = true;
+          else ddlDesignerOpen = true;
+        }}
       >
         DDL
       </UiButton>
@@ -287,11 +306,14 @@
             />
             <DbTablesSidebar
               hasActive={Boolean(ctrl.active)}
+              schemas={ctrl.pgSchemas}
+              selectedSchema={ctrl.selectedSchema}
               tables={ctrl.tables}
               filteredTables={ctrl.filteredTables}
               bind:tableFilter={ctrl.tableFilter}
               activeTable={ctrl.activeTable}
               loadingTables={ctrl.loadingTables}
+              onSelectSchema={(s) => void ctrl.selectSchema(s)}
               onSelectTable={ctrl.selectTable}
             />
           </aside>
@@ -330,6 +352,8 @@
                   isReadOnly={Boolean(ctrl.active?.readOnly)}
                   historyOpen={ctrl.historyOpen}
                   running={Boolean(ctrl.runningId)}
+                  timeoutSec={ctrl.queryTimeoutSec}
+                  onTimeoutChange={(sec) => (ctrl.queryTimeoutSec = sec)}
                   onRun={() => void ctrl.runQuery(0)}
                   onClear={() => (ctrl.sql = '')}
                   onOpenImport={() => (ctrl.importOpen = true)}
@@ -366,6 +390,25 @@
   connId={ctrl.active?.id ?? ''}
   table={ctrl.activeTable}
   onClose={() => (ddlModalOpen = false)}
+  onLoadSql={(sql) => {
+    ctrl.sql = sql;
+    sqlEditorPaneRef?.focus();
+    onLog('db', 'info', 'Loaded DDL preview into SQL editor');
+  }}
+  {onLog}
+/>
+
+<TableDdlDesignerModal
+  open={ddlDesignerOpen}
+  engine={ctrl.active?.engine ?? 'sqlite'}
+  table=""
+  onClose={() => (ddlDesignerOpen = false)}
+  onLoadSql={(sql) => {
+    ctrl.sql = sql;
+    ddlDesignerOpen = false;
+    sqlEditorPaneRef?.focus();
+    onLog('db', 'info', 'Loaded DDL preview into SQL editor');
+  }}
   {onLog}
 />
 
@@ -411,17 +454,26 @@
 <DbConfirmModals {ctrl} />
 
 <style>
-  .safe-icon {
+  .safe-icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 26px;
     height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    cursor: default;
   }
-  .safe-icon.safe-on {
+  .safe-icon-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .safe-icon-btn.safe-on {
     color: var(--teal);
   }
-  .safe-icon.safe-off {
+  .safe-icon-btn.safe-off {
     color: var(--accent);
   }
   .banner-tag {

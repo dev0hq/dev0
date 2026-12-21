@@ -212,7 +212,7 @@
   <section class="tool-card">
     <div class="card-head">
       <h3 class="card-title">HyperLogLog</h3>
-      <span class="mono muted card-meta">PFCOUNT · PFADD</span>
+      <span class="mono muted card-meta meta-row"><span>PFCOUNT</span><span>PFADD</span></span>
     </div>
 
     {#if hllErr}
@@ -270,7 +270,9 @@
   <section class="tool-card">
     <div class="card-head">
       <h3 class="card-title">Bitmap</h3>
-      <span class="mono muted card-meta">BITCOUNT · GETBIT · SETBIT (max offset 16,777,216)</span>
+      <span class="mono muted card-meta meta-row">
+        <span>BITCOUNT</span><span>GETBIT</span><span>SETBIT</span><span>max offset 16,777,216</span>
+      </span>
     </div>
 
     {#if bitErr}
@@ -382,6 +384,12 @@
   }
   .card-meta {
     font-size: 0.7857rem;
+  }
+  .meta-row {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
   }
   .inline-form {
     display: flex;

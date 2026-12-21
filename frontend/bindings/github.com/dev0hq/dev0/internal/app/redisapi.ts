@@ -45,11 +45,20 @@ export function RedisInfo(connID: string, section: string): $CancellablePromise<
 }
 
 /**
+ * RedisKeyspaceDBs parses INFO keyspace and returns key counts per logical database (empty in cluster mode).
+ */
+export function RedisKeyspaceDBs(connID: string): $CancellablePromise<redisx$0.KeyspaceDB[]> {
+    return $Call.ByID(3678501508, connID).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
  * RedisMemoryStats samples key memory usage via bounded SCAN + MEMORY USAGE.
  */
 export function RedisMemoryStats(connID: string, maxKeys: number): $CancellablePromise<redisx$0.MemoryStats> {
     return $Call.ByID(1888680292, connID, maxKeys).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
@@ -67,8 +76,24 @@ export function RedisRenameKey(connID: string, oldKey: string, newKey: string, c
 
 export function RedisScan(connID: string, pattern: string, cursor: number, count: number): $CancellablePromise<redisx$0.ScanResult> {
     return $Call.ByID(1424336775, connID, pattern, cursor, count).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
+}
+
+/**
+ * RedisScanCursor lists keys using a cursor token (supporting composite cluster shard cursors).
+ */
+export function RedisScanCursor(connID: string, pattern: string, cursorToken: string, count: number): $CancellablePromise<redisx$0.ScanResult> {
+    return $Call.ByID(2303787509, connID, pattern, cursorToken, count).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * RedisSelectDB switches the active session's logical DB index (0-15) without mutating the saved connection.
+ */
+export function RedisSelectDB(connID: string, dbIndex: number): $CancellablePromise<void> {
+    return $Call.ByID(572890024, connID, dbIndex);
 }
 
 export function RedisSetBit(connID: string, key: string, offset: number, value: number, confirmProd: boolean): $CancellablePromise<number> {
@@ -85,7 +110,7 @@ export function RedisSetTTL(connID: string, key: string, ttlSeconds: number, con
 
 export function RedisSlowLog(connID: string, limit: number): $CancellablePromise<redisx$0.SlowLogEntry[]> {
     return $Call.ByID(1730135123, connID, limit).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -94,7 +119,7 @@ export function RedisSlowLog(connID: string, limit: number): $CancellablePromise
  */
 export function RedisSlowlog(connID: string, count: number): $CancellablePromise<redisx$0.SlowlogEntry[]> {
     return $Call.ByID(3424961779, connID, count).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
@@ -108,16 +133,28 @@ export function RedisStreamDel(connID: string, key: string, ids: string[], confi
 
 export function RedisStreamRange(connID: string, key: string, start: string, end: string, count: number): $CancellablePromise<redisx$0.StreamRangeResult> {
     return $Call.ByID(1198538055, connID, key, start, end, count).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType9($result);
+    });
+}
+
+/**
+ * RedisTestConnection runs PING, topology check, and DBSIZE against a saved Redis connection.
+ */
+export function RedisTestConnection(id: string): $CancellablePromise<redisx$0.TestResult> {
+    return $Call.ByID(2230282630, id).then(($result: any) => {
+        return $$createType10($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = redisx$0.KeyDetail.createFrom;
-const $$createType1 = redisx$0.MemoryStats.createFrom;
-const $$createType2 = redisx$0.ScanResult.createFrom;
-const $$createType3 = redisx$0.SlowLogEntry.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = redisx$0.SlowlogEntry.createFrom;
+const $$createType1 = redisx$0.KeyspaceDB.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = redisx$0.MemoryStats.createFrom;
+const $$createType4 = redisx$0.ScanResult.createFrom;
+const $$createType5 = redisx$0.SlowLogEntry.createFrom;
 const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = redisx$0.StreamRangeResult.createFrom;
+const $$createType7 = redisx$0.SlowlogEntry.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = redisx$0.StreamRangeResult.createFrom;
+const $$createType10 = redisx$0.TestResult.createFrom;

@@ -68,6 +68,14 @@ type TrafficProxy struct {
 	seq                   uint64
 	redact                func(string) string
 	resolver              func(ctx context.Context, host string) ([]net.IPAddr, error)
+	onRecord              func(CapturedExchange)
+}
+
+// SetOnRecord registers a callback invoked outside the lock whenever Record stores an exchange.
+func (p *TrafficProxy) SetOnRecord(fn func(CapturedExchange)) {
+	p.mu.Lock()
+	p.onRecord = fn
+	p.mu.Unlock()
 }
 
 // NewTrafficProxy constructs an idle TrafficProxy using redact for scrubbing values.
@@ -367,7 +375,6 @@ func (p *TrafficProxy) Record(ex CapturedExchange) {
 		ex.CapturedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.seq++
 	if ex.ID == "" {
 		ex.ID = fmt.Sprintf("tx-%d-%d", time.Now().UnixMilli(), p.seq)
@@ -381,6 +388,17 @@ func (p *TrafficProxy) Record(ex CapturedExchange) {
 	} else {
 		p.ring[p.head] = ex
 		p.head = (p.head + 1) % MaxCapturedExchanges
+	}
+	cb := p.onRecord
+	var notifyEx CapturedExchange
+	if cb != nil {
+		notifyEx = ex
+		notifyEx.ReqHeaders = maps.Clone(ex.ReqHeaders)
+		notifyEx.RespHeaders = maps.Clone(ex.RespHeaders)
+	}
+	p.mu.Unlock()
+	if cb != nil {
+		cb(notifyEx)
 	}
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import HttpRealtimePanel from './http/HttpRealtimePanel.svelte';
   import HttpRulesDialog from './http/HttpRulesDialog.svelte';
@@ -19,6 +20,7 @@
     type UiTabItem,
   } from '../components/ui';
   import { copyText } from '../lib/ui';
+  import { isDesktop } from '../lib/invoke';
   import type { HTTPResponseSpec, Site, WebhookEvent } from '../lib/types';
   import {
     ALLOWED_METHODS,
@@ -79,7 +81,7 @@
 
   let whRefreshSeq = 0;
   let lastPrefillSeq = 0;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let offWebhookEvent: (() => void) | null = null;
 
   const modeTabs = $derived<UiTabItem[]>([
     { id: 'client', label: 'HTTP', icon: 'send' },
@@ -147,27 +149,22 @@
     }
   });
 
-  $effect(() => {
-    if (whRunning) {
-      startPolling();
-      return () => stopPolling();
+  function handleWebhookPushed(payload: unknown) {
+    const ev = payload as Partial<WebhookEvent> | null;
+    if (ev && typeof ev.id === 'string' && ev.id) {
+      const nextEv: WebhookEvent = {
+        id: ev.id,
+        time: ev.time ?? new Date().toISOString(),
+        method: ev.method ?? 'POST',
+        path: ev.path ?? '/',
+        headers: ev.headers ?? {},
+        body: ev.body ?? '',
+        hmacValid: ev.hmacValid,
+      };
+      whEvents = [nextEv, ...whEvents.filter((item) => item.id !== nextEv.id)].slice(0, 100);
+      return;
     }
-    stopPolling();
-  });
-
-  function startPolling() {
-    if (pollTimer !== null) return;
-    pollTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (whRunning && !whBusy) void refreshWH(true);
-    }, 2000);
-  }
-
-  function stopPolling() {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    if (whRunning && !whBusy) void refreshWH(true);
   }
 
   function handleVisibilityChange() {
@@ -332,10 +329,16 @@
   onMount(() => {
     void refreshWH();
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (isDesktop('HTTPAPI')) {
+      offWebhookEvent = Events.On('http:webhook-event', (event) => {
+        handleWebhookPushed(event.data);
+      });
+    }
   });
 
   onDestroy(() => {
-    stopPolling();
+    offWebhookEvent?.();
+    offWebhookEvent = null;
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   });
 </script>

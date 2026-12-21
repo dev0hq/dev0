@@ -264,7 +264,6 @@
           </g>
         </g>
       </svg>
-      <div class="er-hint mono muted">Drag to pan · Wheel to zoom · Click to highlight · Double-click to open</div>
     </div>
   {/if}
 </div>
@@ -387,16 +386,5 @@
     font-family: var(--font-ui);
     font-size: 0.7857rem;
     font-style: italic;
-  }
-  .er-hint {
-    position: absolute;
-    right: 10px;
-    bottom: 8px;
-    font-size: 0.7857rem;
-    padding: 2px 7px;
-    background: var(--bg-ctx);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xs);
-    pointer-events: none;
   }
 </style>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,15 +17,16 @@ import (
 
 // RedisModule owns the cursor-based Redis explorer and safe-mode console.
 type RedisModule struct {
-	mu     sync.RWMutex
-	deps   Deps
-	client *redisx.Client
-	api    *RedisAPI
+	mu          sync.RWMutex
+	deps        Deps
+	client      *redisx.Client
+	dbOverrides map[string]int
+	api         *RedisAPI
 }
 
 // NewRedisModule constructs the Redis module with its bound Wails RPC struct.
 func NewRedisModule() *RedisModule {
-	m := &RedisModule{}
+	m := &RedisModule{dbOverrides: make(map[string]int)}
 	m.api = &RedisAPI{m: m}
 	return m
 }
@@ -85,8 +87,26 @@ func (m *RedisModule) Init(deps Deps) error {
 	m.mu.Lock()
 	m.deps = deps
 	m.client = redisx.NewClient(deps.DialSSH)
+	if m.dbOverrides == nil {
+		m.dbOverrides = make(map[string]int)
+	}
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *RedisModule) resolveConn(deps Deps, connID string) (store.DBConnection, string, error) {
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return store.DBConnection{}, "", err
+	}
+	if !strings.EqualFold(strings.TrimSpace(c.Mode), "cluster") {
+		m.mu.RLock()
+		if dbIdx, ok := m.dbOverrides[connID]; ok {
+			c.DatabaseName = strconv.Itoa(dbIdx)
+		}
+		m.mu.RUnlock()
+	}
+	return c, pw, nil
 }
 
 func (m *RedisModule) Close() error {
@@ -142,12 +162,25 @@ type RedisAPI struct {
 	m *RedisModule
 }
 
+// RedisTestConnection runs PING, topology check, and DBSIZE against a saved Redis connection.
+func (api *RedisAPI) RedisTestConnection(id string) (redisx.TestResult, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return redisx.TestResult{}, err
+	}
+	c, pw, err := api.m.resolveConn(deps, id)
+	if err != nil {
+		return redisx.TestResult{}, err
+	}
+	return client.TestConnection(c, pw)
+}
+
 func (api *RedisAPI) RedisScan(connID, pattern string, cursor uint64, count int64) (redisx.ScanResult, error) {
 	client, deps, err := api.m.state()
 	if err != nil {
 		return redisx.ScanResult{}, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return redisx.ScanResult{}, err
 	}
@@ -159,7 +192,7 @@ func (api *RedisAPI) RedisGetKey(connID, key string) (redisx.KeyDetail, error) {
 	if err != nil {
 		return redisx.KeyDetail{}, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return redisx.KeyDetail{}, err
 	}
@@ -175,7 +208,7 @@ func (api *RedisAPI) RedisExecConfirmed(connID, commandLine string, confirmProd 
 	if err != nil {
 		return "", err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +224,7 @@ func (api *RedisAPI) RedisSetKey(connID, key, value string, ttlSeconds int64, co
 	if err != nil {
 		return err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return err
 	}
@@ -206,7 +239,7 @@ func (api *RedisAPI) RedisDeleteKeys(connID string, keys []string, confirmProd b
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}
@@ -221,7 +254,7 @@ func (api *RedisAPI) RedisRenameKey(connID, oldKey, newKey string, confirmProd b
 	if err != nil {
 		return err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return err
 	}
@@ -236,7 +269,7 @@ func (api *RedisAPI) RedisSetTTL(connID, key string, ttlSeconds int64, confirmPr
 	if err != nil {
 		return err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return err
 	}
@@ -251,7 +284,7 @@ func (api *RedisAPI) RedisInfo(connID, section string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return "", err
 	}
@@ -263,7 +296,7 @@ func (api *RedisAPI) RedisSlowLog(connID string, limit int64) ([]redisx.SlowLogE
 	if err != nil {
 		return nil, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +308,7 @@ func (api *RedisAPI) RedisStreamRange(connID, key, start, end string, count int6
 	if err != nil {
 		return redisx.StreamRangeResult{}, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return redisx.StreamRangeResult{}, err
 	}
@@ -287,7 +320,7 @@ func (api *RedisAPI) RedisStreamAdd(connID, key, id string, fields map[string]st
 	if err != nil {
 		return "", err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return "", err
 	}
@@ -303,7 +336,7 @@ func (api *RedisAPI) RedisStreamDel(connID, key string, ids []string, confirmPro
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}
@@ -319,7 +352,7 @@ func (api *RedisAPI) RedisPFCount(connID string, keys []string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}
@@ -331,7 +364,7 @@ func (api *RedisAPI) RedisPFAdd(connID, key string, elements []string, confirmPr
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}
@@ -347,7 +380,7 @@ func (api *RedisAPI) RedisBitCount(connID, key string, start, end int64, useBit 
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}
@@ -359,7 +392,7 @@ func (api *RedisAPI) RedisGetBit(connID, key string, offset int64) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}
@@ -371,7 +404,7 @@ func (api *RedisAPI) RedisSetBit(connID, key string, offset int64, value int, co
 	if err != nil {
 		return 0, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}

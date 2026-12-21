@@ -193,6 +193,12 @@ func (api *DBAPI) DeleteDBRowByKey(connID, table string, pkValues map[string]any
 }
 
 func (api *DBAPI) ApplyDBBatchEdits(connID, table string, edits []db.RowEdit) error {
+	return api.ApplyDBBatchEditsConfirmed(connID, table, edits, false)
+}
+
+// ApplyDBBatchEditsConfirmed applies staged row edits atomically inside a transaction,
+// enforcing read-only locks and explicit confirmation on production connections.
+func (api *DBAPI) ApplyDBBatchEditsConfirmed(connID, table string, edits []db.RowEdit, confirmProd bool) error {
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
 		return err
@@ -201,7 +207,23 @@ func (api *DBAPI) ApplyDBBatchEdits(connID, table string, edits []db.RowEdit) er
 	if err != nil {
 		return err
 	}
+	if strings.EqualFold(c.Env, "production") && !confirmProd {
+		return fmt.Errorf("production database batch edit requires explicit confirmation")
+	}
 	return sqlMgr.ApplyBatchEdits(c, pw, table, edits)
+}
+
+// PreviewDBBatchEditsSQL formats staged row edits into a transaction-wrapped SQL preview without executing them.
+func (api *DBAPI) PreviewDBBatchEditsSQL(connID, table string, edits []db.RowEdit) (string, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return "", err
+	}
+	c, _, err := deps.ResolveConn(connID)
+	if err != nil {
+		return "", err
+	}
+	return db.PreviewBatchEditsSQL(c.Engine, table, edits)
 }
 
 func (api *DBAPI) GetDBERDiagram(connID string) (db.ERDiagram, error) {

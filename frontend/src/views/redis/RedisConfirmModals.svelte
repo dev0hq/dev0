@@ -7,6 +7,8 @@
     deleteConnTarget: DBConnection | null;
     pendingCliConfirm: { conn: DBConnection; cmd: string } | null;
     pendingDeleteKey: string | null;
+    pendingBulkDeleteKeys?: string[];
+    bulkDeleteConn?: DBConnection | null;
     pendingProdAction: PendingProdAction | null;
     onCancelDeleteConn: () => void;
     onConfirmDeleteConn: () => void;
@@ -14,6 +16,8 @@
     onConfirmCli: () => void;
     onCancelDeleteKey: () => void;
     onConfirmDeleteKey: () => void;
+    onCancelBulkDelete?: () => void;
+    onConfirmBulkDelete?: () => void;
     onCancelProdAction: () => void;
     onConfirmProdAction: () => Promise<void>;
   }
@@ -22,6 +26,8 @@
     deleteConnTarget,
     pendingCliConfirm,
     pendingDeleteKey,
+    pendingBulkDeleteKeys = [],
+    bulkDeleteConn = null,
     pendingProdAction,
     onCancelDeleteConn,
     onConfirmDeleteConn,
@@ -29,9 +35,18 @@
     onConfirmCli,
     onCancelDeleteKey,
     onConfirmDeleteKey,
+    onCancelBulkDelete,
+    onConfirmBulkDelete,
     onCancelProdAction,
     onConfirmProdAction,
   }: Props = $props();
+
+  const bulkCount = $derived(pendingBulkDeleteKeys.length);
+  const bulkPreview = $derived(
+    bulkCount <= 8
+      ? pendingBulkDeleteKeys.join('\n')
+      : `${pendingBulkDeleteKeys.slice(0, 8).join('\n')}\n… and ${bulkCount - 8} more`,
+  );
 </script>
 
 <ConfirmModal
@@ -63,6 +78,21 @@
   danger={true}
   onCancel={onCancelDeleteKey}
   onConfirm={onConfirmDeleteKey}
+/>
+
+<ConfirmModal
+  open={bulkCount > 0}
+  title={bulkDeleteConn?.env === 'production'
+    ? `Delete ${bulkCount} keys on production?`
+    : `Delete ${bulkCount} selected key${bulkCount === 1 ? '' : 's'}?`}
+  message={bulkDeleteConn?.env === 'production'
+    ? `Confirm permanent deletion of ${bulkCount} Redis key${bulkCount === 1 ? '' : 's'} on production "${bulkDeleteConn.label}"?`
+    : `Permanently delete ${bulkCount} selected key${bulkCount === 1 ? '' : 's'} from "${bulkDeleteConn?.label ?? 'Redis'}"?`}
+  detail={bulkPreview}
+  confirmLabel={`Delete ${bulkCount} key${bulkCount === 1 ? '' : 's'}`}
+  danger={true}
+  onCancel={() => onCancelBulkDelete?.()}
+  onConfirm={() => onConfirmBulkDelete?.()}
 />
 
 <ConfirmModal

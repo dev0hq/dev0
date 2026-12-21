@@ -62,7 +62,7 @@ func getTableDDLWithHandle(ctx context.Context, handle *sql.DB, engine, table st
 	}
 
 	eng := strings.ToLower(strings.TrimSpace(engine))
-	qTbl, err := quoteIdent(eng, table)
+	qTbl, err := quoteTableIdent(eng, table)
 	if err != nil {
 		return TableDDL{}, err
 	}
@@ -238,12 +238,13 @@ func queryMySQLCreateSQL(ctx context.Context, handle *sql.DB, qTbl string) (stri
 }
 
 func getPostgresTableDDL(ctx context.Context, handle *sql.DB, table, qTbl string) (string, []IndexInfo, error) {
+	schemaName, tblName := splitPGTable(table)
 	colRows, err := handle.QueryContext(ctx,
 		`SELECT column_name, data_type, udt_name, character_maximum_length,
 		        numeric_precision, numeric_scale, is_nullable, COALESCE(column_default, '')
 		 FROM information_schema.columns
-		 WHERE table_schema = current_schema() AND table_name = $1
-		 ORDER BY ordinal_position`, table)
+		 WHERE table_schema = $1 AND table_name = $2
+		 ORDER BY ordinal_position`, schemaName, tblName)
 	if err != nil {
 		return "", nil, err
 	}
@@ -279,10 +280,10 @@ func getPostgresTableDDL(ctx context.Context, handle *sql.DB, table, qTbl string
 		 FROM pg_constraint c
 		 JOIN pg_class cl ON cl.oid = c.conrelid
 		 JOIN pg_namespace n ON n.oid = cl.relnamespace
-		 WHERE n.nspname = current_schema()
-		   AND cl.relname = $1
+		 WHERE n.nspname = $1
+		   AND cl.relname = $2
 		   AND c.contype IN ('p', 'u', 'c', 'f')
-		 ORDER BY CASE c.contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'c' THEN 2 ELSE 3 END, c.conname`, table)
+		 ORDER BY CASE c.contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'c' THEN 2 ELSE 3 END, c.conname`, schemaName, tblName)
 	if err != nil {
 		return "", nil, err
 	}
@@ -307,8 +308,8 @@ func getPostgresTableDDL(ctx context.Context, handle *sql.DB, table, qTbl string
 	idxRows, err := handle.QueryContext(ctx,
 		`SELECT indexname, indexdef
 		 FROM pg_indexes
-		 WHERE schemaname = current_schema() AND tablename = $1
-		 ORDER BY indexname`, table)
+		 WHERE schemaname = $1 AND tablename = $2
+		 ORDER BY indexname`, schemaName, tblName)
 	if err != nil {
 		return createSQL, nil, err
 	}

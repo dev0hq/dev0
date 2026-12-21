@@ -22,11 +22,21 @@
 <ConfirmModal
   open={ctrl.deleteRowTarget !== null}
   title="Delete database row?"
-  message={`Permanently delete row ${ctrl.deleteRowTarget?.pkCol ?? ''}=${String(ctrl.deleteRowTarget?.pkVal ?? '')} from ${ctrl.deleteRowTarget?.table ?? ''} on "${ctrl.deleteRowTarget?.connLabel ?? ''}"?`}
+  message={`Permanently delete row (${ctrl.deleteRowTarget?.pkSummary ?? ''}) from ${ctrl.deleteRowTarget?.table ?? ''} on "${ctrl.deleteRowTarget?.connLabel ?? ''}"?`}
   confirmLabel="Delete row"
   danger={true}
   onCancel={() => (ctrl.deleteRowTarget = null)}
   onConfirm={ctrl.confirmDeleteRow}
+/>
+
+<ConfirmModal
+  open={ctrl.pendingProdBatchConfirm}
+  title={`Apply ${ctrl.stagedEdits.length} staged change${ctrl.stagedEdits.length === 1 ? '' : 's'} to production?`}
+  message={`Commit ${ctrl.stagedEdits.length} staged edit${ctrl.stagedEdits.length === 1 ? '' : 's'} to "${ctrl.activeTable}" on production connection "${ctrl.active?.label ?? ''}"? All changes execute inside a single transaction.`}
+  confirmLabel="Apply to production"
+  danger={true}
+  onCancel={() => (ctrl.pendingProdBatchConfirm = false)}
+  onConfirm={() => void ctrl.applyBatchEdits(true)}
 />
 
 <ConfirmModal

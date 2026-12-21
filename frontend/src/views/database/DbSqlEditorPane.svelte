@@ -13,6 +13,8 @@
     isReadOnly: boolean;
     historyOpen: boolean;
     running: boolean;
+    timeoutSec?: number;
+    onTimeoutChange?: (sec: number) => void;
     onRun: () => void;
     onClear: () => void;
     onOpenImport: () => void;
@@ -31,6 +33,8 @@
     isReadOnly,
     historyOpen,
     running,
+    timeoutSec = 30,
+    onTimeoutChange,
     onRun,
     onClear,
     onOpenImport,
@@ -56,6 +60,25 @@
       {/if}
     </div>
     <div class="row-gap-sm">
+      {#if onTimeoutChange}
+        <label class="timeout-wrap mono muted" title="Query timeout in seconds (1–300)">
+          <span>Timeout</span>
+          <input
+            class="ui-input mono timeout-in"
+            type="number"
+            min="1"
+            max="300"
+            aria-label="Query timeout in seconds"
+            value={timeoutSec}
+            onchange={(e) => {
+              const raw = Number((e.currentTarget as HTMLInputElement).value);
+              const clamped = Number.isFinite(raw) ? Math.min(300, Math.max(1, Math.round(raw))) : 30;
+              onTimeoutChange(clamped);
+            }}
+          />
+          <span>s</span>
+        </label>
+      {/if}
       {#if sql}
         <UiButton
           variant="icon"
@@ -125,6 +148,20 @@
   .pane-metrics {
     font-size: 0.7857rem;
     white-space: nowrap;
+  }
+  .timeout-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7857rem;
+    white-space: nowrap;
+  }
+  .timeout-in {
+    width: 54px;
+    height: var(--input-h-sm);
+    padding: 0 5px;
+    font-size: 0.7857rem;
+    text-align: right;
   }
   .db-err {
     border-top: 1px solid var(--red-border);

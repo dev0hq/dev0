@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/redisx"
@@ -13,7 +15,7 @@ func (api *RedisAPI) RedisMemoryStats(connID string, maxKeys int) (redisx.Memory
 	if err != nil {
 		return redisx.MemoryStats{}, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return redisx.MemoryStats{}, err
 	}
@@ -32,7 +34,7 @@ func (api *RedisAPI) RedisSlowlog(connID string, count int64) ([]redisx.SlowlogE
 	if err != nil {
 		return nil, err
 	}
-	c, pw, err := deps.ResolveConn(connID)
+	c, pw, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return nil, err
 	}
@@ -43,4 +45,55 @@ func (api *RedisAPI) RedisSlowlog(connID string, count int64) ([]redisx.SlowlogE
 	ctx, cancel := context.WithTimeout(parentCtx, 8*time.Second)
 	defer cancel()
 	return client.GetSlowlog(ctx, c, pw, count)
+}
+
+// RedisScanCursor lists keys using a cursor token (supporting composite cluster shard cursors).
+func (api *RedisAPI) RedisScanCursor(connID, pattern, cursorToken string, count int64) (redisx.ScanResult, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return redisx.ScanResult{}, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return redisx.ScanResult{}, err
+	}
+	return client.ScanWithToken(c, pw, pattern, cursorToken, count)
+}
+
+// RedisKeyspaceDBs parses INFO keyspace and returns key counts per logical database (empty in cluster mode).
+func (api *RedisAPI) RedisKeyspaceDBs(connID string) ([]redisx.KeyspaceDB, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return nil, err
+	}
+	return client.KeyspaceDBs(c, pw)
+}
+
+// RedisSelectDB switches the active session's logical DB index (0-15) without mutating the saved connection.
+func (api *RedisAPI) RedisSelectDB(connID string, dbIndex int) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	if dbIndex < 0 || dbIndex > 15 {
+		return fmt.Errorf("logical Redis DB index must be between 0 and 15")
+	}
+	c, _, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Mode), "cluster") {
+		return fmt.Errorf("cluster mode only supports logical DB 0")
+	}
+	api.m.mu.Lock()
+	if api.m.dbOverrides == nil {
+		api.m.dbOverrides = make(map[string]int)
+	}
+	api.m.dbOverrides[connID] = dbIndex
+	api.m.mu.Unlock()
+	return nil
 }

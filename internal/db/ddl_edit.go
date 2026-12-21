@@ -147,7 +147,7 @@ func BuildCreateTableSQL(engine, table string, cols []ColumnSpec) (string, error
 	if err != nil {
 		return "", err
 	}
-	qTbl, err := quoteIdent(eng, strings.TrimSpace(table))
+	qTbl, err := quoteTableIdent(eng, strings.TrimSpace(table))
 	if err != nil {
 		return "", err
 	}
@@ -196,7 +196,7 @@ func BuildAlterTableSQL(engine, table string, op TableAlterOp) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	qTbl, err := quoteIdent(eng, strings.TrimSpace(table))
+	qTbl, err := quoteTableIdent(eng, strings.TrimSpace(table))
 	if err != nil {
 		return "", err
 	}
