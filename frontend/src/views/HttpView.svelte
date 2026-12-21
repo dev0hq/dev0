@@ -162,7 +162,9 @@
         hmacValid: ev.hmacValid,
       };
       whEvents = [nextEv, ...whEvents.filter((item) => item.id !== nextEv.id)].slice(0, 100);
-      return;
+      if (ev.headers !== undefined && ev.body !== undefined) {
+        return;
+      }
     }
     if (whRunning && !whBusy) void refreshWH(true);
   }
