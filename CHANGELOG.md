@@ -6,6 +6,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-21
+
+Major platform release adding the optional headless `dev0d` daemon (IPC Protocol v3), declarative Remote SSH Devboxes, an opt-in pure-Go reverse proxy & PHP FastCGI engine (`"native"`), and `schemaVersion: 3` configuration and workspace manifests. Existing `v2.x` user data migrates losslessly.
+
+### Added
+
+- **Headless Per-User Daemon (`cmd/dev0d`, `internal/daemon`):**
+  - Added optional `dev0d` binary (`-socket`, `-version`, `-print-endpoint`) speaking IPC Protocol v3 (4-byte big-endian length prefix, strict JSON with `DisallowUnknownFields`, `1 MiB` frame cap, `ping`/`version`/`status`/`subscribe` fan-out).
+  - Windows transport uses a Named Pipe (`\\.\pipe\dev0-<sidhash>`) with protected current-user SDDL DACL, `FILE_FLAG_FIRST_PIPE_INSTANCE`, and `PIPE_REJECT_REMOTE_CLIENTS`; POSIX transport uses a `0600` Unix socket inside a `0700` dir with UID checks and stale-socket probing. Zero TCP listener.
+  - Added `--cli top [--table]` (`internal/app/cli_top.go`) for live service, watcher, RAM/CPU, goroutine, and non-blocking `dev0d` status snapshots.
+- **Remote SSH Devboxes (`internal/remote`, `internal/app/mod_remotes.go`, `frontend/src/modules/remotes/`):**
+  - Added `RemotesModule` (`RemotesAPI`, `trusted_remotes` & `remote_devboxes` migrations, `--cli remote <list|trust|revoke|status|service|tunnels>`).
+  - Supports `systemd --user` and `supervisord` control over saved SSH hosts, declared-service allowlists, bounded redacted logs (`2000` lines / `256 KiB` / `8192` bytes/line via `store.Redact`), and loopback-only tunnel matrix validation with port-conflict detection.
+- **Native Go Proxy & FastCGI Engine (`internal/proxy`):**
+  - Added opt-in 4th selectable engine (`"native"` alongside `nginx`, `caddy`, `apache`; default stays `"nginx"`).
+  - Includes strict loopback binding, `atomic.Pointer` zero-downtime `RouteTable` hot-swap, dynamic SNI TLS 1.2+ with HTTP/2 ALPN (`SNIStore`, `256`-entry LRU cache), WebSocket/SSE passthrough, pure-Go FastCGI v1 client with strict document-root confinement and `httpoxy` protection, and opt-in `256 KiB` traffic capture tap.
+- **Schema v3 & Docs:**
+  - Added `config.json` `schemaVersion: 3` (`daemon`, `remotes`, `proxy`) with lossless v2 auto-migration and timestamped `config.v2.*.bak.json` (`0600`) backup (`internal/config/schema_v3.go`).
+  - Added `.dev0.json` v3 (`remote`, `proxy`) with in-memory v2 auto-adaptation and `.dev0.v2.*.bak.json` backup on `workspace migrate` (`internal/config/workspace_v3.go`).
+  - Added VitePress guides for [`v2 → v3` migration](docs/migration/v2-to-v3.md), [headless `dev0d` daemon](docs/guide/daemon.md), [Remote SSH Devboxes](docs/guide/remotes.md), and [Native Go Proxy & FastCGI](docs/guide/native-proxy.md).
+
+### Changed
+
+- **`--cli` envelope bumped to `version: 3` (`CLIVersion = 3`).**
+- **Updated `docs/configuration.md`, `docs/architecture.md`, `docs/reference/cli.md`, `README.md`, `AGENTS.md`, and sidebar navigation for `v3.0.0`.**
+
+### Removed
+
+- **`--legacy-json` CLI flag:** passing `--legacy-json` now fails closed with exit code `1`, writes a removal error to `stderr`, and emits a `version: 3` error envelope to `stdout`.
+- **`v1` config and workspace manifest readers:** `config.json` and `.dev0.json` files with `schemaVersion < 2` are rejected with an upgrade message directing users through `v2.5.x` first.
+
+### Security
+
+- Enforced fail-closed constant-time SHA-256 `trusted_remotes` pinning before any remote SSH status, service, or log command; enforced `confirmProd` guard on `prod`/`production` remote devboxes and tunnels.
+- Enforced OS-user isolation on `dev0d` IPC endpoints (`SDDL DACL` + owner SID verification on Windows, `0700`/`0600` + UID + symlink checks on POSIX) with zero network exposure.
+- Enforced `docRoot` symlink/traversal confinement, `HTTP_PROXY` stripping, and strict CRLF/header validation in `internal/proxy`.
+- Expanded fuzz suite to **12 targets** (`FuzzDaemonIPCFrame`, `FuzzProxyRouter`, `FuzzFastCGIRecord` added in `v3.0.0`).
+
 ## [2.5.0] - 2026-12-21
 
 Consolidates Wave A1–A3 reliability fixes, cross-platform GA foundations (`v2.1`), live workspace orchestration & Plugin Runtime v2 (`v2.2`), in-GUI MCP Hub, visual DDL designer, `~/.ssh/config` import & `.dev0.vault` (`v2.3`), local HTTP traffic inspector (`v2.4`), and `v3.0.0` deprecation notices.

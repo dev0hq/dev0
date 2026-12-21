@@ -83,7 +83,8 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 | **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab (with `All open` default scope, **Test connection**, `/api/v4` normalization, Bearer 401 fallback, `/diffs` → `/changes` fallback, and self-hosted private-IP HTTPS support), Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
 | **Terminal** | Local Windows ConPTY tabs (and POSIX controlling PTY via `github.com/creack/pty` on macOS/Linux) with horizontal/vertical split panes and project-rooted task runner. |
 | **Doctor & Mailpit** | Built-in environment diagnostics (with managed stack RAM summary and cross-OS CA trust check) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
-| **Workspaces & Plugins** | Declarative `.dev0.json` v2 manifests with `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, live `workspace up/down/switch` with TitleBar/Tray Switcher, and `.dev0.vault` (`scrypt` + AES-256-GCM) workspace secrets; opt-in Tier A `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC `plugins.d/` plugins (`db:driver`, zero-HTML `ui:panel`, `http:loopback`, SHA-256 read-only Registry; MongoDB stays out-of-core). |
+| **Workspaces & Plugins** | Declarative `.dev0.json` v3 manifests (`remote`, `proxy`) with `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, live `workspace up/down/switch` with TitleBar/Tray Switcher, and `.dev0.vault` (`scrypt` + AES-256-GCM) workspace secrets; opt-in Tier A `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC `plugins.d/` plugins (`db:driver`, zero-HTML `ui:panel`, `http:loopback`, SHA-256 read-only Registry; MongoDB stays out-of-core). |
+| **Remotes & `dev0d` (`v3.0.0`)** | Declarative Remote SSH Devboxes (`internal/remote`, `trusted_remotes` SHA-256 pinning, `systemd --user` / `supervisord` control, `confirmProd` guard, bounded redacted logs, loopback-only tunnels); optional headless per-user `dev0d` daemon (`cmd/dev0d`, Named Pipe / `0600` Unix socket, IPC v3, zero TCP listener); opt-in pure-Go reverse proxy & PHP FastCGI engine (`"native"`, SNI TLS 1.2+ H2, hot-swap routing; default stays `"nginx"`). |
 
 ## Performance & Comparison
 
@@ -238,12 +239,15 @@ Safe Mode is **enabled by default** (`safeModeDefault: true`) to prevent acciden
 
 ## CLI & Helper Flags
 
-`dev0.exe` exposes `--cli` commands returning a unified v2 JSON envelope (`{ ok, version: 2, command, data, error }`; `--legacy-json` is deprecated and will be removed in `v3.0.0`) without starting the GUI or single-instance lock:
+`dev0.exe` exposes `--cli` commands returning a unified v3 JSON envelope (`{ ok, version: 3, command, data, error }`; `--legacy-json` was removed in `v3.0.0`) without starting the GUI or single-instance lock:
 
 ```powershell
 dev0.exe --cli doctor                     # Run stack diagnostics
-dev0.exe --cli config validate            # Read-only config.json v1/v2 validation
-dev0.exe --cli workspace status .         # Inspect .dev0.json v2, trust, and .dev0.lock drift
+dev0.exe --cli top --table                # Live services, watchers, RAM/CPU & dev0d status
+dev0.exe --cli config validate            # Read-only config.json v2/v3 validation (v1 rejected)
+dev0.exe --cli remote list                # List saved remote SSH devboxes
+dev0.exe --cli remote status staging-eu   # Verify SHA-256 trust & query remote services
+dev0.exe --cli workspace status .         # Inspect .dev0.json v3, trust, and .dev0.lock drift
 dev0.exe --cli workspace up .             # Start declared services & watchers (trust required)
 dev0.exe --cli workspace down .           # Stop active workspace watchers
 dev0.exe --cli workspace switch .         # Bring up workspace and persist as active
@@ -322,9 +326,9 @@ All user data lives in `%AppData%\dev0\`:
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (`schemaVersion: 2` sectioned layout; auto-migrates v1 losslessly) |
-| `config.v1.*.bak.json` | Automatic timestamped backup (`0600`) created during v1 → v2 config migration |
-| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
+| `config.json` | Global workbench config (`schemaVersion: 3` sectioned layout; auto-migrates v2 losslessly, rejects v1) |
+| `config.v2.*.bak.json` | Automatic timestamped backup (`0600`) created during v2 → v3 config migration |
+| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `services.d/` | Custom or overridden `ServiceManifest` JSON files |
 | `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
 | `plugins.d/` | Tier B out-of-process stdio JSON-RPC plugins (`plugin.json` + SHA-256 verified binary) |
@@ -371,7 +375,11 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 ## Documentation
 
 - [Documentation Site (GitHub Pages)](https://dev0hq.github.io/dev0/) — Guides, module walkthrough, CLI reference, benchmarks, and troubleshooting
-- [docs/configuration.md](docs/configuration.md) — `config.json`, `.dev0.json`, and `services.d/*.json` schemas
+- [docs/configuration.md](docs/configuration.md) — `config.json` v3, `.dev0.json` v3, and `services.d/*.json` schemas
+- [docs/migration/v2-to-v3.md](docs/migration/v2-to-v3.md) — Upgrading from `v2.5.x` to `v3.0.0` (breaking changes, auto-migration, rollback)
+- [docs/guide/daemon.md](docs/guide/daemon.md) — Optional headless `dev0d` daemon (IPC v3, Named Pipe / Unix socket)
+- [docs/guide/remotes.md](docs/guide/remotes.md) — Remote SSH Devboxes (`systemd --user`, `supervisord`, SHA-256 trust pinning)
+- [docs/guide/native-proxy.md](docs/guide/native-proxy.md) — Pure-Go reverse proxy & PHP FastCGI engine (`"native"`)
 - [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, and Wails v3 streaming overview
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, hooks, extension points, CI parity, and PR workflow
 - [DESIGN.md](DESIGN.md) — Warm Graphite Workbench tokens, layout shell, and UI rules

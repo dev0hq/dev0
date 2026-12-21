@@ -4,15 +4,17 @@
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli v2, --mcp, --sync-hosts)"]
+    Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts)"]
+    Daemon["cmd/dev0d (headless per-user daemon, IPC v3)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
-    Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins)"]
-    Core["Core & Foundation (config v2, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (services, vhosts, workspace, plugins, db, redisx, ssh, httpclient, githost, share, pty, ...)"]
+    Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
+    Core["Core & Foundation (config v3, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins, db, redisx, ssh, httpclient, githost, share, pty, ...)"]
     FE["frontend/src (App.svelte shell + auto-discovered modules/* + decomposed views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC) + HandleStream"]
 
     Main --> Shell
+    Daemon --> Sub
     Shell --> Mods
     Mods --> Sub
     Mods --> Core
@@ -47,6 +49,14 @@ flowchart TD
    - Local test automation MCP server (`-tags mcp`, dev/testing only).
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## What Changed in `v3.0.0`
+
+- **Headless per-user daemon (`cmd/dev0d`, `internal/daemon`):** optional background process speaking IPC Protocol v3 (4-byte length-prefixed JSON, `1 MiB` frame cap, `DisallowUnknownFields`) over a Windows Named Pipe with protected current-user SDDL DACL or a `0600` Unix domain socket inside a `0700` dir — zero TCP listener. Supports `ping`, `version`, `status`, and bounded non-blocking `subscribe` event fan-out. See [Headless Daemon (`dev0d`)](./guide/daemon.md).
+- **Remote SSH Devboxes (`internal/remote`, `internal/app/mod_remotes.go`, `frontend/src/modules/remotes/`):** `RemotesModule` (`RemotesAPI`, `--cli remote`) stores metadata-only `remote_devboxes` rows, enforces fail-closed SHA-256 `trusted_remotes` pinning, `systemd --user` / `supervisord` control with `confirmProd` guard, bounded redacted logs (`2000` lines / `256 KiB`), and loopback-only tunnel validation. See [Remote SSH Devboxes](./guide/remotes.md).
+- **Native Go Proxy & FastCGI (`internal/proxy`):** opt-in 4th selectable engine (`"native"` alongside `nginx`/`caddy`/`apache`; default stays `"nginx"`) featuring strict loopback binding, `atomic.Pointer` zero-downtime `RouteTable` hot-swap, dynamic SNI TLS 1.2+ with HTTP/2 ALPN (`SNIStore`, bounded LRU cache), WebSocket/SSE passthrough, pure-Go FastCGI v1 client with document-root confinement, and optional `256 KiB` traffic capture tap. See [Native Go Proxy & FastCGI](./guide/native-proxy.md).
+- **Schema v3 & CLI v3 (`internal/config/{schema_v3,workspace_v3}.go`, `internal/app/cli_v2.go`, `internal/app/cli_top.go`):** `config.json` `schemaVersion: 3` (`daemon`, `remotes`, `proxy`) with lossless v2 auto-migration and `config.v2.*.bak.json` backup; `.dev0.json` v3 (`remote`, `proxy`); dropped v1 config/manifest readers and `--legacy-json`; `CLIVersion: 3`; added `--cli top [--table]`.
+- **12 Fuzz Targets:** `FuzzMCPFrame`, `FuzzServiceManifestValidate`, `FuzzVaultEnvelope`, `FuzzDaemonIPCFrame`, `FuzzValidateQuery`, `FuzzImportParsers`, `FuzzLogParsers`, `FuzzPluginJSONRPC`, `FuzzProxyRouter`, `FuzzFastCGIRecord`, `FuzzDNSHandleQuery`, and `FuzzWorkspaceManifest`.
 
 ## What Changed in `v2.0.0` (Waves 1–4)
 

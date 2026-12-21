@@ -106,6 +106,9 @@ export default defineConfig({
         items: [
           { text: 'Getting Started', link: '/guide/getting-started' },
           { text: 'Declarative Workspaces', link: '/guide/workspaces' },
+          { text: 'Headless Daemon (dev0d)', link: '/guide/daemon' },
+          { text: 'Remote SSH Devboxes', link: '/guide/remotes' },
+          { text: 'Native Go Proxy & FastCGI', link: '/guide/native-proxy' },
           { text: 'Packs & Plugins', link: '/guide/plugins' },
           { text: 'Plugin Authoring Guide', link: '/guide/plugin-authoring' },
           { text: 'Migrating from Laragon or XAMPP', link: '/guide/migration' },
@@ -118,6 +121,7 @@ export default defineConfig({
       {
         text: 'Migration',
         items: [
+          { text: 'Upgrading v2 → v3', link: '/migration/v2-to-v3' },
           { text: 'Upgrading v1 → v2', link: '/migration/v1-to-v2' },
         ],
       },
