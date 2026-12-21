@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { UiButton, UiCodeEditor } from '../../components/ui';
+  import { EditorView } from '@codemirror/view';
+  import { UiButton, UiCodeEditor, UiMetaRow } from '../../components/ui';
   import type { QueryResult } from '../../lib/types';
+  import { extractStatementAtCursor, MAX_SQL_TABS, type SqlTab } from './sqlUtils';
 
   interface Props {
     sql: string;
+    sqlTabs: SqlTab[];
+    activeSqlTabId: string;
     sqlSchema: Record<string, string[]>;
     draggingSQL: boolean;
     activeTable: string;
@@ -11,19 +15,23 @@
     errorMsg: string;
     hasActive: boolean;
     isReadOnly: boolean;
-    historyOpen: boolean;
     running: boolean;
     timeoutSec?: number;
     onTimeoutChange?: (sec: number) => void;
-    onRun: () => void;
+    onRun: (explicitSql?: string) => void;
+    onFormat: () => void;
+    onSelectTab: (id: string) => void;
+    onAddTab: () => void;
+    onCloseTab: (id: string) => void;
     onClear: () => void;
     onOpenImport: () => void;
-    onToggleHistory: () => void;
     onDismissError: () => void;
   }
 
   let {
     sql = $bindable(),
+    sqlTabs,
+    activeSqlTabId,
     sqlSchema,
     draggingSQL,
     activeTable,
@@ -31,35 +39,115 @@
     errorMsg,
     hasActive,
     isReadOnly,
-    historyOpen,
     running,
     timeoutSec = 30,
     onTimeoutChange,
     onRun,
+    onFormat,
+    onSelectTab,
+    onAddTab,
+    onCloseTab,
     onClear,
     onOpenImport,
-    onToggleHistory,
     onDismissError,
   }: Props = $props();
 
   let editorRef: UiCodeEditor | undefined = $state();
+  let editorHostWrap: HTMLDivElement | undefined = $state();
 
   export function focus() {
     editorRef?.focus();
   }
+
+  function resolveStatementToRun(): string {
+    const cmDom = editorHostWrap?.querySelector<HTMLElement>('.cm-content');
+    const view = cmDom ? EditorView.findFromDOM(cmDom) : null;
+    if (view) {
+      const sel = view.state.selection.main;
+      if (!sel.empty) {
+        const selected = view.state.sliceDoc(sel.from, sel.to).trim();
+        if (selected) return selected;
+      }
+      const atCursor = extractStatementAtCursor(view.state.doc.toString(), sel.head);
+      if (atCursor) return atCursor;
+    }
+    return sql.trim();
+  }
+
+  function handleRunShortcut() {
+    if (!hasActive || running) return;
+    const stmt = resolveStatementToRun();
+    if (stmt) onRun(stmt);
+  }
+
+  function handlePaneKeydown(e: KeyboardEvent) {
+    if (e.shiftKey && e.altKey && (e.key === 'F' || e.key === 'f')) {
+      e.preventDefault();
+      onFormat();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        if (sqlTabs.length < MAX_SQL_TABS) onAddTab();
+      } else if (e.key === 'w' || e.key === 'W') {
+        if (sqlTabs.length > 1) {
+          e.preventDefault();
+          onCloseTab(activeSqlTabId);
+        }
+      }
+    }
+  }
 </script>
 
-<div class="wb-pane sql-pane">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="wb-pane sql-pane" onkeydown={handlePaneKeydown}>
   <div class="wb-pane-head sql-head">
-    <div class="row-gap min-w-0">
-      <span class="pane-label">
-        {draggingSQL ? 'Drop .sql to import' : activeTable ? activeTable : 'SQL'}
-      </span>
+    <div class="sql-tabs-strip" role="tablist" aria-label="SQL editor tabs">
+      {#each sqlTabs as tab (tab.id)}
+        {@const isCurrent = tab.id === activeSqlTabId}
+        <div class="sql-tab" class:active={isCurrent}>
+          <button
+            type="button"
+            role="tab"
+            class="sql-tab-btn"
+            aria-selected={isCurrent}
+            onclick={() => onSelectTab(tab.id)}
+          >
+            {tab.title}
+          </button>
+          {#if sqlTabs.length > 1}
+            <button
+              type="button"
+              class="sql-tab-close"
+              aria-label={`Close ${tab.title}`}
+              onclick={() => onCloseTab(tab.id)}
+            >
+              ×
+            </button>
+          {/if}
+        </div>
+      {/each}
+      {#if sqlTabs.length < MAX_SQL_TABS}
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="plus"
+          title="New SQL tab (Ctrl+T)"
+          ariaLabel="New SQL tab"
+          onclick={onAddTab}
+        />
+      {/if}
+      {#if draggingSQL}
+        <span class="pane-label">Drop .sql to import</span>
+      {:else if activeTable}
+        <span class="pane-label muted">{activeTable}</span>
+      {/if}
       {#if !draggingSQL && result}
-        <span class="mono muted pane-metrics">{result.rowCount} rows · {result.durationMs} ms</span>
+        <UiMetaRow mono items={[`${result.rowCount} rows`, `${result.durationMs} ms`]} />
       {/if}
     </div>
-    <div class="row-gap-sm">
+    <div class="row-gap-sm sql-head-actions">
       {#if onTimeoutChange}
         <label class="timeout-wrap mono muted" title="Query timeout in seconds (1–300)">
           <span>Timeout</span>
@@ -79,12 +167,21 @@
           <span>s</span>
         </label>
       {/if}
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="code"
+        disabled={!sql.trim()}
+        title="Format SQL (Shift+Alt+F)"
+        ariaLabel="Format SQL"
+        onclick={onFormat}
+      />
       {#if sql}
         <UiButton
           variant="icon"
           size="sm"
           icon="eraser"
-          title="Clear editor"
+          title="Clear active tab"
           ariaLabel="Clear SQL editor"
           onclick={onClear}
         />
@@ -98,29 +195,19 @@
         ariaLabel="Import CSV or JSON"
         onclick={onOpenImport}
       />
-      <UiButton
-        variant="icon"
-        size="sm"
-        icon="history"
-        active={historyOpen}
-        disabled={!hasActive}
-        title="Query history"
-        ariaLabel="Query history"
-        onclick={onToggleHistory}
-      />
     </div>
   </div>
-  <UiCodeEditor
-    bind:this={editorRef}
-    ariaLabel="SQL query editor"
-    lang="sql"
-    {sqlSchema}
-    placeholder="Select a table on the left or write SQL (Ctrl+Enter to run)"
-    bind:value={sql}
-    onRun={() => {
-      if (hasActive && sql.trim() && !running) onRun();
-    }}
-  />
+  <div class="editor-host-wrap" bind:this={editorHostWrap}>
+    <UiCodeEditor
+      bind:this={editorRef}
+      ariaLabel="SQL query editor"
+      lang="sql"
+      {sqlSchema}
+      placeholder="Write SQL (Ctrl+Enter runs statement at cursor, Shift+Alt+F formats)"
+      bind:value={sql}
+      onRun={handleRunShortcut}
+    />
+  </div>
   {#if errorMsg}
     <div class="inline-banner err db-err" role="alert">
       <span class="err-text">{errorMsg}</span>
@@ -135,19 +222,71 @@
   }
   .sql-head {
     min-height: 34px;
+    gap: 8px;
+  }
+  .sql-tabs-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+    overflow-x: auto;
+  }
+  .sql-tab {
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    border: 1px solid transparent;
+    flex: none;
+  }
+  .sql-tab.active {
+    background: var(--surface-2);
+    border-color: var(--border);
+  }
+  .sql-tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 0.7857rem;
+    font-weight: 500;
+    padding: 3px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sql-tab.active .sql-tab-btn {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .sql-tab-close {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 0 5px 0 0;
+    font-size: 0.8571rem;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .sql-tab-close:hover {
+    color: var(--text);
+  }
+  .sql-head-actions {
+    flex: none;
   }
   .pane-label {
     font-family: var(--font-mono);
-    font-size: 0.8571rem;
+    font-size: 0.7857rem;
     font-weight: 600;
-    color: var(--text);
+    margin-left: 6px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pane-metrics {
-    font-size: 0.7857rem;
-    white-space: nowrap;
+  .editor-host-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
   .timeout-wrap {
     display: inline-flex;

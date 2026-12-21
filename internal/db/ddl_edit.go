@@ -8,10 +8,13 @@ import (
 
 // Supported table alteration operation kinds for BuildAlterTableSQL.
 const (
-	AlterOpAddColumn  = "AddColumn"
-	AlterOpDropColumn = "DropColumn"
-	AlterOpAddIndex   = "AddIndex"
-	AlterOpDropIndex  = "DropIndex"
+	AlterOpAddColumn       = "AddColumn"
+	AlterOpDropColumn      = "DropColumn"
+	AlterOpRenameColumn    = "RenameColumn"
+	AlterOpAlterColumnType = "AlterColumnType"
+	AlterOpAddForeignKey   = "AddForeignKey"
+	AlterOpAddIndex        = "AddIndex"
+	AlterOpDropIndex       = "DropIndex"
 )
 
 // ColumnSpec describes a column definition for visual DDL generation.
@@ -26,12 +29,37 @@ type ColumnSpec struct {
 
 // TableAlterOp describes a single ALTER TABLE or index operation for DDL preview.
 type TableAlterOp struct {
-	Kind       string     `json:"kind"`
-	Column     ColumnSpec `json:"column"`
-	ColumnName string     `json:"columnName,omitempty"`
-	IndexName  string     `json:"indexName,omitempty"`
-	IndexCols  []string   `json:"indexCols,omitempty"`
-	Unique     bool       `json:"unique,omitempty"`
+	Kind           string     `json:"kind"`
+	Column         ColumnSpec `json:"column"`
+	ColumnName     string     `json:"columnName,omitempty"`
+	NewColumnName  string     `json:"newColumnName,omitempty"`
+	NewType        string     `json:"newType,omitempty"`
+	ConstraintName string     `json:"constraintName,omitempty"`
+	RefTable       string     `json:"refTable,omitempty"`
+	RefColumn      string     `json:"refColumn,omitempty"`
+	OnDelete       string     `json:"onDelete,omitempty"`
+	OnUpdate       string     `json:"onUpdate,omitempty"`
+	IndexName      string     `json:"indexName,omitempty"`
+	IndexCols      []string   `json:"indexCols,omitempty"`
+	Unique         bool       `json:"unique,omitempty"`
+}
+
+var allowedFKActions = map[string]string{
+	"":            "",
+	"NO ACTION":   "NO ACTION",
+	"RESTRICT":    "RESTRICT",
+	"CASCADE":     "CASCADE",
+	"SET NULL":    "SET NULL",
+	"SET DEFAULT": "SET DEFAULT",
+}
+
+func normalizeFKAction(raw string) (string, error) {
+	norm := strings.Join(strings.Fields(strings.ToUpper(strings.TrimSpace(raw))), " ")
+	act, ok := allowedFKActions[norm]
+	if !ok {
+		return "", fmt.Errorf("unsupported foreign key action %q", raw)
+	}
+	return act, nil
 }
 
 var (
@@ -220,6 +248,100 @@ func BuildAlterTableSQL(engine, table string, op TableAlterOp) (string, error) {
 			return "", qerr
 		}
 		return fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", qTbl, qCol), nil
+
+	case "renamecolumn":
+		oldName := strings.TrimSpace(op.ColumnName)
+		if oldName == "" {
+			oldName = strings.TrimSpace(op.Column.Name)
+		}
+		qOld, qerr := quoteIdent(eng, oldName)
+		if qerr != nil {
+			return "", qerr
+		}
+		newName := strings.TrimSpace(op.NewColumnName)
+		qNew, nerr := quoteIdent(eng, newName)
+		if nerr != nil {
+			return "", nerr
+		}
+		return fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s;", qTbl, qOld, qNew), nil
+
+	case "altercolumntype":
+		colName := strings.TrimSpace(op.ColumnName)
+		if colName == "" {
+			colName = strings.TrimSpace(op.Column.Name)
+		}
+		qCol, qerr := quoteIdent(eng, colName)
+		if qerr != nil {
+			return "", qerr
+		}
+		rawType := strings.TrimSpace(op.NewType)
+		if rawType == "" {
+			rawType = strings.TrimSpace(op.Column.Type)
+		}
+		colType, terr := validateColumnType(rawType)
+		if terr != nil {
+			return "", terr
+		}
+		switch eng {
+		case "postgres":
+			return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s;", qTbl, qCol, colType), nil
+		case "mysql":
+			return fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s;", qTbl, qCol, colType), nil
+		default:
+			return fmt.Sprintf(
+				"-- SQLite does not support ALTER COLUMN TYPE directly.\n-- Recreate %s with %s %s and copy rows inside a transaction.",
+				qTbl, qCol, colType,
+			), nil
+		}
+
+	case "addforeignkey":
+		colName := strings.TrimSpace(op.ColumnName)
+		if colName == "" {
+			colName = strings.TrimSpace(op.Column.Name)
+		}
+		qCol, qerr := quoteIdent(eng, colName)
+		if qerr != nil {
+			return "", qerr
+		}
+		qRefTbl, rterr := quoteTableIdent(eng, strings.TrimSpace(op.RefTable))
+		if rterr != nil {
+			return "", rterr
+		}
+		qRefCol, rcerr := quoteIdent(eng, strings.TrimSpace(op.RefColumn))
+		if rcerr != nil {
+			return "", rcerr
+		}
+		cName := strings.TrimSpace(op.ConstraintName)
+		if cName == "" {
+			rawTbl := strings.ReplaceAll(strings.TrimSpace(table), ".", "_")
+			cName = fmt.Sprintf("fk_%s_%s", rawTbl, colName)
+		}
+		qCon, cerr := quoteIdent(eng, cName)
+		if cerr != nil {
+			return "", cerr
+		}
+		onDel, derr := normalizeFKAction(op.OnDelete)
+		if derr != nil {
+			return "", derr
+		}
+		onUpd, uerr := normalizeFKAction(op.OnUpdate)
+		if uerr != nil {
+			return "", uerr
+		}
+		clause := fmt.Sprintf("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)", qCon, qCol, qRefTbl, qRefCol)
+		if onDel != "" {
+			clause += " ON DELETE " + onDel
+		}
+		if onUpd != "" {
+			clause += " ON UPDATE " + onUpd
+		}
+		if eng == "sqlite" {
+			return fmt.Sprintf(
+				"-- SQLite cannot add foreign keys via ALTER TABLE.\n-- Include in CREATE TABLE %s:\n--   %s",
+				qTbl, clause,
+			), nil
+		}
+		return fmt.Sprintf("ALTER TABLE %s ADD %s;", qTbl, clause), nil
 
 	case "addindex":
 		qIdx, qerr := quoteIdent(eng, strings.TrimSpace(op.IndexName))

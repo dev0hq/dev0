@@ -74,14 +74,16 @@ type QueryResult struct {
 
 // PlanNode represents one normalized step in a database query execution plan.
 type PlanNode struct {
-	ID       string         `json:"id"`
-	ParentID string         `json:"parentId,omitempty"`
-	Op       string         `json:"op"`
-	Relation string         `json:"relation,omitempty"`
-	Detail   string         `json:"detail,omitempty"`
-	Cost     *float64       `json:"cost,omitempty"`
-	Rows     *int64         `json:"rows,omitempty"`
-	Extra    map[string]any `json:"extra,omitempty"`
+	ID           string         `json:"id"`
+	ParentID     string         `json:"parentId,omitempty"`
+	Op           string         `json:"op"`
+	Relation     string         `json:"relation,omitempty"`
+	Detail       string         `json:"detail,omitempty"`
+	Cost         *float64       `json:"cost,omitempty"`
+	Rows         *int64         `json:"rows,omitempty"`
+	ActualRows   *int64         `json:"actualRows,omitempty"`
+	ActualTimeMs *float64       `json:"actualTimeMs,omitempty"`
+	Extra        map[string]any `json:"extra,omitempty"`
 }
 
 // QueryPlan holds raw and normalized EXPLAIN output returned by ExplainQuery.
@@ -94,6 +96,8 @@ type QueryPlan struct {
 	RawRows    [][]any    `json:"rawRows,omitempty"`
 	Nodes      []PlanNode `json:"nodes"`
 	DurationMs int64      `json:"durationMs"`
+	Analyzed   bool       `json:"analyzed,omitempty"`
+	RolledBack bool       `json:"rolledBack,omitempty"`
 }
 
 // DialFunc opens a network connection (optionally tunneled over SSH).

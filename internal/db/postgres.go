@@ -94,11 +94,25 @@ func parsePostgresPlanJSON(raw string) ([]PlanNode, error) {
 			n := int64(v)
 			rowEst = &n
 		}
+		var actualRows *int64
+		if v, ok := node["Actual Rows"].(float64); ok {
+			n := int64(v)
+			actualRows = &n
+		}
+		var actualTimeMs *float64
+		if v, ok := node["Actual Total Time"].(float64); ok {
+			t := v
+			actualTimeMs = &t
+		}
 		var details []string
 		for _, k := range []string{"Index Name", "Index Cond", "Filter", "Hash Cond", "Join Type", "Sort Key"} {
 			if v, ok := node[k]; ok && v != nil {
 				details = append(details, fmt.Sprintf("%s: %v", k, v))
 			}
+		}
+		if hit, ok := node["Shared Hit Blocks"].(float64); ok {
+			read, _ := node["Shared Read Blocks"].(float64)
+			details = append(details, fmt.Sprintf("Buffers: hit=%d read=%d", int64(hit), int64(read)))
 		}
 		extra := make(map[string]any)
 		for k, v := range node {
@@ -108,13 +122,15 @@ func parsePostgresPlanJSON(raw string) ([]PlanNode, error) {
 			extra[k] = v
 		}
 		pn := PlanNode{
-			ID:       id,
-			ParentID: parentID,
-			Op:       op,
-			Relation: rel,
-			Detail:   strings.Join(details, " · "),
-			Cost:     cost,
-			Rows:     rowEst,
+			ID:           id,
+			ParentID:     parentID,
+			Op:           op,
+			Relation:     rel,
+			Detail:       strings.Join(details, " · "),
+			Cost:         cost,
+			Rows:         rowEst,
+			ActualRows:   actualRows,
+			ActualTimeMs: actualTimeMs,
 		}
 		if len(extra) > 0 {
 			pn.Extra = extra

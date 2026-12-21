@@ -597,10 +597,11 @@ func (w *WebhookServer) ListSummaries() []WebhookEvent {
 	for i := w.count - 1; i >= 0; i-- {
 		ev := w.events[(w.head+i)%maxWebhookEvents]
 		out = append(out, WebhookEvent{
-			ID:     ev.ID,
-			Time:   ev.Time,
-			Method: ev.Method,
-			Path:   ev.Path,
+			ID:        ev.ID,
+			Time:      ev.Time,
+			Method:    ev.Method,
+			Path:      ev.Path,
+			HMACValid: ev.HMACValid,
 		})
 	}
 	return out

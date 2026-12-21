@@ -104,6 +104,76 @@ const TTL_SUBSEC = { text: '<1s', cls: 'warn' } as const;
 const ttlCache = new Map<number, { text: string; cls: string }>();
 
 export type RedisInspectorTab = 'value' | 'console' | 'streams' | 'prob' | 'pubsub';
+export type RedisStringViewMode = 'json' | 'hex' | 'raw';
+export type RedisCollectionType = 'hash' | 'list' | 'set' | 'zset';
+
+export const STRING_VIEW_TABS: UiTabItem[] = [
+  { id: 'json', label: 'JSON' },
+  { id: 'hex', label: 'Hex' },
+  { id: 'raw', label: 'Raw' },
+];
+
+export function isCollectionType(t: string): t is RedisCollectionType {
+  return t === 'hash' || t === 'list' || t === 'set' || t === 'zset';
+}
+
+const HEX_BYTES_LIMIT = 16 * 1024;
+const utf8Encoder = new TextEncoder();
+
+export function formatHexDump(input: string, maxBytes = HEX_BYTES_LIMIT): string {
+  const bytes = utf8Encoder.encode(input);
+  const limit = Math.min(bytes.length, maxBytes);
+  const lines: string[] = [];
+  for (let offset = 0; offset < limit; offset += 16) {
+    const addr = offset.toString(16).padStart(8, '0');
+    const hexLeft: string[] = [];
+    const hexRight: string[] = [];
+    let ascii = '';
+    for (let i = 0; i < 16; i++) {
+      const idx = offset + i;
+      if (idx < limit) {
+        const b = bytes[idx];
+        const h = b.toString(16).padStart(2, '0');
+        if (i < 8) hexLeft.push(h);
+        else hexRight.push(h);
+        ascii += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        if (i < 8) hexLeft.push('  ');
+        else hexRight.push('  ');
+        ascii += ' ';
+      }
+    }
+    lines.push(`${addr}  ${hexLeft.join(' ')}  ${hexRight.join(' ')}  |${ascii}|`);
+  }
+  if (bytes.length > limit) {
+    lines.push(`… (hex dump truncated at ${limit} of ${bytes.length} bytes)`);
+  }
+  return lines.join('\n');
+}
+
+export function formatStringDisplay(
+  raw: string,
+  mode: RedisStringViewMode,
+): { text: string; lang: 'json' | 'text'; invalidJson: boolean; truncated: boolean } {
+  const truncated = raw.length > VIEWER_PREVIEW_LIMIT;
+  const bounded = truncated ? raw.slice(0, VIEWER_PREVIEW_LIMIT) : raw;
+  if (mode === 'hex') {
+    return { text: formatHexDump(bounded), lang: 'text', invalidJson: false, truncated };
+  }
+  if (mode === 'json') {
+    const trimmed = bounded.trim();
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        return { text: JSON.stringify(parsed, null, 2), lang: 'json', invalidJson: false, truncated };
+      } catch {
+        return { text: bounded, lang: 'text', invalidJson: true, truncated };
+      }
+    }
+    return { text: bounded, lang: 'json', invalidJson: false, truncated };
+  }
+  return { text: bounded, lang: 'text', invalidJson: false, truncated };
+}
 
 export function typeTag(t: string): string {
   switch (t) {
@@ -152,4 +222,39 @@ export function parseAddrList(raw: string): string[] {
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+const PUBSUB_FRAME_DATA = 0x00;
+const PUBSUB_FRAME_CTRL = 0x01;
+const utf8Decoder = new TextDecoder();
+
+export function encodePubSubCtrl(payload: Record<string, unknown>): ArrayBuffer {
+  const body = utf8Encoder.encode(JSON.stringify(payload));
+  const frame = new Uint8Array(1 + body.byteLength);
+  frame[0] = PUBSUB_FRAME_CTRL;
+  frame.set(body, 1);
+  return frame.buffer;
+}
+
+export function decodePubSubFrame(
+  data: unknown,
+):
+  | { kind: 'ctrl'; ctrl: { type?: string; count?: number; message?: string } }
+  | { kind: 'data'; batch: unknown[] }
+  | null {
+  if (!(data instanceof ArrayBuffer)) return null;
+  const bytes = new Uint8Array(data);
+  if (bytes.byteLength < 2) return null;
+  try {
+    const parsed = JSON.parse(utf8Decoder.decode(bytes.subarray(1))) as unknown;
+    if (bytes[0] === PUBSUB_FRAME_CTRL && parsed && typeof parsed === 'object') {
+      return { kind: 'ctrl', ctrl: parsed as { type?: string; count?: number; message?: string } };
+    }
+    if (bytes[0] === PUBSUB_FRAME_DATA && Array.isArray(parsed)) {
+      return { kind: 'data', batch: parsed };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }

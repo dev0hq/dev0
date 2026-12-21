@@ -1,9 +1,15 @@
 <script lang="ts">
-  import Icon from '../../components/Icon.svelte';
+  import { onDestroy } from 'svelte';
   import { UiButton, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
   import type { ForeignKeyEdge, QueryResult } from '../../lib/types';
-  import type { QueryResultSet } from '../../modules/database/api';
-  import { buildRowPKValues, serializeRowPK, type CellPreview, type StagedRowEdit } from './dbHelpers';
+  import type { QueryResultSet, TableFilterInput } from '../../modules/database/api';
+  import DbDataGridRow from './DbDataGridRow.svelte';
+  import DbFilterBar from './DbFilterBar.svelte';
+  import type { CellPreview, StagedRowEdit } from './dbHelpers';
+
+  const ROW_HEIGHT = 30;
+  const OVERSCAN = 6;
+  const MAX_MOUNTED_ROWS = 76;
 
   interface Props {
     hasActive: boolean;
@@ -14,15 +20,23 @@
     activeResultSetIdx: number;
     previewRows: CellPreview[][];
     activeTable: string;
+    isTableMode?: boolean;
+    sortCol?: string;
+    sortDir?: 'ASC' | 'DESC' | '';
+    filters?: TableFilterInput[];
+    filterBarOpen?: boolean;
     pkCols: string[];
     canEditRows: boolean;
     stagedEdits?: StagedRowEdit[];
     fkByColumn: Map<string, ForeignKeyEdge>;
     onResultSetChange: (idx: number) => void;
+    onToggleSort?: (col: string) => void;
+    onApplyFilters?: (next: TableFilterInput[]) => void;
     onNewConnection: () => void;
     onInspectCell: (col: string, cell: unknown) => void;
     onEditCell: (pkValues: Record<string, unknown>, col: string, cell: unknown) => void;
     onJumpFK: (fk: ForeignKeyEdge, cellVal: unknown) => void;
+    onCopyCell?: (cell: unknown) => void;
     onCopyRowJSON: (row: unknown[]) => void;
     onDeleteRow: (pkValues: Record<string, unknown>) => void;
   }
@@ -36,31 +50,89 @@
     activeResultSetIdx,
     previewRows,
     activeTable,
+    isTableMode = false,
+    sortCol = '',
+    sortDir = '',
+    filters = [],
+    filterBarOpen = false,
     pkCols,
     canEditRows,
     stagedEdits = [],
     fkByColumn,
     onResultSetChange,
+    onToggleSort,
+    onApplyFilters,
     onNewConnection,
     onInspectCell,
     onEditCell,
     onJumpFK,
+    onCopyCell,
     onCopyRowJSON,
     onDeleteRow,
   }: Props = $props();
 
-  const pkColSet = $derived(new Set(pkCols.map((c) => c.toLowerCase())));
+  let scrollEl: HTMLDivElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewportHeight = $state(420);
+  let resizeObs: ResizeObserver | null = null;
 
+  $effect(() => {
+    const el = scrollEl;
+    resizeObs?.disconnect();
+    resizeObs = null;
+    if (!el) return;
+    viewportHeight = el.clientHeight || 420;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObs = new ResizeObserver((entries) => {
+        const h = entries[0]?.contentRect.height;
+        if (h && h > 0) viewportHeight = h;
+      });
+      resizeObs.observe(el);
+    }
+  });
+
+  onDestroy(() => {
+    resizeObs?.disconnect();
+    resizeObs = null;
+  });
+
+  $effect(() => {
+    void activeResultSet;
+    scrollTop = 0;
+    if (scrollEl) scrollEl.scrollTop = 0;
+  });
+
+  const totalRows = $derived(activeResultSet?.rows.length ?? 0);
+  const visibleRange = $derived.by(() => {
+    if (totalRows === 0) return { start: 0, end: 0, topPad: 0, bottomPad: 0 };
+    const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+    const count = Math.min(MAX_MOUNTED_ROWS, Math.max(20, visibleCount));
+    const start = Math.max(0, Math.min(totalRows - 1, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN));
+    const end = Math.min(totalRows, start + count);
+    return {
+      start,
+      end,
+      topPad: start * ROW_HEIGHT,
+      bottomPad: Math.max(0, (totalRows - end) * ROW_HEIGHT),
+    };
+  });
+
+  const visibleSlice = $derived.by(() => {
+    if (!activeResultSet) return [];
+    const { start, end } = visibleRange;
+    const out: { rIdx: number; row: unknown[] }[] = [];
+    for (let i = start; i < end; i++) out.push({ rIdx: i, row: activeResultSet.rows[i] });
+    return out;
+  });
+
+  const pkColSet = $derived(new Set(pkCols.map((c) => c.toLowerCase())));
   const stagedUpdateMap = $derived.by(() => {
     const map = new Map<string, unknown>();
     for (const ed of stagedEdits) {
-      if (ed.op === 'update' && ed.targetCol) {
-        map.set(`${ed.rowKey}::${ed.targetCol}`, ed.newVal);
-      }
+      if (ed.op === 'update' && ed.targetCol) map.set(`${ed.rowKey}::${ed.targetCol}`, ed.newVal);
     }
     return map;
   });
-
   const stagedDeleteSet = $derived.by(() => {
     const set = new Set<string>();
     for (const ed of stagedEdits) {
@@ -68,14 +140,59 @@
     }
     return set;
   });
-
   const resultSetTabs = $derived<UiTabItem[]>(
-    resultSets.map((set, idx) => ({
-      id: String(idx),
-      label: `Result ${idx + 1}`,
-      count: set.rowCount,
-    })),
+    resultSets.map((set, idx) => ({ id: String(idx), label: `Result ${idx + 1}`, count: set.rowCount })),
   );
+
+  function focusGridCell(rowIdx: number, colIdx: number) {
+    if (!scrollEl || !activeResultSet) return;
+    const maxR = activeResultSet.rows.length - 1;
+    const maxC = activeResultSet.columns.length - 1;
+    if (maxR < 0 || maxC < 0) return;
+    const nextR = Math.max(0, Math.min(maxR, rowIdx));
+    const nextC = Math.max(0, Math.min(maxC, colIdx));
+    if (nextR < visibleRange.start || nextR >= visibleRange.end) {
+      scrollEl.scrollTop = Math.max(0, nextR * ROW_HEIGHT - viewportHeight / 2);
+      scrollTop = scrollEl.scrollTop;
+    }
+    queueMicrotask(() => {
+      scrollEl?.querySelector<HTMLButtonElement>(`button[data-rc="${nextR}:${nextC}"]`)?.focus();
+    });
+  }
+
+  function handleCellKeydown(
+    e: KeyboardEvent,
+    rIdx: number,
+    cIdx: number,
+    cellEditable: boolean,
+    rowPK: Record<string, unknown> | null,
+    colName: string,
+    effectiveCell: unknown,
+    row: unknown[],
+  ) {
+    if (e.key === 'F2' && cellEditable && rowPK) {
+      e.preventDefault();
+      onEditCell(rowPK, colName, effectiveCell);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      focusGridCell(rIdx + 1, cIdx);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      focusGridCell(rIdx - 1, cIdx);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      focusGridCell(rIdx, cIdx + 1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      focusGridCell(rIdx, cIdx - 1);
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
+      e.preventDefault();
+      onCopyRowJSON(row);
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+      e.preventDefault();
+      onCopyCell?.(effectiveCell);
+    }
+  }
 </script>
 
 {#if running}
@@ -100,6 +217,9 @@
     {/snippet}
   </UiEmptyState>
 {:else}
+  {#if isTableMode && (filterBarOpen || filters.length > 0) && activeResultSet && onApplyFilters}
+    <DbFilterBar columns={activeResultSet.columns} {filters} onApply={onApplyFilters} />
+  {/if}
   {#if resultSets.length > 1}
     <div class="result-sets-bar">
       <UiTabs
@@ -119,15 +239,35 @@
     </div>
   {/if}
   {#if activeResultSet}
-    <div class="grid-scroll">
+    {@const colSpanAll = activeResultSet.columns.length + 1}
+    <div
+      class="grid-scroll"
+      bind:this={scrollEl}
+      onscroll={(e) => {
+        scrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
+      }}
+    >
       <table class="data-grid">
         <thead>
           <tr>
             {#each activeResultSet.columns as col, cIdx (cIdx)}
-              <th class="mono">
-                {col}
-                {#if pkColSet.has(col.toLowerCase())}
-                  <span class="pk-tag">PK</span>
+              {@const isSorted = isTableMode && sortCol === col && Boolean(sortDir)}
+              <th class="mono" aria-sort={isSorted ? (sortDir === 'ASC' ? 'ascending' : 'descending') : 'none'}>
+                {#if isTableMode && onToggleSort}
+                  <button type="button" class="sort-head-btn mono" onclick={() => onToggleSort(col)}>
+                    <span>{col}</span>
+                    {#if pkColSet.has(col.toLowerCase())}
+                      <span class="pk-tag">PK</span>
+                    {/if}
+                    {#if isSorted}
+                      <span class="sort-ind">{sortDir === 'ASC' ? '▲' : '▼'}</span>
+                    {/if}
+                  </button>
+                {:else}
+                  {col}
+                  {#if pkColSet.has(col.toLowerCase())}
+                    <span class="pk-tag">PK</span>
+                  {/if}
                 {/if}
               </th>
             {/each}
@@ -135,90 +275,37 @@
           </tr>
         </thead>
         <tbody>
-          {#each activeResultSet.rows as row, rIdx (rIdx)}
-            {@const previewRow = previewRows[rIdx]}
-            {@const rowPK = canEditRows ? buildRowPKValues(pkCols, activeResultSet.columns, row) : null}
-            {@const rowKey = rowPK ? serializeRowPK(rowPK) : ''}
-            {@const isRowDeleted = Boolean(rowKey && stagedDeleteSet.has(rowKey))}
-            <tr class:staged-delete={isRowDeleted}>
-              {#each row as cell, cIdx (cIdx)}
-                {@const colName = activeResultSet.columns[cIdx]}
-                {@const preview = previewRow[cIdx]}
-                {@const isPKCol = pkColSet.has(colName.toLowerCase())}
-                {@const cellEditable = Boolean(canEditRows && rowPK && !isPKCol && !isRowDeleted)}
-                {@const stagedKey = rowKey ? `${rowKey}::${colName}` : ''}
-                {@const hasStagedVal = Boolean(stagedKey && stagedUpdateMap.has(stagedKey))}
-                {@const effectiveCell = hasStagedVal ? stagedUpdateMap.get(stagedKey) : cell}
-                {@const fk = activeTable ? fkByColumn.get(colName.toLowerCase()) : undefined}
-                <td class="mono cell-td" class:editable={cellEditable} class:staged-cell={hasStagedVal}>
-                  <div class="cell-inner">
-                    <button
-                      type="button"
-                      class="cell-btn mono"
-                      title={effectiveCell === null
-                        ? 'SQL NULL'
-                        : cellEditable
-                          ? 'Inspect (Enter) / Edit (Double-click or F2)'
-                          : 'Inspect cell (Enter)'}
-                      aria-label={`${colName}: ${effectiveCell === null ? 'NULL' : String(effectiveCell)}`}
-                      onclick={() => onInspectCell(colName, effectiveCell)}
-                      ondblclick={() => {
-                        if (cellEditable && rowPK) onEditCell(rowPK, colName, effectiveCell);
-                      }}
-                      onkeydown={(e) => {
-                        if (e.key === 'F2' && cellEditable && rowPK) {
-                          e.preventDefault();
-                          onEditCell(rowPK, colName, effectiveCell);
-                        }
-                      }}
-                    >
-                      {#if effectiveCell === null}
-                        <span class="null-badge">NULL</span>
-                      {:else if hasStagedVal}
-                        {String(effectiveCell)}
-                      {:else}
-                        {preview.text}
-                      {/if}
-                    </button>
-                    {#if !preview.isNull && fk}
-                      <button
-                        class="fk-jump-btn"
-                        type="button"
-                        title="Jump to {fk.toTable}.{fk.toColumn} = {preview.text}"
-                        aria-label="Follow foreign key to {fk.toTable}.{fk.toColumn}"
-                        onclick={() => onJumpFK(fk, cell)}
-                      >
-                        <Icon name="arrow-right" size={11} />
-                      </button>
-                    {/if}
-                  </div>
-                </td>
-              {/each}
-              <td class="col-actions-cell">
-                <div class="row-hover-actions">
-                  <UiButton
-                    variant="icon"
-                    size="sm"
-                    icon="copy"
-                    title="Copy row as JSON"
-                    ariaLabel="Copy row as JSON"
-                    onclick={() => onCopyRowJSON(row)}
-                  />
-                  {#if canEditRows && rowPK}
-                    <UiButton
-                      variant="icon"
-                      size="sm"
-                      icon="trash"
-                      className="danger"
-                      title="Delete row"
-                      ariaLabel="Delete row"
-                      onclick={() => onDeleteRow(rowPK)}
-                    />
-                  {/if}
-                </div>
-              </td>
+          {#if visibleRange.topPad > 0}
+            <tr class="v-spacer" aria-hidden="true">
+              <td colspan={colSpanAll} style={`height: ${visibleRange.topPad}px`}></td>
             </tr>
+          {/if}
+          {#each visibleSlice as item (item.rIdx)}
+            <DbDataGridRow
+              rIdx={item.rIdx}
+              row={item.row}
+              columns={activeResultSet.columns}
+              previewRow={previewRows[item.rIdx]}
+              {activeTable}
+              {pkCols}
+              {pkColSet}
+              {canEditRows}
+              {stagedUpdateMap}
+              {stagedDeleteSet}
+              {fkByColumn}
+              {onInspectCell}
+              {onEditCell}
+              {onJumpFK}
+              {onCopyRowJSON}
+              {onDeleteRow}
+              onCellKeydown={handleCellKeydown}
+            />
           {/each}
+          {#if visibleRange.bottomPad > 0}
+            <tr class="v-spacer" aria-hidden="true">
+              <td colspan={colSpanAll} style={`height: ${visibleRange.bottomPad}px`}></td>
+            </tr>
+          {/if}
         </tbody>
       </table>
     </div>
@@ -260,92 +347,42 @@
     top: 0;
     z-index: var(--z-sticky);
     background: var(--bg-ctx);
-    padding: 7px 12px;
+    padding: 6px 12px;
     white-space: nowrap;
   }
+  .sort-head-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    padding: 0;
+    cursor: pointer;
+  }
+  .sort-head-btn:hover {
+    color: var(--text);
+  }
+  .sort-ind {
+    font-size: 0.7143rem;
+    color: var(--accent);
+  }
   .pk-tag {
-    margin-left: 5px;
+    margin-left: 4px;
     font-size: 0.7143rem;
     color: var(--accent);
     font-weight: 600;
   }
-  .data-grid tbody tr {
-    content-visibility: auto;
-    contain-intrinsic-size: 0 28px;
-  }
-  .data-grid tbody tr:hover {
-    background: var(--row-hover);
-  }
-  .data-grid tbody tr.staged-delete {
-    opacity: 0.55;
-    text-decoration: line-through;
-  }
-  .data-grid td {
+  .v-spacer td {
     padding: 0;
-  }
-  .cell-td {
-    max-width: 320px;
-    font-size: 0.8571rem;
-  }
-  .cell-td.editable:hover {
-    background: var(--surface-2);
-  }
-  .cell-td.staged-cell {
-    background: var(--accent-bg);
-  }
-  .cell-inner {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-  }
-  .cell-btn {
-    flex: 1;
-    min-width: 0;
-    padding: 5px 12px;
     border: none;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: pointer;
-    font-size: inherit;
   }
-  .cell-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-  .null-badge {
-    font-style: italic;
-    color: var(--muted);
-    background: var(--surface-2);
-    padding: 1px 5px;
-    border-radius: var(--radius-xs);
-    font-size: 0.7857rem;
-  }
-  .col-actions-head,
-  .col-actions-cell {
+  .col-actions-head {
     width: 62px;
     padding: 0 8px;
     text-align: right;
     white-space: nowrap;
-  }
-  .fk-jump-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-right: 6px;
-    padding: 1px 3px;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--accent);
-    cursor: pointer;
-    flex: none;
-  }
-  .fk-jump-btn:hover,
-  .fk-jump-btn:focus-visible {
-    background: var(--surface-hover);
   }
 </style>

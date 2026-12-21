@@ -94,6 +94,42 @@ func (api *DBAPI) ExplainDBQuery(connID, sqlText string) (db.QueryPlan, error) {
 	return sqlMgr.ExplainQuery(ctx, c, pw, sqlText)
 }
 
+// ExplainDBQueryAnalyze executes a rollback-wrapped EXPLAIN ANALYZE for a single read-only query.
+// Production connections are blocked unless confirmProd is explicitly set to true.
+func (api *DBAPI) ExplainDBQueryAnalyze(connID, sqlText string, confirmProd bool) (db.QueryPlan, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.QueryPlan{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.QueryPlan{}, err
+	}
+	if strings.EqualFold(c.Env, "production") && !confirmProd {
+		return db.QueryPlan{}, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", c.Label)
+	}
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
+	defer cancel()
+	return sqlMgr.ExplainQueryAnalyze(ctx, c, pw, sqlText, confirmProd)
+}
+
+// PreviewDBTableWithOptions selects rows from table with validated sort and parameterized filters.
+func (api *DBAPI) PreviewDBTableWithOptions(connID, table string, opts db.TablePreviewOptions) (db.QueryResult, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.QueryResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.QueryResult{}, err
+	}
+	return sqlMgr.PreviewTableWithOptions(c, pw, table, opts)
+}
+
 // ExportQueryToFile streams a read-only query result directly to outPath in csv, json, or sql format.
 // It guards against traversal/symlinks/UNC/relative paths, tracks a critical operation, and emits db:export-progress.
 func (api *DBAPI) ExportQueryToFile(connID, query, format, outPath string) (db.ExportResult, error) {

@@ -2,12 +2,13 @@
   import { coreApi } from '../../lib/coreApi';
   import { UiButton, UiDropdownMenu, UiTabs, type UiMenuItem, type UiTabItem } from '../../components/ui';
   import type { DbController } from './dbController.svelte';
+  import DbBackupsPane from './DbBackupsPane.svelte';
   import DbCellOverlays from './DbCellOverlays.svelte';
   import DbDataGrid from './DbDataGrid.svelte';
+  import DbSchemaDiffPane from './DbSchemaDiffPane.svelte';
   import DbSchemaTable from './DbSchemaTable.svelte';
   import ERDiagramView from './ERDiagram.svelte';
   import QueryPlanView from './QueryPlanView.svelte';
-  import SchemaErBackupsSection from './SchemaErBackupsSection.svelte';
 
   interface Props {
     ctrl: DbController;
@@ -16,18 +17,30 @@
 
   let { ctrl, onLog }: Props = $props();
 
+  let filterBarOpen = $state(false);
+
   const bottomTabItems = $derived<UiTabItem[]>([
     {
       id: 'data',
       label: 'Data',
       icon: 'table',
-      count: ctrl.activeResultSet ? ctrl.activeResultSet.rowCount : undefined,
+      count: ctrl.query.activeResultSet ? ctrl.query.activeResultSet.rowCount : undefined,
     },
-    { id: 'schema', label: 'Schema', icon: 'layers', count: ctrl.tableCols.length || undefined },
-    { id: 'plan', label: 'Plan', icon: 'zap', count: ctrl.queryPlan ? ctrl.queryPlan.nodes.length : undefined },
-    { id: 'er', label: 'ER', icon: 'git-branch', count: ctrl.erDiagram ? ctrl.erDiagram.tables.length : undefined },
-    { id: 'diff', label: 'Diff / ER', icon: 'git-branch' },
-    { id: 'backups', label: 'Backups', icon: 'archive', count: ctrl.backups.length || undefined },
+    { id: 'schema', label: 'Schema', icon: 'layers', count: ctrl.conn.tableCols.length || undefined },
+    {
+      id: 'plan',
+      label: 'Plan',
+      icon: 'zap',
+      count: ctrl.query.queryPlan ? ctrl.query.queryPlan.nodes.length : undefined,
+    },
+    {
+      id: 'er',
+      label: 'ER',
+      icon: 'git-branch',
+      count: ctrl.ops.erDiagram ? ctrl.ops.erDiagram.tables.length : undefined,
+    },
+    { id: 'diff', label: 'Diff', icon: 'git-branch' },
+    { id: 'backups', label: 'Backups', icon: 'archive', count: ctrl.ops.backups.length || undefined },
   ]);
 
   const exportMenuItems = $derived.by<UiMenuItem[]>(() => {
@@ -36,15 +49,15 @@
         id: 'csv',
         label: 'Export CSV',
         icon: 'download',
-        disabled: !ctrl.result,
-        onSelect: () => void ctrl.exportAs('csv'),
+        disabled: !ctrl.query.result,
+        onSelect: () => void ctrl.ops.exportAs('csv'),
       },
       {
         id: 'json',
         label: 'Export JSON',
         icon: 'code',
-        disabled: !ctrl.result,
-        onSelect: () => void ctrl.exportAs('json'),
+        disabled: !ctrl.query.result,
+        onSelect: () => void ctrl.ops.exportAs('json'),
       },
     ];
     if (coreApi.isDesktop()) {
@@ -52,33 +65,23 @@
         id: 'stream-export',
         label: 'Stream export to file…',
         icon: 'save',
-        disabled: !ctrl.active || !(ctrl.sql.trim() || ctrl.lastGridQuery || ctrl.activeTable),
-        onSelect: () => (ctrl.streamExportOpen = true),
+        disabled: !ctrl.conn.active || !(ctrl.query.sql.trim() || ctrl.query.lastGridQuery || ctrl.conn.activeTable),
+        onSelect: () => (ctrl.ops.streamExportOpen = true),
       });
     }
-    if (ctrl.exported) {
+    if (ctrl.ops.exported) {
       items.push({ kind: 'separator', id: 'sep-exp' });
       if (coreApi.isDesktop()) {
         items.push({
           id: 'save-exp',
           label: 'Save export to file…',
           icon: 'save',
-          onSelect: () => void ctrl.saveExportToFile(),
+          onSelect: () => void ctrl.ops.saveExportToFile(),
         });
       }
       items.push(
-        {
-          id: 'copy-exp',
-          label: 'Copy export',
-          icon: 'copy',
-          onSelect: () => void ctrl.copyExport(),
-        },
-        {
-          id: 'hide-exp',
-          label: 'Hide export preview',
-          icon: 'close',
-          onSelect: () => (ctrl.exported = ''),
-        },
+        { id: 'copy-exp', label: 'Copy export', icon: 'copy', onSelect: () => void ctrl.ops.copyExport() },
+        { id: 'hide-exp', label: 'Hide export preview', icon: 'close', onSelect: () => (ctrl.ops.exported = '') },
       );
     }
     return items;
@@ -92,32 +95,45 @@
       size="sm"
       ariaLabel="Database result tabs"
       items={bottomTabItems}
-      value={ctrl.bottomTab}
+      value={ctrl.query.bottomTab}
       onValueChange={ctrl.handleBottomTabChange}
     />
-    {#if ctrl.bottomTab === 'data' && ctrl.result}
+    {#if ctrl.query.bottomTab === 'data' && ctrl.query.result}
       <div class="row-gap-sm tab-bar-actions">
-        {#if ctrl.activeTable && ctrl.tableCols.length > 0 && ctrl.active && !ctrl.active.readOnly}
-          <UiButton size="sm" variant="ghost" icon="plus" onclick={() => (ctrl.insertOpen = true)}>Insert</UiButton>
+        {#if ctrl.query.lastGridMode === 'table'}
+          <UiButton
+            size="sm"
+            variant={filterBarOpen || ctrl.query.filters.length > 0 ? 'default' : 'ghost'}
+            icon="search"
+            ariaPressed={filterBarOpen}
+            onclick={() => (filterBarOpen = !filterBarOpen)}
+          >
+            Filter{ctrl.query.filters.length > 0 ? ` (${ctrl.query.filters.length})` : ''}
+          </UiButton>
         {/if}
-        <span class="mono muted pane-metrics">{ctrl.showingRange}</span>
+        {#if ctrl.conn.activeTable && ctrl.conn.tableCols.length > 0 && ctrl.conn.active && !ctrl.conn.active.readOnly}
+          <UiButton size="sm" variant="ghost" icon="plus" onclick={() => (ctrl.edit.insertOpen = true)}>
+            Insert
+          </UiButton>
+        {/if}
+        <span class="mono muted pane-metrics">{ctrl.query.showingRange}</span>
         <UiButton
           variant="icon"
           size="sm"
           icon="chevron-left"
-          disabled={ctrl.gridOffset === 0 || Boolean(ctrl.runningId)}
+          disabled={ctrl.query.gridOffset === 0 || Boolean(ctrl.query.runningId)}
           title="Previous page"
           ariaLabel="Previous page"
-          onclick={() => ctrl.pageGrid(-1)}
+          onclick={() => ctrl.query.pageGrid(-1)}
         />
         <UiButton
           variant="icon"
           size="sm"
           icon="chevron-right"
-          disabled={!ctrl.hasMoreRows || Boolean(ctrl.runningId)}
+          disabled={!ctrl.query.hasMoreRows || Boolean(ctrl.query.runningId)}
           title="Next page"
           ariaLabel="Next page"
-          onclick={() => ctrl.pageGrid(1)}
+          onclick={() => ctrl.query.pageGrid(1)}
         />
         <UiDropdownMenu
           triggerClass="btn-icon sm"
@@ -132,95 +148,105 @@
   </div>
 
   <div class="db-tab-body">
-    {#if ctrl.bottomTab === 'schema'}
-      <DbSchemaTable activeTable={ctrl.activeTable} tableCols={ctrl.tableCols} />
-    {:else if ctrl.bottomTab === 'plan'}
+    {#if ctrl.query.bottomTab === 'schema'}
+      <DbSchemaTable activeTable={ctrl.conn.activeTable} tableCols={ctrl.conn.tableCols} />
+    {:else if ctrl.query.bottomTab === 'plan'}
       <QueryPlanView
-        plan={ctrl.queryPlan}
-        loading={ctrl.explaining}
-        error={ctrl.planErr}
-        onRunExplain={ctrl.active && ctrl.sql.trim() ? () => void ctrl.explainQuery() : undefined}
+        plan={ctrl.query.queryPlan}
+        loading={ctrl.query.explaining}
+        error={ctrl.query.planErr}
+        isProd={ctrl.conn.active?.env === 'production'}
+        onRunExplain={ctrl.conn.active && ctrl.query.sql.trim() ? () => void ctrl.query.explainQuery() : undefined}
+        onRunAnalyze={ctrl.conn.active && ctrl.query.sql.trim() ? () => ctrl.query.requestExplainAnalyze() : undefined}
       />
-    {:else if ctrl.bottomTab === 'er'}
+    {:else if ctrl.query.bottomTab === 'er'}
       <ERDiagramView
-        diagram={ctrl.erDiagram}
-        loading={ctrl.loadingER}
-        onRefresh={ctrl.active ? () => void ctrl.loadER() : undefined}
-        onSelectTable={(tbl) => void ctrl.selectTable(tbl)}
-        onCopyMermaid={(mermaid) => void ctrl.safeCopy(mermaid, 'Copied Mermaid ER diagram')}
+        diagram={ctrl.ops.erDiagram}
+        loading={ctrl.ops.loadingER}
+        onRefresh={ctrl.conn.active ? () => void ctrl.ops.loadER() : undefined}
+        onSelectTable={(tbl) => void ctrl.conn.selectTable(tbl)}
+        onCopyMermaid={(mermaid) => void ctrl.ops.safeCopy(mermaid, 'Copied Mermaid ER diagram')}
       />
-    {:else if ctrl.bottomTab === 'diff' || ctrl.bottomTab === 'backups'}
-      <SchemaErBackupsSection
-        mode={ctrl.bottomTab}
-        active={ctrl.active}
-        diffTargetConns={ctrl.diffTargetConns}
-        diffTargetId={ctrl.diffTargetId}
-        diffResult={ctrl.diffResult}
-        erDiagram={ctrl.erDiagram}
-        backups={ctrl.backups}
-        diffing={ctrl.diffing}
-        loadingER={ctrl.loadingER}
-        pruning={ctrl.pruning}
-        onDiffTargetChange={(id) => (ctrl.diffTargetId = id)}
-        onRunDiff={ctrl.runDiff}
-        onLoadER={ctrl.loadER}
-        onRestoreBackup={(b) => (ctrl.restoreTarget = b)}
-        onRestoreSQL={(b) => (ctrl.restoreSQLTarget = b)}
-        onDeleteBackup={(b) => (ctrl.deleteBackupTarget = b)}
-        onPruneBackups={() => (ctrl.pruneConfirmOpen = true)}
+    {:else if ctrl.query.bottomTab === 'diff'}
+      <DbSchemaDiffPane
+        active={ctrl.conn.active}
+        diffTargetConns={ctrl.conn.diffTargetConns}
+        diffTargetId={ctrl.ops.diffTargetId}
+        diffResult={ctrl.ops.diffResult}
+        diffing={ctrl.ops.diffing}
+        onDiffTargetChange={(id) => (ctrl.ops.diffTargetId = id)}
+        onRunDiff={ctrl.ops.runDiff}
         {onLog}
+      />
+    {:else if ctrl.query.bottomTab === 'backups'}
+      <DbBackupsPane
+        active={ctrl.conn.active}
+        backups={ctrl.ops.backups}
+        pruning={ctrl.ops.pruning}
+        onRestoreBackup={(b) => (ctrl.ops.restoreTarget = b)}
+        onRestoreSQL={(b) => (ctrl.ops.restoreSQLTarget = b)}
+        onDeleteBackup={(b) => (ctrl.ops.deleteBackupTarget = b)}
+        onPruneBackups={() => (ctrl.ops.pruneConfirmOpen = true)}
       />
     {:else}
       <DbDataGrid
-        hasActive={Boolean(ctrl.active)}
-        running={Boolean(ctrl.runningId)}
-        result={ctrl.result}
-        resultSets={ctrl.resultSets}
-        activeResultSet={ctrl.activeResultSet}
-        activeResultSetIdx={ctrl.activeResultSetIdx}
-        previewRows={ctrl.previewRows}
-        activeTable={ctrl.activeTable}
-        pkCols={ctrl.pkCols}
+        hasActive={Boolean(ctrl.conn.active)}
+        running={Boolean(ctrl.query.runningId)}
+        result={ctrl.query.result}
+        resultSets={ctrl.query.resultSets}
+        activeResultSet={ctrl.query.activeResultSet}
+        activeResultSetIdx={ctrl.query.activeResultSetIdx}
+        previewRows={ctrl.query.previewRows}
+        activeTable={ctrl.conn.activeTable}
+        isTableMode={ctrl.query.lastGridMode === 'table'}
+        sortCol={ctrl.query.sortCol}
+        sortDir={ctrl.query.sortDir}
+        filters={ctrl.query.filters}
+        {filterBarOpen}
+        pkCols={ctrl.conn.pkCols}
         canEditRows={ctrl.canEditRows}
-        stagedEdits={ctrl.stagedEdits}
-        fkByColumn={ctrl.fkByColumn}
+        stagedEdits={ctrl.edit.stagedEdits}
+        fkByColumn={ctrl.query.fkByColumn}
         onResultSetChange={(idx) => {
-          ctrl.activeResultSetIdx = idx;
-          ctrl.inspectCell = null;
-          ctrl.editCell = null;
+          ctrl.query.activeResultSetIdx = idx;
+          ctrl.edit.clearTransient();
         }}
+        onToggleSort={ctrl.query.toggleColumnSort}
+        onApplyFilters={ctrl.query.applyTableFilters}
         onNewConnection={() => {
-          if (ctrl.editingId) ctrl.cancelEditConn();
-          ctrl.formOpen = true;
+          if (ctrl.conn.editingId) ctrl.conn.cancelEditConn();
+          ctrl.conn.formOpen = true;
         }}
-        onInspectCell={ctrl.openCellInspector}
-        onEditCell={ctrl.openCellEditor}
-        onJumpFK={ctrl.jumpForeignKey}
-        onCopyRowJSON={ctrl.copyRowJSON}
-        onDeleteRow={ctrl.requestDeleteRow}
+        onInspectCell={ctrl.edit.openCellInspector}
+        onEditCell={ctrl.edit.openCellEditor}
+        onJumpFK={ctrl.query.jumpForeignKey}
+        onCopyCell={(cell) =>
+          void ctrl.ops.safeCopy(cell === null || cell === undefined ? 'NULL' : String(cell), 'Copied cell value')}
+        onCopyRowJSON={ctrl.query.copyRowJSON}
+        onDeleteRow={ctrl.edit.requestDeleteRow}
       />
-      {#if !ctrl.runningId && ctrl.result}
+      {#if !ctrl.query.runningId && ctrl.query.result}
         <DbCellOverlays
-          activeTable={ctrl.activeTable}
-          inspectCell={ctrl.inspectCell}
-          bind:editCell={ctrl.editCell}
-          stagedCount={ctrl.stagedEdits.length}
-          batchPreviewSql={ctrl.batchPreviewSql}
-          batchApplying={ctrl.batchApplying}
-          exported={ctrl.exported}
-          exportedFormat={ctrl.exportedFormat}
-          onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
-          onCloseInspector={() => (ctrl.inspectCell = null)}
-          onStageEdit={ctrl.stageCellEdit}
-          onSaveEditNow={() => void ctrl.saveCellEditNow()}
-          onCancelEdit={() => (ctrl.editCell = null)}
-          onPreviewBatchSql={() => void ctrl.previewBatchEdits()}
-          onCloseBatchPreview={() => (ctrl.batchPreviewSql = '')}
-          onDiscardBatch={ctrl.discardBatchEdits}
-          onApplyBatch={ctrl.requestApplyBatchEdits}
-          onSaveExportFile={() => void ctrl.saveExportToFile()}
-          onCopyExport={() => void ctrl.copyExport()}
-          onCloseExport={() => (ctrl.exported = '')}
+          activeTable={ctrl.conn.activeTable}
+          inspectCell={ctrl.edit.inspectCell}
+          bind:editCell={ctrl.edit.editCell}
+          stagedCount={ctrl.edit.stagedEdits.length}
+          batchPreviewSql={ctrl.edit.batchPreviewSql}
+          batchApplying={ctrl.edit.batchApplying}
+          exported={ctrl.ops.exported}
+          exportedFormat={ctrl.ops.exportedFormat}
+          onCopyText={(t, m) => void ctrl.ops.safeCopy(t, m)}
+          onCloseInspector={() => (ctrl.edit.inspectCell = null)}
+          onStageEdit={ctrl.edit.stageCellEdit}
+          onSaveEditNow={() => void ctrl.edit.saveCellEditNow()}
+          onCancelEdit={() => (ctrl.edit.editCell = null)}
+          onPreviewBatchSql={() => void ctrl.edit.previewBatchEdits()}
+          onCloseBatchPreview={() => (ctrl.edit.batchPreviewSql = '')}
+          onDiscardBatch={ctrl.edit.discardBatchEdits}
+          onApplyBatch={ctrl.edit.requestApplyBatchEdits}
+          onSaveExportFile={() => void ctrl.ops.saveExportToFile()}
+          onCopyExport={() => void ctrl.ops.copyExport()}
+          onCloseExport={() => (ctrl.ops.exported = '')}
         />
       {/if}
     {/if}

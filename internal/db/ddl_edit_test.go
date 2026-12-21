@@ -142,6 +142,82 @@ func TestBuildAlterTableSQL(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected duplicate index column error")
 	}
+
+	// RenameColumn
+	renSQL, err := BuildAlterTableSQL("postgres", "users", TableAlterOp{
+		Kind:          AlterOpRenameColumn,
+		ColumnName:    "full_name",
+		NewColumnName: "display_name",
+	})
+	if err != nil || renSQL != `ALTER TABLE "users" RENAME COLUMN "full_name" TO "display_name";` {
+		t.Fatalf("unexpected RenameColumn SQL: %q (%v)", renSQL, err)
+	}
+	if _, err := BuildAlterTableSQL("postgres", "users", TableAlterOp{
+		Kind:          AlterOpRenameColumn,
+		ColumnName:    "full_name",
+		NewColumnName: "bad; DROP TABLE users",
+	}); err == nil {
+		t.Fatal("expected unsafe newColumnName error")
+	}
+
+	// AlterColumnType
+	pgTypeSQL, err := BuildAlterTableSQL("postgres", "users", TableAlterOp{
+		Kind:       AlterOpAlterColumnType,
+		ColumnName: "bio",
+		NewType:    "VARCHAR(500)",
+	})
+	if err != nil || pgTypeSQL != `ALTER TABLE "users" ALTER COLUMN "bio" TYPE VARCHAR(500);` {
+		t.Fatalf("unexpected PG AlterColumnType SQL: %q (%v)", pgTypeSQL, err)
+	}
+	myTypeSQL, err := BuildAlterTableSQL("mysql", "users", TableAlterOp{
+		Kind:       AlterOpAlterColumnType,
+		ColumnName: "bio",
+		NewType:    "VARCHAR(500)",
+	})
+	if err != nil || myTypeSQL != "ALTER TABLE `users` MODIFY COLUMN `bio` VARCHAR(500);" {
+		t.Fatalf("unexpected MySQL AlterColumnType SQL: %q (%v)", myTypeSQL, err)
+	}
+	sqliteTypeSQL, err := BuildAlterTableSQL("sqlite", "users", TableAlterOp{
+		Kind:       AlterOpAlterColumnType,
+		ColumnName: "bio",
+		NewType:    "TEXT",
+	})
+	if err != nil || !strings.HasPrefix(sqliteTypeSQL, "-- SQLite does not support ALTER COLUMN TYPE") {
+		t.Fatalf("unexpected SQLite AlterColumnType SQL: %q (%v)", sqliteTypeSQL, err)
+	}
+
+	// AddForeignKey
+	fkPG, err := BuildAlterTableSQL("postgres", "orders", TableAlterOp{
+		Kind:           AlterOpAddForeignKey,
+		ColumnName:     "user_id",
+		ConstraintName: "fk_orders_user",
+		RefTable:       "public.users",
+		RefColumn:      "id",
+		OnDelete:       "CASCADE",
+		OnUpdate:       "NO ACTION",
+	})
+	if err != nil || fkPG != `ALTER TABLE "orders" ADD CONSTRAINT "fk_orders_user" FOREIGN KEY ("user_id") REFERENCES "public"."users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION;` {
+		t.Fatalf("unexpected PG AddForeignKey SQL: %q (%v)", fkPG, err)
+	}
+	fkSQLite, err := BuildAlterTableSQL("sqlite", "orders", TableAlterOp{
+		Kind:       AlterOpAddForeignKey,
+		ColumnName: "user_id",
+		RefTable:   "users",
+		RefColumn:  "id",
+		OnDelete:   "SET NULL",
+	})
+	if err != nil || !strings.Contains(fkSQLite, `CONSTRAINT "fk_orders_user_id" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE SET NULL`) {
+		t.Fatalf("unexpected SQLite AddForeignKey SQL: %q (%v)", fkSQLite, err)
+	}
+	if _, err := BuildAlterTableSQL("postgres", "orders", TableAlterOp{
+		Kind:       AlterOpAddForeignKey,
+		ColumnName: "user_id",
+		RefTable:   "users",
+		RefColumn:  "id",
+		OnDelete:   "CASCADE; DROP TABLE users",
+	}); err == nil {
+		t.Fatal("expected unsafe FK action error")
+	}
 }
 
 func TestExportSchemaDiffSQL(t *testing.T) {

@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
-  import type { PlanNode, QueryPlan } from '../../modules/database/api';
+  import { UiButton, UiEmptyState, UiMetaRow, UiTabs, type UiTabItem } from '../../components/ui';
+  import type { AnalyzedPlanNode, AnalyzedQueryPlan } from '../../modules/database/api';
 
   interface Props {
-    plan: QueryPlan | null;
+    plan: AnalyzedQueryPlan | null;
     loading?: boolean;
     error?: string;
+    isProd?: boolean;
     onRunExplain?: () => void;
+    onRunAnalyze?: () => void;
   }
 
-  let { plan, loading = false, error = '', onRunExplain }: Props = $props();
+  let { plan, loading = false, error = '', isProd = false, onRunExplain, onRunAnalyze }: Props = $props();
 
   let mode = $state<'tree' | 'raw'>('tree');
 
@@ -19,14 +21,14 @@
   ];
 
   interface FlatNode {
-    node: PlanNode;
+    node: AnalyzedPlanNode;
     depth: number;
   }
 
   const flatNodes = $derived.by<FlatNode[]>(() => {
     const nodes = plan?.nodes ?? [];
     if (nodes.length === 0) return [];
-    const byParent = new Map<string, PlanNode[]>();
+    const byParent = new Map<string, AnalyzedPlanNode[]>();
     const ids = new Set(nodes.map((n) => n.id));
     for (const n of nodes) {
       const parentKey = n.parentId && ids.has(n.parentId) ? n.parentId : '';
@@ -74,13 +76,12 @@
     <div class="row-gap-sm min-w-0">
       {#if plan}
         <span class="plan-chip mono">{plan.engine}</span>
-        <span class="plan-meta-row mono muted">
-          <span>{plan.format}</span>
-          <span>{plan.nodes.length} steps</span>
-          <span>{plan.durationMs} ms</span>
-        </span>
+        {#if plan.analyzed}
+          <span class="badge warn mono">{plan.rolledBack ? 'ANALYZED · rolled back' : 'ANALYZED'}</span>
+        {/if}
+        <UiMetaRow mono items={[plan.format, `${plan.nodes.length} steps`, `${plan.durationMs} ms`]} />
       {:else}
-        <span class="plan-meta muted">Safe read-only EXPLAIN (ANALYZE blocked in Safe Mode)</span>
+        <span class="plan-meta muted">Read-only EXPLAIN (or rollback-wrapped EXPLAIN ANALYZE on local DBs)</span>
       {/if}
     </div>
     <div class="row-gap-sm">
@@ -97,6 +98,20 @@
       {#if onRunExplain}
         <UiButton size="sm" icon="zap" disabled={loading} {loading} onclick={onRunExplain}>
           {loading ? 'Explaining…' : 'Explain'}
+        </UiButton>
+      {/if}
+      {#if onRunAnalyze}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="activity"
+          disabled={loading}
+          title={isProd
+            ? 'Run rollback-wrapped EXPLAIN ANALYZE (requires production confirmation)'
+            : 'Run rollback-wrapped EXPLAIN ANALYZE (actual rows & timing)'}
+          onclick={onRunAnalyze}
+        >
+          Analyze
         </UiButton>
       {/if}
     </div>
@@ -118,7 +133,7 @@
         centered
         icon="layers"
         title="No query plan"
-        description="Write a read-only SELECT query and click Explain to inspect execution steps without running ANALYZE."
+        description="Write a read-only SELECT query and click Explain or Analyze to inspect execution steps."
       />
     {:else if mode === 'raw'}
       {#if formattedJSON}
@@ -159,6 +174,10 @@
               <th>Detail</th>
               <th class="num-col">Cost</th>
               <th class="num-col">Est. rows</th>
+              {#if plan.analyzed}
+                <th class="num-col">Actual rows</th>
+                <th class="num-col">Actual ms</th>
+              {/if}
             </tr>
           </thead>
           <tbody>
@@ -181,6 +200,14 @@
                 <td class="mono num-col muted">
                   {item.node.rows !== undefined ? item.node.rows.toLocaleString() : '—'}
                 </td>
+                {#if plan.analyzed}
+                  <td class="mono num-col">
+                    {item.node.actualRows !== undefined ? item.node.actualRows.toLocaleString() : '—'}
+                  </td>
+                  <td class="mono num-col muted">
+                    {item.node.actualTimeMs !== undefined ? item.node.actualTimeMs.toFixed(2) : '—'}
+                  </td>
+                {/if}
               </tr>
             {/each}
           </tbody>
@@ -213,7 +240,6 @@
   .plan-chip {
     font-size: 0.7857rem;
     font-weight: 600;
-    text-transform: uppercase;
     color: var(--text);
     background: var(--surface-2);
     border: 1px solid var(--border-strong);
@@ -225,13 +251,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .plan-meta-row {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 0.7857rem;
-    white-space: nowrap;
   }
   .plan-body {
     flex: 1;

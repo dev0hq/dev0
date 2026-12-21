@@ -146,6 +146,10 @@
       {onTtlValChange}
       {onRename}
       {onUpdateTTL}
+      {onRefreshKey}
+      {onCopy}
+      {onLog}
+      {onGuardMutation}
     />
   {:else if inspectorTab === 'console'}
     <RedisConsolePane

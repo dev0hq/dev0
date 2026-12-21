@@ -2,9 +2,13 @@ package app
 
 import (
 	"fmt"
+	"net/http"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/httpclient"
+	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
@@ -32,6 +36,73 @@ func stopTrafficProxyForModule(m *HTTPModule) {
 	if v, ok := trafficProxies.LoadAndDelete(m); ok {
 		_ = v.(*httpclient.TrafficProxy).Stop()
 	}
+}
+
+func flattenHTTPHeaders(h http.Header) map[string]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(h))
+	for k, vals := range h {
+		out[k] = strings.Join(vals, ", ")
+	}
+	return out
+}
+
+// RecordCapturedExchange records a captured HTTP exchange into the TrafficProxy ring buffer
+// (redacting sensitive headers/bodies) and emits http:traffic-captured via EventBus/Wails.
+func (m *HTTPModule) RecordCapturedExchange(ex httpclient.CapturedExchange) {
+	if m == nil {
+		return
+	}
+	if _, _, err := m.server(); err != nil {
+		return
+	}
+	m.trafficProxy().Record(ex)
+}
+
+// RecordProxyTap converts a native proxy TapEvent into a redacted CapturedExchange,
+// stores it in TrafficProxy, and emits http:traffic-captured via EventBus/Wails.
+// Its signature matches proxy.TapFunc directly: proxySrv.SetTap(httpMod.RecordProxyTap).
+func (m *HTTPModule) RecordProxyTap(ev proxy.TapEvent) {
+	if m == nil {
+		return
+	}
+	if _, _, err := m.server(); err != nil {
+		return
+	}
+	host := strings.TrimSpace(ev.Host)
+	if host == "" {
+		host = strings.TrimSpace(ev.RouteDomain)
+	}
+	displayURL := ev.URL
+	if host != "" && !strings.HasPrefix(strings.ToLower(displayURL), "http://") && !strings.HasPrefix(strings.ToLower(displayURL), "https://") {
+		scheme := "http"
+		if ev.ReqHeaders != nil && strings.EqualFold(ev.ReqHeaders.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		if displayURL == "" || displayURL[0] != '/' {
+			displayURL = "/" + displayURL
+		}
+		displayURL = scheme + "://" + host + displayURL
+	}
+	capturedAt := ""
+	if !ev.CapturedAt.IsZero() {
+		capturedAt = ev.CapturedAt.UTC().Format(time.RFC3339Nano)
+	}
+	m.trafficProxy().Record(httpclient.CapturedExchange{
+		Method:      ev.Method,
+		URL:         displayURL,
+		Host:        host,
+		StatusCode:  ev.StatusCode,
+		DurationMs:  ev.DurationMs,
+		ReqHeaders:  flattenHTTPHeaders(ev.ReqHeaders),
+		ReqBody:     string(ev.ReqBody),
+		RespHeaders: flattenHTTPHeaders(ev.RespHeaders),
+		RespBody:    string(ev.RespBody),
+		CapturedAt:  capturedAt,
+		Truncated:   ev.Truncated,
+	})
 }
 
 // StartTrafficProxy starts the opt-in loopback HTTP traffic inspector targeting targetURL.

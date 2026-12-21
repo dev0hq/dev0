@@ -8,7 +8,7 @@
   import RedisSetKeyDialog from './redis/RedisSetKeyDialog.svelte';
   import RedisConfirmModals from './redis/RedisConfirmModals.svelte';
   import { RedisController } from './redis/redisController.svelte';
-  import { UiSplitPane, UiTabs } from '../components/ui';
+  import { UiSplitPane } from '../components/ui';
   import { redisApi } from '../modules/redis/api';
 
   interface Props {
@@ -19,11 +19,6 @@
   let { onLog, safeModeDefault = true }: Props = $props();
   const ctrl = new RedisController((source, level, message) => onLog(source, level, message));
 
-  const MODE_TABS = [
-    { id: 'explorer', label: 'Explorer' },
-    { id: 'stats', label: 'Stats & Slowlog' },
-  ];
-
   onMount(() => void ctrl.refresh(false));
 </script>
 
@@ -33,6 +28,8 @@
     {safeModeDefault}
     connMenuItems={ctrl.connMenuItems}
     errMsg={ctrl.errMsg}
+    mainPaneMode={ctrl.mainPaneMode}
+    onMainPaneModeChange={(mode) => (ctrl.mainPaneMode = mode)}
     activeDbIndex={ctrl.activeDbIndex}
     keyspaceDbs={ctrl.keyspaceDbs}
     onSelectDb={(dbIdx) => void ctrl.switchLogicalDB(dbIdx)}
@@ -80,16 +77,6 @@
       {/snippet}
       {#snippet second()}
         <div class="wb-pane" style="height: 100%">
-          <div class="wb-pane-head">
-            <UiTabs
-              variant="segmented"
-              size="sm"
-              ariaLabel="Redis pane mode"
-              items={MODE_TABS}
-              value={ctrl.mainPaneMode}
-              onValueChange={(v) => (ctrl.mainPaneMode = v as 'explorer' | 'stats')}
-            />
-          </div>
           {#if ctrl.mainPaneMode === 'stats'}
             <RedisStatsTab
               conn={ctrl.activeConn}

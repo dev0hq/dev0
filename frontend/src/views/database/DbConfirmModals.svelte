@@ -10,81 +10,91 @@
 </script>
 
 <ConfirmModal
-  open={ctrl.deleteConnTarget !== null}
-  title={`Delete "${ctrl.deleteConnTarget?.label ?? ''}"?`}
+  open={ctrl.conn.deleteConnTarget !== null}
+  title={`Delete "${ctrl.conn.deleteConnTarget?.label ?? ''}"?`}
   message="This removes the saved connection profile and deletes its stored password from Keyring."
   confirmLabel="Delete connection"
   danger={true}
-  onCancel={() => (ctrl.deleteConnTarget = null)}
-  onConfirm={ctrl.confirmDeleteConn}
+  onCancel={() => (ctrl.conn.deleteConnTarget = null)}
+  onConfirm={ctrl.conn.confirmDeleteConn}
 />
 
 <ConfirmModal
-  open={ctrl.deleteRowTarget !== null}
+  open={ctrl.edit.deleteRowTarget !== null}
   title="Delete database row?"
-  message={`Permanently delete row (${ctrl.deleteRowTarget?.pkSummary ?? ''}) from ${ctrl.deleteRowTarget?.table ?? ''} on "${ctrl.deleteRowTarget?.connLabel ?? ''}"?`}
+  message={`Permanently delete row (${ctrl.edit.deleteRowTarget?.pkSummary ?? ''}) from ${ctrl.edit.deleteRowTarget?.table ?? ''} on "${ctrl.edit.deleteRowTarget?.connLabel ?? ''}"?`}
   confirmLabel="Delete row"
   danger={true}
-  onCancel={() => (ctrl.deleteRowTarget = null)}
-  onConfirm={ctrl.confirmDeleteRow}
+  onCancel={() => (ctrl.edit.deleteRowTarget = null)}
+  onConfirm={ctrl.edit.confirmDeleteRow}
 />
 
 <ConfirmModal
-  open={ctrl.pendingProdBatchConfirm}
-  title={`Apply ${ctrl.stagedEdits.length} staged change${ctrl.stagedEdits.length === 1 ? '' : 's'} to production?`}
-  message={`Commit ${ctrl.stagedEdits.length} staged edit${ctrl.stagedEdits.length === 1 ? '' : 's'} to "${ctrl.activeTable}" on production connection "${ctrl.active?.label ?? ''}"? All changes execute inside a single transaction.`}
+  open={ctrl.edit.pendingProdBatchConfirm}
+  title={`Apply ${ctrl.edit.stagedEdits.length} staged change${ctrl.edit.stagedEdits.length === 1 ? '' : 's'} to production?`}
+  message={`Commit ${ctrl.edit.stagedEdits.length} staged edit${ctrl.edit.stagedEdits.length === 1 ? '' : 's'} to "${ctrl.conn.activeTable}" on production connection "${ctrl.conn.active?.label ?? ''}"? All changes execute inside a single transaction.`}
   confirmLabel="Apply to production"
   danger={true}
-  onCancel={() => (ctrl.pendingProdBatchConfirm = false)}
-  onConfirm={() => void ctrl.applyBatchEdits(true)}
+  onCancel={() => (ctrl.edit.pendingProdBatchConfirm = false)}
+  onConfirm={() => void ctrl.edit.applyBatchEdits(true)}
 />
 
 <ConfirmModal
-  open={ctrl.restoreTarget !== null}
+  open={ctrl.query.pendingProdAnalyzeConfirm}
+  title="Run EXPLAIN ANALYZE on production?"
+  message={`Execute rollback-wrapped EXPLAIN ANALYZE against production connection "${ctrl.conn.active?.label ?? ''}"? The statement runs inside a read-only transaction and rolls back, but it executes the query plan and consumes server CPU/IO.`}
+  confirmLabel="Run EXPLAIN ANALYZE"
+  danger={true}
+  onCancel={() => (ctrl.query.pendingProdAnalyzeConfirm = false)}
+  onConfirm={() => void ctrl.query.explainQueryAnalyze(true)}
+/>
+
+<ConfirmModal
+  open={ctrl.ops.restoreTarget !== null}
   title="Restore SQLite snapshot?"
-  message={`Overwrite "${ctrl.active?.label ?? ''}" with ${ctrl.restoreTarget?.name ?? ''}? A .pre-restore.bak copy will be saved first.`}
+  message={`Overwrite "${ctrl.conn.active?.label ?? ''}" with ${ctrl.ops.restoreTarget?.name ?? ''}? A .pre-restore.bak copy will be saved first.`}
   confirmLabel="Restore snapshot"
   danger={true}
-  onCancel={() => (ctrl.restoreTarget = null)}
-  onConfirm={ctrl.confirmRestoreBackup}
+  onCancel={() => (ctrl.ops.restoreTarget = null)}
+  onConfirm={ctrl.ops.confirmRestoreBackup}
 />
 
 <ConfirmModal
-  open={ctrl.restoreSQLTarget !== null}
+  open={ctrl.ops.restoreSQLTarget !== null}
   title="Restore SQL dump?"
-  message={`Execute SQL dump "${ctrl.restoreSQLTarget?.name ?? ''}" against "${ctrl.active?.label ?? ''}" [${ctrl.active?.env ?? ''}]? This may modify or overwrite data.`}
+  message={`Execute SQL dump "${ctrl.ops.restoreSQLTarget?.name ?? ''}" against "${ctrl.conn.active?.label ?? ''}" [${ctrl.conn.active?.env ?? ''}]? This may modify or overwrite data.`}
   confirmLabel="Restore SQL"
   danger={true}
-  onCancel={() => (ctrl.restoreSQLTarget = null)}
-  onConfirm={ctrl.confirmRestoreSQL}
+  onCancel={() => (ctrl.ops.restoreSQLTarget = null)}
+  onConfirm={ctrl.ops.confirmRestoreSQL}
 />
 
 <ConfirmModal
-  open={ctrl.deleteBackupTarget !== null}
+  open={ctrl.ops.deleteBackupTarget !== null}
   title="Delete backup file?"
-  message={`Permanently delete "${ctrl.deleteBackupTarget?.name ?? ''}" from disk?`}
+  message={`Permanently delete "${ctrl.ops.deleteBackupTarget?.name ?? ''}" from disk?`}
   confirmLabel="Delete backup"
   danger={true}
-  onCancel={() => (ctrl.deleteBackupTarget = null)}
-  onConfirm={ctrl.confirmDeleteBackup}
+  onCancel={() => (ctrl.ops.deleteBackupTarget = null)}
+  onConfirm={ctrl.ops.confirmDeleteBackup}
 />
 
 <ConfirmModal
-  open={ctrl.pruneConfirmOpen}
+  open={ctrl.ops.pruneConfirmOpen}
   title="Prune old backups?"
   message="Delete local backup snapshots older than your configured backup retention count?"
   confirmLabel="Prune old"
   danger={true}
-  onCancel={() => (ctrl.pruneConfirmOpen = false)}
-  onConfirm={ctrl.confirmPruneBackups}
+  onCancel={() => (ctrl.ops.pruneConfirmOpen = false)}
+  onConfirm={ctrl.ops.confirmPruneBackups}
 />
 
 <ConfirmModal
-  open={ctrl.pendingSQLImport !== null}
+  open={ctrl.ops.pendingSQLImport !== null}
   title="Import SQL file?"
-  message={ctrl.importConfirmMessage}
+  message={ctrl.ops.importConfirmMessage}
   confirmLabel="Import SQL"
-  danger={ctrl.active?.env === 'production' || ctrl.active?.env === 'staging'}
-  onCancel={() => (ctrl.pendingSQLImport = null)}
-  onConfirm={ctrl.confirmSQLImport}
+  danger={ctrl.conn.active?.env === 'production' || ctrl.conn.active?.env === 'staging'}
+  onCancel={() => (ctrl.ops.pendingSQLImport = null)}
+  onConfirm={ctrl.ops.confirmSQLImport}
 />

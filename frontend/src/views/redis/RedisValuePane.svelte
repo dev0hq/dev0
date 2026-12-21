@@ -1,7 +1,15 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState } from '../../components/ui';
+  import { UiButton, UiCodeEditor, UiEmptyState, UiTabs } from '../../components/ui';
   import type { DBConnection, RedisKeyDetail } from '../../lib/types';
-  import { VIEWER_PREVIEW_LIMIT } from './redisHelpers';
+  import { redisApi } from '../../modules/redis/api';
+  import RedisCollectionEditor from './RedisCollectionEditor.svelte';
+  import {
+    formatStringDisplay,
+    isCollectionType,
+    STRING_VIEW_TABS,
+    VIEWER_PREVIEW_LIMIT,
+    type RedisStringViewMode,
+  } from './redisHelpers';
 
   interface Props {
     activeConn: DBConnection | null;
@@ -13,6 +21,15 @@
     onTtlValChange: (val: string) => void;
     onRename: () => void;
     onUpdateTTL: () => void;
+    onRefreshKey: (key: string) => void;
+    onCopy: (text: string, msg: string) => void;
+    onLog: (source: string, level: string, message: string) => void;
+    onGuardMutation: (
+      title: string,
+      message: string,
+      confirmLabel: string,
+      run: (confirmProd: boolean) => Promise<void>,
+    ) => void;
   }
 
   let {
@@ -25,19 +42,101 @@
     onTtlValChange,
     onRename,
     onUpdateTTL,
+    onRefreshKey,
+    onCopy,
+    onLog,
+    onGuardMutation,
   }: Props = $props();
 
-  const detailPreview = $derived.by(() => {
-    if (!detail) return 'Select a key from SCAN results to preview its formatted value.';
-    if (detail.value.length <= VIEWER_PREVIEW_LIMIT) return detail.value;
-    return `${detail.value.slice(0, VIEWER_PREVIEW_LIMIT)}\n\n… (preview truncated at 64 KiB of ${detail.value.length} chars; use Copy for full value)`;
+  let stringMode = $state<RedisStringViewMode>('raw');
+  let draftValue = $state('');
+  let dirty = $state(false);
+  let saving = $state(false);
+  let saveErr = $state('');
+  let lastKeySig = '';
+
+  const canWrite = $derived(Boolean(activeConn && !activeConn.readOnly));
+  const isTruncatedString = $derived(
+    Boolean(detail && detail.type === 'string' && detail.value.length > VIEWER_PREVIEW_LIMIT),
+  );
+
+  $effect(() => {
+    const sig = detail ? `${detail.key}|${detail.type}|${detail.value}` : '';
+    if (sig !== lastKeySig) {
+      lastKeySig = sig;
+      dirty = false;
+      saveErr = '';
+      if (detail?.type === 'string') {
+        const trimmed = detail.value.trim();
+        const looksJson =
+          (trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'));
+        if (looksJson) {
+          const check = formatStringDisplay(detail.value, 'json');
+          stringMode = check.invalidJson ? 'raw' : 'json';
+        } else {
+          stringMode = 'raw';
+        }
+        draftValue = detail.value;
+      }
+    }
   });
+
+  const stringDisplay = $derived.by(() => {
+    if (!detail || detail.type !== 'string') {
+      return { text: '', lang: 'text' as const, invalidJson: false, truncated: false };
+    }
+    if (dirty && stringMode !== 'hex') {
+      return {
+        text: draftValue,
+        lang: stringMode === 'json' ? ('json' as const) : ('text' as const),
+        invalidJson: false,
+        truncated: false,
+      };
+    }
+    return formatStringDisplay(dirty ? draftValue : detail.value, stringMode);
+  });
+
+  function switchStringMode(next: RedisStringViewMode) {
+    if (next === stringMode) return;
+    if (dirty && next !== 'hex') {
+      const formatted = formatStringDisplay(draftValue, next);
+      if (!formatted.invalidJson) draftValue = formatted.text;
+    }
+    stringMode = next;
+  }
+
+  function saveStringValue() {
+    if (!activeConn || !detail || activeConn.readOnly || !dirty || saving || isTruncatedString) return;
+    const connId = activeConn.id;
+    const key = detail.key;
+    const nextVal = draftValue;
+    const ttlSecs = detail.ttlMs > 0 ? Math.ceil(detail.ttlMs / 1000) : 0;
+    onGuardMutation(
+      `Save string key "${key}"?`,
+      `Overwrite "${key}" on "${activeConn.label}" [${activeConn.env}]?`,
+      'Save value',
+      async (confirmProd) => {
+        saving = true;
+        saveErr = '';
+        try {
+          await redisApi.redisSetKey(connId, key, nextVal, ttlSecs, confirmProd);
+          dirty = false;
+          onLog('redis', 'ok', `Saved string key "${key}"`);
+          onRefreshKey(key);
+        } catch (err) {
+          saveErr = String(err);
+        } finally {
+          saving = false;
+        }
+      },
+    );
+  }
 </script>
 
 {#if detail}
   <div class="key-meta-bar">
     <span class="mono key-meta-name" title={detail.key}>{detail.key}</span>
-    {#if activeConn && !activeConn.readOnly}
+    {#if canWrite}
       <div class="meta-controls">
         <form
           class="inline-ctl"
@@ -104,8 +203,75 @@
     title="No key selected"
     description="Run SCAN and select a key from the sidebar to inspect its value."
   />
+{:else if isCollectionType(detail.type)}
+  <RedisCollectionEditor
+    conn={activeConn}
+    keyName={detail.key}
+    keyType={detail.type}
+    {onCopy}
+    {onLog}
+    {onGuardMutation}
+  />
+{:else if detail.type === 'string'}
+  <div class="str-bar">
+    <UiTabs
+      variant="segmented"
+      size="sm"
+      ariaLabel="String viewer format"
+      items={STRING_VIEW_TABS}
+      value={stringMode}
+      onValueChange={(v) => switchStringMode(v as RedisStringViewMode)}
+    />
+    <span class="mono muted str-meta">
+      {detail.value.length} chars
+      {#if stringDisplay.invalidJson}
+        · invalid JSON (showing raw)
+      {:else if isTruncatedString}
+        · preview truncated at 64 KiB
+      {/if}
+    </span>
+    {#if canWrite && stringMode !== 'hex' && !isTruncatedString}
+      <div class="str-actions">
+        {#if dirty}
+          <UiButton
+            size="sm"
+            variant="ghost"
+            disabled={saving}
+            onclick={() => {
+              draftValue = detail.value;
+              dirty = false;
+              saveErr = '';
+            }}
+          >
+            Revert
+          </UiButton>
+        {/if}
+        <UiButton size="sm" variant="primary" disabled={!dirty || saving} loading={saving} onclick={saveStringValue}>
+          Save
+        </UiButton>
+      </div>
+    {/if}
+  </div>
+  {#if saveErr}
+    <div class="inline-banner err" role="alert">
+      <span class="err-msg">{saveErr}</span>
+      <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss save error" onclick={() => (saveErr = '')} />
+    </div>
+  {/if}
+  <UiCodeEditor
+    value={stringDisplay.text}
+    lang={stringDisplay.lang}
+    readOnly={!canWrite || stringMode === 'hex' || isTruncatedString}
+    ariaLabel="Redis string value"
+    onSave={saveStringValue}
+    onchange={(next) => {
+      if (stringMode === 'hex' || !canWrite || isTruncatedString) return;
+      draftValue = next;
+      dirty = next !== detail.value;
+    }}
+  />
 {:else}
-  <pre class="redis-viewer">{detailPreview}</pre>
+  <UiCodeEditor value={detail.value} lang="json" readOnly ariaLabel="Redis key preview" />
 {/if}
 
 <style>
@@ -151,25 +317,35 @@
   .ttl-in {
     width: 82px;
   }
+  .str-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+    flex: none;
+    flex-wrap: wrap;
+  }
+  .str-meta {
+    font-size: 0.7857rem;
+  }
+  .str-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .err-msg {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .viewer-skel-wrap {
     padding: 14px;
   }
   .viewer-skel {
     height: 160px;
     width: 100%;
-  }
-  .redis-viewer {
-    margin: 0;
-    padding: 12px 14px;
-    flex: 1;
-    min-height: 0;
-    background: var(--bg-deep);
-    color: var(--term-text);
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    overflow: auto;
   }
 </style>

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { UiButton, UiCodeEditor, UiDialog, UiSelect } from '../../components/ui';
   import { httpApi } from '../../modules/http/api';
-  import type { WebhookForwardRule } from '../../lib/types';
 
   interface Props {
     importOpen: boolean;
@@ -26,22 +25,6 @@
     prevOpen = importOpen;
   });
 
-  // Webhook auto-forward rules state (exported via methods or inline section)
-  let fwdRules = $state.raw<WebhookForwardRule[]>([]);
-  let newRuleName = $state('');
-  let newRulePrefix = $state('/webhooks');
-  let newRuleTarget = $state('http://127.0.0.1:8080/webhook');
-
-  export async function loadForwardRules() {
-    try {
-      fwdRules = await httpApi.listWebhookForwardRules();
-    } catch (err) {
-      fwdRules = [];
-      errMsg = String(err);
-      onLog('webhook', 'err', `Failed to load forward rules: ${errMsg}`);
-    }
-  }
-
   async function doImport() {
     if (!rawSpec.trim()) return;
     busy = true;
@@ -57,35 +40,6 @@
       errMsg = String(err);
     } finally {
       busy = false;
-    }
-  }
-
-  async function addForwardRule() {
-    if (!newRuleName.trim() || !newRuleTarget.trim()) return;
-    try {
-      await httpApi.saveWebhookForwardRule({
-        id: '',
-        name: newRuleName.trim(),
-        pathPrefix: newRulePrefix.trim(),
-        targetUrl: newRuleTarget.trim(),
-        enabled: true,
-      });
-      newRuleName = '';
-      await loadForwardRules();
-      onLog('webhook', 'ok', 'Saved auto-forward rule');
-    } catch (err) {
-      errMsg = String(err);
-      onLog('webhook', 'err', errMsg);
-    }
-  }
-
-  async function deleteForwardRule(id: string) {
-    try {
-      await httpApi.deleteWebhookForwardRule(id);
-      await loadForwardRules();
-    } catch (err) {
-      errMsg = String(err);
-      onLog('webhook', 'err', errMsg);
     }
   }
 </script>
@@ -131,17 +85,6 @@
     </div>
   </div>
 </UiDialog>
-
-{#if false}
-  <!-- Forward rules helper block exposed for future inline expansion -->
-  <div>
-    <input bind:value={newRuleName} /><input bind:value={newRulePrefix} /><input bind:value={newRuleTarget} />
-    <button onclick={addForwardRule}>Add</button>
-    {#each fwdRules as r (r.id)}
-      <button onclick={() => deleteForwardRule(r.id)}>{r.name}</button>
-    {/each}
-  </div>
-{/if}
 
 <style>
   .imp-stack {

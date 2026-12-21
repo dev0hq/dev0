@@ -3,6 +3,7 @@
   import { isDesktop } from '../../lib/invoke';
   import { copyText } from '../../lib/ui';
   import { databaseApi } from '../../modules/database/api';
+  import TableAlterFields, { type AlterDraftState } from './TableAlterFields.svelte';
 
   interface ColumnSpecDraft {
     id: number;
@@ -31,13 +32,6 @@
     { value: 'sqlite', label: 'SQLite' },
   ];
 
-  const alterOpItems: UiSelectItem[] = [
-    { value: 'AddColumn', label: 'Add column' },
-    { value: 'DropColumn', label: 'Drop column' },
-    { value: 'AddIndex', label: 'Add index' },
-    { value: 'DropIndex', label: 'Drop index' },
-  ];
-
   let nextColId = 3;
   let mode = $state<'create' | 'alter'>('create');
   let selectedEngine = $state('sqlite');
@@ -47,20 +41,25 @@
     { id: 2, name: 'name', type: 'VARCHAR(255)', nullable: false, primaryKey: false, unique: false, default: '' },
   ]);
 
-  let alterKind = $state('AddColumn');
-  let alterCol = $state<ColumnSpecDraft>({
-    id: 0,
-    name: 'notes',
-    type: 'TEXT',
-    nullable: true,
-    primaryKey: false,
-    unique: false,
-    default: '',
+  let alterDraft = $state<AlterDraftState>({
+    kind: 'AddColumn',
+    colName: 'notes',
+    colType: 'TEXT',
+    colDefault: '',
+    colNullable: true,
+    colUnique: false,
+    targetColName: '',
+    newColName: '',
+    newType: '',
+    constraintName: '',
+    refTable: '',
+    refColumn: 'id',
+    onDelete: '',
+    onUpdate: '',
+    indexName: '',
+    indexColsText: '',
+    indexUnique: false,
   });
-  let dropColName = $state('');
-  let indexName = $state('');
-  let indexColsText = $state('');
-  let indexUnique = $state(false);
 
   let previewSql = $state('');
   let busy = $state(false);
@@ -87,15 +86,7 @@
   function addColumn() {
     columns = [
       ...columns,
-      {
-        id: nextColId++,
-        name: '',
-        type: 'TEXT',
-        nullable: true,
-        primaryKey: false,
-        unique: false,
-        default: '',
-      },
+      { id: nextColId++, name: '', type: 'TEXT', nullable: true, primaryKey: false, unique: false, default: '' },
     ];
   }
 
@@ -125,26 +116,32 @@
         }));
         sql = await databaseApi.previewTableCreateSQL(selectedEngine, tableName.trim(), payload);
       } else {
-        const indexCols = indexColsText
+        const indexCols = alterDraft.indexColsText
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
-        const op = {
-          kind: alterKind,
+        sql = await databaseApi.previewTableAlterSQL(selectedEngine, tableName.trim(), {
+          kind: alterDraft.kind,
           column: {
-            name: alterCol.name.trim(),
-            type: alterCol.type.trim(),
-            nullable: alterCol.nullable,
-            primaryKey: alterCol.primaryKey,
-            unique: alterCol.unique,
-            default: alterCol.default.trim(),
+            name: alterDraft.colName.trim(),
+            type: alterDraft.colType.trim(),
+            nullable: alterDraft.colNullable,
+            primaryKey: false,
+            unique: alterDraft.colUnique,
+            default: alterDraft.colDefault.trim(),
           },
-          columnName: dropColName.trim(),
-          indexName: indexName.trim(),
+          columnName: alterDraft.targetColName.trim(),
+          newColumnName: alterDraft.newColName.trim(),
+          newType: alterDraft.newType.trim(),
+          constraintName: alterDraft.constraintName.trim(),
+          refTable: alterDraft.refTable.trim(),
+          refColumn: alterDraft.refColumn.trim(),
+          onDelete: alterDraft.onDelete,
+          onUpdate: alterDraft.onUpdate,
+          indexName: alterDraft.indexName.trim(),
           indexCols,
-          unique: indexUnique,
-        };
-        sql = await databaseApi.previewTableAlterSQL(selectedEngine, tableName.trim(), op);
+          unique: alterDraft.indexUnique,
+        });
       }
       previewSql = sql;
     } catch (err) {
@@ -243,80 +240,7 @@
         <UiButton size="sm" icon="plus" onclick={addColumn}>Add column</UiButton>
       </div>
     {:else}
-      <div class="alter-box">
-        <UiSelect
-          items={alterOpItems}
-          value={alterKind}
-          onValueChange={(v) => (alterKind = v)}
-          ariaLabel="Alter operation"
-          compact
-        />
-        {#if alterKind === 'AddColumn'}
-          <div class="col-row">
-            <input
-              class="ui-input mono"
-              type="text"
-              aria-label="New column name"
-              placeholder="column_name"
-              bind:value={alterCol.name}
-            />
-            <input
-              class="ui-input mono"
-              type="text"
-              aria-label="New column type"
-              placeholder="TEXT"
-              bind:value={alterCol.type}
-            />
-            <input
-              class="ui-input mono"
-              type="text"
-              aria-label="New column default"
-              placeholder="DEFAULT (optional)"
-              bind:value={alterCol.default}
-            />
-            <div class="col-flags">
-              <label class="flag-item">
-                <input type="checkbox" bind:checked={alterCol.nullable} /><span>NULL</span>
-              </label>
-              <label class="flag-item"><input type="checkbox" bind:checked={alterCol.unique} /><span>UNQ</span></label>
-            </div>
-          </div>
-        {:else if alterKind === 'DropColumn'}
-          <input
-            class="ui-input mono"
-            type="text"
-            aria-label="Column name to drop"
-            placeholder="column_to_drop"
-            bind:value={dropColName}
-          />
-        {:else if alterKind === 'AddIndex'}
-          <div class="idx-grid">
-            <input
-              class="ui-input mono"
-              type="text"
-              aria-label="Index name"
-              placeholder="idx_table_col"
-              bind:value={indexName}
-            />
-            <input
-              class="ui-input mono"
-              type="text"
-              aria-label="Index columns (comma-separated)"
-              placeholder="col1, col2"
-              bind:value={indexColsText}
-            />
-            <label class="flag-item"><input type="checkbox" bind:checked={indexUnique} /><span>UNIQUE</span></label>
-          </div>
-        {:else}
-          <input
-            class="ui-input mono"
-            type="text"
-            aria-label="Index name to drop"
-            placeholder="idx_to_drop"
-            bind:value={indexName}
-          />
-        {/if}
-      </div>
+      <TableAlterFields bind:draft={alterDraft} />
     {/if}
 
     {#if errMsg}
@@ -394,17 +318,6 @@
     gap: 3px;
     color: var(--text-2);
     white-space: nowrap;
-  }
-  .alter-box {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .idx-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr auto;
-    gap: 6px;
-    align-items: center;
   }
   .preview-box {
     display: flex;

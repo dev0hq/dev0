@@ -6,8 +6,29 @@ export const MAX_JSON_DETECT_BYTES = 64 * 1024;
 export const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 export const BLOCKED_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+export type HttpTopMode = 'client' | 'webhooks' | 'traffic';
+export type HttpClientProtocol = 'rest' | 'graphql' | 'ws' | 'sse';
 export type HttpWorkspaceMode = 'client' | 'graphql' | 'ws' | 'sse' | 'webhooks';
 export type HttpAuthType = 'none' | 'bearer' | 'basic' | 'api-key';
+
+const SECRET_KEY_PARTS = [
+  'token',
+  'secret',
+  'password',
+  'passwd',
+  'api_key',
+  'apikey',
+  'auth',
+  'bearer',
+  'credential',
+  'cookie',
+];
+
+export function isSecretKeyName(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  if (!low) return false;
+  return SECRET_KEY_PARTS.some((kw) => low.includes(kw));
+}
 
 export const METHOD_OPTIONS: UiSelectItem[] = [
   { value: 'GET', label: 'GET' },

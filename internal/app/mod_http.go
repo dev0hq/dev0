@@ -67,6 +67,7 @@ type HTTPModule struct {
 	webhooks    *httpclient.WebhookServer
 	inFlight    map[string]*inFlightHTTP
 	sessionVars map[string]string
+	activeEnvID string
 	api         *HTTPAPI
 }
 
@@ -78,12 +79,7 @@ func NewHTTPModule() *HTTPModule {
 }
 
 func isSensitiveHTTPKey(k string) bool {
-	low := strings.ToLower(strings.TrimSpace(k))
-	switch low {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token":
-		return true
-	}
-	return strings.Contains(low, "token") || strings.Contains(low, "secret") || strings.Contains(low, "password") || strings.Contains(low, "passwd") || strings.Contains(low, "api_key") || strings.Contains(low, "apikey")
+	return httpclient.IsSecretVarName(k)
 }
 
 func redactHTTPRequest(req httpclient.Request) httpclient.Request {
@@ -102,6 +98,17 @@ func redactHTTPRequest(req httpclient.Request) httpclient.Request {
 			}
 		}
 		out.Headers = hdrs
+	}
+	if req.Multipart != nil {
+		mp := make(map[string]string, len(req.Multipart))
+		for k, v := range req.Multipart {
+			if isSensitiveHTTPKey(k) {
+				mp[k] = ""
+			} else {
+				mp[k] = v
+			}
+		}
+		out.Multipart = mp
 	}
 	return out
 }
@@ -320,43 +327,7 @@ func (api *HTTPAPI) SendHTTPRequest(req httpclient.Request) (httpclient.Response
 }
 
 func (api *HTTPAPI) SendHTTPRequestTracked(requestID string, req httpclient.Request) (httpclient.Response, error) {
-	_, deps, err := api.m.server()
-	if err != nil {
-		return httpclient.Response{}, err
-	}
-	ctx := context.Background()
-	var cancel context.CancelFunc
-	if requestID != "" {
-		ctx, cancel = context.WithCancel(ctx)
-		entry := &inFlightHTTP{cancel: cancel}
-		api.m.mu.Lock()
-		if prev, ok := api.m.inFlight[requestID]; ok {
-			prev.cancel()
-		}
-		api.m.inFlight[requestID] = entry
-		api.m.mu.Unlock()
-		defer func() {
-			cancel()
-			api.m.mu.Lock()
-			if cur, ok := api.m.inFlight[requestID]; ok && cur == entry {
-				delete(api.m.inFlight, requestID)
-			}
-			api.m.mu.Unlock()
-		}()
-	}
-	resp, serr := httpclient.SendWithContext(ctx, req)
-	if serr == nil && deps.DB != nil && deps.DB.SQL() != nil {
-		if raw, merr := json.Marshal(redactHTTPRequest(req)); merr == nil {
-			_, _ = deps.DB.SQL().Exec(
-				`INSERT INTO http_history (request_json, status, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
-				string(raw), resp.Status, resp.DurationMs, time.Now().UTC().Format(time.RFC3339),
-			)
-			_, _ = deps.DB.SQL().Exec(
-				`DELETE FROM http_history WHERE id NOT IN (SELECT id FROM http_history ORDER BY id DESC LIMIT 200)`,
-			)
-		}
-	}
-	return resp, serr
+	return api.SendHTTPRequestWithEnv(requestID, "", req)
 }
 
 func (api *HTTPAPI) CancelHTTPRequest(requestID string) {
@@ -602,6 +573,13 @@ func (api *HTTPAPI) DeleteHTTPEnvironment(id string) error {
 		return err
 	}
 	_, err = deps.DB.SQL().Exec(`DELETE FROM http_environments WHERE id = ?`, id)
+	if err == nil {
+		api.m.mu.Lock()
+		if api.m.activeEnvID == id {
+			api.m.activeEnvID = ""
+		}
+		api.m.mu.Unlock()
+	}
 	return err
 }
 

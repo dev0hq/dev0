@@ -2,12 +2,13 @@
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import HttpRealtimePanel from './http/HttpRealtimePanel.svelte';
-  import HttpRulesDialog from './http/HttpRulesDialog.svelte';
   import HttpClientPane from './http/HttpClientPane.svelte';
-  import HttpWebhooksPane from './http/HttpWebhooksPane.svelte';
+  import HttpEnvDialog from './http/HttpEnvDialog.svelte';
   import HttpPasteCurlDialog from './http/HttpPasteCurlDialog.svelte';
+  import HttpRulesDialog from './http/HttpRulesDialog.svelte';
   import HttpTrafficPanel from './http/HttpTrafficPanel.svelte';
+  import HttpWebhooksPane from './http/HttpWebhooksPane.svelte';
+  import { HttpClientState, type HttpPrefillPayload } from './http/httpClientState.svelte';
   import { httpApi, type CapturedExchange } from '../modules/http/api';
   import {
     UiButton,
@@ -21,26 +22,14 @@
   } from '../components/ui';
   import { copyText } from '../lib/ui';
   import { isDesktop } from '../lib/invoke';
-  import type { HTTPResponseSpec, Site, WebhookEvent } from '../lib/types';
+  import type { Site, WebhookEvent } from '../lib/types';
   import {
-    ALLOWED_METHODS,
     buildCurlCommand,
-    headersToText,
-    parseHeaders,
-    sanitizeLogURL,
     sanitizeURLsInText,
-    type HttpAuthType,
-    type HttpWorkspaceMode,
+    type HttpClientProtocol,
+    type HttpTopMode,
     type ParsedCurl,
   } from './http/httpHelpers';
-
-  interface HttpPrefillPayload {
-    seq: number;
-    method?: string;
-    url?: string;
-    headers?: Record<string, string> | string;
-    body?: string;
-  }
 
   interface Props {
     sites: Site[];
@@ -49,27 +38,15 @@
   }
 
   let { sites, prefill = null, onLog }: Props = $props();
-  let activeMode = $state<HttpWorkspaceMode | 'traffic'>('client');
+  const client = new HttpClientState((src, lvl, msg) => onLog(src, lvl, msg));
+
+  let activeMode = $state<HttpTopMode>('client');
+  let clientProtocol = $state<HttpClientProtocol>('rest');
+  let sidebarOpen = $state(true);
   let importOpen = $state(false);
-  let reqTab = $state<'body' | 'headers' | 'auth'>('headers');
-  let method = $state('GET');
-  let url = $state('http://127.0.0.1:8025/api/v1/messages');
-  let headersText = $state('Accept: application/json');
-  let reqBody = $state('');
-  let resp = $state.raw<HTTPResponseSpec | null>(null);
-  let respTab = $state<'body' | 'headers'>('body');
-  let respShowFull = $state(false);
-  let respFormatted = $state('');
-  let sending = $state(false);
-  let activeReqId = $state('');
-  let timeoutSec = $state(30);
-  let authType = $state<HttpAuthType>('none');
-  let authUser = $state('');
-  let authToken = $state('');
-  let authHeader = $state('X-Api-Key');
-  let errMsg = $state('');
-  let jsonHintErr = $state('');
   let pasteCurlOpen = $state(false);
+  let envDialogOpen = $state(false);
+  let envDialogTab = $state<'envs' | 'session'>('envs');
 
   let whPort = $state(4040);
   let whRunning = $state(false);
@@ -84,12 +61,9 @@
   let offWebhookEvent: (() => void) | null = null;
 
   const modeTabs = $derived<UiTabItem[]>([
-    { id: 'client', label: 'HTTP', icon: 'send' },
-    { id: 'graphql', label: 'GraphQL', icon: 'code' },
-    { id: 'ws', label: 'WS', icon: 'activity' },
-    { id: 'sse', label: 'SSE', icon: 'activity' },
-    { id: 'webhooks', label: 'Webhooks', icon: 'zap', count: whEvents.length || undefined },
-    { id: 'traffic', label: 'Traffic', icon: 'activity' },
+    { id: 'client', label: 'Client' },
+    { id: 'webhooks', label: 'Webhooks', count: whEvents.length || undefined },
+    { id: 'traffic', label: 'Traffic' },
   ]);
 
   const siteOriginItems = $derived<UiSelectItem[]>(
@@ -118,34 +92,12 @@
     return items;
   });
 
-  function handleMethodChange(next: string) {
-    method = next;
-    if ((next === 'GET' || next === 'HEAD') && reqTab === 'body') {
-      reqTab = 'headers';
-    }
-  }
-
   $effect(() => {
     if (prefill && prefill.seq !== lastPrefillSeq) {
       lastPrefillSeq = prefill.seq;
-      if (prefill.method && ALLOWED_METHODS.has(prefill.method.toUpperCase())) {
-        method = prefill.method.toUpperCase();
-      }
-      if (prefill.url) url = prefill.url;
-      if (typeof prefill.headers === 'string') {
-        headersText = prefill.headers;
-      } else if (prefill.headers && typeof prefill.headers === 'object') {
-        headersText = headersToText(prefill.headers);
-      }
-      if (typeof prefill.body === 'string') {
-        reqBody = prefill.body;
-        if (prefill.body && method !== 'GET' && method !== 'HEAD') reqTab = 'body';
-      }
-      if ((method === 'GET' || method === 'HEAD') && reqTab === 'body') {
-        reqTab = 'headers';
-      }
+      client.applyPrefill(prefill);
       activeMode = 'client';
-      errMsg = '';
+      clientProtocol = 'rest';
     }
   });
 
@@ -162,17 +114,13 @@
         hmacValid: ev.hmacValid,
       };
       whEvents = [nextEv, ...whEvents.filter((item) => item.id !== nextEv.id)].slice(0, 100);
-      if (ev.headers !== undefined && ev.body !== undefined) {
-        return;
-      }
+      if (ev.headers !== undefined && ev.body !== undefined) return;
     }
     if (whRunning && !whBusy) void refreshWH(true);
   }
 
   function handleVisibilityChange() {
-    if (!document.hidden && whRunning && !whBusy) {
-      void refreshWH(true);
-    }
+    if (!document.hidden && whRunning && !whBusy) void refreshWH(true);
   }
 
   async function safeCopy(text: string, okMsg: string) {
@@ -181,89 +129,23 @@
   }
 
   function copyAsCurl() {
-    void safeCopy(buildCurlCommand(method, url, headersText, reqBody), 'Copied request as cURL');
+    void safeCopy(
+      buildCurlCommand(client.method, client.url, client.headersText, client.reqBody),
+      'Copied request as cURL',
+    );
   }
 
   function replayTraffic(ex: CapturedExchange) {
-    if (ALLOWED_METHODS.has(ex.method.toUpperCase())) method = ex.method.toUpperCase();
-    url = ex.url;
-    headersText = headersToText(ex.reqHeaders);
-    reqBody = ex.reqBody ?? '';
-    reqTab = reqBody && method !== 'GET' && method !== 'HEAD' ? 'body' : 'headers';
+    client.replayTraffic(ex);
     activeMode = 'client';
-    errMsg = '';
-    onLog('traffic', 'ok', `Loaded ${ex.method} ${sanitizeLogURL(ex.url)} into HTTP client`);
+    clientProtocol = 'rest';
   }
 
   function applyPasteCurl(parsed: ParsedCurl) {
-    method = parsed.method;
-    url = parsed.url;
-    if (parsed.headers.length > 0) headersText = parsed.headers.join('\n');
-    reqBody = parsed.body;
+    client.applyPasteCurl(parsed);
     pasteCurlOpen = false;
-    onLog('http', 'ok', 'Imported cURL command');
-  }
-
-  function applySiteOrigin(origin: string) {
-    if (!origin) return;
-    try {
-      const picked = new URL(origin);
-      const current = new URL(url);
-      picked.pathname = current.pathname;
-      picked.search = current.search;
-      picked.hash = current.hash;
-      url = picked.toString();
-    } catch {
-      url = `${origin}/api/health`;
-    }
-  }
-
-  async function sendReq() {
-    if (sending) return;
-    sending = true;
-    const reqId = `http-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    activeReqId = reqId;
-    errMsg = '';
-    jsonHintErr = '';
-    respShowFull = false;
-    respFormatted = '';
-    try {
-      resp = await httpApi.sendHTTPRequestTracked(reqId, {
-        method,
-        url,
-        headers: parseHeaders(headersText),
-        body: method === 'GET' || method === 'HEAD' ? '' : reqBody,
-        timeoutSec: Number(timeoutSec) || 30,
-        authType: authType === 'none' ? '' : authType,
-        authUser: authType === 'basic' ? authUser : undefined,
-        authToken: authType !== 'none' ? authToken : undefined,
-        authHeader: authType === 'api-key' ? authHeader : undefined,
-      });
-      respTab = 'body';
-      onLog(
-        'http',
-        resp.status >= 200 && resp.status < 400 ? 'ok' : 'warn',
-        `${method} ${sanitizeLogURL(url)} → ${resp.status} (${resp.durationMs} ms)`,
-      );
-    } catch (err) {
-      errMsg = String(err);
-      onLog('http', 'err', sanitizeURLsInText(errMsg));
-    } finally {
-      if (activeReqId === reqId) {
-        sending = false;
-        activeReqId = '';
-      }
-    }
-  }
-
-  async function cancelReq() {
-    if (!activeReqId) return;
-    try {
-      await httpApi.cancelHTTPRequest(activeReqId);
-      onLog('http', 'info', 'Cancelled HTTP request');
-    } catch (err) {
-      errMsg = String(err);
-    }
+    activeMode = 'client';
+    clientProtocol = 'rest';
   }
 
   async function refreshWH(silent = false, preserveErr = false) {
@@ -329,7 +211,7 @@
   }
 
   onMount(() => {
-    void refreshWH();
+    void Promise.all([refreshWH(), client.refreshCollections(), client.refreshHistory(), client.refreshEnvsAndVars()]);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     if (isDesktop('HTTPAPI')) {
       offWebhookEvent = Events.On('http:webhook-event', (event) => {
@@ -354,25 +236,27 @@
         ariaLabel="HTTP workspace mode"
         items={modeTabs}
         value={activeMode}
-        onValueChange={(v) => (activeMode = v as HttpWorkspaceMode | 'traffic')}
+        onValueChange={(v) => (activeMode = v as HttpTopMode)}
       />
     {/snippet}
     {#snippet actions()}
       {#if activeMode === 'client'}
-        {#if sites.length > 0}
+        {#if sites.length > 0 && clientProtocol === 'rest'}
           <UiSelect
             compact
             ariaLabel="Fill site URL"
             placeholder="Site origin…"
             items={siteOriginItems}
             value=""
-            onValueChange={applySiteOrigin}
+            onValueChange={(origin) => client.applySiteOrigin(origin)}
             className="site-origin-select"
           />
         {/if}
-        <UiButton size="sm" variant="ghost" icon="copy" onclick={copyAsCurl}>Copy cURL</UiButton>
+        {#if clientProtocol === 'rest'}
+          <UiButton size="sm" variant="ghost" icon="copy" onclick={copyAsCurl}>Copy cURL</UiButton>
+          <UiButton size="sm" variant="ghost" icon="upload" onclick={() => (pasteCurlOpen = true)}>Paste cURL</UiButton>
+        {/if}
         <UiButton size="sm" variant="ghost" icon="upload" onclick={() => (importOpen = true)}>Import</UiButton>
-        <UiButton size="sm" variant="ghost" icon="upload" onclick={() => (pasteCurlOpen = true)}>Paste cURL</UiButton>
       {:else if activeMode === 'webhooks'}
         <input
           class="ui-input mono port-in"
@@ -416,44 +300,18 @@
   <div class="wb-body">
     {#if activeMode === 'client'}
       <HttpClientPane
-        {method}
-        {url}
-        {headersText}
-        {reqBody}
-        {reqTab}
-        {resp}
-        {respTab}
-        {respShowFull}
-        {respFormatted}
-        {sending}
-        {timeoutSec}
-        {authType}
-        {authUser}
-        {authToken}
-        {authHeader}
-        {errMsg}
-        {jsonHintErr}
-        onMethodChange={handleMethodChange}
-        onUrlChange={(v) => (url = v)}
-        onHeadersTextChange={(v) => (headersText = v)}
-        onReqBodyChange={(v) => (reqBody = v)}
-        onReqTabChange={(v) => (reqTab = v)}
-        onRespTabChange={(v) => (respTab = v)}
-        onRespShowFullToggle={() => (respShowFull = !respShowFull)}
-        onRespFormattedChange={(v) => (respFormatted = v)}
-        onTimeoutSecChange={(v) => (timeoutSec = v)}
-        onAuthTypeChange={(v) => (authType = v)}
-        onAuthUserChange={(v) => (authUser = v)}
-        onAuthTokenChange={(v) => (authToken = v)}
-        onAuthHeaderChange={(v) => (authHeader = v)}
-        onErrMsgChange={(v) => (errMsg = v)}
-        onJsonHintErrChange={(v) => (jsonHintErr = v)}
-        onSend={() => void sendReq()}
-        onCancel={() => void cancelReq()}
+        {client}
+        protocol={clientProtocol}
+        {sidebarOpen}
+        onProtocolChange={(p) => (clientProtocol = p)}
+        onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
+        onOpenEnvDialog={(t) => {
+          envDialogTab = t;
+          envDialogOpen = true;
+        }}
         onSafeCopy={(text, msg) => void safeCopy(text, msg)}
+        {onLog}
       />
-    {:else if activeMode === 'graphql' || activeMode === 'ws' || activeMode === 'sse'}
-      <HttpRealtimePanel mode={activeMode} {onLog} />
     {:else if activeMode === 'traffic'}
       <HttpTrafficPanel {sites} onReplay={replayTraffic} {onLog} />
     {:else}
@@ -467,6 +325,7 @@
         {clearSeq}
         onWhErrChange={(v) => (whErr = v)}
         onToggleWH={() => void toggleWH()}
+        onDeleteEvent={(id) => (whEvents = whEvents.filter((ev) => ev.id !== id))}
         onSafeCopy={(text, msg) => void safeCopy(text, msg)}
         {onLog}
       />
@@ -474,7 +333,27 @@
   </div>
 </div>
 
-<HttpRulesDialog {importOpen} onCloseImport={() => (importOpen = false)} onImported={() => {}} {onLog} />
+<HttpRulesDialog
+  {importOpen}
+  onCloseImport={() => (importOpen = false)}
+  onImported={() => {
+    sidebarOpen = true;
+    activeMode = 'client';
+    clientProtocol = 'rest';
+    void client.refreshCollections();
+  }}
+  {onLog}
+/>
+
+<HttpEnvDialog
+  open={envDialogOpen}
+  environments={client.environments}
+  sessionVars={client.sessionVars}
+  initialTab={envDialogTab}
+  onClose={() => (envDialogOpen = false)}
+  onChanged={() => void client.refreshEnvsAndVars()}
+  {onLog}
+/>
 
 <HttpPasteCurlDialog open={pasteCurlOpen} onClose={() => (pasteCurlOpen = false)} onApply={applyPasteCurl} />
 

@@ -69,65 +69,75 @@
       label: 'New connection',
       icon: 'plus',
       onSelect: () => {
-        if (ctrl.editingId) ctrl.cancelEditConn();
-        ctrl.formOpen = true;
+        if (ctrl.conn.editingId) ctrl.conn.cancelEditConn();
+        ctrl.conn.formOpen = true;
+      },
+    },
+    {
+      id: 'table-ddl',
+      label: ctrl.conn.activeTable ? 'Inspect table DDL…' : 'New table / DDL…',
+      icon: 'code',
+      disabled: !ctrl.conn.active,
+      onSelect: () => {
+        if (ctrl.conn.activeTable) ddlModalOpen = true;
+        else ddlDesignerOpen = true;
       },
     },
     {
       id: 'new-table',
-      label: 'New table…',
-      icon: 'code',
-      disabled: !ctrl.active,
+      label: 'Visual DDL Designer…',
+      icon: 'layers',
+      disabled: !ctrl.conn.active,
       onSelect: () => (ddlDesignerOpen = true),
     },
     { kind: 'separator', id: 'sep-io' },
     {
       id: 'import-sql',
-      label: ctrl.importingSQL ? 'Importing…' : 'Import .sql',
+      label: ctrl.ops.importingSQL ? 'Importing…' : 'Import .sql',
       icon: 'upload',
-      disabled: !ctrl.active || ctrl.active.readOnly || ctrl.importingSQL,
-      onSelect: () => void ctrl.importSQLPicker(),
+      disabled: !ctrl.conn.active || ctrl.conn.active.readOnly || ctrl.ops.importingSQL,
+      onSelect: () => void ctrl.ops.importSQLPicker(),
     },
     {
       id: 'snapshot',
-      label: ctrl.dumping ? 'Saving…' : ctrl.active?.engine === 'sqlite' ? 'Snapshot' : 'Dump .sql',
+      label: ctrl.ops.dumping ? 'Saving…' : ctrl.conn.active?.engine === 'sqlite' ? 'Snapshot' : 'Dump .sql',
       icon: 'download',
-      disabled: !ctrl.active || ctrl.dumping,
-      onSelect: () => void ctrl.snapshot(),
+      disabled: !ctrl.conn.active || ctrl.ops.dumping,
+      onSelect: () => void ctrl.ops.snapshot(),
     },
     { kind: 'separator', id: 'sep-refresh' },
     {
       id: 'refresh',
       label: 'Refresh connections',
       icon: 'refresh',
-      onSelect: () => void ctrl.refresh(true),
+      onSelect: () => void ctrl.conn.refresh(true),
     },
   ]);
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (
       e.key === 'Escape' &&
-      !ctrl.insertOpen &&
-      !ctrl.streamExportOpen &&
-      !ctrl.deleteConnTarget &&
-      !ctrl.deleteRowTarget &&
-      !ctrl.restoreTarget &&
-      !ctrl.pruneConfirmOpen &&
-      !ctrl.pendingSQLImport
+      !ctrl.edit.insertOpen &&
+      !ctrl.ops.streamExportOpen &&
+      !ctrl.conn.deleteConnTarget &&
+      !ctrl.edit.deleteRowTarget &&
+      !ctrl.ops.restoreTarget &&
+      !ctrl.ops.pruneConfirmOpen &&
+      !ctrl.ops.pendingSQLImport
     ) {
-      if (ctrl.historyOpen) ctrl.historyOpen = false;
-      else if (ctrl.inspectCell) ctrl.inspectCell = null;
+      if (ctrl.query.historyOpen) ctrl.query.historyOpen = false;
+      else if (ctrl.edit.inspectCell) ctrl.edit.inspectCell = null;
     }
   }
 
   $effect(() => {
     if (!isPopout || !onPopoutTitleChange) return;
-    onPopoutTitleChange(ctrl.active?.label ?? '');
+    onPopoutTitleChange(ctrl.conn.active?.label ?? '');
   });
 
   let offFileDrop: (() => void) | null = null;
   onMount(() => {
-    void ctrl.refresh(false);
+    void ctrl.conn.refresh(false);
     void PluginDbRunner.listActiveDbDriverPlugins()
       .then((list) => {
         dbDriverPlugins = list;
@@ -137,24 +147,24 @@
       });
     if (coreApi.isDesktop()) {
       offFileDrop = Events.On('shell:files-dropped', (event) => {
-        if (!ctrl.active) return;
+        if (!ctrl.conn.active) return;
         const payload = (event.data ?? {}) as { window?: string; files?: DroppedFileInfo[] };
         if (!shouldHandleWindowEvent(payload.window, currentWindowName)) return;
         const sqlFile = payload.files?.find((f) => f.kind === 'sql');
         if (!sqlFile) return;
-        if (ctrl.active.readOnly) {
-          ctrl.dropNotice = `Drop blocked: "${ctrl.active.label}" is read-only.`;
-          onLog('db', 'warn', ctrl.dropNotice);
+        if (ctrl.conn.active.readOnly) {
+          ctrl.ops.dropNotice = `Drop blocked: "${ctrl.conn.active.label}" is read-only.`;
+          onLog('db', 'warn', ctrl.ops.dropNotice);
           return;
         }
-        ctrl.pendingSQLImport = { kind: 'path', filePath: sqlFile.path, fileName: sqlFile.name };
+        ctrl.ops.pendingSQLImport = { kind: 'path', filePath: sqlFile.path, fileName: sqlFile.name };
       });
     }
   });
   onDestroy(() => {
     offFileDrop?.();
     offFileDrop = null;
-    ctrl.cancelInFlightQuery();
+    ctrl.query.cancelInFlightQuery();
   });
 </script>
 
@@ -163,21 +173,21 @@
 <div class="workbench">
   <UiToolbar title="Database">
     {#snippet meta()}
-      {#if ctrl.active}
-        <UiStatusDot tone={ctrl.activeEnvTone} label={ctrl.active.label} title={ctrl.active.env} />
+      {#if ctrl.conn.active}
+        <UiStatusDot tone={ctrl.conn.activeEnvTone} label={ctrl.conn.active.label} title={ctrl.conn.active.env} />
         <UiMetaRow
           mono
           items={[
-            ctrl.active.engine,
-            ctrl.active.engine === 'sqlite' ? null : `${ctrl.active.host}:${ctrl.active.port}`,
+            ctrl.conn.active.engine,
+            ctrl.conn.active.engine === 'sqlite' ? null : `${ctrl.conn.active.host}:${ctrl.conn.active.port}`,
           ]}
         />
       {:else}
         <span class="muted">No connection</span>
       {/if}
+      <UiSafeModeBadge enabled={safeModeDefault} />
     {/snippet}
     {#snippet actions()}
-      <UiSafeModeBadge enabled={safeModeDefault} />
       {#if dbDriverPlugins.length > 0}
         <UiButton
           size="sm"
@@ -198,46 +208,34 @@
         onclick={() => (savedQueriesOpen = !savedQueriesOpen)}
       />
       <UiButton
-        size="sm"
-        icon="code"
-        disabled={!ctrl.active}
-        title={ctrl.activeTable ? 'Inspect table DDL and indexes' : 'Open Visual DDL Designer (New table…)'}
-        onclick={() => {
-          if (ctrl.activeTable) ddlModalOpen = true;
-          else ddlDesignerOpen = true;
-        }}
-      >
-        DDL
-      </UiButton>
-      <UiButton
         variant="icon"
         icon="history"
-        active={ctrl.historyOpen}
-        disabled={!ctrl.active}
+        active={ctrl.query.historyOpen}
+        disabled={!ctrl.conn.active}
         title="Query history"
         ariaLabel="Query history"
-        onclick={ctrl.toggleHistory}
+        onclick={ctrl.query.toggleHistory}
       />
       <UiButton
         size="sm"
         icon="zap"
-        disabled={!ctrl.active || !ctrl.sql.trim() || ctrl.explaining}
-        loading={ctrl.explaining}
-        title="Explain query plan (safe read-only, no ANALYZE)"
-        onclick={ctrl.explainQuery}
+        disabled={!ctrl.conn.active || !ctrl.query.sql.trim() || ctrl.query.explaining}
+        loading={ctrl.query.explaining}
+        title="Explain query plan"
+        onclick={ctrl.query.explainQuery}
       >
         Explain
       </UiButton>
-      {#if ctrl.runningId}
-        <UiButton size="sm" icon="stop" onclick={ctrl.cancelInFlightQuery}>Cancel</UiButton>
+      {#if ctrl.query.runningId}
+        <UiButton size="sm" icon="stop" onclick={ctrl.query.cancelInFlightQuery}>Cancel</UiButton>
       {:else}
         <UiButton
           variant="primary"
           size="sm"
           icon="play"
-          disabled={!ctrl.active || !ctrl.sql.trim()}
+          disabled={!ctrl.conn.active || !ctrl.query.sql.trim()}
           title="Run query (Ctrl+Enter)"
-          onclick={() => ctrl.runQuery(0)}
+          onclick={() => ctrl.query.runQuery(0)}
         >
           Run
         </UiButton>
@@ -252,18 +250,18 @@
     {/snippet}
   </UiToolbar>
 
-  {#if ctrl.loadErr}
+  {#if ctrl.conn.loadErr}
     <div class="inline-banner err">
-      <span class="truncate">Failed to load database state: {ctrl.loadErr}</span>
-      <UiButton size="sm" onclick={() => ctrl.refresh(true)}>Retry</UiButton>
+      <span class="truncate">Failed to load database state: {ctrl.conn.loadErr}</span>
+      <UiButton size="sm" onclick={() => ctrl.conn.refresh(true)}>Retry</UiButton>
     </div>
   {/if}
 
-  {#if ctrl.active?.readOnly || ctrl.active?.env === 'production'}
-    <div class="inline-banner {ctrl.active.env === 'production' ? 'err' : 'warn'}">
+  {#if ctrl.conn.active?.readOnly || ctrl.conn.active?.env === 'production'}
+    <div class="inline-banner {ctrl.conn.active.env === 'production' ? 'err' : 'warn'}">
       <span>
-        {#if ctrl.active.env === 'production'}
-          {ctrl.active.readOnly
+        {#if ctrl.conn.active.env === 'production'}
+          {ctrl.conn.active.readOnly
             ? 'Production connection (read-only locked). Safe Mode blocks writes and DDL.'
             : 'Production connection (writes unlocked). Safe Mode blocks unguarded writes and DDL.'}
         {:else}
@@ -271,13 +269,17 @@
         {/if}
       </span>
       <span class="mono banner-tag">
-        {ctrl.active.env === 'production' && ctrl.active.readOnly ? 'PROD RO' : ctrl.active.readOnly ? 'RO' : 'PROD'}
+        {ctrl.conn.active.env === 'production' && ctrl.conn.active.readOnly
+          ? 'PROD RO'
+          : ctrl.conn.active.readOnly
+            ? 'RO'
+            : 'PROD'}
       </span>
     </div>
   {/if}
 
-  {#if ctrl.dropNotice}
-    <div class="inline-banner warn">{ctrl.dropNotice}</div>
+  {#if ctrl.ops.dropNotice}
+    <div class="inline-banner warn">{ctrl.ops.dropNotice}</div>
   {/if}
 
   {#if pluginDbOpen && dbDriverPlugins.length > 0}
@@ -299,42 +301,42 @@
         {#snippet first()}
           <aside class="wb-sidebar db-sidebar">
             <DbConnectionsPanel
-              sqlConns={ctrl.sqlConns}
-              sshHosts={ctrl.sshHosts}
-              engines={ctrl.engines}
-              selectedId={ctrl.selectedId}
-              loading={ctrl.loadingConns}
-              bind:form={ctrl.form}
-              password={ctrl.password}
-              formErr={ctrl.formErr}
-              editingId={ctrl.editingId}
-              testingId={ctrl.testingId}
-              formOpen={ctrl.formOpen}
-              onPickConn={ctrl.pickConn}
+              sqlConns={ctrl.conn.sqlConns}
+              sshHosts={ctrl.conn.sshHosts}
+              engines={ctrl.conn.engines}
+              selectedId={ctrl.conn.selectedId}
+              loading={ctrl.conn.loadingConns}
+              bind:form={ctrl.conn.form}
+              password={ctrl.conn.password}
+              formErr={ctrl.conn.formErr}
+              editingId={ctrl.conn.editingId}
+              testingId={ctrl.conn.testingId}
+              formOpen={ctrl.conn.formOpen}
+              onPickConn={ctrl.conn.pickConn}
               onPopOutConn={coreApi.isDesktop() ? (c) => void coreApi.openModuleWindow('database', c.id) : undefined}
-              onEditConn={ctrl.startEditConn}
-              onCancelEdit={ctrl.cancelEditConn}
-              onTestConn={ctrl.testConn}
-              onDeleteConn={(c) => (ctrl.deleteConnTarget = c)}
+              onEditConn={ctrl.conn.startEditConn}
+              onCancelEdit={ctrl.conn.cancelEditConn}
+              onTestConn={ctrl.conn.testConn}
+              onDeleteConn={(c) => (ctrl.conn.deleteConnTarget = c)}
               onToggleForm={() => {
-                if (ctrl.formOpen && ctrl.editingId) ctrl.cancelEditConn();
-                ctrl.formOpen = !ctrl.formOpen;
+                if (ctrl.conn.formOpen && ctrl.conn.editingId) ctrl.conn.cancelEditConn();
+                ctrl.conn.formOpen = !ctrl.conn.formOpen;
               }}
-              onPickSQLiteFile={ctrl.pickSQLiteFile}
-              onPasswordChange={(v) => (ctrl.password = v)}
-              onSave={ctrl.saveConn}
+              onPickSQLiteFile={ctrl.conn.pickSQLiteFile}
+              onPasswordChange={(v) => (ctrl.conn.password = v)}
+              onSave={ctrl.conn.saveConn}
             />
             <DbTablesSidebar
-              hasActive={Boolean(ctrl.active)}
-              schemas={ctrl.pgSchemas}
-              selectedSchema={ctrl.selectedSchema}
-              tables={ctrl.tables}
-              filteredTables={ctrl.filteredTables}
-              bind:tableFilter={ctrl.tableFilter}
-              activeTable={ctrl.activeTable}
-              loadingTables={ctrl.loadingTables}
-              onSelectSchema={(s) => void ctrl.selectSchema(s)}
-              onSelectTable={ctrl.selectTable}
+              hasActive={Boolean(ctrl.conn.active)}
+              schemas={ctrl.conn.pgSchemas}
+              selectedSchema={ctrl.conn.selectedSchema}
+              tables={ctrl.conn.tables}
+              filteredTables={ctrl.conn.filteredTables}
+              bind:tableFilter={ctrl.conn.tableFilter}
+              activeTable={ctrl.conn.activeTable}
+              loadingTables={ctrl.conn.loadingTables}
+              onSelectSchema={(s) => void ctrl.conn.selectSchema(s)}
+              onSelectTable={ctrl.conn.selectTable}
             />
           </aside>
         {/snippet}
@@ -342,13 +344,13 @@
         {#snippet second()}
           <section
             class="db-main-pane"
-            class:drop-active={ctrl.draggingSQL}
+            class:drop-active={ctrl.ops.draggingSQL}
             data-file-drop-target
             aria-label="SQL editor and dump dropzone"
-            ondragenter={ctrl.handleSQLDragEnter}
-            ondragover={ctrl.handleSQLDragOver}
-            ondragleave={ctrl.handleSQLDragLeave}
-            ondrop={ctrl.handleSQLDrop}
+            ondragenter={ctrl.ops.handleSQLDragEnter}
+            ondragover={ctrl.ops.handleSQLDragOver}
+            ondragleave={ctrl.ops.handleSQLDragLeave}
+            ondrop={ctrl.ops.handleSQLDrop}
           >
             <UiSplitPane
               direction="vertical"
@@ -362,23 +364,27 @@
               {#snippet first()}
                 <DbSqlEditorPane
                   bind:this={sqlEditorPaneRef}
-                  bind:sql={ctrl.sql}
-                  sqlSchema={ctrl.sqlSchema}
-                  draggingSQL={ctrl.draggingSQL}
-                  activeTable={ctrl.activeTable}
-                  result={ctrl.result}
-                  errorMsg={ctrl.errorMsg}
-                  hasActive={Boolean(ctrl.active)}
-                  isReadOnly={Boolean(ctrl.active?.readOnly)}
-                  historyOpen={ctrl.historyOpen}
-                  running={Boolean(ctrl.runningId)}
-                  timeoutSec={ctrl.queryTimeoutSec}
-                  onTimeoutChange={(sec) => (ctrl.queryTimeoutSec = sec)}
-                  onRun={() => void ctrl.runQuery(0)}
-                  onClear={() => (ctrl.sql = '')}
-                  onOpenImport={() => (ctrl.importOpen = true)}
-                  onToggleHistory={ctrl.toggleHistory}
-                  onDismissError={() => (ctrl.errorMsg = '')}
+                  bind:sql={ctrl.query.sql}
+                  sqlTabs={ctrl.query.sqlTabs}
+                  activeSqlTabId={ctrl.query.activeSqlTabId}
+                  sqlSchema={ctrl.conn.sqlSchema}
+                  draggingSQL={ctrl.ops.draggingSQL}
+                  activeTable={ctrl.conn.activeTable}
+                  result={ctrl.query.result}
+                  errorMsg={ctrl.query.errorMsg}
+                  hasActive={Boolean(ctrl.conn.active)}
+                  isReadOnly={Boolean(ctrl.conn.active?.readOnly)}
+                  running={Boolean(ctrl.query.runningId)}
+                  timeoutSec={ctrl.query.queryTimeoutSec}
+                  onTimeoutChange={(sec) => (ctrl.query.queryTimeoutSec = sec)}
+                  onRun={(explicit) => void ctrl.query.runQuery(0, explicit)}
+                  onFormat={ctrl.query.formatActiveSql}
+                  onSelectTab={ctrl.query.selectSqlTab}
+                  onAddTab={() => ctrl.query.addSqlTab()}
+                  onCloseTab={ctrl.query.closeSqlTab}
+                  onClear={() => (ctrl.query.sql = '')}
+                  onOpenImport={() => (ctrl.ops.importOpen = true)}
+                  onDismissError={() => (ctrl.query.errorMsg = '')}
                 />
               {/snippet}
 
@@ -392,10 +398,10 @@
     </div>
     <SavedQueriesPanel
       open={savedQueriesOpen}
-      connId={ctrl.active?.id ?? ''}
-      currentSql={ctrl.sql}
+      connId={ctrl.conn.active?.id ?? ''}
+      currentSql={ctrl.query.sql}
       onLoadSql={(sqlText, title) => {
-        ctrl.sql = sqlText;
+        ctrl.query.sql = sqlText;
         sqlEditorPaneRef?.focus();
         onLog('db', 'info', `Loaded saved query "${title}"`);
       }}
@@ -407,11 +413,11 @@
 
 <TableDdlModal
   open={ddlModalOpen}
-  connId={ctrl.active?.id ?? ''}
-  table={ctrl.activeTable}
+  connId={ctrl.conn.active?.id ?? ''}
+  table={ctrl.conn.activeTable}
   onClose={() => (ddlModalOpen = false)}
   onLoadSql={(sql) => {
-    ctrl.sql = sql;
+    ctrl.query.sql = sql;
     sqlEditorPaneRef?.focus();
     onLog('db', 'info', 'Loaded DDL preview into SQL editor');
   }}
@@ -420,11 +426,11 @@
 
 <TableDdlDesignerModal
   open={ddlDesignerOpen}
-  engine={ctrl.active?.engine ?? 'sqlite'}
-  table=""
+  engine={ctrl.conn.active?.engine ?? 'sqlite'}
+  table={ctrl.conn.activeTable}
   onClose={() => (ddlDesignerOpen = false)}
   onLoadSql={(sql) => {
-    ctrl.sql = sql;
+    ctrl.query.sql = sql;
     ddlDesignerOpen = false;
     sqlEditorPaneRef?.focus();
     onLog('db', 'info', 'Loaded DDL preview into SQL editor');
@@ -433,41 +439,41 @@
 />
 
 <DbImportDialog
-  open={ctrl.importOpen}
-  active={ctrl.active}
-  tables={ctrl.tables}
-  activeTable={ctrl.activeTable}
-  onClose={() => (ctrl.importOpen = false)}
+  open={ctrl.ops.importOpen}
+  active={ctrl.conn.active}
+  tables={ctrl.conn.tables}
+  activeTable={ctrl.conn.activeTable}
+  onClose={() => (ctrl.ops.importOpen = false)}
   onImported={(connId, table) =>
-    ctrl.activeTable === table ? ctrl.loadTablePreview(connId, table, 0) : ctrl.selectTable(table)}
+    ctrl.conn.activeTable === table ? ctrl.query.loadTablePreview(connId, table, 0) : ctrl.conn.selectTable(table)}
   {onLog}
 />
 
 <DbQueryHistoryDialog
-  open={ctrl.historyOpen}
-  loading={ctrl.historyLoading}
-  error={ctrl.historyErr}
-  items={ctrl.historyItems}
-  onClose={() => (ctrl.historyOpen = false)}
-  onRestore={ctrl.restoreHistoryItem}
+  open={ctrl.query.historyOpen}
+  loading={ctrl.query.historyLoading}
+  error={ctrl.query.historyErr}
+  items={ctrl.query.historyItems}
+  onClose={() => (ctrl.query.historyOpen = false)}
+  onRestore={ctrl.query.restoreHistoryItem}
 />
 
 <DbInsertRowDialog
-  open={ctrl.insertOpen}
-  active={ctrl.active}
-  activeTable={ctrl.activeTable}
-  tableCols={ctrl.tableCols}
-  onClose={() => (ctrl.insertOpen = false)}
-  onInserted={(connId, table) => ctrl.refreshGridAfterWrite(connId, table)}
+  open={ctrl.edit.insertOpen}
+  active={ctrl.conn.active}
+  activeTable={ctrl.conn.activeTable}
+  tableCols={ctrl.conn.tableCols}
+  onClose={() => (ctrl.edit.insertOpen = false)}
+  onInserted={(connId, table) => ctrl.query.refreshGridAfterWrite(connId, table)}
   {onLog}
 />
 
 <DbStreamExportDialog
-  open={ctrl.streamExportOpen}
-  active={ctrl.active}
-  activeTable={ctrl.activeTable}
-  resolveQuery={ctrl.resolveExportQuery}
-  onClose={() => (ctrl.streamExportOpen = false)}
+  open={ctrl.ops.streamExportOpen}
+  active={ctrl.conn.active}
+  activeTable={ctrl.conn.activeTable}
+  resolveQuery={ctrl.query.resolveExportQuery}
+  onClose={() => (ctrl.ops.streamExportOpen = false)}
   {onLog}
 />
 

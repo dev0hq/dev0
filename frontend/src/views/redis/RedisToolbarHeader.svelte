@@ -5,6 +5,7 @@
     UiSafeModeBadge,
     UiSelect,
     UiStatusDot,
+    UiTabs,
     UiToolbar,
     type UiMenuItem,
     type UiSelectItem,
@@ -17,6 +18,8 @@
     safeModeDefault: boolean;
     connMenuItems: UiMenuItem[];
     errMsg: string;
+    mainPaneMode: 'explorer' | 'stats';
+    onMainPaneModeChange: (mode: 'explorer' | 'stats') => void;
     activeDbIndex?: number;
     keyspaceDbs?: RedisKeyspaceDB[];
     onSelectDb?: (dbIndex: number) => void;
@@ -24,11 +27,18 @@
     onDismissErr: () => void;
   }
 
+  const MODE_TABS = [
+    { id: 'explorer', label: 'Explorer' },
+    { id: 'stats', label: 'Stats & Slowlog' },
+  ];
+
   let {
     activeConn,
     safeModeDefault,
     connMenuItems,
     errMsg,
+    mainPaneMode,
+    onMainPaneModeChange,
     activeDbIndex = 0,
     keyspaceDbs = [],
     onSelectDb,
@@ -81,6 +91,16 @@
     {:else}
       <span class="muted">No connection</span>
     {/if}
+  {/snippet}
+  {#snippet center()}
+    <UiTabs
+      variant="segmented"
+      size="sm"
+      ariaLabel="Redis pane mode"
+      items={MODE_TABS}
+      value={mainPaneMode}
+      onValueChange={(v) => onMainPaneModeChange(v as 'explorer' | 'stats')}
+    />
   {/snippet}
   {#snippet actions()}
     <UiSafeModeBadge enabled={safeModeDefault} detail={safeModeDefault ? 'KEYS * and FLUSH disabled' : undefined} />

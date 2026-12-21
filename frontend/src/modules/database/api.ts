@@ -1,3 +1,4 @@
+import { Call as $Call } from '@wailsio/runtime';
 import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
 import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
@@ -39,9 +40,41 @@ export interface TableAlterOpInput {
   kind: string;
   column: ColumnSpecInput;
   columnName?: string;
+  newColumnName?: string;
+  newType?: string;
+  constraintName?: string;
+  refTable?: string;
+  refColumn?: string;
+  onDelete?: string;
+  onUpdate?: string;
   indexName?: string;
   indexCols?: string[];
   unique?: boolean;
+}
+
+export interface TableFilterInput {
+  column: string;
+  op: string;
+  value?: string;
+}
+
+export interface TablePreviewOptionsInput {
+  sortCol?: string;
+  sortDir?: 'ASC' | 'DESC' | '';
+  filters?: TableFilterInput[];
+  limit?: number;
+  offset?: number;
+}
+
+export interface AnalyzedPlanNode extends PlanNode {
+  actualRows?: number;
+  actualTimeMs?: number;
+}
+
+export interface AnalyzedQueryPlan extends Omit<QueryPlan, 'nodes'> {
+  nodes: AnalyzedPlanNode[];
+  analyzed?: boolean;
+  rolledBack?: boolean;
 }
 
 export type { ExportProgress, ExportResult, PlanNode, QueryPlan, QueryResultSet };
@@ -97,6 +130,10 @@ export const databaseApi = {
     ),
   previewDBTable: (connId: string, table: string, limit: number, offset: number) =>
     invoke<QueryResult>('DBAPI', 'PreviewDBTable', () => wailsDB.PreviewDBTable(connId, table, limit, offset)),
+  previewDBTableWithOptions: (connId: string, table: string, opts: TablePreviewOptionsInput) =>
+    invoke<QueryResult>('DBAPI', 'PreviewDBTableWithOptions', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.PreviewDBTableWithOptions', connId, table, opts),
+    ),
   runDBQuery: (queryId: string, connId: string, sql: string, limit: number, offset: number) =>
     invoke<QueryResult>('DBAPI', 'RunDBQuery', () => wailsDB.RunDBQuery(queryId, connId, sql, limit, offset)),
   runDBQueryWithTimeout: (
@@ -216,7 +253,11 @@ export const databaseApi = {
   dumpDatabaseAdvanced: (connId: string, gzipOut: boolean, tables: string[]) =>
     invoke<BackupInfo>('DBAPI', 'DumpDatabaseAdvanced', () => wailsDB.DumpDatabaseAdvanced(connId, gzipOut, tables)),
   explainDBQuery: (connId: string, sqlText: string) =>
-    invoke<QueryPlan>('DBAPI', 'ExplainDBQuery', () => wailsDB.ExplainDBQuery(connId, sqlText)),
+    invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQuery', () => wailsDB.ExplainDBQuery(connId, sqlText)),
+  explainDBQueryAnalyze: (connId: string, sqlText: string, confirmProd: boolean) =>
+    invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQueryAnalyze', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.ExplainDBQueryAnalyze', connId, sqlText, confirmProd),
+    ),
   exportQueryToFile: (connId: string, query: string, format: 'csv' | 'json' | 'sql', outPath: string) =>
     invoke<ExportResult>('DBAPI', 'ExportQueryToFile', () => wailsDB.ExportQueryToFile(connId, query, format, outPath)),
   previewDBImportFile: (filePath: string, format: 'csv' | 'json' | '') =>

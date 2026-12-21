@@ -1,8 +1,9 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { DBConnection, RedisKeyDetail, RedisKeyInfo } from '../../lib/types';
-  import { formatTTL, KEY_TYPE_OPTIONS, typeTag } from './redisHelpers';
+  import { KEY_TYPE_OPTIONS } from './redisHelpers';
+  import RedisKeyListRows from './RedisKeyListRows.svelte';
   import { buildNamespaceTree, flattenVisibleTree } from './redisNamespaceTree';
 
   interface Props {
@@ -67,6 +68,7 @@
 
   const canDelete = $derived(Boolean(activeConn && !activeConn.readOnly));
   const selectedSet = $derived(new Set(selectedKeys));
+  const showCheckboxes = $derived(selectMode || selectedKeys.length > 0);
   const hasMoreCursor = $derived(Boolean(nextCursorToken && nextCursorToken !== '0'));
 
   const filteredKeys = $derived.by(() => {
@@ -77,7 +79,6 @@
       return true;
     });
   });
-  const filteredKeyRows = $derived.by(() => filteredKeys.map((item) => ({ item, ttl: formatTTL(item.ttlMs) })));
   const treeRoots = $derived.by(() => (viewMode === 'tree' ? buildNamespaceTree(filteredKeys, ':') : []));
   const visibleTreeNodes = $derived.by(() =>
     viewMode === 'tree' ? flattenVisibleTree(treeRoots, expandedFolders) : [],
@@ -202,8 +203,8 @@
         variant="icon"
         size="sm"
         icon="check"
-        active={selectMode || selectedKeys.length > 0}
-        ariaPressed={selectMode || selectedKeys.length > 0}
+        active={showCheckboxes}
+        ariaPressed={showCheckboxes}
         title="Multi-select keys for bulk delete"
         ariaLabel="Toggle multi-select keys"
         onclick={() => {
@@ -214,7 +215,7 @@
     {/if}
   </div>
 
-  {#if canDelete && (selectMode || selectedKeys.length > 0)}
+  {#if canDelete && showCheckboxes}
     <div class="bulk-bar">
       <span class="mono muted bulk-count">{selectedKeys.length} selected</span>
       <div class="row-gap-sm">
@@ -239,117 +240,26 @@
     </div>
   {/if}
 
-  <div class="wb-sidebar-list">
-    {#if scanning}
-      <div class="key-skel-wrap">
-        <div class="skel key-skel"></div>
-        <div class="skel key-skel"></div>
-        <div class="skel key-skel"></div>
-        <div class="skel key-skel"></div>
-      </div>
-    {:else if keys.length === 0}
-      <UiEmptyState
-        centered
-        icon="key"
-        title={selectedId ? 'No keys loaded' : 'No connection'}
-        description={selectedId ? 'Run SCAN to browse keys.' : 'Add a Redis connection to begin.'}
-      >
-        {#snippet action()}
-          {#if selectedId}
-            <UiButton size="sm" variant="primary" disabled={scanning} onclick={() => onScan(false)}>Run SCAN</UiButton>
-          {:else}
-            <UiButton size="sm" variant="primary" icon="plus" onclick={onNewConn}>Add connection</UiButton>
-          {/if}
-        {/snippet}
-      </UiEmptyState>
-    {:else if filteredKeys.length === 0}
-      <div class="sidebar-empty-note muted">No keys match "{keyFilter}".</div>
-    {:else if viewMode === 'tree'}
-      {#each visibleTreeNodes as node (node.id)}
-        {#if node.kind === 'folder'}
-          {@const isExpanded = expandedFolders.has(node.id)}
-          {@const allFolderSel = node.keys.length > 0 && node.keys.every((k) => selectedSet.has(k))}
-          <div class="tree-row-wrap" style={`padding-left: ${node.depth * 12}px`}>
-            {#if canDelete && (selectMode || selectedKeys.length > 0)}
-              <input
-                type="checkbox"
-                class="key-chk"
-                checked={allFolderSel}
-                aria-label={`Select namespace ${node.fullPrefix}`}
-                onchange={() => toggleBatchSelection(node.keys)}
-              />
-            {/if}
-            <button
-              class="list-row key-row folder-row"
-              type="button"
-              aria-expanded={isExpanded}
-              onclick={() => toggleFolder(node.id)}
-            >
-              <span class="folder-chev" aria-hidden="true">
-                <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={12} />
-              </span>
-              <span class="mono key-name" title={`${node.fullPrefix}:*`}>{node.label}:</span>
-              <span class="mono muted folder-count">{node.keyCount}</span>
-            </button>
-          </div>
-        {:else}
-          {@const k = node.item}
-          {@const ttl = formatTTL(k.ttlMs)}
-          <div class="tree-row-wrap" style={`padding-left: ${node.depth * 12}px`}>
-            {#if canDelete && (selectMode || selectedKeys.length > 0)}
-              <input
-                type="checkbox"
-                class="key-chk"
-                checked={selectedSet.has(k.key)}
-                aria-label={`Select key ${k.key}`}
-                onchange={() => toggleKeySelection(k.key)}
-              />
-            {/if}
-            <button
-              class="list-row key-row"
-              class:sel-row={detail?.key === k.key}
-              type="button"
-              aria-pressed={detail?.key === k.key}
-              onclick={() => onInspect(k.key)}
-            >
-              <span class="type-tag mono type-{k.type}" title={k.type}>{typeTag(k.type)}</span>
-              <span class="mono key-name" title={k.key}>{node.label}</span>
-              {#if k.ttlMs !== -1}
-                <span class="mono key-ttl ttl-{ttl.cls}">{ttl.text}</span>
-              {/if}
-            </button>
-          </div>
-        {/if}
-      {/each}
-    {:else}
-      {#each filteredKeyRows as { item: k, ttl } (k.key)}
-        <div class="tree-row-wrap">
-          {#if canDelete && (selectMode || selectedKeys.length > 0)}
-            <input
-              type="checkbox"
-              class="key-chk"
-              checked={selectedSet.has(k.key)}
-              aria-label={`Select key ${k.key}`}
-              onchange={() => toggleKeySelection(k.key)}
-            />
-          {/if}
-          <button
-            class="list-row key-row"
-            class:sel-row={detail?.key === k.key}
-            type="button"
-            aria-pressed={detail?.key === k.key}
-            onclick={() => onInspect(k.key)}
-          >
-            <span class="type-tag mono type-{k.type}" title={k.type}>{typeTag(k.type)}</span>
-            <span class="mono key-name" title={k.key}>{k.key}</span>
-            {#if k.ttlMs !== -1}
-              <span class="mono key-ttl ttl-{ttl.cls}">{ttl.text}</span>
-            {/if}
-          </button>
-        </div>
-      {/each}
-    {/if}
-  </div>
+  <RedisKeyListRows
+    {viewMode}
+    {scanning}
+    {selectedId}
+    totalKeyCount={keys.length}
+    {keyFilter}
+    flatKeys={filteredKeys}
+    {visibleTreeNodes}
+    {detail}
+    {canDelete}
+    {showCheckboxes}
+    {selectedSet}
+    {expandedFolders}
+    {onScan}
+    {onNewConn}
+    {onInspect}
+    onToggleFolder={toggleFolder}
+    onToggleKeySelection={toggleKeySelection}
+    onToggleBatchSelection={toggleBatchSelection}
+  />
 
   {#if hasScanned}
     <div class="scan-foot">
@@ -437,98 +347,6 @@
   }
   .bulk-count {
     font-size: 0.7857rem;
-  }
-  .tree-row-wrap {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-  }
-  .key-chk {
-    margin: 0 0 0 8px;
-    flex: none;
-    cursor: pointer;
-  }
-  .key-skel-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-  }
-  .key-skel {
-    height: 28px;
-    width: 100%;
-  }
-  .sidebar-empty-note {
-    padding: 12px;
-    font-size: 0.8571rem;
-  }
-  .key-row {
-    flex: 1;
-    min-width: 0;
-    width: 100%;
-    text-align: left;
-    gap: 8px;
-    padding: 6px 10px;
-    cursor: pointer;
-    content-visibility: auto;
-    contain-intrinsic-size: 0 30px;
-  }
-  .folder-row {
-    color: var(--text-2);
-  }
-  .folder-chev {
-    display: inline-flex;
-    color: var(--muted);
-    flex: none;
-  }
-  .folder-count {
-    font-size: 0.7857rem;
-    flex: none;
-  }
-  .type-tag {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    min-width: 26px;
-    flex: none;
-    color: var(--muted);
-  }
-  .type-tag.type-string {
-    color: var(--teal);
-  }
-  .type-tag.type-hash {
-    color: var(--accent);
-  }
-  .type-tag.type-list,
-  .type-tag.type-set,
-  .type-tag.type-zset {
-    color: var(--text-2);
-  }
-  .type-tag.type-stream {
-    color: var(--red);
-  }
-  .key-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 0.8571rem;
-  }
-  .key-ttl {
-    font-size: 0.7857rem;
-    flex: none;
-    white-space: nowrap;
-    color: var(--muted);
-  }
-  .key-ttl.ttl-ok {
-    color: var(--teal);
-  }
-  .key-ttl.ttl-warn {
-    color: var(--accent);
-  }
-  .key-ttl.ttl-red {
-    color: var(--red);
   }
   .scan-foot {
     display: flex;

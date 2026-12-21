@@ -1,20 +1,22 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { Stream, type WailsSocket } from '@wailsio/runtime';
   import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
   import type { RedisPubSubMessage } from '../../modules/redis/api';
   import type { DBConnection } from '../../lib/types';
+  import { decodePubSubFrame, encodePubSubCtrl, parseAddrList } from './redisHelpers';
+  import { computeVirtualWindow, MAX_VIRTUAL_ROWS } from './redisVirtualWindow';
 
   interface Props {
     conn: DBConnection | null;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  const FRAME_DATA = 0x00;
-  const FRAME_CTRL = 0x01;
   const MAX_MESSAGES = 500;
   const MAX_TARGETS = 32;
+  const MSG_ROW_HEIGHT = 68;
+  const OVERSCAN = 8;
 
   let { conn, onLog }: Props = $props();
 
@@ -26,13 +28,17 @@
   let droppedTotal = $state(0);
   let pausedCount = $state(0);
   let errMsg = $state('');
+  let selectedMsg = $state<RedisPubSubMessage | null>(null);
+
+  let listEl: HTMLDivElement | undefined = $state();
+  let scrollTop = $state(0);
+  let viewportHeight = $state(420);
 
   type StreamSocket = WailsSocket | WebSocket;
   let socket: StreamSocket | null = null;
   let lastConnId = '';
-  const textEncoder = new TextEncoder();
-  const textDecoder = new TextDecoder();
 
+  const isActive = $derived(connState === 'live' || connState === 'connecting');
   const statusTone = $derived<'ok' | 'warn' | 'err' | 'off'>(
     connState === 'live'
       ? paused
@@ -44,6 +50,12 @@
           ? 'err'
           : 'off',
   );
+  const win = $derived(
+    computeVirtualWindow(messages.length, scrollTop, viewportHeight, MSG_ROW_HEIGHT, OVERSCAN, MAX_VIRTUAL_ROWS),
+  );
+  const visibleMessages = $derived(
+    messages.slice(win.start, win.end).map((msg, offset) => ({ msg, idx: win.start + offset })),
+  );
 
   $effect(() => {
     const cid = conn?.id ?? '';
@@ -51,44 +63,36 @@
       lastConnId = cid;
       stopStream();
       messages = [];
-      droppedTotal = 0;
-      pausedCount = 0;
+      selectedMsg = null;
+      droppedTotal = pausedCount = scrollTop = 0;
       errMsg = '';
       connState = 'idle';
     }
   });
 
-  function splitTargets(raw: string): string[] {
-    return raw
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }
-
-  function sendCtrl(ws: StreamSocket, payload: Record<string, unknown>) {
-    const body = textEncoder.encode(JSON.stringify(payload));
-    const frame = new Uint8Array(1 + body.byteLength);
-    frame[0] = FRAME_CTRL;
-    frame.set(body, 1);
-    ws.send(frame.buffer);
-  }
+  onMount(() => {
+    if (!listEl) return;
+    viewportHeight = listEl.clientHeight || 420;
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) viewportHeight = entry.contentRect.height || 420;
+    });
+    ro.observe(listEl);
+    return () => ro.disconnect();
+  });
 
   function stopStream() {
     if (socket) {
       const ws = socket;
       socket = null;
       try {
-        if (ws.readyState === ws.OPEN) {
-          sendCtrl(ws, { type: 'close' });
-        }
+        if (ws.readyState === ws.OPEN) ws.send(encodePubSubCtrl({ type: 'close' }));
         ws.close();
       } catch {
         // Ignore teardown errors.
       }
     }
-    if (connState !== 'error') {
-      connState = 'idle';
-    }
+    if (connState !== 'error') connState = 'idle';
   }
 
   function startStream() {
@@ -96,17 +100,11 @@
     stopStream();
     connState = 'idle';
     errMsg = '';
-    const channels = splitTargets(channelsInput);
-    const patterns = splitTargets(patternsInput);
+    const channels = parseAddrList(channelsInput);
+    const patterns = parseAddrList(patternsInput);
     const total = new Set(channels).size + new Set(patterns).size;
-    if (total === 0) {
-      errMsg = 'Enter at least one channel or pattern.';
-      return;
-    }
-    if (total > MAX_TARGETS) {
-      errMsg = `Too many channels/patterns (${total}; max ${MAX_TARGETS}).`;
-      return;
-    }
+    if (total === 0) return void (errMsg = 'Enter at least one channel or pattern.');
+    if (total > MAX_TARGETS) return void (errMsg = `Too many channels/patterns (${total}; max ${MAX_TARGETS}).`);
     if (!isDesktop('RedisAPI')) {
       errMsg = 'Live Pub/Sub streaming requires the desktop runtime.';
       connState = 'error';
@@ -123,53 +121,35 @@
     socket = ws;
 
     ws.onopen = () => {
-      if (socket !== ws) {
-        ws.close();
-        return;
-      }
-      sendCtrl(ws, { type: 'open', connId, channels, patterns });
+      if (socket !== ws) return void ws.close();
+      ws.send(encodePubSubCtrl({ type: 'open', connId, channels, patterns }));
     };
 
     ws.onmessage = (ev) => {
-      if (socket !== ws || !(ev.data instanceof ArrayBuffer)) return;
-      const bytes = new Uint8Array(ev.data);
-      if (bytes.byteLength < 2) return;
-      if (bytes[0] === FRAME_CTRL) {
-        let ctrl: { type?: string; count?: number; message?: string };
-        try {
-          ctrl = JSON.parse(textDecoder.decode(bytes.subarray(1)));
-        } catch {
-          return;
-        }
-        if (ctrl.type === 'ready') {
+      if (socket !== ws) return;
+      const decoded = decodePubSubFrame(ev.data);
+      if (!decoded) return;
+      if (decoded.kind === 'ctrl') {
+        const { type, count, message } = decoded.ctrl;
+        if (type === 'ready') {
           connState = 'live';
           onLog('redis', 'ok', `Pub/Sub subscribed (${channels.length} ch, ${patterns.length} pat)`);
-        } else if (ctrl.type === 'dropped') {
-          droppedTotal += ctrl.count ?? 0;
-        } else if (ctrl.type === 'error') {
-          errMsg = ctrl.message || 'Pub/Sub stream error';
+        } else if (type === 'dropped') {
+          droppedTotal += count ?? 0;
+        } else if (type === 'error') {
+          errMsg = message || 'Pub/Sub stream error';
           connState = 'error';
           stopStream();
-        } else if (ctrl.type === 'closed') {
+        } else if (type === 'closed') {
           stopStream();
         }
         return;
       }
-      if (bytes[0] === FRAME_DATA) {
-        let batch: RedisPubSubMessage[];
-        try {
-          batch = JSON.parse(textDecoder.decode(bytes.subarray(1)));
-        } catch {
-          return;
-        }
-        if (!Array.isArray(batch) || batch.length === 0) return;
-        if (paused) {
-          pausedCount += batch.length;
-          return;
-        }
-        const merged = [...messages, ...batch];
-        messages = merged.length > MAX_MESSAGES ? merged.slice(merged.length - MAX_MESSAGES) : merged;
-      }
+      const batch = decoded.batch as RedisPubSubMessage[];
+      if (batch.length === 0) return;
+      if (paused) return void (pausedCount += batch.length);
+      const merged = [...messages, ...batch];
+      messages = merged.length > MAX_MESSAGES ? merged.slice(merged.length - MAX_MESSAGES) : merged;
     };
 
     ws.onerror = () => {
@@ -182,15 +162,11 @@
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null;
-      if (connState === 'live' || connState === 'connecting') {
-        connState = 'idle';
-      }
+      if (connState === 'live' || connState === 'connecting') connState = 'idle';
     };
   }
 
-  onDestroy(() => {
-    stopStream();
-  });
+  onDestroy(() => stopStream());
 </script>
 
 <div class="pubsub-pane">
@@ -198,11 +174,8 @@
     class="pubsub-bar"
     onsubmit={(e) => {
       e.preventDefault();
-      if (connState === 'live' || connState === 'connecting') {
-        stopStream();
-      } else {
-        startStream();
-      }
+      if (isActive) stopStream();
+      else startStream();
     }}
   >
     <UiStatusDot tone={statusTone} label={connState} title={`Pub/Sub: ${connState}`} />
@@ -211,23 +184,23 @@
       aria-label="Pub/Sub channels"
       placeholder="Channels (comma-sep)"
       bind:value={channelsInput}
-      disabled={connState === 'live' || connState === 'connecting'}
+      disabled={isActive}
     />
     <input
       class="ui-input mono target-in"
       aria-label="Pub/Sub patterns"
       placeholder="Patterns (e.g. events.*)"
       bind:value={patternsInput}
-      disabled={connState === 'live' || connState === 'connecting'}
+      disabled={isActive}
     />
     <UiButton
-      variant={connState === 'live' || connState === 'connecting' ? 'danger' : 'primary'}
+      variant={isActive ? 'danger' : 'primary'}
       size="sm"
       type="submit"
-      icon={connState === 'live' || connState === 'connecting' ? 'stop' : 'play'}
+      icon={isActive ? 'stop' : 'play'}
       disabled={!conn}
     >
-      {connState === 'live' || connState === 'connecting' ? 'Stop' : 'Subscribe'}
+      {isActive ? 'Stop' : 'Subscribe'}
     </UiButton>
     <UiButton
       size="sm"
@@ -249,8 +222,8 @@
       disabled={messages.length === 0}
       onclick={() => {
         messages = [];
-        droppedTotal = 0;
-        pausedCount = 0;
+        selectedMsg = null;
+        droppedTotal = pausedCount = scrollTop = 0;
       }}
     />
   </form>
@@ -271,7 +244,13 @@
     </div>
   {/if}
 
-  <div class="msg-list">
+  <div
+    class="msg-list"
+    bind:this={listEl}
+    onscroll={(e) => {
+      scrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
+    }}
+  >
     {#if !conn}
       <UiEmptyState centered icon="zap" title="No connection" description="Select a Redis connection to subscribe." />
     {:else if messages.length === 0}
@@ -282,21 +261,50 @@
         description="Enter channels or glob patterns (max 32 total) and click Subscribe."
       />
     {:else}
-      {#each messages as msg, i (`${msg.timestamp}-${i}`)}
-        <div class="msg-row">
-          <div class="msg-head">
-            <span class="mono msg-kind">{msg.kind === 'pmessage' ? 'PM' : 'CH'}</span>
-            <span class="mono msg-ch">{msg.channel}</span>
-            {#if msg.pattern}
-              <span class="mono muted msg-pat">({msg.pattern})</span>
-            {/if}
-            <span class="mono muted msg-ts">{msg.timestamp.slice(11, 23)}</span>
-          </div>
-          <pre class="msg-payload">{msg.payload}</pre>
+      {#if win.padTop > 0}
+        <div class="v-spacer" style:height={`${win.padTop}px`} aria-hidden="true"></div>
+      {/if}
+      {#each visibleMessages as { msg, idx } (`${msg.timestamp}-${idx}`)}
+        <div class="msg-slot">
+          <button
+            type="button"
+            class="msg-row"
+            class:sel-msg={selectedMsg === msg}
+            onclick={() => (selectedMsg = selectedMsg === msg ? null : msg)}
+          >
+            <div class="msg-head">
+              <span class="mono msg-kind">{msg.kind === 'pmessage' ? 'PM' : 'CH'}</span>
+              <span class="mono msg-ch">{msg.channel}</span>
+              {#if msg.pattern}
+                <span class="mono muted msg-pat">({msg.pattern})</span>
+              {/if}
+              <span class="mono muted msg-ts">{msg.timestamp.slice(11, 23)}</span>
+            </div>
+            <div class="mono msg-payload" title={msg.payload}>{msg.payload}</div>
+          </button>
         </div>
       {/each}
+      {#if win.padBottom > 0}
+        <div class="v-spacer" style:height={`${win.padBottom}px`} aria-hidden="true"></div>
+      {/if}
     {/if}
   </div>
+
+  {#if selectedMsg}
+    <div class="msg-detail">
+      <div class="msg-detail-head">
+        <span class="mono muted">{selectedMsg.channel} · {selectedMsg.timestamp}</span>
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon="close"
+          ariaLabel="Close message detail"
+          onclick={() => (selectedMsg = null)}
+        />
+      </div>
+      <pre class="msg-detail-body">{selectedMsg.payload}</pre>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -307,15 +315,22 @@
     min-height: 0;
     background: var(--bg-deep);
   }
-  .pubsub-bar {
+  .pubsub-bar,
+  .pubsub-meta {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
     gap: 6px;
-    padding: 8px 12px;
     border-bottom: 1px solid var(--border);
     background: var(--bg-ctx);
     flex: none;
+  }
+  .pubsub-bar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+  .pubsub-meta {
+    justify-content: space-between;
+    padding: 4px 12px;
   }
   .target-in {
     flex: 1;
@@ -323,16 +338,6 @@
     height: var(--input-h-sm);
     font-size: 0.8571rem;
     padding: 0 8px;
-  }
-  .pubsub-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 12px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
-    flex: none;
   }
   .meta-text,
   .drop-warn {
@@ -353,13 +358,34 @@
     padding: 8px 12px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+  }
+  .v-spacer {
+    flex: none;
+    width: 100%;
+    pointer-events: none;
+  }
+  .msg-slot {
+    height: 68px;
+    padding-bottom: 6px;
+    flex: none;
   }
   .msg-row {
+    width: 100%;
+    height: 100%;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     padding: 6px 10px;
+  }
+  .msg-row:hover {
+    background: var(--surface-hover);
+  }
+  .msg-row.sel-msg {
+    border-color: var(--accent);
   }
   .msg-head {
     display: flex;
@@ -391,10 +417,36 @@
     margin-left: auto;
   }
   .msg-payload {
-    margin: 0;
-    font-family: var(--font-mono);
     font-size: 0.8571rem;
     line-height: 1.4;
+    color: var(--term-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .msg-detail {
+    flex: none;
+    max-height: 180px;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--border);
+    background: var(--bg-ctx);
+  }
+  .msg-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.7857rem;
+  }
+  .msg-detail-body {
+    margin: 0;
+    padding: 8px 12px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 0.8571rem;
+    line-height: 1.45;
     color: var(--term-text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;

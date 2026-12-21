@@ -1,0 +1,61 @@
+package db
+
+import (
+	"strings"
+	"testing"
+)
+
+func FuzzPreviewFilterSQL(f *testing.F) {
+	f.Add("sqlite", "users", "id", "DESC", "email", "LIKE", "%@example.com", 50, 0)
+	f.Add("postgres", "billing.invoices", "created_at", "ASC", "status", "=", "paid", 100, 50)
+	f.Add("mysql", "orders", "total", "DESC", "note", "IS NULL", "", 25, 0)
+	f.Add("sqlite", "users; DROP TABLE users;--", "id", "ASC", "name", "=", "' OR '1'='1", 50, 0)
+	f.Add("postgres", "users", "id; --", "ASC", "id", "=", "1", 50, 0)
+	f.Add("mysql", "users", "id", "ASC; DROP TABLE x", "id", "=", "1", 50, 0)
+	f.Add("postgres", "users", "id", "ASC", "email", "ILIKE", "admin' OR 1=1--", 200, 10)
+	f.Add("sqlite", "users", "", "", "deleted_at", "IS NOT NULL", "ignored", 5000, -5)
+
+	f.Fuzz(func(t *testing.T, engine, table, sortCol, sortDir, filterCol, filterOp, filterVal string, limit, offset int) {
+		opts := TablePreviewOptions{
+			SortCol: sortCol,
+			SortDir: sortDir,
+			Limit:   limit,
+			Offset:  offset,
+		}
+		if filterCol != "" || filterOp != "" || filterVal != "" {
+			opts.Filters = []TableFilter{{
+				Column: filterCol,
+				Op:     filterOp,
+				Value:  filterVal,
+			}}
+		}
+		stmt, args, err := BuildPreviewTableSQL(engine, table, opts)
+		if err != nil {
+			return
+		}
+		if !strings.HasPrefix(stmt, "SELECT * FROM ") {
+			t.Fatalf("unexpected statement prefix: %q", stmt)
+		}
+		if !strings.Contains(stmt, " LIMIT ") || !strings.Contains(stmt, " OFFSET ") {
+			t.Fatalf("missing pagination clauses: %q", stmt)
+		}
+		if strings.Contains(stmt, ";") || strings.Contains(stmt, "--") || strings.Contains(stmt, "/*") {
+			t.Fatalf("unsafe SQL metacharacters in generated statement: %q", stmt)
+		}
+		if len(opts.Filters) == 1 {
+			normOp, oerr := normalizeFilterOp(filterOp)
+			if oerr != nil {
+				t.Fatalf("expected error for invalid op %q, got stmt %q", filterOp, stmt)
+			}
+			if normOp == "IS NULL" || normOp == "IS NOT NULL" {
+				if len(args) != 0 {
+					t.Fatalf("expected 0 bind args for %s, got %d", normOp, len(args))
+				}
+			} else {
+				if len(args) != 1 || args[0] != filterVal {
+					t.Fatalf("expected single bind arg matching filterVal, got %v", args)
+				}
+			}
+		}
+	})
+}

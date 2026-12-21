@@ -25,6 +25,12 @@ export interface TrafficProxyStatus {
   targetUrl: string;
   count: number;
 }
+
+export interface SessionVarView {
+  key: string;
+  value: string;
+  isSecret: boolean;
+}
 import type {
   AssertionRule,
   ExtractorRule,
@@ -246,5 +252,51 @@ export const httpApi = {
       'ClearCapturedTraffic',
       () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ClearCapturedTraffic'),
       () => undefined,
+    ),
+  setActiveHTTPEnvironment: (envId: string) =>
+    invoke<void>(
+      'HTTPAPI',
+      'SetActiveHTTPEnvironment',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.SetActiveHTTPEnvironment', envId),
+      () => undefined,
+    ),
+  getActiveHTTPEnvironment: () =>
+    invoke<string>(
+      'HTTPAPI',
+      'GetActiveHTTPEnvironment',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.GetActiveHTTPEnvironment'),
+      () => '',
+    ),
+  getSessionVars: () =>
+    invoke<SessionVarView[]>(
+      'HTTPAPI',
+      'GetSessionVars',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.GetSessionVars'),
+      () => [],
+    ),
+  setSessionVar: (key: string, value: string) =>
+    invoke<void>(
+      'HTTPAPI',
+      'SetSessionVar',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.SetSessionVar', key, value),
+      () => undefined,
+    ),
+  deleteSessionVar: (key: string) =>
+    invoke<void>(
+      'HTTPAPI',
+      'DeleteSessionVar',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.DeleteSessionVar', key),
+      () => undefined,
+    ),
+  clearSessionVars: () =>
+    invoke<void>(
+      'HTTPAPI',
+      'ClearSessionVars',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ClearSessionVars'),
+      () => undefined,
+    ),
+  sendHTTPRequestWithEnv: (requestId: string, envId: string, req: HTTPRequestSpec) =>
+    invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequestWithEnv', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.SendHTTPRequestWithEnv', requestId, envId, req),
     ),
 };

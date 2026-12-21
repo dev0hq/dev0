@@ -1,3 +1,4 @@
+import { Call } from '@wailsio/runtime';
 import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/app/redisapi';
 import { invoke } from '../../lib/invoke';
 import type {
@@ -11,6 +12,12 @@ import type {
   RedisStreamEntry,
   RedisStreamRangeResult,
 } from '../../lib/types';
+
+const REDIS_API_FQN = 'github.com/dev0hq/dev0/internal/app.RedisAPI';
+
+function callRedisByName<T>(method: string, ...args: unknown[]): Promise<T> {
+  return invoke<T>('RedisAPI', method, () => Call.ByName(`${REDIS_API_FQN}.${method}`, ...args));
+}
 
 export interface RedisTestResult {
   mode: string;
@@ -29,6 +36,52 @@ export interface RedisKeyspaceDB {
 
 export interface RedisScanCursorResult extends RedisScanResult {
   nextCursor?: string;
+}
+
+export interface RedisHashField {
+  field: string;
+  value: string;
+}
+
+export interface RedisHashScanResult {
+  key: string;
+  length: number;
+  cursor: number;
+  fields: RedisHashField[];
+}
+
+export interface RedisListItem {
+  index: number;
+  value: string;
+}
+
+export interface RedisListRangeResult {
+  key: string;
+  length: number;
+  start: number;
+  stop: number;
+  items: RedisListItem[];
+}
+
+export interface RedisSetScanResult {
+  key: string;
+  length: number;
+  cursor: number;
+  members: string[];
+}
+
+export interface RedisZSetMember {
+  rank: number;
+  member: string;
+  score: number;
+}
+
+export interface RedisZSetRangeResult {
+  key: string;
+  length: number;
+  start: number;
+  stop: number;
+  members: RedisZSetMember[];
 }
 
 export type {
@@ -98,4 +151,35 @@ export const redisApi = {
     invoke<RedisMemoryStats>('RedisAPI', 'RedisMemoryStats', () => wailsRedis.RedisMemoryStats(connId, maxKeys)),
   redisSlowlog: (connId: string, count = 64) =>
     invoke<RedisSlowlogV2Entry[]>('RedisAPI', 'RedisSlowlog', () => wailsRedis.RedisSlowlog(connId, count)),
+
+  // Wave 2 typed paginated collection editors
+  redisHashScan: (connId: string, key: string, cursor = 0, match = '*', count = 50) =>
+    callRedisByName<RedisHashScanResult>('RedisHashScan', connId, key, cursor, match, count),
+  redisHashSet: (connId: string, key: string, field: string, value: string, confirmProd: boolean) =>
+    callRedisByName<number>('RedisHashSet', connId, key, field, value, confirmProd),
+  redisHashDel: (connId: string, key: string, fields: string[], confirmProd: boolean) =>
+    callRedisByName<number>('RedisHashDel', connId, key, fields, confirmProd),
+
+  redisListRange: (connId: string, key: string, start = 0, stop = 49) =>
+    callRedisByName<RedisListRangeResult>('RedisListRange', connId, key, start, stop),
+  redisListPush: (connId: string, key: string, values: string[], left: boolean, confirmProd: boolean) =>
+    callRedisByName<number>('RedisListPush', connId, key, values, left, confirmProd),
+  redisListSet: (connId: string, key: string, index: number, value: string, confirmProd: boolean) =>
+    callRedisByName<void>('RedisListSet', connId, key, index, value, confirmProd),
+  redisListRem: (connId: string, key: string, count: number, value: string, confirmProd: boolean) =>
+    callRedisByName<number>('RedisListRem', connId, key, count, value, confirmProd),
+
+  redisSetScan: (connId: string, key: string, cursor = 0, match = '*', count = 50) =>
+    callRedisByName<RedisSetScanResult>('RedisSetScan', connId, key, cursor, match, count),
+  redisSetAdd: (connId: string, key: string, members: string[], confirmProd: boolean) =>
+    callRedisByName<number>('RedisSetAdd', connId, key, members, confirmProd),
+  redisSetRem: (connId: string, key: string, members: string[], confirmProd: boolean) =>
+    callRedisByName<number>('RedisSetRem', connId, key, members, confirmProd),
+
+  redisZSetRange: (connId: string, key: string, start = 0, stop = 49) =>
+    callRedisByName<RedisZSetRangeResult>('RedisZSetRange', connId, key, start, stop),
+  redisZSetAdd: (connId: string, key: string, score: number, member: string, confirmProd: boolean) =>
+    callRedisByName<number>('RedisZSetAdd', connId, key, score, member, confirmProd),
+  redisZSetRem: (connId: string, key: string, members: string[], confirmProd: boolean) =>
+    callRedisByName<number>('RedisZSetRem', connId, key, members, confirmProd),
 };
