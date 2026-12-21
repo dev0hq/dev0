@@ -143,6 +143,36 @@ export class BootstrapPayload {
 }
 
 /**
+ * GitAccountTestResult summarizes a live connectivity and scope check for a Git host account.
+ */
+export class GitAccountTestResult {
+    "ok": boolean;
+    "username"?: string;
+    "openCount": number;
+    "error"?: string;
+
+    /** Creates a new GitAccountTestResult instance. */
+    constructor($$source: Partial<GitAccountTestResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("openCount" in $$source)) {
+            this["openCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GitAccountTestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GitAccountTestResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new GitAccountTestResult($$parsedSource as Partial<GitAccountTestResult>);
+    }
+}
+
+/**
  * HTTPCollection groups saved API requests into folders.
  */
 export class HTTPCollection {

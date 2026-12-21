@@ -34,6 +34,7 @@ export {
 
 export {
     BootstrapPayload,
+    GitAccountTestResult,
     HTTPCollection,
     HTTPEnvironment,
     HTTPHistoryItem,
