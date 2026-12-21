@@ -240,8 +240,21 @@ func (m *Manager) evictClient(hostID string, entry *clientEntry) {
 		return
 	}
 	delete(m.clients, hostID)
+	var evictedTunnels []*activeTunnel
+	for id, at := range m.tunnels {
+		if at.status.HostID == hostID {
+			evictedTunnels = append(evictedTunnels, at)
+			delete(m.tunnels, id)
+		}
+	}
 	m.mu.Unlock()
+	for _, at := range evictedTunnels {
+		_ = at.closeAll()
+	}
 	_ = entry.close()
+	if len(evictedTunnels) > 0 {
+		m.notifyTunnelsChanged()
+	}
 }
 
 // Dial opens a TCP connection through an active (or newly established) SSH client.

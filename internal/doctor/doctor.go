@@ -150,13 +150,13 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 		}
 	}
 	if len(sites) == 0 {
-		checks = append(checks, Check{ID: "hosts", Title: "Windows hosts file", Status: "ok", Summary: "No discovered sites to sync"})
+		checks = append(checks, Check{ID: "hosts", Title: "System hosts file", Status: "ok", Summary: "No discovered sites to sync"})
 	} else if len(missingDomains) == 0 {
-		checks = append(checks, Check{ID: "hosts", Title: "Windows hosts file", Status: "ok", Summary: fmt.Sprintf("All %d site domains present", len(sites))})
+		checks = append(checks, Check{ID: "hosts", Title: "System hosts file", Status: "ok", Summary: fmt.Sprintf("All %d site domains present", len(sites))})
 	} else {
 		checks = append(checks, Check{
 			ID:      "hosts",
-			Title:   "Windows hosts file",
+			Title:   "System hosts file",
 			Status:  "warn",
 			Summary: fmt.Sprintf("%d domains missing from hosts", len(missingDomains)),
 			Detail:  strings.Join(missingDomains[:min(len(missingDomains), 8)], ", "),

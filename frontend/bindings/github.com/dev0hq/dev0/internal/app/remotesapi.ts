@@ -14,6 +14,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as remote$0 from "../remote/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as ssh$0 from "../ssh/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -64,6 +67,16 @@ export function ListRemotes(): $CancellablePromise<remote$0.Devbox[]> {
 }
 
 /**
+ * ListRemotesWithTrust returns all saved remote devboxes along with their current local
+ * SHA-256 trust verification status and any active tunnels (zero SSH round-trips).
+ */
+export function ListRemotesWithTrust(): $CancellablePromise<$models.RemoteWithTrust[]> {
+    return $Call.ByID(3688627540).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+/**
  * RevokeRemoteTrust removes pinned trust approval for id.
  */
 export function RevokeRemoteTrust(id: string): $CancellablePromise<void> {
@@ -81,11 +94,28 @@ export function SaveRemote(box: remote$0.Devbox): $CancellablePromise<remote$0.D
 }
 
 /**
+ * StartRemoteTunnels verifies fail-closed SHA-256 trust, loopback-only tunnel rules,
+ * and production confirmation before launching every declared tunnel via SSHModule.
+ */
+export function StartRemoteTunnels(id: string, confirmProd: boolean): $CancellablePromise<ssh$0.TunnelStatus[]> {
+    return $Call.ByID(3077314874, id, confirmProd).then(($result: any) => {
+        return $$createType8($result);
+    });
+}
+
+/**
+ * StopRemoteTunnels stops all active tunnels belonging to devbox id and returns how many were stopped.
+ */
+export function StopRemoteTunnels(id: string): $CancellablePromise<number> {
+    return $Call.ByID(3597256340, id);
+}
+
+/**
  * TrustRemote pins approval for a saved devbox to the SHA-256 of its canonical spec.
  */
 export function TrustRemote(id: string): $CancellablePromise<remote$0.TrustRecord> {
     return $Call.ByID(3386402193, id).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType9($result);
     });
 }
 
@@ -95,7 +125,7 @@ export function TrustRemote(id: string): $CancellablePromise<remote$0.TrustRecor
  */
 export function ValidateRemoteTunnels(id: string, confirmProd: boolean): $CancellablePromise<remote$0.TunnelValidationResult> {
     return $Call.ByID(4064071494, id, confirmProd).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType10($result);
     });
 }
 
@@ -105,5 +135,9 @@ const $$createType1 = $models.RemoteServiceActionResult.createFrom;
 const $$createType2 = $models.RemoteLogsResult.createFrom;
 const $$createType3 = remote$0.Devbox.createFrom;
 const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = remote$0.TrustRecord.createFrom;
-const $$createType6 = remote$0.TunnelValidationResult.createFrom;
+const $$createType5 = $models.RemoteWithTrust.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = ssh$0.TunnelStatus.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = remote$0.TrustRecord.createFrom;
+const $$createType10 = remote$0.TunnelValidationResult.createFrom;

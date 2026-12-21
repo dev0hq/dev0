@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiButton, UiEmptyState, UiToolbar } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
+  import type { SSHTunnelStatus } from '../../lib/types';
   import RemoteDetailPanel from './RemoteDetailPanel.svelte';
   import RemoteDialogs from './RemoteDialogs.svelte';
   import RemoteFormModal from './RemoteFormModal.svelte';
@@ -34,8 +37,11 @@
   let shaMap = $state<Record<string, string>>({});
   let reportMap = $state<Record<string, RemoteStatusReport>>({});
   let tunnelMap = $state<Record<string, TunnelValidationResult>>({});
+  let activeTunnelsMap = $state<Record<string, SSHTunnelStatus[]>>({});
   let checkingId = $state('');
   let validatingId = $state('');
+  let startingTunnelsId = $state('');
+  let stoppingTunnelsId = $state('');
   let busyService = $state('');
 
   let formOpen = $state(false);
@@ -44,7 +50,7 @@
   let revokeTarget = $state<Devbox | null>(null);
   let deleteTarget = $state<Devbox | null>(null);
   let prodAction = $state<{ box: Devbox; service: string; action: 'start' | 'stop' | 'restart' } | null>(null);
-  let prodTunnelTarget = $state<Devbox | null>(null);
+  let prodTunnelTarget = $state<{ box: Devbox; mode: 'validate' | 'start' } | null>(null);
 
   let logsOpen = $state(false);
   let logsService = $state('');
@@ -67,23 +73,31 @@
 
   const selected = $derived(devboxes.find((b) => b.id === selectedId) ?? null);
 
-  async function hashAll(boxes: Devbox[]) {
-    const next: Record<string, string> = {};
-    for (const b of boxes) next[b.id] = await computeSpecSha256(b);
-    shaMap = next;
-  }
-
   async function refresh() {
     loading = true;
     loadErr = '';
     bannerErr = '';
     try {
-      const [boxesRes, hostsRes] = await Promise.allSettled([remotesApi.listRemotes(), remotesApi.listSSHHosts()]);
+      const [boxesRes, hostsRes] = await Promise.allSettled([
+        remotesApi.listRemotesWithTrust(),
+        remotesApi.listSSHHosts(),
+      ]);
       if (boxesRes.status === 'fulfilled') {
-        devboxes = boxesRes.value;
-        await hashAll(boxesRes.value);
-        if (!selectedId || !boxesRes.value.some((b) => b.id === selectedId)) {
-          selectedId = boxesRes.value[0]?.id ?? '';
+        const items = boxesRes.value;
+        devboxes = items.map((i) => i.devbox);
+        const nextTrust: Record<string, TrustStatus> = {};
+        const nextSha: Record<string, string> = {};
+        const nextActive: Record<string, SSHTunnelStatus[]> = {};
+        for (const item of items) {
+          nextTrust[item.devbox.id] = item.trust;
+          nextSha[item.devbox.id] = item.trust.currentSha256 || (await computeSpecSha256(item.devbox));
+          nextActive[item.devbox.id] = item.activeTunnels ?? [];
+        }
+        trustMap = nextTrust;
+        shaMap = nextSha;
+        activeTunnelsMap = nextActive;
+        if (!selectedId || !devboxes.some((b) => b.id === selectedId)) {
+          selectedId = devboxes[0]?.id ?? '';
         }
       } else {
         loadErr = String(boxesRes.reason);
@@ -271,10 +285,18 @@
 
   function requestValidateTunnels(box: Devbox) {
     if (isProdEnv(box.env)) {
-      prodTunnelTarget = box;
+      prodTunnelTarget = { box, mode: 'validate' };
       return;
     }
     void runValidateTunnels(box, false);
+  }
+
+  function requestStartTunnels(box: Devbox) {
+    if (isProdEnv(box.env)) {
+      prodTunnelTarget = { box, mode: 'start' };
+      return;
+    }
+    void runStartTunnels(box, false);
   }
 
   async function runValidateTunnels(box: Devbox, confirmProd: boolean) {
@@ -296,7 +318,60 @@
     }
   }
 
-  onMount(() => void refresh());
+  async function runStartTunnels(box: Devbox, confirmProd: boolean) {
+    startingTunnelsId = box.id;
+    bannerErr = '';
+    try {
+      const started = await remotesApi.startRemoteTunnels(box.id, confirmProd);
+      activeTunnelsMap = { ...activeTunnelsMap, [box.id]: started };
+      ctx.pushLog('remotes', 'ok', `Started ${started.length} tunnel(s) for "${box.name}"`);
+    } catch (err) {
+      bannerErr = String(err);
+      ctx.pushLog('remotes', 'err', bannerErr);
+    } finally {
+      startingTunnelsId = '';
+    }
+  }
+
+  async function runStopTunnels(box: Devbox) {
+    stoppingTunnelsId = box.id;
+    bannerErr = '';
+    try {
+      const stopped = await remotesApi.stopRemoteTunnels(box.id);
+      activeTunnelsMap = { ...activeTunnelsMap, [box.id]: [] };
+      ctx.pushLog('remotes', 'info', `Stopped ${stopped} tunnel(s) for "${box.name}"`);
+    } catch (err) {
+      bannerErr = String(err);
+      ctx.pushLog('remotes', 'err', bannerErr);
+    } finally {
+      stoppingTunnelsId = '';
+    }
+  }
+
+  function applyLiveTunnels(list: SSHTunnelStatus[]) {
+    const next: Record<string, SSHTunnelStatus[]> = {};
+    for (const box of devboxes) {
+      const prefix = `remote:${box.id}:`;
+      next[box.id] = list.filter((t) => t.id.startsWith(prefix) && t.active);
+    }
+    activeTunnelsMap = next;
+  }
+
+  let offTunnels: (() => void) | null = null;
+  onMount(() => {
+    void refresh();
+    if (coreApi.isDesktop()) {
+      offTunnels = Events.On('ssh:tunnels-changed', (ev) => {
+        if (Array.isArray(ev.data)) {
+          applyLiveTunnels(ev.data as SSHTunnelStatus[]);
+        }
+      });
+    }
+  });
+  onDestroy(() => {
+    offTunnels?.();
+    offTunnels = null;
+  });
 </script>
 
 <div class="workbench">
@@ -344,7 +419,7 @@
       onDelete={(box) => (deleteTarget = box)}
     />
 
-    <main class="wb-pane rm-pane">
+    <section class="wb-pane rm-pane" aria-label="Remote devbox details">
       {#if loadErr && devboxes.length === 0}
         <UiEmptyState icon="alert-circle" title="Could not load remotes" description={loadErr} centered>
           {#snippet action()}<UiButton size="sm" icon="refresh" onclick={() => void refresh()}>
@@ -382,6 +457,9 @@
             checkingStatus={checkingId === selected.id}
             {busyService}
             validatingTunnels={validatingId === selected.id}
+            startingTunnels={startingTunnelsId === selected.id}
+            stoppingTunnels={stoppingTunnelsId === selected.id}
+            activeTunnels={activeTunnelsMap[selected.id] ?? []}
             tunnelValidation={tunnelMap[selected.id] ?? null}
             onTrust={() => (trustTarget = selected)}
             onRevoke={() => (revokeTarget = selected)}
@@ -394,10 +472,12 @@
             onServiceAction={(svc, act) => requestServiceAction(selected, svc, act)}
             onViewLogs={(svc) => openLogs(selected, svc)}
             onValidateTunnels={() => requestValidateTunnels(selected)}
+            onStartTunnels={() => requestStartTunnels(selected)}
+            onStopTunnels={() => void runStopTunnels(selected)}
           />
         </div>
       {/if}
-    </main>
+    </section>
   </div>
 </div>
 
@@ -453,7 +533,9 @@
   onConfirmProdTunnel={() => {
     const target = prodTunnelTarget;
     prodTunnelTarget = null;
-    if (target) void runValidateTunnels(target, true);
+    if (!target) return;
+    if (target.mode === 'start') void runStartTunnels(target.box, true);
+    else void runValidateTunnels(target.box, true);
   }}
 />
 

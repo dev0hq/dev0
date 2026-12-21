@@ -10,6 +10,7 @@ import type {
   SFTPTextFile,
   Snippet,
   SSHCommandResult,
+  SSHConfigHost,
   SSHHost,
   SSHTunnelStatus,
 } from '../../lib/types';
@@ -80,6 +81,13 @@ export const sshApi = {
       'SSHAPI',
       'ImportSSHConfig',
       () => wailsSSH.ImportSSHConfig(),
+      () => [],
+    ),
+  listSSHConfigHosts: () =>
+    invoke<SSHConfigHost[]>(
+      'SSHAPI',
+      'ListSSHConfigHosts',
+      () => wailsSSH.ListSSHConfigHosts(),
       () => [],
     ),
   runSSHCommandChecked: (hostId: string, cmd: string, confirmProd: boolean) =>

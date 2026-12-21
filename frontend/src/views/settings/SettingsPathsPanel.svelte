@@ -31,8 +31,14 @@
     bindError: string;
     dnsPortDraft: string;
     dnsPortError: string;
+    proxyHttpPortDraft: string;
+    proxyHttpPortError: string;
+    proxyHttpsPortDraft: string;
+    proxyHttpsPortError: string;
     onDraftChange: (next: Config) => void;
     onDnsPortInput: (val: string) => void;
+    onProxyHttpPortInput: (val: string) => void;
+    onProxyHttpsPortInput: (val: string) => void;
     onMergeServerFields: (next: Config, fields: Array<keyof Config>) => void;
     onImported: (next: Config) => Promise<void>;
     onConfirm: (spec: ConfirmSpec) => void;
@@ -46,8 +52,14 @@
     bindError,
     dnsPortDraft,
     dnsPortError,
+    proxyHttpPortDraft,
+    proxyHttpPortError,
+    proxyHttpsPortDraft,
+    proxyHttpsPortError,
     onDraftChange,
     onDnsPortInput,
+    onProxyHttpPortInput,
+    onProxyHttpsPortInput,
     onMergeServerFields,
     onImported,
     onConfirm,
@@ -224,12 +236,18 @@
   {draft}
   {dnsPortDraft}
   {dnsPortError}
+  {proxyHttpPortDraft}
+  {proxyHttpPortError}
+  {proxyHttpsPortDraft}
+  {proxyHttpsPortError}
   onWebServerChange={(v) =>
     onDraftChange({
       ...draft,
       webServer: v,
       proxy: { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), engine: v },
     })}
+  {onProxyHttpPortInput}
+  {onProxyHttpsPortInput}
   onTrafficCaptureChange={(enabled) =>
     onDraftChange({
       ...draft,

@@ -102,7 +102,7 @@
               <button
                 class="wt-host-main"
                 type="button"
-                title="Click to select · Double-click or Enter to connect · Right-click for options"
+                title="{h.label} ({h.username}@{h.host})"
                 onclick={() => onSelect(h.id)}
                 ondblclick={() => onConnect(h)}
                 oncontextmenu={(e) => onContextMenu(e, h)}

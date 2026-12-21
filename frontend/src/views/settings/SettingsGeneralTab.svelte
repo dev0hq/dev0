@@ -85,7 +85,7 @@
   async function sendTestToast() {
     try {
       await coreApi.sendTestNotification();
-      onLog('notify', 'ok', 'Sent test Windows notification');
+      onLog('notify', 'ok', 'Sent test OS notification');
     } catch (err) {
       onLog('notify', 'warn', String(err));
     }
@@ -118,7 +118,7 @@
     </label>
     <label class="check-row">
       <span class="check-row-meta">
-        <span class="check-row-title">Start dev0 when signing in to Windows</span>
+        <span class="check-row-title">Start dev0 at OS sign-in</span>
         <span class="check-row-desc">
           Starts automatically when you sign in.{osAutostart === null
             ? ''
@@ -159,7 +159,7 @@
     </label>
     <label class="check-row">
       <span class="check-row-meta">
-        <span class="check-row-title">Native Windows Toast notifications</span>
+        <span class="check-row-title">Native OS notifications</span>
         <span class="check-row-desc">
           Alerts on service errors, share tunnels, SQL imports, backups, and updates when unfocused.
         </span>

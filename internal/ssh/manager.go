@@ -91,8 +91,13 @@ func (e *clientEntry) resetSFTP(bad *sftp.Client) {
 }
 
 func (e *clientEntry) close() error {
-	e.cancel()
-	err := e.client.Close()
+	if e.cancel != nil {
+		e.cancel()
+	}
+	var err error
+	if e.client != nil {
+		err = e.client.Close()
+	}
 	e.closeSFTP()
 	return err
 }
@@ -129,6 +134,24 @@ type Manager struct {
 	pendingChallenges map[string]pendingChallenge
 	ptyMu             sync.Mutex
 	ptySessions       map[string]*ptySession
+	onTunnelsChanged  func()
+}
+
+// SetOnTunnelsChanged registers a callback invoked whenever active tunnels change
+// (start, stop, host disconnect, or keepalive eviction). Called outside m.mu.
+func (m *Manager) SetOnTunnelsChanged(fn func()) {
+	m.mu.Lock()
+	m.onTunnelsChanged = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyTunnelsChanged() {
+	m.mu.RLock()
+	fn := m.onTunnelsChanged
+	m.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // NewManager creates an SSH Manager persisting trusted fingerprints in knownHostsPath.
@@ -159,6 +182,9 @@ func (m *Manager) Disconnect(hostID string) error {
 
 	for _, at := range tunnels {
 		_ = at.closeAll()
+	}
+	if len(tunnels) > 0 {
+		m.notifyTunnelsChanged()
 	}
 	m.closePTYsForHost(hostID)
 	if entry != nil {

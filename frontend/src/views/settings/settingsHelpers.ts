@@ -21,7 +21,7 @@ export const DEFAULT_KEYBINDINGS: Record<string, string> = {
 };
 
 export const THEME_ITEMS: UiSelectItem[] = [
-  { value: 'system', label: 'System (follows Windows)' },
+  { value: 'system', label: 'System (follows OS)' },
   { value: 'dark', label: 'Dark (Warm Graphite)' },
   { value: 'light', label: 'Light (Warm Stone)' },
 ];
@@ -151,6 +151,22 @@ export function validateDnsPort(val: string): string {
   if (!/^\d+$/.test(trimmed)) return 'Enter port 53 or a number between 1024 and 65535.';
   const n = Number(trimmed);
   if (n !== 53 && (n < 1024 || n > 65535)) return 'DNS port must be 53 or between 1024 and 65535.';
+  return '';
+}
+
+export function validateProxyPort(val: string, label: string): string {
+  const trimmed = val.trim();
+  if (!/^\d+$/.test(trimmed)) return `${label} must be a whole number between 1 and 65535.`;
+  const n = Number(trimmed);
+  if (n < 1 || n > 65535) return `${label} must be between 1 and 65535.`;
+  return '';
+}
+
+export function validateRemotesTimeout(val: string): string {
+  const trimmed = val.trim();
+  if (!/^\d+$/.test(trimmed)) return 'Remote timeout must be a whole number between 5 and 600 seconds.';
+  const n = Number(trimmed);
+  if (n < 5 || n > 600) return 'Remote timeout must be between 5 and 600 seconds.';
   return '';
 }
 

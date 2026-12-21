@@ -2,7 +2,7 @@ import * as wailsRemotes from '../../../bindings/github.com/dev0hq/dev0/internal
 import * as wailsSSH from '../../../bindings/github.com/dev0hq/dev0/internal/app/sshapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wremote from '../../../bindings/github.com/dev0hq/dev0/internal/remote/models';
-import type { SSHHost } from '../../lib/types';
+import type { SSHHost, SSHTunnelStatus } from '../../lib/types';
 import { invoke } from '../../lib/invoke';
 
 export type Devbox = wremote.Devbox;
@@ -14,6 +14,11 @@ export type TunnelValidationResult = wremote.TunnelValidationResult;
 export type RemoteStatusReport = wapp.RemoteStatusReport;
 export type RemoteServiceActionResult = wapp.RemoteServiceActionResult;
 export type RemoteLogsResult = wapp.RemoteLogsResult;
+export interface RemoteWithTrust {
+  devbox: Devbox;
+  trust: TrustStatus;
+  activeTunnels: SSHTunnelStatus[];
+}
 
 export const DEVBOX_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export const SERVICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$/;
@@ -186,6 +191,21 @@ export const remotesApi = {
       () => wailsRemotes.ListRemotes(),
       () => Array.from(previewDevboxes.values()).sort((a, b) => a.name.localeCompare(b.name)),
     ),
+  listRemotesWithTrust: () =>
+    invoke<RemoteWithTrust[]>(
+      'RemotesAPI',
+      'ListRemotesWithTrust',
+      () => wailsRemotes.ListRemotesWithTrust(),
+      async () => {
+        const boxes = Array.from(previewDevboxes.values()).sort((a, b) => a.name.localeCompare(b.name));
+        const out: RemoteWithTrust[] = [];
+        for (const box of boxes) {
+          const sha = await computeSpecSha256(box);
+          out.push({ devbox: box, trust: previewCheckTrust(box, sha), activeTunnels: [] });
+        }
+        return out;
+      },
+    ),
   saveRemote: (box: Devbox) =>
     invoke<Devbox>(
       'RemotesAPI',
@@ -299,4 +319,10 @@ export const remotesApi = {
         return validateTunnelsLocal(box.tunnels ?? [], box.env, confirmProd);
       },
     ),
+  startRemoteTunnels: (id: string, confirmProd: boolean) =>
+    invoke<SSHTunnelStatus[]>('RemotesAPI', 'StartRemoteTunnels', () =>
+      wailsRemotes.StartRemoteTunnels(id, confirmProd),
+    ),
+  stopRemoteTunnels: (id: string) =>
+    invoke<number>('RemotesAPI', 'StopRemoteTunnels', () => wailsRemotes.StopRemoteTunnels(id)),
 };

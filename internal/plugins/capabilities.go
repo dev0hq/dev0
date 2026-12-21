@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,17 +53,43 @@ var (
 		"danger":  {},
 	}
 	blockedNoSQLSafeModeKeys = map[string]string{
-		"drop":             "drop",
-		"dropdatabase":     "dropDatabase",
-		"dropindexes":      "dropIndexes",
-		"dropcollection":   "dropCollection",
-		"deletemany":       "deleteMany",
-		"renamecollection": "renameCollection",
-		"eval":             "eval",
-		"shutdown":         "shutdown",
-		"$out":             "$out",
-		"$merge":           "$merge",
+		"drop":              "drop",
+		"dropdatabase":      "dropDatabase",
+		"dropindexes":       "dropIndexes",
+		"dropcollection":    "dropCollection",
+		"delete":            "delete",
+		"deleteone":         "deleteOne",
+		"deletemany":        "deleteMany",
+		"remove":            "remove",
+		"update":            "update",
+		"updateone":         "updateOne",
+		"updatemany":        "updateMany",
+		"replaceone":        "replaceOne",
+		"insert":            "insert",
+		"insertone":         "insertOne",
+		"insertmany":        "insertMany",
+		"save":              "save",
+		"bulkwrite":         "bulkWrite",
+		"findandmodify":     "findAndModify",
+		"findoneanddelete":  "findOneAndDelete",
+		"findoneandupdate":  "findOneAndUpdate",
+		"findoneandreplace": "findOneAndReplace",
+		"createcollection":  "createCollection",
+		"createindexes":     "createIndexes",
+		"renamecollection":  "renameCollection",
+		"eval":              "eval",
+		"shutdown":          "shutdown",
+		"$out":              "$out",
+		"$merge":            "$merge",
 	}
+	nosqlOpEnvelopeKeys = map[string]struct{}{
+		"op":        {},
+		"operation": {},
+		"command":   {},
+		"action":    {},
+		"method":    {},
+	}
+	nosqlShellMutationRe = regexp.MustCompile(`(?i)\.(drop|dropDatabase|dropIndexes|dropCollection|delete|deleteOne|deleteMany|remove|update|updateOne|updateMany|replaceOne|insert|insertOne|insertMany|save|bulkWrite|findAndModify|findOneAndDelete|findOneAndUpdate|findOneAndReplace|createCollection|createIndexes|renameCollection)\s*\(`)
 )
 
 // PanelCard describes a strictly typed metric/status card rendered without raw HTML.
@@ -236,22 +263,26 @@ func validatePanelText(field, val string, required bool) error {
 	return nil
 }
 
-// CheckPluginDBQueryNoSQL rejects destructive JSON/NoSQL command keys when safeMode is enabled.
+// CheckPluginDBQueryNoSQL rejects mutating/destructive MongoDB/NoSQL operations when safeMode is enabled.
 func CheckPluginDBQueryNoSQL(query string, safeMode bool) error {
 	if !safeMode {
 		return nil
 	}
 	trimmed := strings.TrimSpace(query)
-	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+	if len(trimmed) == 0 {
 		return nil
 	}
-	var payload any
-	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
-		// Let SQL validator handle non-JSON payloads or syntax errors.
-		return nil
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		var payload any
+		if err := json.Unmarshal([]byte(trimmed), &payload); err == nil {
+			if badKey := findBlockedNoSQLKey(payload); badKey != "" {
+				return fmt.Errorf("blocked by Safe Mode: mutating NoSQL command %q requires disabling Safe Mode", badKey)
+			}
+			return nil
+		}
 	}
-	if badKey := findBlockedNoSQLKey(payload); badKey != "" {
-		return fmt.Errorf("blocked by Safe Mode: destructive command %q requires disabling Safe Mode", badKey)
+	if m := nosqlShellMutationRe.FindStringSubmatch(trimmed); len(m) >= 2 {
+		return fmt.Errorf("blocked by Safe Mode: mutating NoSQL command %q requires disabling Safe Mode", m[1])
 	}
 	return nil
 }
@@ -260,8 +291,16 @@ func findBlockedNoSQLKey(v any) string {
 	switch cur := v.(type) {
 	case map[string]any:
 		for k, val := range cur {
-			if canonical, blocked := blockedNoSQLSafeModeKeys[strings.ToLower(strings.TrimSpace(k))]; blocked {
+			normKey := strings.ToLower(strings.TrimSpace(k))
+			if canonical, blocked := blockedNoSQLSafeModeKeys[normKey]; blocked {
 				return canonical
+			}
+			if _, isOpKey := nosqlOpEnvelopeKeys[normKey]; isOpKey {
+				if opName, ok := val.(string); ok {
+					if canonical, blocked := blockedNoSQLSafeModeKeys[strings.ToLower(strings.TrimSpace(opName))]; blocked {
+						return canonical
+					}
+				}
 			}
 			if found := findBlockedNoSQLKey(val); found != "" {
 				return found

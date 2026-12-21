@@ -42,14 +42,34 @@ func TestParseAndValidatePanelSchema(t *testing.T) {
 }
 
 func TestCheckPluginDBQueryNoSQL(t *testing.T) {
-	if err := CheckPluginDBQueryNoSQL(`{"find":"users","filter":{"active":true}}`, true); err != nil {
-		t.Fatalf("expected safe find command to pass, got %v", err)
+	for _, safe := range []string{
+		`{"find":"users","filter":{"active":true}}`,
+		`{"aggregate":"orders","pipeline":[{"$match":{"total":{"$gt":10}}}]}`,
+		`{"op":"find","collection":"users"}`,
+		`db.users.find({"active": true})`,
+	} {
+		if err := CheckPluginDBQueryNoSQL(safe, true); err != nil {
+			t.Fatalf("expected safe NoSQL query %s to pass, got %v", safe, err)
+		}
 	}
 	for _, dangerous := range []string{
 		`{"dropDatabase":1}`,
 		`{"drop":"users"}`,
+		`{"delete":"users","deletes":[{"q":{},"limit":1}]}`,
+		`{"deleteOne":{"filter":{"_id":1}}}`,
 		`{"deleteMany":{"filter":{}}}`,
+		`{"update":"users","updates":[{"q":{},"u":{"$set":{"role":"admin"}}}]}`,
+		`{"updateOne":{"filter":{},"update":{"$set":{"a":1}}}}`,
+		`{"insert":"users","documents":[{"name":"alice"}]}`,
+		`{"insertOne":{"document":{"name":"alice"}}}`,
+		`{"op":"delete","collection":"users"}`,
+		`{"command":"insert","collection":"users"}`,
 		`{"aggregate":"orders","pipeline":[{"$out":"archive"}]}`,
+		`{"aggregate":"orders","pipeline":[{"$merge":"archive"}]}`,
+		`db.users.drop()`,
+		`db.users.deleteMany({})`,
+		`db.users.updateOne({_id:1}, {$set:{x:2}})`,
+		`db.users.insertOne({name:"bob"})`,
 	} {
 		if err := CheckPluginDBQueryNoSQL(dangerous, true); err == nil {
 			t.Fatalf("expected safe mode to block %s", dangerous)

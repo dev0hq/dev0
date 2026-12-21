@@ -6,8 +6,9 @@
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { makeWindowInstanceTag, shouldHandleWindowEvent } from '../lib/window';
   import { sshApi } from '../modules/ssh/api';
-  import type { SSHHost } from '../lib/types';
+  import type { SSHHost, SSHTunnelStatus } from '../lib/types';
   import HostEditorModal from './ssh/HostEditorModal.svelte';
+  import SshConfigImportDialog from './ssh/SshConfigImportDialog.svelte';
   import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
   import SshSessionSidebar from './ssh/SshSessionSidebar.svelte';
   import SshTofuDialog from './ssh/SshTofuDialog.svelte';
@@ -61,6 +62,7 @@
   let quickCmd = $state('');
   let keygenOpen = $state(false);
   let multiHostOpen = $state(false);
+  let configImportOpen = $state(false);
   let confirmState = $state<ConfirmState | null>(null);
   let tofuModal = $state<TofuModalState | null>(null);
 
@@ -122,7 +124,7 @@
     buildSshToolbarMenuItems({
       hostsCount: res.hosts.length,
       activeHost,
-      onImport: () => void res.importConfig(),
+      onImport: () => (configImportOpen = true),
       onKeygen: () => (keygenOpen = true),
       onMultiHost: () => (multiHostOpen = true),
       onEditActive: res.openEditHostModal,
@@ -205,9 +207,15 @@
   });
 
   let offCtxAction: (() => void) | null = null;
+  let offTunnelsChanged: (() => void) | null = null;
   onMount(() => {
     void res.refresh(true, false);
     if (isDesktop) {
+      offTunnelsChanged = Events.On('ssh:tunnels-changed', (event) => {
+        const list = Array.isArray(event.data) ? (event.data as SSHTunnelStatus[]) : null;
+        if (list) res.setTunnelsFromEvent(list);
+        else void res.refresh(false, 'tunnels');
+      });
       offCtxAction = Events.On('ssh:ctx-action', (event) => {
         const payload = (event.data ?? {}) as { action?: string; hostId?: string; window?: string };
         if (!shouldHandleWindowEvent(payload.window, currentWindowName)) return;
@@ -228,6 +236,8 @@
   onDestroy(() => {
     offCtxAction?.();
     offCtxAction = null;
+    offTunnelsChanged?.();
+    offTunnelsChanged = null;
   });
 </script>
 
@@ -318,8 +328,13 @@
         {sftpMatchesActive}
         {sftpTargetHost}
         tunnels={res.tunnels}
+        savedTunnels={res.savedTunnels}
+        tunKind={res.tunKind}
         tunLocal={res.tunLocal}
         tunRemote={res.tunRemote}
+        tunRemotePort={res.tunRemotePort}
+        tunLocalAddr={res.tunLocalAddr}
+        tunLabel={res.tunLabel}
         snippets={res.snippets}
         snipName={res.snipName}
         snipCmd={res.snipCmd}
@@ -334,9 +349,16 @@
         onSftpLoad={sftp.load}
         onSftpOpen={sftp.openEntry}
         onSftpSave={sftp.saveFile}
+        onTunKindChange={(v) => (res.tunKind = v)}
         onTunLocalChange={(v) => (res.tunLocal = v)}
         onTunRemoteChange={(v) => (res.tunRemote = v)}
+        onTunRemotePortChange={(v) => (res.tunRemotePort = v)}
+        onTunLocalAddrChange={(v) => (res.tunLocalAddr = v)}
+        onTunLabelChange={(v) => (res.tunLabel = v)}
         onStartTunnel={res.startTunnel}
+        onSaveTunnelProfile={res.saveTunnelProfile}
+        onStartSavedTunnel={res.startSavedTunnel}
+        onDeleteSavedTunnel={res.deleteSavedTunnel}
         onStopTunnel={res.stopTunnel}
         onSnipNameChange={(v) => (res.snipName = v)}
         onSnipCmdChange={(v) => (res.snipCmd = v)}
@@ -349,6 +371,16 @@
     {/if}
   </div>
 </div>
+
+<SshConfigImportDialog
+  open={configImportOpen}
+  existingHosts={res.hosts}
+  onClose={() => (configImportOpen = false)}
+  onImported={async () => {
+    await res.refresh(true, 'hosts');
+  }}
+  {onLog}
+/>
 
 <SshV18Modals
   hosts={res.hosts}

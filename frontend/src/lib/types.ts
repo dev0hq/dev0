@@ -594,6 +594,15 @@ export interface SavedTunnel {
   createdAt?: string;
 }
 
+export interface SSHConfigHost {
+  alias: string;
+  hostName: string;
+  user?: string;
+  port: number;
+  identityFile?: string;
+  proxyJump?: string;
+}
+
 export interface SFTPEntry {
   name: string;
   path: string;
@@ -870,6 +879,27 @@ export interface PullRequestBatch {
 export interface DiffFile {
   path: string;
   patch: string;
+}
+
+export interface ReviewComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+  path?: string;
+  line?: number;
+  side?: 'RIGHT' | 'LEFT' | string;
+  kind: 'comment' | 'inline' | 'review' | string;
+  state?: string;
+}
+
+export interface PullRequestThread {
+  title: string;
+  description: string;
+  author: string;
+  state: string;
+  createdAt: string;
+  comments: ReviewComment[];
 }
 
 export interface ExecResult {

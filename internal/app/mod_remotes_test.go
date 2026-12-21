@@ -240,3 +240,127 @@ func TestRemotesCLIAndDisabledModule(t *testing.T) {
 		t.Fatalf("expected ErrModuleDisabled after Close, got %v", err)
 	}
 }
+
+type fakeRemoteTunnelCtrl struct {
+	active   map[string]ssh.TunnelStatus
+	failPort int
+	startLog []string
+	stopLog  []string
+}
+
+func newFakeRemoteTunnelCtrl() *fakeRemoteTunnelCtrl {
+	return &fakeRemoteTunnelCtrl{active: make(map[string]ssh.TunnelStatus)}
+}
+
+func (f *fakeRemoteTunnelCtrl) StartTunnel(id, hostID string, localPort int, remoteAddr string) (ssh.TunnelStatus, error) {
+	f.startLog = append(f.startLog, id)
+	if f.failPort > 0 && localPort == f.failPort {
+		return ssh.TunnelStatus{}, errors.New("bind failed")
+	}
+	st := ssh.TunnelStatus{
+		ID:         id,
+		HostID:     hostID,
+		Kind:       "local",
+		LocalAddr:  "127.0.0.1:" + strings.TrimPrefix(id, id[:strings.LastIndex(id, ":")+1]),
+		RemoteAddr: remoteAddr,
+		Active:     true,
+	}
+	f.active[id] = st
+	return st, nil
+}
+
+func (f *fakeRemoteTunnelCtrl) StopTunnel(id string) error {
+	f.stopLog = append(f.stopLog, id)
+	delete(f.active, id)
+	return nil
+}
+
+func (f *fakeRemoteTunnelCtrl) ListTunnels() []ssh.TunnelStatus {
+	out := make([]ssh.TunnelStatus, 0, len(f.active))
+	for _, st := range f.active {
+		out = append(out, st)
+	}
+	return out
+}
+
+func TestRemotesTunnelsLifecycleTrustAndRollback(t *testing.T) {
+	mod, _ := newTestRemotesModule(t, nil)
+	ctrl := newFakeRemoteTunnelCtrl()
+	mod.tunnelCtrl = ctrl
+
+	box := remote.Devbox{
+		ID:         "prod-box",
+		Name:       "Prod Box",
+		Host:       "prod.internal",
+		Port:       22,
+		User:       "deploy",
+		Env:        "production",
+		Supervisor: remote.SupervisorSystemd,
+		SSHHostID:  "ssh_prod",
+		Services:   []string{"api.service"},
+		Tunnels: []remote.TunnelSpec{
+			{Name: "pg", BindAddr: "127.0.0.1", LocalPort: 15432, RemoteHost: "127.0.0.1", RemotePort: 5432},
+			{Name: "redis", BindAddr: "127.0.0.1", LocalPort: 16379, RemoteHost: "127.0.0.1", RemotePort: 6379},
+		},
+	}
+	if _, err := mod.api.SaveRemote(box); err != nil {
+		t.Fatalf("SaveRemote: %v", err)
+	}
+
+	// ListRemotesWithTrust reports untrusted immediately before TrustRemote.
+	summary, err := mod.api.ListRemotesWithTrust()
+	if err != nil || len(summary) != 1 || summary[0].Trust.Trusted {
+		t.Fatalf("expected untrusted summary on load, got %+v err=%v", summary, err)
+	}
+
+	// Fail closed when untrusted.
+	if _, err := mod.api.StartRemoteTunnels(box.ID, true); err == nil {
+		t.Fatal("expected StartRemoteTunnels to reject untrusted devbox")
+	}
+	if len(ctrl.startLog) != 0 {
+		t.Fatalf("no tunnel should start when untrusted, got %v", ctrl.startLog)
+	}
+
+	if _, err := mod.api.TrustRemote(box.ID); err != nil {
+		t.Fatalf("TrustRemote: %v", err)
+	}
+
+	// ListRemotesWithTrust reports trusted immediately.
+	summary, err = mod.api.ListRemotesWithTrust()
+	if err != nil || len(summary) != 1 || !summary[0].Trust.Trusted || summary[0].Trust.CurrentSHA256 == "" {
+		t.Fatalf("expected trusted summary after TrustRemote, got %+v err=%v", summary, err)
+	}
+
+	// Fail closed on production without confirmProd.
+	if _, err := mod.api.StartRemoteTunnels(box.ID, false); err == nil {
+		t.Fatal("expected StartRemoteTunnels to block production without confirmProd")
+	}
+
+	// Partial failure rolls back already-started tunnels.
+	ctrl.failPort = 16379
+	if _, err := mod.api.StartRemoteTunnels(box.ID, true); err == nil {
+		t.Fatal("expected partial start failure to return error")
+	}
+	if len(ctrl.ListTunnels()) != 0 {
+		t.Fatalf("expected rollback to stop first tunnel on partial failure, active=%+v", ctrl.ListTunnels())
+	}
+	ctrl.failPort = 0
+
+	// CLI `remote tunnels up` with --confirm-prod starts both tunnels.
+	run := mod.CLICommands()[0].Run
+	if _, err := run([]string{"tunnels", "up", box.ID, "--confirm-prod"}); err != nil {
+		t.Fatalf("CLI remote tunnels up failed: %v", err)
+	}
+	summary, err = mod.api.ListRemotesWithTrust()
+	if err != nil || len(summary[0].ActiveTunnels) != 2 {
+		t.Fatalf("expected 2 active tunnels in ListRemotesWithTrust, got %+v err=%v", summary, err)
+	}
+
+	// CLI `remote tunnels down` stops both tunnels.
+	if _, err := run([]string{"tunnels", "down", box.ID}); err != nil {
+		t.Fatalf("CLI remote tunnels down failed: %v", err)
+	}
+	if len(ctrl.ListTunnels()) != 0 {
+		t.Fatalf("expected 0 active tunnels after down, got %+v", ctrl.ListTunnels())
+	}
+}

@@ -53,29 +53,38 @@ export function GetPullRequestDiff(accountID: string, repo: string, $number: num
 }
 
 /**
+ * GetPullRequestThread fetches the PR/MR description, conversation comments, and inline diff comments.
+ */
+export function GetPullRequestThread(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.PullRequestThread> {
+    return $Call.ByID(719880741, accountID, repo, $number).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
  * GetReviewCapabilities reports which interactive review actions are supported for accountID.
  */
 export function GetReviewCapabilities(accountID: string): $CancellablePromise<githost$0.ReviewCapabilities> {
     return $Call.ByID(2838243293, accountID).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
 export function ListGitAccounts(): $CancellablePromise<store$0.GitAccount[]> {
     return $Call.ByID(652740115).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
 export function ListPullRequests(scope: string): $CancellablePromise<githost$0.PullRequest[]> {
     return $Call.ByID(1998591980, scope).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
 export function ListPullRequestsDetailed(scope: string, page: number): $CancellablePromise<$models.PullRequestBatch> {
     return $Call.ByID(3553649572, scope, page).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType8($result);
     });
 }
 
@@ -88,6 +97,13 @@ export function MergePR(accountID: string, repo: string, $number: number, method
 }
 
 /**
+ * PostInlineReviewComment posts a line-anchored inline review comment on a PR/MR diff.
+ */
+export function PostInlineReviewComment(accountID: string, repo: string, $number: number, path: string, line: number, side: string, body: string): $CancellablePromise<void> {
+    return $Call.ByID(2283291059, accountID, repo, $number, path, line, side, body);
+}
+
+/**
  * PostPRComment posts a comment on a pull/merge request and evicts the account's ETag cache.
  */
 export function PostPRComment(accountID: string, repo: string, $number: number, body: string): $CancellablePromise<void> {
@@ -96,7 +112,7 @@ export function PostPRComment(accountID: string, repo: string, $number: number, 
 
 export function RegisteredGitProviders(): $CancellablePromise<string[]> {
     return $Call.ByID(4148255775).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -110,7 +126,7 @@ export function RequestChangesPR(accountID: string, repo: string, $number: numbe
 
 export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<store$0.GitAccount> {
     return $Call.ByID(2294797247, acct, pat).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -119,18 +135,19 @@ export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $Cancella
  */
 export function TestGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<$models.GitAccountTestResult> {
     return $Call.ByID(1053309846, acct, pat).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType10($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = githost$0.DiffFile.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = githost$0.ReviewCapabilities.createFrom;
-const $$createType3 = store$0.GitAccount.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = githost$0.PullRequest.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $models.PullRequestBatch.createFrom;
-const $$createType8 = $Create.Array($Create.Any);
-const $$createType9 = $models.GitAccountTestResult.createFrom;
+const $$createType2 = githost$0.PullRequestThread.createFrom;
+const $$createType3 = githost$0.ReviewCapabilities.createFrom;
+const $$createType4 = store$0.GitAccount.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = githost$0.PullRequest.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = $models.PullRequestBatch.createFrom;
+const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = $models.GitAccountTestResult.createFrom;

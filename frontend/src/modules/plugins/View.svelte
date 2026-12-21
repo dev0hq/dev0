@@ -4,6 +4,7 @@
   import type { ShellContext } from '../../lib/moduleTypes';
   import PanelPreview from './PanelPreview.svelte';
   import PluginCard from './PluginCard.svelte';
+  import PluginDbQueryDrawer from './PluginDbQueryDrawer.svelte';
   import RegistryTab from './RegistryTab.svelte';
   import { pluginsApi, type PluginInfo, type PluginPack, type PluginPanelSchema, type RegistryEntry } from './api';
 
@@ -26,6 +27,7 @@
   let panelSchema = $state.raw<PluginPanelSchema | null>(null);
   let panelLoading = $state(false);
   let panelActionBusy = $state('');
+  let dbQueryPlugin = $state<PluginInfo | null>(null);
 
   const tabItems = $derived<UiTabItem[]>([
     { id: 'plugins', label: 'Plugins', icon: 'code', count: plugins.length },
@@ -37,6 +39,9 @@
     if (panelPlugin?.manifest.id === id) {
       panelPlugin = null;
       panelSchema = null;
+    }
+    if (dbQueryPlugin?.manifest.id === id) {
+      dbQueryPlugin = null;
     }
   }
 
@@ -163,7 +168,7 @@
 <div class="workbench">
   <UiToolbar title="Plugins">
     {#snippet meta()}
-      <span class="muted">plugins.d and packs.d</span>
+      <span class="muted">{plugins.length} plugins, {packs.length} packs</span>
     {/snippet}
     {#snippet actions()}
       <UiButton size="sm" icon="refresh" {loading} onclick={() => void refresh()}>Refresh</UiButton>
@@ -190,6 +195,14 @@
 
   <div class="pl-body">
     {#if activeTab === 'plugins'}
+      {#if dbQueryPlugin}
+        <PluginDbQueryDrawer
+          plugin={dbQueryPlugin}
+          onClose={() => (dbQueryPlugin = null)}
+          onLog={(source, level, message) => ctx.pushLog(source, level, message)}
+        />
+      {/if}
+
       {#if panelPlugin && panelSchema}
         <PanelPreview
           pluginName={panelPlugin.manifest.name}
@@ -244,6 +257,7 @@
               );
             }}
             onOpenPanel={() => void openPanel(p)}
+            onOpenDbQuery={() => (dbQueryPlugin = p)}
           />
         {/each}
       {/if}

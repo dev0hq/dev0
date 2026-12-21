@@ -122,6 +122,54 @@ export class PullRequest {
 }
 
 /**
+ * PullRequestThread holds a PR/MR description and its chronological conversation & inline comments.
+ */
+export class PullRequestThread {
+    "title": string;
+    "description": string;
+    "author": string;
+    "state": string;
+    "createdAt": string;
+    "comments": ReviewComment[];
+
+    /** Creates a new PullRequestThread instance. */
+    constructor($$source: Partial<PullRequestThread> = {}) {
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("description" in $$source)) {
+            this["description"] = "";
+        }
+        if (!("author" in $$source)) {
+            this["author"] = "";
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("comments" in $$source)) {
+            this["comments"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PullRequestThread instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PullRequestThread {
+        const $$createField5_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("comments" in $$parsedSource) {
+            $$parsedSource["comments"] = $$createField5_0($$parsedSource["comments"]);
+        }
+        return new PullRequestThread($$parsedSource as Partial<PullRequestThread>);
+    }
+}
+
+/**
  * ReviewCapabilities describes interactive review actions supported by a Git account's provider.
  */
 export class ReviewCapabilities {
@@ -161,3 +209,59 @@ export class ReviewCapabilities {
         return new ReviewCapabilities($$parsedSource as Partial<ReviewCapabilities>);
     }
 }
+
+/**
+ * ReviewComment represents a single conversation, review summary, or inline diff comment.
+ */
+export class ReviewComment {
+    "id": string;
+    "author": string;
+    "body": string;
+    "createdAt": string;
+    "path"?: string;
+    "line"?: number;
+
+    /**
+     * RIGHT | LEFT | ""
+     */
+    "side"?: string;
+
+    /**
+     * comment | inline | review
+     */
+    "kind": string;
+    "state"?: string;
+
+    /** Creates a new ReviewComment instance. */
+    constructor($$source: Partial<ReviewComment> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("author" in $$source)) {
+            this["author"] = "";
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ReviewComment instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ReviewComment {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ReviewComment($$parsedSource as Partial<ReviewComment>);
+    }
+}
+
+// Private type creation functions
+const $$createType0 = ReviewComment.createFrom;
+const $$createType1 = $Create.Array($$createType0);

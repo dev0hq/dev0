@@ -29,6 +29,8 @@
     validateDaemonIdleTimeout,
     validateDnsPort,
     validateFontSize,
+    validateProxyPort,
+    validateRemotesTimeout,
     validateRetention,
     validateTld,
     type SettingsTab,
@@ -106,6 +108,11 @@
   let fontSizeDraft = $state(untrack(() => String(cfg.fontSize ?? 14)));
   let retentionDraft = $state(untrack(() => String(cfg.backupRetention ?? 10)));
   let dnsPortDraft = $state(untrack(() => String(cfg.dnsPort ?? 5353)));
+  let proxyHttpPortDraft = $state(untrack(() => String(cfg.proxy?.httpPort ?? DEFAULT_PROXY_CONFIG.httpPort)));
+  let proxyHttpsPortDraft = $state(untrack(() => String(cfg.proxy?.httpsPort ?? DEFAULT_PROXY_CONFIG.httpsPort)));
+  let remotesTimeoutDraft = $state(
+    untrack(() => String(cfg.remotes?.defaultTimeoutSec ?? DEFAULT_REMOTES_CONFIG.defaultTimeoutSec)),
+  );
   let daemonIdleDraft = $state(untrack(() => String(cfg.daemon?.idleTimeoutSec ?? 300)));
   let profileExport = $state('');
   let exportPanelRef = $state<{ scrollIntoView: () => void } | undefined>(undefined);
@@ -124,15 +131,30 @@
   const tldError = $derived(validateTld(draft.tld ?? ''));
   const bindError = $derived(validateBindAddress(draft.bindAddress ?? ''));
   const dnsPortError = $derived(validateDnsPort(dnsPortDraft));
+  const proxyHttpPortError = $derived(validateProxyPort(proxyHttpPortDraft, 'Proxy HTTP port'));
+  const proxyHttpsPortError = $derived(validateProxyPort(proxyHttpsPortDraft, 'Proxy HTTPS port'));
+  const remotesTimeoutError = $derived(validateRemotesTimeout(remotesTimeoutDraft));
   const daemonIdleError = $derived(validateDaemonIdleTimeout(daemonIdleDraft));
   const hardValidationError = $derived(
-    accentError || fontSizeError || tldError || bindError || retentionError || dnsPortError || daemonIdleError,
+    accentError ||
+      fontSizeError ||
+      tldError ||
+      bindError ||
+      retentionError ||
+      dnsPortError ||
+      proxyHttpPortError ||
+      proxyHttpsPortError ||
+      remotesTimeoutError ||
+      daemonIdleError,
   );
 
   function syncDraftNumbers(c: Config) {
     fontSizeDraft = String(c.fontSize ?? 14);
     retentionDraft = String(c.backupRetention ?? 10);
     dnsPortDraft = String(c.dnsPort ?? 5353);
+    proxyHttpPortDraft = String(c.proxy?.httpPort ?? DEFAULT_PROXY_CONFIG.httpPort);
+    proxyHttpsPortDraft = String(c.proxy?.httpsPort ?? DEFAULT_PROXY_CONFIG.httpsPort);
+    remotesTimeoutDraft = String(c.remotes?.defaultTimeoutSec ?? DEFAULT_REMOTES_CONFIG.defaultTimeoutSec);
     daemonIdleDraft = String(c.daemon?.idleTimeoutSec ?? 300);
   }
 
@@ -408,6 +430,10 @@
             {bindError}
             {dnsPortDraft}
             {dnsPortError}
+            {proxyHttpPortDraft}
+            {proxyHttpPortError}
+            {proxyHttpsPortDraft}
+            {proxyHttpsPortError}
             onDraftChange={(next) => (draft = next)}
             onDnsPortInput={(val) => {
               dnsPortDraft = val;
@@ -415,6 +441,22 @@
                 val,
                 (n) => (draft.dnsPort = n),
                 (n) => n === 53 || (n >= 1024 && n <= 65535),
+              );
+            }}
+            onProxyHttpPortInput={(val) => {
+              proxyHttpPortDraft = val;
+              parseBoundedInt(
+                val,
+                (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpPort: n }),
+                (n) => n >= 1 && n <= 65535,
+              );
+            }}
+            onProxyHttpsPortInput={(val) => {
+              proxyHttpsPortDraft = val;
+              parseBoundedInt(
+                val,
+                (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpsPort: n }),
+                (n) => n >= 1 && n <= 65535,
               );
             }}
             onMergeServerFields={mergeServerFields}
@@ -427,6 +469,8 @@
             {draft}
             {retentionDraft}
             {retentionError}
+            {remotesTimeoutDraft}
+            {remotesTimeoutError}
             onDraftChange={(next) => (draft = next)}
             onRetentionDraftChange={(val) => {
               retentionDraft = val;
@@ -434,6 +478,14 @@
                 val,
                 (n) => (draft.backupRetention = n),
                 (n) => n >= 1 && n <= 100,
+              );
+            }}
+            onRemotesTimeoutInput={(val) => {
+              remotesTimeoutDraft = val;
+              parseBoundedInt(
+                val,
+                (n) => (draft.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(draft.remotes ?? {}), defaultTimeoutSec: n }),
+                (n) => n >= 5 && n <= 600,
               );
             }}
             onReplaceConfig={async (next) => {

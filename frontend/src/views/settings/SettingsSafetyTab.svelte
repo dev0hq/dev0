@@ -195,8 +195,8 @@
       <span class="check-row-meta">
         <span class="check-row-title">Enable opt-in local read-first MCP bridge</span>
         <span class="check-row-desc">
-          Allows <code>dev0.exe --mcp</code> over stdio. Disabled by default; exposes strictly read-only, Safe-Mode-enforced
-          tools with zero telemetry.
+          Allows <code>dev0 --mcp</code> over stdio. Disabled by default; exposes strictly read-only, Safe-Mode-enforced tools
+          with zero telemetry.
         </span>
       </span>
       <input

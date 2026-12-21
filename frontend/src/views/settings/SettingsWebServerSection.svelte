@@ -7,7 +7,13 @@
     draft: Config;
     dnsPortDraft: string;
     dnsPortError: string;
+    proxyHttpPortDraft?: string;
+    proxyHttpPortError?: string;
+    proxyHttpsPortDraft?: string;
+    proxyHttpsPortError?: string;
     onWebServerChange: (val: string) => void;
+    onProxyHttpPortInput?: (val: string) => void;
+    onProxyHttpsPortInput?: (val: string) => void;
     onTrafficCaptureChange: (enabled: boolean) => void;
     onDnsPortInput: (val: string) => void;
     onDnsEnabledChange: (enabled: boolean) => void;
@@ -17,7 +23,13 @@
     draft,
     dnsPortDraft,
     dnsPortError,
+    proxyHttpPortDraft = String(draft.proxy?.httpPort ?? 80),
+    proxyHttpPortError = '',
+    proxyHttpsPortDraft = String(draft.proxy?.httpsPort ?? 443),
+    proxyHttpsPortError = '',
     onWebServerChange,
+    onProxyHttpPortInput = () => {},
+    onProxyHttpsPortInput = () => {},
     onTrafficCaptureChange,
     onDnsPortInput,
     onDnsEnabledChange,
@@ -62,6 +74,40 @@
           aria-invalid={Boolean(dnsPortError)}
           value={dnsPortDraft}
           oninput={(e) => onDnsPortInput((e.currentTarget as HTMLInputElement).value)}
+        />
+      </UiFormField>
+    </div>
+    <div class="form-grid-2">
+      <UiFormField
+        label="Proxy HTTP port"
+        forId="settings-proxy-http-port"
+        hint="Default 80 (or 8080 when running without privileged port binding)."
+        error={proxyHttpPortError || undefined}
+      >
+        <input
+          id="settings-proxy-http-port"
+          class="ui-input mono"
+          type="text"
+          inputmode="numeric"
+          aria-invalid={Boolean(proxyHttpPortError)}
+          value={proxyHttpPortDraft}
+          oninput={(e) => onProxyHttpPortInput((e.currentTarget as HTMLInputElement).value)}
+        />
+      </UiFormField>
+      <UiFormField
+        label="Proxy HTTPS port"
+        forId="settings-proxy-https-port"
+        hint="Default 443 (or 8443 for non-privileged TLS listeners)."
+        error={proxyHttpsPortError || undefined}
+      >
+        <input
+          id="settings-proxy-https-port"
+          class="ui-input mono"
+          type="text"
+          inputmode="numeric"
+          aria-invalid={Boolean(proxyHttpsPortError)}
+          value={proxyHttpsPortDraft}
+          oninput={(e) => onProxyHttpsPortInput((e.currentTarget as HTMLInputElement).value)}
         />
       </UiFormField>
     </div>

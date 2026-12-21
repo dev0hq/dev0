@@ -24,6 +24,9 @@ const (
 var (
 	_ ReviewWriter = (*githubProvider)(nil)
 	_ ReviewWriter = (*gitlabProvider)(nil)
+	_ ReviewWriter = (*bitbucketProvider)(nil)
+	_ ReviewWriter = (*giteaProvider)(nil)
+	_ ReviewWriter = (*azureDevOpsProvider)(nil)
 )
 
 // GetReviewCapabilities reports which interactive review actions a Git account's provider supports.
@@ -193,6 +196,21 @@ func requiredScopeFor(provider, action string) string {
 			return "read_api (or api)"
 		}
 		return "api"
+	case "bitbucket":
+		if action == "ci_logs" {
+			return "Pipelines: Read"
+		}
+		return "Pull requests: Write"
+	case "gitea", "forgejo":
+		if action == "ci_logs" {
+			return "read:repository"
+		}
+		return "write:repository"
+	case "azuredevops":
+		if action == "ci_logs" {
+			return "Build (Read)"
+		}
+		return "Code (Read & Write)"
 	default:
 		return ""
 	}

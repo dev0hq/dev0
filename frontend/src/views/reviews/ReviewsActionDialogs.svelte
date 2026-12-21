@@ -72,7 +72,7 @@
 <ConfirmModal
   open={removeTarget !== null}
   title={`Remove "${removeTarget?.label ?? ''}"?`}
-  message="This removes the account reference and deletes its stored PAT from Windows Credential Manager."
+  message="This removes the account reference and deletes its stored access token from OS keyring."
   confirmLabel="Remove account"
   danger={true}
   onCancel={onCancelRemove}
@@ -181,8 +181,9 @@
   onClose={onCloseMerge}
 >
   {#snippet body()}
-    <UiFormField label="Merge strategy">
+    <UiFormField label="Merge strategy" forId="reviews-merge-strategy">
       <UiSelect
+        id="reviews-merge-strategy"
         fullWidth
         ariaLabel="Merge strategy"
         items={mergeMethodItems}

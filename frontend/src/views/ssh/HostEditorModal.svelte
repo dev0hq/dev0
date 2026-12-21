@@ -31,7 +31,7 @@
 
   const authItems: UiSelectItem[] = [
     { value: 'key', label: 'SSH private key' },
-    { value: 'agent', label: 'SSH Agent (OpenSSH / Pageant)' },
+    { value: 'agent', label: 'SSH Agent' },
     { value: 'password', label: 'Password' },
   ];
 
@@ -96,10 +96,10 @@
 
   const secretLabel = $derived(
     hostForm.authType === 'password'
-      ? 'SSH password (Windows Credential Manager)'
+      ? 'SSH password (OS Keyring)'
       : hostForm.authType === 'agent'
         ? 'SSH agent uses your loaded OS keys (no secret stored)'
-        : 'Key passphrase (optional, Windows Credential Manager)',
+        : 'Key passphrase (optional, OS Keyring)',
   );
 
   const secretPlaceholder = $derived(
@@ -203,8 +203,9 @@
             oninput={(e) => patch({ username: (e.currentTarget as HTMLInputElement).value })}
           />
         </UiFormField>
-        <UiFormField label="Environment">
+        <UiFormField label="Environment" forId="ssh-host-env">
           <UiSelect
+            id="ssh-host-env"
             fullWidth
             ariaLabel="Environment"
             items={envItems}
@@ -212,8 +213,9 @@
             onValueChange={(next) => patch({ env: next as SSHHost['env'] })}
           />
         </UiFormField>
-        <UiFormField label="Auth method">
+        <UiFormField label="Auth method" forId="ssh-host-auth">
           <UiSelect
+            id="ssh-host-auth"
             fullWidth
             ariaLabel="Auth method"
             items={authItems}
@@ -221,8 +223,9 @@
             onValueChange={(next) => patch({ authType: next as SSHHost['authType'] })}
           />
         </UiFormField>
-        <UiFormField label="Jump / Bastion host">
+        <UiFormField label="Jump / Bastion host" forId="ssh-host-jump">
           <UiSelect
+            id="ssh-host-jump"
             fullWidth
             ariaLabel="Jump or bastion host"
             items={jumpHostItems}
@@ -237,7 +240,7 @@
                 id="ssh-host-key"
                 class="ui-input mono flex-1"
                 spellcheck="false"
-                placeholder="C:\Users\you\.ssh\id_ed25519"
+                placeholder="~/.ssh/id_ed25519"
                 value={hostForm.keyPath}
                 oninput={(e) => patch({ keyPath: (e.currentTarget as HTMLInputElement).value })}
               />

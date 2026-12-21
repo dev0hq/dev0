@@ -1,7 +1,7 @@
 import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { sshApi } from '../../modules/ssh/api';
-import type { Snippet, SSHHost, SSHTunnelStatus } from '../../lib/types';
+import type { SavedTunnel, Snippet, SSHHost, SSHTunnelStatus } from '../../lib/types';
 import { emptyHost, type ConfirmState } from './sshHelpers';
 
 export interface SshResourcesDeps {
@@ -21,6 +21,7 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
   let hosts = $state.raw<SSHHost[]>([]);
   let snippets = $state.raw<Snippet[]>([]);
   let tunnels = $state.raw<SSHTunnelStatus[]>([]);
+  let savedTunnels = $state.raw<SavedTunnel[]>([]);
   let loading = $state(true);
   let loadError = $state('');
   let targetApplied = false;
@@ -32,8 +33,12 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
   let hostForm = $state<SSHHost>(emptyHost());
   let hostSecret = $state('');
 
+  let tunKind = $state<'local' | 'remote' | 'socks'>('local');
   let tunLocal = $state(15432);
   let tunRemote = $state('127.0.0.1:5432');
+  let tunRemotePort = $state(8080);
+  let tunLocalAddr = $state('127.0.0.1:8000');
+  let tunLabel = $state('');
   let snipName = $state('');
   let snipCmd = $state('');
   let snipEnvGuard = $state('confirm-prod');
@@ -42,14 +47,16 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     if (showSpinner) loading = true;
     loadError = '';
     try {
-      const [hList, sList, tList] = await Promise.all([
+      const [hList, sList, tList, stList] = await Promise.all([
         cachedFetch('ssh:hosts', 45_000, () => sshApi.listSSHHosts(), force === true || force === 'hosts'),
         cachedFetch('ssh:snippets', 45_000, () => sshApi.listSnippets(), force === true || force === 'snippets'),
         cachedFetch('ssh:tunnels', 30_000, () => sshApi.listSSHTunnels(), force === true || force === 'tunnels'),
+        cachedFetch('ssh:savedTunnels', 45_000, () => sshApi.listSavedTunnels(), force === true || force === 'tunnels'),
       ]);
       hosts = hList;
       snippets = sList;
       tunnels = tList;
+      savedTunnels = stList;
       const initTarget = deps.getInitialTargetId();
       if (!targetApplied && initTarget && initTarget !== 'default') {
         targetApplied = true;
@@ -203,7 +210,18 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     const activeHost = deps.getActiveHost();
     if (!activeHost) return;
     try {
-      await sshApi.startSSHTunnel(`${activeHost.id}-${tunLocal}`, activeHost.id, Number(tunLocal), tunRemote.trim());
+      if (tunKind === 'remote') {
+        await sshApi.startRemoteSSHTunnel(
+          `${activeHost.id}-r-${tunRemotePort}`,
+          activeHost.id,
+          Number(tunRemotePort),
+          tunLocalAddr.trim(),
+        );
+      } else if (tunKind === 'socks') {
+        await sshApi.startSOCKSTunnel(`${activeHost.id}-d-${tunLocal}`, activeHost.id, Number(tunLocal));
+      } else {
+        await sshApi.startSSHTunnel(`${activeHost.id}-${tunLocal}`, activeHost.id, Number(tunLocal), tunRemote.trim());
+      }
       invalidateCache('ssh:tunnels');
       await refresh(false, 'tunnels');
     } catch (err) {
@@ -211,6 +229,69 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
       deps.onHostKeyChanged(msg);
       deps.onLog('ssh', 'err', msg);
     }
+  }
+
+  async function saveTunnelProfile() {
+    const activeHost = deps.getActiveHost();
+    if (!activeHost) return;
+    const defaultLabel =
+      tunKind === 'remote'
+        ? `${activeHost.label} -R ${tunRemotePort}`
+        : tunKind === 'socks'
+          ? `${activeHost.label} -D ${tunLocal}`
+          : `${activeHost.label} -L ${tunLocal}`;
+    try {
+      await sshApi.saveTunnelProfile({
+        id: '',
+        label: tunLabel.trim() || defaultLabel,
+        hostId: activeHost.id,
+        kind: tunKind,
+        localPort: tunKind === 'remote' ? 0 : Number(tunLocal),
+        remotePort: tunKind === 'remote' ? Number(tunRemotePort) : 0,
+        remoteAddr: tunKind === 'local' ? tunRemote.trim() : '',
+        localAddr: tunKind === 'remote' ? tunLocalAddr.trim() : '',
+      });
+      tunLabel = '';
+      invalidateCache('ssh:savedTunnels');
+      await refresh(false, 'tunnels');
+      deps.onLog('ssh', 'ok', `Saved tunnel profile "${defaultLabel}"`);
+    } catch (err) {
+      deps.onLog('ssh', 'err', String(err));
+    }
+  }
+
+  async function startSavedTunnel(profile: SavedTunnel) {
+    try {
+      const id = `saved-${profile.id}`;
+      if (profile.kind === 'remote') {
+        await sshApi.startRemoteSSHTunnel(id, profile.hostId, profile.remotePort, profile.localAddr);
+      } else if (profile.kind === 'socks') {
+        await sshApi.startSOCKSTunnel(id, profile.hostId, profile.localPort);
+      } else {
+        await sshApi.startSSHTunnel(id, profile.hostId, profile.localPort, profile.remoteAddr);
+      }
+      invalidateCache('ssh:tunnels');
+      await refresh(false, 'tunnels');
+    } catch (err) {
+      const msg = String(err);
+      deps.onHostKeyChanged(msg);
+      deps.onLog('ssh', 'err', msg);
+    }
+  }
+
+  async function deleteSavedTunnel(id: string) {
+    try {
+      await sshApi.deleteTunnelProfile(id);
+      invalidateCache('ssh:savedTunnels');
+      await refresh(false, 'tunnels');
+    } catch (err) {
+      deps.onLog('ssh', 'err', String(err));
+    }
+  }
+
+  function setTunnelsFromEvent(next: SSHTunnelStatus[]) {
+    tunnels = next;
+    invalidateCache('ssh:tunnels');
   }
 
   async function stopTunnel(id: string) {
@@ -232,6 +313,9 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     },
     get tunnels() {
       return tunnels;
+    },
+    get savedTunnels() {
+      return savedTunnels;
     },
     get loading() {
       return loading;
@@ -266,6 +350,12 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     set hostSecret(v: string) {
       hostSecret = v;
     },
+    get tunKind() {
+      return tunKind;
+    },
+    set tunKind(v: 'local' | 'remote' | 'socks') {
+      tunKind = v;
+    },
     get tunLocal() {
       return tunLocal;
     },
@@ -277,6 +367,24 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     },
     set tunRemote(v: string) {
       tunRemote = v;
+    },
+    get tunRemotePort() {
+      return tunRemotePort;
+    },
+    set tunRemotePort(v: number) {
+      tunRemotePort = v;
+    },
+    get tunLocalAddr() {
+      return tunLocalAddr;
+    },
+    set tunLocalAddr(v: string) {
+      tunLocalAddr = v;
+    },
+    get tunLabel() {
+      return tunLabel;
+    },
+    set tunLabel(v: string) {
+      tunLabel = v;
     },
     get snipName() {
       return snipName;
@@ -307,6 +415,10 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     saveSnippet,
     askDeleteSnippet,
     startTunnel,
+    saveTunnelProfile,
+    startSavedTunnel,
+    deleteSavedTunnel,
+    setTunnelsFromEvent,
     stopTunnel,
   };
 }

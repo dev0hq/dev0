@@ -73,6 +73,13 @@ func (m *SSHModule) Init(deps Deps) error {
 		}
 		return h, sec, nil
 	})
+	mgr.SetOnTunnelsChanged(func() {
+		list := mgr.ListTunnels()
+		Publish(deps.Bus, "ssh:tunnels-changed", list)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("ssh:tunnels-changed", list)
+		}
+	})
 	m.mu.Lock()
 	m.deps = deps
 	m.sshMgr = mgr
@@ -162,6 +169,37 @@ func (m *SSHModule) Dial(ctx context.Context, hostID, network, addr string) (net
 		return nil, err
 	}
 	return mgr.Dial(ctx, hostID, network, addr)
+}
+
+// StartTunnel exposes loopback port-forward creation to peer modules (e.g. RemotesModule).
+func (m *SSHModule) StartTunnel(id, hostID string, localPort int, remoteAddr string) (ssh.TunnelStatus, error) {
+	mgr, _, err := m.state()
+	if err != nil {
+		return ssh.TunnelStatus{}, err
+	}
+	st, err := mgr.StartTunnel(id, hostID, localPort, remoteAddr)
+	if err != nil {
+		return ssh.TunnelStatus{}, wrapTOFU(err)
+	}
+	return st, nil
+}
+
+// StopTunnel closes an active port-forward tunnel by ID for peer modules.
+func (m *SSHModule) StopTunnel(id string) error {
+	mgr, _, err := m.state()
+	if err != nil {
+		return err
+	}
+	return mgr.StopTunnel(id)
+}
+
+// ListTunnels returns active port-forward tunnels for peer modules.
+func (m *SSHModule) ListTunnels() []ssh.TunnelStatus {
+	mgr, _, err := m.state()
+	if err != nil {
+		return nil
+	}
+	return mgr.ListTunnels()
 }
 
 func (m *SSHModule) ExportProfileSections() (map[string]any, error) {
@@ -263,7 +301,7 @@ func (api *SSHAPI) SaveSSHHost(h store.SSHHost, secret string) (store.SSHHost, e
 			createdSecret = true
 		}
 		if err := deps.Secrets.Set(h.SecretRef, secret); err != nil {
-			return store.SSHHost{}, fmt.Errorf("store secret in Credential Manager: %w", err)
+			return store.SSHHost{}, fmt.Errorf("store secret in OS keyring: %w", err)
 		}
 	}
 	if err := deps.DB.SaveSSHHost(h); err != nil {
@@ -358,18 +396,24 @@ func (api *SSHAPI) ImportSSHConfig() ([]store.SSHHost, error) {
 		return nil, err
 	}
 	cfgPath := filepath.Join(home, ".ssh", "config")
-	cands, err := ssh.ParseSSHConfig(cfgPath)
+	entries, err := ssh.ParseSSHConfigFile(cfgPath)
 	if err != nil {
 		return nil, err
 	}
 	existing, _ := deps.DB.ListSSHHosts()
-	seen := make(map[string]bool, len(existing))
+	labelToID := make(map[string]string, len(existing)+len(entries))
 	for _, h := range existing {
-		seen[strings.ToLower(h.Label)] = true
+		labelToID[strings.ToLower(h.Label)] = h.ID
+	}
+	type pendingJump struct {
+		idx       int
+		proxyJump string
 	}
 	imported := make([]store.SSHHost, 0)
-	for _, h := range cands {
-		if seen[strings.ToLower(h.Label)] {
+	var jumps []pendingJump
+	for _, e := range entries {
+		h := ssh.ToStoreSSHHost(e)
+		if _, exists := labelToID[strings.ToLower(h.Label)]; exists {
 			continue
 		}
 		id, ierr := store.NewSecretRef("ssh")
@@ -380,8 +424,20 @@ func (api *SSHAPI) ImportSSHConfig() ([]store.SSHHost, error) {
 		if err := deps.DB.SaveSSHHost(h); err != nil {
 			continue
 		}
-		seen[strings.ToLower(h.Label)] = true
+		labelToID[strings.ToLower(h.Label)] = h.ID
+		if e.ProxyJump != "" {
+			jumps = append(jumps, pendingJump{idx: len(imported), proxyJump: e.ProxyJump})
+		}
 		imported = append(imported, h)
+	}
+	// Resolve ProxyJump aliases against existing and newly imported hosts.
+	for _, pj := range jumps {
+		jumpID := ssh.ResolveProxyJumpHostID(pj.proxyJump, labelToID)
+		if jumpID == "" || jumpID == imported[pj.idx].ID {
+			continue
+		}
+		imported[pj.idx].JumpHostID = jumpID
+		_ = deps.DB.SaveSSHHost(imported[pj.idx])
 	}
 	deps.Log("ssh", "ok", fmt.Sprintf("imported %d SSH hosts from ~/.ssh/config", len(imported)))
 	return imported, nil

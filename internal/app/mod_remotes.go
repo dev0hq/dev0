@@ -61,11 +61,12 @@ type RemoteCommandRunner func(hostID, command string) (ssh.CommandResult, error)
 // RemotesModule manages declarative remote SSH devboxes, fail-closed SHA-256 trust pinning,
 // safe systemd/supervisord control, bounded log tailing, and loopback tunnel validation.
 type RemotesModule struct {
-	mu     sync.RWMutex
-	active bool
-	deps   Deps
-	api    *RemotesAPI
-	runner RemoteCommandRunner
+	mu         sync.RWMutex
+	active     bool
+	deps       Deps
+	api        *RemotesAPI
+	runner     RemoteCommandRunner
+	tunnelCtrl RemoteTunnelController
 }
 
 var (
@@ -238,10 +239,27 @@ func (m *RemotesModule) CLICommands() []CLICommand {
 					return m.api.ControlRemoteService(args[1], args[2], args[3], confirmProd)
 				case "tunnels":
 					if len(args) < 2 {
-						return nil, errors.New("usage: dev0 --cli remote tunnels <id> [--confirm-prod]")
+						return nil, errors.New("usage: dev0 --cli remote tunnels <up|down> <id> [--confirm-prod]")
 					}
-					confirmProd := hasConfirmProdFlag(args[2:])
-					return m.api.ValidateRemoteTunnels(args[1], confirmProd)
+					switch strings.ToLower(strings.TrimSpace(args[1])) {
+					case "up":
+						if len(args) < 3 {
+							return nil, errors.New("usage: dev0 --cli remote tunnels up <id> [--confirm-prod]")
+						}
+						return m.api.StartRemoteTunnels(args[2], hasConfirmProdFlag(args[3:]))
+					case "down":
+						if len(args) < 3 {
+							return nil, errors.New("usage: dev0 --cli remote tunnels down <id>")
+						}
+						n, err := m.api.StopRemoteTunnels(args[2])
+						if err != nil {
+							return nil, err
+						}
+						return map[string]any{"stopped": n, "id": args[2]}, nil
+					default:
+						confirmProd := hasConfirmProdFlag(args[2:])
+						return m.api.ValidateRemoteTunnels(args[1], confirmProd)
+					}
 				default:
 					return nil, fmt.Errorf("unknown remote subcommand %q (use list, trust, revoke, status, service, or tunnels)", args[0])
 				}

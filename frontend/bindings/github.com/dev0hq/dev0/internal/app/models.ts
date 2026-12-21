@@ -31,6 +31,9 @@ import * as services$0 from "../services/models.js";
 import * as share$0 from "../share/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as ssh$0 from "../ssh/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as vhosts$0 from "../vhosts/models.js";
 
 /**
@@ -980,6 +983,51 @@ export class RemoteStatusReport {
 }
 
 /**
+ * RemoteWithTrust bundles a saved Devbox with its current locally verified SHA-256
+ * TrustStatus and active SSH tunnels so UI views render accurate state immediately on load.
+ */
+export class RemoteWithTrust {
+    "devbox": remote$0.Devbox;
+    "trust": remote$0.TrustStatus;
+    "activeTunnels": ssh$0.TunnelStatus[];
+
+    /** Creates a new RemoteWithTrust instance. */
+    constructor($$source: Partial<RemoteWithTrust> = {}) {
+        if (!("devbox" in $$source)) {
+            this["devbox"] = (new remote$0.Devbox());
+        }
+        if (!("trust" in $$source)) {
+            this["trust"] = (new remote$0.TrustStatus());
+        }
+        if (!("activeTunnels" in $$source)) {
+            this["activeTunnels"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteWithTrust instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteWithTrust {
+        const $$createField0_0 = $$createType26;
+        const $$createField1_0 = $$createType23;
+        const $$createField2_0 = $$createType28;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("devbox" in $$parsedSource) {
+            $$parsedSource["devbox"] = $$createField0_0($$parsedSource["devbox"]);
+        }
+        if ("trust" in $$parsedSource) {
+            $$parsedSource["trust"] = $$createField1_0($$parsedSource["trust"]);
+        }
+        if ("activeTunnels" in $$parsedSource) {
+            $$parsedSource["activeTunnels"] = $$createField2_0($$parsedSource["activeTunnels"]);
+        }
+        return new RemoteWithTrust($$parsedSource as Partial<RemoteWithTrust>);
+    }
+}
+
+/**
  * SavedQuery stores a named SQL snippet organized by optional folder and connection scope.
  */
 export class SavedQuery {
@@ -1184,7 +1232,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType27;
+        const $$createField2_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -1288,5 +1336,8 @@ const $$createType22 = $Create.Array($$createType21);
 const $$createType23 = remote$0.TrustStatus.createFrom;
 const $$createType24 = remote$0.RemoteService.createFrom;
 const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = httpclient$0.WebhookEvent.createFrom;
-const $$createType27 = $Create.Array($$createType26);
+const $$createType26 = remote$0.Devbox.createFrom;
+const $$createType27 = ssh$0.TunnelStatus.createFrom;
+const $$createType28 = $Create.Array($$createType27);
+const $$createType29 = httpclient$0.WebhookEvent.createFrom;
+const $$createType30 = $Create.Array($$createType29);

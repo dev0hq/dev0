@@ -3,21 +3,33 @@
   import Icon from '../../components/Icon.svelte';
   import { UiButton, UiStatusDot } from '../../components/ui';
   import { copyText } from '../../lib/ui';
-  import type { SSHHost, SSHTunnelStatus } from '../../lib/types';
+  import type { SavedTunnel, SSHHost, SSHTunnelStatus } from '../../lib/types';
   import { connTone } from './sshDrawerHelpers';
 
   interface Props {
     hosts: SSHHost[];
     activeHost: SSHHost | null;
     tunnels: SSHTunnelStatus[];
+    savedTunnels?: SavedTunnel[];
+    tunKind?: 'local' | 'remote' | 'socks';
     tunLocal: number;
     tunRemote: string;
+    tunRemotePort?: number;
+    tunLocalAddr?: string;
+    tunLabel?: string;
     connStateFor: (hostId: string) => string;
     envBadgeClass: (env: string) => string;
     envShort: (env: string) => string;
+    onTunKindChange?: (v: 'local' | 'remote' | 'socks') => void;
     onTunLocalChange: (v: number) => void;
     onTunRemoteChange: (v: string) => void;
+    onTunRemotePortChange?: (v: number) => void;
+    onTunLocalAddrChange?: (v: string) => void;
+    onTunLabelChange?: (v: string) => void;
     onStartTunnel: () => void;
+    onSaveTunnelProfile?: () => void;
+    onStartSavedTunnel?: (profile: SavedTunnel) => void;
+    onDeleteSavedTunnel?: (id: string) => void;
     onStopTunnel: (id: string) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
@@ -26,20 +38,35 @@
     hosts,
     activeHost,
     tunnels,
+    savedTunnels = [],
+    tunKind = 'local',
     tunLocal,
     tunRemote,
+    tunRemotePort = 8080,
+    tunLocalAddr = '127.0.0.1:8000',
+    tunLabel = '',
     connStateFor,
     envBadgeClass,
     envShort,
+    onTunKindChange = () => {},
     onTunLocalChange,
     onTunRemoteChange,
+    onTunRemotePortChange = () => {},
+    onTunLocalAddrChange = () => {},
+    onTunLabelChange = () => {},
     onStartTunnel,
+    onSaveTunnelProfile = () => {},
+    onStartSavedTunnel = () => {},
+    onDeleteSavedTunnel = () => {},
     onStopTunnel,
     onLog,
   }: Props = $props();
 
   let tunLocalDraft = $state(untrack(() => String(tunLocal)));
   let lastTunLocal = untrack(() => tunLocal);
+  let tunRemotePortDraft = $state(untrack(() => String(tunRemotePort)));
+  let lastTunRemotePort = untrack(() => tunRemotePort);
+
   $effect(() => {
     const incoming = tunLocal;
     untrack(() => {
@@ -50,17 +77,39 @@
     });
   });
 
-  const parsedTunPort = $derived.by(() => {
-    const clean = tunLocalDraft.trim();
+  $effect(() => {
+    const incoming = tunRemotePort;
+    untrack(() => {
+      if (incoming !== lastTunRemotePort) {
+        lastTunRemotePort = incoming;
+        tunRemotePortDraft = String(incoming);
+      }
+    });
+  });
+
+  function parsePort(raw: string): number | null {
+    const clean = raw.trim();
     if (!/^\d+$/.test(clean)) return null;
     const n = Number(clean);
     if (!Number.isInteger(n) || n < 1 || n > 65535) return null;
     return n;
-  });
+  }
+
+  const parsedLocalPort = $derived(parsePort(tunLocalDraft));
+  const parsedRemotePort = $derived(parsePort(tunRemotePortDraft));
 
   const tunnelValidationError = $derived.by(() => {
     if (!activeHost) return 'Select or connect a host first.';
-    if (parsedTunPort === null) return 'Local port must be 1–65535.';
+    if (tunKind === 'remote') {
+      if (parsedRemotePort === null) return 'Remote port must be 1–65535.';
+      if (!tunLocalAddr.trim()) return 'Enter a local host:port target.';
+      return '';
+    }
+    if (tunKind === 'socks') {
+      if (parsedLocalPort === null) return 'SOCKS5 port must be 1–65535.';
+      return '';
+    }
+    if (parsedLocalPort === null) return 'Local port must be 1–65535.';
     if (!tunRemote.trim()) return 'Enter a remote host:port target.';
     return '';
   });
@@ -69,21 +118,42 @@
     return hosts.find((h) => h.id === id) ?? null;
   }
 
-  function handleTunnelPortInput(val: string) {
+  function kindFlag(kind?: string): string {
+    if (kind === 'remote') return '-R';
+    if (kind === 'socks') return '-D';
+    return '-L';
+  }
+
+  function savedProfileSummary(p: SavedTunnel): string {
+    if (p.kind === 'remote') return `remote:${p.remotePort} → ${p.localAddr}`;
+    if (p.kind === 'socks') return `127.0.0.1:${p.localPort} (SOCKS5)`;
+    return `127.0.0.1:${p.localPort} → ${p.remoteAddr}`;
+  }
+
+  function isSavedActive(profileId: string): boolean {
+    return tunnels.some((t) => t.id === `saved-${profileId}` && t.active);
+  }
+
+  function handleLocalPortInput(val: string) {
     tunLocalDraft = val;
-    const clean = val.trim();
-    if (/^\d+$/.test(clean)) {
-      const n = Number(clean);
-      if (Number.isInteger(n) && n >= 1 && n <= 65535) {
-        onTunLocalChange(n);
-      }
-    }
+    const n = parsePort(val);
+    if (n !== null) onTunLocalChange(n);
+  }
+
+  function handleRemotePortInput(val: string) {
+    tunRemotePortDraft = val;
+    const n = parsePort(val);
+    if (n !== null) onTunRemotePortChange(n);
   }
 
   function handleTunnelSubmit(e: SubmitEvent) {
     e.preventDefault();
-    if (tunnelValidationError || parsedTunPort === null) return;
-    onTunLocalChange(parsedTunPort);
+    if (tunnelValidationError) return;
+    if (tunKind === 'remote' && parsedRemotePort !== null) {
+      onTunRemotePortChange(parsedRemotePort);
+    } else if (parsedLocalPort !== null) {
+      onTunLocalChange(parsedLocalPort);
+    }
     onStartTunnel();
   }
 
@@ -96,45 +166,167 @@
 <div class="wt-drawer-body">
   {#if activeHost}
     {@const activeConn = connStateFor(activeHost.id)}
-    <div class="host-ctx">
+    <div class="host-strip">
       <UiStatusDot tone={connTone(activeConn)} title={activeConn} />
       <strong class="truncate">{activeHost.label}</strong>
-      <span class="env-pill {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
+      <span class="badge {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
     </div>
   {:else}
     <div class="drawer-empty">Select or connect a host to start a port forward.</div>
   {/if}
 
+  <div class="kind-seg" role="group" aria-label="Tunnel forward mode">
+    <button type="button" class="kind-btn" class:active={tunKind === 'local'} onclick={() => onTunKindChange('local')}>
+      Local -L
+    </button>
+    <button
+      type="button"
+      class="kind-btn"
+      class:active={tunKind === 'remote'}
+      onclick={() => onTunKindChange('remote')}
+    >
+      Remote -R
+    </button>
+    <button type="button" class="kind-btn" class:active={tunKind === 'socks'} onclick={() => onTunKindChange('socks')}>
+      SOCKS5 -D
+    </button>
+  </div>
+
   <form class="drawer-form" onsubmit={handleTunnelSubmit}>
-    <div class="row-gap-sm">
+    {#if tunKind === 'local'}
+      <div class="row-gap-sm">
+        <input
+          class="ui-input mono drawer-in port-in"
+          type="text"
+          inputmode="numeric"
+          aria-label="Local forward port (1–65535)"
+          placeholder="15432"
+          value={tunLocalDraft}
+          aria-invalid={parsedLocalPort === null}
+          oninput={(e) => handleLocalPortInput((e.currentTarget as HTMLInputElement).value)}
+        />
+        <input
+          class="ui-input mono flex-1 drawer-in"
+          type="text"
+          spellcheck="false"
+          aria-label="Remote target address (host:port)"
+          placeholder="127.0.0.1:5432"
+          value={tunRemote}
+          oninput={(e) => onTunRemoteChange((e.currentTarget as HTMLInputElement).value)}
+        />
+      </div>
+    {:else if tunKind === 'remote'}
+      <div class="row-gap-sm">
+        <input
+          class="ui-input mono drawer-in port-in"
+          type="text"
+          inputmode="numeric"
+          aria-label="Remote listen port (1–65535)"
+          placeholder="8080"
+          value={tunRemotePortDraft}
+          aria-invalid={parsedRemotePort === null}
+          oninput={(e) => handleRemotePortInput((e.currentTarget as HTMLInputElement).value)}
+        />
+        <input
+          class="ui-input mono flex-1 drawer-in"
+          type="text"
+          spellcheck="false"
+          aria-label="Local target address (host:port)"
+          placeholder="127.0.0.1:8000"
+          value={tunLocalAddr}
+          oninput={(e) => onTunLocalAddrChange((e.currentTarget as HTMLInputElement).value)}
+        />
+      </div>
+    {:else}
       <input
-        class="ui-input mono drawer-in port-in"
+        class="ui-input mono drawer-in"
         type="text"
         inputmode="numeric"
-        aria-label="Local forward port (1–65535)"
-        placeholder="15432"
+        aria-label="Local SOCKS5 listen port (1–65535)"
+        placeholder="1080"
         value={tunLocalDraft}
-        aria-invalid={parsedTunPort === null}
-        oninput={(e) => handleTunnelPortInput((e.currentTarget as HTMLInputElement).value)}
+        aria-invalid={parsedLocalPort === null}
+        oninput={(e) => handleLocalPortInput((e.currentTarget as HTMLInputElement).value)}
       />
-      <input
-        class="ui-input mono flex-1 drawer-in"
-        type="text"
-        spellcheck="false"
-        aria-label="Remote target address (host:port)"
-        placeholder="127.0.0.1:5432"
-        value={tunRemote}
-        oninput={(e) => onTunRemoteChange((e.currentTarget as HTMLInputElement).value)}
-      />
-    </div>
+    {/if}
+
+    <input
+      class="ui-input drawer-in"
+      type="text"
+      aria-label="Profile label (optional)"
+      placeholder="Profile name (optional)"
+      value={tunLabel}
+      oninput={(e) => onTunLabelChange((e.currentTarget as HTMLInputElement).value)}
+    />
+
     {#if tunnelValidationError && activeHost}
       <div class="drawer-hint text-err">{tunnelValidationError}</div>
     {/if}
-    <UiButton size="sm" variant="primary" type="submit" disabled={Boolean(tunnelValidationError)}>
-      Start forward
-    </UiButton>
+    <div class="row-gap-sm">
+      <UiButton size="sm" variant="primary" type="submit" disabled={Boolean(tunnelValidationError)} className="flex-1">
+        Start {kindFlag(tunKind)}
+      </UiButton>
+      <UiButton size="sm" type="button" disabled={Boolean(tunnelValidationError)} onclick={onSaveTunnelProfile}>
+        Save
+      </UiButton>
+    </div>
   </form>
 
+  {#if savedTunnels.length > 0}
+    <div class="section-label">Saved profiles ({savedTunnels.length})</div>
+    <div class="saved-list">
+      {#each savedTunnels as p (p.id)}
+        {@const ph = hostForId(p.hostId)}
+        {@const running = isSavedActive(p.id)}
+        <div class="list-row drawer-item">
+          <div class="list-row-main">
+            <div class="tun-head">
+              <span class="badge mono">{kindFlag(p.kind)}</span>
+              <strong class="truncate">{p.label}</strong>
+            </div>
+            <div class="mono item-sub truncate muted">
+              <span>{ph ? ph.label : p.hostId}</span>
+              <span>{savedProfileSummary(p)}</span>
+            </div>
+          </div>
+          <div class="row-hover-actions">
+            {#if running}
+              <button
+                class="btn-icon sm danger"
+                type="button"
+                title="Stop saved tunnel"
+                aria-label="Stop {p.label}"
+                onclick={() => onStopTunnel(`saved-${p.id}`)}
+              >
+                <Icon name="stop" size={12} />
+              </button>
+            {:else}
+              <button
+                class="btn-icon sm"
+                type="button"
+                title="Start saved tunnel"
+                aria-label="Start {p.label}"
+                onclick={() => onStartSavedTunnel(p)}
+              >
+                <Icon name="play" size={12} />
+              </button>
+            {/if}
+            <button
+              class="btn-icon sm danger"
+              type="button"
+              title="Delete saved profile"
+              aria-label="Delete {p.label}"
+              onclick={() => onDeleteSavedTunnel(p.id)}
+            >
+              <Icon name="trash" size={12} />
+            </button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="section-label">Active tunnels ({tunnels.length})</div>
   <div class="sftp-list">
     {#if tunnels.length === 0}
       <div class="drawer-empty">No active port forwards.</div>
@@ -145,9 +337,10 @@
           <div class="list-row-main">
             <div class="tun-head">
               <UiStatusDot tone={t.active ? 'ok' : 'off'} title={t.active ? 'active' : 'inactive'} />
+              <span class="badge mono">{kindFlag(t.kind)}</span>
               <strong class="truncate">{th ? th.label : t.hostId}</strong>
               {#if th}
-                <span class="env-pill {envBadgeClass(th.env)}">{envShort(th.env)}</span>
+                <span class="badge {envBadgeClass(th.env)} env-end">{envShort(th.env)}</span>
               {/if}
             </div>
             <div class="mono item-sub truncate">{t.localAddr} → {t.remoteAddr}</div>
@@ -188,10 +381,46 @@
     min-height: 0;
     overflow-y: auto;
   }
+  .host-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8571rem;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .host-strip .badge {
+    margin-left: auto;
+  }
+  .kind-seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-deep);
+  }
+  .kind-btn {
+    height: 24px;
+    font-size: 0.7857rem;
+    font-family: var(--font-mono);
+    border-radius: var(--radius-xs);
+    color: var(--muted);
+    background: transparent;
+  }
+  .kind-btn:hover {
+    color: var(--text);
+  }
+  .kind-btn.active {
+    background: var(--surface-2);
+    color: var(--text);
+    font-weight: 600;
+  }
   .drawer-form {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
   .drawer-in {
     height: var(--input-h-sm);
@@ -200,54 +429,39 @@
     font-size: 0.8571rem;
   }
   .port-in {
-    width: 76px;
+    width: 74px;
     flex: none;
   }
-  .host-ctx {
+  .section-label {
+    font-size: 0.7857rem;
+    font-weight: 600;
+    color: var(--muted);
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+  .saved-list {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.8571rem;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface);
+    flex-direction: column;
+    max-height: 150px;
+    overflow-y: auto;
   }
   .tun-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     font-size: 0.8571rem;
     min-width: 0;
+  }
+  .env-end {
+    margin-left: auto;
   }
   .item-sub {
     font-size: 0.7857rem;
   }
-  .env-pill {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    padding: 0 4px;
-    border-radius: var(--radius-xs);
-    text-transform: uppercase;
-    margin-left: auto;
-    flex: none;
-  }
-  .env-pill.red {
-    background: var(--red-bg);
-    color: var(--red);
-  }
-  .env-pill.warn {
-    background: var(--accent-bg);
-    color: var(--accent);
-  }
-  .env-pill.ok {
-    background: var(--teal-bg);
-    color: var(--teal);
-  }
   .drawer-empty {
     font-size: 0.8571rem;
     color: var(--muted);
-    padding: 8px 4px;
+    padding: 6px 4px;
   }
   .drawer-hint {
     font-size: 0.7857rem;
@@ -261,6 +475,6 @@
     overflow-y: auto;
   }
   .drawer-item {
-    padding: 8px 6px;
+    padding: 7px 6px;
   }
 </style>

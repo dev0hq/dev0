@@ -3,7 +3,7 @@
   import SshSftpTab from './SshSftpTab.svelte';
   import SshSnippetsTab from './SshSnippetsTab.svelte';
   import SshTunnelsTab from './SshTunnelsTab.svelte';
-  import type { SFTPEntry, Snippet, SSHHost, SSHTunnelStatus } from '../../lib/types';
+  import type { SavedTunnel, SFTPEntry, Snippet, SSHHost, SSHTunnelStatus } from '../../lib/types';
 
   interface Props {
     drawerTab: 'sftp' | 'tunnels' | 'snippets';
@@ -19,8 +19,13 @@
     sftpMatchesActive: boolean;
     sftpTargetHost: SSHHost | null;
     tunnels: SSHTunnelStatus[];
+    savedTunnels?: SavedTunnel[];
+    tunKind?: 'local' | 'remote' | 'socks';
     tunLocal: number;
     tunRemote: string;
+    tunRemotePort?: number;
+    tunLocalAddr?: string;
+    tunLabel?: string;
     snippets: Snippet[];
     snipName: string;
     snipCmd: string;
@@ -35,9 +40,16 @@
     onSftpLoad: () => void;
     onSftpOpen: (entry: SFTPEntry) => void;
     onSftpSave: () => void;
+    onTunKindChange?: (v: 'local' | 'remote' | 'socks') => void;
     onTunLocalChange: (v: number) => void;
     onTunRemoteChange: (v: string) => void;
+    onTunRemotePortChange?: (v: number) => void;
+    onTunLocalAddrChange?: (v: string) => void;
+    onTunLabelChange?: (v: string) => void;
     onStartTunnel: () => void;
+    onSaveTunnelProfile?: () => void;
+    onStartSavedTunnel?: (profile: SavedTunnel) => void;
+    onDeleteSavedTunnel?: (id: string) => void;
     onStopTunnel: (id: string) => void;
     onSnipNameChange: (v: string) => void;
     onSnipCmdChange: (v: string) => void;
@@ -62,8 +74,13 @@
     sftpMatchesActive,
     sftpTargetHost,
     tunnels,
+    savedTunnels = [],
+    tunKind = 'local',
     tunLocal,
     tunRemote,
+    tunRemotePort = 8080,
+    tunLocalAddr = '127.0.0.1:8000',
+    tunLabel = '',
     snippets,
     snipName,
     snipCmd,
@@ -78,9 +95,16 @@
     onSftpLoad,
     onSftpOpen,
     onSftpSave,
+    onTunKindChange = () => {},
     onTunLocalChange,
     onTunRemoteChange,
+    onTunRemotePortChange = () => {},
+    onTunLocalAddrChange = () => {},
+    onTunLabelChange = () => {},
     onStartTunnel,
+    onSaveTunnelProfile = () => {},
+    onStartSavedTunnel = () => {},
+    onDeleteSavedTunnel = () => {},
     onStopTunnel,
     onSnipNameChange,
     onSnipCmdChange,
@@ -90,11 +114,12 @@
     onDeleteSnippet,
     onLog,
   }: Props = $props();
+  const drawerTitle = $derived(drawerTab === 'sftp' ? 'SFTP' : drawerTab === 'tunnels' ? 'Tunnels' : 'Snippets');
 </script>
 
 <aside class="wt-drawer" aria-label="SSH inspector drawer">
   <div class="wt-drawer-head">
-    <strong class="drawer-title">{drawerTab}</strong>
+    <strong class="drawer-title">{drawerTitle}</strong>
     <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close drawer" onclick={onClose} />
   </div>
 
@@ -122,14 +147,26 @@
       {hosts}
       {activeHost}
       {tunnels}
+      {savedTunnels}
+      {tunKind}
       {tunLocal}
       {tunRemote}
+      {tunRemotePort}
+      {tunLocalAddr}
+      {tunLabel}
       {connStateFor}
       {envBadgeClass}
       {envShort}
+      {onTunKindChange}
       {onTunLocalChange}
       {onTunRemoteChange}
+      {onTunRemotePortChange}
+      {onTunLocalAddrChange}
+      {onTunLabelChange}
       {onStartTunnel}
+      {onSaveTunnelProfile}
+      {onStartSavedTunnel}
+      {onDeleteSavedTunnel}
       {onStopTunnel}
       {onLog}
     />

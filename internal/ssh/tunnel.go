@@ -87,9 +87,23 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 	if prev != nil {
 		_ = prev.closeAll()
 	}
+	m.notifyTunnelsChanged()
 
 	go func() {
-		defer func() { _ = ln.Close() }()
+		defer func() {
+			_ = ln.Close()
+			m.mu.Lock()
+			removed := false
+			if m.tunnels[id] == at {
+				delete(m.tunnels, id)
+				removed = true
+			}
+			m.mu.Unlock()
+			if removed {
+				at.cancel()
+				m.notifyTunnelsChanged()
+			}
+		}()
 		for {
 			localConn, err := ln.Accept()
 			if err != nil {
@@ -168,9 +182,23 @@ func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr
 	if prev != nil {
 		_ = prev.closeAll()
 	}
+	m.notifyTunnelsChanged()
 
 	go func() {
-		defer func() { _ = ln.Close() }()
+		defer func() {
+			_ = ln.Close()
+			m.mu.Lock()
+			removed := false
+			if m.tunnels[id] == at {
+				delete(m.tunnels, id)
+				removed = true
+			}
+			m.mu.Unlock()
+			if removed {
+				at.cancel()
+				m.notifyTunnelsChanged()
+			}
+		}()
 		for {
 			remoteConn, err := ln.Accept()
 			if err != nil {
@@ -246,9 +274,23 @@ func (m *Manager) StartSOCKSTunnel(id, hostID string, localPort int) (TunnelStat
 	if prev != nil {
 		_ = prev.closeAll()
 	}
+	m.notifyTunnelsChanged()
 
 	go func() {
-		defer func() { _ = ln.Close() }()
+		defer func() {
+			_ = ln.Close()
+			m.mu.Lock()
+			removed := false
+			if m.tunnels[id] == at {
+				delete(m.tunnels, id)
+				removed = true
+			}
+			m.mu.Unlock()
+			if removed {
+				at.cancel()
+				m.notifyTunnelsChanged()
+			}
+		}()
 		for {
 			lc, err := ln.Accept()
 			if err != nil {
@@ -371,7 +413,9 @@ func (m *Manager) StopTunnel(id string) error {
 	if at == nil {
 		return nil
 	}
-	return at.closeAll()
+	err := at.closeAll()
+	m.notifyTunnelsChanged()
+	return err
 }
 
 // ListTunnels returns active port forwards.

@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { UiButton, UiCodeEditor } from '../../components/ui';
-  import type { DiffFile, PullRequest } from '../../lib/types';
+  import { UiButton, UiTabs, type UiTabItem } from '../../components/ui';
+  import type { DiffFile, PullRequest, PullRequestThread } from '../../lib/types';
   import type { ReviewCapabilities } from '../../modules/reviews/api';
+  import ReviewsConversationPanel from './ReviewsConversationPanel.svelte';
   import { PATCH_PREVIEW_LIMIT, type IndexedDiffItem } from './reviewsHelpers';
+  import ReviewsPatchLines from './ReviewsPatchLines.svelte';
 
   interface Props {
     selectedPR: PullRequest;
@@ -12,6 +14,10 @@
     expandedDiffs: Record<string, boolean>;
     fullPatchDiffs: Record<string, boolean>;
     loadingDiff: boolean;
+    thread?: PullRequestThread | null;
+    loadingThread?: boolean;
+    threadErr?: string;
+    inlineBusy?: boolean;
     capabilities: ReviewCapabilities | null;
     actionBusy: string;
     onSetAllDiffs: (expanded: boolean) => void;
@@ -21,6 +27,8 @@
     onOpenComment: () => void;
     onOpenMerge: () => void;
     onOpenCILogs: (pr: PullRequest) => void;
+    onRefreshThread?: () => void;
+    onPostInlineComment?: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => Promise<boolean>;
     onCopyText: (text: string, okMsg: string) => void;
   }
 
@@ -32,6 +40,10 @@
     expandedDiffs = $bindable(),
     fullPatchDiffs = $bindable(),
     loadingDiff,
+    thread = null,
+    loadingThread = false,
+    threadErr = '',
+    inlineBusy = false,
     capabilities,
     actionBusy,
     onSetAllDiffs,
@@ -41,21 +53,36 @@
     onOpenComment,
     onOpenMerge,
     onOpenCILogs,
+    onRefreshThread = () => {},
+    onPostInlineComment = async () => false,
     onCopyText,
   }: Props = $props();
+
+  let activeTab = $state<'conversation' | 'files'>('files');
+
+  const supportsThreads = $derived(selectedPR.provider === 'github' || selectedPR.provider === 'gitlab');
+  const inlineComments = $derived((thread?.comments ?? []).filter((c) => c.kind === 'inline'));
+  const paneTabs = $derived<UiTabItem[]>([
+    { id: 'conversation', label: `Conversation${thread ? ` (${thread.comments.length})` : ''}` },
+    { id: 'files', label: `Files (${diffs.length})` },
+  ]);
 </script>
 
 <section class="wb-pane flex-1" aria-label="Pull request diff">
   <div class="wb-pane-head diff-head">
     <div class="row-gap min-w-0">
-      <span>Diff</span>
+      <UiTabs
+        variant="underline"
+        size="sm"
+        ariaLabel="Pull request view mode"
+        items={paneTabs}
+        value={activeTab}
+        onValueChange={(next) => (activeTab = next as 'conversation' | 'files')}
+      />
       <span class="mono truncate diff-repo">{selectedPR.repo}#{selectedPR.number}</span>
-      <span class="diff-count">
-        {indexedFilteredDiffs.length}{indexedFilteredDiffs.length !== diffs.length ? ` / ${diffs.length}` : ''} files
-      </span>
     </div>
     <div class="row-gap-sm">
-      {#if diffs.length > 0}
+      {#if activeTab === 'files' && diffs.length > 0}
         <input
           class="ui-input diff-filter"
           type="text"
@@ -121,7 +148,17 @@
     {/if}
   </div>
   <div class="diff-list">
-    {#if loadingDiff}
+    {#if activeTab === 'conversation'}
+      <ReviewsConversationPanel
+        {selectedPR}
+        {thread}
+        loading={loadingThread}
+        error={threadErr}
+        canComment={capabilities === null || capabilities.canComment}
+        onRefresh={onRefreshThread}
+        {onOpenComment}
+      />
+    {:else if loadingDiff}
       <div class="skel-wrap">
         <div class="skel row-skel"></div>
         <div class="skel row-skel"></div>
@@ -175,13 +212,13 @@
             {:else}
               {@const displayedPatch = isTrunc ? patchText.slice(0, PATCH_PREVIEW_LIMIT) : patchText}
               <div class="patch-wrap">
-                <UiCodeEditor
-                  value={displayedPatch}
-                  lang="diff"
-                  readOnly
-                  lineNumbers={false}
-                  maxHeight="480px"
-                  ariaLabel={`Patch for ${df.path}`}
+                <ReviewsPatchLines
+                  path={df.path}
+                  patch={displayedPatch}
+                  {inlineComments}
+                  canInlineComment={supportsThreads && (capabilities === null || capabilities.canComment)}
+                  {inlineBusy}
+                  onSubmitInlineComment={onPostInlineComment}
                 />
                 {#if isTrunc}
                   <div class="diff-trunc-note mono">

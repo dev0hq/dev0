@@ -33,7 +33,7 @@ func (m *ReviewsModule) Manifest() ModuleManifest {
 	return ModuleManifest{
 		ID:             "reviews",
 		Label:          "Reviews",
-		Description:    "GitHub and GitLab PR/MR inbox, review actions, and CI logs via PAT in Credential Manager",
+		Description:    "GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps PR/MR inbox, threads, review actions, and CI logs",
 		Icon:           "reviews",
 		Order:          80,
 		DefaultEnabled: true,
@@ -140,7 +140,7 @@ func (api *ReviewsAPI) SaveGitAccount(acct store.GitAccount, pat string) (store.
 			createdSecret = true
 		}
 		if err := deps.Secrets.Set(acct.SecretRef, strings.TrimSpace(pat)); err != nil {
-			return store.GitAccount{}, fmt.Errorf("save PAT in Credential Manager: %w", err)
+			return store.GitAccount{}, fmt.Errorf("save access token in OS keyring: %w", err)
 		}
 	}
 	acct.Enabled = true
@@ -151,7 +151,7 @@ func (api *ReviewsAPI) SaveGitAccount(acct store.GitAccount, pat string) (store.
 		return store.GitAccount{}, err
 	}
 	githost.EvictAccount(acct.ID)
-	deps.Log("reviews", "ok", fmt.Sprintf("saved %s account %s (PAT stored in Credential Manager)", acct.Provider, acct.Label))
+	deps.Log("reviews", "ok", fmt.Sprintf("saved %s account %s (access token stored in OS keyring)", acct.Provider, acct.Label))
 	return acct, nil
 }
 
@@ -205,7 +205,7 @@ func (api *ReviewsAPI) TestGitAccount(acct store.GitAccount, pat string) (GitAcc
 		}
 	}
 	if token == "" {
-		return GitAccountTestResult{OK: false, Error: "Personal access token is missing — enter a PAT to test."}, nil
+		return GitAccountTestResult{OK: false, Error: "Access token is missing — enter an access token to test."}, nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -274,7 +274,7 @@ func (api *ReviewsAPI) ListPullRequestsDetailed(scope string, page int) (PullReq
 			defer wg.Done()
 			tok, gerr := deps.Secrets.Get(a.SecretRef)
 			if gerr != nil || tok == "" {
-				results[idx].err = fmt.Sprintf("%s: PAT missing", a.Label)
+				results[idx].err = fmt.Sprintf("%s: access token missing", a.Label)
 				return
 			}
 			prs, lerr := githost.ListPullRequestsPage(ctx, a, tok, scope, page)
@@ -344,10 +344,10 @@ func (api *ReviewsAPI) resolveAccountAndToken(accountID, repo string, number int
 	}
 	tok, err := deps.Secrets.Get(acct.SecretRef)
 	if err != nil {
-		return Deps{}, store.GitAccount{}, "", fmt.Errorf("load PAT from Credential Manager: %w", err)
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("load access token from OS keyring: %w", err)
 	}
 	if strings.TrimSpace(tok) == "" {
-		return Deps{}, store.GitAccount{}, "", fmt.Errorf("PAT missing for git account %q", acct.Label)
+		return Deps{}, store.GitAccount{}, "", fmt.Errorf("access token missing for git account %q", acct.Label)
 	}
 	return deps, acct, tok, nil
 }
@@ -464,6 +464,35 @@ func (api *ReviewsAPI) GetPRChecksLogs(accountID, repo string, number int) (stri
 	}
 	deps.Log("reviews", "ok", fmt.Sprintf("loaded CI logs for %s#%d (%d bytes)", strings.TrimSpace(repo), number, len(logs)))
 	return logs, nil
+}
+
+// GetPullRequestThread fetches the PR/MR description, conversation comments, and inline diff comments.
+func (api *ReviewsAPI) GetPullRequestThread(accountID, repo string, number int) (githost.PullRequestThread, error) {
+	_, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return githost.PullRequestThread{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return githost.GetPullRequestThread(ctx, acct, tok, strings.TrimSpace(repo), number)
+}
+
+// PostInlineReviewComment posts a line-anchored inline review comment on a PR/MR diff.
+func (api *ReviewsAPI) PostInlineReviewComment(accountID, repo string, number int, path string, line int, side, body string) error {
+	if strings.TrimSpace(body) == "" {
+		return fmt.Errorf("comment body cannot be empty")
+	}
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := githost.PostInlineReviewComment(ctx, acct, tok, strings.TrimSpace(repo), number, path, line, side, body); err != nil {
+		return err
+	}
+	deps.Log("reviews", "ok", fmt.Sprintf("posted inline comment on %s#%d (%s:%d)", strings.TrimSpace(repo), number, strings.TrimSpace(path), line))
+	return nil
 }
 
 // CheckoutBranch fetches branch from origin and switches a local site directory onto it.

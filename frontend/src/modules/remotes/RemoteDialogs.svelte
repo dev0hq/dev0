@@ -8,7 +8,7 @@
     revokeTarget: Devbox | null;
     deleteTarget: Devbox | null;
     prodAction: { box: Devbox; service: string; action: 'start' | 'stop' | 'restart' } | null;
-    prodTunnelTarget: Devbox | null;
+    prodTunnelTarget: { box: Devbox; mode: 'validate' | 'start' } | null;
     onCancelTrust: () => void;
     onConfirmTrust: () => void;
     onCancelRevoke: () => void;
@@ -88,8 +88,8 @@
 <UiAlertDialog
   open={prodAction !== null}
   title="Confirm production service action"
-  description="This devbox is marked as production ({prodAction?.box.env ?? ''}). Executing {prodAction?.action ??
-    ''} on {prodAction?.service ?? ''} sends confirmProd=true."
+  description="This devbox is in a production environment ({prodAction?.box.env ?? ''}). Run {prodAction?.action ??
+    ''} on {prodAction?.service ?? ''}?"
   onClose={onCancelProdAction}
 >
   {#snippet actions()}
@@ -100,13 +100,18 @@
 
 <UiAlertDialog
   open={prodTunnelTarget !== null}
-  title="Validate production tunnels?"
-  description="This devbox is marked as production ({prodTunnelTarget?.env ?? ''}). Continue with confirmProd=true?"
+  title={prodTunnelTarget?.mode === 'start' ? 'Start production tunnels?' : 'Validate production tunnels?'}
+  description="Devbox {prodTunnelTarget?.box.name ?? ''} is marked as production ({prodTunnelTarget?.box.env ??
+    ''}). Confirm {prodTunnelTarget?.mode === 'start'
+    ? 'opening loopback port forwards to this production host'
+    : 'validating tunnels for this production host'}?"
   onClose={onCancelProdTunnel}
 >
   {#snippet actions()}
     <UiButton onclick={onCancelProdTunnel}>Cancel</UiButton>
-    <UiButton variant="danger" onclick={onConfirmProdTunnel}>Validate tunnels</UiButton>
+    <UiButton variant="danger" onclick={onConfirmProdTunnel}>
+      {prodTunnelTarget?.mode === 'start' ? 'Start tunnels' : 'Validate tunnels'}
+    </UiButton>
   {/snippet}
 </UiAlertDialog>
 

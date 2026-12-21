@@ -91,7 +91,7 @@
   function accountMenuItems(a: GitAccount): UiMenuItem[] {
     return [
       { id: 'test', label: 'Test connection', icon: 'refresh', onSelect: () => void testSavedAccount(a) },
-      { id: 'edit', label: 'Edit / rotate PAT', icon: 'edit', onSelect: () => startEditAccount(a) },
+      { id: 'edit', label: 'Edit / rotate access token', icon: 'edit', onSelect: () => startEditAccount(a) },
       { id: 'sep', kind: 'separator' },
       { id: 'remove', label: 'Remove account', icon: 'trash', danger: true, onSelect: () => onRequestRemove(a) },
     ];
@@ -127,7 +127,7 @@
     const cleanURL = baseUrl.trim();
     const token = pat.trim();
     if (!editingAcctId && !token) {
-      formErr = 'Enter a personal access token to test.';
+      formErr = 'Enter an access token to test.';
       return;
     }
     if (!isAllowedGitBaseURL(cleanURL)) {
@@ -160,7 +160,7 @@
       return;
     }
     if (!editingAcctId && !token) {
-      formErr = 'Enter a read-only personal access token.';
+      formErr = 'Enter a read-only access token.';
       return;
     }
     if (!isAllowedGitBaseURL(cleanURL)) {
@@ -177,8 +177,8 @@
         'reviews',
         'ok',
         editingAcctId
-          ? `updated ${provider} account "${cleanLabel}"${token ? ' (PAT rotated)' : ''}`
-          : `connected ${provider} PAT via Windows Credential Manager`,
+          ? `updated ${provider} account "${cleanLabel}"${token ? ' (access token rotated)' : ''}`
+          : `connected ${provider} access token via OS keyring`,
       );
       resetForm();
       formOpen = false;
@@ -198,7 +198,7 @@
     onClose();
   }}
   title="Accounts"
-  description="Personal access tokens stored strictly in Windows Credential Manager."
+  description="Access tokens stored strictly in OS keyring."
   width="560px"
 >
   <div class="stack">
@@ -272,14 +272,15 @@
         }}
       >
         <div class="row-between">
-          <span class="form-title">{editingAcctId ? 'Edit account / rotate PAT' : 'Connect PAT account'}</span>
+          <span class="form-title">{editingAcctId ? 'Edit account / rotate access token' : 'Connect Git account'}</span>
           {#if editingAcctId}
             <UiButton size="sm" variant="ghost" onclick={resetForm}>Cancel edit</UiButton>
           {/if}
         </div>
         <div class="form-grid-2">
-          <UiFormField label="Provider">
+          <UiFormField label="Provider" forId="reviews-acct-provider">
             <UiSelect
+              id="reviews-acct-provider"
               fullWidth
               ariaLabel="Git provider"
               items={providerSelectItems}
@@ -312,7 +313,7 @@
           />
         </UiFormField>
         <UiFormField
-          label="Personal access token"
+          label="Access token"
           forId="reviews-acct-pat"
           hint={scopeHintForProvider(provider)}
           error={formErr || undefined}
@@ -323,7 +324,9 @@
               class="ui-input mono flex-1"
               type={showPAT ? 'text' : 'password'}
               autocomplete="new-password"
-              placeholder={editingAcctId ? 'Leave blank to keep current PAT' : patPlaceholderForProvider(provider)}
+              placeholder={editingAcctId
+                ? 'Leave blank to keep current access token'
+                : patPlaceholderForProvider(provider)}
               bind:value={pat}
             />
             <UiButton size="sm" onclick={() => (showPAT = !showPAT)}>

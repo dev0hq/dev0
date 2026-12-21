@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiStatusDot } from '../../components/ui';
+  import type { SSHTunnelStatus } from '../../lib/types';
   import RemoteTunnelsPanel from './RemoteTunnelsPanel.svelte';
   import {
     isProdEnv,
@@ -19,6 +20,9 @@
     checkingStatus: boolean;
     busyService: string;
     validatingTunnels: boolean;
+    startingTunnels?: boolean;
+    stoppingTunnels?: boolean;
+    activeTunnels?: SSHTunnelStatus[];
     tunnelValidation: TunnelValidationResult | null;
     onTrust: () => void;
     onRevoke: () => void;
@@ -28,6 +32,8 @@
     onServiceAction: (service: string, action: 'start' | 'stop' | 'restart') => void;
     onViewLogs: (service: string) => void;
     onValidateTunnels: () => void;
+    onStartTunnels?: () => void;
+    onStopTunnels?: () => void;
   }
 
   let {
@@ -38,6 +44,9 @@
     checkingStatus,
     busyService,
     validatingTunnels,
+    startingTunnels = false,
+    stoppingTunnels = false,
+    activeTunnels = [],
     tunnelValidation,
     onTrust,
     onRevoke,
@@ -47,6 +56,8 @@
     onServiceAction,
     onViewLogs,
     onValidateTunnels,
+    onStartTunnels = () => {},
+    onStopTunnels = () => {},
   }: Props = $props();
 
   const prod = $derived(isProdEnv(devbox.env));
@@ -221,9 +232,15 @@
 
   <RemoteTunnelsPanel
     {devbox}
+    {trusted}
+    {activeTunnels}
     validation={tunnelValidation}
     validating={validatingTunnels}
+    starting={startingTunnels}
+    stopping={stoppingTunnels}
     onValidate={onValidateTunnels}
+    onStart={onStartTunnels}
+    onStop={onStopTunnels}
   />
 </div>
 

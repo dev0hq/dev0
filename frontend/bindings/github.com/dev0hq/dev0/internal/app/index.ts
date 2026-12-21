@@ -55,6 +55,7 @@ export {
     RemoteLogsResult,
     RemoteServiceActionResult,
     RemoteStatusReport,
+    RemoteWithTrust,
     SavedQuery,
     SavedTunnel,
     ShareTunnelRequest,

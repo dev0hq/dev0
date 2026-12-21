@@ -11,6 +11,7 @@
     onStart,
     onStop,
     onOpenPanel,
+    onOpenDbQuery,
   }: {
     plugin: PluginInfo;
     busy: boolean;
@@ -20,6 +21,7 @@
     onStart: () => void;
     onStop: () => void;
     onOpenPanel: () => void;
+    onOpenDbQuery?: () => void;
   } = $props();
 
   function shortHash(sha?: string): string {
@@ -47,6 +49,7 @@
 
   const canStart = $derived(p.approved && p.digestOk && !hasCapDrift && !hasShaDrift && !p.running);
   const hasPanelCap = $derived((p.manifest.capabilities ?? []).includes('ui:panel'));
+  const hasDbDriverCap = $derived((p.manifest.capabilities ?? []).includes('db:driver'));
 </script>
 
 <article class="pl-card">
@@ -80,6 +83,9 @@
       {/if}
       {#if p.running && hasPanelCap}
         <UiButton size="sm" icon="layers" loading={panelLoading} onclick={onOpenPanel}>Panel</UiButton>
+      {/if}
+      {#if p.running && hasDbDriverCap && onOpenDbQuery}
+        <UiButton size="sm" icon="database" onclick={onOpenDbQuery}>Query DB</UiButton>
       {/if}
       {#if p.running}
         <UiButton size="sm" icon="stop" disabled={busy} onclick={onStop}>Stop</UiButton>

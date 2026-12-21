@@ -144,8 +144,9 @@ func (api *ProfilesAPI) ApplyStackProfile(name string) (config.Config, error) {
 	if target.DefaultEditor != "" {
 		cfg.DefaultEditor = target.DefaultEditor
 	}
-	if ws := strings.ToLower(strings.TrimSpace(target.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" {
+	if ws := strings.ToLower(strings.TrimSpace(target.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
 		cfg.WebServer = ws
+		cfg.Proxy.Engine = ws
 	}
 	if len(target.ServicePorts) > 0 {
 		if cfg.ServicePorts == nil {

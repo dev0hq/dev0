@@ -1,18 +1,42 @@
 <script lang="ts">
-  import { UiButton } from '../../components/ui';
+  import { UiButton, UiStatusDot } from '../../components/ui';
+  import type { SSHTunnelStatus } from '../../lib/types';
   import { isLoopbackBind, isProdEnv, type Devbox, type TunnelValidationResult } from './api';
 
   interface Props {
     devbox: Devbox;
+    trusted?: boolean;
+    activeTunnels?: SSHTunnelStatus[];
     validation: TunnelValidationResult | null;
     validating: boolean;
+    starting?: boolean;
+    stopping?: boolean;
     onValidate: () => void;
+    onStart?: () => void;
+    onStop?: () => void;
   }
 
-  let { devbox, validation, validating, onValidate }: Props = $props();
+  let {
+    devbox,
+    trusted = false,
+    activeTunnels = [],
+    validation,
+    validating,
+    starting = false,
+    stopping = false,
+    onValidate,
+    onStart = () => {},
+    onStop = () => {},
+  }: Props = $props();
 
   const prod = $derived(isProdEnv(devbox.env));
   const tunnels = $derived(devbox.tunnels ?? []);
+  const activeIds = $derived(new Set(activeTunnels.filter((t) => t.active).map((t) => t.id)));
+  const runningCount = $derived(activeTunnels.filter((t) => t.active).length);
+
+  function isTunnelRunning(localPort: number): boolean {
+    return activeIds.has(`remote:${devbox.id}:${localPort}`);
+  }
 </script>
 
 <section class="rm-section">
@@ -30,9 +54,27 @@
         {/if}
       {/if}
     </div>
-    <UiButton size="sm" icon="shield" loading={validating} disabled={tunnels.length === 0} onclick={onValidate}>
-      {prod ? 'Validate (prod)…' : 'Validate tunnels'}
-    </UiButton>
+    <div class="row-gap-sm">
+      <UiButton size="sm" icon="shield" loading={validating} disabled={tunnels.length === 0} onclick={onValidate}>
+        {prod ? 'Validate (prod)…' : 'Validate'}
+      </UiButton>
+      {#if runningCount > 0}
+        <UiButton size="sm" variant="danger" icon="stop" loading={stopping} onclick={onStop}>
+          Stop all ({runningCount})
+        </UiButton>
+      {:else}
+        <UiButton
+          size="sm"
+          variant="primary"
+          icon="play"
+          loading={starting}
+          disabled={!trusted || tunnels.length === 0 || !devbox.sshHostId}
+          onclick={onStart}
+        >
+          {prod ? 'Start (prod)…' : 'Start all'}
+        </UiButton>
+      {/if}
+    </div>
   </div>
 
   {#if tunnels.length === 0}
@@ -44,6 +86,7 @@
       <table class="tunnel-table">
         <thead>
           <tr>
+            <th>Status</th>
             <th>Name</th>
             <th>Local bind (loopback)</th>
             <th>Remote target</th>
@@ -54,7 +97,14 @@
           {#each tunnels as t, idx (`${t.bindAddr}:${t.localPort}:${idx}`)}
             {@const loopOk = isLoopbackBind(t.bindAddr)}
             {@const portOk = t.localPort >= 1 && t.localPort <= 65535 && t.remotePort >= 1 && t.remotePort <= 65535}
+            {@const running = isTunnelRunning(t.localPort)}
             <tr>
+              <td>
+                <span class="row-gap-sm">
+                  <UiStatusDot tone={running ? 'ok' : 'off'} title={running ? 'active' : 'stopped'} />
+                  <span class="muted">{running ? 'Active' : 'Stopped'}</span>
+                </span>
+              </td>
               <td class="mono">{t.name || `tunnel-${idx + 1}`}</td>
               <td class="mono">{t.bindAddr || '127.0.0.1'}:{t.localPort}</td>
               <td class="mono">{t.remoteHost || '127.0.0.1'}:{t.remotePort}</td>

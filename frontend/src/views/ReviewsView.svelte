@@ -111,10 +111,16 @@
       bind:expandedDiffs={ctrl.expandedDiffs}
       bind:fullPatchDiffs={ctrl.fullPatchDiffs}
       loadingDiff={ctrl.loadingDiff}
+      thread={ctrl.thread}
+      loadingThread={ctrl.loadingThread}
+      threadErr={ctrl.threadErr}
+      inlineBusy={ctrl.inlineBusy}
       capabilities={ctrl.capabilities}
       actionBusy={ctrl.actionBusy}
       onSetAllDiffs={ctrl.setAllDiffs}
       onClose={ctrl.closeDiff}
+      onRefreshThread={() => ctrl.selectedPR && void ctrl.loadThread(ctrl.selectedPR)}
+      onPostInlineComment={ctrl.postInlineComment}
       onOpenApprove={() => {
         ctrl.approveBody = '';
         ctrl.approveDialogOpen = true;
@@ -194,7 +200,7 @@
         <span class="scope-banner-hint">{scopeHintForProvider(ctrl.scopeErr.provider)}</span>
       </div>
       <div class="row-gap-sm scope-banner-actions">
-        <UiButton size="sm" icon="key" onclick={ctrl.openAccountForScopeError}>Update PAT</UiButton>
+        <UiButton size="sm" icon="key" onclick={ctrl.openAccountForScopeError}>Update access token</UiButton>
         <UiButton size="sm" variant="ghost" onclick={() => (ctrl.scopeErr = null)}>Dismiss</UiButton>
       </div>
     </div>

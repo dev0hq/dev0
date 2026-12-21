@@ -4,5 +4,7 @@
 export {
     DiffFile,
     PullRequest,
-    ReviewCapabilities
+    PullRequestThread,
+    ReviewCapabilities,
+    ReviewComment
 } from "./models.js";

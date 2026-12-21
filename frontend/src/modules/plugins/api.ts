@@ -1,4 +1,3 @@
-import { Call as $Call } from '@wailsio/runtime';
 import * as wailsPlugins from '../../../bindings/github.com/dev0hq/dev0/internal/app/pluginsapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wplugins from '../../../bindings/github.com/dev0hq/dev0/internal/plugins/models';
@@ -66,8 +65,6 @@ export interface LoopbackHTTPResponse {
   truncated?: boolean;
 }
 
-const PLUGINS_SERVICE = 'github.com/dev0hq/dev0/internal/app.PluginsAPI';
-
 export const pluginsApi = {
   listPacks: () =>
     invoke<PluginPack[]>(
@@ -96,23 +93,28 @@ export const pluginsApi = {
     invoke<RegistryEntry[]>(
       'PluginsAPI',
       'ListPluginRegistry',
-      () => $Call.ByName(`${PLUGINS_SERVICE}.ListPluginRegistry`, indexURL),
+      () => wailsPlugins.ListPluginRegistry(indexURL) as unknown as Promise<RegistryEntry[]>,
       () => [],
     ),
   installFromRegistry: (entry: RegistryEntry) =>
-    invoke<RegistryInstallResult>('PluginsAPI', 'InstallFromRegistry', () =>
-      $Call.ByName(`${PLUGINS_SERVICE}.InstallFromRegistry`, entry),
+    invoke<RegistryInstallResult>(
+      'PluginsAPI',
+      'InstallFromRegistry',
+      () =>
+        wailsPlugins.InstallFromRegistry(
+          entry as unknown as wplugins.RegistryEntry,
+        ) as unknown as Promise<RegistryInstallResult>,
     ),
   renderPluginPanel: (pluginID: string) =>
-    invoke<PluginPanelSchema>('PluginsAPI', 'RenderPluginPanel', () =>
-      $Call.ByName(`${PLUGINS_SERVICE}.RenderPluginPanel`, pluginID),
+    invoke<PluginPanelSchema>(
+      'PluginsAPI',
+      'RenderPluginPanel',
+      () => wailsPlugins.RenderPluginPanel(pluginID) as unknown as Promise<PluginPanelSchema>,
     ),
   queryPluginDB: (pluginID: string, query: string) =>
-    invoke<unknown>('PluginsAPI', 'QueryPluginDB', () =>
-      $Call.ByName(`${PLUGINS_SERVICE}.QueryPluginDB`, pluginID, query),
-    ),
+    invoke<unknown>('PluginsAPI', 'QueryPluginDB', () => wailsPlugins.QueryPluginDB(pluginID, query)),
   proxyPluginLoopbackHTTP: (pluginID: string, method: string, rawURL: string, body: string) =>
     invoke<LoopbackHTTPResponse>('PluginsAPI', 'ProxyPluginLoopbackHTTP', () =>
-      $Call.ByName(`${PLUGINS_SERVICE}.ProxyPluginLoopbackHTTP`, pluginID, method, rawURL, body),
+      wailsPlugins.ProxyPluginLoopbackHTTP(pluginID, method, rawURL, body),
     ),
 };

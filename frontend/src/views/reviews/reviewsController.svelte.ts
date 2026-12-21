@@ -2,7 +2,7 @@ import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { copyText } from '../../lib/ui';
 import { reviewsApi, type ReviewCapabilities } from '../../modules/reviews/api';
-import type { DiffFile, GitAccount, PullRequest, Site } from '../../lib/types';
+import type { DiffFile, GitAccount, PullRequest, PullRequestThread, Site } from '../../lib/types';
 import {
   diffCounts,
   diffKey,
@@ -33,6 +33,7 @@ export class ReviewsController {
   private readonly opts: ReviewsControllerOptions;
   private prsSeq = 0;
   private diffSeq = 0;
+  private threadSeq = 0;
   private capSeq = 0;
   private ciLogsSeq = 0;
 
@@ -41,6 +42,10 @@ export class ReviewsController {
   prs = $state.raw<PullRequest[]>([]);
   prPage = $state(1);
   diffs = $state.raw<DiffFile[]>([]);
+  thread = $state.raw<PullRequestThread | null>(null);
+  loadingThread = $state(false);
+  threadErr = $state('');
+  inlineBusy = $state(false);
   scope = $state<ReviewScope>('all');
   selectedPR = $state.raw<PullRequest | null>(null);
   expandedDiffs = $state<Record<string, boolean>>({});
@@ -266,10 +271,49 @@ export class ReviewsController {
     }
   };
 
+  loadThread = async (pr: PullRequest) => {
+    const seq = ++this.threadSeq;
+    this.loadingThread = true;
+    this.threadErr = '';
+    try {
+      const next = await reviewsApi.getPullRequestThread(pr.accountId, pr.repo, pr.number);
+      if (seq === this.threadSeq) this.thread = next;
+    } catch (err) {
+      if (seq === this.threadSeq) {
+        this.thread = null;
+        this.threadErr = String(err);
+      }
+    } finally {
+      if (seq === this.threadSeq) this.loadingThread = false;
+    }
+  };
+
+  postInlineComment = async (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string): Promise<boolean> => {
+    const pr = this.selectedPR;
+    if (!pr || this.inlineBusy) return false;
+    this.inlineBusy = true;
+    this.errMsg = '';
+    this.scopeErr = null;
+    try {
+      await reviewsApi.postInlineReviewComment(pr.accountId, pr.repo, pr.number, path, line, side, body);
+      this.okMsg = `Posted inline comment on ${path}:${line}.`;
+      this.opts.onLog('reviews', 'ok', this.okMsg);
+      await this.loadThread(pr);
+      return true;
+    } catch (err) {
+      this.recordReviewError(pr, err);
+      return false;
+    } finally {
+      this.inlineBusy = false;
+    }
+  };
+
   viewDiff = async (pr: PullRequest) => {
     const seq = ++this.diffSeq;
     this.selectedPR = pr;
     this.diffs = [];
+    this.thread = null;
+    this.threadErr = '';
     this.diffFilter = '';
     this.expandedDiffs = {};
     this.fullPatchDiffs = {};
@@ -279,6 +323,7 @@ export class ReviewsController {
     this.okMsg = '';
     this.scopeErr = null;
     void this.loadCapabilities(pr.accountId);
+    void this.loadThread(pr);
     try {
       const next = await reviewsApi.getPullRequestDiff(pr.accountId, pr.repo, pr.number);
       if (seq === this.diffSeq) this.diffs = next;
@@ -291,9 +336,13 @@ export class ReviewsController {
 
   closeDiff = () => {
     this.diffSeq++;
+    this.threadSeq++;
     this.capSeq++;
     this.selectedPR = null;
     this.diffs = [];
+    this.thread = null;
+    this.threadErr = '';
+    this.loadingThread = false;
     this.capabilities = null;
     this.diffFilter = '';
     this.expandedDiffs = {};
@@ -365,6 +414,7 @@ export class ReviewsController {
       try {
         await reviewsApi.postPRComment(pr.accountId, pr.repo, pr.number, body);
         this.commentBody = '';
+        void this.loadThread(pr);
         return `Posted comment on ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number}.`;
       } finally {
         this.commentDialogOpen = false;
