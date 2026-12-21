@@ -1,27 +1,48 @@
 package app
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/workspace"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+const activeWorkspaceKVKey = "active_workspace"
+
+// WorkspaceActionResult reports structured per-step status for workspace up, down, and switch actions.
+type WorkspaceActionResult struct {
+	Action          string   `json:"action"`
+	Path            string   `json:"path"`
+	Active          bool     `json:"active"`
+	Trusted         bool     `json:"trusted"`
+	ServicesStarted []string `json:"servicesStarted"`
+	WatchersStarted []string `json:"watchersStarted"`
+	WatchersStopped []string `json:"watchersStopped"`
+	Errors          []string `json:"errors"`
+}
+
 // WorkspacesModule manages declarative .dev0.json v2 workspaces, lockfiles, and trust approvals.
 type WorkspacesModule struct {
-	mu     sync.RWMutex
-	active bool
-	deps   Deps
-	api    *WorkspacesAPI
+	mu        sync.RWMutex
+	active    bool
+	deps      Deps
+	api       *WorkspacesAPI
+	activeDir string
+	watchers  map[string][]string
 }
 
 var (
@@ -63,9 +84,17 @@ func (m *WorkspacesModule) Migrations() []store.Migration {
 }
 
 func (m *WorkspacesModule) Init(deps Deps) error {
+	activeDir := ""
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		if val, ok, err := deps.DB.GetKV(activeWorkspaceKVKey); err == nil && ok {
+			activeDir = strings.TrimSpace(val)
+		}
+	}
 	m.mu.Lock()
 	m.deps = deps
 	m.active = true
+	m.activeDir = activeDir
+	m.watchers = make(map[string][]string)
 	m.mu.Unlock()
 	return nil
 }
@@ -73,6 +102,8 @@ func (m *WorkspacesModule) Init(deps Deps) error {
 func (m *WorkspacesModule) Close() error {
 	m.mu.Lock()
 	m.active = false
+	m.activeDir = ""
+	m.watchers = nil
 	m.mu.Unlock()
 	return nil
 }
@@ -118,10 +149,10 @@ func (m *WorkspacesModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "workspace",
-			Summary: "Inspect declarative workspaces: workspace <status|doctor|lock|migrate|trust-status> [dir]",
+			Summary: "Manage declarative workspaces: workspace <status|doctor|lock|migrate|trust-status|up|down|switch> [dir]",
 			Run: func(args []string) (any, error) {
 				if len(args) == 0 {
-					return nil, errors.New("usage: dev0 --cli workspace <status|doctor|lock|migrate|trust-status> [dir]")
+					return nil, errors.New("usage: dev0 --cli workspace <status|doctor|lock|migrate|trust-status|up|down|switch> [dir]")
 				}
 				sub := strings.ToLower(strings.TrimSpace(args[0]))
 				dir := "."
@@ -142,8 +173,14 @@ func (m *WorkspacesModule) CLICommands() []CLICommand {
 					return map[string]any{"migrated": true, "path": dir}, nil
 				case "trust-status":
 					return m.api.WorkspaceStatus(dir)
+				case "up":
+					return m.api.WorkspaceUp(dir)
+				case "down":
+					return m.api.WorkspaceDown(dir)
+				case "switch":
+					return m.api.WorkspaceSwitch(dir)
 				default:
-					return nil, fmt.Errorf("unknown workspace subcommand %q (use status, doctor, lock, migrate, or trust-status)", args[0])
+					return nil, fmt.Errorf("unknown workspace subcommand %q (use status, doctor, lock, migrate, trust-status, up, down, or switch)", args[0])
 				}
 			},
 		},
@@ -301,6 +338,321 @@ func (api *WorkspacesAPI) WorkspaceStatus(projectDir string) (workspace.TrustSta
 		return workspace.TrustStatus{}, err
 	}
 	return api.m.trustStore(deps).Verify(clean)
+}
+
+// ActiveWorkspace returns the currently active workspace directory, if any.
+func (api *WorkspacesAPI) ActiveWorkspace() (string, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return "", err
+	}
+	api.m.mu.RLock()
+	active := api.m.activeDir
+	api.m.mu.RUnlock()
+	if active == "" && deps.DB != nil && deps.DB.SQL() != nil {
+		if val, ok, kerr := deps.DB.GetKV(activeWorkspaceKVKey); kerr == nil && ok {
+			active = strings.TrimSpace(val)
+		}
+	}
+	return active, nil
+}
+
+// WorkspaceUp loads projectDir's .dev0.json manifest, enforces fail-closed trust before running
+// any declared watcher/command, starts declared services that are not already running, and
+// launches declared watchers. Untrusted workspaces are rejected without executing commands.
+func (api *WorkspacesAPI) WorkspaceUp(projectDir string) (WorkspaceActionResult, error) {
+	res := newWorkspaceActionResult("up")
+	deps, err := api.m.state()
+	if err != nil {
+		return res, err
+	}
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	res.Path = canon
+
+	manifest, _, err := config.LoadWorkspaceManifest(canon)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	if manifest == nil {
+		err = errors.New("no .dev0.json manifest found")
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+
+	// Enforce fail-closed trust before touching any service, watcher, hook, or seed command.
+	if _, err := api.m.RequireTrusted(canon); err != nil {
+		res.Trusted = false
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	res.Trusted = true
+
+	svcMod := workspaceServicesModule(deps)
+	statuses := make(map[string]string)
+	var statusList []services.ServiceStatus
+	if deps.ListServiceStatuses != nil {
+		statusList = deps.ListServiceStatuses()
+	} else if svcMod != nil {
+		statusList = svcMod.ListStatuses()
+	}
+	for _, st := range statusList {
+		statuses[strings.ToLower(strings.TrimSpace(st.ID))] = strings.ToLower(strings.TrimSpace(st.Status))
+	}
+
+	seenSvc := make(map[string]struct{}, len(manifest.Services))
+	for _, rawID := range manifest.Services {
+		id := strings.ToLower(strings.TrimSpace(rawID))
+		if id == "" {
+			continue
+		}
+		if _, dup := seenSvc[id]; dup {
+			continue
+		}
+		seenSvc[id] = struct{}{}
+		if statuses[id] == "running" {
+			continue
+		}
+		if svcMod == nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("start service %q: services module unavailable", id))
+			continue
+		}
+		if serr := svcMod.StartService(id); serr != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("start service %q: %v", id, serr))
+			continue
+		}
+		res.ServicesStarted = append(res.ServicesStarted, id)
+	}
+
+	siteKey := workspaceWatcherSite(canon)
+	var tracked []string
+	for _, w := range manifest.Watchers {
+		if svcMod == nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("start watcher %q: services module unavailable", w.Name))
+			continue
+		}
+		workDir := canon
+		if rel := strings.TrimSpace(w.WorkDir); rel != "" {
+			cand := filepath.Join(canon, filepath.FromSlash(rel))
+			ok, perr := isPathWithin(canon, cand)
+			if perr != nil || !ok {
+				res.Errors = append(res.Errors, fmt.Sprintf("start watcher %q: workDir escapes workspace", w.Name))
+				continue
+			}
+			if rerr := rejectSymlink(cand); rerr != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("start watcher %q: %v", w.Name, rerr))
+				continue
+			}
+			info, serr := os.Stat(cand)
+			if serr != nil || !info.IsDir() {
+				res.Errors = append(res.Errors, fmt.Sprintf("start watcher %q: workDir is not an accessible directory", w.Name))
+				continue
+			}
+			workDir = cand
+		}
+		ws, werr := svcMod.api.StartWatcher(siteKey, w.Name, w.Command, workDir)
+		if werr != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("start watcher %q: %v", w.Name, werr))
+			continue
+		}
+		res.WatchersStarted = append(res.WatchersStarted, ws.ID)
+		tracked = append(tracked, ws.ID)
+	}
+	if len(tracked) > 0 {
+		api.m.recordWatchers(canon, tracked)
+	}
+
+	api.m.mu.RLock()
+	res.Active = api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
+	api.m.mu.RUnlock()
+	return res, nil
+}
+
+// WorkspaceDown stops active watchers associated with projectDir without requiring trust.
+func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResult, error) {
+	res := newWorkspaceActionResult("down")
+	deps, err := api.m.state()
+	if err != nil {
+		return res, err
+	}
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		return res, err
+	}
+	res.Path = canon
+
+	siteKey := workspaceWatcherSite(canon)
+	idSet := make(map[string]struct{})
+	api.m.mu.Lock()
+	for _, id := range api.m.watchers[canon] {
+		if id != "" {
+			idSet[id] = struct{}{}
+		}
+	}
+	delete(api.m.watchers, canon)
+	wasActive := api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
+	api.m.mu.Unlock()
+
+	svcMod := workspaceServicesModule(deps)
+	if svcMod != nil {
+		for _, w := range svcMod.ListWatchers() {
+			if w.Status != "running" && w.PID <= 0 {
+				continue
+			}
+			if strings.EqualFold(w.Site, siteKey) || (w.WorkDir != "" && sameWorkspacePath(w.WorkDir, canon)) {
+				idSet[w.ID] = struct{}{}
+			}
+		}
+	}
+
+	ids := make([]string, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	for _, id := range ids {
+		if svcMod == nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("stop watcher %q: services module unavailable", id))
+			continue
+		}
+		if serr := svcMod.api.StopWatcher(id); serr != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("stop watcher %q: %v", id, serr))
+			continue
+		}
+		res.WatchersStopped = append(res.WatchersStopped, id)
+	}
+
+	if wasActive {
+		if serr := api.m.setActiveWorkspace(deps, ""); serr != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("clear active workspace: %v", serr))
+		}
+	}
+	res.Active = false
+	return res, nil
+}
+
+// WorkspaceSwitch brings up projectDir (enforcing fail-closed trust) and records it as the active
+// workspace in memory and kv_state. Untrusted workspaces are rejected without updating active state.
+func (api *WorkspacesAPI) WorkspaceSwitch(projectDir string) (WorkspaceActionResult, error) {
+	res, err := api.WorkspaceUp(projectDir)
+	res.Action = "switch"
+	if err != nil {
+		return res, err
+	}
+	deps, serr := api.m.state()
+	if serr != nil {
+		res.Errors = append(res.Errors, serr.Error())
+		return res, serr
+	}
+	if serr := api.m.setActiveWorkspace(deps, res.Path); serr != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("persist active workspace: %v", serr))
+	}
+	res.Active = true
+	return res, nil
+}
+
+func newWorkspaceActionResult(action string) WorkspaceActionResult {
+	return WorkspaceActionResult{
+		Action:          action,
+		ServicesStarted: []string{},
+		WatchersStarted: []string{},
+		WatchersStopped: []string{},
+		Errors:          []string{},
+	}
+}
+
+func (m *WorkspacesModule) setActiveWorkspace(deps Deps, canon string) error {
+	m.mu.Lock()
+	m.activeDir = canon
+	m.mu.Unlock()
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		return deps.DB.SetKV(activeWorkspaceKVKey, canon)
+	}
+	return nil
+}
+
+func (m *WorkspacesModule) recordWatchers(canon string, ids []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.watchers == nil {
+		m.watchers = make(map[string][]string)
+	}
+	seen := make(map[string]struct{}, len(m.watchers[canon])+len(ids))
+	for _, existing := range m.watchers[canon] {
+		seen[existing] = struct{}{}
+	}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		m.watchers[canon] = append(m.watchers[canon], id)
+	}
+}
+
+func workspaceServicesModule(deps Deps) *ServicesModule {
+	if deps.Host == nil {
+		return nil
+	}
+	modAny, ok := deps.Host.Get("services")
+	if !ok {
+		return nil
+	}
+	sm, _ := modAny.(*ServicesModule)
+	return sm
+}
+
+func workspaceWatcherSite(canon string) string {
+	sum := sha256.Sum256([]byte(canon))
+	base := strings.ToLower(filepath.Base(canon))
+	var b strings.Builder
+	for _, r := range base {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+		if b.Len() >= 20 {
+			break
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		slug = "app"
+	}
+	return fmt.Sprintf("ws-%s-%s", slug, hex.EncodeToString(sum[:4]))
+}
+
+func sameWorkspacePath(a, b string) bool {
+	ca, errA := canonicalPath(a)
+	cb, errB := canonicalPath(b)
+	if errA != nil || errB != nil {
+		ca = filepath.Clean(strings.TrimSpace(a))
+		cb = filepath.Clean(strings.TrimSpace(b))
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
 }
 
 // resolveWorkspaceRuntimes collects declared runtime versions and optional binary SHA-256

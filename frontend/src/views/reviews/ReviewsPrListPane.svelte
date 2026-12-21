@@ -25,6 +25,7 @@
     matchedSiteByPR: Map<string, Site | null>;
     selectedPRId: string;
     loadingPRs: boolean;
+    hasErrors?: boolean;
     prPage: number;
     checkingOutId: string;
     searchQuery: string;
@@ -50,6 +51,7 @@
     matchedSiteByPR,
     selectedPRId,
     loadingPRs,
+    hasErrors = false,
     prPage,
     checkingOutId,
     searchQuery = $bindable(),
@@ -193,10 +195,16 @@
       <UiEmptyState
         centered
         icon="reviews"
-        title={accounts.length === 0 ? 'No accounts connected' : 'No open pull requests'}
+        title={accounts.length === 0
+          ? 'No accounts connected'
+          : hasErrors
+            ? 'Could not load pull requests'
+            : 'No open pull requests'}
         description={accounts.length === 0
           ? 'Connect a GitHub, GitLab, Bitbucket, Gitea, Forgejo, or Azure DevOps token to load open pull and merge requests.'
-          : 'Nothing open for this scope right now.'}
+          : hasErrors
+            ? 'One or more accounts failed to fetch. Review the error banner above, edit the account, or retry.'
+            : 'Nothing open for this scope right now.'}
       >
         {#snippet action()}
           {#if accounts.length === 0}

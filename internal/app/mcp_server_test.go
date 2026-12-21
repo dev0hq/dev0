@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/logs"
 )
 
@@ -333,5 +335,229 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 		if strings.Contains(entry.Message, secretToken) {
 			t.Fatal("MCP loopback bearer token leaked into logs")
 		}
+	}
+}
+
+func TestMCPLoopbackHubLifecycleAndAuth(t *testing.T) {
+	buf := logs.NewRingBuffer(50)
+	a := &App{
+		logBuf: buf,
+		cfg:    config.Config{MCPEnabled: false},
+	}
+	t.Cleanup(func() {
+		_ = a.StopMCPLoopbackServer()
+		mcpHubRegistryMu.Lock()
+		delete(mcpHubRegistry, a)
+		mcpHubRegistryMu.Unlock()
+	})
+
+	// Refuses start when mcpEnabled is false.
+	if _, tok, err := a.StartMCPLoopbackServer(""); err == nil || tok != "" {
+		t.Fatalf("expected error and empty token when mcpEnabled=false, got tok=%q err=%v", tok, err)
+	}
+	if st := a.GetMCPHubStatus(); st.Running {
+		t.Fatalf("expected hub not running, got %+v", st)
+	}
+
+	// Enable MCP and reject invalid mode.
+	a.setConfig(config.Config{MCPEnabled: true})
+	if _, _, err := a.StartMCPLoopbackServer("unsafe-mode"); err == nil {
+		t.Fatal("expected unsupported mode to be rejected")
+	}
+
+	// Start with empty mode -> defaults to read-only on ephemeral 127.0.0.1 port.
+	shell := &ShellAPI{a: a}
+	st, token, err := shell.StartMCPLoopbackServer("")
+	if err != nil {
+		t.Fatalf("StartMCPLoopbackServer: %v", err)
+	}
+	if !st.Running {
+		t.Fatalf("expected running status, got %+v", st)
+	}
+	if st.Mode != MCPModeReadOnly {
+		t.Fatalf("expected default mode %q, got %q", MCPModeReadOnly, st.Mode)
+	}
+	if !strings.HasPrefix(st.URL, "http://127.0.0.1:") || !strings.HasSuffix(st.URL, "/mcp") {
+		t.Fatalf("expected loopback ephemeral /mcp URL, got %q", st.URL)
+	}
+	if len(token) != mcpHubTokenBytes*2 {
+		t.Fatalf("expected %d hex chars token, got %d", mcpHubTokenBytes*2, len(token))
+	}
+	if st.TokenPreview == "" || strings.Contains(st.TokenPreview, token) {
+		t.Fatalf("expected masked token preview, got %q", st.TokenPreview)
+	}
+
+	// Double-start rejected while running.
+	if _, _, err := shell.StartMCPLoopbackServer(MCPModeReadOnly); err == nil {
+		t.Fatal("expected error when starting already-running hub")
+	}
+
+	// Unauthenticated request rejected with 401.
+	client := &http.Client{Timeout: 5 * time.Second}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logs_tail","arguments":{"limit":2}}}`
+	req, err := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("unauthenticated request failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without bearer token, got %d", resp.StatusCode)
+	}
+
+	// Authenticated request succeeds and is audited.
+	req, err = http.NewRequest(http.MethodPost, st.URL, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("new auth request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatalf("authenticated request failed: %v", err)
+	}
+	rawResp, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with valid bearer token, got %d: %s", resp.StatusCode, rawResp)
+	}
+
+	// Ensure token never leaked into app logs or audit log.
+	for _, entry := range buf.Query("all", "all", "", 100) {
+		if strings.Contains(entry.Message, token) {
+			t.Fatal("ephemeral bearer token leaked into app logs")
+		}
+	}
+	audit := shell.ListMCPAuditLog()
+	if len(audit) < 3 {
+		t.Fatalf("expected audit entries for start/denied/ok, got %d: %+v", len(audit), audit)
+	}
+	for _, entry := range audit {
+		if strings.Contains(entry.Summary, token) || strings.Contains(entry.Tool, token) {
+			t.Fatalf("ephemeral bearer token leaked into audit entry: %+v", entry)
+		}
+	}
+
+	// Stop clears running flag and token preview.
+	if err := shell.StopMCPLoopbackServer(); err != nil {
+		t.Fatalf("StopMCPLoopbackServer: %v", err)
+	}
+	after := shell.GetMCPHubStatus()
+	if after.Running || after.URL != "" || after.TokenPreview != "" {
+		t.Fatalf("expected stopped hub with cleared url/token, got %+v", after)
+	}
+}
+
+func TestMCPAuditRingBufferRedactionAndCap(t *testing.T) {
+	a := &App{}
+	t.Cleanup(func() {
+		mcpHubRegistryMu.Lock()
+		delete(mcpHubRegistry, a)
+		mcpHubRegistryMu.Unlock()
+	})
+	h := a.mcpHub()
+	h.mu.Lock()
+	h.token = "secret-bearer-token-999"
+	h.mu.Unlock()
+
+	for i := 0; i < 250; i++ {
+		summary := fmt.Sprintf("event-%d password=super-pw-%d token=secret-bearer-token-999", i, i)
+		a.recordMCPAudit("db_query", MCPModeReadOnly, "ok", summary)
+	}
+
+	entries := a.ListMCPAuditLog()
+	if len(entries) != maxMCPAuditEntries {
+		t.Fatalf("expected audit cap %d, got %d", maxMCPAuditEntries, len(entries))
+	}
+	if !strings.Contains(entries[0].Summary, "event-249") {
+		t.Fatalf("expected newest entry first (event-249), got %q", entries[0].Summary)
+	}
+	if !strings.Contains(entries[len(entries)-1].Summary, "event-50") {
+		t.Fatalf("expected oldest retained entry event-50, got %q", entries[len(entries)-1].Summary)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Summary, "super-pw-") || strings.Contains(e.Summary, "secret-bearer-token-999") {
+			t.Fatalf("expected secrets redacted in audit summary, got %q", e.Summary)
+		}
+		if !strings.Contains(e.Summary, "[REDACTED]") {
+			t.Fatalf("expected [REDACTED] marker in audit summary, got %q", e.Summary)
+		}
+	}
+}
+
+func TestMCPResolveWriteApproveRejectAndTimeout(t *testing.T) {
+	a := &App{}
+	t.Cleanup(func() {
+		_ = a.StopMCPLoopbackServer()
+		mcpHubRegistryMu.Lock()
+		delete(mcpHubRegistry, a)
+		mcpHubRegistryMu.Unlock()
+	})
+	h := a.mcpHub()
+	h.mu.Lock()
+	h.mode = MCPModeInteractiveWrite
+	h.writeTimeout = 150 * time.Millisecond
+	h.mu.Unlock()
+
+	shell := &ShellAPI{a: a}
+
+	waitForPending := func() MCPPendingWrite {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if list := shell.ListPendingMCPWrites(); len(list) == 1 {
+				return list[0]
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for pending MCP write")
+		return MCPPendingWrite{}
+	}
+
+	// Approve flow.
+	approveCh := make(chan bool, 1)
+	go func() {
+		approveCh <- a.requestMCPWriteApproval("demo_write", json.RawMessage(`{"password":"hidden"}`))
+	}()
+	pw := waitForPending()
+	if strings.Contains(pw.ArgsJSON, "hidden") {
+		t.Fatalf("expected secret redacted in pending argsJSON, got %s", pw.ArgsJSON)
+	}
+	if err := shell.ResolveMCPWrite(pw.ID, true); err != nil {
+		t.Fatalf("ResolveMCPWrite(approve): %v", err)
+	}
+	if !<-approveCh {
+		t.Fatal("expected approved write to return true")
+	}
+	// Resolving the same ID again fails.
+	if err := shell.ResolveMCPWrite(pw.ID, false); err == nil {
+		t.Fatal("expected error resolving already-resolved write")
+	}
+
+	// Reject flow.
+	rejectCh := make(chan bool, 1)
+	go func() {
+		rejectCh <- a.requestMCPWriteApproval("demo_write", json.RawMessage(`{"op":"delete"}`))
+	}()
+	pw2 := waitForPending()
+	if err := shell.ResolveMCPWrite(pw2.ID, false); err != nil {
+		t.Fatalf("ResolveMCPWrite(reject): %v", err)
+	}
+	if <-rejectCh {
+		t.Fatal("expected rejected write to return false")
+	}
+
+	// Timeout flow (fail-closed -> false).
+	if a.requestMCPWriteApproval("demo_write", json.RawMessage(`{"op":"slow"}`)) {
+		t.Fatal("expected timed-out write approval to fail closed (false)")
+	}
+	if got := shell.ListPendingMCPWrites(); len(got) != 0 {
+		t.Fatalf("expected 0 pending writes after timeout, got %d", len(got))
+	}
+	audit := shell.ListMCPAuditLog()
+	if len(audit) == 0 || audit[0].Status != "timeout" {
+		t.Fatalf("expected latest audit entry status timeout, got %+v", audit)
 	}
 }

@@ -75,20 +75,28 @@
   }
 
   async function toggleEnabled(job: ScheduledJob) {
+    busy = `toggle-${job.id}`;
+    errMsg = '';
     try {
       await servicesApi.saveScheduledJob({ ...job, enabled: !job.enabled });
       await refresh();
     } catch (err) {
       errMsg = String(err);
+    } finally {
+      busy = '';
     }
   }
 
   async function removeJob(id: string) {
+    busy = `delete-${id}`;
+    errMsg = '';
     try {
       await servicesApi.deleteScheduledJob(id);
       await refresh();
     } catch (err) {
       errMsg = String(err);
+    } finally {
+      busy = '';
     }
   }
 </script>
@@ -156,11 +164,13 @@
               <strong>{job.name}</strong>
               <span class="mono muted">{job.schedule} · {job.command}</span>
             </div>
-            <UiButton size="sm" variant="ghost" onclick={() => void toggleEnabled(job)}>
+            <UiButton size="sm" variant="ghost" disabled={busy !== ''} onclick={() => void toggleEnabled(job)}>
               {job.enabled ? 'Disable' : 'Enable'}
             </UiButton>
             <UiButton size="sm" disabled={busy !== ''} onclick={() => void runNow(job.id)}>Run</UiButton>
-            <UiButton size="sm" variant="ghost" onclick={() => void removeJob(job.id)}>Delete</UiButton>
+            <UiButton size="sm" variant="ghost" disabled={busy !== ''} onclick={() => void removeJob(job.id)}>
+              Delete
+            </UiButton>
           </div>
         {/each}
       </div>

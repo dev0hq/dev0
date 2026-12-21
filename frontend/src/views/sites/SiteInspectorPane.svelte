@@ -311,8 +311,14 @@
                 repoPath={selected.path}
                 currentBranch={selected.git.branch}
                 branches={gitBranches}
-                onStageFiles={(repo, paths) => sitesApi.gitStageFiles(repo, paths)}
-                onUnstageFiles={(repo, paths) => sitesApi.gitUnstageFiles(repo, paths)}
+                onStageFiles={async (repo, paths) => {
+                  await sitesApi.gitStageFiles(repo, paths);
+                  onRefresh();
+                }}
+                onUnstageFiles={async (repo, paths) => {
+                  await sitesApi.gitUnstageFiles(repo, paths);
+                  onRefresh();
+                }}
                 onCommit={async (repo, msg) => {
                   const hash = await sitesApi.gitCommit(repo, msg);
                   onRefresh();

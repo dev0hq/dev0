@@ -17,6 +17,14 @@
   let rawSpec = $state('');
   let busy = $state(false);
   let errMsg = $state('');
+  let prevOpen = false;
+
+  $effect(() => {
+    if (importOpen && !prevOpen) {
+      errMsg = '';
+    }
+    prevOpen = importOpen;
+  });
 
   // Webhook auto-forward rules state (exported via methods or inline section)
   let fwdRules = $state.raw<WebhookForwardRule[]>([]);
@@ -27,8 +35,10 @@
   export async function loadForwardRules() {
     try {
       fwdRules = await httpApi.listWebhookForwardRules();
-    } catch {
+    } catch (err) {
       fwdRules = [];
+      errMsg = String(err);
+      onLog('webhook', 'err', `Failed to load forward rules: ${errMsg}`);
     }
   }
 
@@ -64,7 +74,8 @@
       await loadForwardRules();
       onLog('webhook', 'ok', 'Saved auto-forward rule');
     } catch (err) {
-      onLog('webhook', 'err', String(err));
+      errMsg = String(err);
+      onLog('webhook', 'err', errMsg);
     }
   }
 
@@ -73,7 +84,8 @@
       await httpApi.deleteWebhookForwardRule(id);
       await loadForwardRules();
     } catch (err) {
-      onLog('webhook', 'err', String(err));
+      errMsg = String(err);
+      onLog('webhook', 'err', errMsg);
     }
   }
 </script>
@@ -102,7 +114,7 @@
     </div>
     <UiCodeEditor
       ariaLabel="Paste OpenAPI, Postman, or cURL spec"
-      lang="json"
+      lang={format === 'curl' ? 'text' : 'json'}
       minHeight="220px"
       maxHeight="320px"
       placeholder="Paste OpenAPI 3.x JSON, Postman v2.1 JSON, or a cURL command…"

@@ -34,6 +34,7 @@ export {
 
 export {
     BootstrapPayload,
+    GitAccountTestResult,
     HTTPCollection,
     HTTPEnvironment,
     HTTPHistoryItem,
@@ -41,6 +42,9 @@ export {
     HTTPSavedRequest,
     LogFilterPreset,
     LogQueryResult,
+    MCPAuditEntry,
+    MCPHubStatus,
+    MCPPendingWrite,
     ModuleManifest,
     PluginApproval,
     PluginInfo,
@@ -50,5 +54,6 @@ export {
     SavedTunnel,
     ShareTunnelRequest,
     UpdateStatus,
-    WebhookSnapshot
+    WebhookSnapshot,
+    WorkspaceActionResult
 } from "./models.js";

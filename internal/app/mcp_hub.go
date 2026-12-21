@@ -1,0 +1,563 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+const (
+	maxMCPAuditEntries     = 200
+	maxMCPAuditSummaryLen  = 512
+	defaultMCPWriteTimeout = 60 * time.Second
+	mcpHubTokenBytes       = 32
+	mcpHubListenAddr       = "127.0.0.1:0"
+	mcpHubShutdownTimeout  = 5 * time.Second
+)
+
+// MCPAuditEntry records a single redacted MCP tool or hub lifecycle event.
+type MCPAuditEntry struct {
+	ID      string `json:"id"`
+	Time    string `json:"time"`
+	Tool    string `json:"tool"`
+	Mode    string `json:"mode"`
+	Status  string `json:"status"`
+	Summary string `json:"summary"`
+}
+
+// MCPPendingWrite describes a mutating MCP tool call awaiting user approval.
+type MCPPendingWrite struct {
+	ID        string `json:"id"`
+	Tool      string `json:"tool"`
+	ArgsJSON  string `json:"argsJSON"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// MCPHubStatus reports the live state of the opt-in loopback MCP HTTP hub.
+type MCPHubStatus struct {
+	Running      bool   `json:"running"`
+	URL          string `json:"url"`
+	Mode         string `json:"mode"`
+	TokenPreview string `json:"tokenPreview"`
+	AuditCount   int    `json:"auditCount"`
+	PendingCount int    `json:"pendingCount"`
+	Error        string `json:"error,omitempty"`
+}
+
+type pendingMCPWriteItem struct {
+	entry    MCPPendingWrite
+	decision chan bool
+}
+
+type mcpHubState struct {
+	mu           sync.Mutex
+	running      bool
+	server       *http.Server
+	listener     net.Listener
+	url          string
+	mode         string
+	token        string // held strictly in memory; never written to disk or logs
+	lastErr      string
+	stopCh       chan struct{}
+	writeTimeout time.Duration
+	audit        []MCPAuditEntry
+	pending      map[string]*pendingMCPWriteItem
+	pendingOrder []string
+	seq          uint64
+}
+
+var (
+	mcpHubRegistryMu sync.Mutex
+	mcpHubRegistry   = make(map[*App]*mcpHubState)
+)
+
+func (a *App) mcpHub() *mcpHubState {
+	if a == nil {
+		return nil
+	}
+	mcpHubRegistryMu.Lock()
+	defer mcpHubRegistryMu.Unlock()
+	if st, ok := mcpHubRegistry[a]; ok {
+		return st
+	}
+	st := &mcpHubState{
+		writeTimeout: defaultMCPWriteTimeout,
+		pending:      make(map[string]*pendingMCPWriteItem),
+	}
+	mcpHubRegistry[a] = st
+	return st
+}
+
+func (a *App) existingMCPHub() *mcpHubState {
+	if a == nil {
+		return nil
+	}
+	mcpHubRegistryMu.Lock()
+	defer mcpHubRegistryMu.Unlock()
+	return mcpHubRegistry[a]
+}
+
+func generateMCPHubToken() (string, error) {
+	buf := make([]byte, mcpHubTokenBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate mcp bearer token: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func (h *mcpHubState) nextIDLocked(prefix string) string {
+	h.seq++
+	var rnd [4]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return fmt.Sprintf("%s-%d", prefix, h.seq)
+	}
+	return fmt.Sprintf("%s-%s", prefix, hex.EncodeToString(rnd[:]))
+}
+
+func maskMCPToken(token string) string {
+	if token == "" {
+		return ""
+	}
+	if len(token) <= 10 {
+		return "••••"
+	}
+	return token[:4] + "…" + token[len(token)-4:]
+}
+
+func normalizeMCPHubMode(mode string) (string, error) {
+	m := strings.TrimSpace(mode)
+	if m == "" {
+		return MCPModeReadOnly, nil
+	}
+	switch m {
+	case MCPModeReadOnly, MCPModeInteractiveWrite:
+		return m, nil
+	default:
+		return "", fmt.Errorf("unsupported mcp hub mode %q (expected %q or %q)", m, MCPModeReadOnly, MCPModeInteractiveWrite)
+	}
+}
+
+func scrubMCPSecret(input, token string) string {
+	out := store.Redact(input)
+	if token != "" && strings.Contains(out, token) {
+		out = strings.ReplaceAll(out, token, "[REDACTED]")
+	}
+	return out
+}
+
+func truncateMCPSummary(s string) string {
+	if len(s) <= maxMCPAuditSummaryLen {
+		return s
+	}
+	return s[:maxMCPAuditSummaryLen] + "…"
+}
+
+func (h *mcpHubState) recordAuditLocked(tool, mode, status, summary string) {
+	entry := MCPAuditEntry{
+		ID:      h.nextIDLocked("aud"),
+		Time:    time.Now().UTC().Format(time.RFC3339),
+		Tool:    scrubMCPSecret(strings.TrimSpace(tool), h.token),
+		Mode:    strings.TrimSpace(mode),
+		Status:  strings.TrimSpace(status),
+		Summary: truncateMCPSummary(scrubMCPSecret(strings.TrimSpace(summary), h.token)),
+	}
+	if entry.Mode == "" {
+		entry.Mode = MCPModeReadOnly
+	}
+	h.audit = append(h.audit, entry)
+	if len(h.audit) > maxMCPAuditEntries {
+		overflow := len(h.audit) - maxMCPAuditEntries
+		copy(h.audit, h.audit[overflow:])
+		h.audit = h.audit[:maxMCPAuditEntries]
+	}
+}
+
+func (a *App) recordMCPAudit(tool, mode, status, summary string) {
+	h := a.existingMCPHub()
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.recordAuditLocked(tool, mode, status, summary)
+	h.mu.Unlock()
+}
+
+func (h *mcpHubState) statusLocked() MCPHubStatus {
+	return MCPHubStatus{
+		Running:      h.running,
+		URL:          h.url,
+		Mode:         h.mode,
+		TokenPreview: maskMCPToken(h.token),
+		AuditCount:   len(h.audit),
+		PendingCount: len(h.pending),
+		Error:        h.lastErr,
+	}
+}
+
+func (h *mcpHubState) removePendingLocked(id string) (*pendingMCPWriteItem, bool) {
+	item, ok := h.pending[id]
+	if !ok {
+		return nil, false
+	}
+	delete(h.pending, id)
+	for i, pid := range h.pendingOrder {
+		if pid == id {
+			h.pendingOrder = append(h.pendingOrder[:i], h.pendingOrder[i+1:]...)
+			break
+		}
+	}
+	return item, true
+}
+
+func (h *mcpHubState) writeTimeoutOrDefaultLocked() time.Duration {
+	if h.writeTimeout > 0 {
+		return h.writeTimeout
+	}
+	return defaultMCPWriteTimeout
+}
+
+func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
+	h := a.mcpHub()
+	if h == nil {
+		return false
+	}
+	raw := bytes.TrimSpace(args)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		raw = []byte("{}")
+	}
+
+	h.mu.Lock()
+	id := h.nextIDLocked("wr")
+	stopCh := h.stopCh
+	timeout := h.writeTimeoutOrDefaultLocked()
+	mode := h.mode
+	item := &pendingMCPWriteItem{
+		entry: MCPPendingWrite{
+			ID:        id,
+			Tool:      scrubMCPSecret(strings.TrimSpace(tool), h.token),
+			ArgsJSON:  scrubMCPSecret(string(raw), h.token),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		},
+		decision: make(chan bool, 1),
+	}
+	if h.pending == nil {
+		h.pending = make(map[string]*pendingMCPWriteItem)
+	}
+	h.pending[id] = item
+	h.pendingOrder = append(h.pendingOrder, id)
+	h.recordAuditLocked(item.entry.Tool, mode, "pending", "awaiting user approval")
+	h.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	if stopCh == nil {
+		select {
+		case approved := <-item.decision:
+			return approved
+		case <-timer.C:
+			h.mu.Lock()
+			if _, removed := h.removePendingLocked(id); removed {
+				h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
+			}
+			h.mu.Unlock()
+			return false
+		}
+	}
+
+	select {
+	case approved := <-item.decision:
+		return approved
+	case <-stopCh:
+		h.mu.Lock()
+		if _, removed := h.removePendingLocked(id); removed {
+			h.recordAuditLocked(item.entry.Tool, h.mode, "denied", "hub stopped before approval")
+		}
+		h.mu.Unlock()
+		return false
+	case <-timer.C:
+		h.mu.Lock()
+		if _, removed := h.removePendingLocked(id); removed {
+			h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
+		}
+		h.mu.Unlock()
+		return false
+	}
+}
+
+// StartMCPLoopbackServer starts the opt-in loopback Streamable HTTP MCP hub on an ephemeral
+// 127.0.0.1:0 port with a freshly generated in-memory Bearer token. The full token is returned
+// once for UI memory copy and is never written to disk or logs.
+func (a *App) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) {
+	if a == nil {
+		return MCPHubStatus{}, "", errors.New("app unavailable")
+	}
+	if !a.IsMCPEnabled() {
+		return a.GetMCPHubStatus(), "", errors.New("local MCP bridge is disabled in settings")
+	}
+	normalizedMode, err := normalizeMCPHubMode(mode)
+	if err != nil {
+		return a.GetMCPHubStatus(), "", err
+	}
+
+	h := a.mcpHub()
+	h.mu.Lock()
+	if h.running {
+		st := h.statusLocked()
+		h.mu.Unlock()
+		return st, "", errors.New("mcp loopback server is already running")
+	}
+	h.mu.Unlock()
+
+	token, err := generateMCPHubToken()
+	if err != nil {
+		return a.GetMCPHubStatus(), "", err
+	}
+	ln, err := net.Listen("tcp", mcpHubListenAddr)
+	if err != nil {
+		return a.GetMCPHubStatus(), "", fmt.Errorf("bind loopback mcp server: %w", err)
+	}
+	url := "http://" + ln.Addr().String() + "/mcp"
+
+	policy := MCPPolicy{Mode: normalizedMode}
+	if normalizedMode == MCPModeInteractiveWrite {
+		policy.ConfirmWrite = a.requestMCPWriteApproval
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", a.NewMCPLoopbackHandlerWithPolicy(token, policy))
+
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      90 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	stopCh := make(chan struct{})
+
+	h.mu.Lock()
+	if h.running {
+		st := h.statusLocked()
+		h.mu.Unlock()
+		_ = ln.Close()
+		return st, "", errors.New("mcp loopback server is already running")
+	}
+	h.running = true
+	h.server = srv
+	h.listener = ln
+	h.url = url
+	h.mode = normalizedMode
+	h.token = token
+	h.lastErr = ""
+	h.stopCh = stopCh
+	h.recordAuditLocked("mcp_hub", normalizedMode, "started", "listening at "+url)
+	status := h.statusLocked()
+	h.mu.Unlock()
+
+	if a.logBuf != nil {
+		a.log("mcp", "info", fmt.Sprintf("started loopback MCP hub at %s (%s)", url, normalizedMode))
+	}
+
+	go func() {
+		serveErr := srv.Serve(ln)
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			redacted := store.Redact(serveErr.Error())
+			h.mu.Lock()
+			if h.server == srv {
+				h.running = false
+				h.server = nil
+				h.listener = nil
+				h.url = ""
+				h.token = ""
+				h.lastErr = redacted
+				if h.stopCh != nil {
+					close(h.stopCh)
+					h.stopCh = nil
+				}
+				h.recordAuditLocked("mcp_hub", h.mode, "error", redacted)
+			}
+			h.mu.Unlock()
+			if a.logBuf != nil {
+				a.log("mcp", "err", "loopback MCP hub exited: "+redacted)
+			}
+		}
+	}()
+
+	return status, token, nil
+}
+
+// StopMCPLoopbackServer gracefully shuts down the loopback MCP hub, wipes the in-memory token,
+// and denies all pending write approvals.
+func (a *App) StopMCPLoopbackServer() error {
+	h := a.existingMCPHub()
+	if h == nil {
+		return nil
+	}
+
+	h.mu.Lock()
+	srv := h.server
+	stopCh := h.stopCh
+	mode := h.mode
+	wasRunning := h.running
+	h.running = false
+	h.server = nil
+	h.listener = nil
+	h.url = ""
+	h.mode = ""
+	h.token = ""
+	h.stopCh = nil
+	for _, id := range append([]string(nil), h.pendingOrder...) {
+		if item, removed := h.removePendingLocked(id); removed {
+			select {
+			case item.decision <- false:
+			default:
+			}
+			h.recordAuditLocked(item.entry.Tool, mode, "denied", "hub stopped before approval")
+		}
+	}
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if wasRunning {
+		h.recordAuditLocked("mcp_hub", mode, "stopped", "loopback MCP hub stopped")
+	}
+	h.mu.Unlock()
+
+	if srv == nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), mcpHubShutdownTimeout)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		_ = srv.Close()
+		return fmt.Errorf("shutdown mcp loopback server: %w", err)
+	}
+	if a.logBuf != nil {
+		a.log("mcp", "info", "stopped loopback MCP hub")
+	}
+	return nil
+}
+
+// GetMCPHubStatus returns a snapshot of the loopback MCP hub state without exposing the token.
+func (a *App) GetMCPHubStatus() MCPHubStatus {
+	h := a.existingMCPHub()
+	if h == nil {
+		return MCPHubStatus{Mode: MCPModeReadOnly}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.statusLocked()
+	if st.Mode == "" {
+		st.Mode = MCPModeReadOnly
+	}
+	return st
+}
+
+// ListMCPAuditLog returns up to the last 200 redacted MCP audit entries, newest first.
+func (a *App) ListMCPAuditLog() []MCPAuditEntry {
+	h := a.existingMCPHub()
+	if h == nil {
+		return []MCPAuditEntry{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]MCPAuditEntry, len(h.audit))
+	for i := range h.audit {
+		out[i] = h.audit[len(h.audit)-1-i]
+	}
+	return out
+}
+
+// ListPendingMCPWrites returns all currently pending mutating MCP tool calls awaiting approval.
+func (a *App) ListPendingMCPWrites() []MCPPendingWrite {
+	h := a.existingMCPHub()
+	if h == nil {
+		return []MCPPendingWrite{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]MCPPendingWrite, 0, len(h.pendingOrder))
+	for _, id := range h.pendingOrder {
+		if item, ok := h.pending[id]; ok {
+			out = append(out, item.entry)
+		}
+	}
+	return out
+}
+
+// ResolveMCPWrite approves or denies a pending mutating MCP tool call.
+func (a *App) ResolveMCPWrite(id string, approve bool) error {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return errors.New("pending write id is required")
+	}
+	h := a.existingMCPHub()
+	if h == nil {
+		return fmt.Errorf("pending mcp write %q not found", trimmed)
+	}
+	h.mu.Lock()
+	item, ok := h.removePendingLocked(trimmed)
+	if !ok {
+		h.mu.Unlock()
+		return fmt.Errorf("pending mcp write %q not found or already resolved", trimmed)
+	}
+	status := "denied"
+	summary := "rejected by user"
+	if approve {
+		status = "approved"
+		summary = "approved by user"
+	}
+	h.recordAuditLocked(item.entry.Tool, h.mode, status, summary)
+	h.mu.Unlock()
+
+	select {
+	case item.decision <- approve:
+	default:
+	}
+	return nil
+}
+
+// StartMCPLoopbackServer starts the opt-in loopback MCP HTTP hub (exposed on ShellAPI).
+func (s *ShellAPI) StartMCPLoopbackServer(mode string) (MCPHubStatus, string, error) {
+	return s.a.StartMCPLoopbackServer(mode)
+}
+
+// StopMCPLoopbackServer stops the opt-in loopback MCP HTTP hub (exposed on ShellAPI).
+func (s *ShellAPI) StopMCPLoopbackServer() error {
+	return s.a.StopMCPLoopbackServer()
+}
+
+// GetMCPHubStatus returns the live MCP hub status without exposing the Bearer token.
+func (s *ShellAPI) GetMCPHubStatus() MCPHubStatus {
+	return s.a.GetMCPHubStatus()
+}
+
+// ListMCPAuditLog returns the bounded, redacted MCP audit ring buffer.
+func (s *ShellAPI) ListMCPAuditLog() []MCPAuditEntry {
+	return s.a.ListMCPAuditLog()
+}
+
+// ListPendingMCPWrites returns pending mutating MCP write calls awaiting approval.
+func (s *ShellAPI) ListPendingMCPWrites() []MCPPendingWrite {
+	return s.a.ListPendingMCPWrites()
+}
+
+// ResolveMCPWrite resolves a pending MCP write call as approved or rejected.
+func (s *ShellAPI) ResolveMCPWrite(id string, approve bool) error {
+	return s.a.ResolveMCPWrite(id, approve)
+}

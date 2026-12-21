@@ -2,6 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,3 +146,65 @@ func TestBindNamedParamsSafetyAndSyntax(t *testing.T) {
 		t.Fatal("expected unterminated literal rejection")
 	}
 }
+
+type stubCreateDriver struct {
+	cols []string
+	row  []driver.Value
+}
+
+func (d stubCreateDriver) Open(string) (driver.Conn, error) { return stubCreateConn{d: d}, nil }
+
+type stubCreateConn struct{ d stubCreateDriver }
+
+func (c stubCreateConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c stubCreateConn) Close() error                        { return nil }
+func (c stubCreateConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (c stubCreateConn) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+	return &stubCreateRows{cols: c.d.cols, row: c.d.row}, nil
+}
+
+type stubCreateRows struct {
+	cols []string
+	row  []driver.Value
+	done bool
+}
+
+func (r *stubCreateRows) Columns() []string { return r.cols }
+func (r *stubCreateRows) Close() error      { return nil }
+func (r *stubCreateRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	copy(dest, r.row)
+	return nil
+}
+
+func TestQueryMySQLCreateSQLTableAndView(t *testing.T) {
+	tblDB := sql.OpenDB(stubCreateConnector{d: stubCreateDriver{
+		cols: []string{"Table", "Create Table"},
+		row:  []driver.Value{"users", "CREATE TABLE `users` (`id` int)"},
+	}})
+	defer func() { _ = tblDB.Close() }()
+	gotTbl, err := queryMySQLCreateSQL(context.Background(), tblDB, "`users`")
+	if err != nil || !strings.Contains(gotTbl, "CREATE TABLE `users`") {
+		t.Fatalf("table CREATE SQL failed: got=%q err=%v", gotTbl, err)
+	}
+
+	viewDB := sql.OpenDB(stubCreateConnector{d: stubCreateDriver{
+		cols: []string{"View", "Create View", "character_set_client", "collation_connection"},
+		row:  []driver.Value{"active_users", "CREATE VIEW `active_users` AS SELECT * FROM `users`", "utf8mb4", "utf8mb4_unicode_ci"},
+	}})
+	defer func() { _ = viewDB.Close() }()
+	gotView, err := queryMySQLCreateSQL(context.Background(), viewDB, "`active_users`")
+	if err != nil || !strings.Contains(gotView, "CREATE VIEW `active_users`") {
+		t.Fatalf("view CREATE SQL failed (4-col SHOW CREATE): got=%q err=%v", gotView, err)
+	}
+}
+
+type stubCreateConnector struct{ d stubCreateDriver }
+
+func (c stubCreateConnector) Connect(context.Context) (driver.Conn, error) {
+	return stubCreateConn(c), nil
+}
+func (c stubCreateConnector) Driver() driver.Driver { return c.d }

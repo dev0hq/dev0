@@ -31,15 +31,58 @@ export function CallPluginAction(id: string, method: string, params: json$0.RawM
     return $Call.ByID(3977494521, id, method, params);
 }
 
+/**
+ * InstallFromRegistry downloads, verifies SHA-256 in constant time, and installs an entry without auto-enabling or auto-approving.
+ */
+export function InstallFromRegistry(entry: plugins$0.RegistryEntry): $CancellablePromise<plugins$0.RegistryInstallResult> {
+    return $Call.ByID(424225728, entry).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function ListPacks(): $CancellablePromise<plugins$0.Pack[]> {
     return $Call.ByID(3181283974).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
+    });
+}
+
+/**
+ * ListPluginRegistry fetches and validates a read-only registry index JSON (1 MiB cap, HTTPS/loopback/file).
+ */
+export function ListPluginRegistry(indexURL: string): $CancellablePromise<plugins$0.RegistryEntry[]> {
+    return $Call.ByID(2035518132, indexURL).then(($result: any) => {
+        return $$createType5($result);
     });
 }
 
 export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
     return $Call.ByID(1808565504).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType7($result);
+    });
+}
+
+/**
+ * ProxyPluginLoopbackHTTP executes a strictly loopback-only HTTP request on behalf of an approved http:loopback plugin.
+ */
+export function ProxyPluginLoopbackHTTP(pluginID: string, method: string, rawURL: string, body: string): $CancellablePromise<plugins$0.LoopbackHTTPResponse> {
+    return $Call.ByID(2509780686, pluginID, method, rawURL, body).then(($result: any) => {
+        return $$createType8($result);
+    });
+}
+
+/**
+ * QueryPluginDB forwards a bounded query to an approved db:driver plugin after Safe Mode checks.
+ */
+export function QueryPluginDB(pluginID: string, query: string): $CancellablePromise<json$0.RawMessage> {
+    return $Call.ByID(205910473, pluginID, query);
+}
+
+/**
+ * RenderPluginPanel calls ui.panel on an approved ui:panel plugin and strictly validates the schema (zero raw HTML).
+ */
+export function RenderPluginPanel(pluginID: string): $CancellablePromise<plugins$0.PluginPanelSchema> {
+    return $Call.ByID(4292097171, pluginID).then(($result: any) => {
+        return $$createType9($result);
     });
 }
 
@@ -49,7 +92,7 @@ export function RevokePlugin(id: string): $CancellablePromise<void> {
 
 export function StartPlugin(id: string): $CancellablePromise<plugins$0.PluginStatus> {
     return $Call.ByID(1879926343, id).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType10($result);
     });
 }
 
@@ -59,8 +102,13 @@ export function StopPlugin(id: string): $CancellablePromise<void> {
 
 // Private type creation functions
 const $$createType0 = $models.PluginApproval.createFrom;
-const $$createType1 = plugins$0.Pack.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = $models.PluginInfo.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = plugins$0.PluginStatus.createFrom;
+const $$createType1 = plugins$0.RegistryInstallResult.createFrom;
+const $$createType2 = plugins$0.Pack.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = plugins$0.RegistryEntry.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $models.PluginInfo.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = plugins$0.LoopbackHTTPResponse.createFrom;
+const $$createType9 = plugins$0.PluginPanelSchema.createFrom;
+const $$createType10 = plugins$0.PluginStatus.createFrom;

@@ -1,8 +1,10 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiDropdownMenu, UiEmptyState, UiPopover, UiSelect, UiStatusDot, type UiMenuItem } from '../../components/ui';
+  import { UiDropdownMenu, UiEmptyState, UiSelect, UiStatusDot } from '../../components/ui';
   import { copyText } from '../../lib/ui';
   import type { PortOwner, ServiceStatus } from '../../lib/types';
+  import ServicePortCell from './ServicePortCell.svelte';
+  import { buildRowMenuItems, sparklinePoints } from './serviceTableHelpers';
 
   interface Props {
     services: ServiceStatus[];
@@ -52,8 +54,6 @@
     onLog,
   }: Props = $props();
 
-  let portInputEl: HTMLInputElement | undefined = $state();
-
   async function copyAddress(port: number) {
     const addr = `127.0.0.1:${port}`;
     const ok = await copyText(addr);
@@ -66,81 +66,6 @@
     if (cls === 'red') return 'err';
     if (cls === 'warn') return 'warn';
     return 'idle';
-  }
-
-  function sparklinePoints(history: number[] | undefined): string {
-    if (!history || history.length < 2) return '';
-    const w = 52;
-    const h = 14;
-    const maxV = Math.max(...history, 1);
-    const minV = Math.min(...history, 0);
-    const span = Math.max(maxV - minV, 1);
-    return history
-      .map((val, idx) => {
-        const x = (idx / (history.length - 1)) * w;
-        const y = h - 1 - ((val - minV) / span) * (h - 2);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-  }
-
-  function rowMenuItems(svc: ServiceStatus, owner: PortOwner | undefined, displayPort: number): UiMenuItem[] {
-    const items: UiMenuItem[] = [];
-    if (svc.status === 'missing') {
-      items.push({
-        id: 'install',
-        label: 'Install runtime…',
-        icon: 'download',
-        disabled: busy !== '',
-        onSelect: () => onOpenInstall(svc),
-      });
-    }
-    if (svc.id === 'mailpit') {
-      items.push({
-        id: 'mailpit',
-        label: 'Open inbox',
-        icon: 'mail',
-        onSelect: onOpenMailpit,
-      });
-    }
-    items.push({
-      id: 'edit-port',
-      label: 'Edit port',
-      icon: 'sliders',
-      disabled: busy !== '',
-      onSelect: () => onOpenPortEdit(svc),
-    });
-    if (displayPort > 0) {
-      items.push({
-        id: 'copy-addr',
-        label: `Copy 127.0.0.1:${displayPort}`,
-        icon: 'copy',
-        onSelect: () => void copyAddress(displayPort),
-      });
-    }
-    if (svc.status === 'conflict') {
-      items.push(
-        { kind: 'separator', id: 'sep-conflict' },
-        {
-          id: 'free-port',
-          label: 'Assign free port',
-          icon: 'zap',
-          disabled: busy !== '',
-          onSelect: () => onAssignFreePort(svc),
-        },
-      );
-      if (owner && !owner.isSelf) {
-        items.push({
-          id: 'kill-pid',
-          label: `Stop PID ${owner.pid}`,
-          icon: 'stop',
-          danger: true,
-          disabled: busy !== '',
-          onSelect: () => onRequestKill(svc.name, owner),
-        });
-      }
-    }
-    return items;
   }
 </script>
 
@@ -244,86 +169,18 @@
             <td class="mono muted text-cell ellipsis-cell" title={svc.source}>{svc.source}</td>
             <td class="mono text-cell ellipsis-cell" title={svc.version || 'auto'}>{svc.version || 'auto'}</td>
             <td class="port-td">
-              <div class="port-cell">
-                <UiPopover
-                  open={portEditId === svc.id}
-                  onOpenChange={(next) => {
-                    if (next) {
-                      onOpenPortEdit(svc);
-                    } else if (portEditId === svc.id) {
-                      onClosePortEdit();
-                    }
-                  }}
-                  ariaLabel="Edit port for {svc.name}"
-                  contentClass="port-popover-inner"
-                  onOpenAutoFocus={(e) => {
-                    e.preventDefault();
-                    queueMicrotask(() => {
-                      portInputEl?.focus();
-                      portInputEl?.select();
-                    });
-                  }}
-                >
-                  {#snippet trigger({ props })}
-                    <button
-                      {...props}
-                      class="mono port-link"
-                      class:editing={portEditId === svc.id}
-                      type="button"
-                      disabled={busy !== ''}
-                      title="Change port"
-                    >
-                      {svc.activePort || svc.ports.join(', ')}
-                    </button>
-                  {/snippet}
-                  <div class="port-edit-row">
-                    <input
-                      bind:this={portInputEl}
-                      class="port-in ui-input"
-                      type="number"
-                      aria-label="Port number for {svc.name}"
-                      min="1"
-                      max="65535"
-                      disabled={busy !== ''}
-                      value={portEditVal}
-                      oninput={(e) => onPortValChange((e.currentTarget as HTMLInputElement).value)}
-                      onkeydown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void onSavePort(svc.id);
-                        }
-                      }}
-                    />
-                    <button
-                      class="btn btn-sm btn-primary"
-                      type="button"
-                      disabled={busy !== ''}
-                      onclick={() => void onSavePort(svc.id)}
-                    >
-                      Set
-                    </button>
-                    <button
-                      class="btn-icon sm"
-                      type="button"
-                      aria-label="Cancel port edit"
-                      onclick={() => onClosePortEdit()}
-                    >
-                      <Icon name="close" size={12} />
-                    </button>
-                  </div>
-                </UiPopover>
-                {#if displayPort > 0}
-                  <button
-                    class="btn-icon sm"
-                    type="button"
-                    aria-label="Copy 127.0.0.1:{displayPort}"
-                    title="Copy 127.0.0.1:{displayPort}"
-                    onclick={() => copyAddress(displayPort)}
-                  >
-                    <Icon name="copy" size={12} />
-                  </button>
-                {/if}
-              </div>
+              <ServicePortCell
+                {svc}
+                {displayPort}
+                {portEditId}
+                {portEditVal}
+                {busy}
+                {onOpenPortEdit}
+                {onClosePortEdit}
+                {onPortValChange}
+                {onSavePort}
+                onCopyAddress={(port) => void copyAddress(port)}
+              />
             </td>
             <td class="mono muted probe-cell" title={svc.healthProbe || 'none'}>
               {(svc.healthProbe || 'none').replace(/^http:/, '')}
@@ -414,7 +271,15 @@
                   triggerIconSize={14}
                   align="end"
                   ariaLabel="More actions for {svc.name}"
-                  items={rowMenuItems(svc, owner, displayPort)}
+                  items={buildRowMenuItems(svc, owner, displayPort, {
+                    busy,
+                    onOpenInstall,
+                    onOpenMailpit,
+                    onOpenPortEdit,
+                    onCopyAddress: (port) => void copyAddress(port),
+                    onAssignFreePort,
+                    onRequestKill,
+                  })}
                 />
               </div>
             </td>
@@ -565,42 +430,6 @@
   }
   .port-td {
     overflow: visible;
-  }
-  .port-cell {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    max-width: 100%;
-  }
-  .port-link {
-    color: var(--text);
-    text-decoration: underline dotted var(--border-strong);
-    text-underline-offset: 2px;
-    padding: 2px 4px;
-    border-radius: var(--radius-sm);
-  }
-  .port-link:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .port-link.editing {
-    background: var(--surface-2);
-    color: var(--accent);
-    text-decoration: none;
-  }
-  .port-edit-row {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    white-space: nowrap;
-  }
-  .port-in {
-    width: 84px;
-    height: var(--input-h-sm);
-    padding: 0 8px;
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
   }
   .skel-name {
     height: 14px;

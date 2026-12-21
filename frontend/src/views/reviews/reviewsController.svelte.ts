@@ -8,6 +8,8 @@ import {
   diffKey,
   isScopeDeniedMessage,
   normalizeRepoSlug,
+  parseAccountFetchErrors,
+  type AccountFetchError,
   type DirtyCheckoutTarget,
   type IndexedDiffItem,
   type MergeMethod,
@@ -39,7 +41,7 @@ export class ReviewsController {
   prs = $state.raw<PullRequest[]>([]);
   prPage = $state(1);
   diffs = $state.raw<DiffFile[]>([]);
-  scope = $state<ReviewScope>('authored');
+  scope = $state<ReviewScope>('all');
   selectedPR = $state.raw<PullRequest | null>(null);
   expandedDiffs = $state<Record<string, boolean>>({});
   fullPatchDiffs = $state<Record<string, boolean>>({});
@@ -50,6 +52,7 @@ export class ReviewsController {
   loadingDiff = $state(false);
   errMsg = $state('');
   okMsg = $state('');
+  accountErrors = $state.raw<AccountFetchError[]>([]);
   scopeErr = $state<ScopeErrorState | null>(null);
   removeTarget = $state<GitAccount | null>(null);
   dirtyCheckoutTarget = $state<DirtyCheckoutTarget | null>(null);
@@ -165,15 +168,20 @@ export class ReviewsController {
     this.opts.prepareAccountsOpen(this.accounts.length === 0);
   };
 
-  openAccountForScopeError = () => {
+  openAccountForError = (accountId?: string) => {
     if (this.ciLogsDialogOpen) this.closeCILogs();
-    const acct = this.scopeErr?.accountId ? this.accounts.find((a) => a.id === this.scopeErr?.accountId) : undefined;
+    const targetId = accountId ?? '';
+    const acct = targetId ? this.accounts.find((a) => a.id === targetId) : undefined;
     if (acct) {
       this.accountsDialogOpen = true;
       this.opts.startEditAccount(acct);
     } else {
       this.openAccountsDialog();
     }
+  };
+
+  openAccountForScopeError = () => {
+    this.openAccountForError(this.scopeErr?.accountId);
   };
 
   safeCopy = async (text: string, msg: string) => {
@@ -188,9 +196,10 @@ export class ReviewsController {
     this.hideDrafts = false;
   };
 
-  refresh = async (force = false) => {
+  refresh = async (force = false, targetPage?: number) => {
     this.loadingAccounts = true;
     this.errMsg = '';
+    this.accountErrors = [];
     try {
       const [nextAccounts, nextProviders] = await Promise.all([
         cachedFetch('reviews:accounts', 45_000, () => reviewsApi.listGitAccounts(), force),
@@ -202,10 +211,11 @@ export class ReviewsController {
       if (nextAccounts.length === 0) {
         this.prsSeq++;
         this.prs = [];
+        this.accountErrors = [];
         this.closeDiff();
         this.opts.prepareAccountsOpen(true);
       } else {
-        await this.loadPRs(this.prPage);
+        await this.loadPRs(targetPage ?? this.prPage);
       }
     } catch (err) {
       this.errMsg = String(err);
@@ -218,6 +228,7 @@ export class ReviewsController {
   loadPRs = async (page = 1) => {
     if (this.accounts.length === 0) {
       this.prs = [];
+      this.accountErrors = [];
       this.closeDiff();
       return;
     }
@@ -227,11 +238,17 @@ export class ReviewsController {
     this.prPage = targetPage;
     this.loadingPRs = true;
     this.errMsg = '';
+    this.accountErrors = [];
     try {
       const batch = await reviewsApi.listPullRequestsDetailed(reqScope, targetPage);
       if (seq !== this.prsSeq) return;
       this.prs = batch.items ?? [];
-      if (batch.errors && batch.errors.length > 0) this.errMsg = batch.errors.join(' · ');
+      if (batch.errors && batch.errors.length > 0) {
+        this.accountErrors = parseAccountFetchErrors(batch.errors, this.accounts);
+        for (const msg of batch.errors) {
+          this.opts.onLog('reviews', 'err', msg);
+        }
+      }
     } catch (err) {
       if (seq === this.prsSeq) this.errMsg = String(err);
     } finally {
@@ -456,9 +473,10 @@ export class ReviewsController {
       invalidateCache('reviews:accounts');
       if (this.opts.getEditingAcctId() === tgt.id) this.opts.resetAccountsForm();
       this.prs = this.prs.filter((p) => p.accountId !== tgt.id);
+      this.accountErrors = this.accountErrors.filter((e) => e.accountId !== tgt.id);
       if (this.selectedPR?.accountId === tgt.id) this.closeDiff();
       this.opts.onLog('reviews', 'ok', `removed ${tgt.label}`);
-      await this.refresh(true);
+      await this.refresh(true, 1);
     } catch (err) {
       this.errMsg = String(err);
       this.opts.onLog('reviews', 'err', String(err));

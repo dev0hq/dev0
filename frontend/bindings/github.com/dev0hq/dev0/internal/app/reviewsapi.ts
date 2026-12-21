@@ -114,6 +114,15 @@ export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $Cancella
     });
 }
 
+/**
+ * TestGitAccount validates credentials and base URL connectivity and returns the authenticated username and open PR/MR count.
+ */
+export function TestGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<$models.GitAccountTestResult> {
+    return $Call.ByID(1053309846, acct, pat).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = githost$0.DiffFile.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -124,3 +133,4 @@ const $$createType5 = githost$0.PullRequest.createFrom;
 const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = $models.PullRequestBatch.createFrom;
 const $$createType8 = $Create.Array($Create.Any);
+const $$createType9 = $models.GitAccountTestResult.createFrom;

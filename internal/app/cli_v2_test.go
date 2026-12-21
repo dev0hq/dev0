@@ -144,8 +144,8 @@ func TestCLIFormatResponse(t *testing.T) {
 
 	t.Run("legacy success", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("status", map[string]any{"ok": "yes"}, nil, true)
-		if code != 0 || stderr != "" {
-			t.Fatalf("code=%d stderr=%q, want 0 and empty", code, stderr)
+		if code != 0 || stderr != legacyJSONDeprecationWarning {
+			t.Fatalf("code=%d stderr=%q, want 0 and %q", code, stderr, legacyJSONDeprecationWarning)
 		}
 		var got map[string]any
 		if err := json.Unmarshal(stdout, &got); err != nil {
@@ -164,8 +164,9 @@ func TestCLIFormatResponse(t *testing.T) {
 		if code != 1 || len(stdout) != 0 {
 			t.Fatalf("code=%d stdout=%q, want 1 and empty", code, stdout)
 		}
-		if stderr != "status error: boom\n" {
-			t.Fatalf("stderr = %q, want %q", stderr, "status error: boom\n")
+		want := legacyJSONDeprecationWarning + "status error: boom\n"
+		if stderr != want {
+			t.Fatalf("stderr = %q, want %q", stderr, want)
 		}
 	})
 
@@ -174,14 +175,15 @@ func TestCLIFormatResponse(t *testing.T) {
 		if code != 1 || len(stdout) != 0 {
 			t.Fatalf("code=%d stdout=%q, want 1 and empty", code, stdout)
 		}
-		if stderr != "error: init boom\n" {
-			t.Fatalf("stderr = %q, want %q", stderr, "error: init boom\n")
+		want := legacyJSONDeprecationWarning + "error: init boom\n"
+		if stderr != want {
+			t.Fatalf("stderr = %q, want %q", stderr, want)
 		}
 	})
 
 	t.Run("legacy marshal error", func(t *testing.T) {
 		stdout, stderr, code := FormatCLIResponse("bad", make(chan int), nil, true)
-		if code != 1 || len(stdout) != 0 || !strings.HasPrefix(stderr, "bad error: ") {
+		if code != 1 || len(stdout) != 0 || !strings.HasPrefix(stderr, legacyJSONDeprecationWarning+"bad error: ") {
 			t.Fatalf("unexpected result: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 	})

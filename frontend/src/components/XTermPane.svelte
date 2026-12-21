@@ -1,118 +1,25 @@
-<script lang="ts" module>
-  import type { ITheme } from '@xterm/xterm';
-
-  const textEncoder = new TextEncoder();
-  const textDecoder = new TextDecoder();
-
-  interface TermThemeSpec {
-    key: string;
-    theme: ITheme;
-  }
-
-  function readTermThemeSpec(): TermThemeSpec {
-    const css = getComputedStyle(document.documentElement);
-    const isLight = document.documentElement.dataset.resolvedTheme === 'light';
-    const background = css.getPropertyValue('--term-bg').trim() || (isLight ? '#f7f4ee' : '#11100e');
-    const foreground = css.getPropertyValue('--term-fg').trim() || (isLight ? '#1e1b17' : '#e6dfd3');
-    const cursor = css.getPropertyValue('--accent').trim() || (isLight ? '#835714' : '#e5a93b');
-    const key = `${isLight ? 'light' : 'dark'}|${background}|${foreground}|${cursor}`;
-    const ansi = isLight
-      ? {
-          selectionBackground: 'rgba(131, 87, 20, 0.22)',
-          black: '#1e1b17',
-          red: '#a82824',
-          green: '#176659',
-          yellow: '#8a5a0a',
-          blue: '#1f4e8c',
-          magenta: '#7c326e',
-          cyan: '#0e6a73',
-          white: '#5c554b',
-          brightBlack: '#6f675c',
-          brightRed: '#c0322d',
-          brightGreen: '#1e7d6d',
-          brightYellow: '#9e680c',
-          brightBlue: '#2860a8',
-          brightMagenta: '#943d84',
-          brightCyan: '#14828d',
-          brightWhite: '#1a1815',
-        }
-      : {
-          selectionBackground: 'rgba(229, 169, 59, 0.26)',
-          black: '#292520',
-          red: '#f0736f',
-          green: '#57b8a8',
-          yellow: '#e5a93b',
-          blue: '#79a8e8',
-          magenta: '#cfa0d6',
-          cyan: '#6dc5cf',
-          white: '#d6cfc4',
-          brightBlack: '#7d7468',
-          brightRed: '#f89390',
-          brightGreen: '#78cebf',
-          brightYellow: '#f4ce82',
-          brightBlue: '#9bc0f0',
-          brightMagenta: '#e0bce5',
-          brightCyan: '#8ed8e0',
-          brightWhite: '#f2ede4',
-        };
-    return {
-      key,
-      theme: {
-        background,
-        foreground,
-        cursor,
-        cursorAccent: background,
-        ...ansi,
-      },
-    };
-  }
-
-  type ThemeListener = (spec: TermThemeSpec) => void;
-  const themeListeners = new Set<ThemeListener>();
-  let sharedThemeObs: MutationObserver | null = null;
-  let lastSharedThemeKey = '';
-
-  function syncSharedThemeKey(key: string) {
-    lastSharedThemeKey = key;
-  }
-
-  function subscribeTheme(listener: ThemeListener): () => void {
-    themeListeners.add(listener);
-    if (!sharedThemeObs && typeof MutationObserver !== 'undefined') {
-      sharedThemeObs = new MutationObserver(() => {
-        const next = readTermThemeSpec();
-        if (next.key === lastSharedThemeKey) return;
-        lastSharedThemeKey = next.key;
-        for (const fn of themeListeners) fn(next);
-      });
-      sharedThemeObs.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-resolved-theme', 'style'],
-      });
-    }
-    return () => {
-      themeListeners.delete(listener);
-      if (themeListeners.size === 0 && sharedThemeObs) {
-        sharedThemeObs.disconnect();
-        sharedThemeObs = null;
-        lastSharedThemeKey = '';
-      }
-    };
-  }
-</script>
-
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events, Stream, type WailsSocket } from '@wailsio/runtime';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import '@xterm/xterm/css/xterm.css';
+  import XTermToolbar from './terminal/XTermToolbar.svelte';
+  import {
+    encodeFrame,
+    findBufferMatches,
+    FRAME_CTRL,
+    FRAME_DATA,
+    readTermThemeSpec,
+    stripControlSeqs,
+    subscribeTheme,
+    syncSharedThemeKey,
+    textDecoder,
+    textEncoder,
+  } from './terminal/xtermHelpers';
   import { copyText } from '../lib/ui';
   import { coreApi } from '../lib/coreApi';
   import { isDesktop } from '../lib/invoke';
-
-  const FRAME_DATA = 0x00;
-  const FRAME_CTRL = 0x01;
 
   interface Props {
     dataEvent: string;
@@ -175,43 +82,14 @@
   let usedEvents = false;
   let usedStream = false;
 
-  function encodeFrame(tag: number, payload: Uint8Array): Uint8Array {
-    const out = new Uint8Array(1 + payload.byteLength);
-    out[0] = tag;
-    out.set(payload, 1);
-    return out;
-  }
-
   function sendCtrl(msg: Record<string, unknown>) {
     if (!socket || socket.readyState !== socket.OPEN) return;
     socket.send(encodeFrame(FRAME_CTRL, textEncoder.encode(JSON.stringify(msg))));
   }
 
-  function stripControlSeqs(input: string): string {
-    /* eslint-disable no-control-regex */
-    return input
-      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-      .replace(/\x1b[PX^_][\s\S]*?(?:\x1b\\|\x07)/g, '')
-      .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-      .replace(/\x1b[@-Z\\-_]/g, '')
-      .replace(/[\x00-\x1f\x7f-\x9f]/g, '');
-    /* eslint-enable no-control-regex */
-  }
-
   function runBufferSearch(query: string, jumpTo: 'first' | 'next' | 'prev' = 'first') {
     if (!term) return;
-    const needle = query.trim().toLowerCase();
-    if (!needle) {
-      searchMatches = [];
-      searchIdx = -1;
-      return;
-    }
-    const buf = term.buffer.active;
-    const hits: number[] = [];
-    for (let i = 0; i < buf.length; i++) {
-      const line = buf.getLine(i)?.translateToString(true) ?? '';
-      if (line.toLowerCase().includes(needle)) hits.push(i);
-    }
+    const hits = findBufferMatches(term, query);
     searchMatches = hits;
     if (hits.length === 0) {
       searchIdx = -1;
@@ -243,6 +121,25 @@
   function applyZoom(delta: number) {
     const nextSize = Math.min(20, Math.max(11, termFontSize + delta));
     fontZoomOffset = nextSize - fontSize;
+  }
+
+  function observeResize(onChanged: (cols: number, rows: number) => void) {
+    if (!hostEl) return;
+    resizeObs = new ResizeObserver(() => {
+      if (destroyed || rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (destroyed || !fit || !term || !hostEl || hostEl.clientWidth === 0 || hostEl.clientHeight === 0) return;
+        fit.fit();
+        if (term.cols !== lastCols || term.rows !== lastRows) {
+          lastCols = term.cols;
+          lastRows = term.rows;
+          dims = `${term.cols}×${term.rows}`;
+          onChanged(term.cols, term.rows);
+        }
+      });
+    });
+    resizeObs.observe(hostEl);
   }
 
   $effect(() => {
@@ -282,14 +179,6 @@
     return copyText(sel);
   }
 
-  function clearScreen() {
-    term?.clear();
-  }
-
-  function focusTerm() {
-    term?.focus();
-  }
-
   $effect(() => {
     if (term) {
       term.options.cursorBlink = active;
@@ -303,10 +192,6 @@
       });
     }
   });
-
-  function hasDesktopRuntime(): boolean {
-    return isDesktop();
-  }
 
   onMount(async () => {
     if (!hostEl || destroyed) return;
@@ -371,7 +256,7 @@
       term.options.theme = next.theme;
     });
 
-    if (!hasDesktopRuntime()) {
+    if (!isDesktop()) {
       status = 'Preview mode (desktop runtime required for ConPTY / SSH PTY)';
       term.writeln('dev0 interactive shell requires the desktop executable.');
       return;
@@ -433,12 +318,10 @@
       };
 
       ws.onerror = () => {
-        if (destroyed) return;
-        if (!started) {
-          status = 'Stream connection error';
-          connState = 'error';
-          onStatus?.('error');
-        }
+        if (destroyed || started) return;
+        status = 'Stream connection error';
+        connState = 'error';
+        onStatus?.('error');
       };
 
       dataDisposable = term.onData((data) => {
@@ -447,21 +330,7 @@
         }
       });
 
-      resizeObs = new ResizeObserver(() => {
-        if (destroyed || rafId !== null) return;
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (destroyed || !fit || !term || !hostEl || hostEl.clientWidth === 0 || hostEl.clientHeight === 0) return;
-          fit.fit();
-          if (term.cols !== lastCols || term.rows !== lastRows) {
-            lastCols = term.cols;
-            lastRows = term.rows;
-            dims = `${term.cols}×${term.rows}`;
-            sendCtrl({ type: 'resize', cols: term.cols, rows: term.rows });
-          }
-        });
-      });
-      resizeObs.observe(hostEl);
+      observeResize((cols, rows) => sendCtrl({ type: 'resize', cols, rows }));
       return;
     }
 
@@ -486,21 +355,7 @@
       if (!destroyed) onInput(data);
     });
 
-    resizeObs = new ResizeObserver(() => {
-      if (destroyed || rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        if (destroyed || !fit || !term || !hostEl || hostEl.clientWidth === 0 || hostEl.clientHeight === 0) return;
-        fit.fit();
-        if (term.cols !== lastCols || term.rows !== lastRows) {
-          lastCols = term.cols;
-          lastRows = term.rows;
-          dims = `${term.cols}×${term.rows}`;
-          onResize(term.cols, term.rows);
-        }
-      });
-    });
-    resizeObs.observe(hostEl);
+    observeResize((cols, rows) => onResize(cols, rows));
 
     try {
       await onStart(term.cols, term.rows);
@@ -535,9 +390,7 @@
     dataDisposable = null;
     if (usedStream && socket) {
       try {
-        if (socket.readyState === socket.OPEN) {
-          sendCtrl({ type: 'close' });
-        }
+        if (socket.readyState === socket.OPEN) sendCtrl({ type: 'close' });
         socket.close();
       } catch {
         // Ignore teardown socket errors.
@@ -567,65 +420,30 @@
 </script>
 
 <div class="xterm-wrap">
-  <div class="xterm-status mono muted">
-    <span class="st-text" class:st-ok={connState === 'connected'} class:st-err={connState === 'error'}>{status}</span>
-    <div class="st-right">
-      {#if dims}<span class="dims">{dims}</span>{/if}
-      <button
-        class="st-btn"
-        type="button"
-        title="Copy selection (Ctrl+Shift+C)"
-        onclick={() => void copySelectionOrNotify()}
-      >
-        Copy
-      </button>
-      <button
-        class="st-btn"
-        type="button"
-        title="Paste clipboard (Ctrl+Shift+V)"
-        onclick={() => void pasteFromClipboard()}
-      >
-        Paste
-      </button>
-      <button class="st-btn" type="button" title="Find in buffer (Ctrl+F)" onclick={openSearchBar}>Find</button>
-      <button class="st-btn" type="button" title="Clear screen" onclick={clearScreen}>Clear</button>
-      {#if (connState === 'error' || connState === 'closed') && onReconnect}
-        <button class="st-btn reconnect" type="button" onclick={onReconnect}>Reconnect</button>
-      {/if}
-    </div>
-  </div>
-  {#if searchOpen}
-    <div class="xterm-search">
-      <input
-        bind:this={searchInputEl}
-        type="search"
-        aria-label="Search terminal output"
-        placeholder="Search scrollback…"
-        bind:value={searchQuery}
-        oninput={() => runBufferSearch(searchQuery, 'first')}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            runBufferSearch(searchQuery, e.shiftKey ? 'prev' : 'next');
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            closeSearchBar();
-          }
-        }}
-      />
-      <span class="mono muted search-count">
-        {searchMatches.length === 0 ? (searchQuery ? '0' : '') : `${searchIdx + 1}/${searchMatches.length}`}
-      </span>
-      <button class="st-btn" type="button" onclick={() => runBufferSearch(searchQuery, 'prev')}>Prev</button>
-      <button class="st-btn" type="button" onclick={() => runBufferSearch(searchQuery, 'next')}>Next</button>
-      <button class="st-btn" type="button" onclick={closeSearchBar}>Close</button>
-    </div>
-  {/if}
+  <XTermToolbar
+    {status}
+    {connState}
+    {dims}
+    {searchOpen}
+    {searchQuery}
+    searchMatchCount={searchMatches.length}
+    {searchIdx}
+    bind:searchInputEl
+    canReconnect={connState === 'error' || connState === 'closed'}
+    onCopy={() => void copySelectionOrNotify()}
+    onPaste={() => void pasteFromClipboard()}
+    onOpenSearch={openSearchBar}
+    onCloseSearch={closeSearchBar}
+    onClear={() => term?.clear()}
+    {onReconnect}
+    onSearchQueryChange={(val) => (searchQuery = val)}
+    onRunSearch={runBufferSearch}
+  />
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div
     class="xterm-host"
     bind:this={hostEl}
-    onclick={focusTerm}
+    onclick={() => term?.focus()}
     oncontextmenu={(e) => {
       e.preventDefault();
       if (term?.hasSelection()) {
@@ -645,84 +463,10 @@
     min-height: 150px;
     background: var(--term-bg);
   }
-  .xterm-status {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 3px 10px;
-    font-size: 0.7857rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
-  }
-  .st-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .st-ok {
-    color: var(--teal);
-  }
-  .st-err {
-    color: var(--red);
-  }
-  .st-right {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-  }
-  .dims {
-    opacity: 0.75;
-    padding-right: 4px;
-  }
-  .st-btn {
-    padding: 1px 6px;
-    border-radius: var(--radius-xs);
-    border: 1px solid transparent;
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-  }
-  .st-btn:hover,
-  .st-btn:focus-visible {
-    background: var(--surface-2);
-    color: var(--text);
-    border-color: var(--border-strong);
-  }
-  .st-btn.reconnect {
-    color: var(--accent);
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
-  }
   .xterm-host {
     flex: 1;
     min-height: 120px;
     padding: 6px;
     overflow: hidden;
-  }
-  .xterm-search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface);
-  }
-  .xterm-search input {
-    flex: 1;
-    min-width: 120px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-strong);
-    background: var(--bg);
-    font-size: 0.8571rem;
-  }
-  .search-count {
-    font-size: 0.7857rem;
-    min-width: 34px;
-    text-align: right;
   }
 </style>

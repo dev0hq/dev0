@@ -23,7 +23,9 @@ export function createLogsFileState(deps: LogsFileDeps) {
   let tailErr = $state('');
   let watchedFile = $state('');
   let errorGroups = $state.raw<ErrorGroup[]>([]);
+  let groupErr = $state('');
   let presets = $state.raw<LogFilterPreset[]>([]);
+  let presetErr = $state('');
   let selectedPresetId = $state('');
   let savingPreset = $state(false);
 
@@ -155,18 +157,25 @@ export function createLogsFileState(deps: LogsFileDeps) {
   }
 
   async function refreshPresets() {
+    presetErr = '';
     try {
       presets = await logsApi.listLogFilterPresets();
-    } catch {
-      presets = [];
+    } catch (err) {
+      presetErr = String(err);
+      deps.onLog?.('logs', 'warn', `Failed to load log filter presets: ${presetErr}`);
     }
   }
 
   async function refreshGroups(source: string, level: string, minLevelMode: boolean, debouncedSearch: string) {
+    groupErr = '';
     try {
-      errorGroups = await logsApi.groupLogEntries(source, minLevelMode ? level : '', debouncedSearch, 500);
-    } catch {
+      const minLvl = minLevelMode ? level : level === 'err' ? 'err' : '';
+      const raw = await logsApi.groupLogEntries(source, minLvl, debouncedSearch, 500);
+      errorGroups = !minLevelMode && level !== 'all' ? raw.filter((g) => g.level === level) : raw;
+    } catch (err) {
       errorGroups = [];
+      groupErr = String(err);
+      deps.onLog?.('logs', 'warn', `Failed to group log entries: ${groupErr}`);
     }
   }
 
@@ -174,6 +183,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
     const nameParts = [source !== 'all' ? source : 'all', level !== 'all' ? level : 'all'];
     if (search.trim()) nameParts.push(search.trim().slice(0, 18));
     savingPreset = true;
+    presetErr = '';
     try {
       const saved = await logsApi.saveLogFilterPreset({
         id: '',
@@ -187,7 +197,8 @@ export function createLogsFileState(deps: LogsFileDeps) {
       selectedPresetId = saved.id;
       deps.onLog?.('logs', 'ok', `Saved log preset "${saved.name}"`);
     } catch (err) {
-      deps.onLog?.('logs', 'err', `Failed to save preset: ${String(err)}`);
+      presetErr = String(err);
+      deps.onLog?.('logs', 'err', `Failed to save preset: ${presetErr}`);
     } finally {
       savingPreset = false;
     }
@@ -195,12 +206,14 @@ export function createLogsFileState(deps: LogsFileDeps) {
 
   async function removeSelectedPreset() {
     if (!selectedPresetId) return;
+    presetErr = '';
     try {
       await logsApi.deleteLogFilterPreset(selectedPresetId);
       selectedPresetId = '';
       await refreshPresets();
     } catch (err) {
-      deps.onLog?.('logs', 'err', `Failed to delete preset: ${String(err)}`);
+      presetErr = String(err);
+      deps.onLog?.('logs', 'err', `Failed to delete preset: ${presetErr}`);
     }
   }
 
@@ -259,8 +272,14 @@ export function createLogsFileState(deps: LogsFileDeps) {
     get errorGroups() {
       return errorGroups;
     },
+    get groupErr() {
+      return groupErr;
+    },
     get presets() {
       return presets;
+    },
+    get presetErr() {
+      return presetErr;
     },
     get selectedPresetId() {
       return selectedPresetId;

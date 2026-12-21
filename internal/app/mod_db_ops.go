@@ -1,0 +1,483 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/db"
+)
+
+func validateExportOutputPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("export output path is empty")
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") || isUNCOrDevicePath(trimmed) {
+		return "", fmt.Errorf("invalid or network export output path")
+	}
+	if !filepath.IsAbs(trimmed) {
+		return "", fmt.Errorf("export output path must be absolute")
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("export output path must not contain traversal segments")
+		}
+	}
+	clean := filepath.Clean(trimmed)
+	if info, err := os.Lstat(clean); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to write export through symlink %q", filepath.Base(clean))
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("export output path points to a directory")
+		}
+	}
+	parent := filepath.Dir(clean)
+	if err := rejectSymlink(parent); err != nil {
+		return "", err
+	}
+	pInfo, err := os.Stat(parent)
+	if err != nil {
+		return "", fmt.Errorf("export destination directory: %w", err)
+	}
+	if !pInfo.IsDir() {
+		return "", fmt.Errorf("export destination parent is not a directory")
+	}
+	canon, err := canonicalPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("resolve export output path: %w", err)
+	}
+	if canon == filepath.Dir(canon) {
+		return "", fmt.Errorf("export output path cannot be a filesystem root")
+	}
+	if runtime.GOOS == "windows" {
+		lower := strings.ToLower(canon)
+		for _, env := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)"} {
+			if rawBase := strings.TrimSpace(os.Getenv(env)); rawBase != "" {
+				base := strings.ToLower(filepath.Clean(rawBase))
+				if baseCanon, cerr := canonicalPath(rawBase); cerr == nil {
+					base = strings.ToLower(baseCanon)
+				}
+				if lower == base || strings.HasPrefix(lower, base+string(filepath.Separator)) {
+					return "", fmt.Errorf("export output path cannot be inside %s", env)
+				}
+			}
+		}
+	}
+	return canon, nil
+}
+
+// ExplainDBQuery runs a safe read-only EXPLAIN against connID and returns a structured QueryPlan.
+func (api *DBAPI) ExplainDBQuery(connID, sqlText string) (db.QueryPlan, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.QueryPlan{}, err
+	}
+	if err := db.ValidateQuery(sqlText, true, true); err != nil {
+		return db.QueryPlan{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.QueryPlan{}, err
+	}
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
+	defer cancel()
+	return sqlMgr.ExplainQuery(ctx, c, pw, sqlText)
+}
+
+// ExportQueryToFile streams a read-only query result directly to outPath in csv, json, or sql format.
+// It guards against traversal/symlinks/UNC/relative paths, tracks a critical operation, and emits db:export-progress.
+func (api *DBAPI) ExportQueryToFile(connID, query, format, outPath string) (db.ExportResult, error) {
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	if err := db.ValidateQuery(query, true, true); err != nil {
+		return db.ExportResult{}, err
+	}
+	cleanPath, err := validateExportOutputPath(outPath)
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
+	defer cancel()
+	res, err := sqlMgr.StreamExportQuery(ctx, c, pw, query, format, cleanPath, func(p db.ExportProgress) {
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("db:export-progress", p)
+		}
+	})
+	if err != nil {
+		return db.ExportResult{}, err
+	}
+	deps.Log("db", "ok", fmt.Sprintf("exported %d rows (%s) to %s (%d ms)", res.Rows, res.Format, filepath.Base(res.OutPath), res.DurationMs))
+	return res, nil
+}
+
+func (api *DBAPI) DiffDBSchemas(sourceConnID, targetConnID string) (db.SchemaDiff, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.SchemaDiff{}, err
+	}
+	sc, spw, err := deps.ResolveConn(sourceConnID)
+	if err != nil {
+		return db.SchemaDiff{}, err
+	}
+	tc, tpw, err := deps.ResolveConn(targetConnID)
+	if err != nil {
+		return db.SchemaDiff{}, err
+	}
+	src, err := sqlMgr.LoadSchemaMap(sc, spw)
+	if err != nil {
+		return db.SchemaDiff{}, err
+	}
+	tgt, err := sqlMgr.LoadSchemaMap(tc, tpw)
+	if err != nil {
+		return db.SchemaDiff{}, err
+	}
+	return db.CompareSchemasForEngine(src, tgt, sc.Engine), nil
+}
+
+func (api *DBAPI) GetDBTableDetails(connID, table string) (db.TableDetails, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.TableDetails{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.TableDetails{}, err
+	}
+	return sqlMgr.GetTableDetails(c, pw, table)
+}
+
+func (api *DBAPI) UpdateDBRowByKey(connID, table string, pkValues map[string]any, targetCol string, newVal any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.UpdateRowByKey(c, pw, table, pkValues, targetCol, newVal)
+}
+
+func (api *DBAPI) DeleteDBRowByKey(connID, table string, pkValues map[string]any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.DeleteRowByKey(c, pw, table, pkValues)
+}
+
+func (api *DBAPI) ApplyDBBatchEdits(connID, table string, edits []db.RowEdit) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.ApplyBatchEdits(c, pw, table, edits)
+}
+
+func (api *DBAPI) GetDBERDiagram(connID string) (db.ERDiagram, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ERDiagram{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.ERDiagram{}, err
+	}
+	return sqlMgr.BuildERDiagram(c, pw)
+}
+
+func (api *DBAPI) UpdateDBRow(connID, table, pkCol string, pkVal any, targetCol string, newVal any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.UpdateRow(c, pw, table, pkCol, pkVal, targetCol, newVal)
+}
+
+func (api *DBAPI) DeleteDBRow(connID, table, pkCol string, pkVal any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.DeleteRow(c, pw, table, pkCol, pkVal)
+}
+
+func (api *DBAPI) InsertDBRow(connID, table string, values map[string]any) error {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	return sqlMgr.InsertRow(c, pw, table, values)
+}
+
+func (api *DBAPI) ImportSQLDump(connID, filePath string) (db.ImportResult, error) {
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	cleanPath, err := validateRegularFilePath("SQL dump file", filePath)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	res, err := sqlMgr.ImportSQLFile(c, pw, cleanPath)
+	if err == nil {
+		msg := fmt.Sprintf("imported %d statements into %s (%d ms)", res.Statements, c.Label, res.DurationMs)
+		deps.Log("db", "ok", msg)
+		if deps.Notify != nil {
+			deps.Notify("dev0-alert", "SQL import complete", msg)
+		}
+	}
+	return res, err
+}
+
+func (api *DBAPI) ImportSQLText(connID, fileName, sqlText string) (db.ImportResult, error) {
+	const maxInlineSQLBytes = 16 << 20
+	if len(sqlText) > maxInlineSQLBytes {
+		return db.ImportResult{}, fmt.Errorf("inline SQL exceeds 16 MiB limit; use the file picker to stream large dumps from disk")
+	}
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	res, err := sqlMgr.ImportSQLText(c, pw, fileName, sqlText)
+	if err == nil {
+		deps.Log("db", "ok", fmt.Sprintf("imported %d statements from %s (%d ms)", res.Statements, fileName, res.DurationMs))
+	}
+	return res, err
+}
+
+func (api *DBAPI) SnapshotDB(connID string) (db.BackupInfo, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return db.BackupInfo{}, err
+	}
+	c, _, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.BackupInfo{}, err
+	}
+	cfg := deps.Config()
+	snap, err := db.SnapshotSQLiteWithRetention(c, cfg.BackupDir, cfg.BackupRetention)
+	if err == nil {
+		deps.Log("backup", "ok", fmt.Sprintf("created snapshot %s", snap.Name))
+	}
+	return snap, err
+}
+
+func (api *DBAPI) RestoreDB(connID, backupPath string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, _, err := deps.ResolveConn(connID)
+	if err != nil {
+		return err
+	}
+	db.EvictPool(connID)
+	return db.RestoreSQLiteFromDir(c, backupPath, deps.Config().BackupDir)
+}
+
+func (api *DBAPI) ListDBBackups() ([]db.BackupInfo, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	return db.ListBackups(deps.Config().BackupDir)
+}
+
+func (api *DBAPI) RegisteredDBEngines() []string { return db.RegisteredEngines() }
+
+func (api *DBAPI) DeleteDBBackup(backupPath string) error {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	backupsDir := deps.Config().BackupDir
+	clean, err := validateRegularFilePath("backup file", backupPath)
+	if err != nil {
+		return err
+	}
+	ok, err := isPathWithin(backupsDir, clean)
+	if err != nil || !ok {
+		return fmt.Errorf("backup file is outside configured backups directory")
+	}
+	return os.Remove(clean)
+}
+
+func (api *DBAPI) RestoreSQLDump(connID, backupPath string) (db.ImportResult, error) {
+	return api.ImportSQLDump(connID, backupPath)
+}
+
+func (api *DBAPI) DumpDatabaseNow(connID string) (db.BackupInfo, error) {
+	return api.DumpDatabaseAdvanced(connID, false, nil)
+}
+
+func (api *DBAPI) DumpDatabaseAdvanced(connID string, gzipOut bool, tables []string) (db.BackupInfo, error) {
+	done := BeginCriticalOp()
+	defer done()
+	_, deps, err := api.m.state()
+	if err != nil {
+		return db.BackupInfo{}, err
+	}
+	cfg := deps.Config()
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.BackupInfo{}, err
+	}
+	var binDirs []string
+	if deps.RuntimeBinDirs != nil {
+		binDirs = deps.RuntimeBinDirs()
+	}
+	info, err := db.DumpDatabaseWithOptions(c, pw, cfg.BackupDir, binDirs, db.DumpOptions{
+		DialSSH: deps.DialSSH,
+		Gzip:    gzipOut,
+		Tables:  tables,
+	})
+	if err != nil {
+		deps.Log("backup", "err", fmt.Sprintf("dump %s failed: %v", c.Label, err))
+		return db.BackupInfo{}, err
+	}
+	_, _ = db.PruneBackups(cfg.BackupDir, cfg.BackupRetention)
+	msg := fmt.Sprintf("dumped %s -> %s", c.Label, info.Name)
+	deps.Log("backup", "ok", msg)
+	if deps.Notify != nil {
+		deps.Notify("dev0-alert", "Database backup complete", msg)
+	}
+	return info, nil
+}
+
+// PruneBackupsNow deletes snapshots older than cfg.BackupRetention.
+func (api *DBAPI) PruneBackupsNow() (int, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return 0, err
+	}
+	cfg := deps.Config()
+	if err := validateSafeBackupDir(cfg.BackupDir, deps.Paths.BackupsDir); err != nil {
+		return 0, err
+	}
+	return db.PruneBackups(cfg.BackupDir, cfg.BackupRetention)
+}
+
+// PreviewDBImportFile inspects up to 10 sample rows from a regular CSV or JSON file.
+func (api *DBAPI) PreviewDBImportFile(filePath, format string) (db.ImportPreview, error) {
+	if _, _, err := api.m.state(); err != nil {
+		return db.ImportPreview{}, err
+	}
+	clean, err := canonicalPath(filePath)
+	if err != nil {
+		return db.ImportPreview{}, err
+	}
+	return db.PreviewDataFile(clean, format)
+}
+
+// ImportDBTableData streams a CSV or JSON file into a table using chunked parameterized transactions.
+func (api *DBAPI) ImportDBTableData(req db.ImportDataRequest) (db.ImportDataResult, error) {
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	clean, err := canonicalPath(req.FilePath)
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	req.FilePath = clean
+	c, pw, err := deps.ResolveConn(req.ConnectionID)
+	if err != nil {
+		return db.ImportDataResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := sqlMgr.ImportDataFile(ctx, c, pw, req)
+	if err == nil {
+		deps.Log("db", "ok", fmt.Sprintf("imported %d row(s) into %s (%d ms)", res.RowsInserted, req.Table, res.DurationMs))
+	}
+	return res, err
+}
+
+// GetDBSchemaCompletion returns table -> column names for schema-aware SQL autocomplete.
+func (api *DBAPI) GetDBSchemaCompletion(connID, database string) (map[string][]string, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(database) != "" {
+		c.DatabaseName = strings.TrimSpace(database)
+	}
+	return sqlMgr.GetSchemaCompletion(c, pw)
+}
+
+// GetDBForeignKeys returns foreign key edges for a table (or entire database if table is empty).
+func (api *DBAPI) GetDBForeignKeys(connID, database, table string) ([]db.ForeignKeyEdge, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(database) != "" {
+		c.DatabaseName = strings.TrimSpace(database)
+	}
+	return sqlMgr.ListForeignKeys(c, pw, table)
+}

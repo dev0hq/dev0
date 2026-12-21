@@ -9,6 +9,8 @@ import (
 // CLIVersion is the structured JSON envelope version emitted by --cli.
 const CLIVersion = 2
 
+const legacyJSONDeprecationWarning = "deprecated: --legacy-json will be removed in v3.0.0; migrate to the v2 JSON envelope\n"
+
 // CLIEnvelope wraps every --cli v2 JSON response in a uniform status contract.
 type CLIEnvelope struct {
 	OK      bool   `json:"ok"`
@@ -41,18 +43,18 @@ func FormatCLIResponse(command string, res any, err error, legacyJSON bool) (std
 	if legacyJSON {
 		if err != nil {
 			if strings.TrimSpace(command) == "" {
-				return nil, fmt.Sprintf("error: %v\n", err), 1
+				return nil, legacyJSONDeprecationWarning + fmt.Sprintf("error: %v\n", err), 1
 			}
-			return nil, fmt.Sprintf("%s error: %v\n", command, err), 1
+			return nil, legacyJSONDeprecationWarning + fmt.Sprintf("%s error: %v\n", command, err), 1
 		}
 		data, mErr := json.MarshalIndent(res, "", "  ")
 		if mErr != nil {
 			if strings.TrimSpace(command) == "" {
-				return nil, fmt.Sprintf("error: %v\n", mErr), 1
+				return nil, legacyJSONDeprecationWarning + fmt.Sprintf("error: %v\n", mErr), 1
 			}
-			return nil, fmt.Sprintf("%s error: %v\n", command, mErr), 1
+			return nil, legacyJSONDeprecationWarning + fmt.Sprintf("%s error: %v\n", command, mErr), 1
 		}
-		return append(data, '\n'), "", 0
+		return append(data, '\n'), legacyJSONDeprecationWarning, 0
 	}
 
 	env := CLIEnvelope{

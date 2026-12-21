@@ -92,9 +92,28 @@ Execution of workspace-declared commands (`watchers`, `tasks`, `hooks`) is **str
 3. Any missing approval record, read error, symlinked manifest/directory, or digest mismatch **invalidates trust** immediately — editing `.dev0.json` requires re-approving the workspace.
 4. Trusting and revoking a workspace are explicit UI/RPC actions (`TrustWorkspace`, `RevokeWorkspaceTrust` on `WorkspacesAPI`), never automatic on clone or discovery.
 
+## Live Orchestration (`up` / `down` / `switch`) & Switcher UI
+
+Starting in `v2.5.0`, `WorkspacesAPI` (`internal/app/mod_workspaces.go`) orchestrates live workspace activation with fail-closed trust enforcement:
+
+- **`WorkspaceUp(dir)`:** Validates `.dev0.json` v2 and requires fail-closed trust approval (`trusted_workspaces`) before starting declared `services` (via `ServicesModule`) and `watchers` (rejecting escaping or symlinked `workDir` paths).
+- **`WorkspaceDown(dir)`:** Stops active watchers associated with `dir` without requiring trust approval, and clears the active workspace marker when stopping the active project.
+- **`WorkspaceSwitch(dir)`:** Runs `WorkspaceUp` (rejecting untrusted workspaces without changing active state) and persists the active workspace path in memory and SQLite `kv_state` (`active_workspace`).
+- **`ActiveWorkspace()`:** Returns the currently active canonical workspace directory.
+
+In the desktop shell, **TitleBar** embeds the **Workspace Switcher** (`frontend/src/components/shell/WorkspaceSwitcher.svelte`) and the **Tray Popover** surfaces quick site/workspace actions (`frontend/src/components/shell/TraySitesList.svelte`).
+
+## Encrypted Workspace Secrets (`.dev0.vault`)
+
+`internal/config/vault.go` provides an encrypted workspace secret bundle format (`.dev0.vault`) so teams can avoid storing plaintext secrets in repositories or `.dev0.json`:
+
+- **Crypto envelope:** `EncryptVault(passphrase, secrets)` and `DecryptVault(passphrase, blob)` use **AES-256-GCM** with key derivation via **`golang.org/x/crypto/scrypt`**.
+- **Envelope guardrails:** Includes a magic header, version byte, random salt and nonce, minimum passphrase length check, and a strict `1 MiB` blob size cap.
+- **Zero plaintext on disk:** Decrypted secret maps stay strictly in memory; API tokens, SSH passwords, and DB credentials continue to live in Windows Credential Manager (`store.SecretStore`).
+
 ## `workspace` CLI Commands
 
-All subcommands default `[dir]` to the current directory (`.`) and emit the unified v2 JSON envelope (pass `--legacy-json` for raw v1 JSON):
+All subcommands default `[dir]` to the current directory (`.`) and emit the unified v2 JSON envelope (`--legacy-json` is deprecated and will be removed in `v3.0.0`):
 
 | Command | Behavior |
 | --- | --- |
@@ -103,5 +122,8 @@ All subcommands default `[dir]` to the current directory (`.`) and emit the unif
 | `dev0.exe --cli workspace lock [dir]` | Generate or update `.dev0.lock` atomically (`GenerateWorkspaceLock`) |
 | `dev0.exe --cli workspace migrate [dir]` | Back up v1 `.dev0.json` to `.dev0.v1.<timestamp>.bak.json` (`0600`) and write canonical v2 JSON |
 | `dev0.exe --cli workspace trust-status [dir]` | Report fail-closed trust status and manifest SHA-256 comparison |
+| `dev0.exe --cli workspace up [dir]` | Start declared services and watchers (fail-closed trust check required) |
+| `dev0.exe --cli workspace down [dir]` | Stop active watchers for `[dir]` (does not require trust) |
+| `dev0.exe --cli workspace switch [dir]` | Bring up `[dir]` (trust required) and persist it as the active workspace |
 
 See also [Upgrading from v1.9.0 to v2.0.0](../migration/v1-to-v2.md) and [CLI & Helper Flags](../reference/cli.md).

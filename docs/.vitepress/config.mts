@@ -107,6 +107,7 @@ export default defineConfig({
           { text: 'Getting Started', link: '/guide/getting-started' },
           { text: 'Declarative Workspaces', link: '/guide/workspaces' },
           { text: 'Packs & Plugins', link: '/guide/plugins' },
+          { text: 'Plugin Authoring Guide', link: '/guide/plugin-authoring' },
           { text: 'Migrating from Laragon or XAMPP', link: '/guide/migration' },
           { text: 'Modules Overview', link: '/guide/modules' },
           { text: 'Custom Services (services.d)', link: '/guide/custom-services' },

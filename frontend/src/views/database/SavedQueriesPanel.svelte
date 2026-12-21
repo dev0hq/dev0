@@ -24,7 +24,8 @@
   let folder = $state('');
   let scopeGlobal = $state(false);
   let deleteTarget = $state<SavedQuery | null>(null);
-  let loadedFor = '';
+  let loadedKey: string | null = null;
+  let reqSeq = 0;
 
   const filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
@@ -49,19 +50,24 @@
   });
 
   async function refresh() {
+    const targetConn = connId;
+    const seq = ++reqSeq;
     loading = true;
     errMsg = '';
     loadErr = '';
     try {
-      items = await databaseApi.listSavedQueries(connId);
-      loadedFor = connId;
+      const next = await databaseApi.listSavedQueries(targetConn);
+      if (seq !== reqSeq) return;
+      items = next;
+      loadedKey = targetConn;
     } catch (err) {
+      if (seq !== reqSeq) return;
       const msg = String(err);
       errMsg = msg;
       loadErr = msg;
       onLog('db', 'err', `Failed to load saved queries: ${msg}`);
     } finally {
-      loading = false;
+      if (seq === reqSeq) loading = false;
     }
   }
 
@@ -106,7 +112,15 @@
   }
 
   $effect(() => {
-    if (open && loadedFor !== connId) {
+    const cid = connId;
+    if (!open) {
+      reqSeq++;
+      return;
+    }
+    if (loadedKey !== cid) {
+      items = [];
+      errMsg = '';
+      loadErr = '';
       void refresh();
     }
   });

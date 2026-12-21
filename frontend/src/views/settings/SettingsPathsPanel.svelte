@@ -198,7 +198,7 @@
       'profiles',
       async () => {
         const next = await applyStackProfileEntry(name);
-        onMergeServerFields(next, ['activePhp', 'defaultEditor', 'profiles']);
+        onMergeServerFields(next, ['activePhp', 'defaultEditor', 'webServer', 'servicePorts', 'profiles']);
         await onImported(next);
       },
       `Applied profile "${name}".`,

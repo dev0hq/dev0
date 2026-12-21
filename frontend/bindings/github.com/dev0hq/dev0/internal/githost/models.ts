@@ -57,7 +57,7 @@ export class PullRequest {
     "provider": string;
 
     /**
-     * authored, review
+     * all, authored, review
      */
     "scope": string;
 

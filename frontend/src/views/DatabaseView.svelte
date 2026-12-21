@@ -375,7 +375,8 @@
   tables={ctrl.tables}
   activeTable={ctrl.activeTable}
   onClose={() => (ctrl.importOpen = false)}
-  onImported={(connId, table) => ctrl.loadTablePreview(connId, table, 0)}
+  onImported={(connId, table) =>
+    ctrl.activeTable === table ? ctrl.loadTablePreview(connId, table, 0) : ctrl.selectTable(table)}
   {onLog}
 />
 

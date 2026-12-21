@@ -79,6 +79,44 @@ export class ColumnInfo {
 }
 
 /**
+ * ColumnSpec describes a column definition for visual DDL generation.
+ */
+export class ColumnSpec {
+    "name": string;
+    "type": string;
+    "nullable": boolean;
+    "primaryKey": boolean;
+    "default"?: string;
+    "unique"?: boolean;
+
+    /** Creates a new ColumnSpec instance. */
+    constructor($$source: Partial<ColumnSpec> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("nullable" in $$source)) {
+            this["nullable"] = false;
+        }
+        if (!("primaryKey" in $$source)) {
+            this["primaryKey"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ColumnSpec instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ColumnSpec {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ColumnSpec($$parsedSource as Partial<ColumnSpec>);
+    }
+}
+
+/**
  * ERDiagram holds tables, relationships, and Mermaid ER syntax.
  */
 export class ERDiagram {
@@ -716,6 +754,46 @@ export class SchemaDiff {
 }
 
 /**
+ * TableAlterOp describes a single ALTER TABLE or index operation for DDL preview.
+ */
+export class TableAlterOp {
+    "kind": string;
+    "column": ColumnSpec;
+    "columnName"?: string;
+    "indexName"?: string;
+    "indexCols"?: string[];
+    "unique"?: boolean;
+
+    /** Creates a new TableAlterOp instance. */
+    constructor($$source: Partial<TableAlterOp> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("column" in $$source)) {
+            this["column"] = (new ColumnSpec());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TableAlterOp instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TableAlterOp {
+        const $$createField1_0 = $$createType16;
+        const $$createField4_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("column" in $$parsedSource) {
+            $$parsedSource["column"] = $$createField1_0($$parsedSource["column"]);
+        }
+        if ("indexCols" in $$parsedSource) {
+            $$parsedSource["indexCols"] = $$createField4_0($$parsedSource["indexCols"]);
+        }
+        return new TableAlterOp($$parsedSource as Partial<TableAlterOp>);
+    }
+}
+
+/**
  * TableDDL holds native or reconstructed CREATE TABLE DDL and index metadata.
  */
 export class TableDDL {
@@ -746,7 +824,7 @@ export class TableDDL {
      * Creates a new TableDDL instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDDL {
-        const $$createField3_0 = $$createType17;
+        const $$createField3_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField3_0($$parsedSource["indexes"]);
@@ -820,5 +898,6 @@ const $$createType12 = PlanNode.createFrom;
 const $$createType13 = $Create.Array($$createType12);
 const $$createType14 = QueryResultSet.createFrom;
 const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = IndexInfo.createFrom;
-const $$createType17 = $Create.Array($$createType16);
+const $$createType16 = ColumnSpec.createFrom;
+const $$createType17 = IndexInfo.createFrom;
+const $$createType18 = $Create.Array($$createType17);

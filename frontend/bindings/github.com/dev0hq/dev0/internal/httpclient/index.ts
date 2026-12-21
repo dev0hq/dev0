@@ -4,11 +4,13 @@
 export {
     AssertionResult,
     AssertionRule,
+    CapturedExchange,
     ExtractorRule,
     GraphQLRequest,
     GraphQLTypeSummary,
     Request,
     Response,
+    TrafficProxyStatus,
     WebhookEvent,
     WebhookForwardRule,
     WebhookMock

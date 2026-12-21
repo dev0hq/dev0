@@ -140,7 +140,14 @@ export class DbController {
   pkCol = $derived(this.tableCols.find((c) => c.primaryKey)?.name ?? '');
   pkIdx = $derived(this.pkCol && this.activeResultSet ? this.activeResultSet.columns.indexOf(this.pkCol) : -1);
   canEditRows = $derived(
-    Boolean(this.activeTable && this.pkCol && this.pkIdx >= 0 && this.active && !this.active.readOnly),
+    Boolean(
+      this.lastGridMode === 'table' &&
+      this.activeTable &&
+      this.pkCol &&
+      this.pkIdx >= 0 &&
+      this.active &&
+      !this.active.readOnly,
+    ),
   );
   filteredTables = $derived.by(() => {
     const q = this.tableFilter.trim().toLowerCase();
@@ -149,6 +156,7 @@ export class DbController {
   });
   fkByColumn = $derived.by(() => {
     const map = new Map<string, ForeignKeyEdge>();
+    if (this.lastGridMode !== 'table') return map;
     for (const fk of this.tableFKs) map.set(fk.fromColumn.toLowerCase(), fk);
     return map;
   });
@@ -293,7 +301,9 @@ export class DbController {
         .then((schema) => {
           if (seq === this.tablesSeq) this.sqlSchema = schema;
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (seq === this.tablesSeq) this.opts.onLog('db', 'warn', `Schema autocomplete failed: ${String(err)}`);
+        });
     } catch (err) {
       if (seq !== this.tablesSeq) return;
       this.tables = [];
@@ -478,16 +488,22 @@ export class DbController {
       .then((cols) => {
         if (seq === this.describeSeq && this.active?.id === connId) this.tableCols = cols;
       })
-      .catch(() => {
-        if (seq === this.describeSeq && this.active?.id === connId) this.tableCols = [];
+      .catch((err) => {
+        if (seq === this.describeSeq && this.active?.id === connId) {
+          this.tableCols = [];
+          this.opts.onLog('db', 'warn', `Failed to describe ${tbl}: ${String(err)}`);
+        }
       });
     const fkPromise = databaseApi
       .getDBForeignKeys(connId, '', tbl)
       .then((fks) => {
         if (seq === this.describeSeq && this.active?.id === connId) this.tableFKs = fks;
       })
-      .catch(() => {
-        if (seq === this.describeSeq && this.active?.id === connId) this.tableFKs = [];
+      .catch((err) => {
+        if (seq === this.describeSeq && this.active?.id === connId) {
+          this.tableFKs = [];
+          this.opts.onLog('db', 'warn', `Failed to load foreign keys for ${tbl}: ${String(err)}`);
+        }
       });
     await Promise.all([describePromise, fkPromise, this.loadTablePreview(connId, tbl, 0)]);
   };
@@ -589,6 +605,19 @@ export class DbController {
       this.result = next;
       this.activeResultSetIdx = 0;
       if (this.historyOpen) void this.loadHistory();
+      if (!isSingleReadOnlyQuery(sqlText) && /\b(CREATE|ALTER|DROP|RENAME)\b/i.test(sqlText)) {
+        const schemaSeq = this.tablesSeq;
+        void Promise.all([databaseApi.listDBTables(connId), databaseApi.getDBSchemaCompletion(connId, '')])
+          .then(([nextTables, nextSchema]) => {
+            if (schemaSeq === this.tablesSeq && this.active?.id === connId) {
+              this.tables = nextTables;
+              this.sqlSchema = nextSchema;
+            }
+          })
+          .catch((err) => {
+            if (this.active?.id === connId) this.opts.onLog('db', 'warn', `Schema refresh failed: ${String(err)}`);
+          });
+      }
     } catch (err) {
       if (seq === this.querySeq) this.errorMsg = String(err);
     } finally {

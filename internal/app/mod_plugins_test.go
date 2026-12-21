@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/plugins"
 )
 
@@ -218,5 +221,183 @@ func TestPluginsModuleDisabledGuard(t *testing.T) {
 	}
 	if _, err := mod.api.StartPlugin("any"); !errors.Is(err, ErrModuleDisabled) {
 		t.Fatalf("expected ErrModuleDisabled, got %v", err)
+	}
+	if _, err := mod.api.QueryPluginDB("any", "SELECT 1"); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("expected ErrModuleDisabled, got %v", err)
+	}
+	if _, err := mod.api.RenderPluginPanel("any"); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("expected ErrModuleDisabled, got %v", err)
+	}
+	if _, err := mod.api.ListPluginRegistry("https://example.com/index.json"); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("expected ErrModuleDisabled, got %v", err)
+	}
+}
+
+func TestPluginsModuleCapabilityBridgesAndRegistry(t *testing.T) {
+	a, _ := newTestApp(t)
+	safeMode := true
+	mod := NewPluginsModule()
+	if err := a.db.ApplyModuleMigrations(mod.Manifest().ID, mod.Migrations()); err != nil {
+		t.Fatalf("ApplyModuleMigrations: %v", err)
+	}
+	if err := mod.Init(Deps{
+		DB:      a.db,
+		Paths:   a.paths,
+		StopCtx: context.Background(),
+		Config: func() config.Config {
+			return config.Config{SafeModeDefault: safeMode}
+		},
+		Log: func(src, lvl, msg string) { a.logBuf.Append(src, lvl, msg) },
+	}); err != nil {
+		t.Fatalf("PluginsModule.Init: %v", err)
+	}
+	t.Cleanup(func() { _ = mod.Close() })
+
+	// Build a plugin supporting db.query and ui.panel (plus a bad HTML test method via flag).
+	pluginDir := filepath.Join(a.paths.BaseDir, plugins.PluginsDirName, "cap-fixture")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entryName := "cap-fixture"
+	if runtime.GOOS == "windows" {
+		entryName += ".exe"
+	}
+	entryPath := filepath.Join(pluginDir, entryName)
+	srcDir := t.TempDir()
+	src := `package main
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 4096), 1<<20)
+	for sc.Scan() {
+		var req struct {
+			ID     int64           ` + "`json:\"id\"`" + `
+			Method string          ` + "`json:\"method\"`" + `
+			Params json.RawMessage ` + "`json:\"params\"`" + `
+		}
+		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+			continue
+		}
+		var result any = map[string]any{"ok": true}
+		if req.Method == "ui.panel" {
+			result = map[string]any{
+				"title": "Fixture Panel",
+				"cards": []map[string]any{{"id": "status", "label": "Status", "value": "OK", "tone": "ok"}},
+				"tables": []map[string]any{{"id": "rows", "title": "Items", "columns": []string{"Name"}, "rows": [][]string{{"alpha"}}}},
+			}
+		} else if req.Method == "db.query" {
+			result = map[string]any{"rows": []string{"row1"}}
+		}
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		fmt.Println(string(b))
+	}
+}
+`
+	srcFile := filepath.Join(srcDir, "main.go")
+	if err := os.WriteFile(srcFile, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", entryPath, srcFile).CombinedOutput(); err != nil {
+		t.Fatalf("build cap fixture: %v\n%s", err, string(out))
+	}
+	binBytes, err := os.ReadFile(entryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(binBytes)
+	hexSum := hex.EncodeToString(sum[:])
+
+	// First approve WITHOUT db:driver / ui:panel / http:loopback -> all bridges must deny.
+	writePluginManifestFile(t, pluginDir, "cap-fixture", entryName, hexSum, []string{plugins.CapReadSites})
+	if _, err := mod.api.ApprovePlugin("cap-fixture"); err != nil {
+		t.Fatalf("ApprovePlugin minimal: %v", err)
+	}
+	if _, err := mod.api.QueryPluginDB("cap-fixture", "SELECT 1"); !errors.Is(err, ErrPluginCapabilityDenied) {
+		t.Fatalf("expected ErrPluginCapabilityDenied for db.query, got %v", err)
+	}
+	if _, err := mod.api.RenderPluginPanel("cap-fixture"); !errors.Is(err, ErrPluginCapabilityDenied) {
+		t.Fatalf("expected ErrPluginCapabilityDenied for ui.panel, got %v", err)
+	}
+	if _, err := mod.api.ProxyPluginLoopbackHTTP("cap-fixture", http.MethodGet, "http://127.0.0.1:80/", ""); !errors.Is(err, ErrPluginCapabilityDenied) {
+		t.Fatalf("expected ErrPluginCapabilityDenied for http:loopback, got %v", err)
+	}
+
+	// Re-approve WITH db:driver, ui:panel, http:loopback and start.
+	writePluginManifestFile(t, pluginDir, "cap-fixture", entryName, hexSum, []string{plugins.CapDBDriver, plugins.CapUIPanel, plugins.CapHTTPLoopback})
+	if _, err := mod.api.ApprovePlugin("cap-fixture"); err != nil {
+		t.Fatalf("ApprovePlugin full caps: %v", err)
+	}
+	if _, err := mod.api.StartPlugin("cap-fixture"); err != nil {
+		t.Fatalf("StartPlugin: %v", err)
+	}
+
+	// Safe Mode blocks destructive SQL & NoSQL commands.
+	if _, err := mod.api.QueryPluginDB("cap-fixture", "DROP TABLE users"); err == nil {
+		t.Fatal("expected Safe Mode to block DROP TABLE")
+	}
+	if _, err := mod.api.QueryPluginDB("cap-fixture", `{"dropDatabase":1}`); err == nil {
+		t.Fatal("expected Safe Mode to block dropDatabase")
+	}
+	res, err := mod.api.QueryPluginDB("cap-fixture", "SELECT 1")
+	if err != nil || !strings.Contains(string(res), "row1") {
+		t.Fatalf("QueryPluginDB safe SELECT: res=%s err=%v", string(res), err)
+	}
+	safeMode = false
+	if _, err := mod.api.QueryPluginDB("cap-fixture", "DROP TABLE users"); err != nil {
+		t.Fatalf("expected DROP TABLE allowed when safeModeDefault=false, got %v", err)
+	}
+
+	// Panel rendering validates strict schema.
+	panel, err := mod.api.RenderPluginPanel("cap-fixture")
+	if err != nil || panel.Title != "Fixture Panel" || len(panel.Cards) != 1 || len(panel.Tables) != 1 {
+		t.Fatalf("RenderPluginPanel: panel=%+v err=%v", panel, err)
+	}
+
+	// Loopback HTTP proxy allows loopback and blocks non-loopback.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ping":
+			_, _ = w.Write([]byte("pong"))
+		case "/pack.json":
+			_, _ = w.Write([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
+		case "/index.json":
+			packSum := sha256.Sum256([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
+			entries := []plugins.RegistryEntry{{
+				ID:          "reg-pack",
+				Name:        "Reg Pack",
+				Kind:        plugins.RegistryKindPack,
+				Version:     "1.0.0",
+				DownloadURL: "http://" + r.Host + "/pack.json",
+				SHA256:      hex.EncodeToString(packSum[:]),
+			}}
+			b, _ := json.Marshal(entries)
+			_, _ = w.Write(b)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	httpResp, err := mod.api.ProxyPluginLoopbackHTTP("cap-fixture", http.MethodGet, srv.URL+"/ping", "")
+	if err != nil || httpResp.Body != "pong" {
+		t.Fatalf("ProxyPluginLoopbackHTTP loopback: resp=%+v err=%v", httpResp, err)
+	}
+	if _, err := mod.api.ProxyPluginLoopbackHTTP("cap-fixture", http.MethodGet, "https://example.com/", ""); err == nil {
+		t.Fatal("expected ProxyPluginLoopbackHTTP to block non-loopback URL")
+	}
+
+	// Registry list + install without auto-approval.
+	regEntries, err := mod.api.ListPluginRegistry(srv.URL + "/index.json")
+	if err != nil || len(regEntries) != 1 {
+		t.Fatalf("ListPluginRegistry: entries=%+v err=%v", regEntries, err)
+	}
+	installRes, err := mod.api.InstallFromRegistry(regEntries[0])
+	if err != nil || installRes.Approved || installRes.ID != "reg-pack" {
+		t.Fatalf("InstallFromRegistry: res=%+v err=%v", installRes, err)
 	}
 }

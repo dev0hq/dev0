@@ -10,6 +10,7 @@
     hostSecret: string;
     hosts: SSHHost[];
     saving?: boolean;
+    saveError?: string;
     activeTabCount?: number;
     activeTunnelCount?: number;
     onClose: () => void;
@@ -41,6 +42,7 @@
     hostSecret,
     hosts,
     saving = false,
+    saveError = '',
     activeTabCount = 0,
     activeTunnelCount = 0,
     onClose,
@@ -260,6 +262,8 @@
 
       {#if validationError}
         <div class="field-error" role="status">{validationError}</div>
+      {:else if saveError}
+        <div class="field-error" role="alert">{saveError}</div>
       {/if}
 
       <div class="modal-foot">

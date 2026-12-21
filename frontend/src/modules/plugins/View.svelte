@@ -1,57 +1,43 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import {
-    UiAlertDialog,
-    UiButton,
-    UiEmptyState,
-    UiStatusDot,
-    UiTabs,
-    UiToolbar,
-    type UiTabItem,
-  } from '../../components/ui';
+  import { UiAlertDialog, UiButton, UiEmptyState, UiTabs, UiToolbar, type UiTabItem } from '../../components/ui';
   import type { ShellContext } from '../../lib/moduleTypes';
-  import { pluginsApi, type PluginInfo, type PluginPack } from './api';
+  import PanelPreview from './PanelPreview.svelte';
+  import PluginCard from './PluginCard.svelte';
+  import RegistryTab from './RegistryTab.svelte';
+  import { pluginsApi, type PluginInfo, type PluginPack, type PluginPanelSchema, type RegistryEntry } from './api';
 
   let { ctx }: { ctx: ShellContext } = $props();
 
-  let activeTab = $state<'plugins' | 'packs'>('plugins');
+  let activeTab = $state<'plugins' | 'packs' | 'registry'>('plugins');
   let plugins = $state.raw<PluginInfo[]>([]);
   let packs = $state.raw<PluginPack[]>([]);
+  let registryEntries = $state.raw<RegistryEntry[]>([]);
+  let registryUrl = $state('');
+  let registryLoading = $state(false);
+  let installingId = $state('');
   let loading = $state(false);
   let busyId = $state('');
   let errMsg = $state('');
   let loadErr = $state('');
   let approveTarget = $state<PluginInfo | null>(null);
   let revokeTarget = $state<PluginInfo | null>(null);
+  let panelPlugin = $state<PluginInfo | null>(null);
+  let panelSchema = $state.raw<PluginPanelSchema | null>(null);
+  let panelLoading = $state(false);
+  let panelActionBusy = $state('');
 
   const tabItems = $derived<UiTabItem[]>([
     { id: 'plugins', label: 'Plugins', icon: 'code', count: plugins.length },
     { id: 'packs', label: 'Packs', icon: 'layers', count: packs.length },
+    { id: 'registry', label: 'Registry', icon: 'globe', count: registryEntries.length },
   ]);
 
-  function shortHash(sha?: string): string {
-    if (!sha) return '—';
-    return sha.length > 16 ? `${sha.slice(0, 12)}…${sha.slice(-4)}` : sha;
-  }
-
-  function stateTone(p: PluginInfo): 'ok' | 'warn' | 'err' | 'off' {
-    if (p.running) return 'ok';
-    if (p.state === 'errored' || !p.digestOk) return 'err';
-    if (!p.approved) return 'warn';
-    return 'off';
-  }
-
-  function capsMismatch(p: PluginInfo): boolean {
-    if (!p.approved) return false;
-    const cur = [...(p.manifest.capabilities ?? [])].sort().join(',');
-    const app = [...(p.approvedCapabilities ?? [])].sort().join(',');
-    return cur !== app;
-  }
-
-  function digestMismatch(p: PluginInfo): boolean {
-    return (
-      p.approved && Boolean(p.approvedSha256) && p.approvedSha256?.toLowerCase() !== p.manifest.sha256.toLowerCase()
-    );
+  function clearPanelIf(id: string) {
+    if (panelPlugin?.manifest.id === id) {
+      panelPlugin = null;
+      panelSchema = null;
+    }
   }
 
   async function refresh() {
@@ -59,28 +45,29 @@
     errMsg = '';
     loadErr = '';
     try {
-      const [nextPlugins, nextPacks] = await Promise.all([pluginsApi.listPlugins(), pluginsApi.listPacks()]);
-      plugins = nextPlugins;
-      packs = nextPacks;
-    } catch (err) {
-      const msg = String(err);
-      errMsg = msg;
-      loadErr = msg;
-      ctx.pushLog('plugins', 'err', msg);
+      const [pluginsRes, packsRes] = await Promise.allSettled([pluginsApi.listPlugins(), pluginsApi.listPacks()]);
+      const errs: string[] = [];
+      if (pluginsRes.status === 'fulfilled') plugins = pluginsRes.value;
+      else errs.push(`Plugins: ${String(pluginsRes.reason)}`);
+      if (packsRes.status === 'fulfilled') packs = packsRes.value;
+      else errs.push(`Packs: ${String(packsRes.reason)}`);
+      if (errs.length > 0) {
+        const msg = errs.join(' · ');
+        errMsg = msg;
+        loadErr = msg;
+        ctx.pushLog('plugins', 'err', msg);
+      }
     } finally {
       loading = false;
     }
   }
 
-  async function confirmApprove() {
-    const tgt = approveTarget;
-    approveTarget = null;
-    if (!tgt) return;
-    busyId = tgt.manifest.id;
+  async function runPluginOp(id: string, okMsg: string, op: () => Promise<unknown>) {
+    busyId = id;
     errMsg = '';
     try {
-      await pluginsApi.approvePlugin(tgt.manifest.id);
-      ctx.pushLog('plugins', 'ok', `Approved plugin "${tgt.manifest.name}"`);
+      await op();
+      ctx.pushLog('plugins', 'ok', okMsg);
       await refresh();
     } catch (err) {
       errMsg = String(err);
@@ -90,51 +77,83 @@
     }
   }
 
-  async function confirmRevoke() {
+  function confirmApprove() {
+    const tgt = approveTarget;
+    approveTarget = null;
+    if (tgt) {
+      void runPluginOp(tgt.manifest.id, `Approved plugin "${tgt.manifest.name}"`, () =>
+        pluginsApi.approvePlugin(tgt.manifest.id),
+      );
+    }
+  }
+
+  function confirmRevoke() {
     const tgt = revokeTarget;
     revokeTarget = null;
     if (!tgt) return;
-    busyId = tgt.manifest.id;
+    clearPanelIf(tgt.manifest.id);
+    void runPluginOp(tgt.manifest.id, `Revoked plugin "${tgt.manifest.name}"`, () =>
+      pluginsApi.revokePlugin(tgt.manifest.id),
+    );
+  }
+
+  async function openPanel(p: PluginInfo) {
+    panelPlugin = p;
+    panelLoading = true;
     errMsg = '';
     try {
-      await pluginsApi.revokePlugin(tgt.manifest.id);
-      ctx.pushLog('plugins', 'ok', `Revoked plugin "${tgt.manifest.name}"`);
-      await refresh();
+      panelSchema = await pluginsApi.renderPluginPanel(p.manifest.id);
     } catch (err) {
       errMsg = String(err);
       ctx.pushLog('plugins', 'err', errMsg);
     } finally {
-      busyId = '';
+      panelLoading = false;
     }
   }
 
-  async function startPlugin(p: PluginInfo) {
-    busyId = p.manifest.id;
+  async function triggerPanelAction(method: string, actionId: string) {
+    if (!panelPlugin) return;
+    panelActionBusy = actionId;
     errMsg = '';
     try {
-      await pluginsApi.startPlugin(p.manifest.id);
-      ctx.pushLog('plugins', 'ok', `Started plugin "${p.manifest.name}"`);
-      await refresh();
+      await pluginsApi.callPluginAction(panelPlugin.manifest.id, method, {});
+      ctx.pushLog('plugins', 'ok', `Ran panel action "${actionId}" on ${panelPlugin.manifest.name}`);
+      await openPanel(panelPlugin);
     } catch (err) {
       errMsg = String(err);
       ctx.pushLog('plugins', 'err', errMsg);
     } finally {
-      busyId = '';
+      panelActionBusy = '';
     }
   }
 
-  async function stopPlugin(p: PluginInfo) {
-    busyId = p.manifest.id;
+  async function loadRegistry() {
+    if (!registryUrl.trim()) return;
+    registryLoading = true;
     errMsg = '';
     try {
-      await pluginsApi.stopPlugin(p.manifest.id);
-      ctx.pushLog('plugins', 'ok', `Stopped plugin "${p.manifest.name}"`);
-      await refresh();
+      registryEntries = await pluginsApi.listPluginRegistry(registryUrl.trim());
     } catch (err) {
       errMsg = String(err);
       ctx.pushLog('plugins', 'err', errMsg);
     } finally {
-      busyId = '';
+      registryLoading = false;
+    }
+  }
+
+  async function installEntry(entry: RegistryEntry) {
+    installingId = entry.id;
+    errMsg = '';
+    try {
+      const res = await pluginsApi.installFromRegistry(entry);
+      ctx.pushLog('plugins', 'ok', `Installed ${res.kind} "${res.id}" v${res.version} (unapproved)`);
+      await refresh();
+      activeTab = res.kind === 'pack' ? 'packs' : 'plugins';
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('plugins', 'err', errMsg);
+    } finally {
+      installingId = '';
     }
   }
 
@@ -162,15 +181,30 @@
     <UiTabs
       variant="underline"
       size="sm"
-      ariaLabel="Plugins and packs tabs"
+      ariaLabel="Plugins, packs, and registry tabs"
       items={tabItems}
       value={activeTab}
-      onValueChange={(v) => (activeTab = v as 'plugins' | 'packs')}
+      onValueChange={(v) => (activeTab = v as 'plugins' | 'packs' | 'registry')}
     />
   </div>
 
   <div class="pl-body">
     {#if activeTab === 'plugins'}
+      {#if panelPlugin && panelSchema}
+        <PanelPreview
+          pluginName={panelPlugin.manifest.name}
+          schema={panelSchema}
+          loading={panelLoading}
+          busyAction={panelActionBusy}
+          onRefresh={() => panelPlugin && void openPanel(panelPlugin)}
+          onClose={() => {
+            panelPlugin = null;
+            panelSchema = null;
+          }}
+          onAction={(method, id) => void triggerPanelAction(method, id)}
+        />
+      {/if}
+
       {#if plugins.length === 0 && !loading}
         {#if loadErr}
           <UiEmptyState
@@ -193,106 +227,35 @@
         {/if}
       {:else}
         {#each plugins as p (p.manifest.id)}
-          {@const hasCapDrift = capsMismatch(p)}
-          {@const hasShaDrift = digestMismatch(p)}
-          {@const canStart = p.approved && p.digestOk && !hasCapDrift && !hasShaDrift && !p.running}
-          <article class="pl-card">
-            <div class="pl-card-head">
-              <div class="row-gap min-w-0">
-                <UiStatusDot tone={stateTone(p)} />
-                <strong class="pl-name">{p.manifest.name}</strong>
-                <span class="mono muted pl-id">{p.manifest.id} · v{p.manifest.version}</span>
-                <span class="pl-badge {p.digestOk ? 'ok' : 'err'}">
-                  {p.digestOk ? 'SHA-256 OK' : 'SHA-256 FAIL'}
-                </span>
-                {#if p.approved}
-                  <span class="pl-badge {hasCapDrift || hasShaDrift ? 'err' : 'ok'}">
-                    {hasCapDrift ? 'Caps changed' : hasShaDrift ? 'Digest changed' : 'Approved'}
-                  </span>
-                {:else}
-                  <span class="pl-badge warn">Unapproved</span>
-                {/if}
-                {#if p.running}
-                  <span class="pl-badge ok mono">PID {p.pid}</span>
-                {/if}
-              </div>
-              <div class="row-gap-sm">
-                {#if !p.approved || hasCapDrift || hasShaDrift}
-                  <UiButton
-                    size="sm"
-                    variant="primary"
-                    icon="shield"
-                    disabled={busyId === p.manifest.id || !p.digestOk}
-                    onclick={() => (approveTarget = p)}
-                  >
-                    Approve…
-                  </UiButton>
-                {/if}
-                {#if p.approved}
-                  <UiButton
-                    size="sm"
-                    variant="default"
-                    disabled={busyId === p.manifest.id}
-                    onclick={() => (revokeTarget = p)}
-                  >
-                    Revoke
-                  </UiButton>
-                {/if}
-                {#if p.running}
-                  <UiButton
-                    size="sm"
-                    icon="stop"
-                    disabled={busyId === p.manifest.id}
-                    onclick={() => void stopPlugin(p)}
-                  >
-                    Stop
-                  </UiButton>
-                {:else}
-                  <UiButton
-                    size="sm"
-                    icon="play"
-                    disabled={busyId === p.manifest.id || !canStart}
-                    onclick={() => void startPlugin(p)}
-                  >
-                    Start
-                  </UiButton>
-                {/if}
-              </div>
-            </div>
-
-            {#if p.manifest.description}
-              <p class="pl-desc">{p.manifest.description}</p>
-            {/if}
-
-            <div class="pl-meta">
-              <span class="mono muted" title={p.manifest.sha256}>sha256: {shortHash(p.manifest.sha256)}</span>
-              <span class="mono muted truncate" title={p.manifest.entry}>entry: {p.manifest.entry}</span>
-              <span class="mono muted truncate" title={p.dir}>dir: {p.dir}</span>
-            </div>
-
-            <div class="pl-caps">
-              <span class="pl-caps-label">Capabilities:</span>
-              {#if (p.manifest.capabilities?.length ?? 0) === 0}
-                <span class="pl-badge">none</span>
-              {:else}
-                {#each p.manifest.capabilities as cap (cap)}
-                  <span class="pl-badge mono">{cap}</span>
-                {/each}
-              {/if}
-            </div>
-
-            {#if p.verifyError || p.lastError}
-              <div class="pl-err mono">{p.verifyError || p.lastError}</div>
-            {/if}
-            {#if p.lastStderr}
-              <details class="pl-stderr">
-                <summary>Last stderr</summary>
-                <pre class="mono">{p.lastStderr}</pre>
-              </details>
-            {/if}
-          </article>
+          <PluginCard
+            plugin={p}
+            busy={busyId === p.manifest.id}
+            panelLoading={panelLoading && panelPlugin?.manifest.id === p.manifest.id}
+            onApprove={() => (approveTarget = p)}
+            onRevoke={() => (revokeTarget = p)}
+            onStart={() =>
+              void runPluginOp(p.manifest.id, `Started plugin "${p.manifest.name}"`, () =>
+                pluginsApi.startPlugin(p.manifest.id),
+              )}
+            onStop={() => {
+              clearPanelIf(p.manifest.id);
+              void runPluginOp(p.manifest.id, `Stopped plugin "${p.manifest.name}"`, () =>
+                pluginsApi.stopPlugin(p.manifest.id),
+              );
+            }}
+            onOpenPanel={() => void openPanel(p)}
+          />
         {/each}
       {/if}
+    {:else if activeTab === 'registry'}
+      <RegistryTab
+        bind:indexUrl={registryUrl}
+        entries={registryEntries}
+        loading={registryLoading}
+        {installingId}
+        onLoad={() => void loadRegistry()}
+        onInstall={(entry) => void installEntry(entry)}
+      />
     {:else if packs.length === 0 && !loading}
       {#if loadErr}
         <UiEmptyState
@@ -361,7 +324,7 @@
   {/snippet}
   {#snippet actions()}
     <UiButton onclick={() => (approveTarget = null)}>Cancel</UiButton>
-    <UiButton variant="primary" onclick={() => void confirmApprove()}>Approve plugin</UiButton>
+    <UiButton variant="primary" onclick={confirmApprove}>Approve plugin</UiButton>
   {/snippet}
 </UiAlertDialog>
 
@@ -373,7 +336,7 @@
 >
   {#snippet actions()}
     <UiButton onclick={() => (revokeTarget = null)}>Cancel</UiButton>
-    <UiButton variant="danger" onclick={() => void confirmRevoke()}>Revoke</UiButton>
+    <UiButton variant="danger" onclick={confirmRevoke}>Revoke</UiButton>
   {/snippet}
 </UiAlertDialog>
 
@@ -413,7 +376,8 @@
     font-size: 1rem;
     font-weight: 600;
   }
-  .pl-id {
+  .pl-id,
+  .pl-path {
     font-size: 0.7857rem;
   }
   .pl-desc {
@@ -421,21 +385,11 @@
     font-size: 0.8571rem;
     color: var(--text-2);
   }
-  .pl-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    font-size: 0.7857rem;
-  }
   .pl-caps {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .pl-caps-label {
-    font-size: 0.7857rem;
-    color: var(--muted);
   }
   .pl-badge {
     font-size: 0.7857rem;
@@ -449,43 +403,6 @@
     border-color: color-mix(in srgb, var(--teal) 40%, var(--border));
     background: var(--teal-bg);
     color: var(--teal);
-  }
-  .pl-badge.warn {
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-  }
-  .pl-badge.err {
-    border-color: var(--red-border);
-    background: var(--red-bg);
-    color: var(--red);
-  }
-  .pl-err {
-    font-size: 0.7857rem;
-    padding: 6px 9px;
-    border-radius: var(--radius-sm);
-    background: var(--red-bg);
-    border: 1px solid var(--red-border);
-    color: var(--red);
-    overflow-wrap: anywhere;
-  }
-  .pl-stderr {
-    font-size: 0.7857rem;
-    color: var(--text-2);
-  }
-  .pl-stderr pre {
-    margin: 6px 0 0;
-    padding: 8px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-deep);
-    border: 1px solid var(--border);
-    max-height: 140px;
-    overflow: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .pl-path {
-    font-size: 0.7857rem;
   }
   .pl-dialog-meta {
     font-size: 0.7857rem;

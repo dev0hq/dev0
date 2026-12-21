@@ -88,6 +88,19 @@ Tier B execution is **strictly opt-in and fail-closed**:
 
 ---
 
+## Plugin Runtime v2 Bridges & SHA-256 Registry
+
+Starting in `v2.5.0`, `internal/plugins/capabilities.go`, `internal/plugins/registry.go`, and `PluginsAPI` add least-privilege runtime bridges and a read-only registry:
+
+- **`db:driver` (`QueryPluginDB`):** Forwards `db.query` (`64 KiB` cap, no null bytes) to an approved plugin. Whenever `safety.safeModeDefault` is `true` (or config is unavailable — fail-closed), queries pass through both `internal/db.ValidateQuery` (SQL) and `CheckPluginDBQueryNoSQL` (blocking destructive JSON commands such as `drop`, `dropDatabase`, `deleteMany`, `eval`, `shutdown`, `$out`, and `$merge`).
+- **`ui:panel` (`RenderPluginPanel`):** Invokes `ui.panel` and validates the response against strict `PluginPanelSchema` (cards, tables, actions — unknown fields like `html`, `rawHtml`, or `script` are rejected). The UI renders strictly escaped text nodes in `PanelPreview.svelte` with **zero raw HTML**.
+- **`http:loopback` (`ProxyPluginLoopbackHTTP`):** Executes HTTP requests strictly against `localhost`, `127.0.0.1`, or `::1` (`netguard.IsLoopbackHost`), rejects URL credentials and redirects, caps bodies at `1 MiB`, and strips `Set-Cookie` and `Authorization` response headers.
+- **Read-only SHA-256 Registry (`ListPluginRegistry`, `InstallFromRegistry`):** Fetches a `1 MiB`-capped `index.json` over HTTPS, loopback HTTP, or local `file://` in the **Registry** tab (`RegistryTab.svelte`). Artifacts are verified in constant time against `sha256` before writing, `.zip` installs reject zip-slip traversal, and installed plugins are **never auto-enabled or auto-approved**.
+
+For complete JSON-RPC 2.0 wire contracts, Go/Node.js starters, registry index format, and the out-of-core `dev0-plugin-mongodb` contract, see the [Plugin Authoring Guide](/guide/plugin-authoring).
+
+---
+
 ## `plugins` CLI Commands
 
 | Command | Behavior |
@@ -96,4 +109,4 @@ Tier B execution is **strictly opt-in and fail-closed**:
 | `dev0.exe --cli plugins packs` | List validated Tier A declarative packs loaded from `packs.d/` |
 | `dev0.exe --cli plugins verify [id]` | Verify SHA-256 digests and capability snapshots against `plugin_approvals` |
 
-RPC methods on `PluginsAPI` (`internal/app/mod_plugins.go`): `ListPacks`, `ListPlugins`, `ApprovePlugin`, `RevokePlugin`, `StartPlugin`, `StopPlugin`, and `CallPluginAction`.
+RPC methods on `PluginsAPI` (`internal/app/mod_plugins.go`): `ListPacks`, `ListPlugins`, `ApprovePlugin`, `RevokePlugin`, `StartPlugin`, `StopPlugin`, `CallPluginAction`, `QueryPluginDB`, `RenderPluginPanel`, `ProxyPluginLoopbackHTTP`, `ListPluginRegistry`, and `InstallFromRegistry`.

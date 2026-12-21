@@ -79,3 +79,11 @@ func (api *SSHAPI) RunMultiHostSnippet(hostIDs []string, command string, confirm
 	deps.Log("ssh", "info", fmt.Sprintf("ran multi-host snippet across %d host(s)", len(results)))
 	return results, nil
 }
+
+// ListSSHConfigHosts returns a read-only preview of concrete hosts from ~/.ssh/config.
+func (api *SSHAPI) ListSSHConfigHosts() ([]ssh.SSHConfigHost, error) {
+	if _, _, err := api.m.state(); err != nil {
+		return nil, err
+	}
+	return ssh.LoadUserSSHConfig()
+}

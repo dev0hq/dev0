@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,8 +15,11 @@ import (
 func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)) error {
 	const maxPartialBytes = 256 << 10
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
 		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("log path %q is not a regular file", path)
 	}
 	offset := info.Size()
 	lastInfo := info

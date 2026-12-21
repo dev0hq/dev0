@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/plugins"
 	"github.com/dev0hq/dev0/internal/store"
 
@@ -20,6 +21,9 @@ import (
 
 // ErrPluginNotApproved is returned when attempting to start or call an unapproved plugin.
 var ErrPluginNotApproved = errors.New("plugin is not approved")
+
+// ErrPluginCapabilityDenied is returned when a plugin invokes a capability bridge it was not granted.
+var ErrPluginCapabilityDenied = errors.New("plugin capability denied")
 
 // PluginApproval records a user-approved Tier B plugin digest and capability snapshot.
 type PluginApproval struct {
@@ -262,7 +266,9 @@ func (api *PluginsAPI) RevokePlugin(id string) error {
 		return err
 	}
 	if sup != nil {
-		_ = sup.Stop(cleanID)
+		if err := sup.Stop(cleanID); err != nil && deps.Log != nil {
+			deps.Log("plugins", "warn", fmt.Sprintf("stopping plugin %s during revoke: %v", cleanID, err))
+		}
 	}
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return fmt.Errorf("plugin database is unavailable")
@@ -340,6 +346,121 @@ func (api *PluginsAPI) CallPluginAction(id, method string, params json.RawMessag
 		p = params
 	}
 	return sup.Call(ctx, cleanID, method, p)
+}
+
+// QueryPluginDB forwards a bounded query to an approved db:driver plugin after Safe Mode checks.
+func (api *PluginsAPI) QueryPluginDB(pluginID, query string) (json.RawMessage, error) {
+	deps, sup, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	plugin, err := requireApprovedPluginCapability(deps, pluginID, plugins.CapDBDriver)
+	if err != nil {
+		return nil, err
+	}
+	if len(query) > plugins.MaxPluginQueryBytes {
+		return nil, fmt.Errorf("plugin query exceeds %d byte limit", plugins.MaxPluginQueryBytes)
+	}
+	if strings.ContainsRune(query, '\x00') {
+		return nil, fmt.Errorf("plugin query must not contain null byte")
+	}
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return nil, fmt.Errorf("plugin query is empty")
+	}
+	safeMode := true
+	if deps.Config != nil {
+		safeMode = deps.Config().SafeModeDefault
+	}
+	if safeMode {
+		if err := db.ValidateQuery(trimmed, false, true); err != nil {
+			return nil, err
+		}
+		if err := plugins.CheckPluginDBQueryNoSQL(trimmed, true); err != nil {
+			return nil, err
+		}
+	}
+	if sup == nil {
+		return nil, fmt.Errorf("plugin supervisor unavailable")
+	}
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
+	defer cancel()
+	return sup.Call(ctx, plugin.Manifest.ID, "db.query", map[string]string{"query": trimmed})
+}
+
+// RenderPluginPanel calls ui.panel on an approved ui:panel plugin and strictly validates the schema (zero raw HTML).
+func (api *PluginsAPI) RenderPluginPanel(pluginID string) (plugins.PluginPanelSchema, error) {
+	deps, sup, err := api.m.state()
+	if err != nil {
+		return plugins.PluginPanelSchema{}, err
+	}
+	plugin, err := requireApprovedPluginCapability(deps, pluginID, plugins.CapUIPanel)
+	if err != nil {
+		return plugins.PluginPanelSchema{}, err
+	}
+	if sup == nil {
+		return plugins.PluginPanelSchema{}, fmt.Errorf("plugin supervisor unavailable")
+	}
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
+	defer cancel()
+	raw, err := sup.Call(ctx, plugin.Manifest.ID, "ui.panel", map[string]any{})
+	if err != nil {
+		return plugins.PluginPanelSchema{}, err
+	}
+	return plugins.ParseAndValidatePanelSchema(raw)
+}
+
+// ProxyPluginLoopbackHTTP executes a strictly loopback-only HTTP request on behalf of an approved http:loopback plugin.
+func (api *PluginsAPI) ProxyPluginLoopbackHTTP(pluginID, method, rawURL, body string) (plugins.LoopbackHTTPResponse, error) {
+	deps, _, err := api.m.state()
+	if err != nil {
+		return plugins.LoopbackHTTPResponse{}, err
+	}
+	if _, err := requireApprovedPluginCapability(deps, pluginID, plugins.CapHTTPLoopback); err != nil {
+		return plugins.LoopbackHTTPResponse{}, err
+	}
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
+	defer cancel()
+	return plugins.DoLoopbackHTTP(ctx, method, rawURL, body)
+}
+
+// ListPluginRegistry fetches and validates a read-only registry index JSON (1 MiB cap, HTTPS/loopback/file).
+func (api *PluginsAPI) ListPluginRegistry(indexURL string) ([]plugins.RegistryEntry, error) {
+	deps, _, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	return plugins.FetchRegistryIndex(nonNilContext(deps.StopCtx), indexURL)
+}
+
+// InstallFromRegistry downloads, verifies SHA-256 in constant time, and installs an entry without auto-enabling or auto-approving.
+func (api *PluginsAPI) InstallFromRegistry(entry plugins.RegistryEntry) (plugins.RegistryInstallResult, error) {
+	deps, _, err := api.m.state()
+	if err != nil {
+		return plugins.RegistryInstallResult{}, err
+	}
+	res, err := plugins.InstallRegistryEntry(nonNilContext(deps.StopCtx), deps.Paths.BaseDir, entry)
+	if err != nil {
+		return plugins.RegistryInstallResult{}, err
+	}
+	if deps.Log != nil {
+		deps.Log("plugins", "ok", fmt.Sprintf("installed %s %s@%s from registry (unapproved)", res.Kind, res.ID, res.Version))
+	}
+	return res, nil
+}
+
+func requireApprovedPluginCapability(deps Deps, id, capability string) (plugins.DiscoveredPlugin, error) {
+	plugin, err := findDiscoveredPlugin(deps.Paths.BaseDir, id)
+	if err != nil {
+		return plugins.DiscoveredPlugin{}, err
+	}
+	if err := checkPluginApproved(deps.DB, plugin); err != nil {
+		return plugins.DiscoveredPlugin{}, err
+	}
+	if !slices.Contains(plugin.Manifest.Capabilities, capability) {
+		return plugins.DiscoveredPlugin{}, fmt.Errorf("%w: plugin %q lacks required capability %q", ErrPluginCapabilityDenied, plugin.Manifest.ID, capability)
+	}
+	return plugin, nil
 }
 
 func nonNilContext(ctx context.Context) context.Context {

@@ -158,7 +158,7 @@ jobs:
         run: go build -tags server -o build/bin/dev0-server-ci.exe .
 
   verify-cross-platform:
-    needs: changes
+    needs: [changes, frontend]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -172,6 +172,12 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
       - name: Go vet (Linux, purego)
         env:
           GOOS: linux
@@ -181,6 +187,18 @@ jobs:
         env:
           GOOS: darwin
         run: go vet -tags purego ./internal/...
+
+      - name: Verify headless server build (Linux)
+        env:
+          GOOS: linux
+          CGO_ENABLED: '0'
+        run: go build -tags server -o build/bin/dev0-server-linux .
+
+      - name: Verify headless server build (macOS, purego)
+        env:
+          GOOS: darwin
+          CGO_ENABLED: '0'
+        run: go build -tags 'server,purego' -o build/bin/dev0-server-darwin .
 
       - name: Go test (Linux, purego portable packages)
         run: >-

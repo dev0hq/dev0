@@ -4,7 +4,6 @@ package pty
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,11 +13,18 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	creackpty "github.com/creack/pty"
 )
 
 const (
-	maxPipeSessions = 16
-	pipeGraceWait   = 250 * time.Millisecond
+	maxPTYSessions  = 16
+	ptyGraceWait    = 250 * time.Millisecond
+	defaultTermType = "xterm-256color"
+	minPTYCols      = 20
+	maxPTYCols      = 500
+	minPTYRows      = 5
+	maxPTYRows      = 200
 )
 
 var (
@@ -31,6 +37,43 @@ func resolvePowerShellPath() string {
 		return "/bin/sh"
 	}
 	return "sh"
+}
+
+func clampPTYDimensions(cols, rows int) (int, int) {
+	if cols <= 0 {
+		cols = 100
+	} else if cols < minPTYCols {
+		cols = minPTYCols
+	} else if cols > maxPTYCols {
+		cols = maxPTYCols
+	}
+	if rows <= 0 {
+		rows = 28
+	} else if rows < minPTYRows {
+		rows = minPTYRows
+	} else if rows > maxPTYRows {
+		rows = maxPTYRows
+	}
+	return cols, rows
+}
+
+func ensureTermEnv(env []string) []string {
+	var out []string
+	if len(env) == 0 {
+		out = os.Environ()
+	} else {
+		out = slices.Clone(env)
+	}
+	for i, kv := range out {
+		if strings.HasPrefix(kv, "TERM=") {
+			val := strings.TrimSpace(strings.TrimPrefix(kv, "TERM="))
+			if val == "" || val == "dumb" {
+				out[i] = "TERM=" + defaultTermType
+			}
+			return out
+		}
+	}
+	return append(out, "TERM="+defaultTermType)
 }
 
 // ShellOption describes a selectable local shell executable.
@@ -117,18 +160,19 @@ func AvailableShells() []ShellOption {
 	return slices.Clone(cachedPosixShell)
 }
 
-type pipeSession struct {
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	pgid     int
-	cmdDone  chan struct{}
-	waitDone chan struct{}
-	opMu     sync.Mutex
-	closed   bool
-	closing  atomic.Bool
+type ptySession struct {
+	cmd       *exec.Cmd
+	ptmx      *os.File
+	pgid      int
+	cmdDone   chan struct{}
+	waitDone  chan struct{}
+	closeOnce sync.Once
+	opMu      sync.Mutex
+	closed    bool
+	closing   atomic.Bool
 }
 
-func (ps *pipeSession) signalGroup(sig syscall.Signal) {
+func (ps *ptySession) signalGroup(sig syscall.Signal) {
 	if ps.pgid > 0 {
 		_ = syscall.Kill(-ps.pgid, sig)
 		return
@@ -138,66 +182,86 @@ func (ps *pipeSession) signalGroup(sig syscall.Signal) {
 	}
 }
 
-func (ps *pipeSession) closeExternal() {
+func (ps *ptySession) closeMaster() {
 	ps.closing.Store(true)
-	ps.opMu.Lock()
-	ps.closed = true
-	if ps.stdin != nil {
-		_ = ps.stdin.Close()
-	}
-	ps.opMu.Unlock()
+	ps.closeOnce.Do(func() {
+		ps.opMu.Lock()
+		ps.closed = true
+		if ps.ptmx != nil {
+			_ = ps.ptmx.Close()
+		}
+		ps.opMu.Unlock()
+	})
+}
 
+func (ps *ptySession) closeExternal() {
+	ps.closing.Store(true)
 	ps.signalGroup(syscall.SIGTERM)
 	select {
 	case <-ps.cmdDone:
-	case <-time.After(pipeGraceWait):
+	case <-time.After(ptyGraceWait):
 		ps.signalGroup(syscall.SIGKILL)
 		<-ps.cmdDone
 	}
-	// Ensure any lingering grandchildren holding stdout/stderr open are also terminated so readDone completes.
+	ps.closeMaster()
+	// Ensure any lingering grandchildren holding the slave PTY open are terminated so waitDone completes.
 	select {
 	case <-ps.waitDone:
-	case <-time.After(pipeGraceWait):
+	case <-time.After(ptyGraceWait):
 		ps.signalGroup(syscall.SIGKILL)
 		<-ps.waitDone
 	}
 }
 
-func (ps *pipeSession) write(p []byte) (int, error) {
+func (ps *ptySession) write(p []byte) (int, error) {
 	if ps.closing.Load() {
 		return 0, fmt.Errorf("terminal session closed")
 	}
 	ps.opMu.Lock()
 	defer ps.opMu.Unlock()
-	if ps.closed || ps.stdin == nil {
+	if ps.closed || ps.ptmx == nil {
 		return 0, fmt.Errorf("terminal session closed")
 	}
-	return ps.stdin.Write(p)
+	return ps.ptmx.Write(p)
 }
 
-// StreamManager owns live pipe-backed POSIX shell sessions (pure Go stdlib beta;
-// full openpty/TIOCSWINSZ PTY support is planned for v2.1).
+func (ps *ptySession) resize(cols, rows int) error {
+	if ps.closing.Load() {
+		return nil
+	}
+	ps.opMu.Lock()
+	defer ps.opMu.Unlock()
+	if ps.closed || ps.ptmx == nil {
+		return nil
+	}
+	return creackpty.Setsize(ps.ptmx, &creackpty.Winsize{
+		Cols: uint16(cols),
+		Rows: uint16(rows),
+	})
+}
+
+// StreamManager owns live POSIX controlling PTY sessions backed by github.com/creack/pty.
 type StreamManager struct {
 	mu       sync.Mutex
-	sessions map[string]*pipeSession
+	sessions map[string]*ptySession
 }
 
-// NewStreamManager constructs a pipe-backed POSIX shell session manager.
+// NewStreamManager constructs a POSIX PTY session manager.
 func NewStreamManager() *StreamManager {
-	return &StreamManager{sessions: make(map[string]*pipeSession)}
+	return &StreamManager{sessions: make(map[string]*ptySession)}
 }
 
-// Start opens the default POSIX shell rooted at workDir and streams output via onData.
+// Start opens the default POSIX shell in a PTY rooted at workDir and streams output via onData.
 func (s *StreamManager) Start(id, workDir string, env []string, cols, rows int, onData func(string), onExit func(uint32, error)) error {
 	return s.StartWithShell(id, workDir, "", env, cols, rows, onData, onExit)
 }
 
-// StartBytes opens the default POSIX shell and delivers transient read slices to onData.
+// StartBytes opens the default POSIX shell in a PTY and delivers transient read slices to onData.
 func (s *StreamManager) StartBytes(id, workDir string, env []string, cols, rows int, onData func([]byte), onExit func(uint32, error)) error {
 	return s.StartWithShellBytes(id, workDir, "", env, cols, rows, onData, onExit)
 }
 
-// StartWithShell opens a pipe-backed session for the selected POSIX shellID.
+// StartWithShell opens a PTY session for the selected POSIX shellID.
 func (s *StreamManager) StartWithShell(id, workDir, shellID string, env []string, cols, rows int, onData func(string), onExit func(uint32, error)) error {
 	var onBytes func([]byte)
 	if onData != nil {
@@ -206,9 +270,10 @@ func (s *StreamManager) StartWithShell(id, workDir, shellID string, env []string
 	return s.StartWithShellBytes(id, workDir, shellID, env, cols, rows, onBytes, onExit)
 }
 
-// StartWithShellBytes opens a pipe-backed session for shellID and streams combined stdout/stderr slices to onData.
+// StartWithShellBytes opens a controlling PTY session for shellID and streams combined I/O slices to onData.
 // The slice passed to onData is reused after onData returns.
-func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []string, _, _ int, onData func([]byte), onExit func(uint32, error)) error {
+func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []string, cols, rows int, onData func([]byte), onExit func(uint32, error)) error {
+	cols, rows = clampPTYDimensions(cols, rows)
 	dir := ""
 	if strings.TrimSpace(workDir) == "" {
 		dir, _ = os.Getwd()
@@ -222,53 +287,36 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 
 	s.mu.Lock()
 	_, replacing := s.sessions[id]
-	if !replacing && len(s.sessions) >= maxPipeSessions {
+	if !replacing && len(s.sessions) >= maxPTYSessions {
 		s.mu.Unlock()
-		return fmt.Errorf("maximum active terminal sessions (%d) reached", maxPipeSessions)
+		return fmt.Errorf("maximum active terminal sessions (%d) reached", maxPTYSessions)
 	}
 	s.mu.Unlock()
-
-	if len(env) == 0 {
-		env = os.Environ()
-	}
 
 	shellExe := resolvePOSIXShell(shellID)
 	cmd := exec.Command(shellExe)
 	cmd.Dir = dir
-	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = ensureTermEnv(env)
 
-	stdin, err := cmd.StdinPipe()
+	ws := &creackpty.Winsize{
+		Cols: uint16(cols),
+		Rows: uint16(rows),
+	}
+	ptmx, err := creackpty.StartWithSize(cmd, ws)
 	if err != nil {
-		return fmt.Errorf("create stdin pipe: %w", err)
+		return fmt.Errorf("start posix pty: %w", err)
 	}
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		_ = stdin.Close()
-		return fmt.Errorf("create output pipe: %w", err)
-	}
-	cmd.Stdout = pw
-	cmd.Stderr = pw
-
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = pr.Close()
-		_ = pw.Close()
-		return err
-	}
-	// Close write end in parent so reader receives EOF when the child (and its descendants) exit.
-	_ = pw.Close()
 
 	pgid := 0
 	if cmd.Process != nil {
-		if g, err := syscall.Getpgid(cmd.Process.Pid); err == nil && g > 0 && g != syscall.Getpgrp() {
+		if g, gerr := syscall.Getpgid(cmd.Process.Pid); gerr == nil && g > 0 && g != syscall.Getpgrp() {
 			pgid = g
 		}
 	}
 
-	sess := &pipeSession{
+	sess := &ptySession{
 		cmd:      cmd,
-		stdin:    stdin,
+		ptmx:     ptmx,
 		pgid:     pgid,
 		cmdDone:  make(chan struct{}),
 		waitDone: make(chan struct{}),
@@ -285,10 +333,9 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
-		defer func() { _ = pr.Close() }()
 		buf := make([]byte, 4096)
 		for {
-			n, rerr := pr.Read(buf)
+			n, rerr := ptmx.Read(buf)
 			if n > 0 && onData != nil {
 				onData(buf[:n])
 			}
@@ -301,15 +348,14 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 	go func() {
 		werr := cmd.Wait()
 		close(sess.cmdDone)
-		// Close stdin once the process exits, then drain remaining buffered pipe output before onExit.
-		sess.opMu.Lock()
-		sess.closed = true
-		if sess.stdin != nil {
-			_ = sess.stdin.Close()
+		// Drain remaining PTY output briefly; close master if detached descendants keep the slave open.
+		select {
+		case <-readDone:
+		case <-time.After(ptyGraceWait):
+			sess.closeMaster()
+			<-readDone
 		}
-		sess.opMu.Unlock()
-
-		<-readDone
+		sess.closeMaster()
 
 		var code uint32
 		if werr != nil {
@@ -334,7 +380,7 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 	return nil
 }
 
-// Write forwards raw terminal input bytes to the active shell session's stdin pipe.
+// Write forwards raw terminal input bytes to the active PTY session.
 func (s *StreamManager) Write(id, data string) error {
 	s.mu.Lock()
 	sess := s.sessions[id]
@@ -346,10 +392,25 @@ func (s *StreamManager) Write(id, data string) error {
 	return err
 }
 
-// Resize is a no-op for the pipe-backed POSIX beta backend (no controlling PTY yet).
-func (s *StreamManager) Resize(_ string, _, _ int) error { return nil }
+// Resize updates PTY window dimensions via TIOCSWINSZ to match xterm.js FitAddon.
+func (s *StreamManager) Resize(id string, cols, rows int) error {
+	s.mu.Lock()
+	sess := s.sessions[id]
+	s.mu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	cols, rows = clampPTYDimensions(cols, rows)
+	return sess.resize(cols, rows)
+}
 
-// Close shuts down one shell session.
+// Close shuts down one PTY session.
 func (s *StreamManager) Close(id string) {
 	s.mu.Lock()
 	sess := s.sessions[id]
@@ -360,10 +421,10 @@ func (s *StreamManager) Close(id string) {
 	}
 }
 
-// CloseAll terminates every active shell session concurrently on shutdown.
+// CloseAll terminates every active PTY session concurrently on shutdown.
 func (s *StreamManager) CloseAll() {
 	s.mu.Lock()
-	list := make([]*pipeSession, 0, len(s.sessions))
+	list := make([]*ptySession, 0, len(s.sessions))
 	for k, v := range s.sessions {
 		list = append(list, v)
 		delete(s.sessions, k)
@@ -372,7 +433,7 @@ func (s *StreamManager) CloseAll() {
 	var wg sync.WaitGroup
 	for _, sess := range list {
 		wg.Add(1)
-		go func(ps *pipeSession) {
+		go func(ps *ptySession) {
 			defer wg.Done()
 			ps.closeExternal()
 		}(sess)

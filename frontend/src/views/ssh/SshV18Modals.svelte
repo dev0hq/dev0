@@ -1,8 +1,19 @@
 <script lang="ts">
+  import { Call } from '@wailsio/runtime';
   import { UiButton, UiCodeEditor, UiDialog, type CodeEditorLang } from '../../components/ui';
+  import { isDesktop } from '../../lib/invoke';
   import { copyText } from '../../lib/ui';
   import { sshApi } from '../../modules/ssh/api';
   import type { GeneratedKeyInfo, MultiHostResult, SSHHost } from '../../lib/types';
+
+  interface SSHConfigHostPreview {
+    alias: string;
+    hostName: string;
+    user?: string;
+    port: number;
+    identityFile?: string;
+    proxyJump?: string;
+  }
 
   interface Props {
     hosts: SSHHost[];
@@ -12,6 +23,7 @@
     sftpContent: string;
     sftpModTime: number;
     onCloseSftpEdit: () => void;
+    onSftpSaved?: (content: string) => void;
     keygenOpen: boolean;
     onCloseKeygen: () => void;
     multiHostOpen: boolean;
@@ -27,6 +39,7 @@
     sftpContent = $bindable(''),
     sftpModTime = $bindable(0),
     onCloseSftpEdit,
+    onSftpSaved,
     keygenOpen,
     onCloseKeygen,
     multiHostOpen,
@@ -51,6 +64,41 @@
   let multiBusy = $state(false);
   let multiErr = $state('');
   let multiResults = $state.raw<MultiHostResult[]>([]);
+  let cfgOpen = $state(false);
+  let cfgBusy = $state(false);
+  let cfgErr = $state('');
+  let cfgHosts = $state.raw<SSHConfigHostPreview[]>([]);
+  let cfgSelected = $state<string[]>([]);
+  let prevSftpOpen = false;
+  let prevSftpPath = '';
+  let prevKeygenOpen = false;
+  let prevMultiOpen = false;
+
+  $effect(() => {
+    if ((sftpEditOpen && !prevSftpOpen) || (sftpEditOpen && sftpPath !== prevSftpPath)) {
+      sftpErr = '';
+      sftpConfirmProd = false;
+    }
+    prevSftpOpen = sftpEditOpen;
+    prevSftpPath = sftpPath;
+  });
+
+  $effect(() => {
+    if (keygenOpen && !prevKeygenOpen) {
+      keyErr = '';
+    }
+    prevKeygenOpen = keygenOpen;
+  });
+
+  $effect(() => {
+    if (multiHostOpen && !prevMultiOpen) {
+      multiErr = '';
+      multiConfirmProd = false;
+      const validIds = new Set(hosts.map((h) => h.id));
+      selectedHostIds = selectedHostIds.filter((id) => validIds.has(id));
+    }
+    prevMultiOpen = multiHostOpen;
+  });
 
   const sftpLang = $derived.by((): CodeEditorLang => {
     const low = sftpPath.toLowerCase();
@@ -76,6 +124,7 @@
       );
       sftpModTime = nextMtime;
       sftpConfirmProd = false;
+      onSftpSaved?.(sftpContent);
       onLog('sftp', 'ok', `Saved ${sftpPath}`);
     } catch (err) {
       sftpErr = String(err);
@@ -107,17 +156,84 @@
     }
   }
 
+  function toggleCfgHost(alias: string) {
+    cfgSelected = cfgSelected.includes(alias) ? cfgSelected.filter((a) => a !== alias) : [...cfgSelected, alias];
+  }
+
+  async function scanSSHConfig() {
+    cfgOpen = true;
+    cfgErr = '';
+    if (!isDesktop('SSHAPI')) {
+      cfgErr = 'Reading ~/.ssh/config requires desktop runtime.';
+      return;
+    }
+    cfgBusy = true;
+    try {
+      const list = (await Call.ByName('github.com/dev0hq/dev0/internal/app.SSHAPI.ListSSHConfigHosts')) as
+        SSHConfigHostPreview[] | null;
+      cfgHosts = list ?? [];
+      const existing = new Set(hosts.map((h) => h.label.toLowerCase()));
+      cfgSelected = cfgHosts.filter((h) => !existing.has(h.alias.toLowerCase())).map((h) => h.alias);
+    } catch (err) {
+      cfgErr = String(err);
+    } finally {
+      cfgBusy = false;
+    }
+  }
+
+  async function importSelectedCfgHosts() {
+    const picks = cfgHosts.filter((h) => cfgSelected.includes(h.alias));
+    if (picks.length === 0) return;
+    cfgBusy = true;
+    cfgErr = '';
+    let added = 0;
+    try {
+      for (const h of picks) {
+        const draft: SSHHost = {
+          id: '',
+          label: h.alias,
+          host: h.hostName || h.alias,
+          port: h.port > 0 ? h.port : 22,
+          username: h.user ?? '',
+          authType: h.identityFile ? 'key' : 'agent',
+          keyPath: h.identityFile ?? '',
+          secretRef: '',
+          jumpHostId: '',
+          folder: '',
+          env: 'staging',
+        };
+        await sshApi.saveSSHHost(draft, '');
+        added++;
+      }
+      onLog('ssh', 'ok', `Imported ${added} host(s) from ~/.ssh/config`);
+      cfgSelected = [];
+    } catch (err) {
+      cfgErr = String(err);
+    } finally {
+      cfgBusy = false;
+    }
+  }
+
   async function runMulti() {
-    if (selectedHostIds.length === 0 || !multiCmd.trim()) return;
+    const validIds = new Set(hosts.map((h) => h.id));
+    const targetIds = selectedHostIds.filter((id) => validIds.has(id));
+    selectedHostIds = targetIds;
+    if (targetIds.length === 0 || !multiCmd.trim()) return;
     multiBusy = true;
     multiErr = '';
     try {
-      multiResults = await sshApi.runMultiHostSnippet(
-        selectedHostIds,
-        multiCmd,
-        hasSelectedProd ? multiConfirmProd : false,
-      );
-      onLog('ssh', 'ok', `Multi-host snippet completed on ${multiResults.length} host(s)`);
+      const results = await sshApi.runMultiHostSnippet(targetIds, multiCmd, hasSelectedProd ? multiConfirmProd : false);
+      multiResults = results;
+      const failed = results.filter((r) => r.error || r.exitCode !== 0).length;
+      if (failed > 0) {
+        onLog(
+          'ssh',
+          failed === results.length ? 'err' : 'warn',
+          `Multi-host snippet finished: ${results.length - failed}/${results.length} succeeded (${failed} failed)`,
+        );
+      } else {
+        onLog('ssh', 'ok', `Multi-host snippet completed on ${results.length} host(s)`);
+      }
     } catch (err) {
       multiErr = String(err);
     } finally {
@@ -257,6 +373,7 @@
     {/if}
     <div class="dlg-actions">
       <UiButton size="sm" variant="ghost" onclick={onCloseMultiHost}>Close</UiButton>
+      <UiButton size="sm" disabled={cfgBusy} onclick={scanSSHConfig}>Import ~/.ssh/config</UiButton>
       <UiButton
         variant="primary"
         size="sm"
@@ -269,6 +386,35 @@
         {multiBusy ? 'Running…' : 'Run across hosts'}
       </UiButton>
     </div>
+    {#if cfgOpen}
+      <div class="host-picks">
+        {#if cfgErr}<div class="field-error" role="alert">{cfgErr}</div>{/if}
+        {#if cfgHosts.length === 0 && !cfgBusy && !cfgErr}
+          <span class="muted">No concrete hosts found in ~/.ssh/config.</span>
+        {/if}
+        {#each cfgHosts as ch (ch.alias)}
+          <label class="check-row mono">
+            <input type="checkbox" checked={cfgSelected.includes(ch.alias)} onchange={() => toggleCfgHost(ch.alias)} />
+            <span>{ch.alias}</span>
+            <span class="muted">{ch.user ? `${ch.user}@` : ''}{ch.hostName}:{ch.port}</span>
+            {#if ch.proxyJump}<span class="badge">jump: {ch.proxyJump}</span>{/if}
+          </label>
+        {/each}
+        {#if cfgHosts.length > 0}
+          <div class="dlg-actions">
+            <UiButton size="sm" variant="ghost" onclick={() => (cfgOpen = false)}>Hide</UiButton>
+            <UiButton
+              size="sm"
+              variant="primary"
+              disabled={cfgBusy || cfgSelected.length === 0}
+              onclick={importSelectedCfgHosts}
+            >
+              Import selected ({cfgSelected.length})
+            </UiButton>
+          </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 </UiDialog>
 

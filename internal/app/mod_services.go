@@ -294,13 +294,14 @@ func (m *ServicesModule) SetBinaryOverride(id, binPath string) error {
 		return err
 	}
 	if deps.SaveConfig != nil && deps.Config != nil {
-		next := deps.Config()
+		next := deps.Config().Clone()
 		if next.ServiceBinaries == nil {
 			next.ServiceBinaries = make(map[string]string)
 		}
 		next.ServiceBinaries[id] = binPath
 		if _, serr := deps.SaveConfig(next); serr != nil {
-			deps.Log(id, "warn", fmt.Sprintf("failed to persist binary override: %v", serr))
+			deps.Log(id, "err", fmt.Sprintf("failed to persist binary override: %v", serr))
+			return fmt.Errorf("persist binary override: %w", serr)
 		}
 	}
 	return nil
@@ -315,13 +316,14 @@ func (m *ServicesModule) SetPortOverride(id string, port int) error {
 		return err
 	}
 	if deps.SaveConfig != nil && deps.Config != nil {
-		next := deps.Config()
+		next := deps.Config().Clone()
 		if next.ServicePorts == nil {
 			next.ServicePorts = make(map[string]int)
 		}
 		next.ServicePorts[id] = port
 		if _, serr := deps.SaveConfig(next); serr != nil {
-			deps.Log(id, "warn", fmt.Sprintf("failed to persist port override: %v", serr))
+			deps.Log(id, "err", fmt.Sprintf("failed to persist port override: %v", serr))
+			return fmt.Errorf("persist port override: %w", serr)
 		}
 	}
 	return nil
@@ -375,6 +377,7 @@ func (api *ServicesAPI) StartService(id string) (services.ServiceStatus, error) 
 	if err != nil {
 		return services.ServiceStatus{}, err
 	}
+	api.m.prepareServiceStart(id, deps)
 	st, err := mgr.Start(id)
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
@@ -402,6 +405,7 @@ func (api *ServicesAPI) RestartService(id string) (services.ServiceStatus, error
 	if err != nil {
 		return services.ServiceStatus{}, err
 	}
+	api.m.prepareServiceStart(id, deps)
 	st, err := mgr.Restart(id)
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
@@ -417,6 +421,7 @@ func (api *ServicesAPI) StartAllServices() []services.ServiceStatus {
 	if err != nil {
 		return []services.ServiceStatus{}
 	}
+	api.m.prepareServiceStart("nginx", deps)
 	list := mgr.StartAll()
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()

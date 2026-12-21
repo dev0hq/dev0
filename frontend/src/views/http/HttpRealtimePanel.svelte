@@ -34,6 +34,7 @@
   type StreamSocket = WailsSocket | WebSocket;
   let lastMode = '';
   let socket: StreamSocket | null = null;
+  let gqlSeq = 0;
   const encoder = new TextEncoder();
 
   $effect(() => {
@@ -80,6 +81,7 @@
 
   function connect() {
     disconnect();
+    connState = 'idle';
     streamErr = '';
     if (!streamUrl.trim()) {
       streamErr = 'Enter a target URL.';
@@ -118,6 +120,7 @@
     };
     ws.onerror = () => {
       if (socket !== ws) return;
+      socket = null;
       connState = 'error';
       streamErr = 'Stream connection error.';
     };
@@ -135,32 +138,38 @@
   }
 
   async function runGraphQL() {
+    const seq = ++gqlSeq;
     gqlBusy = true;
     gqlErr = '';
     try {
-      gqlResp = await httpApi.sendGraphQL({
+      const next = await httpApi.sendGraphQL({
         url: gqlUrl.trim(),
         query: gqlQuery,
         variables: gqlVars.trim(),
       });
-      onLog('http', 'ok', `GraphQL ${gqlResp.status} (${gqlResp.durationMs} ms)`);
+      if (seq !== gqlSeq) return;
+      gqlResp = next;
+      onLog('http', 'ok', `GraphQL ${next.status} (${next.durationMs} ms)`);
     } catch (err) {
-      gqlErr = String(err);
+      if (seq === gqlSeq) gqlErr = String(err);
     } finally {
-      gqlBusy = false;
+      if (seq === gqlSeq) gqlBusy = false;
     }
   }
 
   async function introspect() {
+    const seq = ++gqlSeq;
     gqlBusy = true;
     gqlErr = '';
     try {
-      gqlTypes = await httpApi.introspectGraphQL(gqlUrl.trim(), {});
-      onLog('http', 'ok', `Introspected ${gqlTypes.length} GraphQL type(s)`);
+      const next = await httpApi.introspectGraphQL(gqlUrl.trim(), {});
+      if (seq !== gqlSeq) return;
+      gqlTypes = next;
+      onLog('http', 'ok', `Introspected ${next.length} GraphQL type(s)`);
     } catch (err) {
-      gqlErr = String(err);
+      if (seq === gqlSeq) gqlErr = String(err);
     } finally {
-      gqlBusy = false;
+      if (seq === gqlSeq) gqlBusy = false;
     }
   }
 

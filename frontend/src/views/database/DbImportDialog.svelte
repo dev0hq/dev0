@@ -66,9 +66,7 @@
       });
       onLog('db', 'ok', `Imported ${res.rowsInserted} row(s) into ${table} (${res.durationMs} ms)`);
       onClose();
-      if (activeTable === table) {
-        await onImported(connId, table);
-      }
+      await onImported(connId, table);
     } catch (err) {
       importErr = String(err);
     } finally {

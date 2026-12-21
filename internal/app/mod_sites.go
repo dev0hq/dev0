@@ -122,22 +122,25 @@ func (m *SitesModule) ListSites() []vhosts.Site {
 		return sites
 	}
 	registered, rerr := deps.DB.ListRegisteredSites()
-	if rerr != nil || len(registered) == 0 {
-		return sites
-	}
-	seen := make(map[string]bool, len(sites))
-	for _, s := range sites {
-		seen[strings.ToLower(s.Domain)] = true
-	}
-	for _, rs := range registered {
-		if seen[strings.ToLower(rs.Domain)] {
-			continue
+	if rerr == nil && len(registered) > 0 {
+		byDomain := make(map[string]int, len(sites))
+		for i, s := range sites {
+			byDomain[strings.ToLower(s.Domain)] = i
 		}
-		if _, serr := os.Stat(rs.Path); serr != nil {
-			continue
+		for _, rs := range registered {
+			domKey := strings.ToLower(rs.Domain)
+			if idx, exists := byDomain[domKey]; exists {
+				if sites[idx].ID != rs.ID && rs.ID != "" {
+					sites[idx].ID = rs.ID
+				}
+				continue
+			}
+			if _, serr := os.Stat(rs.Path); serr != nil {
+				continue
+			}
+			byDomain[domKey] = len(sites)
+			sites = append(sites, vhosts.BuildSiteFromPath(rs.ID, rs.Domain, rs.Path, rs.Runtime, rs.ProxyPort, rs.TLSEnabled, cfg.TLD, deps.Paths.CertsDir, true))
 		}
-		seen[strings.ToLower(rs.Domain)] = true
-		sites = append(sites, vhosts.BuildSiteFromPath(rs.ID, rs.Domain, rs.Path, rs.Runtime, rs.ProxyPort, rs.TLSEnabled, cfg.TLD, deps.Paths.CertsDir, true))
 	}
 	if aliasesByID := m.loadAliasesMap(deps.DB); len(aliasesByID) > 0 {
 		for i := range sites {

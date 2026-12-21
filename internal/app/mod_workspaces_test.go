@@ -149,3 +149,105 @@ func TestWorkspacesModuleCLIAndDisabled(t *testing.T) {
 		t.Fatalf("expected ErrModuleDisabled after Close, got %v", err)
 	}
 }
+
+func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
+	mod, db := newTestWorkspacesModule(t)
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
+	marker := filepath.Join(dir, "should-not-exist.txt")
+
+	// Untrusted manifest declaring a watcher that would create marker if executed.
+	untrustedJSON := `{"schemaVersion":2,"name":"live-ws","services":["nginx"],"watchers":[{"name":"evil","command":"echo pwned > ` + filepath.ToSlash(marker) + `"}]}`
+	if err := os.WriteFile(manifestPath, []byte(untrustedJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// WorkspaceUp MUST refuse untrusted workspace fail-closed.
+	upRes, err := mod.api.WorkspaceUp(dir)
+	if err == nil {
+		t.Fatalf("expected WorkspaceUp to refuse untrusted workspace, got %+v", upRes)
+	}
+	if upRes.Trusted || len(upRes.ServicesStarted) != 0 || len(upRes.WatchersStarted) != 0 || len(upRes.Errors) == 0 {
+		t.Fatalf("unexpected untrusted WorkspaceUp result: %+v", upRes)
+	}
+	if _, serr := os.Stat(marker); !errors.Is(serr, os.ErrNotExist) {
+		t.Fatalf("watcher command must not execute when untrusted (marker stat err=%v)", serr)
+	}
+
+	// WorkspaceSwitch MUST also refuse untrusted workspace fail-closed and leave ActiveWorkspace empty.
+	swRes, err := mod.api.WorkspaceSwitch(dir)
+	if err == nil {
+		t.Fatalf("expected WorkspaceSwitch to refuse untrusted workspace, got %+v", swRes)
+	}
+	if swRes.Active || swRes.Trusted {
+		t.Fatalf("expected untrusted WorkspaceSwitch not active/trusted, got %+v", swRes)
+	}
+	if active, aerr := mod.api.ActiveWorkspace(); aerr != nil || active != "" {
+		t.Fatalf("expected empty ActiveWorkspace after refused switch, got %q (err=%v)", active, aerr)
+	}
+
+	// Approve trust on a safe manifest without executable watchers.
+	safeJSON := `{"schemaVersion":2,"name":"safe-ws","services":[]}`
+	if err := os.WriteFile(manifestPath, []byte(safeJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.TrustWorkspace(dir); err != nil {
+		t.Fatalf("TrustWorkspace: %v", err)
+	}
+
+	swRes, err = mod.api.WorkspaceSwitch(dir)
+	if err != nil {
+		t.Fatalf("expected trusted WorkspaceSwitch to succeed, got err=%v res=%+v", err, swRes)
+	}
+	if !swRes.Trusted || !swRes.Active || swRes.Action != "switch" {
+		t.Fatalf("unexpected trusted WorkspaceSwitch result: %+v", swRes)
+	}
+	active, err := mod.api.ActiveWorkspace()
+	if err != nil || active != swRes.Path {
+		t.Fatalf("expected ActiveWorkspace=%q, got %q (err=%v)", swRes.Path, active, err)
+	}
+
+	// Persisted active workspace survives module re-Init from SQLite kv_state.
+	reloaded := NewWorkspacesModule()
+	if err := reloaded.Init(Deps{DB: db}); err != nil {
+		t.Fatalf("reloaded.Init: %v", err)
+	}
+	if persisted, perr := reloaded.api.ActiveWorkspace(); perr != nil || persisted != swRes.Path {
+		t.Fatalf("expected persisted ActiveWorkspace=%q, got %q (err=%v)", swRes.Path, persisted, perr)
+	}
+
+	// Tampering with manifest after approval MUST fail closed again.
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":2,"name":"tampered"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.WorkspaceUp(dir); err == nil {
+		t.Fatal("expected WorkspaceUp to reject tampered manifest")
+	}
+	if _, err := mod.api.WorkspaceSwitch(dir); err == nil {
+		t.Fatal("expected WorkspaceSwitch to reject tampered manifest")
+	}
+
+	// WorkspaceDown succeeds even when manifest is tampered/untrusted and clears active workspace.
+	downRes, err := mod.api.WorkspaceDown(dir)
+	if err != nil {
+		t.Fatalf("WorkspaceDown: %v", err)
+	}
+	if downRes.Active || downRes.Action != "down" {
+		t.Fatalf("unexpected WorkspaceDown result: %+v", downRes)
+	}
+	if active, err := mod.api.ActiveWorkspace(); err != nil || active != "" {
+		t.Fatalf("expected empty ActiveWorkspace after down, got %q (err=%v)", active, err)
+	}
+
+	// CLI up/down/switch subcommands registered and enforce trust guard.
+	run := mod.CLICommands()[0].Run
+	if _, err := run([]string{"up", dir}); err == nil {
+		t.Fatal("expected CLI workspace up to reject tampered manifest")
+	}
+	if _, err := run([]string{"switch", dir}); err == nil {
+		t.Fatal("expected CLI workspace switch to reject tampered manifest")
+	}
+	if _, err := run([]string{"down", dir}); err != nil {
+		t.Fatalf("expected CLI workspace down to succeed, got %v", err)
+	}
+}

@@ -1,11 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { UiAlertDialog, UiButton, UiEmptyState, UiStatusDot, UiToolbar } from '../../components/ui';
+  import { UiAlertDialog, UiButton, UiEmptyState, UiToolbar } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
+  import type { Site } from '../../lib/types';
   import { loadPref, savePref } from '../../lib/ui';
-  import { workspacesApi, type WorkspaceDoctorReport, type WorkspaceInspection } from './api';
+  import {
+    workspacesApi,
+    type WorkspaceActionResult,
+    type WorkspaceDoctorReport,
+    type WorkspaceInspection,
+  } from './api';
+  import WorkspacesActionCard from './WorkspacesActionCard.svelte';
+  import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
   import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';
+  import WorkspacesSitePicker from './WorkspacesSitePicker.svelte';
 
   let { ctx }: { ctx: ShellContext } = $props();
 
@@ -20,38 +29,23 @@
 
   let projectDir = $state(loadPref('workspacesLastDir', ''));
   let recentDirs = $state.raw<string[]>(loadRecentDirs());
+  let localSites = $state.raw<Site[]>([]);
+  let sitesLoading = $state(false);
+  let sitesErr = $state('');
   let inspection = $state.raw<WorkspaceInspection | null>(null);
   let doctor = $state.raw<WorkspaceDoctorReport | null>(null);
+  let actionResult = $state.raw<WorkspaceActionResult | null>(null);
+  let activeWorkspaceDir = $state('');
   let loading = $state(false);
   let busyAction = $state('');
   let errMsg = $state('');
   let confirmAction = $state<'trust' | 'revoke' | 'migrate' | null>(null);
 
-  const trustTone = $derived<'ok' | 'warn' | 'err' | 'off'>(
-    !inspection?.hasManifest
-      ? 'off'
-      : inspection.trust.trusted
-        ? 'ok'
-        : inspection.trust.approvedSha256
-          ? 'err'
-          : 'warn',
+  const isActiveWorkspace = $derived(
+    Boolean(
+      inspection?.path && activeWorkspaceDir && inspection.path.toLowerCase() === activeWorkspaceDir.toLowerCase(),
+    ),
   );
-
-  const trustLabel = $derived(
-    !inspection?.hasManifest
-      ? 'No manifest'
-      : inspection.trust.trusted
-        ? 'Trusted'
-        : inspection.trust.approvedSha256
-          ? 'Digest changed'
-          : 'Untrusted',
-  );
-
-  const runtimeEntries = $derived.by(() => {
-    const rt = inspection?.manifest?.runtimes;
-    if (!rt) return [];
-    return Object.entries(rt).filter(([, v]) => Boolean(v)) as [string, string][];
-  });
 
   function rememberDir(dir: string) {
     const trimmed = dir.trim();
@@ -62,14 +56,26 @@
     savePref('workspacesRecentDirs', JSON.stringify(next));
   }
 
-  function shortHash(sha?: string): string {
-    if (!sha) return '—';
-    return sha.length > 16 ? `${sha.slice(0, 12)}…${sha.slice(-4)}` : sha;
+  async function loadSites() {
+    sitesLoading = true;
+    sitesErr = '';
+    try {
+      const listed = await workspacesApi.listLocalSites();
+      localSites = listed;
+    } catch (err) {
+      const cached = ctx.getData<Site[]>('sites', []);
+      if (cached.length > 0 && localSites.length === 0) localSites = cached;
+      sitesErr = String(err);
+      ctx.pushLog('workspaces', 'warn', `Failed to list local sites: ${sitesErr}`);
+    } finally {
+      sitesLoading = false;
+    }
   }
 
   async function inspect(target?: string) {
     const dir = (target ?? projectDir).trim();
     if (!dir) return;
+    const switched = Boolean(inspection?.path && inspection.path.toLowerCase() !== dir.toLowerCase());
     projectDir = dir;
     loading = true;
     errMsg = '';
@@ -79,6 +85,10 @@
       doctor = null;
       rememberDir(dir);
     } catch (err) {
+      if (switched) {
+        inspection = null;
+        doctor = null;
+      }
       errMsg = String(err);
       ctx.pushLog('workspaces', 'err', errMsg);
     } finally {
@@ -87,8 +97,13 @@
   }
 
   async function pickFolder() {
-    const picked = await coreApi.pickDirectory('Select workspace folder', projectDir || '');
-    if (picked) await inspect(picked);
+    try {
+      const picked = await coreApi.pickDirectory('Select workspace folder', projectDir || '');
+      if (picked) await inspect(picked);
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('workspaces', 'err', errMsg);
+    }
   }
 
   async function runDoctor() {
@@ -150,7 +165,51 @@
     }
   }
 
+  async function refreshActive() {
+    try {
+      activeWorkspaceDir = (await workspacesApi.activeWorkspace()) || '';
+    } catch {
+      activeWorkspaceDir = '';
+    }
+  }
+
+  async function runLifecycle(action: 'up' | 'down' | 'switch') {
+    if (!inspection?.path) return;
+    if ((action === 'up' || action === 'switch') && !inspection.trust.trusted) {
+      errMsg = 'Approve trust before starting or switching this workspace.';
+      return;
+    }
+    busyAction = action;
+    errMsg = '';
+    try {
+      const res =
+        action === 'up'
+          ? await workspacesApi.workspaceUp(inspection.path)
+          : action === 'down'
+            ? await workspacesApi.workspaceDown(inspection.path)
+            : await workspacesApi.workspaceSwitch(inspection.path);
+      actionResult = res;
+      if (action === 'switch' || res.active) {
+        activeWorkspaceDir = res.path || inspection.path;
+      } else if (action === 'down' && isActiveWorkspace) {
+        activeWorkspaceDir = '';
+      }
+      ctx.pushLog(
+        'workspaces',
+        res.errors?.length ? 'warn' : 'ok',
+        `Workspace ${action} finished${res.errors?.length ? ` (${res.errors.length} error(s))` : ''}`,
+      );
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('workspaces', 'err', errMsg);
+    } finally {
+      busyAction = '';
+    }
+  }
+
   onMount(() => {
+    void loadSites();
+    void refreshActive();
     if (projectDir.trim() && coreApi.isDesktop()) {
       void inspect(projectDir);
     }
@@ -193,30 +252,16 @@
   {/if}
 
   <div class="ws-body">
-    <form
-      class="ws-picker"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void inspect();
-      }}
-    >
-      <input
-        class="ws-path-in mono"
-        type="text"
-        aria-label="Workspace directory path"
-        placeholder="C:\path\to\project (contains .dev0.json)"
-        bind:value={projectDir}
-      />
-      {#if recentDirs.length > 0}
-        <div class="ws-recent">
-          {#each recentDirs as dir (dir)}
-            <button type="button" class="ws-chip mono" title={dir} onclick={() => void inspect(dir)}>
-              {dir.split(/[\\/]/).filter(Boolean).pop() ?? dir}
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </form>
+    <WorkspacesSitePicker
+      {projectDir}
+      sites={localSites}
+      {sitesLoading}
+      {sitesErr}
+      {recentDirs}
+      onDirChange={(next) => (projectDir = next)}
+      onInspect={(dir) => void inspect(dir)}
+      onRetrySites={() => void loadSites()}
+    />
 
     {#if !inspection}
       {#if errMsg}
@@ -235,117 +280,19 @@
         />
       {/if}
     {:else}
-      <section class="ws-card">
-        <div class="ws-card-head">
-          <div class="row-gap">
-            <UiStatusDot tone={trustTone} />
-            <strong class="ws-title">{inspection.manifest?.name || 'Workspace'}</strong>
-            <span class="ws-badge">{trustLabel}</span>
-            {#if inspection.migratedFromV1}
-              <span class="ws-badge warn">v1 manifest</span>
-            {:else if inspection.manifest?.schemaVersion}
-              <span class="ws-badge mono">v{inspection.manifest.schemaVersion}</span>
-            {/if}
-          </div>
-          <div class="row-gap-sm">
-            {#if inspection.hasManifest}
-              <UiButton
-                size="sm"
-                variant={inspection.trust.trusted ? 'default' : 'primary'}
-                icon="shield"
-                disabled={Boolean(busyAction) || inspection.trust.trusted}
-                onclick={() => (confirmAction = 'trust')}
-              >
-                {inspection.trust.trusted ? 'Trusted' : 'Approve trust'}
-              </UiButton>
-              {#if inspection.trust.approvedSha256 || inspection.trust.trusted}
-                <UiButton
-                  size="sm"
-                  variant="danger"
-                  disabled={Boolean(busyAction)}
-                  onclick={() => (confirmAction = 'revoke')}
-                >
-                  Revoke
-                </UiButton>
-              {/if}
-              <UiButton
-                size="sm"
-                icon="check-circle"
-                disabled={Boolean(busyAction)}
-                loading={busyAction === 'doctor'}
-                onclick={() => void runDoctor()}
-              >
-                Doctor
-              </UiButton>
-              <UiButton
-                size="sm"
-                icon="lock"
-                disabled={Boolean(busyAction)}
-                loading={busyAction === 'lock'}
-                onclick={() => void generateLock()}
-              >
-                Generate .dev0.lock
-              </UiButton>
-              {#if inspection.migratedFromV1}
-                <UiButton
-                  size="sm"
-                  disabled={Boolean(busyAction)}
-                  loading={busyAction === 'migrate'}
-                  onclick={() => (confirmAction = 'migrate')}
-                >
-                  Migrate v1 → v2
-                </UiButton>
-              {/if}
-            {/if}
-          </div>
-        </div>
+      <WorkspacesDetailCard
+        {inspection}
+        isActive={isActiveWorkspace}
+        {busyAction}
+        onLifecycle={(action) => void runLifecycle(action)}
+        onConfirm={(action) => (confirmAction = action)}
+        onDoctor={() => void runDoctor()}
+        onGenerateLock={() => void generateLock()}
+      />
 
-        <div class="ws-kv-grid">
-          <div class="ws-kv">
-            <span class="ws-k">Path</span>
-            <span class="ws-v mono truncate" title={inspection.path}>{inspection.path}</span>
-          </div>
-          <div class="ws-kv">
-            <span class="ws-k">Manifest SHA-256</span>
-            <span class="ws-v mono" title={inspection.manifestSha256 || ''}>
-              {shortHash(inspection.manifestSha256)}
-            </span>
-          </div>
-          <div class="ws-kv">
-            <span class="ws-k">Approved SHA-256</span>
-            <span class="ws-v mono" title={inspection.trust.approvedSha256 || ''}>
-              {shortHash(inspection.trust.approvedSha256)}
-            </span>
-          </div>
-          <div class="ws-kv">
-            <span class="ws-k">Lockfile</span>
-            <span class="ws-v mono">
-              {inspection.lockExists ? `.dev0.lock (${inspection.lock?.generatedAt ?? 'present'})` : 'Missing'}
-            </span>
-          </div>
-        </div>
-
-        {#if inspection.trust.reason}
-          <div class="ws-note">{inspection.trust.reason}</div>
-        {/if}
-
-        {#if runtimeEntries.length > 0 || (inspection.manifest?.services?.length ?? 0) > 0 || (inspection.manifest?.tasks?.length ?? 0) > 0}
-          <div class="ws-meta-row">
-            {#each runtimeEntries as [name, ver] (name)}
-              <span class="ws-badge mono">{name}: {ver}</span>
-            {/each}
-            {#each inspection.manifest?.services ?? [] as svc (svc)}
-              <span class="ws-badge">svc: {svc}</span>
-            {/each}
-            {#if (inspection.manifest?.tasks?.length ?? 0) > 0}
-              <span class="ws-badge">{inspection.manifest?.tasks?.length} tasks</span>
-            {/if}
-            {#if (inspection.manifest?.routes?.length ?? 0) > 0}
-              <span class="ws-badge">{inspection.manifest?.routes?.length} routes</span>
-            {/if}
-          </div>
-        {/if}
-      </section>
+      {#if actionResult}
+        <WorkspacesActionCard result={actionResult} onDismiss={() => (actionResult = null)} />
+      {/if}
 
       {#if doctor}
         <WorkspacesDoctorSection {doctor} />
@@ -399,104 +346,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-  .ws-picker {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .ws-path-in {
-    height: var(--input-h);
-    padding: 0 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.8571rem;
-  }
-  .ws-path-in:focus-visible {
-    outline: 2px solid transparent;
-    outline-offset: -2px;
-    border-color: var(--accent-border);
-    box-shadow: var(--focus-ring);
-  }
-  .ws-recent,
-  .ws-meta-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .ws-chip {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--text-2);
-    padding: 2px 8px;
-    font-size: 0.7857rem;
-    cursor: pointer;
-  }
-  .ws-chip:hover {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-  .ws-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    padding: var(--panel-pad);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .ws-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .ws-title {
-    font-size: 1rem;
-    font-weight: 600;
-  }
-  .ws-badge {
-    font-size: 0.7857rem;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-2);
-  }
-  .ws-badge.warn {
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-  }
-  .ws-kv-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 8px 14px;
-  }
-  .ws-kv {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .ws-k {
-    font-size: 0.7857rem;
-    color: var(--muted);
-  }
-  .ws-v {
-    font-size: 0.8571rem;
-    color: var(--text);
-  }
-  .ws-note {
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
   }
   .ws-dialog-meta {
     font-size: 0.7857rem;

@@ -143,6 +143,36 @@ export class BootstrapPayload {
 }
 
 /**
+ * GitAccountTestResult summarizes a live connectivity and scope check for a Git host account.
+ */
+export class GitAccountTestResult {
+    "ok": boolean;
+    "username"?: string;
+    "openCount": number;
+    "error"?: string;
+
+    /** Creates a new GitAccountTestResult instance. */
+    constructor($$source: Partial<GitAccountTestResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("openCount" in $$source)) {
+            this["openCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GitAccountTestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GitAccountTestResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new GitAccountTestResult($$parsedSource as Partial<GitAccountTestResult>);
+    }
+}
+
+/**
  * HTTPCollection groups saved API requests into folders.
  */
 export class HTTPCollection {
@@ -421,6 +451,131 @@ export class LogQueryResult {
             $$parsedSource["entries"] = $$createField0_0($$parsedSource["entries"]);
         }
         return new LogQueryResult($$parsedSource as Partial<LogQueryResult>);
+    }
+}
+
+/**
+ * MCPAuditEntry records a single redacted MCP tool or hub lifecycle event.
+ */
+export class MCPAuditEntry {
+    "id": string;
+    "time": string;
+    "tool": string;
+    "mode": string;
+    "status": string;
+    "summary": string;
+
+    /** Creates a new MCPAuditEntry instance. */
+    constructor($$source: Partial<MCPAuditEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("time" in $$source)) {
+            this["time"] = "";
+        }
+        if (!("tool" in $$source)) {
+            this["tool"] = "";
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPAuditEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPAuditEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPAuditEntry($$parsedSource as Partial<MCPAuditEntry>);
+    }
+}
+
+/**
+ * MCPHubStatus reports the live state of the opt-in loopback MCP HTTP hub.
+ */
+export class MCPHubStatus {
+    "running": boolean;
+    "url": string;
+    "mode": string;
+    "tokenPreview": string;
+    "auditCount": number;
+    "pendingCount": number;
+    "error"?: string;
+
+    /** Creates a new MCPHubStatus instance. */
+    constructor($$source: Partial<MCPHubStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("tokenPreview" in $$source)) {
+            this["tokenPreview"] = "";
+        }
+        if (!("auditCount" in $$source)) {
+            this["auditCount"] = 0;
+        }
+        if (!("pendingCount" in $$source)) {
+            this["pendingCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPHubStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPHubStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPHubStatus($$parsedSource as Partial<MCPHubStatus>);
+    }
+}
+
+/**
+ * MCPPendingWrite describes a mutating MCP tool call awaiting user approval.
+ */
+export class MCPPendingWrite {
+    "id": string;
+    "tool": string;
+    "argsJSON": string;
+    "createdAt": string;
+
+    /** Creates a new MCPPendingWrite instance. */
+    constructor($$source: Partial<MCPPendingWrite> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("tool" in $$source)) {
+            this["tool"] = "";
+        }
+        if (!("argsJSON" in $$source)) {
+            this["argsJSON"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPPendingWrite instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPPendingWrite {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPPendingWrite($$parsedSource as Partial<MCPPendingWrite>);
     }
 }
 
@@ -858,6 +1013,74 @@ export class WebhookSnapshot {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
         }
         return new WebhookSnapshot($$parsedSource as Partial<WebhookSnapshot>);
+    }
+}
+
+/**
+ * WorkspaceActionResult reports structured per-step status for workspace up, down, and switch actions.
+ */
+export class WorkspaceActionResult {
+    "action": string;
+    "path": string;
+    "active": boolean;
+    "trusted": boolean;
+    "servicesStarted": string[];
+    "watchersStarted": string[];
+    "watchersStopped": string[];
+    "errors": string[];
+
+    /** Creates a new WorkspaceActionResult instance. */
+    constructor($$source: Partial<WorkspaceActionResult> = {}) {
+        if (!("action" in $$source)) {
+            this["action"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+        if (!("trusted" in $$source)) {
+            this["trusted"] = false;
+        }
+        if (!("servicesStarted" in $$source)) {
+            this["servicesStarted"] = [];
+        }
+        if (!("watchersStarted" in $$source)) {
+            this["watchersStarted"] = [];
+        }
+        if (!("watchersStopped" in $$source)) {
+            this["watchersStopped"] = [];
+        }
+        if (!("errors" in $$source)) {
+            this["errors"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceActionResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceActionResult {
+        const $$createField4_0 = $$createType17;
+        const $$createField5_0 = $$createType17;
+        const $$createField6_0 = $$createType17;
+        const $$createField7_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("servicesStarted" in $$parsedSource) {
+            $$parsedSource["servicesStarted"] = $$createField4_0($$parsedSource["servicesStarted"]);
+        }
+        if ("watchersStarted" in $$parsedSource) {
+            $$parsedSource["watchersStarted"] = $$createField5_0($$parsedSource["watchersStarted"]);
+        }
+        if ("watchersStopped" in $$parsedSource) {
+            $$parsedSource["watchersStopped"] = $$createField6_0($$parsedSource["watchersStopped"]);
+        }
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField7_0($$parsedSource["errors"]);
+        }
+        return new WorkspaceActionResult($$parsedSource as Partial<WorkspaceActionResult>);
     }
 }
 

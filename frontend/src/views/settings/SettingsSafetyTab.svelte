@@ -3,6 +3,7 @@
   import { coreApi } from '../../lib/coreApi';
   import { copyText } from '../../lib/ui';
   import type { Config } from '../../lib/types';
+  import SettingsMcpHubModal from './SettingsMcpHubModal.svelte';
 
   interface KnownHostRow {
     raw: string;
@@ -63,6 +64,7 @@
 
   let showPass = $state(false);
   let knownFilter = $state('');
+  let mcpHubOpen = $state(false);
 
   function patch(fields: Partial<Config>) {
     onDraftChange({ ...draft, ...fields });
@@ -205,6 +207,10 @@
     </label>
   </div>
   <div class="section-body form-stack">
+    <div class="row-wrap">
+      <UiButton size="sm" icon="plug" onclick={() => (mcpHubOpen = true)}>Open MCP Hub…</UiButton>
+      <span class="form-hint">Loopback HTTP server, live write approvals, and audit log.</span>
+    </div>
     <div class="form-grid-2">
       <UiFormField label="Log rotate max size (MB)" forId="settings-log-max-mb">
         <input
@@ -384,6 +390,13 @@
     {/if}
   </div>
 </section>
+
+<SettingsMcpHubModal
+  open={mcpHubOpen}
+  mcpEnabled={Boolean(draft.mcpEnabled)}
+  onClose={() => (mcpHubOpen = false)}
+  {onLog}
+/>
 
 <style>
   .settings-section {

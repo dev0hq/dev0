@@ -174,8 +174,161 @@ jobs:
           path: dist-release/*
           if-no-files-found: error
 
+  macos-release:
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Generate Wails v3 bindings
+        run: wails3 generate bindings -ts -d frontend/bindings
+
+      - name: Build macOS binary and archive (${{ matrix.arch }})
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          version="${TAG#v}"
+          ldflags="-s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=${version}"
+          if [[ -n "${DEV0_UPDATER_PUBKEY:-}" ]]; then
+            pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          fi
+          mkdir -p build/bin dist-release
+          export GOOS=darwin
+          export GOARCH="$TARGET_ARCH"
+          export CGO_ENABLED=1
+          if [[ "$TARGET_ARCH" == "amd64" ]]; then
+            export CGO_CFLAGS="-arch x86_64"
+            export CGO_LDFLAGS="-arch x86_64"
+          fi
+          go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
+          tar -C build/bin -czf "dist-release/dev0-${TAG}-darwin-${TARGET_ARCH}.tar.gz" dev0
+
+      - name: Upload macOS build artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-build-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  linux-release:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Linux Wails v3 dependencies (GTK4 + WebKitGTK 6.0)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev
+
+      - name: Install Wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Generate Wails v3 bindings
+        run: wails3 generate bindings -ts -d frontend/bindings
+
+      - name: Build Linux binary and archive (${{ matrix.arch }})
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          version="${TAG#v}"
+          ldflags="-s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=${version}"
+          if [[ -n "${DEV0_UPDATER_PUBKEY:-}" ]]; then
+            pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          fi
+          mkdir -p build/bin dist-release
+          export GOOS=linux
+          export GOARCH="$TARGET_ARCH"
+          export CGO_ENABLED=1
+          go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
+          tar -C build/bin -czf "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0
+
+      - name: Upload Linux build artifacts (${{ matrix.arch }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-build-${{ matrix.arch }}
+          path: dist-release/*
+          if-no-files-found: error
+
   stage-release:
-    needs: windows-release
+    needs: [windows-release, macos-release, linux-release]
+    if: ${{ !cancelled() && needs.windows-release.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -188,10 +341,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Download Windows build artifacts
+      - name: Download platform build artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: windows-build-*
+          pattern: '*-build-*'
           merge-multiple: true
           path: dist-release
 

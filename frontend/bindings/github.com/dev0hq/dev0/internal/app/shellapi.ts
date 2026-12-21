@@ -39,6 +39,15 @@ export function GetClipboardText(): $CancellablePromise<string> {
     return $Call.ByID(577656979);
 }
 
+/**
+ * GetMCPHubStatus returns the live MCP hub status without exposing the Bearer token.
+ */
+export function GetMCPHubStatus(): $CancellablePromise<$models.MCPHubStatus> {
+    return $Call.ByID(1277513159).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
 export function GetSecretsHealth(): $CancellablePromise<string> {
     return $Call.ByID(3261148493);
 }
@@ -51,6 +60,24 @@ export function GetUpdateStatus(): $CancellablePromise<$models.UpdateStatus> {
 
 export function InstallUpdate(): $CancellablePromise<void> {
     return $Call.ByID(3739105940);
+}
+
+/**
+ * ListMCPAuditLog returns the bounded, redacted MCP audit ring buffer.
+ */
+export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> {
+    return $Call.ByID(3072574237).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * ListPendingMCPWrites returns pending mutating MCP write calls awaiting approval.
+ */
+export function ListPendingMCPWrites(): $CancellablePromise<$models.MCPPendingWrite[]> {
+    return $Call.ByID(1483747223).then(($result: any) => {
+        return $$createType6($result);
+    });
 }
 
 export function OpenAbsoluteDir(dir: string): $CancellablePromise<void> {
@@ -93,6 +120,13 @@ export function RemoveKnownHost(targetLine: string): $CancellablePromise<string>
     return $Call.ByID(3397788371, targetLine);
 }
 
+/**
+ * ResolveMCPWrite resolves a pending MCP write call as approved or rejected.
+ */
+export function ResolveMCPWrite(id: string, approve: boolean): $CancellablePromise<void> {
+    return $Call.ByID(828107701, id, approve);
+}
+
 export function RestartToUpdate(): $CancellablePromise<void> {
     return $Call.ByID(3241312161);
 }
@@ -103,7 +137,7 @@ export function RestoreWindow(): $CancellablePromise<void> {
 
 export function SaveConfig(next: config$0.Config): $CancellablePromise<config$0.Config> {
     return $Call.ByID(3788116105, next).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType7($result);
     });
 }
 
@@ -121,6 +155,23 @@ export function SendTestNotification(): $CancellablePromise<void> {
 
 export function SetClipboardText(text: string): $CancellablePromise<boolean> {
     return $Call.ByID(1777663207, text);
+}
+
+/**
+ * StartMCPLoopbackServer starts the opt-in loopback MCP HTTP hub (exposed on ShellAPI).
+ */
+export function StartMCPLoopbackServer(mode: string): $CancellablePromise<[$models.MCPHubStatus, string]> {
+    return $Call.ByID(3181676560, mode).then(($result: any) => {
+        $result[0] = $$createType2($result[0]);
+        return $result;
+    });
+}
+
+/**
+ * StopMCPLoopbackServer stops the opt-in loopback MCP HTTP hub (exposed on ShellAPI).
+ */
+export function StopMCPLoopbackServer(): $CancellablePromise<void> {
+    return $Call.ByID(3478904152);
 }
 
 export function WindowClose(): $CancellablePromise<void> {
@@ -146,4 +197,9 @@ export function WindowToggleMaximize(): $CancellablePromise<void> {
 // Private type creation functions
 const $$createType0 = $models.BootstrapPayload.createFrom;
 const $$createType1 = $models.UpdateStatus.createFrom;
-const $$createType2 = config$0.Config.createFrom;
+const $$createType2 = $models.MCPHubStatus.createFrom;
+const $$createType3 = $models.MCPAuditEntry.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = $models.MCPPendingWrite.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = config$0.Config.createFrom;

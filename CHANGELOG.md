@@ -6,6 +6,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [Unreleased]
+
+## [2.5.0] - 2026-12-21
+
+Consolidates Wave A1–A3 reliability fixes, cross-platform GA foundations (`v2.1`), live workspace orchestration & Plugin Runtime v2 (`v2.2`), in-GUI MCP Hub, visual DDL designer, `~/.ssh/config` import & `.dev0.vault` (`v2.3`), local HTTP traffic inspector (`v2.4`), and `v3.0.0` deprecation notices.
+
+### Added
+
+- **Cross-Platform GA Foundation (`v2.1`):**
+  - Replaced pipe-backed non-Windows terminal stub in `internal/pty/stream_other.go` with a real POSIX controlling PTY via pure-Go `github.com/creack/pty` (`v1.1.24`, zero CGO, zero Windows binary growth) with `Resize` (`Setsize`) and `SIGTERM` → `SIGKILL` process-group teardown.
+  - Enabled cross-OS Root CA trust inspection in `internal/doctor/doctor.go`.
+  - Added `macos-release` (`arm64`/`amd64` `.tar.gz`) and `linux-release` (`amd64` `.tar.gz`) jobs to `.github/workflows/release.yml` and expanded CI `verify-cross-platform` with headless Linux/macOS `server` builds; kept fail-closed Ed25519ph manifest signing for Windows `.exe` artifacts.
+- **Live Workspaces & Plugin Runtime v2 (`v2.2`):**
+  - Added live `WorkspaceUp`, `WorkspaceDown`, `WorkspaceSwitch`, and `ActiveWorkspace` orchestration (`internal/app/mod_workspaces.go`, `--cli workspace <up|down|switch> [dir]`) with fail-closed trust checks on `up`/`switch`, `kv_state` persistence, and **TitleBar / Tray Switcher** (`WorkspaceSwitcher.svelte`, `TraySitesList.svelte`).
+  - Added Plugin Runtime v2 bridges (`internal/plugins/capabilities.go`, `internal/app/mod_plugins.go`): `db:driver` (`QueryPluginDB` with SQL + NoSQL Safe Mode guards), schema-driven zero-HTML `ui:panel` (`RenderPluginPanel`, `PanelPreview.svelte`), and loopback-only `http:loopback` (`ProxyPluginLoopbackHTTP`).
+  - Added read-only SHA-256 **Registry** (`internal/plugins/registry.go`, `ListPluginRegistry`, `InstallFromRegistry`, `RegistryTab.svelte`) with constant-time digest checks, zip-slip protection, and zero auto-enable/auto-approval, plus [`docs/guide/plugin-authoring.md`](docs/guide/plugin-authoring.md).
+- **MCP Hub, DDL Designer, SSH Config Import & Vault (`v2.3`):**
+  - Added in-GUI opt-in **MCP Loopback HTTP Hub** (`internal/app/mcp_hub.go`, `SettingsMcpHubModal.svelte`) bound to `127.0.0.1:0` with ephemeral `crypto/rand` Bearer auth, `read-only` / `interactive-write` mode selector, fail-closed live approval modal (`60s` timeout → deny), and redacted `200`-entry audit log ring buffer.
+  - Added visual DDL/alter SQL designer & schema diff migration export (`internal/db/ddl_edit.go`, `TableDdlDesignerModal.svelte`), read-only `~/.ssh/config` parser/importer (`internal/ssh/sshconfig.go`), and `.dev0.vault` AES-256-GCM + `scrypt` encrypted workspace secret envelope (`internal/config/vault.go` with `FuzzVaultEnvelope`).
+- **Local HTTP Traffic Inspector (`v2.4`):**
+  - Added opt-in loopback HTTP traffic inspector proxy (`internal/httpclient/capture.go`, `internal/app/mod_http_capture.go`, `HttpTrafficPanel.svelte`) restricted to loopback/`*.test` targets with `256 KiB` body caps, sensitive header redaction, `200`-exchange ring buffer, and one-click **Replay in HTTP Client**.
+- **Architecture Tightening & Docs:**
+  - Split remaining `>800 LOC` Go files (`app_ops.go`, `mod_db_ops.go`, `github.go`, `gitlab.go`, `writer_providers.go`, `gitlocal/ops.go`, `redisx/commands.go`, `scaffold/{templates,wordpress}.go`) and tightened `TestArchMaxGoFileLOC` to `800 LOC` with zero grandfathered entries.
+  - Decomposed remaining legacy Svelte monoliths (`ServicesView`, `SshInspectorDrawer`, `MailpitModal`, `XTermPane`, `ERDiagram`) so every `.svelte` stays `<= 550 LOC`.
+
+### Fixed
+
+- **GitLab & Reviews discovery:** Replaced invalid `reviewer_username=me` with `reviewer_id` + `assigned_to_me` dedup, added `All open` default scope tab across all 6 providers, added repeated/case-insensitive `/api/v4` (and `/api/v3`) normalization, `PRIVATE-TOKEN` → `Bearer` 401 fallback, `/diffs` → `/changes` fallback, self-hosted HTTPS RFC1918/RFC4193 support, and **Test connection** (`TestGitAccount`).
+- **Services, Sites, Workspaces, Logs & Terminal:** Fixed tab audit issues across `mod_services*.go`, `mod_sites.go`, `mod_logs.go`, `internal/logs/watcher.go`, `internal/services/php_pools.go`, and corresponding Svelte views (extracted `GitWorktreesSection.svelte` and `WorkspacesSitePicker.svelte`).
+- **Databases, Redis, HTTP, SSH, Plugins & Settings:** Fixed MySQL 4-col view `SHOW CREATE TABLE` scan, SQLite `pragma_index_list` error propagation, `MEMORY USAGE` error surfacing, race guards (`reqSeq`/`gqlSeq`/`memSeq`/`slowSeq`), `canEditRows` / `fkByColumn` table-mode guards, `toggleWH` error preservation, `SshV18Modals` sync/reset bugs, `Promise.allSettled` plugin loading, and `SettingsView` `mcpEnabled` dirty-state normalization.
+
+### Deprecated
+
+- **`--legacy-json` CLI flag:** Now prepends `deprecated: --legacy-json will be removed in v3.0.0; migrate to the v2 JSON envelope` to `stderr` (stdout JSON and exit codes unchanged). Scheduled for removal in **`v3.0.0`**.
+
 ## [2.0.0] - 2026-12-21
 
 Major architecture, configuration, CLI, extensibility, and performance release covering all five `v2.0.0` pillars. Existing `v1.9.0` data, SQLite databases, and OS keyring / Credential Manager secrets migrate losslessly.

@@ -108,7 +108,7 @@ func (api *ServicesAPI) SetSiteNodeVersion(siteKey, version string) error {
 	if deps.SaveConfig == nil || deps.Config == nil {
 		return fmt.Errorf("configuration persistence is unavailable")
 	}
-	next := deps.Config()
+	next := deps.Config().Clone()
 	if ver == "" {
 		delete(next.SiteNodeVersions, key)
 		if len(next.SiteNodeVersions) == 0 {

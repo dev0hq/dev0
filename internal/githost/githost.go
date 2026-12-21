@@ -3,7 +3,10 @@ package githost
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -35,7 +38,15 @@ type PullRequest struct {
 	UpdatedAt  string `json:"updatedAt"`
 	AccountID  string `json:"accountId"`
 	Provider   string `json:"provider"`
-	Scope      string `json:"scope"` // authored, review
+	Scope      string `json:"scope"` // all, authored, review
+}
+
+// AccountTestResult summarizes a live connectivity and scope check against a Git host account.
+type AccountTestResult struct {
+	OK        bool   `json:"ok"`
+	Username  string `json:"username,omitempty"`
+	OpenCount int    `json:"openCount"`
+	Error     string `json:"error,omitempty"`
 }
 
 // DiffFile describes one changed file inside a PR/MR.
@@ -113,8 +124,11 @@ const (
 )
 
 var (
-	providers = registry.New[Provider]()
-	etagCache = newBoundedETagCache(etagCacheMaxEntries, etagCacheMaxBytes, etagCacheTTL)
+	providers      = registry.New[Provider]()
+	etagCache      = newBoundedETagCache(etagCacheMaxEntries, etagCacheMaxBytes, etagCacheTTL)
+	glAuthCache    = newGitLabAuthCache(etagCacheTTL)
+	testAccountSeq uint64
+	testAccountMu  sync.Mutex
 )
 
 type cachedResp struct {
@@ -258,9 +272,36 @@ func (c *boundedETagCache) evictAccount(accountID string) {
 	}
 }
 
-// EvictAccount purges all cached HTTP ETag responses belonging to accountID.
+// EvictAccount purges all cached HTTP ETag responses and GitLab auth/user entries belonging to accountID.
 func EvictAccount(accountID string) {
 	etagCache.evictAccount(accountID)
+	glAuthCache.evictAccount(accountID)
+}
+
+type httpStatusError struct {
+	StatusCode int
+	Host       string
+	Body       string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d from %s: %s", e.StatusCode, e.Host, e.Body)
+}
+
+func isHTTPStatus(err error, status int) bool {
+	if err == nil {
+		return false
+	}
+	var se *httpStatusError
+	if errors.As(err, &se) {
+		return se.StatusCode == status
+	}
+	return strings.HasPrefix(err.Error(), fmt.Sprintf("HTTP %d ", status))
+}
+
+func tokenDigest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:8])
 }
 
 var githubRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -270,8 +311,77 @@ func isLoopbackHost(host string) bool {
 	return h == "127.0.0.1" || h == "::1" || h == "localhost"
 }
 
-// ValidateBaseURL requires https:// (allowing http:// only for loopback addresses).
-func ValidateBaseURL(baseURL string) (string, error) {
+// isDisallowedPrivateAllowedIP blocks cloud metadata/link-local (169.254.0.0/16, fe80::/10),
+// 0.0.0.0/8, CGNAT (100.64.0.0/10), multicast, unspecified, and loopback unless allowLoopback is true,
+// while permitting RFC1918/RFC4193 private LAN/VPN IPs for configured HTTPS self-hosted GitLab servers.
+func isDisallowedPrivateAllowedIP(ip net.IP, allowLoopback bool) bool {
+	if ip == nil {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+		if ip4[0] == 0 {
+			return true
+		}
+		// CGNAT 100.64.0.0/10
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+	}
+	if ip.IsLoopback() {
+		return !allowLoopback
+	}
+	return ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified()
+}
+
+func newPrivateAllowedDialContext(timeout, keepAlive time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	dialer := &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: keepAlive,
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		allowLoop := netguard.IsLoopbackHost(host)
+		if ip := net.ParseIP(host); ip != nil {
+			if isDisallowedPrivateAllowedIP(ip, allowLoop) {
+				return nil, fmt.Errorf("refusing connection to disallowed IP %s", ip)
+			}
+			return dialer.DialContext(ctx, network, addr)
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no IP addresses resolved for %s", host)
+		}
+		for _, ipAddr := range ips {
+			if isDisallowedPrivateAllowedIP(ipAddr.IP, allowLoop) {
+				return nil, fmt.Errorf("refusing connection to disallowed IP %s for host %s", ipAddr.IP, host)
+			}
+		}
+		var lastErr error
+		for _, ipAddr := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("dial failed")
+	}
+}
+
+func validateBaseURLWithPolicy(baseURL string, allowPrivateHTTPS bool) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	u, err := url.Parse(trimmed)
 	if err != nil {
@@ -283,14 +393,21 @@ func ValidateBaseURL(baseURL string) (string, error) {
 	if u.User != nil {
 		return "", fmt.Errorf("base URL must not embed credentials")
 	}
+	scheme := strings.ToLower(u.Scheme)
 	host := strings.TrimSpace(u.Hostname())
 	isLoop := isLoopbackHost(host)
 	if !isLoop {
-		if ip := net.ParseIP(host); ip != nil && netguard.IsDisallowedIP(ip, false) {
-			return "", fmt.Errorf("base URL IP %q is not allowed", host)
+		if ip := net.ParseIP(host); ip != nil {
+			disallowed := netguard.IsDisallowedIP(ip, false)
+			if allowPrivateHTTPS && scheme == "https" {
+				disallowed = isDisallowedPrivateAllowedIP(ip, false)
+			}
+			if disallowed {
+				return "", fmt.Errorf("base URL IP %q is not allowed", host)
+			}
 		}
 	}
-	switch strings.ToLower(u.Scheme) {
+	switch scheme {
 	case "https":
 		return trimmed, nil
 	case "http":
@@ -303,9 +420,36 @@ func ValidateBaseURL(baseURL string) (string, error) {
 	}
 }
 
+// ValidateBaseURL requires https:// (allowing http:// only for loopback addresses).
+func ValidateBaseURL(baseURL string) (string, error) {
+	return validateBaseURLWithPolicy(baseURL, false)
+}
+
+// ValidateBaseURLForProvider validates baseURL using provider-specific policies.
+// For self-hosted HTTPS GitLab instances, RFC1918/RFC4193 LAN/VPN IPs are allowed
+// while cloud metadata, link-local, 0.0.0.0/8, CGNAT, and multicast ranges stay blocked.
+func ValidateBaseURLForProvider(provider, baseURL string) (string, error) {
+	if strings.EqualFold(strings.TrimSpace(provider), "gitlab") {
+		return validateBaseURLWithPolicy(baseURL, true)
+	}
+	return ValidateBaseURL(baseURL)
+}
+
 func newProviderClient() *http.Client {
+	return newProviderClientWithPolicy(false)
+}
+
+func newGitLabClient() *http.Client {
+	return newProviderClientWithPolicy(true)
+}
+
+func newProviderClientWithPolicy(allowPrivateHTTPS bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = netguard.NewDialContext(10*time.Second, 30*time.Second, true)
+	if allowPrivateHTTPS {
+		transport.DialContext = newPrivateAllowedDialContext(10*time.Second, 30*time.Second)
+	} else {
+		transport.DialContext = netguard.NewDialContext(10*time.Second, 30*time.Second, true)
+	}
 	return &http.Client{
 		Timeout:   12 * time.Second,
 		Transport: transport,
@@ -329,7 +473,7 @@ func newProviderClient() *http.Client {
 
 func init() {
 	_ = providers.Register("github", &githubProvider{client: newProviderClient()})
-	_ = providers.Register("gitlab", &gitlabProvider{client: newProviderClient()})
+	_ = providers.Register("gitlab", &gitlabProvider{client: newGitLabClient()})
 }
 
 // RegisterProvider enables adding Gitea, Forgejo, or Bitbucket later without touching core views.
@@ -369,6 +513,146 @@ func GetPullRequestDiff(ctx context.Context, acct store.GitAccount, token, repo 
 	return p.GetDiff(ctx, acct, token, repo, number)
 }
 
+func normalizeScope(scope string) string {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "authored":
+		return "authored"
+	case "review":
+		return "review"
+	case "all", "":
+		return "all"
+	default:
+		return strings.ToLower(strings.TrimSpace(scope))
+	}
+}
+
+// TestAccount performs a live connectivity check, resolves the authenticated username,
+// and counts open PRs/MRs visible under scope="all" without polluting the account's cache.
+func TestAccount(ctx context.Context, acct store.GitAccount, token string) AccountTestResult {
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return AccountTestResult{OK: false, Error: "Personal access token is required."}
+	}
+	providerName := strings.ToLower(strings.TrimSpace(acct.Provider))
+	p, ok := providers.Get(providerName)
+	if !ok {
+		return AccountTestResult{OK: false, Error: fmt.Sprintf("unsupported git provider %q", acct.Provider)}
+	}
+	testAccountMu.Lock()
+	testAccountSeq++
+	ephemeralID := fmt.Sprintf("__test__:%s:%d", providerName, testAccountSeq)
+	testAccountMu.Unlock()
+	testAcct := acct
+	testAcct.ID = ephemeralID
+	testAcct.Provider = providerName
+	defer EvictAccount(ephemeralID)
+
+	redactErr := func(err error) string {
+		if err == nil {
+			return ""
+		}
+		msg := err.Error()
+		if tok != "" {
+			msg = strings.ReplaceAll(msg, tok, "[REDACTED]")
+		}
+		return store.Redact(strings.TrimSpace(msg))
+	}
+
+	var username string
+	var userErr error
+	switch prov := p.(type) {
+	case *gitlabProvider:
+		base, err := prov.apiBase(testAcct)
+		if err != nil {
+			return AccountTestResult{OK: false, Error: redactErr(err)}
+		}
+		_, username, userErr = prov.currentUser(ctx, testAcct, tok, base)
+	case *githubProvider:
+		base, err := prov.apiBase(testAcct)
+		if err != nil {
+			return AccountTestResult{OK: false, Error: redactErr(err)}
+		}
+		raw, err := doCachedGET(ctx, prov.client, ephemeralID, base+"/user", map[string]string{
+			"Authorization": "Bearer " + tok,
+			"Accept":        "application/vnd.github+json",
+			"User-Agent":    "dev0",
+		})
+		if err != nil {
+			userErr = err
+		} else {
+			var u struct {
+				Login string `json:"login"`
+			}
+			if json.Unmarshal(raw, &u) == nil {
+				username = u.Login
+			}
+		}
+	case *bitbucketProvider:
+		base, err := prov.apiBase(testAcct)
+		if err != nil {
+			return AccountTestResult{OK: false, Error: redactErr(err)}
+		}
+		raw, err := doCachedGET(ctx, prov.httpClient(), ephemeralID, base+"/user", prov.authHeaders(tok))
+		if err != nil {
+			userErr = err
+		} else {
+			var u struct {
+				Username    string `json:"username"`
+				Nickname    string `json:"nickname"`
+				DisplayName string `json:"display_name"`
+			}
+			if json.Unmarshal(raw, &u) == nil {
+				username = firstNonEmpty(u.Username, u.Nickname, u.DisplayName)
+			}
+		}
+	case *giteaProvider:
+		base, err := prov.apiBase(testAcct)
+		if err != nil {
+			return AccountTestResult{OK: false, Error: redactErr(err)}
+		}
+		raw, err := doCachedGET(ctx, prov.httpClient(), ephemeralID, base+"/user", prov.authHeaders(tok))
+		if err != nil {
+			userErr = err
+		} else {
+			var u struct {
+				Login string `json:"login"`
+			}
+			if json.Unmarshal(raw, &u) == nil {
+				username = u.Login
+			}
+		}
+	case *azureDevOpsProvider:
+		base, err := prov.apiBase(testAcct)
+		if err != nil {
+			return AccountTestResult{OK: false, Error: redactErr(err)}
+		}
+		raw, err := doCachedGET(ctx, prov.httpClient(), ephemeralID, base+"/_apis/connectionData?api-version=7.1-preview", prov.authHeaders(tok))
+		if err != nil {
+			userErr = err
+		} else {
+			var cd struct {
+				AuthenticatedUser struct {
+					ProviderDisplayName string `json:"providerDisplayName"`
+					CustomDisplayName   string `json:"customDisplayName"`
+					ID                  string `json:"id"`
+				} `json:"authenticatedUser"`
+			}
+			if json.Unmarshal(raw, &cd) == nil {
+				username = firstNonEmpty(cd.AuthenticatedUser.CustomDisplayName, cd.AuthenticatedUser.ProviderDisplayName, cd.AuthenticatedUser.ID)
+			}
+		}
+	}
+	if userErr != nil {
+		return AccountTestResult{OK: false, Error: redactErr(userErr)}
+	}
+
+	prs, err := ListPullRequestsPage(ctx, testAcct, tok, "all", 1)
+	if err != nil {
+		return AccountTestResult{OK: false, Username: username, Error: redactErr(err)}
+	}
+	return AccountTestResult{OK: true, Username: username, OpenCount: len(prs)}
+}
+
 func doCachedGET(ctx context.Context, client *http.Client, accountID, reqURL string, headers map[string]string) ([]byte, error) {
 	cached, hasCache := etagCache.get(accountID, reqURL)
 
@@ -399,303 +683,14 @@ func doCachedGET(ctx context.Context, client *http.Client, accountID, reqURL str
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, req.Host, store.Redact(string(body)))
+		return nil, &httpStatusError{
+			StatusCode: resp.StatusCode,
+			Host:       req.Host,
+			Body:       store.Redact(string(body)),
+		}
 	}
 	if etag := resp.Header.Get("ETag"); etag != "" {
 		etagCache.set(accountID, reqURL, etag, body)
 	}
 	return body, nil
-}
-
-type githubProvider struct{ client *http.Client }
-
-func (g *githubProvider) apiBase(acct store.GitAccount) (string, error) {
-	b := strings.TrimRight(strings.TrimSpace(acct.BaseURL), "/")
-	if b == "" || strings.EqualFold(b, "https://github.com") {
-		return "https://api.github.com", nil
-	}
-	return ValidateBaseURL(b)
-}
-
-func (g *githubProvider) ListPRs(ctx context.Context, acct store.GitAccount, token, scope string) ([]PullRequest, error) {
-	return g.ListPRsPage(ctx, acct, token, scope, 1)
-}
-
-func (g *githubProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
-	if page < 1 {
-		page = 1
-	}
-	base, err := g.apiBase(acct)
-	if err != nil {
-		return nil, err
-	}
-	q := "is:pr is:open author:@me"
-	if scope == "review" {
-		q = "is:pr is:open review-requested:@me"
-	}
-	u := fmt.Sprintf("%s/search/issues?q=%s&per_page=30&page=%d", base, url.QueryEscape(q), page)
-	headers := map[string]string{
-		"Authorization": "Bearer " + token,
-		"Accept":        "application/vnd.github+json",
-		"User-Agent":    "dev0",
-	}
-	body, err := doCachedGET(ctx, g.client, acct.ID, u, headers)
-	if err != nil {
-		return nil, err
-	}
-	var parsed struct {
-		Items []struct {
-			Number        int    `json:"number"`
-			Title         string `json:"title"`
-			State         string `json:"state"`
-			Draft         bool   `json:"draft"`
-			HTMLURL       string `json:"html_url"`
-			UpdatedAt     string `json:"updated_at"`
-			RepositoryURL string `json:"repository_url"`
-			User          struct {
-				Login string `json:"login"`
-			} `json:"user"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, err
-	}
-	out := make([]PullRequest, 0, len(parsed.Items))
-	for _, it := range parsed.Items {
-		repo := strings.TrimPrefix(it.RepositoryURL, base+"/repos/")
-		out = append(out, PullRequest{
-			ID:        fmt.Sprintf("%s#%d", repo, it.Number),
-			Number:    it.Number,
-			Title:     it.Title,
-			Repo:      repo,
-			Author:    it.User.Login,
-			State:     it.State,
-			Draft:     it.Draft,
-			CIStatus:  "unknown",
-			WebURL:    it.HTMLURL,
-			UpdatedAt: it.UpdatedAt,
-			AccountID: acct.ID,
-			Provider:  "github",
-			Scope:     scope,
-		})
-	}
-	// Enrich head/base branches and combined commit CI status in a bounded worker pool.
-	if len(out) > 0 {
-		workers := min(len(out), 4)
-		jobs := make(chan int, len(out))
-		for i := range out {
-			jobs <- i
-		}
-		close(jobs)
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for w := 0; w < workers; w++ {
-			go func() {
-				defer wg.Done()
-				for i := range jobs {
-					pr := &out[i]
-					if !githubRepoRe.MatchString(pr.Repo) {
-						continue
-					}
-					detailURL := fmt.Sprintf("%s/repos/%s/pulls/%d", base, pr.Repo, pr.Number)
-					raw, derr := doCachedGET(ctx, g.client, acct.ID, detailURL, headers)
-					if derr != nil {
-						continue
-					}
-					var detail struct {
-						Head struct {
-							Ref string `json:"ref"`
-							SHA string `json:"sha"`
-						} `json:"head"`
-						Base struct {
-							Ref string `json:"ref"`
-						} `json:"base"`
-					}
-					if json.Unmarshal(raw, &detail) != nil {
-						continue
-					}
-					pr.HeadBranch = detail.Head.Ref
-					pr.BaseBranch = detail.Base.Ref
-					if detail.Head.SHA != "" {
-						statusURL := fmt.Sprintf("%s/repos/%s/commits/%s/status", base, pr.Repo, url.PathEscape(detail.Head.SHA))
-						if sraw, serr := doCachedGET(ctx, g.client, acct.ID, statusURL, headers); serr == nil {
-							var status struct {
-								State string `json:"state"`
-							}
-							if json.Unmarshal(sraw, &status) == nil {
-								switch status.State {
-								case "success":
-									pr.CIStatus = "success"
-								case "failure", "error":
-									pr.CIStatus = "failed"
-								case "pending":
-									pr.CIStatus = "pending"
-								}
-							}
-						}
-					}
-				}
-			}()
-		}
-		wg.Wait()
-	}
-	return out, nil
-}
-
-func (g *githubProvider) GetDiff(ctx context.Context, acct store.GitAccount, token, repo string, number int) ([]DiffFile, error) {
-	base, err := g.apiBase(acct)
-	if err != nil {
-		return nil, err
-	}
-	if !githubRepoRe.MatchString(repo) {
-		return nil, fmt.Errorf("invalid GitHub repository %q", repo)
-	}
-	parts := strings.Split(repo, "/")
-	if parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
-		return nil, fmt.Errorf("invalid GitHub repository %q", repo)
-	}
-	u := fmt.Sprintf("%s/repos/%s/pulls/%d/files", base, repo, number)
-	body, err := doCachedGET(ctx, g.client, acct.ID, u, map[string]string{
-		"Authorization": "Bearer " + token,
-		"Accept":        "application/vnd.github+json",
-		"User-Agent":    "dev0",
-	})
-	if err != nil {
-		return nil, err
-	}
-	var files []struct {
-		Filename string `json:"filename"`
-		Patch    string `json:"patch"`
-	}
-	if err := json.Unmarshal(body, &files); err != nil {
-		return nil, err
-	}
-	out := make([]DiffFile, 0, len(files))
-	for _, f := range files {
-		out = append(out, DiffFile{Path: f.Filename, Patch: f.Patch})
-	}
-	return out, nil
-}
-
-type gitlabProvider struct{ client *http.Client }
-
-func (g *gitlabProvider) apiBase(acct store.GitAccount) (string, error) {
-	b := strings.TrimRight(strings.TrimSpace(acct.BaseURL), "/")
-	if b == "" {
-		b = "https://gitlab.com"
-	}
-	validated, err := ValidateBaseURL(b)
-	if err != nil {
-		return "", err
-	}
-	return validated + "/api/v4", nil
-}
-
-func (g *gitlabProvider) ListPRs(ctx context.Context, acct store.GitAccount, token, scope string) ([]PullRequest, error) {
-	return g.ListPRsPage(ctx, acct, token, scope, 1)
-}
-
-func (g *gitlabProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
-	if page < 1 {
-		page = 1
-	}
-	base, err := g.apiBase(acct)
-	if err != nil {
-		return nil, err
-	}
-	param := "scope=created_by_me"
-	if scope == "review" {
-		param = "scope=all&reviewer_username=me"
-	}
-	u := fmt.Sprintf("%s/merge_requests?state=opened&per_page=30&page=%d&%s", base, page, param)
-	body, err := doCachedGET(ctx, g.client, acct.ID, u, map[string]string{
-		"PRIVATE-TOKEN": token,
-		"User-Agent":    "dev0",
-	})
-	if err != nil {
-		return nil, err
-	}
-	var mrs []struct {
-		IID          int    `json:"iid"`
-		ProjectID    int    `json:"project_id"`
-		Title        string `json:"title"`
-		State        string `json:"state"`
-		Draft        bool   `json:"draft"`
-		SourceBranch string `json:"source_branch"`
-		TargetBranch string `json:"target_branch"`
-		WebURL       string `json:"web_url"`
-		UpdatedAt    string `json:"updated_at"`
-		Author       struct {
-			Username string `json:"username"`
-		} `json:"author"`
-		References struct {
-			Full string `json:"full"`
-		} `json:"references"`
-		HeadPipeline *struct {
-			Status string `json:"status"`
-		} `json:"head_pipeline"`
-	}
-	if err := json.Unmarshal(body, &mrs); err != nil {
-		return nil, err
-	}
-	out := make([]PullRequest, 0, len(mrs))
-	for _, mr := range mrs {
-		ci := "unknown"
-		if mr.HeadPipeline != nil {
-			ci = mr.HeadPipeline.Status
-		}
-		repo := fmt.Sprintf("%d", mr.ProjectID)
-		if mr.References.Full != "" {
-			if idx := strings.Index(mr.References.Full, "!"); idx > 0 {
-				repo = mr.References.Full[:idx]
-			}
-		}
-		out = append(out, PullRequest{
-			ID:         fmt.Sprintf("%s!%d", repo, mr.IID),
-			Number:     mr.IID,
-			Title:      mr.Title,
-			Repo:       repo,
-			Author:     mr.Author.Username,
-			State:      mr.State,
-			Draft:      mr.Draft,
-			HeadBranch: mr.SourceBranch,
-			BaseBranch: mr.TargetBranch,
-			CIStatus:   ci,
-			WebURL:     mr.WebURL,
-			UpdatedAt:  mr.UpdatedAt,
-			AccountID:  acct.ID,
-			Provider:   "gitlab",
-			Scope:      scope,
-		})
-	}
-	return out, nil
-}
-
-func (g *gitlabProvider) GetDiff(ctx context.Context, acct store.GitAccount, token, repo string, number int) ([]DiffFile, error) {
-	base, err := g.apiBase(acct)
-	if err != nil {
-		return nil, err
-	}
-	u := fmt.Sprintf("%s/projects/%s/merge_requests/%d/changes", base, url.PathEscape(repo), number)
-	body, err := doCachedGET(ctx, g.client, acct.ID, u, map[string]string{
-		"PRIVATE-TOKEN": token,
-		"User-Agent":    "dev0",
-	})
-	if err != nil {
-		return nil, err
-	}
-	var res struct {
-		Changes []struct {
-			NewPath string `json:"new_path"`
-			Diff    string `json:"diff"`
-		} `json:"changes"`
-	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, err
-	}
-	out := make([]DiffFile, 0, len(res.Changes))
-	for _, c := range res.Changes {
-		out = append(out, DiffFile{Path: c.NewPath, Patch: c.Diff})
-	}
-	return out, nil
 }

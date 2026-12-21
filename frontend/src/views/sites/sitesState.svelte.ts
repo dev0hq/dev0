@@ -145,26 +145,30 @@ export function createSitesState(deps: SitesStateDeps) {
     }
   }
 
-  async function selectSite(site: Site) {
+  async function refreshBranchesFor(site: Site | null) {
+    if (!site?.git.isRepo) {
+      gitBranches = [];
+      targetBranch = '';
+      return;
+    }
     const bSeq = ++branchesSeq;
+    try {
+      const branches = await sitesApi.gitBranches(site.path);
+      if (bSeq !== branchesSeq) return;
+      gitBranches = branches;
+      targetBranch = site.git.branch;
+    } catch (err) {
+      if (bSeq !== branchesSeq) return;
+      gitBranches = [];
+      deps.onLog('git', 'warn', `Failed to load branches for ${site.domain}: ${String(err)}`);
+    }
+  }
+
+  async function selectSite(site: Site) {
     selected = site;
     pickedEditorId = '';
     void loadEnvForSite(site);
-    if (site.git.isRepo) {
-      try {
-        const branches = await sitesApi.gitBranches(site.path);
-        if (bSeq !== branchesSeq) return;
-        gitBranches = branches;
-        targetBranch = site.git.branch;
-      } catch (err) {
-        if (bSeq !== branchesSeq) return;
-        gitBranches = [];
-        deps.onLog('git', 'warn', `Failed to load branches for ${site.domain}: ${String(err)}`);
-      }
-    } else {
-      gitBranches = [];
-      targetBranch = '';
-    }
+    await refreshBranchesFor(site);
   }
 
   function requestSelectSite(site: Site) {
@@ -293,12 +297,37 @@ export function createSitesState(deps: SitesStateDeps) {
   async function runGitAction(label: string, fn: () => Promise<string>): Promise<boolean> {
     try {
       const out = await fn();
+      setStatus(`${label}: ${(out || 'done').trim().slice(0, 140)}`, false);
       deps.onLog('git', 'ok', `${label}: ${(out || 'done').trim().slice(0, 140)}`);
       deps.onRefresh();
+      await refreshBranchesFor(selected);
       return true;
     } catch (err) {
+      setStatus(String(err), true);
       deps.onLog('git', 'err', String(err));
       return false;
+    }
+  }
+
+  async function trustLocalCA() {
+    try {
+      await sitesApi.trustLocalCA();
+      setStatus('Root CA trusted', false);
+      deps.onLog('tls', 'ok', 'Root CA trusted');
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('tls', 'err', String(err));
+    }
+  }
+
+  async function syncHostsElevated() {
+    try {
+      await sitesApi.syncHostsElevated();
+      setStatus('Synced Windows hosts file', false);
+      deps.onLog('hosts', 'ok', 'Synced Windows hosts file');
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('hosts', 'err', String(err));
     }
   }
 
@@ -530,6 +559,8 @@ export function createSitesState(deps: SitesStateDeps) {
     syncAllVhosts,
     saveEnv,
     runGitAction,
+    trustLocalCA,
+    syncHostsElevated,
     copySiteUrl,
     openSelectedSite,
     enableTLS,

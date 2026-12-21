@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import BrandMark from './BrandMark.svelte';
+  import WorkspaceSwitcher from './shell/WorkspaceSwitcher.svelte';
   import { UiDropdownMenu, type UiMenuItem } from './ui';
   import { coreApi } from '../lib/coreApi';
   import type { QuickActionSpec, ShellContext } from '../lib/moduleTypes';
@@ -75,7 +76,7 @@
 
   function handleTitlebarDblClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, select, a, nav, .win-controls, .compact-menu')) {
+    if (target?.closest('button, input, select, a, nav, .win-controls, .compact-menu, .ws-switcher')) {
       return;
     }
     handleToggleMaximize();
@@ -123,6 +124,21 @@
   {/if}
 
   <div class="top-right">
+    {#if ready && !popoutTitle}
+      <WorkspaceSwitcher
+        compact={true}
+        align="end"
+        onSwitched={(res) => {
+          ctx?.pushLog(
+            'workspaces',
+            res.errors?.length ? 'warn' : 'ok',
+            `${res.action === 'down' ? 'Stopped' : 'Switched'} workspace: ${res.path}`,
+          );
+        }}
+        onError={(msg) => ctx?.pushLog('workspaces', 'err', msg)}
+        onOpenWorkspaces={ctx ? () => void ctx!.selectView('workspaces') : undefined}
+      />
+    {/if}
     {#if onPopOut && !popoutTitle}
       <button class="win-btn pop-btn" type="button" title="Pop out active view" aria-label="Pop out" onclick={onPopOut}>
         <Icon name="external" size={13} />

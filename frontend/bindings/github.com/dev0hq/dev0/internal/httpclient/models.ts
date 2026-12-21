@@ -98,6 +98,83 @@ export class AssertionRule {
 }
 
 /**
+ * CapturedExchange records one redacted HTTP request/response pair observed by TrafficProxy
+ * or tapped from another local proxy (e.g. internal/proxy).
+ */
+export class CapturedExchange {
+    "id": string;
+    "method": string;
+    "url": string;
+    "host": string;
+    "statusCode": number;
+    "durationMs": number;
+    "reqHeaders": { [_ in string]?: string };
+    "reqBody": string;
+    "respHeaders": { [_ in string]?: string };
+    "respBody": string;
+    "capturedAt": string;
+    "truncated": boolean;
+
+    /** Creates a new CapturedExchange instance. */
+    constructor($$source: Partial<CapturedExchange> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("statusCode" in $$source)) {
+            this["statusCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("reqHeaders" in $$source)) {
+            this["reqHeaders"] = {};
+        }
+        if (!("reqBody" in $$source)) {
+            this["reqBody"] = "";
+        }
+        if (!("respHeaders" in $$source)) {
+            this["respHeaders"] = {};
+        }
+        if (!("respBody" in $$source)) {
+            this["respBody"] = "";
+        }
+        if (!("capturedAt" in $$source)) {
+            this["capturedAt"] = "";
+        }
+        if (!("truncated" in $$source)) {
+            this["truncated"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CapturedExchange instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CapturedExchange {
+        const $$createField6_0 = $$createType0;
+        const $$createField8_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("reqHeaders" in $$parsedSource) {
+            $$parsedSource["reqHeaders"] = $$createField6_0($$parsedSource["reqHeaders"]);
+        }
+        if ("respHeaders" in $$parsedSource) {
+            $$parsedSource["respHeaders"] = $$createField8_0($$parsedSource["respHeaders"]);
+        }
+        return new CapturedExchange($$parsedSource as Partial<CapturedExchange>);
+    }
+}
+
+/**
  * ExtractorRule extracts a value from an HTTP response into a named variable.
  */
 export class ExtractorRule {
@@ -313,6 +390,42 @@ export class Response {
             $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
         }
         return new Response($$parsedSource as Partial<Response>);
+    }
+}
+
+/**
+ * TrafficProxyStatus describes the live state of TrafficProxy.
+ */
+export class TrafficProxyStatus {
+    "running": boolean;
+    "listenAddr": string;
+    "targetUrl": string;
+    "count": number;
+
+    /** Creates a new TrafficProxyStatus instance. */
+    constructor($$source: Partial<TrafficProxyStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("listenAddr" in $$source)) {
+            this["listenAddr"] = "";
+        }
+        if (!("targetUrl" in $$source)) {
+            this["targetUrl"] = "";
+        }
+        if (!("count" in $$source)) {
+            this["count"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TrafficProxyStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TrafficProxyStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TrafficProxyStatus($$parsedSource as Partial<TrafficProxyStatus>);
     }
 }
 

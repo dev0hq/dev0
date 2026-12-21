@@ -28,6 +28,7 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
   let editorOpen = $state(false);
   let editingExisting = $state(false);
   let savingHost = $state(false);
+  let saveError = $state('');
   let hostForm = $state<SSHHost>(emptyHost());
   let hostSecret = $state('');
 
@@ -62,6 +63,8 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
       }
       if (hosts.length > 0 && !hosts.some((h) => h.id === deps.getSelectedId())) {
         deps.onSelectHost(hosts[0].id);
+      } else if (hosts.length === 0 && deps.getSelectedId()) {
+        deps.onSelectHost('');
       }
     } catch (err) {
       loadError = String(err);
@@ -84,6 +87,7 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
 
   function openNewHostModal() {
     editingExisting = false;
+    saveError = '';
     hostForm = emptyHost();
     hostSecret = '';
     editorOpen = true;
@@ -91,6 +95,7 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
 
   function openEditHostModal(h: SSHHost) {
     editingExisting = true;
+    saveError = '';
     hostForm = { ...h };
     hostSecret = '';
     editorOpen = true;
@@ -98,6 +103,7 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
 
   function duplicateHost(h: SSHHost) {
     editingExisting = false;
+    saveError = '';
     hostForm = { ...h, id: '', label: `${h.label} Copy`, secretRef: '' };
     hostSecret = '';
     editorOpen = true;
@@ -106,6 +112,7 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
   async function saveHost() {
     if (savingHost || !hostForm.label.trim() || !hostForm.host.trim()) return;
     savingHost = true;
+    saveError = '';
     try {
       const saved = await sshApi.saveSSHHost(hostForm, hostSecret);
       invalidateCache('ssh:hosts');
@@ -116,7 +123,8 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
       deps.onLog('ssh', 'ok', `${editingExisting ? 'Updated' : 'Saved'} host ${saved.label}`);
       await refresh(false, 'hosts');
     } catch (err) {
-      deps.onLog('ssh', 'err', String(err));
+      saveError = String(err);
+      deps.onLog('ssh', 'err', saveError);
     } finally {
       savingHost = false;
     }
@@ -242,6 +250,9 @@ export function createSshResourcesState(deps: SshResourcesDeps) {
     },
     get savingHost() {
       return savingHost;
+    },
+    get saveError() {
+      return saveError;
     },
     get hostForm() {
       return hostForm;
