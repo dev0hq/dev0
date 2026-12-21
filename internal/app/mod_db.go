@@ -67,6 +67,7 @@ func (m *DBModule) Migrations() []store.Migration {
 				created_at TEXT NOT NULL
 			);`,
 		},
+		savedQueriesMigration(),
 	}
 }
 

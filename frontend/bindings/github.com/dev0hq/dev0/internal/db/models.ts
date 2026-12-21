@@ -385,6 +385,41 @@ export class ImportResult {
 }
 
 /**
+ * IndexInfo describes an index attached to a database table.
+ */
+export class IndexInfo {
+    "name": string;
+    "columns"?: string[];
+    "unique": boolean;
+    "primary"?: boolean;
+    "ddl"?: string;
+
+    /** Creates a new IndexInfo instance. */
+    constructor($$source: Partial<IndexInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("unique" in $$source)) {
+            this["unique"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IndexInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): IndexInfo {
+        const $$createField1_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
+        }
+        return new IndexInfo($$parsedSource as Partial<IndexInfo>);
+    }
+}
+
+/**
  * PlanNode represents one normalized step in a database query execution plan.
  */
 export class PlanNode {
@@ -681,6 +716,46 @@ export class SchemaDiff {
 }
 
 /**
+ * TableDDL holds native or reconstructed CREATE TABLE DDL and index metadata.
+ */
+export class TableDDL {
+    "engine": string;
+    "table": string;
+    "createSql": string;
+    "indexes": IndexInfo[];
+
+    /** Creates a new TableDDL instance. */
+    constructor($$source: Partial<TableDDL> = {}) {
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("createSql" in $$source)) {
+            this["createSql"] = "";
+        }
+        if (!("indexes" in $$source)) {
+            this["indexes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TableDDL instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TableDDL {
+        const $$createField3_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("indexes" in $$parsedSource) {
+            $$parsedSource["indexes"] = $$createField3_0($$parsedSource["indexes"]);
+        }
+        return new TableDDL($$parsedSource as Partial<TableDDL>);
+    }
+}
+
+/**
  * TableDetails holds DDL, indexes, triggers, and approximate/exact row count for one table.
  */
 export class TableDetails {
@@ -745,3 +820,5 @@ const $$createType12 = PlanNode.createFrom;
 const $$createType13 = $Create.Array($$createType12);
 const $$createType14 = QueryResultSet.createFrom;
 const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = IndexInfo.createFrom;
+const $$createType17 = $Create.Array($$createType16);

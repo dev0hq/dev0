@@ -74,6 +74,74 @@ export class KeyInfo {
 }
 
 /**
+ * KeyMemoryEntry holds the sampled memory footprint of a single Redis key.
+ */
+export class KeyMemoryEntry {
+    "key": string;
+    "type": string;
+    "bytes": number;
+
+    /** Creates a new KeyMemoryEntry instance. */
+    constructor($$source: Partial<KeyMemoryEntry> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("bytes" in $$source)) {
+            this["bytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new KeyMemoryEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): KeyMemoryEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new KeyMemoryEntry($$parsedSource as Partial<KeyMemoryEntry>);
+    }
+}
+
+/**
+ * MemoryStats summarizes bounded SCAN + MEMORY USAGE sampling.
+ */
+export class MemoryStats {
+    "sampledKeys": number;
+    "totalBytes": number;
+    "topKeys": KeyMemoryEntry[];
+
+    /** Creates a new MemoryStats instance. */
+    constructor($$source: Partial<MemoryStats> = {}) {
+        if (!("sampledKeys" in $$source)) {
+            this["sampledKeys"] = 0;
+        }
+        if (!("totalBytes" in $$source)) {
+            this["totalBytes"] = 0;
+        }
+        if (!("topKeys" in $$source)) {
+            this["topKeys"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MemoryStats instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MemoryStats {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("topKeys" in $$parsedSource) {
+            $$parsedSource["topKeys"] = $$createField2_0($$parsedSource["topKeys"]);
+        }
+        return new MemoryStats($$parsedSource as Partial<MemoryStats>);
+    }
+}
+
+/**
  * ScanResult holds one page of SCAN results (never uses blocking KEYS *).
  */
 export class ScanResult {
@@ -96,7 +164,7 @@ export class ScanResult {
      * Creates a new ScanResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ScanResult {
-        const $$createField0_0 = $$createType1;
+        const $$createField0_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("keys" in $$parsedSource) {
             $$parsedSource["keys"] = $$createField0_0($$parsedSource["keys"]);
@@ -136,12 +204,52 @@ export class SlowLogEntry {
      * Creates a new SlowLogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): SlowLogEntry {
-        const $$createField3_0 = $$createType2;
+        const $$createField3_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("args" in $$parsedSource) {
             $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
         }
         return new SlowLogEntry($$parsedSource as Partial<SlowLogEntry>);
+    }
+}
+
+/**
+ * SlowlogEntry represents one entry returned by Redis SLOWLOG GET.
+ */
+export class SlowlogEntry {
+    "id": number;
+    "timestamp": string;
+    "durationUs": number;
+    "args": string[];
+
+    /** Creates a new SlowlogEntry instance. */
+    constructor($$source: Partial<SlowlogEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = 0;
+        }
+        if (!("timestamp" in $$source)) {
+            this["timestamp"] = "";
+        }
+        if (!("durationUs" in $$source)) {
+            this["durationUs"] = 0;
+        }
+        if (!("args" in $$source)) {
+            this["args"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SlowlogEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SlowlogEntry {
+        const $$createField3_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("args" in $$parsedSource) {
+            $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
+        }
+        return new SlowlogEntry($$parsedSource as Partial<SlowlogEntry>);
     }
 }
 
@@ -168,7 +276,7 @@ export class StreamEntry {
      * Creates a new StreamEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamEntry {
-        const $$createField1_0 = $$createType3;
+        const $$createField1_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
             $$parsedSource["values"] = $$createField1_0($$parsedSource["values"]);
@@ -204,7 +312,7 @@ export class StreamRangeResult {
      * Creates a new StreamRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamRangeResult {
-        const $$createField2_0 = $$createType5;
+        const $$createField2_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
@@ -214,9 +322,11 @@ export class StreamRangeResult {
 }
 
 // Private type creation functions
-const $$createType0 = KeyInfo.createFrom;
+const $$createType0 = KeyMemoryEntry.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $Create.Array($Create.Any);
-const $$createType3 = $Create.Map($Create.Any, $Create.Any);
-const $$createType4 = StreamEntry.createFrom;
-const $$createType5 = $Create.Array($$createType4);
+const $$createType2 = KeyInfo.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = $Create.Map($Create.Any, $Create.Any);
+const $$createType6 = StreamEntry.createFrom;
+const $$createType7 = $Create.Array($$createType6);

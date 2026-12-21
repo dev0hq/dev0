@@ -12,11 +12,13 @@ export {
     ImportDataResult,
     ImportPreview,
     ImportResult,
+    IndexInfo,
     PlanNode,
     QueryPlan,
     QueryResult,
     QueryResultSet,
     RowEdit,
     SchemaDiff,
+    TableDDL,
     TableDetails
 } from "./models.js";

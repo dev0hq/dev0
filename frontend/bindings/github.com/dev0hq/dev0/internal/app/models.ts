@@ -19,6 +19,9 @@ import * as httpclient$0 from "../httpclient/models.js";
 import * as logs$0 from "../logs/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as plugins$0 from "../plugins/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as services$0 from "../services/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -469,6 +472,105 @@ export class ModuleManifest {
 }
 
 /**
+ * PluginApproval records a user-approved Tier B plugin digest and capability snapshot.
+ */
+export class PluginApproval {
+    "id": string;
+    "sha256": string;
+    "capabilities": string[];
+    "approvedAt": string;
+
+    /** Creates a new PluginApproval instance. */
+    constructor($$source: Partial<PluginApproval> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
+        }
+        if (!("capabilities" in $$source)) {
+            this["capabilities"] = [];
+        }
+        if (!("approvedAt" in $$source)) {
+            this["approvedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginApproval instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginApproval {
+        const $$createField2_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("capabilities" in $$parsedSource) {
+            $$parsedSource["capabilities"] = $$createField2_0($$parsedSource["capabilities"]);
+        }
+        return new PluginApproval($$parsedSource as Partial<PluginApproval>);
+    }
+}
+
+/**
+ * PluginInfo combines discovered plugin metadata, approval status, digest verification, and runtime state.
+ */
+export class PluginInfo {
+    "manifest": plugins$0.PluginManifest;
+    "dir": string;
+    "approved": boolean;
+    "approvedSha256"?: string;
+    "approvedCapabilities"?: string[];
+    "approvedAt"?: string;
+    "digestOk": boolean;
+    "verifyError"?: string;
+    "running": boolean;
+    "state": plugins$0.PluginState;
+    "pid"?: number;
+    "lastStderr"?: string;
+    "lastError"?: string;
+
+    /** Creates a new PluginInfo instance. */
+    constructor($$source: Partial<PluginInfo> = {}) {
+        if (!("manifest" in $$source)) {
+            this["manifest"] = (new plugins$0.PluginManifest());
+        }
+        if (!("dir" in $$source)) {
+            this["dir"] = "";
+        }
+        if (!("approved" in $$source)) {
+            this["approved"] = false;
+        }
+        if (!("digestOk" in $$source)) {
+            this["digestOk"] = false;
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("state" in $$source)) {
+            this["state"] = plugins$0.PluginState.$zero;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginInfo {
+        const $$createField0_0 = $$createType20;
+        const $$createField4_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("manifest" in $$parsedSource) {
+            $$parsedSource["manifest"] = $$createField0_0($$parsedSource["manifest"]);
+        }
+        if ("approvedCapabilities" in $$parsedSource) {
+            $$parsedSource["approvedCapabilities"] = $$createField4_0($$parsedSource["approvedCapabilities"]);
+        }
+        return new PluginInfo($$parsedSource as Partial<PluginInfo>);
+    }
+}
+
+/**
  * PullRequestBatch returns PR/MR results alongside per-account fetch errors.
  */
 export class PullRequestBatch {
@@ -492,7 +594,7 @@ export class PullRequestBatch {
      * Creates a new PullRequestBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestBatch {
-        const $$createField0_0 = $$createType21;
+        const $$createField0_0 = $$createType22;
         const $$createField1_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
@@ -542,6 +644,50 @@ export class QueryBookmark {
     static createFrom($$source: any = {}): QueryBookmark {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new QueryBookmark($$parsedSource as Partial<QueryBookmark>);
+    }
+}
+
+/**
+ * SavedQuery stores a named SQL snippet organized by optional folder and connection scope.
+ */
+export class SavedQuery {
+    "id": string;
+    "folder": string;
+    "title": string;
+    "connId": string;
+    "sqlText": string;
+    "updatedAt": string;
+
+    /** Creates a new SavedQuery instance. */
+    constructor($$source: Partial<SavedQuery> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("folder" in $$source)) {
+            this["folder"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("connId" in $$source)) {
+            this["connId"] = "";
+        }
+        if (!("sqlText" in $$source)) {
+            this["sqlText"] = "";
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SavedQuery instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SavedQuery {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SavedQuery($$parsedSource as Partial<SavedQuery>);
     }
 }
 
@@ -706,7 +852,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType23;
+        const $$createField2_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -736,7 +882,8 @@ const $$createType16 = httpclient$0.Request.createFrom;
 const $$createType17 = $Create.Array($Create.Any);
 const $$createType18 = httpclient$0.AssertionResult.createFrom;
 const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = githost$0.PullRequest.createFrom;
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = httpclient$0.WebhookEvent.createFrom;
-const $$createType23 = $Create.Array($$createType22);
+const $$createType20 = plugins$0.PluginManifest.createFrom;
+const $$createType21 = githost$0.PullRequest.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = httpclient$0.WebhookEvent.createFrom;
+const $$createType24 = $Create.Array($$createType23);

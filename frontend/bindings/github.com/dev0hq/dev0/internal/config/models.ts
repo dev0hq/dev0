@@ -515,6 +515,184 @@ export class WatcherSpec {
     }
 }
 
+/**
+ * WorkspaceDatabaseV2 declares a workspace database configuration.
+ */
+export class WorkspaceDatabaseV2 {
+    "engine"?: string;
+    "name"?: string;
+    "seedCommand"?: string;
+
+    /** Creates a new WorkspaceDatabaseV2 instance. */
+    constructor($$source: Partial<WorkspaceDatabaseV2> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceDatabaseV2 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceDatabaseV2 {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceDatabaseV2($$parsedSource as Partial<WorkspaceDatabaseV2>);
+    }
+}
+
+/**
+ * WorkspaceManifestV2 is the declarative .dev0.json v2 workspace schema.
+ */
+export class WorkspaceManifestV2 {
+    "schemaVersion": number;
+    "name"?: string;
+    "domain"?: string;
+    "runtime"?: string;
+    "editor"?: string;
+    "proxyPort"?: number;
+    "docRoot"?: string;
+    "runtimes"?: WorkspaceRuntimesV2;
+    "services"?: string[];
+    "watchers"?: WatcherSpec[];
+    "tasks"?: WorkspaceTaskV2[];
+    "database"?: WorkspaceDatabaseV2 | null;
+    "env"?: { [_ in string]?: string };
+    "routes"?: WorkspaceRouteV2[];
+    "hooks"?: { [_ in string]?: string };
+    "logFiles"?: string[];
+
+    /** Creates a new WorkspaceManifestV2 instance. */
+    constructor($$source: Partial<WorkspaceManifestV2> = {}) {
+        if (!("schemaVersion" in $$source)) {
+            this["schemaVersion"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceManifestV2 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceManifestV2 {
+        const $$createField7_0 = $$createType10;
+        const $$createField8_0 = $$createType0;
+        const $$createField9_0 = $$createType8;
+        const $$createField10_0 = $$createType12;
+        const $$createField11_0 = $$createType14;
+        const $$createField12_0 = $$createType5;
+        const $$createField13_0 = $$createType16;
+        const $$createField14_0 = $$createType5;
+        const $$createField15_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("runtimes" in $$parsedSource) {
+            $$parsedSource["runtimes"] = $$createField7_0($$parsedSource["runtimes"]);
+        }
+        if ("services" in $$parsedSource) {
+            $$parsedSource["services"] = $$createField8_0($$parsedSource["services"]);
+        }
+        if ("watchers" in $$parsedSource) {
+            $$parsedSource["watchers"] = $$createField9_0($$parsedSource["watchers"]);
+        }
+        if ("tasks" in $$parsedSource) {
+            $$parsedSource["tasks"] = $$createField10_0($$parsedSource["tasks"]);
+        }
+        if ("database" in $$parsedSource) {
+            $$parsedSource["database"] = $$createField11_0($$parsedSource["database"]);
+        }
+        if ("env" in $$parsedSource) {
+            $$parsedSource["env"] = $$createField12_0($$parsedSource["env"]);
+        }
+        if ("routes" in $$parsedSource) {
+            $$parsedSource["routes"] = $$createField13_0($$parsedSource["routes"]);
+        }
+        if ("hooks" in $$parsedSource) {
+            $$parsedSource["hooks"] = $$createField14_0($$parsedSource["hooks"]);
+        }
+        if ("logFiles" in $$parsedSource) {
+            $$parsedSource["logFiles"] = $$createField15_0($$parsedSource["logFiles"]);
+        }
+        return new WorkspaceManifestV2($$parsedSource as Partial<WorkspaceManifestV2>);
+    }
+}
+
+/**
+ * WorkspaceRouteV2 defines a local reverse-proxy route rule inside .dev0.json v2.
+ */
+export class WorkspaceRouteV2 {
+    "path": string;
+    "target"?: string;
+    "proxyPass"?: string;
+    "description"?: string;
+
+    /** Creates a new WorkspaceRouteV2 instance. */
+    constructor($$source: Partial<WorkspaceRouteV2> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceRouteV2 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceRouteV2 {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceRouteV2($$parsedSource as Partial<WorkspaceRouteV2>);
+    }
+}
+
+/**
+ * WorkspaceRuntimesV2 declares desired local runtime versions for a workspace.
+ */
+export class WorkspaceRuntimesV2 {
+    "php"?: string;
+    "node"?: string;
+    "composer"?: string;
+
+    /** Creates a new WorkspaceRuntimesV2 instance. */
+    constructor($$source: Partial<WorkspaceRuntimesV2> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceRuntimesV2 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceRuntimesV2 {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceRuntimesV2($$parsedSource as Partial<WorkspaceRuntimesV2>);
+    }
+}
+
+/**
+ * WorkspaceTaskV2 defines a named project task command inside .dev0.json v2.
+ */
+export class WorkspaceTaskV2 {
+    "name": string;
+    "command": string;
+    "workDir"?: string;
+    "description"?: string;
+
+    /** Creates a new WorkspaceTaskV2 instance. */
+    constructor($$source: Partial<WorkspaceTaskV2> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceTaskV2 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceTaskV2 {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceTaskV2($$parsedSource as Partial<WorkspaceTaskV2>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = EditorConfig.createFrom;
@@ -526,3 +704,10 @@ const $$createType6 = $Create.Map($Create.Any, $Create.Any);
 const $$createType7 = WatcherSpec.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = $Create.Array($Create.Any);
+const $$createType10 = WorkspaceRuntimesV2.createFrom;
+const $$createType11 = WorkspaceTaskV2.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = WorkspaceDatabaseV2.createFrom;
+const $$createType14 = $Create.Nullable($$createType13);
+const $$createType15 = WorkspaceRouteV2.createFrom;
+const $$createType16 = $Create.Array($$createType15);
