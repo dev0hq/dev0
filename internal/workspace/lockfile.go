@@ -1,0 +1,280 @@
+package workspace
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/fsutil"
+)
+
+const (
+	// LockfileName is the deterministic lockfile written alongside .dev0.json.
+	LockfileName = ".dev0.lock"
+	// LockfileVersion is the current .dev0.lock format version.
+	LockfileVersion = 1
+	maxLockBytes    = 512 << 10 // 512 KiB
+)
+
+// ResolvedRuntime captures the resolved version and optional SHA-256 digest of a runtime binary.
+type ResolvedRuntime struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// Lockfile records the approved manifest digest and resolved runtime versions for a workspace.
+type Lockfile struct {
+	Version        int                        `json:"version"`
+	ManifestSHA256 string                     `json:"manifestSha256"`
+	GeneratedAt    string                     `json:"generatedAt"`
+	Runtimes       map[string]ResolvedRuntime `json:"runtimes"`
+}
+
+// DriftItem describes a single mismatch between .dev0.lock and the current workspace state.
+type DriftItem struct {
+	Field    string `json:"field"`
+	Expected string `json:"expected"`
+	Actual   string `json:"actual"`
+	Reason   string `json:"reason"`
+}
+
+// LockDriftReport summarizes lockfile presence and any detected drift items.
+type LockDriftReport struct {
+	InSync     bool        `json:"inSync"`
+	LockExists bool        `json:"lockExists"`
+	Items      []DriftItem `json:"items,omitempty"`
+}
+
+// ReadLockfile reads <projectDir>/.dev0.lock. Missing files return (nil, nil).
+func ReadLockfile(projectDir string) (*Lockfile, error) {
+	path := filepath.Join(projectDir, LockfileName)
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("stat lockfile: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("refusing to read symlinked .dev0.lock")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New(".dev0.lock must be a regular file")
+	}
+	data, err := fsutil.ReadFileCapped(path, maxLockBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read lockfile: %w", err)
+	}
+	var lf Lockfile
+	if err := json.Unmarshal(data, &lf); err != nil {
+		return nil, fmt.Errorf("parse lockfile: %w", err)
+	}
+	if lf.Version != LockfileVersion {
+		return nil, fmt.Errorf("unsupported lockfile version %d (expected %d)", lf.Version, LockfileVersion)
+	}
+	if strings.TrimSpace(lf.ManifestSHA256) == "" {
+		return nil, errors.New("lockfile missing manifestSha256")
+	}
+	if lf.Runtimes == nil {
+		lf.Runtimes = map[string]ResolvedRuntime{}
+	}
+	return &lf, nil
+}
+
+// WriteLockfile atomically writes <projectDir>/.dev0.lock via fsutil.WriteAtomicTemp.
+func WriteLockfile(projectDir string, lf Lockfile) error {
+	path := filepath.Join(projectDir, LockfileName)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("refusing to overwrite symlinked .dev0.lock")
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New(".dev0.lock target must be a regular file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat lockfile target: %w", err)
+	}
+	if lf.Version == 0 {
+		lf.Version = LockfileVersion
+	}
+	if lf.Version != LockfileVersion {
+		return fmt.Errorf("unsupported lockfile version %d (expected %d)", lf.Version, LockfileVersion)
+	}
+	if strings.TrimSpace(lf.ManifestSHA256) == "" {
+		return errors.New("lockfile missing manifestSha256")
+	}
+	if strings.TrimSpace(lf.GeneratedAt) == "" {
+		lf.GeneratedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if lf.Runtimes == nil {
+		lf.Runtimes = map[string]ResolvedRuntime{}
+	}
+	data, err := json.MarshalIndent(lf, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal lockfile: %w", err)
+	}
+	data = append(data, '\n')
+	if err := fsutil.WriteAtomicTemp(projectDir, ".dev0.lock-*.tmp", path, data, 0o644); err != nil {
+		return fmt.Errorf("write lockfile: %w", err)
+	}
+	return nil
+}
+
+// BuildLockfile constructs a Lockfile from the current .dev0.json hash and resolved runtimes.
+func BuildLockfile(projectDir string, runtimes map[string]ResolvedRuntime) (Lockfile, error) {
+	if _, _, err := config.LoadWorkspaceManifest(projectDir); err != nil {
+		return Lockfile{}, err
+	}
+	sha, err := config.ManifestSHA256(projectDir)
+	if err != nil {
+		return Lockfile{}, err
+	}
+	copied := make(map[string]ResolvedRuntime, len(runtimes))
+	for k, v := range runtimes {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key == "" {
+			continue
+		}
+		copied[key] = ResolvedRuntime{
+			Version: strings.TrimSpace(v.Version),
+			SHA256:  strings.ToLower(strings.TrimSpace(v.SHA256)),
+			Path:    strings.TrimSpace(v.Path),
+		}
+	}
+	return Lockfile{
+		Version:        LockfileVersion,
+		ManifestSHA256: strings.ToLower(strings.TrimSpace(sha)),
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		Runtimes:       copied,
+	}, nil
+}
+
+// CheckLockDrift compares a lockfile against the current manifest SHA-256 and resolved runtimes.
+func CheckLockDrift(lf *Lockfile, currentManifestSHA string, currentRuntimes map[string]ResolvedRuntime) LockDriftReport {
+	if lf == nil {
+		return LockDriftReport{
+			InSync:     false,
+			LockExists: false,
+			Items: []DriftItem{
+				{
+					Field:    "lockfile",
+					Expected: "present",
+					Actual:   "missing",
+					Reason:   "no .dev0.lock found",
+				},
+			},
+		}
+	}
+
+	var items []DriftItem
+	wantSHA := strings.ToLower(strings.TrimSpace(lf.ManifestSHA256))
+	gotSHA := strings.ToLower(strings.TrimSpace(currentManifestSHA))
+	if wantSHA != gotSHA {
+		items = append(items, DriftItem{
+			Field:    "manifestSha256",
+			Expected: wantSHA,
+			Actual:   gotSHA,
+			Reason:   "manifest hash changed since lockfile was generated",
+		})
+	}
+
+	keysSet := make(map[string]struct{}, len(lf.Runtimes)+len(currentRuntimes))
+	normCur := make(map[string]ResolvedRuntime, len(currentRuntimes))
+	for k := range lf.Runtimes {
+		keysSet[strings.ToLower(strings.TrimSpace(k))] = struct{}{}
+	}
+	for k, v := range currentRuntimes {
+		nk := strings.ToLower(strings.TrimSpace(k))
+		if nk == "" {
+			continue
+		}
+		keysSet[nk] = struct{}{}
+		normCur[nk] = v
+	}
+
+	keys := make([]string, 0, len(keysSet))
+	for k := range keysSet {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, k := range keys {
+		want, inLock := lf.Runtimes[k]
+		got, inCur := normCur[k]
+		switch {
+		case inLock && !inCur:
+			items = append(items, DriftItem{
+				Field:    "runtime." + k,
+				Expected: want.Version,
+				Actual:   "",
+				Reason:   "locked runtime is not currently resolved",
+			})
+		case !inLock && inCur:
+			items = append(items, DriftItem{
+				Field:    "runtime." + k,
+				Expected: "",
+				Actual:   got.Version,
+				Reason:   "runtime is not recorded in lockfile",
+			})
+		default:
+			if strings.TrimSpace(want.Version) != strings.TrimSpace(got.Version) {
+				items = append(items, DriftItem{
+					Field:    "runtime." + k + ".version",
+					Expected: want.Version,
+					Actual:   got.Version,
+					Reason:   "runtime version differs from lockfile",
+				})
+			}
+			wantHash := strings.ToLower(strings.TrimSpace(want.SHA256))
+			gotHash := strings.ToLower(strings.TrimSpace(got.SHA256))
+			if wantHash != "" && wantHash != gotHash {
+				items = append(items, DriftItem{
+					Field:    "runtime." + k + ".sha256",
+					Expected: wantHash,
+					Actual:   gotHash,
+					Reason:   "runtime binary sha256 differs from lockfile",
+				})
+			}
+		}
+	}
+
+	return LockDriftReport{
+		InSync:     len(items) == 0,
+		LockExists: true,
+		Items:      items,
+	}
+}
+
+// HashFileSHA256 computes the lowercase hex SHA-256 digest of a regular non-symlink file.
+func HashFileSHA256(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat file to hash: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("refusing to hash symlinked file")
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("cannot hash non-regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open file to hash: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("read file to hash: %w", err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
