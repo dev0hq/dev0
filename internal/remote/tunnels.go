@@ -1,0 +1,182 @@
+package remote
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"strings"
+)
+
+const (
+	DefaultLoopbackBind = "127.0.0.1"
+	maxTunnelNameLen    = 64
+)
+
+// TunnelSpec declares one local-to-remote SSH port forward bound strictly to loopback.
+type TunnelSpec struct {
+	Name       string `json:"name,omitempty"`
+	BindAddr   string `json:"bindAddr,omitempty"`
+	LocalPort  int    `json:"localPort"`
+	RemoteHost string `json:"remoteHost,omitempty"`
+	RemotePort int    `json:"remotePort"`
+}
+
+// TunnelValidationResult summarizes validation errors, port conflicts, and prod guards.
+type TunnelValidationResult struct {
+	Valid               bool         `json:"valid"`
+	Errors              []string     `json:"errors"`
+	Warnings            []string     `json:"warnings"`
+	Conflicts           []string     `json:"conflicts"`
+	RequiresProdConfirm bool         `json:"requiresProdConfirm"`
+	Normalized          []TunnelSpec `json:"normalized"`
+}
+
+// IsProdEnv reports whether env designates a production environment.
+func IsProdEnv(env string) bool {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case "prod", "production":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsLoopbackBind reports whether addr resolves syntactically to a loopback-only bind address.
+// Wildcard binds (0.0.0.0, ::), LAN IPs, and non-localhost hostnames are rejected.
+func IsLoopbackBind(addr string) bool {
+	a := strings.TrimSpace(addr)
+	if a == "" || HasControlChars(a) {
+		return false
+	}
+	if strings.EqualFold(a, "localhost") {
+		return true
+	}
+	bare := strings.TrimPrefix(strings.TrimSuffix(a, "]"), "[")
+	ip := net.ParseIP(bare)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback()
+}
+
+func canonicalLoopbackKey(addr string, port int) string {
+	norm := strings.ToLower(strings.TrimSpace(addr))
+	if norm == "localhost" {
+		norm = DefaultLoopbackBind
+	}
+	norm = strings.TrimPrefix(strings.TrimSuffix(norm, "]"), "[")
+	if ip := net.ParseIP(norm); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			norm = v4.String()
+		} else {
+			norm = ip.String()
+		}
+	}
+	return net.JoinHostPort(norm, fmt.Sprintf("%d", port))
+}
+
+// NormalizeTunnelSpec applies safe loopback defaults and rejects unsafe tunnel fields.
+func NormalizeTunnelSpec(t TunnelSpec) (TunnelSpec, error) {
+	if HasControlChars(t.Name) || HasControlChars(t.BindAddr) || HasControlChars(t.RemoteHost) {
+		return TunnelSpec{}, errors.New("tunnel spec contains control characters")
+	}
+	t.Name = strings.TrimSpace(t.Name)
+	if len(t.Name) > maxTunnelNameLen {
+		return TunnelSpec{}, fmt.Errorf("tunnel name exceeds %d characters", maxTunnelNameLen)
+	}
+	bind := strings.TrimSpace(t.BindAddr)
+	if bind == "" {
+		bind = DefaultLoopbackBind
+	}
+	if !IsLoopbackBind(bind) {
+		return TunnelSpec{}, fmt.Errorf("tunnel bind address %q must be loopback-only (127.0.0.1, ::1, or localhost)", bind)
+	}
+	bareBind := strings.TrimPrefix(strings.TrimSuffix(bind, "]"), "[")
+	if ip := net.ParseIP(bareBind); ip != nil {
+		t.BindAddr = ip.String()
+	} else {
+		t.BindAddr = strings.ToLower(bind)
+	}
+
+	if err := ValidatePort(t.LocalPort); err != nil {
+		return TunnelSpec{}, fmt.Errorf("local %w", err)
+	}
+	if err := ValidatePort(t.RemotePort); err != nil {
+		return TunnelSpec{}, fmt.Errorf("remote %w", err)
+	}
+
+	remoteHost := strings.TrimSpace(t.RemoteHost)
+	if remoteHost == "" {
+		remoteHost = DefaultLoopbackBind
+	}
+	validHost, err := ValidateHost(remoteHost)
+	if err != nil {
+		return TunnelSpec{}, fmt.Errorf("tunnel remote host: %w", err)
+	}
+	t.RemoteHost = validHost
+	return t, nil
+}
+
+// ValidateTunnelSpec verifies a single tunnel spec satisfies loopback and port invariants.
+func ValidateTunnelSpec(t TunnelSpec) error {
+	_, err := NormalizeTunnelSpec(t)
+	return err
+}
+
+// ValidateTunnels checks a declarative tunnel matrix for loopback-only binds, valid ports,
+// local port conflicts, and fail-closed production confirmation.
+func ValidateTunnels(tunnels []TunnelSpec, env string, confirmProd bool) TunnelValidationResult {
+	res := TunnelValidationResult{
+		Valid:      true,
+		Errors:     make([]string, 0),
+		Warnings:   make([]string, 0),
+		Conflicts:  make([]string, 0),
+		Normalized: make([]TunnelSpec, 0, len(tunnels)),
+	}
+
+	usedLocal := make(map[string]int, len(tunnels))
+	for i, raw := range tunnels {
+		norm, err := NormalizeTunnelSpec(raw)
+		if err != nil {
+			res.Valid = false
+			res.Errors = append(res.Errors, fmt.Sprintf("tunnel[%d]: %v", i, err))
+			continue
+		}
+		key := canonicalLoopbackKey(norm.BindAddr, norm.LocalPort)
+		if prev, exists := usedLocal[key]; exists {
+			conflict := fmt.Sprintf("local endpoint %s conflicts between tunnel[%d] and tunnel[%d]", key, prev, i)
+			res.Conflicts = append(res.Conflicts, conflict)
+			res.Errors = append(res.Errors, conflict)
+			res.Valid = false
+		} else {
+			usedLocal[key] = i
+		}
+		res.Normalized = append(res.Normalized, norm)
+	}
+
+	if IsProdEnv(env) && !confirmProd {
+		res.RequiresProdConfirm = true
+		res.Valid = false
+		res.Errors = append(res.Errors, fmt.Sprintf("production environment %q requires explicit confirmProd=true for tunnel validation/activation", env))
+	}
+	return res
+}
+
+// CanonicalTunnelsString returns a deterministic sorted string for SHA-256 trust pinning.
+func CanonicalTunnelsString(tunnels []TunnelSpec) string {
+	if len(tunnels) == 0 {
+		return ""
+	}
+	entries := make([]string, 0, len(tunnels))
+	for _, raw := range tunnels {
+		norm, err := NormalizeTunnelSpec(raw)
+		if err != nil {
+			entries = append(entries, fmt.Sprintf("%s:%d->%s:%d", raw.BindAddr, raw.LocalPort, raw.RemoteHost, raw.RemotePort))
+			continue
+		}
+		entries = append(entries, fmt.Sprintf("%s:%d->%s:%d", norm.BindAddr, norm.LocalPort, norm.RemoteHost, norm.RemotePort))
+	}
+	sort.Strings(entries)
+	return strings.Join(entries, ",")
+}
