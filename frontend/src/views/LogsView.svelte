@@ -219,6 +219,14 @@
   });
 
   $effect(() => {
+    // Keep grouped error counts in sync with active filters and incoming live events.
+    if (groupedMode && mode === 'buffer') {
+      void liveLogs.length;
+      void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
+    }
+  });
+
+  $effect(() => {
     // Re-sync auto-tail timer whenever mode, autoTail, or selectedFile changes.
     void mode;
     void fs.autoTail;
@@ -386,11 +394,41 @@
       Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''}. Using plain substring match.
     </div>
   {/if}
+  {#if fs.watchedFile}
+    <div class="inline-banner info row-gap-sm" role="status">
+      <span class="flex-1">Streaming {fileBasename(fs.watchedFile)} into Events</span>
+      <button class="btn btn-sm" type="button" onclick={() => void fs.toggleBackendWatch()}>Stop stream</button>
+    </div>
+  {/if}
+  {#if fs.presetErr}
+    <div class="inline-banner err row-gap-sm" role="alert">
+      <span class="flex-1">Presets error: {fs.presetErr}</span>
+      <button class="btn btn-sm" type="button" onclick={() => void fs.refreshPresets()}>Retry</button>
+    </div>
+  {/if}
+  {#if mode === 'buffer' && groupedMode && fs.groupErr}
+    <div class="inline-banner err row-gap-sm" role="alert">
+      <span class="flex-1">Failed to group logs: {fs.groupErr}</span>
+      <button
+        class="btn btn-sm"
+        type="button"
+        onclick={() => void fs.refreshGroups(source, level, minLevelMode, debouncedSearch)}
+      >
+        Retry
+      </button>
+    </div>
+  {/if}
   {#if mode === 'file' && fs.listErr}
-    <div class="inline-banner err" role="alert">Failed to list log files: {fs.listErr}</div>
+    <div class="inline-banner err row-gap-sm" role="alert">
+      <span class="flex-1">Failed to list log files: {fs.listErr}</span>
+      <button class="btn btn-sm" type="button" onclick={() => void fs.refreshFiles(true)}>Retry</button>
+    </div>
   {/if}
   {#if mode === 'file' && fs.tailErr}
-    <div class="inline-banner err" role="alert">{fs.tailErr}</div>
+    <div class="inline-banner err row-gap-sm" role="alert">
+      <span class="flex-1">{fs.tailErr}</span>
+      <button class="btn btn-sm" type="button" onclick={() => void fs.loadFile(false)}>Retry</button>
+    </div>
   {/if}
 
   <LogsList

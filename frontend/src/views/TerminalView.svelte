@@ -96,8 +96,11 @@
       .then((list) => {
         if (ts.currentWorkDir === dir) siteTasks = list;
       })
-      .catch(() => {
-        if (ts.currentWorkDir === dir) siteTasks = [];
+      .catch((err) => {
+        if (ts.currentWorkDir === dir) {
+          siteTasks = [];
+          onLog('terminal', 'warn', `Failed to load project tasks: ${String(err)}`);
+        }
       });
   });
 
@@ -200,8 +203,14 @@
           if (ts.mode === 'runner') {
             ts.command = cmd;
             void ts.runCmd();
-          } else if (ts.activeTab) {
-            void terminalApi.writeLocalPTY(ptySessionId(ts.activeTab), `${cmd}\r`);
+          } else if (!ts.activeTab) {
+            onLog('terminal', 'warn', 'Open a terminal tab before launching a task.');
+          } else if (ts.activeTab.status !== 'connected') {
+            onLog('terminal', 'warn', 'Connect the active terminal tab before launching a task.');
+          } else {
+            void terminalApi
+              .writeLocalPTY(ptySessionId(ts.activeTab), `${cmd}\r`)
+              .catch((err) => onLog('terminal', 'err', `Failed to launch task: ${String(err)}`));
           }
         }}
       />
@@ -245,7 +254,7 @@
       renamingTabId={ts.renamingTabId}
       bind:renameDraft={ts.renameDraft}
       shellLabel={ts.shellLabel}
-      onSelectTab={(id) => (ts.activeTabId = id)}
+      onSelectTab={ts.selectTab}
       onStartRename={ts.startRename}
       onCommitRename={ts.commitRename}
       onCancelRename={() => (ts.renamingTabId = '')}
@@ -273,12 +282,16 @@
         >
           {#snippet first()}
             <div class="split-pane-box active-pane">
-              {@render xtermFor(ts.activeTab!, isActive && ts.mode === 'interactive')}
+              {#key ptySessionId(ts.activeTab!)}
+                {@render xtermFor(ts.activeTab!, isActive && ts.mode === 'interactive')}
+              {/key}
             </div>
           {/snippet}
           {#snippet second()}
             <div class="split-pane-box">
-              {@render xtermFor(ts.secondaryTab!, isActive && ts.mode === 'interactive')}
+              {#key ptySessionId(ts.secondaryTab!)}
+                {@render xtermFor(ts.secondaryTab!, isActive && ts.mode === 'interactive')}
+              {/key}
             </div>
           {/snippet}
         </UiSplitPane>

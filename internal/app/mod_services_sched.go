@@ -170,7 +170,9 @@ func (api *ServicesAPI) DeleteScheduledJob(id string) error {
 		return nil
 	}
 	cleanID := strings.TrimSpace(id)
-	_, _ = deps.DB.SQL().Exec(`DELETE FROM scheduled_job_runs WHERE job_id = ?`, cleanID)
+	if _, err = deps.DB.SQL().Exec(`DELETE FROM scheduled_job_runs WHERE job_id = ?`, cleanID); err != nil {
+		return err
+	}
 	_, err = deps.DB.SQL().Exec(`DELETE FROM scheduled_jobs WHERE id = ?`, cleanID)
 	return err
 }
@@ -205,6 +207,10 @@ func (api *ServicesAPI) RunScheduledJobNow(id string) (services.ScheduledJobRun,
 				_, _ = deps.DB.SQL().Exec(
 					`UPDATE scheduled_jobs SET last_run_at=?, last_status=?, last_error=? WHERE id=?`,
 					run.FinishedAt, run.Status, store.Redact(errText), run.JobID,
+				)
+				_, _ = deps.DB.SQL().Exec(
+					`DELETE FROM scheduled_job_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_job_runs WHERE job_id=? ORDER BY finished_at DESC LIMIT 30)`,
+					run.JobID, run.JobID,
 				)
 			}
 		}, deps.Log)

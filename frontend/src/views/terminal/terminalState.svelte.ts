@@ -87,16 +87,26 @@ export function createTerminalState(deps: TerminalStateDeps) {
       splitMode = 'none';
       return;
     }
-    splitMode = next;
     if (!secondaryTabId || secondaryTabId === activeTabId || !tabs.some((t) => t.id === secondaryTabId)) {
       const other = tabs.find((t) => t.id !== activeTabId);
       if (other) {
         secondaryTabId = other.id;
       } else {
-        createTab();
-        secondaryTabId = tabs[tabs.length - 1]?.id ?? '';
+        const prevActiveId = activeTabId;
+        const created = createTab();
+        if (!created) return;
+        secondaryTabId = created.id;
+        if (prevActiveId) activeTabId = prevActiveId;
       }
     }
+    splitMode = next;
+  }
+
+  function selectTab(tabId: string) {
+    if (splitMode !== 'none' && tabId === secondaryTabId && activeTabId && activeTabId !== tabId) {
+      secondaryTabId = activeTabId;
+    }
+    activeTabId = tabId;
   }
 
   function duplicateActiveTab() {
@@ -114,6 +124,12 @@ export function createTerminalState(deps: TerminalStateDeps) {
     tabs = next;
     if (renamingTabId === tabId) renamingTabId = '';
     if (activeTabId === tabId) activeTabId = next[Math.max(0, idx - 1)]?.id ?? '';
+    if (next.length < 2) {
+      splitMode = 'none';
+      secondaryTabId = '';
+    } else if (secondaryTabId === tabId || secondaryTabId === activeTabId) {
+      secondaryTabId = next.find((t) => t.id !== activeTabId)?.id ?? '';
+    }
   }
 
   function requestCloseTab(tabId: string) {
@@ -466,6 +482,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
     },
     shellLabel,
     createTab,
+    selectTab,
     toggleSplit,
     duplicateActiveTab,
     requestCloseTab,

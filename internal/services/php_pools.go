@@ -271,6 +271,9 @@ func (m *Manager) StopPHPPool(version string) error {
 	cmd := entry.cmd
 	entry.cmd = nil
 	delete(m.phpPools, key)
+	if m.poolErrs != nil {
+		delete(m.poolErrs, key)
+	}
 	m.mu.Unlock()
 
 	var err error

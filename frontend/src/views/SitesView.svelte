@@ -92,24 +92,14 @@
       id: 'trust-ca',
       label: 'Trust Root CA',
       icon: 'shield',
-      onSelect: () => {
-        void sitesApi
-          .trustLocalCA()
-          .then(() => onLog('tls', 'ok', 'Root CA trusted'))
-          .catch((e) => onLog('tls', 'err', String(e)));
-      },
+      onSelect: () => void st.trustLocalCA(),
     },
     { id: 'preview-hosts', label: 'Preview hosts', icon: 'doc', onSelect: () => st.requestMode('hosts') },
     {
       id: 'sync-hosts',
       label: 'Sync hosts',
       icon: 'lock',
-      onSelect: () => {
-        void sitesApi
-          .syncHostsElevated()
-          .then(() => onLog('hosts', 'ok', 'Synced Windows hosts file'))
-          .catch((e) => onLog('hosts', 'err', String(e)));
-      },
+      onSelect: () => void st.syncHostsElevated(),
     },
   ]);
 

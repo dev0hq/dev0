@@ -1,17 +1,10 @@
-<script lang="ts">
-  import Icon from '../../components/Icon.svelte';
-  import { UiAlertDialog, UiButton, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
+<script lang="ts" module>
+  export type { GitWorktreeEntry } from './GitWorktreesSection.svelte';
+</script>
 
-  export interface GitWorktreeEntry {
-    path: string;
-    head: string;
-    branch: string;
-    isMain: boolean;
-    detached: boolean;
-    bare: boolean;
-    locked: boolean;
-    prunable: boolean;
-  }
+<script lang="ts">
+  import { UiAlertDialog, UiButton, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
+  import GitWorktreesSection, { type GitWorktreeEntry } from './GitWorktreesSection.svelte';
 
   interface Props {
     repoPath: string;
@@ -57,12 +50,26 @@
   let setUpstream = $state(false);
   let deleteTarget = $state('');
   let forceDeleteBranch = $state(false);
-  let forceRemoveWorktree = $state(false);
   let busyOp = $state('');
   let errorMsg = $state('');
   let confirmDeleteBranch = $state(false);
-  let pendingWorktree = $state<GitWorktreeEntry | null>(null);
   let localWorktrees = $state<GitWorktreeEntry[] | null>(null);
+  let lastRepoPath = '';
+
+  $effect(() => {
+    const cur = repoPath;
+    if (lastRepoPath && lastRepoPath !== cur) {
+      selectedPaths = [];
+      manualPath = '';
+      commitMessage = '';
+      lastCommitHash = '';
+      deleteTarget = '';
+      forceDeleteBranch = false;
+      errorMsg = '';
+      localWorktrees = null;
+    }
+    lastRepoPath = cur;
+  });
 
   const displayedWorktrees = $derived(localWorktrees ?? worktrees);
   const deletableBranchItems = $derived.by((): UiSelectItem[] =>
@@ -168,13 +175,9 @@
     });
   }
 
-  function handleConfirmRemoveWorktree() {
-    const wt = pendingWorktree;
-    pendingWorktree = null;
-    if (!wt) return;
+  function handleRemoveWorktree(wt: GitWorktreeEntry, force: boolean) {
     void runOp('remove-worktree', async () => {
-      await onRemoveWorktree(repoPath, wt.path, forceRemoveWorktree);
-      forceRemoveWorktree = false;
+      await onRemoveWorktree(repoPath, wt.path, force);
       localWorktrees = await onRefreshWorktrees(repoPath);
       log('info', `Removed worktree ${wt.path}`);
     });
@@ -348,54 +351,13 @@
     </div>
   </section>
 
-  <section class="gw-block">
-    <div class="gw-head">
-      <div class="row-gap-sm">
-        <Icon name="git-branch" size={13} />
-        <h3 class="gw-title">Worktrees</h3>
-      </div>
-      <UiButton
-        size="sm"
-        variant="ghost"
-        icon="refresh"
-        loading={busyOp === 'worktrees'}
-        disabled={isBusy}
-        onclick={handleRefreshWorktrees}
-      >
-        Refresh
-      </UiButton>
-    </div>
-
-    {#if displayedWorktrees.length === 0}
-      <p class="gw-empty">No worktrees loaded.</p>
-    {:else}
-      <div class="gw-wt-list">
-        {#each displayedWorktrees as wt (wt.path)}
-          <div class="gw-wt-row">
-            <div class="gw-wt-meta">
-              <span class="mono gw-wt-branch">
-                {wt.branch || (wt.detached ? 'detached' : 'bare')}
-                {#if wt.isMain}<span class="gw-badge">main</span>{/if}
-                {#if wt.locked}<span class="gw-badge">locked</span>{/if}
-                {#if wt.prunable}<span class="gw-badge gw-badge-warn">prunable</span>{/if}
-              </span>
-              <span class="mono muted gw-wt-path" title={wt.path}>{wt.path}</span>
-            </div>
-            <UiButton
-              size="sm"
-              variant="danger"
-              icon="trash"
-              ariaLabel="Remove worktree {wt.path}"
-              disabled={isBusy || wt.isMain}
-              onclick={() => (pendingWorktree = wt)}
-            >
-              Remove
-            </UiButton>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </section>
+  <GitWorktreesSection
+    worktrees={displayedWorktrees}
+    {isBusy}
+    {busyOp}
+    onRefresh={handleRefreshWorktrees}
+    onRemove={handleRemoveWorktree}
+  />
 </div>
 
 <UiAlertDialog
@@ -412,25 +374,6 @@
     <UiButton variant="danger" onclick={handleConfirmDeleteBranch}>
       {forceDeleteBranch ? 'Force delete' : 'Delete branch'}
     </UiButton>
-  {/snippet}
-</UiAlertDialog>
-
-<UiAlertDialog
-  open={pendingWorktree !== null}
-  title="Remove linked worktree?"
-  description={pendingWorktree ? `This removes the linked worktree at ${pendingWorktree.path}.` : ''}
-  dismissible={busyOp === ''}
-  onClose={() => (pendingWorktree = null)}
->
-  {#snippet body()}
-    <label class="gw-check">
-      <input type="checkbox" bind:checked={forceRemoveWorktree} />
-      <span>Force removal even if worktree has modified or untracked files</span>
-    </label>
-  {/snippet}
-  {#snippet actions()}
-    <UiButton onclick={() => (pendingWorktree = null)}>Cancel</UiButton>
-    <UiButton variant="danger" onclick={handleConfirmRemoveWorktree}>Remove worktree</UiButton>
   {/snippet}
 </UiAlertDialog>
 
@@ -500,8 +443,7 @@
   .gw-check input[type='checkbox'] {
     accent-color: var(--accent);
   }
-  .gw-file-list,
-  .gw-wt-list {
+  .gw-file-list {
     display: flex;
     flex-direction: column;
     border: 1px solid var(--border);
@@ -518,53 +460,16 @@
     border-bottom: 1px solid var(--border);
     cursor: pointer;
   }
-  .gw-file-row:last-child,
-  .gw-wt-row:last-child {
+  .gw-file-row:last-child {
     border-bottom: none;
   }
   .gw-file-row input[type='checkbox'] {
     accent-color: var(--accent);
     flex: none;
   }
-  .gw-file-path,
-  .gw-wt-path {
+  .gw-file-path {
     font-size: 0.7857rem;
     overflow-wrap: anywhere;
-  }
-  .gw-wt-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border);
-  }
-  .gw-wt-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .gw-wt-branch {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.8571rem;
-    color: var(--text);
-  }
-  .gw-badge {
-    font-size: 0.7857rem;
-    padding: 1px 6px;
-    border-radius: var(--radius-full);
-    border: 1px solid var(--border);
-    color: var(--text-2);
-    background: var(--surface);
-  }
-  .gw-badge-warn {
-    color: var(--accent);
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
   }
   .gw-error {
     padding: 8px 10px;
@@ -574,10 +479,5 @@
     background: var(--bg-deep);
     font-size: 0.7857rem;
     overflow-wrap: anywhere;
-  }
-  .gw-empty {
-    margin: 0;
-    font-size: 0.8571rem;
-    color: var(--muted);
   }
 </style>

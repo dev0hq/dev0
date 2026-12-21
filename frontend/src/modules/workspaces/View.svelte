@@ -3,9 +3,11 @@
   import { UiAlertDialog, UiButton, UiEmptyState, UiStatusDot, UiToolbar } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
+  import type { Site } from '../../lib/types';
   import { loadPref, savePref } from '../../lib/ui';
   import { workspacesApi, type WorkspaceDoctorReport, type WorkspaceInspection } from './api';
   import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';
+  import WorkspacesSitePicker from './WorkspacesSitePicker.svelte';
 
   let { ctx }: { ctx: ShellContext } = $props();
 
@@ -20,6 +22,9 @@
 
   let projectDir = $state(loadPref('workspacesLastDir', ''));
   let recentDirs = $state.raw<string[]>(loadRecentDirs());
+  let localSites = $state.raw<Site[]>([]);
+  let sitesLoading = $state(false);
+  let sitesErr = $state('');
   let inspection = $state.raw<WorkspaceInspection | null>(null);
   let doctor = $state.raw<WorkspaceDoctorReport | null>(null);
   let loading = $state(false);
@@ -67,9 +72,26 @@
     return sha.length > 16 ? `${sha.slice(0, 12)}…${sha.slice(-4)}` : sha;
   }
 
+  async function loadSites() {
+    sitesLoading = true;
+    sitesErr = '';
+    try {
+      const listed = await workspacesApi.listLocalSites();
+      localSites = listed;
+    } catch (err) {
+      const cached = ctx.getData<Site[]>('sites', []);
+      if (cached.length > 0 && localSites.length === 0) localSites = cached;
+      sitesErr = String(err);
+      ctx.pushLog('workspaces', 'warn', `Failed to list local sites: ${sitesErr}`);
+    } finally {
+      sitesLoading = false;
+    }
+  }
+
   async function inspect(target?: string) {
     const dir = (target ?? projectDir).trim();
     if (!dir) return;
+    const switched = Boolean(inspection?.path && inspection.path.toLowerCase() !== dir.toLowerCase());
     projectDir = dir;
     loading = true;
     errMsg = '';
@@ -79,6 +101,10 @@
       doctor = null;
       rememberDir(dir);
     } catch (err) {
+      if (switched) {
+        inspection = null;
+        doctor = null;
+      }
       errMsg = String(err);
       ctx.pushLog('workspaces', 'err', errMsg);
     } finally {
@@ -87,8 +113,13 @@
   }
 
   async function pickFolder() {
-    const picked = await coreApi.pickDirectory('Select workspace folder', projectDir || '');
-    if (picked) await inspect(picked);
+    try {
+      const picked = await coreApi.pickDirectory('Select workspace folder', projectDir || '');
+      if (picked) await inspect(picked);
+    } catch (err) {
+      errMsg = String(err);
+      ctx.pushLog('workspaces', 'err', errMsg);
+    }
   }
 
   async function runDoctor() {
@@ -151,6 +182,7 @@
   }
 
   onMount(() => {
+    void loadSites();
     if (projectDir.trim() && coreApi.isDesktop()) {
       void inspect(projectDir);
     }
@@ -193,30 +225,16 @@
   {/if}
 
   <div class="ws-body">
-    <form
-      class="ws-picker"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void inspect();
-      }}
-    >
-      <input
-        class="ws-path-in mono"
-        type="text"
-        aria-label="Workspace directory path"
-        placeholder="C:\path\to\project (contains .dev0.json)"
-        bind:value={projectDir}
-      />
-      {#if recentDirs.length > 0}
-        <div class="ws-recent">
-          {#each recentDirs as dir (dir)}
-            <button type="button" class="ws-chip mono" title={dir} onclick={() => void inspect(dir)}>
-              {dir.split(/[\\/]/).filter(Boolean).pop() ?? dir}
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </form>
+    <WorkspacesSitePicker
+      {projectDir}
+      sites={localSites}
+      {sitesLoading}
+      {sitesErr}
+      {recentDirs}
+      onDirChange={(next) => (projectDir = next)}
+      onInspect={(dir) => void inspect(dir)}
+      onRetrySites={() => void loadSites()}
+    />
 
     {#if !inspection}
       {#if errMsg}
@@ -400,44 +418,10 @@
     flex-direction: column;
     gap: 12px;
   }
-  .ws-picker {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .ws-path-in {
-    height: var(--input-h);
-    padding: 0 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-    color: var(--text);
-    font-size: 0.8571rem;
-  }
-  .ws-path-in:focus-visible {
-    outline: 2px solid transparent;
-    outline-offset: -2px;
-    border-color: var(--accent-border);
-    box-shadow: var(--focus-ring);
-  }
-  .ws-recent,
   .ws-meta-row {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .ws-chip {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--text-2);
-    padding: 2px 8px;
-    font-size: 0.7857rem;
-    cursor: pointer;
-  }
-  .ws-chip:hover {
-    background: var(--surface-hover);
-    color: var(--text);
   }
   .ws-card {
     border: 1px solid var(--border);

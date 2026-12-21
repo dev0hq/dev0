@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -185,5 +186,13 @@ func TestQueryWithOptionsRegexErrorAndMinLevel(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("expected 2 entries at minLevel=warn, got %d", len(got))
+	}
+}
+
+func TestWatchFileRejectsNonRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	err := WatchFile(context.Background(), dir, "plain", nil)
+	if err == nil {
+		t.Fatal("expected error when watching a directory")
 	}
 }

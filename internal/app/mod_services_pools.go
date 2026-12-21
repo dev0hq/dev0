@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/phpmgr"
@@ -20,7 +21,26 @@ func (m *ServicesModule) buildPHPPoolSpecs(deps Deps) []services.PHPPoolSpec {
 
 	siteCounts := make(map[string]int)
 	active := strings.TrimSpace(cfg.ActivePHP)
-	for _, s := range vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, deps.Paths.CertsDir) {
+	sites := vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, deps.Paths.CertsDir)
+	if deps.DB != nil {
+		if registered, rerr := deps.DB.ListRegisteredSites(); rerr == nil && len(registered) > 0 {
+			seen := make(map[string]bool, len(sites))
+			for _, s := range sites {
+				seen[strings.ToLower(s.Domain)] = true
+			}
+			for _, rs := range registered {
+				if seen[strings.ToLower(rs.Domain)] {
+					continue
+				}
+				if _, serr := os.Stat(rs.Path); serr != nil {
+					continue
+				}
+				seen[strings.ToLower(rs.Domain)] = true
+				sites = append(sites, vhosts.BuildSiteFromPath(rs.ID, rs.Domain, rs.Path, rs.Runtime, rs.ProxyPort, rs.TLSEnabled, cfg.TLD, deps.Paths.CertsDir, true))
+			}
+		}
+	}
+	for _, s := range sites {
 		if !strings.EqualFold(s.Runtime, "php") {
 			continue
 		}
@@ -73,6 +93,9 @@ func (api *ServicesAPI) StartPHPPool(version string) (services.PHPPoolStatus, er
 		return services.PHPPoolStatus{}, err
 	}
 	target := strings.TrimSpace(version)
+	if target == "" {
+		return services.PHPPoolStatus{}, fmt.Errorf("PHP version is required")
+	}
 	for _, sp := range api.m.buildPHPPoolSpecs(deps) {
 		if strings.EqualFold(sp.Version, target) || strings.HasPrefix(sp.Version, target) {
 			st, serr := mgr.StartPHPPool(sp.Version, sp.CGIExe, sp.Port)

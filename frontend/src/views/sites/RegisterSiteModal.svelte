@@ -83,8 +83,12 @@
           class="btn btn-sm"
           type="button"
           onclick={async () => {
-            const picked = await coreApi.pickDirectory('Select site folder', wwwRoot);
-            if (picked) regPath = picked;
+            try {
+              const picked = await coreApi.pickDirectory('Select site folder', wwwRoot);
+              if (picked) regPath = picked;
+            } catch (err) {
+              onLog('sites', 'err', String(err));
+            }
           }}
         >
           Browse…

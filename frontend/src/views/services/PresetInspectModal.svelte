@@ -44,6 +44,9 @@
       s3Buckets = await servicesApi.inspectMinIOBuckets(s3Endpoint.trim(), s3Access.trim(), s3Secret);
       onLog('minio', 'ok', `Listed ${s3Buckets.length} bucket(s)`);
     } catch (err) {
+      s3Buckets = [];
+      s3Objects = [];
+      s3ActiveBucket = '';
       errMsg = String(err);
     } finally {
       busy = false;
@@ -57,6 +60,7 @@
     try {
       s3Objects = await servicesApi.inspectMinIOObjects(s3Endpoint.trim(), bucket, '', s3Access.trim(), s3Secret);
     } catch (err) {
+      s3Objects = [];
       errMsg = String(err);
     } finally {
       busy = false;
@@ -68,11 +72,14 @@
     errMsg = '';
     try {
       meiliIndexes = await servicesApi.inspectMeilisearchIndexes(meiliEndpoint.trim(), meiliKey);
-      if (meiliIndexes.length > 0 && !meiliActiveIdx) {
+      if (meiliIndexes.length > 0 && !meiliIndexes.some((idx) => idx.uid === meiliActiveIdx)) {
         meiliActiveIdx = meiliIndexes[0].uid;
       }
       onLog('meilisearch', 'ok', `Listed ${meiliIndexes.length} index(es)`);
     } catch (err) {
+      meiliIndexes = [];
+      meiliActiveIdx = '';
+      meiliResult = null;
       errMsg = String(err);
     } finally {
       busy = false;
@@ -91,6 +98,7 @@
         meiliKey,
       );
     } catch (err) {
+      meiliResult = null;
       errMsg = String(err);
     } finally {
       busy = false;
@@ -109,7 +117,10 @@
         { id: 'meili', label: 'Meilisearch' },
       ]}
       value={tab}
-      onValueChange={(v) => (tab = v === 'meili' ? 'meili' : 'minio')}
+      onValueChange={(v) => {
+        tab = v === 'meili' ? 'meili' : 'minio';
+        errMsg = '';
+      }}
     />
 
     {#if tab === 'minio'}

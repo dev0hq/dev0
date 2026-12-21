@@ -691,7 +691,7 @@
   function handleWindowClick(e: MouseEvent) {
     if (!portEditId) return;
     const t = e.target as HTMLElement | null;
-    if (!t?.closest('.port-cell')) {
+    if (!t?.closest('.port-cell') && !t?.closest('.port-popover-inner')) {
       portEditId = '';
     }
   }
@@ -699,8 +699,8 @@
   async function refreshPHPPools() {
     try {
       phpPools = await servicesApi.listPHPPools();
-    } catch {
-      // Non-fatal in browser preview
+    } catch (err) {
+      onLog('services', 'warn', `Failed to list PHP pools: ${String(err)}`);
     }
   }
 

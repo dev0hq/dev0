@@ -29,6 +29,10 @@ type LogFilterPreset struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+type logWatchEntry struct {
+	cancel context.CancelFunc
+}
+
 // LogsModule exposes the unified ring buffer and confined file tailer.
 type LogsModule struct {
 	mu      sync.RWMutex
@@ -36,7 +40,7 @@ type LogsModule struct {
 	deps    Deps
 	buf     *logs.RingBuffer
 	api     *LogsAPI
-	watches map[string]context.CancelFunc
+	watches map[string]*logWatchEntry
 }
 
 // LogQueryResult returns matched entries alongside any regex compilation error.
@@ -47,7 +51,7 @@ type LogQueryResult struct {
 
 // NewLogsModule constructs the Logs module sharing the shell ring buffer.
 func NewLogsModule(buf *logs.RingBuffer) *LogsModule {
-	m := &LogsModule{buf: buf, watches: make(map[string]context.CancelFunc)}
+	m := &LogsModule{buf: buf, watches: make(map[string]*logWatchEntry)}
 	m.api = &LogsAPI{m: m}
 	return m
 }
@@ -85,7 +89,7 @@ func (m *LogsModule) Init(deps Deps) error {
 	m.deps = deps
 	m.active = true
 	if m.watches == nil {
-		m.watches = make(map[string]context.CancelFunc)
+		m.watches = make(map[string]*logWatchEntry)
 	}
 	m.mu.Unlock()
 	return nil
@@ -94,8 +98,8 @@ func (m *LogsModule) Init(deps Deps) error {
 func (m *LogsModule) Close() error {
 	m.mu.Lock()
 	m.active = false
-	for p, cancel := range m.watches {
-		cancel()
+	for p, entry := range m.watches {
+		entry.cancel()
 		delete(m.watches, p)
 	}
 	m.mu.Unlock()
@@ -261,6 +265,13 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	if err != nil {
 		return err
 	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("log path %q is not a regular file", filepath.Base(clean))
+	}
 	key := normalizeLogWatchKey(clean)
 	baseCtx := deps.StopCtx
 	if baseCtx == nil {
@@ -268,18 +279,27 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	}
 	api.m.mu.Lock()
 	if prev, ok := api.m.watches[key]; ok {
-		prev()
+		prev.cancel()
 	}
 	ctx, cancel := context.WithCancel(baseCtx)
-	api.m.watches[key] = cancel
+	entry := &logWatchEntry{cancel: cancel}
+	api.m.watches[key] = entry
 	api.m.mu.Unlock()
 
 	go func() {
-		_ = logs.WatchFile(ctx, clean, parserName, func(e logs.Entry) {
+		werr := logs.WatchFile(ctx, clean, parserName, func(e logs.Entry) {
 			if buf != nil {
 				buf.Append(e.Source, e.Level, e.Raw)
 			}
 		})
+		api.m.mu.Lock()
+		if api.m.watches[key] == entry {
+			delete(api.m.watches, key)
+		}
+		api.m.mu.Unlock()
+		if werr != nil && ctx.Err() == nil && buf != nil {
+			buf.Append("logs", "err", fmt.Sprintf("log watch stopped for %s: %v", filepath.Base(clean), werr))
+		}
 	}()
 	return nil
 }
@@ -288,8 +308,8 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 func (api *LogsAPI) StopLogFileWatch(path string) {
 	key := normalizeLogWatchKey(path)
 	api.m.mu.Lock()
-	if cancel, ok := api.m.watches[key]; ok {
-		cancel()
+	if entry, ok := api.m.watches[key]; ok {
+		entry.cancel()
 		delete(api.m.watches, key)
 	}
 	api.m.mu.Unlock()

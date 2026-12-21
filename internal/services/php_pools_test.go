@@ -85,3 +85,32 @@ func TestRotateServiceLogWithKeep(t *testing.T) {
 		t.Fatalf("expected at most 2 rotated backups, found %d", baks)
 	}
 }
+
+func TestStopPHPPoolClearsStaleError(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{
+		BaseDir:     dir,
+		LogsDir:     filepath.Join(dir, "logs"),
+		RuntimesDir: filepath.Join(dir, "runtimes"),
+	}
+	mgr, err := NewManager(paths, "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	mgr.mu.Lock()
+	mgr.poolErrs["8.3"] = "stale start error"
+	mgr.phpPools["8.3"] = &procEntry{port: 9083}
+	mgr.mu.Unlock()
+
+	if err := mgr.StopPHPPool("8.3"); err != nil {
+		t.Fatalf("StopPHPPool: %v", err)
+	}
+	mgr.mu.RLock()
+	gotErr := mgr.poolErrs["8.3"]
+	mgr.mu.RUnlock()
+	if gotErr != "" {
+		t.Fatalf("expected stale pool error cleared, got %q", gotErr)
+	}
+}
