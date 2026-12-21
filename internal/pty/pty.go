@@ -88,6 +88,7 @@ type LocalShell struct {
 	mu             sync.RWMutex
 	history        []ExecResult
 	runtimeBinDirs func() []string
+	envResolver    func(workDir string) []string
 	execTimeout    time.Duration
 }
 
@@ -103,14 +104,29 @@ func (l *LocalShell) SetRuntimeBinDirs(fn func() []string) {
 	l.mu.Unlock()
 }
 
-func (l *LocalShell) getRuntimeBinDirs() []string {
+// SetEnvResolver registers a callback returning the full environment slice for a command rooted in workDir.
+func (l *LocalShell) SetEnvResolver(fn func(workDir string) []string) {
+	l.mu.Lock()
+	l.envResolver = fn
+	l.mu.Unlock()
+}
+
+func (l *LocalShell) resolveEnv(workDir string) []string {
 	l.mu.RLock()
-	fn := l.runtimeBinDirs
+	resolver := l.envResolver
+	binFn := l.runtimeBinDirs
 	l.mu.RUnlock()
-	if fn == nil {
-		return nil
+	if resolver != nil {
+		if env := resolver(workDir); len(env) > 0 {
+			return env
+		}
 	}
-	return fn()
+	if binFn != nil {
+		if dirs := binFn(); len(dirs) > 0 {
+			return editors.MergePathEnv(os.Environ(), dirs)
+		}
+	}
+	return nil
 }
 
 func (l *LocalShell) timeoutDuration() time.Duration {
@@ -163,8 +179,8 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 		cmd = exec.Command("sh", "-c", cmdStr)
 	}
 	winproc.ConfigureHiddenProcessGroup(cmd)
-	if dirs := l.getRuntimeBinDirs(); len(dirs) > 0 {
-		cmd.Env = editors.MergePathEnv(os.Environ(), dirs)
+	if env := l.resolveEnv(dir); len(env) > 0 {
+		cmd.Env = env
 	}
 	cmd.Dir = dir
 	cmd.WaitDelay = execWaitDelay

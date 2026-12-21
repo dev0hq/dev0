@@ -18,6 +18,7 @@
     if (result.servicesStarted?.length) parts.push(`${result.servicesStarted.length} service(s) started`);
     if (result.watchersStarted?.length) parts.push(`${result.watchersStarted.length} watcher(s) started`);
     if (result.watchersStopped?.length) parts.push(`${result.watchersStopped.length} watcher(s) stopped`);
+    if (result.hooksRun?.length) parts.push(`${result.hooksRun.length} hook(s) ran`);
     if (parts.length === 0 && !hasErrors) parts.push('No service or watcher changes needed');
     return parts.join(' · ');
   });
@@ -32,7 +33,7 @@
     </div>
     <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss action summary" onclick={onDismiss} />
   </div>
-  {#if result.servicesStarted?.length || result.watchersStarted?.length || result.watchersStopped?.length}
+  {#if result.servicesStarted?.length || result.watchersStarted?.length || result.watchersStopped?.length || result.hooksRun?.length}
     <div class="ws-action-chips">
       {#each result.servicesStarted ?? [] as id (`s:${id}`)}
         <span class="ws-chip mono">svc +{id}</span>
@@ -42,6 +43,9 @@
       {/each}
       {#each result.watchersStopped ?? [] as id (`w-:${id}`)}
         <span class="ws-chip mono">watch -{id}</span>
+      {/each}
+      {#each result.hooksRun ?? [] as hk (`h:${hk}`)}
+        <span class="ws-chip mono">hook {hk}</span>
       {/each}
     </div>
   {/if}

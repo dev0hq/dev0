@@ -10,11 +10,13 @@
     type WorkspaceActionResult,
     type WorkspaceDoctorReport,
     type WorkspaceInspection,
+    type WorkspaceVaultStatus,
   } from './api';
   import WorkspacesActionCard from './WorkspacesActionCard.svelte';
   import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
   import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';
   import WorkspacesSitePicker from './WorkspacesSitePicker.svelte';
+  import WorkspacesVaultModal from './WorkspacesVaultModal.svelte';
 
   let { ctx }: { ctx: ShellContext } = $props();
 
@@ -33,6 +35,8 @@
   let sitesLoading = $state(false);
   let sitesErr = $state('');
   let inspection = $state.raw<WorkspaceInspection | null>(null);
+  let vaultStatus = $state.raw<WorkspaceVaultStatus | null>(null);
+  let vaultModalOpen = $state(false);
   let doctor = $state.raw<WorkspaceDoctorReport | null>(null);
   let actionResult = $state.raw<WorkspaceActionResult | null>(null);
   let activeWorkspaceDir = $state('');
@@ -46,6 +50,12 @@
       inspection?.path && activeWorkspaceDir && inspection.path.toLowerCase() === activeWorkspaceDir.toLowerCase(),
     ),
   );
+
+  const trustHookEntries = $derived.by(() => {
+    const hooks = inspection?.manifest?.hooks;
+    if (!hooks) return [];
+    return Object.entries(hooks).filter(([, cmd]) => Boolean(cmd?.trim())) as [string, string][];
+  });
 
   function rememberDir(dir: string) {
     const trimmed = dir.trim();
@@ -80,13 +90,18 @@
     loading = true;
     errMsg = '';
     try {
-      const res = await workspacesApi.inspectWorkspace(dir);
+      const [res, vStatus] = await Promise.all([
+        workspacesApi.inspectWorkspace(dir),
+        workspacesApi.getWorkspaceVaultStatus(dir).catch(() => null),
+      ]);
       inspection = res;
+      vaultStatus = vStatus;
       doctor = null;
       rememberDir(dir);
     } catch (err) {
       if (switched) {
         inspection = null;
+        vaultStatus = null;
         doctor = null;
       }
       errMsg = String(err);
@@ -282,12 +297,14 @@
     {:else}
       <WorkspacesDetailCard
         {inspection}
+        {vaultStatus}
         isActive={isActiveWorkspace}
         {busyAction}
         onLifecycle={(action) => void runLifecycle(action)}
         onConfirm={(action) => (confirmAction = action)}
         onDoctor={() => void runDoctor()}
         onGenerateLock={() => void generateLock()}
+        onOpenVault={() => (vaultModalOpen = true)}
       />
 
       {#if actionResult}
@@ -322,6 +339,14 @@
         {#if confirmAction === 'trust' && inspection.manifestSha256}
           <div>SHA-256: {inspection.manifestSha256}</div>
         {/if}
+        {#if confirmAction === 'trust' && trustHookEntries.length > 0}
+          <div class="ws-trust-hooks">
+            <div class="ws-trust-hooks-title">Declared lifecycle hooks that will run on Up / Down:</div>
+            {#each trustHookEntries as [hName, hCmd] (hName)}
+              <div>{hName}: {hCmd}</div>
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
   {/snippet}
@@ -336,6 +361,25 @@
     </UiButton>
   {/snippet}
 </UiAlertDialog>
+
+{#if inspection?.path}
+  <WorkspacesVaultModal
+    open={vaultModalOpen}
+    projectDir={inspection.path}
+    {vaultStatus}
+    onClose={() => (vaultModalOpen = false)}
+    onCompleted={(action, res) => {
+      ctx.pushLog(
+        'workspaces',
+        'ok',
+        action === 'seal'
+          ? `Sealed ${res.secretCount} secret(s) into .dev0.vault`
+          : `Unsealed ${res.secretCount} secret(s) into OS Keyring`,
+      );
+      if (inspection?.path) void inspect(inspection.path);
+    }}
+  />
+{/if}
 
 <style>
   .ws-body {
@@ -363,5 +407,18 @@
     overflow-wrap: anywhere;
     flex: 1;
     min-width: 0;
+  }
+  .ws-trust-hooks {
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ws-trust-hooks-title {
+    color: var(--accent);
+    font-family: var(--font-ui);
+    font-weight: 600;
   }
 </style>

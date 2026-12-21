@@ -7,19 +7,42 @@
     history: ExecResult[];
     historyError: string;
     canSendToPTY: boolean;
+    collapsed?: boolean;
+    onToggleCollapsed?: () => void;
     onRetry: () => void;
     onSelectRunnerItem: (item: ExecResult) => void;
     onSendToPTY: (item: ExecResult, execute: boolean) => void;
   }
 
-  let { mode, history, historyError, canSendToPTY, onRetry, onSelectRunnerItem, onSendToPTY }: Props = $props();
+  let {
+    mode,
+    history,
+    historyError,
+    canSendToPTY,
+    collapsed = false,
+    onToggleCollapsed,
+    onRetry,
+    onSelectRunnerItem,
+    onSendToPTY,
+  }: Props = $props();
 </script>
 
-{#if historyError || history.length > 0}
+{#if (historyError || history.length > 0) && !collapsed}
   <div class="hist-pane">
     <div class="wb-pane-head hist-head">
       <span>Recent commands</span>
-      <span class="muted hist-count">{history.length}</span>
+      <div class="row-gap-sm">
+        <span class="muted hist-count">{history.length}</span>
+        {#if onToggleCollapsed}
+          <UiButton
+            size="sm"
+            variant="icon"
+            icon="chevron-down"
+            ariaLabel="Collapse recent commands"
+            onclick={onToggleCollapsed}
+          />
+        {/if}
+      </div>
     </div>
     {#if historyError}
       <div class="inline-banner err">

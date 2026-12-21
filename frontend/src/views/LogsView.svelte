@@ -9,7 +9,16 @@
   import LogsFilterBar from './logs/LogsFilterBar.svelte';
   import LogsList from './logs/LogsList.svelte';
   import { createLogsFileState } from './logs/logsFileState.svelte';
-  import { compileLogFilter, fileBasename, filterLogEntries, formatEntry, MODE_TABS } from './logs/logsHelpers';
+  import {
+    compileLogFilter,
+    fileBasename,
+    filterLogEntries,
+    formatEntry,
+    MODE_TABS,
+    resolveActiveLogBanner,
+    toggleFieldPredicate,
+    type ActiveLogBanner,
+  } from './logs/logsHelpers';
 
   interface Props {
     liveLogs: LogEntry[];
@@ -26,6 +35,7 @@
   let search = $state('');
   let debouncedSearch = $state('');
   let useRegex = $state(false);
+  let fieldFilters = $state.raw<string[]>([]);
   let paused = $state(false);
   let pausedSnapshot = $state.raw<LogEntry[]>([]);
   let groupedMode = $state(false);
@@ -56,13 +66,7 @@
 
   async function copyContent(text: string, label: string) {
     const ok = await copyText(text);
-    if (ok) {
-      flashCopyHint(`Copied ${label}`);
-      onLog?.('logs', 'ok', `Copied ${label}`);
-    } else {
-      flashCopyHint('Copy failed');
-      onLog?.('logs', 'err', `Failed to copy ${label}`);
-    }
+    flashCopyHint(ok ? `Copied ${label}` : 'Copy failed');
   }
 
   function onSearchInput() {
@@ -74,26 +78,28 @@
   }
 
   function clearSearch() {
-    if (searchTimer) {
-      clearTimeout(searchTimer);
-      searchTimer = undefined;
-    }
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = undefined;
     search = '';
     debouncedSearch = '';
     searchEl?.focus();
   }
 
   function clearFilters() {
-    if (searchTimer) {
-      clearTimeout(searchTimer);
-      searchTimer = undefined;
-    }
-    search = '';
-    debouncedSearch = '';
+    clearSearch();
     source = 'all';
     level = 'all';
     minLevelMode = false;
     useRegex = false;
+    fieldFilters = [];
+  }
+
+  function handleToggleFieldFilter(key: string, value: string) {
+    fieldFilters = toggleFieldPredicate(fieldFilters, key, value);
+  }
+
+  function removeFieldFilter(token: string) {
+    fieldFilters = fieldFilters.filter((t) => t !== token);
   }
 
   function togglePause() {
@@ -173,50 +179,76 @@
     return { err, warn };
   });
   const compiledFilter = $derived(compileLogFilter(debouncedSearch, useRegex));
-  const displayedRows = $derived(filterLogEntries(baseEntries, mode, source, level, minLevelMode, compiledFilter));
-  const hasActiveFilter = $derived(
-    Boolean(search || (mode === 'buffer' && source !== 'all') || level !== 'all' || minLevelMode || useRegex),
+  const displayedRows = $derived(
+    filterLogEntries(baseEntries, mode, source, level, minLevelMode, compiledFilter, fieldFilters),
   );
-  const moreMenuItems = $derived.by<UiMenuItem[]>(() => {
-    const items: UiMenuItem[] = [
-      {
-        id: 'export',
-        label: 'Export…',
-        icon: 'download',
-        disabled: displayedRows.length === 0,
-        onSelect: () => void exportVisibleLogs(),
-      },
-    ];
-    if (mode === 'file') {
-      const streaming = fs.watchedFile === fs.selectedFile && Boolean(fs.selectedFile);
-      items.push({
-        id: 'stream',
-        label: streaming ? 'Stop stream' : 'Stream live',
-        icon: streaming ? 'stop' : 'play',
-        disabled: !fs.selectedFile,
-        onSelect: () => void fs.toggleBackendWatch(),
-      });
-    }
-    items.push(
-      { kind: 'separator', id: 'sep-nav' },
-      { id: 'top', label: 'Jump to top', icon: 'arrow-up', onSelect: () => scrollLogs('top') },
-      { id: 'bottom', label: 'Jump to bottom', icon: 'arrow-down', onSelect: () => scrollLogs('bottom') },
-    );
-    if (mode === 'buffer') {
-      items.push(
-        { kind: 'separator', id: 'sep-clear' },
-        {
-          id: 'clear',
-          label: 'Clear buffer',
-          icon: 'trash',
-          danger: true,
-          disabled: liveLogs.length === 0,
-          onSelect: () => (confirmClear = true),
-        },
-      );
-    }
-    return items;
-  });
+  const hasActiveFilter = $derived(
+    Boolean(
+      search ||
+      (mode === 'buffer' && source !== 'all') ||
+      level !== 'all' ||
+      minLevelMode ||
+      useRegex ||
+      fieldFilters.length > 0,
+    ),
+  );
+  const isStreamingSelected = $derived(Boolean(fs.selectedFile && fs.watchedFile === fs.selectedFile));
+  const activeBanner = $derived(
+    resolveActiveLogBanner({
+      mode,
+      groupedMode,
+      compiledFilter,
+      tailErr: fs.tailErr,
+      listErr: fs.listErr,
+      groupErr: fs.groupErr,
+      presetErr: fs.presetErr,
+      watchedFile: fs.watchedFile,
+    }),
+  );
+  const moreMenuItems = $derived.by<UiMenuItem[]>(() => [
+    {
+      id: 'export',
+      label: 'Export…',
+      icon: 'download',
+      disabled: displayedRows.length === 0,
+      onSelect: () => void exportVisibleLogs(),
+    },
+    ...(mode === 'file'
+      ? [
+          {
+            id: 'stream',
+            label: isStreamingSelected ? 'Stop stream' : 'Stream live',
+            icon: isStreamingSelected ? 'stop' : 'play',
+            disabled: !fs.selectedFile,
+            onSelect: () => void fs.toggleBackendWatch(),
+          } satisfies UiMenuItem,
+        ]
+      : []),
+    { kind: 'separator', id: 'sep-nav' },
+    { id: 'top', label: 'Jump to top', icon: 'arrow-up', onSelect: () => scrollLogs('top') },
+    { id: 'bottom', label: 'Jump to bottom', icon: 'arrow-down', onSelect: () => scrollLogs('bottom') },
+    ...(mode === 'buffer'
+      ? [
+          { kind: 'separator', id: 'sep-clear' } as UiMenuItem,
+          {
+            id: 'clear',
+            label: 'Clear buffer',
+            icon: 'trash',
+            danger: true,
+            disabled: liveLogs.length === 0,
+            onSelect: () => (confirmClear = true),
+          } as UiMenuItem,
+        ]
+      : []),
+  ]);
+
+  function runBannerAction(kind: ActiveLogBanner['actionKind']) {
+    if (kind === 'loadFile') void fs.loadFile(false);
+    else if (kind === 'refreshFiles') void fs.refreshFiles(true);
+    else if (kind === 'refreshGroups') void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
+    else if (kind === 'refreshPresets') void fs.refreshPresets();
+    else if (kind === 'stopWatch') void fs.toggleBackendWatch();
+  }
 
   $effect(() => {
     // Keep grouped error counts in sync with active filters and incoming live events.
@@ -224,14 +256,6 @@
       void liveLogs.length;
       void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
     }
-  });
-
-  $effect(() => {
-    // Re-sync auto-tail timer whenever mode, autoTail, or selectedFile changes.
-    void mode;
-    void fs.autoTail;
-    void fs.selectedFile;
-    return fs.syncAutoTail();
   });
 
   onMount(() => {
@@ -263,8 +287,7 @@
           type="button"
           onclick={() => (level = level === 'err' ? 'all' : 'err')}
         >
-          <UiStatusDot tone="err" />
-          <span class="mono">{levelCounts.err} err</span>
+          <UiStatusDot tone="err" /><span class="mono">{levelCounts.err} err</span>
         </button>
       {/if}
       {#if levelCounts.warn > 0}
@@ -275,8 +298,7 @@
           type="button"
           onclick={() => (level = level === 'warn' ? 'all' : 'warn')}
         >
-          <UiStatusDot tone="warn" />
-          <span class="mono">{levelCounts.warn} warn</span>
+          <UiStatusDot tone="warn" /><span class="mono">{levelCounts.warn} warn</span>
         </button>
       {/if}
       {#if copyHint}
@@ -352,12 +374,13 @@
     selectedParser={fs.selectedParser}
     {parserItems}
     lineCap={fs.lineCap}
-    bind:autoTail={fs.autoTail}
+    isStreaming={isStreamingSelected}
     {level}
     bind:minLevelMode
     bind:search
     bind:useRegex
     {groupedMode}
+    {fieldFilters}
     presets={fs.presets}
     selectedPresetId={fs.selectedPresetId}
     savingPreset={fs.savingPreset}
@@ -375,9 +398,11 @@
       fs.lineCap = next;
       void fs.loadFile(false);
     }}
+    onToggleStream={() => void fs.toggleBackendWatch()}
     onLevelChange={(next) => (level = next)}
     {onSearchInput}
     onClearSearch={clearSearch}
+    onRemoveFieldFilter={removeFieldFilter}
     onToggleGrouped={() => {
       groupedMode = !groupedMode;
       if (groupedMode) void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
@@ -387,47 +412,14 @@
     onSavePreset={() => void fs.savePreset(source, level, minLevelMode, search)}
   />
 
-  {#if compiledFilter.regexTooLong}
-    <div class="inline-banner warn" role="alert">Regex exceeds 256 characters. Using plain substring match.</div>
-  {:else if compiledFilter.invalidRegex}
-    <div class="inline-banner warn" role="alert">
-      Invalid regex{compiledFilter.regexErr ? ` (${compiledFilter.regexErr})` : ''}. Using plain substring match.
-    </div>
-  {/if}
-  {#if fs.watchedFile}
-    <div class="inline-banner info row-gap-sm" role="status">
-      <span class="flex-1">Streaming {fileBasename(fs.watchedFile)} into Events</span>
-      <button class="btn btn-sm" type="button" onclick={() => void fs.toggleBackendWatch()}>Stop stream</button>
-    </div>
-  {/if}
-  {#if fs.presetErr}
-    <div class="inline-banner err row-gap-sm" role="alert">
-      <span class="flex-1">Presets error: {fs.presetErr}</span>
-      <button class="btn btn-sm" type="button" onclick={() => void fs.refreshPresets()}>Retry</button>
-    </div>
-  {/if}
-  {#if mode === 'buffer' && groupedMode && fs.groupErr}
-    <div class="inline-banner err row-gap-sm" role="alert">
-      <span class="flex-1">Failed to group logs: {fs.groupErr}</span>
-      <button
-        class="btn btn-sm"
-        type="button"
-        onclick={() => void fs.refreshGroups(source, level, minLevelMode, debouncedSearch)}
-      >
-        Retry
-      </button>
-    </div>
-  {/if}
-  {#if mode === 'file' && fs.listErr}
-    <div class="inline-banner err row-gap-sm" role="alert">
-      <span class="flex-1">Failed to list log files: {fs.listErr}</span>
-      <button class="btn btn-sm" type="button" onclick={() => void fs.refreshFiles(true)}>Retry</button>
-    </div>
-  {/if}
-  {#if mode === 'file' && fs.tailErr}
-    <div class="inline-banner err row-gap-sm" role="alert">
-      <span class="flex-1">{fs.tailErr}</span>
-      <button class="btn btn-sm" type="button" onclick={() => void fs.loadFile(false)}>Retry</button>
+  {#if activeBanner}
+    <div class="inline-banner {activeBanner.tone} row-gap-sm" role={activeBanner.tone === 'info' ? 'status' : 'alert'}>
+      <span class="flex-1">{activeBanner.text}</span>
+      {#if activeBanner.actionLabel && activeBanner.actionKind}
+        <button class="btn btn-sm" type="button" onclick={() => runBannerAction(activeBanner.actionKind)}>
+          {activeBanner.actionLabel}
+        </button>
+      {/if}
     </div>
   {/if}
 
@@ -440,9 +432,11 @@
     {hasActiveFilter}
     filesCount={fs.files.length}
     {expandedKey}
+    activeFieldFilters={fieldFilters}
     bind:logListEl
     onExpandChange={(next) => (expandedKey = next)}
     onCopyContent={(text, label) => void copyContent(text, label)}
+    onToggleFieldFilter={handleToggleFieldFilter}
     onClearFilters={clearFilters}
     onSwitchToBuffer={fs.switchToBuffer}
   />
@@ -499,7 +493,7 @@
   }
   .paused-btn {
     background: var(--surface-2);
-    border-color: var(--accent-border);
-    color: var(--accent);
+    border-color: var(--border-strong);
+    color: var(--text);
   }
 </style>

@@ -5,26 +5,43 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/dev0hq/dev0/internal/config"
 )
+
+// PathRoute maps a URL path prefix on a virtual host to a loopback upstream target.
+type PathRoute struct {
+	Prefix      string `json:"prefix"`
+	ProxyPort   int    `json:"proxyPort,omitempty"`
+	BindAddress string `json:"bindAddress,omitempty"`
+	Target      string `json:"target,omitempty"`
+	StripPrefix bool   `json:"stripPrefix,omitempty"`
+}
 
 // Route describes a single local virtual host served by the native proxy.
 type Route struct {
-	Domain     string `json:"domain"`
-	DocRoot    string `json:"docRoot,omitempty"`
-	Runtime    string `json:"runtime,omitempty"`
-	ProxyPort  int    `json:"proxyPort,omitempty"`
-	PHPPort    int    `json:"phpPort,omitempty"`
-	TLSEnabled bool   `json:"tlsEnabled,omitempty"`
-	CertFile   string `json:"certFile,omitempty"`
-	KeyFile    string `json:"keyFile,omitempty"`
+	Domain        string      `json:"domain"`
+	Aliases       []string    `json:"aliases,omitempty"`
+	DocRoot       string      `json:"docRoot,omitempty"`
+	Runtime       string      `json:"runtime,omitempty"`
+	BindAddress   string      `json:"bindAddress,omitempty"`
+	ProxyPort     int         `json:"proxyPort,omitempty"`
+	PHPPort       int         `json:"phpPort,omitempty"`
+	TLSEnabled    bool        `json:"tlsEnabled,omitempty"`
+	RedirectHTTPS bool        `json:"redirectHttps,omitempty"`
+	CertFile      string      `json:"certFile,omitempty"`
+	KeyFile       string      `json:"keyFile,omitempty"`
+	PathRoutes    []PathRoute `json:"pathRoutes,omitempty"`
 }
 
 type routeSnapshot struct {
@@ -60,7 +77,15 @@ func (rt *RouteTable) Replace(routes []Route) error {
 		if _, exists := byDomain[norm.Domain]; exists {
 			return fmt.Errorf("route[%d]: duplicate domain %q", i, norm.Domain)
 		}
+		for _, alias := range norm.Aliases {
+			if _, exists := byDomain[alias]; exists {
+				return fmt.Errorf("route[%d]: duplicate alias %q", i, alias)
+			}
+		}
 		byDomain[norm.Domain] = norm
+		for _, alias := range norm.Aliases {
+			byDomain[alias] = norm
+		}
 		list = append(list, norm)
 	}
 
@@ -113,7 +138,34 @@ func normalizeRoute(r Route) (Route, error) {
 		return Route{}, err
 	}
 	r.Domain = domain
+	if len(r.Aliases) > 0 {
+		seen := map[string]bool{domain: true}
+		cleanAliases := make([]string, 0, len(r.Aliases))
+		for _, rawAlias := range r.Aliases {
+			trimmed := strings.TrimSpace(rawAlias)
+			if trimmed == "" {
+				continue
+			}
+			alias, aErr := NormalizeHost(trimmed)
+			if aErr != nil {
+				return Route{}, fmt.Errorf("alias %q: %w", rawAlias, aErr)
+			}
+			if seen[alias] {
+				continue
+			}
+			seen[alias] = true
+			cleanAliases = append(cleanAliases, alias)
+		}
+		r.Aliases = cleanAliases
+	}
 	r.Runtime = strings.ToLower(strings.TrimSpace(r.Runtime))
+	if strings.TrimSpace(r.BindAddress) != "" {
+		validBind, bErr := config.ValidateLoopbackBindAddress(r.BindAddress)
+		if bErr != nil {
+			return Route{}, bErr
+		}
+		r.BindAddress = validBind
+	}
 	if r.DocRoot != "" {
 		r.DocRoot = filepath.Clean(r.DocRoot)
 	}
@@ -129,7 +181,109 @@ func normalizeRoute(r Route) (Route, error) {
 	if r.TLSEnabled && (r.CertFile == "" || r.KeyFile == "") {
 		return Route{}, errors.New("tls enabled route requires both certFile and keyFile")
 	}
+	if len(r.PathRoutes) > 0 {
+		cleanPRs := make([]PathRoute, 0, len(r.PathRoutes))
+		seenPrefix := make(map[string]bool, len(r.PathRoutes))
+		for idx, pr := range r.PathRoutes {
+			normPR, prErr := normalizePathRoute(pr)
+			if prErr != nil {
+				return Route{}, fmt.Errorf("pathRoute[%d]: %w", idx, prErr)
+			}
+			if seenPrefix[normPR.Prefix] {
+				return Route{}, fmt.Errorf("pathRoute[%d]: duplicate prefix %q", idx, normPR.Prefix)
+			}
+			seenPrefix[normPR.Prefix] = true
+			cleanPRs = append(cleanPRs, normPR)
+		}
+		sort.SliceStable(cleanPRs, func(i, j int) bool {
+			return len(cleanPRs[i].Prefix) > len(cleanPRs[j].Prefix)
+		})
+		r.PathRoutes = cleanPRs
+	}
 	return r, nil
+}
+
+func normalizePathRoute(pr PathRoute) (PathRoute, error) {
+	rawPrefix := strings.TrimSpace(pr.Prefix)
+	if rawPrefix == "" || !strings.HasPrefix(rawPrefix, "/") {
+		return PathRoute{}, fmt.Errorf("prefix %q must start with '/'", pr.Prefix)
+	}
+	for i := 0; i < len(rawPrefix); i++ {
+		if rawPrefix[i] < 0x20 || rawPrefix[i] == 0x7f || rawPrefix[i] == '\\' {
+			return PathRoute{}, fmt.Errorf("invalid character in prefix %q", pr.Prefix)
+		}
+	}
+	for _, seg := range strings.Split(rawPrefix, "/") {
+		if seg == ".." {
+			return PathRoute{}, fmt.Errorf("traversal segment not allowed in prefix %q", pr.Prefix)
+		}
+	}
+	pr.Prefix = path.Clean(rawPrefix)
+
+	if strings.TrimSpace(pr.BindAddress) != "" {
+		validBind, err := config.ValidateLoopbackBindAddress(pr.BindAddress)
+		if err != nil {
+			return PathRoute{}, err
+		}
+		pr.BindAddress = validBind
+	}
+
+	if target := strings.TrimSpace(pr.Target); target != "" {
+		u, err := url.Parse(target)
+		if err != nil {
+			return PathRoute{}, fmt.Errorf("invalid target %q: %w", pr.Target, err)
+		}
+		scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+		if scheme != "http" && scheme != "https" {
+			return PathRoute{}, fmt.Errorf("target %q must use http or https scheme", pr.Target)
+		}
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			host = "127.0.0.1"
+		}
+		validHost, err := config.ValidateLoopbackBindAddress(host)
+		if err != nil {
+			return PathRoute{}, fmt.Errorf("target %q must resolve to loopback: %w", pr.Target, err)
+		}
+		portStr := u.Port()
+		if portStr == "" {
+			if scheme == "https" {
+				portStr = "443"
+			} else {
+				portStr = "80"
+			}
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return PathRoute{}, fmt.Errorf("invalid target port in %q", pr.Target)
+		}
+		pr.BindAddress = validHost
+		pr.ProxyPort = port
+		pr.Target = scheme + "://" + net.JoinHostPort(validHost, strconv.Itoa(port))
+		return pr, nil
+	}
+
+	if pr.ProxyPort < 1 || pr.ProxyPort > 65535 {
+		return PathRoute{}, fmt.Errorf("invalid proxy port %d", pr.ProxyPort)
+	}
+	return pr, nil
+}
+
+// matchPathRoute finds the longest matching PathRoute for reqPath.
+func (r Route) matchPathRoute(reqPath string) (PathRoute, bool) {
+	if len(r.PathRoutes) == 0 {
+		return PathRoute{}, false
+	}
+	cleanPath := reqPath
+	if cleanPath == "" {
+		cleanPath = "/"
+	}
+	for _, pr := range r.PathRoutes {
+		if pr.Prefix == "/" || cleanPath == pr.Prefix || strings.HasPrefix(cleanPath, pr.Prefix+"/") {
+			return pr, true
+		}
+	}
+	return PathRoute{}, false
 }
 
 // NormalizeHost strictly validates and normalizes an HTTP Host header or SNI server name.

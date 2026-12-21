@@ -207,6 +207,7 @@ func (api *SitesAPI) SetSiteAliases(siteID string, aliases []string) error {
 	}
 	vhosts.InvalidateSitesCache()
 	api.m.refreshRunningDNSDomains(deps)
+	api.m.reloadNativeProxyIfRunning()
 	deps.Log("sites", "ok", fmt.Sprintf("updated %d alias(es) for site %s", len(validated), id))
 	return nil
 }
@@ -343,6 +344,8 @@ func (api *SitesAPI) GenerateWebServerConfig(server string) (string, error) {
 	deps.Log("vhosts", "ok", fmt.Sprintf("generated %s config for %d site(s)", target, res.SitesCount))
 
 	switch target {
+	case "native":
+		return api.m.renderNativeRoutesJSON(deps)
 	case "caddy":
 		raw, err := os.ReadFile(res.CaddyFile)
 		if err != nil {

@@ -61,18 +61,147 @@ func topologicalOrder(manifests []config.ServiceManifest) ([]config.ServiceManif
 	return out, nil
 }
 
-// Start launches a managed service using its rendered ArgsTemplate inside a per-service Job Object.
-func (m *Manager) Start(id string) (ServiceStatus, error) {
-	mf, ok := m.findManifest(id)
-	if !ok {
-		return ServiceStatus{}, fmt.Errorf("unknown service %q", id)
+var (
+	dependencyReadyTimeout = 10 * time.Second
+	dependencyPollInterval = 100 * time.Millisecond
+)
+
+// collectDependencyOrder returns targetID and its transitive dependencies in topological order
+// (dependencies first, target last) and errors on dependency cycles.
+func collectDependencyOrder(manifests []config.ServiceManifest, targetID string) ([]config.ServiceManifest, error) {
+	byID := make(map[string]config.ServiceManifest, len(manifests))
+	for _, mf := range manifests {
+		byID[mf.ID] = mf
 	}
-	m.mu.Lock()
-	m.stopGen[id]++
-	gen := m.stopGen[id]
-	m.restarts[id] = 0
-	m.mu.Unlock()
-	return m.startManifestWithGen(mf, gen, true)
+	if _, ok := byID[targetID]; !ok {
+		return nil, fmt.Errorf("unknown service %q", targetID)
+	}
+	const (
+		unvisited = 0
+		visiting  = 1
+		visited   = 2
+	)
+	state := make(map[string]int, len(manifests))
+	var order []config.ServiceManifest
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case visiting:
+			return fmt.Errorf("cyclic dependsOn detected involving %q", id)
+		case visited:
+			return nil
+		}
+		mf, ok := byID[id]
+		if !ok {
+			return nil
+		}
+		state[id] = visiting
+		for _, depID := range mf.DependsOn {
+			if depID == "" || depID == id {
+				continue
+			}
+			if _, exists := byID[depID]; !exists {
+				continue
+			}
+			if err := visit(depID); err != nil {
+				return err
+			}
+		}
+		state[id] = visited
+		order = append(order, mf)
+		return nil
+	}
+	if err := visit(targetID); err != nil {
+		return nil, err
+	}
+	return order, nil
+}
+
+func (m *Manager) waitForServiceReady(mf config.ServiceManifest, activePort int, timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = dependencyReadyTimeout
+	}
+	m.mu.RLock()
+	bindAddr := m.bindAddr
+	stopCh := m.stopCh
+	m.mu.RUnlock()
+
+	probe := ""
+	if mf.HealthProbe != "" {
+		probe = renderProbe(mf.HealthProbe, m.templateVars(mf, activePort, bindAddr))
+	} else if activePort > 0 {
+		probe = fmt.Sprintf("tcp:%d", activePort)
+	}
+	if probe == "" {
+		return true
+	}
+
+	deadline := time.Now().Add(timeout)
+	for {
+		m.mu.RLock()
+		closed := m.closed
+		proc := m.procs[mf.ID]
+		m.mu.RUnlock()
+		if closed || proc == nil {
+			return false
+		}
+		remain := time.Until(deadline)
+		if remain <= 0 {
+			return false
+		}
+		probeTimeout := min(remain, 500*time.Millisecond)
+		if strings.HasPrefix(probe, "cmd:") {
+			probeTimeout = min(remain, 1500*time.Millisecond)
+		}
+		if ProbeHealth(probe, bindAddr, probeTimeout) {
+			return true
+		}
+		waitStep := min(dependencyPollInterval, time.Until(deadline))
+		if waitStep <= 0 {
+			return false
+		}
+		select {
+		case <-stopCh:
+			return false
+		case <-time.After(waitStep):
+		}
+	}
+}
+
+// Start launches a managed service (first starting and waiting on any declared DependsOn dependencies)
+// using its rendered ArgsTemplate inside a per-service Job Object.
+func (m *Manager) Start(id string) (ServiceStatus, error) {
+	m.mu.RLock()
+	manifests := append([]config.ServiceManifest(nil), m.manifests...)
+	m.mu.RUnlock()
+
+	order, err := collectDependencyOrder(manifests, id)
+	if err != nil {
+		return ServiceStatus{}, err
+	}
+	for i := 0; i < len(order)-1; i++ {
+		depMF := order[i]
+		m.mu.RLock()
+		depSt, depProc := m.serviceMetaLocked(depMF)
+		m.mu.RUnlock()
+		activePort := depSt.ActivePort
+		if depProc == nil {
+			startedSt, sErr := m.startManifest(depMF)
+			if sErr != nil {
+				return ServiceStatus{}, fmt.Errorf("start dependency %q for %q: %w", depMF.ID, id, sErr)
+			}
+			activePort = startedSt.ActivePort
+		} else if depProc.port > 0 {
+			activePort = depProc.port
+		}
+		if !m.waitForServiceReady(depMF, activePort, dependencyReadyTimeout) {
+			err := fmt.Errorf("dependency %q did not become ready within %s", depMF.ID, dependencyReadyTimeout)
+			m.log(id, "warn", err.Error())
+			return ServiceStatus{}, err
+		}
+	}
+	mf := order[len(order)-1]
+	return m.startManifest(mf)
 }
 
 func (m *Manager) startManifest(mf config.ServiceManifest) (ServiceStatus, error) {
@@ -224,7 +353,8 @@ func (m *Manager) Restart(id string) (ServiceStatus, error) {
 	return m.Start(id)
 }
 
-// StartAll starts all auto-start services in topological dependsOn order.
+// StartAll starts all auto-start services in topological dependsOn order, waiting for
+// declared dependencies to pass readiness probes (bounded by dependencyReadyTimeout).
 func (m *Manager) StartAll() []ServiceStatus {
 	m.mu.RLock()
 	manifests := append([]config.ServiceManifest(nil), m.manifests...)
@@ -234,8 +364,63 @@ func (m *Manager) StartAll() []ServiceStatus {
 	if err != nil {
 		m.log("services", "warn", fmt.Sprintf("%v; using manifest order", err))
 	}
+	byID := make(map[string]config.ServiceManifest, len(ordered))
+	for _, mf := range ordered {
+		byID[mf.ID] = mf
+	}
+	readyDeps := make(map[string]bool, len(ordered))
+	failedDeps := make(map[string]bool, len(ordered))
+
 	for _, mf := range ordered {
 		if !shouldAutoStart(mf) {
+			continue
+		}
+		depBlocked := false
+		for _, depID := range mf.DependsOn {
+			depMF, known := byID[depID]
+			if !known {
+				continue
+			}
+			if failedDeps[depID] {
+				m.log(mf.ID, "warn", fmt.Sprintf("skipping %s: dependency %s failed readiness", mf.Name, depID))
+				depBlocked = true
+				break
+			}
+			if readyDeps[depID] {
+				continue
+			}
+			m.mu.RLock()
+			depSt, depProc := m.serviceMetaLocked(depMF)
+			m.mu.RUnlock()
+			depPort := depSt.ActivePort
+			if depProc == nil {
+				if depSt.BinaryPath == "" {
+					m.log(mf.ID, "warn", fmt.Sprintf("skipping %s: dependency %s binary missing", mf.Name, depID))
+					failedDeps[depID] = true
+					depBlocked = true
+					break
+				}
+				startedDep, dErr := m.startManifest(depMF)
+				if dErr != nil {
+					m.log(mf.ID, "warn", fmt.Sprintf("skipping %s: dependency %s failed to start: %v", mf.Name, depID, dErr))
+					failedDeps[depID] = true
+					depBlocked = true
+					break
+				}
+				depPort = startedDep.ActivePort
+			} else if depProc.port > 0 {
+				depPort = depProc.port
+			}
+			if !m.waitForServiceReady(depMF, depPort, dependencyReadyTimeout) {
+				m.log(mf.ID, "warn", fmt.Sprintf("skipping %s: dependency %s not ready within %s", mf.Name, depID, dependencyReadyTimeout))
+				failedDeps[depID] = true
+				depBlocked = true
+				break
+			}
+			readyDeps[depID] = true
+		}
+		if depBlocked {
+			failedDeps[mf.ID] = true
 			continue
 		}
 		m.mu.RLock()
@@ -244,7 +429,9 @@ func (m *Manager) StartAll() []ServiceStatus {
 		if proc != nil || st.BinaryPath == "" || st.LastError != "" {
 			continue
 		}
-		_, _ = m.startManifest(mf)
+		if _, sErr := m.startManifest(mf); sErr != nil {
+			failedDeps[mf.ID] = true
+		}
 	}
 	return m.ListStatuses()
 }

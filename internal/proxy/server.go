@@ -54,6 +54,8 @@ type TapFunc func(TapEvent)
 type ServerConfig struct {
 	HTTPAddr          string
 	HTTPSAddr         string
+	BindAddress       string
+	RedirectHTTPS     bool
 	Routes            []Route
 	Tap               TapFunc
 	MaxTLSCache       int
@@ -119,6 +121,15 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 			return nil, fmt.Errorf("invalid HTTPSAddr: %w", err)
 		}
 		cfg.HTTPSAddr = norm
+	}
+	if strings.TrimSpace(cfg.BindAddress) != "" {
+		normBind, err := config.ValidateLoopbackBindAddress(cfg.BindAddress)
+		if err != nil {
+			return nil, fmt.Errorf("invalid BindAddress: %w", err)
+		}
+		cfg.BindAddress = normBind
+	} else {
+		cfg.BindAddress = "127.0.0.1"
 	}
 	if cfg.ReadHeaderTimeout <= 0 {
 		cfg.ReadHeaderTimeout = defaultReadHeaderTimeout
@@ -358,6 +369,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, route Route) {
+	if r.TLS == nil && route.TLSEnabled && (route.RedirectHTTPS || s.cfg.RedirectHTTPS) {
+		if targetURL, ok := s.httpsRedirectURL(r); ok {
+			code := http.StatusPermanentRedirect
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				code = http.StatusMovedPermanently
+			}
+			http.Redirect(w, r, targetURL, code)
+			return
+		}
+	}
+	if pr, matched := route.matchPathRoute(r.URL.Path); matched {
+		s.servePathRoute(w, r, route, pr)
+		return
+	}
 	if route.ProxyPort > 0 {
 		s.serveReverseProxy(w, r, route)
 		return
@@ -373,10 +398,89 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, route Route) {
 	http.Error(w, "route has no upstream or document root", http.StatusBadGateway)
 }
 
+func (s *Server) effectiveBindAddr(routeBind string) string {
+	if strings.TrimSpace(routeBind) != "" {
+		return routeBind
+	}
+	if strings.TrimSpace(s.cfg.BindAddress) != "" {
+		return s.cfg.BindAddress
+	}
+	return "127.0.0.1"
+}
+
+func (s *Server) httpsRedirectURL(r *http.Request) (string, bool) {
+	httpsAddr := s.HTTPSAddr()
+	if httpsAddr == "" {
+		httpsAddr = s.cfg.HTTPSAddr
+	}
+	if httpsAddr == "" {
+		return "", false
+	}
+	_, portStr, err := net.SplitHostPort(httpsAddr)
+	if err != nil || portStr == "" || portStr == "0" {
+		return "", false
+	}
+	host := stripHostPort(r.Host)
+	if host == "" {
+		return "", false
+	}
+	authority := host
+	if portStr != "443" {
+		authority = net.JoinHostPort(host, portStr)
+	}
+	return "https://" + authority + r.URL.RequestURI(), true
+}
+
+func (s *Server) servePathRoute(w http.ResponseWriter, r *http.Request, route Route, pr PathRoute) {
+	scheme := "http"
+	bindAddr := s.effectiveBindAddr(pr.BindAddress)
+	if pr.BindAddress == "" && route.BindAddress != "" {
+		bindAddr = route.BindAddress
+	}
+	if strings.HasPrefix(pr.Target, "https://") {
+		scheme = "https"
+	}
+	target := &url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(bindAddr, strconv.Itoa(pr.ProxyPort)),
+	}
+	rp := &httputil.ReverseProxy{
+		Transport:     s.tr,
+		FlushInterval: -1,
+		Rewrite: func(prx *httputil.ProxyRequest) {
+			prx.SetURL(target)
+			if pr.StripPrefix && pr.Prefix != "/" {
+				trimmed := strings.TrimPrefix(prx.In.URL.Path, pr.Prefix)
+				if trimmed == "" || !strings.HasPrefix(trimmed, "/") {
+					trimmed = "/" + trimmed
+				}
+				prx.Out.URL.Path = trimmed
+				prx.Out.URL.RawPath = ""
+			}
+			prx.Out.Host = prx.In.Host
+			prx.SetXForwarded()
+			if prx.In.TLS != nil {
+				prx.Out.Header.Set("X-Forwarded-Proto", "https")
+			} else {
+				prx.Out.Header.Set("X-Forwarded-Proto", "http")
+			}
+			if ip, _, err := net.SplitHostPort(prx.In.RemoteAddr); err == nil {
+				prx.Out.Header.Set("X-Real-IP", ip)
+			}
+		},
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
+			s.logf("path proxy %s%s -> %s error: %v", route.Domain, pr.Prefix, target.Host, proxyErr)
+			http.Error(rw, "bad gateway", http.StatusBadGateway)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
 func (s *Server) serveReverseProxy(w http.ResponseWriter, r *http.Request, route Route) {
+	bindAddr := s.effectiveBindAddr(route.BindAddress)
 	target := &url.URL{
 		Scheme: "http",
-		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(route.ProxyPort)),
+		Host:   net.JoinHostPort(bindAddr, strconv.Itoa(route.ProxyPort)),
 	}
 	rp := &httputil.ReverseProxy{
 		Transport:     s.tr,
@@ -436,7 +540,7 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 		return
 	}
 
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(route.PHPPort))
+	addr := net.JoinHostPort(s.effectiveBindAddr(route.BindAddress), strconv.Itoa(route.PHPPort))
 	stderr, headersSent, err := s.fcgi.ServeHTTP(w, r, addr, route.DocRoot, scriptFile, scriptName, pathInfo)
 	if stderr != "" {
 		s.logf("fastcgi stderr (%s): %s", route.Domain, stderr)

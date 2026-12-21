@@ -492,6 +492,220 @@ func TestFastCGIRoundTripAndScriptConfinement(t *testing.T) {
 	}
 }
 
+func TestLaravelFrontControllerFallback(t *testing.T) {
+	projectDir := t.TempDir()
+	publicDir := filepath.Join(projectDir, "public")
+	writeTestFile(t, filepath.Join(publicDir, "index.php"), []byte("<?php echo 'laravel';"))
+	writeTestFile(t, filepath.Join(publicDir, "build", "app.js"), []byte("console.log('ok')"))
+
+	// Pretty URL /users/42 resolves to public/index.php with SCRIPT_NAME=/index.php.
+	scriptFile, scriptName, pathInfo, err := ResolveScriptFilename(publicDir, "/users/42")
+	if err != nil {
+		t.Fatalf("ResolveScriptFilename(/users/42) err = %v", err)
+	}
+	if filepath.Base(scriptFile) != "index.php" || scriptName != "/index.php" || pathInfo != "" {
+		t.Fatalf("got (%q, %q, %q), want (*index.php, /index.php, \"\")", scriptFile, scriptName, pathInfo)
+	}
+
+	// Explicit nonexistent .php file must return os.ErrNotExist (404), not silently fall back.
+	if _, _, _, err := ResolveScriptFilename(publicDir, "/missing.php"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ResolveScriptFilename(/missing.php) err = %v, want os.ErrNotExist", err)
+	}
+
+	// Traversal must still fail closed with ErrPathTraversal.
+	if _, _, _, err := ResolveScriptFilename(publicDir, "/../.env"); !errors.Is(err, ErrPathTraversal) {
+		t.Fatalf("ResolveScriptFilename(/../.env) err = %v, want ErrPathTraversal", err)
+	}
+
+	// End-to-end mock FastCGI check verifying REQUEST_URI=/users/42?page=2 & SCRIPT_NAME=/index.php.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen mock fcgi: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	gotParams := make(chan map[string]string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		var paramsBuf bytes.Buffer
+		var reqID uint16
+		for {
+			rec, err := DecodeFCGIRecord(conn)
+			if err != nil {
+				return
+			}
+			reqID = rec.RequestID
+			switch rec.Type {
+			case fcgiParams:
+				paramsBuf.Write(rec.Content)
+			case fcgiStdin:
+				if len(rec.Content) == 0 {
+					gotParams <- decodeFCGIParamsTest(paramsBuf.Bytes())
+					_ = EncodeFCGIRecord(conn, FCGIRecord{
+						Type:      fcgiStdout,
+						RequestID: reqID,
+						Content:   []byte("Content-Type: application/json\r\n\r\n{\"user\":42}"),
+					})
+					end := make([]byte, 8)
+					end[4] = fcgiRequestComplete
+					_ = EncodeFCGIRecord(conn, FCGIRecord{Type: fcgiEndRequest, RequestID: reqID, Content: end})
+					return
+				}
+			}
+		}
+	}()
+
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	var fcgiPort int
+	_, _ = fmt.Sscanf(portStr, "%d", &fcgiPort)
+
+	srv, err := NewServer(ServerConfig{
+		HTTPAddr: "127.0.0.1:0",
+		Routes:   []Route{{Domain: "laravel.test", DocRoot: publicDir, Runtime: "php", PHPPort: fcgiPort}},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "http://laravel.test/users/42?page=2", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"user":42}` {
+		t.Fatalf("Laravel pretty URL resp: code=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	params := <-gotParams
+	if params["SCRIPT_NAME"] != "/index.php" {
+		t.Errorf("SCRIPT_NAME = %q, want /index.php", params["SCRIPT_NAME"])
+	}
+	if params["REQUEST_URI"] != "/users/42?page=2" {
+		t.Errorf("REQUEST_URI = %q, want /users/42?page=2", params["REQUEST_URI"])
+	}
+	if params["REDIRECT_STATUS"] != "200" {
+		t.Errorf("REDIRECT_STATUS = %q, want 200", params["REDIRECT_STATUS"])
+	}
+
+	// Static asset inside public/ still served directly without hitting FastCGI.
+	jsReq := httptest.NewRequest(http.MethodGet, "http://laravel.test/build/app.js", nil)
+	jsRec := httptest.NewRecorder()
+	srv.ServeHTTP(jsRec, jsReq)
+	if jsRec.Code != http.StatusOK || jsRec.Body.String() != "console.log('ok')" {
+		t.Fatalf("Laravel static asset resp: code=%d body=%q", jsRec.Code, jsRec.Body.String())
+	}
+}
+
+func TestAliasesBindAddressRedirectAndPathRoutes(t *testing.T) {
+	apiBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "api:%s", r.URL.Path)
+	}))
+	defer apiBackend.Close()
+	_, apiPortStr, _ := net.SplitHostPort(strings.TrimPrefix(apiBackend.URL, "http://"))
+	var apiPort int
+	_, _ = fmt.Sscanf(apiPortStr, "%d", &apiPort)
+
+	adminBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "admin:%s", r.URL.Path)
+	}))
+	defer adminBackend.Close()
+
+	docRoot := t.TempDir()
+	writeTestFile(t, filepath.Join(docRoot, "index.html"), []byte("home"))
+	certFile, keyFile := writeSelfSignedCert(t, docRoot, "app.test", "11")
+
+	// Reject duplicate aliases across routes.
+	if _, err := NewRouteTable(
+		Route{Domain: "a.test", Aliases: []string{"shared.test"}, DocRoot: docRoot},
+		Route{Domain: "b.test", Aliases: []string{"shared.test"}, DocRoot: docRoot},
+	); err == nil {
+		t.Fatal("expected error for duplicate alias across routes")
+	}
+
+	// Reject non-loopback BindAddress and non-loopback PathRoute Target.
+	if _, err := NewServer(ServerConfig{HTTPAddr: "127.0.0.1:0", BindAddress: "0.0.0.0"}); err == nil {
+		t.Fatal("expected error for non-loopback ServerConfig.BindAddress")
+	}
+	if _, err := NewRouteTable(Route{
+		Domain:     "bad.test",
+		PathRoutes: []PathRoute{{Prefix: "/api", Target: "http://example.com:8080"}},
+	}); err == nil {
+		t.Fatal("expected error for non-loopback PathRoute target")
+	}
+
+	srv, err := NewServer(ServerConfig{
+		HTTPAddr:    "127.0.0.1:0",
+		HTTPSAddr:   "127.0.0.1:8443",
+		BindAddress: "127.0.0.1",
+		Routes: []Route{
+			{
+				Domain:      "app.test",
+				Aliases:     []string{"www.app.test", "APP.TEST"},
+				DocRoot:     docRoot,
+				Runtime:     "static",
+				BindAddress: "127.0.0.1",
+				PathRoutes: []PathRoute{
+					{Prefix: "/api", ProxyPort: apiPort, StripPrefix: true},
+					{Prefix: "/api/admin", Target: adminBackend.URL},
+				},
+			},
+			{
+				Domain:        "secure.test",
+				DocRoot:       docRoot,
+				Runtime:       "static",
+				TLSEnabled:    true,
+				RedirectHTTPS: true,
+				CertFile:      certFile,
+				KeyFile:       keyFile,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+
+	// Alias lookup serves static home.
+	aliasReq := httptest.NewRequest(http.MethodGet, "http://www.app.test/", nil)
+	aliasRec := httptest.NewRecorder()
+	srv.ServeHTTP(aliasRec, aliasReq)
+	if aliasRec.Code != http.StatusOK || aliasRec.Body.String() != "home" {
+		t.Fatalf("alias resp: code=%d body=%q", aliasRec.Code, aliasRec.Body.String())
+	}
+
+	// Path-prefix route /api/v1/items strips /api prefix.
+	apiReq := httptest.NewRequest(http.MethodGet, "http://app.test/api/v1/items", nil)
+	apiRec := httptest.NewRecorder()
+	srv.ServeHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusOK || apiRec.Body.String() != "api:/v1/items" {
+		t.Fatalf("/api path route resp: code=%d body=%q", apiRec.Code, apiRec.Body.String())
+	}
+
+	// Longest-prefix match /api/admin/users routes to adminBackend without stripping prefix.
+	adminReq := httptest.NewRequest(http.MethodGet, "http://app.test/api/admin/users", nil)
+	adminRec := httptest.NewRecorder()
+	srv.ServeHTTP(adminRec, adminReq)
+	if adminRec.Code != http.StatusOK || adminRec.Body.String() != "admin:/api/admin/users" {
+		t.Fatalf("/api/admin path route resp: code=%d body=%q", adminRec.Code, adminRec.Body.String())
+	}
+
+	// HTTP -> HTTPS redirect on GET (301) and POST (308).
+	getRedirReq := httptest.NewRequest(http.MethodGet, "http://secure.test/dashboard?tab=1", nil)
+	getRedirRec := httptest.NewRecorder()
+	srv.ServeHTTP(getRedirRec, getRedirReq)
+	if getRedirRec.Code != http.StatusMovedPermanently || getRedirRec.Header().Get("Location") != "https://secure.test:8443/dashboard?tab=1" {
+		t.Fatalf("GET redirect: code=%d loc=%q", getRedirRec.Code, getRedirRec.Header().Get("Location"))
+	}
+
+	postRedirReq := httptest.NewRequest(http.MethodPost, "http://secure.test/submit", nil)
+	postRedirRec := httptest.NewRecorder()
+	srv.ServeHTTP(postRedirRec, postRedirReq)
+	if postRedirRec.Code != http.StatusPermanentRedirect || postRedirRec.Header().Get("Location") != "https://secure.test:8443/submit" {
+		t.Fatalf("POST redirect: code=%d loc=%q", postRedirRec.Code, postRedirRec.Header().Get("Location"))
+	}
+}
+
 func TestSNICertLookupReloadAndLRU(t *testing.T) {
 	dir := t.TempDir()
 	certA, keyA := writeSelfSignedCert(t, dir, "a.test", "1")

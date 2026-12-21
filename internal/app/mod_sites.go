@@ -24,10 +24,11 @@ import (
 
 // SitesModule owns site discovery, .env, TLS, hosts sync, Nginx vhosts, scaffolding, Git actions, and share tunnels.
 type SitesModule struct {
-	mu     sync.RWMutex
-	deps   Deps
-	shareM *share.Manager
-	api    *SitesAPI
+	mu          sync.RWMutex
+	deps        Deps
+	shareM      *share.Manager
+	proxyBridge *nativeProxyBridge
+	api         *SitesAPI
 }
 
 // NewSitesModule constructs the Sites module.
@@ -58,6 +59,7 @@ func (m *SitesModule) Init(deps Deps) error {
 }
 
 func (m *SitesModule) Close() error {
+	m.stopNativeProxy()
 	StopSitesDNS(m)
 	m.mu.Lock()
 	sm := m.shareM
@@ -275,6 +277,7 @@ func (api *SitesAPI) EnableSiteTLS(domain string) (string, error) {
 		return "", err
 	}
 	vhosts.InvalidateSitesCache()
+	api.m.reloadNativeProxyIfRunning()
 	deps.Log("tls", "ok", fmt.Sprintf("generated local cert for %s", domain))
 	return crt, nil
 }
@@ -385,7 +388,13 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 	sites := api.ListSites()
 	webServer := strings.ToLower(strings.TrimSpace(cfg.WebServer))
 	if webServer == "" {
+		webServer = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
+	}
+	if webServer == "" {
 		webServer = "nginx"
+	}
+	if isNativeProxyActive(cfg) {
+		webServer = "native"
 	}
 	res, err := vhosts.SyncVhosts(webServer, deps.Paths.BaseDir, deps.Paths.CertsDir, cfg.BindAddress, sites, func(s vhosts.Site) int {
 		sitePHP := ""
@@ -397,7 +406,23 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 	if err != nil {
 		return res, err
 	}
-	if webServer == "nginx" {
+	if webServer == "native" {
+		ctx := deps.StopCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		st, pErr := api.m.syncNativeProxy(ctx, reload)
+		if pErr != nil {
+			res.Validated = false
+			res.Reloaded = false
+			res.TestOutput = pErr.Error()
+			return res, pErr
+		}
+		res.Validated = true
+		res.Reloaded = st.Running
+		res.SitesCount = st.RouteCount
+		deps.Log("vhosts", "ok", fmt.Sprintf("synced %d native proxy route(s) (running=%v)", res.SitesCount, st.Running))
+	} else if webServer == "nginx" {
 		nginxExe := ""
 		if deps.RuntimeBinPaths != nil {
 			for _, bin := range deps.RuntimeBinPaths() {

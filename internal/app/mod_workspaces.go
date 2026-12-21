@@ -32,6 +32,7 @@ type WorkspaceActionResult struct {
 	ServicesStarted []string `json:"servicesStarted"`
 	WatchersStarted []string `json:"watchersStarted"`
 	WatchersStopped []string `json:"watchersStopped"`
+	HooksRun        []string `json:"hooksRun"`
 	Errors          []string `json:"errors"`
 }
 
@@ -497,6 +498,15 @@ func (api *WorkspacesAPI) WorkspaceUp(projectDir string) (WorkspaceActionResult,
 		api.m.recordWatchers(canon, tracked)
 	}
 
+	if ran, hErr := api.m.runTrustedHook(deps, canon, "onUp", manifest); ran {
+		res.HooksRun = append(res.HooksRun, "onUp")
+		if hErr != nil {
+			res.Errors = append(res.Errors, hErr.Error())
+		}
+	} else if hErr != nil {
+		res.Errors = append(res.Errors, hErr.Error())
+	}
+
 	api.m.mu.RLock()
 	res.Active = api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
 	api.m.mu.RUnlock()
@@ -525,6 +535,20 @@ func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResul
 	stopped, stopErrs := api.m.stopWatchersForDir(deps, canon)
 	res.WatchersStopped = append(res.WatchersStopped, stopped...)
 	res.Errors = append(res.Errors, stopErrs...)
+
+	if st, sErr := api.m.RequireTrusted(canon); sErr == nil {
+		res.Trusted = st.Trusted
+	}
+	if manifest, _, mErr := config.LoadWorkspaceManifest(canon); mErr == nil && manifest != nil {
+		if ran, hErr := api.m.runTrustedHook(deps, canon, "onDown", manifest); ran {
+			res.HooksRun = append(res.HooksRun, "onDown")
+			if hErr != nil {
+				res.Errors = append(res.Errors, hErr.Error())
+			}
+		} else if hErr != nil {
+			res.Errors = append(res.Errors, hErr.Error())
+		}
+	}
 
 	api.m.mu.RLock()
 	wasActive := api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
@@ -574,15 +598,28 @@ func (api *WorkspacesAPI) WorkspaceSwitch(projectDir string) (WorkspaceActionRes
 	}
 
 	prevActive, _ := api.ActiveWorkspace()
-	var prevStopped, prevErrs []string
+	var prevStopped, prevHooks, prevErrs []string
 	if prevActive != "" && !sameWorkspacePath(prevActive, canon) {
 		prevStopped, prevErrs = api.m.stopWatchersForDir(deps, prevActive)
+		if prevMf, _, mErr := config.LoadWorkspaceManifest(prevActive); mErr == nil && prevMf != nil {
+			if ran, hErr := api.m.runTrustedHook(deps, prevActive, "onDown", prevMf); ran {
+				prevHooks = append(prevHooks, "onDown")
+				if hErr != nil {
+					prevErrs = append(prevErrs, hErr.Error())
+				}
+			} else if hErr != nil {
+				prevErrs = append(prevErrs, hErr.Error())
+			}
+		}
 	}
 
 	res, err = api.WorkspaceUp(canon)
 	res.Action = "switch"
 	if len(prevStopped) > 0 {
 		res.WatchersStopped = append(prevStopped, res.WatchersStopped...)
+	}
+	if len(prevHooks) > 0 {
+		res.HooksRun = append(prevHooks, res.HooksRun...)
 	}
 	if len(prevErrs) > 0 {
 		res.Errors = append(prevErrs, res.Errors...)
@@ -650,6 +687,7 @@ func newWorkspaceActionResult(action string) WorkspaceActionResult {
 		ServicesStarted: []string{},
 		WatchersStarted: []string{},
 		WatchersStopped: []string{},
+		HooksRun:        []string{},
 		Errors:          []string{},
 	}
 }

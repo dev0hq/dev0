@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import XTermPane from '../components/XTermPane.svelte';
-  import { UiButton, UiEmptyState, UiSelect, UiTabs, UiToolbar, type UiSelectItem } from '../components/ui';
+  import { UiButton, UiEmptyState, type UiMenuItem, type UiSelectItem } from '../components/ui';
   import { loadPref, savePref } from '../lib/ui';
   import { makeWindowInstanceTag } from '../lib/window';
   import { sitesApi } from '../modules/sites/api';
@@ -11,7 +11,8 @@
   import TerminalHistoryPane from './terminal/TerminalHistoryPane.svelte';
   import TerminalRunnerPane from './terminal/TerminalRunnerPane.svelte';
   import TerminalTabBar from './terminal/TerminalTabBar.svelte';
-  import { MODE_ITEMS, ptySessionId, type OpenRequest, type TerminalTab } from './terminal/terminalHelpers';
+  import TerminalToolbar from './terminal/TerminalToolbar.svelte';
+  import { ptySessionId, type OpenRequest, type TerminalTab } from './terminal/terminalHelpers';
   import { createTerminalState } from './terminal/terminalState.svelte';
 
   interface Props {
@@ -39,6 +40,8 @@
   });
 
   let siteTasks = $state.raw<ProjectTask[]>([]);
+  let showInteractiveHistory = $state(false);
+  let runnerHistoryCollapsed = $state(false);
   let lastOpenSeq = 0;
   let stageEl = $state<HTMLDivElement | null>(null);
   let splitDragging = $state(false);
@@ -65,7 +68,6 @@
       ts.secondaryTab.id !== ts.activeTab.id,
     ),
   );
-
   const activeSplitSize = $derived(ts.splitMode === 'vertical' ? splitSizes.vertical : splitSizes.horizontal);
 
   function updateSplitSize(dir: 'horizontal' | 'vertical', next: number, total?: number) {
@@ -82,23 +84,18 @@
     const target = e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);
     const rect = stageEl.getBoundingClientRect();
-
-    function onMove(ev: PointerEvent) {
-      const next =
-        dir === 'horizontal'
-          ? clampSplitSize(ev.clientX - rect.left, rect.width)
-          : clampSplitSize(ev.clientY - rect.top, rect.height);
-      splitSizes = { ...splitSizes, [dir]: next };
-    }
-
-    function onUp() {
+    const onMove = (ev: PointerEvent) => {
+      const val = dir === 'horizontal' ? ev.clientX - rect.left : ev.clientY - rect.top;
+      const total = dir === 'horizontal' ? rect.width : rect.height;
+      splitSizes = { ...splitSizes, [dir]: clampSplitSize(val, total) };
+    };
+    const onUp = () => {
       splitDragging = false;
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
       target.removeEventListener('pointercancel', onUp);
       savePref(`termSplit-${dir}`, String(splitSizes[dir]));
-    }
-
+    };
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
     target.addEventListener('pointercancel', onUp);
@@ -108,16 +105,17 @@
     if (ts.splitMode === 'none') return;
     const dir = ts.splitMode;
     const step = e.shiftKey ? 24 : 8;
-    const decKey = dir === 'horizontal' ? 'ArrowLeft' : 'ArrowUp';
-    const incKey = dir === 'horizontal' ? 'ArrowRight' : 'ArrowDown';
+    const [decKey, incKey] = dir === 'horizontal' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
     if (e.key !== decKey && e.key !== incKey && e.key !== 'Home') return;
     e.preventDefault();
     const total = stageEl ? (dir === 'horizontal' ? stageEl.clientWidth : stageEl.clientHeight) : undefined;
-    const def = dir === 'horizontal' ? SPLIT_DEFAULT_H : SPLIT_DEFAULT_V;
-    const cur = splitSizes[dir];
-    if (e.key === 'Home') updateSplitSize(dir, def, total);
-    else if (e.key === decKey) updateSplitSize(dir, cur - step, total);
-    else updateSplitSize(dir, cur + step, total);
+    const next =
+      e.key === 'Home'
+        ? dir === 'horizontal'
+          ? SPLIT_DEFAULT_H
+          : SPLIT_DEFAULT_V
+        : splitSizes[dir] + (e.key === decKey ? -step : step);
+    updateSplitSize(dir, next, total);
   }
 
   function resetSplitSize() {
@@ -126,40 +124,95 @@
     updateSplitSize(dir, dir === 'horizontal' ? SPLIT_DEFAULT_H : SPLIT_DEFAULT_V);
   }
 
-  const allDirs = $derived.by(() => {
-    const seen = new Set<string>(['.']);
-    const extras: string[] = [];
-    for (const s of sites) seen.add(s.path);
-    for (const d of ts.customDirs) {
-      if (d && !seen.has(d)) {
-        seen.add(d);
-        extras.push(d);
-      }
+  function launchProjectTask(cmd: string) {
+    if (!cmd) return;
+    if (ts.mode === 'runner') {
+      ts.command = cmd;
+      void ts.runCmd();
+    } else if (!ts.activeTab) {
+      onLog('terminal', 'warn', 'Open a terminal tab before launching a task.');
+    } else if (ts.activeTab.status !== 'connected') {
+      onLog('terminal', 'warn', 'Connect the active terminal tab before launching a task.');
+    } else {
+      void terminalApi
+        .writeLocalPTY(ptySessionId(ts.activeTab), `${cmd}\r`)
+        .catch((err) => onLog('terminal', 'err', `Failed to launch task: ${String(err)}`));
     }
-    return extras;
+  }
+
+  const allDirs = $derived.by(() => {
+    const seen = new Set<string>(['.', ...sites.map((s) => s.path)]);
+    return ts.customDirs.filter((d) => {
+      if (!d || seen.has(d)) return false;
+      seen.add(d);
+      return true;
+    });
   });
 
   const workDirItems = $derived<UiSelectItem[]>([
     { value: '.', label: 'Current folder' },
-    ...sites.map((site) => ({ value: site.path, label: `${site.domain} (${site.path})` })),
+    ...sites.map((site) => ({ value: site.path, label: site.domain || site.name })),
     ...allDirs.map((dir) => ({ value: dir, label: dir })),
   ]);
   const shellItems = $derived<UiSelectItem[]>(ts.shells.map((sh) => ({ value: sh.id, label: sh.label })));
+  const overflowItems = $derived.by<UiMenuItem[]>(() => [
+    { id: 'browse', label: 'Browse folder…', icon: 'folder', onSelect: () => void ts.browseWorkDir() },
+    ...(ts.mode === 'interactive'
+      ? [
+          { id: 'restart', label: 'Restart shell', icon: 'refresh', onSelect: ts.requestRestartActive },
+          {
+            id: 'history-toggle',
+            label: showInteractiveHistory ? 'Hide recent commands' : 'Show recent commands',
+            icon: 'history',
+            onSelect: () => (showInteractiveHistory = !showInteractiveHistory),
+          },
+        ]
+      : [
+          {
+            id: 'runner-history-toggle',
+            label: runnerHistoryCollapsed ? 'Show recent commands' : 'Hide recent commands',
+            icon: 'history',
+            onSelect: () => (runnerHistoryCollapsed = !runnerHistoryCollapsed),
+          },
+        ]),
+    ...(siteTasks.length > 0
+      ? [
+          { kind: 'separator', id: 'sep-tasks' } as UiMenuItem,
+          ...siteTasks.slice(0, 8).map((task) => ({
+            id: `task-${task.source}-${task.name}`,
+            label: `${task.source}: ${task.name}`,
+            icon: 'play',
+            onSelect: () => launchProjectTask(task.command),
+          })),
+        ]
+      : []),
+  ]);
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (!isActive || ts.confirmState) return;
-    const target = e.target as HTMLElement | null;
-    if (ts.renamingTabId && target?.classList.contains('tab-rename-in')) return;
+    if (ts.renamingTabId && (e.target as HTMLElement | null)?.classList.contains('tab-rename-in')) return;
     const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 't') {
+    const key = e.key.toLowerCase();
+    if (ctrl && e.shiftKey && key === 't') {
       e.preventDefault();
       ts.mode = 'interactive';
       ts.createTab();
-      return;
-    }
-    if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'w' && ts.mode === 'interactive' && ts.activeTabId) {
+    } else if (ctrl && !e.shiftKey && key === 'w' && ts.mode === 'interactive' && ts.activeTabId) {
       e.preventDefault();
       ts.requestCloseTab(ts.activeTabId);
+    } else if (ctrl && e.key === 'Tab' && ts.mode === 'interactive' && ts.tabs.length > 1) {
+      e.preventDefault();
+      const idx = ts.tabs.findIndex((t) => t.id === ts.activeTabId);
+      ts.selectTab(ts.tabs[(idx + (e.shiftKey ? -1 : 1) + ts.tabs.length) % ts.tabs.length].id);
+    } else if (ctrl && e.shiftKey && (e.key === '\\' || e.key === '|') && ts.mode === 'interactive') {
+      e.preventDefault();
+      ts.toggleSplit('horizontal');
+    } else if (e.altKey && !ctrl && !e.shiftKey && ts.mode === 'interactive' && e.key >= '1' && e.key <= '9') {
+      const targetTab = ts.tabs[Number(e.key) - 1];
+      if (targetTab) {
+        e.preventDefault();
+        ts.selectTab(targetTab.id);
+      }
     }
   }
 
@@ -169,17 +222,17 @@
       siteTasks = [];
       return;
     }
-    void sitesApi
-      .listSiteTasks(dir)
-      .then((list) => {
+    void sitesApi.listSiteTasks(dir).then(
+      (list) => {
         if (ts.currentWorkDir === dir) siteTasks = list;
-      })
-      .catch((err) => {
+      },
+      (err) => {
         if (ts.currentWorkDir === dir) {
           siteTasks = [];
           onLog('terminal', 'warn', `Failed to load project tasks: ${String(err)}`);
         }
-      });
+      },
+    );
   });
 
   $effect(() => {
@@ -222,108 +275,24 @@
 {/snippet}
 
 <div class="workbench">
-  <UiToolbar title="Terminal">
-    {#snippet actions()}
-      <UiTabs
-        variant="segmented"
-        size="sm"
-        ariaLabel="Terminal mode"
-        items={MODE_ITEMS}
-        value={ts.mode}
-        onValueChange={(next) => ts.setMode(next as 'interactive' | 'runner')}
-      />
-      {#if ts.mode === 'interactive'}
-        <UiButton
-          size="sm"
-          variant="ghost"
-          active={ts.splitMode === 'horizontal'}
-          title="Split horizontally"
-          onclick={() => ts.toggleSplit('horizontal')}
-        >
-          Split H
-        </UiButton>
-        <UiButton
-          size="sm"
-          variant="ghost"
-          active={ts.splitMode === 'vertical'}
-          title="Split vertically"
-          onclick={() => ts.toggleSplit('vertical')}
-        >
-          Split V
-        </UiButton>
-        <UiButton size="sm" icon="refresh" onclick={ts.requestRestartActive}>Restart</UiButton>
-      {/if}
-    {/snippet}
-  </UiToolbar>
+  <TerminalToolbar
+    mode={ts.mode}
+    splitMode={ts.splitMode}
+    currentWorkDir={ts.currentWorkDir}
+    currentShell={ts.currentShell}
+    {workDirItems}
+    {shellItems}
+    bind:command={ts.command}
+    running={ts.running}
+    {overflowItems}
+    onWorkDirChange={ts.handleWorkDirChange}
+    onShellChange={ts.handleShellChange}
+    onModeChange={(next) => ts.setMode(next)}
+    onToggleSplit={(dir) => ts.toggleSplit(dir)}
+    onCommandKeydown={ts.handleCommandKeydown}
+    onRunCommand={() => void ts.runCmd()}
+  />
 
-  <div class="term-controls">
-    <UiSelect
-      compact
-      mono
-      maxWidth="280px"
-      ariaLabel="Working directory"
-      items={workDirItems}
-      value={ts.currentWorkDir}
-      onValueChange={ts.handleWorkDirChange}
-    />
-    <UiButton size="sm" ariaLabel="Browse working directory" onclick={() => void ts.browseWorkDir()}>Browse…</UiButton>
-    {#if siteTasks.length > 0}
-      <UiSelect
-        compact
-        mono
-        maxWidth="180px"
-        ariaLabel="Run project task"
-        placeholder="Tasks…"
-        items={siteTasks.map((t) => ({ value: t.command, label: `${t.source}: ${t.name}` }))}
-        value=""
-        onValueChange={(cmd) => {
-          if (!cmd) return;
-          if (ts.mode === 'runner') {
-            ts.command = cmd;
-            void ts.runCmd();
-          } else if (!ts.activeTab) {
-            onLog('terminal', 'warn', 'Open a terminal tab before launching a task.');
-          } else if (ts.activeTab.status !== 'connected') {
-            onLog('terminal', 'warn', 'Connect the active terminal tab before launching a task.');
-          } else {
-            void terminalApi
-              .writeLocalPTY(ptySessionId(ts.activeTab), `${cmd}\r`)
-              .catch((err) => onLog('terminal', 'err', `Failed to launch task: ${String(err)}`));
-          }
-        }}
-      />
-    {/if}
-    {#if ts.mode === 'interactive'}
-      <UiSelect
-        compact
-        ariaLabel="Shell executable"
-        items={shellItems}
-        value={ts.currentShell}
-        onValueChange={ts.handleShellChange}
-      />
-    {:else}
-      <input
-        class="ui-input runner-cmd mono flex-1"
-        type="text"
-        aria-label="Command to execute"
-        placeholder="Command (e.g. git status, php -v, go test ./...)"
-        bind:value={ts.command}
-        onkeydown={ts.handleCommandKeydown}
-      />
-      <UiButton
-        variant="primary"
-        size="sm"
-        icon="play"
-        loading={ts.running}
-        disabled={ts.running || !ts.command.trim()}
-        onclick={() => void ts.runCmd()}
-      >
-        {ts.running ? 'Running…' : 'Run'}
-      </UiButton>
-    {/if}
-  </div>
-
-  <!-- Interactive tabs stay mounted (hidden via CSS) when viewing Runner -->
   <div class="wb-pane flex-1" class:hidden={ts.mode !== 'interactive'}>
     <TerminalTabBar
       tabs={ts.tabs}
@@ -415,6 +384,11 @@
     mode={ts.mode}
     history={ts.history}
     historyError={ts.historyError}
+    collapsed={ts.mode === 'interactive' ? !showInteractiveHistory : runnerHistoryCollapsed}
+    onToggleCollapsed={() => {
+      if (ts.mode === 'interactive') showInteractiveHistory = false;
+      else runnerHistoryCollapsed = true;
+    }}
     canSendToPTY={Boolean(ts.activeTab && ts.activeTab.status === 'connected')}
     onRetry={() => void ts.loadHistory()}
     onSelectRunnerItem={ts.selectRunnerHistoryItem}
@@ -438,21 +412,6 @@
 />
 
 <style>
-  .term-controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 14px;
-    background: var(--bg-ctx);
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-    flex: none;
-  }
-  .runner-cmd {
-    height: var(--input-h-sm);
-    min-width: 180px;
-    font-size: 0.8571rem;
-  }
   .hidden {
     display: none;
   }
@@ -478,16 +437,13 @@
     flex-direction: column;
     overflow: hidden;
   }
-  .term-stage.split-h > .term-pane.pane-first {
+  .term-stage.split-h > .term-pane.pane-first,
+  .term-stage.split-v > .term-pane.pane-first {
     grid-column: 1;
     grid-row: 1;
   }
   .term-stage.split-h > .term-pane.pane-second {
     grid-column: 3;
-    grid-row: 1;
-  }
-  .term-stage.split-v > .term-pane.pane-first {
-    grid-column: 1;
     grid-row: 1;
   }
   .term-stage.split-v > .term-pane.pane-second {

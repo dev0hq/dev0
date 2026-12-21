@@ -116,3 +116,24 @@ func TestEnsureNginxMimeIncludeRespectsCustomConfigs(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncVhostsNativeWritesNoExternalFiles(t *testing.T) {
+	base := t.TempDir()
+	sites := []Site{
+		{Domain: "alpha.test", Runtime: "php", DocRoot: filepath.Join(base, "alpha", "public")},
+		{Domain: "beta.test", Runtime: "node", ProxyPort: 5173},
+	}
+	res, err := SyncVhosts("native", base, filepath.Join(base, "certs"), "127.0.0.1", sites, nil)
+	if err != nil {
+		t.Fatalf("SyncVhosts(native) err = %v", err)
+	}
+	if res.WebServer != "native" || res.SitesCount != 2 || !res.Validated {
+		t.Fatalf("unexpected native SyncVhosts result: %+v", res)
+	}
+	if res.NginxDir != "" || res.CaddyFile != "" || res.ApacheFile != "" {
+		t.Fatalf("native SyncVhosts must not populate external server paths: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(base, "conf")); !os.IsNotExist(err) {
+		t.Fatalf("native SyncVhosts should not create conf/ directory, stat err=%v", err)
+	}
+}

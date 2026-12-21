@@ -5,7 +5,10 @@ import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/wor
 import { invoke } from '../../lib/invoke';
 import type { Site } from '../../lib/types';
 
-export type WorkspaceInspection = wws.Inspection;
+export type WorkspaceInspection = wws.Inspection & {
+  vaultExists?: boolean;
+  vaultSizeBytes?: number;
+};
 export type WorkspaceTrustRecord = wws.TrustRecord;
 export type WorkspaceTrustStatus = wws.TrustStatus;
 export type WorkspaceDoctorReport = wws.DoctorReport;
@@ -21,7 +24,23 @@ export interface WorkspaceActionResult {
   servicesStarted: string[];
   watchersStarted: string[];
   watchersStopped: string[];
+  hooksRun?: string[];
   errors: string[];
+}
+
+export interface WorkspaceVaultStatus {
+  path: string;
+  vaultExists: boolean;
+  sizeBytes?: number;
+  unsealedKeys: string[];
+}
+
+export interface WorkspaceVaultResult {
+  path: string;
+  vaultPath: string;
+  secretCount: number;
+  keys: string[];
+  storedInRing: boolean;
 }
 
 export const workspacesApi = {
@@ -72,5 +91,25 @@ export const workspacesApi = {
   workspaceSwitch: (projectDir: string) =>
     invoke<WorkspaceActionResult>('WorkspacesAPI', 'WorkspaceSwitch', () =>
       $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.WorkspaceSwitch', projectDir),
+    ),
+  getWorkspaceVaultStatus: (projectDir: string) =>
+    invoke<WorkspaceVaultStatus>(
+      'WorkspacesAPI',
+      'GetWorkspaceVaultStatus',
+      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.GetWorkspaceVaultStatus', projectDir),
+      () => ({ path: projectDir, vaultExists: false, unsealedKeys: [] }),
+    ),
+  sealWorkspaceVault: (projectDir: string, passphrase: string, secrets: Record<string, string>) =>
+    invoke<WorkspaceVaultResult>('WorkspacesAPI', 'SealWorkspaceVault', () =>
+      $Call.ByName(
+        'github.com/dev0hq/dev0/internal/app.WorkspacesAPI.SealWorkspaceVault',
+        projectDir,
+        passphrase,
+        secrets,
+      ),
+    ),
+  unsealWorkspaceVault: (projectDir: string, passphrase: string) =>
+    invoke<WorkspaceVaultResult>('WorkspacesAPI', 'UnsealWorkspaceVault', () =>
+      $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.UnsealWorkspaceVault', projectDir, passphrase),
     ),
 };

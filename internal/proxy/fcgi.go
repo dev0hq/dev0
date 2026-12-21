@@ -176,13 +176,15 @@ func writeFCGILen(buf *bytes.Buffer, n int) {
 }
 
 // ResolveScriptFilename maps a request URL path to a PHP SCRIPT_FILENAME strictly confined inside docRoot.
-// It handles PATH_INFO splitting for ".php/..." URLs and falls back to index.php for directories.
+// It handles PATH_INFO splitting for ".php/..." URLs, directory index.php resolution, and
+// Laravel/Symfony/WordPress front-controller fallback to "/index.php" for clean non-file URLs.
 func ResolveScriptFilename(docRoot, reqPath string) (scriptFilename, scriptName, pathInfo string, err error) {
 	if reqPath == "" {
 		reqPath = "/"
 	}
 	scriptName = reqPath
 	lower := strings.ToLower(reqPath)
+	isExplicitPHP := strings.HasSuffix(lower, ".php") || strings.Contains(lower, ".php/")
 	if idx := strings.Index(lower, ".php/"); idx >= 0 {
 		scriptName = reqPath[:idx+4]
 		pathInfo = reqPath[idx+4:]
@@ -190,13 +192,16 @@ func ResolveScriptFilename(docRoot, reqPath string) (scriptFilename, scriptName,
 
 	resolved, err := ResolveStaticPath(docRoot, scriptName)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", "", "", err
+		if errors.Is(err, os.ErrNotExist) && !isExplicitPHP {
+			return resolveFrontController(docRoot)
 		}
 		return "", "", "", err
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && !isExplicitPHP {
+			return resolveFrontController(docRoot)
+		}
 		return "", "", "", err
 	}
 	if info.IsDir() {
@@ -206,10 +211,16 @@ func ResolveScriptFilename(docRoot, reqPath string) (scriptFilename, scriptName,
 		}
 		resolvedIdx, err := ResolveStaticPath(docRoot, indexURL)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && indexURL != "/index.php" {
+				return resolveFrontController(docRoot)
+			}
 			return "", "", "", err
 		}
 		idxInfo, err := os.Stat(resolvedIdx)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && indexURL != "/index.php" {
+				return resolveFrontController(docRoot)
+			}
 			return "", "", "", err
 		}
 		if !idxInfo.Mode().IsRegular() {
@@ -221,6 +232,21 @@ func ResolveScriptFilename(docRoot, reqPath string) (scriptFilename, scriptName,
 		return "", "", "", ErrPathTraversal
 	}
 	return resolved, scriptName, pathInfo, nil
+}
+
+func resolveFrontController(docRoot string) (scriptFilename, scriptName, pathInfo string, err error) {
+	resolvedIdx, err := ResolveStaticPath(docRoot, "/index.php")
+	if err != nil {
+		return "", "", "", err
+	}
+	idxInfo, err := os.Stat(resolvedIdx)
+	if err != nil {
+		return "", "", "", err
+	}
+	if !idxInfo.Mode().IsRegular() {
+		return "", "", "", ErrPathTraversal
+	}
+	return resolvedIdx, "/index.php", "", nil
 }
 
 // FCGIClient executes HTTP requests against a local PHP FastCGI responder.
@@ -313,10 +339,15 @@ func buildFCGIParams(req *http.Request, docRoot, scriptFilename, scriptName, pat
 			serverPort = "80"
 		}
 	}
+	scheme := "http"
+	if req.TLS != nil {
+		scheme = "https"
+	}
 	params := map[string]string{
 		"GATEWAY_INTERFACE": "CGI/1.1",
 		"REQUEST_METHOD":    req.Method,
 		"REQUEST_URI":       req.URL.RequestURI(),
+		"REQUEST_SCHEME":    scheme,
 		"QUERY_STRING":      req.URL.RawQuery,
 		"SCRIPT_FILENAME":   scriptFilename,
 		"SCRIPT_NAME":       scriptName,
@@ -330,6 +361,7 @@ func buildFCGIParams(req *http.Request, docRoot, scriptFilename, scriptName, pat
 		"REMOTE_ADDR":       remoteAddr,
 		"REMOTE_PORT":       remotePort,
 		"CONTENT_LENGTH":    strconv.Itoa(bodyLen),
+		"REDIRECT_STATUS":   "200",
 	}
 	if ct := req.Header.Get("Content-Type"); ct != "" {
 		params["CONTENT_TYPE"] = ct

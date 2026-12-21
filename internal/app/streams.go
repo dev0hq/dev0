@@ -3,11 +3,9 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"sync"
 	"time"
 
-	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/ssh"
 
@@ -90,17 +88,13 @@ func (a *App) handleLocalPTYStream(conn *application.StreamConn) {
 		sendStreamCtrl(conn, ptyControlMsg{Type: "error", Message: "terminal module unavailable"})
 		return
 	}
-	_, stream, deps, err := tm.state()
+	_, stream, _, err := tm.state()
 	if err != nil {
 		sendStreamCtrl(conn, ptyControlMsg{Type: "error", Message: err.Error()})
 		return
 	}
 
-	var binDirs []string
-	if deps.RuntimeBinDirs != nil {
-		binDirs = deps.RuntimeBinDirs()
-	}
-	env := editors.MergePathEnv(os.Environ(), binDirs)
+	env := tm.buildEnv(openMsg.WorkDir)
 
 	sessionID := openMsg.SessionID
 	var closeOnce sync.Once

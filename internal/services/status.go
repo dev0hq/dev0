@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -161,8 +162,13 @@ func (m *Manager) computeStatuses() []ServiceStatus {
 			go func() {
 				defer wg.Done()
 				for ht := range jobs {
-					ok := ProbeHealth(ht.probe, bindAddr, 150*time.Millisecond)
+					probeTimeout := 150 * time.Millisecond
+					if strings.HasPrefix(ht.probe, "cmd:") {
+						probeTimeout = 1500 * time.Millisecond
+					}
+					ok, latencyMs := ProbeHealthWithLatency(ht.probe, bindAddr, probeTimeout)
 					out[ht.idx].Healthy = &ok
+					out[ht.idx].ProbeLatencyMs = latencyMs
 				}
 			}()
 		}

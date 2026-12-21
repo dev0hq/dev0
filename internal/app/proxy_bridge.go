@@ -1,0 +1,427 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/httpclient"
+	"github.com/dev0hq/dev0/internal/phpmgr"
+	"github.com/dev0hq/dev0/internal/proxy"
+	"github.com/dev0hq/dev0/internal/vhosts"
+)
+
+// NativeProxyStatus describes the live state of the in-process pure-Go reverse proxy.
+type NativeProxyStatus struct {
+	Running    bool   `json:"running"`
+	HTTPAddr   string `json:"httpAddr,omitempty"`
+	HTTPSAddr  string `json:"httpsAddr,omitempty"`
+	RouteCount int    `json:"routeCount"`
+	LastError  string `json:"lastError,omitempty"`
+}
+
+type nativeProxyBridge struct {
+	mu         sync.Mutex
+	srv        *proxy.Server
+	httpAddr   string
+	httpsAddr  string
+	bindAddr   string
+	routeCount int
+	lastErr    string
+	tap        proxy.TapFunc
+}
+
+func isNativeProxyActive(cfg config.Config) bool {
+	return strings.EqualFold(strings.TrimSpace(cfg.WebServer), "native") ||
+		strings.EqualFold(strings.TrimSpace(cfg.Proxy.Engine), "native")
+}
+
+func resolveNativeProxyAddrs(cfg config.Config) (bindAddr, httpAddr, httpsAddr string) {
+	bindAddr = strings.TrimSpace(cfg.BindAddress)
+	if bindAddr == "" {
+		bindAddr = "127.0.0.1"
+	}
+	if valid, err := config.ValidateLoopbackBindAddress(bindAddr); err == nil {
+		bindAddr = valid
+	} else {
+		bindAddr = "127.0.0.1"
+	}
+	httpPort := cfg.Proxy.HTTPPort
+	if httpPort <= 0 {
+		httpPort = 80
+	}
+	httpsPort := cfg.Proxy.HTTPSPort
+	if httpsPort <= 0 {
+		httpsPort = 443
+	}
+	httpAddr = net.JoinHostPort(bindAddr, strconv.Itoa(httpPort))
+	httpsAddr = net.JoinHostPort(bindAddr, strconv.Itoa(httpsPort))
+	return bindAddr, httpAddr, httpsAddr
+}
+
+// Start launches the native pure-Go proxy on boot when configured as the active engine.
+func (m *SitesModule) Start(ctx context.Context) {
+	_, deps, err := m.state()
+	if err != nil {
+		return
+	}
+	if isNativeProxyActive(deps.Config()) {
+		_, _ = m.syncNativeProxy(ctx, true)
+	}
+}
+
+// OnConfigChanged reacts to Settings saves by starting, reloading, or stopping the native proxy.
+func (m *SitesModule) OnConfigChanged(_, next config.Config) {
+	_, deps, err := m.state()
+	if err != nil {
+		return
+	}
+	if !isNativeProxyActive(next) {
+		m.stopNativeProxy()
+		return
+	}
+	ctx := deps.StopCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, _ = m.syncNativeProxy(ctx, true)
+}
+
+// SetProxyTap attaches or clears a tap callback invoked for every request served by the native proxy.
+// The callback persists across proxy restarts triggered by configuration changes.
+//
+// Integrator hookup (3 lines in app.go after modules initialize):
+//
+//	sitesMod.SetProxyTap(func(ev proxy.TapEvent) {
+//		if a.GetConfig().Proxy.TrafficCapture { httpMod.trafficProxy().Record(NativeProxyTapToExchange(ev)) }
+//	})
+func (m *SitesModule) SetProxyTap(fn proxy.TapFunc) {
+	b := m.ensureProxyBridge()
+	b.mu.Lock()
+	b.tap = fn
+	srv := b.srv
+	b.mu.Unlock()
+	if srv != nil {
+		srv.SetTap(fn)
+	}
+}
+
+// NativeProxyTapToExchange converts a proxy.TapEvent into a redacted-ready httpclient.CapturedExchange.
+func NativeProxyTapToExchange(ev proxy.TapEvent) httpclient.CapturedExchange {
+	capturedAt := ""
+	if !ev.CapturedAt.IsZero() {
+		capturedAt = ev.CapturedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return httpclient.CapturedExchange{
+		Method:      ev.Method,
+		URL:         ev.URL,
+		Host:        ev.Host,
+		StatusCode:  ev.StatusCode,
+		DurationMs:  ev.DurationMs,
+		ReqHeaders:  flattenHTTPHeader(ev.ReqHeaders),
+		ReqBody:     string(ev.ReqBody),
+		RespHeaders: flattenHTTPHeader(ev.RespHeaders),
+		RespBody:    string(ev.RespBody),
+		CapturedAt:  capturedAt,
+		Truncated:   ev.Truncated,
+	}
+}
+
+func flattenHTTPHeader(h http.Header) map[string]string {
+	if len(h) == 0 {
+		return map[string]string{}
+	}
+	out := make(map[string]string, len(h))
+	for k, vals := range h {
+		out[k] = strings.Join(vals, ", ")
+	}
+	return out
+}
+
+func (m *SitesModule) ensureProxyBridge() *nativeProxyBridge {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.proxyBridge == nil {
+		m.proxyBridge = &nativeProxyBridge{}
+	}
+	return m.proxyBridge
+}
+
+func (m *SitesModule) stopNativeProxy() {
+	b := m.ensureProxyBridge()
+	b.mu.Lock()
+	srv := b.srv
+	b.srv = nil
+	b.httpAddr = ""
+	b.httpsAddr = ""
+	b.bindAddr = ""
+	b.routeCount = 0
+	b.lastErr = ""
+	b.mu.Unlock()
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Stop(ctx)
+	}
+}
+
+func (m *SitesModule) nativeProxyStatus() NativeProxyStatus {
+	b := m.ensureProxyBridge()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.srv == nil || !b.srv.Running() {
+		return NativeProxyStatus{
+			Running:    false,
+			RouteCount: b.routeCount,
+			LastError:  b.lastErr,
+		}
+	}
+	return NativeProxyStatus{
+		Running:    true,
+		HTTPAddr:   b.srv.HTTPAddr(),
+		HTTPSAddr:  b.srv.HTTPSAddr(),
+		RouteCount: b.routeCount,
+		LastError:  b.lastErr,
+	}
+}
+
+// GetNativeProxyStatus returns the current status of the built-in Go reverse proxy.
+func (api *SitesAPI) GetNativeProxyStatus() NativeProxyStatus {
+	return api.m.nativeProxyStatus()
+}
+
+func (m *SitesModule) reloadNativeProxyIfRunning() {
+	b := m.ensureProxyBridge()
+	b.mu.Lock()
+	running := b.srv != nil && b.srv.Running()
+	b.mu.Unlock()
+	if !running {
+		return
+	}
+	_, deps, err := m.state()
+	if err != nil {
+		return
+	}
+	ctx := deps.StopCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, _ = m.syncNativeProxy(ctx, true)
+}
+
+func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) (NativeProxyStatus, error) {
+	_, deps, err := m.state()
+	if err != nil {
+		return NativeProxyStatus{}, err
+	}
+	cfg := deps.Config()
+	bindAddr, httpAddr, httpsAddr := resolveNativeProxyAddrs(cfg)
+	routes := m.buildProxyRoutes(deps, cfg, bindAddr)
+
+	b := m.ensureProxyBridge()
+	b.mu.Lock()
+	srv := b.srv
+	sameAddrs := srv != nil && srv.Running() && b.httpAddr == httpAddr && b.httpsAddr == httpsAddr && b.bindAddr == bindAddr
+	tapFn := b.tap
+	b.mu.Unlock()
+
+	if sameAddrs {
+		if rErr := srv.Reload(routes); rErr != nil {
+			b.mu.Lock()
+			b.lastErr = rErr.Error()
+			b.mu.Unlock()
+			if deps.Log != nil {
+				deps.Log("proxy", "warn", fmt.Sprintf("native proxy reload failed: %v", rErr))
+			}
+			return m.nativeProxyStatus(), rErr
+		}
+		b.mu.Lock()
+		b.routeCount = len(routes)
+		b.lastErr = ""
+		b.mu.Unlock()
+		if deps.Log != nil {
+			deps.Log("proxy", "ok", fmt.Sprintf("native proxy reloaded %d route(s)", len(routes)))
+		}
+		return m.nativeProxyStatus(), nil
+	}
+
+	if !startIfStopped {
+		b.mu.Lock()
+		b.routeCount = len(routes)
+		b.mu.Unlock()
+		return m.nativeProxyStatus(), nil
+	}
+
+	// Stop previous listener before rebinding on updated addresses.
+	m.stopNativeProxy()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	newSrv, sErr := proxy.NewServer(proxy.ServerConfig{
+		HTTPAddr:    httpAddr,
+		HTTPSAddr:   httpsAddr,
+		BindAddress: bindAddr,
+		Routes:      routes,
+		Tap:         tapFn,
+		ErrorLog: func(format string, args ...any) {
+			if deps.Log != nil {
+				deps.Log("proxy", "warn", fmt.Sprintf(format, args...))
+			}
+		},
+	})
+	if sErr != nil {
+		b.mu.Lock()
+		b.lastErr = sErr.Error()
+		b.routeCount = len(routes)
+		b.mu.Unlock()
+		if deps.Log != nil {
+			deps.Log("proxy", "err", fmt.Sprintf("native proxy init failed: %v", sErr))
+		}
+		return m.nativeProxyStatus(), sErr
+	}
+
+	if err := newSrv.Start(ctx); err != nil {
+		// Fall back to HTTP-only if HTTPS port binding failed while HTTP port may succeed,
+		// otherwise record and return the exact bind error.
+		b.mu.Lock()
+		b.lastErr = err.Error()
+		b.routeCount = len(routes)
+		b.mu.Unlock()
+		if deps.Log != nil {
+			deps.Log("proxy", "err", fmt.Sprintf("native proxy start failed (%s / %s): %v", httpAddr, httpsAddr, err))
+		}
+		return m.nativeProxyStatus(), err
+	}
+
+	b.mu.Lock()
+	b.srv = newSrv
+	b.httpAddr = httpAddr
+	b.httpsAddr = httpsAddr
+	b.bindAddr = bindAddr
+	b.routeCount = len(routes)
+	b.lastErr = ""
+	b.mu.Unlock()
+	if deps.Log != nil {
+		deps.Log("proxy", "ok", fmt.Sprintf("native proxy listening on %s (https %s) with %d route(s)", newSrv.HTTPAddr(), newSrv.HTTPSAddr(), len(routes)))
+	}
+	return m.nativeProxyStatus(), nil
+}
+
+func (m *SitesModule) buildProxyRoutes(deps Deps, cfg config.Config, bindAddr string) []proxy.Route {
+	var versions []phpmgr.PHPVersion
+	if deps.ListPHPVersions != nil {
+		versions = deps.ListPHPVersions()
+	}
+	sites := m.sitesWithAliases(deps)
+	routes := make([]proxy.Route, 0, len(sites))
+	usedHosts := make(map[string]bool, len(sites)*2)
+
+	for _, s := range sites {
+		if vhosts.ValidateDomain(s.Domain) != nil {
+			continue
+		}
+		normDomain, err := proxy.NormalizeHost(s.Domain)
+		if err != nil || usedHosts[normDomain] {
+			continue
+		}
+		usedHosts[normDomain] = true
+
+		var aliases []string
+		for _, a := range s.Aliases {
+			na, aErr := proxy.NormalizeHost(a)
+			if aErr != nil || usedHosts[na] {
+				continue
+			}
+			usedHosts[na] = true
+			aliases = append(aliases, na)
+		}
+
+		sitePHP := ""
+		if s.Manifest != nil {
+			sitePHP = s.Manifest.PHPVersion
+		}
+		phpPort := phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
+
+		rt := proxy.Route{
+			Domain:      normDomain,
+			Aliases:     aliases,
+			DocRoot:     s.DocRoot,
+			Runtime:     s.Runtime,
+			BindAddress: bindAddr,
+			ProxyPort:   s.ProxyPort,
+			PHPPort:     phpPort,
+		}
+		if s.TLSEnabled {
+			certFile := filepath.Join(deps.Paths.CertsDir, s.Domain+".crt")
+			keyFile := filepath.Join(deps.Paths.CertsDir, s.Domain+".key")
+			if _, cErr := os.Stat(certFile); cErr == nil {
+				if _, kErr := os.Stat(keyFile); kErr == nil {
+					rt.TLSEnabled = true
+					rt.CertFile = certFile
+					rt.KeyFile = keyFile
+				}
+			}
+		}
+		if wsManifest, _, mErr := config.LoadWorkspaceManifest(s.Path); mErr == nil && wsManifest != nil && len(wsManifest.Routes) > 0 {
+			rt.PathRoutes = workspaceRoutesToProxy(wsManifest.Routes, bindAddr)
+		}
+		routes = append(routes, rt)
+	}
+	return routes
+}
+
+func workspaceRoutesToProxy(in []config.WorkspaceRouteV2, bindAddr string) []proxy.PathRoute {
+	out := make([]proxy.PathRoute, 0, len(in))
+	for _, r := range in {
+		prefix := strings.TrimSpace(r.Path)
+		if prefix == "" || !strings.HasPrefix(prefix, "/") {
+			continue
+		}
+		target := strings.TrimSpace(r.ProxyPass)
+		if target == "" {
+			target = strings.TrimSpace(r.Target)
+		}
+		if target == "" {
+			continue
+		}
+		var cand proxy.PathRoute
+		if port, err := strconv.Atoi(strings.TrimPrefix(target, ":")); err == nil && port > 0 && port <= 65535 {
+			cand = proxy.PathRoute{
+				Prefix:      prefix,
+				BindAddress: bindAddr,
+				ProxyPort:   port,
+			}
+		} else {
+			cand = proxy.PathRoute{
+				Prefix: prefix,
+				Target: target,
+			}
+		}
+		// Validate individually so one malformed workspace route never breaks all other sites.
+		if _, err := proxy.NewRouteTable(proxy.Route{Domain: "validate.test", PathRoutes: []proxy.PathRoute{cand}}); err == nil {
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+func (m *SitesModule) renderNativeRoutesJSON(deps Deps) (string, error) {
+	cfg := deps.Config()
+	bindAddr, _, _ := resolveNativeProxyAddrs(cfg)
+	routes := m.buildProxyRoutes(deps, cfg, bindAddr)
+	data, err := json.MarshalIndent(routes, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(data) + "\n", nil
+}

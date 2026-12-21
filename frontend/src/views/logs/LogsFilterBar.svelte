@@ -13,12 +13,13 @@
     selectedParser: string;
     parserItems: UiSelectItem[];
     lineCap: number;
-    autoTail: boolean;
+    isStreaming: boolean;
     level: string;
     minLevelMode: boolean;
     search: string;
     useRegex: boolean;
     groupedMode: boolean;
+    fieldFilters?: string[];
     presets: LogFilterPreset[];
     selectedPresetId: string;
     savingPreset: boolean;
@@ -27,9 +28,11 @@
     onFileChange: (next: string) => void;
     onParserChange: (next: string) => void;
     onLineCapChange: (next: number) => void;
+    onToggleStream: () => void;
     onLevelChange: (next: string) => void;
     onSearchInput: () => void;
     onClearSearch: () => void;
+    onRemoveFieldFilter?: (token: string) => void;
     onToggleGrouped: () => void;
     onApplyPreset: (id: string) => void;
     onDeletePreset: () => void;
@@ -45,12 +48,13 @@
     selectedParser,
     parserItems,
     lineCap,
-    autoTail = $bindable(),
+    isStreaming,
     level,
     minLevelMode = $bindable(),
     search = $bindable(),
     useRegex = $bindable(),
     groupedMode,
+    fieldFilters = [],
     presets,
     selectedPresetId,
     savingPreset,
@@ -59,9 +63,11 @@
     onFileChange,
     onParserChange,
     onLineCapChange,
+    onToggleStream,
     onLevelChange,
     onSearchInput,
     onClearSearch,
+    onRemoveFieldFilter,
     onToggleGrouped,
     onApplyPreset,
     onDeletePreset,
@@ -108,10 +114,18 @@
       ariaLabel="Log line limit"
       onValueChange={(next) => onLineCapChange(Number(next))}
     />
-    <label class="inline-check" title="Refresh log file every 3 seconds">
-      <input type="checkbox" bind:checked={autoTail} disabled={!selectedFile} />
-      <span>Tail</span>
-    </label>
+    <button
+      class="btn btn-sm"
+      class:toggle-active={isStreaming}
+      type="button"
+      disabled={!selectedFile}
+      aria-pressed={isStreaming}
+      title={isStreaming ? 'Stop live file stream' : 'Stream file updates live into Events'}
+      onclick={onToggleStream}
+    >
+      <Icon name={isStreaming ? 'stop' : 'play'} size={12} />
+      <span>{isStreaming ? 'Live' : 'Stream'}</span>
+    </button>
   {/if}
 
   <UiSelect
@@ -153,7 +167,7 @@
   {#if mode === 'buffer'}
     <button
       class="btn btn-sm"
-      class:grouped-active={groupedMode}
+      class:toggle-active={groupedMode}
       type="button"
       aria-pressed={groupedMode}
       onclick={onToggleGrouped}
@@ -194,6 +208,22 @@
   >
     <Icon name="plus" size={12} />
   </button>
+
+  {#if fieldFilters.length > 0}
+    <div class="active-fields" role="group" aria-label="Active field filters">
+      {#each fieldFilters as token (token)}
+        <button
+          class="active-field-pill mono"
+          type="button"
+          title="Remove filter {token}"
+          onclick={() => onRemoveFieldFilter?.(token)}
+        >
+          <span>{token}</span>
+          <Icon name="close" size={10} />
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -241,9 +271,31 @@
     position: absolute;
     right: 3px;
   }
-  .grouped-active {
+  .toggle-active {
     background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .active-fields {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+  }
+  .active-field-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 0.7857rem;
+    cursor: pointer;
+  }
+  .active-field-pill:hover {
     border-color: var(--accent);
-    color: var(--accent);
   }
 </style>

@@ -159,6 +159,123 @@ export function compileLogFilter(debouncedSearch: string, useRegex: boolean): Co
   }
 }
 
+export interface FieldPredicate {
+  key: string;
+  value: string;
+  token: string;
+}
+
+export function formatFieldToken(key: string, value: string): string {
+  return `${key}=${value}`;
+}
+
+export function parseFieldPredicate(token: string): FieldPredicate | null {
+  const idx = token.indexOf('=');
+  if (idx <= 0) return null;
+  const key = token.slice(0, idx).trim();
+  const value = token.slice(idx + 1).trim();
+  if (!key || !value) return null;
+  return { key, value, token: `${key}=${value}` };
+}
+
+export function toggleFieldPredicate(current: string[], key: string, value: string): string[] {
+  const token = formatFieldToken(key, value);
+  if (current.includes(token)) {
+    return current.filter((t) => t !== token);
+  }
+  return [...current, token];
+}
+
+export function computeVirtualWindow(
+  totalCount: number,
+  scrollTop: number,
+  viewportHeight: number,
+  rowHeight = 31,
+  overscan = 12,
+  maxMounted = 80,
+): { startIdx: number; endIdx: number; topSpacerPx: number; bottomSpacerPx: number } {
+  if (totalCount <= maxMounted) {
+    return { startIdx: 0, endIdx: totalCount, topSpacerPx: 0, bottomSpacerPx: 0 };
+  }
+  const safeRowH = Math.max(16, rowHeight);
+  const safeViewport = Math.max(safeRowH * 4, viewportHeight);
+  const visibleCount = Math.ceil(safeViewport / safeRowH);
+  const windowSize = Math.min(maxMounted, visibleCount + overscan * 2);
+  const rawStart = Math.max(0, Math.floor(Math.max(0, scrollTop) / safeRowH) - overscan);
+  const endIdx = Math.min(totalCount, rawStart + windowSize);
+  const startIdx = Math.max(0, endIdx - windowSize);
+  return {
+    startIdx,
+    endIdx,
+    topSpacerPx: startIdx * safeRowH,
+    bottomSpacerPx: Math.max(0, (totalCount - endIdx) * safeRowH),
+  };
+}
+
+export interface ActiveLogBanner {
+  tone: 'warn' | 'err' | 'info';
+  text: string;
+  actionKind?: 'loadFile' | 'refreshFiles' | 'refreshGroups' | 'refreshPresets' | 'stopWatch';
+  actionLabel?: string;
+}
+
+export function resolveActiveLogBanner(opts: {
+  mode: 'buffer' | 'file';
+  groupedMode: boolean;
+  compiledFilter: CompiledLogFilter;
+  tailErr: string;
+  listErr: string;
+  groupErr: string;
+  presetErr: string;
+  watchedFile: string;
+}): ActiveLogBanner | null {
+  if (opts.compiledFilter.regexTooLong) {
+    return { tone: 'warn', text: 'Regex exceeds 256 characters. Using plain substring match.' };
+  }
+  if (opts.compiledFilter.invalidRegex) {
+    return {
+      tone: 'warn',
+      text: `Invalid regex${opts.compiledFilter.regexErr ? ` (${opts.compiledFilter.regexErr})` : ''}. Using plain substring match.`,
+    };
+  }
+  if (opts.mode === 'file' && opts.tailErr) {
+    return { tone: 'err', text: opts.tailErr, actionLabel: 'Retry', actionKind: 'loadFile' };
+  }
+  if (opts.mode === 'file' && opts.listErr) {
+    return {
+      tone: 'err',
+      text: `Failed to list log files: ${opts.listErr}`,
+      actionLabel: 'Retry',
+      actionKind: 'refreshFiles',
+    };
+  }
+  if (opts.mode === 'buffer' && opts.groupedMode && opts.groupErr) {
+    return {
+      tone: 'err',
+      text: `Failed to group logs: ${opts.groupErr}`,
+      actionLabel: 'Retry',
+      actionKind: 'refreshGroups',
+    };
+  }
+  if (opts.presetErr) {
+    return {
+      tone: 'err',
+      text: `Presets error: ${opts.presetErr}`,
+      actionLabel: 'Retry',
+      actionKind: 'refreshPresets',
+    };
+  }
+  if (opts.watchedFile) {
+    return {
+      tone: 'info',
+      text: `Streaming ${fileBasename(opts.watchedFile)} into Events`,
+      actionLabel: 'Stop stream',
+      actionKind: 'stopWatch',
+    };
+  }
+  return null;
+}
+
 export function filterLogEntries(
   baseEntries: LogEntry[],
   mode: 'buffer' | 'file',
@@ -166,8 +283,10 @@ export function filterLogEntries(
   level: string,
   minLevelMode: boolean,
   filter: CompiledLogFilter,
+  fieldPredicates: string[] = [],
 ): LogDisplayRow[] {
   const { q, lower, re } = filter;
+  const parsedPredicates = fieldPredicates.map(parseFieldPredicate).filter((p): p is FieldPredicate => p !== null);
   const seen = new Map<string, number>();
   const out: LogDisplayRow[] = [];
   const wantRank = LEVEL_RANK[level] ?? -1;
@@ -181,8 +300,29 @@ export function filterLogEntries(
       }
     }
     const meta = getEntryMeta(e);
+    if (parsedPredicates.length > 0) {
+      let matchedAll = true;
+      for (const pred of parsedPredicates) {
+        const fieldVal = e.fields?.[pred.key];
+        if (fieldVal !== undefined) {
+          if (fieldVal.toLowerCase() !== pred.value.toLowerCase()) {
+            matchedAll = false;
+            break;
+          }
+        } else if (!meta.lowerText.includes(pred.token.toLowerCase())) {
+          matchedAll = false;
+          break;
+        }
+      }
+      if (!matchedAll) continue;
+    }
     if (q) {
-      const hay = e.details ? `${meta.rawText}\n${e.details}` : meta.rawText;
+      const fieldsText = e.fields
+        ? Object.entries(e.fields)
+            .map(([k, v]) => `${k}=${v}`)
+            .join(' ')
+        : '';
+      const hay = [meta.rawText, e.details || '', fieldsText].filter(Boolean).join('\n');
       if (re) {
         if (!re.test(hay)) continue;
       } else if (!hay.toLowerCase().includes(lower)) {

@@ -23,6 +23,8 @@ type Inspection struct {
 	Manifest       *config.WorkspaceManifestV3 `json:"manifest,omitempty"`
 	LockExists     bool                        `json:"lockExists"`
 	Lock           *Lockfile                   `json:"lock,omitempty"`
+	VaultExists    bool                        `json:"vaultExists"`
+	VaultSizeBytes int64                       `json:"vaultSizeBytes,omitempty"`
 	Trust          TrustStatus                 `json:"trust"`
 }
 
@@ -74,6 +76,10 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 	if lf != nil {
 		res.LockExists = true
 		res.Lock = lf
+	}
+	if vExists, vSize, vErr := config.InspectVaultFile(canon); vErr == nil {
+		res.VaultExists = vExists
+		res.VaultSizeBytes = vSize
 	}
 	if trust != nil {
 		status, verr := trust.Verify(canon)

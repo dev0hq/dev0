@@ -1,18 +1,30 @@
 <script lang="ts">
   import { UiButton, UiStatusDot } from '../../components/ui';
-  import type { WorkspaceInspection } from './api';
+  import type { WorkspaceInspection, WorkspaceVaultStatus } from './api';
 
   interface Props {
     inspection: WorkspaceInspection;
+    vaultStatus?: WorkspaceVaultStatus | null;
     isActive: boolean;
     busyAction: string;
     onLifecycle: (action: 'up' | 'down' | 'switch') => void;
     onConfirm: (action: 'trust' | 'revoke' | 'migrate') => void;
     onDoctor: () => void;
     onGenerateLock: () => void;
+    onOpenVault: () => void;
   }
 
-  let { inspection, isActive, busyAction, onLifecycle, onConfirm, onDoctor, onGenerateLock }: Props = $props();
+  let {
+    inspection,
+    vaultStatus = null,
+    isActive,
+    busyAction,
+    onLifecycle,
+    onConfirm,
+    onDoctor,
+    onGenerateLock,
+    onOpenVault,
+  }: Props = $props();
 
   const trustTone = $derived<'ok' | 'warn' | 'err' | 'off'>(
     !inspection.hasManifest
@@ -39,6 +51,16 @@
     if (!rt) return [];
     return Object.entries(rt).filter(([, v]) => Boolean(v)) as [string, string][];
   });
+
+  const hookEntries = $derived.by(() => {
+    const hooks = inspection.manifest?.hooks;
+    if (!hooks) return [];
+    return Object.entries(hooks).filter(([, cmd]) => Boolean(cmd?.trim())) as [string, string][];
+  });
+
+  const hasVault = $derived(Boolean(vaultStatus?.vaultExists ?? inspection.vaultExists));
+  const vaultBytes = $derived(vaultStatus?.sizeBytes ?? inspection.vaultSizeBytes ?? 0);
+  const unsealedCount = $derived(vaultStatus?.unsealedKeys?.length ?? 0);
 
   function shortHash(sha?: string): string {
     if (!sha) return '—';
@@ -123,6 +145,7 @@
         >
           Generate .dev0.lock
         </UiButton>
+        <UiButton size="sm" icon="key" disabled={Boolean(busyAction)} onclick={onOpenVault}>Vault…</UiButton>
         {#if inspection.migratedFromV1}
           <UiButton
             size="sm"
@@ -160,7 +183,61 @@
         {inspection.lockExists ? `.dev0.lock (${inspection.lock?.generatedAt ?? 'present'})` : 'Missing'}
       </span>
     </div>
+    <div class="ws-kv">
+      <span class="ws-k">Vault (.dev0.vault)</span>
+      <span class="ws-v mono">
+        {hasVault ? `Sealed (${vaultBytes} B)` : 'Not configured'}{unsealedCount > 0
+          ? ` · ${unsealedCount} key(s) in Keyring`
+          : ''}
+      </span>
+    </div>
   </div>
+
+  {#if inspection.manifest?.remote || inspection.manifest?.proxy || inspection.manifest?.database || hookEntries.length > 0}
+    <div class="ws-v3-sections">
+      {#if inspection.manifest?.remote}
+        {@const rem = inspection.manifest.remote}
+        <div class="ws-kv">
+          <span class="ws-k">Remote devbox</span>
+          <span class="ws-v mono truncate">
+            {rem.devbox || rem.host || 'Configured'}{rem.workDir ? ` (${rem.workDir})` : ''}{rem.autoUse
+              ? ' · auto'
+              : ''}
+          </span>
+        </div>
+      {/if}
+      {#if inspection.manifest?.proxy}
+        {@const px = inspection.manifest.proxy}
+        <div class="ws-kv">
+          <span class="ws-k">Proxy</span>
+          <span class="ws-v mono">
+            {px.engine || 'default'}{px.httpPort ? ` :${px.httpPort}` : ''}{px.httpsPort
+              ? `/:${px.httpsPort}`
+              : ''}{px.trafficCapture ? ' · capture' : ''}
+          </span>
+        </div>
+      {/if}
+      {#if inspection.manifest?.database}
+        {@const db = inspection.manifest.database}
+        <div class="ws-kv">
+          <span class="ws-k">Database</span>
+          <span class="ws-v mono truncate">
+            {db.engine || 'db'}{db.name ? ` / ${db.name}` : ''}{db.seedCommand ? ` (seed: ${db.seedCommand})` : ''}
+          </span>
+        </div>
+      {/if}
+      {#if hookEntries.length > 0}
+        <div class="ws-kv ws-hooks-kv">
+          <span class="ws-k">Lifecycle hooks (trust-gated)</span>
+          <div class="ws-hooks-list">
+            {#each hookEntries as [hName, hCmd] (hName)}
+              <span class="ws-hook-item mono"><strong>{hName}:</strong> {hCmd}</span>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   {#if inspection.trust.reason}
     <div class="ws-note">{inspection.trust.reason}</div>
@@ -252,5 +329,25 @@
     padding: 6px 10px;
     border-radius: var(--radius-sm);
     background: var(--surface-2);
+  }
+  .ws-v3-sections {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px 14px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .ws-hooks-kv {
+    grid-column: 1 / -1;
+  }
+  .ws-hooks-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .ws-hook-item {
+    font-size: 0.7857rem;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
   }
 </style>

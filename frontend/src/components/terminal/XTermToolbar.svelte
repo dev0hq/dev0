@@ -38,21 +38,24 @@
     onSearchQueryChange,
     onRunSearch,
   }: Props = $props();
+  const showStatusBanner = $derived(connState === 'error' || connState === 'closed');
 </script>
 
-<div class="xterm-status mono muted">
-  <span class="st-text" class:st-ok={connState === 'connected'} class:st-err={connState === 'error'}>{status}</span>
-  <div class="st-right">
-    {#if dims}<span class="dims">{dims}</span>{/if}
-    <button class="st-btn" type="button" title="Copy selection (Ctrl+Shift+C)" onclick={onCopy}>Copy</button>
-    <button class="st-btn" type="button" title="Paste clipboard (Ctrl+Shift+V)" onclick={onPaste}>Paste</button>
-    <button class="st-btn" type="button" title="Find in buffer (Ctrl+F)" onclick={onOpenSearch}>Find</button>
-    <button class="st-btn" type="button" title="Clear screen" onclick={onClear}>Clear</button>
-    {#if canReconnect && onReconnect}
-      <button class="st-btn reconnect" type="button" onclick={onReconnect}>Reconnect</button>
-    {/if}
+{#if showStatusBanner}
+  <div class="xterm-status mono muted" role={connState === 'error' ? 'alert' : 'status'}>
+    <span class="st-text" class:st-err={connState === 'error'}>{status}</span>
+    <div class="st-right">
+      {#if dims}<span class="dims">{dims}</span>{/if}
+      <button class="st-btn" type="button" title="Copy selection (Ctrl+Shift+C)" onclick={onCopy}>Copy</button>
+      <button class="st-btn" type="button" title="Paste clipboard (Ctrl+Shift+V)" onclick={onPaste}>Paste</button>
+      <button class="st-btn" type="button" title="Find in buffer (Ctrl+F)" onclick={onOpenSearch}>Find</button>
+      <button class="st-btn" type="button" title="Clear screen (Ctrl+Shift+K)" onclick={onClear}>Clear</button>
+      {#if canReconnect && onReconnect}
+        <button class="st-btn reconnect" type="button" onclick={onReconnect}>Reconnect</button>
+      {/if}
+    </div>
   </div>
-</div>
+{/if}
 {#if searchOpen}
   <div class="xterm-search">
     <input
@@ -101,9 +104,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .st-ok {
-    color: var(--teal);
   }
   .st-err {
     color: var(--red);

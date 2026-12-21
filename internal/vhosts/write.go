@@ -202,7 +202,7 @@ func EnsureNginxBaseFiles(baseDir string) (string, string, error) {
 	return nginxDir, sitesDir, nil
 }
 
-// SyncVhosts dispatches vhost generation for the selected web server ("nginx", "caddy", or "apache").
+// SyncVhosts dispatches vhost generation for the selected web server ("nginx", "caddy", "apache", or "native").
 func SyncVhosts(webServer, baseDir, certsDir, bindAddr string, sites []Site, resolvePHPPort func(Site) int) (VhostSyncResult, error) {
 	ws := strings.ToLower(strings.TrimSpace(webServer))
 	if ws == "" {
@@ -233,8 +233,20 @@ func SyncVhosts(webServer, baseDir, certsDir, bindAddr string, sites []Site, res
 			ApacheFile: apacheFile,
 			SitesCount: count,
 		}, nil
+	case "native":
+		count := 0
+		for _, s := range sites {
+			if ValidateDomain(s.Domain) == nil {
+				count++
+			}
+		}
+		return VhostSyncResult{
+			WebServer:  "native",
+			SitesCount: count,
+			Validated:  true,
+		}, nil
 	default:
-		return VhostSyncResult{}, fmt.Errorf("unsupported web server %q (use nginx, caddy, or apache)", webServer)
+		return VhostSyncResult{}, fmt.Errorf("unsupported web server %q (use nginx, caddy, apache, or native)", webServer)
 	}
 }
 

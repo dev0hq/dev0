@@ -242,6 +242,11 @@
         openSearchBar();
         return false;
       }
+      if (ctrl && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        term?.clear();
+        return false;
+      }
       if (ctrl && e.key === '0') {
         e.preventDefault();
         fontZoomOffset = 0;

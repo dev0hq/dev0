@@ -33,6 +33,8 @@ const (
 
 	// MaxVaultBytes enforces a strict 1 MiB cap on encrypted .dev0.vault payloads.
 	MaxVaultBytes = 1 << 20
+	// WorkspaceVaultFilename is the encrypted team secrets bundle stored alongside .dev0.json.
+	WorkspaceVaultFilename = ".dev0.vault"
 )
 
 // EncryptVault seals a workspace secret map into a binary .dev0.vault envelope
@@ -168,6 +170,26 @@ func SaveVaultFile(path, passphrase string, secrets map[string]string) error {
 		return err
 	}
 	return fsutil.WriteAtomicTemp(dir, ".dev0.vault-*.tmp", path, blob, 0o600)
+}
+
+// InspectVaultFile checks whether <projectDir>/.dev0.vault exists as a regular non-symlink file
+// without reading or decrypting its contents.
+func InspectVaultFile(projectDir string) (exists bool, sizeBytes int64, err error) {
+	p := filepath.Join(projectDir, WorkspaceVaultFilename)
+	info, lerr := os.Lstat(p)
+	if lerr != nil {
+		if os.IsNotExist(lerr) {
+			return false, 0, nil
+		}
+		return false, 0, lerr
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, 0, fmt.Errorf("refusing symlinked %s", WorkspaceVaultFilename)
+	}
+	if !info.Mode().IsRegular() {
+		return false, 0, fmt.Errorf("%s must be a regular file", WorkspaceVaultFilename)
+	}
+	return true, info.Size(), nil
 }
 
 // LoadVaultFile reads a regular non-symlink vault file (capped at 1 MiB) and decrypts it.

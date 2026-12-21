@@ -16,7 +16,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
   let selectedFile = $state('');
   let selectedParser = $state('plain');
   let lineCap = $state(300);
-  let autoTail = $state(false);
   let fileEntries = $state.raw<LogEntry[]>([]);
   let loadingFile = $state(false);
   let listErr = $state('');
@@ -31,22 +30,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
 
   let destroyed = false;
   let loadFileSeq = 0;
-  let tailTimer: ReturnType<typeof setInterval> | undefined;
-
-  function stopAutoTail() {
-    if (tailTimer) {
-      clearInterval(tailTimer);
-      tailTimer = undefined;
-    }
-  }
-
-  function syncAutoTail() {
-    stopAutoTail();
-    if (deps.getMode() === 'file' && autoTail && selectedFile) {
-      tailTimer = setInterval(() => void loadFile(true), 3000);
-    }
-    return stopAutoTail;
-  }
 
   async function refreshFiles(force = false) {
     listErr = '';
@@ -95,7 +78,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
   function switchToBuffer() {
     loadFileSeq++;
     deps.setMode('buffer');
-    autoTail = false;
     loadingFile = false;
     tailErr = '';
     fileEntries = [];
@@ -220,7 +202,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
   function dispose() {
     destroyed = true;
     if (watchedFile) void logsApi.stopLogFileWatch(watchedFile);
-    stopAutoTail();
   }
 
   return {
@@ -247,12 +228,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
     },
     set lineCap(v: number) {
       lineCap = v;
-    },
-    get autoTail() {
-      return autoTail;
-    },
-    set autoTail(v: boolean) {
-      autoTail = v;
     },
     get fileEntries() {
       return fileEntries;
@@ -290,7 +265,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
     get savingPreset() {
       return savingPreset;
     },
-    syncAutoTail,
     refreshFiles,
     loadFile,
     switchToBuffer,

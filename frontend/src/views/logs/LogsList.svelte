@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import { UiEmptyState } from '../../components/ui';
   import type { ErrorGroup } from '../../lib/types';
   import {
+    computeVirtualWindow,
     formatDetails,
     formatEntry,
+    formatFieldToken,
     isJsonDetails,
     levelTone,
     looksLikeJson,
@@ -20,9 +23,11 @@
     hasActiveFilter: boolean;
     filesCount: number;
     expandedKey: string | null;
+    activeFieldFilters?: string[];
     logListEl?: HTMLDivElement;
     onExpandChange: (next: string | null) => void;
     onCopyContent: (text: string, label: string) => void;
+    onToggleFieldFilter?: (key: string, value: string) => void;
     onClearFilters: () => void;
     onSwitchToBuffer: () => void;
   }
@@ -36,15 +41,75 @@
     hasActiveFilter,
     filesCount,
     expandedKey,
+    activeFieldFilters = [],
     logListEl = $bindable(),
     onExpandChange,
     onCopyContent,
+    onToggleFieldFilter,
     onClearFilters,
     onSwitchToBuffer,
   }: Props = $props();
+
+  const ROW_ESTIMATE_PX = 31;
+  const OVERSCAN_ROWS = 12;
+  const MAX_MOUNTED_ROWS = 80;
+
+  let scrollTop = $state(0);
+  let viewportHeight = $state(600);
+  let scrollRaf: number | null = null;
+  let resizeObs: ResizeObserver | null = null;
+
+  const activeFieldSet = $derived(new Set(activeFieldFilters));
+  const virtualWindow = $derived(
+    computeVirtualWindow(
+      displayedRows.length,
+      scrollTop,
+      viewportHeight,
+      ROW_ESTIMATE_PX,
+      OVERSCAN_ROWS,
+      MAX_MOUNTED_ROWS,
+    ),
+  );
+  const visibleRows = $derived(displayedRows.slice(virtualWindow.startIdx, virtualWindow.endIdx));
+
+  function handleScroll() {
+    if (!logListEl || scrollRaf !== null) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = null;
+      if (logListEl) scrollTop = logListEl.scrollTop;
+    });
+  }
+
+  $effect(() => {
+    const el = logListEl;
+    if (!el) return;
+    viewportHeight = el.clientHeight || 600;
+    resizeObs?.disconnect();
+    resizeObs = new ResizeObserver(() => {
+      if (el.clientHeight > 0) viewportHeight = el.clientHeight;
+    });
+    resizeObs.observe(el);
+    return () => {
+      resizeObs?.disconnect();
+      resizeObs = null;
+    };
+  });
+
+  $effect(() => {
+    const maxScroll = Math.max(0, displayedRows.length * ROW_ESTIMATE_PX - viewportHeight);
+    if (scrollTop > maxScroll + ROW_ESTIMATE_PX * 4) {
+      scrollTop = 0;
+      if (logListEl) logListEl.scrollTop = 0;
+    }
+  });
+
+  onDestroy(() => {
+    if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
+    resizeObs?.disconnect();
+  });
 </script>
 
-<div class="log-list" bind:this={logListEl}>
+<div class="log-list" bind:this={logListEl} onscroll={handleScroll}>
   {#if mode === 'file' && loadingFile}
     {#each [1, 2, 3, 4, 5, 6] as n (n)}
       <div class="entry">
@@ -132,7 +197,10 @@
       {/snippet}
     </UiEmptyState>
   {:else}
-    {#each displayedRows as { entry, key } (key)}
+    {#if virtualWindow.topSpacerPx > 0}
+      <div class="virtual-spacer" style:height="{virtualWindow.topSpacerPx}px" aria-hidden="true"></div>
+    {/if}
+    {#each visibleRows as { entry, key } (key)}
       {@const isExpanded = expandedKey === key}
       {@const isJson = entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false}
       <div class="entry" class:is-expanded={isExpanded}>
@@ -147,7 +215,17 @@
           {#if entry.fields && Object.keys(entry.fields).length > 0}
             <div class="field-chips">
               {#each Object.entries(entry.fields).slice(0, 4) as [fk, fv] (fk)}
-                <span class="field-chip mono" title="{fk}={fv}">{fk}={fv}</span>
+                {@const chipActive = activeFieldSet.has(formatFieldToken(fk, fv))}
+                <button
+                  class="field-chip mono"
+                  class:active={chipActive}
+                  type="button"
+                  aria-pressed={chipActive}
+                  title={chipActive ? `Remove filter ${fk}=${fv}` : `Filter by ${fk}=${fv}`}
+                  onclick={() => onToggleFieldFilter?.(fk, fv)}
+                >
+                  {fk}={fv}
+                </button>
               {/each}
             </div>
           {/if}
@@ -195,6 +273,9 @@
         {/if}
       </div>
     {/each}
+    {#if virtualWindow.bottomSpacerPx > 0}
+      <div class="virtual-spacer" style:height="{virtualWindow.bottomSpacerPx}px" aria-hidden="true"></div>
+    {/if}
   {/if}
 </div>
 
@@ -318,6 +399,11 @@
     height: 12px;
     flex: 1;
   }
+  .virtual-spacer {
+    flex: none;
+    width: 100%;
+    pointer-events: none;
+  }
   .field-chips {
     display: inline-flex;
     flex-wrap: wrap;
@@ -329,11 +415,23 @@
     font-size: 0.7857rem;
     padding: 0 5px;
     border-radius: var(--radius-xs);
+    border: 1px solid transparent;
     background: var(--surface-2);
     color: var(--muted);
     max-width: 140px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    cursor: pointer;
+  }
+  .field-chip:hover,
+  .field-chip:focus-visible {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .field-chip.active {
+    color: var(--text);
+    border-color: var(--accent);
+    background: var(--surface);
   }
 </style>

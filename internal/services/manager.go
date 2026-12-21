@@ -14,31 +14,32 @@ import (
 
 // ServiceStatus describes the live state of one managed service manifest.
 type ServiceStatus struct {
-	ID            string                      `json:"id"`
-	Name          string                      `json:"name"`
-	Category      string                      `json:"category"`
-	Version       string                      `json:"version"`
-	Source        string                      `json:"source"`
-	BinaryPath    string                      `json:"binaryPath"`
-	Ports         []int                       `json:"ports"`
-	ActivePort    int                         `json:"activePort"`
-	Status        string                      `json:"status"` // running, stopped, conflict, missing, error
-	PID           int                         `json:"pid"`
-	StartedAt     string                      `json:"startedAt,omitempty"`
-	LastError     string                      `json:"lastError,omitempty"`
-	BuiltIn       bool                        `json:"builtIn"`
-	Enabled       bool                        `json:"enabled"`
-	HealthProbe   string                      `json:"healthProbe,omitempty"`
-	Healthy       *bool                       `json:"healthy,omitempty"`
-	DependsOn     []string                    `json:"dependsOn,omitempty"`
-	RestartPolicy string                      `json:"restartPolicy,omitempty"`
-	AutoStart     *bool                       `json:"autoStart,omitempty"`
-	DownloadURL   string                      `json:"downloadUrl,omitempty"`
-	MemoryMB      float64                     `json:"memoryMb,omitempty"`
-	CPUPercent    float64                     `json:"cpuPercent,omitempty"`
-	ProcessCount  int                         `json:"processCount,omitempty"`
-	MemoryHistory []float64                   `json:"memoryHistory,omitempty"`
-	Candidates    []downloader.DetectedBinary `json:"candidates"`
+	ID             string                      `json:"id"`
+	Name           string                      `json:"name"`
+	Category       string                      `json:"category"`
+	Version        string                      `json:"version"`
+	Source         string                      `json:"source"`
+	BinaryPath     string                      `json:"binaryPath"`
+	Ports          []int                       `json:"ports"`
+	ActivePort     int                         `json:"activePort"`
+	Status         string                      `json:"status"` // running, stopped, conflict, missing, error
+	PID            int                         `json:"pid"`
+	StartedAt      string                      `json:"startedAt,omitempty"`
+	LastError      string                      `json:"lastError,omitempty"`
+	BuiltIn        bool                        `json:"builtIn"`
+	Enabled        bool                        `json:"enabled"`
+	HealthProbe    string                      `json:"healthProbe,omitempty"`
+	Healthy        *bool                       `json:"healthy,omitempty"`
+	ProbeLatencyMs int64                       `json:"probeLatencyMs,omitempty"`
+	DependsOn      []string                    `json:"dependsOn,omitempty"`
+	RestartPolicy  string                      `json:"restartPolicy,omitempty"`
+	AutoStart      *bool                       `json:"autoStart,omitempty"`
+	DownloadURL    string                      `json:"downloadUrl,omitempty"`
+	MemoryMB       float64                     `json:"memoryMb,omitempty"`
+	CPUPercent     float64                     `json:"cpuPercent,omitempty"`
+	ProcessCount   int                         `json:"processCount,omitempty"`
+	MemoryHistory  []float64                   `json:"memoryHistory,omitempty"`
+	Candidates     []downloader.DetectedBinary `json:"candidates"`
 }
 
 // WatcherStatus describes a per-site background command (queue:work, vite dev, air, etc.).
