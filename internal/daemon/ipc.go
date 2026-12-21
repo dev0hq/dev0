@@ -239,7 +239,7 @@ func EncodeFrame(w io.Writer, f Frame) error {
 	}
 	payload, err := json.Marshal(f)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidFrame, err)
+		return fmt.Errorf("%w: %w", ErrInvalidFrame, err)
 	}
 	if len(payload) == 0 || len(payload) > MaxFrameBytes {
 		return fmt.Errorf("%w: encoded size %d", ErrFrameTooLarge, len(payload))
@@ -289,7 +289,7 @@ func DecodeFramePayload(payload []byte) (Frame, error) {
 	dec.DisallowUnknownFields()
 	var f Frame
 	if err := dec.Decode(&f); err != nil {
-		return Frame{}, fmt.Errorf("%w: %v", ErrInvalidFrame, err)
+		return Frame{}, fmt.Errorf("%w: %w", ErrInvalidFrame, err)
 	}
 	// Reject trailing JSON values or garbage bytes after the envelope.
 	var extra any

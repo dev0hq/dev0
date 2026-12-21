@@ -94,7 +94,7 @@ func Listen(endpoint string) (net.Listener, error) {
 	}
 	namePtr, err := windows.UTF16PtrFromString(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEndpointInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrEndpointInvalid, err)
 	}
 	// Protected DACL granting full access only to the current user SID (and token owner if distinct).
 	sddl := fmt.Sprintf("D:P(A;;GA;;;%s)", userSID.String())
@@ -118,7 +118,7 @@ func Listen(endpoint string) (net.Listener, error) {
 	if err != nil {
 		_ = windows.CloseHandle(closeEv)
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			return nil, fmt.Errorf("%w: %v", ErrEndpointInUse, err)
+			return nil, fmt.Errorf("%w: %w", ErrEndpointInUse, err)
 		}
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 	}
 	namePtr, err := windows.UTF16PtrFromString(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEndpointInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrEndpointInvalid, err)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -208,7 +208,7 @@ func Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 func verifyPipeOwner(h windows.Handle, userSID, ownerSID *windows.SID) error {
 	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
-		return fmt.Errorf("%w: verify pipe owner: %v", ErrUnauthorizedPeer, err)
+		return fmt.Errorf("%w: verify pipe owner: %w", ErrUnauthorizedPeer, err)
 	}
 	pipeOwner, _, err := sd.Owner()
 	if err != nil || pipeOwner == nil {
