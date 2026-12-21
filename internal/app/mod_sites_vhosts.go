@@ -99,6 +99,9 @@ func (m *SitesModule) loadAliasesMap(db *store.DB) map[string][]string {
 			out[id] = aliases
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return out
+	}
 	return out
 }
 

@@ -264,7 +264,7 @@ func (c *RPCClient) CallRaw(ctx context.Context, method string, params any) (jso
 	}
 
 	if err := writeAllContext(ctx, c.stdin, frame); err != nil {
-		c.closeLocked()
+		_ = c.closeLocked()
 		return nil, fmt.Errorf("write json-rpc request: %w", err)
 	}
 
@@ -282,22 +282,22 @@ func (c *RPCClient) CallRaw(ctx context.Context, method string, params any) (jso
 	select {
 	case <-ctx.Done():
 		// Closing stdin interrupts the child and prevents frame desynchronization on future calls.
-		c.closeLocked()
+		_ = c.closeLocked()
 		return nil, fmt.Errorf("plugin rpc call timed out: %w", ctx.Err())
 	case rr = <-ch:
 	}
 
 	if rr.err != nil {
-		c.closeLocked()
+		_ = c.closeLocked()
 		return nil, fmt.Errorf("read json-rpc response: %w", rr.err)
 	}
 	resp, err := ParseRPCResponse(rr.line)
 	if err != nil {
-		c.closeLocked()
+		_ = c.closeLocked()
 		return nil, err
 	}
 	if resp.ID == nil || *resp.ID != id {
-		c.closeLocked()
+		_ = c.closeLocked()
 		return nil, fmt.Errorf("%w: mismatched response id", ErrInvalidFrame)
 	}
 	if resp.Error != nil {
