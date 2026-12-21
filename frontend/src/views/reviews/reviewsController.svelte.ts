@@ -1,0 +1,467 @@
+import { coreApi } from '../../lib/coreApi';
+import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
+import { copyText } from '../../lib/ui';
+import { reviewsApi, type ReviewCapabilities } from '../../modules/reviews/api';
+import type { DiffFile, GitAccount, PullRequest, Site } from '../../lib/types';
+import {
+  diffCounts,
+  diffKey,
+  isScopeDeniedMessage,
+  normalizeRepoSlug,
+  type DirtyCheckoutTarget,
+  type IndexedDiffItem,
+  type MergeMethod,
+  type ReviewFilterCI,
+  type ReviewScope,
+  type ReviewSortBy,
+  type ScopeErrorState,
+} from './reviewsHelpers';
+
+export interface ReviewsControllerOptions {
+  getSites: () => Site[];
+  onLog: (source: string, level: string, message: string) => void;
+  onSitesChanged?: () => void;
+  prepareAccountsOpen: (forceOpenForm?: boolean) => void;
+  startEditAccount: (acct: GitAccount) => void;
+  getEditingAcctId: () => string;
+  resetAccountsForm: () => void;
+}
+
+export class ReviewsController {
+  private readonly opts: ReviewsControllerOptions;
+  private prsSeq = 0;
+  private diffSeq = 0;
+  private capSeq = 0;
+  private ciLogsSeq = 0;
+
+  accounts = $state.raw<GitAccount[]>([]);
+  providers = $state.raw<string[]>(['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo', 'azuredevops']);
+  prs = $state.raw<PullRequest[]>([]);
+  prPage = $state(1);
+  diffs = $state.raw<DiffFile[]>([]);
+  scope = $state<ReviewScope>('authored');
+  selectedPR = $state.raw<PullRequest | null>(null);
+  expandedDiffs = $state<Record<string, boolean>>({});
+  fullPatchDiffs = $state<Record<string, boolean>>({});
+  diffFilter = $state('');
+
+  loadingAccounts = $state(false);
+  loadingPRs = $state(false);
+  loadingDiff = $state(false);
+  errMsg = $state('');
+  okMsg = $state('');
+  scopeErr = $state<ScopeErrorState | null>(null);
+  removeTarget = $state<GitAccount | null>(null);
+  dirtyCheckoutTarget = $state<DirtyCheckoutTarget | null>(null);
+  checkingOutId = $state('');
+
+  capabilities = $state.raw<ReviewCapabilities | null>(null);
+  actionBusy = $state('');
+  approveDialogOpen = $state(false);
+  approveBody = $state('');
+  requestChangesDialogOpen = $state(false);
+  requestChangesBody = $state('');
+  requestChangesErr = $state('');
+  commentDialogOpen = $state(false);
+  commentBody = $state('');
+  commentErr = $state('');
+  mergeDialogOpen = $state(false);
+  mergeMethod = $state<MergeMethod>('merge');
+  ciLogsDialogOpen = $state(false);
+  ciLogsTarget = $state.raw<PullRequest | null>(null);
+  ciLogsText = $state('');
+  ciLogsLoading = $state(false);
+  ciLogsErr = $state('');
+
+  searchQuery = $state('');
+  filterAccountId = $state('');
+  filterCI = $state<ReviewFilterCI>('all');
+  hideDrafts = $state(false);
+  sortBy = $state<ReviewSortBy>('updated');
+  accountsDialogOpen = $state(false);
+
+  anyActionDialogOpen = $derived(
+    this.approveDialogOpen ||
+      this.requestChangesDialogOpen ||
+      this.commentDialogOpen ||
+      this.mergeDialogOpen ||
+      this.ciLogsDialogOpen,
+  );
+
+  siteByRemoteSlug = $derived.by(() => {
+    const map = new Map<string, Site>();
+    for (const s of this.opts.getSites()) {
+      if (!s.git.remote) continue;
+      const slug = normalizeRepoSlug(s.git.remote);
+      if (slug && !map.has(slug)) map.set(slug, s);
+    }
+    return map;
+  });
+
+  matchedSiteByPR = $derived.by(() => {
+    const map = new Map<string, Site | null>();
+    for (const pr of this.prs) {
+      const repoNorm = normalizeRepoSlug(pr.repo);
+      map.set(pr.id, repoNorm ? (this.siteByRemoteSlug.get(repoNorm) ?? null) : null);
+    }
+    return map;
+  });
+
+  filteredPRs = $derived.by(() => {
+    const q = this.searchQuery.trim().toLowerCase();
+    const list = this.prs.filter((pr) => {
+      if (this.hideDrafts && pr.draft) return false;
+      if (this.filterAccountId && pr.accountId !== this.filterAccountId) return false;
+      if (this.filterCI !== 'all') {
+        const st = pr.ciStatus.toLowerCase();
+        if (this.filterCI === 'failed' && st !== 'failed' && st !== 'failure' && st !== 'error') return false;
+        if (this.filterCI === 'pending' && st !== 'pending' && st !== 'running' && st !== 'queued') return false;
+        if (this.filterCI === 'success' && st !== 'success' && st !== 'passed') return false;
+      }
+      if (!q) return true;
+      return (
+        pr.title.toLowerCase().includes(q) ||
+        pr.repo.toLowerCase().includes(q) ||
+        pr.author.toLowerCase().includes(q) ||
+        pr.headBranch.toLowerCase().includes(q) ||
+        String(pr.number).includes(q)
+      );
+    });
+    return this.sortBy === 'title'
+      ? [...list].sort((a, b) => a.title.localeCompare(b.title))
+      : [...list].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  });
+
+  indexedFilteredDiffs = $derived.by<IndexedDiffItem[]>(() => {
+    const q = this.diffFilter.trim().toLowerCase();
+    const out: IndexedDiffItem[] = [];
+    this.diffs.forEach((df, idx) => {
+      if (!q || df.path.toLowerCase().includes(q)) {
+        out.push({ df, key: diffKey(df, idx), counts: diffCounts(df) });
+      }
+    });
+    return out;
+  });
+
+  constructor(opts: ReviewsControllerOptions) {
+    this.opts = opts;
+  }
+
+  recordReviewError = (pr: PullRequest | null, err: unknown) => {
+    const msg = String(err);
+    this.okMsg = '';
+    if (isScopeDeniedMessage(msg)) {
+      this.scopeErr = { accountId: pr?.accountId ?? '', provider: pr?.provider ?? '', message: msg };
+      this.errMsg = '';
+    } else {
+      this.scopeErr = null;
+      this.errMsg = msg;
+    }
+    this.opts.onLog('reviews', 'err', msg);
+  };
+
+  openAccountsDialog = () => {
+    this.accountsDialogOpen = true;
+    this.opts.prepareAccountsOpen(this.accounts.length === 0);
+  };
+
+  openAccountForScopeError = () => {
+    if (this.ciLogsDialogOpen) this.closeCILogs();
+    const acct = this.scopeErr?.accountId ? this.accounts.find((a) => a.id === this.scopeErr?.accountId) : undefined;
+    if (acct) {
+      this.accountsDialogOpen = true;
+      this.opts.startEditAccount(acct);
+    } else {
+      this.openAccountsDialog();
+    }
+  };
+
+  safeCopy = async (text: string, msg: string) => {
+    const ok = await copyText(text);
+    this.opts.onLog('reviews', ok ? 'ok' : 'warn', ok ? msg : 'Clipboard write failed — copy manually.');
+  };
+
+  clearFilters = () => {
+    this.searchQuery = '';
+    this.filterAccountId = '';
+    this.filterCI = 'all';
+    this.hideDrafts = false;
+  };
+
+  refresh = async (force = false) => {
+    this.loadingAccounts = true;
+    this.errMsg = '';
+    try {
+      const [nextAccounts, nextProviders] = await Promise.all([
+        cachedFetch('reviews:accounts', 45_000, () => reviewsApi.listGitAccounts(), force),
+        cachedFetch('reviews:providers', 60_000, () => reviewsApi.registeredGitProviders(), false),
+      ]);
+      this.accounts = nextAccounts;
+      if (nextProviders.length > 0) this.providers = nextProviders;
+      if (this.filterAccountId && !nextAccounts.some((a) => a.id === this.filterAccountId)) this.filterAccountId = '';
+      if (nextAccounts.length === 0) {
+        this.prsSeq++;
+        this.prs = [];
+        this.closeDiff();
+        this.opts.prepareAccountsOpen(true);
+      } else {
+        await this.loadPRs(this.prPage);
+      }
+    } catch (err) {
+      this.errMsg = String(err);
+      this.opts.onLog('reviews', 'err', this.errMsg);
+    } finally {
+      this.loadingAccounts = false;
+    }
+  };
+
+  loadPRs = async (page = 1) => {
+    if (this.accounts.length === 0) {
+      this.prs = [];
+      this.closeDiff();
+      return;
+    }
+    const seq = ++this.prsSeq;
+    const reqScope = this.scope;
+    const targetPage = Math.max(1, page);
+    this.prPage = targetPage;
+    this.loadingPRs = true;
+    this.errMsg = '';
+    try {
+      const batch = await reviewsApi.listPullRequestsDetailed(reqScope, targetPage);
+      if (seq !== this.prsSeq) return;
+      this.prs = batch.items ?? [];
+      if (batch.errors && batch.errors.length > 0) this.errMsg = batch.errors.join(' · ');
+    } catch (err) {
+      if (seq === this.prsSeq) this.errMsg = String(err);
+    } finally {
+      if (seq === this.prsSeq) this.loadingPRs = false;
+    }
+  };
+
+  private loadCapabilities = async (accountId: string) => {
+    const seq = ++this.capSeq;
+    try {
+      const caps = await reviewsApi.getReviewCapabilities(accountId);
+      if (seq === this.capSeq) this.capabilities = caps;
+    } catch {
+      if (seq === this.capSeq) this.capabilities = null;
+    }
+  };
+
+  viewDiff = async (pr: PullRequest) => {
+    const seq = ++this.diffSeq;
+    this.selectedPR = pr;
+    this.diffs = [];
+    this.diffFilter = '';
+    this.expandedDiffs = {};
+    this.fullPatchDiffs = {};
+    this.capabilities = null;
+    this.loadingDiff = true;
+    this.errMsg = '';
+    this.okMsg = '';
+    this.scopeErr = null;
+    void this.loadCapabilities(pr.accountId);
+    try {
+      const next = await reviewsApi.getPullRequestDiff(pr.accountId, pr.repo, pr.number);
+      if (seq === this.diffSeq) this.diffs = next;
+    } catch (err) {
+      if (seq === this.diffSeq) this.recordReviewError(pr, err);
+    } finally {
+      if (seq === this.diffSeq) this.loadingDiff = false;
+    }
+  };
+
+  closeDiff = () => {
+    this.diffSeq++;
+    this.capSeq++;
+    this.selectedPR = null;
+    this.diffs = [];
+    this.capabilities = null;
+    this.diffFilter = '';
+    this.expandedDiffs = {};
+    this.fullPatchDiffs = {};
+    this.loadingDiff = false;
+  };
+
+  private runReviewAction = async (kind: string, fn: (pr: PullRequest) => Promise<string>, reloadAfter = false) => {
+    const pr = this.selectedPR;
+    if (!pr || this.actionBusy) return;
+    this.actionBusy = kind;
+    this.errMsg = '';
+    this.okMsg = '';
+    this.scopeErr = null;
+    try {
+      this.okMsg = await fn(pr);
+      this.opts.onLog('reviews', 'ok', this.okMsg);
+      if (reloadAfter) await this.loadPRs(this.prPage);
+    } catch (err) {
+      this.recordReviewError(pr, err);
+    } finally {
+      this.actionBusy = '';
+    }
+  };
+
+  submitApprove = () => {
+    const body = this.approveBody.trim();
+    void this.runReviewAction(
+      'approve',
+      async (pr) => {
+        try {
+          await reviewsApi.approvePR(pr.accountId, pr.repo, pr.number, body);
+          this.approveBody = '';
+          return `Approved ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number}.`;
+        } finally {
+          this.approveDialogOpen = false;
+        }
+      },
+      true,
+    );
+  };
+
+  submitRequestChanges = () => {
+    const body = this.requestChangesBody.trim();
+    if (!body) return void (this.requestChangesErr = 'Enter a comment describing the requested changes.');
+    this.requestChangesErr = '';
+    void this.runReviewAction(
+      'request_changes',
+      async (pr) => {
+        try {
+          await reviewsApi.requestChangesPR(pr.accountId, pr.repo, pr.number, body);
+          this.requestChangesBody = '';
+          return pr.provider === 'gitlab'
+            ? `Posted change-request note on ${pr.repo}!${pr.number}.`
+            : `Requested changes on ${pr.repo}#${pr.number}.`;
+        } finally {
+          this.requestChangesDialogOpen = false;
+        }
+      },
+      true,
+    );
+  };
+
+  submitComment = () => {
+    const body = this.commentBody.trim();
+    if (!body) return void (this.commentErr = 'Enter a comment message.');
+    this.commentErr = '';
+    void this.runReviewAction('comment', async (pr) => {
+      try {
+        await reviewsApi.postPRComment(pr.accountId, pr.repo, pr.number, body);
+        this.commentBody = '';
+        return `Posted comment on ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number}.`;
+      } finally {
+        this.commentDialogOpen = false;
+      }
+    });
+  };
+
+  submitMerge = () => {
+    const method = this.mergeMethod;
+    void this.runReviewAction(
+      'merge',
+      async (pr) => {
+        try {
+          await reviewsApi.mergePR(pr.accountId, pr.repo, pr.number, method);
+          this.closeDiff();
+          return `Merged ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number} (${method}).`;
+        } finally {
+          this.mergeDialogOpen = false;
+        }
+      },
+      true,
+    );
+  };
+
+  openCILogs = async (pr: PullRequest) => {
+    this.ciLogsTarget = pr;
+    this.ciLogsDialogOpen = true;
+    await this.fetchCILogs(pr);
+  };
+
+  fetchCILogs = async (pr: PullRequest) => {
+    const seq = ++this.ciLogsSeq;
+    this.ciLogsLoading = true;
+    this.ciLogsErr = '';
+    this.ciLogsText = '';
+    try {
+      const text = await reviewsApi.getPRChecksLogs(pr.accountId, pr.repo, pr.number);
+      if (seq === this.ciLogsSeq) this.ciLogsText = text;
+    } catch (err) {
+      if (seq !== this.ciLogsSeq) return;
+      const msg = String(err);
+      this.ciLogsErr = msg;
+      if (isScopeDeniedMessage(msg)) {
+        this.scopeErr = { accountId: pr.accountId, provider: pr.provider, message: msg };
+      }
+      this.opts.onLog('reviews', 'err', msg);
+    } finally {
+      if (seq === this.ciLogsSeq) this.ciLogsLoading = false;
+    }
+  };
+
+  closeCILogs = () => {
+    this.ciLogsSeq++;
+    this.ciLogsDialogOpen = false;
+    this.ciLogsLoading = false;
+  };
+
+  setAllDiffs = (expanded: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const item of this.indexedFilteredDiffs) next[item.key] = expanded;
+    this.expandedDiffs = next;
+  };
+
+  performCheckout = async (pr: PullRequest, match: Site) => {
+    this.checkingOutId = pr.id;
+    this.errMsg = '';
+    try {
+      await reviewsApi.checkoutBranch(match.path, pr.headBranch);
+      this.opts.onLog('reviews', 'ok', `checked out ${pr.headBranch} in ${match.domain}`);
+      this.opts.onSitesChanged?.();
+    } catch (err) {
+      this.errMsg = `Checkout failed for ${match.domain}: ${String(err)}`;
+      this.opts.onLog('reviews', 'err', this.errMsg);
+    } finally {
+      this.checkingOutId = '';
+    }
+  };
+
+  requestCheckout = (pr: PullRequest) => {
+    const match = this.matchedSiteByPR.get(pr.id) ?? null;
+    if (!match) {
+      this.errMsg = `No local site matched remote ${pr.repo}.`;
+      this.opts.onLog('reviews', 'warn', this.errMsg);
+      return;
+    }
+    if (match.git.dirty > 0) return void (this.dirtyCheckoutTarget = { pr, site: match });
+    void this.performCheckout(pr, match);
+  };
+
+  openInBrowser = async (pr: PullRequest) => {
+    if (!pr.webUrl) return;
+    try {
+      await coreApi.openURL(pr.webUrl);
+    } catch (err) {
+      this.errMsg = String(err);
+      this.opts.onLog('reviews', 'err', this.errMsg);
+    }
+  };
+
+  confirmRemoveAccount = async () => {
+    const tgt = this.removeTarget;
+    this.removeTarget = null;
+    if (!tgt) return;
+    try {
+      await reviewsApi.deleteGitAccount(tgt.id);
+      invalidateCache('reviews:accounts');
+      if (this.opts.getEditingAcctId() === tgt.id) this.opts.resetAccountsForm();
+      this.prs = this.prs.filter((p) => p.accountId !== tgt.id);
+      if (this.selectedPR?.accountId === tgt.id) this.closeDiff();
+      this.opts.onLog('reviews', 'ok', `removed ${tgt.label}`);
+      await this.refresh(true);
+    } catch (err) {
+      this.errMsg = String(err);
+      this.opts.onLog('reviews', 'err', String(err));
+    }
+  };
+}

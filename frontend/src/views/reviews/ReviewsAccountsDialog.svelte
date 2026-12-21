@@ -1,0 +1,289 @@
+<script lang="ts">
+  import {
+    UiButton,
+    UiDialog,
+    UiDropdownMenu,
+    UiFormField,
+    UiSelect,
+    type UiMenuItem,
+    type UiSelectItem,
+  } from '../../components/ui';
+  import { invalidateCache } from '../../lib/ttlCache';
+  import type { GitAccount } from '../../lib/types';
+  import { reviewsApi } from '../../modules/reviews/api';
+  import {
+    baseUrlPlaceholderForProvider,
+    defaultBaseUrlForProvider,
+    isAllowedGitBaseURL,
+    patPlaceholderForProvider,
+    providerLabel,
+    scopeHintForProvider,
+  } from './reviewsHelpers';
+
+  interface Props {
+    open: boolean;
+    accounts: GitAccount[];
+    providers: string[];
+    loadingAccounts: boolean;
+    onClose: () => void;
+    onSaved: () => Promise<void> | void;
+    onRequestRemove: (a: GitAccount) => void;
+    onLog: (source: string, level: string, message: string) => void;
+  }
+
+  let { open, accounts, providers, loadingAccounts, onClose, onSaved, onRequestRemove, onLog }: Props = $props();
+
+  let formOpen = $state(false);
+  let editingAcctId = $state('');
+  let provider = $state<string>('github');
+  let label = $state('');
+  let baseUrl = $state('https://api.github.com');
+  let pat = $state('');
+  let showPAT = $state(false);
+  let formErr = $state('');
+  let labelInputEl: HTMLInputElement | undefined = $state();
+
+  const providerSelectItems = $derived<UiSelectItem[]>(
+    providers.map((p) => ({
+      value: p,
+      label: providerLabel(p),
+    })),
+  );
+
+  export function resetForm() {
+    editingAcctId = '';
+    provider = 'github';
+    label = '';
+    baseUrl = 'https://api.github.com';
+    pat = '';
+    formErr = '';
+  }
+
+  export function prepareOpen(forceOpenForm?: boolean) {
+    const empty = forceOpenForm ?? accounts.length === 0;
+    formOpen = empty;
+    if (empty) {
+      queueMicrotask(() => labelInputEl?.focus());
+    }
+  }
+
+  export function startEditAccount(a: GitAccount) {
+    editingAcctId = a.id;
+    provider = a.provider || 'github';
+    label = a.label;
+    baseUrl = a.baseUrl;
+    pat = '';
+    formErr = '';
+    formOpen = true;
+    queueMicrotask(() => labelInputEl?.focus());
+  }
+
+  export function getEditingAcctId(): string {
+    return editingAcctId;
+  }
+
+  function accountMenuItems(a: GitAccount): UiMenuItem[] {
+    return [
+      { id: 'edit', label: 'Edit / rotate PAT', icon: 'edit', onSelect: () => startEditAccount(a) },
+      { id: 'sep', kind: 'separator' },
+      { id: 'remove', label: 'Remove account', icon: 'trash', danger: true, onSelect: () => onRequestRemove(a) },
+    ];
+  }
+
+  async function saveAccount() {
+    formErr = '';
+    const cleanLabel = label.trim();
+    const cleanURL = baseUrl.trim();
+    const token = pat.trim();
+    if (!cleanLabel) {
+      formErr = 'Enter an account label.';
+      return;
+    }
+    if (!editingAcctId && !token) {
+      formErr = 'Enter a read-only personal access token.';
+      return;
+    }
+    if (!isAllowedGitBaseURL(cleanURL)) {
+      formErr = 'Base URL must use https:// (http:// is allowed only for 127.0.0.1, ::1, or localhost).';
+      return;
+    }
+    try {
+      await reviewsApi.saveGitAccount(
+        { id: editingAcctId || '', provider, label: cleanLabel, baseUrl: cleanURL, enabled: true },
+        token,
+      );
+      invalidateCache('reviews:accounts');
+      onLog(
+        'reviews',
+        'ok',
+        editingAcctId
+          ? `updated ${provider} account "${cleanLabel}"${token ? ' (PAT rotated)' : ''}`
+          : `connected ${provider} PAT via Windows Credential Manager`,
+      );
+      resetForm();
+      formOpen = false;
+      await onSaved();
+    } catch (err) {
+      formErr = String(err);
+    } finally {
+      pat = '';
+    }
+  }
+</script>
+
+<UiDialog
+  {open}
+  onClose={() => {
+    formErr = '';
+    onClose();
+  }}
+  title="Accounts"
+  description="Personal access tokens stored strictly in Windows Credential Manager."
+  width="560px"
+>
+  <div class="stack">
+    <div class="row-between">
+      <span class="acct-count">{accounts.length} connected</span>
+      {#if accounts.length > 0}
+        <UiButton
+          size="sm"
+          icon={formOpen ? 'close' : 'plus'}
+          onclick={() => {
+            if (formOpen && editingAcctId) resetForm();
+            formOpen = !formOpen;
+          }}
+        >
+          {formOpen ? 'Hide form' : 'Add account'}
+        </UiButton>
+      {/if}
+    </div>
+
+    {#if loadingAccounts && accounts.length === 0}
+      <div class="stack-sm">
+        <div class="skel row-skel"></div>
+        <div class="skel row-skel"></div>
+      </div>
+    {:else if accounts.length > 0}
+      <div class="acct-list">
+        {#each accounts as a (a.id)}
+          <div class="list-row">
+            <div class="list-row-main">
+              <span class="list-row-title">{a.label}</span>
+              <span class="list-row-sub mono">{a.provider} · {a.baseUrl}</span>
+            </div>
+            <div class="row-gap-sm">
+              <UiButton size="sm" variant="ghost" onclick={() => startEditAccount(a)}>Edit</UiButton>
+              <UiDropdownMenu
+                align="end"
+                triggerClass="btn-icon sm"
+                triggerIcon="more-horizontal"
+                triggerIconSize={14}
+                ariaLabel="Actions for {a.label}"
+                items={accountMenuItems(a)}
+              />
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if formOpen || accounts.length === 0}
+      <form
+        class="stack"
+        class:form-divider={accounts.length > 0}
+        onsubmit={(e) => {
+          e.preventDefault();
+          void saveAccount();
+        }}
+      >
+        <div class="row-between">
+          <span class="form-title">{editingAcctId ? 'Edit account / rotate PAT' : 'Connect PAT account'}</span>
+          {#if editingAcctId}
+            <UiButton size="sm" variant="ghost" onclick={resetForm}>Cancel edit</UiButton>
+          {/if}
+        </div>
+        <div class="form-grid-2">
+          <UiFormField label="Provider">
+            <UiSelect
+              fullWidth
+              ariaLabel="Git provider"
+              items={providerSelectItems}
+              value={provider}
+              onValueChange={(next) => {
+                provider = next;
+                if (!editingAcctId) {
+                  baseUrl = defaultBaseUrlForProvider(provider);
+                }
+              }}
+            />
+          </UiFormField>
+          <UiFormField label="Account label" forId="reviews-acct-label">
+            <input
+              id="reviews-acct-label"
+              class="ui-input w-full"
+              bind:this={labelInputEl}
+              placeholder="Work GitLab"
+              bind:value={label}
+            />
+          </UiFormField>
+        </div>
+        <UiFormField label="Base URL" forId="reviews-acct-url">
+          <input
+            id="reviews-acct-url"
+            class="ui-input mono w-full"
+            placeholder={baseUrlPlaceholderForProvider(provider)}
+            bind:value={baseUrl}
+          />
+        </UiFormField>
+        <UiFormField
+          label="Personal access token"
+          forId="reviews-acct-pat"
+          hint={scopeHintForProvider(provider)}
+          error={formErr || undefined}
+        >
+          <div class="row-gap-sm">
+            <input
+              id="reviews-acct-pat"
+              class="ui-input mono flex-1"
+              type={showPAT ? 'text' : 'password'}
+              autocomplete="new-password"
+              placeholder={editingAcctId ? 'Leave blank to keep current PAT' : patPlaceholderForProvider(provider)}
+              bind:value={pat}
+            />
+            <UiButton size="sm" onclick={() => (showPAT = !showPAT)}>
+              {showPAT ? 'Hide' : 'Show'}
+            </UiButton>
+          </div>
+        </UiFormField>
+        <div class="form-actions">
+          <UiButton type="submit" variant="primary">
+            {editingAcctId ? 'Save account' : 'Add account'}
+          </UiButton>
+        </div>
+      </form>
+    {/if}
+  </div>
+</UiDialog>
+
+<style>
+  .row-skel {
+    height: 40px;
+    width: 100%;
+  }
+  .acct-count {
+    font-size: 0.8571rem;
+    color: var(--muted);
+  }
+  .acct-list {
+    border-top: 1px solid var(--border);
+  }
+  .form-divider {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .form-title {
+    font-size: 0.8571rem;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+</style>
