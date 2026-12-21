@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev0.sh/schemas/service.v3.schema.json",
+  "title": "dev0 Service Manifest v3",
+  "description": "Declarative managed service manifest placed inside services.d/*.json.",
+  "type": "object",
+  "required": ["id", "name", "binaryNames"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "Unique service identifier."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Display name for the service."
+    },
+    "category": {
+      "type": "string",
+      "enum": ["web", "runtime", "database", "cache", "mail", "search", "custom"],
+      "description": "Service category grouping."
+    },
+    "binaryNames": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Executable filenames to locate (no directory separators)."
+    },
+    "detectGlobs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Local filesystem globs used to auto-detect existing installs (no UNC paths)."
+    },
+    "defaultPorts": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1, "maximum": 65535 },
+      "description": "Default listening ports for the service."
+    },
+    "argsTemplate": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Command-line argument templates supporting {{.Port}}, {{.BindAddr}}, {{.DataDir}}, etc."
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Non-privileged environment variables for the service process."
+    },
+    "logPaths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Log file path templates associated with the service."
+    },
+    "healthProbe": {
+      "type": "string",
+      "description": "Health check probe: tcp:<port> or loopback http:<url>."
+    },
+    "downloadUrl": {
+      "type": "string",
+      "format": "uri",
+      "description": "Optional archive download URL."
+    },
+    "downloadSha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$",
+      "description": "Expected SHA-256 hex digest of downloadUrl."
+    },
+    "version": {
+      "type": "string",
+      "description": "Default or bundled version string."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Whether the service is enabled."
+    },
+    "builtIn": {
+      "type": "boolean",
+      "description": "Reserved flag indicating whether the manifest is built-in."
+    },
+    "dependsOn": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "description": "Service IDs that must start before this service."
+    },
+    "restartPolicy": {
+      "type": "string",
+      "enum": ["never", "on-failure", "always"],
+      "description": "Automatic restart policy."
+    },
+    "autoStart": {
+      "type": "boolean",
+      "description": "Optional override controlling whether this service starts automatically."
+    },
+    "stopBinary": {
+      "type": "string",
+      "description": "Optional helper executable filename for graceful shutdown."
+    },
+    "stopArgs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Arguments passed to stopBinary (or the main binary) for graceful shutdown."
+    },
+    "stopTimeoutSec": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 30,
+      "description": "Graceful stop timeout in seconds."
+    }
+  }
+}

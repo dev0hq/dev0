@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: dev0hq.dev0
 PackageVersion: __VERSION__
@@ -19,4 +19,4 @@ Installers:
     InstallerUrl: https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-arm64-installer.exe
     InstallerSha256: __INSTALLER_SHA256_ARM64_UPPER__
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0

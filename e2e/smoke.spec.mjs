@@ -18,6 +18,7 @@ const EXPECTED_VIEWS = [
   'Terminal',
   'Settings',
   'Workspaces',
+  'Remotes',
 ];
 
 function escapeRegExp(value) {
@@ -104,6 +105,21 @@ test.describe('dev0 smoke suite', () => {
       const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       await page.screenshot({ path: path.join(screenshotDir, `view-${slug}.png`) });
     }
+  });
+
+  test('navigates to Remotes and renders its empty state cleanly', async ({ page }) => {
+    await waitForAppBoot(page);
+    const btn = railButtonLocator(page, 'Remotes');
+    await expect(btn).toBeVisible();
+    await btn.click();
+    await expect(btn).toHaveAttribute('aria-current', 'page');
+
+    const main = page.locator('main.main');
+    await expect(main).toBeVisible();
+    await expect(main.locator(':scope > *').first()).toBeVisible();
+    await expect(page.locator('.fatal')).toHaveCount(0);
+    await expect(main).toContainText(/remote|devbox/i);
+    await page.screenshot({ path: path.join(screenshotDir, 'remotes-empty.png') });
   });
 
   test('opens Ctrl+K command palette and closes with Escape', async ({ page }) => {

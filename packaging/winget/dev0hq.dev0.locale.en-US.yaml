@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: dev0hq.dev0
 PackageVersion: __VERSION__
@@ -6,6 +6,7 @@ PackageLocale: en-US
 Publisher: dev0hq
 PublisherUrl: https://github.com/dev0hq
 PublisherSupportUrl: https://github.com/dev0hq/dev0/issues
+PrivacyUrl: https://github.com/dev0hq/dev0#privacy--network-activity
 Author: Bikash Shrestha
 PackageName: dev0
 PackageUrl: https://github.com/dev0hq/dev0
@@ -30,4 +31,4 @@ Tags:
   - wails
 ReleaseNotesUrl: https://github.com/dev0hq/dev0/releases/tag/v__VERSION__
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
