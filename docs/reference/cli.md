@@ -2,14 +2,14 @@
 
 `dev0.exe` provides headless `--cli` commands that run without opening the GUI or acquiring the single-instance lock.
 
-## Unified v2 JSON Envelope (`--legacy-json`)
+## Unified v3 JSON Envelope (`--legacy-json` Removed)
 
-Starting in `v2.0.0`, every `--cli` command emits a uniform indented JSON envelope on stdout (`internal/app/cli_v2.go`):
+Starting in `v3.0.0`, every `--cli` command emits a uniform indented JSON envelope on stdout with `CLIVersion: 3` (`internal/app/cli_v2.go`):
 
 ```json
 {
   "ok": true,
-  "version": 2,
+  "version": 3,
   "command": "doctor",
   "data": {}
 }
@@ -17,23 +17,19 @@ Starting in `v2.0.0`, every `--cli` command emits a uniform indented JSON envelo
 
 On failure, `ok` is `false`, `error` contains the message, stdout remains valid JSON, and the process exits with code `1`.
 
-::: warning Deprecated for `v3.0.0`
-`--legacy-json` is **deprecated and will be removed in `v3.0.0`**. Invoking it now prepends `deprecated: --legacy-json will be removed in v3.0.0; migrate to the v2 JSON envelope` to `stderr` while preserving raw JSON stdout and exit codes. Migrate scripts to the v2 JSON envelope above.
+::: danger Removed in `v3.0.0`
+`--legacy-json` was **removed in `v3.0.0`**. Passing it anywhere after `--cli` fails closed with exit code `1`, writes `--legacy-json was removed in v3.0.0; use the JSON envelope output` to `stderr`, and outputs a `version: 3` JSON error envelope on `stdout`.
 :::
-
-To temporarily keep v1 scripts working (raw JSON on stdout, error text plus deprecation warning on stderr), pass `--legacy-json` anywhere after `--cli`:
-
-```powershell
-dev0.exe --cli sites --legacy-json
-dev0.exe --cli --legacy-json doctor
-```
 
 ## `--cli` Commands
 
 ```powershell
 dev0.exe --cli doctor                     # Run stack diagnostics
-dev0.exe --cli config validate            # Read-only validation (no v1->v2 disk mutation)
-dev0.exe --cli workspace status .         # Inspect .dev0.json v2, trust, and .dev0.lock drift
+dev0.exe --cli top --table                # Live snapshot of services, watchers, RAM/CPU & dev0d
+dev0.exe --cli config validate            # Read-only validation (v2->v3 needsMigrate, v1 rejected)
+dev0.exe --cli remote list                # List saved remote SSH devboxes
+dev0.exe --cli remote status staging-eu   # Verify SHA-256 trust & query remote services
+dev0.exe --cli workspace status .         # Inspect .dev0.json v3, trust, and .dev0.lock drift
 dev0.exe --cli workspace up .             # Start declared services & watchers (trust required)
 dev0.exe --cli workspace down .           # Stop active workspace watchers
 dev0.exe --cli workspace switch .         # Bring up workspace and persist as active
@@ -55,16 +51,30 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `http` | `http` (`mod_http.go`) | Show webhook catcher status |
 | `doctor` | `settings` (`mod_settings.go`) | Stack diagnostics (runtimes, ports, paths) |
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
-| `workspace` | `workspaces` (`mod_workspaces.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v2 workflows and live orchestration |
+| `workspace` | `workspaces` (`mod_workspaces.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v3 workflows and live orchestration |
+| `remote` | `remotes` (`mod_remotes.go`) | `remote <list\|trust\|revoke\|status\|service\|tunnels> [...]` — manage remote SSH devboxes, SHA-256 trust pinning, `systemd`/`supervisord` control (`--confirm-prod` for prod), and loopback tunnel validation |
 | `plugins` | `plugins` (`mod_plugins.go`) | `plugins <list\|packs\|verify [id]>` — inspect packs/plugins *(requires `plugins` module enabled)* |
 | `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` read-only (reports `valid`, `path`, `schemaVersion`, `needsMigrate`, `error`) |
 | `up` | core (`cli_v19.go`) | Start all auto-start local services |
 | `down` | core (`cli_v19.go`) | Stop all running services and watchers |
 | `status` | core (`cli_v19.go`) | Compact status of services, PHP pools, watchers, and sites |
+| `top` | core (`cli_v19.go`, `cli_top.go`) | `top [--table]` — live snapshot of services, watchers, RAM/CPU, goroutines, and `dev0d` daemon status (`--table` includes aligned text table in `data.table`) |
 | `run` | core (`cli_v19.go`) | `run <site> <task>` — execute a discovered project task inside the site directory |
 | `diag` | core (`cli_v19.go`) | `diag [outPath]` — emit a secret-redacted `.zip` diagnostics bundle |
 
-See [Declarative Workspaces](../guide/workspaces.md) and [Packs & Plugins](../guide/plugins.md) for detailed behavior and guardrails.
+See [Declarative Workspaces](../guide/workspaces.md), [Remote SSH Devboxes](../guide/remotes.md), [Headless Daemon (`dev0d`)](../guide/daemon.md), and [Packs & Plugins](../guide/plugins.md) for detailed behavior and guardrails.
+
+## Headless Daemon (`dev0d`)
+
+`dev0d` (`cmd/dev0d`) is an optional per-user daemon over Named Pipe (Windows) or `0600` Unix socket (macOS/Linux) with zero TCP listener:
+
+```powershell
+dev0d.exe -version              # Print "dev0d <version> (ipc v3)" and exit
+dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
+dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
+```
+
+See [Headless Daemon (`dev0d`)](../guide/daemon.md).
 
 ## Opt-In MCP Bridge (`--mcp`)
 
@@ -88,9 +98,9 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (`schemaVersion: 2`, sectioned layout) |
-| `config.v1.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v1 |
-| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
+| `config.json` | Global workbench config (`schemaVersion: 3`, sectioned layout) |
+| `config.v2.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v2 |
+| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `services.d/` | Custom or overridden `ServiceManifest` JSON files |
 | `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
 | `plugins.d/` | Tier B out-of-process stdio JSON-RPC plugins (`plugin.json` + SHA-256 verified binary) |

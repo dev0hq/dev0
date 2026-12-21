@@ -2,36 +2,38 @@
 
 `dev0` uses four JSON configuration surfaces:
 
-1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 2`)
-2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 2`) + optional `.dev0.lock`
+1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 3`)
+2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 3`) + optional `.dev0.lock`
 3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json`
 4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json`
 
 Secrets (API tokens, SSH passwords, DB passwords) are **never** stored in these files — they live in the OS keyring / Windows Credential Manager (`internal/store/secrets.go`).
 
-Editor JSON Schemas: [`/schemas/dev0.v2.schema.json`](/schemas/dev0.v2.schema.json) and [`/schemas/service.v2.schema.json`](/schemas/service.v2.schema.json).
+Editor JSON Schemas (v3): [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.json) and [`/schemas/service.v3.schema.json`](/schemas/service.v3.schema.json).
 
 ---
 
-## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 2`)
+## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 3`)
 
-Schema source: [`internal/config/config.go`](../internal/config/config.go) and [`internal/config/schema_v2.go`](../internal/config/schema_v2.go). Missing files are generated automatically with safe defaults.
+Schema source: [`internal/config/config.go`](../internal/config/config.go) and [`internal/config/schema_v3.go`](../internal/config/schema_v3.go). Missing files are generated automatically with safe defaults.
 
-### Lossless v1 → v2 Auto-Migration
+### Lossless v2 → v3 Auto-Migration (v1 Removed)
 
-When `config.Load` encounters an unversioned or `schemaVersion: 1` flat JSON file:
+When `config.Load` reads `config.json`:
 
-- Decodes every v1 field (including explicit `false` overrides of default-`true` booleans `minimizeToTray`, `notificationsEnabled`, and `safeModeDefault`, plus legacy `disabledModules`).
-- Writes a timestamped backup `config.v1.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp`.
-- Rewrites `config.json` atomically in the canonical sectioned v2 layout below. Subsequent reloads do not create additional backups.
-- Unknown future versions (`schemaVersion > 2` or `< 0`) are rejected without modifying disk.
-- Run `dev0.exe --cli config validate` to inspect any v1 or v2 file **read-only** without triggering migration.
+- **v1 flat files (`schemaVersion` omitted, `0`, or `1`) are rejected** in `v3.0.0` — upgrade through `v2.5.x` first.
+- **v2 sectioned files (`schemaVersion: 2`) migrate losslessly:**
+  - Decodes every v2 field and populates defaults for `daemon`, `remotes`, and `proxy` (`proxy.engine` inherits `network.webServer` if valid, otherwise `"nginx"`).
+  - Writes a timestamped backup `config.v2.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp`.
+  - Atomically rewrites `config.json` with `"schemaVersion": 3`. Subsequent reloads do not create additional backups.
+- Unknown future versions (`schemaVersion > 3` or `< 0`) are rejected without modifying disk.
+- Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 
-### Sectioned v2 Structure
+### Sectioned v3 Structure
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "ui": {
     "theme": "system",
     "accentOverride": "",
@@ -94,6 +96,21 @@ When `config.Load` encounters an unversioned or `schemaVersion: 1` flat JSON fil
     "servicePorts": {},
     "serviceBinaries": {},
     "siteNodeVersions": {}
+  },
+  "daemon": {
+    "enabled": false,
+    "autoStart": false,
+    "idleTimeoutSec": 300
+  },
+  "remotes": {
+    "defaultTimeoutSec": 30,
+    "allowAutoTunnel": false
+  },
+  "proxy": {
+    "engine": "nginx",
+    "httpPort": 80,
+    "httpsPort": 443,
+    "trafficCapture": false
   }
 }
 ```
@@ -102,7 +119,7 @@ When `config.Load` encounters an unversioned or `schemaVersion: 1` flat JSON fil
 
 | Section | Key | Type | Default | Notes |
 | --- | --- | --- | --- | --- |
-| *(root)* | `schemaVersion` | `int` | `2` | Must be `2` on disk (`1` / omitted auto-migrates) |
+| *(root)* | `schemaVersion` | `int` | `3` | Must be `3` on disk (`2` auto-migrates; `1` / omitted rejected) |
 | `ui` | `theme` | `"system" \| "dark" \| "light"` | `"system"` | UI appearance mode |
 | `ui` | `accentOverride` | `string` | `""` | Optional accent color override |
 | `ui` | `density` | `"compact" \| "comfortable"` | `"comfortable"` | Table and row vertical spacing |
@@ -111,7 +128,7 @@ When `config.Load` encounters an unversioned or `schemaVersion: 1` flat JSON fil
 | `network` | `wwwRoots` | `string[]` | `["%UserProfile%\\www"]` | Directories scanned for `.test` projects |
 | `network` | `tld` | `string` | `"test"` | Normalized lowercase hostname label |
 | `network` | `bindAddress` | `string` | `"127.0.0.1"` | Strictly loopback (`127.0.0.1` or `::1`) |
-| `network` | `webServer` | `"nginx" \| "caddy" \| "apache"` | `"nginx"` | Selected vhost/TLS config generator (`SyncVhosts`) |
+| `network` | `webServer` | `"nginx" \| "caddy" \| "apache" \| "native"` | `"nginx"` | Selected vhost/proxy engine (`"native"` enables pure-Go proxy & FastCGI) |
 | `network` | `dnsEnabled` | `bool` | `false` | Non-elevated wildcard loopback UDP DNS responder |
 | `network` | `dnsPort` | `int` | `5353` | Loopback DNS port (`53` or `1024–65535`) |
 | `runtimes` | `runtimeDir` | `string` | `%AppData%\dev0\runtimes` | Downloaded portable runtimes |
@@ -141,20 +158,34 @@ When `config.Load` encounters an unversioned or `schemaVersion: 1` flat JSON fil
 | `overrides` | `servicePorts` | `Record<string, int>` | `{}` | Per-service port overrides (`1–65535`) |
 | `overrides` | `serviceBinaries` | `Record<string, string>` | `{}` | Per-service executable path overrides (no UNC) |
 | `overrides` | `siteNodeVersions` | `Record<string, string>` | `{}` | Per-site Node.js version overrides |
+| `daemon` | `enabled` | `bool` | `false` | Opt-in `dev0d` headless daemon integration |
+| `daemon` | `autoStart` | `bool` | `false` | Auto-start `dev0d` when needed |
+| `daemon` | `idleTimeoutSec` | `int` | `300` | Range `0–86400` (`0` disables idle shutdown) |
+| `remotes` | `defaultTimeoutSec` | `int` | `30` | Default SSH command timeout for remote devboxes (`0–3600`) |
+| `remotes` | `allowAutoTunnel` | `bool` | `false` | Allow automatic tunnel setup (disabled by default) |
+| `proxy` | `engine` | `"nginx" \| "caddy" \| "apache" \| "native"` | `"nginx"` | Active reverse-proxy engine (default stays `"nginx"`) |
+| `proxy` | `httpPort` | `int` | `80` | Loopback HTTP listener port (`1–65535`) |
+| `proxy` | `httpsPort` | `int` | `443` | Loopback HTTPS listener port (`1–65535`) |
+| `proxy` | `trafficCapture` | `bool` | `false` | Opt-in HTTP traffic capture tap (`256 KiB` cap) |
 
 ---
 
-## 2. Per-Project Manifest (`.dev0.json` v2)
+## 2. Per-Project Manifest (`.dev0.json` v3)
 
-Schema source: [`internal/config/workspace_v2.go`](../internal/config/workspace_v2.go) and [`/schemas/dev0.v2.schema.json`](/schemas/dev0.v2.schema.json).
+Schema source: [`internal/config/workspace_v3.go`](../internal/config/workspace_v3.go) (base v2 fields in [`internal/config/workspace_v2.go`](../internal/config/workspace_v2.go) and [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.json)).
 
-v2 adds `schemaVersion: 2`, `runtimes` (`php`, `node`, `composer`), `tasks[]`, `database` (`engine`, `name`, `seedCommand`), and `routes[]`, plus fail-closed trust approval (`trusted_workspaces`) and `.dev0.lock` drift detection. v1 manifests continue to load via `AdaptProjectManifestV1`. See [Declarative Workspaces](./guide/workspaces.md) for the full example and CLI commands.
+v3 adds two optional sections on top of v2:
+
+- `remote`: `{ "devbox"?: string, "host"?: string, "workDir"?: string, "autoUse"?: bool }` — binds a workspace to a remote SSH devbox (rejects control chars, network paths, and `..` traversal in `workDir`).
+- `proxy`: `{ "engine"?: "nginx" | "caddy" | "apache" | "native", "httpPort"?: int, "httpsPort"?: int, "trafficCapture"?: bool }` — per-project reverse-proxy settings.
+
+Existing `v2` manifests auto-adapt to v3 in memory; `workspace migrate` writes a `.dev0.v2.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) backup and upgrades `.dev0.json` atomically. **v1 manifests (`schemaVersion < 2`) are rejected in `v3.0.0`.** See [Declarative Workspaces](./guide/workspaces.md), [Remote SSH Devboxes](./guide/remotes.md), and [Native Go Proxy & FastCGI](./guide/native-proxy.md).
 
 ---
 
 ## 3. Service Manifest (`%AppData%\dev0\services.d\*.json`)
 
-Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go), presets in [`internal/config/presets.go`](../internal/config/presets.go), and [`/schemas/service.v2.schema.json`](/schemas/service.v2.schema.json).
+Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/config/services.go), presets in [`internal/config/presets.go`](../internal/config/presets.go), and [`/schemas/service.v3.schema.json`](/schemas/service.v3.schema.json).
 
 - 6 built-in defaults: `nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`.
 - 5 opt-in presets: `caddy`, `meilisearch`, `minio`, `mongodb`, `apache` (installed via **Services → Add Preset**).

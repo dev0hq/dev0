@@ -8,14 +8,29 @@
     dnsPortDraft: string;
     dnsPortError: string;
     onWebServerChange: (val: string) => void;
+    onTrafficCaptureChange: (enabled: boolean) => void;
     onDnsPortInput: (val: string) => void;
     onDnsEnabledChange: (enabled: boolean) => void;
   }
 
-  let { draft, dnsPortDraft, dnsPortError, onWebServerChange, onDnsPortInput, onDnsEnabledChange }: Props = $props();
+  let {
+    draft,
+    dnsPortDraft,
+    dnsPortError,
+    onWebServerChange,
+    onTrafficCaptureChange,
+    onDnsPortInput,
+    onDnsEnabledChange,
+  }: Props = $props();
 
-  const draftWebServer = $derived((draft.webServer ?? 'nginx').toLowerCase() || 'nginx');
+  const draftWebServer = $derived((draft.proxy?.engine ?? draft.webServer ?? 'nginx').toLowerCase() || 'nginx');
+  const draftTrafficCapture = $derived(Boolean(draft.proxy?.trafficCapture));
   const draftDnsEnabled = $derived(Boolean(draft.dnsEnabled));
+  const webServerHint = $derived(
+    draftWebServer === 'native'
+      ? 'Pure-Go reverse proxy with dynamic SNI TLS 1.2+, HTTP/2, WebSocket/SSE, and PHP FastCGI — no external web server needed.'
+      : 'Virtual host config format generated for local sites.',
+  );
 </script>
 
 <section class="settings-section">
@@ -24,11 +39,7 @@
   </div>
   <div class="section-body form-stack">
     <div class="form-grid-2">
-      <UiFormField
-        label="Web server"
-        forId="settings-web-server"
-        hint="Virtual host config format generated for local sites."
-      >
+      <UiFormField label="Web server" forId="settings-web-server" hint={webServerHint}>
         <UiSelect
           id="settings-web-server"
           items={WEB_SERVER_ITEMS}
@@ -55,6 +66,19 @@
       </UiFormField>
     </div>
     <div class="check-list">
+      <label class="check-row">
+        <span class="check-row-meta">
+          <span class="check-row-title">Capture proxied HTTP traffic</span>
+          <span class="check-row-desc">
+            Records local request/response metadata into the HTTP Traffic Inspector when using the native proxy.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          checked={draftTrafficCapture}
+          onchange={(e) => onTrafficCaptureChange((e.currentTarget as HTMLInputElement).checked)}
+        />
+      </label>
       <label class="check-row">
         <span class="check-row-meta">
           <span class="check-row-title">Enable wildcard loopback DNS</span>

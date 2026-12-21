@@ -22,6 +22,9 @@ import * as logs$0 from "../logs/models.js";
 import * as plugins$0 from "../plugins/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as remote$0 from "../remote/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as services$0 from "../services/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -803,6 +806,180 @@ export class QueryBookmark {
 }
 
 /**
+ * RemoteLogsResult contains bounded, redacted log lines fetched from a remote service unit.
+ */
+export class RemoteLogsResult {
+    "id": string;
+    "service": string;
+    "supervisor": string;
+    "lines": string[];
+    "truncated": boolean;
+    "exitCode": number;
+    "durationMs": number;
+
+    /** Creates a new RemoteLogsResult instance. */
+    constructor($$source: Partial<RemoteLogsResult> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("service" in $$source)) {
+            this["service"] = "";
+        }
+        if (!("supervisor" in $$source)) {
+            this["supervisor"] = "";
+        }
+        if (!("lines" in $$source)) {
+            this["lines"] = [];
+        }
+        if (!("truncated" in $$source)) {
+            this["truncated"] = false;
+        }
+        if (!("exitCode" in $$source)) {
+            this["exitCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteLogsResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteLogsResult {
+        const $$createField3_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("lines" in $$parsedSource) {
+            $$parsedSource["lines"] = $$createField3_0($$parsedSource["lines"]);
+        }
+        return new RemoteLogsResult($$parsedSource as Partial<RemoteLogsResult>);
+    }
+}
+
+/**
+ * RemoteServiceActionResult reports the redacted outcome of a remote service control action.
+ */
+export class RemoteServiceActionResult {
+    "id": string;
+    "service": string;
+    "action": string;
+    "command": string;
+    "output": string;
+    "exitCode": number;
+    "durationMs": number;
+
+    /** Creates a new RemoteServiceActionResult instance. */
+    constructor($$source: Partial<RemoteServiceActionResult> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("service" in $$source)) {
+            this["service"] = "";
+        }
+        if (!("action" in $$source)) {
+            this["action"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("output" in $$source)) {
+            this["output"] = "";
+        }
+        if (!("exitCode" in $$source)) {
+            this["exitCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteServiceActionResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteServiceActionResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemoteServiceActionResult($$parsedSource as Partial<RemoteServiceActionResult>);
+    }
+}
+
+/**
+ * RemoteStatusReport summarizes devbox trust verification and live remote service status.
+ */
+export class RemoteStatusReport {
+    "id": string;
+    "name": string;
+    "host": string;
+    "port": number;
+    "user": string;
+    "env": string;
+    "supervisor": string;
+    "trust": remote$0.TrustStatus;
+    "services": remote$0.RemoteService[];
+    "output"?: string;
+    "exitCode": number;
+    "durationMs": number;
+    "error"?: string;
+
+    /** Creates a new RemoteStatusReport instance. */
+    constructor($$source: Partial<RemoteStatusReport> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("user" in $$source)) {
+            this["user"] = "";
+        }
+        if (!("env" in $$source)) {
+            this["env"] = "";
+        }
+        if (!("supervisor" in $$source)) {
+            this["supervisor"] = "";
+        }
+        if (!("trust" in $$source)) {
+            this["trust"] = (new remote$0.TrustStatus());
+        }
+        if (!("services" in $$source)) {
+            this["services"] = [];
+        }
+        if (!("exitCode" in $$source)) {
+            this["exitCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteStatusReport instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteStatusReport {
+        const $$createField7_0 = $$createType23;
+        const $$createField8_0 = $$createType25;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("trust" in $$parsedSource) {
+            $$parsedSource["trust"] = $$createField7_0($$parsedSource["trust"]);
+        }
+        if ("services" in $$parsedSource) {
+            $$parsedSource["services"] = $$createField8_0($$parsedSource["services"]);
+        }
+        return new RemoteStatusReport($$parsedSource as Partial<RemoteStatusReport>);
+    }
+}
+
+/**
  * SavedQuery stores a named SQL snippet organized by optional folder and connection scope.
  */
 export class SavedQuery {
@@ -1007,7 +1184,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType24;
+        const $$createField2_0 = $$createType27;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -1108,5 +1285,8 @@ const $$createType19 = $Create.Array($$createType18);
 const $$createType20 = plugins$0.PluginManifest.createFrom;
 const $$createType21 = githost$0.PullRequest.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = httpclient$0.WebhookEvent.createFrom;
-const $$createType24 = $Create.Array($$createType23);
+const $$createType23 = remote$0.TrustStatus.createFrom;
+const $$createType24 = remote$0.RemoteService.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = httpclient$0.WebhookEvent.createFrom;
+const $$createType27 = $Create.Array($$createType26);

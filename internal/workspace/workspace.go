@@ -18,9 +18,9 @@ const maxEnvFileBytes = 512 << 10 // 512 KiB
 type Inspection struct {
 	Path           string                      `json:"path"`
 	HasManifest    bool                        `json:"hasManifest"`
-	MigratedFromV1 bool                        `json:"migratedFromV1"`
+	MigratedFromV1 bool                        `json:"migratedFromV1"` // kept for frontend binding compatibility; reflects migration from v2 in v3.0.0
 	ManifestSHA256 string                      `json:"manifestSha256,omitempty"`
-	Manifest       *config.WorkspaceManifestV2 `json:"manifest,omitempty"`
+	Manifest       *config.WorkspaceManifestV3 `json:"manifest,omitempty"`
 	LockExists     bool                        `json:"lockExists"`
 	Lock           *Lockfile                   `json:"lock,omitempty"`
 	Trust          TrustStatus                 `json:"trust"`
@@ -134,9 +134,9 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 			currentSHA = sha
 		}
 		if migratedFromV1 {
-			addCheck("manifest", "warn", "manifest uses v1 format; run migrate to upgrade to schemaVersion 2")
+			addCheck("manifest", "warn", "manifest uses v2 format; run migrate to upgrade to schemaVersion 3")
 		} else {
-			addCheck("manifest", "ok", "valid schemaVersion 2 manifest")
+			addCheck("manifest", "ok", "valid schemaVersion 3 manifest")
 		}
 	}
 

@@ -17,18 +17,23 @@
     ALLOWED_SETTINGS_TABS,
     appearanceSlice,
     cloneConfig,
+    DEFAULT_DAEMON_CONFIG,
     DEFAULT_KEYBINDINGS,
+    DEFAULT_PROXY_CONFIG,
+    DEFAULT_REMOTES_CONFIG,
     loadSettingsTab,
     plainEqual,
     SETTINGS_TABS,
     validateAccent,
     validateBindAddress,
+    validateDaemonIdleTimeout,
     validateDnsPort,
     validateFontSize,
     validateRetention,
     validateTld,
     type SettingsTab,
   } from './settings/settingsHelpers';
+  import './settings/settingsView.css';
   import {
     computeNextTabIndex,
     computeToggledModules,
@@ -84,6 +89,10 @@
   const snapshotClone = (c: Config): Config => {
     const next = cloneConfig($state.snapshot(c) as Config);
     next.mcpEnabled = Boolean(next.mcpEnabled);
+    next.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(next.daemon ?? {}) };
+    next.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(next.remotes ?? {}) };
+    next.proxy = { ...DEFAULT_PROXY_CONFIG, ...(next.proxy ?? {}) };
+    if (!next.proxy.engine && next.webServer) next.proxy.engine = next.webServer;
     return next;
   };
 
@@ -97,6 +106,7 @@
   let fontSizeDraft = $state(untrack(() => String(cfg.fontSize ?? 14)));
   let retentionDraft = $state(untrack(() => String(cfg.backupRetention ?? 10)));
   let dnsPortDraft = $state(untrack(() => String(cfg.dnsPort ?? 5353)));
+  let daemonIdleDraft = $state(untrack(() => String(cfg.daemon?.idleTimeoutSec ?? 300)));
   let profileExport = $state('');
   let exportPanelRef = $state<{ scrollIntoView: () => void } | undefined>(undefined);
   let secretsStatus = $state('Checking');
@@ -114,14 +124,16 @@
   const tldError = $derived(validateTld(draft.tld ?? ''));
   const bindError = $derived(validateBindAddress(draft.bindAddress ?? ''));
   const dnsPortError = $derived(validateDnsPort(dnsPortDraft));
+  const daemonIdleError = $derived(validateDaemonIdleTimeout(daemonIdleDraft));
   const hardValidationError = $derived(
-    accentError || fontSizeError || tldError || bindError || retentionError || dnsPortError,
+    accentError || fontSizeError || tldError || bindError || retentionError || dnsPortError || daemonIdleError,
   );
 
   function syncDraftNumbers(c: Config) {
     fontSizeDraft = String(c.fontSize ?? 14);
     retentionDraft = String(c.backupRetention ?? 10);
     dnsPortDraft = String(c.dnsPort ?? 5353);
+    daemonIdleDraft = String(c.daemon?.idleTimeoutSec ?? 300);
   }
 
   $effect(() => {
@@ -347,7 +359,17 @@
             {goVersion}
             {osAutostart}
             {secretsStatus}
+            {daemonIdleDraft}
+            {daemonIdleError}
             onDraftChange={(next) => (draft = next)}
+            onDaemonIdleInput={(val) => {
+              daemonIdleDraft = val;
+              parseBoundedInt(
+                val,
+                (n) => (draft.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(draft.daemon ?? {}), idleTimeoutSec: n }),
+                (n) => n >= 0 && n <= 86400,
+              );
+            }}
             onRequestQuitApp={() =>
               (confirmState = {
                 title: 'Exit dev0 completely?',
@@ -415,9 +437,10 @@
               );
             }}
             onReplaceConfig={async (next) => {
-              draft = cloneConfig(next);
-              baselineObj = cloneConfig(next);
-              syncDraftNumbers(next);
+              const normalized = snapshotClone(next);
+              draft = normalized;
+              baselineObj = cloneConfig(normalized);
+              syncDraftNumbers(normalized);
               await onImported(next);
             }}
             onConfirm={(spec) => (confirmState = spec)}
@@ -470,79 +493,3 @@
     }
   }}
 />
-
-<style>
-  .settings-split {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: 204px minmax(0, 1fr);
-    overflow: hidden;
-  }
-  .settings-rail {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    background: var(--bg-ctx);
-    border-right: 1px solid var(--border);
-    overflow-y: auto;
-    padding: 8px 0;
-  }
-  .stab-rail {
-    display: flex;
-    flex-direction: column;
-  }
-  .stab {
-    width: 100%;
-    text-align: left;
-    padding: 9px 14px;
-    font-size: 0.9286rem;
-    font-weight: 500;
-    color: var(--text-2);
-    background: transparent;
-  }
-  .stab:hover {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-  .stab.sel-row {
-    font-weight: 600;
-  }
-  .settings-content {
-    display: flex;
-    flex-direction: column;
-    gap: 28px;
-    max-width: 760px;
-    min-width: 0;
-  }
-  @media (max-width: 980px) {
-    .settings-split {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-    }
-    .settings-rail {
-      border-right: none;
-      border-bottom: 1px solid var(--border);
-      padding: 0;
-      overflow-x: auto;
-      overflow-y: hidden;
-    }
-    .stab-rail {
-      flex-direction: row;
-      white-space: nowrap;
-    }
-    .stab {
-      width: auto;
-      flex: none;
-      padding: 9px 12px;
-    }
-    .stab.sel-row::before {
-      top: auto;
-      right: 0;
-      width: auto;
-      height: var(--indicator-w);
-    }
-  }
-</style>

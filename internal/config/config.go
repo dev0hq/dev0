@@ -15,7 +15,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 2
+const CurrentSchemaVersion = 3
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
@@ -94,6 +94,27 @@ type StackProfile struct {
 	EnabledServices []string       `json:"enabledServices,omitempty"`
 }
 
+// DaemonConfig configures the optional local dev0 background daemon.
+type DaemonConfig struct {
+	Enabled        bool `json:"enabled"`
+	AutoStart      bool `json:"autoStart"`
+	IdleTimeoutSec int  `json:"idleTimeoutSec"`
+}
+
+// RemotesConfig configures default behavior for remote SSH devboxes.
+type RemotesConfig struct {
+	DefaultTimeoutSec int  `json:"defaultTimeoutSec"`
+	AllowAutoTunnel   bool `json:"allowAutoTunnel"`
+}
+
+// ProxyConfig configures the local reverse-proxy engine and ports.
+type ProxyConfig struct {
+	Engine         string `json:"engine"` // nginx | caddy | apache | native
+	HTTPPort       int    `json:"httpPort"`
+	HTTPSPort      int    `json:"httpsPort"`
+	TrafficCapture bool   `json:"trafficCapture"`
+}
+
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
 type Config struct {
 	SchemaVersion        int               `json:"schemaVersion,omitempty"`
@@ -104,7 +125,7 @@ type Config struct {
 	WWWRoots             []string          `json:"wwwRoots"`
 	TLD                  string            `json:"tld"`
 	BindAddress          string            `json:"bindAddress"`
-	WebServer            string            `json:"webServer,omitempty"` // nginx | caddy | apache
+	WebServer            string            `json:"webServer,omitempty"` // nginx | caddy | apache | native
 	DNSEnabled           bool              `json:"dnsEnabled,omitempty"`
 	DNSPort              int               `json:"dnsPort,omitempty"`
 	RuntimeDir           string            `json:"runtimeDir"`
@@ -135,6 +156,9 @@ type Config struct {
 	ServicePorts         map[string]int    `json:"servicePorts,omitempty"`
 	ServiceBinaries      map[string]string `json:"serviceBinaries,omitempty"`
 	SiteNodeVersions     map[string]string `json:"siteNodeVersions,omitempty"`
+	Daemon               DaemonConfig      `json:"daemon"`
+	Remotes              RemotesConfig     `json:"remotes"`
+	Proxy                ProxyConfig       `json:"proxy"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -222,11 +246,27 @@ func Defaults(p Paths) Config {
 			"refresh": "Ctrl+R",
 		},
 		Hooks: map[string]string{},
+		Daemon: DaemonConfig{
+			Enabled:        false,
+			AutoStart:      false,
+			IdleTimeoutSec: 300,
+		},
+		Remotes: RemotesConfig{
+			DefaultTimeoutSec: 30,
+			AllowAutoTunnel:   false,
+		},
+		Proxy: ProxyConfig{
+			Engine:         "nginx",
+			HTTPPort:       80,
+			HTTPSPort:      443,
+			TrafficCapture: false,
+		},
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v2 file.
-// Legacy v1 flat files are backed up and atomically migrated to schemaVersion 2.
+// Load reads config.json layered over defaults. Missing config.json creates a default v3 file.
+// v2 sectioned files are backed up and atomically migrated to schemaVersion 3.
+// Legacy v1 flat files (schemaVersion 0 or 1) are rejected with an upgrade error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -252,22 +292,32 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
+	if version < 2 {
+		return Config{}, errors.New(errConfigV1Unsupported)
+	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV2(data, p)
+		cfg, err := decodeConfigV3(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v1 (unversioned or schemaVersion 1) flat JSON to canonical v2 format.
-	cfg, err := decodeConfigV1(data, p)
+	// Migrate v2 sectioned JSON losslessly to canonical v3 format.
+	cfg, err := decodeConfigV2(data, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
+	defaults := Defaults(p)
 	cfg.SchemaVersion = CurrentSchemaVersion
+	cfg.Daemon = defaults.Daemon
+	cfg.Remotes = defaults.Remotes
+	cfg.Proxy = defaults.Proxy
+	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
+		cfg.Proxy.Engine = ws
+	}
 	cfg = Normalize(cfg, p)
-	if err := backupV1Config(p.ConfigFile, data); err != nil {
-		return Config{}, fmt.Errorf("backup v1 config %s: %w", p.ConfigFile, err)
+	if err := backupV2Config(p.ConfigFile, data); err != nil {
+		return Config{}, fmt.Errorf("backup v2 config %s: %w", p.ConfigFile, err)
 	}
 	if err := Save(p, cfg); err != nil {
 		return Config{}, err
@@ -298,8 +348,23 @@ func Validate(cfg Config) error {
 			return err
 		}
 	}
-	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws != "" && ws != "nginx" && ws != "caddy" && ws != "apache" {
-		return fmt.Errorf("invalid webServer %q (use nginx, caddy, or apache)", cfg.WebServer)
+	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws != "" && ws != "nginx" && ws != "caddy" && ws != "apache" && ws != "native" {
+		return fmt.Errorf("invalid webServer %q (use nginx, caddy, apache, or native)", cfg.WebServer)
+	}
+	if cfg.Daemon.IdleTimeoutSec < 0 || cfg.Daemon.IdleTimeoutSec > 86400 {
+		return fmt.Errorf("daemon.idleTimeoutSec must be between 0 and 86400 (got %d)", cfg.Daemon.IdleTimeoutSec)
+	}
+	if cfg.Remotes.DefaultTimeoutSec < 0 || cfg.Remotes.DefaultTimeoutSec > 3600 {
+		return fmt.Errorf("remotes.defaultTimeoutSec must be between 0 and 3600 (got %d)", cfg.Remotes.DefaultTimeoutSec)
+	}
+	if pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine)); pe != "" && pe != "nginx" && pe != "caddy" && pe != "apache" && pe != "native" {
+		return fmt.Errorf("invalid proxy.engine %q (use nginx, caddy, apache, or native)", cfg.Proxy.Engine)
+	}
+	if cfg.Proxy.HTTPPort != 0 && (cfg.Proxy.HTTPPort < 1 || cfg.Proxy.HTTPPort > 65535) {
+		return fmt.Errorf("proxy.httpPort must be between 1 and 65535 (got %d)", cfg.Proxy.HTTPPort)
+	}
+	if cfg.Proxy.HTTPSPort != 0 && (cfg.Proxy.HTTPSPort < 1 || cfg.Proxy.HTTPSPort > 65535) {
+		return fmt.Errorf("proxy.httpsPort must be between 1 and 65535 (got %d)", cfg.Proxy.HTTPSPort)
 	}
 	if cfg.DNSPort != 0 && cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
 		return fmt.Errorf("dnsPort must be 53 or between 1024 and 65535 (got %d)", cfg.DNSPort)
@@ -396,10 +461,28 @@ func Normalize(cfg Config, p Paths) Config {
 		cfg.BindAddress = "127.0.0.1"
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.WebServer)) {
-	case "nginx", "caddy", "apache":
+	case "nginx", "caddy", "apache", "native":
 		cfg.WebServer = strings.ToLower(strings.TrimSpace(cfg.WebServer))
 	default:
 		cfg.WebServer = "nginx"
+	}
+	if cfg.Daemon.IdleTimeoutSec <= 0 || cfg.Daemon.IdleTimeoutSec > 86400 {
+		cfg.Daemon.IdleTimeoutSec = 300
+	}
+	if cfg.Remotes.DefaultTimeoutSec <= 0 || cfg.Remotes.DefaultTimeoutSec > 3600 {
+		cfg.Remotes.DefaultTimeoutSec = 30
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine)) {
+	case "nginx", "caddy", "apache", "native":
+		cfg.Proxy.Engine = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
+	default:
+		cfg.Proxy.Engine = "nginx"
+	}
+	if cfg.Proxy.HTTPPort < 1 || cfg.Proxy.HTTPPort > 65535 {
+		cfg.Proxy.HTTPPort = 80
+	}
+	if cfg.Proxy.HTTPSPort < 1 || cfg.Proxy.HTTPSPort > 65535 {
+		cfg.Proxy.HTTPSPort = 443
 	}
 	if cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
 		cfg.DNSPort = 5353
@@ -493,13 +576,13 @@ func Normalize(cfg Config, p Paths) Config {
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 2 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 3 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV2(cfg)
+	data, err := marshalConfigV3(cfg)
 	if err != nil {
 		return err
 	}

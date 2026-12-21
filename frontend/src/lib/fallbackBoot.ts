@@ -16,6 +16,7 @@ export const FALLBACK_BOOT: BootstrapPayload = {
     certsDir: '%AppData%\\dev0\\certs',
   },
   config: {
+    schemaVersion: 3,
     theme: 'system',
     density: 'comfortable',
     fontSize: 14,
@@ -38,6 +39,7 @@ export const FALLBACK_BOOT: BootstrapPayload = {
     enabledModules: [
       'services',
       'sites',
+      'remotes',
       'logs',
       'ssh',
       'database',
@@ -50,6 +52,22 @@ export const FALLBACK_BOOT: BootstrapPayload = {
     disabledModules: [],
     keybindings: { palette: 'Ctrl+K', logs: 'Ctrl+`' },
     hooks: {},
+    webServer: 'nginx',
+    daemon: {
+      enabled: false,
+      autoStart: false,
+      idleTimeoutSec: 300,
+    },
+    remotes: {
+      defaultTimeoutSec: 30,
+      allowAutoTunnel: false,
+    },
+    proxy: {
+      engine: 'nginx',
+      httpPort: 80,
+      httpsPort: 443,
+      trafficCapture: false,
+    },
   },
   modules: [],
   moduleData: {},

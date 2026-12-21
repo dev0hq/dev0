@@ -1,17 +1,11 @@
 package config
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
-	"time"
-
-	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
 const (
@@ -295,126 +289,4 @@ func peekWorkspaceSchemaVersion(data []byte) (int, error) {
 		return 0, fmt.Errorf("invalid workspace schemaVersion: %w", err)
 	}
 	return version, nil
-}
-
-// ParseWorkspaceManifest decodes raw .dev0.json bytes, adapting v1 manifests into v2
-// (returning migratedFromV1=true) and rejecting schemaVersion values above 2 or below 0.
-func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV2, bool, error) {
-	version, err := peekWorkspaceSchemaVersion(data)
-	if err != nil {
-		return nil, false, err
-	}
-	if version < 0 {
-		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
-	}
-	if version > WorkspaceSchemaVersionV2 {
-		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV2)
-	}
-	if version == WorkspaceSchemaVersionV2 {
-		var m WorkspaceManifestV2
-		if err := json.Unmarshal(data, &m); err != nil {
-			return nil, false, fmt.Errorf("parse workspace manifest v2: %w", err)
-		}
-		if err := m.Validate(); err != nil {
-			return nil, false, fmt.Errorf("validate workspace manifest v2: %w", err)
-		}
-		return &m, false, nil
-	}
-	var v1 ProjectManifest
-	if err := json.Unmarshal(data, &v1); err != nil {
-		return nil, false, fmt.Errorf("parse workspace manifest v1: %w", err)
-	}
-	adapted := AdaptProjectManifestV1(v1)
-	if err := adapted.Validate(); err != nil {
-		return nil, true, fmt.Errorf("validate adapted workspace manifest: %w", err)
-	}
-	return adapted, true, nil
-}
-
-func readWorkspaceManifestBytes(projectDir string) ([]byte, error) {
-	path := filepath.Join(projectDir, WorkspaceManifestFilename)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("refusing to read symlinked .dev0.json")
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New(".dev0.json must be a regular file")
-	}
-	return fsutil.ReadFileCapped(path, maxWorkspaceManifestBytes)
-}
-
-// LoadWorkspaceManifest loads <projectDir>/.dev0.json if present, auto-adapting v1 manifests
-// into WorkspaceManifestV2 (migratedFromV1=true) and rejecting schemaVersion > 2.
-// Missing files return (nil, false, nil).
-func LoadWorkspaceManifest(projectDir string) (*WorkspaceManifestV2, bool, error) {
-	data, err := readWorkspaceManifestBytes(projectDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf("read workspace manifest: %w", err)
-	}
-	return ParseWorkspaceManifest(data)
-}
-
-// ManifestSHA256 returns the lowercase hex SHA-256 digest of <projectDir>/.dev0.json.
-func ManifestSHA256(projectDir string) (string, error) {
-	data, err := readWorkspaceManifestBytes(projectDir)
-	if err != nil {
-		return "", fmt.Errorf("hash workspace manifest: %w", err)
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
-}
-
-// MigrateWorkspaceFile upgrades a v1 <projectDir>/.dev0.json to canonical v2 JSON atomically,
-// writing a timestamped v1 backup first. Already-v2 manifests are left untouched.
-func MigrateWorkspaceFile(projectDir string) error {
-	raw, err := readWorkspaceManifestBytes(projectDir)
-	if err != nil {
-		return fmt.Errorf("read workspace manifest: %w", err)
-	}
-	manifest, migratedFromV1, err := ParseWorkspaceManifest(raw)
-	if err != nil {
-		return err
-	}
-	if !migratedFromV1 {
-		return nil
-	}
-	out, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal workspace manifest v2: %w", err)
-	}
-	out = append(out, '\n')
-
-	backupPath := workspaceBackupPath(projectDir)
-	if err := fsutil.WriteAtomicTemp(projectDir, ".dev0-v1-bak-*.tmp", backupPath, raw, 0o600); err != nil {
-		return fmt.Errorf("backup v1 workspace manifest: %w", err)
-	}
-	target := filepath.Join(projectDir, WorkspaceManifestFilename)
-	if err := fsutil.WriteAtomicTemp(projectDir, ".dev0-v2-*.tmp", target, out, 0o644); err != nil {
-		_ = os.Remove(backupPath)
-		return fmt.Errorf("write migrated workspace manifest: %w", err)
-	}
-	return nil
-}
-
-func workspaceBackupPath(projectDir string) string {
-	base := filepath.Join(projectDir, ".dev0.v1")
-	raw := fsutil.UniqueBackupPath(base)
-	suffix := strings.TrimPrefix(raw, base+".bak-")
-	cand := filepath.Join(projectDir, fmt.Sprintf(".dev0.v1.%s.bak.json", suffix))
-	if _, err := os.Stat(cand); errors.Is(err, os.ErrNotExist) {
-		return cand
-	}
-	for i := 1; i < 1000; i++ {
-		alt := filepath.Join(projectDir, fmt.Sprintf(".dev0.v1.%s-%d.bak.json", suffix, i))
-		if _, err := os.Stat(alt); errors.Is(err, os.ErrNotExist) {
-			return alt
-		}
-	}
-	return filepath.Join(projectDir, fmt.Sprintf(".dev0.v1.%s-%d.bak.json", suffix, time.Now().UnixNano()))
 }

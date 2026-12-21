@@ -30,10 +30,14 @@ jobs:
             "./internal/vhosts:FuzzDNSHandleQuery"
             "./internal/logs:FuzzLogParsers"
             "./internal/config:FuzzServiceManifestValidate"
+            "./internal/config:FuzzVaultEnvelope"
             "./internal/workspace:FuzzWorkspaceManifest"
             "./internal/plugins:FuzzPluginJSONRPC"
             "./internal/httpclient:FuzzImportParsers"
             "./internal/app:FuzzMCPFrame"
+            "./internal/daemon:FuzzDaemonIPCFrame"
+            "./internal/proxy:FuzzProxyRouter"
+            "./internal/proxy:FuzzFastCGIRecord"
           )
           for entry in "${targets[@]}"; do
             pkg="${entry%%:*}"

@@ -19,7 +19,7 @@ export class Config {
     "bindAddress": string;
 
     /**
-     * nginx | caddy | apache
+     * nginx | caddy | apache | native
      */
     "webServer"?: string;
     "dnsEnabled"?: boolean;
@@ -56,6 +56,9 @@ export class Config {
     "servicePorts"?: { [_ in string]?: number };
     "serviceBinaries"?: { [_ in string]?: string };
     "siteNodeVersions"?: { [_ in string]?: string };
+    "daemon": DaemonConfig;
+    "remotes": RemotesConfig;
+    "proxy": ProxyConfig;
 
     /** Creates a new Config instance. */
     constructor($$source: Partial<Config> = {}) {
@@ -119,6 +122,15 @@ export class Config {
         if (!("disabledModules" in $$source)) {
             this["disabledModules"] = [];
         }
+        if (!("daemon" in $$source)) {
+            this["daemon"] = (new DaemonConfig());
+        }
+        if (!("remotes" in $$source)) {
+            this["remotes"] = (new RemotesConfig());
+        }
+        if (!("proxy" in $$source)) {
+            this["proxy"] = (new ProxyConfig());
+        }
 
         Object.assign(this, $$source);
     }
@@ -137,6 +149,9 @@ export class Config {
         const $$createField36_0 = $$createType6;
         const $$createField37_0 = $$createType5;
         const $$createField38_0 = $$createType5;
+        const $$createField39_0 = $$createType7;
+        const $$createField40_0 = $$createType8;
+        const $$createField41_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
@@ -168,7 +183,48 @@ export class Config {
         if ("siteNodeVersions" in $$parsedSource) {
             $$parsedSource["siteNodeVersions"] = $$createField38_0($$parsedSource["siteNodeVersions"]);
         }
+        if ("daemon" in $$parsedSource) {
+            $$parsedSource["daemon"] = $$createField39_0($$parsedSource["daemon"]);
+        }
+        if ("remotes" in $$parsedSource) {
+            $$parsedSource["remotes"] = $$createField40_0($$parsedSource["remotes"]);
+        }
+        if ("proxy" in $$parsedSource) {
+            $$parsedSource["proxy"] = $$createField41_0($$parsedSource["proxy"]);
+        }
         return new Config($$parsedSource as Partial<Config>);
+    }
+}
+
+/**
+ * DaemonConfig configures the optional local dev0 background daemon.
+ */
+export class DaemonConfig {
+    "enabled": boolean;
+    "autoStart": boolean;
+    "idleTimeoutSec": number;
+
+    /** Creates a new DaemonConfig instance. */
+    constructor($$source: Partial<DaemonConfig> = {}) {
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("autoStart" in $$source)) {
+            this["autoStart"] = false;
+        }
+        if (!("idleTimeoutSec" in $$source)) {
+            this["idleTimeoutSec"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DaemonConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DaemonConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DaemonConfig($$parsedSource as Partial<DaemonConfig>);
     }
 }
 
@@ -302,7 +358,7 @@ export class ProjectManifest {
      */
     static createFrom($$source: any = {}): ProjectManifest {
         const $$createField7_0 = $$createType0;
-        const $$createField8_0 = $$createType8;
+        const $$createField8_0 = $$createType11;
         const $$createField9_0 = $$createType0;
         const $$createField10_0 = $$createType5;
         const $$createField11_0 = $$createType5;
@@ -323,6 +379,73 @@ export class ProjectManifest {
             $$parsedSource["hooks"] = $$createField11_0($$parsedSource["hooks"]);
         }
         return new ProjectManifest($$parsedSource as Partial<ProjectManifest>);
+    }
+}
+
+/**
+ * ProxyConfig configures the local reverse-proxy engine and ports.
+ */
+export class ProxyConfig {
+    /**
+     * nginx | caddy | apache | native
+     */
+    "engine": string;
+    "httpPort": number;
+    "httpsPort": number;
+    "trafficCapture": boolean;
+
+    /** Creates a new ProxyConfig instance. */
+    constructor($$source: Partial<ProxyConfig> = {}) {
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("httpPort" in $$source)) {
+            this["httpPort"] = 0;
+        }
+        if (!("httpsPort" in $$source)) {
+            this["httpsPort"] = 0;
+        }
+        if (!("trafficCapture" in $$source)) {
+            this["trafficCapture"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProxyConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProxyConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ProxyConfig($$parsedSource as Partial<ProxyConfig>);
+    }
+}
+
+/**
+ * RemotesConfig configures default behavior for remote SSH devboxes.
+ */
+export class RemotesConfig {
+    "defaultTimeoutSec": number;
+    "allowAutoTunnel": boolean;
+
+    /** Creates a new RemotesConfig instance. */
+    constructor($$source: Partial<RemotesConfig> = {}) {
+        if (!("defaultTimeoutSec" in $$source)) {
+            this["defaultTimeoutSec"] = 0;
+        }
+        if (!("allowAutoTunnel" in $$source)) {
+            this["allowAutoTunnel"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemotesConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemotesConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RemotesConfig($$parsedSource as Partial<RemotesConfig>);
     }
 }
 
@@ -398,7 +521,7 @@ export class ServiceManifest {
     static createFrom($$source: any = {}): ServiceManifest {
         const $$createField3_0 = $$createType0;
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType9;
+        const $$createField5_0 = $$createType12;
         const $$createField6_0 = $$createType0;
         const $$createField7_0 = $$createType5;
         const $$createField8_0 = $$createType0;
@@ -539,9 +662,9 @@ export class WorkspaceDatabaseV2 {
 }
 
 /**
- * WorkspaceManifestV2 is the declarative .dev0.json v2 workspace schema.
+ * WorkspaceManifestV3 is the declarative .dev0.json v3 workspace schema.
  */
-export class WorkspaceManifestV2 {
+export class WorkspaceManifestV3 {
     "schemaVersion": number;
     "name"?: string;
     "domain"?: string;
@@ -558,9 +681,11 @@ export class WorkspaceManifestV2 {
     "routes"?: WorkspaceRouteV2[];
     "hooks"?: { [_ in string]?: string };
     "logFiles"?: string[];
+    "remote"?: WorkspaceRemoteV3 | null;
+    "proxy"?: WorkspaceProxyV3 | null;
 
-    /** Creates a new WorkspaceManifestV2 instance. */
-    constructor($$source: Partial<WorkspaceManifestV2> = {}) {
+    /** Creates a new WorkspaceManifestV3 instance. */
+    constructor($$source: Partial<WorkspaceManifestV3> = {}) {
         if (!("schemaVersion" in $$source)) {
             this["schemaVersion"] = 0;
         }
@@ -569,18 +694,20 @@ export class WorkspaceManifestV2 {
     }
 
     /**
-     * Creates a new WorkspaceManifestV2 instance from a string or object.
+     * Creates a new WorkspaceManifestV3 instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceManifestV2 {
-        const $$createField7_0 = $$createType10;
+    static createFrom($$source: any = {}): WorkspaceManifestV3 {
+        const $$createField7_0 = $$createType13;
         const $$createField8_0 = $$createType0;
-        const $$createField9_0 = $$createType8;
-        const $$createField10_0 = $$createType12;
-        const $$createField11_0 = $$createType14;
+        const $$createField9_0 = $$createType11;
+        const $$createField10_0 = $$createType15;
+        const $$createField11_0 = $$createType17;
         const $$createField12_0 = $$createType5;
-        const $$createField13_0 = $$createType16;
+        const $$createField13_0 = $$createType19;
         const $$createField14_0 = $$createType5;
         const $$createField15_0 = $$createType0;
+        const $$createField16_0 = $$createType21;
+        const $$createField17_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
             $$parsedSource["runtimes"] = $$createField7_0($$parsedSource["runtimes"]);
@@ -609,7 +736,64 @@ export class WorkspaceManifestV2 {
         if ("logFiles" in $$parsedSource) {
             $$parsedSource["logFiles"] = $$createField15_0($$parsedSource["logFiles"]);
         }
-        return new WorkspaceManifestV2($$parsedSource as Partial<WorkspaceManifestV2>);
+        if ("remote" in $$parsedSource) {
+            $$parsedSource["remote"] = $$createField16_0($$parsedSource["remote"]);
+        }
+        if ("proxy" in $$parsedSource) {
+            $$parsedSource["proxy"] = $$createField17_0($$parsedSource["proxy"]);
+        }
+        return new WorkspaceManifestV3($$parsedSource as Partial<WorkspaceManifestV3>);
+    }
+}
+
+/**
+ * WorkspaceProxyV3 declares optional reverse-proxy settings inside .dev0.json v3.
+ */
+export class WorkspaceProxyV3 {
+    /**
+     * nginx | caddy | apache | native
+     */
+    "engine"?: string;
+    "httpPort"?: number;
+    "httpsPort"?: number;
+    "trafficCapture"?: boolean;
+
+    /** Creates a new WorkspaceProxyV3 instance. */
+    constructor($$source: Partial<WorkspaceProxyV3> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceProxyV3 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceProxyV3 {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceProxyV3($$parsedSource as Partial<WorkspaceProxyV3>);
+    }
+}
+
+/**
+ * WorkspaceRemoteV3 declares an optional remote devbox binding inside .dev0.json v3.
+ */
+export class WorkspaceRemoteV3 {
+    "devbox"?: string;
+    "host"?: string;
+    "workDir"?: string;
+    "autoUse"?: boolean;
+
+    /** Creates a new WorkspaceRemoteV3 instance. */
+    constructor($$source: Partial<WorkspaceRemoteV3> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceRemoteV3 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceRemoteV3 {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceRemoteV3($$parsedSource as Partial<WorkspaceRemoteV3>);
     }
 }
 
@@ -701,13 +885,20 @@ const $$createType3 = StackProfile.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $Create.Map($Create.Any, $Create.Any);
 const $$createType6 = $Create.Map($Create.Any, $Create.Any);
-const $$createType7 = WatcherSpec.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $Create.Array($Create.Any);
-const $$createType10 = WorkspaceRuntimesV2.createFrom;
-const $$createType11 = WorkspaceTaskV2.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = WorkspaceDatabaseV2.createFrom;
-const $$createType14 = $Create.Nullable($$createType13);
-const $$createType15 = WorkspaceRouteV2.createFrom;
-const $$createType16 = $Create.Array($$createType15);
+const $$createType7 = DaemonConfig.createFrom;
+const $$createType8 = RemotesConfig.createFrom;
+const $$createType9 = ProxyConfig.createFrom;
+const $$createType10 = WatcherSpec.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = $Create.Array($Create.Any);
+const $$createType13 = WorkspaceRuntimesV2.createFrom;
+const $$createType14 = WorkspaceTaskV2.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = WorkspaceDatabaseV2.createFrom;
+const $$createType17 = $Create.Nullable($$createType16);
+const $$createType18 = WorkspaceRouteV2.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = WorkspaceRemoteV3.createFrom;
+const $$createType21 = $Create.Nullable($$createType20);
+const $$createType22 = WorkspaceProxyV3.createFrom;
+const $$createType23 = $Create.Nullable($$createType22);

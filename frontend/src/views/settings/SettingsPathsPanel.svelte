@@ -4,6 +4,7 @@
   import type { Config, DetectedStack, EditorInfo } from '../../lib/types';
   import SettingsPathsTab from './SettingsPathsTab.svelte';
   import SettingsWebServerSection from './SettingsWebServerSection.svelte';
+  import { DEFAULT_PROXY_CONFIG } from './settingsHelpers';
   import {
     applyExternalStackImport,
     applyStackProfileEntry,
@@ -198,7 +199,7 @@
       'profiles',
       async () => {
         const next = await applyStackProfileEntry(name);
-        onMergeServerFields(next, ['activePhp', 'defaultEditor', 'webServer', 'servicePorts', 'profiles']);
+        onMergeServerFields(next, ['activePhp', 'defaultEditor', 'webServer', 'proxy', 'servicePorts', 'profiles']);
         await onImported(next);
       },
       `Applied profile "${name}".`,
@@ -223,7 +224,17 @@
   {draft}
   {dnsPortDraft}
   {dnsPortError}
-  onWebServerChange={(v) => onDraftChange({ ...draft, webServer: v })}
+  onWebServerChange={(v) =>
+    onDraftChange({
+      ...draft,
+      webServer: v,
+      proxy: { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), engine: v },
+    })}
+  onTrafficCaptureChange={(enabled) =>
+    onDraftChange({
+      ...draft,
+      proxy: { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), trafficCapture: enabled },
+    })}
   {onDnsPortInput}
   onDnsEnabledChange={(v) => onDraftChange({ ...draft, dnsEnabled: v })}
 />

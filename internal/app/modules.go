@@ -18,5 +18,6 @@ func builtinModules(logBuf *logs.RingBuffer) []Module {
 		NewSettingsModule(),
 		NewWorkspacesModule(),
 		NewPluginsModule(),
+		NewRemotesModule(),
 	}
 }

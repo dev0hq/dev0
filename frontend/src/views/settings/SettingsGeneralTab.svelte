@@ -4,6 +4,7 @@
   import { coreApi } from '../../lib/coreApi';
   import { cachedFetch, setCached } from '../../lib/ttlCache';
   import type { Config, Paths, UpdateStatus } from '../../lib/types';
+  import SettingsDaemonSection from './SettingsDaemonSection.svelte';
   import { getSecretsTone, getUpdateStateLabel, getUpdateTone } from './settingsHelpers';
 
   interface Props {
@@ -14,7 +15,10 @@
     goVersion: string;
     osAutostart: boolean | null;
     secretsStatus: string;
+    daemonIdleDraft: string;
+    daemonIdleError: string;
     onDraftChange: (next: Config) => void;
+    onDaemonIdleInput: (val: string) => void;
     onRequestQuitApp: () => void;
     onLog: (source: string, level: string, message: string) => void;
   }
@@ -27,7 +31,10 @@
     goVersion,
     osAutostart,
     secretsStatus,
+    daemonIdleDraft,
+    daemonIdleError,
     onDraftChange,
+    onDaemonIdleInput,
     onRequestQuitApp,
     onLog,
   }: Props = $props();
@@ -192,6 +199,14 @@
     </UiFormField>
   </div>
 </section>
+
+<SettingsDaemonSection
+  {draft}
+  idleTimeoutDraft={daemonIdleDraft}
+  idleTimeoutError={daemonIdleError}
+  {onDraftChange}
+  onIdleTimeoutInput={onDaemonIdleInput}
+/>
 
 <section class="settings-section">
   <div class="section-head">

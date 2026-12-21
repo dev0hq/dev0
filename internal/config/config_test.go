@@ -209,35 +209,22 @@ func TestServiceManifestValidationAndBuiltInOverrideRejected(t *testing.T) {
 	}
 }
 
-func TestLoadMigratesLegacyEnabledModulesToDisabledModules(t *testing.T) {
+func TestLoadRejectsLegacyV1Config(t *testing.T) {
 	dir := t.TempDir()
 	paths, err := ResolvePaths(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := `{"theme":"dark","enabledModules":["services","sites","settings"]}`
-	if err := os.WriteFile(paths.ConfigFile, []byte(legacy), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(paths)
-	if err != nil {
-		t.Fatalf("Load legacy config: %v", err)
-	}
-	if cfg.DisabledModules == nil {
-		t.Fatal("expected non-nil DisabledModules after migration")
-	}
-	disabled := map[string]bool{}
-	for _, id := range cfg.DisabledModules {
-		disabled[id] = true
-	}
-	if disabled["services"] || disabled["sites"] || disabled["settings"] {
-		t.Fatalf("enabled or required modules should not be disabled: %v", cfg.DisabledModules)
-	}
-	if !disabled["redis"] || !disabled["http"] {
-		t.Fatalf("omitted legacy modules should be marked disabled: %v", cfg.DisabledModules)
-	}
-	if disabled["future-module"] {
-		t.Fatal("future modules must not be disabled after migration")
+	for _, raw := range []string{
+		`{"theme":"dark","enabledModules":["services","sites","settings"]}`,
+		`{"schemaVersion":1,"theme":"dark"}`,
+	} {
+		if err := os.WriteFile(paths.ConfigFile, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(paths); err == nil || err.Error() != errConfigV1Unsupported {
+			t.Fatalf("expected v1 rejection error %q for %s, got %v", errConfigV1Unsupported, raw, err)
+		}
 	}
 }
 
