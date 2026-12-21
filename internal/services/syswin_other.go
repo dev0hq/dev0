@@ -2,6 +2,11 @@
 
 package services
 
+import "os"
+
 func systemCmdExe() string {
-	return "cmd.exe"
+	if _, err := os.Stat("/bin/sh"); err == nil {
+		return "/bin/sh"
+	}
+	return "sh"
 }

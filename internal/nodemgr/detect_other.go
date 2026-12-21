@@ -10,6 +10,15 @@ import (
 func platformNodeCandidates(_ string) []nodeCandidate {
 	var cands []nodeCandidate
 
+	addDir := func(dir, source string) {
+		if dir == "" {
+			return
+		}
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			cands = append(cands, nodeCandidate{dir: dir, source: source})
+		}
+	}
+
 	addGlob := func(pattern, source string) {
 		if pattern == "" {
 			return
@@ -22,6 +31,12 @@ func platformNodeCandidates(_ string) []nodeCandidate {
 	}
 
 	home, _ := os.UserHomeDir()
+
+	// Homebrew (Apple Silicon & Intel) and standard system prefix
+	addDir("/opt/homebrew/bin", "homebrew")
+	addGlob("/opt/homebrew/opt/node*/bin", "homebrew")
+	addGlob("/usr/local/opt/node*/bin", "homebrew")
+	addDir("/usr/local/bin", "system")
 
 	// nvm
 	if nvmDir := os.Getenv("NVM_DIR"); nvmDir != "" {
@@ -45,6 +60,32 @@ func platformNodeCandidates(_ string) []nodeCandidate {
 	}
 	if home != "" {
 		addGlob(filepath.Join(home, ".volta", "tools", "image", "node", "*", "bin"), "volta")
+	}
+
+	// asdf
+	if asdfDir := os.Getenv("ASDF_DATA_DIR"); asdfDir != "" {
+		addGlob(filepath.Join(asdfDir, "installs", "nodejs", "*", "bin"), "asdf")
+	}
+	if home != "" {
+		addGlob(filepath.Join(home, ".asdf", "installs", "nodejs", "*", "bin"), "asdf")
+	}
+
+	// mise
+	if miseDir := os.Getenv("MISE_DATA_DIR"); miseDir != "" {
+		addGlob(filepath.Join(miseDir, "installs", "node", "*", "bin"), "mise")
+	}
+	if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" {
+		addGlob(filepath.Join(xdgData, "mise", "installs", "node", "*", "bin"), "mise")
+	}
+	if home != "" {
+		addGlob(filepath.Join(home, ".local", "share", "mise", "installs", "node", "*", "bin"), "mise")
+	}
+
+	// Laravel Herd / Valet (macOS)
+	if home != "" {
+		herdRoot := filepath.Join(home, "Library", "Application Support", "Herd")
+		addDir(filepath.Join(herdRoot, "bin"), "herd")
+		addGlob(filepath.Join(herdRoot, "config", "nvm", "versions", "node", "v*", "bin"), "herd")
 	}
 
 	return cands
