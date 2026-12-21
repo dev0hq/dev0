@@ -485,6 +485,7 @@ export interface ShareTunnelInfo {
 export interface LogEntry {
   id: number;
   ts: string;
+  tsUnixMilli?: number;
   source: string;
   level: string;
   message: string;

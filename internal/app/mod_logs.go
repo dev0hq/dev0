@@ -292,7 +292,7 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	api.m.mu.Unlock()
 
 	go func() {
-		werr := logs.WatchFile(ctx, clean, parserName, func(e logs.Entry) {
+		werr := logs.WatchFileFrom(ctx, clean, parserName, info, func(e logs.Entry) {
 			if buf != nil {
 				buf.AppendEntry(e)
 			}

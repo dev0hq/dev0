@@ -1,12 +1,11 @@
 <script lang="ts">
-  import Icon from '../../components/Icon.svelte';
   import {
     UiButton,
     UiDropdownMenu,
+    UiSafeModeBadge,
     UiSelect,
     UiStatusDot,
     UiToolbar,
-    UiTooltip,
     type UiMenuItem,
     type UiSelectItem,
   } from '../../components/ui';
@@ -84,20 +83,7 @@
     {/if}
   {/snippet}
   {#snippet actions()}
-    <UiTooltip content={safeModeDefault ? 'Safe Mode ON — KEYS * and FLUSH disabled' : 'Safe Mode OFF'} side="bottom">
-      {#snippet child({ props })}
-        <button
-          {...props}
-          type="button"
-          class="safe-icon-btn"
-          class:safe-on={safeModeDefault}
-          class:safe-off={!safeModeDefault}
-          aria-label={safeModeDefault ? 'Safe Mode ON — KEYS * and FLUSH disabled' : 'Safe Mode OFF'}
-        >
-          <Icon name={safeModeDefault ? 'shield' : 'alert-triangle'} size={15} />
-        </button>
-      {/snippet}
-    </UiTooltip>
+    <UiSafeModeBadge enabled={safeModeDefault} detail={safeModeDefault ? 'KEYS * and FLUSH disabled' : undefined} />
     {#if activeConn && !activeConn.readOnly}
       <UiButton size="sm" icon="plus" onclick={onNewKey}>Set key</UiButton>
     {/if}
@@ -146,28 +132,6 @@
   :global(.redis-db-select) {
     min-width: 78px;
     max-width: 120px;
-  }
-  .safe-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    cursor: default;
-  }
-  .safe-icon-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  .safe-icon-btn.safe-on {
-    color: var(--teal);
-  }
-  .safe-icon-btn.safe-off {
-    color: var(--accent);
   }
   .banner-tag {
     font-size: 0.7857rem;

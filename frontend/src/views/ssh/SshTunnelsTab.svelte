@@ -409,8 +409,13 @@
     color: var(--muted);
     background: transparent;
   }
-  .kind-btn:hover {
+  .kind-btn:hover,
+  .kind-btn:focus-visible {
     color: var(--text);
+  }
+  .kind-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
   .kind-btn.active {
     background: var(--surface-2);

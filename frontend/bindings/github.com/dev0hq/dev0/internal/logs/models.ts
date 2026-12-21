@@ -11,6 +11,7 @@ import { Create as $Create } from "@wailsio/runtime";
 export class Entry {
     "id": number;
     "ts": string;
+    "tsUnixMilli"?: number;
     "source": string;
 
     /**
@@ -55,10 +56,10 @@ export class Entry {
      * Creates a new Entry instance from a string or object.
      */
     static createFrom($$source: any = {}): Entry {
-        const $$createField7_0 = $$createType0;
+        const $$createField8_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fields" in $$parsedSource) {
-            $$parsedSource["fields"] = $$createField7_0($$parsedSource["fields"]);
+            $$parsedSource["fields"] = $$createField8_0($$parsedSource["fields"]);
         }
         return new Entry($$parsedSource as Partial<Entry>);
     }

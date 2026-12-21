@@ -266,12 +266,6 @@
     color: var(--text-2);
     font-weight: 500;
   }
-  .diff-count {
-    font-size: 0.8571rem;
-    font-weight: 400;
-    color: var(--muted);
-    flex: none;
-  }
   .diff-filter {
     height: var(--input-h-sm);
     width: 160px;

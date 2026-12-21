@@ -3,7 +3,7 @@
 
 /**
  * WorkspacesAPI exposes workspace inspection, trust approval, drift doctor, lockfile,
- * and v1-to-v2 migration RPC methods to Wails.
+ * and v2-to-v3 migration RPC methods to Wails.
  * @module
  */
 
@@ -45,7 +45,7 @@ export function InspectWorkspace(projectDir: string): $CancellablePromise<worksp
 }
 
 /**
- * MigrateWorkspaceManifest atomically upgrades a v1 .dev0.json to schemaVersion 2 with backup.
+ * MigrateWorkspaceManifest atomically upgrades a v2 .dev0.json to schemaVersion 3 with backup.
  */
 export function MigrateWorkspaceManifest(projectDir: string): $CancellablePromise<void> {
     return $Call.ByID(978132813, projectDir);
@@ -95,8 +95,8 @@ export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspa
 }
 
 /**
- * WorkspaceSwitch brings up projectDir (enforcing fail-closed trust) and records it as the active
- * workspace in memory and kv_state. Untrusted workspaces are rejected without updating active state.
+ * WorkspaceSwitch stops the prior active workspace's watchers (after validating and verifying
+ * fail-closed trust on projectDir), brings up projectDir, and persists it as active.
  */
 export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2396300851, projectDir).then(($result: any) => {

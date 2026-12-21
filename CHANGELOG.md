@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Quiet Graphite Workbench (Design Phase 1) & Cross-OS CI/Packaging:**
+  - Refined `frontend/src/styles/tokens.css` to a 3-layer tonal surface system (`--bg-deep`, `--bg`, `--surface`/`--surface-2`), softened borders, tighter `4px`/`8px` radii, `.badge.err` error badge parity, borderless ghost secondary toolbar actions, and 2-weight `IBM Plex Sans` chrome (`DESIGN.md`, `PRODUCT.md`, `.unslop-anything/chart.md`).
+  - Added accessible `<UiSafeModeBadge>` and `<UiMetaRow>` shared UI primitives wired across Database and Redis toolbars.
+  - Added macOS Go 1.26 `-ld_classic` linker fallback + architecture verification, `dev0d` binary packaging across Windows (`amd64`/`arm64`), macOS (`arm64`/`amd64`), and Linux (`amd64`), Windows NSIS installer bundling/teardown of `dev0d.exe`, and a Playwright E2E smoke CI job against headless `dev0-server`.
+- **Database, Redis & HTTP Workbench Upgrades:**
+  - Added PostgreSQL multi-schema introspection and sidebar schema picker (`ListDBSchemas`, `ListDBTablesInSchema`), composite-PK & staged batch row edits (`ApplyDBBatchEditsConfirmed`, `PreviewDBBatchEditsSQL`) with `confirmProd` guard, configurable query timeout (`RunDBQueryWithTimeout`), `VALUES`/`TABLE`/`DESCRIBE`/`... RETURNING` result-set support, and `ExportSchemaDiffSQL`.
+  - Added `RedisAPI.RedisTestConnection`, full Redis Cluster multi-shard `SCAN` (`ForEachMaster` composite cursors) and `SampleMemoryUsage`, `:` namespace tree view toggle, multi-select bulk delete (`RedisDeleteKeys` with `confirmProd`), and inline `INFO keyspace` `db0–db15` switcher.
+  - Replaced 2-second polling timers in HTTP Webhooks & Traffic Inspector with live `EventBus` push events (`http:webhook-event`, `http:traffic-captured`).
+- **SSH, Remotes, Reviews, Plugins & Settings Upgrades:**
+  - Consolidated `~/.ssh/config` parsing into `internal/ssh/sshconfig.go` with bounded `Include` recursion/containment and `ProxyJump` resolution, promoted `SshConfigImportDialog`, exposed `-L`/`-R`/`-D` tunnels + Saved Tunnel Profiles (`ssh_saved_tunnels`), and added `ssh:tunnels-changed` eviction events.
+  - Added `ListRemotesWithTrust`, `StartRemoteTunnels`, `StopRemoteTunnels`, and `--cli remote tunnels up|down` enforcing fail-closed SHA-256 trust, loopback-only binds, and `confirmProd`.
+  - Added `GetPullRequestThread` and `PostInlineReviewComment` for GitHub and GitLab with `Conversation`/`Files` tabs and click-gutter `+` inline comment composer, plus compile-time `ReviewWriter` assertions and scope mappings across all 6 forge providers.
+  - Added `CheckPluginDBQueryNoSQL` Safe Mode guard and wired `PluginDbQueryDrawer` / `PluginDbRunner` into both Plugins and Database views.
+  - Added `proxy.httpPort`/`proxy.httpsPort` and `remotes.defaultTimeoutSec`/`remotes.allowAutoTunnel` controls in Settings, allowed `"native"` in `ApplyStackProfile`, and added `Switch workspace…` to the Command Palette.
+
+### Fixed
+
+- **Core Tabs (`sites`, `services`, `logs`, `terminal`, `workspaces`):**
+  - Updated site scaffolding to emit valid `schemaVersion: 3` `.dev0.json` manifests, hardened PHP-CGI pools (`PHP_FCGI_MAX_REQUESTS=0` + bounded exponential auto-restart), validated scheduler `WorkDir` and aligned cron runs to `:00` boundaries with `RuntimeBinDirs` PATH injection.
+  - Preserved structured log fields (`Details`, `Fields`, `Fingerprint`, `TSUnixMilli`) through `RingBuffer.AppendEntry` and sorted `TailMergedFiles` chronologically.
+  - Kept `XTermPane` mounted across horizontal/vertical terminal split toggles, added `RuntimeBinDirs` + Job Object/PGID timeout containment to `LocalShell.Run`, and selected OS-native default shells.
+  - Fixed `WorkspaceSwitch` to stop prior watchers after fail-closed trust verification, `WorkspaceUp` to start declared PHP pools, and `resolveWorkspaceRuntimes` to scan installed Node versions.
+- **Lifecycle, A11y & Copy:**
+  - Fixed `HTTPModule.Close()` to stop the loopback traffic capture proxy listener on shutdown.
+  - Fixed `RedisView` test-connection call (previously routed to SQL `testDBConnection`), hydrated accurate remote trust badges on initial load, fixed nested `<main>` landmark in Remotes view, added keyboard-accessible grid cells in `DbDataGrid`, wired missing `forId` form labels, and normalized OS-neutral copy across SSH, Reviews, Settings, and Doctor.
+
 ## [3.0.0] - 2026-12-21
 
 Major platform release adding the optional headless `dev0d` daemon (IPC Protocol v3), declarative Remote SSH Devboxes, an opt-in pure-Go reverse proxy & PHP FastCGI engine (`"native"`), and `schemaVersion: 3` configuration and workspace manifests. Existing `v2.x` user data migrates losslessly.

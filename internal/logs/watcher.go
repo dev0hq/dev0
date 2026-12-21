@@ -13,10 +13,20 @@ import (
 // WatchFile tails path incrementally using bounded polling (500ms), handling truncation
 // and rotation cleanly without external OS watcher dependencies.
 func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)) error {
+	return WatchFileFrom(ctx, path, parserName, nil, onEntry)
+}
+
+// WatchFileFrom is like WatchFile, optionally reusing an os.FileInfo captured before
+// spawning the watcher goroutine so lines appended immediately after watch setup are not skipped.
+func WatchFileFrom(ctx context.Context, path, parserName string, initialInfo os.FileInfo, onEntry func(Entry)) error {
 	const maxPartialBytes = 256 << 10
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
+	info := initialInfo
+	if info == nil {
+		var err error
+		info, err = os.Lstat(path)
+		if err != nil {
+			return err
+		}
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("log path %q is not a regular file", path)

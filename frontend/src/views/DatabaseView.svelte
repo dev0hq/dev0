@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import Icon from '../components/Icon.svelte';
   import DbBottomPane from './database/DbBottomPane.svelte';
   import DbConfirmModals from './database/DbConfirmModals.svelte';
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
@@ -15,16 +14,20 @@
   import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
   import TableDdlDesignerModal from './database/TableDdlDesignerModal.svelte';
   import TableDdlModal from './database/TableDdlModal.svelte';
+  import PluginDbQueryDrawer from '../modules/plugins/PluginDbQueryDrawer.svelte';
+  import { PluginDbRunner } from '../modules/plugins/pluginDbRunner';
+  import type { PluginInfo } from '../modules/plugins/api';
   import { coreApi } from '../lib/coreApi';
   import { shouldHandleWindowEvent } from '../lib/window';
   import type { DroppedFileInfo } from '../lib/types';
   import {
     UiButton,
     UiDropdownMenu,
+    UiMetaRow,
+    UiSafeModeBadge,
     UiSplitPane,
     UiStatusDot,
     UiToolbar,
-    UiTooltip,
     type UiMenuItem,
   } from '../components/ui';
 
@@ -50,6 +53,8 @@
   let savedQueriesOpen = $state(false);
   let ddlModalOpen = $state(false);
   let ddlDesignerOpen = $state(false);
+  let dbDriverPlugins = $state<PluginInfo[]>([]);
+  let pluginDbOpen = $state(false);
 
   const ctrl = new DbController({
     onLog: (source, level, message) => onLog(source, level, message),
@@ -123,6 +128,13 @@
   let offFileDrop: (() => void) | null = null;
   onMount(() => {
     void ctrl.refresh(false);
+    void PluginDbRunner.listActiveDbDriverPlugins()
+      .then((list) => {
+        dbDriverPlugins = list;
+      })
+      .catch(() => {
+        dbDriverPlugins = [];
+      });
     if (coreApi.isDesktop()) {
       offFileDrop = Events.On('shell:files-dropped', (event) => {
         if (!ctrl.active) return;
@@ -153,28 +165,30 @@
     {#snippet meta()}
       {#if ctrl.active}
         <UiStatusDot tone={ctrl.activeEnvTone} label={ctrl.active.label} title={ctrl.active.env} />
-        <span class="mono muted truncate">
-          {ctrl.active.engine}{ctrl.active.engine === 'sqlite' ? '' : ` · ${ctrl.active.host}:${ctrl.active.port}`}
-        </span>
+        <UiMetaRow
+          mono
+          items={[
+            ctrl.active.engine,
+            ctrl.active.engine === 'sqlite' ? null : `${ctrl.active.host}:${ctrl.active.port}`,
+          ]}
+        />
       {:else}
         <span class="muted">No connection</span>
       {/if}
     {/snippet}
     {#snippet actions()}
-      <UiTooltip content={safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'} side="bottom">
-        {#snippet child({ props })}
-          <button
-            {...props}
-            type="button"
-            class="safe-icon-btn"
-            class:safe-on={safeModeDefault}
-            class:safe-off={!safeModeDefault}
-            aria-label={safeModeDefault ? 'Safe Mode ON' : 'Safe Mode OFF'}
-          >
-            <Icon name={safeModeDefault ? 'shield' : 'alert-triangle'} size={15} />
-          </button>
-        {/snippet}
-      </UiTooltip>
+      <UiSafeModeBadge enabled={safeModeDefault} />
+      {#if dbDriverPlugins.length > 0}
+        <UiButton
+          size="sm"
+          icon="plug"
+          active={pluginDbOpen}
+          title="Query approved db:driver plugins"
+          onclick={() => (pluginDbOpen = !pluginDbOpen)}
+        >
+          Plugin DB
+        </UiButton>
+      {/if}
       <UiButton
         variant="icon"
         icon="bookmark"
@@ -257,13 +271,19 @@
         {/if}
       </span>
       <span class="mono banner-tag">
-        {ctrl.active.env === 'production' && ctrl.active.readOnly ? 'PROD · RO' : ctrl.active.readOnly ? 'RO' : 'PROD'}
+        {ctrl.active.env === 'production' && ctrl.active.readOnly ? 'PROD RO' : ctrl.active.readOnly ? 'RO' : 'PROD'}
       </span>
     </div>
   {/if}
 
   {#if ctrl.dropNotice}
     <div class="inline-banner warn">{ctrl.dropNotice}</div>
+  {/if}
+
+  {#if pluginDbOpen && dbDriverPlugins.length > 0}
+    <div class="db-plugin-drawer-wrap">
+      <PluginDbQueryDrawer plugin={null} plugins={dbDriverPlugins} onClose={() => (pluginDbOpen = false)} {onLog} />
+    </div>
   {/if}
 
   <div class="wb-body db-wb-row">
@@ -454,27 +474,8 @@
 <DbConfirmModals {ctrl} />
 
 <style>
-  .safe-icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    cursor: default;
-  }
-  .safe-icon-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  .safe-icon-btn.safe-on {
-    color: var(--teal);
-  }
-  .safe-icon-btn.safe-off {
-    color: var(--accent);
+  .db-plugin-drawer-wrap {
+    padding: 8px 12px 0;
   }
   .banner-tag {
     font-size: 0.7857rem;
