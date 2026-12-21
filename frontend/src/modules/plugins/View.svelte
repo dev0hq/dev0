@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { UiAlertDialog, UiButton, UiEmptyState, UiTabs, UiToolbar, type UiTabItem } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiTabs, UiToolbar, type UiTabItem } from '../../components/ui';
   import type { ShellContext } from '../../lib/moduleTypes';
   import PanelPreview from './PanelPreview.svelte';
   import PluginCard from './PluginCard.svelte';
   import PluginDbQueryDrawer from './PluginDbQueryDrawer.svelte';
+  import PluginDialogs from './PluginDialogs.svelte';
   import PluginsPackList from './PluginsPackList.svelte';
   import RegistryTab from './RegistryTab.svelte';
   import {
     pluginsApi,
+    type PackLoadError,
     type PluginInfo,
     type PluginPack,
     type PluginPanelSchema,
@@ -22,6 +24,7 @@
   let activeTab = $state<'plugins' | 'packs' | 'registry'>('plugins');
   let plugins = $state.raw<PluginInfo[]>([]);
   let packs = $state.raw<PluginPack[]>([]);
+  let packErrors = $state.raw<PackLoadError[]>([]);
   let registryEntries = $state.raw<RegistryEntryStatus[]>([]);
   let bookmarks = $state.raw<RegistryBookmark[]>([]);
   let officialPreset = $state<RegistryBookmark | null>(null);
@@ -47,12 +50,6 @@
     { id: 'registry', label: 'Registry', count: registryEntries.length },
   ]);
 
-  const approveAddedCaps = $derived.by(() => {
-    if (!approveTarget?.approved) return [] as string[];
-    const prev = new Set(approveTarget.approvedCapabilities ?? []);
-    return (approveTarget.manifest.capabilities ?? []).filter((c) => !prev.has(c));
-  });
-
   function clearPanelIf(id: string) {
     if (panelPlugin?.manifest.id === id) {
       panelPlugin = null;
@@ -63,26 +60,30 @@
     }
   }
 
-  async function refresh() {
+  async function refresh(reloadPacks = false) {
     loading = true;
     errMsg = '';
     loadErr = '';
     try {
       const [pluginsRes, packsRes, bmRes, presetRes] = await Promise.allSettled([
         pluginsApi.listPlugins(),
-        pluginsApi.listPacks(),
+        reloadPacks ? pluginsApi.reloadPacks() : pluginsApi.listPacksDetailed(),
         pluginsApi.listRegistryBookmarks(),
         pluginsApi.officialRegistryPreset(),
       ]);
       const errs: string[] = [];
       if (pluginsRes.status === 'fulfilled') plugins = pluginsRes.value;
       else errs.push(`Plugins: ${String(pluginsRes.reason)}`);
-      if (packsRes.status === 'fulfilled') packs = packsRes.value;
-      else errs.push(`Packs: ${String(packsRes.reason)}`);
+      if (packsRes.status === 'fulfilled') {
+        packs = packsRes.value.packs ?? [];
+        packErrors = packsRes.value.errors ?? [];
+      } else {
+        errs.push(`Packs: ${String(packsRes.reason)}`);
+      }
       if (bmRes.status === 'fulfilled') bookmarks = bmRes.value;
       if (presetRes.status === 'fulfilled') officialPreset = presetRes.value;
       if (errs.length > 0) {
-        const msg = errs.join(' · ');
+        const msg = errs.join('; ');
         errMsg = msg;
         loadErr = msg;
         ctx.pushLog('plugins', 'err', msg);
@@ -248,7 +249,9 @@
       />
     {/snippet}
     {#snippet actions()}
-      <UiButton size="sm" icon="refresh" {loading} onclick={() => void refresh()}>Refresh</UiButton>
+      <UiButton size="sm" variant="ghost" icon="refresh" {loading} onclick={() => void refresh(activeTab === 'packs')}>
+        {activeTab === 'packs' ? 'Reload packs' : 'Refresh'}
+      </UiButton>
     {/snippet}
   </UiToolbar>
 
@@ -287,10 +290,10 @@
       {#if plugins.length === 0 && !loading}
         <UiEmptyState
           icon={loadErr ? 'alert-circle' : 'code'}
-          title={loadErr ? 'Could not load plugins' : 'No plugins discovered'}
+          title={loadErr ? 'Could not load plugins' : 'No plugins installed'}
           description={loadErr
-            ? 'Retry reading plugins after checking permissions or logs.'
-            : 'Install extensions from the Registry tab or place approved binaries in your plugins directory.'}
+            ? 'Check folder permissions or logs and try again.'
+            : 'Install extensions from the Registry tab or add approved local plugins.'}
           centered={true}
         >
           {#snippet action()}
@@ -304,34 +307,36 @@
           {/snippet}
         </UiEmptyState>
       {:else}
-        {#each plugins as p (p.manifest.id)}
-          <PluginCard
-            plugin={p}
-            busy={busyId === p.manifest.id}
-            panelLoading={panelLoading && panelPlugin?.manifest.id === p.manifest.id}
-            onApprove={() => (approveTarget = p)}
-            onRevoke={() => (revokeTarget = p)}
-            onStart={() =>
-              void runPluginOp(p.manifest.id, `Started plugin "${p.manifest.name}"`, () =>
-                pluginsApi.startPlugin(p.manifest.id),
-              )}
-            onStop={() => {
-              clearPanelIf(p.manifest.id);
-              void runPluginOp(p.manifest.id, `Stopped plugin "${p.manifest.name}"`, () =>
-                pluginsApi.stopPlugin(p.manifest.id),
-              );
-            }}
-            onOpenPanel={() => void openPanel(p)}
-            onOpenDbQuery={() => (dbQueryPlugin = p)}
-            onToggleAutoStart={(enabled) =>
-              void runPluginOp(
-                p.manifest.id,
-                `${enabled ? 'Enabled' : 'Disabled'} auto-start for "${p.manifest.name}"`,
-                () => pluginsApi.setPluginAutoStart(p.manifest.id, enabled),
-              )}
-            onUninstall={() => (uninstallTarget = { kind: 'plugin', id: p.manifest.id, name: p.manifest.name })}
-          />
-        {/each}
+        <div class="pl-list">
+          {#each plugins as p (p.manifest.id)}
+            <PluginCard
+              plugin={p}
+              busy={busyId === p.manifest.id}
+              panelLoading={panelLoading && panelPlugin?.manifest.id === p.manifest.id}
+              onApprove={() => (approveTarget = p)}
+              onRevoke={() => (revokeTarget = p)}
+              onStart={() =>
+                void runPluginOp(p.manifest.id, `Started plugin "${p.manifest.name}"`, () =>
+                  pluginsApi.startPlugin(p.manifest.id),
+                )}
+              onStop={() => {
+                clearPanelIf(p.manifest.id);
+                void runPluginOp(p.manifest.id, `Stopped plugin "${p.manifest.name}"`, () =>
+                  pluginsApi.stopPlugin(p.manifest.id),
+                );
+              }}
+              onOpenPanel={() => void openPanel(p)}
+              onOpenDbQuery={() => (dbQueryPlugin = p)}
+              onToggleAutoStart={(enabled) =>
+                void runPluginOp(
+                  p.manifest.id,
+                  `${enabled ? 'Enabled' : 'Disabled'} auto-start for "${p.manifest.name}"`,
+                  () => pluginsApi.setPluginAutoStart(p.manifest.id, enabled),
+                )}
+              onUninstall={() => (uninstallTarget = { kind: 'plugin', id: p.manifest.id, name: p.manifest.name })}
+            />
+          {/each}
+        </div>
       {/if}
     {:else if activeTab === 'registry'}
       <RegistryTab
@@ -351,10 +356,11 @@
     {:else}
       <PluginsPackList
         {packs}
+        {packErrors}
         {loading}
         {loadErr}
         {busyId}
-        onRefresh={() => void refresh()}
+        onRefresh={() => void refresh(true)}
         onBrowseRegistry={() => (activeTab = 'registry')}
         onUninstallPack={(pack) => (uninstallTarget = { kind: 'pack', id: pack.id, name: pack.name })}
       />
@@ -362,61 +368,17 @@
   </div>
 </div>
 
-<UiAlertDialog
-  open={approveTarget !== null}
-  title="Approve plugin execution?"
-  description="Out-of-process plugins run locally with the capabilities listed below. Approval pins this exact binary SHA-256 digest and capability set."
-  onClose={() => (approveTarget = null)}
->
-  {#snippet body()}
-    {#if approveTarget}
-      <div class="pl-dialog-meta mono">
-        <div>
-          <strong>{approveTarget.manifest.name}</strong> ({approveTarget.manifest.id} v{approveTarget.manifest.version})
-        </div>
-        <div>Entry: {approveTarget.manifest.entry}</div>
-        <div>SHA-256: {approveTarget.manifest.sha256}</div>
-        {#if approveTarget.approved && approveTarget.approvedSha256 && approveTarget.approvedSha256.toLowerCase() !== approveTarget.manifest.sha256.toLowerCase()}
-          <div>Previous SHA-256: {approveTarget.approvedSha256}</div>
-        {/if}
-        <div>Capabilities: {(approveTarget.manifest.capabilities ?? []).join(', ') || 'none'}</div>
-        {#if approveAddedCaps.length > 0}
-          <div>Added capabilities: {approveAddedCaps.join(', ')}</div>
-        {/if}
-      </div>
-    {/if}
-  {/snippet}
-  {#snippet actions()}
-    <UiButton onclick={() => (approveTarget = null)}>Cancel</UiButton>
-    <UiButton variant="primary" onclick={confirmApprove}>Approve plugin</UiButton>
-  {/snippet}
-</UiAlertDialog>
-
-<UiAlertDialog
-  open={revokeTarget !== null}
-  title="Revoke plugin approval?"
-  description="Stops the plugin process if running and removes its pinned SHA-256 approval."
-  onClose={() => (revokeTarget = null)}
->
-  {#snippet actions()}
-    <UiButton onclick={() => (revokeTarget = null)}>Cancel</UiButton>
-    <UiButton variant="danger" onclick={confirmRevoke}>Revoke</UiButton>
-  {/snippet}
-</UiAlertDialog>
-
-<UiAlertDialog
-  open={uninstallTarget !== null}
-  title={`Uninstall ${uninstallTarget?.kind ?? 'item'} "${uninstallTarget?.name ?? ''}"?`}
-  description={uninstallTarget?.kind === 'plugin'
-    ? 'Stops the plugin process, revokes approval, and permanently deletes its plugin folder.'
-    : 'Permanently deletes this declarative pack file.'}
-  onClose={() => (uninstallTarget = null)}
->
-  {#snippet actions()}
-    <UiButton onclick={() => (uninstallTarget = null)}>Cancel</UiButton>
-    <UiButton variant="danger" onclick={confirmUninstall}>Uninstall</UiButton>
-  {/snippet}
-</UiAlertDialog>
+<PluginDialogs
+  {approveTarget}
+  {revokeTarget}
+  {uninstallTarget}
+  onCancelApprove={() => (approveTarget = null)}
+  onConfirmApprove={confirmApprove}
+  onCancelRevoke={() => (revokeTarget = null)}
+  onConfirmRevoke={confirmRevoke}
+  onCancelUninstall={() => (uninstallTarget = null)}
+  onConfirmUninstall={confirmUninstall}
+/>
 
 <style>
   .pl-body {
@@ -428,17 +390,11 @@
     flex-direction: column;
     gap: 10px;
   }
-  .pl-dialog-meta {
-    font-size: 0.7857rem;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-deep);
-    color: var(--text-2);
-    overflow-wrap: anywhere;
+  .pl-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
   }
   .err-text {
     overflow-wrap: anywhere;

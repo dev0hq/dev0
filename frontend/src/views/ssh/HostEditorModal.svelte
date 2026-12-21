@@ -261,6 +261,34 @@
             />
           </UiFormField>
         {/if}
+        <div class="span-all fwd-agent-box">
+          <label class="fwd-agent-toggle" for="ssh-host-forward-agent">
+            <input
+              id="ssh-host-forward-agent"
+              type="checkbox"
+              checked={Boolean(hostForm.forwardAgent)}
+              onchange={(e) => patch({ forwardAgent: (e.currentTarget as HTMLInputElement).checked })}
+            />
+            <span>Forward local SSH agent to this host</span>
+            {#if hostForm.forwardAgent}
+              <span class="badge warn">Agent fwd</span>
+            {/if}
+          </label>
+          <p class="fwd-agent-note">
+            Off by default. Lets commands on this host authenticate using keys loaded in your local SSH agent.
+          </p>
+          {#if hostForm.forwardAgent && hostForm.env === 'production'}
+            <div class="inline-banner warn warn-box" role="alert">
+              Production warning: root users on this production host can access your forwarded SSH agent while
+              connected. Enable only if you trust this server.
+            </div>
+          {:else if hostForm.forwardAgent}
+            <div class="inline-banner warn warn-box" role="status">
+              Agent forwarding exposes your local SSH agent socket to privileged users on this remote host for the
+              duration of the connection.
+            </div>
+          {/if}
+        </div>
       </div>
 
       {#if validationError}
@@ -305,5 +333,26 @@
   }
   .host-editor-modal :global(.delete-host-btn) {
     color: var(--red);
+  }
+  .fwd-agent-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .fwd-agent-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8571rem;
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .fwd-agent-note {
+    margin: 0;
+    font-size: 0.7857rem;
+    color: var(--muted);
   }
 </style>

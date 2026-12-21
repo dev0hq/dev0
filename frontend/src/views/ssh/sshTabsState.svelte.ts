@@ -84,6 +84,15 @@ export function createSshTabsState(deps: SshTabsDeps) {
     tabs = tabs.map((t) => (t.tabId === tabId ? { ...t, status: st } : t));
   }
 
+  function markHostState(hostId: string, state: string) {
+    if (state !== 'evicted' && state !== 'disconnected') return;
+    tabs = tabs.map((t) =>
+      t.hostId === hostId && (t.status === 'connected' || t.status === 'connecting')
+        ? { ...t, status: state === 'evicted' ? 'error' : 'closed' }
+        : t,
+    );
+  }
+
   function toggleTabMode(tab: SessionTab) {
     const nextMode = tab.mode === 'pty' ? 'cmd' : 'pty';
     tabs = tabs.map((t) =>
@@ -243,6 +252,7 @@ export function createSshTabsState(deps: SshTabsDeps) {
     closeTab,
     removeHostTabs,
     markHostSaved,
+    markHostState,
     setTabStatus,
     toggleTabMode,
     reconnectTab,

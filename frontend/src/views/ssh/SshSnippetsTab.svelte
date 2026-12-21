@@ -81,7 +81,7 @@
             <div class="tun-head">
               <strong class="truncate">{s.name}</strong>
               {#if s.envGuard === 'confirm-prod'}
-                <span class="env-pill warn">prod-guard</span>
+                <span class="badge warn guard-badge">prod-guard</span>
               {/if}
             </div>
             <div class="mono muted item-sub truncate">{s.command}</div>
@@ -144,18 +144,9 @@
   .item-sub {
     font-size: 0.7857rem;
   }
-  .env-pill {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    padding: 0 4px;
-    border-radius: var(--radius-xs);
-    text-transform: uppercase;
+  .guard-badge {
     margin-left: auto;
     flex: none;
-  }
-  .env-pill.warn {
-    background: var(--accent-bg);
-    color: var(--accent);
   }
   .drawer-empty {
     font-size: 0.8571rem;

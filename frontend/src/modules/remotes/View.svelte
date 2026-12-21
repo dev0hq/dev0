@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { UiButton, UiEmptyState, UiToolbar } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiEmptyState, UiSplitPane, UiToolbar, type UiMenuItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
   import type { SSHTunnelStatus } from '../../lib/types';
@@ -18,6 +18,23 @@
   const ctrl = new RemotesController({
     pushLog: (source, level, message) => ctx.pushLog(source, level, message),
   });
+
+  const toolbarMenuItems = $derived<UiMenuItem[]>([
+    {
+      id: 'sync-workspaces',
+      label: ctrl.syncing ? 'Syncing workspaces…' : 'Sync from workspaces',
+      icon: 'download',
+      disabled: ctrl.syncing,
+      onSelect: () => void ctrl.syncWorkspaces(),
+    },
+    {
+      id: 'refresh',
+      label: 'Refresh',
+      icon: 'refresh',
+      disabled: ctrl.loading,
+      onSelect: () => void ctrl.refresh(),
+    },
+  ]);
 
   let offTunnels: (() => void) | null = null;
   let offLogBatch: (() => void) | null = null;
@@ -59,10 +76,18 @@
       <span class="muted">{ctrl.devboxes.length} devbox{ctrl.devboxes.length === 1 ? '' : 'es'}</span>
     {/snippet}
     {#snippet actions()}
-      <UiButton size="sm" icon="refresh" loading={ctrl.loading} onclick={() => void ctrl.refresh()}>Refresh</UiButton>
       <UiButton
         size="sm"
-        variant="primary"
+        variant="ghost"
+        icon="download"
+        loading={ctrl.syncing}
+        onclick={() => void ctrl.syncWorkspaces()}
+      >
+        Sync
+      </UiButton>
+      <UiButton
+        size="sm"
+        variant={ctrl.selected ? 'ghost' : 'primary'}
         icon="plus"
         onclick={() => {
           ctrl.editingBox = null;
@@ -71,6 +96,14 @@
       >
         New devbox
       </UiButton>
+      <UiDropdownMenu
+        align="end"
+        triggerClass="btn-icon sm"
+        triggerIcon="more-horizontal"
+        triggerIconSize={14}
+        ariaLabel="More remotes actions"
+        items={toolbarMenuItems}
+      />
     {/snippet}
   </UiToolbar>
 
@@ -81,84 +114,96 @@
     </div>
   {/if}
 
-  <div class="rm-split">
-    <RemoteSidebar
-      devboxes={ctrl.filtered}
-      totalCount={ctrl.devboxes.length}
-      loading={ctrl.loading}
-      filter={ctrl.filter}
-      selectedId={ctrl.selectedId}
-      trustMap={ctrl.trustMap}
-      onFilterChange={(v) => (ctrl.filter = v)}
-      onSelect={(id) => (ctrl.selectedId = id)}
-      onEdit={(box) => {
-        ctrl.editingBox = box;
-        ctrl.formOpen = true;
-      }}
-      onDelete={(box) => (ctrl.deleteTarget = box)}
-    />
+  <UiSplitPane
+    storageKey="remotesSplit"
+    defaultSize={260}
+    minFirst={200}
+    maxFirst={420}
+    minSecond={320}
+    ariaLabel="Resize remote devboxes sidebar"
+    className="rm-split"
+  >
+    {#snippet first()}
+      <RemoteSidebar
+        devboxes={ctrl.filtered}
+        totalCount={ctrl.devboxes.length}
+        loading={ctrl.loading}
+        filter={ctrl.filter}
+        selectedId={ctrl.selectedId}
+        trustMap={ctrl.trustMap}
+        onFilterChange={(v) => (ctrl.filter = v)}
+        onSelect={(id) => (ctrl.selectedId = id)}
+        onEdit={(box) => {
+          ctrl.editingBox = box;
+          ctrl.formOpen = true;
+        }}
+        onDelete={(box) => (ctrl.deleteTarget = box)}
+      />
+    {/snippet}
 
-    <section class="wb-pane rm-pane" aria-label="Remote devbox details">
-      {#if ctrl.loadErr && ctrl.devboxes.length === 0}
-        <UiEmptyState icon="alert-circle" title="Could not load remotes" description={ctrl.loadErr} centered>
-          {#snippet action()}<UiButton size="sm" icon="refresh" onclick={() => void ctrl.refresh()}>
-              Retry
-            </UiButton>{/snippet}
-        </UiEmptyState>
-      {:else if !ctrl.selected}
-        <UiEmptyState
-          icon="server"
-          title="No remote devboxes yet"
-          description="Register an SSH devbox to pin its SHA-256 spec, inspect systemd/supervisord services, tail redacted logs, and validate loopback-only tunnels."
-          centered
-        >
-          {#snippet action()}
-            <UiButton
-              variant="primary"
-              size="sm"
-              icon="plus"
-              onclick={() => {
-                ctrl.editingBox = null;
+    {#snippet second()}
+      <section class="wb-pane rm-pane" aria-label="Remote devbox details">
+        {#if ctrl.loadErr && ctrl.devboxes.length === 0}
+          <UiEmptyState icon="alert-circle" title="Could not load remotes" description={ctrl.loadErr} centered>
+            {#snippet action()}<UiButton size="sm" icon="refresh" onclick={() => void ctrl.refresh()}>
+                Retry
+              </UiButton>{/snippet}
+          </UiEmptyState>
+        {:else if !ctrl.selected}
+          <UiEmptyState
+            icon="server"
+            title="No remote devboxes yet"
+            description="Add an SSH devbox to check services, read logs, and run local tunnels."
+            centered
+          >
+            {#snippet action()}
+              <UiButton
+                variant="primary"
+                size="sm"
+                icon="plus"
+                onclick={() => {
+                  ctrl.editingBox = null;
+                  ctrl.formOpen = true;
+                }}
+              >
+                New devbox
+              </UiButton>
+            {/snippet}
+          </UiEmptyState>
+        {:else}
+          {@const box = ctrl.selected}
+          <div class="rm-scroll">
+            <RemoteDetailPanel
+              devbox={box}
+              trust={ctrl.trustMap[box.id] ?? null}
+              computedSha={ctrl.shaMap[box.id] ?? ''}
+              report={ctrl.reportMap[box.id] ?? null}
+              checkingStatus={ctrl.checkingId === box.id}
+              busyService={ctrl.busyService}
+              validatingTunnels={ctrl.validatingId === box.id}
+              startingTunnels={ctrl.startingTunnelsId === box.id}
+              stoppingTunnels={ctrl.stoppingTunnelsId === box.id}
+              activeTunnels={ctrl.activeTunnelsMap[box.id] ?? []}
+              tunnelValidation={ctrl.tunnelMap[box.id] ?? null}
+              onTrust={() => (ctrl.trustTarget = box)}
+              onRevoke={() => (ctrl.revokeTarget = box)}
+              onCheckStatus={() => void ctrl.checkStatus(box)}
+              onEdit={() => {
+                ctrl.editingBox = box;
                 ctrl.formOpen = true;
               }}
-            >
-              New devbox
-            </UiButton>
-          {/snippet}
-        </UiEmptyState>
-      {:else}
-        {@const box = ctrl.selected}
-        <div class="rm-scroll">
-          <RemoteDetailPanel
-            devbox={box}
-            trust={ctrl.trustMap[box.id] ?? null}
-            computedSha={ctrl.shaMap[box.id] ?? ''}
-            report={ctrl.reportMap[box.id] ?? null}
-            checkingStatus={ctrl.checkingId === box.id}
-            busyService={ctrl.busyService}
-            validatingTunnels={ctrl.validatingId === box.id}
-            startingTunnels={ctrl.startingTunnelsId === box.id}
-            stoppingTunnels={ctrl.stoppingTunnelsId === box.id}
-            activeTunnels={ctrl.activeTunnelsMap[box.id] ?? []}
-            tunnelValidation={ctrl.tunnelMap[box.id] ?? null}
-            onTrust={() => (ctrl.trustTarget = box)}
-            onRevoke={() => (ctrl.revokeTarget = box)}
-            onCheckStatus={() => void ctrl.checkStatus(box)}
-            onEdit={() => {
-              ctrl.editingBox = box;
-              ctrl.formOpen = true;
-            }}
-            onDelete={() => (ctrl.deleteTarget = box)}
-            onServiceAction={(svc, act) => ctrl.requestServiceAction(box, svc, act)}
-            onViewLogs={(svc) => ctrl.openLogs(box, svc)}
-            onValidateTunnels={() => ctrl.requestValidateTunnels(box)}
-            onStartTunnels={() => ctrl.requestStartTunnels(box)}
-            onStopTunnels={() => void ctrl.runStopTunnels(box)}
-          />
-        </div>
-      {/if}
-    </section>
-  </div>
+              onDelete={() => (ctrl.deleteTarget = box)}
+              onServiceAction={(svc, act) => ctrl.requestServiceAction(box, svc, act)}
+              onViewLogs={(svc) => ctrl.openLogs(box, svc)}
+              onValidateTunnels={() => ctrl.requestValidateTunnels(box)}
+              onStartTunnels={() => ctrl.requestStartTunnels(box)}
+              onStopTunnels={() => void ctrl.runStopTunnels(box)}
+            />
+          </div>
+        {/if}
+      </section>
+    {/snippet}
+  </UiSplitPane>
 </div>
 
 <RemoteFormModal
@@ -224,15 +269,8 @@
 />
 
 <style>
-  .rm-split {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-    overflow: hidden;
-  }
   .rm-pane {
+    flex: 1;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
@@ -246,11 +284,5 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  @media (max-width: 760px) {
-    .rm-split {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: 200px minmax(0, 1fr);
-    }
   }
 </style>

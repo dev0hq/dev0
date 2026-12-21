@@ -74,6 +74,11 @@
 </aside>
 
 <style>
+  .wb-sidebar {
+    width: 100%;
+    height: 100%;
+    border-right: none;
+  }
   .rm-side-empty {
     padding: 18px 12px;
     font-size: 0.8571rem;

@@ -117,7 +117,10 @@
                 <span class="wt-host-meta">
                   <span class="wt-host-name">
                     <span class="truncate">{h.label}</span>
-                    <span class="env-pill {envBadgeClass(h.env)}">{envShort(h.env)}</span>
+                    {#if h.forwardAgent}
+                      <span class="badge warn" title="SSH agent forwarding enabled">Agent</span>
+                    {/if}
+                    <span class="badge {envBadgeClass(h.env)}">{envShort(h.env)}</span>
                   </span>
                   <span class="wt-host-sub mono truncate">{h.username}@{h.host}</span>
                 </span>
@@ -163,13 +166,9 @@
 
 <style>
   .wt-sessions {
-    width: var(--sidebar-w);
-    flex: none;
-  }
-  @media (max-width: 980px) {
-    .wt-sessions {
-      width: 192px;
-    }
+    width: 100%;
+    height: 100%;
+    border-right: none;
   }
   .wt-search-wrap {
     position: relative;
@@ -261,25 +260,5 @@
   }
   .wt-host-acts {
     gap: 1px;
-  }
-  .env-pill {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    padding: 0 4px;
-    border-radius: var(--radius-xs);
-    text-transform: uppercase;
-    flex: none;
-  }
-  .env-pill.red {
-    background: var(--red-bg);
-    color: var(--red);
-  }
-  .env-pill.warn {
-    background: var(--accent-bg);
-    color: var(--accent);
-  }
-  .env-pill.ok {
-    background: var(--teal-bg);
-    color: var(--teal);
   }
 </style>

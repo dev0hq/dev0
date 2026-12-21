@@ -39,11 +39,11 @@
           <div class="wt-card-top">
             <UiStatusDot tone={connTone(cardConn)} title={cardConn} />
             <strong class="truncate">{h.label}</strong>
-            <span class="env-pill card-env {envBadgeClass(h.env)}">{envShort(h.env)}</span>
+            <span class="badge card-env {envBadgeClass(h.env)}">{envShort(h.env)}</span>
           </div>
           <div class="mono muted card-sub truncate">{h.username}@{h.host}:{h.port}</div>
           <div class="row-gap-sm card-acts">
-            <UiButton size="sm" variant="primary" onclick={() => onOpenSessionTab(h, 'pty')}>Connect</UiButton>
+            <UiButton size="sm" onclick={() => onOpenSessionTab(h, 'pty')}>Connect</UiButton>
             <UiButton size="sm" variant="ghost" onclick={() => onOpenEditHostModal(h)}>Edit</UiButton>
           </div>
         </div>
@@ -60,28 +60,6 @@
 </div>
 
 <style>
-  .env-pill {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    padding: 0 4px;
-    border-radius: var(--radius-xs);
-    color: var(--muted);
-    flex: none;
-  }
-  .env-pill.red {
-    color: var(--red);
-    background: var(--red-bg);
-  }
-  .env-pill.warn {
-    color: var(--accent);
-    background: var(--accent-bg);
-  }
-  .env-pill.ok {
-    color: var(--teal);
-    background: var(--teal-bg);
-  }
   .card-env {
     margin-left: auto;
   }

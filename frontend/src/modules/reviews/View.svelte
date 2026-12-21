@@ -7,4 +7,9 @@
   const sites = $derived(ctx.getData<Site[]>('sites', []));
 </script>
 
-<ReviewsView {sites} onLog={ctx.pushLog} onSitesChanged={() => ctx.emit('sites:refresh')} />
+<ReviewsView
+  {sites}
+  onLog={ctx.pushLog}
+  onSitesChanged={() => ctx.emit('sites:refresh')}
+  onAwaitingCountChange={(count) => ctx.setData('reviews:awaitingCount', count)}
+/>

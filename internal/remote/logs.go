@@ -57,6 +57,10 @@ func BuildLogsCommand(supervisor, unit string, lines int) (string, error) {
 			tailBytes = MaxLogBytes
 		}
 		return fmt.Sprintf("supervisorctl tail -%d %s", tailBytes, quoted), nil
+	case SupervisorDockerCompose:
+		return fmt.Sprintf("docker compose logs --no-color --tail %d -- %s", n, quoted), nil
+	case SupervisorPM2:
+		return fmt.Sprintf("pm2 logs %s --nostream --raw --lines %d", quoted, n), nil
 	default:
 		return "", fmt.Errorf("unsupported supervisor %q", supervisor)
 	}
@@ -86,6 +90,10 @@ func BuildFollowLogsCommand(supervisor, unit string, lines int) (string, error) 
 		return fmt.Sprintf("journalctl --user -u %s -f -n %d --no-pager --output=short-iso", quoted, n), nil
 	case SupervisorSupervisord:
 		return fmt.Sprintf("supervisorctl tail -f %s", quoted), nil
+	case SupervisorDockerCompose:
+		return fmt.Sprintf("docker compose logs --no-color -f --tail %d -- %s", n, quoted), nil
+	case SupervisorPM2:
+		return fmt.Sprintf("pm2 logs %s --raw --lines %d", quoted, n), nil
 	default:
 		return "", fmt.Errorf("unsupported supervisor %q", supervisor)
 	}

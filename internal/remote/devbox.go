@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	SupervisorSystemd     = "systemd"
-	SupervisorSupervisord = "supervisord"
+	SupervisorSystemd       = "systemd"
+	SupervisorSupervisord   = "supervisord"
+	SupervisorDockerCompose = "docker-compose"
+	SupervisorPM2           = "pm2"
 
 	maxDevboxIDLen   = 64
 	maxDevboxNameLen = 128
@@ -103,10 +105,10 @@ func NormalizeSupervisor(sup string) string {
 func ValidateSupervisor(sup string) (string, error) {
 	norm := NormalizeSupervisor(sup)
 	switch norm {
-	case SupervisorSystemd, SupervisorSupervisord:
+	case SupervisorSystemd, SupervisorSupervisord, SupervisorDockerCompose, SupervisorPM2:
 		return norm, nil
 	default:
-		return "", fmt.Errorf("unsupported supervisor %q (use %q or %q)", sup, SupervisorSystemd, SupervisorSupervisord)
+		return "", fmt.Errorf("unsupported supervisor %q (use %q, %q, %q, or %q)", sup, SupervisorSystemd, SupervisorSupervisord, SupervisorDockerCompose, SupervisorPM2)
 	}
 }
 

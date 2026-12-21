@@ -566,6 +566,7 @@ export interface SSHHost {
   jumpHostId: string;
   env: 'local' | 'staging' | 'production' | string;
   folder: string;
+  forwardAgent?: boolean;
   createdAt?: string;
 }
 

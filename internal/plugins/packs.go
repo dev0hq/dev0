@@ -84,20 +84,31 @@ type ScaffoldTemplate struct {
 	Files       map[string]string `json:"files"`
 }
 
-// LoadPacks reads and validates all Tier A declarative *.json packs from <baseDir>/packs.d/.
-// Symlinks, directories, and non-regular files are skipped; unknown JSON fields are rejected
-// so packs cannot inject executable directives.
-func LoadPacks(baseDir string) ([]Pack, error) {
+// PackLoadError records a per-file parse or validation failure inside packs.d/.
+type PackLoadError struct {
+	File  string `json:"file"`
+	Error string `json:"error"`
+}
+
+// PacksLoadResult returns all valid Tier A packs alongside any per-file parse errors.
+type PacksLoadResult struct {
+	Packs  []Pack          `json:"packs"`
+	Errors []PackLoadError `json:"errors,omitempty"`
+}
+
+// LoadPacksDetailed reads and validates all Tier A declarative *.json packs from <baseDir>/packs.d/,
+// recording per-file parse/validation errors instead of aborting on the first broken file.
+func LoadPacksDetailed(baseDir string) (PacksLoadResult, error) {
 	if strings.TrimSpace(baseDir) == "" {
-		return []Pack{}, nil
+		return PacksLoadResult{Packs: []Pack{}}, nil
 	}
 	packsDir := filepath.Join(baseDir, PacksDirName)
 	entries, err := fsutil.ReadDirCapped(packsDir, MaxPackFiles+1)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return []Pack{}, nil
+			return PacksLoadResult{Packs: []Pack{}}, nil
 		}
-		return nil, fmt.Errorf("read %s dir %s: %w", PacksDirName, packsDir, err)
+		return PacksLoadResult{}, fmt.Errorf("read %s dir %s: %w", PacksDirName, packsDir, err)
 	}
 
 	var files []string
@@ -109,36 +120,57 @@ func LoadPacks(baseDir string) ([]Pack, error) {
 	}
 	sort.Strings(files)
 	if len(files) > MaxPackFiles {
-		return nil, fmt.Errorf("too many pack files in %s (max %d)", packsDir, MaxPackFiles)
+		return PacksLoadResult{}, fmt.Errorf("too many pack files in %s (max %d)", packsDir, MaxPackFiles)
 	}
 
-	packs := make([]Pack, 0, len(files))
+	res := PacksLoadResult{
+		Packs:  make([]Pack, 0, len(files)),
+		Errors: []PackLoadError{},
+	}
 	seen := make(map[string]string, len(files))
 	for _, name := range files {
 		fullPath := filepath.Join(packsDir, name)
 		info, err := os.Lstat(fullPath)
 		if err != nil {
-			return nil, fmt.Errorf("stat pack %s: %w", name, err)
+			res.Errors = append(res.Errors, PackLoadError{File: name, Error: fmt.Sprintf("stat pack %s: %v", name, err)})
+			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			continue
 		}
 		data, err := fsutil.ReadFileCapped(fullPath, MaxPackFileBytes)
 		if err != nil {
-			return nil, fmt.Errorf("read pack %s: %w", name, err)
+			res.Errors = append(res.Errors, PackLoadError{File: name, Error: fmt.Sprintf("read pack %s: %v", name, err)})
+			continue
 		}
 		pack, err := ParsePackJSON(data)
 		if err != nil {
-			return nil, fmt.Errorf("parse pack %s: %w", name, err)
+			res.Errors = append(res.Errors, PackLoadError{File: name, Error: fmt.Sprintf("parse pack %s: %v", name, err)})
+			continue
 		}
 		if prev, dup := seen[pack.ID]; dup {
-			return nil, fmt.Errorf("duplicate pack id %q in %s and %s", pack.ID, prev, name)
+			res.Errors = append(res.Errors, PackLoadError{File: name, Error: fmt.Sprintf("duplicate pack id %q in %s and %s", pack.ID, prev, name)})
+			continue
 		}
 		seen[pack.ID] = name
 		pack.FilePath = fullPath
-		packs = append(packs, pack)
+		res.Packs = append(res.Packs, pack)
 	}
-	return packs, nil
+	return res, nil
+}
+
+// LoadPacks reads and validates all Tier A declarative *.json packs from <baseDir>/packs.d/.
+// Symlinks, directories, and non-regular files are skipped; unknown JSON fields are rejected
+// so packs cannot inject executable directives.
+func LoadPacks(baseDir string) ([]Pack, error) {
+	res, err := LoadPacksDetailed(baseDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Errors) > 0 {
+		return nil, fmt.Errorf("%s", res.Errors[0].Error)
+	}
+	return res.Packs, nil
 }
 
 // ParsePackJSON strictly decodes and validates a declarative pack JSON payload.

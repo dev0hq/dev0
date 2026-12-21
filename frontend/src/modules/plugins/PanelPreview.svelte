@@ -35,10 +35,10 @@
   <header class="pp-head">
     <div class="pp-title-group">
       <strong class="pp-title">{schema.title}</strong>
-      <span class="mono muted pp-sub">{pluginName} · safe schema preview</span>
+      <span class="mono muted pp-sub">{pluginName}</span>
     </div>
     <div class="pp-head-actions">
-      <UiButton size="sm" icon="refresh" {loading} onclick={onRefresh}>Refresh</UiButton>
+      <UiButton size="sm" variant="ghost" icon="refresh" {loading} onclick={onRefresh}>Refresh</UiButton>
       <UiButton size="sm" variant="icon" icon="close" ariaLabel="Close panel preview" onclick={onClose} />
     </div>
   </header>
@@ -59,7 +59,7 @@
 
   {#if (schema.tables?.length ?? 0) > 0}
     {#each schema.tables ?? [] as tbl (tbl.id)}
-      <div class="pp-table-wrap">
+      <div class="pp-section">
         {#if tbl.title}
           <div class="pp-table-title">{tbl.title}</div>
         {/if}
@@ -106,9 +106,9 @@
 
 <style>
   .pp-wrap {
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--bg-ctx);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-deep);
     padding: var(--panel-pad);
     display: flex;
     flex-direction: column;
@@ -146,8 +146,8 @@
   }
   .pp-card {
     border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
     padding: 8px 10px;
     display: flex;
     flex-direction: column;
@@ -176,7 +176,7 @@
     font-size: 0.7857rem;
     color: var(--text-2);
   }
-  .pp-table-wrap {
+  .pp-section {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -188,9 +188,9 @@
   }
   .pp-table-scroll {
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
   }
   .pp-table {
     width: 100%;
@@ -207,7 +207,7 @@
   .pp-table th {
     font-weight: 600;
     color: var(--muted);
-    background: var(--surface-2);
+    background: var(--surface);
   }
   .pp-table tbody tr:last-child td {
     border-bottom: none;

@@ -192,7 +192,7 @@
     width: 290px;
     flex: none;
     border-left: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -204,7 +204,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
   }
   .drawer-title {

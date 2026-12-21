@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../../components/ui';
   import type { SSHHost } from '../../lib/types';
   import { connDotTone, envBadgeClass, envShort } from './sshHelpers';
 
@@ -15,7 +15,6 @@
     hostKeyChangedMsg: string;
     onToggleSidebar: () => void;
     onNewHost: () => void;
-    onEditHost: (host: SSHHost) => void;
     onToggleDrawer: (kind: 'sftp' | 'tunnels' | 'snippets') => void;
     onRetry: () => void;
     onDismissHostKey: () => void;
@@ -34,7 +33,6 @@
     hostKeyChangedMsg,
     onToggleSidebar,
     onNewHost,
-    onEditHost,
     onToggleDrawer,
     onRetry,
     onDismissHostKey,
@@ -42,32 +40,61 @@
   }: Props = $props();
 </script>
 
-<header class="wb-toolbar">
-  <UiButton
-    variant="icon"
-    size="sm"
-    icon="panel-left"
-    active={showSidebar}
-    ariaPressed={showSidebar}
-    ariaLabel="Toggle sessions sidebar"
-    title="Sessions"
-    onclick={onToggleSidebar}
-  />
-  <h1 class="wb-toolbar-title">SSH</h1>
-  {#if activeHost}
-    <span class="wb-toolbar-sep" aria-hidden="true"></span>
-    <div class="wb-toolbar-meta ssh-conn">
-      <UiStatusDot tone={connDotTone(activeConn)} title={activeConn} />
-      <span class="mono truncate">{activeHost.username}@{activeHost.host}:{activeHost.port}</span>
-      <span class="env-pill {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
+<UiToolbar title="SSH">
+  {#snippet meta()}
+    <div class="ssh-meta">
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="panel-left"
+        active={showSidebar}
+        ariaPressed={showSidebar}
+        ariaLabel="Toggle sessions sidebar"
+        title="Sessions"
+        onclick={onToggleSidebar}
+      />
+      {#if activeHost}
+        <UiStatusDot tone={connDotTone(activeConn)} title={activeConn} />
+        <span class="mono truncate">{activeHost.username}@{activeHost.host}:{activeHost.port}</span>
+        <span class="badge {envBadgeClass(activeHost.env)}">{envShort(activeHost.env)}</span>
+        {#if activeHost.forwardAgent}
+          <span class="badge warn" title="SSH agent forwarding is enabled for this host">Agent fwd</span>
+        {/if}
+      {/if}
     </div>
-  {/if}
-  <div class="wb-toolbar-spacer"></div>
-  <div class="wb-toolbar-actions">
+  {/snippet}
+
+  {#snippet actions()}
+    <div class="ssh-seg" role="group" aria-label="SSH inspector panels">
+      <button
+        class="ssh-seg-btn"
+        class:active={drawerTab === 'sftp'}
+        type="button"
+        aria-pressed={drawerTab === 'sftp'}
+        onclick={() => onToggleDrawer('sftp')}
+      >
+        SFTP
+      </button>
+      <button
+        class="ssh-seg-btn"
+        class:active={drawerTab === 'tunnels'}
+        type="button"
+        aria-pressed={drawerTab === 'tunnels'}
+        onclick={() => onToggleDrawer('tunnels')}
+      >
+        Tunnels{#if tunnelsCount > 0}&nbsp;({tunnelsCount}){/if}
+      </button>
+      <button
+        class="ssh-seg-btn"
+        class:active={drawerTab === 'snippets'}
+        type="button"
+        aria-pressed={drawerTab === 'snippets'}
+        onclick={() => onToggleDrawer('snippets')}
+      >
+        Snippets{#if snippetsCount > 0}&nbsp;({snippetsCount}){/if}
+      </button>
+    </div>
     <UiButton variant="primary" size="sm" icon="plus" onclick={onNewHost}>New Host</UiButton>
-    {#if activeHost}
-      <UiButton size="sm" variant="ghost" onclick={() => onEditHost(activeHost)}>Edit</UiButton>
-    {/if}
     <UiDropdownMenu
       align="end"
       triggerClass="btn-icon sm"
@@ -76,36 +103,8 @@
       ariaLabel="More SSH actions"
       items={toolbarMenuItems}
     />
-    <span class="wb-toolbar-sep" aria-hidden="true"></span>
-    <button
-      class="btn btn-sm btn-ghost drawer-toggle"
-      class:active={drawerTab === 'sftp'}
-      type="button"
-      aria-pressed={drawerTab === 'sftp'}
-      onclick={() => onToggleDrawer('sftp')}
-    >
-      SFTP
-    </button>
-    <button
-      class="btn btn-sm btn-ghost drawer-toggle"
-      class:active={drawerTab === 'tunnels'}
-      type="button"
-      aria-pressed={drawerTab === 'tunnels'}
-      onclick={() => onToggleDrawer('tunnels')}
-    >
-      Tunnels{#if tunnelsCount > 0}&nbsp;({tunnelsCount}){/if}
-    </button>
-    <button
-      class="btn btn-sm btn-ghost drawer-toggle"
-      class:active={drawerTab === 'snippets'}
-      type="button"
-      aria-pressed={drawerTab === 'snippets'}
-      onclick={() => onToggleDrawer('snippets')}
-    >
-      Snippets{#if snippetsCount > 0}&nbsp;({snippetsCount}){/if}
-    </button>
-  </div>
-</header>
+  {/snippet}
+</UiToolbar>
 
 {#if loadError}
   <div class="inline-banner err" role="alert">
@@ -130,46 +129,43 @@
 {/if}
 
 <style>
-  .ssh-conn {
+  .ssh-meta {
+    display: flex;
+    align-items: center;
     gap: 6px;
+    min-width: 0;
   }
-  .env-pill {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    padding: 0 4px;
+  .ssh-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-deep);
+  }
+  .ssh-seg-btn {
+    height: 22px;
+    padding: 0 8px;
     border-radius: var(--radius-xs);
+    font-size: 0.7857rem;
+    font-weight: 400;
     color: var(--muted);
-    flex: none;
+    background: transparent;
+    white-space: nowrap;
   }
-  .env-pill.red {
-    color: var(--red);
-    background: var(--red-bg);
-  }
-  .env-pill.warn {
-    color: var(--accent);
-    background: var(--accent-bg);
-  }
-  .env-pill.ok {
-    color: var(--teal);
-    background: var(--teal-bg);
-  }
-  .drawer-toggle {
-    position: relative;
-  }
-  .drawer-toggle.active {
-    background: var(--surface-2);
+  .ssh-seg-btn:hover,
+  .ssh-seg-btn:focus-visible {
     color: var(--text);
   }
-  .drawer-toggle.active::after {
-    content: '';
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    bottom: 0;
-    height: var(--indicator-w);
-    background: var(--accent);
+  .ssh-seg-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .ssh-seg-btn.active {
+    background: var(--surface-2);
+    color: var(--text);
+    font-weight: 600;
   }
   .banner-acts {
     flex: none;

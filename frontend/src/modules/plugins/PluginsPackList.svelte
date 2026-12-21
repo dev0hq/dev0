@@ -1,9 +1,10 @@
 <script lang="ts">
   import { UiButton, UiEmptyState } from '../../components/ui';
-  import type { PluginPack } from './api';
+  import type { PackLoadError, PluginPack } from './api';
 
   interface Props {
     packs: PluginPack[];
+    packErrors?: PackLoadError[];
     loading: boolean;
     loadErr: string;
     busyId: string;
@@ -12,16 +13,37 @@
     onUninstallPack: (pack: PluginPack) => void;
   }
 
-  let { packs, loading, loadErr, busyId, onRefresh, onBrowseRegistry, onUninstallPack }: Props = $props();
+  let {
+    packs,
+    packErrors = [],
+    loading,
+    loadErr,
+    busyId,
+    onRefresh,
+    onBrowseRegistry,
+    onUninstallPack,
+  }: Props = $props();
 </script>
+
+{#if packErrors.length > 0}
+  <div class="inline-banner warn pack-errs" role="alert">
+    <div class="pack-errs-body">
+      <strong>{packErrors.length} pack file{packErrors.length === 1 ? '' : 's'} failed to load</strong>
+      {#each packErrors as pe (pe.file)}
+        <div class="mono pack-err-line">{pe.file}: {pe.error}</div>
+      {/each}
+    </div>
+    <UiButton size="sm" variant="ghost" icon="refresh" onclick={onRefresh}>Reload</UiButton>
+  </div>
+{/if}
 
 {#if packs.length === 0 && !loading}
   <UiEmptyState
     icon={loadErr ? 'alert-circle' : 'layers'}
-    title={loadErr ? 'Could not load packs' : 'No declarative packs found'}
+    title={loadErr ? 'Could not load packs' : 'No extension packs installed'}
     description={loadErr
-      ? 'Retry reading packs after checking permissions or logs.'
-      : 'Install declarative packs from the Registry tab (zero executable code).'}
+      ? 'Check folder permissions or logs and try again.'
+      : 'Install preset packs from the Registry tab to add service definitions, HTTP templates, log parsers, or project scaffolds.'}
     centered={true}
   >
     {#snippet action()}
@@ -33,13 +55,34 @@
     {/snippet}
   </UiEmptyState>
 {:else}
-  {#each packs as pack (pack.id)}
-    <article class="pl-pack-card">
-      <div class="pl-pack-head">
-        <div class="row-gap min-w-0">
-          <strong class="pl-pack-name">{pack.name}</strong>
-          <span class="mono muted pl-pack-id">{pack.id}{pack.version ? ` · v${pack.version}` : ''}</span>
-          <span class="badge ok">Declarative</span>
+  <div class="pl-pack-list">
+    {#each packs as pack (pack.id)}
+      <article class="pl-pack-row">
+        <div class="pl-pack-main">
+          <div class="row-gap-sm min-w-0">
+            <strong class="pl-pack-name truncate">{pack.name}</strong>
+            <span class="mono muted pl-pack-id">{pack.id}{pack.version ? ` v${pack.version}` : ''}</span>
+            <span class="muted pl-pack-kind">Preset pack</span>
+          </div>
+          {#if pack.description}
+            <p class="pl-pack-desc">{pack.description}</p>
+          {/if}
+          {#if (pack.serviceManifests?.length ?? 0) > 0 || (pack.logParsers?.length ?? 0) > 0 || (pack.httpTemplates?.length ?? 0) > 0 || (pack.scaffolds?.length ?? 0) > 0}
+            <div class="pl-pack-caps">
+              {#if (pack.serviceManifests?.length ?? 0) > 0}
+                <span class="badge mono">{pack.serviceManifests?.length} services</span>
+              {/if}
+              {#if (pack.logParsers?.length ?? 0) > 0}
+                <span class="badge mono">{pack.logParsers?.length} log parsers</span>
+              {/if}
+              {#if (pack.httpTemplates?.length ?? 0) > 0}
+                <span class="badge mono">{pack.httpTemplates?.length} HTTP templates</span>
+              {/if}
+              {#if (pack.scaffolds?.length ?? 0) > 0}
+                <span class="badge mono">{pack.scaffolds?.length} scaffolds</span>
+              {/if}
+            </div>
+          {/if}
         </div>
         <UiButton
           size="sm"
@@ -51,54 +94,61 @@
         >
           Uninstall
         </UiButton>
-      </div>
-      {#if pack.description}
-        <p class="pl-pack-desc">{pack.description}</p>
-      {/if}
-      <div class="pl-pack-caps">
-        {#if (pack.serviceManifests?.length ?? 0) > 0}
-          <span class="badge mono">{pack.serviceManifests?.length} services</span>
-        {/if}
-        {#if (pack.logParsers?.length ?? 0) > 0}
-          <span class="badge mono">{pack.logParsers?.length} log parsers</span>
-        {/if}
-        {#if (pack.httpTemplates?.length ?? 0) > 0}
-          <span class="badge mono">{pack.httpTemplates?.length} HTTP templates</span>
-        {/if}
-        {#if (pack.scaffolds?.length ?? 0) > 0}
-          <span class="badge mono">{pack.scaffolds?.length} scaffolds</span>
-        {/if}
-      </div>
-      {#if pack.filePath}
-        <div class="mono muted pl-pack-path truncate" title={pack.filePath}>{pack.filePath}</div>
-      {/if}
-    </article>
-  {/each}
+      </article>
+    {/each}
+  </div>
 {/if}
 
 <style>
-  .pl-pack-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    padding: var(--panel-pad);
+  .pack-errs {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .pack-errs-body {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 3px;
+    font-size: 0.8571rem;
   }
-  .pl-pack-head {
+  .pack-err-line {
+    font-size: 0.7857rem;
+    overflow-wrap: anywhere;
+  }
+  .pl-pack-list {
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .pl-pack-row {
+    display: flex;
+    align-items: flex-start;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
+    padding: 9px 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .pl-pack-row:last-child {
+    border-bottom: none;
+  }
+  .pl-pack-row:hover {
+    background: var(--surface-2);
+  }
+  .pl-pack-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
   .pl-pack-name {
-    font-size: 1rem;
+    font-size: 0.9286rem;
     font-weight: 600;
   }
   .pl-pack-id,
-  .pl-pack-path {
+  .pl-pack-kind {
     font-size: 0.7857rem;
   }
   .pl-pack-desc {
@@ -110,6 +160,6 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
   }
 </style>

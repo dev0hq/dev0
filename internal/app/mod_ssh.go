@@ -80,6 +80,15 @@ func (m *SSHModule) Init(deps Deps) error {
 			deps.EventsEmit("ssh:tunnels-changed", list)
 		}
 	})
+	mgr.SetOnHostStateChanged(func(ev ssh.HostStateEvent) {
+		Publish(deps.Bus, "ssh:host-state", ev)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("ssh:host-state", ev)
+		}
+		if ev.State == "evicted" {
+			deps.Log("ssh", "warn", fmt.Sprintf("SSH host %s disconnected (%s)", ev.HostID, ev.Reason))
+		}
+	})
 	m.mu.Lock()
 	m.deps = deps
 	m.sshMgr = mgr

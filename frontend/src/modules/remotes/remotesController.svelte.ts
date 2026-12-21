@@ -23,6 +23,7 @@ export class RemotesController {
   selectedId = $state('');
   filter = $state('');
   loading = $state(false);
+  syncing = $state(false);
   loadErr = $state('');
   bannerErr = $state('');
   saving = $state(false);
@@ -421,6 +422,32 @@ export class RemotesController {
       this.deps.pushLog('remotes', 'err', this.bannerErr);
     } finally {
       this.stoppingTunnelsId = '';
+    }
+  };
+
+  syncWorkspaces = async () => {
+    this.syncing = true;
+    this.bannerErr = '';
+    try {
+      const res = await remotesApi.syncWorkspaceRemotes('');
+      if (res.errors.length > 0) {
+        this.bannerErr = res.errors.join('; ');
+      }
+      if (res.synced.length > 0) {
+        this.deps.pushLog(
+          'remotes',
+          'ok',
+          `Synced ${res.synced.length} remote devbox(es) from workspaces (approve trust before running actions)`,
+        );
+        await this.refresh();
+      } else if (res.errors.length === 0) {
+        this.deps.pushLog('remotes', 'info', 'No new or changed workspace remote specs found');
+      }
+    } catch (err) {
+      this.bannerErr = String(err);
+      this.deps.pushLog('remotes', 'err', this.bannerErr);
+    } finally {
+      this.syncing = false;
     }
   };
 

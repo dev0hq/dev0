@@ -58,6 +58,7 @@ export function emptyHost(): SSHHost {
     jumpHostId: '',
     env: 'staging',
     folder: '',
+    forwardAgent: false,
   };
 }
 

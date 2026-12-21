@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	xssh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 type ptySession struct {
@@ -60,13 +61,19 @@ func (m *Manager) StartPTY(sessionID, hostID string, cols, rows int, onData func
 	}
 	m.ptyMu.Unlock()
 
-	client, err := m.Connect(hostID)
+	entry, err := m.connectEntry(hostID, make(map[string]bool))
 	if err != nil {
 		return err
 	}
-	sess, err := client.NewSession()
+	sess, err := entry.client.NewSession()
 	if err != nil {
 		return err
+	}
+	if entry.forwardAgent {
+		if ferr := agent.RequestAgentForwarding(sess); ferr != nil {
+			_ = sess.Close()
+			return fmt.Errorf("request SSH agent forwarding: %w", ferr)
+		}
 	}
 	modes := xssh.TerminalModes{
 		xssh.ECHO:          1,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton, UiTabs, type UiTabItem } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiTabs, type UiMenuItem, type UiTabItem } from '../../components/ui';
   import type { DiffFile, PullRequest, PullRequestThread } from '../../lib/types';
   import type { ReviewCapabilities } from '../../modules/reviews/api';
   import ReviewsConversationPanel from './ReviewsConversationPanel.svelte';
@@ -60,11 +60,49 @@
 
   let activeTab = $state<'conversation' | 'files'>('files');
 
-  const supportsThreads = $derived(selectedPR.provider === 'github' || selectedPR.provider === 'gitlab');
+  const supportsThreads = $derived(
+    selectedPR.provider === 'github' ||
+      selectedPR.provider === 'gitlab' ||
+      selectedPR.provider === 'gitea' ||
+      selectedPR.provider === 'forgejo' ||
+      selectedPR.provider === 'bitbucket' ||
+      selectedPR.provider === 'azuredevops',
+  );
   const inlineComments = $derived((thread?.comments ?? []).filter((c) => c.kind === 'inline'));
   const paneTabs = $derived<UiTabItem[]>([
     { id: 'conversation', label: `Conversation${thread ? ` (${thread.comments.length})` : ''}` },
     { id: 'files', label: `Files (${diffs.length})` },
+  ]);
+
+  const reviewMenuItems = $derived<UiMenuItem[]>([
+    {
+      id: 'approve',
+      label: actionBusy === 'approve' ? 'Approving…' : 'Approve…',
+      icon: 'check-circle',
+      disabled: Boolean(actionBusy) || (capabilities !== null && !capabilities.canApprove),
+      onSelect: onOpenApprove,
+    },
+    {
+      id: 'request-changes',
+      label: actionBusy === 'request_changes' ? 'Submitting…' : 'Request changes…',
+      icon: 'alert-triangle',
+      disabled: Boolean(actionBusy) || (capabilities !== null && !capabilities.canRequestChanges),
+      onSelect: onOpenRequestChanges,
+    },
+    {
+      id: 'comment',
+      label: actionBusy === 'comment' ? 'Posting…' : 'Comment…',
+      icon: 'send',
+      disabled: Boolean(actionBusy) || (capabilities !== null && !capabilities.canComment),
+      onSelect: onOpenComment,
+    },
+    ...(activeTab === 'files' && diffs.length > 0
+      ? [
+          { id: 'sep-diff', kind: 'separator' as const },
+          { id: 'expand-all', label: 'Expand all files', onSelect: () => onSetAllDiffs(true) },
+          { id: 'collapse-all', label: 'Collapse all files', onSelect: () => onSetAllDiffs(false) },
+        ]
+      : []),
   ]);
 </script>
 
@@ -79,9 +117,11 @@
         value={activeTab}
         onValueChange={(next) => (activeTab = next as 'conversation' | 'files')}
       />
-      <span class="mono truncate diff-repo">{selectedPR.repo}#{selectedPR.number}</span>
+      <span class="mono truncate diff-repo" title={capabilities?.notes || `${selectedPR.repo}#${selectedPR.number}`}>
+        {selectedPR.repo}#{selectedPR.number}
+      </span>
     </div>
-    <div class="row-gap-sm">
+    <div class="row-gap-sm diff-head-acts">
       {#if activeTab === 'files' && diffs.length > 0}
         <input
           class="ui-input diff-filter"
@@ -90,63 +130,38 @@
           placeholder="Filter files…"
           bind:value={diffFilter}
         />
-        <UiButton size="sm" variant="ghost" onclick={() => onSetAllDiffs(true)}>Expand all</UiButton>
-        <UiButton size="sm" variant="ghost" onclick={() => onSetAllDiffs(false)}>Collapse all</UiButton>
       {/if}
+      <UiDropdownMenu
+        align="end"
+        triggerClass="btn btn-sm btn-ghost"
+        label="Review"
+        showChevron={true}
+        ariaLabel="Review actions"
+        items={reviewMenuItems}
+      />
+      <UiButton
+        size="sm"
+        variant="primary"
+        icon="git-branch"
+        disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canMerge)}
+        loading={actionBusy === 'merge'}
+        onclick={onOpenMerge}
+      >
+        Merge
+      </UiButton>
+      <UiButton
+        size="sm"
+        variant="ghost"
+        icon="terminal"
+        disabled={capabilities !== null && !capabilities.canViewCILogs}
+        onclick={() => onOpenCILogs(selectedPR)}
+      >
+        CI logs
+      </UiButton>
       <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close diff" title="Close (Esc)" onclick={onClose} />
     </div>
   </div>
-  <div class="review-action-bar" aria-label="Review actions">
-    <UiButton
-      size="sm"
-      icon="check-circle"
-      disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canApprove)}
-      loading={actionBusy === 'approve'}
-      onclick={onOpenApprove}
-    >
-      Approve
-    </UiButton>
-    <UiButton
-      size="sm"
-      icon="alert-triangle"
-      disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canRequestChanges)}
-      loading={actionBusy === 'request_changes'}
-      onclick={onOpenRequestChanges}
-    >
-      Request changes
-    </UiButton>
-    <UiButton
-      size="sm"
-      icon="send"
-      disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canComment)}
-      loading={actionBusy === 'comment'}
-      onclick={onOpenComment}
-    >
-      Comment
-    </UiButton>
-    <UiButton
-      size="sm"
-      variant="primary"
-      icon="git-branch"
-      disabled={Boolean(actionBusy) || (capabilities !== null && !capabilities.canMerge)}
-      loading={actionBusy === 'merge'}
-      onclick={onOpenMerge}
-    >
-      Merge
-    </UiButton>
-    <UiButton
-      size="sm"
-      variant="ghost"
-      icon="terminal"
-      disabled={capabilities !== null && !capabilities.canViewCILogs}
-      onclick={() => onOpenCILogs(selectedPR)}
-    >
-      CI logs
-    </UiButton>
-    {#if capabilities?.notes}
-      <span class="cap-note truncate" title={capabilities.notes}>{capabilities.notes}</span>
-    {/if}
-  </div>
+
   <div class="diff-list">
     {#if activeTab === 'conversation'}
       <ReviewsConversationPanel
@@ -261,14 +276,18 @@
   }
   .diff-head {
     flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .diff-head-acts {
+    flex: none;
   }
   .diff-repo {
     color: var(--text-2);
-    font-weight: 500;
+    font-weight: 600;
   }
   .diff-filter {
     height: var(--input-h-sm);
-    width: 160px;
+    width: 140px;
     font-size: 0.8571rem;
   }
   .diff-list {
@@ -294,7 +313,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     padding-right: 10px;
   }
@@ -321,7 +340,7 @@
     align-items: center;
     gap: 8px;
     font-size: 0.8571rem;
-    font-weight: 500;
+    font-weight: 400;
     flex: none;
     white-space: nowrap;
   }
@@ -350,23 +369,7 @@
   }
   .patch-actions {
     padding: 8px 14px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-top: 1px solid var(--border);
-  }
-  .review-action-bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 14px;
-    background: var(--bg-ctx);
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-    flex: none;
-  }
-  .cap-note {
-    margin-left: auto;
-    font-size: 0.7857rem;
-    color: var(--muted);
-    max-width: 340px;
   }
 </style>

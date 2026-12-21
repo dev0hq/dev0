@@ -1,14 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import {
-    UiButton,
-    UiDropdownMenu,
-    UiSplitPane,
-    UiTabs,
-    UiToolbar,
-    type UiMenuItem,
-    type UiTabItem,
-  } from '../components/ui';
+  import { onDestroy, onMount } from 'svelte';
+  import { UiButton, UiSplitPane, UiTabs, UiToolbar, type UiTabItem } from '../components/ui';
   import type { Site } from '../lib/types';
   import ReviewsAccountsDialog from './reviews/ReviewsAccountsDialog.svelte';
   import ReviewsActionDialogs from './reviews/ReviewsActionDialogs.svelte';
@@ -22,15 +14,18 @@
     sites: Site[];
     onLog: (source: string, level: string, message: string) => void;
     onSitesChanged?: () => void;
+    onAwaitingCountChange?: (count: number) => void;
   }
 
-  let { sites, onLog, onSitesChanged }: Props = $props();
+  let { sites, onLog, onSitesChanged, onAwaitingCountChange }: Props = $props();
   let accountsDialogRef: ReviewsAccountsDialog | undefined = $state();
+  let accountErrorsExpanded = $state(false);
 
   const ctrl = new ReviewsController({
     getSites: () => sites,
     onLog: (source, level, message) => onLog(source, level, message),
     onSitesChanged: () => onSitesChanged?.(),
+    onAwaitingCountChange: (count) => onAwaitingCountChange?.(count),
     prepareAccountsOpen: (forceOpenForm) => accountsDialogRef?.prepareOpen(forceOpenForm),
     startEditAccount: (acct) => accountsDialogRef?.startEditAccount(acct),
     getEditingAcctId: () => accountsDialogRef?.getEditingAcctId() ?? '',
@@ -40,27 +35,29 @@
   const scopeTabItems = $derived<UiTabItem[]>([
     { id: 'all', label: 'All open', disabled: ctrl.loadingPRs },
     { id: 'authored', label: 'Authored', disabled: ctrl.loadingPRs },
-    { id: 'review', label: 'Awaiting review', disabled: ctrl.loadingPRs },
-  ]);
-  const toolbarMenuItems = $derived<UiMenuItem[]>([
-    { id: 'accounts', label: 'Manage accounts', icon: 'key', onSelect: ctrl.openAccountsDialog },
     {
-      id: 'refresh',
-      label: 'Refresh inbox',
-      icon: 'refresh',
-      disabled: ctrl.loadingAccounts || ctrl.loadingPRs,
-      onSelect: () => void ctrl.refresh(true),
+      id: 'review',
+      label: ctrl.awaitingCount > 0 ? `Awaiting review (${ctrl.awaitingCount})` : 'Awaiting review',
+      disabled: ctrl.loadingPRs,
     },
   ]);
+
+  const activeBanner = $derived.by<'scope' | 'accounts' | 'err' | 'ok' | null>(() => {
+    if (ctrl.scopeErr) return 'scope';
+    if (ctrl.accountErrors.length > 0) return 'accounts';
+    if (ctrl.errMsg) return 'err';
+    if (ctrl.okMsg) return 'ok';
+    return null;
+  });
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (
       e.key === 'Escape' &&
       ctrl.selectedPR &&
       !ctrl.removeTarget &&
-      !ctrl.dirtyCheckoutTarget &&
+      !ctrl.actions.dirtyCheckoutTarget &&
       !ctrl.accountsDialogOpen &&
-      !ctrl.anyActionDialogOpen
+      !ctrl.actions.anyActionDialogOpen
     ) {
       ctrl.closeDiff();
     }
@@ -68,6 +65,19 @@
 
   onMount(() => {
     void ctrl.refresh(false);
+    const onFocusChange = () => ctrl.handleFocusChange();
+    window.addEventListener('focus', onFocusChange);
+    window.addEventListener('blur', onFocusChange);
+    document.addEventListener('visibilitychange', onFocusChange);
+    return () => {
+      window.removeEventListener('focus', onFocusChange);
+      window.removeEventListener('blur', onFocusChange);
+      document.removeEventListener('visibilitychange', onFocusChange);
+    };
+  });
+
+  onDestroy(() => {
+    ctrl.destroy();
   });
 </script>
 
@@ -83,7 +93,7 @@
     loadingPRs={ctrl.loadingPRs}
     hasErrors={ctrl.accountErrors.length > 0 || Boolean(ctrl.errMsg)}
     prPage={ctrl.prPage}
-    checkingOutId={ctrl.checkingOutId}
+    checkingOutId={ctrl.actions.checkingOutId}
     bind:searchQuery={ctrl.searchQuery}
     bind:filterAccountId={ctrl.filterAccountId}
     bind:filterCI={ctrl.filterCI}
@@ -94,10 +104,10 @@
     onRefresh={() => void ctrl.refresh(true)}
     onClearFilters={ctrl.clearFilters}
     onOpenInBrowser={(pr) => void ctrl.openInBrowser(pr)}
-    onRequestCheckout={ctrl.requestCheckout}
-    onRequestWorktreeCheckout={ctrl.requestWorktreeCheckout}
+    onRequestCheckout={ctrl.actions.requestCheckout}
+    onRequestWorktreeCheckout={ctrl.actions.requestWorktreeCheckout}
     onViewDiff={(pr) => void ctrl.viewDiff(pr)}
-    onOpenCILogs={(pr) => void ctrl.openCILogs(pr)}
+    onOpenCILogs={(pr) => void ctrl.actions.openCILogs(pr)}
     onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
   />
 {/snippet}
@@ -117,30 +127,30 @@
       threadErr={ctrl.threadErr}
       inlineBusy={ctrl.inlineBusy}
       capabilities={ctrl.capabilities}
-      actionBusy={ctrl.actionBusy}
+      actionBusy={ctrl.actions.actionBusy}
       onSetAllDiffs={ctrl.setAllDiffs}
       onClose={ctrl.closeDiff}
       onRefreshThread={() => ctrl.selectedPR && void ctrl.loadThread(ctrl.selectedPR)}
       onPostInlineComment={ctrl.postInlineComment}
       onOpenApprove={() => {
-        ctrl.approveBody = '';
-        ctrl.approveDialogOpen = true;
+        ctrl.actions.approveBody = '';
+        ctrl.actions.approveDialogOpen = true;
       }}
       onOpenRequestChanges={() => {
-        ctrl.requestChangesBody = '';
-        ctrl.requestChangesErr = '';
-        ctrl.requestChangesDialogOpen = true;
+        ctrl.actions.requestChangesBody = '';
+        ctrl.actions.requestChangesErr = '';
+        ctrl.actions.requestChangesDialogOpen = true;
       }}
       onOpenComment={() => {
-        ctrl.commentBody = '';
-        ctrl.commentErr = '';
-        ctrl.commentDialogOpen = true;
+        ctrl.actions.commentBody = '';
+        ctrl.actions.commentErr = '';
+        ctrl.actions.commentDialogOpen = true;
       }}
       onOpenMerge={() => {
-        ctrl.mergeMethod = 'merge';
-        ctrl.mergeDialogOpen = true;
+        ctrl.actions.mergeMethod = 'merge';
+        ctrl.actions.mergeDialogOpen = true;
       }}
-      onOpenCILogs={(pr) => void ctrl.openCILogs(pr)}
+      onOpenCILogs={(pr) => void ctrl.actions.openCILogs(pr)}
       onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
     />
   {/if}
@@ -169,7 +179,17 @@
           void ctrl.loadPRs();
         }}
       />
-      <UiButton size="sm" icon="key" onclick={ctrl.openAccountsDialog}>
+      <UiButton
+        size="sm"
+        variant="ghost"
+        active={ctrl.autoRefresh}
+        ariaPressed={ctrl.autoRefresh}
+        title="Opt-in conditional ETag background refresh every 60s (paused when window is unfocused)"
+        onclick={ctrl.toggleAutoRefresh}
+      >
+        {ctrl.autoRefresh ? 'Auto: On' : 'Auto'}
+      </UiButton>
+      <UiButton size="sm" variant="ghost" icon="key" onclick={ctrl.openAccountsDialog}>
         Accounts{ctrl.accounts.length > 0 ? ` (${ctrl.accounts.length})` : ''}
       </UiButton>
       <UiButton
@@ -182,18 +202,10 @@
         title="Refresh"
         onclick={() => void ctrl.refresh(true)}
       />
-      <UiDropdownMenu
-        align="end"
-        triggerClass="btn-icon sm"
-        triggerIcon="more-horizontal"
-        triggerIconSize={14}
-        ariaLabel="More reviews actions"
-        items={toolbarMenuItems}
-      />
     {/snippet}
   </UiToolbar>
 
-  {#if ctrl.scopeErr}
+  {#if activeBanner === 'scope' && ctrl.scopeErr}
     <div class="inline-banner err scope-banner" role="alert">
       <div class="scope-banner-body">
         <span class="scope-banner-title">Token scope insufficient (HTTP 403)</span>
@@ -205,14 +217,8 @@
         <UiButton size="sm" variant="ghost" onclick={() => (ctrl.scopeErr = null)}>Dismiss</UiButton>
       </div>
     </div>
-  {/if}
-  {#if ctrl.okMsg}
-    <div class="inline-banner ok" role="status">
-      <span class="truncate">{ctrl.okMsg}</span>
-      <UiButton size="sm" variant="ghost" onclick={() => (ctrl.okMsg = '')}>Dismiss</UiButton>
-    </div>
-  {/if}
-  {#if ctrl.accountErrors.length > 0}
+  {:else if activeBanner === 'accounts'}
+    {@const firstErr = ctrl.accountErrors[0]}
     <div class="inline-banner err scope-banner" role="alert">
       <div class="scope-banner-body">
         <span class="scope-banner-title">
@@ -220,19 +226,35 @@
             ? 'Account fetch failed'
             : `${ctrl.accountErrors.length} accounts failed to fetch`}
         </span>
-        {#each ctrl.accountErrors as ae, i (`${ae.accountId || ae.label || 'err'}-${i}`)}
-          <div class="acct-err-row">
-            <span class="scope-banner-msg">
-              {#if ae.label}<strong>{ae.label}:</strong>
-              {/if}{ae.message}
-            </span>
-            <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError(ae.accountId)}>
-              Edit account
-            </UiButton>
-          </div>
-        {/each}
+        <div class="acct-err-row">
+          <span class="scope-banner-msg">
+            {#if firstErr.label}<strong>{firstErr.label}:</strong>
+            {/if}{firstErr.message}
+          </span>
+          <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError(firstErr.accountId)}>
+            Edit account
+          </UiButton>
+        </div>
+        {#if ctrl.accountErrors.length > 1 && accountErrorsExpanded}
+          {#each ctrl.accountErrors.slice(1) as ae, i (`${ae.accountId || ae.label || 'err'}-${i}`)}
+            <div class="acct-err-row">
+              <span class="scope-banner-msg">
+                {#if ae.label}<strong>{ae.label}:</strong>
+                {/if}{ae.message}
+              </span>
+              <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError(ae.accountId)}>
+                Edit account
+              </UiButton>
+            </div>
+          {/each}
+        {/if}
       </div>
       <div class="row-gap-sm scope-banner-actions">
+        {#if ctrl.accountErrors.length > 1}
+          <UiButton size="sm" variant="ghost" onclick={() => (accountErrorsExpanded = !accountErrorsExpanded)}>
+            {accountErrorsExpanded ? 'Hide details' : `+${ctrl.accountErrors.length - 1} more`}
+          </UiButton>
+        {/if}
         <UiButton
           size="sm"
           icon="refresh"
@@ -242,11 +264,19 @@
         >
           Retry
         </UiButton>
-        <UiButton size="sm" variant="ghost" onclick={() => (ctrl.accountErrors = [])}>Dismiss</UiButton>
+        <UiButton
+          size="sm"
+          variant="ghost"
+          onclick={() => {
+            ctrl.accountErrors = [];
+            accountErrorsExpanded = false;
+          }}
+        >
+          Dismiss
+        </UiButton>
       </div>
     </div>
-  {/if}
-  {#if ctrl.errMsg}
+  {:else if activeBanner === 'err'}
     <div class="inline-banner err" role="alert">
       <span class="truncate">{ctrl.errMsg}</span>
       <div class="row-gap-sm scope-banner-actions">
@@ -258,6 +288,11 @@
         </UiButton>
         <UiButton size="sm" variant="ghost" onclick={() => (ctrl.errMsg = '')}>Dismiss</UiButton>
       </div>
+    </div>
+  {:else if activeBanner === 'ok'}
+    <div class="inline-banner ok" role="status">
+      <span class="truncate">{ctrl.okMsg}</span>
+      <UiButton size="sm" variant="ghost" onclick={() => (ctrl.okMsg = '')}>Dismiss</UiButton>
     </div>
   {/if}
 
@@ -293,54 +328,54 @@
 
 <ReviewsActionDialogs
   selectedPR={ctrl.selectedPR}
-  actionBusy={ctrl.actionBusy}
+  actionBusy={ctrl.actions.actionBusy}
   removeTarget={ctrl.removeTarget}
-  dirtyCheckoutTarget={ctrl.dirtyCheckoutTarget}
-  worktreeCleanupTarget={ctrl.worktreeCleanupTarget}
-  worktreeCleanupBusy={ctrl.worktreeCleanupBusy}
-  approveDialogOpen={ctrl.approveDialogOpen}
-  bind:approveBody={ctrl.approveBody}
-  requestChangesDialogOpen={ctrl.requestChangesDialogOpen}
-  bind:requestChangesBody={ctrl.requestChangesBody}
-  requestChangesErr={ctrl.requestChangesErr}
-  commentDialogOpen={ctrl.commentDialogOpen}
-  bind:commentBody={ctrl.commentBody}
-  commentErr={ctrl.commentErr}
-  mergeDialogOpen={ctrl.mergeDialogOpen}
-  bind:mergeMethod={ctrl.mergeMethod}
+  dirtyCheckoutTarget={ctrl.actions.dirtyCheckoutTarget}
+  worktreeCleanupTarget={ctrl.actions.worktreeCleanupTarget}
+  worktreeCleanupBusy={ctrl.actions.worktreeCleanupBusy}
+  approveDialogOpen={ctrl.actions.approveDialogOpen}
+  bind:approveBody={ctrl.actions.approveBody}
+  requestChangesDialogOpen={ctrl.actions.requestChangesDialogOpen}
+  bind:requestChangesBody={ctrl.actions.requestChangesBody}
+  requestChangesErr={ctrl.actions.requestChangesErr}
+  commentDialogOpen={ctrl.actions.commentDialogOpen}
+  bind:commentBody={ctrl.actions.commentBody}
+  commentErr={ctrl.actions.commentErr}
+  mergeDialogOpen={ctrl.actions.mergeDialogOpen}
+  bind:mergeMethod={ctrl.actions.mergeMethod}
   onCancelRemove={() => (ctrl.removeTarget = null)}
   onConfirmRemove={() => void ctrl.confirmRemoveAccount()}
-  onCancelDirtyCheckout={() => (ctrl.dirtyCheckoutTarget = null)}
+  onCancelDirtyCheckout={() => (ctrl.actions.dirtyCheckoutTarget = null)}
   onConfirmDirtyCheckout={() => {
-    const tgt = ctrl.dirtyCheckoutTarget;
-    ctrl.dirtyCheckoutTarget = null;
-    if (tgt) void ctrl.performCheckout(tgt.pr, tgt.site);
+    const tgt = ctrl.actions.dirtyCheckoutTarget;
+    ctrl.actions.dirtyCheckoutTarget = null;
+    if (tgt) void ctrl.actions.performCheckout(tgt.pr, tgt.site);
   }}
   onConfirmWorktreeCheckout={() => {
-    const tgt = ctrl.dirtyCheckoutTarget;
-    ctrl.dirtyCheckoutTarget = null;
-    if (tgt) void ctrl.performWorktreeCheckout(tgt.pr, tgt.site);
+    const tgt = ctrl.actions.dirtyCheckoutTarget;
+    ctrl.actions.dirtyCheckoutTarget = null;
+    if (tgt) void ctrl.actions.performWorktreeCheckout(tgt.pr, tgt.site);
   }}
-  onCancelWorktreeCleanup={() => (ctrl.worktreeCleanupTarget = null)}
-  onConfirmWorktreeCleanup={(force) => void ctrl.confirmWorktreeCleanup(force)}
-  onCloseApprove={() => (ctrl.approveDialogOpen = false)}
-  onSubmitApprove={ctrl.submitApprove}
-  onCloseRequestChanges={() => (ctrl.requestChangesDialogOpen = false)}
-  onSubmitRequestChanges={ctrl.submitRequestChanges}
-  onCloseComment={() => (ctrl.commentDialogOpen = false)}
-  onSubmitComment={ctrl.submitComment}
-  onCloseMerge={() => (ctrl.mergeDialogOpen = false)}
-  onSubmitMerge={ctrl.submitMerge}
+  onCancelWorktreeCleanup={() => (ctrl.actions.worktreeCleanupTarget = null)}
+  onConfirmWorktreeCleanup={(force) => void ctrl.actions.confirmWorktreeCleanup(force)}
+  onCloseApprove={() => (ctrl.actions.approveDialogOpen = false)}
+  onSubmitApprove={ctrl.actions.submitApprove}
+  onCloseRequestChanges={() => (ctrl.actions.requestChangesDialogOpen = false)}
+  onSubmitRequestChanges={ctrl.actions.submitRequestChanges}
+  onCloseComment={() => (ctrl.actions.commentDialogOpen = false)}
+  onSubmitComment={ctrl.actions.submitComment}
+  onCloseMerge={() => (ctrl.actions.mergeDialogOpen = false)}
+  onSubmitMerge={ctrl.actions.submitMerge}
 />
 
 <ReviewsCILogsDialog
-  open={ctrl.ciLogsDialogOpen}
-  target={ctrl.ciLogsTarget}
-  text={ctrl.ciLogsText}
-  loading={ctrl.ciLogsLoading}
-  error={ctrl.ciLogsErr}
-  onClose={ctrl.closeCILogs}
-  onRefresh={(pr) => void ctrl.fetchCILogs(pr)}
+  open={ctrl.actions.ciLogsDialogOpen}
+  target={ctrl.actions.ciLogsTarget}
+  text={ctrl.actions.ciLogsText}
+  loading={ctrl.actions.ciLogsLoading}
+  error={ctrl.actions.ciLogsErr}
+  onClose={ctrl.actions.closeCILogs}
+  onRefresh={(pr) => void ctrl.actions.fetchCILogs(pr)}
   onCopyLogs={(t) => void ctrl.safeCopy(t, 'Copied CI logs')}
   onUpdatePAT={ctrl.openAccountForScopeError}
 />

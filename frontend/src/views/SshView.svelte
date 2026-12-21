@@ -2,6 +2,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import ConfirmModal from '../components/ConfirmModal.svelte';
+  import { UiSplitPane } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { makeWindowInstanceTag, shouldHandleWindowEvent } from '../lib/window';
@@ -206,6 +207,7 @@
 
   let offCtxAction: (() => void) | null = null;
   let offTunnelsChanged: (() => void) | null = null;
+  let offHostState: (() => void) | null = null;
   onMount(() => {
     void res.refresh(true, false);
     if (isDesktop) {
@@ -213,6 +215,16 @@
         const list = Array.isArray(event.data) ? (event.data as SSHTunnelStatus[]) : null;
         if (list) res.setTunnelsFromEvent(list);
         else void res.refresh(false, 'tunnels');
+      });
+      offHostState = Events.On('ssh:host-state', (event) => {
+        const payload = (event.data ?? {}) as { hostId?: string; state?: string; reason?: string };
+        if (!payload.hostId || !payload.state) return;
+        tabsState.markHostState(payload.hostId, payload.state);
+        if (payload.state === 'evicted') {
+          const host = res.hosts.find((h) => h.id === payload.hostId);
+          const label = host?.label || payload.hostId;
+          onLog('ssh', 'warn', `SSH connection to ${label} dropped (${payload.reason || 'keepalive failed'}).`);
+        }
       });
       offCtxAction = Events.On('ssh:ctx-action', (event) => {
         const payload = (event.data ?? {}) as { action?: string; hostId?: string; window?: string };
@@ -236,6 +248,8 @@
     offCtxAction = null;
     offTunnelsChanged?.();
     offTunnelsChanged = null;
+    offHostState?.();
+    offHostState = null;
   });
 </script>
 
@@ -252,7 +266,6 @@
     {hostKeyChangedMsg}
     onToggleSidebar={toggleSidebar}
     onNewHost={res.openNewHostModal}
-    onEditHost={res.openEditHostModal}
     onToggleDrawer={toggleDrawer}
     onRetry={() => void res.refresh(true, true)}
     onDismissHostKey={() => (hostKeyChangedMsg = '')}
@@ -260,56 +273,68 @@
   />
 
   <div class="wb-body ssh-body">
-    {#if showSidebar}
-      <SshSessionSidebar
-        {groupedHosts}
-        totalHostsCount={res.hosts.length}
-        loading={res.loading}
-        {selectedId}
-        {search}
-        disableContextMenu={isDesktop}
-        contextMenuItems={hostContextMenuItems}
-        onSearchChange={(val) => (search = val)}
-        onSelect={pickHost}
-        onConnect={(h) => tabsState.openSessionTab(h, 'pty')}
-        onPopOutHost={isDesktop ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
-        onEdit={res.openEditHostModal}
-        onNew={res.openNewHostModal}
-        onContextMenu={openCtx}
-        connStateFor={hostConnState}
-        {envBadgeClass}
-        {envShort}
-      />
-    {/if}
+    <UiSplitPane
+      storageKey="sshSplit"
+      defaultSize={240}
+      minFirst={180}
+      maxFirst={420}
+      minSecond={320}
+      ariaLabel="Resize SSH sessions sidebar"
+      className={showSidebar ? 'ssh-split' : 'ssh-split ssh-sidebar-hidden'}
+    >
+      {#snippet first()}
+        <SshSessionSidebar
+          {groupedHosts}
+          totalHostsCount={res.hosts.length}
+          loading={res.loading}
+          {selectedId}
+          {search}
+          disableContextMenu={isDesktop}
+          contextMenuItems={hostContextMenuItems}
+          onSearchChange={(val) => (search = val)}
+          onSelect={pickHost}
+          onConnect={(h) => tabsState.openSessionTab(h, 'pty')}
+          onPopOutHost={isDesktop ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
+          onEdit={res.openEditHostModal}
+          onNew={res.openNewHostModal}
+          onContextMenu={openCtx}
+          connStateFor={hostConnState}
+          {envBadgeClass}
+          {envShort}
+        />
+      {/snippet}
 
-    <SshWorkspacePane
-      hosts={res.hosts}
-      tabs={tabsState.tabs}
-      activeTabId={tabsState.activeTabId}
-      {selectedHost}
-      {activeHost}
-      snippets={res.snippets}
-      {quickCmd}
-      {isActive}
-      {fontSize}
-      connStateFor={hostConnState}
-      {envBadgeClass}
-      {envShort}
-      onSelectTab={(id) => (tabsState.activeTabId = id)}
-      onCloseTab={tabsState.closeTab}
-      onToggleTabMode={tabsState.toggleTabMode}
-      onReconnectTab={tabsState.reconnectTab}
-      onOpenSessionTab={tabsState.openSessionTab}
-      onOpenNewHostModal={res.openNewHostModal}
-      onOpenEditHostModal={res.openEditHostModal}
-      onPopOutHost={isDesktop ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
-      onStartTabPTY={tabsState.startTabPTY}
-      onTabStreamError={tabsState.handleTabStreamError}
-      onTabStatus={tabsState.setTabStatus}
-      onManageSnippets={() => (drawerTab = 'snippets')}
-      onQuickCmdChange={(v) => (quickCmd = v)}
-      onSendCommand={tabsState.sendCommand}
-    />
+      {#snippet second()}
+        <SshWorkspacePane
+          hosts={res.hosts}
+          tabs={tabsState.tabs}
+          activeTabId={tabsState.activeTabId}
+          {selectedHost}
+          {activeHost}
+          snippets={res.snippets}
+          {quickCmd}
+          {isActive}
+          {fontSize}
+          connStateFor={hostConnState}
+          {envBadgeClass}
+          {envShort}
+          onSelectTab={(id) => (tabsState.activeTabId = id)}
+          onCloseTab={tabsState.closeTab}
+          onToggleTabMode={tabsState.toggleTabMode}
+          onReconnectTab={tabsState.reconnectTab}
+          onOpenSessionTab={tabsState.openSessionTab}
+          onOpenNewHostModal={res.openNewHostModal}
+          onOpenEditHostModal={res.openEditHostModal}
+          onPopOutHost={isDesktop ? (h) => void coreApi.openModuleWindow('ssh', h.id) : undefined}
+          onStartTabPTY={tabsState.startTabPTY}
+          onTabStreamError={tabsState.handleTabStreamError}
+          onTabStatus={tabsState.setTabStatus}
+          onManageSnippets={() => (drawerTab = 'snippets')}
+          onQuickCmdChange={(v) => (quickCmd = v)}
+          onSendCommand={tabsState.sendCommand}
+        />
+      {/snippet}
+    </UiSplitPane>
 
     {#if drawerTab !== 'none'}
       <SshInspectorDrawer
@@ -445,5 +470,17 @@
   .ssh-body {
     flex-direction: row;
     position: relative;
+  }
+  .ssh-body :global(.ssh-split) {
+    flex: 1;
+    min-width: 0;
+  }
+  .ssh-body :global(.ssh-sidebar-hidden) {
+    grid-template-columns: 0px 0px minmax(0, 1fr) !important;
+  }
+  .ssh-body :global(.ssh-sidebar-hidden > .ui-split-pane.first),
+  .ssh-body :global(.ssh-sidebar-hidden > .ui-split-handle) {
+    visibility: hidden;
+    pointer-events: none;
   }
 </style>

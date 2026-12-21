@@ -1,3 +1,4 @@
+import { Call } from '@wailsio/runtime';
 import * as wailsRemotes from '../../../bindings/github.com/dev0hq/dev0/internal/app/remotesapi';
 import * as wailsSSH from '../../../bindings/github.com/dev0hq/dev0/internal/app/sshapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
@@ -39,6 +40,11 @@ export interface RemoteLogEndedEvent {
   service: string;
   source: string;
   error?: string;
+}
+export interface RemoteSyncResult {
+  synced: Devbox[];
+  skipped: string[];
+  errors: string[];
 }
 
 export const DEVBOX_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -364,4 +370,11 @@ export const remotesApi = {
     ),
   stopRemoteTunnels: (id: string) =>
     invoke<number>('RemotesAPI', 'StopRemoteTunnels', () => wailsRemotes.StopRemoteTunnels(id)),
+  syncWorkspaceRemotes: (projectDir = '') =>
+    invoke<RemoteSyncResult>(
+      'RemotesAPI',
+      'SyncWorkspaceRemotes',
+      () => Call.ByName('github.com/dev0hq/dev0/internal/app.RemotesAPI.SyncWorkspaceRemotes', projectDir),
+      () => ({ synced: [], skipped: [], errors: [] }),
+    ),
 };

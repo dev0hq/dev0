@@ -11,18 +11,19 @@ import (
 
 // SSHHost represents a saved SSH server profile (secrets live in KeyringStore under SecretRef).
 type SSHHost struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	Host       string `json:"host"`
-	Port       int    `json:"port"`
-	Username   string `json:"username"`
-	AuthType   string `json:"authType"` // key, password, agent
-	KeyPath    string `json:"keyPath"`
-	SecretRef  string `json:"secretRef"`
-	JumpHostID string `json:"jumpHostId"`
-	Env        string `json:"env"` // local, staging, production
-	Folder     string `json:"folder"`
-	CreatedAt  string `json:"createdAt"`
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Username     string `json:"username"`
+	AuthType     string `json:"authType"` // key, password, agent
+	KeyPath      string `json:"keyPath"`
+	SecretRef    string `json:"secretRef"`
+	JumpHostID   string `json:"jumpHostId"`
+	Env          string `json:"env"` // local, staging, production
+	Folder       string `json:"folder"`
+	ForwardAgent bool   `json:"forwardAgent,omitempty"`
+	CreatedAt    string `json:"createdAt"`
 }
 
 // DBConnection represents a saved database or Redis profile.
@@ -79,10 +80,47 @@ type QueryHistoryEntry struct {
 
 func nowISO() string { return time.Now().UTC().Format(time.RFC3339) }
 
+func (d *DB) ensureSSHHostColumns() error {
+	if d == nil || d.sql == nil {
+		return nil
+	}
+	rows, err := d.sql.Query(`PRAGMA table_info(ssh_hosts)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	have := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		have[strings.ToLower(name)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !have["forward_agent"] {
+		if _, err := d.sql.Exec(`ALTER TABLE ssh_hosts ADD COLUMN forward_agent INTEGER NOT NULL DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return fmt.Errorf("add ssh_hosts.forward_agent: %w", err)
+		}
+	}
+	return nil
+}
+
 // SaveSSHHost inserts or updates an SSH host record.
 func (d *DB) SaveSSHHost(h SSHHost) error {
 	if h.ID == "" {
 		return fmt.Errorf("ssh host id required")
+	}
+	if err := d.ensureSSHHostColumns(); err != nil {
+		return err
 	}
 	if h.Port <= 0 {
 		h.Port = 22
@@ -93,21 +131,28 @@ func (d *DB) SaveSSHHost(h SSHHost) error {
 	if h.CreatedAt == "" {
 		h.CreatedAt = nowISO()
 	}
+	fa := 0
+	if h.ForwardAgent {
+		fa = 1
+	}
 	_, err := d.sql.Exec(`
-		INSERT INTO ssh_hosts (id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO ssh_hosts (id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			label=excluded.label, host=excluded.host, port=excluded.port, username=excluded.username,
 			auth_type=excluded.auth_type, key_path=excluded.key_path, secret_ref=excluded.secret_ref,
-			jump_host_id=excluded.jump_host_id, env=excluded.env, folder=excluded.folder`,
-		h.ID, h.Label, h.Host, h.Port, h.Username, h.AuthType, h.KeyPath, h.SecretRef, h.JumpHostID, h.Env, h.Folder, h.CreatedAt,
+			jump_host_id=excluded.jump_host_id, env=excluded.env, folder=excluded.folder, forward_agent=excluded.forward_agent`,
+		h.ID, h.Label, h.Host, h.Port, h.Username, h.AuthType, h.KeyPath, h.SecretRef, h.JumpHostID, h.Env, h.Folder, fa, h.CreatedAt,
 	)
 	return err
 }
 
 // ListSSHHosts returns saved SSH hosts sorted by environment and label.
 func (d *DB) ListSSHHosts() ([]SSHHost, error) {
-	rows, err := d.sql.Query(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, created_at FROM ssh_hosts ORDER BY env, label`)
+	if err := d.ensureSSHHostColumns(); err != nil {
+		return nil, err
+	}
+	rows, err := d.sql.Query(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at FROM ssh_hosts ORDER BY env, label`)
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +160,11 @@ func (d *DB) ListSSHHosts() ([]SSHHost, error) {
 	out := make([]SSHHost, 0)
 	for rows.Next() {
 		var h SSHHost
-		if err := rows.Scan(&h.ID, &h.Label, &h.Host, &h.Port, &h.Username, &h.AuthType, &h.KeyPath, &h.SecretRef, &h.JumpHostID, &h.Env, &h.Folder, &h.CreatedAt); err != nil {
+		var fa int
+		if err := rows.Scan(&h.ID, &h.Label, &h.Host, &h.Port, &h.Username, &h.AuthType, &h.KeyPath, &h.SecretRef, &h.JumpHostID, &h.Env, &h.Folder, &fa, &h.CreatedAt); err != nil {
 			return nil, err
 		}
+		h.ForwardAgent = fa == 1
 		out = append(out, h)
 	}
 	return out, rows.Err()
@@ -125,15 +172,20 @@ func (d *DB) ListSSHHosts() ([]SSHHost, error) {
 
 // GetSSHHost returns one saved SSH host by ID, or (SSHHost{}, false, nil) if absent.
 func (d *DB) GetSSHHost(id string) (SSHHost, bool, error) {
+	if err := d.ensureSSHHostColumns(); err != nil {
+		return SSHHost{}, false, err
+	}
 	var h SSHHost
-	err := d.sql.QueryRow(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, created_at FROM ssh_hosts WHERE id = ?`, id).
-		Scan(&h.ID, &h.Label, &h.Host, &h.Port, &h.Username, &h.AuthType, &h.KeyPath, &h.SecretRef, &h.JumpHostID, &h.Env, &h.Folder, &h.CreatedAt)
+	var fa int
+	err := d.sql.QueryRow(`SELECT id, label, host, port, username, auth_type, key_path, secret_ref, jump_host_id, env, folder, forward_agent, created_at FROM ssh_hosts WHERE id = ?`, id).
+		Scan(&h.ID, &h.Label, &h.Host, &h.Port, &h.Username, &h.AuthType, &h.KeyPath, &h.SecretRef, &h.JumpHostID, &h.Env, &h.Folder, &fa, &h.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SSHHost{}, false, nil
 	}
 	if err != nil {
 		return SSHHost{}, false, err
 	}
+	h.ForwardAgent = fa == 1
 	return h, true, nil
 }
 

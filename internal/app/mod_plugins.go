@@ -81,7 +81,7 @@ func (m *PluginsModule) Manifest() ModuleManifest {
 	return ModuleManifest{
 		ID:             "plugins",
 		Label:          "Plugins",
-		Description:    "Declarative packs.d presets and approved out-of-process stdio JSON-RPC plugins",
+		Description:    "Declarative extension packs and approved local plugins",
 		Icon:           "plugins",
 		Order:          105,
 		DefaultEnabled: false,
@@ -148,27 +148,8 @@ func (m *PluginsModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "plugins",
-			Summary: "Inspect declarative packs and plugins: plugins <list|packs|verify [id]>",
-			Run: func(args []string) (any, error) {
-				sub := "list"
-				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-					sub = strings.ToLower(strings.TrimSpace(args[0]))
-				}
-				switch sub {
-				case "list":
-					return m.api.ListPlugins()
-				case "packs":
-					return m.api.ListPacks()
-				case "verify":
-					target := ""
-					if len(args) > 1 {
-						target = strings.TrimSpace(args[1])
-					}
-					return m.api.verifyPlugins(target)
-				default:
-					return nil, fmt.Errorf("unknown plugins subcommand %q (use list, packs, or verify)", sub)
-				}
-			},
+			Summary: "Manage extension packs and plugins: plugins <list|packs|verify|start|stop|approve|revoke|uninstall> [...]",
+			Run:     m.runPluginsCLI,
 		},
 	}
 }
@@ -317,6 +298,7 @@ func (api *PluginsAPI) StartPlugin(id string) (plugins.PluginStatus, error) {
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("started plugin %s (pid %d)", st.ID, st.PID))
 	}
+	api.m.pushContextAsync(deps, sup, plugin)
 	return st, nil
 }
 
@@ -416,7 +398,11 @@ func (api *PluginsAPI) RenderPluginPanel(pluginID string) (plugins.PluginPanelSc
 	}
 	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
 	defer cancel()
-	raw, err := sup.Call(ctx, plugin.Manifest.ID, "ui.panel", map[string]any{})
+	params := map[string]any{}
+	if hasAnyReadCapability(plugin.Manifest.Capabilities) {
+		params["context"] = buildPluginContextSnapshot(deps, plugin, defaultPluginContextLogs)
+	}
+	raw, err := sup.Call(ctx, plugin.Manifest.ID, "ui.panel", params)
 	if err != nil {
 		return plugins.PluginPanelSchema{}, err
 	}
@@ -458,6 +444,11 @@ func (api *PluginsAPI) InstallFromRegistry(entry plugins.RegistryEntry) (plugins
 	}
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("installed %s %s@%s from registry (unapproved)", res.Kind, res.ID, res.Version))
+	}
+	if res.Kind == plugins.RegistryKindPack {
+		if packRes, perr := plugins.LoadPacksDetailed(deps.Paths.BaseDir); perr == nil {
+			notifyPacksReloaded(deps, packRes)
+		}
 	}
 	return res, nil
 }

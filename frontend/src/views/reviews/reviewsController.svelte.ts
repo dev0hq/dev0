@@ -1,8 +1,9 @@
 import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
-import { copyText } from '../../lib/ui';
+import { copyText, loadPref, savePref } from '../../lib/ui';
 import { reviewsApi, type ReviewCapabilities } from '../../modules/reviews/api';
 import type { DiffFile, GitAccount, PullRequest, PullRequestThread, Site } from '../../lib/types';
+import { ReviewsActionsState } from './reviewsActions.svelte';
 import {
   diffCounts,
   diffKey,
@@ -11,25 +12,25 @@ import {
   normalizeRepoSlug,
   parseAccountFetchErrors,
   type AccountFetchError,
-  type DirtyCheckoutTarget,
   type IndexedDiffItem,
-  type MergeMethod,
   type ReviewFilterCI,
   type ReviewScope,
   type ReviewSortBy,
   type ScopeErrorState,
-  type WorktreeCleanupTarget,
 } from './reviewsHelpers';
 
 export interface ReviewsControllerOptions {
   getSites: () => Site[];
   onLog: (source: string, level: string, message: string) => void;
   onSitesChanged?: () => void;
+  onAwaitingCountChange?: (count: number) => void;
   prepareAccountsOpen: (forceOpenForm?: boolean) => void;
   startEditAccount: (acct: GitAccount) => void;
   getEditingAcctId: () => string;
   resetAccountsForm: () => void;
 }
+
+const ETAG_POLL_INTERVAL_MS = 60_000;
 
 export class ReviewsController {
   private readonly opts: ReviewsControllerOptions;
@@ -37,7 +38,11 @@ export class ReviewsController {
   private diffSeq = 0;
   private threadSeq = 0;
   private capSeq = 0;
-  private ciLogsSeq = 0;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollRunning = false;
+  private destroyed = false;
+
+  readonly actions: ReviewsActionsState;
 
   accounts = $state.raw<GitAccount[]>([]);
   providers = $state.raw<string[]>(['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo', 'azuredevops']);
@@ -62,29 +67,10 @@ export class ReviewsController {
   accountErrors = $state.raw<AccountFetchError[]>([]);
   scopeErr = $state<ScopeErrorState | null>(null);
   removeTarget = $state<GitAccount | null>(null);
-  dirtyCheckoutTarget = $state<DirtyCheckoutTarget | null>(null);
-  worktreeCleanupTarget = $state<WorktreeCleanupTarget | null>(null);
-  worktreeCleanupBusy = $state(false);
-  checkingOutId = $state('');
-  private createdWorktrees = new Map<string, WorktreeCleanupTarget>();
 
   capabilities = $state.raw<ReviewCapabilities | null>(null);
-  actionBusy = $state('');
-  approveDialogOpen = $state(false);
-  approveBody = $state('');
-  requestChangesDialogOpen = $state(false);
-  requestChangesBody = $state('');
-  requestChangesErr = $state('');
-  commentDialogOpen = $state(false);
-  commentBody = $state('');
-  commentErr = $state('');
-  mergeDialogOpen = $state(false);
-  mergeMethod = $state<MergeMethod>('merge');
-  ciLogsDialogOpen = $state(false);
-  ciLogsTarget = $state.raw<PullRequest | null>(null);
-  ciLogsText = $state('');
-  ciLogsLoading = $state(false);
-  ciLogsErr = $state('');
+  autoRefresh = $state(loadPref('reviewsAutoRefresh', 'false') === 'true');
+  awaitingCount = $state(0);
 
   searchQuery = $state('');
   filterAccountId = $state('');
@@ -92,15 +78,6 @@ export class ReviewsController {
   hideDrafts = $state(false);
   sortBy = $state<ReviewSortBy>('updated');
   accountsDialogOpen = $state(false);
-
-  anyActionDialogOpen = $derived(
-    this.approveDialogOpen ||
-      this.requestChangesDialogOpen ||
-      this.commentDialogOpen ||
-      this.mergeDialogOpen ||
-      this.ciLogsDialogOpen ||
-      this.worktreeCleanupTarget !== null,
-  );
 
   siteByRemoteSlug = $derived.by(() => {
     const map = new Map<string, Site>();
@@ -144,7 +121,96 @@ export class ReviewsController {
 
   constructor(opts: ReviewsControllerOptions) {
     this.opts = opts;
+    this.actions = new ReviewsActionsState({
+      getSelectedPR: () => this.selectedPR,
+      getMatchedSite: (prId) => this.matchedSiteByPR.get(prId) ?? null,
+      getPrPage: () => this.prPage,
+      setErrMsg: (msg) => (this.errMsg = msg),
+      setOkMsg: (msg) => (this.okMsg = msg),
+      setScopeErr: (err) => (this.scopeErr = err),
+      recordReviewError: this.recordReviewError,
+      loadPRs: this.loadPRs,
+      loadThread: this.loadThread,
+      closeDiff: this.closeDiff,
+      onLog: opts.onLog,
+      onSitesChanged: opts.onSitesChanged,
+    });
   }
+
+  private setAwaitingCount = (count: number) => {
+    const clean = Math.max(0, Math.floor(count));
+    this.awaitingCount = clean;
+    this.opts.onAwaitingCountChange?.(clean);
+  };
+
+  toggleAutoRefresh = () => {
+    this.autoRefresh = !this.autoRefresh;
+    savePref('reviewsAutoRefresh', String(this.autoRefresh));
+    if (this.autoRefresh) {
+      this.scheduleNextPoll();
+      this.opts.onLog('reviews', 'info', 'Enabled ETag background refresh (paused when unfocused).');
+    } else {
+      this.clearPollTimer();
+      this.opts.onLog('reviews', 'info', 'Disabled background refresh.');
+    }
+  };
+
+  private clearPollTimer = () => {
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  };
+
+  private isWindowFocused = (): boolean => {
+    if (typeof document === 'undefined') return true;
+    if (document.visibilityState === 'hidden') return false;
+    return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+  };
+
+  scheduleNextPoll = () => {
+    this.clearPollTimer();
+    if (this.destroyed || !this.autoRefresh || this.accounts.length === 0) return;
+    if (!this.isWindowFocused()) return;
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
+      void this.runBackgroundETagPoll();
+    }, ETAG_POLL_INTERVAL_MS);
+  };
+
+  handleFocusChange = () => {
+    if (this.destroyed || !this.autoRefresh) return;
+    if (this.isWindowFocused()) {
+      this.scheduleNextPoll();
+    } else {
+      this.clearPollTimer();
+    }
+  };
+
+  destroy = () => {
+    this.destroyed = true;
+    this.clearPollTimer();
+  };
+
+  private runBackgroundETagPoll = async () => {
+    if (this.destroyed || !this.autoRefresh || this.pollRunning || this.accounts.length === 0) return;
+    if (!this.isWindowFocused()) return;
+    this.pollRunning = true;
+    try {
+      const reviewBatch = await reviewsApi.listPullRequestsDetailed('review', 1);
+      if (this.destroyed) return;
+      const items = reviewBatch.items ?? [];
+      this.setAwaitingCount(items.length);
+      if (this.scope === 'review' && this.prPage === 1 && !this.loadingPRs) {
+        this.prs = items;
+      }
+    } catch {
+      // Background conditional poll stays silent; manual refresh surfaces errors.
+    } finally {
+      this.pollRunning = false;
+      this.scheduleNextPoll();
+    }
+  };
 
   recordReviewError = (pr: PullRequest | null, err: unknown) => {
     const msg = String(err);
@@ -165,7 +231,7 @@ export class ReviewsController {
   };
 
   openAccountForError = (accountId?: string) => {
-    if (this.ciLogsDialogOpen) this.closeCILogs();
+    if (this.actions.ciLogsDialogOpen) this.actions.closeCILogs();
     const targetId = accountId ?? '';
     const acct = targetId ? this.accounts.find((a) => a.id === targetId) : undefined;
     if (acct) {
@@ -208,10 +274,13 @@ export class ReviewsController {
         this.prsSeq++;
         this.prs = [];
         this.accountErrors = [];
+        this.setAwaitingCount(0);
+        this.clearPollTimer();
         this.closeDiff();
         this.opts.prepareAccountsOpen(true);
       } else {
         await this.loadPRs(targetPage ?? this.prPage);
+        this.scheduleNextPoll();
       }
     } catch (err) {
       this.errMsg = String(err);
@@ -225,6 +294,7 @@ export class ReviewsController {
     if (this.accounts.length === 0) {
       this.prs = [];
       this.accountErrors = [];
+      this.setAwaitingCount(0);
       this.closeDiff();
       return;
     }
@@ -239,6 +309,9 @@ export class ReviewsController {
       const batch = await reviewsApi.listPullRequestsDetailed(reqScope, targetPage);
       if (seq !== this.prsSeq) return;
       this.prs = batch.items ?? [];
+      if (reqScope === 'review' && targetPage === 1) {
+        this.setAwaitingCount(this.prs.length);
+      }
       if (batch.errors && batch.errors.length > 0) {
         this.accountErrors = parseAccountFetchErrors(batch.errors, this.accounts);
         for (const msg of batch.errors) {
@@ -341,237 +414,10 @@ export class ReviewsController {
     this.loadingDiff = false;
   };
 
-  private runReviewAction = async (kind: string, fn: (pr: PullRequest) => Promise<string>, reloadAfter = false) => {
-    const pr = this.selectedPR;
-    if (!pr || this.actionBusy) return;
-    this.actionBusy = kind;
-    this.errMsg = '';
-    this.okMsg = '';
-    this.scopeErr = null;
-    try {
-      this.okMsg = await fn(pr);
-      this.opts.onLog('reviews', 'ok', this.okMsg);
-      if (reloadAfter) await this.loadPRs(this.prPage);
-    } catch (err) {
-      this.recordReviewError(pr, err);
-    } finally {
-      this.actionBusy = '';
-    }
-  };
-
-  submitApprove = () => {
-    const body = this.approveBody.trim();
-    void this.runReviewAction(
-      'approve',
-      async (pr) => {
-        try {
-          await reviewsApi.approvePR(pr.accountId, pr.repo, pr.number, body);
-          this.approveBody = '';
-          return `Approved ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number}.`;
-        } finally {
-          this.approveDialogOpen = false;
-        }
-      },
-      true,
-    );
-  };
-
-  submitRequestChanges = () => {
-    const body = this.requestChangesBody.trim();
-    if (!body) return void (this.requestChangesErr = 'Enter a comment describing the requested changes.');
-    this.requestChangesErr = '';
-    void this.runReviewAction(
-      'request_changes',
-      async (pr) => {
-        try {
-          await reviewsApi.requestChangesPR(pr.accountId, pr.repo, pr.number, body);
-          this.requestChangesBody = '';
-          return pr.provider === 'gitlab'
-            ? `Posted change-request note on ${pr.repo}!${pr.number}.`
-            : `Requested changes on ${pr.repo}#${pr.number}.`;
-        } finally {
-          this.requestChangesDialogOpen = false;
-        }
-      },
-      true,
-    );
-  };
-
-  submitComment = () => {
-    const body = this.commentBody.trim();
-    if (!body) return void (this.commentErr = 'Enter a comment message.');
-    this.commentErr = '';
-    void this.runReviewAction('comment', async (pr) => {
-      try {
-        await reviewsApi.postPRComment(pr.accountId, pr.repo, pr.number, body);
-        this.commentBody = '';
-        void this.loadThread(pr);
-        return `Posted comment on ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number}.`;
-      } finally {
-        this.commentDialogOpen = false;
-      }
-    });
-  };
-
-  submitMerge = () => {
-    const method = this.mergeMethod;
-    void this.runReviewAction(
-      'merge',
-      async (pr) => {
-        try {
-          await reviewsApi.mergePR(pr.accountId, pr.repo, pr.number, method);
-          this.closeDiff();
-          void this.promptPostMergeWorktreeCleanup(pr);
-          return `Merged ${pr.repo}${pr.provider === 'gitlab' ? '!' : '#'}${pr.number} (${method}).`;
-        } finally {
-          this.mergeDialogOpen = false;
-        }
-      },
-      true,
-    );
-  };
-
-  private promptPostMergeWorktreeCleanup = async (pr: PullRequest) => {
-    const tracked = this.createdWorktrees.get(pr.id);
-    if (tracked) {
-      this.worktreeCleanupTarget = tracked;
-      return;
-    }
-    const match = this.matchedSiteByPR.get(pr.id) ?? null;
-    if (!match || !pr.headBranch) return;
-    try {
-      const wts = await reviewsApi.listReviewWorktrees(match.path);
-      const linked = wts.find((w) => !w.isMain && w.branch === pr.headBranch);
-      if (linked) {
-        this.worktreeCleanupTarget = {
-          repoDir: match.path,
-          siteDomain: match.domain,
-          branch: pr.headBranch,
-          worktreePath: linked.path,
-        };
-      }
-    } catch {
-      // Best-effort post-merge check.
-    }
-  };
-
-  confirmWorktreeCleanup = async (force = false) => {
-    const tgt = this.worktreeCleanupTarget;
-    if (!tgt || this.worktreeCleanupBusy) return;
-    this.worktreeCleanupBusy = true;
-    this.errMsg = '';
-    try {
-      await reviewsApi.removeReviewWorktree(tgt.repoDir, tgt.worktreePath, force);
-      for (const [k, v] of this.createdWorktrees.entries()) {
-        if (v.worktreePath === tgt.worktreePath) this.createdWorktrees.delete(k);
-      }
-      this.worktreeCleanupTarget = null;
-      this.okMsg = `Removed review worktree for ${tgt.branch}.`;
-      this.opts.onLog('reviews', 'ok', `removed review worktree ${tgt.worktreePath}`);
-      this.opts.onSitesChanged?.();
-    } catch (err) {
-      this.errMsg = `Failed to remove worktree: ${String(err)}`;
-      this.opts.onLog('reviews', 'err', this.errMsg);
-    } finally {
-      this.worktreeCleanupBusy = false;
-    }
-  };
-
-  openCILogs = async (pr: PullRequest) => {
-    this.ciLogsTarget = pr;
-    this.ciLogsDialogOpen = true;
-    await this.fetchCILogs(pr);
-  };
-
-  fetchCILogs = async (pr: PullRequest) => {
-    const seq = ++this.ciLogsSeq;
-    this.ciLogsLoading = true;
-    this.ciLogsErr = '';
-    this.ciLogsText = '';
-    try {
-      const text = await reviewsApi.getPRChecksLogs(pr.accountId, pr.repo, pr.number);
-      if (seq === this.ciLogsSeq) this.ciLogsText = text;
-    } catch (err) {
-      if (seq !== this.ciLogsSeq) return;
-      const msg = String(err);
-      this.ciLogsErr = msg;
-      if (isScopeDeniedMessage(msg)) {
-        this.scopeErr = { accountId: pr.accountId, provider: pr.provider, message: msg };
-      }
-      this.opts.onLog('reviews', 'err', msg);
-    } finally {
-      if (seq === this.ciLogsSeq) this.ciLogsLoading = false;
-    }
-  };
-
-  closeCILogs = () => {
-    this.ciLogsSeq++;
-    this.ciLogsDialogOpen = false;
-    this.ciLogsLoading = false;
-  };
-
   setAllDiffs = (expanded: boolean) => {
     const next: Record<string, boolean> = {};
     for (const item of this.indexedFilteredDiffs) next[item.key] = expanded;
     this.expandedDiffs = next;
-  };
-
-  performCheckout = async (pr: PullRequest, match: Site) => {
-    this.checkingOutId = pr.id;
-    this.errMsg = '';
-    try {
-      await reviewsApi.checkoutBranch(match.path, pr.headBranch);
-      this.opts.onLog('reviews', 'ok', `checked out ${pr.headBranch} in ${match.domain}`);
-      this.opts.onSitesChanged?.();
-    } catch (err) {
-      this.errMsg = `Checkout failed for ${match.domain}: ${String(err)}`;
-      this.opts.onLog('reviews', 'err', this.errMsg);
-    } finally {
-      this.checkingOutId = '';
-    }
-  };
-
-  performWorktreeCheckout = async (pr: PullRequest, match: Site) => {
-    this.checkingOutId = pr.id;
-    this.errMsg = '';
-    try {
-      const wtPath = await reviewsApi.checkoutBranchWorktree(match.path, pr.headBranch);
-      this.createdWorktrees.set(pr.id, {
-        repoDir: match.path,
-        siteDomain: match.domain,
-        branch: pr.headBranch,
-        worktreePath: wtPath,
-      });
-      this.okMsg = `Checked out ${pr.headBranch} in new worktree: ${wtPath}`;
-      this.opts.onLog('reviews', 'ok', this.okMsg);
-      this.opts.onSitesChanged?.();
-    } catch (err) {
-      this.errMsg = `Worktree checkout failed for ${match.domain}: ${String(err)}`;
-      this.opts.onLog('reviews', 'err', this.errMsg);
-    } finally {
-      this.checkingOutId = '';
-    }
-  };
-
-  requestWorktreeCheckout = (pr: PullRequest) => {
-    const match = this.matchedSiteByPR.get(pr.id) ?? null;
-    if (!match) {
-      this.errMsg = `No local site matched remote ${pr.repo}.`;
-      this.opts.onLog('reviews', 'warn', this.errMsg);
-      return;
-    }
-    void this.performWorktreeCheckout(pr, match);
-  };
-
-  requestCheckout = (pr: PullRequest) => {
-    const match = this.matchedSiteByPR.get(pr.id) ?? null;
-    if (!match) {
-      this.errMsg = `No local site matched remote ${pr.repo}.`;
-      this.opts.onLog('reviews', 'warn', this.errMsg);
-      return;
-    }
-    if (match.git.dirty > 0) return void (this.dirtyCheckoutTarget = { pr, site: match });
-    void this.performCheckout(pr, match);
   };
 
   openInBrowser = async (pr: PullRequest) => {

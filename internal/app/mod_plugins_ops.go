@@ -64,6 +64,7 @@ func (m *PluginsModule) Start(ctx context.Context) {
 		if deps.Log != nil {
 			deps.Log("plugins", "ok", fmt.Sprintf("auto-started plugin %s (pid %d)", st.ID, st.PID))
 		}
+		m.pushContextAsync(deps, sup, p)
 	}
 }
 
@@ -108,6 +109,9 @@ func (api *PluginsAPI) UninstallPack(id string) error {
 	}
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("uninstalled pack %s", cleanID))
+	}
+	if packRes, perr := plugins.LoadPacksDetailed(deps.Paths.BaseDir); perr == nil {
+		notifyPacksReloaded(deps, packRes)
 	}
 	return nil
 }
@@ -196,6 +200,11 @@ func (api *PluginsAPI) UpdateFromRegistry(entry plugins.RegistryEntry) (plugins.
 	}
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("updated %s %s to v%s (re-approval required)", res.Kind, res.ID, res.Version))
+	}
+	if res.Kind == plugins.RegistryKindPack {
+		if packRes, perr := plugins.LoadPacksDetailed(deps.Paths.BaseDir); perr == nil {
+			notifyPacksReloaded(deps, packRes)
+		}
 	}
 	return res, nil
 }

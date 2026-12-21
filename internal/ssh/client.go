@@ -190,16 +190,44 @@ func (m *Manager) connectEntry(hostID string, visited map[string]bool) (*clientE
 			return nil, err
 		}
 	}
+	var agentConn net.Conn
+	if h.ForwardAgent {
+		ac, aerr := m.dialAgent()
+		if aerr != nil {
+			_ = client.Close()
+			return nil, fmt.Errorf("SSH agent forwarding enabled, but local SSH agent is unavailable: %w", aerr)
+		}
+		ag := agent.NewClient(ac)
+		if ferr := agent.ForwardToAgent(client, ag); ferr != nil {
+			_ = ac.Close()
+			_ = client.Close()
+			return nil, fmt.Errorf("enable SSH agent forwarding: %w", ferr)
+		}
+		agentConn = ac
+	}
 	m.mu.Lock()
 	if winner := m.clients[hostID]; winner != nil {
 		m.mu.Unlock()
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
 		_ = client.Close()
 		return winner, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	entry := &clientEntry{client: client, cancel: cancel}
+	entry := &clientEntry{
+		client:       client,
+		cancel:       cancel,
+		forwardAgent: h.ForwardAgent,
+		agentConn:    agentConn,
+	}
 	m.clients[hostID] = entry
 	m.mu.Unlock()
+	m.notifyHostStateChanged(HostStateEvent{
+		HostID:       hostID,
+		State:        "connected",
+		ForwardAgent: h.ForwardAgent,
+	})
 	go m.runKeepalive(ctx, hostID, entry)
 	return entry, nil
 }
@@ -220,13 +248,13 @@ func (m *Manager) runKeepalive(ctx context.Context, hostID string, entry *client
 			select {
 			case err := <-done:
 				if err != nil {
-					m.evictClient(hostID, entry)
+					m.evictClientWithReason(hostID, entry, "keepalive failed")
 					return
 				}
 			case <-ctx.Done():
 				return
 			case <-time.After(keepaliveTimeout):
-				m.evictClient(hostID, entry)
+				m.evictClientWithReason(hostID, entry, "keepalive timeout")
 				return
 			}
 		}
@@ -234,6 +262,10 @@ func (m *Manager) runKeepalive(ctx context.Context, hostID string, entry *client
 }
 
 func (m *Manager) evictClient(hostID string, entry *clientEntry) {
+	m.evictClientWithReason(hostID, entry, "connection lost")
+}
+
+func (m *Manager) evictClientWithReason(hostID string, entry *clientEntry, reason string) {
 	m.mu.Lock()
 	if m.clients[hostID] != entry {
 		m.mu.Unlock()
@@ -251,10 +283,17 @@ func (m *Manager) evictClient(hostID string, entry *clientEntry) {
 	for _, at := range evictedTunnels {
 		_ = at.closeAll()
 	}
+	m.closePTYsForHost(hostID)
 	_ = entry.close()
 	if len(evictedTunnels) > 0 {
 		m.notifyTunnelsChanged()
 	}
+	m.notifyHostStateChanged(HostStateEvent{
+		HostID:       hostID,
+		State:        "evicted",
+		Reason:       reason,
+		ForwardAgent: entry.forwardAgent,
+	})
 }
 
 // Dial opens a TCP connection through an active (or newly established) SSH client.
@@ -288,15 +327,20 @@ func (m *Manager) Dial(ctx context.Context, hostID, network, addr string) (net.C
 
 // RunCommand executes a shell command or deploy snippet over SSH with secret redaction.
 func (m *Manager) RunCommand(hostID, command string) (CommandResult, error) {
-	client, err := m.Connect(hostID)
+	entry, err := m.connectEntry(hostID, make(map[string]bool))
 	if err != nil {
 		return CommandResult{}, err
 	}
-	session, err := client.NewSession()
+	session, err := entry.client.NewSession()
 	if err != nil {
 		return CommandResult{}, err
 	}
 	defer func() { _ = session.Close() }()
+	if entry.forwardAgent {
+		if ferr := agent.RequestAgentForwarding(session); ferr != nil {
+			return CommandResult{}, fmt.Errorf("request SSH agent forwarding: %w", ferr)
+		}
+	}
 
 	buf := winproc.NewCappedBuffer(maxCommandOutputBytes)
 	session.Stdout = buf

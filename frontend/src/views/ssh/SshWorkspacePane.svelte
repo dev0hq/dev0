@@ -79,6 +79,20 @@
 
   const activeTab = $derived(tabs.find((t) => t.tabId === activeTabId) ?? null);
   const extraSnippetsCount = $derived(Math.max(0, snippets.length - 6));
+  let quickbarOpen = $state(false);
+  const showQuickbar = $derived(activeTab?.mode === 'cmd' || (!activeTab && quickbarOpen) || quickbarOpen);
+
+  function hostForTab(hostId: string): SSHHost | null {
+    return hosts.find((h) => h.id === hostId) ?? null;
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (!isActive) return;
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      quickbarOpen = !quickbarOpen;
+    }
+  }
 
   function ptySessionId(tab: SessionTab): string {
     return tab.ptySeq > 1 ? `${tab.tabId}-${tab.ptySeq}` : tab.tabId;
@@ -107,6 +121,8 @@
   }
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <section class="wb-pane flex-1" aria-label="SSH sessions workspace">
   <div class="wt-tabbar">
     <div class="wt-tabs" role="tablist" aria-label="Open SSH session tabs">
@@ -132,6 +148,9 @@
           >
             <UiStatusDot tone={connTone(tab.status)} title={tab.status} />
             <span class="wt-tab-label">{tab.label}</span>
+            {#if hostForTab(tab.hostId)?.forwardAgent}
+              <span class="badge warn tab-fwd" title="SSH agent forwarding active">Agent</span>
+            {/if}
           </button>
           <button class="wt-tab-x" type="button" aria-label="Close {tab.label}" onclick={() => onCloseTab(tab.tabId)}>
             <Icon name="close" size={12} />
@@ -154,6 +173,18 @@
           onclick={() => onPopOutHost(tabHost)}
         />
       {/if}
+    {/if}
+    {#if activeTab && activeTab.mode === 'pty'}
+      <button
+        class="wt-mode-btn"
+        class:active={quickbarOpen}
+        type="button"
+        aria-pressed={quickbarOpen}
+        title="Toggle quick-command bar (Ctrl+Shift+S)"
+        onclick={() => (quickbarOpen = !quickbarOpen)}
+      >
+        Quick bar
+      </button>
     {/if}
     {#if activeTab}
       <button
@@ -225,55 +256,52 @@
     {/if}
   </div>
 
-  <div class="wt-quickbar">
-    <div class="wt-chips">
-      {#each snippets.slice(0, 6) as s (s.id)}
-        <button
-          class="wt-chip"
-          type="button"
+  {#if showQuickbar}
+    <div class="wt-quickbar">
+      <div class="wt-chips">
+        {#each snippets.slice(0, 6) as s (s.id)}
+          <button
+            class="wt-chip"
+            type="button"
+            disabled={!activeHost}
+            title={s.command}
+            onclick={() => onSendCommand(s.command, s)}
+          >
+            {s.name}
+          </button>
+        {/each}
+        {#if extraSnippetsCount > 0}
+          <button class="wt-chip" type="button" title="View all snippets" onclick={onManageSnippets}>
+            +{extraSnippetsCount} more
+          </button>
+        {/if}
+        <button class="wt-chip" type="button" aria-label="Manage snippets" onclick={onManageSnippets}>
+          <Icon name="plus" size={12} />
+        </button>
+      </div>
+      <div class="wt-send">
+        <input
+          class="ui-input mono flex-1 wt-send-in"
+          type="text"
+          aria-label={activeTab?.mode === 'pty' ? 'Send line to active SSH shell' : 'Send command to SSH host'}
+          placeholder={!activeHost
+            ? 'Select a host first'
+            : activeTab?.mode === 'pty'
+              ? 'Send line to shell…'
+              : `Send command to ${activeHost.label}…`}
+          value={quickCmd}
           disabled={!activeHost}
-          title={s.command}
-          onclick={() => onSendCommand(s.command, s)}
-        >
-          {s.name}
-        </button>
-      {/each}
-      {#if extraSnippetsCount > 0}
-        <button class="wt-chip" type="button" title="View all snippets" onclick={onManageSnippets}>
-          +{extraSnippetsCount} more
-        </button>
-      {/if}
-      <button class="wt-chip" type="button" aria-label="Manage snippets" onclick={onManageSnippets}>
-        <Icon name="plus" size={12} />
-      </button>
+          oninput={(e) => onQuickCmdChange((e.currentTarget as HTMLInputElement).value)}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') onSendCommand(quickCmd);
+          }}
+        />
+        <UiButton size="sm" disabled={!activeHost || !quickCmd.trim()} onclick={() => onSendCommand(quickCmd)}>
+          Send
+        </UiButton>
+      </div>
     </div>
-    <div class="wt-send">
-      <input
-        class="ui-input mono flex-1 wt-send-in"
-        type="text"
-        aria-label={activeTab?.mode === 'pty' ? 'Send line to active SSH shell' : 'Send command to SSH host'}
-        placeholder={!activeHost
-          ? 'Select a host first'
-          : activeTab?.mode === 'pty'
-            ? 'Send line to shell…'
-            : `Send command to ${activeHost.label}…`}
-        value={quickCmd}
-        disabled={!activeHost}
-        oninput={(e) => onQuickCmdChange((e.currentTarget as HTMLInputElement).value)}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') onSendCommand(quickCmd);
-        }}
-      />
-      <UiButton
-        size="sm"
-        variant="primary"
-        disabled={!activeHost || !quickCmd.trim()}
-        onclick={() => onSendCommand(quickCmd)}
-      >
-        Send
-      </UiButton>
-    </div>
-  </div>
+  {/if}
 </section>
 
 <style>
@@ -282,7 +310,7 @@
     flex: none;
     display: flex;
     align-items: center;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     padding-right: 6px;
     gap: 4px;
@@ -327,6 +355,10 @@
     white-space: nowrap;
     max-width: 120px;
   }
+  .tab-fwd {
+    font-size: 0.7143rem;
+    padding: 0 5px;
+  }
   .wt-tab-x {
     display: grid;
     place-items: center;
@@ -351,14 +383,15 @@
     white-space: nowrap;
     flex: none;
   }
-  .wt-mode-btn:hover {
+  .wt-mode-btn:hover,
+  .wt-mode-btn.active {
     background: var(--surface-2);
     color: var(--text);
   }
   .wt-mode-btn.reconnect {
     color: var(--accent);
     border-color: var(--accent-border);
-    background: var(--accent-bg);
+    background: var(--surface-2);
   }
   .wt-stage {
     flex: 1;
@@ -399,7 +432,7 @@
     flex-direction: column;
     gap: 6px;
     padding: 8px 10px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-top: 1px solid var(--border);
   }
   .wt-chips {

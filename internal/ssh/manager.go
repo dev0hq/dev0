@@ -3,6 +3,7 @@ package ssh
 import (
 	"context"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -55,12 +56,22 @@ type CommandResult struct {
 	DurationMs int64  `json:"durationMs"`
 }
 
+// HostStateEvent reports SSH connection lifecycle changes (connected, disconnected, evicted).
+type HostStateEvent struct {
+	HostID       string `json:"hostId"`
+	State        string `json:"state"` // connected | disconnected | evicted
+	Reason       string `json:"reason,omitempty"`
+	ForwardAgent bool   `json:"forwardAgent,omitempty"`
+}
+
 type clientEntry struct {
-	client *xssh.Client
-	cancel context.CancelFunc
-	sftpMu sync.Mutex
-	sftp   *sftp.Client
-	closed bool
+	client       *xssh.Client
+	cancel       context.CancelFunc
+	forwardAgent bool
+	agentConn    net.Conn
+	sftpMu       sync.Mutex
+	sftp         *sftp.Client
+	closed       bool
 }
 
 func (e *clientEntry) closeSFTP() {
@@ -94,6 +105,9 @@ func (e *clientEntry) close() error {
 	if e.cancel != nil {
 		e.cancel()
 	}
+	if e.agentConn != nil {
+		_ = e.agentConn.Close()
+	}
 	var err error
 	if e.client != nil {
 		err = e.client.Close()
@@ -126,15 +140,44 @@ type HostLookup func(id string) (store.SSHHost, string, error)
 
 // Manager owns active SSH clients, strict known_hosts TOFU verification, SFTP, PTYs, and port-forward tunnels.
 type Manager struct {
-	mu                sync.RWMutex
-	knownHostsPath    string
-	lookup            HostLookup
-	clients           map[string]*clientEntry
-	tunnels           map[string]*activeTunnel
-	pendingChallenges map[string]pendingChallenge
-	ptyMu             sync.Mutex
-	ptySessions       map[string]*ptySession
-	onTunnelsChanged  func()
+	mu                 sync.RWMutex
+	knownHostsPath     string
+	lookup             HostLookup
+	clients            map[string]*clientEntry
+	tunnels            map[string]*activeTunnel
+	pendingChallenges  map[string]pendingChallenge
+	ptyMu              sync.Mutex
+	ptySessions        map[string]*ptySession
+	onTunnelsChanged   func()
+	onHostStateChanged func(HostStateEvent)
+	agentDialer        func() (net.Conn, error)
+}
+
+// SetOnHostStateChanged registers a callback invoked on SSH host connect, disconnect,
+// and keepalive eviction. Called outside m.mu.
+func (m *Manager) SetOnHostStateChanged(fn func(HostStateEvent)) {
+	m.mu.Lock()
+	m.onHostStateChanged = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyHostStateChanged(ev HostStateEvent) {
+	m.mu.RLock()
+	fn := m.onHostStateChanged
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(ev)
+	}
+}
+
+func (m *Manager) dialAgent() (net.Conn, error) {
+	m.mu.RLock()
+	dialer := m.agentDialer
+	m.mu.RUnlock()
+	if dialer != nil {
+		return dialer()
+	}
+	return dialSSHAgent()
 }
 
 // SetOnTunnelsChanged registers a callback invoked whenever active tunnels change
@@ -188,7 +231,14 @@ func (m *Manager) Disconnect(hostID string) error {
 	}
 	m.closePTYsForHost(hostID)
 	if entry != nil {
-		return entry.close()
+		err := entry.close()
+		m.notifyHostStateChanged(HostStateEvent{
+			HostID:       hostID,
+			State:        "disconnected",
+			Reason:       "disconnected",
+			ForwardAgent: entry.forwardAgent,
+		})
+		return err
 	}
 	return nil
 }

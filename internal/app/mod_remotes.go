@@ -217,10 +217,10 @@ func (m *RemotesModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "remote",
-			Summary: "Manage remote SSH devboxes: remote <list|trust|revoke|status|service|tunnels> [...]",
+			Summary: "Manage remote SSH devboxes: remote <list|trust|revoke|status|service|tunnels|sync> [...]",
 			Run: func(args []string) (any, error) {
 				if len(args) == 0 {
-					return nil, errors.New("usage: dev0 --cli remote <list|trust|revoke|status|service|tunnels> [...]")
+					return nil, errors.New("usage: dev0 --cli remote <list|trust|revoke|status|service|tunnels|sync> [...]")
 				}
 				sub := strings.ToLower(strings.TrimSpace(args[0]))
 				switch sub {
@@ -273,8 +273,14 @@ func (m *RemotesModule) CLICommands() []CLICommand {
 						confirmProd := hasConfirmProdFlag(args[2:])
 						return m.api.ValidateRemoteTunnels(args[1], confirmProd)
 					}
+				case "sync":
+					dir := ""
+					if len(args) >= 2 {
+						dir = args[1]
+					}
+					return m.api.SyncWorkspaceRemotes(dir)
 				default:
-					return nil, fmt.Errorf("unknown remote subcommand %q (use list, trust, revoke, status, service, or tunnels)", args[0])
+					return nil, fmt.Errorf("unknown remote subcommand %q (use list, trust, revoke, status, service, tunnels, or sync)", args[0])
 				}
 			},
 		},
@@ -574,12 +580,7 @@ func (api *RemotesAPI) CheckRemoteStatus(id string) (RemoteStatusReport, error) 
 	report.ExitCode = res.ExitCode
 	report.DurationMs = res.DurationMs
 	report.Output = store.Redact(res.Output)
-	switch box.Supervisor {
-	case remote.SupervisorSystemd:
-		report.Services = remote.ParseSystemdUnits(res.Output)
-	case remote.SupervisorSupervisord:
-		report.Services = remote.ParseSupervisorStatus(res.Output)
-	}
+	report.Services = remote.ParseServicesForSupervisor(box.Supervisor, res.Output)
 	return report, nil
 }
 

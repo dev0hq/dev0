@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton, UiStatusDot } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
   import type { PluginInfo } from './api';
 
   let {
@@ -28,6 +28,8 @@
     onUninstall?: () => void;
   } = $props();
 
+  let expanded = $state(false);
+
   function shortHash(sha?: string): string {
     if (!sha) return '—';
     return sha.length > 16 ? `${sha.slice(0, 12)}…${sha.slice(-4)}` : sha;
@@ -51,139 +53,247 @@
     p.approved && Boolean(p.approvedSha256) && p.approvedSha256?.toLowerCase() !== p.manifest.sha256.toLowerCase(),
   );
 
+  const needsApproval = $derived(!p.approved || hasCapDrift || hasShaDrift);
   const canStart = $derived(p.approved && p.digestOk && !hasCapDrift && !hasShaDrift && !p.running);
   const hasPanelCap = $derived((p.manifest.capabilities ?? []).includes('ui:panel'));
   const hasDbDriverCap = $derived((p.manifest.capabilities ?? []).includes('db:driver'));
+
+  const overflowItems = $derived.by<UiMenuItem[]>(() => {
+    const items: UiMenuItem[] = [
+      {
+        id: 'details',
+        label: expanded ? 'Hide details' : 'Inspect details',
+        icon: 'info',
+        onSelect: () => (expanded = !expanded),
+      },
+    ];
+    if (p.running && hasPanelCap) {
+      items.push({
+        id: 'panel',
+        label: panelLoading ? 'Loading panel…' : 'Open panel',
+        icon: 'layers',
+        disabled: panelLoading,
+        onSelect: onOpenPanel,
+      });
+    }
+    if (p.running && hasDbDriverCap && onOpenDbQuery) {
+      items.push({
+        id: 'db-query',
+        label: 'Query database…',
+        icon: 'database',
+        onSelect: onOpenDbQuery,
+      });
+    }
+    if (p.approved) {
+      items.push({ id: 'sep-1', kind: 'separator' });
+      items.push({
+        id: 'revoke',
+        label: 'Revoke approval…',
+        icon: 'shield',
+        disabled: busy,
+        onSelect: onRevoke,
+      });
+    }
+    if (onUninstall) {
+      items.push({ id: 'sep-2', kind: 'separator' });
+      items.push({
+        id: 'uninstall',
+        label: 'Uninstall…',
+        icon: 'trash',
+        danger: true,
+        disabled: busy,
+        onSelect: onUninstall,
+      });
+    }
+    return items;
+  });
 </script>
 
-<article class="pl-card">
-  <div class="pl-card-head">
-    <div class="row-gap min-w-0">
-      <UiStatusDot tone={stateTone(p)} />
-      <strong class="pl-name">{p.manifest.name}</strong>
-      <span class="mono muted pl-id">{p.manifest.id} · v{p.manifest.version}</span>
-      <span class="pl-badge {p.digestOk ? 'ok' : 'err'}">
-        {p.digestOk ? 'SHA-256 OK' : 'SHA-256 FAIL'}
-      </span>
-      {#if p.approved}
-        <span class="pl-badge {hasCapDrift || hasShaDrift ? 'err' : 'ok'}">
-          {hasCapDrift ? 'Caps changed' : hasShaDrift ? 'Digest changed' : 'Approved'}
-        </span>
+<article class="pl-row" class:expanded>
+  <div class="pl-row-head">
+    <button class="pl-row-main" type="button" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+      {#if p.running || stateTone(p) !== 'off'}
+        <UiStatusDot tone={stateTone(p)} />
+      {/if}
+      <span class="pl-name truncate">{p.manifest.name}</span>
+      <span class="mono muted pl-ver">v{p.manifest.version}</span>
+      {#if !p.digestOk}
+        <span class="badge err">Digest mismatch</span>
+      {:else if hasCapDrift}
+        <span class="badge err">Permissions changed</span>
+      {:else if hasShaDrift}
+        <span class="badge err">Binary updated</span>
+      {:else if !p.approved}
+        <span class="badge warn">Approval required</span>
+      {:else if p.running}
+        <span class="mono muted pl-status">Running · PID {p.pid}</span>
       {:else}
-        <span class="pl-badge warn">Unapproved</span>
+        <span class="muted pl-status">Stopped</span>
       {/if}
-      {#if p.running}
-        <span class="pl-badge ok mono">PID {p.pid}</span>
+    </button>
+
+    <div class="row-gap-sm pl-row-acts">
+      {#if p.running && hasPanelCap}
+        <UiButton size="sm" variant="ghost" icon="layers" loading={panelLoading} onclick={onOpenPanel}>Panel</UiButton>
       {/if}
-    </div>
-    <div class="row-gap-sm">
-      {#if !p.approved || hasCapDrift || hasShaDrift}
+      {#if needsApproval}
         <UiButton size="sm" variant="primary" icon="shield" disabled={busy || !p.digestOk} onclick={onApprove}>
           Approve…
         </UiButton>
-      {/if}
-      {#if p.approved}
-        <UiButton size="sm" variant="default" disabled={busy} onclick={onRevoke}>Revoke</UiButton>
-      {/if}
-      {#if p.running && hasPanelCap}
-        <UiButton size="sm" icon="layers" loading={panelLoading} onclick={onOpenPanel}>Panel</UiButton>
-      {/if}
-      {#if p.running && hasDbDriverCap && onOpenDbQuery}
-        <UiButton size="sm" icon="database" onclick={onOpenDbQuery}>Query DB</UiButton>
-      {/if}
-      {#if p.running}
-        <UiButton size="sm" icon="stop" disabled={busy} onclick={onStop}>Stop</UiButton>
+      {:else if p.running}
+        <UiButton size="sm" variant="ghost" icon="stop" disabled={busy} onclick={onStop}>Stop</UiButton>
       {:else}
-        <UiButton size="sm" icon="play" disabled={busy || !canStart} onclick={onStart}>Start</UiButton>
+        <UiButton size="sm" variant="ghost" icon="play" disabled={busy || !canStart} onclick={onStart}>Start</UiButton>
       {/if}
-      {#if onUninstall}
-        <UiButton
-          size="sm"
-          variant="ghost"
-          icon="trash"
-          ariaLabel="Uninstall {p.manifest.name}"
-          title="Uninstall plugin"
-          disabled={busy}
-          onclick={onUninstall}
-        />
-      {/if}
+      <UiDropdownMenu
+        align="end"
+        triggerClass="btn-icon sm"
+        triggerIcon="more-horizontal"
+        triggerIconSize={14}
+        ariaLabel="More actions for {p.manifest.name}"
+        items={overflowItems}
+      />
     </div>
   </div>
 
-  {#if p.approved && onToggleAutoStart}
-    <label class="pl-autostart">
-      <input
-        type="checkbox"
-        checked={Boolean(p.autoStart)}
-        disabled={busy || !p.digestOk || hasCapDrift || hasShaDrift}
-        onchange={(e) => onToggleAutoStart((e.currentTarget as HTMLInputElement).checked)}
-      />
-      <span>Auto-start on launch (SHA-256 verified before every start)</span>
-    </label>
-  {/if}
+  {#if expanded}
+    <div class="pl-drawer">
+      {#if p.manifest.description}
+        <p class="pl-desc">{p.manifest.description}</p>
+      {/if}
 
-  {#if p.manifest.description}
-    <p class="pl-desc">{p.manifest.description}</p>
-  {/if}
+      <div class="pl-kv">
+        <div class="kv-row">
+          <span class="kv-label">ID</span>
+          <span class="mono">{p.manifest.id}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">SHA-256</span>
+          <span class="mono" title={p.manifest.sha256}>{shortHash(p.manifest.sha256)}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Entry</span>
+          <span class="mono truncate" title={p.manifest.entry}>{p.manifest.entry}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Location</span>
+          <span class="mono truncate" title={p.dir}>{p.dir}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Permissions</span>
+          <div class="pl-caps">
+            {#if (p.manifest.capabilities?.length ?? 0) === 0}
+              <span class="muted">None</span>
+            {:else}
+              {#each p.manifest.capabilities as cap (cap)}
+                <span class="badge mono">{cap}</span>
+              {/each}
+            {/if}
+          </div>
+        </div>
+      </div>
 
-  <div class="pl-meta">
-    <span class="mono muted" title={p.manifest.sha256}>sha256: {shortHash(p.manifest.sha256)}</span>
-    <span class="mono muted truncate" title={p.manifest.entry}>entry: {p.manifest.entry}</span>
-    <span class="mono muted truncate" title={p.dir}>dir: {p.dir}</span>
-  </div>
+      {#if p.approved && onToggleAutoStart}
+        <label class="pl-autostart">
+          <input
+            type="checkbox"
+            checked={Boolean(p.autoStart)}
+            disabled={busy || !p.digestOk || hasCapDrift || hasShaDrift}
+            onchange={(e) => onToggleAutoStart((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>Start automatically when dev0 launches (hash verified on every start)</span>
+        </label>
+      {/if}
 
-  <div class="pl-caps">
-    <span class="pl-caps-label">Capabilities:</span>
-    {#if (p.manifest.capabilities?.length ?? 0) === 0}
-      <span class="pl-badge">none</span>
-    {:else}
-      {#each p.manifest.capabilities as cap (cap)}
-        <span class="pl-badge mono">{cap}</span>
-      {/each}
-    {/if}
-  </div>
-
-  {#if p.verifyError || p.lastError}
-    <div class="pl-err mono">{p.verifyError || p.lastError}</div>
-  {/if}
-  {#if p.lastStderr}
-    <details class="pl-stderr">
-      <summary>Last stderr</summary>
-      <pre class="mono">{p.lastStderr}</pre>
-    </details>
+      {#if p.verifyError || p.lastError}
+        <div class="pl-err mono">{p.verifyError || p.lastError}</div>
+      {/if}
+      {#if p.lastStderr}
+        <details class="pl-stderr">
+          <summary>Recent error output</summary>
+          <pre class="mono">{p.lastStderr}</pre>
+        </details>
+      {/if}
+    </div>
   {/if}
 </article>
 
 <style>
-  .pl-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    padding: var(--panel-pad);
+  .pl-row {
+    border-bottom: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 8px;
   }
-  .pl-card-head {
+  .pl-row:last-child {
+    border-bottom: none;
+  }
+  .pl-row-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
+    gap: 10px;
+    padding: 7px 6px;
+    min-height: 36px;
+  }
+  .pl-row-head:hover {
+    background: var(--surface-2);
+  }
+  .pl-row-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
     gap: 8px;
+    text-align: left;
+    color: var(--text);
   }
   .pl-name {
-    font-size: 1rem;
+    font-size: 0.9286rem;
     font-weight: 600;
   }
-  .pl-id,
-  .pl-meta,
-  .pl-caps-label {
+  .pl-ver,
+  .pl-status {
     font-size: 0.7857rem;
+    flex: none;
+  }
+  .pl-row-acts {
+    flex: none;
+  }
+  .pl-drawer {
+    padding: 8px 12px 12px 24px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-deep);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .pl-desc {
     margin: 0;
     font-size: 0.8571rem;
     color: var(--text-2);
+  }
+  .pl-kv {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.7857rem;
+  }
+  .kv-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+  .kv-label {
+    width: 84px;
+    flex: none;
+    color: var(--muted);
+  }
+  .pl-caps {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
   }
   .pl-autostart {
     display: inline-flex;
@@ -196,43 +306,6 @@
   }
   .pl-autostart input[type='checkbox'] {
     accent-color: var(--accent);
-  }
-  .pl-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-  }
-  .pl-caps {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .pl-caps-label {
-    color: var(--muted);
-  }
-  .pl-badge {
-    font-size: 0.7857rem;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-2);
-  }
-  .pl-badge.ok {
-    border-color: color-mix(in srgb, var(--teal) 40%, var(--border));
-    background: var(--teal-bg);
-    color: var(--teal);
-  }
-  .pl-badge.warn {
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-  }
-  .pl-badge.err {
-    border-color: var(--red-border);
-    background: var(--red-bg);
-    color: var(--red);
   }
   .pl-err {
     font-size: 0.7857rem;
@@ -251,7 +324,7 @@
     margin: 6px 0 0;
     padding: 8px;
     border-radius: var(--radius-sm);
-    background: var(--bg-deep);
+    background: var(--bg);
     border: 1px solid var(--border);
     max-height: 140px;
     overflow: auto;

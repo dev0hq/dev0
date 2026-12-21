@@ -1,9 +1,18 @@
+import { Call } from '@wailsio/runtime';
 import * as wailsPlugins from '../../../bindings/github.com/dev0hq/dev0/internal/app/pluginsapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wplugins from '../../../bindings/github.com/dev0hq/dev0/internal/plugins/models';
 import { invoke } from '../../lib/invoke';
 
 export type PluginPack = wplugins.Pack;
+export interface PackLoadError {
+  file: string;
+  error: string;
+}
+export interface PacksLoadResult {
+  packs: PluginPack[];
+  errors?: PackLoadError[];
+}
 export type PluginInfo = wapp.PluginInfo;
 export type PluginApproval = wapp.PluginApproval;
 export type PluginStatus = wplugins.PluginStatus;
@@ -91,6 +100,20 @@ export const pluginsApi = {
       'ListPacks',
       () => wailsPlugins.ListPacks(),
       () => [],
+    ),
+  listPacksDetailed: () =>
+    invoke<PacksLoadResult>(
+      'PluginsAPI',
+      'ListPacksDetailed',
+      () => Call.ByName('github.com/dev0hq/dev0/internal/app.PluginsAPI.ListPacksDetailed'),
+      () => ({ packs: [], errors: [] }),
+    ),
+  reloadPacks: () =>
+    invoke<PacksLoadResult>(
+      'PluginsAPI',
+      'ReloadPacks',
+      () => Call.ByName('github.com/dev0hq/dev0/internal/app.PluginsAPI.ReloadPacks'),
+      () => ({ packs: [], errors: [] }),
     ),
   listPlugins: () =>
     invoke<PluginInfo[]>(

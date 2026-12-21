@@ -23,6 +23,8 @@
   const SUPERVISOR_ITEMS: UiSelectItem[] = [
     { value: 'systemd', label: 'systemd (--user)' },
     { value: 'supervisord', label: 'supervisord' },
+    { value: 'docker-compose', label: 'Docker Compose' },
+    { value: 'pm2', label: 'PM2' },
   ];
 
   let id = $state('');
