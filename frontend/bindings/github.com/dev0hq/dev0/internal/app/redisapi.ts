@@ -40,6 +40,29 @@ export function RedisGetKey(connID: string, key: string): $CancellablePromise<re
     });
 }
 
+/**
+ * RedisHashDel removes one or more fields from a Redis hash (honoring ReadOnly and production confirmation).
+ */
+export function RedisHashDel(connID: string, key: string, fields: string[], confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(3554927263, connID, key, fields, confirmProd);
+}
+
+/**
+ * RedisHashScan returns one paginated HSCAN batch plus HLEN for a Redis hash key.
+ */
+export function RedisHashScan(connID: string, key: string, cursor: number, match: string, count: number): $CancellablePromise<redisx$0.HashScanResult> {
+    return $Call.ByID(3958090003, connID, key, cursor, match, count).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * RedisHashSet sets or updates a field in a Redis hash (honoring ReadOnly and production confirmation).
+ */
+export function RedisHashSet(connID: string, key: string, field: string, value: string, confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(1713892398, connID, key, field, value, confirmProd);
+}
+
 export function RedisInfo(connID: string, section: string): $CancellablePromise<string> {
     return $Call.ByID(820606490, connID, section);
 }
@@ -49,8 +72,38 @@ export function RedisInfo(connID: string, section: string): $CancellablePromise<
  */
 export function RedisKeyspaceDBs(connID: string): $CancellablePromise<redisx$0.KeyspaceDB[]> {
     return $Call.ByID(3678501508, connID).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
+}
+
+/**
+ * RedisListPush prepends (LPUSH) or appends (RPUSH) values to a Redis list.
+ */
+export function RedisListPush(connID: string, key: string, values: string[], left: boolean, confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(1239763286, connID, key, values, left, confirmProd);
+}
+
+/**
+ * RedisListRange returns one paginated LRANGE slice plus LLEN for a Redis list key.
+ */
+export function RedisListRange(connID: string, key: string, start: number, stop: number): $CancellablePromise<redisx$0.ListRangeResult> {
+    return $Call.ByID(856812811, connID, key, start, stop).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * RedisListRem removes matching elements from a Redis list via LREM.
+ */
+export function RedisListRem(connID: string, key: string, count: number, value: string, confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(1347128090, connID, key, count, value, confirmProd);
+}
+
+/**
+ * RedisListSet updates the list element at index via LSET.
+ */
+export function RedisListSet(connID: string, key: string, index: number, value: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2754470470, connID, key, index, value, confirmProd);
 }
 
 /**
@@ -58,7 +111,7 @@ export function RedisKeyspaceDBs(connID: string): $CancellablePromise<redisx$0.K
  */
 export function RedisMemoryStats(connID: string, maxKeys: number): $CancellablePromise<redisx$0.MemoryStats> {
     return $Call.ByID(1888680292, connID, maxKeys).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -76,7 +129,7 @@ export function RedisRenameKey(connID: string, oldKey: string, newKey: string, c
 
 export function RedisScan(connID: string, pattern: string, cursor: number, count: number): $CancellablePromise<redisx$0.ScanResult> {
     return $Call.ByID(1424336775, connID, pattern, cursor, count).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -85,7 +138,7 @@ export function RedisScan(connID: string, pattern: string, cursor: number, count
  */
 export function RedisScanCursor(connID: string, pattern: string, cursorToken: string, count: number): $CancellablePromise<redisx$0.ScanResult> {
     return $Call.ByID(2303787509, connID, pattern, cursorToken, count).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -96,6 +149,13 @@ export function RedisSelectDB(connID: string, dbIndex: number): $CancellableProm
     return $Call.ByID(572890024, connID, dbIndex);
 }
 
+/**
+ * RedisSetAdd adds one or more members to a Redis set via SADD.
+ */
+export function RedisSetAdd(connID: string, key: string, members: string[], confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(311598249, connID, key, members, confirmProd);
+}
+
 export function RedisSetBit(connID: string, key: string, offset: number, value: number, confirmProd: boolean): $CancellablePromise<number> {
     return $Call.ByID(3400351997, connID, key, offset, value, confirmProd);
 }
@@ -104,13 +164,29 @@ export function RedisSetKey(connID: string, key: string, value: string, ttlSecon
     return $Call.ByID(2476109209, connID, key, value, ttlSeconds, confirmProd);
 }
 
+/**
+ * RedisSetRem removes one or more members from a Redis set via SREM.
+ */
+export function RedisSetRem(connID: string, key: string, members: string[], confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(64430102, connID, key, members, confirmProd);
+}
+
+/**
+ * RedisSetScan returns one paginated SSCAN batch plus SCARD for a Redis set key.
+ */
+export function RedisSetScan(connID: string, key: string, cursor: number, match: string, count: number): $CancellablePromise<redisx$0.SetScanResult> {
+    return $Call.ByID(3110005751, connID, key, cursor, match, count).then(($result: any) => {
+        return $$createType7($result);
+    });
+}
+
 export function RedisSetTTL(connID: string, key: string, ttlSeconds: number, confirmProd: boolean): $CancellablePromise<void> {
     return $Call.ByID(1896051706, connID, key, ttlSeconds, confirmProd);
 }
 
 export function RedisSlowLog(connID: string, limit: number): $CancellablePromise<redisx$0.SlowLogEntry[]> {
     return $Call.ByID(1730135123, connID, limit).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType9($result);
     });
 }
 
@@ -119,7 +195,7 @@ export function RedisSlowLog(connID: string, limit: number): $CancellablePromise
  */
 export function RedisSlowlog(connID: string, count: number): $CancellablePromise<redisx$0.SlowlogEntry[]> {
     return $Call.ByID(3424961779, connID, count).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType11($result);
     });
 }
 
@@ -133,7 +209,7 @@ export function RedisStreamDel(connID: string, key: string, ids: string[], confi
 
 export function RedisStreamRange(connID: string, key: string, start: string, end: string, count: number): $CancellablePromise<redisx$0.StreamRangeResult> {
     return $Call.ByID(1198538055, connID, key, start, end, count).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType12($result);
     });
 }
 
@@ -142,19 +218,46 @@ export function RedisStreamRange(connID: string, key: string, start: string, end
  */
 export function RedisTestConnection(id: string): $CancellablePromise<redisx$0.TestResult> {
     return $Call.ByID(2230282630, id).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType13($result);
     });
+}
+
+/**
+ * RedisZSetAdd adds or updates one member's score in a Redis sorted set via ZADD.
+ */
+export function RedisZSetAdd(connID: string, key: string, score: number, member: string, confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(1984188155, connID, key, score, member, confirmProd);
+}
+
+/**
+ * RedisZSetRange returns one paginated ZRANGE WITHSCORES slice plus ZCARD for a Redis sorted set key.
+ */
+export function RedisZSetRange(connID: string, key: string, start: number, stop: number): $CancellablePromise<redisx$0.ZSetRangeResult> {
+    return $Call.ByID(2085568669, connID, key, start, stop).then(($result: any) => {
+        return $$createType14($result);
+    });
+}
+
+/**
+ * RedisZSetRem removes one or more members from a Redis sorted set via ZREM.
+ */
+export function RedisZSetRem(connID: string, key: string, members: string[], confirmProd: boolean): $CancellablePromise<number> {
+    return $Call.ByID(2848074292, connID, key, members, confirmProd);
 }
 
 // Private type creation functions
 const $$createType0 = redisx$0.KeyDetail.createFrom;
-const $$createType1 = redisx$0.KeyspaceDB.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = redisx$0.MemoryStats.createFrom;
-const $$createType4 = redisx$0.ScanResult.createFrom;
-const $$createType5 = redisx$0.SlowLogEntry.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = redisx$0.SlowlogEntry.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = redisx$0.StreamRangeResult.createFrom;
-const $$createType10 = redisx$0.TestResult.createFrom;
+const $$createType1 = redisx$0.HashScanResult.createFrom;
+const $$createType2 = redisx$0.KeyspaceDB.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = redisx$0.ListRangeResult.createFrom;
+const $$createType5 = redisx$0.MemoryStats.createFrom;
+const $$createType6 = redisx$0.ScanResult.createFrom;
+const $$createType7 = redisx$0.SetScanResult.createFrom;
+const $$createType8 = redisx$0.SlowLogEntry.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = redisx$0.SlowlogEntry.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = redisx$0.StreamRangeResult.createFrom;
+const $$createType13 = redisx$0.TestResult.createFrom;
+const $$createType14 = redisx$0.ZSetRangeResult.createFrom;

@@ -267,8 +267,14 @@
     cursor: pointer;
     line-height: 1;
   }
-  .sql-tab-close:hover {
+  .sql-tab-close:hover,
+  .sql-tab-close:focus-visible {
     color: var(--text);
+  }
+  .sql-tab-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-radius: var(--radius-xs);
   }
   .sql-head-actions {
     flex: none;

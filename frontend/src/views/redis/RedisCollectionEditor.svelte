@@ -59,7 +59,7 @@
   const pageSummary = $derived.by(() => {
     if (keyType === 'hash' || keyType === 'set') {
       const shown = keyType === 'hash' ? hashFields.length : setMembers.length;
-      return `${shown} on page · ${totalLength} total · cursor ${nextCursor}`;
+      return `${shown} on page, ${totalLength} total (cursor ${nextCursor})`;
     }
     const shown = keyType === 'list' ? listItems.length : zsetMembers.length;
     if (totalLength === 0) return '0 items';

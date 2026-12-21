@@ -48,6 +48,7 @@ export {
     MCPHubStatus,
     MCPPendingWrite,
     ModuleManifest,
+    NativeProxyStatus,
     PluginApproval,
     PluginInfo,
     PullRequestBatch,
@@ -60,8 +61,11 @@ export {
     RemoteWithTrust,
     SavedQuery,
     SavedTunnel,
+    SessionVarView,
     ShareTunnelRequest,
     UpdateStatus,
     WebhookSnapshot,
-    WorkspaceActionResult
+    WorkspaceActionResult,
+    WorkspaceVaultResult,
+    WorkspaceVaultStatus
 } from "./models.js";

@@ -194,6 +194,7 @@ export class ServiceStatus {
     "enabled": boolean;
     "healthProbe"?: string;
     "healthy"?: boolean | null;
+    "probeLatencyMs"?: number;
     "dependsOn"?: string[];
     "restartPolicy"?: string;
     "autoStart"?: boolean | null;
@@ -254,21 +255,21 @@ export class ServiceStatus {
      */
     static createFrom($$source: any = {}): ServiceStatus {
         const $$createField6_0 = $$createType0;
-        const $$createField16_0 = $$createType1;
-        const $$createField23_0 = $$createType2;
-        const $$createField24_0 = $$createType4;
+        const $$createField17_0 = $$createType1;
+        const $$createField24_0 = $$createType2;
+        const $$createField25_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField6_0($$parsedSource["ports"]);
         }
         if ("dependsOn" in $$parsedSource) {
-            $$parsedSource["dependsOn"] = $$createField16_0($$parsedSource["dependsOn"]);
+            $$parsedSource["dependsOn"] = $$createField17_0($$parsedSource["dependsOn"]);
         }
         if ("memoryHistory" in $$parsedSource) {
-            $$parsedSource["memoryHistory"] = $$createField23_0($$parsedSource["memoryHistory"]);
+            $$parsedSource["memoryHistory"] = $$createField24_0($$parsedSource["memoryHistory"]);
         }
         if ("candidates" in $$parsedSource) {
-            $$parsedSource["candidates"] = $$createField24_0($$parsedSource["candidates"]);
+            $$parsedSource["candidates"] = $$createField25_0($$parsedSource["candidates"]);
         }
         return new ServiceStatus($$parsedSource as Partial<ServiceStatus>);
     }

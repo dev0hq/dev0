@@ -1,4 +1,3 @@
-import { Call as $Call } from '@wailsio/runtime';
 import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
 import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
@@ -132,7 +131,7 @@ export const databaseApi = {
     invoke<QueryResult>('DBAPI', 'PreviewDBTable', () => wailsDB.PreviewDBTable(connId, table, limit, offset)),
   previewDBTableWithOptions: (connId: string, table: string, opts: TablePreviewOptionsInput) =>
     invoke<QueryResult>('DBAPI', 'PreviewDBTableWithOptions', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.PreviewDBTableWithOptions', connId, table, opts),
+      wailsDB.PreviewDBTableWithOptions(connId, table, opts as unknown as wdb.TablePreviewOptions),
     ),
   runDBQuery: (queryId: string, connId: string, sql: string, limit: number, offset: number) =>
     invoke<QueryResult>('DBAPI', 'RunDBQuery', () => wailsDB.RunDBQuery(queryId, connId, sql, limit, offset)),
@@ -256,7 +255,7 @@ export const databaseApi = {
     invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQuery', () => wailsDB.ExplainDBQuery(connId, sqlText)),
   explainDBQueryAnalyze: (connId: string, sqlText: string, confirmProd: boolean) =>
     invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQueryAnalyze', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.ExplainDBQueryAnalyze', connId, sqlText, confirmProd),
+      wailsDB.ExplainDBQueryAnalyze(connId, sqlText, confirmProd),
     ),
   exportQueryToFile: (connId: string, query: string, format: 'csv' | 'json' | 'sql', outPath: string) =>
     invoke<ExportResult>('DBAPI', 'ExportQueryToFile', () => wailsDB.ExportQueryToFile(connId, query, format, outPath)),

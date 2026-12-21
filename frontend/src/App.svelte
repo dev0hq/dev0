@@ -4,6 +4,7 @@
   import LogDrawer from './components/LogDrawer.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import ToastStack from './components/ToastStack.svelte';
+  import McpApprovalModal from './components/shell/McpApprovalModal.svelte';
   import ShellPopout from './components/shell/ShellPopout.svelte';
   import ShellRail from './components/shell/ShellRail.svelte';
   import ShellSkeleton from './components/shell/ShellSkeleton.svelte';
@@ -471,6 +472,7 @@
       {/if}
     </div>
     <CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
+    <McpApprovalModal onLog={pushLog} />
     <ToastStack items={toast.items} onDismiss={toast.dismiss} onPause={toast.pause} onResume={toast.resume} />
   </TooltipProvider>
 {/if}

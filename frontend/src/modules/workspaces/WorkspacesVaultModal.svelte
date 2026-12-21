@@ -98,7 +98,7 @@
 <UiDialog
   {open}
   title="Workspace Vault (.dev0.vault)"
-  description="Encrypted with scrypt + AES-256-GCM. Unsealed secrets stay strictly in your OS Keyring — never config.json or SQLite."
+  description="Encrypted with scrypt + AES-256-GCM. Unsealed secrets stay strictly in your OS Keyring, never config.json or SQLite."
   width="540px"
   onClose={clearSecretsAndClose}
 >

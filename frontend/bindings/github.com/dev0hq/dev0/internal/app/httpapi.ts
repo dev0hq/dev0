@@ -33,6 +33,13 @@ export function ClearHTTPHistory(): $CancellablePromise<void> {
     return $Call.ByID(4152580015);
 }
 
+/**
+ * ClearSessionVars wipes all ephemeral session variables from memory.
+ */
+export function ClearSessionVars(): $CancellablePromise<void> {
+    return $Call.ByID(4222283933);
+}
+
 export function ClearWebhooks(): $CancellablePromise<void> {
     return $Call.ByID(1364726015);
 }
@@ -63,6 +70,13 @@ export function DeleteHTTPRequest(id: string): $CancellablePromise<void> {
     return $Call.ByID(709579356, id);
 }
 
+/**
+ * DeleteSessionVar removes a single ephemeral session variable by key.
+ */
+export function DeleteSessionVar(key: string): $CancellablePromise<void> {
+    return $Call.ByID(493703622, key);
+}
+
 export function DeleteWebhookEvent(eventID: string): $CancellablePromise<void> {
     return $Call.ByID(29521260, eventID);
 }
@@ -88,15 +102,31 @@ export function ExportRequestAsCurl(req: httpclient$0.Request): $CancellableProm
     return $Call.ByID(4045809469, req);
 }
 
+/**
+ * GetActiveHTTPEnvironment returns the currently active environment ID (empty if none).
+ */
+export function GetActiveHTTPEnvironment(): $CancellablePromise<string> {
+    return $Call.ByID(4255451915);
+}
+
+/**
+ * GetSessionVars returns active ephemeral session variables with secret values masked.
+ */
+export function GetSessionVars(): $CancellablePromise<$models.SessionVarView[]> {
+    return $Call.ByID(1383273878).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
 export function GetWebhookEvent(eventID: string): $CancellablePromise<httpclient$0.WebhookEvent> {
     return $Call.ByID(2780620375, eventID).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
 export function GetWebhookMock(): $CancellablePromise<httpclient$0.WebhookMock> {
     return $Call.ByID(1334039667).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
 }
 
@@ -112,7 +142,7 @@ export function ImportHTTPCollection(collectionName: string, raw: string, format
  */
 export function IntrospectGraphQL(rawURL: string, headers: { [_ in string]?: string }): $CancellablePromise<httpclient$0.GraphQLTypeSummary[]> {
     return $Call.ByID(207596364, rawURL, headers).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -121,7 +151,7 @@ export function IntrospectGraphQL(rawURL: string, headers: { [_ in string]?: str
  */
 export function ListCapturedTraffic(limit: number): $CancellablePromise<httpclient$0.CapturedExchange[]> {
     return $Call.ByID(1652591535, limit).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType8($result);
     });
 }
 
@@ -130,19 +160,19 @@ export function ListCapturedTraffic(limit: number): $CancellablePromise<httpclie
  */
 export function ListHTTPAssertions(requestID: string): $CancellablePromise<httpclient$0.AssertionRule[]> {
     return $Call.ByID(687753229, requestID).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType10($result);
     });
 }
 
 export function ListHTTPCollections(): $CancellablePromise<$models.HTTPCollection[]> {
     return $Call.ByID(1788301869).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function ListHTTPEnvironments(): $CancellablePromise<$models.HTTPEnvironment[]> {
     return $Call.ByID(794447574).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
@@ -151,19 +181,19 @@ export function ListHTTPEnvironments(): $CancellablePromise<$models.HTTPEnvironm
  */
 export function ListHTTPExtractors(requestID: string): $CancellablePromise<httpclient$0.ExtractorRule[]> {
     return $Call.ByID(1730694753, requestID).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType16($result);
     });
 }
 
 export function ListHTTPHistory(limit: number): $CancellablePromise<$models.HTTPHistoryItem[]> {
     return $Call.ByID(1731483176, limit).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType18($result);
     });
 }
 
 export function ListHTTPRequests(collectionID: string): $CancellablePromise<$models.HTTPSavedRequest[]> {
     return $Call.ByID(954613254, collectionID).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType20($result);
     });
 }
 
@@ -172,13 +202,13 @@ export function ListHTTPRequests(collectionID: string): $CancellablePromise<$mod
  */
 export function ListWebhookForwardRules(): $CancellablePromise<httpclient$0.WebhookForwardRule[]> {
     return $Call.ByID(4008452145).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType22($result);
     });
 }
 
 export function ReplayWebhook(eventID: string, targetURL: string): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(3775218464, eventID, targetURL).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType23($result);
     });
 }
 
@@ -187,19 +217,19 @@ export function ReplayWebhook(eventID: string, targetURL: string): $CancellableP
  */
 export function SaveHTTPAssertion(r: httpclient$0.AssertionRule): $CancellablePromise<httpclient$0.AssertionRule> {
     return $Call.ByID(4037332719, r).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType9($result);
     });
 }
 
 export function SaveHTTPCollection(c: $models.HTTPCollection): $CancellablePromise<$models.HTTPCollection> {
     return $Call.ByID(3052070065, c).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
 export function SaveHTTPEnvironment(env: $models.HTTPEnvironment): $CancellablePromise<$models.HTTPEnvironment> {
     return $Call.ByID(2399391386, env).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
@@ -208,13 +238,13 @@ export function SaveHTTPEnvironment(env: $models.HTTPEnvironment): $CancellableP
  */
 export function SaveHTTPExtractor(r: httpclient$0.ExtractorRule): $CancellablePromise<httpclient$0.ExtractorRule> {
     return $Call.ByID(4054063427, r).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType15($result);
     });
 }
 
 export function SaveHTTPRequest(r: $models.HTTPSavedRequest): $CancellablePromise<$models.HTTPSavedRequest> {
     return $Call.ByID(2085975378, r).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType19($result);
     });
 }
 
@@ -223,7 +253,7 @@ export function SaveHTTPRequest(r: $models.HTTPSavedRequest): $CancellablePromis
  */
 export function SaveWebhookForwardRule(r: httpclient$0.WebhookForwardRule): $CancellablePromise<httpclient$0.WebhookForwardRule> {
     return $Call.ByID(3832221397, r).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType21($result);
     });
 }
 
@@ -232,20 +262,47 @@ export function SaveWebhookForwardRule(r: httpclient$0.WebhookForwardRule): $Can
  */
 export function SendGraphQL(req: httpclient$0.GraphQLRequest): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(1722915795, req).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType23($result);
     });
 }
 
 export function SendHTTPRequest(req: httpclient$0.Request): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(735441187, req).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType23($result);
     });
 }
 
 export function SendHTTPRequestTracked(requestID: string, req: httpclient$0.Request): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(264172659, requestID, req).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType23($result);
     });
+}
+
+/**
+ * SendHTTPRequestWithEnv interpolates {{var}} templates using envID (or the active environment
+ * when envID is empty) overlaid with ephemeral sessionVars, executes the request, and records
+ * only the uninterpolated, redacted original request in http_history so secret values are never
+ * persisted to SQLite.
+ */
+export function SendHTTPRequestWithEnv(requestID: string, envID: string, req: httpclient$0.Request): $CancellablePromise<httpclient$0.Response> {
+    return $Call.ByID(4086175662, requestID, envID, req).then(($result: any) => {
+        return $$createType23($result);
+    });
+}
+
+/**
+ * SetActiveHTTPEnvironment selects the active environment used for {{var}} interpolation.
+ * Passing an empty envID clears the active environment selection.
+ */
+export function SetActiveHTTPEnvironment(envID: string): $CancellablePromise<void> {
+    return $Call.ByID(627129303, envID);
+}
+
+/**
+ * SetSessionVar sets an ephemeral in-memory session variable (never persisted to SQLite).
+ */
+export function SetSessionVar(key: string, value: string): $CancellablePromise<void> {
+    return $Call.ByID(1450944533, key, value);
 }
 
 export function SetWebhookMock(mock: httpclient$0.WebhookMock): $CancellablePromise<void> {
@@ -257,7 +314,7 @@ export function SetWebhookMock(mock: httpclient$0.WebhookMock): $CancellableProm
  */
 export function StartTrafficProxy(targetURL: string): $CancellablePromise<httpclient$0.TrafficProxyStatus> {
     return $Call.ByID(3993271843, targetURL).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType24($result);
     });
 }
 
@@ -281,44 +338,46 @@ export function StopWebhookCatcher(): $CancellablePromise<void> {
  */
 export function TrafficProxyStatus(): $CancellablePromise<httpclient$0.TrafficProxyStatus> {
     return $Call.ByID(3128921313).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType24($result);
     });
 }
 
 export function WebhookStatus(): $CancellablePromise<$models.WebhookSnapshot> {
     return $Call.ByID(3182078955).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType25($result);
     });
 }
 
 export function WebhookSummaries(): $CancellablePromise<$models.WebhookSnapshot> {
     return $Call.ByID(3440700031).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType25($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = $models.HTTPRuleEvalResult.createFrom;
-const $$createType1 = httpclient$0.WebhookEvent.createFrom;
-const $$createType2 = httpclient$0.WebhookMock.createFrom;
-const $$createType3 = httpclient$0.GraphQLTypeSummary.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = httpclient$0.CapturedExchange.createFrom;
+const $$createType1 = $models.SessionVarView.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = httpclient$0.WebhookEvent.createFrom;
+const $$createType4 = httpclient$0.WebhookMock.createFrom;
+const $$createType5 = httpclient$0.GraphQLTypeSummary.createFrom;
 const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = httpclient$0.AssertionRule.createFrom;
+const $$createType7 = httpclient$0.CapturedExchange.createFrom;
 const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $models.HTTPCollection.createFrom;
+const $$createType9 = httpclient$0.AssertionRule.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $models.HTTPEnvironment.createFrom;
+const $$createType11 = $models.HTTPCollection.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = httpclient$0.ExtractorRule.createFrom;
+const $$createType13 = $models.HTTPEnvironment.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $models.HTTPHistoryItem.createFrom;
+const $$createType15 = httpclient$0.ExtractorRule.createFrom;
 const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = $models.HTTPSavedRequest.createFrom;
+const $$createType17 = $models.HTTPHistoryItem.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = httpclient$0.WebhookForwardRule.createFrom;
+const $$createType19 = $models.HTTPSavedRequest.createFrom;
 const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = httpclient$0.Response.createFrom;
-const $$createType22 = httpclient$0.TrafficProxyStatus.createFrom;
-const $$createType23 = $models.WebhookSnapshot.createFrom;
+const $$createType21 = httpclient$0.WebhookForwardRule.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = httpclient$0.Response.createFrom;
+const $$createType24 = httpclient$0.TrafficProxyStatus.createFrom;
+const $$createType25 = $models.WebhookSnapshot.createFrom;

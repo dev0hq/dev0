@@ -1,4 +1,3 @@
-import { Call as $Call } from '@wailsio/runtime';
 import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
 import * as wailsWorkspaces from '../../../bindings/github.com/dev0hq/dev0/internal/app/workspacesapi';
 import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
@@ -77,39 +76,30 @@ export const workspacesApi = {
     invoke<string>(
       'WorkspacesAPI',
       'ActiveWorkspace',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.ActiveWorkspace'),
+      () => wailsWorkspaces.ActiveWorkspace(),
       () => '',
     ),
   workspaceUp: (projectDir: string) =>
-    invoke<WorkspaceActionResult>('WorkspacesAPI', 'WorkspaceUp', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.WorkspaceUp', projectDir),
-    ),
+    invoke<WorkspaceActionResult>('WorkspacesAPI', 'WorkspaceUp', () => wailsWorkspaces.WorkspaceUp(projectDir)),
   workspaceDown: (projectDir: string) =>
-    invoke<WorkspaceActionResult>('WorkspacesAPI', 'WorkspaceDown', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.WorkspaceDown', projectDir),
-    ),
+    invoke<WorkspaceActionResult>('WorkspacesAPI', 'WorkspaceDown', () => wailsWorkspaces.WorkspaceDown(projectDir)),
   workspaceSwitch: (projectDir: string) =>
     invoke<WorkspaceActionResult>('WorkspacesAPI', 'WorkspaceSwitch', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.WorkspaceSwitch', projectDir),
+      wailsWorkspaces.WorkspaceSwitch(projectDir),
     ),
   getWorkspaceVaultStatus: (projectDir: string) =>
     invoke<WorkspaceVaultStatus>(
       'WorkspacesAPI',
       'GetWorkspaceVaultStatus',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.GetWorkspaceVaultStatus', projectDir),
+      () => wailsWorkspaces.GetWorkspaceVaultStatus(projectDir),
       () => ({ path: projectDir, vaultExists: false, unsealedKeys: [] }),
     ),
   sealWorkspaceVault: (projectDir: string, passphrase: string, secrets: Record<string, string>) =>
     invoke<WorkspaceVaultResult>('WorkspacesAPI', 'SealWorkspaceVault', () =>
-      $Call.ByName(
-        'github.com/dev0hq/dev0/internal/app.WorkspacesAPI.SealWorkspaceVault',
-        projectDir,
-        passphrase,
-        secrets,
-      ),
+      wailsWorkspaces.SealWorkspaceVault(projectDir, passphrase, secrets),
     ),
   unsealWorkspaceVault: (projectDir: string, passphrase: string) =>
     invoke<WorkspaceVaultResult>('WorkspacesAPI', 'UnsealWorkspaceVault', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.WorkspacesAPI.UnsealWorkspaceVault', projectDir, passphrase),
+      wailsWorkspaces.UnsealWorkspaceVault(projectDir, passphrase),
     ),
 };

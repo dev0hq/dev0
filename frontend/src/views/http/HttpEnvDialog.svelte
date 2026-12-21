@@ -183,7 +183,7 @@
           />
           <p class="env-note muted">
             Use <code>{'{{var}}'}</code> in URL, headers, body, or auth. Sensitive keys (token/secret/password) are stripped
-            from SQLite — store ephemeral secrets in Session vars.
+            from SQLite; store ephemeral secrets in Session vars.
           </p>
           <div class="kv-list">
             {#each rows as row, idx (idx)}

@@ -22,5 +22,7 @@ export {
     SchemaDiff,
     TableAlterOp,
     TableDDL,
-    TableDetails
+    TableDetails,
+    TableFilter,
+    TablePreviewOptions
 } from "./models.js";

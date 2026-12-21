@@ -8,6 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Quiet Graphite Workbench Phase 2 (Shell Minimalism & 13-Tab IA) & Linux `arm64` Packaging:**
+  - Tightened shell vertical frame to `64 px` (`38 px` `TitleBar` + `26 px` unified `ShellStatusBar`), folded collapsed `LogDrawer` trigger (`Ctrl+\``) into the StatusBar (auto-hidden on `Logs`), quieted `WorkspaceSwitcher`, and updated `ShellSkeleton`, `CommandPalette`, and `TrayPopover`.
+  - Grouped the 13-tab `ShellRail` into 4 labeled/divided clusters (`Local Stack`, `Data & API`, `Remote & Shell`, `Inspect & Code`) with `Settings` pinned at bottom and zero healthy/idle status dots.
+  - Added Linux `arm64` (`dev0-vX.Y.Z-linux-arm64.tar.gz` bundling `dev0` + `dev0d`) to `.github/workflows/release.yml`.
+- **Native Go Proxy Live, Service `DependsOn`, Virtualized Logs, Terminal Env & Workspace Vaults:**
+  - Wired `internal/proxy.Server` end-to-end in `SitesModule` (`proxy_bridge.go`) with front-controller `/index.php` fallback, aliases, configurable loopback `BindAddress`, HTTP→HTTPS redirects, longest-prefix `PathRoutes`, and live tap forwarding into `HTTPModule.RecordProxyTap`.
+  - Added topological `DependsOn` service startup with bounded readiness wait (`ProbeHealth`), allowlisted non-shell `cmd:` health probes, and `ProbeLatencyMs` telemetry.
+  - Added windowed virtual scrolling (`<= 80` DOM rows) and clickable JSON `field-chip` filter pills in `LogsList`, unified live-stream file tailing, per-site PHP/Node/trusted `.dev0.json` env injection in PTY & `LocalShell.Run`, collapsed 2-bar Terminal chrome, `.dev0.vault` seal/unseal RPCs & modal, and trust-gated `hooks.onUp`/`onDown`.
+- **Database, Redis & HTTP Workbench Power:**
+  - Added multi-tab SQL editor (up to 8 tabs, statement-at-cursor `Ctrl+Enter`, `Shift+Alt+F` formatter), virtualized sortable/parameterized-filter `DbDataGrid` (`PreviewDBTableWithOptions`, `FuzzPreviewFilterSQL`), local rollback-wrapped `EXPLAIN ANALYZE` (`ExplainDBQueryAnalyze`), and DDL `RenameColumn` / `AlterColumnType` / `AddForeignKey`.
+  - Added typed paginated Redis collection editors (`HSCAN`/`HSET`/`HDEL`, `LRANGE`/`LPUSH`/`RPUSH`/`LSET`/`LREM`, `SSCAN`/`SADD`/`SREM`, `ZRANGE`/`ZADD`/`ZREM` honoring Safe Mode & `confirmProd`), `JSON | Hex | Raw` string switcher, virtualized key/PubSub lists, and `UiToolbar` center tabs.
+  - Added collapsible HTTP Collections/Saved/History sidebar, Environment selector + `{{var}}`/`sessionVars` interpolation (`FuzzHTTPVarInterpolate`, secret values never stored in `http_history`), Webhook Mock/HMAC/Forward Rules & per-event delete, and 3-mode (`Client | Webhooks | Traffic`) HTTP workbench.
+- **SSH SFTP CRUD, Remotes Live Logs, 6-Forge Review Threads, Plugins Lifecycle, Settings 6-Section IA & Mutating MCP Hub:**
+  - Unified SSH SFTP editing on CodeMirror (`sftpWriteText`) with `Upload`, `Download`, `New folder`, `Rename`, `Chmod`, and `Delete` (`confirmProd`-guarded).
+  - Added bounded cancellable `StreamRemoteLogs`/`StopRemoteLogStream` (`journalctl -f` / `supervisorctl tail -f`, `store.Redact`, max 4 streams) multiplexed into `logs:live`.
+  - Extended `GetPullRequestThread` & `PostInlineReviewComment` to Gitea, Forgejo, Bitbucket, and Azure DevOps (6-forge parity), plus one-click `"Checkout in new worktree…"` (`CheckoutBranchWorktree`) and post-merge worktree cleanup.
+  - Added symlink-safe `UninstallPlugin`/`UninstallPack`, registry update diffing, SHA-verified opt-in `autoStart`, and saved registry bookmarks with `"Official dev0 Registry"` preset.
+  - Restructured Settings into 6 sections (`General & Daemon`, `Appearance` with WCAG AA contrast warning, `Stack & Network`, `Security & Vault`, inline `AI & MCP Hub` with pinned loopback port & client JSON copy, `Modules & Shortcuts`) and added 4 opt-in mutating MCP tools (`service_restart`, `workspace_up`, `db_write_query`, `redis_write_cmd`) with global EventBus-driven `<McpApprovalModal>`.
 - **Quiet Graphite Workbench (Design Phase 1) & Cross-OS CI/Packaging:**
   - Refined `frontend/src/styles/tokens.css` to a 3-layer tonal surface system (`--bg-deep`, `--bg`, `--surface`/`--surface-2`), softened borders, tighter `4px`/`8px` radii, `.badge.err` error badge parity, borderless ghost secondary toolbar actions, and 2-weight `IBM Plex Sans` chrome (`DESIGN.md`, `PRODUCT.md`, `.unslop-anything/chart.md`).
   - Added accessible `<UiSafeModeBadge>` and `<UiMetaRow>` shared UI primitives wired across Database and Redis toolbars.

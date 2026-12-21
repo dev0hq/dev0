@@ -1,4 +1,3 @@
-import { Call as $Call } from '@wailsio/runtime';
 import * as wailsHTTP from '../../../bindings/github.com/dev0hq/dev0/internal/app/httpapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
@@ -222,81 +221,79 @@ export const httpApi = {
   deleteWebhookForwardRule: (id: string) =>
     invoke<void>('HTTPAPI', 'DeleteWebhookForwardRule', () => wailsHTTP.DeleteWebhookForwardRule(id)),
   startTrafficProxy: (targetUrl: string) =>
-    invoke<TrafficProxyStatus>('HTTPAPI', 'StartTrafficProxy', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.StartTrafficProxy', targetUrl),
-    ),
+    invoke<TrafficProxyStatus>('HTTPAPI', 'StartTrafficProxy', () => wailsHTTP.StartTrafficProxy(targetUrl)),
   stopTrafficProxy: () =>
     invoke<void>(
       'HTTPAPI',
       'StopTrafficProxy',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.StopTrafficProxy'),
+      () => wailsHTTP.StopTrafficProxy(),
       () => undefined,
     ),
   trafficProxyStatus: () =>
     invoke<TrafficProxyStatus>(
       'HTTPAPI',
       'TrafficProxyStatus',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.TrafficProxyStatus'),
+      () => wailsHTTP.TrafficProxyStatus(),
       () => ({ running: false, listenAddr: '', targetUrl: '', count: 0 }),
     ),
   listCapturedTraffic: (limit = 200) =>
     invoke<CapturedExchange[]>(
       'HTTPAPI',
       'ListCapturedTraffic',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ListCapturedTraffic', limit),
+      () => wailsHTTP.ListCapturedTraffic(limit),
       () => [],
     ),
   clearCapturedTraffic: () =>
     invoke<void>(
       'HTTPAPI',
       'ClearCapturedTraffic',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ClearCapturedTraffic'),
+      () => wailsHTTP.ClearCapturedTraffic(),
       () => undefined,
     ),
   setActiveHTTPEnvironment: (envId: string) =>
     invoke<void>(
       'HTTPAPI',
       'SetActiveHTTPEnvironment',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.SetActiveHTTPEnvironment', envId),
+      () => wailsHTTP.SetActiveHTTPEnvironment(envId),
       () => undefined,
     ),
   getActiveHTTPEnvironment: () =>
     invoke<string>(
       'HTTPAPI',
       'GetActiveHTTPEnvironment',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.GetActiveHTTPEnvironment'),
+      () => wailsHTTP.GetActiveHTTPEnvironment(),
       () => '',
     ),
   getSessionVars: () =>
     invoke<SessionVarView[]>(
       'HTTPAPI',
       'GetSessionVars',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.GetSessionVars'),
+      () => wailsHTTP.GetSessionVars(),
       () => [],
     ),
   setSessionVar: (key: string, value: string) =>
     invoke<void>(
       'HTTPAPI',
       'SetSessionVar',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.SetSessionVar', key, value),
+      () => wailsHTTP.SetSessionVar(key, value),
       () => undefined,
     ),
   deleteSessionVar: (key: string) =>
     invoke<void>(
       'HTTPAPI',
       'DeleteSessionVar',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.DeleteSessionVar', key),
+      () => wailsHTTP.DeleteSessionVar(key),
       () => undefined,
     ),
   clearSessionVars: () =>
     invoke<void>(
       'HTTPAPI',
       'ClearSessionVars',
-      () => $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ClearSessionVars'),
+      () => wailsHTTP.ClearSessionVars(),
       () => undefined,
     ),
   sendHTTPRequestWithEnv: (requestId: string, envId: string, req: HTTPRequestSpec) =>
     invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequestWithEnv', () =>
-      $Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.SendHTTPRequestWithEnv', requestId, envId, req),
+      wailsHTTP.SendHTTPRequestWithEnv(requestId, envId, req as unknown as whttp.Request),
     ),
 };

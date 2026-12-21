@@ -348,6 +348,7 @@ export interface ServiceStatus {
   enabled: boolean;
   healthProbe?: string;
   healthy?: boolean;
+  probeLatencyMs?: number;
   dependsOn?: string[];
   restartPolicy?: string;
   autoStart?: boolean;

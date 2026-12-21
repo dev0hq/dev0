@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/app/redisapi';
 import { invoke } from '../../lib/invoke';
 import type {
@@ -12,12 +11,6 @@ import type {
   RedisStreamEntry,
   RedisStreamRangeResult,
 } from '../../lib/types';
-
-const REDIS_API_FQN = 'github.com/dev0hq/dev0/internal/app.RedisAPI';
-
-function callRedisByName<T>(method: string, ...args: unknown[]): Promise<T> {
-  return invoke<T>('RedisAPI', method, () => Call.ByName(`${REDIS_API_FQN}.${method}`, ...args));
-}
 
 export interface RedisTestResult {
   mode: string;
@@ -154,32 +147,40 @@ export const redisApi = {
 
   // Wave 2 typed paginated collection editors
   redisHashScan: (connId: string, key: string, cursor = 0, match = '*', count = 50) =>
-    callRedisByName<RedisHashScanResult>('RedisHashScan', connId, key, cursor, match, count),
+    invoke<RedisHashScanResult>('RedisAPI', 'RedisHashScan', () =>
+      wailsRedis.RedisHashScan(connId, key, cursor, match, count),
+    ),
   redisHashSet: (connId: string, key: string, field: string, value: string, confirmProd: boolean) =>
-    callRedisByName<number>('RedisHashSet', connId, key, field, value, confirmProd),
+    invoke<number>('RedisAPI', 'RedisHashSet', () => wailsRedis.RedisHashSet(connId, key, field, value, confirmProd)),
   redisHashDel: (connId: string, key: string, fields: string[], confirmProd: boolean) =>
-    callRedisByName<number>('RedisHashDel', connId, key, fields, confirmProd),
+    invoke<number>('RedisAPI', 'RedisHashDel', () => wailsRedis.RedisHashDel(connId, key, fields, confirmProd)),
 
   redisListRange: (connId: string, key: string, start = 0, stop = 49) =>
-    callRedisByName<RedisListRangeResult>('RedisListRange', connId, key, start, stop),
+    invoke<RedisListRangeResult>('RedisAPI', 'RedisListRange', () =>
+      wailsRedis.RedisListRange(connId, key, start, stop),
+    ),
   redisListPush: (connId: string, key: string, values: string[], left: boolean, confirmProd: boolean) =>
-    callRedisByName<number>('RedisListPush', connId, key, values, left, confirmProd),
+    invoke<number>('RedisAPI', 'RedisListPush', () => wailsRedis.RedisListPush(connId, key, values, left, confirmProd)),
   redisListSet: (connId: string, key: string, index: number, value: string, confirmProd: boolean) =>
-    callRedisByName<void>('RedisListSet', connId, key, index, value, confirmProd),
+    invoke<void>('RedisAPI', 'RedisListSet', () => wailsRedis.RedisListSet(connId, key, index, value, confirmProd)),
   redisListRem: (connId: string, key: string, count: number, value: string, confirmProd: boolean) =>
-    callRedisByName<number>('RedisListRem', connId, key, count, value, confirmProd),
+    invoke<number>('RedisAPI', 'RedisListRem', () => wailsRedis.RedisListRem(connId, key, count, value, confirmProd)),
 
   redisSetScan: (connId: string, key: string, cursor = 0, match = '*', count = 50) =>
-    callRedisByName<RedisSetScanResult>('RedisSetScan', connId, key, cursor, match, count),
+    invoke<RedisSetScanResult>('RedisAPI', 'RedisSetScan', () =>
+      wailsRedis.RedisSetScan(connId, key, cursor, match, count),
+    ),
   redisSetAdd: (connId: string, key: string, members: string[], confirmProd: boolean) =>
-    callRedisByName<number>('RedisSetAdd', connId, key, members, confirmProd),
+    invoke<number>('RedisAPI', 'RedisSetAdd', () => wailsRedis.RedisSetAdd(connId, key, members, confirmProd)),
   redisSetRem: (connId: string, key: string, members: string[], confirmProd: boolean) =>
-    callRedisByName<number>('RedisSetRem', connId, key, members, confirmProd),
+    invoke<number>('RedisAPI', 'RedisSetRem', () => wailsRedis.RedisSetRem(connId, key, members, confirmProd)),
 
   redisZSetRange: (connId: string, key: string, start = 0, stop = 49) =>
-    callRedisByName<RedisZSetRangeResult>('RedisZSetRange', connId, key, start, stop),
+    invoke<RedisZSetRangeResult>('RedisAPI', 'RedisZSetRange', () =>
+      wailsRedis.RedisZSetRange(connId, key, start, stop),
+    ),
   redisZSetAdd: (connId: string, key: string, score: number, member: string, confirmProd: boolean) =>
-    callRedisByName<number>('RedisZSetAdd', connId, key, score, member, confirmProd),
+    invoke<number>('RedisAPI', 'RedisZSetAdd', () => wailsRedis.RedisZSetAdd(connId, key, score, member, confirmProd)),
   redisZSetRem: (connId: string, key: string, members: string[], confirmProd: boolean) =>
-    callRedisByName<number>('RedisZSetRem', connId, key, members, confirmProd),
+    invoke<number>('RedisAPI', 'RedisZSetRem', () => wailsRedis.RedisZSetRem(connId, key, members, confirmProd)),
 };

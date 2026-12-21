@@ -468,6 +468,8 @@ export class PlanNode {
     "detail"?: string;
     "cost"?: number | null;
     "rows"?: number | null;
+    "actualRows"?: number | null;
+    "actualTimeMs"?: number | null;
     "extra"?: { [_ in string]?: any };
 
     /** Creates a new PlanNode instance. */
@@ -486,10 +488,10 @@ export class PlanNode {
      * Creates a new PlanNode instance from a string or object.
      */
     static createFrom($$source: any = {}): PlanNode {
-        const $$createField7_0 = $$createType9;
+        const $$createField9_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extra" in $$parsedSource) {
-            $$parsedSource["extra"] = $$createField7_0($$parsedSource["extra"]);
+            $$parsedSource["extra"] = $$createField9_0($$parsedSource["extra"]);
         }
         return new PlanNode($$parsedSource as Partial<PlanNode>);
     }
@@ -511,6 +513,8 @@ export class QueryPlan {
     "rawRows"?: any[][];
     "nodes": PlanNode[];
     "durationMs": number;
+    "analyzed"?: boolean;
+    "rolledBack"?: boolean;
 
     /** Creates a new QueryPlan instance. */
     constructor($$source: Partial<QueryPlan> = {}) {
@@ -760,6 +764,13 @@ export class TableAlterOp {
     "kind": string;
     "column": ColumnSpec;
     "columnName"?: string;
+    "newColumnName"?: string;
+    "newType"?: string;
+    "constraintName"?: string;
+    "refTable"?: string;
+    "refColumn"?: string;
+    "onDelete"?: string;
+    "onUpdate"?: string;
     "indexName"?: string;
     "indexCols"?: string[];
     "unique"?: boolean;
@@ -781,13 +792,13 @@ export class TableAlterOp {
      */
     static createFrom($$source: any = {}): TableAlterOp {
         const $$createField1_0 = $$createType16;
-        const $$createField4_0 = $$createType7;
+        const $$createField11_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("column" in $$parsedSource) {
             $$parsedSource["column"] = $$createField1_0($$parsedSource["column"]);
         }
         if ("indexCols" in $$parsedSource) {
-            $$parsedSource["indexCols"] = $$createField4_0($$parsedSource["indexCols"]);
+            $$parsedSource["indexCols"] = $$createField11_0($$parsedSource["indexCols"]);
         }
         return new TableAlterOp($$parsedSource as Partial<TableAlterOp>);
     }
@@ -881,6 +892,68 @@ export class TableDetails {
     }
 }
 
+/**
+ * TableFilter describes a single parameterized WHERE predicate for table browsing.
+ */
+export class TableFilter {
+    "column": string;
+    "op": string;
+    "value"?: string;
+
+    /** Creates a new TableFilter instance. */
+    constructor($$source: Partial<TableFilter> = {}) {
+        if (!("column" in $$source)) {
+            this["column"] = "";
+        }
+        if (!("op" in $$source)) {
+            this["op"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TableFilter instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TableFilter {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TableFilter($$parsedSource as Partial<TableFilter>);
+    }
+}
+
+/**
+ * TablePreviewOptions configures sorted, filtered, paginated table previews.
+ */
+export class TablePreviewOptions {
+    "sortCol"?: string;
+
+    /**
+     * ASC | DESC
+     */
+    "sortDir"?: string;
+    "filters"?: TableFilter[];
+    "limit"?: number;
+    "offset"?: number;
+
+    /** Creates a new TablePreviewOptions instance. */
+    constructor($$source: Partial<TablePreviewOptions> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TablePreviewOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TablePreviewOptions {
+        const $$createField2_0 = $$createType20;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("filters" in $$parsedSource) {
+            $$parsedSource["filters"] = $$createField2_0($$parsedSource["filters"]);
+        }
+        return new TablePreviewOptions($$parsedSource as Partial<TablePreviewOptions>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = ERTable.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -901,3 +974,5 @@ const $$createType15 = $Create.Array($$createType14);
 const $$createType16 = ColumnSpec.createFrom;
 const $$createType17 = IndexInfo.createFrom;
 const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = TableFilter.createFrom;
+const $$createType20 = $Create.Array($$createType19);

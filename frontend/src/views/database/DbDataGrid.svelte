@@ -362,8 +362,14 @@
     padding: 0;
     cursor: pointer;
   }
-  .sort-head-btn:hover {
+  .sort-head-btn:hover,
+  .sort-head-btn:focus-visible {
     color: var(--text);
+  }
+  .sort-head-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-radius: var(--radius-xs);
   }
   .sort-ind {
     font-size: 0.7143rem;

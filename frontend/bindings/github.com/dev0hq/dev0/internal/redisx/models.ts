@@ -6,6 +6,74 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * HashField represents one field/value pair returned by paginated HSCAN.
+ */
+export class HashField {
+    "field": string;
+    "value": string;
+
+    /** Creates a new HashField instance. */
+    constructor($$source: Partial<HashField> = {}) {
+        if (!("field" in $$source)) {
+            this["field"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HashField instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HashField {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HashField($$parsedSource as Partial<HashField>);
+    }
+}
+
+/**
+ * HashScanResult holds one page of HSCAN results plus total HLEN.
+ */
+export class HashScanResult {
+    "key": string;
+    "length": number;
+    "cursor": number;
+    "fields": HashField[];
+
+    /** Creates a new HashScanResult instance. */
+    constructor($$source: Partial<HashScanResult> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("length" in $$source)) {
+            this["length"] = 0;
+        }
+        if (!("cursor" in $$source)) {
+            this["cursor"] = 0;
+        }
+        if (!("fields" in $$source)) {
+            this["fields"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HashScanResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HashScanResult {
+        const $$createField3_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("fields" in $$parsedSource) {
+            $$parsedSource["fields"] = $$createField3_0($$parsedSource["fields"]);
+        }
+        return new HashScanResult($$parsedSource as Partial<HashScanResult>);
+    }
+}
+
+/**
  * KeyDetail holds the typed value and TTL of a selected Redis key.
  */
 export class KeyDetail {
@@ -142,6 +210,78 @@ export class KeyspaceDB {
 }
 
 /**
+ * ListItem represents one indexed element returned by LRANGE.
+ */
+export class ListItem {
+    "index": number;
+    "value": string;
+
+    /** Creates a new ListItem instance. */
+    constructor($$source: Partial<ListItem> = {}) {
+        if (!("index" in $$source)) {
+            this["index"] = 0;
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ListItem instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ListItem {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ListItem($$parsedSource as Partial<ListItem>);
+    }
+}
+
+/**
+ * ListRangeResult holds one page of LRANGE results plus total LLEN.
+ */
+export class ListRangeResult {
+    "key": string;
+    "length": number;
+    "start": number;
+    "stop": number;
+    "items": ListItem[];
+
+    /** Creates a new ListRangeResult instance. */
+    constructor($$source: Partial<ListRangeResult> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("length" in $$source)) {
+            this["length"] = 0;
+        }
+        if (!("start" in $$source)) {
+            this["start"] = 0;
+        }
+        if (!("stop" in $$source)) {
+            this["stop"] = 0;
+        }
+        if (!("items" in $$source)) {
+            this["items"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ListRangeResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ListRangeResult {
+        const $$createField4_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("items" in $$parsedSource) {
+            $$parsedSource["items"] = $$createField4_0($$parsedSource["items"]);
+        }
+        return new ListRangeResult($$parsedSource as Partial<ListRangeResult>);
+    }
+}
+
+/**
  * MemoryStats summarizes bounded SCAN + MEMORY USAGE sampling.
  */
 export class MemoryStats {
@@ -168,7 +308,7 @@ export class MemoryStats {
      * Creates a new MemoryStats instance from a string or object.
      */
     static createFrom($$source: any = {}): MemoryStats {
-        const $$createField2_0 = $$createType1;
+        const $$createField2_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("topKeys" in $$parsedSource) {
             $$parsedSource["topKeys"] = $$createField2_0($$parsedSource["topKeys"]);
@@ -201,12 +341,52 @@ export class ScanResult {
      * Creates a new ScanResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ScanResult {
-        const $$createField0_0 = $$createType3;
+        const $$createField0_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("keys" in $$parsedSource) {
             $$parsedSource["keys"] = $$createField0_0($$parsedSource["keys"]);
         }
         return new ScanResult($$parsedSource as Partial<ScanResult>);
+    }
+}
+
+/**
+ * SetScanResult holds one page of SSCAN results plus total SCARD.
+ */
+export class SetScanResult {
+    "key": string;
+    "length": number;
+    "cursor": number;
+    "members": string[];
+
+    /** Creates a new SetScanResult instance. */
+    constructor($$source: Partial<SetScanResult> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("length" in $$source)) {
+            this["length"] = 0;
+        }
+        if (!("cursor" in $$source)) {
+            this["cursor"] = 0;
+        }
+        if (!("members" in $$source)) {
+            this["members"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SetScanResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SetScanResult {
+        const $$createField3_0 = $$createType8;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("members" in $$parsedSource) {
+            $$parsedSource["members"] = $$createField3_0($$parsedSource["members"]);
+        }
+        return new SetScanResult($$parsedSource as Partial<SetScanResult>);
     }
 }
 
@@ -241,7 +421,7 @@ export class SlowLogEntry {
      * Creates a new SlowLogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): SlowLogEntry {
-        const $$createField3_0 = $$createType4;
+        const $$createField3_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("args" in $$parsedSource) {
             $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
@@ -281,7 +461,7 @@ export class SlowlogEntry {
      * Creates a new SlowlogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): SlowlogEntry {
-        const $$createField3_0 = $$createType4;
+        const $$createField3_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("args" in $$parsedSource) {
             $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
@@ -313,7 +493,7 @@ export class StreamEntry {
      * Creates a new StreamEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamEntry {
-        const $$createField1_0 = $$createType5;
+        const $$createField1_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
             $$parsedSource["values"] = $$createField1_0($$parsedSource["values"]);
@@ -349,7 +529,7 @@ export class StreamRangeResult {
      * Creates a new StreamRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamRangeResult {
-        const $$createField2_0 = $$createType7;
+        const $$createField2_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
@@ -395,12 +575,94 @@ export class TestResult {
     }
 }
 
+/**
+ * ZSetMember represents one ranked member/score pair returned by ZRANGE WITHSCORES.
+ */
+export class ZSetMember {
+    "rank": number;
+    "member": string;
+    "score": number;
+
+    /** Creates a new ZSetMember instance. */
+    constructor($$source: Partial<ZSetMember> = {}) {
+        if (!("rank" in $$source)) {
+            this["rank"] = 0;
+        }
+        if (!("member" in $$source)) {
+            this["member"] = "";
+        }
+        if (!("score" in $$source)) {
+            this["score"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZSetMember instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ZSetMember {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ZSetMember($$parsedSource as Partial<ZSetMember>);
+    }
+}
+
+/**
+ * ZSetRangeResult holds one page of ZRANGE WITHSCORES results plus total ZCARD.
+ */
+export class ZSetRangeResult {
+    "key": string;
+    "length": number;
+    "start": number;
+    "stop": number;
+    "members": ZSetMember[];
+
+    /** Creates a new ZSetRangeResult instance. */
+    constructor($$source: Partial<ZSetRangeResult> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("length" in $$source)) {
+            this["length"] = 0;
+        }
+        if (!("start" in $$source)) {
+            this["start"] = 0;
+        }
+        if (!("stop" in $$source)) {
+            this["stop"] = 0;
+        }
+        if (!("members" in $$source)) {
+            this["members"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZSetRangeResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ZSetRangeResult {
+        const $$createField4_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("members" in $$parsedSource) {
+            $$parsedSource["members"] = $$createField4_0($$parsedSource["members"]);
+        }
+        return new ZSetRangeResult($$parsedSource as Partial<ZSetRangeResult>);
+    }
+}
+
 // Private type creation functions
-const $$createType0 = KeyMemoryEntry.createFrom;
+const $$createType0 = HashField.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = KeyInfo.createFrom;
+const $$createType2 = ListItem.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = $Create.Map($Create.Any, $Create.Any);
-const $$createType6 = StreamEntry.createFrom;
+const $$createType4 = KeyMemoryEntry.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = KeyInfo.createFrom;
 const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = $Create.Array($Create.Any);
+const $$createType9 = $Create.Map($Create.Any, $Create.Any);
+const $$createType10 = StreamEntry.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = ZSetMember.createFrom;
+const $$createType13 = $Create.Array($$createType12);

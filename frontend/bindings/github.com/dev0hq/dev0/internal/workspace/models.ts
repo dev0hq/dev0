@@ -150,6 +150,8 @@ export class Inspection {
     "manifest"?: config$0.WorkspaceManifestV3 | null;
     "lockExists": boolean;
     "lock"?: Lockfile | null;
+    "vaultExists": boolean;
+    "vaultSizeBytes"?: number;
     "trust": TrustStatus;
 
     /** Creates a new Inspection instance. */
@@ -166,6 +168,9 @@ export class Inspection {
         if (!("lockExists" in $$source)) {
             this["lockExists"] = false;
         }
+        if (!("vaultExists" in $$source)) {
+            this["vaultExists"] = false;
+        }
         if (!("trust" in $$source)) {
             this["trust"] = (new TrustStatus());
         }
@@ -179,7 +184,7 @@ export class Inspection {
     static createFrom($$source: any = {}): Inspection {
         const $$createField4_0 = $$createType5;
         const $$createField6_0 = $$createType7;
-        const $$createField7_0 = $$createType8;
+        const $$createField9_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField4_0($$parsedSource["manifest"]);
@@ -188,7 +193,7 @@ export class Inspection {
             $$parsedSource["lock"] = $$createField6_0($$parsedSource["lock"]);
         }
         if ("trust" in $$parsedSource) {
-            $$parsedSource["trust"] = $$createField7_0($$parsedSource["trust"]);
+            $$parsedSource["trust"] = $$createField9_0($$parsedSource["trust"]);
         }
         return new Inspection($$parsedSource as Partial<Inspection>);
     }

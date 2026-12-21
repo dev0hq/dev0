@@ -105,6 +105,16 @@ export function ExplainDBQuery(connID: string, sqlText: string): $CancellablePro
     });
 }
 
+/**
+ * ExplainDBQueryAnalyze executes a rollback-wrapped EXPLAIN ANALYZE for a single read-only query.
+ * Production connections are blocked unless confirmProd is explicitly set to true.
+ */
+export function ExplainDBQueryAnalyze(connID: string, sqlText: string, confirmProd: boolean): $CancellablePromise<db$0.QueryPlan> {
+    return $Call.ByID(3421309051, connID, sqlText, confirmProd).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
 export function ExportQuery(res: db$0.QueryResult, format: string): $CancellablePromise<string> {
     return $Call.ByID(3710061188, res, format);
 }
@@ -266,6 +276,15 @@ export function PreviewDBImportFile(filePath: string, format: string): $Cancella
 
 export function PreviewDBTable(connID: string, table: string, limit: number, offset: number): $CancellablePromise<db$0.QueryResult> {
     return $Call.ByID(1539901176, connID, table, limit, offset).then(($result: any) => {
+        return $$createType25($result);
+    });
+}
+
+/**
+ * PreviewDBTableWithOptions selects rows from table with validated sort and parameterized filters.
+ */
+export function PreviewDBTableWithOptions(connID: string, table: string, opts: db$0.TablePreviewOptions): $CancellablePromise<db$0.QueryResult> {
+    return $Call.ByID(2593029198, connID, table, opts).then(($result: any) => {
         return $$createType25($result);
     });
 }

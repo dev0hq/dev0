@@ -634,6 +634,37 @@ export class ModuleManifest {
 }
 
 /**
+ * NativeProxyStatus describes the live state of the in-process pure-Go reverse proxy.
+ */
+export class NativeProxyStatus {
+    "running": boolean;
+    "httpAddr"?: string;
+    "httpsAddr"?: string;
+    "routeCount": number;
+    "lastError"?: string;
+
+    /** Creates a new NativeProxyStatus instance. */
+    constructor($$source: Partial<NativeProxyStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("routeCount" in $$source)) {
+            this["routeCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NativeProxyStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NativeProxyStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new NativeProxyStatus($$parsedSource as Partial<NativeProxyStatus>);
+    }
+}
+
+/**
  * PluginApproval records a user-approved Tier B plugin digest and capability snapshot.
  */
 export class PluginApproval {
@@ -1215,6 +1246,39 @@ export class SavedTunnel {
 }
 
 /**
+ * SessionVarView represents an ephemeral in-memory HTTP session variable for UI display.
+ * Secret values are always masked before crossing the RPC boundary.
+ */
+export class SessionVarView {
+    "key": string;
+    "value": string;
+    "isSecret": boolean;
+
+    /** Creates a new SessionVarView instance. */
+    constructor($$source: Partial<SessionVarView> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+        if (!("isSecret" in $$source)) {
+            this["isSecret"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionVarView instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SessionVarView {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SessionVarView($$parsedSource as Partial<SessionVarView>);
+    }
+}
+
+/**
  * ShareTunnelRequest configures an optional named/reserved share tunnel start.
  * Auth tokens are loaded server-side from SecretStore and never accepted or returned here.
  */
@@ -1335,6 +1399,7 @@ export class WorkspaceActionResult {
     "servicesStarted": string[];
     "watchersStarted": string[];
     "watchersStopped": string[];
+    "hooksRun": string[];
     "errors": string[];
 
     /** Creates a new WorkspaceActionResult instance. */
@@ -1360,6 +1425,9 @@ export class WorkspaceActionResult {
         if (!("watchersStopped" in $$source)) {
             this["watchersStopped"] = [];
         }
+        if (!("hooksRun" in $$source)) {
+            this["hooksRun"] = [];
+        }
         if (!("errors" in $$source)) {
             this["errors"] = [];
         }
@@ -1375,6 +1443,7 @@ export class WorkspaceActionResult {
         const $$createField5_0 = $$createType17;
         const $$createField6_0 = $$createType17;
         const $$createField7_0 = $$createType17;
+        const $$createField8_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("servicesStarted" in $$parsedSource) {
             $$parsedSource["servicesStarted"] = $$createField4_0($$parsedSource["servicesStarted"]);
@@ -1385,10 +1454,94 @@ export class WorkspaceActionResult {
         if ("watchersStopped" in $$parsedSource) {
             $$parsedSource["watchersStopped"] = $$createField6_0($$parsedSource["watchersStopped"]);
         }
+        if ("hooksRun" in $$parsedSource) {
+            $$parsedSource["hooksRun"] = $$createField7_0($$parsedSource["hooksRun"]);
+        }
         if ("errors" in $$parsedSource) {
-            $$parsedSource["errors"] = $$createField7_0($$parsedSource["errors"]);
+            $$parsedSource["errors"] = $$createField8_0($$parsedSource["errors"]);
         }
         return new WorkspaceActionResult($$parsedSource as Partial<WorkspaceActionResult>);
+    }
+}
+
+/**
+ * WorkspaceVaultResult summarizes a seal or unseal operation without exposing plaintext secret values.
+ */
+export class WorkspaceVaultResult {
+    "path": string;
+    "vaultPath": string;
+    "secretCount": number;
+    "keys": string[];
+    "storedInRing": boolean;
+
+    /** Creates a new WorkspaceVaultResult instance. */
+    constructor($$source: Partial<WorkspaceVaultResult> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("vaultPath" in $$source)) {
+            this["vaultPath"] = "";
+        }
+        if (!("secretCount" in $$source)) {
+            this["secretCount"] = 0;
+        }
+        if (!("keys" in $$source)) {
+            this["keys"] = [];
+        }
+        if (!("storedInRing" in $$source)) {
+            this["storedInRing"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceVaultResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceVaultResult {
+        const $$createField3_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("keys" in $$parsedSource) {
+            $$parsedSource["keys"] = $$createField3_0($$parsedSource["keys"]);
+        }
+        return new WorkspaceVaultResult($$parsedSource as Partial<WorkspaceVaultResult>);
+    }
+}
+
+/**
+ * WorkspaceVaultStatus reports read-only presence of .dev0.vault and unsealed keyring key names.
+ */
+export class WorkspaceVaultStatus {
+    "path": string;
+    "vaultExists": boolean;
+    "sizeBytes"?: number;
+    "unsealedKeys": string[];
+
+    /** Creates a new WorkspaceVaultStatus instance. */
+    constructor($$source: Partial<WorkspaceVaultStatus> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("vaultExists" in $$source)) {
+            this["vaultExists"] = false;
+        }
+        if (!("unsealedKeys" in $$source)) {
+            this["unsealedKeys"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceVaultStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceVaultStatus {
+        const $$createField3_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("unsealedKeys" in $$parsedSource) {
+            $$parsedSource["unsealedKeys"] = $$createField3_0($$parsedSource["unsealedKeys"]);
+        }
+        return new WorkspaceVaultStatus($$parsedSource as Partial<WorkspaceVaultStatus>);
     }
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/phpmgr"
+	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/share"
 	"github.com/dev0hq/dev0/internal/store"
@@ -303,6 +304,20 @@ func newAppWithDeps(paths config.Paths, cfg config.Config, metaDB *store.DB, sec
 	if err := a.host.InitEnabledConfig(cfg); err != nil {
 		stopCancel()
 		return nil, err
+	}
+	if sm, ok := a.host.Get("sites"); ok {
+		if sitesMod, ok := sm.(*SitesModule); ok {
+			sitesMod.SetProxyTap(func(ev proxy.TapEvent) {
+				if !a.getConfig().Proxy.TrafficCapture {
+					return
+				}
+				if hm, ok := a.host.Get("http"); ok {
+					if httpMod, ok := hm.(*HTTPModule); ok {
+						httpMod.RecordProxyTap(ev)
+					}
+				}
+			})
+		}
 	}
 	return a, nil
 }

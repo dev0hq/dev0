@@ -36,11 +36,20 @@ export function GenerateWorkspaceLock(projectDir: string): $CancellablePromise<w
 }
 
 /**
+ * GetWorkspaceVaultStatus checks .dev0.vault existence and lists key names currently unsealed in OS keyring.
+ */
+export function GetWorkspaceVaultStatus(projectDir: string): $CancellablePromise<$models.WorkspaceVaultStatus> {
+    return $Call.ByID(995247723, projectDir).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * InspectWorkspace loads manifest, lockfile, and fail-closed trust status without executing commands.
  */
 export function InspectWorkspace(projectDir: string): $CancellablePromise<workspace$0.Inspection> {
     return $Call.ByID(391588183, projectDir).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -59,11 +68,31 @@ export function RevokeWorkspaceTrust(projectDir: string): $CancellablePromise<vo
 }
 
 /**
+ * SealWorkspaceVault encrypts secrets into <projectDir>/.dev0.vault (scrypt + AES-256-GCM)
+ * and persists secret values strictly in the OS keyring (never in config.json or SQLite).
+ */
+export function SealWorkspaceVault(projectDir: string, passphrase: string, secrets: { [_ in string]?: string }): $CancellablePromise<$models.WorkspaceVaultResult> {
+    return $Call.ByID(2779149104, projectDir, passphrase, secrets).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
  * TrustWorkspace validates projectDir's .dev0.json and pins trust to its exact SHA-256 digest.
  */
 export function TrustWorkspace(projectDir: string): $CancellablePromise<workspace$0.TrustRecord> {
     return $Call.ByID(867542253, projectDir).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
+    });
+}
+
+/**
+ * UnsealWorkspaceVault decrypts <projectDir>/.dev0.vault with passphrase and imports the decrypted
+ * secret values directly into the OS keyring (never returning plaintext values or writing config/SQLite).
+ */
+export function UnsealWorkspaceVault(projectDir: string, passphrase: string): $CancellablePromise<$models.WorkspaceVaultResult> {
+    return $Call.ByID(3872290299, projectDir, passphrase).then(($result: any) => {
+        return $$createType3($result);
     });
 }
 
@@ -72,7 +101,7 @@ export function TrustWorkspace(projectDir: string): $CancellablePromise<workspac
  */
 export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspace$0.DoctorReport> {
     return $Call.ByID(984582816, projectDir).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -81,7 +110,7 @@ export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspa
  */
 export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2923498879, projectDir).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -90,7 +119,7 @@ export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.W
  */
 export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspace$0.TrustStatus> {
     return $Call.ByID(3222445845, projectDir).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
@@ -100,7 +129,7 @@ export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspa
  */
 export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2396300851, projectDir).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
@@ -111,14 +140,16 @@ export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models
  */
 export function WorkspaceUp(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(1771697686, projectDir).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = workspace$0.Lockfile.createFrom;
-const $$createType1 = workspace$0.Inspection.createFrom;
-const $$createType2 = workspace$0.TrustRecord.createFrom;
-const $$createType3 = workspace$0.DoctorReport.createFrom;
-const $$createType4 = $models.WorkspaceActionResult.createFrom;
-const $$createType5 = workspace$0.TrustStatus.createFrom;
+const $$createType1 = $models.WorkspaceVaultStatus.createFrom;
+const $$createType2 = workspace$0.Inspection.createFrom;
+const $$createType3 = $models.WorkspaceVaultResult.createFrom;
+const $$createType4 = workspace$0.TrustRecord.createFrom;
+const $$createType5 = workspace$0.DoctorReport.createFrom;
+const $$createType6 = $models.WorkspaceActionResult.createFrom;
+const $$createType7 = workspace$0.TrustStatus.createFrom;
