@@ -14,3 +14,7 @@ func systemCmdExe() string {
 	}
 	return `C:\Windows\System32\cmd.exe`
 }
+
+func systemCmdFlag() string {
+	return "/C"
+}

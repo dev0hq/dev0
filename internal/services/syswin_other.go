@@ -10,3 +10,7 @@ func systemCmdExe() string {
 	}
 	return "sh"
 }
+
+func systemCmdFlag() string {
+	return "-c"
+}

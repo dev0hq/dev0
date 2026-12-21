@@ -180,12 +180,6 @@ func TestArchModuleIDsMatchFrontend(t *testing.T) {
 		}
 	}
 
-	// Temporary allowlist for v2 backend modules whose frontend directories land in Wave 4.
-	pendingFrontend := map[string]bool{
-		"workspaces": true,
-		"plugins":    true,
-	}
-
 	beIDs := make(map[string]bool)
 	for _, mod := range builtinModules(nil) {
 		id := mod.Manifest().ID
@@ -197,7 +191,7 @@ func TestArchModuleIDsMatchFrontend(t *testing.T) {
 			t.Errorf("duplicate backend module ID %q", id)
 		}
 		beIDs[id] = true
-		if !feIDs[id] && !pendingFrontend[id] {
+		if !feIDs[id] {
 			t.Errorf("backend module %q has no matching directory frontend/src/modules/%s", id, id)
 		}
 	}

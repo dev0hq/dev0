@@ -86,7 +86,7 @@ func (m *Manager) StartWatcher(site, name, command, workDir string) (WatcherStat
 		return WatcherStatus{}, err
 	}
 
-	cmd := exec.Command(systemCmdExe(), "/C", command)
+	cmd := exec.Command(systemCmdExe(), systemCmdFlag(), command)
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	m.mu.RLock()
 	binFn := m.runtimeBinDirs
