@@ -15,7 +15,6 @@
     { value: '100', label: '100 keys' },
     { value: '250', label: '250 keys' },
     { value: '500', label: '500 keys' },
-    { value: '1000', label: '1000 keys' },
   ];
 
   const SLOWLOG_OPTIONS: UiSelectItem[] = [
@@ -33,6 +32,8 @@
   let memErr = $state('');
   let slowErr = $state('');
   let loadedConnId = '';
+  let memSeq = 0;
+  let slowSeq = 0;
 
   const maxTopBytes = $derived(memStats?.topKeys?.reduce((max, item) => Math.max(max, item.bytes), 0) || 1);
 
@@ -50,29 +51,39 @@
 
   async function loadMemory() {
     if (!conn) return;
+    const targetId = conn.id;
+    const seq = ++memSeq;
     loadingMem = true;
     memErr = '';
     try {
-      memStats = await redisApi.redisMemoryStats(conn.id, Number(maxKeys) || 500);
+      const stats = await redisApi.redisMemoryStats(targetId, Number(maxKeys) || 500);
+      if (seq !== memSeq || conn?.id !== targetId) return;
+      memStats = stats;
     } catch (err) {
+      if (seq !== memSeq || conn?.id !== targetId) return;
       memErr = String(err);
       onLog('redis', 'err', `Memory stats failed: ${memErr}`);
     } finally {
-      loadingMem = false;
+      if (seq === memSeq) loadingMem = false;
     }
   }
 
   async function loadSlowlog() {
     if (!conn) return;
+    const targetId = conn.id;
+    const seq = ++slowSeq;
     loadingSlow = true;
     slowErr = '';
     try {
-      slowlog = await redisApi.redisSlowlog(conn.id, Number(slowCount) || 64);
+      const entries = await redisApi.redisSlowlog(targetId, Number(slowCount) || 64);
+      if (seq !== slowSeq || conn?.id !== targetId) return;
+      slowlog = entries;
     } catch (err) {
+      if (seq !== slowSeq || conn?.id !== targetId) return;
       slowErr = String(err);
       onLog('redis', 'err', `Slowlog failed: ${slowErr}`);
     } finally {
-      loadingSlow = false;
+      if (seq === slowSeq) loadingSlow = false;
     }
   }
 
@@ -85,13 +96,23 @@
   $effect(() => {
     const id = conn?.id ?? '';
     if (id && id !== loadedConnId) {
+      memSeq++;
+      slowSeq++;
       memStats = null;
       slowlog = [];
+      memErr = '';
+      slowErr = '';
       void refreshAll();
     } else if (!id) {
+      memSeq++;
+      slowSeq++;
       loadedConnId = '';
       memStats = null;
       slowlog = [];
+      memErr = '';
+      slowErr = '';
+      loadingMem = false;
+      loadingSlow = false;
     }
   });
 </script>

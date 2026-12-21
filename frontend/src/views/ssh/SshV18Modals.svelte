@@ -12,6 +12,7 @@
     sftpContent: string;
     sftpModTime: number;
     onCloseSftpEdit: () => void;
+    onSftpSaved?: (content: string) => void;
     keygenOpen: boolean;
     onCloseKeygen: () => void;
     multiHostOpen: boolean;
@@ -27,6 +28,7 @@
     sftpContent = $bindable(''),
     sftpModTime = $bindable(0),
     onCloseSftpEdit,
+    onSftpSaved,
     keygenOpen,
     onCloseKeygen,
     multiHostOpen,
@@ -51,6 +53,36 @@
   let multiBusy = $state(false);
   let multiErr = $state('');
   let multiResults = $state.raw<MultiHostResult[]>([]);
+  let prevSftpOpen = false;
+  let prevSftpPath = '';
+  let prevKeygenOpen = false;
+  let prevMultiOpen = false;
+
+  $effect(() => {
+    if ((sftpEditOpen && !prevSftpOpen) || (sftpEditOpen && sftpPath !== prevSftpPath)) {
+      sftpErr = '';
+      sftpConfirmProd = false;
+    }
+    prevSftpOpen = sftpEditOpen;
+    prevSftpPath = sftpPath;
+  });
+
+  $effect(() => {
+    if (keygenOpen && !prevKeygenOpen) {
+      keyErr = '';
+    }
+    prevKeygenOpen = keygenOpen;
+  });
+
+  $effect(() => {
+    if (multiHostOpen && !prevMultiOpen) {
+      multiErr = '';
+      multiConfirmProd = false;
+      const validIds = new Set(hosts.map((h) => h.id));
+      selectedHostIds = selectedHostIds.filter((id) => validIds.has(id));
+    }
+    prevMultiOpen = multiHostOpen;
+  });
 
   const sftpLang = $derived.by((): CodeEditorLang => {
     const low = sftpPath.toLowerCase();
@@ -76,6 +108,7 @@
       );
       sftpModTime = nextMtime;
       sftpConfirmProd = false;
+      onSftpSaved?.(sftpContent);
       onLog('sftp', 'ok', `Saved ${sftpPath}`);
     } catch (err) {
       sftpErr = String(err);
@@ -108,16 +141,25 @@
   }
 
   async function runMulti() {
-    if (selectedHostIds.length === 0 || !multiCmd.trim()) return;
+    const validIds = new Set(hosts.map((h) => h.id));
+    const targetIds = selectedHostIds.filter((id) => validIds.has(id));
+    selectedHostIds = targetIds;
+    if (targetIds.length === 0 || !multiCmd.trim()) return;
     multiBusy = true;
     multiErr = '';
     try {
-      multiResults = await sshApi.runMultiHostSnippet(
-        selectedHostIds,
-        multiCmd,
-        hasSelectedProd ? multiConfirmProd : false,
-      );
-      onLog('ssh', 'ok', `Multi-host snippet completed on ${multiResults.length} host(s)`);
+      const results = await sshApi.runMultiHostSnippet(targetIds, multiCmd, hasSelectedProd ? multiConfirmProd : false);
+      multiResults = results;
+      const failed = results.filter((r) => r.error || r.exitCode !== 0).length;
+      if (failed > 0) {
+        onLog(
+          'ssh',
+          failed === results.length ? 'err' : 'warn',
+          `Multi-host snippet finished: ${results.length - failed}/${results.length} succeeded (${failed} failed)`,
+        );
+      } else {
+        onLog('ssh', 'ok', `Multi-host snippet completed on ${results.length} host(s)`);
+      }
     } catch (err) {
       multiErr = String(err);
     } finally {

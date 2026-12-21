@@ -102,8 +102,8 @@ func getTableDDLWithHandle(ctx context.Context, handle *sql.DB, engine, table st
 }
 
 func getMySQLTableDDL(ctx context.Context, handle *sql.DB, qTbl string) (string, []IndexInfo, error) {
-	var tblName, createSQL string
-	if err := handle.QueryRowContext(ctx, "SHOW CREATE TABLE "+qTbl).Scan(&tblName, &createSQL); err != nil {
+	createSQL, err := queryMySQLCreateSQL(ctx, handle, qTbl)
+	if err != nil {
 		return "", nil, err
 	}
 
@@ -202,6 +202,39 @@ func getMySQLTableDDL(ctx context.Context, handle *sql.DB, qTbl string) (string,
 		return idxs[i].Name < idxs[j].Name
 	})
 	return createSQL, idxs, nil
+}
+
+// queryMySQLCreateSQL reads SHOW CREATE TABLE output dynamically because MySQL
+// returns 2 columns for base tables and 4 columns for views.
+func queryMySQLCreateSQL(ctx context.Context, handle *sql.DB, qTbl string) (string, error) {
+	rows, err := handle.QueryContext(ctx, "SHOW CREATE TABLE "+qTbl)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+
+	cols, err := rows.Columns()
+	if err != nil {
+		return "", err
+	}
+	if len(cols) < 2 {
+		return "", fmt.Errorf("unexpected SHOW CREATE TABLE column count: %d", len(cols))
+	}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("table %s not found", qTbl)
+	}
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	if err := rows.Scan(ptrs...); err != nil {
+		return "", err
+	}
+	return sqlAnyString(vals[1]), rows.Err()
 }
 
 func getPostgresTableDDL(ctx context.Context, handle *sql.DB, table, qTbl string) (string, []IndexInfo, error) {
@@ -367,7 +400,7 @@ func getSQLiteTableDDL(ctx context.Context, handle *sql.DB, table string) (strin
 	if err := func() error {
 		listRows, err := handle.QueryContext(ctx, `SELECT name, "unique", origin FROM pragma_index_list(?)`, table)
 		if err != nil {
-			return nil
+			return err
 		}
 		defer func() { _ = listRows.Close() }()
 		for listRows.Next() {

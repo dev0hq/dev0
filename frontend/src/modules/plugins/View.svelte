@@ -59,14 +59,18 @@
     errMsg = '';
     loadErr = '';
     try {
-      const [nextPlugins, nextPacks] = await Promise.all([pluginsApi.listPlugins(), pluginsApi.listPacks()]);
-      plugins = nextPlugins;
-      packs = nextPacks;
-    } catch (err) {
-      const msg = String(err);
-      errMsg = msg;
-      loadErr = msg;
-      ctx.pushLog('plugins', 'err', msg);
+      const [pluginsRes, packsRes] = await Promise.allSettled([pluginsApi.listPlugins(), pluginsApi.listPacks()]);
+      const errs: string[] = [];
+      if (pluginsRes.status === 'fulfilled') plugins = pluginsRes.value;
+      else errs.push(`Plugins: ${String(pluginsRes.reason)}`);
+      if (packsRes.status === 'fulfilled') packs = packsRes.value;
+      else errs.push(`Packs: ${String(packsRes.reason)}`);
+      if (errs.length > 0) {
+        const msg = errs.join(' · ');
+        errMsg = msg;
+        loadErr = msg;
+        ctx.pushLog('plugins', 'err', msg);
+      }
     } finally {
       loading = false;
     }

@@ -358,6 +358,7 @@
   bind:sftpContent={sftp.content}
   bind:sftpModTime={sftp.editMtime}
   onCloseSftpEdit={() => (sftp.editModalOpen = false)}
+  onSftpSaved={sftp.markContentSaved}
   {keygenOpen}
   onCloseKeygen={() => (keygenOpen = false)}
   {multiHostOpen}
@@ -372,6 +373,7 @@
   hostSecret={res.hostSecret}
   hosts={res.hosts}
   saving={res.savingHost}
+  saveError={res.saveError}
   activeTabCount={editorActiveTabCount}
   activeTunnelCount={editorActiveTunnelCount}
   onClose={() => {

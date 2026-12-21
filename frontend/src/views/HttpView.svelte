@@ -254,7 +254,7 @@
     }
   }
 
-  async function refreshWH(silent = false) {
+  async function refreshWH(silent = false, preserveErr = false) {
     const seq = ++whRefreshSeq;
     if (!silent) whBusy = true;
     try {
@@ -263,7 +263,7 @@
       whRunning = snap.running;
       if (snap.port) whPort = snap.port;
       whEvents = snap.events;
-      if (!silent) whErr = '';
+      if (!preserveErr) whErr = '';
     } catch (err) {
       if (seq !== whRefreshSeq) return;
       whErr = String(err);
@@ -284,16 +284,18 @@
       }
     }
     whBusy = true;
+    let hadErr = false;
     try {
       if (whRunning) await httpApi.stopWebhookCatcher();
       else await httpApi.startWebhookCatcher(Number(whPort));
     } catch (err) {
+      hadErr = true;
       whErr = sanitizeURLsInText(String(err));
       onLog('webhooks', 'err', whErr);
     } finally {
       whBusy = false;
     }
-    await refreshWH();
+    await refreshWH(false, hadErr);
   }
 
   async function confirmClearWH() {

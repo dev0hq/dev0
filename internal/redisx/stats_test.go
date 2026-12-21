@@ -205,3 +205,70 @@ func TestSampleMemoryUsageAndSlowlog(t *testing.T) {
 		t.Fatalf("expected SLOWLOG GET 128 cap, got commands: %v", cmds)
 	}
 }
+
+func TestSampleMemoryUsageSurfacesCommandErrors(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				w := bufio.NewWriter(conn)
+				for {
+					args, err := readRESPCommand(r)
+					if err != nil || len(args) == 0 {
+						return
+					}
+					switch strings.ToUpper(args[0]) {
+					case "HELLO":
+						fmt.Fprint(w, "-ERR unknown command 'HELLO'\r\n")
+					case "CLIENT":
+						fmt.Fprint(w, "+OK\r\n")
+					case "SCAN":
+						fmt.Fprint(w, "*2\r\n$1\r\n0\r\n*1\r\n$3\r\nfoo\r\n")
+					case "MEMORY":
+						fmt.Fprint(w, "-ERR unknown command 'MEMORY'\r\n")
+					case "TYPE":
+						fmt.Fprint(w, "+string\r\n")
+					default:
+						fmt.Fprint(w, "+OK\r\n")
+					}
+					if err := w.Flush(); err != nil {
+						return
+					}
+				}
+			}(nc)
+		}
+	}()
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	conn := store.DBConnection{
+		ID:       "r-stats-err",
+		Label:    "Old Redis",
+		Engine:   "redis",
+		Host:     "127.0.0.1",
+		Port:     port,
+		ReadOnly: true,
+		TLSMode:  "disable",
+	}
+	defer func() {
+		EvictPool(conn.ID)
+		_ = ln.Close()
+		<-done
+	}()
+
+	if _, err := SampleMemoryUsage(context.Background(), conn, "", 10); err == nil {
+		t.Fatal("expected MEMORY USAGE command error to be surfaced")
+	} else if !strings.Contains(err.Error(), "MEMORY") {
+		t.Fatalf("expected MEMORY error message, got %v", err)
+	}
+}

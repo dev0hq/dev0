@@ -94,6 +94,7 @@
   function startStream() {
     if (!conn) return;
     stopStream();
+    connState = 'idle';
     errMsg = '';
     const channels = splitTargets(channelsInput);
     const patterns = splitTargets(patternsInput);

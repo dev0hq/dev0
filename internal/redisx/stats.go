@@ -2,6 +2,7 @@ package redisx
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -136,10 +137,16 @@ func (c *Client) SampleMemoryUsage(ctx context.Context, conn store.DBConnection,
 	_, _ = pipe.Exec(ctx)
 
 	entries := make([]KeyMemoryEntry, 0, len(keys))
-	var total int64
+	var (
+		total    int64
+		firstErr error
+	)
 	for i, k := range keys {
 		b, memErr := memCmds[i].Result()
 		if memErr != nil {
+			if firstErr == nil && !errors.Is(memErr, redis.Nil) {
+				firstErr = memErr
+			}
 			continue
 		}
 		typ, _ := typeCmds[i].Result()
@@ -149,6 +156,9 @@ func (c *Client) SampleMemoryUsage(ctx context.Context, conn store.DBConnection,
 			Bytes: b,
 		})
 		total += b
+	}
+	if len(entries) == 0 && firstErr != nil {
+		return MemoryStats{}, firstErr
 	}
 
 	sort.Slice(entries, func(i, j int) bool {

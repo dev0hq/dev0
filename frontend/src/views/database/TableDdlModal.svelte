@@ -47,6 +47,8 @@
   $effect(() => {
     if (open && connId && table) {
       void loadDDL();
+    } else if (!open) {
+      reqSeq++;
     }
   });
 </script>

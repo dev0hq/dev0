@@ -81,13 +81,18 @@
     saveState,
   }: Props = $props();
 
-  const snapshotClone = (c: Config): Config => cloneConfig($state.snapshot(c) as Config);
+  const snapshotClone = (c: Config): Config => {
+    const next = cloneConfig($state.snapshot(c) as Config);
+    next.mcpEnabled = Boolean(next.mcpEnabled);
+    return next;
+  };
 
   let tab = $state<SettingsTab>(loadSettingsTab());
   let draft = $state<Config>(untrack(() => snapshotClone(cfg)));
   let lastCfgRef: Config = untrack(() => cfg);
   let baselineObj = $state<Config>(untrack(() => snapshotClone(cfg)));
   let saving = $state(false);
+  let saveFailed = $state(false);
   let lastTabReqSeq = 0;
   let fontSizeDraft = $state(untrack(() => String(cfg.fontSize ?? 14)));
   let retentionDraft = $state(untrack(() => String(cfg.backupRetention ?? 10)));
@@ -202,6 +207,7 @@
       danger: true,
       run: () => {
         clearAppearanceTimer();
+        saveFailed = false;
         draft = snapshotClone(baselineObj);
         syncDraftNumbers(baselineObj);
         onApplyAppearance(appearanceSlice(baselineObj));
@@ -214,9 +220,13 @@
     if (hardValidationError) return void onLog('config', 'warn', hardValidationError);
     clearAppearanceTimer();
     saving = true;
+    saveFailed = false;
     try {
       const clean = sanitizeConfigForSave(snapshotClone(draft));
-      if ((await onSave(clean)) === false) return;
+      if ((await onSave(clean)) === false) {
+        saveFailed = true;
+        return;
+      }
       invalidateAfterSave();
       draft = cloneConfig(clean);
       baselineObj = cloneConfig(clean);
@@ -278,7 +288,9 @@
 <div class="workbench">
   <UiToolbar title="Settings">
     {#snippet meta()}
-      {#if isDirty}
+      {#if saveFailed && saveState}
+        <span class="badge err">{saveState}</span>
+      {:else if isDirty}
         <span class="badge warn">Unsaved changes</span>
       {:else if saveState}
         <span class="badge ok">{saveState}</span>

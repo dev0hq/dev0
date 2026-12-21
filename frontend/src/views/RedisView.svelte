@@ -128,6 +128,8 @@
     hasScanned = false;
     keyFilter = '';
     detail = null;
+    renameVal = '';
+    ttlVal = '';
     cliOut = '';
     errMsg = '';
   }
@@ -346,7 +348,7 @@
       pendingCliConfirm = { conn: activeConn, cmd };
       return;
     }
-    void runCliCall(() => redisApi.redisExecConfirmed(activeConn.id, cmd, false), undefined, cmd);
+    void runCliCall(() => redisApi.redisExecConfirmed(activeConn.id, cmd, false), activeConn.id, cmd);
   }
 
   function handleCliKeydown(e: KeyboardEvent) {
@@ -513,7 +515,7 @@
   onConfirmCli={() => {
     const tgt = pendingCliConfirm;
     pendingCliConfirm = null;
-    if (tgt) void runCliCall(() => redisApi.redisExecConfirmed(tgt.conn.id, tgt.cmd, true), undefined, tgt.cmd);
+    if (tgt) void runCliCall(() => redisApi.redisExecConfirmed(tgt.conn.id, tgt.cmd, true), tgt.conn.id, tgt.cmd);
   }}
   onCancelDeleteKey={() => (pendingDeleteKey = null)}
   onConfirmDeleteKey={() => {

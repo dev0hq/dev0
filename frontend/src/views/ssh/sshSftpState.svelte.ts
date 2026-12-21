@@ -147,6 +147,10 @@ export function createSftpState(deps: SftpControllerDeps) {
     lastSyncedHostId = id;
   }
 
+  function markContentSaved(nextContent: string) {
+    savedContent = nextContent;
+  }
+
   return {
     get hostId() {
       return hostId;
@@ -192,6 +196,7 @@ export function createSftpState(deps: SftpControllerDeps) {
     },
     resetForHostChange,
     markSynced,
+    markContentSaved,
     load,
     up,
     openEntry,

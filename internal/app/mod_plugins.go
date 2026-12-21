@@ -262,7 +262,9 @@ func (api *PluginsAPI) RevokePlugin(id string) error {
 		return err
 	}
 	if sup != nil {
-		_ = sup.Stop(cleanID)
+		if err := sup.Stop(cleanID); err != nil && deps.Log != nil {
+			deps.Log("plugins", "warn", fmt.Sprintf("stopping plugin %s during revoke: %v", cleanID, err))
+		}
 	}
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return fmt.Errorf("plugin database is unavailable")
