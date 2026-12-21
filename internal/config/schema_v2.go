@@ -89,11 +89,12 @@ type configOverridesV2 struct {
 
 // ValidationReport describes the outcome of validating config.json without modifying disk.
 type ValidationReport struct {
-	Valid         bool   `json:"valid"`
-	Path          string `json:"path"`
-	SchemaVersion int    `json:"schemaVersion"`
-	NeedsMigrate  bool   `json:"needsMigrate,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Valid         bool                `json:"valid"`
+	Path          string              `json:"path"`
+	SchemaVersion int                 `json:"schemaVersion"`
+	NeedsMigrate  bool                `json:"needsMigrate,omitempty"`
+	Deprecations  []DeprecationNotice `json:"deprecations,omitempty"`
+	Error         string              `json:"error,omitempty"`
 }
 
 func toConfigFileV2(cfg Config) configFileV2 {
@@ -284,6 +285,9 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		err = errors.New(errConfigV1Unsupported)
 		report.Error = err.Error()
 		return report, err
+	}
+	if notices, nErr := CheckConfigDeprecations(data); nErr == nil && len(notices) > 0 {
+		report.Deprecations = notices
 	}
 	var cfg Config
 	if version == CurrentSchemaVersion {

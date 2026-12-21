@@ -4,12 +4,12 @@
   import { servicesApi } from '../modules/services/api';
   import { copyText } from '../lib/ui';
   import { UiButton, UiDialog } from './ui';
-  import type { DoctorReport } from '../lib/types';
+  import type { DoctorCheck, DoctorReport } from '../lib/types';
 
   interface Props {
     open: boolean;
     onClose: () => void;
-    onNavigate?: (view: string) => void;
+    onNavigate?: (view: string, section?: string) => void;
     onReport?: (report: DoctorReport) => void;
   }
 
@@ -74,8 +74,25 @@
     }, 1800);
   }
 
-  function actionFor(chkId: string): { label: string; view: string } | null {
-    const id = chkId.toLowerCase();
+  function actionFor(chk: DoctorCheck): { label: string; view: string; section?: string } | null {
+    const view = chk.actionView?.trim();
+    if (view) {
+      const label = chk.actionLabel?.trim() || `Open ${view[0].toUpperCase() + view.slice(1)}`;
+      return { label, view, section: chk.actionSection?.trim() || undefined };
+    }
+    const id = chk.id.toLowerCase();
+    if (id.includes('plugin')) {
+      return { label: 'Open Plugins', view: 'plugins' };
+    }
+    if (id.includes('remote')) {
+      return { label: 'Open Remotes', view: 'remotes' };
+    }
+    if (id.includes('daemon')) {
+      return { label: 'Open General & Daemon', view: 'settings', section: 'general' };
+    }
+    if (id.includes('proxy')) {
+      return { label: 'Open Stack & Network', view: 'settings', section: 'stack' };
+    }
     if (
       id.includes('service') ||
       id.includes('port') ||
@@ -99,6 +116,7 @@
       id.includes('known') ||
       id.includes('backup') ||
       id.includes('secret') ||
+      id.includes('keyring') ||
       id.includes('config') ||
       id.includes('path')
     ) {
@@ -133,7 +151,7 @@
 
   function badge(status: string) {
     if (status === 'ok') return 'ok';
-    if (status === 'err') return 'red';
+    if (status === 'err') return 'err';
     return 'warn';
   }
 </script>
@@ -156,7 +174,7 @@
           <div class="pills">
             <span class="badge ok">{okCount} ok</span>
             {#if warnCount > 0}<span class="badge warn">{warnCount} warn</span>{/if}
-            {#if errCount > 0}<span class="badge red">{errCount} err</span>{/if}
+            {#if errCount > 0}<span class="badge err">{errCount} err</span>{/if}
           </div>
         {/if}
       </div>
@@ -205,7 +223,7 @@
         <div class="storage-summary mono muted">{storageSummary}</div>
         <div class="check-list">
           {#each report.checks as chk (chk.id)}
-            {@const fix = chk.status !== 'ok' && onNavigate ? actionFor(chk.id) : null}
+            {@const fix = chk.status !== 'ok' && onNavigate ? actionFor(chk) : null}
             <div class="check-row">
               <div class="check-row-meta">
                 <span class="check-row-title">{chk.title}</span>
@@ -221,7 +239,7 @@
                     size="sm"
                     variant="ghost"
                     onclick={() => {
-                      onNavigate?.(fix.view);
+                      onNavigate?.(fix.view, fix.section);
                       onClose();
                     }}
                   >
@@ -252,7 +270,7 @@
     gap: 8px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
   }
   .modal-title {
     font-family: var(--font-display);

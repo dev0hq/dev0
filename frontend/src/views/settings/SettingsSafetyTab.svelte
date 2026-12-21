@@ -181,7 +181,9 @@
       </UiFormField>
     </div>
     <div class="row-wrap">
-      <UiButton variant="danger" size="sm" icon="trash" onclick={onPruneBackups}>Prune old backups now</UiButton>
+      <UiButton variant="ghost" className="quiet-danger" size="sm" icon="trash" onclick={onPruneBackups}>
+        Prune old backups now
+      </UiButton>
     </div>
   </div>
 </section>
@@ -426,5 +428,15 @@
   }
   .key-type {
     font-size: 0.7857rem;
+  }
+  .settings-section :global(.quiet-danger) {
+    color: var(--red);
+    opacity: 0.85;
+  }
+  .settings-section :global(.quiet-danger:hover:not(:disabled)),
+  .settings-section :global(.quiet-danger:focus-visible:not(:disabled)) {
+    opacity: 1;
+    background: var(--red-bg);
+    color: var(--red);
   }
 </style>

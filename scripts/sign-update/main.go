@@ -285,7 +285,11 @@ func signFile(path, urlPrefix string, priv ed25519.PrivateKey) (manifestObject, 
 		return manifestObject{}, fmt.Errorf("sign %s: %w", path, err)
 	}
 	filename := filepath.Base(path)
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
+	lowerName := strings.ToLower(filename)
+	ext := strings.TrimPrefix(filepath.Ext(lowerName), ".")
+	if strings.HasSuffix(lowerName, ".tar.gz") {
+		ext = "tar.gz"
+	}
 	return manifestObject{
 		URL:           joinURL(urlPrefix, filename),
 		Platform:      inferPlatform(filename),

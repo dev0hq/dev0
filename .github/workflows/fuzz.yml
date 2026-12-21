@@ -40,6 +40,8 @@ jobs:
             "./internal/proxy:FuzzFastCGIRecord"
             "./internal/db:FuzzPreviewFilterSQL"
             "./internal/httpclient:FuzzHTTPVarInterpolate"
+            "./internal/remote:FuzzRemoteSupervisors"
+            "./internal/plugins:FuzzPluginPanelSchema"
           )
           for entry in "${targets[@]}"; do
             pkg="${entry%%:*}"

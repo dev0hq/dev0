@@ -2,18 +2,22 @@ package app
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/doctor"
 	"github.com/dev0hq/dev0/internal/downloader"
 	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/importer"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/ports"
+	"github.com/dev0hq/dev0/internal/remote"
 	"github.com/dev0hq/dev0/internal/services"
 )
 
@@ -351,10 +355,157 @@ func (api *RuntimeAPI) RunDoctor() doctor.Report {
 		}
 	}
 	sites := deps.ListSites()
+	nativeProbe, proxyPortOwners := collectDoctorNativeProxy(deps, cfg, svcs)
 	return doctor.RunWithOptions(cfg, deps.Paths, sites, iniPath, doctor.Options{
-		Services:      svcs,
-		PHPVersions:   phpVersions,
-		NginxExe:      nginxExe,
-		SecretsHealth: probeSecretsHealth(deps.Secrets),
+		Services:        svcs,
+		PHPVersions:     phpVersions,
+		NginxExe:        nginxExe,
+		SecretsHealth:   probeSecretsHealth(deps.Secrets),
+		DaemonStatus:    collectDoctorDaemonStatus(),
+		NativeProxy:     nativeProbe,
+		PortOwners:      proxyPortOwners,
+		PluginApprovals: collectDoctorPluginApprovals(deps),
+		RemotesTrust:    collectDoctorRemotesTrust(deps),
 	})
+}
+
+func collectDoctorDaemonStatus() *doctor.DaemonProbeResult {
+	ep, err := daemon.DefaultEndpoint()
+	if err != nil {
+		return &doctor.DaemonProbeResult{Error: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	st, err := daemon.NewClient(ep, 250*time.Millisecond).Status(ctx)
+	if err != nil {
+		return &doctor.DaemonProbeResult{Endpoint: ep, Error: err.Error()}
+	}
+	return &doctor.DaemonProbeResult{
+		Reachable: true,
+		PID:       st.PID,
+		Version:   st.Version,
+		Endpoint:  ep,
+	}
+}
+
+func collectDoctorNativeProxy(deps Deps, cfg config.Config, svcs []services.ServiceStatus) (*doctor.NativeProxyProbe, map[int]ports.PortOwner) {
+	var probe *doctor.NativeProxyProbe
+	if deps.Host != nil {
+		if modAny, ok := deps.Host.Get("sites"); ok {
+			if sm, ok := modAny.(*SitesModule); ok {
+				st := sm.nativeProxyStatus()
+				probe = &doctor.NativeProxyProbe{
+					Running:   st.Running,
+					HTTPAddr:  st.HTTPAddr,
+					HTTPSAddr: st.HTTPSAddr,
+					Routes:    st.RouteCount,
+					LastError: st.LastError,
+				}
+			}
+		}
+	}
+	if !isNativeProxyActive(cfg) || (probe != nil && probe.Running) {
+		return probe, nil
+	}
+	httpPort := cfg.Proxy.HTTPPort
+	if httpPort <= 0 {
+		httpPort = 80
+	}
+	httpsPort := cfg.Proxy.HTTPSPort
+	if httpsPort <= 0 {
+		httpsPort = 443
+	}
+	managedPIDs := make(map[int]bool, len(svcs))
+	for _, st := range svcs {
+		if st.PID > 0 {
+			managedPIDs[st.PID] = true
+		}
+	}
+	owners := ports.InspectPorts([]int{httpPort, httpsPort}, managedPIDs)
+	return probe, owners
+}
+
+func collectDoctorPluginApprovals(deps Deps) map[string]doctor.PluginApprovalRecord {
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return nil
+	}
+	rows, err := deps.DB.SQL().Query(`SELECT id, sha256, capabilities_json FROM plugin_approvals`)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]doctor.PluginApprovalRecord)
+	for rows.Next() {
+		var id, sha, capsJSON string
+		if err := rows.Scan(&id, &sha, &capsJSON); err != nil {
+			continue
+		}
+		var caps []string
+		_ = json.Unmarshal([]byte(capsJSON), &caps)
+		out[id] = doctor.PluginApprovalRecord{
+			ID:           id,
+			SHA256:       sha,
+			Capabilities: caps,
+		}
+	}
+	return out
+}
+
+func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return nil
+	}
+	sqlDB := deps.DB.SQL()
+	approvals := make(map[string]string)
+	if tRows, err := sqlDB.Query(`SELECT id, spec_sha256 FROM trusted_remotes`); err == nil {
+		for tRows.Next() {
+			var id, sha string
+			if tRows.Scan(&id, &sha) == nil {
+				approvals[id] = strings.ToLower(strings.TrimSpace(sha))
+			}
+		}
+		_ = tRows.Close()
+	}
+
+	dRows, err := sqlDB.Query(`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json FROM remote_devboxes ORDER BY id ASC`)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = dRows.Close() }()
+
+	var out []doctor.RemoteTrustRecord
+	for dRows.Next() {
+		var box remote.Devbox
+		var svcJSON, tunJSON string
+		if err := dRows.Scan(&box.ID, &box.Name, &box.Host, &box.Port, &box.User, &box.Env, &box.Supervisor, &box.SSHHostID, &svcJSON, &tunJSON); err != nil {
+			continue
+		}
+		_ = json.Unmarshal([]byte(svcJSON), &box.Services)
+		_ = json.Unmarshal([]byte(tunJSON), &box.Tunnels)
+
+		rec := doctor.RemoteTrustRecord{
+			ID:   box.ID,
+			Name: box.Name,
+		}
+		approvedSHA, hasApproval := approvals[box.ID]
+		rec.ApprovedSHA256 = approvedSHA
+		curSHA, sErr := remote.SpecSHA256(box)
+		if sErr != nil {
+			rec.Drifted = hasApproval
+			rec.Reason = sErr.Error()
+			out = append(out, rec)
+			continue
+		}
+		rec.CurrentSHA256 = curSHA
+		if !hasApproval {
+			rec.Reason = "remote devbox is not trusted"
+		} else if approvedSHA == "" || subtle.ConstantTimeCompare([]byte(approvedSHA), []byte(curSHA)) != 1 {
+			rec.Drifted = true
+			rec.Reason = "remote devbox spec sha256 changed since approval"
+		} else {
+			rec.Trusted = true
+		}
+		out = append(out, rec)
+	}
+	return out
 }

@@ -18,6 +18,9 @@ export class Check {
     "status": string;
     "summary": string;
     "detail"?: string;
+    "actionView"?: string;
+    "actionSection"?: string;
+    "actionLabel"?: string;
 
     /** Creates a new Check instance. */
     constructor($$source: Partial<Check> = {}) {

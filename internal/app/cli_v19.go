@@ -26,6 +26,7 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "top", Summary: "Show live snapshot of services, watchers, memory/CPU, and dev0d status"},
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
 		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
+		{Name: CLIVaultCommandName, Summary: "Seal, unseal, or inspect .dev0.vault workspace secrets: vault <seal|unseal|status> [flags]"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
 	}
 }
@@ -85,6 +86,9 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 		return res, true, err
 	case "config":
 		res, err := a.runCLIConfig(args)
+		return res, true, err
+	case CLIVaultCommandName:
+		res, err := a.DispatchVaultCLI(args)
 		return res, true, err
 	case "diag":
 		outPath := ""
@@ -189,11 +193,12 @@ func (a *App) runCLISiteTask(args []string) (any, error) {
 
 // CLIConfigValidationReport describes the outcome of `--cli config validate`.
 type CLIConfigValidationReport struct {
-	Valid         bool   `json:"valid"`
-	Path          string `json:"path"`
-	SchemaVersion int    `json:"schemaVersion"`
-	NeedsMigrate  bool   `json:"needsMigrate,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Valid         bool                       `json:"valid"`
+	Path          string                     `json:"path"`
+	SchemaVersion int                        `json:"schemaVersion"`
+	NeedsMigrate  bool                       `json:"needsMigrate,omitempty"`
+	Deprecations  []config.DeprecationNotice `json:"deprecations,omitempty"`
+	Error         string                     `json:"error,omitempty"`
 }
 
 func (a *App) runCLIConfig(args []string) (any, error) {
@@ -217,6 +222,7 @@ func (a *App) validateCLIConfig() (CLIConfigValidationReport, error) {
 		Path:          vr.Path,
 		SchemaVersion: vr.SchemaVersion,
 		NeedsMigrate:  vr.NeedsMigrate,
+		Deprecations:  vr.Deprecations,
 		Error:         vr.Error,
 	}, err
 }

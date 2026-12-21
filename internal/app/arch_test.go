@@ -403,3 +403,60 @@ func TestArchMaxGoFileLOC(t *testing.T) {
 		t.Fatalf("walk repo: %v", err)
 	}
 }
+
+// TestArchMaxSvelteFileLOC enforces a <= 500 LOC ceiling across every frontend/src/**/*.svelte
+// component so views stay decomposed and reviewable.
+func TestArchMaxSvelteFileLOC(t *testing.T) {
+	const maxSvelteFileLOC = 500
+	root := repoRoot(t)
+	feSrcDir := filepath.Join(root, "frontend", "src")
+
+	// Temporary Wave 3 cross-slice allowlist (must be empty after Wave 3 merge).
+	// Stale entries already <= maxSvelteFileLOC fail this test so they are removed immediately.
+	grandfathered := map[string]string{
+		"frontend/src/views/DatabaseView.svelte": "reduced <= 500 LOC by v33-data-http; remove on Wave 3 merge",
+	}
+
+	countLines := func(data []byte) int {
+		if len(data) == 0 {
+			return 0
+		}
+		n := bytes.Count(data, []byte("\n"))
+		if data[len(data)-1] != '\n' {
+			n++
+		}
+		return n
+	}
+
+	err := filepath.WalkDir(feSrcDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".svelte") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		lines := countLines(data)
+		if _, allowed := grandfathered[relSlash]; allowed {
+			if lines <= maxSvelteFileLOC {
+				t.Errorf("%s is now %d LOC (<= %d); remove stale entry from TestArchMaxSvelteFileLOC allowlist", relSlash, lines, maxSvelteFileLOC)
+			}
+			return nil
+		}
+		if lines > maxSvelteFileLOC {
+			t.Errorf("%s has %d LOC (limit %d); split into smaller cohesive components or helpers", relSlash, lines, maxSvelteFileLOC)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk frontend/src: %v", err)
+	}
+}

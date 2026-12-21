@@ -20,6 +20,7 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/phpmgr"
+	"github.com/dev0hq/dev0/internal/ports"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/vhosts"
 	"github.com/dev0hq/dev0/internal/winproc"
@@ -37,19 +38,27 @@ const (
 
 // Check represents one diagnostic result shown in dev0 doctor.
 type Check struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Status  string `json:"status"` // ok | warn | err
-	Summary string `json:"summary"`
-	Detail  string `json:"detail,omitempty"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Status        string `json:"status"` // ok | warn | err
+	Summary       string `json:"summary"`
+	Detail        string `json:"detail,omitempty"`
+	ActionView    string `json:"actionView,omitempty"`
+	ActionSection string `json:"actionSection,omitempty"`
+	ActionLabel   string `json:"actionLabel,omitempty"`
 }
 
 // Options supplies runtime context for extended diagnostics.
 type Options struct {
-	Services      []services.ServiceStatus
-	PHPVersions   []phpmgr.PHPVersion
-	NginxExe      string
-	SecretsHealth string
+	Services        []services.ServiceStatus
+	PHPVersions     []phpmgr.PHPVersion
+	NginxExe        string
+	SecretsHealth   string
+	DaemonStatus    *DaemonProbeResult
+	NativeProxy     *NativeProxyProbe
+	PortOwners      map[int]ports.PortOwner
+	PluginApprovals map[string]PluginApprovalRecord
+	RemotesTrust    []RemoteTrustRecord
 }
 
 // Report bundles all diagnostic checks plus disk usage numbers.
@@ -79,11 +88,11 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 		}
 	}
 	if len(cfg.WWWRoots) == 0 {
-		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "warn", Summary: "No project root configured"})
+		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "warn", Summary: "No project root configured", ActionView: "settings", ActionSection: "stack", ActionLabel: "Open Stack & Network"})
 	} else if missingRoots > 0 {
-		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "warn", Summary: fmt.Sprintf("%d configured root missing", missingRoots)})
+		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "warn", Summary: fmt.Sprintf("%d configured root missing", missingRoots), ActionView: "settings", ActionSection: "stack", ActionLabel: "Open Stack & Network"})
 	} else {
-		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "ok", Summary: fmt.Sprintf("%d roots accessible", len(cfg.WWWRoots))})
+		checks = append(checks, Check{ID: "roots", Title: "Project roots", Status: "ok", Summary: fmt.Sprintf("%d roots accessible", len(cfg.WWWRoots)), ActionView: "settings", ActionSection: "stack", ActionLabel: "Open Stack & Network"})
 	}
 
 	// 2. Local Root CA cert, expiry, thumbprint & trust
@@ -91,7 +100,7 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 	certExpiry := ""
 	certThumbprint := ""
 	if rawCA, err := os.ReadFile(caPath); err != nil {
-		checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Not generated yet", Detail: "Enable TLS on any site or click Trust Root CA in Sites."})
+		checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Not generated yet", Detail: "Enable TLS on any site or click Trust Root CA in Sites.", ActionView: "sites", ActionLabel: "Open Sites"})
 	} else {
 		expiryNote := ""
 		expiryWarn := false
@@ -134,9 +143,9 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 			case "linux":
 				summary = "Trusted in system/NSS certificate store"
 			}
-			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: summary, Detail: expiryNote})
+			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: status, Summary: summary, Detail: expiryNote, ActionView: "sites", ActionLabel: "Open Sites"})
 		} else {
-			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: strings.TrimSpace("Click Trust Root CA in Sites. " + expiryNote)})
+			checks = append(checks, Check{ID: "ca", Title: "Local HTTPS Root CA", Status: "warn", Summary: "Generated, not yet trusted", Detail: strings.TrimSpace("Click Trust Root CA in Sites. " + expiryNote), ActionView: "sites", ActionLabel: "Open Sites"})
 		}
 	}
 
@@ -150,32 +159,36 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 		}
 	}
 	if len(sites) == 0 {
-		checks = append(checks, Check{ID: "hosts", Title: "System hosts file", Status: "ok", Summary: "No discovered sites to sync"})
+		checks = append(checks, Check{ID: "hosts", Title: "System hosts file", Status: "ok", Summary: "No discovered sites to sync", ActionView: "sites", ActionLabel: "Open Sites"})
 	} else if len(missingDomains) == 0 {
-		checks = append(checks, Check{ID: "hosts", Title: "System hosts file", Status: "ok", Summary: fmt.Sprintf("All %d site domains present", len(sites))})
+		checks = append(checks, Check{ID: "hosts", Title: "System hosts file", Status: "ok", Summary: fmt.Sprintf("All %d site domains present", len(sites)), ActionView: "sites", ActionLabel: "Open Sites"})
 	} else {
 		checks = append(checks, Check{
-			ID:      "hosts",
-			Title:   "System hosts file",
-			Status:  "warn",
-			Summary: fmt.Sprintf("%d domains missing from hosts", len(missingDomains)),
-			Detail:  strings.Join(missingDomains[:min(len(missingDomains), 8)], ", "),
+			ID:          "hosts",
+			Title:       "System hosts file",
+			Status:      "warn",
+			Summary:     fmt.Sprintf("%d domains missing from hosts", len(missingDomains)),
+			Detail:      strings.Join(missingDomains[:min(len(missingDomains), 8)], ", "),
+			ActionView:  "sites",
+			ActionLabel: "Open Sites",
 		})
 	}
 
 	// 4. Composer ext-* requirements vs active php.ini
 	missingExts := CheckComposerExtensions(sites, phpIniPath)
 	if phpIniPath == "" {
-		checks = append(checks, Check{ID: "php-ext", Title: "Composer PHP extensions", Status: "warn", Summary: "No active php.ini found to inspect"})
+		checks = append(checks, Check{ID: "php-ext", Title: "Composer PHP extensions", Status: "warn", Summary: "No active php.ini found to inspect", ActionView: "services", ActionLabel: "Open Services"})
 	} else if len(missingExts) == 0 {
-		checks = append(checks, Check{ID: "php-ext", Title: "Composer PHP extensions", Status: "ok", Summary: "No disabled required ext-* found"})
+		checks = append(checks, Check{ID: "php-ext", Title: "Composer PHP extensions", Status: "ok", Summary: "No disabled required ext-* found", ActionView: "services", ActionLabel: "Open Services"})
 	} else {
 		checks = append(checks, Check{
-			ID:      "php-ext",
-			Title:   "Composer PHP extensions",
-			Status:  "warn",
-			Summary: fmt.Sprintf("%d required extensions disabled", len(missingExts)),
-			Detail:  strings.Join(missingExts, ", "),
+			ID:          "php-ext",
+			Title:       "Composer PHP extensions",
+			Status:      "warn",
+			Summary:     fmt.Sprintf("%d required extensions disabled", len(missingExts)),
+			Detail:      strings.Join(missingExts, ", "),
+			ActionView:  "services",
+			ActionLabel: "Open Services",
 		})
 	}
 
@@ -184,9 +197,9 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 	if _, err := os.Stat(filepath.Join(nginxDir, "nginx.conf")); err == nil && strings.TrimSpace(opts.NginxExe) != "" {
 		ok, _, msg := vhosts.ValidateAndReloadNginx(opts.NginxExe, nginxDir, false)
 		if ok {
-			checks = append(checks, Check{ID: "nginx", Title: "Nginx configuration", Status: "ok", Summary: "nginx -t passed"})
+			checks = append(checks, Check{ID: "nginx", Title: "Nginx configuration", Status: "ok", Summary: "nginx -t passed", ActionView: "services", ActionLabel: "Open Services"})
 		} else {
-			checks = append(checks, Check{ID: "nginx", Title: "Nginx configuration", Status: "err", Summary: "nginx -t failed", Detail: msg})
+			checks = append(checks, Check{ID: "nginx", Title: "Nginx configuration", Status: "err", Summary: "nginx -t failed", Detail: msg, ActionView: "services", ActionLabel: "Open Services"})
 		}
 	}
 
@@ -199,9 +212,9 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 			}
 		}
 		if len(conflicts) > 0 {
-			checks = append(checks, Check{ID: "ports", Title: "Service ports", Status: "warn", Summary: fmt.Sprintf("%d port conflict(s)", len(conflicts)), Detail: strings.Join(conflicts, ", ")})
+			checks = append(checks, Check{ID: "ports", Title: "Service ports", Status: "warn", Summary: fmt.Sprintf("%d port conflict(s)", len(conflicts)), Detail: strings.Join(conflicts, ", "), ActionView: "services", ActionLabel: "Open Services"})
 		} else {
-			checks = append(checks, Check{ID: "ports", Title: "Service ports", Status: "ok", Summary: "No service port conflicts detected"})
+			checks = append(checks, Check{ID: "ports", Title: "Service ports", Status: "ok", Summary: "No service port conflicts detected", ActionView: "services", ActionLabel: "Open Services"})
 		}
 	}
 
@@ -223,7 +236,7 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 	if len(missingTools) > 0 {
 		toolDetail = "Missing on PATH: " + strings.Join(missingTools, ", ")
 	}
-	checks = append(checks, Check{ID: "tools", Title: "CLI tools", Status: toolStatus, Summary: fmt.Sprintf("%d/%d tools found on PATH", len(foundTools), len(tools)), Detail: toolDetail})
+	checks = append(checks, Check{ID: "tools", Title: "CLI tools", Status: toolStatus, Summary: fmt.Sprintf("%d/%d tools found on PATH", len(foundTools), len(tools)), Detail: toolDetail, ActionView: "settings", ActionSection: "stack", ActionLabel: "Open Stack & Network"})
 
 	// 8. Credential Manager / OS keyring health
 	if strings.TrimSpace(opts.SecretsHealth) != "" {
@@ -231,7 +244,7 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 		if strings.Contains(strings.ToLower(opts.SecretsHealth), "error") || strings.Contains(strings.ToLower(opts.SecretsHealth), "unavailable") {
 			st = "err"
 		}
-		checks = append(checks, Check{ID: "keyring", Title: "Credential store", Status: st, Summary: opts.SecretsHealth})
+		checks = append(checks, Check{ID: "keyring", Title: "Credential store", Status: st, Summary: opts.SecretsHealth, ActionView: "settings", ActionSection: "security", ActionLabel: "Open Security & Vault"})
 	}
 
 	// 9. Per-site pinned PHP versions
@@ -247,13 +260,16 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 			}
 		}
 		if len(badPins) > 0 {
-			checks = append(checks, Check{ID: "site-php", Title: "Per-site PHP versions", Status: "warn", Summary: fmt.Sprintf("%d site(s) pin missing PHP", len(badPins)), Detail: strings.Join(badPins, ", ")})
+			checks = append(checks, Check{ID: "site-php", Title: "Per-site PHP versions", Status: "warn", Summary: fmt.Sprintf("%d site(s) pin missing PHP", len(badPins)), Detail: strings.Join(badPins, ", "), ActionView: "sites", ActionLabel: "Open Sites"})
 		} else {
-			checks = append(checks, Check{ID: "site-php", Title: "Per-site PHP versions", Status: "ok", Summary: "All pinned PHP versions installed"})
+			checks = append(checks, Check{ID: "site-php", Title: "Per-site PHP versions", Status: "ok", Summary: "All pinned PHP versions installed", ActionView: "sites", ActionLabel: "Open Sites"})
 		}
 	}
 
-	// 10. Disk usage for logs/, backups/, and runtimes/
+	// 10. Extended Wave 3 checks: dev0d daemon, native proxy, plugins.d SHA-256 drift, trusted_remotes SHA-256 drift.
+	checks = append(checks, runExtendedChecks(cfg, paths, opts)...)
+
+	// 11. Disk usage for logs/, backups/, and runtimes/
 	logsBytes := dirSize(paths.LogsDir)
 	backupsBytes := dirSize(cfg.BackupDir)
 	runtimesBytes := dirSize(cfg.RuntimeDir)
@@ -262,10 +278,13 @@ func RunWithOptions(cfg config.Config, paths config.Paths, sites []vhosts.Site, 
 		diskStatus = "warn"
 	}
 	checks = append(checks, Check{
-		ID:      "disk",
-		Title:   "Storage usage",
-		Status:  diskStatus,
-		Summary: fmt.Sprintf("Logs: %s · Backups: %s · Runtimes: %s", formatBytes(logsBytes), formatBytes(backupsBytes), formatBytes(runtimesBytes)),
+		ID:            "disk",
+		Title:         "Storage usage",
+		Status:        diskStatus,
+		Summary:       fmt.Sprintf("Logs: %s · Backups: %s · Runtimes: %s", formatBytes(logsBytes), formatBytes(backupsBytes), formatBytes(runtimesBytes)),
+		ActionView:    "settings",
+		ActionSection: "stack",
+		ActionLabel:   "Open Stack & Network",
 	})
 
 	return Report{

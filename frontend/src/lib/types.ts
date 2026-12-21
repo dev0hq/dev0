@@ -199,6 +199,9 @@ export interface DoctorCheck {
   status: 'ok' | 'warn' | 'err' | string;
   summary: string;
   detail?: string;
+  actionView?: string;
+  actionSection?: string;
+  actionLabel?: string;
 }
 
 export interface DoctorReport {

@@ -251,6 +251,10 @@ func TestInferPlatformAndArch(t *testing.T) {
 	}{
 		{"dev0-v1.3.0-windows-amd64.exe", "windows", "amd64"},
 		{"dev0-v1.3.0-windows-arm64.exe", "windows", "arm64"},
+		{"dev0-v3.3.0-darwin-arm64.tar.gz", "darwin", "arm64"},
+		{"dev0-v3.3.0-darwin-amd64.tar.gz", "darwin", "amd64"},
+		{"dev0-v3.3.0-linux-amd64.tar.gz", "linux", "amd64"},
+		{"dev0-v3.3.0-linux-arm64.tar.gz", "linux", "arm64"},
 		{"dev0-v1.3.0-windows-x64.exe", "windows", "amd64"},
 		{"dev0-v1.3.0-windows-aarch64.exe", "windows", "arm64"},
 		{"dev0.exe", "windows", ""},
@@ -262,5 +266,50 @@ func TestInferPlatformAndArch(t *testing.T) {
 		if got := inferArch(tc.name); got != tc.wantArch {
 			t.Errorf("inferArch(%q) = %q, want %q", tc.name, got, tc.wantArch)
 		}
+	}
+}
+
+func TestBuildAndVerifyMultiOSManifest(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	artifacts := []struct {
+		name     string
+		platform string
+		arch     string
+		filetype string
+	}{
+		{"dev0-v3.3.0-windows-amd64.exe", "windows", "amd64", "exe"},
+		{"dev0-v3.3.0-windows-arm64.exe", "windows", "arm64", "exe"},
+		{"dev0-v3.3.0-darwin-arm64.tar.gz", "darwin", "arm64", "tar.gz"},
+		{"dev0-v3.3.0-darwin-amd64.tar.gz", "darwin", "amd64", "tar.gz"},
+		{"dev0-v3.3.0-linux-amd64.tar.gz", "linux", "amd64", "tar.gz"},
+		{"dev0-v3.3.0-linux-arm64.tar.gz", "linux", "arm64", "tar.gz"},
+	}
+	paths := make([]string, 0, len(artifacts))
+	for _, a := range artifacts {
+		p := filepath.Join(dir, a.name)
+		if err := os.WriteFile(p, []byte("payload-"+a.name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	m, err := buildManifest("3.3.0", "stable", "", "https://example.test/releases/v3.3.0", paths, priv)
+	if err != nil {
+		t.Fatalf("buildManifest: %v", err)
+	}
+	if len(m.Artifacts) != len(artifacts) {
+		t.Fatalf("expected %d artifacts, got %d", len(artifacts), len(m.Artifacts))
+	}
+	for i, want := range artifacts {
+		got := m.Artifacts[i]
+		if got.Platform != want.platform || got.Arch != want.arch || got.Filetype != want.filetype {
+			t.Errorf("artifact %s: got (%s,%s,%s), want (%s,%s,%s)", want.name, got.Platform, got.Arch, got.Filetype, want.platform, want.arch, want.filetype)
+		}
+	}
+	if err := verifyManifest(m, dir, pub); err != nil {
+		t.Fatalf("verifyManifest multi-OS: %v", err)
 	}
 }

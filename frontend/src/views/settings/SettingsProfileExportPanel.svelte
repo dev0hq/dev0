@@ -23,7 +23,7 @@
     <div class="row-gap-sm">
       <UiButton size="sm" icon="copy" onclick={onCopy}>Copy</UiButton>
       {#if coreApi.isDesktop()}
-        <UiButton variant="primary" size="sm" icon="save" onclick={onSaveFile}>Save file…</UiButton>
+        <UiButton size="sm" icon="save" onclick={onSaveFile}>Save file…</UiButton>
       {/if}
       <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close export" onclick={onClose} />
     </div>

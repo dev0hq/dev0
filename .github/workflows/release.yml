@@ -439,7 +439,11 @@ jobs:
             -url-prefix "$url_prefix" \
             -out dist-release/manifest.json \
             "dist-release/dev0-${TAG}-windows-amd64.exe" \
-            "dist-release/dev0-${TAG}-windows-arm64.exe"
+            "dist-release/dev0-${TAG}-windows-arm64.exe" \
+            "dist-release/dev0-${TAG}-darwin-arm64.tar.gz" \
+            "dist-release/dev0-${TAG}-darwin-amd64.tar.gz" \
+            "dist-release/dev0-${TAG}-linux-amd64.tar.gz" \
+            "dist-release/dev0-${TAG}-linux-arm64.tar.gz"
           go run ./scripts/sign-update \
             -verify \
             -manifest dist-release/manifest.json \

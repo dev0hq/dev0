@@ -334,7 +334,7 @@
     {#if auditLog.length === 0}
       <p class="form-hint">No MCP activity recorded yet.</p>
     {:else}
-      <div class="hub-table-wrap">
+      <div class="hub-table-scroll">
         <table class="hub-table hub-sm">
           <thead>
             <tr><th>Time</th><th>Tool</th><th>Mode</th><th>Status</th><th>Summary</th></tr>
@@ -428,11 +428,11 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
-  .hub-table-wrap {
+  .hub-table-scroll {
     max-height: 240px;
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
   }
   .hub-table {
     width: 100%;

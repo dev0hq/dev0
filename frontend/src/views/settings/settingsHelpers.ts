@@ -111,6 +111,8 @@ export function validateDaemonIdleTimeout(val: string): string {
 
 export const DARK_CANVAS = '#141311';
 export const LIGHT_CANVAS = '#f3f0ea';
+export const DEFAULT_DARK_ACCENT = '#e5a93b';
+export const DEFAULT_LIGHT_ACCENT = '#835714';
 
 export function cloneConfig(c: Config): Config {
   return structuredClone(c) as Config;

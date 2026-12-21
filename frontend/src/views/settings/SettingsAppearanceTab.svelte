@@ -2,7 +2,14 @@
   import { UiButton, UiFormField, UiSelect } from '../../components/ui';
   import { accentInkFor, contrastRatio } from '../../lib/ui';
   import type { Config, Density, ThemeMode } from '../../lib/types';
-  import { DARK_CANVAS, DENSITY_ITEMS, LIGHT_CANVAS, THEME_ITEMS } from './settingsHelpers';
+  import {
+    DARK_CANVAS,
+    DEFAULT_DARK_ACCENT,
+    DEFAULT_LIGHT_ACCENT,
+    DENSITY_ITEMS,
+    LIGHT_CANVAS,
+    THEME_ITEMS,
+  } from './settingsHelpers';
 
   interface Props {
     draft: Config;
@@ -26,7 +33,9 @@
 
   const accentRaw = $derived((draft.accentOverride ?? '').trim());
   const accentValidHex = $derived(/^#[0-9a-fA-F]{6}$/.test(accentRaw));
-  const effectiveAccentHex = $derived(accentValidHex ? accentRaw : draft.theme === 'light' ? '#835714' : '#e5a93b');
+  const effectiveAccentHex = $derived(
+    accentValidHex ? accentRaw : draft.theme === 'light' ? DEFAULT_LIGHT_ACCENT : DEFAULT_DARK_ACCENT,
+  );
   const accentContrast = $derived.by(() => {
     const hex = effectiveAccentHex;
     const darkRatio = contrastRatio(hex, DARK_CANVAS);
@@ -126,11 +135,11 @@
       </div>
       {#if !accentError}
         <div class="contrast-readout" aria-live="polite">
-          <span class="badge {accentContrast.darkRatio >= 4.5 ? 'ok' : accentContrast.darkRatio >= 3 ? 'warn' : 'red'}">
+          <span class="badge {accentContrast.darkRatio >= 4.5 ? 'ok' : accentContrast.darkRatio >= 3 ? 'warn' : 'err'}">
             Dark bg {accentContrast.darkRatio.toFixed(1)}:1
           </span>
           <span
-            class="badge {accentContrast.lightRatio >= 4.5 ? 'ok' : accentContrast.lightRatio >= 3 ? 'warn' : 'red'}"
+            class="badge {accentContrast.lightRatio >= 4.5 ? 'ok' : accentContrast.lightRatio >= 3 ? 'warn' : 'err'}"
           >
             Light bg {accentContrast.lightRatio.toFixed(1)}:1
           </span>

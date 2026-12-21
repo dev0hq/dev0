@@ -278,7 +278,7 @@
   </div>
   <div class="row-wrap section-actions">
     <UiButton size="sm" variant="ghost" onclick={() => coreApi.windowHideToTray()}>Test hide to tray</UiButton>
-    <UiButton size="sm" variant="ghost" className="danger" onclick={onRequestQuitApp}>Exit dev0 completely</UiButton>
+    <UiButton size="sm" variant="ghost" className="quiet-danger" onclick={onRequestQuitApp}>Exit dev0</UiButton>
   </div>
 </section>
 
@@ -327,5 +327,15 @@
   .kv-list {
     display: flex;
     flex-direction: column;
+  }
+  .section-actions :global(.quiet-danger) {
+    color: var(--red);
+    opacity: 0.85;
+  }
+  .section-actions :global(.quiet-danger:hover:not(:disabled)),
+  .section-actions :global(.quiet-danger:focus-visible:not(:disabled)) {
+    opacity: 1;
+    background: var(--red-bg);
+    color: var(--red);
   }
 </style>

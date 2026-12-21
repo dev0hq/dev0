@@ -3,8 +3,23 @@ import { coreApi } from '../../lib/coreApi';
 import { logStore } from '../../lib/logStore.svelte';
 import type { ModuleSpec, ShellEventHandler } from '../../lib/moduleTypes';
 import { invalidateCache } from '../../lib/ttlCache';
-import type { Config, LogEntry } from '../../lib/types';
-import { applyShellAppearance, handleSecondInstanceArgs } from './shellHelpers';
+import { DISCOVERED_MODULES } from '../../lib/moduleLoader';
+import { getVisibleModules, mergeModulesWithManifests } from '../../lib/moduleRegistry';
+import {
+  mountShellLifecycle,
+  runShellBootstrap,
+  type LoadedModalComp,
+  type LoadedViewComp,
+} from '../../lib/shellHelpers';
+import { setClipboardFallback } from '../../lib/ui';
+import type { BootstrapPayload, Config, LogEntry } from '../../lib/types';
+import {
+  applyShellAppearance,
+  handleSecondInstanceArgs,
+  readLastViewHint,
+  seedModuleData,
+  writeLastViewHint,
+} from './shellHelpers';
 
 export function createShellBus() {
   const inFlight = new Map<string, Promise<void>>();
@@ -166,3 +181,55 @@ export function attachShellListeners(h: ShellEventHandlers): () => void {
     window.removeEventListener('keydown', onKey);
   };
 }
+
+export async function clearAllShellLogs(): Promise<void> {
+  const { logsApi } = await import('../../modules/logs/api');
+  await logsApi.clearLogs();
+  logStore.clear();
+}
+
+export function closeShellWindowByName(windowName: string): void {
+  if (coreApi.isDesktop() && windowName !== 'main') void coreApi.windowControl(windowName, 'close');
+  else window.close();
+}
+
+export function startShellSession(opts: {
+  listeners: ShellEventHandlers;
+  ensureViewLoaded: (id: string) => Promise<void>;
+  openModal: (id: string) => Promise<void>;
+  isUnmounted: () => boolean;
+  onHydrated: (boot: BootstrapPayload, seededData: Record<string, unknown>) => void;
+  onActiveView: (id: string) => void;
+  onError: (msg: string) => void;
+  onDispose: () => void;
+}): () => void {
+  return mountShellLifecycle({
+    windowMode: opts.listeners.windowMode,
+    initDesktopClipboard: () => {
+      if (coreApi.isDesktop()) setClipboardFallback((text) => coreApi.setClipboardText(text));
+    },
+    attachListeners: () => attachShellListeners(opts.listeners),
+    boot: () =>
+      runShellBootstrap({
+        windowMode: opts.listeners.windowMode,
+        popoutModuleId: opts.listeners.popoutModuleId,
+        resolveVisibleModules: (manifests, enabledIds, disabledIds) =>
+          getVisibleModules(mergeModulesWithManifests(DISCOVERED_MODULES, manifests), enabledIds, disabledIds),
+        fetchBootstrap: coreApi.bootstrap,
+        replaceLogs: (entries) => logStore.replace(entries),
+        readLastViewHint,
+        writeLastViewHint,
+        seedModuleData,
+        applyAppearance: applyShellAppearance,
+        ensureViewLoaded: opts.ensureViewLoaded,
+        openModal: opts.openModal,
+        isUnmounted: opts.isUnmounted,
+        onHydrated: opts.onHydrated,
+        onActiveView: opts.onActiveView,
+        onError: opts.onError,
+      }),
+    onDispose: opts.onDispose,
+  });
+}
+
+export type { LoadedModalComp, LoadedViewComp };

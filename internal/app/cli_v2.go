@@ -36,6 +36,14 @@ func ParseCLIArgs(args []string) (sub string, subArgs []string, legacyJSON bool)
 	return filtered[0], filtered[1:], legacyJSON
 }
 
+// CLIVaultCommandName is the top-level `--cli vault` subcommand name.
+const CLIVaultCommandName = "vault"
+
+// DispatchVaultCLI runs `dev0 --cli vault <seal|unseal|status>` against App's secret store.
+func (a *App) DispatchVaultCLI(args []string) (any, error) {
+	return a.runCLIVault(args)
+}
+
 // FormatCLIResponse formats a CLI command result using the v3 JSON envelope.
 // Passing legacyJSON=true returns a structured error envelope and stderr message.
 func FormatCLIResponse(command string, res any, err error, legacyJSON bool) (stdout []byte, stderr string, exitCode int) {
