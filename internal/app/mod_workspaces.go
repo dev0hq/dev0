@@ -25,32 +25,36 @@ const activeWorkspaceKVKey = "active_workspace"
 
 // WorkspaceActionResult reports structured per-step status for workspace up, down, and switch actions.
 type WorkspaceActionResult struct {
-	Action          string   `json:"action"`
-	Path            string   `json:"path"`
-	Active          bool     `json:"active"`
-	Trusted         bool     `json:"trusted"`
-	ServicesStarted []string `json:"servicesStarted"`
-	WatchersStarted []string `json:"watchersStarted"`
-	WatchersStopped []string `json:"watchersStopped"`
-	HooksRun        []string `json:"hooksRun"`
-	Errors          []string `json:"errors"`
+	Action               string   `json:"action"`
+	Path                 string   `json:"path"`
+	Active               bool     `json:"active"`
+	Trusted              bool     `json:"trusted"`
+	ServicesStarted      []string `json:"servicesStarted"`
+	WatchersStarted      []string `json:"watchersStarted"`
+	WatchersStopped      []string `json:"watchersStopped"`
+	RemoteTunnelsStarted []string `json:"remoteTunnelsStarted,omitempty"`
+	ProxyApplied         string   `json:"proxyApplied,omitempty"`
+	HooksRun             []string `json:"hooksRun"`
+	Errors               []string `json:"errors"`
 }
 
 // WorkspacesModule manages declarative .dev0.json v3 workspaces, lockfiles, and trust approvals.
 type WorkspacesModule struct {
-	mu        sync.RWMutex
-	active    bool
-	deps      Deps
-	api       *WorkspacesAPI
-	activeDir string
-	watchers  map[string][]string
+	mu             sync.RWMutex
+	active         bool
+	deps           Deps
+	api            *WorkspacesAPI
+	activeDir      string
+	watchers       map[string][]string
+	remoteDevboxes map[string][]string
 }
 
 var (
-	_ Module      = (*WorkspacesModule)(nil)
-	_ Migrator    = (*WorkspacesModule)(nil)
-	_ RPCBinder   = (*WorkspacesModule)(nil)
-	_ CLIProvider = (*WorkspacesModule)(nil)
+	_ Module       = (*WorkspacesModule)(nil)
+	_ Migrator     = (*WorkspacesModule)(nil)
+	_ Bootstrapper = (*WorkspacesModule)(nil)
+	_ RPCBinder    = (*WorkspacesModule)(nil)
+	_ CLIProvider  = (*WorkspacesModule)(nil)
 )
 
 // NewWorkspacesModule constructs the Workspaces module.
@@ -96,6 +100,7 @@ func (m *WorkspacesModule) Init(deps Deps) error {
 	m.active = true
 	m.activeDir = activeDir
 	m.watchers = make(map[string][]string)
+	m.remoteDevboxes = make(map[string][]string)
 	m.mu.Unlock()
 	return nil
 }
@@ -105,6 +110,7 @@ func (m *WorkspacesModule) Close() error {
 	m.active = false
 	m.activeDir = ""
 	m.watchers = nil
+	m.remoteDevboxes = nil
 	m.mu.Unlock()
 	return nil
 }
@@ -156,9 +162,18 @@ func (m *WorkspacesModule) CLICommands() []CLICommand {
 					return nil, errors.New("usage: dev0 --cli workspace <status|doctor|lock|migrate|trust-status|up|down|switch> [dir]")
 				}
 				sub := strings.ToLower(strings.TrimSpace(args[0]))
+				portable := false
 				dir := "."
-				if len(args) > 1 && strings.TrimSpace(args[1]) != "" {
-					dir = args[1]
+				for _, arg := range args[1:] {
+					trimmed := strings.TrimSpace(arg)
+					if trimmed == "" {
+						continue
+					}
+					if strings.EqualFold(trimmed, "--portable") {
+						portable = true
+						continue
+					}
+					dir = trimmed
 				}
 				switch sub {
 				case "status":
@@ -166,6 +181,9 @@ func (m *WorkspacesModule) CLICommands() []CLICommand {
 				case "doctor":
 					return m.api.WorkspaceDoctor(dir)
 				case "lock":
+					if portable {
+						return m.api.GenerateWorkspaceLockPortable(dir)
+					}
 					return m.api.GenerateWorkspaceLock(dir)
 				case "migrate":
 					if err := m.api.MigrateWorkspaceManifest(dir); err != nil {
@@ -290,30 +308,7 @@ func (api *WorkspacesAPI) WorkspaceDoctor(projectDir string) (workspace.DoctorRe
 
 // GenerateWorkspaceLock records the current .dev0.json SHA-256 and resolved runtimes in .dev0.lock.
 func (api *WorkspacesAPI) GenerateWorkspaceLock(projectDir string) (workspace.Lockfile, error) {
-	deps, err := api.m.state()
-	if err != nil {
-		return workspace.Lockfile{}, err
-	}
-	clean, err := validateExistingLocalDir(projectDir)
-	if err != nil {
-		return workspace.Lockfile{}, err
-	}
-	manifest, _, err := config.LoadWorkspaceManifest(clean)
-	if err != nil {
-		return workspace.Lockfile{}, err
-	}
-	if manifest == nil {
-		return workspace.Lockfile{}, errors.New("no .dev0.json manifest found")
-	}
-	runtimes := resolveWorkspaceRuntimes(deps, manifest)
-	lf, err := workspace.BuildLockfile(clean, runtimes)
-	if err != nil {
-		return workspace.Lockfile{}, err
-	}
-	if err := workspace.WriteLockfile(clean, lf); err != nil {
-		return workspace.Lockfile{}, err
-	}
-	return lf, nil
+	return api.generateWorkspaceLockWithOptions(projectDir, workspace.LockfileOptions{})
 }
 
 // MigrateWorkspaceManifest atomically upgrades a v2 .dev0.json to schemaVersion 3 with backup.
@@ -498,6 +493,9 @@ func (api *WorkspacesAPI) WorkspaceUp(projectDir string) (WorkspaceActionResult,
 		api.m.recordWatchers(canon, tracked)
 	}
 
+	api.m.activateWorkspaceProxy(deps, manifest, &res)
+	api.m.activateWorkspaceRemote(deps, canon, manifest, &res)
+
 	if ran, hErr := api.m.runTrustedHook(deps, canon, "onUp", manifest); ran {
 		res.HooksRun = append(res.HooksRun, "onUp")
 		if hErr != nil {
@@ -535,6 +533,9 @@ func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResul
 	stopped, stopErrs := api.m.stopWatchersForDir(deps, canon)
 	res.WatchersStopped = append(res.WatchersStopped, stopped...)
 	res.Errors = append(res.Errors, stopErrs...)
+	if remErrs := api.m.stopWorkspaceRemotes(deps, canon); len(remErrs) > 0 {
+		res.Errors = append(res.Errors, remErrs...)
+	}
 
 	if st, sErr := api.m.RequireTrusted(canon); sErr == nil {
 		res.Trusted = st.Trusted
@@ -601,6 +602,9 @@ func (api *WorkspacesAPI) WorkspaceSwitch(projectDir string) (WorkspaceActionRes
 	var prevStopped, prevHooks, prevErrs []string
 	if prevActive != "" && !sameWorkspacePath(prevActive, canon) {
 		prevStopped, prevErrs = api.m.stopWatchersForDir(deps, prevActive)
+		if remErrs := api.m.stopWorkspaceRemotes(deps, prevActive); len(remErrs) > 0 {
+			prevErrs = append(prevErrs, remErrs...)
+		}
 		if prevMf, _, mErr := config.LoadWorkspaceManifest(prevActive); mErr == nil && prevMf != nil {
 			if ran, hErr := api.m.runTrustedHook(deps, prevActive, "onDown", prevMf); ran {
 				prevHooks = append(prevHooks, "onDown")

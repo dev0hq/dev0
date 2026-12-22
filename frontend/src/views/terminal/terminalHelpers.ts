@@ -1,4 +1,5 @@
 import type { UiTabItem } from '../../components/ui';
+import type { Osc133CommandState } from '../../components/terminal/xtermOsc';
 import type { ExecResult, ShellOption } from '../../lib/types';
 
 export interface OpenRequest {
@@ -8,12 +9,29 @@ export interface OpenRequest {
   shell?: string;
 }
 
+export interface DispatchRequest {
+  seq: number;
+  command: string;
+  workDir?: string;
+  execute?: boolean;
+  newTab?: boolean;
+}
+
+export interface TerminalActionRequest {
+  seq: number;
+  action: 'new-tab' | 'split-horizontal' | 'split-vertical' | 'clear' | 'find';
+}
+
 export interface TerminalTab {
   id: string;
   title: string;
+  customTitle?: boolean;
   workDir: string;
+  cwd?: string;
   shell: string;
   status: 'connecting' | 'connected' | 'closed' | 'error';
+  commandState?: Osc133CommandState;
+  lastExitCode?: number | null;
   seq: number;
 }
 
@@ -60,9 +78,11 @@ export function defaultTitle(workDir: string, num: number): string {
   return name ? `${name}` : `Shell ${num}`;
 }
 
-export function dotTone(status: TerminalTab['status']): 'ok' | 'warn' | 'err' | 'off' {
-  if (status === 'connected') return 'ok';
-  if (status === 'connecting') return 'warn';
-  if (status === 'error') return 'err';
-  return 'off';
+export function dotTone(tab: Pick<TerminalTab, 'status' | 'commandState'>): 'ok' | 'warn' | 'err' | 'off' {
+  if (tab.status === 'error') return 'err';
+  if (tab.status === 'connecting') return 'warn';
+  if (tab.status !== 'connected') return 'off';
+  if (tab.commandState === 'running') return 'warn';
+  if (tab.commandState === 'err') return 'err';
+  return 'ok';
 }

@@ -1,7 +1,7 @@
 import { cachedFetch } from '../../lib/ttlCache';
 import { logsApi } from '../../modules/logs/api';
 import type { ErrorGroup, LogEntry, LogFilterPreset } from '../../lib/types';
-import { fileBasename } from './logsHelpers';
+import { fileBasename, MAX_MERGED_LOG_FILES } from './logsHelpers';
 
 export interface LogsFileDeps {
   getMode: () => 'buffer' | 'file';
@@ -12,9 +12,9 @@ export interface LogsFileDeps {
 
 export function createLogsFileState(deps: LogsFileDeps) {
   let files = $state.raw<string[]>([]);
-  let parsers = $state.raw<string[]>(['plain', 'nginx', 'laravel', 'json']);
-  let selectedFile = $state('');
-  let selectedParser = $state('plain');
+  let parsers = $state.raw<string[]>(['auto', 'plain', 'nginx', 'caddy', 'laravel', 'symfony', 'json']);
+  let selectedFiles = $state.raw<string[]>([]);
+  let selectedParser = $state('auto');
   let lineCap = $state(300);
   let fileEntries = $state.raw<LogEntry[]>([]);
   let loadingFile = $state(false);
@@ -31,6 +31,9 @@ export function createLogsFileState(deps: LogsFileDeps) {
   let destroyed = false;
   let loadFileSeq = 0;
 
+  const selectedFile = $derived(selectedFiles[0] ?? '');
+  const isMerged = $derived(selectedFiles.length > 1);
+
   async function refreshFiles(force = false) {
     listErr = '';
     try {
@@ -40,7 +43,14 @@ export function createLogsFileState(deps: LogsFileDeps) {
       ]);
       files = nextFiles;
       if (nextParsers.length > 0) parsers = nextParsers;
-      if (files.length > 0 && (!selectedFile || !files.includes(selectedFile))) selectedFile = files[0];
+      const validSelected = selectedFiles.filter((f) => nextFiles.includes(f));
+      if (validSelected.length > 0) {
+        selectedFiles = validSelected.slice(0, MAX_MERGED_LOG_FILES);
+      } else if (nextFiles.length > 0) {
+        selectedFiles = [nextFiles[0]];
+      } else {
+        selectedFiles = [];
+      }
     } catch (err) {
       listErr = String(err);
     }
@@ -48,13 +58,13 @@ export function createLogsFileState(deps: LogsFileDeps) {
 
   async function loadFile(quiet = false) {
     deps.setMode('file');
-    if (!selectedFile) {
+    if (selectedFiles.length === 0) {
       fileEntries = [];
       loadingFile = false;
       return;
     }
     const seq = ++loadFileSeq;
-    const targetFile = selectedFile;
+    const targets = selectedFiles.slice(0, MAX_MERGED_LOG_FILES);
     const targetParser = selectedParser;
     const targetCap = lineCap;
     tailErr = '';
@@ -63,7 +73,10 @@ export function createLogsFileState(deps: LogsFileDeps) {
       deps.onExpandReset();
     }
     try {
-      const next = await logsApi.tailLogFile(targetFile, targetParser, targetCap);
+      const next =
+        targets.length === 1
+          ? await logsApi.tailLogFile(targets[0], targetParser, targetCap)
+          : await logsApi.tailMergedLogFiles(targets, targetCap);
       if (seq !== loadFileSeq || deps.getMode() !== 'file') return;
       fileEntries = next;
     } catch (err) {
@@ -73,6 +86,23 @@ export function createLogsFileState(deps: LogsFileDeps) {
     } finally {
       if (seq === loadFileSeq && !quiet) loadingFile = false;
     }
+  }
+
+  function selectSingleFile(path: string) {
+    selectedFiles = path ? [path] : [];
+    void loadFile(false);
+  }
+
+  function toggleMergedFile(path: string) {
+    if (!path) return;
+    if (selectedFiles.includes(path)) {
+      if (selectedFiles.length <= 1) return;
+      selectedFiles = selectedFiles.filter((f) => f !== path);
+    } else {
+      if (selectedFiles.length >= MAX_MERGED_LOG_FILES) return;
+      selectedFiles = [...selectedFiles, path];
+    }
+    void loadFile(false);
   }
 
   function switchToBuffer() {
@@ -89,7 +119,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
     deps.onExpandReset();
     tailErr = '';
     if (files.length === 0) await refreshFiles();
-    if (selectedFile) await loadFile(false);
+    if (selectedFiles.length > 0) await loadFile(false);
     else {
       fileEntries = [];
       loadingFile = false;
@@ -98,7 +128,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
 
   async function refreshCurrent() {
     await refreshFiles(true);
-    if (deps.getMode() === 'file' && selectedFile) await loadFile(false);
+    if (deps.getMode() === 'file' && selectedFiles.length > 0) await loadFile(false);
   }
 
   async function toggleBackendWatch() {
@@ -144,7 +174,6 @@ export function createLogsFileState(deps: LogsFileDeps) {
       presets = await logsApi.listLogFilterPresets();
     } catch (err) {
       presetErr = String(err);
-      deps.onLog?.('logs', 'warn', `Failed to load log filter presets: ${presetErr}`);
     }
   }
 
@@ -157,19 +186,19 @@ export function createLogsFileState(deps: LogsFileDeps) {
     } catch (err) {
       errorGroups = [];
       groupErr = String(err);
-      deps.onLog?.('logs', 'warn', `Failed to group log entries: ${groupErr}`);
     }
   }
 
   async function savePreset(source: string, level: string, minLevelMode: boolean, search: string) {
-    const nameParts = [source !== 'all' ? source : 'all', level !== 'all' ? level : 'all'];
+    const lvlLabel = minLevelMode && level !== 'all' ? `${level}+` : level;
+    const nameParts = [source !== 'all' ? source : 'all', lvlLabel !== 'all' ? lvlLabel : 'all'];
     if (search.trim()) nameParts.push(search.trim().slice(0, 18));
     savingPreset = true;
     presetErr = '';
     try {
       const saved = await logsApi.saveLogFilterPreset({
         id: '',
-        name: nameParts.join(' · '),
+        name: nameParts.join(' / '),
         source,
         level,
         minLevel: minLevelMode ? level : '',
@@ -177,25 +206,22 @@ export function createLogsFileState(deps: LogsFileDeps) {
       });
       await refreshPresets();
       selectedPresetId = saved.id;
-      deps.onLog?.('logs', 'ok', `Saved log preset "${saved.name}"`);
     } catch (err) {
       presetErr = String(err);
-      deps.onLog?.('logs', 'err', `Failed to save preset: ${presetErr}`);
     } finally {
       savingPreset = false;
     }
   }
 
-  async function removeSelectedPreset() {
-    if (!selectedPresetId) return;
+  async function removePresetById(id: string) {
+    if (!id) return;
     presetErr = '';
     try {
-      await logsApi.deleteLogFilterPreset(selectedPresetId);
-      selectedPresetId = '';
+      await logsApi.deleteLogFilterPreset(id);
+      if (selectedPresetId === id) selectedPresetId = '';
       await refreshPresets();
     } catch (err) {
       presetErr = String(err);
-      deps.onLog?.('logs', 'err', `Failed to delete preset: ${presetErr}`);
     }
   }
 
@@ -215,7 +241,13 @@ export function createLogsFileState(deps: LogsFileDeps) {
       return selectedFile;
     },
     set selectedFile(v: string) {
-      selectedFile = v;
+      selectedFiles = v ? [v] : [];
+    },
+    get selectedFiles() {
+      return selectedFiles;
+    },
+    get isMerged() {
+      return isMerged;
     },
     get selectedParser() {
       return selectedParser;
@@ -267,6 +299,8 @@ export function createLogsFileState(deps: LogsFileDeps) {
     },
     refreshFiles,
     loadFile,
+    selectSingleFile,
+    toggleMergedFile,
     switchToBuffer,
     switchToFile,
     refreshCurrent,
@@ -274,7 +308,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
     refreshPresets,
     refreshGroups,
     savePreset,
-    removeSelectedPreset,
+    removePresetById,
     dispose,
   };
 }

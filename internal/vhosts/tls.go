@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -18,6 +19,9 @@ import (
 
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
+
+// LeafCertRenewWindow is the expiry horizon inside which leaf certificates are automatically renewed.
+const LeafCertRenewWindow = 30 * 24 * time.Hour
 
 func normalizeAllowedTLDs(allowedTLDs []string) []string {
 	var out []string
@@ -198,6 +202,127 @@ func GenerateSiteCertWithAliases(certsDir, domain string, aliases []string, allo
 		return "", "", err
 	}
 	return certPath, keyPath, nil
+}
+
+// LeafCertNeedsRenewal reports whether the existing leaf certificate/key pair at certPath/keyPath
+// is missing, unreadable, mismatched, expired, within LeafCertRenewWindow (30 days) of expiry,
+// or has DNS SANs that do not match domain + *.domain + aliases.
+func LeafCertNeedsRenewal(certPath, keyPath, domain string, aliases []string, now time.Time) bool {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	kp, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil || len(kp.Certificate) == 0 {
+		return true
+	}
+	leaf, err := x509.ParseCertificate(kp.Certificate[0])
+	if err != nil {
+		return true
+	}
+	if now.Before(leaf.NotBefore) {
+		return true
+	}
+	if !leaf.NotAfter.After(now.Add(LeafCertRenewWindow)) {
+		return true
+	}
+
+	wantSANs := expectedLeafDNSNames(domain, aliases)
+	if len(leaf.DNSNames) != len(wantSANs) {
+		return true
+	}
+	got := make(map[string]struct{}, len(leaf.DNSNames))
+	for _, san := range leaf.DNSNames {
+		got[strings.ToLower(strings.TrimSpace(san))] = struct{}{}
+	}
+	for _, want := range wantSANs {
+		if _, ok := got[want]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+func expectedLeafDNSNames(domain string, aliases []string) []string {
+	normDomain := strings.ToLower(strings.TrimSpace(domain))
+	dnsNames := []string{normDomain, "*." + normDomain}
+	seenSAN := map[string]struct{}{
+		normDomain:        {},
+		"*." + normDomain: {},
+	}
+	for _, a := range aliases {
+		norm := strings.ToLower(strings.TrimSpace(a))
+		if norm == "" {
+			continue
+		}
+		if _, dup := seenSAN[norm]; !dup {
+			seenSAN[norm] = struct{}{}
+			dnsNames = append(dnsNames, norm)
+		}
+	}
+	return dnsNames
+}
+
+// EnsureSiteCert ensures a valid leaf TLS certificate exists for domain + aliases inside certsDir.
+// If an existing leaf cert/key pair is valid for more than 30 days and its SANs match, it is kept as-is
+// (renewed=false). If missing, expired, within 30 days of expiry, or SANs changed, it is cleanly renewed (renewed=true).
+func EnsureSiteCert(certsDir, domain string, aliases []string, allowedTLDs ...string) (certPath, keyPath string, renewed bool, err error) {
+	return ensureSiteCertAt(certsDir, domain, aliases, time.Now(), allowedTLDs...)
+}
+
+func ensureSiteCertAt(certsDir, domain string, aliases []string, now time.Time, allowedTLDs ...string) (certPath, keyPath string, renewed bool, err error) {
+	tlds := normalizeAllowedTLDs(allowedTLDs)
+	validDomain := func(name string) bool {
+		for _, tld := range tlds {
+			if ValidateLocalDomain(name, tld) == nil {
+				return true
+			}
+		}
+		return false
+	}
+	if !validDomain(domain) {
+		return "", "", false, fmt.Errorf("domain %q is not permitted under allowed local TLDs %v", domain, tlds)
+	}
+	validatedAliases, err := ValidateAliases(aliases)
+	if err != nil {
+		return "", "", false, err
+	}
+	for _, a := range validatedAliases {
+		if !validDomain(a) {
+			return "", "", false, fmt.Errorf("alias %q is not permitted under allowed local TLDs %v", a, tlds)
+		}
+	}
+
+	certPath = filepath.Join(certsDir, domain+".crt")
+	keyPath = filepath.Join(certsDir, domain+".key")
+	if !LeafCertNeedsRenewal(certPath, keyPath, domain, validatedAliases, now) {
+		return certPath, keyPath, false, nil
+	}
+	crt, key, genErr := GenerateSiteCertWithAliases(certsDir, domain, validatedAliases, tlds...)
+	if genErr != nil {
+		return "", "", false, genErr
+	}
+	return crt, key, true, nil
+}
+
+// RenewExpiringSiteCerts checks all TLS-enabled sites and renews any leaf certs expiring within 30 days
+// or whose aliases changed, returning the list of renewed domains.
+func RenewExpiringSiteCerts(certsDir string, sites []Site, allowedTLDs ...string) ([]string, error) {
+	var renewed []string
+	var errs []error
+	for _, s := range sites {
+		if !s.TLSEnabled {
+			continue
+		}
+		_, _, didRenew, err := EnsureSiteCert(certsDir, s.Domain, s.Aliases, allowedTLDs...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", s.Domain, err))
+			continue
+		}
+		if didRenew {
+			renewed = append(renewed, s.Domain)
+		}
+	}
+	return renewed, errors.Join(errs...)
 }
 
 func writePEM(path, blockType string, der []byte, mode os.FileMode) error {

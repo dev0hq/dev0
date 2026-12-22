@@ -2,7 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import Icon from '../components/Icon.svelte';
-  import { UiDropdownMenu, UiSplitPane, UiToolbar, type UiMenuItem } from '../components/ui';
+  import { UiDropdownMenu, UiSplitPane, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
+  import { coreApi } from '../lib/coreApi';
   import { sitesApi } from '../modules/sites/api';
   import type { ShareTunnelInfo, Site, WatcherStatus } from '../lib/types';
   import QuickAppModal from './sites/QuickAppModal.svelte';
@@ -20,6 +21,7 @@
     defaultEditor?: string;
     tld?: string;
     wwwRoot?: string;
+    siteNodeVersions?: Record<string, string>;
     onRefresh: () => void;
     onLog: (source: string, level: string, message: string) => void;
     onOpenPaths: () => void;
@@ -35,6 +37,7 @@
     defaultEditor = '',
     tld = 'test',
     wwwRoot = '',
+    siteNodeVersions = {},
     onRefresh,
     onLog,
     onOpenPaths,
@@ -60,6 +63,7 @@
   let qaTLS = $state(true);
   let qaBusy = $state(false);
   let confirmMigrateSite = $state<Site | null>(null);
+  let searchInputEl = $state<HTMLInputElement | null>(null);
 
   function normalizeWatcherPath(raw?: string): string {
     const clean = (raw ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
@@ -119,10 +123,59 @@
 
   function siteMenuItems(site: Site): UiMenuItem[] {
     return buildSiteMenuItems(site, {
+      onOpenShell: () => void st.openShell(),
+      onOpenExplorer: (s) => void coreApi.openAbsoluteDir(s.path).catch((e) => onLog('sites', 'err', String(e))),
+      onJumpHttp,
+      onJumpLogs,
+      onToggleAliases: (s) => {
+        if (st.selected?.domain !== s.domain) st.requestSelectSite(s);
+        st.aliasesOpen = !st.aliasesOpen;
+      },
       onCopyUrl: (s) => void st.copySiteUrl(s),
       onEnableTLS: (s) => void st.enableTLS(s),
       onRemoveManualSite: (s) => void st.removeManualSite(s),
     });
+  }
+
+  function isEditableTarget(el: EventTarget | null): boolean {
+    if (!(el instanceof HTMLElement)) return false;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+    return Boolean(el.closest('.cm-editor, [role="dialog"]'));
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (quickOpen || regOpen || st.tunnelAuthOpen || confirmMigrateSite !== null || st.pendingDiscard !== null) {
+      return;
+    }
+    if (isEditableTarget(e.target)) return;
+
+    if (e.key === '/') {
+      e.preventDefault();
+      searchInputEl?.focus();
+      searchInputEl?.select();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (filteredSites.length === 0) return;
+      e.preventDefault();
+      const idx = filteredSites.findIndex((s) => s.domain === st.selected?.domain);
+      const nextIdx =
+        e.key === 'ArrowDown' ? (idx < 0 ? 0 : Math.min(filteredSites.length - 1, idx + 1)) : idx <= 0 ? 0 : idx - 1;
+      const target = filteredSites[nextIdx];
+      if (target) st.requestSelectSite(target);
+      return;
+    }
+    if (e.key === 'o' && st.selected) {
+      e.preventDefault();
+      st.openSelectedSite();
+      return;
+    }
+    if (e.key === 'e' && st.selected) {
+      e.preventDefault();
+      void st.openEditor();
+    }
   }
 
   function openQuickApp() {
@@ -165,13 +218,23 @@
   });
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div class="workbench">
   <UiToolbar title="Sites">
     {#snippet meta()}
-      <span class="meta-item mono">{sites.length}</span>
-      <span class="meta-item">site{sites.length === 1 ? '' : 's'}</span>
-      <span class="meta-sep" aria-hidden="true">·</span>
+      <span class="meta-item mono">{sites.length} site{sites.length === 1 ? '' : 's'}</span>
       <span class="meta-item mono">.{tld}</span>
+      <span class="meta-item">
+        <UiStatusDot
+          tone={st.dnsStatus.running ? 'ok' : 'idle'}
+          label={st.dnsStatus.running ? `DNS :${st.dnsStatus.port}` : 'DNS off'}
+          title={st.dnsStatus.running
+            ? `Loopback DNS active on ${st.dnsStatus.listenAddr} (*.${st.dnsStatus.tld})`
+            : 'Loopback DNS inactive (configure in Settings)'}
+          mono={true}
+        />
+      </span>
     {/snippet}
 
     {#snippet actions()}
@@ -199,6 +262,7 @@
         selected={st.selected}
         siteQuery={st.siteQuery}
         phpVersions={st.phpVersions}
+        bind:searchInputEl
         onQueryChange={(v) => (st.siteQuery = v)}
         onSelectSite={st.requestSelectSite}
         onOpenQuickApp={openQuickApp}
@@ -226,6 +290,22 @@
         foundEditors={st.foundEditors}
         {resolvedEditor}
         pickedEditorId={st.pickedEditorId}
+        siteMeta={{
+          phpVersions: st.phpVersions,
+          nodeVersions: st.nodeVersions,
+          siteNodeVersion: st.siteNodeVersion,
+          configuredNodeVersion: st.selected ? (siteNodeVersions[st.selected.domain] ?? '') : '',
+          aliases: st.siteAliases,
+          aliasesOpen: st.aliasesOpen,
+          aliasesBusy: st.aliasesBusy,
+          runtimeBusy: st.runtimeBusy,
+          onToggleAliases: () => (st.aliasesOpen = !st.aliasesOpen),
+          onSaveAliases: (next) => st.saveSiteAliases(next),
+          onSetPHPVersion: (ver) => void st.setSitePHPVersion(ver),
+          onSetNodeVersion: (ver) => void st.setSiteNodeVersion(ver),
+        }}
+        siteTasks={st.siteTasks}
+        tasksLoading={st.tasksLoading}
         {selectedWatchers}
         {selectedShareTunnels}
         watcherName={st.watcherName}
@@ -253,8 +333,6 @@
         onConfirmMigrate={(target) => (confirmMigrateSite = target)}
         onRunGitAction={st.runGitAction}
         {onJumpTerminal}
-        {onJumpHttp}
-        {onJumpLogs}
         {onRefresh}
         {onLog}
       />
@@ -335,11 +413,10 @@
 
 <style>
   .meta-item {
+    display: inline-flex;
+    align-items: center;
     font-size: 0.8571rem;
     color: var(--text-2);
     white-space: nowrap;
-  }
-  .meta-sep {
-    color: var(--border-strong);
   }
 </style>

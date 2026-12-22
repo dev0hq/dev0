@@ -7,12 +7,14 @@
   import { servicesApi } from '../../modules/services/api';
   import { copyText } from '../../lib/ui';
   import { sitesApi } from '../../modules/sites/api';
-  import type { ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import type { ProjectTask, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
 
   interface Props {
     selected: Site;
     watchers: WatcherStatus[];
     shareTunnels: ShareTunnelInfo[];
+    siteTasks: ProjectTask[];
+    tasksLoading?: boolean;
     watcherName: string;
     watcherCmd: string;
     gitBranches: string[];
@@ -38,6 +40,8 @@
     selected,
     watchers,
     shareTunnels,
+    siteTasks,
+    tasksLoading = false,
     watcherName,
     watcherCmd,
     gitBranches,
@@ -117,37 +121,31 @@
         <span class="mono muted sec-meta">{watchers.length} active</span>
       </div>
 
-      <div class="row-wrap task-row">
-        {#if selected.runtime === 'php'}
-          <button class="btn btn-sm" type="button" onclick={() => onConfirmMigrate(selected)}>artisan migrate</button>
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => onRunQuickTask('optimize:clear', 'php artisan optimize:clear', selected)}
-          >
-            optimize:clear
-          </button>
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => onRunQuickTask('composer install', 'composer install', selected)}
-          >
-            composer install
-          </button>
-        {:else if selected.runtime === 'node'}
-          <button
-            class="btn btn-sm"
-            type="button"
-            onclick={() => onRunQuickTask('npm install', 'npm install', selected)}
-          >
-            npm install
-          </button>
-        {:else if selected.runtime === 'go'}
-          <button class="btn btn-sm" type="button" onclick={() => onRunQuickTask('go test', 'go test ./...', selected)}>
-            go test ./...
-          </button>
-        {/if}
-      </div>
+      {#if tasksLoading}
+        <p class="empty-hint">Discovering project tasks…</p>
+      {:else if siteTasks.length > 0}
+        <div class="row-wrap task-row" aria-label="Discovered project tasks">
+          {#each siteTasks as task (task.id)}
+            <button
+              class="btn btn-sm task-btn"
+              type="button"
+              title={task.description ? `${task.command} — ${task.description}` : task.command}
+              onclick={() => {
+                if (task.command === 'php artisan migrate') {
+                  onConfirmMigrate(selected);
+                } else {
+                  onRunQuickTask(task.name, task.command, selected);
+                }
+              }}
+            >
+              <span class="muted task-src">{task.source}</span>
+              <span class="mono">{task.name}</span>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <p class="empty-hint">No runnable tasks found in package.json, composer.json, Makefile, or Taskfile.</p>
+      {/if}
 
       <div class="row-wrap form-row">
         <input
@@ -423,6 +421,12 @@
   .task-row,
   .form-row {
     gap: 6px;
+  }
+  .task-btn {
+    gap: 5px;
+  }
+  .task-src {
+    font-size: 0.7143rem;
   }
   .watcher-name {
     width: 112px;

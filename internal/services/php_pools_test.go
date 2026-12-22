@@ -1,6 +1,9 @@
 package services
 
 import (
+	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,5 +213,120 @@ func TestPHPPoolAutoRestartBoundedAndStopCancels(t *testing.T) {
 	mgr.mu.RUnlock()
 	if gotErr != "" {
 		t.Fatalf("expected StopPHPPool to clear poolErrs, got %q", gotErr)
+	}
+}
+
+func TestPHPPoolWorkersClampEnvAndRoundRobin(t *testing.T) {
+	if got := ClampPHPPoolWorkers(0); got != 1 {
+		t.Fatalf("ClampPHPPoolWorkers(0) = %d, want 1", got)
+	}
+	if got := ClampPHPPoolWorkers(-3); got != 1 {
+		t.Fatalf("ClampPHPPoolWorkers(-3) = %d, want 1", got)
+	}
+	if got := ClampPHPPoolWorkers(3); got != 3 {
+		t.Fatalf("ClampPHPPoolWorkers(3) = %d, want 3", got)
+	}
+	if got := ClampPHPPoolWorkers(99); got != 4 {
+		t.Fatalf("ClampPHPPoolWorkers(99) = %d, want 4", got)
+	}
+
+	env := phpPoolEnvWithWorkers([]string{"PATH=/bin"}, 6)
+	var hasMaxReq, hasChildren bool
+	for _, kv := range env {
+		if kv == "PHP_FCGI_MAX_REQUESTS=0" {
+			hasMaxReq = true
+		}
+		if kv == "PHP_FCGI_CHILDREN=4" {
+			hasChildren = true
+		}
+	}
+	if !hasMaxReq || !hasChildren {
+		t.Fatalf("expected PHP_FCGI_MAX_REQUESTS=0 and PHP_FCGI_CHILDREN=4 in %v", env)
+	}
+
+	// Verify allocatePoolWorkerPorts allocates distinct non-reserved ports.
+	reserved := map[int]bool{9080: true}
+	ports, err := allocatePoolWorkerPorts("127.0.0.1", 4, reserved)
+	if err != nil {
+		t.Fatalf("allocatePoolWorkerPorts: %v", err)
+	}
+	if len(ports) != 4 {
+		t.Fatalf("got %d ports, want 4", len(ports))
+	}
+	seen := make(map[int]bool)
+	for _, p := range ports {
+		if p < 1024 || p == 9080 || seen[p] {
+			t.Fatalf("invalid or duplicate worker port %d in %v", p, ports)
+		}
+		seen[p] = true
+	}
+
+	// Verify servePoolRoundRobin balances across 2 mock workers and shuts down cleanly.
+	var backendPorts []int
+	for i := 1; i <= 2; i++ {
+		bln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen backend %d: %v", i, err)
+		}
+		defer func() { _ = bln.Close() }()
+		backendPorts = append(backendPorts, bln.Addr().(*net.TCPAddr).Port)
+		label := fmt.Sprintf("w%d", i)
+		go func(l net.Listener, tag string) {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte(tag))
+				_ = c.Close()
+			}
+		}(bln, label)
+	}
+	frontLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen front: %v", err)
+	}
+	go servePoolRoundRobin(frontLn, "127.0.0.1", backendPorts)
+	defer func() { _ = frontLn.Close() }()
+
+	hits := map[string]int{}
+	for i := 0; i < 4; i++ {
+		conn, err := net.DialTimeout("tcp", frontLn.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatalf("dial front %d: %v", i, err)
+		}
+		b, _ := io.ReadAll(conn)
+		_ = conn.Close()
+		hits[string(b)]++
+	}
+	if hits["w1"] != 2 || hits["w2"] != 2 {
+		t.Fatalf("expected balanced 2/2 round-robin hits, got %v", hits)
+	}
+
+	// Verify Manager worker preference clamping and listing.
+	dir := t.TempDir()
+	mgr, err := NewManager(config.Paths{
+		BaseDir:     dir,
+		LogsDir:     filepath.Join(dir, "logs"),
+		RuntimesDir: filepath.Join(dir, "runtimes"),
+	}, "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	if got := mgr.SetPHPPoolWorkers("8.3", 8); got != 4 {
+		t.Fatalf("SetPHPPoolWorkers(8.3, 8) = %d, want 4", got)
+	}
+	if got := mgr.GetPHPPoolWorkers("8.3"); got != 4 {
+		t.Fatalf("GetPHPPoolWorkers(8.3) = %d, want 4", got)
+	}
+	stubExe := filepath.Join(dir, "php-cgi-stub.exe")
+	if err := os.WriteFile(stubExe, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listed := mgr.ListPHPPools([]PHPPoolSpec{{Version: "8.3", CGIExe: stubExe, Port: 49283, SiteCount: 1}})
+	if len(listed) != 1 || listed[0].Workers != 4 {
+		t.Fatalf("expected listed pool workers=4, got %+v", listed)
 	}
 }

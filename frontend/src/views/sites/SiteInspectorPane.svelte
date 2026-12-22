@@ -11,12 +11,11 @@
     type UiMenuItem,
     type UiTabItem,
   } from '../../components/ui';
-  import { coreApi } from '../../lib/coreApi';
-  import { sitesApi } from '../../modules/sites/api';
-  import type { EditorInfo, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import type { EditorInfo, ProjectTask, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
   import GitWriteControls from './GitWriteControls.svelte';
+  import SiteMetaStrip from './SiteMetaStrip.svelte';
   import SiteWatchersPanel from './SiteWatchersPanel.svelte';
-  import type { EditorMode, InspectorTab } from './sitesViewHelpers';
+  import { createGitWriteHandlers, type EditorMode, type InspectorTab, type SiteMetaProps } from './sitesViewHelpers';
 
   interface Props {
     selected: Site | null;
@@ -36,6 +35,9 @@
     foundEditors: EditorInfo[];
     resolvedEditor: EditorInfo | null;
     pickedEditorId: string;
+    siteMeta: SiteMetaProps;
+    siteTasks: ProjectTask[];
+    tasksLoading: boolean;
     selectedWatchers: WatcherStatus[];
     selectedShareTunnels: ShareTunnelInfo[];
     watcherName: string;
@@ -63,8 +65,6 @@
     onConfirmMigrate: (target: Site) => void;
     onRunGitAction: (label: string, fn: () => Promise<string>) => Promise<boolean>;
     onJumpTerminal?: (path: string) => void;
-    onJumpHttp?: (url: string) => void;
-    onJumpLogs?: () => void;
     onRefresh: () => void;
     onLog: (source: string, level: string, message: string) => void;
   }
@@ -87,6 +87,9 @@
     foundEditors,
     resolvedEditor,
     pickedEditorId,
+    siteMeta,
+    siteTasks,
+    tasksLoading,
     selectedWatchers,
     selectedShareTunnels,
     watcherName,
@@ -114,11 +117,11 @@
     onConfirmMigrate,
     onRunGitAction,
     onJumpTerminal,
-    onJumpHttp,
-    onJumpLogs,
     onRefresh,
     onLog,
   }: Props = $props();
+
+  const gitHandlers = $derived(createGitWriteHandlers(onRefresh));
 </script>
 
 <section class="wb-pane flex-1">
@@ -134,14 +137,16 @@
     <div class="site-head">
       <div class="site-head-left min-w-0">
         <strong class="mono truncate site-domain" title={selected.path}>{selected.domain}</strong>
-        <UiStatusDot
-          tone={selected.tlsEnabled ? 'ok' : 'idle'}
-          title={selected.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}
-        />
+        <span class="tls-pill" title={selected.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}>
+          <UiStatusDot tone={selected.tlsEnabled ? 'ok' : 'idle'} />
+          <span class="mono tls-label" class:is-https={selected.tlsEnabled}>
+            {selected.tlsEnabled ? 'HTTPS' : 'HTTP'}
+          </span>
+        </span>
         {#if selected.git.isRepo}
           <UiStatusDot
             tone={selected.git.dirty > 0 ? 'warn' : 'ok'}
-            label={selected.git.branch}
+            label={selected.git.dirty > 0 ? `${selected.git.branch} +${selected.git.dirty}` : selected.git.branch}
             title="{selected.git.branch} ({selected.git.summary})"
             mono={true}
           />
@@ -150,68 +155,23 @@
 
       <div class="site-head-actions">
         <button
-          class="btn-icon"
+          class="btn btn-sm btn-primary"
           type="button"
-          title="Open in browser ({siteUrl})"
+          title="Open in browser ({siteUrl}) [o]"
           aria-label="Open {siteUrl} in browser"
           onclick={onOpenSelectedSite}
         >
-          <Icon name="external" size={14} />
+          <Icon name="external" size={13} />
+          <span>Open</span>
         </button>
-        <button
-          class="btn-icon"
-          type="button"
-          title="Open folder in Explorer"
-          aria-label="Open folder in Explorer"
-          onclick={() => {
-            if (selected) {
-              void coreApi.openAbsoluteDir(selected.path).catch((e) => onLog('sites', 'err', String(e)));
-            }
-          }}
-        >
-          <Icon name="folder" size={14} />
-        </button>
-        <button
-          class="btn-icon"
-          type="button"
-          title="Open Stack Shell"
-          aria-label="Open Stack Shell"
-          onclick={onOpenShell}
-        >
-          <Icon name="terminal" size={14} />
-        </button>
-        {#if onJumpTerminal}
-          <button
-            class="btn-icon"
-            type="button"
-            title="Open Terminal at {selected.path}"
-            aria-label="Open Terminal at {selected.path}"
-            onclick={() => selected && onJumpTerminal(selected.path)}
-          >
-            <Icon name="terminal-square" size={14} />
-          </button>
-        {/if}
-        {#if onJumpHttp}
-          <button
-            class="btn-icon"
-            type="button"
-            title="Open HTTP tester with {siteUrl}"
-            aria-label="Open HTTP tester with {siteUrl}"
-            onclick={() => onJumpHttp(siteUrl)}
-          >
-            <Icon name="http" size={14} />
-          </button>
-        {/if}
-        {#if onJumpLogs}
-          <button class="btn-icon" type="button" title="Open Logs" aria-label="Open Logs" onclick={onJumpLogs}>
-            <Icon name="logs" size={14} />
-          </button>
-        {/if}
-
-        <span class="head-sep" aria-hidden="true"></span>
 
         <div class="ed-split">
-          <button class="btn btn-sm" type="button" onclick={() => onOpenEditor()}>
+          <button
+            class="btn btn-sm btn-ghost"
+            type="button"
+            title="Open in {resolvedEditor?.name ?? 'Editor'} [e]"
+            onclick={() => onOpenEditor()}
+          >
             <Icon name="code" size={13} />
             <span>{resolvedEditor?.name ?? 'Editor'}</span>
           </button>
@@ -219,7 +179,7 @@
             <UiSelect
               compact={true}
               align="end"
-              maxWidth="120px"
+              maxWidth="112px"
               ariaLabel="Choose editor"
               value={pickedEditorId || resolvedEditor?.id || ''}
               items={foundEditors.map((ed) => ({ value: ed.id, label: ed.name }))}
@@ -231,6 +191,16 @@
           {/if}
         </div>
 
+        <button
+          class="btn btn-sm btn-ghost"
+          type="button"
+          title="Open Terminal at {selected.path}"
+          onclick={() => (onJumpTerminal ? onJumpTerminal(selected.path) : onOpenShell())}
+        >
+          <Icon name="terminal" size={13} />
+          <span>Terminal</span>
+        </button>
+
         <UiDropdownMenu
           triggerClass="btn-icon"
           triggerIcon="more-horizontal"
@@ -241,6 +211,8 @@
         />
       </div>
     </div>
+
+    <SiteMetaStrip {selected} {...siteMeta} />
 
     <div class="site-tabs-bar">
       <UiTabs
@@ -285,6 +257,8 @@
             {selected}
             watchers={selectedWatchers}
             shareTunnels={selectedShareTunnels}
+            {siteTasks}
+            {tasksLoading}
             {watcherName}
             {watcherCmd}
             {gitBranches}
@@ -311,36 +285,7 @@
                 repoPath={selected.path}
                 currentBranch={selected.git.branch}
                 branches={gitBranches}
-                onStageFiles={async (repo, paths) => {
-                  await sitesApi.gitStageFiles(repo, paths);
-                  onRefresh();
-                }}
-                onUnstageFiles={async (repo, paths) => {
-                  await sitesApi.gitUnstageFiles(repo, paths);
-                  onRefresh();
-                }}
-                onCommit={async (repo, msg) => {
-                  const hash = await sitesApi.gitCommit(repo, msg);
-                  onRefresh();
-                  return hash;
-                }}
-                onPush={async (repo, remote, branch, setUpstream) => {
-                  await sitesApi.gitPush(repo, remote, branch, setUpstream);
-                  onRefresh();
-                }}
-                onFetch={async (repo, remote) => {
-                  await sitesApi.gitFetch(repo, remote);
-                  onRefresh();
-                }}
-                onDeleteBranch={async (repo, branch, force) => {
-                  await sitesApi.gitDeleteBranch(repo, branch, force);
-                  onRefresh();
-                }}
-                onRefreshWorktrees={(repo) => sitesApi.gitListWorktrees(repo)}
-                onRemoveWorktree={async (repo, wtPath, force) => {
-                  await sitesApi.gitRemoveWorktree(repo, wtPath, force);
-                  onRefresh();
-                }}
+                {...gitHandlers}
                 {onLog}
               />
             </div>
@@ -373,7 +318,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    min-height: 44px;
+    min-height: 38px;
     padding: 0 14px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
@@ -389,24 +334,29 @@
     font-size: 0.9286rem;
     color: var(--text);
   }
+  .tls-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .tls-label {
+    font-size: 0.7143rem;
+    color: var(--muted);
+  }
+  .tls-label.is-https {
+    color: var(--text-2);
+  }
   .site-head-actions {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
-    flex: none;
-  }
-  .head-sep {
-    width: 1px;
-    height: 16px;
-    background: var(--border);
-    margin: 0 6px;
+    gap: 4px;
     flex: none;
   }
   .ed-split {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    margin-right: 4px;
+    gap: 2px;
   }
   .site-tabs-bar {
     display: flex;
@@ -415,7 +365,7 @@
     gap: 8px;
     padding: 0 14px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
     min-width: 0;
   }
@@ -434,7 +384,7 @@
   .status-note {
     padding: 6px 14px;
     border-top: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     font-size: 0.7857rem;
     color: var(--muted);
     flex: none;

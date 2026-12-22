@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { UiAlertDialog, UiButton, UiEmptyState, UiToolbar } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiSplitPane, UiToolbar } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
   import type { Site } from '../../lib/types';
@@ -13,9 +13,10 @@
     type WorkspaceVaultStatus,
   } from './api';
   import WorkspacesActionCard from './WorkspacesActionCard.svelte';
+  import WorkspacesConfirmDialog from './WorkspacesConfirmDialog.svelte';
   import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
   import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';
-  import WorkspacesSitePicker from './WorkspacesSitePicker.svelte';
+  import WorkspacesSitePicker, { type WorkspaceRailEntry } from './WorkspacesSitePicker.svelte';
   import WorkspacesVaultModal from './WorkspacesVaultModal.svelte';
 
   let { ctx }: { ctx: ShellContext } = $props();
@@ -29,9 +30,13 @@
     }
   }
 
+  function shortDirLabel(dir: string): string {
+    return dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+  }
+
   let projectDir = $state(loadPref('workspacesLastDir', ''));
   let recentDirs = $state.raw<string[]>(loadRecentDirs());
-  let localSites = $state.raw<Site[]>([]);
+  let loadedSites = $state.raw<Site[] | null>(null);
   let sitesLoading = $state(false);
   let sitesErr = $state('');
   let inspection = $state.raw<WorkspaceInspection | null>(null);
@@ -39,17 +44,41 @@
   let vaultModalOpen = $state(false);
   let doctor = $state.raw<WorkspaceDoctorReport | null>(null);
   let actionResult = $state.raw<WorkspaceActionResult | null>(null);
-  let activeWorkspaceDir = $state('');
+  let activeWorkspaceOverride = $state<string | null>(null);
   let loading = $state(false);
   let busyAction = $state('');
   let errMsg = $state('');
   let confirmAction = $state<'trust' | 'revoke' | 'migrate' | null>(null);
+
+  const activeWorkspaceDir = $derived(
+    activeWorkspaceOverride ?? ctx.getData<{ activeWorkspace?: string }>('workspaces', {}).activeWorkspace ?? '',
+  );
+  const localSites = $derived(loadedSites ?? ctx.getData<Site[]>('sites', []));
 
   const isActiveWorkspace = $derived(
     Boolean(
       inspection?.path && activeWorkspaceDir && inspection.path.toLowerCase() === activeWorkspaceDir.toLowerCase(),
     ),
   );
+  const hasOtherActive = $derived(Boolean(activeWorkspaceDir && !isActiveWorkspace));
+
+  const railEntries = $derived.by<WorkspaceRailEntry[]>(() => {
+    const out: WorkspaceRailEntry[] = [];
+    const seen = new Set<string>();
+    for (const s of localSites) {
+      const key = s.path.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ path: s.path, label: s.domain || s.name, subtitle: s.path, isSite: true });
+    }
+    for (const dir of recentDirs) {
+      const key = dir.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ path: dir, label: shortDirLabel(dir), subtitle: dir, isSite: false });
+    }
+    return out;
+  });
 
   const trustHookEntries = $derived.by(() => {
     const hooks = inspection?.manifest?.hooks;
@@ -61,7 +90,7 @@
     const trimmed = dir.trim();
     if (!trimmed) return;
     savePref('workspacesLastDir', trimmed);
-    const next = [trimmed, ...recentDirs.filter((d) => d !== trimmed)].slice(0, 5);
+    const next = [trimmed, ...recentDirs.filter((d) => d.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8);
     recentDirs = next;
     savePref('workspacesRecentDirs', JSON.stringify(next));
   }
@@ -70,11 +99,8 @@
     sitesLoading = true;
     sitesErr = '';
     try {
-      const listed = await workspacesApi.listLocalSites();
-      localSites = listed;
+      loadedSites = await workspacesApi.listLocalSites();
     } catch (err) {
-      const cached = ctx.getData<Site[]>('sites', []);
-      if (cached.length > 0 && localSites.length === 0) localSites = cached;
       sitesErr = String(err);
       ctx.pushLog('workspaces', 'warn', `Failed to list local sites: ${sitesErr}`);
     } finally {
@@ -136,13 +162,18 @@
     }
   }
 
-  async function generateLock() {
+  async function generateLock(portable = false) {
     if (!inspection?.path) return;
     busyAction = 'lock';
     errMsg = '';
     try {
-      await workspacesApi.generateWorkspaceLock(inspection.path);
-      ctx.pushLog('workspaces', 'ok', 'Generated .dev0.lock');
+      if (portable) {
+        await workspacesApi.generateWorkspaceLockPortable(inspection.path);
+        ctx.pushLog('workspaces', 'ok', 'Generated portable .dev0.lock');
+      } else {
+        await workspacesApi.generateWorkspaceLock(inspection.path);
+        ctx.pushLog('workspaces', 'ok', 'Generated .dev0.lock');
+      }
       await inspect(inspection.path);
       if (doctor) await runDoctor();
     } catch (err) {
@@ -182,9 +213,9 @@
 
   async function refreshActive() {
     try {
-      activeWorkspaceDir = (await workspacesApi.activeWorkspace()) || '';
+      activeWorkspaceOverride = (await workspacesApi.activeWorkspace()) || '';
     } catch {
-      activeWorkspaceDir = '';
+      activeWorkspaceOverride = '';
     }
   }
 
@@ -205,9 +236,9 @@
             : await workspacesApi.workspaceSwitch(inspection.path);
       actionResult = res;
       if (action === 'switch' || res.active) {
-        activeWorkspaceDir = res.path || inspection.path;
+        activeWorkspaceOverride = res.path || inspection.path;
       } else if (action === 'down' && isActiveWorkspace) {
-        activeWorkspaceDir = '';
+        activeWorkspaceOverride = '';
       }
       ctx.pushLog(
         'workspaces',
@@ -222,14 +253,67 @@
     }
   }
 
+  function handleKeydown(e: KeyboardEvent) {
+    if (confirmAction !== null || vaultModalOpen) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      (e.target as HTMLElement | null)?.isContentEditable
+    ) {
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (railEntries.length === 0) return;
+      e.preventDefault();
+      const idx = railEntries.findIndex((r) => r.path.toLowerCase() === projectDir.trim().toLowerCase());
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? idx < 0
+            ? 0
+            : (idx + 1) % railEntries.length
+          : idx <= 0
+            ? railEntries.length - 1
+            : idx - 1;
+      void inspect(railEntries[nextIdx].path);
+      return;
+    }
+    if (!inspection?.hasManifest || busyAction) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!inspection.trust.trusted) {
+        confirmAction = 'trust';
+      } else if (isActiveWorkspace) {
+        void runLifecycle('down');
+      } else {
+        void runLifecycle(hasOtherActive ? 'switch' : 'up');
+      }
+    } else if (e.key === 'd' || e.key === 'D') {
+      e.preventDefault();
+      void runDoctor();
+    } else if (e.key === 'l' || e.key === 'L') {
+      e.preventDefault();
+      void generateLock(false);
+    }
+  }
+
   onMount(() => {
     void loadSites();
     void refreshActive();
-    if (projectDir.trim() && coreApi.isDesktop()) {
-      void inspect(projectDir);
+    const initialDir = (projectDir || activeWorkspaceDir).trim();
+    if (initialDir) {
+      projectDir = initialDir;
+      if (coreApi.isDesktop()) {
+        void inspect(initialDir);
+      }
     }
   });
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 <div class="workbench">
   <UiToolbar title="Workspaces">
@@ -243,16 +327,14 @@
     {#snippet actions()}
       <UiButton
         size="sm"
-        icon="search"
+        variant="ghost"
+        icon="refresh"
         disabled={loading || !projectDir.trim()}
         {loading}
         onclick={() => void inspect()}
       >
         Inspect
       </UiButton>
-      {#if coreApi.isDesktop()}
-        <UiButton size="sm" onclick={() => void pickFolder()}>Browse…</UiButton>
-      {/if}
     {/snippet}
   </UiToolbar>
 
@@ -260,107 +342,80 @@
     <div class="inline-banner err" role="alert">
       <span class="err-text">{errMsg}</span>
       {#if projectDir.trim()}
-        <UiButton size="sm" onclick={() => void inspect()}>Retry</UiButton>
+        <UiButton size="sm" variant="ghost" onclick={() => void inspect()}>Retry</UiButton>
       {/if}
       <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
     </div>
   {/if}
 
-  <div class="ws-body">
-    <WorkspacesSitePicker
-      {projectDir}
-      sites={localSites}
-      {sitesLoading}
-      {sitesErr}
-      {recentDirs}
-      onDirChange={(next) => (projectDir = next)}
-      onInspect={(dir) => void inspect(dir)}
-      onRetrySites={() => void loadSites()}
-    />
-
-    {#if !inspection}
-      {#if errMsg}
-        <UiEmptyState
-          icon="alert-circle"
-          title="Could not inspect workspace"
-          description="Check the directory path and permissions, then retry."
-          centered={true}
+  <div class="ws-split-wrap">
+    <UiSplitPane
+      storageKey="workspacesSplit"
+      defaultSize={260}
+      minFirst={210}
+      maxFirst={380}
+      ariaLabel="Resize workspaces rail"
+    >
+      {#snippet first()}
+        <WorkspacesSitePicker
+          {projectDir}
+          {activeWorkspaceDir}
+          entries={railEntries}
+          {sitesLoading}
+          {sitesErr}
+          onDirChange={(next) => (projectDir = next)}
+          onInspect={(dir) => void inspect(dir)}
+          onPickFolder={() => void pickFolder()}
+          onRetrySites={() => void loadSites()}
         />
-      {:else}
-        <UiEmptyState
-          icon="layers"
-          title="Inspect a workspace manifest"
-          description="Enter or browse to a project folder to verify .dev0.json v3 trust, drift, lockfile, and .env.example keys."
-          centered={true}
-        />
-      {/if}
-    {:else}
-      <WorkspacesDetailCard
-        {inspection}
-        {vaultStatus}
-        isActive={isActiveWorkspace}
-        {busyAction}
-        onLifecycle={(action) => void runLifecycle(action)}
-        onConfirm={(action) => (confirmAction = action)}
-        onDoctor={() => void runDoctor()}
-        onGenerateLock={() => void generateLock()}
-        onOpenVault={() => (vaultModalOpen = true)}
-      />
+      {/snippet}
 
-      {#if actionResult}
-        <WorkspacesActionCard result={actionResult} onDismiss={() => (actionResult = null)} />
-      {/if}
+      {#snippet second()}
+        <div class="ws-pane">
+          {#if !inspection}
+            <UiEmptyState
+              icon={errMsg ? 'alert-circle' : 'layers'}
+              title={errMsg ? 'Could not inspect workspace' : 'Select a workspace'}
+              description={errMsg
+                ? 'Check the directory path and permissions, then retry.'
+                : 'Pick a local site from the rail or browse to a folder containing .dev0.json v3.'}
+              centered={true}
+            />
+          {:else}
+            <WorkspacesDetailCard
+              {inspection}
+              {vaultStatus}
+              isActive={isActiveWorkspace}
+              {hasOtherActive}
+              {busyAction}
+              onLifecycle={(action) => void runLifecycle(action)}
+              onConfirm={(action) => (confirmAction = action)}
+              onDoctor={() => void runDoctor()}
+              onGenerateLock={(portable) => void generateLock(portable)}
+              onOpenVault={() => (vaultModalOpen = true)}
+            />
 
-      {#if doctor}
-        <WorkspacesDoctorSection {doctor} />
-      {/if}
-    {/if}
+            {#if actionResult}
+              <WorkspacesActionCard result={actionResult} onDismiss={() => (actionResult = null)} />
+            {/if}
+
+            {#if doctor}
+              <WorkspacesDoctorSection {doctor} />
+            {/if}
+          {/if}
+        </div>
+      {/snippet}
+    </UiSplitPane>
   </div>
 </div>
 
-<UiAlertDialog
-  open={confirmAction !== null}
-  title={confirmAction === 'trust'
-    ? 'Approve workspace trust?'
-    : confirmAction === 'revoke'
-      ? 'Revoke workspace trust?'
-      : 'Migrate .dev0.json to v3?'}
-  description={confirmAction === 'trust'
-    ? 'Trust pins this workspace to the exact SHA-256 digest of its current .dev0.json. Any future edit will require re-approval.'
-    : confirmAction === 'revoke'
-      ? 'Revoking trust blocks execution of workspace-declared commands until re-approved.'
-      : 'Upgrades .dev0.json to schemaVersion 3 atomically and saves a backup copy of the v2 manifest.'}
+<WorkspacesConfirmDialog
+  action={confirmAction}
+  {inspection}
+  {trustHookEntries}
   onClose={() => (confirmAction = null)}
->
-  {#snippet body()}
-    {#if inspection}
-      <div class="ws-dialog-meta mono">
-        <div>Path: {inspection.path}</div>
-        {#if confirmAction === 'trust' && inspection.manifestSha256}
-          <div>SHA-256: {inspection.manifestSha256}</div>
-        {/if}
-        {#if confirmAction === 'trust' && trustHookEntries.length > 0}
-          <div class="ws-trust-hooks">
-            <div class="ws-trust-hooks-title">Declared lifecycle hooks that will run on Up / Down:</div>
-            {#each trustHookEntries as [hName, hCmd] (hName)}
-              <div>{hName}: {hCmd}</div>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/if}
-  {/snippet}
-  {#snippet actions()}
-    <UiButton onclick={() => (confirmAction = null)}>Cancel</UiButton>
-    <UiButton variant={confirmAction === 'revoke' ? 'danger' : 'primary'} onclick={() => void executeConfirmed()}>
-      {confirmAction === 'trust'
-        ? 'Approve & pin digest'
-        : confirmAction === 'revoke'
-          ? 'Revoke trust'
-          : 'Migrate to v3'}
-    </UiButton>
-  {/snippet}
-</UiAlertDialog>
+  onConfirm={() => void executeConfirmed()}
+/>
 
 {#if inspection?.path}
   <WorkspacesVaultModal
@@ -382,43 +437,20 @@
 {/if}
 
 <style>
-  .ws-body {
-    flex: 1;
+  .ws-split-wrap {
+    flex: 1 1 auto;
     min-height: 0;
-    overflow: auto;
-    padding: 12px 14px;
     display: flex;
-    flex-direction: column;
-    gap: 12px;
   }
-  .ws-dialog-meta {
-    font-size: 0.7857rem;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-deep);
-    color: var(--text-2);
-    overflow-wrap: anywhere;
+  .ws-pane {
+    height: 100%;
+    overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: 4px;
   }
   .err-text {
     overflow-wrap: anywhere;
     flex: 1;
     min-width: 0;
-  }
-  .ws-trust-hooks {
-    margin-top: 4px;
-    padding-top: 6px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .ws-trust-hooks-title {
-    color: var(--accent);
-    font-family: var(--font-ui);
-    font-weight: 600;
   }
 </style>

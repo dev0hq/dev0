@@ -1,12 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,5 +102,102 @@ func TestTopSnapshotAndFormatTable(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("daemon did not shut down")
+	}
+}
+
+func TestTopWatchSparklineAndInteractiveLoop(t *testing.T) {
+	spark := RenderSparkline([]float64{0, 25, 50, 75, 100}, 5)
+	if len([]rune(spark)) != 5 || !strings.HasPrefix(spark, "▁") || !strings.HasSuffix(spark, "█") {
+		t.Fatalf("unexpected sparkline %q", spark)
+	}
+
+	var mu sync.Mutex
+	mysqlRunning := true
+	restarted := ""
+	toggled := ""
+
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		// Toggle stop on mysql ('s'), move down ('j'), restart redis ('r'), tail logs ('l'), quit ('q').
+		_, _ = pw.Write([]byte("s"))
+		time.Sleep(25 * time.Millisecond)
+		_, _ = pw.Write([]byte("j"))
+		time.Sleep(25 * time.Millisecond)
+		_, _ = pw.Write([]byte("r"))
+		time.Sleep(25 * time.Millisecond)
+		_, _ = pw.Write([]byte("l"))
+		time.Sleep(25 * time.Millisecond)
+		_, _ = pw.Write([]byte("q"))
+		_ = pw.Close()
+	}()
+
+	snap, err := RunTopWatch(ctx, TopWatchOptions{
+		Interval: 20 * time.Millisecond,
+		Out:      &out,
+		In:       pr,
+		SnapshotFn: func() TopSnapshot {
+			mu.Lock()
+			defer mu.Unlock()
+			status := "stopped"
+			if mysqlRunning {
+				status = "running"
+			}
+			return TopSnapshot{
+				Timestamp:     "2026-12-21T12:00:00Z",
+				AppVersion:    "3.4.0",
+				RunningCount:  1,
+				TotalMemoryMB: 128.0,
+				TotalCPUPct:   12.5,
+				Services: []TopServiceRow{
+					{ID: "mysql", Name: "MySQL", Status: status, MemoryMB: 100, CPUPercent: 10},
+					{ID: "redis", Name: "Redis", Status: "running", MemoryMB: 28, CPUPercent: 2.5},
+				},
+			}
+		},
+		StartStopFn: func(id string, currentlyRunning bool) error {
+			mu.Lock()
+			defer mu.Unlock()
+			toggled = fmt.Sprintf("%s:%v", id, currentlyRunning)
+			if id == "mysql" {
+				mysqlRunning = !currentlyRunning
+			}
+			return nil
+		},
+		RestartFn: func(id string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			restarted = id
+			return nil
+		},
+		TailLogFn: func(id string, limit int) []string {
+			return []string{"[12:00:00] ok: " + id + " ping pong"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunTopWatch: %v", err)
+	}
+	if len(snap.Services) != 2 {
+		t.Fatalf("expected final snapshot with 2 services, got %+v", snap)
+	}
+	mu.Lock()
+	gotToggled, gotRestarted := toggled, restarted
+	mu.Unlock()
+	if gotToggled != "mysql:true" {
+		t.Errorf("expected mysql stop toggle, got %q", gotToggled)
+	}
+	if gotRestarted != "redis" {
+		t.Errorf("expected redis restart after j+r, got %q", gotRestarted)
+	}
+	rendered := out.String()
+	for _, want := range []string{"dev0 top --watch", "LOGS (redis)", "redis ping pong", "[s] start/stop"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("watch output missing %q", want)
+		}
 	}
 }

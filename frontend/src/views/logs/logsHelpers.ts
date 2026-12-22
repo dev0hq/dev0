@@ -8,12 +8,55 @@ export const MODE_TABS: UiTabItem[] = [
 
 export const LEVEL_ITEMS = [
   { value: 'all', label: 'All levels' },
-  { value: 'err', label: 'error' },
-  { value: 'warn', label: 'warn' },
-  { value: 'ok', label: 'ok' },
-  { value: 'info', label: 'info' },
-  { value: 'debug', label: 'debug' },
+  { value: 'err', label: 'Error' },
+  { value: 'warn+', label: 'Warn+' },
+  { value: 'warn', label: 'Warn only' },
+  { value: 'ok', label: 'OK' },
+  { value: 'info+', label: 'Info+' },
+  { value: 'info', label: 'Info only' },
+  { value: 'debug', label: 'Debug' },
 ];
+
+export const MAX_MERGED_LOG_FILES = 8;
+
+export function parseSeverityFilter(value: string): { level: string; minLevelMode: boolean } {
+  if (value === 'warn+') return { level: 'warn', minLevelMode: true };
+  if (value === 'info+') return { level: 'info', minLevelMode: true };
+  return { level: value || 'all', minLevelMode: false };
+}
+
+export function formatSeverityFilter(level: string, minLevelMode: boolean): string {
+  if (minLevelMode && (level === 'warn' || level === 'info')) return `${level}+`;
+  return level || 'all';
+}
+
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { tagName?: string; isContentEditable?: boolean; closest?: (sel: string) => unknown };
+  const tag = (el.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  if (typeof el.closest === 'function' && el.closest('[contenteditable="true"], [role="textbox"]')) return true;
+  return false;
+}
+
+export function formatEntriesAsJSONL(entries: LogEntry[]): string {
+  return entries
+    .map((entry) => {
+      const rec: Record<string, unknown> = {
+        ts: entry.ts,
+        source: entry.source,
+        level: entry.level,
+        message: entry.message,
+      };
+      if (entry.tsUnixMilli) rec.tsUnixMilli = entry.tsUnixMilli;
+      if (entry.fields && Object.keys(entry.fields).length > 0) rec.fields = entry.fields;
+      if (entry.details) rec.details = entry.details;
+      if (entry.fingerprint) rec.fingerprint = entry.fingerprint;
+      return JSON.stringify(rec);
+    })
+    .join('\n');
+}
 
 export const CAP_ITEMS = [
   { value: '100', label: '100 lines' },

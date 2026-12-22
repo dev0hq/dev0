@@ -7,15 +7,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/nodemgr"
 	"github.com/dev0hq/dev0/internal/pty"
+	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
 	"github.com/dev0hq/dev0/internal/workspace"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+const (
+	maxPersistedRunnerHistory = 100
+	maxPersistedRunnerOutput  = 4096
 )
 
 // ptyBatchEmitter coalesces high-frequency PTY output chunks (~16 ms window) to prevent Wails IPC floods.
@@ -138,6 +145,24 @@ func (m *TerminalModule) Manifest() ModuleManifest {
 		Order:          90,
 		DefaultEnabled: true,
 		KeepAlive:      true,
+	}
+}
+
+func (m *TerminalModule) Migrations() []store.Migration {
+	return []store.Migration{
+		{
+			Version: 1,
+			DDL: `CREATE TABLE IF NOT EXISTS terminal_runner_history (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				work_dir TEXT NOT NULL DEFAULT '.',
+				command TEXT NOT NULL,
+				output TEXT NOT NULL DEFAULT '',
+				exit_code INTEGER NOT NULL DEFAULT 0,
+				duration_ms INTEGER NOT NULL DEFAULT 0,
+				created_at TEXT NOT NULL
+			);
+			CREATE INDEX IF NOT EXISTS idx_terminal_runner_history_id ON terminal_runner_history(id DESC);`,
+		},
 	}
 }
 
@@ -443,18 +468,96 @@ type TerminalAPI struct {
 	m *TerminalModule
 }
 
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n...[output truncated]"
+}
+
+func (m *TerminalModule) persistRunnerHistory(deps Deps, res pty.ExecResult) {
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return
+	}
+	sqlDB := deps.DB.SQL()
+	redactedCmd := store.Redact(strings.TrimSpace(res.Command))
+	if redactedCmd == "" {
+		return
+	}
+	redactedDir := store.Redact(strings.TrimSpace(res.WorkDir))
+	if redactedDir == "" {
+		redactedDir = "."
+	}
+	redactedOut := store.Redact(truncateUTF8Bytes(res.Output, maxPersistedRunnerOutput))
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := sqlDB.Exec(
+		`INSERT INTO terminal_runner_history (work_dir, command, output, exit_code, duration_ms, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		redactedDir, redactedCmd, redactedOut, res.ExitCode, res.DurationMs, now,
+	)
+	if err != nil {
+		return
+	}
+	_, _ = sqlDB.Exec(
+		`DELETE FROM terminal_runner_history
+		 WHERE id NOT IN (SELECT id FROM terminal_runner_history ORDER BY id DESC LIMIT ?)`,
+		maxPersistedRunnerHistory,
+	)
+}
+
+func (m *TerminalModule) loadRunnerHistory(deps Deps) ([]pty.ExecResult, bool) {
+	if deps.DB == nil || deps.DB.SQL() == nil {
+		return nil, false
+	}
+	rows, err := deps.DB.SQL().Query(
+		`SELECT command, work_dir, exit_code, duration_ms
+		 FROM terminal_runner_history
+		 ORDER BY id DESC
+		 LIMIT ?`,
+		maxPersistedRunnerHistory,
+	)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]pty.ExecResult, 0, 16)
+	for rows.Next() {
+		var item pty.ExecResult
+		if scanErr := rows.Scan(&item.Command, &item.WorkDir, &item.ExitCode, &item.DurationMs); scanErr != nil {
+			return nil, false
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
 func (api *TerminalAPI) RunLocalCommand(workDir, command string) (pty.ExecResult, error) {
-	sh, _, _, err := api.m.state()
+	sh, _, deps, err := api.m.state()
 	if err != nil {
 		return pty.ExecResult{}, err
 	}
-	return sh.Run(workDir, command)
+	res, runErr := sh.Run(workDir, command)
+	if runErr != nil {
+		return res, runErr
+	}
+	api.m.persistRunnerHistory(deps, res)
+	return res, nil
 }
 
 func (api *TerminalAPI) LocalCommandHistory() []pty.ExecResult {
-	sh, _, _, err := api.m.state()
+	sh, _, deps, err := api.m.state()
 	if err != nil {
 		return []pty.ExecResult{}
+	}
+	if persisted, ok := api.m.loadRunnerHistory(deps); ok {
+		return persisted
 	}
 	return sh.HistorySummaries()
 }

@@ -72,6 +72,13 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 	case "status":
 		return a.buildCLIStatus(), true, nil
 	case "top":
+		for _, arg := range args {
+			aTrim := strings.ToLower(strings.TrimSpace(arg))
+			if aTrim == "--watch" || aTrim == "-w" {
+				snap, err := a.runTopWatchCLI(context.Background())
+				return snap, true, err
+			}
+		}
 		deps := Deps{Host: a.host}
 		if sm := a.servicesMod(); sm != nil {
 			deps.ListServiceStatuses = sm.api.ListServices

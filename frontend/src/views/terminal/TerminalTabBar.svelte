@@ -36,6 +36,12 @@
     onCreateTab,
     onTabKeydown,
   }: Props = $props();
+  function tabStatusLabel(tab: TerminalTab): string {
+    if (tab.status !== 'connected') return tab.status;
+    if (tab.commandState === 'running') return 'Running command';
+    if (tab.commandState === 'err') return `Last command exited ${tab.lastExitCode ?? 'non-zero'}`;
+    return 'Connected';
+  }
 </script>
 
 <div class="term-tabbar">
@@ -69,7 +75,7 @@
             tabindex={tab.id === activeTabId ? 0 : -1}
             aria-selected={tab.id === activeTabId}
             aria-controls="term-panel-{tab.id}"
-            title="{tab.title} — {shellLabel(tab.shell)} · Double-click to rename, middle-click to close"
+            title="{tab.title} — {shellLabel(tab.shell)}{tab.cwd ? ` (${tab.cwd})` : ''} — {tabStatusLabel(tab)}"
             onclick={() => onSelectTab(tab.id)}
             ondblclick={() => onStartRename(tab)}
             onmousedown={(e) => {
@@ -80,8 +86,13 @@
             }}
             onkeydown={(e) => onTabKeydown(e, idx)}
           >
-            <UiStatusDot tone={dotTone(tab.status)} title={tab.status} />
+            <UiStatusDot tone={dotTone(tab)} title={tabStatusLabel(tab)} />
             <span class="tab-title">{tab.title}</span>
+            {#if tab.commandState === 'running'}
+              <span class="tab-cmd-tag mono" title="Command running">run</span>
+            {:else if tab.commandState === 'err' && tab.lastExitCode !== null && tab.lastExitCode !== undefined}
+              <span class="tab-cmd-tag err mono" title="Last exit code {tab.lastExitCode}">{tab.lastExitCode}</span>
+            {/if}
           </button>
         {/if}
         <button class="term-tab-x" type="button" aria-label="Close {tab.title}" onclick={() => onCloseTab(tab.id)}>
@@ -118,7 +129,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     padding-right: 6px;
     gap: 6px;
@@ -162,6 +173,18 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 128px;
+  }
+  .tab-cmd-tag {
+    font-size: 0.7143rem;
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-2);
+    color: var(--text-2);
+    flex: none;
+  }
+  .tab-cmd-tag.err {
+    background: var(--red-bg);
+    color: var(--red);
   }
   .tab-rename-in {
     width: 124px;

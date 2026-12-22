@@ -8,12 +8,14 @@
 
   interface Props {
     services: ServiceStatus[];
+    filterQuery?: string;
     portOwners: Record<number, PortOwner>;
     portEditId: string;
     portEditVal: string;
     busy: string;
     loading?: boolean;
     badgeClass: (status: string) => string;
+    onClearFilter?: () => void;
     onOpenPortEdit: (svc: ServiceStatus) => void;
     onClosePortEdit: () => void;
     onPortValChange: (val: string) => void;
@@ -32,12 +34,14 @@
 
   let {
     services,
+    filterQuery = '',
     portOwners,
     portEditId,
     portEditVal,
     busy,
     loading = false,
     badgeClass,
+    onClearFilter,
     onOpenPortEdit,
     onClosePortEdit,
     onPortValChange,
@@ -107,18 +111,33 @@
       {:else if services.length === 0}
         <tr>
           <td colspan="7" class="empty-td">
-            <UiEmptyState
-              icon="server"
-              title="No services configured"
-              description="Scan installed runtimes or add a manifest in services.d."
-              centered={true}
-            >
-              {#snippet action()}
-                <button class="btn btn-sm btn-primary" type="button" disabled={busy !== ''} onclick={onScan}>
-                  Scan installed
-                </button>
-              {/snippet}
-            </UiEmptyState>
+            {#if filterQuery.trim()}
+              <UiEmptyState
+                icon="search"
+                title="No matching services"
+                description="No services match “{filterQuery.trim()}”."
+                centered={true}
+              >
+                {#snippet action()}
+                  {#if onClearFilter}
+                    <button class="btn btn-sm" type="button" onclick={onClearFilter}>Clear filter</button>
+                  {/if}
+                {/snippet}
+              </UiEmptyState>
+            {:else}
+              <UiEmptyState
+                icon="server"
+                title="No services configured"
+                description="Scan installed runtimes or add a manifest in services.d."
+                centered={true}
+              >
+                {#snippet action()}
+                  <button class="btn btn-sm btn-primary" type="button" disabled={busy !== ''} onclick={onScan}>
+                    Scan installed
+                  </button>
+                {/snippet}
+              </UiEmptyState>
+            {/if}
           </td>
         </tr>
       {:else}
@@ -187,7 +206,11 @@
             </td>
             <td>
               <div class="status-cell">
-                <UiStatusDot tone={statusTone(svc.status)} label={svc.status} mono={true} />
+                {#if svc.status === 'stopped'}
+                  <span class="mono muted status-stopped">{svc.status}</span>
+                {:else}
+                  <UiStatusDot tone={statusTone(svc.status)} label={svc.status} mono={true} />
+                {/if}
                 {#if svc.status === 'running' && svc.pid > 0}
                   <span class="mono muted pid-hint">PID {svc.pid}</span>
                 {/if}
@@ -322,7 +345,7 @@
     position: sticky;
     top: 0;
     z-index: var(--z-sticky);
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     padding: 8px 14px;
     font-size: 0.7857rem;
@@ -365,6 +388,9 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
+  }
+  .status-stopped {
+    font-size: 0.8571rem;
   }
   .telemetry-row {
     display: inline-flex;

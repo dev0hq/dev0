@@ -60,7 +60,7 @@
   });
 </script>
 
-<section class="ini-panel">
+<section class="ini-section">
   <div class="wb-pane-head ini-head">
     <div class="row-gap">
       <span>PHP & php.ini</span>
@@ -207,7 +207,7 @@
 </section>
 
 <style>
-  .ini-panel {
+  .ini-section {
     border-top: 1px solid var(--border);
     background: var(--bg);
     display: flex;
@@ -323,7 +323,7 @@
     gap: 6px;
     padding: 6px 14px;
     border-top: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     color: var(--muted);
     font-size: 0.7857rem;
     min-width: 0;

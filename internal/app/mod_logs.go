@@ -418,20 +418,32 @@ func (api *LogsAPI) GroupLogEntries(source, minLevel, search string, limit int) 
 	return logs.GroupErrors(entries)
 }
 
-// TailMergedLogFiles tails and merges multiple validated log files sorted by timestamp.
+// TailMergedLogFiles tails and merges up to 8 validated log files sorted by timestamp.
 func (api *LogsAPI) TailMergedLogFiles(paths []string, limit int) ([]logs.Entry, error) {
 	_, deps, err := api.m.state()
 	if err != nil {
 		return nil, err
 	}
 	wwwRoots := deps.Config().WWWRoots
-	cleanPaths := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	cleanPaths := make([]string, 0, min(len(paths), 8))
 	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
 		clean, verr := validateTailLogPath(p, deps.Paths.LogsDir, wwwRoots)
 		if verr != nil {
 			return nil, verr
 		}
+		key := normalizeLogWatchKey(clean)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
 		cleanPaths = append(cleanPaths, clean)
+		if len(cleanPaths) >= 8 {
+			break
+		}
 	}
 	return logs.TailMergedFiles(cleanPaths, limit)
 }

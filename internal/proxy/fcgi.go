@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,6 +47,8 @@ var (
 	ErrInvalidFCGIRecord = errors.New("invalid fastcgi record")
 	// ErrFCGIBadResponse is returned when a FastCGI responder emits malformed HTTP/CGI headers.
 	ErrFCGIBadResponse = errors.New("malformed fastcgi response")
+	// ErrFCGIBodyTooLarge is returned when a streamed request body exceeds FCGIClient.MaxBodyBytes.
+	ErrFCGIBodyTooLarge = errors.New("request body exceeds limit")
 )
 
 // FCGIRecord represents a single FastCGI protocol v1 record.
@@ -253,6 +256,13 @@ func resolveFrontController(docRoot string) (scriptFilename, scriptName, pathInf
 type FCGIClient struct {
 	Timeout      time.Duration
 	MaxBodyBytes int64
+	KeepAlive    bool
+	MaxIdleConns int
+	IdleTimeout  time.Duration
+
+	poolMu     sync.Mutex
+	poolClosed bool
+	idle       map[string][]pooledFCGIConn
 }
 
 // ServeHTTP executes req against the FastCGI responder at addr using docRoot and writes the response to w.
@@ -271,16 +281,44 @@ func (c *FCGIClient) ServeHTTP(w http.ResponseWriter, req *http.Request, addr, d
 	if _, err := ResolveStaticPath(docRoot, scriptName); err != nil {
 		return "", false, err
 	}
+	if req.ContentLength > maxBody {
+		return "", false, fmt.Errorf("%w: exceeds %d byte limit", ErrFCGIBodyTooLarge, maxBody)
+	}
+
+	contentLength := req.ContentLength
+	if req.Body == nil || req.Body == http.NoBody {
+		contentLength = 0
+	}
+	params := buildFCGIParams(req, docRoot, scriptFilename, scriptName, pathInfo, contentLength)
+	rawParams, err := encodeFCGIParams(params)
+	if err != nil {
+		return "", false, err
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return "", false, fmt.Errorf("dial fastcgi %s: %w", addr, err)
+	for attempt := 0; attempt < 2; attempt++ {
+		stderr, headersSent, retry, err := c.serveOnce(ctx, w, req, addr, rawParams, maxBody, attempt == 0)
+		if retry {
+			continue
+		}
+		return stderr, headersSent, err
 	}
-	defer func() { _ = conn.Close() }()
+	return "", false, errors.New("fastcgi request retries exhausted")
+}
+
+func (c *FCGIClient) serveOnce(ctx context.Context, w http.ResponseWriter, req *http.Request, addr string, rawParams []byte, maxBody int64, allowStaleRetry bool) (string, bool, bool, error) {
+	conn, reused, err := c.acquireConn(ctx, addr)
+	if err != nil {
+		return "", false, false, err
+	}
+	keepConn := false
+	defer func() {
+		if !keepConn {
+			_ = conn.Close()
+		}
+	}()
 
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
@@ -288,48 +326,58 @@ func (c *FCGIClient) ServeHTTP(w http.ResponseWriter, req *http.Request, addr, d
 	stopCancel := context.AfterFunc(ctx, func() {
 		_ = conn.SetDeadline(time.Now())
 	})
-	defer stopCancel()
-
-	var body []byte
-	if req.Body != nil {
-		limited := io.LimitReader(req.Body, maxBody+1)
-		body, err = io.ReadAll(limited)
-		if err != nil {
-			return "", false, fmt.Errorf("read request body: %w", err)
-		}
-		if int64(len(body)) > maxBody {
-			return "", false, fmt.Errorf("request body exceeds %d byte limit", maxBody)
-		}
-	}
 
 	const reqID uint16 = 1
 	begin := make([]byte, 8)
 	binary.BigEndian.PutUint16(begin[0:2], fcgiResponder)
-	begin[2] = 0 // close connection after request
+	if c.KeepAlive {
+		begin[2] = fcgiKeepConn
+	}
 	if err := EncodeFCGIRecord(conn, FCGIRecord{
 		Type:      fcgiBeginRequest,
 		RequestID: reqID,
 		Content:   begin,
 	}); err != nil {
-		return "", false, err
+		stopCancel()
+		if reused && allowStaleRetry && ctx.Err() == nil {
+			return "", false, true, nil
+		}
+		return "", false, false, err
 	}
 
-	params := buildFCGIParams(req, docRoot, scriptFilename, scriptName, pathInfo, len(body))
-	rawParams, err := encodeFCGIParams(params)
-	if err != nil {
-		return "", false, err
-	}
 	if err := writeFCGIStream(conn, fcgiParams, reqID, rawParams); err != nil {
-		return "", false, err
-	}
-	if err := writeFCGIStream(conn, fcgiStdin, reqID, body); err != nil {
-		return "", false, err
+		stopCancel()
+		if reused && allowStaleRetry && ctx.Err() == nil {
+			return "", false, true, nil
+		}
+		return "", false, false, err
 	}
 
-	return readFCGIResponse(w, req, conn, reqID)
+	sentBytes, err := writeFCGIStreamReader(conn, fcgiStdin, reqID, req.Body, maxBody)
+	if err != nil {
+		stopCancel()
+		if reused && allowStaleRetry && sentBytes == 0 && (req.Body == nil || req.Body == http.NoBody) && ctx.Err() == nil {
+			return "", false, true, nil
+		}
+		return "", false, false, err
+	}
+
+	stderr, headersSent, endReceived, err := readFCGIResponse(w, req, conn, reqID)
+	stopCancel()
+	if err != nil {
+		if reused && allowStaleRetry && !headersSent && sentBytes == 0 && (req.Body == nil || req.Body == http.NoBody) && ctx.Err() == nil {
+			return "", false, true, nil
+		}
+		return stderr, headersSent, false, err
+	}
+	if endReceived && c.KeepAlive && ctx.Err() == nil {
+		keepConn = true
+		c.releaseConn(addr, conn)
+	}
+	return stderr, headersSent, false, nil
 }
 
-func buildFCGIParams(req *http.Request, docRoot, scriptFilename, scriptName, pathInfo string, bodyLen int) map[string]string {
+func buildFCGIParams(req *http.Request, docRoot, scriptFilename, scriptName, pathInfo string, contentLength int64) map[string]string {
 	remoteAddr, remotePort, _ := net.SplitHostPort(req.RemoteAddr)
 	_, serverPort, _ := net.SplitHostPort(req.Host)
 	if serverPort == "" {
@@ -360,8 +408,10 @@ func buildFCGIParams(req *http.Request, docRoot, scriptFilename, scriptName, pat
 		"HTTP_HOST":         req.Host,
 		"REMOTE_ADDR":       remoteAddr,
 		"REMOTE_PORT":       remotePort,
-		"CONTENT_LENGTH":    strconv.Itoa(bodyLen),
 		"REDIRECT_STATUS":   "200",
+	}
+	if contentLength >= 0 {
+		params["CONTENT_LENGTH"] = strconv.FormatInt(contentLength, 10)
 	}
 	if ct := req.Header.Get("Content-Type"); ct != "" {
 		params["CONTENT_TYPE"] = ct
@@ -390,7 +440,7 @@ func stripHostPort(host string) string {
 	return host
 }
 
-func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, reqID uint16) (string, bool, error) {
+func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, reqID uint16) (string, bool, bool, error) {
 	var headerBuf bytes.Buffer
 	var stderrBuf bytes.Buffer
 	headersDone := false
@@ -401,9 +451,9 @@ func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, req
 		rec, err := DecodeFCGIRecord(r)
 		if err != nil {
 			if errors.Is(err, io.EOF) && statusWritten {
-				break
+				return stderrBuf.String(), statusWritten, false, nil
 			}
-			return stderrBuf.String(), statusWritten, err
+			return stderrBuf.String(), statusWritten, false, err
 		}
 		if rec.RequestID != reqID {
 			continue
@@ -419,7 +469,7 @@ func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, req
 				idx, sepLen := findCGIHeaderEnd(headerBuf.Bytes())
 				if idx < 0 {
 					if headerBuf.Len() > fcgiMaxHeaderBytes {
-						return stderrBuf.String(), statusWritten, fmt.Errorf("%w: headers exceed %d bytes", ErrFCGIBadResponse, fcgiMaxHeaderBytes)
+						return stderrBuf.String(), statusWritten, false, fmt.Errorf("%w: headers exceed %d bytes", ErrFCGIBadResponse, fcgiMaxHeaderBytes)
 					}
 					continue
 				}
@@ -427,7 +477,7 @@ func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, req
 				remainder := headerBuf.Bytes()[idx+sepLen:]
 				status, hdrs, err := parseCGIHeaders(rawHdr)
 				if err != nil {
-					return stderrBuf.String(), statusWritten, err
+					return stderrBuf.String(), statusWritten, false, err
 				}
 				for k, vals := range hdrs {
 					for _, v := range vals {
@@ -439,7 +489,7 @@ func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, req
 				statusWritten = true
 				if len(remainder) > 0 && req.Method != http.MethodHead {
 					if _, err := w.Write(remainder); err != nil {
-						return stderrBuf.String(), statusWritten, err
+						return stderrBuf.String(), statusWritten, false, err
 					}
 					if canFlush {
 						flusher.Flush()
@@ -447,7 +497,7 @@ func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, req
 				}
 			} else if req.Method != http.MethodHead {
 				if _, err := w.Write(rec.Content); err != nil {
-					return stderrBuf.String(), statusWritten, err
+					return stderrBuf.String(), statusWritten, false, err
 				}
 				if canFlush {
 					flusher.Flush()
@@ -462,19 +512,18 @@ func readFCGIResponse(w http.ResponseWriter, req *http.Request, r io.Reader, req
 
 		case fcgiEndRequest:
 			if len(rec.Content) < 8 {
-				return stderrBuf.String(), statusWritten, fmt.Errorf("%w: truncated end request", ErrInvalidFCGIRecord)
+				return stderrBuf.String(), statusWritten, false, fmt.Errorf("%w: truncated end request", ErrInvalidFCGIRecord)
 			}
 			protoStatus := rec.Content[4]
 			if protoStatus != fcgiRequestComplete {
-				return stderrBuf.String(), statusWritten, fmt.Errorf("fastcgi protocol error status %d", protoStatus)
+				return stderrBuf.String(), statusWritten, false, fmt.Errorf("fastcgi protocol error status %d", protoStatus)
 			}
 			if !headersDone {
-				return stderrBuf.String(), statusWritten, fmt.Errorf("%w: missing headers before end request", ErrFCGIBadResponse)
+				return stderrBuf.String(), statusWritten, false, fmt.Errorf("%w: missing headers before end request", ErrFCGIBadResponse)
 			}
-			return stderrBuf.String(), statusWritten, nil
+			return stderrBuf.String(), statusWritten, true, nil
 		}
 	}
-	return stderrBuf.String(), statusWritten, nil
 }
 
 func findCGIHeaderEnd(b []byte) (idx, sepLen int) {

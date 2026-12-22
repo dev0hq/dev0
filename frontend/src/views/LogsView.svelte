@@ -1,20 +1,22 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import Icon from '../components/Icon.svelte';
-  import { UiDropdownMenu, UiStatusDot, UiTabs, UiToolbar, type UiMenuItem } from '../components/ui';
+  import type { UiMenuItem } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import type { LogEntry } from '../lib/types';
   import LogsFilterBar from './logs/LogsFilterBar.svelte';
   import LogsList from './logs/LogsList.svelte';
+  import LogsToolbar from './logs/LogsToolbar.svelte';
   import { createLogsFileState } from './logs/logsFileState.svelte';
   import {
     compileLogFilter,
-    fileBasename,
     filterLogEntries,
+    formatEntriesAsJSONL,
     formatEntry,
-    MODE_TABS,
+    formatSeverityFilter,
+    isEditableEventTarget,
+    parseSeverityFilter,
     resolveActiveLogBanner,
     toggleFieldPredicate,
     type ActiveLogBanner,
@@ -40,6 +42,7 @@
   let pausedSnapshot = $state.raw<LogEntry[]>([]);
   let groupedMode = $state(false);
   let expandedKey = $state<string | null>(null);
+  let selectedKey = $state<string | null>(null);
   let confirmClear = $state(false);
   let copyHint = $state('');
 
@@ -51,7 +54,10 @@
   const fs = createLogsFileState({
     getMode: () => mode,
     setMode: (next) => (mode = next),
-    onExpandReset: () => (expandedKey = null),
+    onExpandReset: () => {
+      expandedKey = null;
+      selectedKey = null;
+    },
     onLog: (s, l, m) => onLog?.(s, l, m),
   });
 
@@ -94,12 +100,10 @@
     fieldFilters = [];
   }
 
-  function handleToggleFieldFilter(key: string, value: string) {
-    fieldFilters = toggleFieldPredicate(fieldFilters, key, value);
-  }
-
-  function removeFieldFilter(token: string) {
-    fieldFilters = fieldFilters.filter((t) => t !== token);
+  function setSeverity(next: string) {
+    const parsed = parseSeverityFilter(next);
+    level = parsed.level;
+    minLevelMode = parsed.minLevelMode;
   }
 
   function togglePause() {
@@ -110,6 +114,12 @@
       pausedSnapshot = [...liveLogs];
       paused = true;
     }
+  }
+
+  function toggleGrouped() {
+    groupedMode = !groupedMode;
+    selectedKey = null;
+    if (groupedMode) void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
   }
 
   function scrollLogs(edge: 'top' | 'bottom') {
@@ -129,28 +139,76 @@
     if (groupedMode) void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
   }
 
-  async function exportVisibleLogs() {
+  async function exportVisibleLogs(format: 'log' | 'jsonl') {
     if (displayedRows.length === 0) return;
-    const content = displayedRows.map((r) => formatEntry(r.entry)).join('\n');
+    const entries = displayedRows.map((r) => r.entry);
+    const content = format === 'jsonl' ? formatEntriesAsJSONL(entries) : entries.map(formatEntry).join('\n');
+    const filename = format === 'jsonl' ? 'dev0-logs.jsonl' : 'dev0-logs.log';
+    const filterLabel = format === 'jsonl' ? 'JSON Lines' : 'Log files';
+    const pattern = format === 'jsonl' ? '*.jsonl' : '*.log;*.txt';
     try {
-      const saved = await coreApi.saveFileWithDialog(
-        'Export logs',
-        'dev0-logs.log',
-        'Log files',
-        '*.log;*.txt',
-        content,
-      );
-      if (saved) onLog?.('logs', 'ok', `Exported ${displayedRows.length} lines to ${saved}`);
+      const saved = await coreApi.saveFileWithDialog('Export logs', filename, filterLabel, pattern, content);
+      if (saved) flashCopyHint(`Exported ${entries.length} ${format === 'jsonl' ? 'JSONL' : 'lines'}`);
     } catch (err) {
-      onLog?.('logs', 'err', `Export failed: ${String(err)}`);
+      flashCopyHint(`Export failed: ${String(err)}`);
+    }
+  }
+
+  function stepSelection(delta: number) {
+    const keys =
+      groupedMode && mode === 'buffer'
+        ? fs.errorGroups.map((g) => `grp-${g.fingerprint}`)
+        : displayedRows.map((r) => r.key);
+    if (keys.length === 0) return;
+    const cur = selectedKey ? keys.indexOf(selectedKey) : -1;
+    const nextIdx = cur < 0 ? (delta > 0 ? 0 : keys.length - 1) : Math.max(0, Math.min(keys.length - 1, cur + delta));
+    selectedKey = keys[nextIdx];
+    if (logListEl && !(groupedMode && mode === 'buffer')) {
+      const targetY = nextIdx * 31;
+      if (targetY < logListEl.scrollTop || targetY > logListEl.scrollTop + logListEl.clientHeight - 40) {
+        logListEl.scrollTop = Math.max(0, targetY - logListEl.clientHeight / 3);
+      }
     }
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !confirmClear && searchEl) {
+    if (confirmClear) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key.toLowerCase() === 'f' && searchEl) {
       e.preventDefault();
       searchEl.focus();
       searchEl.select();
+      return;
+    }
+    if (ctrl || e.altKey || isEditableEventTarget(e.target)) return;
+    const key = e.key.toLowerCase();
+    if (e.key === ' ' && mode === 'buffer') {
+      e.preventDefault();
+      togglePause();
+    } else if (key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      stepSelection(1);
+    } else if (key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      stepSelection(-1);
+    } else if (e.key === 'Enter' && selectedKey) {
+      e.preventDefault();
+      expandedKey = expandedKey === selectedKey ? null : selectedKey;
+    } else if (key === 'g' && mode === 'buffer') {
+      e.preventDefault();
+      toggleGrouped();
+    } else if (key === 'c') {
+      e.preventDefault();
+      const row = selectedKey ? displayedRows.find((r) => r.key === selectedKey) : null;
+      if (row) void copyContent(formatEntry(row.entry), 'line');
+      else if (displayedRows.length > 0) {
+        void copyContent(
+          displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
+          `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
+        );
+      }
+    } else if (e.key === 'Escape' && selectedKey) {
+      selectedKey = null;
     }
   }
 
@@ -167,8 +225,8 @@
     { value: 'all', label: 'All sources' },
     ...availableSources.map((src) => ({ value: src, label: src })),
   ]);
-  const fileItems = $derived(fs.files.map((f) => ({ value: f, label: fileBasename(f) })));
   const parserItems = $derived(fs.parsers.map((p) => ({ value: p, label: `${p} parser` })));
+  const severityValue = $derived(formatSeverityFilter(level, minLevelMode));
   const levelCounts = $derived.by(() => {
     let err = 0;
     let warn = 0;
@@ -207,23 +265,19 @@
   );
   const moreMenuItems = $derived.by<UiMenuItem[]>(() => [
     {
-      id: 'export',
-      label: 'Export…',
+      id: 'export-log',
+      label: 'Export .log…',
       icon: 'download',
       disabled: displayedRows.length === 0,
-      onSelect: () => void exportVisibleLogs(),
+      onSelect: () => void exportVisibleLogs('log'),
     },
-    ...(mode === 'file'
-      ? [
-          {
-            id: 'stream',
-            label: isStreamingSelected ? 'Stop stream' : 'Stream live',
-            icon: isStreamingSelected ? 'stop' : 'play',
-            disabled: !fs.selectedFile,
-            onSelect: () => void fs.toggleBackendWatch(),
-          } satisfies UiMenuItem,
-        ]
-      : []),
+    {
+      id: 'export-jsonl',
+      label: 'Export .jsonl…',
+      icon: 'code',
+      disabled: displayedRows.length === 0,
+      onSelect: () => void exportVisibleLogs('jsonl'),
+    },
     { kind: 'separator', id: 'sep-nav' },
     { id: 'top', label: 'Jump to top', icon: 'arrow-up', onSelect: () => scrollLogs('top') },
     { id: 'bottom', label: 'Jump to bottom', icon: 'arrow-down', onSelect: () => scrollLogs('bottom') },
@@ -251,7 +305,6 @@
   }
 
   $effect(() => {
-    // Keep grouped error counts in sync with active filters and incoming live events.
     if (groupedMode && mode === 'buffer') {
       void liveLogs.length;
       void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
@@ -272,124 +325,56 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="workbench">
-  <UiToolbar title="Logs">
-    {#snippet meta()}
-      <span class="mono meta-count">{displayedRows.length}/{baseEntries.length}</span>
-      {#if mode === 'buffer' && paused}
-        <span class="meta-sep" aria-hidden="true">·</span>
-        <UiStatusDot tone="warn" label="Paused" />
-      {/if}
-      {#if levelCounts.err > 0}
-        <span class="meta-sep" aria-hidden="true">·</span>
-        <button
-          class="meta-filter err"
-          class:active={level === 'err'}
-          type="button"
-          onclick={() => (level = level === 'err' ? 'all' : 'err')}
-        >
-          <UiStatusDot tone="err" /><span class="mono">{levelCounts.err} err</span>
-        </button>
-      {/if}
-      {#if levelCounts.warn > 0}
-        <span class="meta-sep" aria-hidden="true">·</span>
-        <button
-          class="meta-filter warn"
-          class:active={level === 'warn'}
-          type="button"
-          onclick={() => (level = level === 'warn' ? 'all' : 'warn')}
-        >
-          <UiStatusDot tone="warn" /><span class="mono">{levelCounts.warn} warn</span>
-        </button>
-      {/if}
-      {#if copyHint}
-        <span class="meta-sep" aria-hidden="true">·</span>
-        <span class="mono copy-hint" role="status">{copyHint}</span>
-      {/if}
-    {/snippet}
-
-    {#snippet center()}
-      <UiTabs
-        variant="segmented"
-        size="sm"
-        ariaLabel="Log source mode"
-        items={MODE_TABS}
-        value={mode}
-        onValueChange={(next) => {
-          if (next === mode) return;
-          if (next === 'file') void fs.switchToFile();
-          else fs.switchToBuffer();
-        }}
-      />
-    {/snippet}
-
-    {#snippet actions()}
-      {#if mode === 'buffer'}
-        <button class="btn btn-sm" class:paused-btn={paused} type="button" aria-pressed={paused} onclick={togglePause}>
-          <Icon name={paused ? 'play' : 'pause'} size={12} />
-          <span>{paused ? 'Resume' : 'Pause'}</span>
-        </button>
-      {:else}
-        <button
-          class="btn-icon"
-          type="button"
-          disabled={fs.loadingFile}
-          title="Refresh log file"
-          aria-label="Refresh log file"
-          onclick={() => void fs.refreshCurrent()}
-        >
-          <Icon name="refresh" size={14} />
-        </button>
-      {/if}
-      <button
-        class="btn-icon"
-        type="button"
-        disabled={displayedRows.length === 0}
-        title="Copy visible lines"
-        aria-label="Copy visible lines"
-        onclick={() =>
-          void copyContent(
-            displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
-            `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
-          )}
-      >
-        <Icon name="copy" size={14} />
-      </button>
-      <UiDropdownMenu
-        triggerClass="btn-icon"
-        triggerIcon="more-horizontal"
-        triggerIconSize={15}
-        align="end"
-        ariaLabel="More log actions"
-        items={moreMenuItems}
-      />
-    {/snippet}
-  </UiToolbar>
+  <LogsToolbar
+    {mode}
+    displayedCount={displayedRows.length}
+    baseCount={baseEntries.length}
+    {paused}
+    {groupedMode}
+    loadingFile={fs.loadingFile}
+    {level}
+    {minLevelMode}
+    errCount={levelCounts.err}
+    warnCount={levelCounts.warn}
+    {copyHint}
+    {moreMenuItems}
+    onModeChange={(next) => {
+      if (next === mode) return;
+      if (next === 'file') void fs.switchToFile();
+      else fs.switchToBuffer();
+    }}
+    onToggleSeverityQuick={(lvl) => setSeverity(level === lvl && !minLevelMode ? 'all' : lvl)}
+    onToggleGrouped={toggleGrouped}
+    onTogglePause={togglePause}
+    onRefreshFiles={() => void fs.refreshCurrent()}
+    onCopyVisible={() =>
+      void copyContent(
+        displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
+        `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
+      )}
+  />
 
   <LogsFilterBar
     {mode}
     {source}
     {sourceItems}
-    selectedFile={fs.selectedFile}
-    {fileItems}
+    files={fs.files}
+    selectedFiles={fs.selectedFiles}
     selectedParser={fs.selectedParser}
     {parserItems}
     lineCap={fs.lineCap}
     isStreaming={isStreamingSelected}
-    {level}
-    bind:minLevelMode
+    {severityValue}
     bind:search
     bind:useRegex
-    {groupedMode}
     {fieldFilters}
     presets={fs.presets}
     selectedPresetId={fs.selectedPresetId}
     savingPreset={fs.savingPreset}
     bind:searchEl
     onSourceChange={(next) => (source = next)}
-    onFileChange={(next) => {
-      fs.selectedFile = next;
-      void fs.loadFile(false);
-    }}
+    onSelectSingleFile={fs.selectSingleFile}
+    onToggleMergedFile={fs.toggleMergedFile}
     onParserChange={(next) => {
       fs.selectedParser = next;
       void fs.loadFile(false);
@@ -399,16 +384,12 @@
       void fs.loadFile(false);
     }}
     onToggleStream={() => void fs.toggleBackendWatch()}
-    onLevelChange={(next) => (level = next)}
+    onSeverityChange={setSeverity}
     {onSearchInput}
     onClearSearch={clearSearch}
-    onRemoveFieldFilter={removeFieldFilter}
-    onToggleGrouped={() => {
-      groupedMode = !groupedMode;
-      if (groupedMode) void fs.refreshGroups(source, level, minLevelMode, debouncedSearch);
-    }}
+    onRemoveFieldFilter={(token) => (fieldFilters = fieldFilters.filter((t) => t !== token))}
     onApplyPreset={applyPreset}
-    onDeletePreset={() => void fs.removeSelectedPreset()}
+    onDeletePreset={(id) => void fs.removePresetById(id)}
     onSavePreset={() => void fs.savePreset(source, level, minLevelMode, search)}
   />
 
@@ -432,11 +413,13 @@
     {hasActiveFilter}
     filesCount={fs.files.length}
     {expandedKey}
+    {selectedKey}
     activeFieldFilters={fieldFilters}
     bind:logListEl
     onExpandChange={(next) => (expandedKey = next)}
+    onSelectKey={(next) => (selectedKey = next)}
     onCopyContent={(text, label) => void copyContent(text, label)}
-    onToggleFieldFilter={handleToggleFieldFilter}
+    onToggleFieldFilter={(k, v) => (fieldFilters = toggleFieldPredicate(fieldFilters, k, v))}
     onClearFilters={clearFilters}
     onSwitchToBuffer={fs.switchToBuffer}
   />
@@ -454,46 +437,7 @@
     paused = false;
     pausedSnapshot = [];
     expandedKey = null;
+    selectedKey = null;
     await onClear();
   }}
 />
-
-<style>
-  .meta-count {
-    font-size: 0.8571rem;
-    color: var(--text-2);
-  }
-  .meta-sep {
-    color: var(--border-strong);
-    flex: none;
-  }
-  .meta-filter {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 1px 5px;
-    border-radius: var(--radius-sm);
-    font-size: 0.8571rem;
-    color: var(--text-2);
-  }
-  .meta-filter:hover {
-    background: var(--surface-2);
-  }
-  .meta-filter.err.active {
-    background: var(--red-bg);
-    color: var(--red);
-  }
-  .meta-filter.warn.active {
-    background: var(--accent-bg);
-    color: var(--accent);
-  }
-  .copy-hint {
-    font-size: 0.8571rem;
-    color: var(--teal);
-  }
-  .paused-btn {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-    color: var(--text);
-  }
-</style>

@@ -169,3 +169,63 @@ func TestHashFileSHA256(t *testing.T) {
 		t.Fatalf("hash mismatch: got %q want %q", got, want)
 	}
 }
+
+func TestPortableLockfileAndPathIndependentDrift(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":3,"name":"team-app","runtimes":{"php":"8.3","node":"22"}}`)
+
+	machineA := map[string]ResolvedRuntime{
+		"php":  {Version: "8.3.12", SHA256: "aaaa", Path: `C:\Users\alice\runtimes\php\php.exe`},
+		"node": {Version: "22.12.0", SHA256: "bbbb", Path: `C:\Users\alice\runtimes\node\node.exe`},
+	}
+	machineB := map[string]ResolvedRuntime{
+		"php":  {Version: "8.3.12", SHA256: "dddd", Path: "/opt/homebrew/bin/php"},
+		"node": {Version: "22.12.0", SHA256: "eeee", Path: "/usr/local/bin/node"},
+	}
+
+	// Non-portable lockfile still ignores machine-local Path differences when SHA matches.
+	lfStd, err := BuildLockfile(dir, machineA)
+	if err != nil {
+		t.Fatalf("BuildLockfile: %v", err)
+	}
+	sameHashDiffPath := map[string]ResolvedRuntime{
+		"php":  {Version: "8.3.12", SHA256: "aaaa", Path: `D:\Other\php.exe`},
+		"node": {Version: "22.12.0", SHA256: "bbbb", Path: `D:\Other\node.exe`},
+	}
+	repStd := CheckLockDrift(&lfStd, lfStd.ManifestSHA256, sameHashDiffPath)
+	if !repStd.InSync || len(repStd.Items) != 0 {
+		t.Fatalf("expected machine-local Path to be ignored in CheckLockDrift, got %+v", repStd)
+	}
+
+	// Portable lockfile omits both Path and OS-specific SHA-256 and validates cleanly across OSes.
+	lfPortable, err := BuildLockfilePortable(dir, machineA)
+	if err != nil {
+		t.Fatalf("BuildLockfilePortable: %v", err)
+	}
+	if !lfPortable.Portable {
+		t.Fatal("expected Portable=true")
+	}
+	for name, rt := range lfPortable.Runtimes {
+		if rt.Path != "" || rt.SHA256 != "" {
+			t.Errorf("portable runtime %s should omit Path and SHA256, got %+v", name, rt)
+		}
+	}
+	if err := WriteLockfile(dir, lfPortable); err != nil {
+		t.Fatalf("WriteLockfile portable: %v", err)
+	}
+	readBack, err := ReadLockfile(dir)
+	if err != nil || readBack == nil || !readBack.Portable {
+		t.Fatalf("ReadLockfile portable: got %+v err=%v", readBack, err)
+	}
+	repCrossOS := CheckLockDrift(readBack, lfPortable.ManifestSHA256, machineB)
+	if !repCrossOS.InSync || len(repCrossOS.Items) != 0 {
+		t.Fatalf("expected portable lockfile in sync across OSes, got %+v", repCrossOS)
+	}
+
+	// Version mismatch in portable lockfile still triggers drift.
+	machineB["php"] = ResolvedRuntime{Version: "8.4.1", SHA256: "dddd", Path: "/opt/homebrew/bin/php"}
+	repDrift := CheckLockDrift(readBack, lfPortable.ManifestSHA256, machineB)
+	if repDrift.InSync || len(repDrift.Items) != 1 || repDrift.Items[0].Field != "runtime.php.version" {
+		t.Fatalf("expected version drift in portable lockfile, got %+v", repDrift)
+	}
+}

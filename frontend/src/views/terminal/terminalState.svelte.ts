@@ -1,21 +1,22 @@
+import type { Osc133CommandState } from '../../components/terminal/xtermOsc';
 import { coreApi } from '../../lib/coreApi';
-import { copyText } from '../../lib/ui';
 import { terminalApi } from '../../modules/terminal/api';
 import type { ExecResult, ShellOption, Site } from '../../lib/types';
 import {
   DEFAULT_SHELLS,
   defaultTitle,
-  formatOutputPreview,
   MAX_TABS,
   ptySessionId,
-  stripHistoryOutputs,
   type TerminalConfirmState,
   type TerminalTab,
 } from './terminalHelpers';
+import { loadTerminalLayout, saveTerminalLayout } from './terminalLayout';
+import { createTerminalRunnerState } from './terminalRunnerState.svelte';
 
 export interface TerminalStateDeps {
   windowInstanceTag: string;
   getSites: () => Site[];
+  getWorkspaceKey?: () => string;
   onLog: (source: string, level: string, message: string) => void;
 }
 
@@ -30,36 +31,45 @@ export function createTerminalState(deps: TerminalStateDeps) {
   let initialized = $state(false);
   let tabIdSeq = 0;
   let tabNumSeq = 0;
+  let persistEnabled = false;
+  const pendingWrites = new Map<string, string[]>();
 
   let renamingTabId = $state('');
   let renameDraft = $state('');
-
-  let runnerWorkDir = $state('.');
-  let command = $state('');
-  let output = $state('Ready. Run PowerShell commands rooted at any project directory.');
-  let lastExit = $state.raw<{ exitCode: number; durationMs: number; command: string } | null>(null);
-  let running = $state(false);
-  let history = $state.raw<ExecResult[]>([]);
-  let historyError = $state('');
-  let historyIdx = $state(-1);
-  let commandDraftBeforeHistory = $state('');
   let confirmState = $state<TerminalConfirmState | null>(null);
-
-  const activeTab = $derived(tabs.find((t) => t.id === activeTabId) ?? null);
-  const secondaryTab = $derived(tabs.find((t) => t.id === secondaryTabId) ?? null);
-  const currentWorkDir = $derived(mode === 'interactive' ? (activeTab?.workDir ?? '.') : runnerWorkDir);
-  const currentShell = $derived(activeTab?.shell ?? shells[0]?.id ?? 'powershell');
-
-  function shellLabel(id: string): string {
-    return shells.find((s) => s.id === id)?.label ?? id;
-  }
 
   function rememberCustomDir(dir: string) {
     if (!dir || dir === '.' || deps.getSites().some((s) => s.path === dir) || customDirs.includes(dir)) return;
     customDirs = [...customDirs, dir];
   }
 
-  function createTab(workDir?: string, shell?: string, title?: string): TerminalTab | null {
+  const runner = createTerminalRunnerState({ rememberCustomDir, onLog: deps.onLog });
+
+  const activeTab = $derived(tabs.find((t) => t.id === activeTabId) ?? null);
+  const secondaryTab = $derived(tabs.find((t) => t.id === secondaryTabId) ?? null);
+  const currentWorkDir = $derived(mode === 'interactive' ? (activeTab?.workDir ?? '.') : runner.runnerWorkDir);
+  const currentShell = $derived(activeTab?.shell ?? shells[0]?.id ?? 'powershell');
+
+  function persistLayout() {
+    if (!persistEnabled || !initialized) return;
+    const activeIdx = Math.max(
+      0,
+      tabs.findIndex((t) => t.id === activeTabId),
+    );
+    const secondaryIdx = secondaryTabId ? tabs.findIndex((t) => t.id === secondaryTabId) : -1;
+    saveTerminalLayout(deps.getWorkspaceKey?.(), {
+      tabs: tabs.map((t) => ({ workDir: t.workDir, shell: t.shell, title: t.title, customTitle: t.customTitle })),
+      activeIdx,
+      splitMode,
+      secondaryIdx,
+    });
+  }
+
+  function shellLabel(id: string): string {
+    return shells.find((s) => s.id === id)?.label ?? id;
+  }
+
+  function createTab(workDir?: string, shell?: string, title?: string, customTitle = false): TerminalTab | null {
     if (tabs.length >= MAX_TABS) {
       deps.onLog('terminal', 'warn', `Maximum of ${MAX_TABS} open terminal tabs reached. Close a tab first.`);
       return null;
@@ -72,6 +82,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
     const tab: TerminalTab = {
       id,
       title: title?.trim() || defaultTitle(dir, num),
+      customTitle,
       workDir: dir,
       shell: sh,
       status: 'connecting',
@@ -79,12 +90,14 @@ export function createTerminalState(deps: TerminalStateDeps) {
     };
     tabs = [...tabs, tab];
     activeTabId = id;
+    persistLayout();
     return tab;
   }
 
   function toggleSplit(next: 'horizontal' | 'vertical') {
     if (splitMode === next) {
       splitMode = 'none';
+      persistLayout();
       return;
     }
     if (!secondaryTabId || secondaryTabId === activeTabId || !tabs.some((t) => t.id === secondaryTabId)) {
@@ -100,6 +113,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
       }
     }
     splitMode = next;
+    persistLayout();
   }
 
   function selectTab(tabId: string) {
@@ -107,6 +121,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
       secondaryTabId = activeTabId;
     }
     activeTabId = tabId;
+    persistLayout();
   }
 
   function duplicateActiveTab() {
@@ -114,12 +129,13 @@ export function createTerminalState(deps: TerminalStateDeps) {
       createTab();
       return;
     }
-    createTab(activeTab.workDir, activeTab.shell, `${activeTab.title} Copy`);
+    createTab(activeTab.workDir, activeTab.shell, `${activeTab.title} Copy`, true);
   }
 
   function closeTabImmediate(tabId: string) {
     const idx = tabs.findIndex((t) => t.id === tabId);
     if (idx < 0) return;
+    pendingWrites.delete(tabId);
     const next = tabs.filter((t) => t.id !== tabId);
     tabs = next;
     if (renamingTabId === tabId) renamingTabId = '';
@@ -130,6 +146,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
     } else if (secondaryTabId === tabId || secondaryTabId === activeTabId) {
       secondaryTabId = next.find((t) => t.id !== activeTabId)?.id ?? '';
     }
+    persistLayout();
   }
 
   function requestCloseTab(tabId: string) {
@@ -139,7 +156,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
       confirmState = {
         title: `Close "${tab.title}"?`,
         message: 'This shell session is still running. Closing the tab terminates the process.',
-        detail: tab.workDir === '.' ? shellLabel(tab.shell) : `${shellLabel(tab.shell)} · ${tab.workDir}`,
+        detail: tab.workDir === '.' ? shellLabel(tab.shell) : `${shellLabel(tab.shell)} — ${tab.workDir}`,
         confirmLabel: 'Close tab',
         danger: true,
         run: () => closeTabImmediate(tabId),
@@ -156,15 +173,61 @@ export function createTerminalState(deps: TerminalStateDeps) {
         : {
             ...t,
             workDir: patch?.workDir ?? t.workDir,
+            cwd: patch?.workDir ? undefined : t.cwd,
             shell: patch?.shell ?? t.shell,
             status: 'connecting',
+            commandState: 'idle',
+            lastExitCode: null,
             seq: t.seq + 1,
           },
     );
+    persistLayout();
+  }
+
+  function flushPendingWrites(tab: TerminalTab) {
+    const queued = pendingWrites.get(tab.id);
+    if (!queued || queued.length === 0) return;
+    pendingWrites.delete(tab.id);
+    void terminalApi
+      .writeLocalPTY(ptySessionId(tab), queued.join(''))
+      .catch((err) => deps.onLog('terminal', 'err', `Failed to dispatch command: ${String(err)}`));
   }
 
   function setTabStatus(tabId: string, status: TerminalTab['status']) {
     tabs = tabs.map((t) => (t.id === tabId ? { ...t, status } : t));
+    if (status === 'connected') {
+      const target = tabs.find((t) => t.id === tabId);
+      if (target) flushPendingWrites(target);
+    }
+  }
+
+  function setTabCwd(tabId: string, cwd: string, basename: string) {
+    tabs = tabs.map((t) =>
+      t.id !== tabId ? t : { ...t, cwd, title: !t.customTitle && basename ? basename : t.title },
+    );
+    persistLayout();
+  }
+
+  function setTabCommandState(tabId: string, commandState: Osc133CommandState, exitCode: number | null) {
+    tabs = tabs.map((t) => (t.id === tabId ? { ...t, commandState, lastExitCode: exitCode } : t));
+  }
+
+  function dispatchToPTY(cmdText: string, opts?: { workDir?: string; execute?: boolean; newTab?: boolean }) {
+    const clean = cmdText.trim();
+    if (!clean) return;
+    mode = 'interactive';
+    const target = opts?.newTab ? createTab(opts.workDir) : (activeTab ?? createTab(opts?.workDir));
+    if (!target) return;
+    const payload = opts?.execute === false ? clean : `${clean}\r`;
+    if (target.status === 'connected') {
+      void terminalApi
+        .writeLocalPTY(ptySessionId(target), payload)
+        .catch((err) => deps.onLog('terminal', 'err', `Failed to dispatch command: ${String(err)}`));
+    } else {
+      const list = pendingWrites.get(target.id) ?? [];
+      list.push(payload);
+      pendingWrites.set(target.id, list);
+    }
   }
 
   function requestRestartActive() {
@@ -201,19 +264,20 @@ export function createTerminalState(deps: TerminalStateDeps) {
     const trimmed = renameDraft.trim();
     renamingTabId = '';
     if (!id || !trimmed) return;
-    tabs = tabs.map((t) => (t.id === id ? { ...t, title: trimmed } : t));
+    tabs = tabs.map((t) => (t.id === id ? { ...t, title: trimmed, customTitle: true } : t));
+    persistLayout();
   }
 
   function setMode(next: 'interactive' | 'runner') {
     if (mode === next) return;
-    if (next === 'runner' && activeTab) runnerWorkDir = activeTab.workDir;
+    if (next === 'runner' && activeTab) runner.runnerWorkDir = activeTab.cwd || activeTab.workDir;
     mode = next;
   }
 
   function handleWorkDirChange(nextDir: string) {
     rememberCustomDir(nextDir);
     if (mode === 'runner') {
-      runnerWorkDir = nextDir;
+      runner.runnerWorkDir = nextDir;
       return;
     }
     if (!activeTab) {
@@ -258,101 +322,13 @@ export function createTerminalState(deps: TerminalStateDeps) {
 
   async function browseWorkDir() {
     try {
-      const start = currentWorkDir === '.' ? '' : currentWorkDir;
-      const picked = await coreApi.pickDirectory('Select terminal working directory', start);
+      const picked = await coreApi.pickDirectory(
+        'Select terminal working directory',
+        currentWorkDir === '.' ? '' : currentWorkDir,
+      );
       if (picked) handleWorkDirChange(picked);
     } catch (err) {
       deps.onLog('terminal', 'err', String(err));
-    }
-  }
-
-  async function loadHistory() {
-    try {
-      historyError = '';
-      history = stripHistoryOutputs(await terminalApi.localCommandHistory());
-    } catch (err) {
-      historyError = String(err);
-      deps.onLog('terminal', 'err', `Failed to load command history: ${historyError}`);
-    }
-  }
-
-  function selectRunnerHistoryItem(item: ExecResult) {
-    if (item.workDir) {
-      rememberCustomDir(item.workDir);
-      runnerWorkDir = item.workDir;
-    }
-    command = item.command;
-    historyIdx = -1;
-  }
-
-  async function sendHistoryToPTY(item: ExecResult, execute: boolean) {
-    if (!activeTab || mode !== 'interactive') return;
-    if (activeTab.status !== 'connected') {
-      deps.onLog('terminal', 'warn', 'Connect the active terminal tab before sending commands.');
-      return;
-    }
-    try {
-      await terminalApi.writeLocalPTY(ptySessionId(activeTab), execute ? `${item.command}\r` : item.command);
-    } catch (err) {
-      deps.onLog('terminal', 'err', String(err));
-    }
-  }
-
-  async function runCmd() {
-    if (!command.trim() || running) return;
-    running = true;
-    const cmdText = command;
-    historyIdx = -1;
-    try {
-      const res = await terminalApi.runLocalCommand(runnerWorkDir, cmdText);
-      lastExit = { exitCode: res.exitCode, durationMs: res.durationMs, command: res.command };
-      output = `$ ${res.command}\n${formatOutputPreview(res.output || '(no output)')}\n[exit ${res.exitCode} in ${res.durationMs} ms]`;
-      command = '';
-      await loadHistory();
-    } catch (err) {
-      lastExit = { exitCode: 1, durationMs: 0, command: cmdText };
-      output = String(err);
-      deps.onLog('terminal', 'err', String(err));
-    } finally {
-      running = false;
-    }
-  }
-
-  async function copyRunnerOutput() {
-    const ok = await copyText(output);
-    deps.onLog('terminal', ok ? 'ok' : 'warn', ok ? 'Copied runner output.' : 'Clipboard write failed.');
-  }
-
-  function clearRunnerOutput() {
-    output = '';
-    lastExit = null;
-  }
-
-  function handleCommandKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
-      void runCmd();
-      return;
-    }
-    if (e.key === 'ArrowUp' && history.length > 0) {
-      e.preventDefault();
-      if (historyIdx === -1) {
-        commandDraftBeforeHistory = command;
-        historyIdx = 0;
-      } else if (historyIdx < history.length - 1) {
-        historyIdx += 1;
-      }
-      command = history[historyIdx]?.command ?? command;
-      return;
-    }
-    if (e.key === 'ArrowDown' && historyIdx !== -1) {
-      e.preventDefault();
-      if (historyIdx === 0) {
-        historyIdx = -1;
-        command = commandDraftBeforeHistory;
-      } else {
-        historyIdx -= 1;
-        command = history[historyIdx]?.command ?? '';
-      }
     }
   }
 
@@ -366,9 +342,56 @@ export function createTerminalState(deps: TerminalStateDeps) {
     if (nextIdx >= 0) {
       e.preventDefault();
       const target = tabs[nextIdx];
-      activeTabId = target.id;
+      selectTab(target.id);
       queueMicrotask(() => document.getElementById(`term-tab-${target.id}`)?.focus());
     }
+  }
+
+  function restoreOrCreateInitialTabs(
+    initialDir: string,
+    defaultShell: string,
+    matchedSiteName: string | undefined,
+    allowRestore: boolean,
+  ) {
+    const saved = allowRestore ? loadTerminalLayout(deps.getWorkspaceKey?.()) : null;
+    if (saved && saved.tabs.length > 0) {
+      const validShellIds = new Set(shells.map((s) => s.id));
+      const created = saved.tabs
+        .map((spec) =>
+          createTab(
+            spec.workDir,
+            spec.shell && validShellIds.has(spec.shell) ? spec.shell : defaultShell,
+            spec.title,
+            Boolean(spec.customTitle),
+          ),
+        )
+        .filter((t): t is TerminalTab => t !== null);
+      if (created.length > 0) {
+        activeTabId = created[Math.min(saved.activeIdx, created.length - 1)].id;
+        if (saved.splitMode !== 'none' && created.length >= 2) {
+          const secIdx = saved.secondaryIdx >= 0 && saved.secondaryIdx < created.length ? saved.secondaryIdx : 0;
+          secondaryTabId =
+            created[secIdx].id !== activeTabId
+              ? created[secIdx].id
+              : (created.find((t) => t.id !== activeTabId)?.id ?? '');
+          splitMode = secondaryTabId ? saved.splitMode : 'none';
+        }
+        return;
+      }
+    }
+    createTab(initialDir, defaultShell, matchedSiteName);
+  }
+
+  function finishInit(
+    initialDir: string,
+    defaultShell: string,
+    matchedSiteName: string | undefined,
+    allowRestore: boolean,
+  ) {
+    restoreOrCreateInitialTabs(initialDir, defaultShell, matchedSiteName, allowRestore);
+    initialized = true;
+    persistEnabled = allowRestore;
+    persistLayout();
   }
 
   function initShells(initialTargetId: string, isCancelled: () => boolean) {
@@ -379,23 +402,22 @@ export function createTerminalState(deps: TerminalStateDeps) {
         ? sites.find((s) => s.id === targetKey || s.domain === targetKey || s.name === targetKey)
         : undefined;
     const initialDir = matchedSite?.path || (sites.length > 0 ? sites[0].path : '.');
-    runnerWorkDir = initialDir;
+    const allowRestore = !matchedSite;
+    runner.runnerWorkDir = initialDir;
 
     void terminalApi
       .listShells()
       .then((list) => {
         if (isCancelled()) return;
         if (list.length > 0) shells = list;
-        createTab(initialDir, list[0]?.id || 'powershell', matchedSite?.name);
-        initialized = true;
+        finishInit(initialDir, list[0]?.id || 'powershell', matchedSite?.name, allowRestore);
       })
       .catch((err) => {
         if (isCancelled()) return;
         deps.onLog('terminal', 'err', `Failed to list local shells: ${String(err)}`);
-        createTab(initialDir, 'powershell', matchedSite?.name);
-        initialized = true;
+        finishInit(initialDir, 'powershell', matchedSite?.name, allowRestore);
       });
-    void loadHistory();
+    void runner.loadHistory();
   }
 
   return {
@@ -451,28 +473,28 @@ export function createTerminalState(deps: TerminalStateDeps) {
       renameDraft = v;
     },
     get runnerWorkDir() {
-      return runnerWorkDir;
+      return runner.runnerWorkDir;
     },
     get command() {
-      return command;
+      return runner.command;
     },
     set command(v: string) {
-      command = v;
+      runner.command = v;
     },
     get output() {
-      return output;
+      return runner.output;
     },
     get lastExit() {
-      return lastExit;
+      return runner.lastExit;
     },
     get running() {
-      return running;
+      return runner.running;
     },
     get history() {
-      return history;
+      return runner.history;
     },
     get historyError() {
-      return historyError;
+      return runner.historyError;
     },
     get confirmState() {
       return confirmState;
@@ -488,6 +510,9 @@ export function createTerminalState(deps: TerminalStateDeps) {
     requestCloseTab,
     restartTab,
     setTabStatus,
+    setTabCwd,
+    setTabCommandState,
+    dispatchToPTY,
     requestRestartActive,
     startRename,
     commitRename,
@@ -495,14 +520,15 @@ export function createTerminalState(deps: TerminalStateDeps) {
     handleWorkDirChange,
     handleShellChange,
     browseWorkDir,
-    loadHistory,
-    selectRunnerHistoryItem,
-    sendHistoryToPTY,
-    runCmd,
-    copyRunnerOutput,
-    clearRunnerOutput,
-    handleCommandKeydown,
+    loadHistory: runner.loadHistory,
+    selectRunnerHistoryItem: runner.selectHistoryItem,
+    sendHistoryToPTY: (item: ExecResult, execute: boolean) => dispatchToPTY(item.command, { execute }),
+    runCmd: runner.runCmd,
+    copyRunnerOutput: runner.copyOutput,
+    clearRunnerOutput: runner.clearOutput,
+    handleCommandKeydown: runner.handleCommandKeydown,
     handleTabKeydown,
     initShells,
+    persistLayout,
   };
 }

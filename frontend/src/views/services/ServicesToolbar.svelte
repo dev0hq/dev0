@@ -9,18 +9,17 @@
     conflictCount: number;
     phpLabel: string;
     mailpitUnread: number;
+    svcQuery: string;
+    filteredCount: number;
+    totalCount: number;
     busy: string;
-    hasInspectablePreset: boolean;
-    showPHPPanel: boolean;
     allInstalledRunning: boolean;
     installedCount: number;
     moreMenuItems: UiMenuItem[];
+    onQueryChange: (value: string) => void;
     onOpenMailpit: () => void;
     onOpenPresetModal: () => void;
     onOpenRuntimesModal: () => void;
-    onOpenJobsModal: () => void;
-    onOpenInspectModal: () => void;
-    onTogglePHPPanel: () => void;
     onStopAll: () => void;
     onStartAll: () => void;
   }
@@ -32,18 +31,17 @@
     conflictCount,
     phpLabel,
     mailpitUnread,
+    svcQuery,
+    filteredCount,
+    totalCount,
     busy,
-    hasInspectablePreset,
-    showPHPPanel,
     allInstalledRunning,
     installedCount,
     moreMenuItems,
+    onQueryChange,
     onOpenMailpit,
     onOpenPresetModal,
     onOpenRuntimesModal,
-    onOpenJobsModal,
-    onOpenInspectModal,
-    onTogglePHPPanel,
     onStopAll,
     onStartAll,
   }: Props = $props();
@@ -52,61 +50,63 @@
 <UiToolbar title="Services">
   {#snippet meta()}
     <span class="meta-item" title="{bindAddress} · .{tld}">
-      <UiStatusDot tone={runningCount > 0 ? 'ok' : 'idle'} label="{runningCount} running" />
+      {#if runningCount > 0}
+        <UiStatusDot tone="ok" label="{runningCount} running" />
+      {:else}
+        <span class="muted">0 running</span>
+      {/if}
     </span>
-    <span class="meta-sep" aria-hidden="true">·</span>
-    <span class="meta-item">
-      <UiStatusDot
-        tone={conflictCount > 0 ? 'err' : 'idle'}
-        label="{conflictCount} conflict{conflictCount === 1 ? '' : 's'}"
-      />
-    </span>
+    {#if conflictCount > 0}
+      <span class="meta-item">
+        <UiStatusDot tone="err" label="{conflictCount} conflict{conflictCount === 1 ? '' : 's'}" />
+      </span>
+    {/if}
     {#if phpLabel}
-      <span class="meta-sep" aria-hidden="true">·</span>
       <span class="meta-item mono">PHP {phpLabel}</span>
     {/if}
-    <span class="meta-sep" aria-hidden="true">·</span>
-    <button
-      class="meta-btn"
-      type="button"
-      title="Open Mailpit inbox"
-      aria-label="Mailpit: {mailpitUnread} unread. Open inbox."
-      onclick={onOpenMailpit}
-    >
-      <UiStatusDot tone={mailpitUnread > 0 ? 'warn' : 'idle'} />
-      <span class="mono">{mailpitUnread}</span>
-      <span>unread Mailpit</span>
-    </button>
+    {#if mailpitUnread > 0}
+      <button
+        class="meta-btn"
+        type="button"
+        title="Open Mailpit inbox"
+        aria-label="Mailpit: {mailpitUnread} unread. Open inbox."
+        onclick={onOpenMailpit}
+      >
+        <UiStatusDot tone="warn" />
+        <span class="mono">{mailpitUnread}</span>
+        <span>Mailpit</span>
+      </button>
+    {/if}
+  {/snippet}
+
+  {#snippet center()}
+    <div class="svc-search-wrap">
+      <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
+      <input
+        class="ui-input svc-search"
+        type="search"
+        aria-label="Filter services"
+        placeholder="Filter services…"
+        value={svcQuery}
+        oninput={(e) => onQueryChange((e.currentTarget as HTMLInputElement).value)}
+      />
+      {#if svcQuery}
+        <span class="mono muted filter-count">{filteredCount}/{totalCount}</span>
+        <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => onQueryChange('')}>
+          <Icon name="close" size={12} />
+        </button>
+      {/if}
+    </div>
   {/snippet}
 
   {#snippet actions()}
-    <button class="btn btn-sm" type="button" disabled={busy !== ''} onclick={onOpenPresetModal}>
+    <button class="btn btn-sm btn-ghost" type="button" disabled={busy !== ''} onclick={onOpenPresetModal}>
       <Icon name="plus" size={13} />
       <span>Add Preset</span>
     </button>
-    <button class="btn btn-sm" type="button" disabled={busy !== ''} onclick={onOpenRuntimesModal}>
+    <button class="btn btn-sm btn-ghost" type="button" disabled={busy !== ''} onclick={onOpenRuntimesModal}>
       <Icon name="cpu" size={13} />
       <span>Runtimes</span>
-    </button>
-    <button class="btn btn-sm" type="button" onclick={onOpenJobsModal}>
-      <Icon name="clock" size={13} />
-      <span>Jobs</span>
-    </button>
-    {#if hasInspectablePreset}
-      <button class="btn btn-sm" type="button" onclick={onOpenInspectModal}>
-        <Icon name="search" size={13} />
-        <span>Inspect</span>
-      </button>
-    {/if}
-    <button
-      class="btn btn-sm"
-      class:php-open={showPHPPanel}
-      type="button"
-      aria-pressed={showPHPPanel}
-      onclick={onTogglePHPPanel}
-    >
-      <Icon name="sliders" size={13} />
-      <span>PHP ini</span>
     </button>
     {#if allInstalledRunning && runningCount > 0}
       <button class="btn btn-sm btn-primary" type="button" disabled={busy !== ''} onclick={onStopAll}>
@@ -143,10 +143,6 @@
     color: var(--text-2);
     white-space: nowrap;
   }
-  .meta-sep {
-    color: var(--border-strong);
-    flex: none;
-  }
   .meta-btn {
     display: inline-flex;
     align-items: center;
@@ -163,9 +159,32 @@
     background: var(--surface-2);
     color: var(--text);
   }
-  .php-open {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-    color: var(--text);
+  .svc-search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: 220px;
+    max-width: 100%;
+    min-width: 120px;
+  }
+  .search-ico {
+    position: absolute;
+    left: 8px;
+    color: var(--muted);
+    display: inline-flex;
+    pointer-events: none;
+  }
+  .svc-search {
+    width: 100%;
+    height: var(--input-h-sm);
+    padding: 0 8px 0 26px;
+    border-radius: var(--radius-sm);
+    font-size: 0.8571rem;
+  }
+  .filter-count {
+    font-size: 0.7857rem;
+    white-space: nowrap;
+    flex: none;
   }
 </style>

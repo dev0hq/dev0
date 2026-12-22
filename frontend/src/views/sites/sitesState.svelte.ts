@@ -4,7 +4,15 @@ import { copyText } from '../../lib/ui';
 import { servicesApi } from '../../modules/services/api';
 import { sitesApi } from '../../modules/sites/api';
 import { terminalApi } from '../../modules/terminal/api';
-import type { EditorInfo, PHPVersion, Site } from '../../lib/types';
+import type {
+  DNSStatus,
+  EditorInfo,
+  NodeVersion,
+  PHPVersion,
+  ProjectTask,
+  Site,
+  SiteNodeVersion,
+} from '../../lib/types';
 import type { TunnelStartPayload } from './TunnelAuthModal.svelte';
 import { buildManifestPreview, isSafeHostname, type EditorMode, type InspectorTab } from './sitesViewHelpers';
 
@@ -42,9 +50,19 @@ export function createSitesState(deps: SitesStateDeps) {
   let tunnelAuthOpen = $state(false);
   let editors = $state.raw<EditorInfo[]>([]);
   let phpVersions = $state.raw<PHPVersion[]>([]);
+  let nodeVersions = $state.raw<NodeVersion[]>([]);
+  let dnsStatus = $state<DNSStatus>({ running: false, listenAddr: '', port: 5353, tld: 'test', queries: 0 });
+  let siteAliases = $state.raw<string[]>([]);
+  let aliasesOpen = $state(false);
+  let aliasesBusy = $state(false);
+  let runtimeBusy = $state(false);
+  let siteNodeVersion = $state<SiteNodeVersion>({ version: '', source: '' });
+  let siteTasks = $state.raw<ProjectTask[]>([]);
+  let tasksLoading = $state(false);
   let pickedEditorId = $state('');
   let editorSeq = 0;
   let branchesSeq = 0;
+  let metaSeq = 0;
   let pendingDiscard = $state<PendingDiscardState | null>(null);
 
   const envDirty = $derived(
@@ -70,12 +88,17 @@ export function createSitesState(deps: SitesStateDeps) {
       if (selected !== null) {
         editorSeq++;
         branchesSeq++;
+        metaSeq++;
         selected = null;
         editorText = '';
         savedEnvSnapshot = '';
         envLoading = false;
         envLoadError = '';
         gitBranches = [];
+        siteAliases = [];
+        aliasesOpen = false;
+        siteNodeVersion = { version: '', source: '' };
+        siteTasks = [];
         statusMsg = '';
         statusError = false;
       }
@@ -93,13 +116,18 @@ export function createSitesState(deps: SitesStateDeps) {
   async function loadMeta(force = false) {
     const needEditors = force || editors.length === 0;
     const needPHP = force || phpVersions.length === 0;
-    const [edRes, phpRes] = await Promise.allSettled([
+    const needNode = force || nodeVersions.length === 0;
+    const [edRes, phpRes, nodeRes, dnsRes] = await Promise.allSettled([
       needEditors
         ? cachedFetch('meta:editors', 60_000, () => runtimeApi.listEditors(), force)
         : Promise.resolve(editors),
       needPHP
         ? cachedFetch('meta:phpVersions', 60_000, () => runtimeApi.listPHPVersions(), force)
         : Promise.resolve(phpVersions),
+      needNode
+        ? cachedFetch('meta:nodeVersions', 60_000, () => servicesApi.listNodeVersions(), force)
+        : Promise.resolve(nodeVersions),
+      sitesApi.getDNSStatus(),
     ]);
     if (needEditors) {
       if (edRes.status === 'fulfilled') editors = edRes.value;
@@ -114,6 +142,13 @@ export function createSitesState(deps: SitesStateDeps) {
         phpVersions = [];
         deps.onLog('sites', 'warn', `Failed to list PHP versions: ${String(phpRes.reason)}`);
       }
+    }
+    if (needNode) {
+      if (nodeRes.status === 'fulfilled') nodeVersions = nodeRes.value;
+      else nodeVersions = [];
+    }
+    if (dnsRes.status === 'fulfilled') {
+      dnsStatus = dnsRes.value;
     }
   }
 
@@ -164,10 +199,30 @@ export function createSitesState(deps: SitesStateDeps) {
     }
   }
 
+  async function loadSiteExtras(site: Site) {
+    const seq = ++metaSeq;
+    siteAliases = site.aliases ?? [];
+    siteNodeVersion = { version: '', source: '' };
+    siteTasks = [];
+    tasksLoading = true;
+    const [aliasRes, nodeRes, taskRes] = await Promise.allSettled([
+      sitesApi.getSiteAliases(site.id),
+      servicesApi.getSiteNodeVersion(site.path),
+      sitesApi.listSiteTasks(site.path),
+    ]);
+    if (seq !== metaSeq) return;
+    if (aliasRes.status === 'fulfilled') siteAliases = aliasRes.value;
+    if (nodeRes.status === 'fulfilled') siteNodeVersion = nodeRes.value;
+    if (taskRes.status === 'fulfilled') siteTasks = taskRes.value;
+    tasksLoading = false;
+  }
+
   async function selectSite(site: Site) {
     selected = site;
     pickedEditorId = '';
+    aliasesOpen = false;
     void loadEnvForSite(site);
+    void loadSiteExtras(site);
     await refreshBranchesFor(site);
   }
 
@@ -444,11 +499,70 @@ export function createSitesState(deps: SitesStateDeps) {
     }
   }
 
+  async function saveSiteAliases(next: string[]): Promise<boolean> {
+    if (!selected) return false;
+    aliasesBusy = true;
+    try {
+      await sitesApi.setSiteAliases(selected.id, next);
+      siteAliases = next;
+      deps.onLog('sites', 'ok', `Updated aliases for ${selected.domain}`);
+      deps.onRefresh();
+      void loadMeta(false);
+      return true;
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('sites', 'err', String(err));
+      return false;
+    } finally {
+      aliasesBusy = false;
+    }
+  }
+
+  async function setSitePHPVersion(version: string) {
+    if (!selected) return;
+    runtimeBusy = true;
+    try {
+      await sitesApi.setSitePHPVersion(selected.path, version);
+      deps.onLog(
+        'sites',
+        'ok',
+        version ? `Pinned PHP ${version} for ${selected.domain}` : `Reset PHP version for ${selected.domain}`,
+      );
+      deps.onRefresh();
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('sites', 'err', String(err));
+    } finally {
+      runtimeBusy = false;
+    }
+  }
+
+  async function setSiteNodeVersion(version: string) {
+    if (!selected) return;
+    runtimeBusy = true;
+    try {
+      await servicesApi.setSiteNodeVersion(selected.domain, version);
+      deps.onLog(
+        'sites',
+        'ok',
+        version ? `Pinned Node v${version} for ${selected.domain}` : `Reset Node version for ${selected.domain}`,
+      );
+      deps.onRefresh();
+    } catch (err) {
+      setStatus(String(err), true);
+      deps.onLog('sites', 'err', String(err));
+    } finally {
+      runtimeBusy = false;
+    }
+  }
+
   function refreshMetaAndSites() {
     invalidateCache('meta:editors');
     invalidateCache('meta:phpVersions');
+    invalidateCache('meta:nodeVersions');
     deps.onRefresh();
     void loadMeta(true);
+    if (selected) void loadSiteExtras(selected);
   }
 
   return {
@@ -539,6 +653,36 @@ export function createSitesState(deps: SitesStateDeps) {
     get phpVersions() {
       return phpVersions;
     },
+    get nodeVersions() {
+      return nodeVersions;
+    },
+    get dnsStatus() {
+      return dnsStatus;
+    },
+    get siteAliases() {
+      return siteAliases;
+    },
+    get aliasesOpen() {
+      return aliasesOpen;
+    },
+    set aliasesOpen(v: boolean) {
+      aliasesOpen = v;
+    },
+    get aliasesBusy() {
+      return aliasesBusy;
+    },
+    get runtimeBusy() {
+      return runtimeBusy;
+    },
+    get siteNodeVersion() {
+      return siteNodeVersion;
+    },
+    get siteTasks() {
+      return siteTasks;
+    },
+    get tasksLoading() {
+      return tasksLoading;
+    },
     get pickedEditorId() {
       return pickedEditorId;
     },
@@ -572,6 +716,9 @@ export function createSitesState(deps: SitesStateDeps) {
     openTunnelAuth,
     removeManualSite,
     runQuickTask,
+    saveSiteAliases,
+    setSitePHPVersion,
+    setSiteNodeVersion,
     refreshMetaAndSites,
   };
 }

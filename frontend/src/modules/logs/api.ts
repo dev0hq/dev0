@@ -47,7 +47,7 @@ export const logsApi = {
       'LogsAPI',
       'ListLogParsers',
       () => wailsLogs.ListLogParsers(),
-      () => ['plain', 'nginx', 'laravel', 'json'],
+      () => ['auto', 'plain', 'nginx', 'caddy', 'laravel', 'symfony', 'json'],
     ),
   listLogFilterPresets: () =>
     invoke<LogFilterPreset[]>(

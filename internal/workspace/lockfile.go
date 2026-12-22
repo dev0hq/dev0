@@ -35,9 +35,17 @@ type ResolvedRuntime struct {
 // Lockfile records the approved manifest digest and resolved runtime versions for a workspace.
 type Lockfile struct {
 	Version        int                        `json:"version"`
+	Portable       bool                       `json:"portable,omitempty"`
 	ManifestSHA256 string                     `json:"manifestSha256"`
 	GeneratedAt    string                     `json:"generatedAt"`
 	Runtimes       map[string]ResolvedRuntime `json:"runtimes"`
+}
+
+// LockfileOptions controls lockfile generation behavior.
+type LockfileOptions struct {
+	// Portable omits machine-local binary paths and OS-specific binary SHA-256 digests
+	// so .dev0.lock can be committed cleanly across teammates and operating systems.
+	Portable bool
 }
 
 // DriftItem describes a single mismatch between .dev0.lock and the current workspace state.
@@ -132,6 +140,17 @@ func WriteLockfile(projectDir string, lf Lockfile) error {
 
 // BuildLockfile constructs a Lockfile from the current .dev0.json hash and resolved runtimes.
 func BuildLockfile(projectDir string, runtimes map[string]ResolvedRuntime) (Lockfile, error) {
+	return BuildLockfileWithOptions(projectDir, runtimes, LockfileOptions{})
+}
+
+// BuildLockfilePortable constructs a team-portable Lockfile omitting machine-local binary paths
+// and OS-specific binary SHA-256 hashes.
+func BuildLockfilePortable(projectDir string, runtimes map[string]ResolvedRuntime) (Lockfile, error) {
+	return BuildLockfileWithOptions(projectDir, runtimes, LockfileOptions{Portable: true})
+}
+
+// BuildLockfileWithOptions constructs a Lockfile from the current .dev0.json hash and resolved runtimes.
+func BuildLockfileWithOptions(projectDir string, runtimes map[string]ResolvedRuntime, opts LockfileOptions) (Lockfile, error) {
 	if _, _, err := config.LoadWorkspaceManifest(projectDir); err != nil {
 		return Lockfile{}, err
 	}
@@ -145,14 +164,18 @@ func BuildLockfile(projectDir string, runtimes map[string]ResolvedRuntime) (Lock
 		if key == "" {
 			continue
 		}
-		copied[key] = ResolvedRuntime{
+		entry := ResolvedRuntime{
 			Version: strings.TrimSpace(v.Version),
-			SHA256:  strings.ToLower(strings.TrimSpace(v.SHA256)),
-			Path:    strings.TrimSpace(v.Path),
 		}
+		if !opts.Portable {
+			entry.SHA256 = strings.ToLower(strings.TrimSpace(v.SHA256))
+			entry.Path = strings.TrimSpace(v.Path)
+		}
+		copied[key] = entry
 	}
 	return Lockfile{
 		Version:        LockfileVersion,
+		Portable:       opts.Portable,
 		ManifestSHA256: strings.ToLower(strings.TrimSpace(sha)),
 		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
 		Runtimes:       copied,
@@ -227,6 +250,8 @@ func CheckLockDrift(lf *Lockfile, currentManifestSHA string, currentRuntimes map
 				Reason:   "runtime is not recorded in lockfile",
 			})
 		default:
+			// Machine-local Path is intentionally omitted from drift comparisons so
+			// lockfiles remain portable across teammates and machines.
 			if strings.TrimSpace(want.Version) != strings.TrimSpace(got.Version) {
 				items = append(items, DriftItem{
 					Field:    "runtime." + k + ".version",
@@ -235,15 +260,17 @@ func CheckLockDrift(lf *Lockfile, currentManifestSHA string, currentRuntimes map
 					Reason:   "runtime version differs from lockfile",
 				})
 			}
-			wantHash := strings.ToLower(strings.TrimSpace(want.SHA256))
-			gotHash := strings.ToLower(strings.TrimSpace(got.SHA256))
-			if wantHash != "" && wantHash != gotHash {
-				items = append(items, DriftItem{
-					Field:    "runtime." + k + ".sha256",
-					Expected: wantHash,
-					Actual:   gotHash,
-					Reason:   "runtime binary sha256 differs from lockfile",
-				})
+			if !lf.Portable {
+				wantHash := strings.ToLower(strings.TrimSpace(want.SHA256))
+				gotHash := strings.ToLower(strings.TrimSpace(got.SHA256))
+				if wantHash != "" && wantHash != gotHash {
+					items = append(items, DriftItem{
+						Field:    "runtime." + k + ".sha256",
+						Expected: wantHash,
+						Actual:   gotHash,
+						Reason:   "runtime binary sha256 differs from lockfile",
+					})
+				}
 			}
 		}
 	}

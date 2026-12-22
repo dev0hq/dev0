@@ -153,6 +153,7 @@ func (m *SitesModule) ListSites() []vhosts.Site {
 			}
 		}
 	}
+	m.enrichSitesPHPVersionFromV3(sites)
 	return sites
 }
 
@@ -272,7 +273,14 @@ func (api *SitesAPI) EnableSiteTLS(domain string) (string, error) {
 		return "", err
 	}
 	cfg := deps.Config()
-	crt, _, err := vhosts.GenerateSiteCert(deps.Paths.CertsDir, domain, cfg.TLD)
+	var aliases []string
+	for _, s := range api.ListSites() {
+		if strings.EqualFold(s.Domain, domain) {
+			aliases = s.Aliases
+			break
+		}
+	}
+	crt, _, err := vhosts.GenerateSiteCertWithAliases(deps.Paths.CertsDir, domain, aliases, cfg.TLD)
 	if err != nil {
 		return "", err
 	}
@@ -386,6 +394,11 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 		versions = deps.ListPHPVersions()
 	}
 	sites := api.ListSites()
+	if renewed, rerr := vhosts.RenewExpiringSiteCerts(deps.Paths.CertsDir, sites, cfg.TLD); rerr != nil {
+		deps.Log("tls", "warn", fmt.Sprintf("leaf cert auto-renewal warning: %v", rerr))
+	} else if len(renewed) > 0 {
+		deps.Log("tls", "ok", fmt.Sprintf("auto-renewed %d expiring TLS cert(s): %s", len(renewed), strings.Join(renewed, ", ")))
+	}
 	webServer := strings.ToLower(strings.TrimSpace(cfg.WebServer))
 	if webServer == "" {
 		webServer = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))

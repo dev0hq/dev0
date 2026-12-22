@@ -1,41 +1,40 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiSelect, type UiSelectItem } from '../../components/ui';
+  import { UiPopover, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
   import type { LogFilterPreset } from '../../lib/types';
+  import LogsFilePickerPopover from './LogsFilePickerPopover.svelte';
   import { CAP_ITEMS, LEVEL_ITEMS } from './logsHelpers';
 
   interface Props {
     mode: 'buffer' | 'file';
     source: string;
     sourceItems: UiSelectItem[];
-    selectedFile: string;
-    fileItems: UiSelectItem[];
+    files: string[];
+    selectedFiles: string[];
     selectedParser: string;
     parserItems: UiSelectItem[];
     lineCap: number;
     isStreaming: boolean;
-    level: string;
-    minLevelMode: boolean;
+    severityValue: string;
     search: string;
     useRegex: boolean;
-    groupedMode: boolean;
     fieldFilters?: string[];
     presets: LogFilterPreset[];
     selectedPresetId: string;
     savingPreset: boolean;
     searchEl?: HTMLInputElement;
     onSourceChange: (next: string) => void;
-    onFileChange: (next: string) => void;
+    onSelectSingleFile: (path: string) => void;
+    onToggleMergedFile: (path: string) => void;
     onParserChange: (next: string) => void;
     onLineCapChange: (next: number) => void;
     onToggleStream: () => void;
-    onLevelChange: (next: string) => void;
+    onSeverityChange: (next: string) => void;
     onSearchInput: () => void;
     onClearSearch: () => void;
     onRemoveFieldFilter?: (token: string) => void;
-    onToggleGrouped: () => void;
     onApplyPreset: (id: string) => void;
-    onDeletePreset: () => void;
+    onDeletePreset: (id: string) => void;
     onSavePreset: () => void;
   }
 
@@ -43,39 +42,42 @@
     mode,
     source,
     sourceItems,
-    selectedFile,
-    fileItems,
+    files,
+    selectedFiles,
     selectedParser,
     parserItems,
     lineCap,
     isStreaming,
-    level,
-    minLevelMode = $bindable(),
+    severityValue,
     search = $bindable(),
     useRegex = $bindable(),
-    groupedMode,
     fieldFilters = [],
     presets,
     selectedPresetId,
     savingPreset,
     searchEl = $bindable(),
     onSourceChange,
-    onFileChange,
+    onSelectSingleFile,
+    onToggleMergedFile,
     onParserChange,
     onLineCapChange,
     onToggleStream,
-    onLevelChange,
+    onSeverityChange,
     onSearchInput,
     onClearSearch,
     onRemoveFieldFilter,
-    onToggleGrouped,
     onApplyPreset,
     onDeletePreset,
     onSavePreset,
   }: Props = $props();
+
+  let presetsOpen = $state(false);
+  let fileOptsOpen = $state(false);
+  const isMerged = $derived(selectedFiles.length > 1);
 </script>
 
 <div class="log-filter-bar">
+  <!-- 1. Source / File (multi-file merge up to 8) -->
   {#if mode === 'buffer'}
     <UiSelect
       items={sourceItems}
@@ -87,60 +89,20 @@
       onValueChange={onSourceChange}
     />
   {:else}
-    <UiSelect
-      items={fileItems}
-      value={selectedFile}
-      disabled={fileItems.length === 0}
-      compact={true}
-      mono={true}
-      maxWidth="240px"
-      placeholder="No log files yet"
-      ariaLabel="Select log file"
-      onValueChange={onFileChange}
-    />
-    <UiSelect
-      items={parserItems}
-      value={selectedParser}
-      compact={true}
-      mono={true}
-      ariaLabel="Select log parser"
-      onValueChange={onParserChange}
-    />
-    <UiSelect
-      items={CAP_ITEMS}
-      value={String(lineCap)}
-      compact={true}
-      mono={true}
-      ariaLabel="Log line limit"
-      onValueChange={(next) => onLineCapChange(Number(next))}
-    />
-    <button
-      class="btn btn-sm"
-      class:toggle-active={isStreaming}
-      type="button"
-      disabled={!selectedFile}
-      aria-pressed={isStreaming}
-      title={isStreaming ? 'Stop live file stream' : 'Stream file updates live into Events'}
-      onclick={onToggleStream}
-    >
-      <Icon name={isStreaming ? 'stop' : 'play'} size={12} />
-      <span>{isStreaming ? 'Live' : 'Stream'}</span>
-    </button>
+    <LogsFilePickerPopover {files} {selectedFiles} {onSelectSingleFile} {onToggleMergedFile} />
   {/if}
 
+  <!-- 2. Severity (integrates Warn+ / Info+ / Error) -->
   <UiSelect
     items={LEVEL_ITEMS}
-    value={level}
+    value={severityValue}
     compact={true}
     mono={true}
-    ariaLabel="Filter by level"
-    onValueChange={onLevelChange}
+    ariaLabel="Filter by severity"
+    onValueChange={onSeverityChange}
   />
-  <label class="inline-check" title="Include higher-severity levels (e.g. warn shows warn + error)">
-    <input type="checkbox" bind:checked={minLevelMode} disabled={level === 'all'} />
-    <span>&ge; lvl</span>
-  </label>
 
+  <!-- 3. Search with inline .* regex toggle inside input -->
   <div class="search-wrap">
     <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
     <input
@@ -152,62 +114,141 @@
       bind:value={search}
       oninput={onSearchInput}
     />
-    {#if search}
-      <button class="btn-icon sm search-clear" type="button" aria-label="Clear search" onclick={onClearSearch}>
-        <Icon name="close" size={12} />
+    <div class="search-inline-acts">
+      {#if search}
+        <button class="btn-icon sm" type="button" aria-label="Clear search" onclick={onClearSearch}>
+          <Icon name="close" size={12} />
+        </button>
+      {/if}
+      <button
+        class="regex-btn mono"
+        class:is-active={useRegex}
+        type="button"
+        aria-pressed={useRegex}
+        title="Toggle regular expression matching"
+        aria-label="Toggle regular expression matching"
+        onclick={() => (useRegex = !useRegex)}
+      >
+        .*
       </button>
-    {/if}
+    </div>
   </div>
 
-  <label class="inline-check" title="Toggle regular expression matching">
-    <input type="checkbox" bind:checked={useRegex} />
-    <span>Regex</span>
-  </label>
-
+  <!-- 4. Presets ▾ (buffer mode) or File options ▾ (file mode) -->
   {#if mode === 'buffer'}
-    <button
-      class="btn btn-sm"
-      class:toggle-active={groupedMode}
-      type="button"
-      aria-pressed={groupedMode}
-      onclick={onToggleGrouped}
+    <UiPopover
+      open={presetsOpen}
+      onOpenChange={(v) => (presetsOpen = v)}
+      align="end"
+      ariaLabel="Log filter presets"
+      contentClass="log-pop-menu"
     >
-      Grouped
-    </button>
-  {/if}
-
-  {#if presets.length > 0}
-    <UiSelect
-      items={presets.map((p) => ({ value: p.id, label: p.name }))}
-      value={selectedPresetId}
-      compact={true}
-      maxWidth="160px"
-      placeholder="Presets"
-      ariaLabel="Apply saved log filter preset"
-      onValueChange={onApplyPreset}
-    />
-    {#if selectedPresetId}
+      {#snippet trigger({ props })}
+        <button {...props} class="btn btn-sm filter-trigger" type="button">
+          <span>Presets</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+      {/snippet}
+      <div class="pop-head"><span class="pop-title">Saved presets</span></div>
+      {#if presets.length === 0}
+        <div class="pop-empty muted">No saved presets yet.</div>
+      {:else}
+        <div class="preset-list">
+          {#each presets as p (p.id)}
+            <div class="preset-row" class:selected={selectedPresetId === p.id}>
+              <button
+                class="preset-apply"
+                type="button"
+                onclick={() => {
+                  onApplyPreset(p.id);
+                  presetsOpen = false;
+                }}
+              >
+                {p.name}
+              </button>
+              <button
+                class="btn-icon sm preset-del"
+                type="button"
+                title="Delete preset {p.name}"
+                aria-label="Delete preset {p.name}"
+                onclick={() => onDeletePreset(p.id)}
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      <div class="pop-divider"></div>
       <button
-        class="btn-icon sm"
+        class="pop-action"
         type="button"
-        title="Delete selected preset"
-        aria-label="Delete selected preset"
-        onclick={onDeletePreset}
+        disabled={savingPreset}
+        onclick={() => {
+          onSavePreset();
+          presetsOpen = false;
+        }}
       >
-        <Icon name="trash" size={12} />
+        <Icon name="plus" size={12} />
+        <span>Save current filters</span>
       </button>
-    {/if}
+    </UiPopover>
+  {:else}
+    <UiPopover
+      open={fileOptsOpen}
+      onOpenChange={(v) => (fileOptsOpen = v)}
+      align="end"
+      ariaLabel="File tail options"
+      contentClass="log-pop-menu"
+    >
+      {#snippet trigger({ props })}
+        <button {...props} class="btn btn-sm filter-trigger" class:is-active={isStreaming} type="button">
+          {#if isStreaming}<UiStatusDot tone="ok" />{/if}
+          <span>File options</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+      {/snippet}
+      <div class="opt-group">
+        <span class="opt-label">Parser</span>
+        <UiSelect
+          items={parserItems}
+          value={isMerged ? 'auto' : selectedParser}
+          disabled={isMerged}
+          compact={true}
+          mono={true}
+          ariaLabel="Select log parser"
+          onValueChange={onParserChange}
+        />
+        {#if isMerged}
+          <span class="opt-hint muted">Merged view uses auto-detection per file.</span>
+        {/if}
+      </div>
+      <div class="opt-group">
+        <span class="opt-label">Line cap</span>
+        <UiSelect
+          items={CAP_ITEMS}
+          value={String(lineCap)}
+          compact={true}
+          mono={true}
+          ariaLabel="Log line limit"
+          onValueChange={(next) => onLineCapChange(Number(next))}
+        />
+      </div>
+      <div class="pop-divider"></div>
+      <button
+        class="pop-action"
+        type="button"
+        disabled={selectedFiles.length === 0 || isMerged}
+        onclick={() => {
+          onToggleStream();
+          fileOptsOpen = false;
+        }}
+      >
+        <Icon name={isStreaming ? 'stop' : 'play'} size={12} />
+        <span>{isStreaming ? 'Stop live stream' : 'Stream live into Events'}</span>
+      </button>
+    </UiPopover>
   {/if}
-  <button
-    class="btn-icon sm"
-    type="button"
-    disabled={savingPreset}
-    title="Save current filters as preset"
-    aria-label="Save current filters as preset"
-    onclick={onSavePreset}
-  >
-    <Icon name="plus" size={12} />
-  </button>
 
   {#if fieldFilters.length > 0}
     <div class="active-fields" role="group" aria-label="Active field filters">
@@ -237,14 +278,13 @@
     background: var(--bg);
     flex: none;
   }
-  .inline-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    cursor: pointer;
-    white-space: nowrap;
+  .filter-trigger {
+    gap: 6px;
+  }
+  .filter-trigger.is-active {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
   }
   .search-wrap {
     position: relative;
@@ -263,18 +303,35 @@
   .log-search {
     width: 100%;
     height: var(--input-h-sm);
-    padding: 0 28px 0 26px;
+    padding: 0 56px 0 26px;
     border-radius: var(--radius-sm);
     font-size: 0.8571rem;
   }
-  .search-clear {
+  .search-inline-acts {
     position: absolute;
-    right: 3px;
+    right: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
-  .toggle-active {
+  .regex-btn {
+    height: 20px;
+    padding: 0 5px;
+    border-radius: var(--radius-xs);
+    border: 1px solid transparent;
+    font-size: 0.7857rem;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+  }
+  .regex-btn:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+  .regex-btn.is-active {
+    color: var(--text);
     background: var(--surface-2);
     border-color: var(--border-strong);
-    color: var(--text);
   }
   .active-fields {
     display: inline-flex;
@@ -296,6 +353,94 @@
     cursor: pointer;
   }
   .active-field-pill:hover {
-    border-color: var(--accent);
+    background: var(--surface-hover);
+  }
+  :global(.log-pop-menu) {
+    width: 240px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .pop-head {
+    font-size: 0.7857rem;
+    color: var(--text-2);
+    padding: 0 2px;
+  }
+  .pop-title {
+    font-weight: 600;
+  }
+  .pop-empty,
+  .opt-hint {
+    font-size: 0.7857rem;
+    padding: 2px;
+  }
+  .preset-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+  .preset-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: var(--radius-xs);
+  }
+  .preset-row:hover {
+    background: var(--surface-hover);
+  }
+  .preset-row.selected {
+    background: var(--surface-2);
+  }
+  .preset-apply {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    font-size: 0.8571rem;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .preset-del {
+    opacity: 0.65;
+  }
+  .preset-row:hover .preset-del,
+  .preset-del:focus-visible {
+    opacity: 1;
+  }
+  .pop-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 2px 0;
+  }
+  .pop-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px;
+    border-radius: var(--radius-xs);
+    font-size: 0.8571rem;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .pop-action:hover:not(:disabled) {
+    background: var(--surface-2);
+  }
+  .pop-action:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .opt-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .opt-label {
+    font-size: 0.7857rem;
+    color: var(--text-2);
   }
 </style>

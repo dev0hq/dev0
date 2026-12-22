@@ -16,17 +16,16 @@
   }
 </script>
 
-<section class="ws-card">
-  <div class="ws-card-head">
-    <div class="row-gap">
-      <UiStatusDot tone={doctor.ok ? 'ok' : 'warn'} />
-      <strong class="ws-title">Doctor Report</strong>
-      <span class="ws-badge">{doctor.ok ? 'Healthy' : 'Attention'}</span>
-      <span class="ws-badge mono">
-        {doctor.drift.inSync ? 'Lock in sync' : doctor.drift.lockExists ? 'Drift detected' : 'No lockfile'}
-      </span>
-    </div>
+<section class="ws-doctor">
+  <div class="ws-doctor-head">
+    <UiStatusDot tone={doctor.ok ? 'ok' : 'warn'} />
+    <strong class="ws-doctor-title">Doctor Report</strong>
+    <span class={doctor.ok ? 'badge ok' : 'badge warn'}>{doctor.ok ? 'Healthy' : 'Attention'}</span>
+    <span class="badge mono">
+      {doctor.drift.inSync ? 'Lock in sync' : doctor.drift.lockExists ? 'Drift detected' : 'No lockfile'}
+    </span>
   </div>
+
   <div class="ws-checks">
     {#each doctor.checks as chk (chk.id)}
       <div class="ws-check-row">
@@ -36,9 +35,10 @@
       </div>
     {/each}
   </div>
+
   {#if doctor.drift.items && doctor.drift.items.length > 0}
     <div class="ws-subhead">Lockfile Drift</div>
-    <div class="ws-table-wrap">
+    <div class="ws-drift-scroll">
       <table class="ws-table">
         <thead>
           <tr><th>Field</th><th>Expected</th><th>Actual</th><th>Reason</th></tr>
@@ -56,57 +56,37 @@
       </table>
     </div>
   {/if}
+
   {#if (doctor.missingEnvKeys?.length ?? 0) > 0 || (doctor.extraEnvKeys?.length ?? 0) > 0}
     <div class="ws-subhead">.env vs .env.example</div>
     <div class="ws-meta-row">
       {#each doctor.missingEnvKeys ?? [] as k (k)}
-        <span class="ws-badge err mono">missing: {k}</span>
+        <span class="badge err mono">missing: {k}</span>
       {/each}
       {#each doctor.extraEnvKeys ?? [] as k (k)}
-        <span class="ws-badge warn mono">extra: {k}</span>
+        <span class="badge warn mono">extra: {k}</span>
       {/each}
     </div>
   {/if}
 </section>
 
 <style>
-  .ws-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    padding: var(--panel-pad);
+  .ws-doctor {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
-  .ws-card-head {
+  .ws-doctor-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .ws-title {
-    font-size: 1rem;
+  .ws-doctor-title {
+    font-size: 0.8571rem;
     font-weight: 600;
-  }
-  .ws-badge {
-    font-size: 0.7857rem;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-2);
-  }
-  .ws-badge.warn {
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
-    color: var(--banner-warn-fg);
-  }
-  .ws-badge.err {
-    border-color: var(--red-border);
-    background: var(--red-bg);
-    color: var(--red);
   }
   .ws-checks {
     display: flex;
@@ -134,14 +114,14 @@
     font-size: 0.7857rem;
     font-weight: 600;
     color: var(--muted);
-    margin-top: 4px;
+    margin-top: 2px;
   }
   .ws-meta-row {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
   }
-  .ws-table-wrap {
+  .ws-drift-scroll {
     overflow-x: auto;
   }
   .ws-table {

@@ -4,6 +4,10 @@ import {
   compileLogFilter,
   computeVirtualWindow,
   filterLogEntries,
+  formatEntriesAsJSONL,
+  formatSeverityFilter,
+  isEditableEventTarget,
+  parseSeverityFilter,
   resolveActiveLogBanner,
   toggleFieldPredicate,
 } from './logsHelpers.ts';
@@ -72,4 +76,53 @@ test('resolveActiveLogBanner prioritizes regex/error banners over stream status'
   });
   assert.equal(banner?.tone, 'warn');
   assert.ok(banner?.text.includes('Invalid regex'));
+});
+
+test('parseSeverityFilter and formatSeverityFilter integrate Warn+ and Info+ without separate checkbox', () => {
+  assert.deepEqual(parseSeverityFilter('warn+'), { level: 'warn', minLevelMode: true });
+  assert.deepEqual(parseSeverityFilter('info+'), { level: 'info', minLevelMode: true });
+  assert.deepEqual(parseSeverityFilter('err'), { level: 'err', minLevelMode: false });
+  assert.equal(formatSeverityFilter('warn', true), 'warn+');
+  assert.equal(formatSeverityFilter('info', true), 'info+');
+  assert.equal(formatSeverityFilter('err', false), 'err');
+  assert.equal(formatSeverityFilter('all', false), 'all');
+});
+
+test('formatEntriesAsJSONL serializes structured log entries line by line', () => {
+  const jsonl = formatEntriesAsJSONL([
+    {
+      id: 1,
+      ts: '2026-12-21T12:00:00Z',
+      tsUnixMilli: 1766318400000,
+      source: 'caddy.log',
+      level: 'warn',
+      message: 'GET /missing -> 404',
+      raw: '{}',
+      fields: { status: '404' },
+    },
+    {
+      id: 2,
+      ts: '2026-12-21T12:00:01Z',
+      source: 'symfony.log',
+      level: 'err',
+      message: 'Auth failed',
+      raw: 'Auth failed',
+    },
+  ]);
+  const lines = jsonl.split('\n');
+  assert.equal(lines.length, 2);
+  const first = JSON.parse(lines[0]);
+  assert.equal(first.source, 'caddy.log');
+  assert.equal(first.fields.status, '404');
+  const second = JSON.parse(lines[1]);
+  assert.equal(second.level, 'err');
+  assert.equal(second.fields, undefined);
+});
+
+test('isEditableEventTarget guards keyboard shortcuts inside text inputs', () => {
+  assert.equal(isEditableEventTarget({ tagName: 'INPUT' } as unknown as EventTarget), true);
+  assert.equal(isEditableEventTarget({ tagName: 'TEXTAREA' } as unknown as EventTarget), true);
+  assert.equal(isEditableEventTarget({ tagName: 'DIV', isContentEditable: true } as unknown as EventTarget), true);
+  assert.equal(isEditableEventTarget({ tagName: 'DIV' } as unknown as EventTarget), false);
+  assert.equal(isEditableEventTarget(null), false);
 });

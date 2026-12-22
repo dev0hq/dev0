@@ -23,9 +23,11 @@
     hasActiveFilter: boolean;
     filesCount: number;
     expandedKey: string | null;
+    selectedKey?: string | null;
     activeFieldFilters?: string[];
     logListEl?: HTMLDivElement;
     onExpandChange: (next: string | null) => void;
+    onSelectKey?: (next: string | null) => void;
     onCopyContent: (text: string, label: string) => void;
     onToggleFieldFilter?: (key: string, value: string) => void;
     onClearFilters: () => void;
@@ -41,9 +43,11 @@
     hasActiveFilter,
     filesCount,
     expandedKey,
+    selectedKey = null,
     activeFieldFilters = [],
     logListEl = $bindable(),
     onExpandChange,
+    onSelectKey,
     onCopyContent,
     onToggleFieldFilter,
     onClearFilters,
@@ -133,7 +137,14 @@
       {#each errorGroups as grp (grp.fingerprint)}
         {@const gKey = `grp-${grp.fingerprint}`}
         {@const isExpanded = expandedKey === gKey}
-        <div class="entry" class:is-expanded={isExpanded}>
+        {@const isSelected = selectedKey === gKey}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div
+          class="entry"
+          class:is-expanded={isExpanded}
+          class:is-selected={isSelected}
+          onclick={() => onSelectKey?.(gKey)}
+        >
           <div class="row">
             <span class="badge {grp.level === 'err' ? 'red' : 'warn'} mono">×{grp.count}</span>
             <span class="mono src" title={grp.source}>{grp.source}</span>
@@ -202,8 +213,15 @@
     {/if}
     {#each visibleRows as { entry, key } (key)}
       {@const isExpanded = expandedKey === key}
+      {@const isSelected = selectedKey === key}
       {@const isJson = entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false}
-      <div class="entry" class:is-expanded={isExpanded}>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div
+        class="entry"
+        class:is-expanded={isExpanded}
+        class:is-selected={isSelected}
+        onclick={() => onSelectKey?.(key)}
+      >
         <div class="row">
           <span class="mono muted ts">{entry.ts}</span>
           <span class="mono src" title={entry.source}>{entry.source}</span>
@@ -300,6 +318,11 @@
   .entry.is-expanded {
     background: var(--surface);
   }
+  .entry.is-selected {
+    background: var(--surface-2);
+    box-shadow: inset 2px 0 0 var(--border-strong);
+  }
+  .entry.is-selected .row-hover-actions,
   .entry.is-expanded .row-hover-actions,
   .entry:hover .row-hover-actions,
   .entry:focus-within .row-hover-actions {
@@ -362,7 +385,7 @@
     justify-content: space-between;
     padding: 4px 10px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--surface);
     font-size: 0.7857rem;
   }
   .details-meta {
@@ -431,7 +454,7 @@
   }
   .field-chip.active {
     color: var(--text);
-    border-color: var(--accent);
+    border-color: var(--border-strong);
     background: var(--surface);
   }
 </style>

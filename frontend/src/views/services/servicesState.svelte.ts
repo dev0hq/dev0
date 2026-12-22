@@ -592,4 +592,17 @@ export class ServicesController {
       this.busy = '';
     }
   };
+
+  setPoolWorkers = async (version: string, workers: number) => {
+    this.busy = `pool-workers-${version}`;
+    try {
+      this.phpPools = await servicesApi.setPHPPoolWorkers(version, workers);
+      this.deps.onLog('services', 'ok', `Set PHP ${version} pool workers to ${workers}`);
+    } catch (err) {
+      this.deps.onLog('services', 'err', `PHP ${version} workers update failed: ${String(err)}`);
+      await this.refreshPHPPools();
+    } finally {
+      this.busy = '';
+    }
+  };
 }

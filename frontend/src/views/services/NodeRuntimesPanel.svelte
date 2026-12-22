@@ -32,7 +32,7 @@
   const controlsDisabled = $derived(loading || busy !== '');
 </script>
 
-<div class="rt-panel stack">
+<div class="rt-stack stack">
   {#if error}
     <div class="inline-banner err" role="alert">{error}</div>
   {/if}
@@ -54,7 +54,7 @@
         centered={true}
       />
     {:else}
-      <div class="rt-table-wrap">
+      <div class="rt-scroll">
         <table class="rt-table">
           <thead>
             <tr>
@@ -160,25 +160,25 @@
 </div>
 
 <style>
-  .rt-panel {
+  .rt-stack {
     gap: 16px;
     min-width: 0;
   }
   .rt-section {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-ctx);
-    overflow: hidden;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
     min-width: 0;
+  }
+  .rt-section:first-child {
+    border-top: none;
   }
   .rt-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 10px 12px;
+    padding: 10px 0;
     border-bottom: 1px solid var(--border);
-    background: var(--surface);
   }
   .rt-title {
     font-size: 0.9286rem;
@@ -190,13 +190,9 @@
   }
   .rt-source {
     font-size: 0.7857rem;
-    color: var(--text-2);
-    padding: 2px 6px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xs);
-    background: var(--bg);
+    color: var(--muted);
   }
-  .rt-table-wrap {
+  .rt-scroll {
     max-height: 220px;
     overflow: auto;
   }
@@ -207,7 +203,7 @@
   }
   .rt-table th,
   .rt-table td {
-    padding: 8px 12px;
+    padding: 8px 10px;
     text-align: left;
     border-bottom: 1px solid var(--border);
   }
@@ -215,8 +211,6 @@
     font-size: 0.7857rem;
     font-weight: 600;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     background: var(--bg);
   }
   .rt-table tbody tr:last-child td {
@@ -229,12 +223,12 @@
     display: grid;
     grid-template-columns: 72px minmax(0, 1fr);
     gap: 6px 10px;
-    padding: 10px 12px;
+    padding: 10px 0;
     border-bottom: 1px solid var(--border);
     font-size: 0.8571rem;
   }
   .rt-form {
-    padding: 12px;
+    padding: 12px 0 4px;
   }
   .rt-input-row {
     display: flex;

@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -151,6 +153,16 @@ func (api *SitesAPI) GetSiteAliases(siteID string) ([]string, error) {
 	}
 	var raw string
 	if err := deps.DB.SQL().QueryRow(`SELECT aliases_json FROM sites WHERE id = ?`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			for _, s := range api.m.ListSites() {
+				if s.ID == id {
+					if s.Aliases == nil {
+						return []string{}, nil
+					}
+					return s.Aliases, nil
+				}
+			}
+		}
 		return nil, fmt.Errorf("site %q not found: %w", id, err)
 	}
 	var aliases []string
@@ -198,12 +210,42 @@ func (api *SitesAPI) SetSiteAliases(siteID string, aliases []string) error {
 	if err != nil {
 		return err
 	}
+	var matchedSite *vhosts.Site
+	for _, s := range api.m.ListSites() {
+		if s.ID == id {
+			cp := s
+			matchedSite = &cp
+			break
+		}
+	}
 	res, err := deps.DB.SQL().Exec(`UPDATE sites SET aliases_json = ? WHERE id = ?`, string(encoded), id)
 	if err != nil {
 		return err
 	}
 	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
-		return fmt.Errorf("registered site %q not found", id)
+		if matchedSite == nil {
+			return fmt.Errorf("registered site %q not found", id)
+		}
+		if serr := deps.DB.SaveRegisteredSite(store.RegisteredSite{
+			ID:         matchedSite.ID,
+			Domain:     matchedSite.Domain,
+			Path:       matchedSite.Path,
+			Runtime:    matchedSite.Runtime,
+			ProxyPort:  matchedSite.ProxyPort,
+			TLSEnabled: matchedSite.TLSEnabled,
+		}); serr != nil {
+			return serr
+		}
+		if _, uerr := deps.DB.SQL().Exec(`UPDATE sites SET aliases_json = ? WHERE id = ?`, string(encoded), id); uerr != nil {
+			return uerr
+		}
+	}
+	if matchedSite != nil && matchedSite.TLSEnabled {
+		if _, _, renewed, tlsErr := vhosts.EnsureSiteCert(deps.Paths.CertsDir, matchedSite.Domain, validated, cfg.TLD); tlsErr != nil {
+			deps.Log("tls", "warn", fmt.Sprintf("cert SAN refresh skipped for %s: %v", matchedSite.Domain, tlsErr))
+		} else if renewed {
+			deps.Log("tls", "ok", fmt.Sprintf("renewed TLS cert SANs for %s", matchedSite.Domain))
+		}
 	}
 	vhosts.InvalidateSitesCache()
 	api.m.refreshRunningDNSDomains(deps)

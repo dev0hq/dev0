@@ -62,6 +62,8 @@ type ServerConfig struct {
 	ReadHeaderTimeout time.Duration
 	IdleTimeout       time.Duration
 	FastCGITimeout    time.Duration
+	FastCGIKeepAlive  bool
+	FastCGIMaxIdle    int
 	MaxTapBodyBytes   int
 	ErrorLog          func(format string, args ...any)
 }
@@ -153,7 +155,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		cfg:    cfg,
 		routes: rt,
 		sni:    NewSNIStore(rt, cfg.MaxTLSCache),
-		fcgi:   &FCGIClient{Timeout: cfg.FastCGITimeout},
+		fcgi:   &FCGIClient{Timeout: cfg.FastCGITimeout, KeepAlive: cfg.FastCGIKeepAlive, MaxIdleConns: cfg.FastCGIMaxIdle},
 		tr: &http.Transport{
 			Proxy: nil,
 			DialContext: (&net.Dialer{
@@ -297,6 +299,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	s.serveErrGrp.Wait()
 	s.tr.CloseIdleConnections()
+	s.fcgi.CloseIdleConnections()
 	return errors.Join(errs...)
 }
 
@@ -548,9 +551,12 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 	if err != nil {
 		s.logf("fastcgi %s -> %s error: %v", route.Domain, addr, err)
 		if !headersSent {
-			if errors.Is(err, ErrPathTraversal) {
+			switch {
+			case errors.Is(err, ErrPathTraversal):
 				http.Error(w, "forbidden", http.StatusForbidden)
-			} else {
+			case errors.Is(err, ErrFCGIBodyTooLarge):
+				http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
+			default:
 				http.Error(w, "bad gateway", http.StatusBadGateway)
 			}
 		}

@@ -3,6 +3,7 @@ package logs
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -150,7 +151,15 @@ func GroupErrors(entries []Entry) []ErrorGroup {
 func parseAuto(source, raw string) Entry {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &obj); err == nil && isCaddyJSON(obj) {
+			redactedObj, _ := redactJSONValue(obj, 0).(map[string]any)
+			return buildCaddyEntry(source, trimmed, redactedObj)
+		}
 		return parseJSON(source, raw)
+	}
+	if isSymfonyMonolog(trimmed) {
+		return parseSymfony(source, raw)
 	}
 	if laravelRe.MatchString(trimmed) {
 		return parseLaravel(source, raw)

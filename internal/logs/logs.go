@@ -98,7 +98,9 @@ func init() {
 	_ = parsers.Register("plain", parsePlain)
 	_ = parsers.Register("json", parseJSON)
 	_ = parsers.Register("laravel", parseLaravel)
+	_ = parsers.Register("symfony", parseSymfony)
 	_ = parsers.Register("nginx", parseNginx)
+	_ = parsers.Register("caddy", parseCaddy)
 	_ = parsers.Register("auto", parseAuto)
 }
 
@@ -115,6 +117,10 @@ func RegisteredParsers() []string {
 var timestampLayouts = []string{
 	time.RFC3339Nano,
 	time.RFC3339,
+	"2006-01-02T15:04:05.999999999-0700",
+	"2006-01-02T15:04:05-0700",
+	"2006-01-02 15:04:05.999999999-07:00",
+	"2006-01-02 15:04:05-07:00",
 	"2006-01-02 15:04:05.999999999",
 	"2006-01-02T15:04:05.999999999",
 	"2006-01-02 15:04:05",

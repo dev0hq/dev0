@@ -58,7 +58,7 @@
   }
 </script>
 
-<div class="ext-panel stack">
+<div class="ext-stack stack">
   {#if error}
     <div class="inline-banner err" role="alert">{error}</div>
   {/if}
@@ -121,7 +121,7 @@
       {#if filteredDLLs.length === 0}
         <p class="muted ext-empty">No matching php_*.dll files found in ext/.</p>
       {:else}
-        <div class="ext-table-wrap">
+        <div class="ext-scroll">
           <table class="ext-table">
             <thead>
               <tr>
@@ -204,7 +204,7 @@
 </div>
 
 <style>
-  .ext-panel {
+  .ext-stack {
     gap: 14px;
     min-width: 0;
   }
@@ -218,20 +218,15 @@
   .abi-strip {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 10px;
     flex-wrap: wrap;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-ctx);
+    padding: 6px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
     font-size: 0.7857rem;
   }
   .abi-chip {
-    padding: 2px 6px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xs);
-    background: var(--surface);
-    color: var(--text);
+    color: var(--text-2);
   }
   .abi-dir {
     flex: 1;
@@ -239,10 +234,8 @@
     text-align: right;
   }
   .ext-section {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-ctx);
-    overflow: hidden;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
     min-width: 0;
   }
   .ext-head {
@@ -250,9 +243,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 12px;
+    padding: 8px 0;
     border-bottom: 1px solid var(--border);
-    background: var(--surface);
   }
   .ext-title {
     font-size: 0.8571rem;
@@ -280,10 +272,10 @@
   }
   .ext-empty {
     margin: 0;
-    padding: 12px;
+    padding: 12px 0;
     font-size: 0.8571rem;
   }
-  .ext-table-wrap {
+  .ext-scroll {
     max-height: 200px;
     overflow: auto;
   }
@@ -294,7 +286,7 @@
   }
   .ext-table th,
   .ext-table td {
-    padding: 7px 12px;
+    padding: 7px 10px;
     text-align: left;
     border-bottom: 1px solid var(--border);
   }
@@ -302,15 +294,13 @@
     font-size: 0.7857rem;
     font-weight: 600;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     background: var(--bg);
   }
   .ext-table tbody tr:last-child td {
     border-bottom: none;
   }
   .ext-form {
-    padding: 12px;
+    padding: 12px 0 4px;
     gap: 10px;
   }
   .ext-form-foot {

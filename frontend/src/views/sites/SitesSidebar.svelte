@@ -10,6 +10,7 @@
     selected: Site | null;
     siteQuery: string;
     phpVersions: PHPVersion[];
+    searchInputEl?: HTMLInputElement | null;
     onQueryChange: (value: string) => void;
     onSelectSite: (site: Site) => void;
     onOpenQuickApp: () => void;
@@ -23,6 +24,7 @@
     selected,
     siteQuery,
     phpVersions,
+    searchInputEl = $bindable(null),
     onQueryChange,
     onSelectSite,
     onOpenQuickApp,
@@ -36,10 +38,11 @@
     <div class="search-wrap">
       <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
       <input
+        bind:this={searchInputEl}
         class="ui-input site-search"
         type="search"
         aria-label="Filter sites"
-        placeholder="Filter sites…"
+        placeholder="Filter sites… (/)"
         value={siteQuery}
         oninput={(e) => onQueryChange((e.currentTarget as HTMLInputElement).value)}
       />
@@ -90,14 +93,17 @@
                     ? ` :${phpPort}`
                     : ''}
               </span>
-              <UiStatusDot
-                tone={site.tlsEnabled ? 'ok' : 'idle'}
-                title={site.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}
-              />
+              <span class="site-tls-wrap" title={site.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}>
+                <UiStatusDot tone={site.tlsEnabled ? 'ok' : 'idle'} />
+                <span class="mono tls-tag" class:is-https={site.tlsEnabled}>{site.tlsEnabled ? 'HTTPS' : 'HTTP'}</span>
+              </span>
               {#if site.git.isRepo}
                 <span class="site-git-dot" title="{site.git.branch} ({site.git.summary})">
                   <UiStatusDot tone={site.git.dirty > 0 ? 'warn' : 'ok'} />
                   <span class="mono truncate">{site.git.branch}</span>
+                  {#if site.git.dirty > 0}
+                    <span class="mono git-dirty">+{site.git.dirty}</span>
+                  {/if}
                 </span>
               {/if}
             </span>
@@ -146,6 +152,7 @@
   }
   .site-row {
     padding: 0 6px 0 0;
+    border-bottom: none;
   }
   .site-pick-btn {
     padding: var(--list-row-pad);
@@ -164,11 +171,29 @@
     flex: none;
     white-space: nowrap;
   }
+  .site-tls-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .tls-tag {
+    font-size: 0.7143rem;
+    color: var(--muted);
+  }
+  .tls-tag.is-https {
+    color: var(--text-2);
+  }
   .site-git-dot {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-width: 0;
     overflow: hidden;
+  }
+  .git-dirty {
+    flex: none;
+    color: var(--warn);
+    font-size: 0.7143rem;
   }
 </style>

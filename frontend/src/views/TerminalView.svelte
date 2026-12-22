@@ -1,25 +1,28 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import XTermPane from '../components/XTermPane.svelte';
-  import { UiButton, UiEmptyState, type UiMenuItem, type UiSelectItem } from '../components/ui';
-  import { loadPref, savePref } from '../lib/ui';
+  import { resolveTerminalFileDir } from '../components/terminal/xtermLinks';
+  import type { UiMenuItem, UiSelectItem } from '../components/ui';
+  import { coreApi, runtimeApi } from '../lib/coreApi';
   import { makeWindowInstanceTag } from '../lib/window';
   import { sitesApi } from '../modules/sites/api';
-  import { terminalApi } from '../modules/terminal/api';
   import type { ProjectTask, Site } from '../lib/types';
   import TerminalHistoryPane from './terminal/TerminalHistoryPane.svelte';
   import TerminalRunnerPane from './terminal/TerminalRunnerPane.svelte';
+  import TerminalStage from './terminal/TerminalStage.svelte';
   import TerminalTabBar from './terminal/TerminalTabBar.svelte';
   import TerminalToolbar from './terminal/TerminalToolbar.svelte';
-  import { ptySessionId, type OpenRequest, type TerminalTab } from './terminal/terminalHelpers';
+  import type { DispatchRequest, OpenRequest, TerminalActionRequest, TerminalTab } from './terminal/terminalHelpers';
   import { createTerminalState } from './terminal/terminalState.svelte';
 
   interface Props {
     sites: Site[];
     fontSize?: number;
     isActive?: boolean;
+    workspaceKey?: string;
     openRequest?: OpenRequest | null;
+    dispatchRequest?: DispatchRequest | null;
+    actionRequest?: TerminalActionRequest | null;
     initialTargetId?: string;
     onLog?: (source: string, level: string, message: string) => void;
   }
@@ -28,7 +31,10 @@
     sites,
     fontSize = 13,
     isActive = true,
+    workspaceKey = 'default',
     openRequest = null,
+    dispatchRequest = null,
+    actionRequest = null,
     initialTargetId = '',
     onLog = () => {},
   }: Props = $props();
@@ -36,6 +42,7 @@
   const ts = createTerminalState({
     windowInstanceTag: makeWindowInstanceTag('term'),
     getSites: () => sites,
+    getWorkspaceKey: () => workspaceKey || 'default',
     onLog: (src, lvl, msg) => onLog(src, lvl, msg),
   });
 
@@ -43,85 +50,39 @@
   let showInteractiveHistory = $state(false);
   let runnerHistoryCollapsed = $state(false);
   let lastOpenSeq = 0;
-  let stageEl = $state<HTMLDivElement | null>(null);
-  let splitDragging = $state(false);
-  let splitSizes = $state<{ horizontal: number; vertical: number }>({
-    horizontal: clampSplitSize(Number(loadPref('termSplit-horizontal', '')) || 420),
-    vertical: clampSplitSize(Number(loadPref('termSplit-vertical', '')) || 260),
-  });
+  let lastDispatchSeq = 0;
+  let lastActionSeq = 0;
+  let clearSeqByTab = $state<Record<string, number>>({});
+  let findSeqByTab = $state<Record<string, number>>({});
 
-  const SPLIT_MIN = 180;
-  const SPLIT_DEFAULT_H = 420;
-  const SPLIT_DEFAULT_V = 260;
-
-  function clampSplitSize(val: number, total?: number): number {
-    const maxAllowed = total && total > SPLIT_MIN * 2 ? total - SPLIT_MIN : Math.max(SPLIT_MIN, val);
-    return Math.round(Math.max(SPLIT_MIN, Math.min(maxAllowed, val)));
+  function triggerActiveTabAction(kind: 'clear' | 'find') {
+    const id = ts.activeTabId;
+    if (!id) return;
+    if (kind === 'clear') clearSeqByTab = { ...clearSeqByTab, [id]: (clearSeqByTab[id] ?? 0) + 1 };
+    else findSeqByTab = { ...findSeqByTab, [id]: (findSeqByTab[id] ?? 0) + 1 };
   }
 
-  const isSplitActive = $derived(
-    Boolean(
-      ts.initialized &&
-      ts.splitMode !== 'none' &&
-      ts.secondaryTab &&
-      ts.activeTab &&
-      ts.secondaryTab.id !== ts.activeTab.id,
-    ),
-  );
-  const activeSplitSize = $derived(ts.splitMode === 'vertical' ? splitSizes.vertical : splitSizes.horizontal);
-
-  function updateSplitSize(dir: 'horizontal' | 'vertical', next: number, total?: number) {
-    const clamped = clampSplitSize(next, total);
-    splitSizes = { ...splitSizes, [dir]: clamped };
-    savePref(`termSplit-${dir}`, String(clamped));
+  function openTerminalLinkUrl(url: string, kind: 'url' | 'test-domain') {
+    let targetUrl = url;
+    if (kind === 'test-domain') {
+      const host = url
+        .replace(/^https?:\/\//i, '')
+        .split(/[/:?#]/)[0]
+        .toLowerCase();
+      const matched = sites.find((s) => s.domain.toLowerCase() === host);
+      if (matched?.tlsEnabled) targetUrl = url.replace(/^http:\/\//i, 'https://');
+    }
+    void coreApi.openURL(targetUrl).catch((err) => onLog('terminal', 'warn', `Failed to open link: ${String(err)}`));
   }
 
-  function onSplitPointerDown(e: PointerEvent) {
-    if (!stageEl || ts.splitMode === 'none') return;
-    const dir = ts.splitMode;
-    e.preventDefault();
-    splitDragging = true;
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    const rect = stageEl.getBoundingClientRect();
-    const onMove = (ev: PointerEvent) => {
-      const val = dir === 'horizontal' ? ev.clientX - rect.left : ev.clientY - rect.top;
-      const total = dir === 'horizontal' ? rect.width : rect.height;
-      splitSizes = { ...splitSizes, [dir]: clampSplitSize(val, total) };
-    };
-    const onUp = () => {
-      splitDragging = false;
-      target.removeEventListener('pointermove', onMove);
-      target.removeEventListener('pointerup', onUp);
-      target.removeEventListener('pointercancel', onUp);
-      savePref(`termSplit-${dir}`, String(splitSizes[dir]));
-    };
-    target.addEventListener('pointermove', onMove);
-    target.addEventListener('pointerup', onUp);
-    target.addEventListener('pointercancel', onUp);
-  }
-
-  function onSplitKeyDown(e: KeyboardEvent) {
-    if (ts.splitMode === 'none') return;
-    const dir = ts.splitMode;
-    const step = e.shiftKey ? 24 : 8;
-    const [decKey, incKey] = dir === 'horizontal' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-    if (e.key !== decKey && e.key !== incKey && e.key !== 'Home') return;
-    e.preventDefault();
-    const total = stageEl ? (dir === 'horizontal' ? stageEl.clientWidth : stageEl.clientHeight) : undefined;
-    const next =
-      e.key === 'Home'
-        ? dir === 'horizontal'
-          ? SPLIT_DEFAULT_H
-          : SPLIT_DEFAULT_V
-        : splitSizes[dir] + (e.key === decKey ? -step : step);
-    updateSplitSize(dir, next, total);
-  }
-
-  function resetSplitSize() {
-    if (ts.splitMode === 'none') return;
-    const dir = ts.splitMode;
-    updateSplitSize(dir, dir === 'horizontal' ? SPLIT_DEFAULT_H : SPLIT_DEFAULT_V);
+  function openTerminalFileLink(tab: TerminalTab, filePath: string) {
+    const dir = resolveTerminalFileDir(filePath, tab.cwd || tab.workDir);
+    void runtimeApi.openInEditor(dir).catch(() => {
+      const fallback = tab.cwd || tab.workDir;
+      if (fallback && fallback !== '.') {
+        void runtimeApi.openInEditor(fallback).catch((err) => onLog('terminal', 'warn', String(err)));
+      }
+    });
   }
 
   function launchProjectTask(cmd: string) {
@@ -129,14 +90,8 @@
     if (ts.mode === 'runner') {
       ts.command = cmd;
       void ts.runCmd();
-    } else if (!ts.activeTab) {
-      onLog('terminal', 'warn', 'Open a terminal tab before launching a task.');
-    } else if (ts.activeTab.status !== 'connected') {
-      onLog('terminal', 'warn', 'Connect the active terminal tab before launching a task.');
     } else {
-      void terminalApi
-        .writeLocalPTY(ptySessionId(ts.activeTab), `${cmd}\r`)
-        .catch((err) => onLog('terminal', 'err', `Failed to launch task: ${String(err)}`));
+      ts.dispatchToPTY(cmd, { execute: true });
     }
   }
 
@@ -159,6 +114,20 @@
     { id: 'browse', label: 'Browse folder…', icon: 'folder', onSelect: () => void ts.browseWorkDir() },
     ...(ts.mode === 'interactive'
       ? [
+          {
+            id: 'find',
+            label: 'Find in buffer',
+            icon: 'search',
+            shortcut: 'Ctrl+F',
+            onSelect: () => triggerActiveTabAction('find'),
+          },
+          {
+            id: 'clear',
+            label: 'Clear buffer',
+            icon: 'trash',
+            shortcut: 'Ctrl+Shift+K',
+            onSelect: () => triggerActiveTabAction('clear'),
+          },
           { id: 'restart', label: 'Restart shell', icon: 'refresh', onSelect: ts.requestRestartActive },
           {
             id: 'history-toggle',
@@ -207,6 +176,9 @@
     } else if (ctrl && e.shiftKey && (e.key === '\\' || e.key === '|') && ts.mode === 'interactive') {
       e.preventDefault();
       ts.toggleSplit('horizontal');
+    } else if (ctrl && e.shiftKey && key === 'k' && ts.mode === 'interactive') {
+      e.preventDefault();
+      triggerActiveTabAction('clear');
     } else if (e.altKey && !ctrl && !e.shiftKey && ts.mode === 'interactive' && e.key >= '1' && e.key <= '9') {
       const targetTab = ts.tabs[Number(e.key) - 1];
       if (targetTab) {
@@ -226,11 +198,8 @@
       (list) => {
         if (ts.currentWorkDir === dir) siteTasks = list;
       },
-      (err) => {
-        if (ts.currentWorkDir === dir) {
-          siteTasks = [];
-          onLog('terminal', 'warn', `Failed to load project tasks: ${String(err)}`);
-        }
+      () => {
+        if (ts.currentWorkDir === dir) siteTasks = [];
       },
     );
   });
@@ -241,38 +210,57 @@
     untrack(() => {
       lastOpenSeq = req.seq;
       ts.mode = 'interactive';
-      ts.createTab(req.workDir, req.shell, req.title);
+      ts.createTab(req.workDir, req.shell, req.title, Boolean(req.title));
+    });
+  });
+
+  $effect(() => {
+    const req = dispatchRequest;
+    if (!req || req.seq === lastDispatchSeq || !ts.initialized) return;
+    untrack(() => {
+      lastDispatchSeq = req.seq;
+      ts.dispatchToPTY(req.command, { workDir: req.workDir, execute: req.execute, newTab: req.newTab });
+    });
+  });
+
+  $effect(() => {
+    const req = actionRequest;
+    if (!req || req.seq === lastActionSeq || !ts.initialized) return;
+    untrack(() => {
+      lastActionSeq = req.seq;
+      if (req.action === 'new-tab') {
+        ts.mode = 'interactive';
+        ts.createTab();
+      } else if (req.action === 'split-horizontal') ts.toggleSplit('horizontal');
+      else if (req.action === 'split-vertical') ts.toggleSplit('vertical');
+      else if (req.action === 'clear') triggerActiveTabAction('clear');
+      else if (req.action === 'find') triggerActiveTabAction('find');
     });
   });
 
   onMount(() => {
     let cancelled = false;
     ts.initShells(initialTargetId, () => cancelled);
+    const onCustomDispatch = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ command?: string; workDir?: string; execute?: boolean; newTab?: boolean }>)
+        .detail;
+      if (detail?.command) {
+        ts.dispatchToPTY(detail.command, {
+          workDir: detail.workDir,
+          execute: detail.execute,
+          newTab: detail.newTab,
+        });
+      }
+    };
+    window.addEventListener('dev0:terminal-dispatch', onCustomDispatch);
     return () => {
       cancelled = true;
+      window.removeEventListener('dev0:terminal-dispatch', onCustomDispatch);
     };
   });
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
-
-{#snippet xtermFor(tab: TerminalTab, paneActive: boolean)}
-  {@const sessId = ptySessionId(tab)}
-  <XTermPane
-    streamName="pty:local"
-    streamOpen={{ sessionId: sessId, workDir: tab.workDir, shellId: tab.shell }}
-    dataEvent={`pty:data:${sessId}`}
-    exitEvent={`pty:exit:${sessId}`}
-    active={paneActive}
-    {fontSize}
-    onStart={(cols, rows) => terminalApi.startLocalPTYWithShell(sessId, tab.workDir, tab.shell, cols, rows)}
-    onInput={(data) => terminalApi.writeLocalPTY(sessId, data)}
-    onResize={(cols, rows) => terminalApi.resizeLocalPTY(sessId, cols, rows)}
-    onClose={() => terminalApi.closeLocalPTY(sessId)}
-    onReconnect={() => ts.restartTab(tab.id)}
-    onStatus={(st) => ts.setTabStatus(tab.id, st)}
-  />
-{/snippet}
 
 <div class="workbench">
   <TerminalToolbar
@@ -311,63 +299,25 @@
       onTabKeydown={ts.handleTabKeydown}
     />
 
-    <div
-      bind:this={stageEl}
-      class="term-stage"
-      class:split-h={isSplitActive && ts.splitMode === 'horizontal'}
-      class:split-v={isSplitActive && ts.splitMode === 'vertical'}
-      class:dragging={splitDragging}
-      style:grid-template-columns={isSplitActive && ts.splitMode === 'horizontal'
-        ? `${activeSplitSize}px 1px minmax(0, 1fr)`
-        : undefined}
-      style:grid-template-rows={isSplitActive && ts.splitMode === 'vertical'
-        ? `${activeSplitSize}px 1px minmax(0, 1fr)`
-        : undefined}
-    >
-      {#if ts.tabs.length === 0}
-        <UiEmptyState centered icon="terminal" title="No terminal tabs open">
-          {#snippet action()}
-            <UiButton variant="primary" size="sm" icon="plus" onclick={() => ts.createTab()}>New tab</UiButton>
-          {/snippet}
-        </UiEmptyState>
-      {:else if ts.initialized}
-        {#each ts.tabs as tab (tab.id)}
-          {@const isPrimary = tab.id === ts.activeTabId}
-          {@const isSecondary = isSplitActive && tab.id === ts.secondaryTab?.id}
-          {@const isVisible = isPrimary || isSecondary}
-          <div
-            id="term-panel-{tab.id}"
-            class="term-pane"
-            class:hidden={!isVisible}
-            class:pane-first={isPrimary}
-            class:pane-second={isSecondary}
-            class:active-pane={isSplitActive && isPrimary}
-            role="tabpanel"
-            aria-labelledby="term-tab-{tab.id}"
-          >
-            {#key ptySessionId(tab)}
-              {@render xtermFor(tab, isActive && ts.mode === 'interactive' && isPrimary)}
-            {/key}
-          </div>
-        {/each}
-        {#if isSplitActive}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-          <div
-            class="term-split-handle"
-            role="separator"
-            tabindex="0"
-            aria-label="Resize split terminal panes"
-            aria-orientation={ts.splitMode === 'horizontal' ? 'vertical' : 'horizontal'}
-            aria-valuemin={SPLIT_MIN}
-            aria-valuenow={activeSplitSize}
-            onpointerdown={onSplitPointerDown}
-            onkeydown={onSplitKeyDown}
-            ondblclick={resetSplitSize}
-          ></div>
-        {/if}
-      {/if}
-    </div>
+    <TerminalStage
+      tabs={ts.tabs}
+      activeTabId={ts.activeTabId}
+      secondaryTab={ts.secondaryTab}
+      splitMode={ts.splitMode}
+      initialized={ts.initialized}
+      {isActive}
+      isInteractive={ts.mode === 'interactive'}
+      {fontSize}
+      {clearSeqByTab}
+      {findSeqByTab}
+      onCreateTab={() => ts.createTab()}
+      onRestartTab={ts.restartTab}
+      onTabStatus={ts.setTabStatus}
+      onTabCwd={ts.setTabCwd}
+      onTabCommandState={ts.setTabCommandState}
+      onOpenUrl={openTerminalLinkUrl}
+      onOpenFile={openTerminalFileLink}
+    />
   </div>
 
   {#if ts.mode === 'runner'}
@@ -414,78 +364,5 @@
 <style>
   .hidden {
     display: none;
-  }
-  .term-stage {
-    flex: 1;
-    min-height: 0;
-    position: relative;
-    background: var(--term-bg);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    overflow: hidden;
-  }
-  .term-stage.dragging {
-    user-select: none;
-  }
-  .term-pane {
-    grid-column: 1;
-    grid-row: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .term-stage.split-h > .term-pane.pane-first,
-  .term-stage.split-v > .term-pane.pane-first {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .term-stage.split-h > .term-pane.pane-second {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .term-stage.split-v > .term-pane.pane-second {
-    grid-column: 1;
-    grid-row: 3;
-  }
-  .term-pane.active-pane {
-    box-shadow: inset 2px 0 0 var(--accent);
-  }
-  .term-split-handle {
-    position: relative;
-    background: var(--border);
-    z-index: var(--z-sticky);
-    touch-action: none;
-  }
-  .term-split-handle::after {
-    content: '';
-    position: absolute;
-  }
-  .term-stage.split-h > .term-split-handle {
-    grid-column: 2;
-    grid-row: 1;
-    cursor: col-resize;
-  }
-  .term-stage.split-h > .term-split-handle::after {
-    inset: 0 -3px;
-  }
-  .term-stage.split-v > .term-split-handle {
-    grid-column: 1;
-    grid-row: 2;
-    cursor: row-resize;
-  }
-  .term-stage.split-v > .term-split-handle::after {
-    inset: -3px 0;
-  }
-  .term-split-handle:hover,
-  .term-split-handle:focus-visible,
-  .term-stage.dragging > .term-split-handle {
-    background: var(--accent);
-  }
-  .term-split-handle:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -1px;
   }
 </style>

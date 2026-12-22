@@ -11,7 +11,9 @@ import (
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/fsutil"
+	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/mailpit"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/vhosts"
@@ -21,10 +23,12 @@ import (
 
 // ServicesModule owns local service daemon supervision, site watchers, and Mailpit inbox RPCs.
 type ServicesModule struct {
-	mu     sync.RWMutex
-	deps   Deps
-	svcMgr *services.Manager
-	api    *ServicesAPI
+	mu           sync.RWMutex
+	deps         Deps
+	svcMgr       *services.Manager
+	backend      ServiceBackend
+	daemonFanOut *DaemonFanOut
+	api          *ServicesAPI
 }
 
 // NewServicesModule constructs the Services module.
@@ -73,9 +77,14 @@ func (m *ServicesModule) Init(deps Deps) error {
 			}
 		}
 	})
+	localBackend := NewInProcessServiceBackend(mgr)
+	bridgeBackend := NewDaemonServiceBackend("", localBackend, func() bool {
+		return deps.Config != nil && deps.Config().Daemon.Enabled
+	}, deps.Log)
 	m.mu.Lock()
 	m.deps = deps
 	m.svcMgr = mgr
+	m.backend = bridgeBackend
 	m.mu.Unlock()
 	deps.Log("config", "info", fmt.Sprintf("loaded %d service manifests from defaults + services.d", len(manifests)))
 	return nil
@@ -107,15 +116,49 @@ func (m *ServicesModule) prepareServiceStart(id string, deps Deps) {
 }
 
 func (m *ServicesModule) Start(ctx context.Context) {
-	mgr, deps, err := m.state()
+	_, deps, err := m.state()
 	if err != nil {
 		return
 	}
-	if deps.Config().AutoStartServices {
+	cfg := deps.Config()
+	if cfg.Daemon.Enabled {
+		go m.attachDaemonBridge(ctx, deps, cfg.Daemon)
+	}
+	if cfg.AutoStartServices {
 		m.prepareServiceStart("nginx", deps)
-		go mgr.StartAll()
+		go func() { _ = m.activeBackend().StartAll() }()
 	}
 	m.startScheduler(ctx, deps)
+}
+
+func (m *ServicesModule) attachDaemonBridge(ctx context.Context, deps Deps, dcfg config.DaemonConfig) {
+	if dcfg.AutoStart {
+		if err := StartDaemonProcess(ctx, ""); err != nil && deps.Log != nil {
+			deps.Log("daemon", "warn", fmt.Sprintf("dev0d auto-start skipped (using in-process): %v", err))
+		}
+	}
+	fo, err := StartDaemonFanOut(ctx, "",
+		func(entry logs.Entry) {
+			if deps.Log != nil {
+				deps.Log(entry.Source, entry.Level, entry.Message)
+			}
+		},
+		func(_ daemon.ServiceStateEvent) {
+			if deps.OnServiceStateChanged != nil {
+				deps.OnServiceStateChanged()
+			}
+		},
+	)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	prev := m.daemonFanOut
+	m.daemonFanOut = fo
+	m.mu.Unlock()
+	if prev != nil {
+		prev.Close()
+	}
 }
 
 func (m *ServicesModule) Bootstrap(_ context.Context) any {
@@ -146,8 +189,14 @@ func (m *ServicesModule) Close() error {
 	m.stopScheduler()
 	m.mu.Lock()
 	mgr := m.svcMgr
+	fo := m.daemonFanOut
 	m.svcMgr = nil
+	m.backend = nil
+	m.daemonFanOut = nil
 	m.mu.Unlock()
+	if fo != nil {
+		fo.Close()
+	}
 	if mgr != nil {
 		mgr.Close()
 	}
@@ -158,7 +207,7 @@ func (m *ServicesModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "services",
-			Summary: "Manage local services: services [list|start|stop|restart] [id]",
+			Summary: "Manage local services: services [list|start|stop|restart|start-all|stop-all|pools|jobs] [args...]",
 			Run: func(args []string) (any, error) {
 				action := "list"
 				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
@@ -185,11 +234,78 @@ func (m *ServicesModule) CLICommands() []CLICommand {
 						return nil, fmt.Errorf("usage: services restart <id>")
 					}
 					return m.api.RestartService(args[1])
+				case "start-all":
+					return m.api.StartAllServices(), nil
+				case "stop-all":
+					return m.api.StopAllServices(), nil
+				case "pools":
+					return m.runPoolsCLI(args[1:])
+				case "jobs":
+					return m.runJobsCLI(args[1:])
 				default:
 					return nil, fmt.Errorf("unknown services action %q", action)
 				}
 			},
 		},
+	}
+}
+
+func (m *ServicesModule) runPoolsCLI(args []string) (any, error) {
+	sub := "list"
+	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+		sub = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+	switch sub {
+	case "list":
+		return m.api.ListPHPPools(), nil
+	case "sync":
+		return m.api.SyncSitePHPPools()
+	case "start":
+		if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+			return nil, fmt.Errorf("usage: services pools start <version> [workers]")
+		}
+		if len(args) >= 3 && strings.TrimSpace(args[2]) != "" {
+			w, err := strconv.Atoi(strings.TrimSpace(args[2]))
+			if err != nil {
+				return nil, fmt.Errorf("invalid workers count %q: %w", args[2], err)
+			}
+			return m.api.StartPHPPoolWithWorkers(args[1], w)
+		}
+		return m.api.StartPHPPool(args[1])
+	case "stop":
+		if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+			return nil, fmt.Errorf("usage: services pools stop <version>")
+		}
+		if err := m.api.StopPHPPool(args[1]); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "version": args[1]}, nil
+	default:
+		return nil, fmt.Errorf("unknown pools action %q (expected list|sync|start|stop)", sub)
+	}
+}
+
+func (m *ServicesModule) runJobsCLI(args []string) (any, error) {
+	sub := "list"
+	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+		sub = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+	switch sub {
+	case "list":
+		return m.api.ListScheduledJobs(), nil
+	case "run":
+		if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+			return nil, fmt.Errorf("usage: services jobs run <id>")
+		}
+		return m.api.RunScheduledJobNow(args[1])
+	case "runs":
+		jobID := ""
+		if len(args) >= 2 {
+			jobID = strings.TrimSpace(args[1])
+		}
+		return m.api.ListScheduledJobRuns(jobID, 30), nil
+	default:
+		return nil, fmt.Errorf("unknown jobs action %q (expected list|run|runs)", sub)
 	}
 }
 
@@ -204,26 +320,38 @@ func (m *ServicesModule) state() (*services.Manager, Deps, error) {
 	return m.svcMgr, m.deps, nil
 }
 
+func (m *ServicesModule) activeBackend() ServiceBackend {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.backend != nil {
+		return m.backend
+	}
+	if m.svcMgr != nil {
+		return NewInProcessServiceBackend(m.svcMgr)
+	}
+	return nil
+}
+
 // Helper methods exposed cleanly for shell tray callbacks and narrow Deps hooks.
 func (m *ServicesModule) StartAll() {
-	if mgr, _, err := m.state(); err == nil {
-		mgr.StartAll()
+	if b := m.activeBackend(); b != nil {
+		_ = b.StartAll()
 	}
 }
 
 func (m *ServicesModule) StopAll() {
-	if mgr, _, err := m.state(); err == nil {
-		mgr.StopAll()
+	if b := m.activeBackend(); b != nil {
+		_ = b.StopAll()
 	}
 }
 
 func (m *ServicesModule) StartService(id string) error {
-	mgr, deps, err := m.state()
+	_, deps, err := m.state()
 	if err != nil {
 		return err
 	}
 	m.prepareServiceStart(id, deps)
-	_, err = mgr.Start(id)
+	_, err = m.activeBackend().Start(id)
 	if err != nil && deps.Notify != nil {
 		deps.Notify("dev0-alert", "Service start failed", fmt.Sprintf("%s: %v", id, err))
 	}
@@ -231,20 +359,20 @@ func (m *ServicesModule) StartService(id string) error {
 }
 
 func (m *ServicesModule) StopService(id string) error {
-	mgr, _, err := m.state()
-	if err != nil {
+	if _, _, err := m.state(); err != nil {
 		return err
 	}
-	return mgr.Stop(id)
+	_, err := m.activeBackend().Stop(id)
+	return err
 }
 
 func (m *ServicesModule) RestartService(id string) error {
-	mgr, deps, err := m.state()
+	_, deps, err := m.state()
 	if err != nil {
 		return err
 	}
 	m.prepareServiceStart(id, deps)
-	_, err = mgr.Restart(id)
+	_, err = m.activeBackend().Restart(id)
 	if err != nil && deps.Notify != nil {
 		deps.Notify("dev0-alert", "Service restart failed", fmt.Sprintf("%s: %v", id, err))
 	}
@@ -252,21 +380,22 @@ func (m *ServicesModule) RestartService(id string) error {
 }
 
 func (m *ServicesModule) RestartRunning() {
-	mgr, deps, err := m.state()
+	_, deps, err := m.state()
 	if err != nil {
 		return
 	}
-	for _, st := range mgr.ListStatuses() {
+	b := m.activeBackend()
+	for _, st := range b.ListStatuses() {
 		if st.Status == "running" {
 			m.prepareServiceStart(st.ID, deps)
-			_, _ = mgr.Restart(st.ID)
+			_, _ = b.Restart(st.ID)
 		}
 	}
 }
 
 func (m *ServicesModule) ListStatuses() []services.ServiceStatus {
-	if mgr, _, err := m.state(); err == nil {
-		return mgr.ListStatuses()
+	if b := m.activeBackend(); b != nil {
+		return b.ListStatuses()
 	}
 	return []services.ServiceStatus{}
 }
@@ -373,12 +502,12 @@ func (api *ServicesAPI) ReloadManifests() ([]services.ServiceStatus, error) {
 }
 
 func (api *ServicesAPI) StartService(id string) (services.ServiceStatus, error) {
-	mgr, deps, err := api.m.state()
+	_, deps, err := api.m.state()
 	if err != nil {
 		return services.ServiceStatus{}, err
 	}
 	api.m.prepareServiceStart(id, deps)
-	st, err := mgr.Start(id)
+	st, err := api.m.activeBackend().Start(id)
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
 	}
@@ -389,11 +518,11 @@ func (api *ServicesAPI) StartService(id string) (services.ServiceStatus, error) 
 }
 
 func (api *ServicesAPI) StopService(id string) error {
-	mgr, deps, err := api.m.state()
+	_, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
-	err = mgr.Stop(id)
+	_, err = api.m.activeBackend().Stop(id)
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
 	}
@@ -401,12 +530,12 @@ func (api *ServicesAPI) StopService(id string) error {
 }
 
 func (api *ServicesAPI) RestartService(id string) (services.ServiceStatus, error) {
-	mgr, deps, err := api.m.state()
+	_, deps, err := api.m.state()
 	if err != nil {
 		return services.ServiceStatus{}, err
 	}
 	api.m.prepareServiceStart(id, deps)
-	st, err := mgr.Restart(id)
+	st, err := api.m.activeBackend().Restart(id)
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
 	}
@@ -417,12 +546,12 @@ func (api *ServicesAPI) RestartService(id string) (services.ServiceStatus, error
 }
 
 func (api *ServicesAPI) StartAllServices() []services.ServiceStatus {
-	mgr, deps, err := api.m.state()
+	_, deps, err := api.m.state()
 	if err != nil {
 		return []services.ServiceStatus{}
 	}
 	api.m.prepareServiceStart("nginx", deps)
-	list := mgr.StartAll()
+	list := api.m.activeBackend().StartAll()
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
 	}
@@ -430,12 +559,11 @@ func (api *ServicesAPI) StartAllServices() []services.ServiceStatus {
 }
 
 func (api *ServicesAPI) StopAllServices() []services.ServiceStatus {
-	mgr, deps, err := api.m.state()
+	_, deps, err := api.m.state()
 	if err != nil {
 		return []services.ServiceStatus{}
 	}
-	mgr.StopAll()
-	list := mgr.ListStatuses()
+	list := api.m.activeBackend().StopAll()
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
 	}

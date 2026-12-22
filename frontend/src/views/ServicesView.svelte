@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import Icon from '../components/Icon.svelte';
   import type { UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import PhpPoolsStrip from './services/PhpPoolsStrip.svelte';
@@ -79,6 +78,32 @@
   const moreMenuItems = $derived.by<UiMenuItem[]>(() => {
     const items: UiMenuItem[] = [
       {
+        id: 'jobs',
+        label: 'Scheduled Jobs',
+        icon: 'clock',
+        onSelect: () => (showScheduledJobsModal = true),
+      },
+      {
+        id: 'php-ini',
+        label: ctrl.showPHPPanel ? 'Hide PHP ini' : 'PHP ini',
+        icon: 'sliders',
+        onSelect: () => void ctrl.togglePHPPanel(),
+      },
+    ];
+    if (hasInspectablePreset) {
+      items.push({
+        id: 'inspect',
+        label: 'Inspect presets',
+        icon: 'search',
+        onSelect: () => {
+          inspectTab = services.some((s) => s.id === 'minio') ? 'minio' : 'meili';
+          showInspectModal = true;
+        },
+      });
+    }
+    items.push(
+      { kind: 'separator', id: 'sep-scan' },
+      {
         id: 'scan',
         label: ctrl.busy === 'scan' ? 'Scanning…' : 'Scan installed',
         icon: 'search',
@@ -103,7 +128,7 @@
           );
         },
       },
-    ];
+    );
     if (!hasApache) {
       items.push({
         id: 'apache',
@@ -179,21 +204,17 @@
     {conflictCount}
     {phpLabel}
     {mailpitUnread}
+    {svcQuery}
+    filteredCount={filteredServices.length}
+    totalCount={services.length}
     busy={ctrl.busy}
-    {hasInspectablePreset}
-    showPHPPanel={ctrl.showPHPPanel}
     {allInstalledRunning}
     installedCount={installedServices.length}
     {moreMenuItems}
+    onQueryChange={(v) => (svcQuery = v)}
     {onOpenMailpit}
     onOpenPresetModal={ctrl.openPresetModal}
     onOpenRuntimesModal={() => ctrl.openRuntimesModal('node')}
-    onOpenJobsModal={() => (showScheduledJobsModal = true)}
-    onOpenInspectModal={() => {
-      inspectTab = services.some((s) => s.id === 'minio') ? 'minio' : 'meili';
-      showInspectModal = true;
-    }}
-    onTogglePHPPanel={() => void ctrl.togglePHPPanel()}
     onStopAll={() => (confirmStopAll = true)}
     onStartAll={() =>
       void ctrl.act('start-all', async () => {
@@ -204,34 +225,17 @@
   />
 
   <div class="wb-body">
-    <div class="svc-filter-bar">
-      <div class="search-wrap">
-        <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
-        <input
-          class="ui-input svc-search"
-          type="search"
-          aria-label="Filter services"
-          placeholder="Filter services…"
-          bind:value={svcQuery}
-        />
-      </div>
-      {#if svcQuery}
-        <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => (svcQuery = '')}>
-          <Icon name="close" size={12} />
-        </button>
-      {/if}
-      <span class="mono muted filter-count">{filteredServices.length} / {services.length}</span>
-    </div>
-
     <div class="svc-scroll">
       <ServiceTable
         services={filteredServices}
+        filterQuery={svcQuery}
         portOwners={ctrl.portOwners}
         portEditId={ctrl.portEditId}
         portEditVal={ctrl.portEditVal}
         busy={ctrl.busy}
         loading={ctrl.initialLoading || (ctrl.busy === 'scan' && services.length === 0)}
         {badgeClass}
+        onClearFilter={() => (svcQuery = '')}
         onOpenPortEdit={(svc) => {
           ctrl.portEditId = svc.id;
           ctrl.portEditVal = String(svc.activePort || svc.ports[0] || '');
@@ -271,6 +275,7 @@
         busy={ctrl.busy}
         onSyncPools={() => void ctrl.syncSitePools()}
         onTogglePool={(pool) => void ctrl.togglePHPPool(pool)}
+        onSetPoolWorkers={(ver, workers) => void ctrl.setPoolWorkers(ver, workers)}
       />
 
       {#if ctrl.showPHPPanel}
@@ -421,42 +426,6 @@
 />
 
 <style>
-  .svc-filter-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
-    flex: none;
-  }
-  .search-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-    flex: 1;
-    max-width: 340px;
-    min-width: 0;
-  }
-  .search-ico {
-    position: absolute;
-    left: 9px;
-    color: var(--muted);
-    display: inline-flex;
-    pointer-events: none;
-  }
-  .svc-search {
-    width: 100%;
-    height: var(--input-h-sm);
-    padding: 0 10px 0 28px;
-    border-radius: var(--radius-sm);
-    font-size: 0.8571rem;
-  }
-  .filter-count {
-    margin-left: auto;
-    font-size: 0.8571rem;
-    flex: none;
-  }
   .svc-scroll {
     flex: 1;
     min-width: 0;

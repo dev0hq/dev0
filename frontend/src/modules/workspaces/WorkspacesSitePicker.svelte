@@ -1,169 +1,227 @@
 <script lang="ts">
-  import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
-  import type { Site } from '../../lib/types';
+  import { UiButton, UiStatusDot } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
+
+  export interface WorkspaceRailEntry {
+    path: string;
+    label: string;
+    subtitle: string;
+    isSite: boolean;
+  }
 
   interface Props {
     projectDir: string;
-    sites: Site[];
+    activeWorkspaceDir: string;
+    entries: WorkspaceRailEntry[];
     sitesLoading: boolean;
     sitesErr: string;
-    recentDirs: string[];
     onDirChange: (next: string) => void;
     onInspect: (dir?: string) => void;
+    onPickFolder: () => void;
     onRetrySites: () => void;
   }
 
-  let { projectDir, sites, sitesLoading, sitesErr, recentDirs, onDirChange, onInspect, onRetrySites }: Props = $props();
+  let {
+    projectDir,
+    activeWorkspaceDir,
+    entries,
+    sitesLoading,
+    sitesErr,
+    onDirChange,
+    onInspect,
+    onPickFolder,
+    onRetrySites,
+  }: Props = $props();
 
-  const siteItems = $derived<UiSelectItem[]>(
-    sites.map((s) => ({
-      value: s.path,
-      label: `${s.domain} — ${s.path}`,
-    })),
-  );
+  let filterText = $state('');
 
-  const selectedSitePath = $derived(sites.some((s) => s.path === projectDir.trim()) ? projectDir.trim() : '');
-
-  const extraRecentDirs = $derived.by(() => {
-    const known = new Set(sites.map((s) => s.path.toLowerCase()));
-    return recentDirs.filter((d) => !known.has(d.toLowerCase()));
+  const filteredEntries = $derived.by(() => {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter((e) => e.label.toLowerCase().includes(q) || e.path.toLowerCase().includes(q));
   });
 
-  function shortDirLabel(dir: string): string {
-    return dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+  function samePath(a: string, b: string): boolean {
+    return Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
   }
 </script>
 
-<form
-  class="ws-picker"
-  onsubmit={(e) => {
-    e.preventDefault();
-    onInspect();
-  }}
->
-  <div class="ws-picker-row">
+<aside class="ws-rail" aria-label="Workspaces list">
+  <form
+    class="ws-rail-head"
+    onsubmit={(e) => {
+      e.preventDefault();
+      if (projectDir.trim()) onInspect(projectDir.trim());
+    }}
+  >
     <input
-      class="ws-path-in mono"
+      class="ws-rail-input mono"
       type="text"
-      aria-label="Workspace directory path"
-      placeholder="C:\path\to\project (contains .dev0.json)"
-      value={projectDir}
-      oninput={(e) => onDirChange((e.currentTarget as HTMLInputElement).value)}
+      aria-label="Filter workspaces or enter folder path"
+      placeholder="Filter or paste path…"
+      value={filterText || projectDir}
+      oninput={(e) => {
+        const val = (e.currentTarget as HTMLInputElement).value;
+        if (val.includes('\\') || val.includes('/')) {
+          filterText = '';
+          onDirChange(val);
+        } else {
+          filterText = val;
+        }
+      }}
     />
-    {#if sites.length > 0}
-      <UiSelect
-        items={siteItems}
-        value={selectedSitePath}
-        compact={true}
-        mono={true}
-        maxWidth="240px"
-        placeholder="Pick local site…"
-        ariaLabel="Quick-pick discovered local site"
-        onValueChange={(next) => {
-          if (next) onInspect(next);
-        }}
+    {#if coreApi.isDesktop()}
+      <UiButton
+        size="sm"
+        variant="icon"
+        icon="folder"
+        ariaLabel="Browse workspace folder"
+        title="Browse workspace folder"
+        onclick={onPickFolder}
       />
     {/if}
-  </div>
+  </form>
 
   {#if sitesErr}
-    <div class="ws-sites-err" role="alert">
-      <span>Could not load local sites: {sitesErr}</span>
+    <div class="ws-rail-err" role="alert">
+      <span class="truncate">{sitesErr}</span>
       <UiButton size="sm" variant="ghost" onclick={onRetrySites}>Retry</UiButton>
     </div>
   {/if}
 
-  {#if sitesLoading && sites.length === 0}
-    <span class="ws-picker-hint muted">Loading discovered local sites…</span>
-  {:else if sites.length > 0 || extraRecentDirs.length > 0}
-    <div class="ws-chip-list">
-      {#each sites.slice(0, 8) as site (site.domain)}
+  <div class="ws-rail-list" role="listbox" aria-label="Discovered and recent workspaces">
+    {#if sitesLoading && entries.length === 0}
+      <div class="ws-rail-empty muted">Loading sites…</div>
+    {:else if filteredEntries.length === 0}
+      <div class="ws-rail-empty muted">No matching workspaces.</div>
+    {:else}
+      {#each filteredEntries as entry (entry.path.toLowerCase())}
+        {@const selected = samePath(projectDir, entry.path)}
+        {@const active = samePath(activeWorkspaceDir, entry.path)}
         <button
           type="button"
-          class="ws-chip mono"
-          class:active={projectDir.trim().toLowerCase() === site.path.toLowerCase()}
-          title={site.path}
-          onclick={() => onInspect(site.path)}
+          role="option"
+          aria-selected={selected}
+          class="ws-rail-row"
+          class:selected
+          title={entry.path}
+          onclick={() => onInspect(entry.path)}
         >
-          {site.domain}
+          <div class="ws-rail-row-top">
+            {#if active}
+              <UiStatusDot tone="ok" label="Active workspace" />
+            {/if}
+            <span class="ws-rail-label truncate">{entry.label}</span>
+            {#if active}
+              <span class="badge ok">Active</span>
+            {/if}
+          </div>
+          <span class="ws-rail-sub mono truncate">{entry.subtitle}</span>
         </button>
       {/each}
-      {#each extraRecentDirs as dir (dir)}
-        <button
-          type="button"
-          class="ws-chip mono"
-          class:active={projectDir.trim().toLowerCase() === dir.toLowerCase()}
-          title={dir}
-          onclick={() => onInspect(dir)}
-        >
-          {shortDirLabel(dir)}
-        </button>
-      {/each}
-    </div>
-  {/if}
-</form>
+    {/if}
+  </div>
+</aside>
 
 <style>
-  .ws-picker {
+  .ws-rail {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    height: 100%;
+    min-height: 0;
+    background: var(--bg);
   }
-  .ws-picker-row {
+  .ws-rail-head {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
   }
-  .ws-path-in {
-    flex: 1 1 260px;
+  .ws-rail-input {
+    flex: 1 1 auto;
     min-width: 0;
-    height: var(--input-h);
-    padding: 0 10px;
+    height: 28px;
+    padding: 0 8px;
     border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: var(--bg-deep);
     color: var(--text);
-    font-size: 0.8571rem;
+    font-size: 0.7857rem;
   }
-  .ws-path-in:focus-visible {
+  .ws-rail-input:focus-visible {
     outline: 2px solid transparent;
-    outline-offset: -2px;
     border-color: var(--accent-border);
     box-shadow: var(--focus-ring);
   }
-  .ws-sites-err {
+  .ws-rail-err {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
     font-size: 0.7857rem;
     color: var(--red);
   }
-  .ws-picker-hint {
-    font-size: 0.7857rem;
-  }
-  .ws-chip-list {
+  .ws-rail-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 6px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-direction: column;
+    gap: 2px;
   }
-  .ws-chip {
-    border: 1px solid var(--border);
+  .ws-rail-row {
+    width: 100%;
+    text-align: left;
+    border: none;
     border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--text-2);
-    padding: 2px 8px;
-    font-size: 0.7857rem;
+    background: transparent;
+    color: var(--text);
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     cursor: pointer;
+    position: relative;
   }
-  .ws-chip:hover {
-    background: var(--surface-hover);
-    color: var(--text);
+  .ws-rail-row:hover {
+    background: var(--surface);
   }
-  .ws-chip.active {
-    border-color: var(--accent-border);
-    background: var(--accent-bg);
-    color: var(--text);
+  .ws-rail-row.selected {
+    background: var(--surface-2);
+  }
+  .ws-rail-row.selected::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    background: var(--accent);
+  }
+  .ws-rail-row-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ws-rail-label {
+    font-size: 0.8571rem;
+    font-weight: 600;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ws-rail-sub {
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .ws-rail-empty {
+    padding: 16px 8px;
+    font-size: 0.8571rem;
+    text-align: center;
   }
 </style>

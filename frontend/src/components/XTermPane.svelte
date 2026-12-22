@@ -1,24 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { Events, Stream, type WailsSocket } from '@wailsio/runtime';
-  import { Terminal } from '@xterm/xterm';
+  import { Terminal, type IDisposable } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import '@xterm/xterm/css/xterm.css';
   import XTermToolbar from './terminal/XTermToolbar.svelte';
-  import {
-    encodeFrame,
-    findBufferMatches,
-    FRAME_CTRL,
-    FRAME_DATA,
-    readTermThemeSpec,
-    stripControlSeqs,
-    subscribeTheme,
-    syncSharedThemeKey,
-    textDecoder,
-    textEncoder,
-  } from './terminal/xtermHelpers';
+  import { readTermThemeSpec, subscribeTheme, syncSharedThemeKey } from './terminal/xtermHelpers';
+  import { registerTerminalLinkProvider, resolveTerminalFileDir } from './terminal/xtermLinks';
+  import { registerTerminalOscHandlers, type Osc133CommandState } from './terminal/xtermOsc';
+  import { createXTermSearchController, type XTermSearchController } from './terminal/xtermSearch';
+  import { connectXTermTransport, type XTermTransportHandle } from './terminal/xtermTransport';
   import { copyText } from '../lib/ui';
-  import { coreApi } from '../lib/coreApi';
+  import { coreApi, runtimeApi } from '../lib/coreApi';
   import { isDesktop } from '../lib/invoke';
 
   interface Props {
@@ -26,8 +18,11 @@
     exitEvent: string;
     streamName?: string;
     streamOpen?: Record<string, unknown>;
+    workDir?: string;
     active?: boolean;
     fontSize?: number;
+    clearSeq?: number;
+    findSeq?: number;
     onStart: (cols: number, rows: number) => Promise<void>;
     onInput: (data: string) => void;
     onResize: (cols: number, rows: number) => void;
@@ -35,6 +30,10 @@
     onReconnect?: () => void;
     onStreamError?: (message: string) => void;
     onStatus?: (state: 'connecting' | 'connected' | 'error' | 'closed') => void;
+    onOpenUrl?: (url: string, kind: 'url' | 'test-domain') => void;
+    onOpenFile?: (filePath: string, line: number, col?: number) => void;
+    onCwdChange?: (cwd: string, basename: string) => void;
+    onCommandState?: (state: Osc133CommandState, exitCode: number | null) => void;
   }
 
   let {
@@ -42,8 +41,11 @@
     exitEvent,
     streamName = '',
     streamOpen,
+    workDir = '.',
     active = true,
     fontSize = 13,
+    clearSeq = 0,
+    findSeq = 0,
     onStart,
     onInput,
     onResize,
@@ -51,6 +53,10 @@
     onReconnect,
     onStreamError,
     onStatus,
+    onOpenUrl,
+    onOpenFile,
+    onCwdChange,
+    onCommandState,
   }: Props = $props();
 
   let hostEl: HTMLDivElement | undefined = $state();
@@ -61,48 +67,31 @@
   const termFontSize = $derived(Math.min(20, Math.max(11, fontSize + fontZoomOffset)));
   let searchOpen = $state(false);
   let searchQuery = $state('');
-  let searchMatches = $state.raw<number[]>([]);
+  let searchMatchCount = $state(0);
   let searchIdx = $state(-1);
   let searchInputEl: HTMLInputElement | undefined = $state();
   let lastAppliedFontSize = 0;
+  let lastClearSeq = 0;
+  let lastFindSeq = 0;
   let term: Terminal | null = null;
   let fit: FitAddon | null = null;
+  let transport: XTermTransportHandle | null = null;
+  let searchCtrl: XTermSearchController | null = null;
+  let linkDisposable: IDisposable | null = null;
+  let disposeOsc: (() => void) | null = null;
   let resizeObs: ResizeObserver | null = null;
   let unsubscribeTheme: (() => void) | null = null;
   let lastThemeKey = '';
-  let dataDisposable: { dispose: () => void } | null = null;
-  let offData: (() => void) | null = null;
-  let offExit: (() => void) | null = null;
-  let socket: WailsSocket | WebSocket | null = null;
   let rafId: number | null = null;
   let lastCols = 0;
   let lastRows = 0;
   let destroyed = false;
-  let started = false;
-  let usedEvents = false;
-  let usedStream = false;
-
-  function sendCtrl(msg: Record<string, unknown>) {
-    if (!socket || socket.readyState !== socket.OPEN) return;
-    socket.send(encodeFrame(FRAME_CTRL, textEncoder.encode(JSON.stringify(msg))));
-  }
 
   function runBufferSearch(query: string, jumpTo: 'first' | 'next' | 'prev' = 'first') {
-    if (!term) return;
-    const hits = findBufferMatches(term, query);
-    searchMatches = hits;
-    if (hits.length === 0) {
-      searchIdx = -1;
-      return;
-    }
-    if (jumpTo === 'next') {
-      searchIdx = searchIdx < 0 ? 0 : (searchIdx + 1) % hits.length;
-    } else if (jumpTo === 'prev') {
-      searchIdx = searchIdx <= 0 ? hits.length - 1 : searchIdx - 1;
-    } else {
-      searchIdx = hits.length - 1;
-    }
-    term.scrollToLine(hits[searchIdx]);
+    if (!searchCtrl) return;
+    const res = searchCtrl.run(query, jumpTo);
+    searchMatchCount = res.count;
+    searchIdx = res.activeIdx;
   }
 
   function openSearchBar() {
@@ -115,31 +104,73 @@
 
   function closeSearchBar() {
     searchOpen = false;
+    searchCtrl?.clear();
+    searchMatchCount = 0;
+    searchIdx = -1;
     term?.focus();
   }
 
   function applyZoom(delta: number) {
-    const nextSize = Math.min(20, Math.max(11, termFontSize + delta));
-    fontZoomOffset = nextSize - fontSize;
+    fontZoomOffset = Math.min(20, Math.max(11, termFontSize + delta)) - fontSize;
   }
 
-  function observeResize(onChanged: (cols: number, rows: number) => void) {
-    if (!hostEl) return;
-    resizeObs = new ResizeObserver(() => {
-      if (destroyed || rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        if (destroyed || !fit || !term || !hostEl || hostEl.clientWidth === 0 || hostEl.clientHeight === 0) return;
-        fit.fit();
-        if (term.cols !== lastCols || term.rows !== lastRows) {
-          lastCols = term.cols;
-          lastRows = term.rows;
-          dims = `${term.cols}×${term.rows}`;
-          onChanged(term.cols, term.rows);
-        }
-      });
-    });
-    resizeObs.observe(hostEl);
+  async function pasteFromClipboard() {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      if (coreApi.isDesktop()) text = await coreApi.getClipboardText();
+    }
+    if (text) transport?.sendData(text);
+  }
+
+  async function copySelectionOrNotify(): Promise<boolean> {
+    const sel = term?.getSelection() ?? '';
+    return sel ? copyText(sel) : false;
+  }
+
+  function handleCustomKey(e: KeyboardEvent): boolean {
+    if (e.type !== 'keydown') return true;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (ctrl && e.key === 'Tab') return false;
+    if (ctrl && e.shiftKey && (key === 't' || e.key === '\\' || e.key === '|')) return false;
+    if (ctrl && !e.shiftKey && key === 'w') return false;
+    if (e.altKey && !ctrl && !e.shiftKey && e.key >= '1' && e.key <= '9') return false;
+    if (ctrl && e.shiftKey && key === 'c') {
+      void copySelectionOrNotify();
+      return false;
+    }
+    if (ctrl && e.shiftKey && key === 'v') {
+      void pasteFromClipboard();
+      return false;
+    }
+    if (ctrl && (e.key === '=' || e.key === '+')) {
+      e.preventDefault();
+      applyZoom(1);
+      return false;
+    }
+    if (ctrl && e.key === '-') {
+      e.preventDefault();
+      applyZoom(-1);
+      return false;
+    }
+    if (ctrl && !e.shiftKey && key === 'f') {
+      e.preventDefault();
+      openSearchBar();
+      return false;
+    }
+    if (ctrl && e.shiftKey && key === 'k') {
+      e.preventDefault();
+      term?.clear();
+      return false;
+    }
+    if (ctrl && e.key === '0') {
+      e.preventDefault();
+      fontZoomOffset = 0;
+      return false;
+    }
+    return true;
   }
 
   $effect(() => {
@@ -149,40 +180,25 @@
     term.options.fontSize = target;
     fit?.fit();
     dims = `${term.cols}×${term.rows}`;
-    if (usedStream && socket && socket.readyState === socket.OPEN) {
-      sendCtrl({ type: 'resize', cols: term.cols, rows: term.rows });
-    } else if (usedEvents) {
-      onResize(term.cols, term.rows);
+    transport?.sendResize(term.cols, term.rows);
+  });
+
+  $effect(() => {
+    if (clearSeq > 0 && clearSeq !== lastClearSeq) {
+      lastClearSeq = clearSeq;
+      term?.clear();
     }
   });
 
-  async function pasteFromClipboard() {
-    let text = '';
-    try {
-      text = await navigator.clipboard.readText();
-    } catch {
-      if (coreApi.isDesktop()) {
-        text = await coreApi.getClipboardText();
-      }
+  $effect(() => {
+    if (findSeq > 0 && findSeq !== lastFindSeq) {
+      lastFindSeq = findSeq;
+      openSearchBar();
     }
-    if (!text) return;
-    if (usedStream && socket && socket.readyState === socket.OPEN) {
-      socket.send(encodeFrame(FRAME_DATA, textEncoder.encode(text)));
-    } else if (usedEvents) {
-      onInput(text);
-    }
-  }
-
-  async function copySelectionOrNotify(): Promise<boolean> {
-    const sel = term?.getSelection() ?? '';
-    if (!sel) return false;
-    return copyText(sel);
-  }
+  });
 
   $effect(() => {
-    if (term) {
-      term.options.cursorBlink = active;
-    }
+    if (term) term.options.cursorBlink = active;
     if (active && term && hostEl && hostEl.clientWidth > 0 && hostEl.clientHeight > 0) {
       queueMicrotask(() => {
         if (destroyed || !term || !fit) return;
@@ -193,7 +209,7 @@
     }
   });
 
-  onMount(async () => {
+  onMount(() => {
     if (!hostEl || destroyed) return;
     const initialTheme = readTermThemeSpec();
     lastThemeKey = initialTheme.key;
@@ -216,45 +232,23 @@
     dims = `${term.cols}×${term.rows}`;
     if (active) term.focus();
 
-    term.attachCustomKeyEventHandler((e) => {
-      if (e.type !== 'keydown') return true;
-      const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.shiftKey && e.key.toLowerCase() === 'c') {
-        void copySelectionOrNotify();
-        return false;
-      }
-      if (ctrl && e.shiftKey && e.key.toLowerCase() === 'v') {
-        void pasteFromClipboard();
-        return false;
-      }
-      if (ctrl && (e.key === '=' || e.key === '+')) {
-        e.preventDefault();
-        applyZoom(1);
-        return false;
-      }
-      if (ctrl && e.key === '-') {
-        e.preventDefault();
-        applyZoom(-1);
-        return false;
-      }
-      if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        openSearchBar();
-        return false;
-      }
-      if (ctrl && e.shiftKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        term?.clear();
-        return false;
-      }
-      if (ctrl && e.key === '0') {
-        e.preventDefault();
-        fontZoomOffset = 0;
-        return false;
-      }
-      return true;
+    searchCtrl = createXTermSearchController(term);
+    linkDisposable = registerTerminalLinkProvider(term, {
+      onOpenUrl: (url, kind) => {
+        if (onOpenUrl) onOpenUrl(url, kind);
+        else void coreApi.openURL(url);
+      },
+      onOpenFile: (filePath, line, col) => {
+        if (onOpenFile) onOpenFile(filePath, line, col);
+        else void runtimeApi.openInEditor(resolveTerminalFileDir(filePath, workDir));
+      },
+    });
+    disposeOsc = registerTerminalOscHandlers(term, {
+      onCwdChange: (cwd, basename) => onCwdChange?.(cwd, basename),
+      onCommandState: (st, exitCode) => onCommandState?.(st, exitCode),
     });
 
+    term.attachCustomKeyEventHandler(handleCustomKey);
     unsubscribeTheme = subscribeTheme((next) => {
       if (destroyed || !term || next.key === lastThemeKey) return;
       lastThemeKey = next.key;
@@ -267,157 +261,51 @@
       return;
     }
 
-    onStatus?.('connecting');
+    transport = connectXTermTransport({
+      term,
+      streamName,
+      streamOpen,
+      dataEvent,
+      exitEvent,
+      onStart,
+      onInput,
+      onResize,
+      onClose,
+      onStreamError,
+      onStateChange: (nextState, statusText) => {
+        if (destroyed) return;
+        connState = nextState;
+        status = statusText;
+        onStatus?.(nextState);
+      },
+    });
 
-    if (streamName && streamOpen) {
-      usedStream = true;
-      const ws = Stream(streamName);
-      ws.binaryType = 'arraybuffer';
-      socket = ws;
-
-      ws.onopen = () => {
-        if (destroyed || !term) {
-          ws.close();
-          return;
-        }
-        sendCtrl({ type: 'open', ...streamOpen, cols: term.cols, rows: term.rows });
-      };
-
-      ws.onmessage = (ev) => {
-        if (destroyed || !(ev.data instanceof ArrayBuffer)) return;
-        const bytes = new Uint8Array(ev.data);
-        if (bytes.byteLength === 0) return;
-        if (bytes[0] === FRAME_DATA) {
-          term?.write(bytes.subarray(1));
-          return;
-        }
-        if (bytes[0] === FRAME_CTRL) {
-          let ctrl: { type?: string; code?: number; message?: string };
-          try {
-            ctrl = JSON.parse(textDecoder.decode(bytes.subarray(1)));
-          } catch {
-            return;
-          }
-          if (ctrl.type === 'ready') {
-            started = true;
-            status = 'Connected';
-            connState = 'connected';
-            onStatus?.('connected');
-          } else if (ctrl.type === 'exit') {
-            started = false;
-            const cleanErr = ctrl.message ? stripControlSeqs(ctrl.message) : '';
-            status = cleanErr ? `Exited: ${cleanErr}` : `Session ended (code ${ctrl.code ?? 0})`;
-            connState = ctrl.message ? 'error' : 'closed';
-            onStatus?.(connState);
-            term?.writeln(`\r\n[${status}]`);
-          } else if (ctrl.type === 'error') {
-            started = false;
-            const rawMsg = ctrl.message || 'stream error';
-            if (onStreamError) onStreamError(rawMsg);
-            status = `Error: ${stripControlSeqs(rawMsg)}`;
-            connState = 'error';
-            onStatus?.('error');
-            term?.writeln(status);
-          }
-        }
-      };
-
-      ws.onerror = () => {
-        if (destroyed || started) return;
-        status = 'Stream connection error';
-        connState = 'error';
-        onStatus?.('error');
-      };
-
-      dataDisposable = term.onData((data) => {
-        if (!destroyed && socket && socket.readyState === socket.OPEN) {
-          socket.send(encodeFrame(FRAME_DATA, textEncoder.encode(data)));
+    resizeObs = new ResizeObserver(() => {
+      if (destroyed || rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (destroyed || !fit || !term || !hostEl || hostEl.clientWidth === 0 || hostEl.clientHeight === 0) return;
+        fit.fit();
+        if (term.cols !== lastCols || term.rows !== lastRows) {
+          lastCols = term.cols;
+          lastRows = term.rows;
+          dims = `${term.cols}×${term.rows}`;
+          transport?.sendResize(term.cols, term.rows);
         }
       });
-
-      observeResize((cols, rows) => sendCtrl({ type: 'resize', cols, rows }));
-      return;
-    }
-
-    usedEvents = true;
-    offData = Events.On(dataEvent, (event) => {
-      if (destroyed) return;
-      const chunk = typeof event.data === 'string' ? event.data : String(event.data ?? '');
-      term?.write(chunk);
     });
-
-    offExit = Events.On(exitEvent, (event) => {
-      if (destroyed) return;
-      const payload = (event.data ?? {}) as { code?: number; err?: string };
-      const cleanErr = payload?.err ? stripControlSeqs(String(payload.err)) : '';
-      status = cleanErr ? `Exited: ${cleanErr}` : `Session ended (code ${payload?.code ?? 0})`;
-      connState = payload?.err ? 'error' : 'closed';
-      onStatus?.(connState);
-      term?.writeln(`\r\n[${status}]`);
-    });
-
-    dataDisposable = term.onData((data) => {
-      if (!destroyed) onInput(data);
-    });
-
-    observeResize((cols, rows) => onResize(cols, rows));
-
-    try {
-      await onStart(term.cols, term.rows);
-      if (destroyed) {
-        onClose();
-        return;
-      }
-      started = true;
-      status = 'Connected';
-      connState = 'connected';
-      onStatus?.('connected');
-    } catch (err) {
-      if (destroyed) return;
-      status = `Error: ${stripControlSeqs(String(err))}`;
-      connState = 'error';
-      onStatus?.('error');
-      term?.writeln(status);
-    }
+    resizeObs.observe(hostEl);
   });
 
   onDestroy(() => {
     destroyed = true;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    searchCtrl?.dispose();
+    linkDisposable?.dispose();
+    disposeOsc?.();
     resizeObs?.disconnect();
-    resizeObs = null;
     unsubscribeTheme?.();
-    unsubscribeTheme = null;
-    dataDisposable?.dispose();
-    dataDisposable = null;
-    if (usedStream && socket) {
-      try {
-        if (socket.readyState === socket.OPEN) sendCtrl({ type: 'close' });
-        socket.close();
-      } catch {
-        // Ignore teardown socket errors.
-      }
-      socket = null;
-    }
-    if (offData) {
-      offData();
-      offData = null;
-    } else if (usedEvents) {
-      Events.Off(dataEvent);
-    }
-    if (offExit) {
-      offExit();
-      offExit = null;
-    } else if (usedEvents) {
-      Events.Off(exitEvent);
-    }
-    if (started && !usedStream) {
-      started = false;
-      onClose();
-    }
+    transport?.dispose();
     term?.dispose();
     term = null;
     fit = null;
@@ -431,7 +319,7 @@
     {dims}
     {searchOpen}
     {searchQuery}
-    searchMatchCount={searchMatches.length}
+    {searchMatchCount}
     {searchIdx}
     bind:searchInputEl
     canReconnect={connState === 'error' || connState === 'closed'}
@@ -453,11 +341,8 @@
     onclick={() => term?.focus()}
     oncontextmenu={(e) => {
       e.preventDefault();
-      if (term?.hasSelection()) {
-        void copySelectionOrNotify();
-      } else {
-        void pasteFromClipboard();
-      }
+      if (term?.hasSelection()) void copySelectionOrNotify();
+      else void pasteFromClipboard();
     }}
   ></div>
 </div>

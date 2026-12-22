@@ -39,6 +39,7 @@
   defaultEditor={ctx.cfg.defaultEditor}
   tld={ctx.cfg.tld}
   wwwRoot={ctx.cfg.wwwRoots[0] ?? ''}
+  siteNodeVersions={ctx.cfg.siteNodeVersions ?? {}}
   onRefresh={refreshAll}
   onLog={ctx.pushLog}
   onOpenPaths={() => ctx.selectView('settings')}

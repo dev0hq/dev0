@@ -1,6 +1,57 @@
+import { sitesApi } from '../../modules/sites/api';
 import type { UiMenuItem, UiTabItem } from '../../components/ui';
 import type { CodeEditorLang } from '../../components/ui';
-import type { EditorInfo, PHPVersion, Site } from '../../lib/types';
+import type { EditorInfo, NodeVersion, PHPVersion, Site, SiteNodeVersion } from '../../lib/types';
+
+export interface SiteMetaProps {
+  phpVersions: PHPVersion[];
+  nodeVersions: NodeVersion[];
+  siteNodeVersion: SiteNodeVersion;
+  configuredNodeVersion: string;
+  aliases: string[];
+  aliasesOpen: boolean;
+  aliasesBusy: boolean;
+  runtimeBusy: boolean;
+  onToggleAliases: () => void;
+  onSaveAliases: (next: string[]) => Promise<boolean>;
+  onSetPHPVersion: (ver: string) => void;
+  onSetNodeVersion: (ver: string) => void;
+}
+
+export function createGitWriteHandlers(onRefresh: () => void) {
+  return {
+    onStageFiles: async (repo: string, paths: string[]) => {
+      await sitesApi.gitStageFiles(repo, paths);
+      onRefresh();
+    },
+    onUnstageFiles: async (repo: string, paths: string[]) => {
+      await sitesApi.gitUnstageFiles(repo, paths);
+      onRefresh();
+    },
+    onCommit: async (repo: string, msg: string) => {
+      const hash = await sitesApi.gitCommit(repo, msg);
+      onRefresh();
+      return hash;
+    },
+    onPush: async (repo: string, remote: string, branch: string, setUpstream: boolean) => {
+      await sitesApi.gitPush(repo, remote, branch, setUpstream);
+      onRefresh();
+    },
+    onFetch: async (repo: string, remote: string) => {
+      await sitesApi.gitFetch(repo, remote);
+      onRefresh();
+    },
+    onDeleteBranch: async (repo: string, branch: string, force: boolean) => {
+      await sitesApi.gitDeleteBranch(repo, branch, force);
+      onRefresh();
+    },
+    onRefreshWorktrees: (repo: string) => sitesApi.gitListWorktrees(repo),
+    onRemoveWorktree: async (repo: string, wtPath: string, force: boolean) => {
+      await sitesApi.gitRemoveWorktree(repo, wtPath, force);
+      onRefresh();
+    },
+  };
+}
 
 export type EditorMode = 'env' | 'hosts' | 'manifest' | 'vhost' | 'gitdiff';
 export type InspectorTab = EditorMode | 'watchers' | 'share';
@@ -95,12 +146,62 @@ export function buildManifestPreview(
 export function buildSiteMenuItems(
   site: Site,
   handlers: {
+    onOpenShell?: (site: Site) => void;
+    onOpenExplorer?: (site: Site) => void;
+    onJumpHttp?: (url: string) => void;
+    onJumpLogs?: () => void;
+    onToggleAliases?: (site: Site) => void;
     onCopyUrl: (site: Site) => void;
     onEnableTLS: (site: Site) => void;
     onRemoveManualSite: (site: Site) => void;
   },
 ): UiMenuItem[] {
-  const items: UiMenuItem[] = [
+  const siteUrl = `${site.tlsEnabled ? 'https' : 'http'}://${site.domain}`;
+  const items: UiMenuItem[] = [];
+  if (handlers.onOpenShell) {
+    items.push({
+      id: 'stack-shell',
+      label: 'Stack Shell',
+      icon: 'terminal',
+      onSelect: () => handlers.onOpenShell?.(site),
+    });
+  }
+  if (handlers.onOpenExplorer) {
+    items.push({
+      id: 'explorer',
+      label: 'Open in Explorer',
+      icon: 'folder',
+      onSelect: () => handlers.onOpenExplorer?.(site),
+    });
+  }
+  if (handlers.onJumpHttp) {
+    items.push({
+      id: 'http',
+      label: 'HTTP tester',
+      icon: 'http',
+      onSelect: () => handlers.onJumpHttp?.(siteUrl),
+    });
+  }
+  if (handlers.onJumpLogs) {
+    items.push({
+      id: 'logs',
+      label: 'Logs',
+      icon: 'logs',
+      onSelect: () => handlers.onJumpLogs?.(),
+    });
+  }
+  if (items.length > 0) {
+    items.push({ kind: 'separator', id: 'sep-nav' });
+  }
+  if (handlers.onToggleAliases) {
+    items.push({
+      id: 'aliases',
+      label: 'Aliases',
+      icon: 'link',
+      onSelect: () => handlers.onToggleAliases?.(site),
+    });
+  }
+  items.push(
     {
       id: 'copy-url',
       label: 'Copy URL',
@@ -113,13 +214,13 @@ export function buildSiteMenuItems(
       icon: 'lock',
       onSelect: () => handlers.onEnableTLS(site),
     },
-  ];
+  );
   if (site.manual) {
     items.push(
       { kind: 'separator', id: 'sep-rm' },
       {
         id: 'unregister',
-        label: 'Unregister',
+        label: 'Remove',
         icon: 'trash',
         danger: true,
         onSelect: () => handlers.onRemoveManualSite(site),

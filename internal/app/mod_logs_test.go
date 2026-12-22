@@ -1,8 +1,10 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -77,4 +79,36 @@ func TestWatchLogFilePreservesStructuredJSONFields(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for watched structured JSON entry in RingBuffer")
+}
+
+func TestLogsAPIListParsersAndTailMergedUpToEight(t *testing.T) {
+	a, _ := newTestApp(t)
+	logsAPI := testMod[*LogsModule](t, a, "logs").api
+
+	parsers := logsAPI.ListLogParsers()
+	if !slices.Contains(parsers, "caddy") || !slices.Contains(parsers, "symfony") {
+		t.Fatalf("expected caddy and symfony in ListLogParsers(), got %v", parsers)
+	}
+
+	paths := make([]string, 0, 10)
+	for i := 1; i <= 9; i++ {
+		p := filepath.Join(a.paths.LogsDir, fmt.Sprintf("svc-%02d.log", i))
+		line := fmt.Sprintf("[2026-12-21T11:00:%02d+00:00] app.INFO: entry-%d [] []\n", i, i)
+		if err := os.WriteFile(p, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	// Duplicate the first file to verify deduplication before the 8-file cap.
+	withDup := append([]string{paths[0]}, paths...)
+	merged, err := logsAPI.TailMergedLogFiles(withDup, 100)
+	if err != nil {
+		t.Fatalf("TailMergedLogFiles: %v", err)
+	}
+	if len(merged) != 8 {
+		t.Fatalf("expected exactly 8 merged entries (deduped and capped at 8 files), got %d", len(merged))
+	}
+	if merged[0].Message != "entry-1" || merged[7].Message != "entry-8" {
+		t.Fatalf("unexpected merged range: first=%q last=%q", merged[0].Message, merged[7].Message)
+	}
 }

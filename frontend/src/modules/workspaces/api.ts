@@ -1,3 +1,4 @@
+import { Call } from '@wailsio/runtime';
 import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
 import * as wailsWorkspaces from '../../../bindings/github.com/dev0hq/dev0/internal/app/workspacesapi';
 import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
@@ -12,7 +13,9 @@ export type WorkspaceTrustRecord = wws.TrustRecord;
 export type WorkspaceTrustStatus = wws.TrustStatus;
 export type WorkspaceDoctorReport = wws.DoctorReport;
 export type WorkspaceDoctorCheck = wws.DoctorCheck;
-export type WorkspaceLockfile = wws.Lockfile;
+export type WorkspaceLockfile = wws.Lockfile & {
+  portable?: boolean;
+};
 export type WorkspaceDriftItem = wws.DriftItem;
 
 export interface WorkspaceActionResult {
@@ -23,6 +26,8 @@ export interface WorkspaceActionResult {
   servicesStarted: string[];
   watchersStarted: string[];
   watchersStopped: string[];
+  remoteTunnelsStarted?: string[];
+  proxyApplied?: string;
   hooksRun?: string[];
   errors: string[];
 }
@@ -41,6 +46,23 @@ export interface WorkspaceVaultResult {
   keys: string[];
   storedInRing: boolean;
 }
+
+export interface DaemonBridgeStatus {
+  enabled: boolean;
+  autoStart: boolean;
+  reachable: boolean;
+  endpoint: string;
+  version?: string;
+  protocolVersion?: number;
+  pid?: number;
+  uptimeSeconds?: number;
+  clients?: number;
+  subscribers?: number;
+  memoryAllocMb?: number;
+  error?: string;
+}
+
+const WS_SVC = 'github.com/dev0hq/dev0/internal/app.WorkspacesAPI';
 
 export const workspacesApi = {
   listLocalSites: () =>
@@ -65,6 +87,10 @@ export const workspacesApi = {
   generateWorkspaceLock: (projectDir: string) =>
     invoke<WorkspaceLockfile>('WorkspacesAPI', 'GenerateWorkspaceLock', () =>
       wailsWorkspaces.GenerateWorkspaceLock(projectDir),
+    ),
+  generateWorkspaceLockPortable: (projectDir: string) =>
+    invoke<WorkspaceLockfile>('WorkspacesAPI', 'GenerateWorkspaceLockPortable', () =>
+      Call.ByName(`${WS_SVC}.GenerateWorkspaceLockPortable`, projectDir),
     ),
   migrateWorkspaceManifest: (projectDir: string) =>
     invoke<void>('WorkspacesAPI', 'MigrateWorkspaceManifest', () =>
@@ -102,4 +128,15 @@ export const workspacesApi = {
     invoke<WorkspaceVaultResult>('WorkspacesAPI', 'UnsealWorkspaceVault', () =>
       wailsWorkspaces.UnsealWorkspaceVault(projectDir, passphrase),
     ),
+  getDaemonStatus: () =>
+    invoke<DaemonBridgeStatus>(
+      'WorkspacesAPI',
+      'GetDaemonStatus',
+      () => Call.ByName(`${WS_SVC}.GetDaemonStatus`),
+      () => ({ enabled: false, autoStart: false, reachable: false, endpoint: '' }),
+    ),
+  startDaemon: () =>
+    invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StartDaemon', () => Call.ByName(`${WS_SVC}.StartDaemon`)),
+  stopDaemon: () =>
+    invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StopDaemon', () => Call.ByName(`${WS_SVC}.StopDaemon`)),
 };
