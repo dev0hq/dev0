@@ -19,7 +19,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func TestLockfileRoundTripAndDrift(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":3,"name":"demo","runtimes":{"php":"8.3","node":"22"}}`)
+	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"demo","runtimes":{"php":"8.3","node":"22"}}`)
 
 	// Missing lockfile reports drift.
 	missingReport := CheckLockDrift(nil, "abc", nil)
@@ -28,12 +28,20 @@ func TestLockfileRoundTripAndDrift(t *testing.T) {
 	}
 
 	runtimes := map[string]ResolvedRuntime{
-		"php":  {Version: "8.3.10", SHA256: "aaaa"},
-		"node": {Version: "22.11.0", SHA256: "bbbb"},
+		"php":  {Version: "8.3.10", SHA256: "aaaa", Path: `C:\runtimes\php.exe`},
+		"node": {Version: "22.11.0", SHA256: "bbbb", Path: `C:\runtimes\node.exe`},
 	}
 	lf, err := BuildLockfile(dir, runtimes)
 	if err != nil {
 		t.Fatalf("BuildLockfile: %v", err)
+	}
+	if lf.Version != LockfileVersion || LockfileVersion != 2 || !lf.Portable {
+		t.Fatalf("expected path-free v2 default lockfile, got %+v", lf)
+	}
+	for k, rt := range lf.Runtimes {
+		if rt.Path != "" || rt.SHA256 != "" {
+			t.Fatalf("v2 default lockfile runtime %s must omit path and os-specific sha256, got %+v", k, rt)
+		}
 	}
 	if err := WriteLockfile(dir, lf); err != nil {
 		t.Fatalf("WriteLockfile: %v", err)
@@ -43,24 +51,36 @@ func TestLockfileRoundTripAndDrift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadLockfile: %v", err)
 	}
-	if readBack == nil || readBack.ManifestSHA256 != lf.ManifestSHA256 {
+	if readBack == nil || readBack.Version != 2 || readBack.ManifestSHA256 != lf.ManifestSHA256 {
 		t.Fatalf("lockfile round-trip mismatch: got %+v want %+v", readBack, lf)
 	}
 
-	// Exact match -> in sync.
+	// Exact match -> in sync (even with different paths/hashes across OSes).
 	inSync := CheckLockDrift(readBack, lf.ManifestSHA256, runtimes)
 	if !inSync.InSync || len(inSync.Items) != 0 {
 		t.Fatalf("expected in-sync report, got %+v", inSync)
 	}
 
-	// Manifest hash + version + SHA drift.
+	// Manifest hash + version drift.
 	driftedRuntimes := map[string]ResolvedRuntime{
 		"php":  {Version: "8.4.0", SHA256: "aaaa"},
 		"node": {Version: "22.11.0", SHA256: "cccc"},
 	}
 	drifted := CheckLockDrift(readBack, "differenthash", driftedRuntimes)
-	if drifted.InSync || len(drifted.Items) != 3 {
-		t.Fatalf("expected 3 drift items, got %+v", drifted)
+	if drifted.InSync || len(drifted.Items) != 2 {
+		t.Fatalf("expected 2 drift items (manifestSha256 + php version), got %+v", drifted)
+	}
+
+	// Verify v1 lockfile read compatibility & SHA drift detection.
+	v1Raw := `{"version":1,"manifestSha256":"` + lf.ManifestSHA256 + `","generatedAt":"2026-01-01T00:00:00Z","runtimes":{"php":{"version":"8.3.10","sha256":"aaaa","path":"C:\\php.exe"}}}`
+	writeFile(t, filepath.Join(dir, LockfileName), v1Raw)
+	v1Read, err := ReadLockfile(dir)
+	if err != nil || v1Read == nil || v1Read.Version != 1 {
+		t.Fatalf("expected v1 lockfile read compatibility, got %+v err=%v", v1Read, err)
+	}
+	v1Drift := CheckLockDrift(v1Read, lf.ManifestSHA256, map[string]ResolvedRuntime{"php": {Version: "8.3.10", SHA256: "zzzz"}})
+	if v1Drift.InSync || len(v1Drift.Items) != 1 || v1Drift.Items[0].Field != "runtime.php.sha256" {
+		t.Fatalf("expected v1 sha256 drift item, got %+v", v1Drift)
 	}
 }
 
@@ -116,10 +136,10 @@ func TestTrustStoreFailClosed(t *testing.T) {
 
 func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	dir := t.TempDir()
-	// v2 manifest with a malicious command that Doctor must NEVER execute.
+	// v3 manifest with a malicious command that Doctor must NEVER execute.
 	marker := filepath.Join(dir, "pwned.txt")
 	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename),
-		`{"schemaVersion":2,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
+		`{"schemaVersion":3,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
 	writeFile(t, filepath.Join(dir, ".env.example"), "# comment\nAPP_KEY=\nexport DB_HOST=127.0.0.1\nSECRET_TOKEN=example\n")
 	writeFile(t, filepath.Join(dir, ".env"), "DB_HOST=127.0.0.1\nEXTRA_VAR=super-secret-value\n")
 
@@ -128,7 +148,7 @@ func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
-	if !insp.HasManifest || !insp.MigratedFromV1 || insp.Trust.Trusted {
+	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
 		t.Fatalf("unexpected inspection: %+v", insp)
 	}
 
@@ -172,7 +192,7 @@ func TestHashFileSHA256(t *testing.T) {
 
 func TestPortableLockfileAndPathIndependentDrift(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":3,"name":"team-app","runtimes":{"php":"8.3","node":"22"}}`)
+	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"team-app","runtimes":{"php":"8.3","node":"22"}}`)
 
 	machineA := map[string]ResolvedRuntime{
 		"php":  {Version: "8.3.12", SHA256: "aaaa", Path: `C:\Users\alice\runtimes\php\php.exe`},

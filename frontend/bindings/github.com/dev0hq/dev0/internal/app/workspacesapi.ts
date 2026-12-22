@@ -3,7 +3,7 @@
 
 /**
  * WorkspacesAPI exposes workspace inspection, trust approval, drift doctor, lockfile,
- * and v2-to-v3 migration RPC methods to Wails.
+ * and v3-to-v4 migration RPC methods to Wails.
  * @module
  */
 
@@ -73,7 +73,7 @@ export function InspectWorkspace(projectDir: string): $CancellablePromise<worksp
 }
 
 /**
- * MigrateWorkspaceManifest atomically upgrades a v2 .dev0.json to schemaVersion 3 with backup.
+ * MigrateWorkspaceManifest atomically upgrades a v3 .dev0.json to schemaVersion 4 with backup.
  */
 export function MigrateWorkspaceManifest(projectDir: string): $CancellablePromise<void> {
     return $Call.ByID(978132813, projectDir);

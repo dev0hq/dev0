@@ -67,15 +67,28 @@ var assets embed.FS
 //go:embed build/windows/icon.ico
 var appIcon []byte
 
+func extractInProcessFlag(args []string) (inProcess bool, rest []string) {
+	rest = make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "--in-process" {
+			inProcess = true
+			continue
+		}
+		rest = append(rest, arg)
+	}
+	return inProcess, rest
+}
+
 func main() {
+	inProcess, cliArgs := extractInProcessFlag(os.Args[1:])
 	// Single-purpose elevated helper commands (main GUI never runs as admin).
-	if len(os.Args) > 2 && os.Args[1] == "--sync-hosts" {
+	if len(cliArgs) > 1 && cliArgs[0] == "--sync-hosts" {
 		paths, err := config.ResolvePaths("")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve paths: %v\n", err)
 			os.Exit(1)
 		}
-		payloadPath, ok := isWithinDir(paths.BaseDir, os.Args[2])
+		payloadPath, ok := isWithinDir(paths.BaseDir, cliArgs[1])
 		if !ok {
 			fmt.Fprintf(os.Stderr, "sync hosts: payload path must be a regular file inside %s\n", paths.BaseDir)
 			os.Exit(1)
@@ -118,8 +131,8 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "--cli" {
-		sub, subArgs, legacyJSON := app.ParseCLIArgs(os.Args[2:])
+	if len(cliArgs) > 0 && cliArgs[0] == "--cli" {
+		sub, subArgs, legacyJSON := app.ParseCLIArgs(cliArgs[1:])
 		writeCLI := func(stdout []byte, stderr string) {
 			if len(stdout) > 0 {
 				_, _ = os.Stdout.Write(stdout)
@@ -128,7 +141,7 @@ func main() {
 				fmt.Fprint(os.Stderr, stderr)
 			}
 		}
-		appCLI, err := app.New()
+		appCLI, err := app.NewWithOptions(app.AppOptions{InProcess: inProcess})
 		if err != nil {
 			stdout, stderr, code := app.FormatCLIResponse(sub, nil, fmt.Errorf("init error: %w", err), legacyJSON)
 			writeCLI(stdout, stderr)
@@ -165,14 +178,14 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "--mcp" {
+	if len(cliArgs) > 0 && cliArgs[0] == "--mcp" {
 		allowFlag := false
-		for _, arg := range os.Args[2:] {
+		for _, arg := range cliArgs[1:] {
 			if arg == "--allow" {
 				allowFlag = true
 			}
 		}
-		appMCP, err := app.New()
+		appMCP, err := app.NewWithOptions(app.AppOptions{InProcess: inProcess})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "init error: %v\n", err)
 			os.Exit(1)
@@ -252,7 +265,7 @@ func main() {
 		},
 	})
 
-	appSvc, err = app.New()
+	appSvc, err = app.NewWithOptions(app.AppOptions{InProcess: inProcess})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to initialize dev0: %v\n", err)
 		os.Exit(1)

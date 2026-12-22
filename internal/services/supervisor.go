@@ -103,10 +103,24 @@ func (m *Manager) startManifestWithGen(mf config.ServiceManifest, gen uint64, ma
 	cmd := exec.Command(st.BinaryPath, args...)
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	cmd.Dir = filepath.Dir(st.BinaryPath)
-	if len(mf.Env) > 0 {
+	var vaultEnv map[string]string
+	if len(mf.EnvFromVault) > 0 {
+		m.mu.RLock()
+		vaultFn := m.vaultEnvFn
+		m.mu.RUnlock()
+		if vaultFn != nil {
+			vaultEnv = vaultFn(mf.ID, mf.EnvFromVault)
+		}
+	}
+	if len(mf.Env) > 0 || len(vaultEnv) > 0 {
 		cmd.Env = os.Environ()
 		for k, v := range mf.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		for k, v := range vaultEnv {
+			if strings.TrimSpace(k) != "" {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
 		}
 	}
 
@@ -126,7 +140,14 @@ func (m *Manager) startManifestWithGen(mf config.ServiceManifest, gen uint64, ma
 		}
 	}()
 
-	svcJob, jobErr := winproc.NewJobObject()
+	limits := winproc.JobLimits{
+		MemoryLimitMB: mf.MemoryLimitMB,
+		CPULimitPct:   mf.CPULimitPct,
+	}
+	svcJob, jobErr := winproc.NewJobObjectWithLimits(limits)
+	if jobErr != nil && (limits.MemoryLimitMB > 0 || limits.CPULimitPct > 0) {
+		svcJob, jobErr = winproc.NewJobObject()
+	}
 	if jobErr != nil {
 		m.log(id, "warn", fmt.Sprintf("per-service job unavailable, using shared job: %v", jobErr))
 	}

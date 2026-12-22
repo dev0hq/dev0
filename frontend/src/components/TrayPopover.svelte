@@ -110,25 +110,12 @@
     }
   }
 
-  async function startAll() {
+  async function runAll(start: boolean) {
     if (busy) return;
     busy = '__all';
     loadErr = '';
     try {
-      services = await servicesApi.startAllServices();
-    } catch (err) {
-      loadErr = String(err);
-    } finally {
-      busy = '';
-    }
-  }
-
-  async function stopAll() {
-    if (busy) return;
-    busy = '__all';
-    loadErr = '';
-    try {
-      services = await servicesApi.stopAllServices();
+      services = start ? await servicesApi.startAllServices() : await servicesApi.stopAllServices();
     } catch (err) {
       loadErr = String(err);
     } finally {
@@ -149,10 +136,6 @@
     } catch (err) {
       loadErr = String(err);
     }
-  }
-
-  async function openWorkbench() {
-    await coreApi.restoreWindow();
   }
 
   onMount(() => {
@@ -240,7 +223,7 @@
       class="btn btn-sm"
       class:btn-primary={!allRunning}
       type="button"
-      onclick={allRunning ? stopAll : startAll}
+      onclick={() => void runAll(!allRunning)}
       disabled={Boolean(busy) || services.length === 0}
     >
       {allRunning ? 'Stop all' : 'Start all'}
@@ -289,7 +272,7 @@
 
   <footer class="pop-foot">
     <div class="foot-links">
-      <button class="btn btn-sm" type="button" onclick={openWorkbench}>Open dev0</button>
+      <button class="btn btn-sm" type="button" onclick={() => void coreApi.restoreWindow()}>Open dev0</button>
       {#if coreApi.isDesktop()}
         <button class="btn btn-sm" type="button" onclick={() => void coreApi.openModuleWindow('logs')}>Logs</button>
         <button class="btn btn-sm" type="button" onclick={() => void coreApi.openModuleWindow('terminal')}>
@@ -297,7 +280,24 @@
         </button>
       {/if}
     </div>
-    <button class="btn btn-sm" type="button" onclick={() => coreApi.quitApp()}>Quit</button>
+    <div class="foot-quit">
+      <button
+        class="btn btn-sm"
+        type="button"
+        title="Close GUI only (keep dev0d stack running)"
+        onclick={() => void coreApi.quitGUIOnly()}
+      >
+        Quit GUI
+      </button>
+      <button
+        class="btn btn-sm btn-danger"
+        type="button"
+        title="Quit GUI and stop dev0d stack"
+        onclick={() => void coreApi.quitAndStopStack()}
+      >
+        Quit &amp; stop
+      </button>
+    </div>
   </footer>
 </div>
 
@@ -431,7 +431,8 @@
     padding-top: 8px;
     border-top: 1px solid var(--border);
   }
-  .foot-links {
+  .foot-links,
+  .foot-quit {
     display: inline-flex;
     gap: 4px;
   }

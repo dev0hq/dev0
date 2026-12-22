@@ -134,6 +134,7 @@ type Manager struct {
 	onLog          LogSink
 	onState        StateCallback
 	runtimeBinDirs func() []string
+	vaultEnvFn     func(serviceID string, keys []string) map[string]string
 	statusGen      atomic.Uint64
 	statusCacheMu  sync.Mutex
 	statusCache    []ServiceStatus
@@ -180,6 +181,14 @@ func NewManager(paths config.Paths, bindAddr string, manifests []config.ServiceM
 func (m *Manager) SetOnStateChange(fn StateCallback) {
 	m.mu.Lock()
 	m.onState = fn
+	m.mu.Unlock()
+}
+
+// SetVaultEnvResolver registers a callback that resolves ServiceManifest v2 envFromVault keys
+// from the OS keyring without exposing secret values to logs or config files.
+func (m *Manager) SetVaultEnvResolver(fn func(serviceID string, keys []string) map[string]string) {
+	m.mu.Lock()
+	m.vaultEnvFn = fn
 	m.mu.Unlock()
 }
 

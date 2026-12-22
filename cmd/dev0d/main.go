@@ -17,11 +17,12 @@ import (
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
-var version = "3.0.0-dev"
+var version = "4.0.0-dev"
 
 type daemonRuntimeHost struct {
 	mgr    *services.Manager
 	logBuf *logs.RingBuffer
+	logIdx *logs.SessionIndex
 }
 
 func (h *daemonRuntimeHost) ListStatuses() []services.ServiceStatus {
@@ -59,6 +60,13 @@ func (h *daemonRuntimeHost) StopAll() []services.ServiceStatus {
 
 func (h *daemonRuntimeHost) RecentLogs(source string, limit int) []logs.Entry {
 	return h.logBuf.Query(source, "", "", limit)
+}
+
+func (h *daemonRuntimeHost) QueryLogsV2(opts logs.QueryV2Options) ([]logs.Entry, error) {
+	if h.logIdx == nil {
+		return []logs.Entry{}, nil
+	}
+	return h.logIdx.QueryV2(opts)
 }
 
 func main() {
@@ -140,6 +148,11 @@ func main() {
 	if err := daemon.RegisterSupervisionHandlers(srv, runtimeHost, stop); err != nil {
 		log.Fatalf("dev0d: register supervision handlers: %v", err)
 	}
+	ptyMux := daemon.NewPTYMux(nil, srv)
+	defer ptyMux.CloseAll()
+	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {
+		log.Fatalf("dev0d: register pty handlers: %v", err)
+	}
 
 	fmt.Fprintf(os.Stderr, "dev0d %s listening on %s (ipc v%d)\n", version, endpoint, daemon.ProtocolVersion)
 	if err := srv.Serve(ctx, ln); err != nil {
@@ -162,8 +175,10 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 		return nil, err
 	}
 	logBuf := logs.NewRingBuffer(2000)
+	logIdx := logs.NewSessionIndex(logs.DefaultSessionIndexMaxBytes)
 	logFn := func(source, level, msg string) {
 		entry := logBuf.Append(source, level, msg)
+		logIdx.Add(entry)
 		if srv != nil {
 			_ = srv.Publish(daemon.EventLogLive, entry)
 		}
@@ -184,5 +199,5 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 			})
 		}
 	})
-	return &daemonRuntimeHost{mgr: mgr, logBuf: logBuf}, nil
+	return &daemonRuntimeHost{mgr: mgr, logBuf: logBuf, logIdx: logIdx}, nil
 }

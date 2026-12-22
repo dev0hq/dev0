@@ -38,7 +38,7 @@ type WorkspaceActionResult struct {
 	Errors               []string `json:"errors"`
 }
 
-// WorkspacesModule manages declarative .dev0.json v3 workspaces, lockfiles, and trust approvals.
+// WorkspacesModule manages declarative .dev0.json v4 workspaces, lockfiles, and trust approvals.
 type WorkspacesModule struct {
 	mu             sync.RWMutex
 	active         bool
@@ -68,7 +68,7 @@ func (m *WorkspacesModule) Manifest() ModuleManifest {
 	return ModuleManifest{
 		ID:             "workspaces",
 		Label:          "Workspaces",
-		Description:    "Declarative .dev0.json v3 manifests, lockfile drift, and fail-closed trust approval",
+		Description:    "Declarative .dev0.json v4 manifests, lockfile drift, and fail-closed trust approval",
 		Icon:           "folder",
 		Order:          15,
 		DefaultEnabled: true,
@@ -241,7 +241,7 @@ func (b *sqliteTrustBackend) Delete(canonicalPath string) error {
 }
 
 // WorkspacesAPI exposes workspace inspection, trust approval, drift doctor, lockfile,
-// and v2-to-v3 migration RPC methods to Wails.
+// and v3-to-v4 migration RPC methods to Wails.
 type WorkspacesAPI struct {
 	m *WorkspacesModule
 }
@@ -311,7 +311,7 @@ func (api *WorkspacesAPI) GenerateWorkspaceLock(projectDir string) (workspace.Lo
 	return api.generateWorkspaceLockWithOptions(projectDir, workspace.LockfileOptions{})
 }
 
-// MigrateWorkspaceManifest atomically upgrades a v2 .dev0.json to schemaVersion 3 with backup.
+// MigrateWorkspaceManifest atomically upgrades a v3 .dev0.json to schemaVersion 4 with backup.
 func (api *WorkspacesAPI) MigrateWorkspaceManifest(projectDir string) error {
 	if _, err := api.m.state(); err != nil {
 		return err

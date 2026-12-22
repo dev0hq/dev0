@@ -114,5 +114,31 @@ export class ErrorGroup {
     }
 }
 
+/**
+ * QueryV2Options configures structured predicate and time-range log queries.
+ */
+export class QueryV2Options {
+    "query"?: string;
+    "source"?: string;
+    "level"?: string;
+    "minLevel"?: string;
+    "since"?: string;
+    "limit"?: number;
+
+    /** Creates a new QueryV2Options instance. */
+    constructor($$source: Partial<QueryV2Options> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QueryV2Options instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QueryV2Options {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QueryV2Options($$parsedSource as Partial<QueryV2Options>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Map($Create.Any, $Create.Any);

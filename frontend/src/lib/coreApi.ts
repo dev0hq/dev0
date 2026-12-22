@@ -136,6 +136,20 @@ export const coreApi = {
       () => wailsShell.QuitApp(),
       () => undefined,
     ),
+  quitGUIOnly: () =>
+    invoke<void>(
+      'ShellAPI',
+      'QuitGUIOnly',
+      () => wailsShell.QuitGUIOnly(),
+      () => undefined,
+    ),
+  quitAndStopStack: () =>
+    invoke<void>(
+      'ShellAPI',
+      'QuitAndStopStack',
+      () => wailsShell.QuitAndStopStack(),
+      () => undefined,
+    ),
   getAutostartStatus: () =>
     invoke<boolean>(
       'ShellAPI',

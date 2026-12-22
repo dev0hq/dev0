@@ -221,12 +221,12 @@ func Create(req Request, phpExe string) (Result, error) {
 	appURL := scheme + "://" + domain
 
 	notes := ""
-	manifest := config.WorkspaceManifestV3{
-		SchemaVersion: config.WorkspaceSchemaVersionV3,
+	manifest := config.WorkspaceManifestV4{
+		SchemaVersion: config.WorkspaceSchemaVersionV4,
 		Name:          name,
 		Domain:        domain,
 		Editor:        strings.TrimSpace(req.Editor),
-		Runtimes: config.WorkspaceRuntimesV2{
+		Runtimes: config.WorkspaceRuntimes{
 			PHP: strings.TrimSpace(req.PHPVersion),
 		},
 	}

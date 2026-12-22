@@ -232,7 +232,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("expected error for v1 config, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 0 || !strings.Contains(report.Error, "no longer supported in v3.0.0") {
+		if report.Valid || report.SchemaVersion != 0 || !strings.Contains(report.Error, "no longer supported in v4.0.0") {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
@@ -255,14 +255,34 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("expected error for v1 config, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 1 || !strings.Contains(report.Error, "no longer supported in v3.0.0") {
+		if report.Valid || report.SchemaVersion != 1 || !strings.Contains(report.Error, "no longer supported in v4.0.0") {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
 
-	t.Run("valid v2 config is read-only and reports needsMigrate", func(t *testing.T) {
+	t.Run("legacy v2 config rejected with upgrade message", func(t *testing.T) {
 		a := newCLITestApp(t)
 		orig := `{"schemaVersion":2,"ui":{"theme":"dark"}}`
+		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, ok, err := a.runCoreCLI("config", []string{"validate"})
+		if !ok || err == nil {
+			t.Fatalf("expected error for legacy v2 config, got ok=%v err=%v", ok, err)
+		}
+		report := res.(CLIConfigValidationReport)
+		if report.Valid || report.SchemaVersion != 2 || !strings.Contains(report.Error, "upgrade through v3.4.x first") {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		after, readErr := os.ReadFile(a.paths.ConfigFile)
+		if readErr != nil || string(after) != orig {
+			t.Fatalf("config validate mutated v2 file")
+		}
+	})
+
+	t.Run("valid v3 config is read-only and reports needsMigrate", func(t *testing.T) {
+		a := newCLITestApp(t)
+		orig := `{"schemaVersion":3,"ui":{"theme":"dark"}}`
 		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -271,15 +291,12 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if !report.Valid || report.SchemaVersion != 2 || !report.NeedsMigrate || report.Error != "" {
+		if !report.Valid || report.SchemaVersion != 3 || !report.NeedsMigrate || report.Error != "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		if string(after) != orig {
-			t.Fatalf("config validate mutated v2 file")
+		if readErr != nil || string(after) != orig {
+			t.Fatalf("config validate mutated v3 file")
 		}
 		entries, dirErr := os.ReadDir(filepath.Dir(a.paths.ConfigFile))
 		if dirErr != nil {
@@ -292,9 +309,9 @@ func TestCLIConfigValidate(t *testing.T) {
 		}
 	})
 
-	t.Run("valid v3 config", func(t *testing.T) {
+	t.Run("valid v4 config", func(t *testing.T) {
 		a := newCLITestApp(t)
-		if err := os.WriteFile(a.paths.ConfigFile, []byte(`{"schemaVersion":3,"ui":{"theme":"dark"}}`), 0o600); err != nil {
+		if err := os.WriteFile(a.paths.ConfigFile, []byte(`{"schemaVersion":4,"ui":{"theme":"dark"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		res, ok, err := a.runCoreCLI("config", []string{"validate"})
@@ -302,7 +319,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("unexpected error: ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if !report.Valid || report.SchemaVersion != 3 || report.NeedsMigrate || report.Error != "" {
+		if !report.Valid || report.SchemaVersion != 4 || report.NeedsMigrate || report.Error != "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
@@ -374,18 +391,18 @@ func TestCLIConfigValidate(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid v2 field caught before normalize", func(t *testing.T) {
+	t.Run("invalid v3 field caught before normalize", func(t *testing.T) {
 		a := newCLITestApp(t)
-		orig := `{"schemaVersion":2,"ui":{"theme":"neon"},"network":{"bindAddress":"0.0.0.0"}}`
+		orig := `{"schemaVersion":3,"ui":{"theme":"neon"},"network":{"bindAddress":"0.0.0.0"}}`
 		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		res, ok, err := a.runCoreCLI("config", []string{"validate"})
 		if !ok || err == nil {
-			t.Fatalf("expected error for invalid v2 fields, got ok=%v err=%v", ok, err)
+			t.Fatalf("expected error for invalid v3 fields, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 2 || !report.NeedsMigrate || report.Error == "" {
+		if report.Valid || report.SchemaVersion != 3 || !report.NeedsMigrate || report.Error == "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
@@ -393,7 +410,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatal(readErr)
 		}
 		if string(after) != orig {
-			t.Fatalf("config validate mutated invalid v2 file:\ngot:  %s\nwant: %s", after, orig)
+			t.Fatalf("config validate mutated invalid v3 file:\ngot:  %s\nwant: %s", after, orig)
 		}
 	})
 }

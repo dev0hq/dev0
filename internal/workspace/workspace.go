@@ -18,9 +18,9 @@ const maxEnvFileBytes = 512 << 10 // 512 KiB
 type Inspection struct {
 	Path           string                      `json:"path"`
 	HasManifest    bool                        `json:"hasManifest"`
-	MigratedFromV1 bool                        `json:"migratedFromV1"` // kept for frontend binding compatibility; reflects migration from v2 in v3.0.0
+	NeedsMigration bool                        `json:"needsMigration"`
 	ManifestSHA256 string                      `json:"manifestSha256,omitempty"`
-	Manifest       *config.WorkspaceManifestV3 `json:"manifest,omitempty"`
+	Manifest       *config.WorkspaceManifestV4 `json:"manifest,omitempty"`
 	LockExists     bool                        `json:"lockExists"`
 	Lock           *Lockfile                   `json:"lock,omitempty"`
 	VaultExists    bool                        `json:"vaultExists"`
@@ -55,13 +55,13 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		Path:  canon,
 		Trust: TrustStatus{Path: canon, Trusted: false, Reason: "trust store unavailable"},
 	}
-	manifest, migratedFromV1, err := config.LoadWorkspaceManifest(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifest(canon)
 	if err != nil {
 		return res, err
 	}
 	if manifest != nil {
 		res.HasManifest = true
-		res.MigratedFromV1 = migratedFromV1
+		res.NeedsMigration = needsMigration
 		res.Manifest = manifest
 		sha, err := config.ManifestSHA256(canon)
 		if err != nil {
@@ -126,7 +126,7 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		}
 	}
 
-	manifest, migratedFromV1, err := config.LoadWorkspaceManifest(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifest(canon)
 	currentSHA := ""
 	switch {
 	case err != nil:
@@ -139,10 +139,10 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		} else {
 			currentSHA = sha
 		}
-		if migratedFromV1 {
-			addCheck("manifest", "warn", "manifest uses v2 format; run migrate to upgrade to schemaVersion 3")
+		if needsMigration {
+			addCheck("manifest", "warn", "manifest uses v3 format; run migrate to upgrade to schemaVersion 4")
 		} else {
-			addCheck("manifest", "ok", "valid schemaVersion 3 manifest")
+			addCheck("manifest", "ok", "valid schemaVersion 4 manifest")
 		}
 	}
 

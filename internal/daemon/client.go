@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Client is a reattachable IPC Protocol v3 client with bounded dial timeouts.
+// Client is a reattachable IPC Protocol v4 client with bounded dial timeouts.
 type Client struct {
 	Endpoint    string
 	DialTimeout time.Duration
@@ -123,6 +123,225 @@ func (c *Client) Status(ctx context.Context) (StatusInfo, error) {
 	var info StatusInfo
 	err := c.Call(ctx, "status", nil, &info)
 	return info, err
+}
+
+// Hello performs an IPC Protocol v4 capability and upgrade-handoff handshake with dev0d.
+func (c *Client) Hello(ctx context.Context, params HelloParams) (HelloResult, error) {
+	if params.ClientProtocol == 0 {
+		params.ClientProtocol = ProtocolVersion
+	}
+	var out HelloResult
+	err := c.Call(ctx, "hello", params, &out)
+	return out, err
+}
+
+// CheckUpgradeHandoff queries dev0d via IPC v4 hello to detect binary version skew.
+func (c *Client) CheckUpgradeHandoff(ctx context.Context, expectedVersion string) (HelloResult, error) {
+	return c.Hello(ctx, HelloParams{
+		ClientVersion:   expectedVersion,
+		ClientProtocol:  ProtocolVersion,
+		ExpectedVersion: expectedVersion,
+	})
+}
+
+// MuxStream receives chunks for a single multiplexed IPC v4 stream until EOF or close.
+type MuxStream struct {
+	ID     string
+	chunks chan Frame
+	cancel func()
+}
+
+// Chunks returns the channel of FrameTypeStream frames for this stream.
+func (s *MuxStream) Chunks() <-chan Frame { return s.chunks }
+
+// Close cancels this multiplexed stream on the server.
+func (s *MuxStream) Close() {
+	if s != nil && s.cancel != nil {
+		s.cancel()
+	}
+}
+
+// MuxConn multiplexes concurrent IPC v4 RPC calls and streams over a single persistent connection.
+type MuxConn struct {
+	conn    net.Conn
+	writeMu sync.Mutex
+	mu      sync.Mutex
+	pending map[string]chan Frame
+	streams map[string]chan Frame
+	seq     atomic.Uint64
+	done    chan struct{}
+	once    sync.Once
+	errMu   sync.Mutex
+	err     error
+}
+
+// DialMux opens a persistent multiplexed IPC v4 connection to dev0d.
+func (c *Client) DialMux(ctx context.Context) (*MuxConn, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := &MuxConn{
+		conn:    conn,
+		pending: make(map[string]chan Frame),
+		streams: make(map[string]chan Frame),
+		done:    make(chan struct{}),
+	}
+	go m.readLoop()
+	return m, nil
+}
+
+func (m *MuxConn) readLoop() {
+	defer close(m.done)
+	defer func() {
+		m.mu.Lock()
+		for id, ch := range m.pending {
+			close(ch)
+			delete(m.pending, id)
+		}
+		for sid, ch := range m.streams {
+			close(ch)
+			delete(m.streams, sid)
+		}
+		m.mu.Unlock()
+	}()
+	for {
+		f, err := DecodeFrame(m.conn)
+		if err != nil {
+			m.errMu.Lock()
+			m.err = err
+			m.errMu.Unlock()
+			return
+		}
+		switch f.Type {
+		case FrameTypeResponse:
+			m.mu.Lock()
+			ch := m.pending[f.ID]
+			delete(m.pending, f.ID)
+			m.mu.Unlock()
+			if ch != nil {
+				ch <- f
+				close(ch)
+			}
+		case FrameTypeStream:
+			m.mu.Lock()
+			ch := m.streams[f.StreamID]
+			if f.EOF {
+				delete(m.streams, f.StreamID)
+			}
+			m.mu.Unlock()
+			if ch != nil {
+				ch <- f
+				if f.EOF {
+					close(ch)
+				}
+			}
+		}
+	}
+}
+
+// Close shuts down the multiplexed IPC v4 connection.
+func (m *MuxConn) Close() error {
+	var err error
+	m.once.Do(func() {
+		err = m.conn.Close()
+	})
+	<-m.done
+	return err
+}
+
+// Call executes a unary RPC over the persistent multiplexed connection.
+func (m *MuxConn) Call(ctx context.Context, method string, params any, out any) error {
+	reqID := fmt.Sprintf("mux-%d", m.seq.Add(1))
+	req, err := NewRequest(reqID, method, params)
+	if err != nil {
+		return err
+	}
+	ch := make(chan Frame, 1)
+	m.mu.Lock()
+	m.pending[reqID] = ch
+	m.mu.Unlock()
+
+	m.writeMu.Lock()
+	wErr := EncodeFrame(m.conn, req)
+	m.writeMu.Unlock()
+	if wErr != nil {
+		m.mu.Lock()
+		delete(m.pending, reqID)
+		m.mu.Unlock()
+		return wErr
+	}
+
+	select {
+	case <-ctx.Done():
+		m.mu.Lock()
+		delete(m.pending, reqID)
+		m.mu.Unlock()
+		return ctx.Err()
+	case resp, ok := <-ch:
+		if !ok {
+			m.errMu.Lock()
+			rErr := m.err
+			m.errMu.Unlock()
+			if rErr != nil {
+				return rErr
+			}
+			return fmt.Errorf("%w: connection closed", ErrInvalidFrame)
+		}
+		if resp.Error != nil {
+			return resp.Error
+		}
+		if out != nil && len(resp.Result) > 0 {
+			if err := json.Unmarshal(resp.Result, out); err != nil {
+				return fmt.Errorf("decode %s result: %w", method, err)
+			}
+		}
+		return nil
+	}
+}
+
+// OpenStream opens a multiplexed IPC v4 stream over m concurrently with other streams/calls.
+func (m *MuxConn) OpenStream(ctx context.Context, method string, params any) (*MuxStream, error) {
+	streamID := fmt.Sprintf("st-%d", m.seq.Add(1))
+	ch := make(chan Frame, defaultSubscriberBuffer)
+	m.mu.Lock()
+	m.streams[streamID] = ch
+	m.mu.Unlock()
+
+	var rawParams json.RawMessage
+	if params != nil {
+		b, err := json.Marshal(params)
+		if err != nil {
+			m.mu.Lock()
+			delete(m.streams, streamID)
+			m.mu.Unlock()
+			return nil, err
+		}
+		rawParams = b
+	}
+	var ack struct {
+		StreamID string `json:"streamId"`
+	}
+	if err := m.Call(ctx, "stream.open", map[string]any{
+		"streamId": streamID,
+		"method":   method,
+		"params":   rawParams,
+	}, &ack); err != nil {
+		m.mu.Lock()
+		delete(m.streams, streamID)
+		m.mu.Unlock()
+		close(ch)
+		return nil, err
+	}
+	return &MuxStream{
+		ID:     streamID,
+		chunks: ch,
+		cancel: func() {
+			cCtx, cancel := context.WithTimeout(context.Background(), DefaultDialTimeout)
+			defer cancel()
+			_ = m.Call(cCtx, "stream.close", map[string]string{"streamId": streamID}, nil)
+		},
+	}, nil
 }
 
 // Subscription represents an active streaming event subscription from dev0d.

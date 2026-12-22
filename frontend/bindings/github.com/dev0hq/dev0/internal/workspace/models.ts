@@ -141,13 +141,9 @@ export class DriftItem {
 export class Inspection {
     "path": string;
     "hasManifest": boolean;
-
-    /**
-     * kept for frontend binding compatibility; reflects migration from v2 in v3.0.0
-     */
-    "migratedFromV1": boolean;
+    "needsMigration": boolean;
     "manifestSha256"?: string;
-    "manifest"?: config$0.WorkspaceManifestV3 | null;
+    "manifest"?: config$0.WorkspaceManifestV4 | null;
     "lockExists": boolean;
     "lock"?: Lockfile | null;
     "vaultExists": boolean;
@@ -162,8 +158,8 @@ export class Inspection {
         if (!("hasManifest" in $$source)) {
             this["hasManifest"] = false;
         }
-        if (!("migratedFromV1" in $$source)) {
-            this["migratedFromV1"] = false;
+        if (!("needsMigration" in $$source)) {
+            this["needsMigration"] = false;
         }
         if (!("lockExists" in $$source)) {
             this["lockExists"] = false;
@@ -368,7 +364,7 @@ const $$createType0 = DoctorCheck.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = LockDriftReport.createFrom;
 const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = config$0.WorkspaceManifestV3.createFrom;
+const $$createType4 = config$0.WorkspaceManifestV4.createFrom;
 const $$createType5 = $Create.Nullable($$createType4);
 const $$createType6 = Lockfile.createFrom;
 const $$createType7 = $Create.Nullable($$createType6);

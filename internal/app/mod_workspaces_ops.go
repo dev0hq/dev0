@@ -124,7 +124,7 @@ func workspaceSitesModule(deps Deps) *SitesModule {
 // activateWorkspaceRemote activates declared remote devbox tunnels for a trusted workspace
 // with strict fail-closed confirmProd=false enforcement (production devboxes are never
 // auto-tunneled silently during WorkspaceUp).
-func (m *WorkspacesModule) activateWorkspaceRemote(deps Deps, canon string, manifest *config.WorkspaceManifestV3, res *WorkspaceActionResult) {
+func (m *WorkspacesModule) activateWorkspaceRemote(deps Deps, canon string, manifest *config.WorkspaceManifestV4, res *WorkspaceActionResult) {
 	if manifest == nil || manifest.Remote == nil {
 		return
 	}
@@ -239,7 +239,7 @@ func (m *WorkspacesModule) recordRemoteDevbox(canon, devboxID string) {
 
 // activateWorkspaceProxy applies declared manifest.Proxy engine/ports/trafficCapture overrides
 // onto configuration and syncs the native proxy when active.
-func (m *WorkspacesModule) activateWorkspaceProxy(deps Deps, manifest *config.WorkspaceManifestV3, res *WorkspaceActionResult) {
+func (m *WorkspacesModule) activateWorkspaceProxy(deps Deps, manifest *config.WorkspaceManifestV4, res *WorkspaceActionResult) {
 	if manifest == nil || manifest.Proxy == nil {
 		return
 	}

@@ -36,30 +36,43 @@ var (
 	}
 )
 
+// ServiceReadiness declares structured readiness probe parameters in ServiceManifest v2.
+type ServiceReadiness struct {
+	Probe          string `json:"probe,omitempty"`          // tcp:<port>, http:<url>, or cmd:<allowlisted>
+	IntervalMs     int    `json:"intervalMs,omitempty"`     // 50..30000 ms
+	TimeoutSec     int    `json:"timeoutSec,omitempty"`     // 1..120 s
+	InitialDelayMs int    `json:"initialDelayMs,omitempty"` // 0..30000 ms
+}
+
 // ServiceManifest declares a managed local service so new daemons (Caddy, Meilisearch,
 // MinIO, MongoDB, etc.) can be added by dropping a single JSON file in services.d/.
 type ServiceManifest struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Category       string            `json:"category"` // web, runtime, database, cache, mail, search, custom
-	BinaryNames    []string          `json:"binaryNames"`
-	DetectGlobs    []string          `json:"detectGlobs,omitempty"`
-	DefaultPorts   []int             `json:"defaultPorts"`
-	ArgsTemplate   []string          `json:"argsTemplate,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	LogPaths       []string          `json:"logPaths,omitempty"`
-	HealthProbe    string            `json:"healthProbe,omitempty"` // tcp:<port> or http:<url>
-	DownloadURL    string            `json:"downloadUrl,omitempty"`
-	DownloadSHA256 string            `json:"downloadSha256,omitempty"`
-	Version        string            `json:"version,omitempty"`
-	Enabled        bool              `json:"enabled"`
-	BuiltIn        bool              `json:"builtIn"`
-	DependsOn      []string          `json:"dependsOn,omitempty"`
-	RestartPolicy  string            `json:"restartPolicy,omitempty"` // never | on-failure | always
-	AutoStart      *bool             `json:"autoStart,omitempty"`
-	StopBinary     string            `json:"stopBinary,omitempty"`
-	StopArgs       []string          `json:"stopArgs,omitempty"`
-	StopTimeoutSec int               `json:"stopTimeoutSec,omitempty"`
+	ID                 string            `json:"id"`
+	Name               string            `json:"name"`
+	Category           string            `json:"category"` // web, runtime, database, cache, mail, search, custom
+	BinaryNames        []string          `json:"binaryNames"`
+	DetectGlobs        []string          `json:"detectGlobs,omitempty"`
+	DefaultPorts       []int             `json:"defaultPorts"`
+	ArgsTemplate       []string          `json:"argsTemplate,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	LogPaths           []string          `json:"logPaths,omitempty"`
+	HealthProbe        string            `json:"healthProbe,omitempty"` // tcp:<port> or http:<url>
+	DownloadURL        string            `json:"downloadUrl,omitempty"`
+	DownloadSHA256     string            `json:"downloadSha256,omitempty"`
+	Version            string            `json:"version,omitempty"`
+	Enabled            bool              `json:"enabled"`
+	BuiltIn            bool              `json:"builtIn"`
+	DependsOn          []string          `json:"dependsOn,omitempty"`
+	RestartPolicy      string            `json:"restartPolicy,omitempty"` // never | on-failure | always
+	AutoStart          *bool             `json:"autoStart,omitempty"`
+	StopBinary         string            `json:"stopBinary,omitempty"`
+	StopArgs           []string          `json:"stopArgs,omitempty"`
+	StopTimeoutSec     int               `json:"stopTimeoutSec,omitempty"`
+	Readiness          *ServiceReadiness `json:"readiness,omitempty"`
+	GracefulStopSignal string            `json:"gracefulStopSignal,omitempty"` // SIGTERM | SIGINT | SIGHUP | SIGQUIT
+	EnvFromVault       []string          `json:"envFromVault,omitempty"`
+	MemoryLimitMB      int               `json:"memoryLimitMb,omitempty"` // 0 (unlimited) or 16..65536
+	CPULimitPct        int               `json:"cpuLimitPct,omitempty"`   // 0 (unlimited) or 1..100
 }
 
 // BuiltInServices returns the 6 Phase 1 manifests shipped with dev0.
@@ -221,6 +234,41 @@ func (m ServiceManifest) Validate() error {
 			return fmt.Errorf("service %q has invalid stopBinary %q", m.ID, m.StopBinary)
 		}
 	}
+	if m.Readiness != nil {
+		if err := validateHealthProbe(m.Readiness.Probe); err != nil {
+			return fmt.Errorf("service %q readiness: %w", m.ID, err)
+		}
+		if m.Readiness.IntervalMs != 0 && (m.Readiness.IntervalMs < 50 || m.Readiness.IntervalMs > 30000) {
+			return fmt.Errorf("service %q readiness.intervalMs must be between 50 and 30000 (got %d)", m.ID, m.Readiness.IntervalMs)
+		}
+		if m.Readiness.TimeoutSec != 0 && (m.Readiness.TimeoutSec < 1 || m.Readiness.TimeoutSec > 120) {
+			return fmt.Errorf("service %q readiness.timeoutSec must be between 1 and 120 (got %d)", m.ID, m.Readiness.TimeoutSec)
+		}
+		if m.Readiness.InitialDelayMs < 0 || m.Readiness.InitialDelayMs > 30000 {
+			return fmt.Errorf("service %q readiness.initialDelayMs must be between 0 and 30000 (got %d)", m.ID, m.Readiness.InitialDelayMs)
+		}
+	}
+	switch strings.ToUpper(strings.TrimSpace(m.GracefulStopSignal)) {
+	case "", "SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT":
+	default:
+		return fmt.Errorf("service %q has invalid gracefulStopSignal %q (use SIGTERM, SIGINT, SIGHUP, or SIGQUIT)", m.ID, m.GracefulStopSignal)
+	}
+	for _, key := range m.EnvFromVault {
+		trimmed := strings.TrimSpace(key)
+		upper := strings.ToUpper(trimmed)
+		if upper == "" || len(trimmed) > 128 || hasControlChars(trimmed) || strings.ContainsAny(trimmed, " \t=/\\") {
+			return fmt.Errorf("service %q has invalid envFromVault key %q", m.ID, key)
+		}
+		if _, blocked := blockedEnvKeys[upper]; blocked || strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
+			return fmt.Errorf("service %q cannot override envFromVault key %q", m.ID, key)
+		}
+	}
+	if m.MemoryLimitMB != 0 && (m.MemoryLimitMB < 16 || m.MemoryLimitMB > 65536) {
+		return fmt.Errorf("service %q memoryLimitMb must be 0 or between 16 and 65536 (got %d)", m.ID, m.MemoryLimitMB)
+	}
+	if m.CPULimitPct != 0 && (m.CPULimitPct < 1 || m.CPULimitPct > 100) {
+		return fmt.Errorf("service %q cpuLimitPct must be 0 or between 1 and 100 (got %d)", m.ID, m.CPULimitPct)
+	}
 	return nil
 }
 
@@ -271,6 +319,12 @@ func validateHealthProbe(probe string) error {
 		ip, err := netip.ParseAddr(host)
 		if err != nil || !ip.IsLoopback() || ip.Zone() != "" {
 			return fmt.Errorf("http healthProbe %q must target loopback", probe)
+		}
+		return nil
+	case strings.HasPrefix(clean, "cmd:"):
+		rawCmd := strings.TrimSpace(strings.TrimPrefix(clean, "cmd:"))
+		if rawCmd == "" || hasControlChars(rawCmd) || strings.ContainsAny(rawCmd, ";|&`$><()\r\n") || strings.Contains(rawCmd, "..") {
+			return fmt.Errorf("invalid cmd healthProbe %q", probe)
 		}
 		return nil
 	default:
@@ -385,6 +439,13 @@ func cloneServiceManifest(m ServiceManifest) ServiceManifest {
 	if m.AutoStart != nil {
 		v := *m.AutoStart
 		out.AutoStart = &v
+	}
+	if m.Readiness != nil {
+		r := *m.Readiness
+		out.Readiness = &r
+	}
+	if m.EnvFromVault != nil {
+		out.EnvFromVault = append([]string(nil), m.EnvFromVault...)
 	}
 	return out
 }

@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,21 +26,45 @@ const (
 // HandlerFunc executes a registered daemon RPC method and returns a JSON-serializable result.
 type HandlerFunc func(ctx context.Context, params json.RawMessage) (any, error)
 
+// StreamHandlerFunc executes a multiplexed IPC v4 stream, calling send(payload, eof) zero or more times.
+type StreamHandlerFunc func(ctx context.Context, params json.RawMessage, send func(payload any, eof bool) error) error
+
+// HelloParams describes client capabilities and expected daemon version for IPC v4 handshake.
+type HelloParams struct {
+	ClientVersion         string   `json:"clientVersion,omitempty"`
+	ClientProtocol        int      `json:"clientProtocol,omitempty"`
+	ExpectedVersion       string   `json:"expectedVersion,omitempty"`
+	RequestedCapabilities []string `json:"requestedCapabilities,omitempty"`
+}
+
+// HelloResult reports negotiated IPC v4 capabilities and upgrade handoff readiness.
+type HelloResult struct {
+	Version             string   `json:"version"`
+	ProtocolVersion     int      `json:"protocolVersion"`
+	Capabilities        []string `json:"capabilities"`
+	MatchedCapabilities []string `json:"matchedCapabilities,omitempty"`
+	PID                 int      `json:"pid"`
+	StartedAt           string   `json:"startedAt"`
+	UpgradeRequired     bool     `json:"upgradeRequired,omitempty"`
+	HandoffReady        bool     `json:"handoffReady,omitempty"`
+}
+
 // StatusInfo describes the live state of a running dev0d daemon.
 type StatusInfo struct {
-	Version         string  `json:"version"`
-	ProtocolVersion int     `json:"protocolVersion"`
-	PID             int     `json:"pid"`
-	Endpoint        string  `json:"endpoint"`
-	StartedAt       string  `json:"startedAt"`
-	UptimeSeconds   int64   `json:"uptimeSeconds"`
-	Clients         int     `json:"clients"`
-	Subscribers     int     `json:"subscribers"`
-	DroppedEvents   uint64  `json:"droppedEvents"`
-	MemoryAllocMB   float64 `json:"memoryAllocMb"`
-	MemorySysMB     float64 `json:"memorySysMb"`
-	Goroutines      int     `json:"goroutines"`
-	Custom          any     `json:"custom,omitempty"`
+	Version         string   `json:"version"`
+	ProtocolVersion int      `json:"protocolVersion"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+	PID             int      `json:"pid"`
+	Endpoint        string   `json:"endpoint"`
+	StartedAt       string   `json:"startedAt"`
+	UptimeSeconds   int64    `json:"uptimeSeconds"`
+	Clients         int      `json:"clients"`
+	Subscribers     int      `json:"subscribers"`
+	DroppedEvents   uint64   `json:"droppedEvents"`
+	MemoryAllocMB   float64  `json:"memoryAllocMb"`
+	MemorySysMB     float64  `json:"memorySysMb"`
+	Goroutines      int      `json:"goroutines"`
+	Custom          any      `json:"custom,omitempty"`
 }
 
 // ServerConfig configures a headless dev0d RPC server.
@@ -48,6 +74,7 @@ type ServerConfig struct {
 	MaxClients       int
 	SubscriberBuffer int
 	WriteTimeout     time.Duration
+	Capabilities     []string
 	StatusProvider   func() any
 }
 
@@ -56,6 +83,21 @@ type clientConn struct {
 	writeMu      sync.Mutex
 	writeTimeout time.Duration
 	cancel       context.CancelFunc
+	streamsMu    sync.Mutex
+	streams      map[string]context.CancelFunc
+}
+
+func (c *clientConn) closeAllStreams() {
+	c.streamsMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(c.streams))
+	for id, cancel := range c.streams {
+		cancels = append(cancels, cancel)
+		delete(c.streams, id)
+	}
+	c.streamsMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
 }
 
 func (c *clientConn) send(f Frame) error {
@@ -89,23 +131,25 @@ func (s *subscriber) matches(event string) bool {
 	return false
 }
 
-// Server implements the headless per-user dev0d IPC Protocol v3 RPC and event fan-out server.
+// Server implements the headless per-user dev0d IPC Protocol v4 RPC, multiplexed streaming, and event fan-out server.
 type Server struct {
-	cfg           ServerConfig
-	startedAt     time.Time
-	mu            sync.RWMutex
-	handlers      map[string]HandlerFunc
-	clients       map[*clientConn]struct{}
-	subs          map[*subscriber]struct{}
-	eventSeq      atomic.Uint64
-	droppedEvents atomic.Uint64
-	activeClients atomic.Int64
-	activeSubs    atomic.Int64
-	shuttingDown  atomic.Bool
-	wg            sync.WaitGroup
+	cfg            ServerConfig
+	startedAt      time.Time
+	mu             sync.RWMutex
+	handlers       map[string]HandlerFunc
+	streamHandlers map[string]StreamHandlerFunc
+	clients        map[*clientConn]struct{}
+	subs           map[*subscriber]struct{}
+	eventSeq       atomic.Uint64
+	streamSeq      atomic.Uint64
+	droppedEvents  atomic.Uint64
+	activeClients  atomic.Int64
+	activeSubs     atomic.Int64
+	shuttingDown   atomic.Bool
+	wg             sync.WaitGroup
 }
 
-// NewServer constructs a Server with built-in ping, version, status, and subscribe handlers.
+// NewServer constructs a Server with built-in ping, version, hello, status, subscribe, and multiplexed stream handlers.
 func NewServer(cfg ServerConfig) *Server {
 	if cfg.MaxClients <= 0 {
 		cfg.MaxClients = defaultMaxClients
@@ -117,14 +161,15 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.WriteTimeout = defaultWriteTimeout
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "3.0.0-dev"
+		cfg.Version = "4.0.0-dev"
 	}
 	return &Server{
-		cfg:       cfg,
-		startedAt: time.Now().UTC(),
-		handlers:  make(map[string]HandlerFunc),
-		clients:   make(map[*clientConn]struct{}),
-		subs:      make(map[*subscriber]struct{}),
+		cfg:            cfg,
+		startedAt:      time.Now().UTC(),
+		handlers:       make(map[string]HandlerFunc),
+		streamHandlers: make(map[string]StreamHandlerFunc),
+		clients:        make(map[*clientConn]struct{}),
+		subs:           make(map[*subscriber]struct{}),
 	}
 }
 
@@ -137,13 +182,61 @@ func (s *Server) Register(method string, fn HandlerFunc) error {
 		return fmt.Errorf("invalid rpc method %q", method)
 	}
 	switch method {
-	case "ping", "version", "status", "subscribe":
+	case "ping", "version", "hello", "status", "subscribe", "stream.open", "stream.close":
 		return fmt.Errorf("cannot override reserved method %q", method)
 	}
 	s.mu.Lock()
 	s.handlers[method] = fn
 	s.mu.Unlock()
 	return nil
+}
+
+// RegisterStream adds a multiplexed IPC v4 streaming method handler.
+func (s *Server) RegisterStream(method string, fn StreamHandlerFunc) error {
+	if fn == nil {
+		return errors.New("stream handler cannot be nil")
+	}
+	if !validMethodRe.MatchString(method) {
+		return fmt.Errorf("invalid stream method %q", method)
+	}
+	s.mu.Lock()
+	s.streamHandlers[method] = fn
+	s.mu.Unlock()
+	return nil
+}
+
+// Capabilities returns the sorted list of IPC v4 capabilities advertised by this server.
+func (s *Server) Capabilities() []string {
+	set := map[string]struct{}{
+		"events":          {},
+		"streams":         {},
+		"upgrade-handoff": {},
+	}
+	for _, c := range s.cfg.Capabilities {
+		if trimmed := strings.TrimSpace(c); trimmed != "" {
+			set[trimmed] = struct{}{}
+		}
+	}
+	s.mu.RLock()
+	if _, ok := s.handlers["services.list"]; ok {
+		set["services"] = struct{}{}
+	}
+	if _, ok := s.handlers["logs.recent"]; ok {
+		set["logs"] = struct{}{}
+	}
+	if _, ok := s.handlers["logs.query_v2"]; ok {
+		set["logs.v2"] = struct{}{}
+	}
+	if _, ok := s.handlers["pty.create"]; ok {
+		set["pty"] = struct{}{}
+	}
+	s.mu.RUnlock()
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // SnapshotStatus builds the current StatusInfo snapshot for this server.
@@ -153,6 +246,7 @@ func (s *Server) SnapshotStatus() StatusInfo {
 	info := StatusInfo{
 		Version:         s.cfg.Version,
 		ProtocolVersion: ProtocolVersion,
+		Capabilities:    s.Capabilities(),
 		PID:             os.Getpid(),
 		Endpoint:        s.cfg.Endpoint,
 		StartedAt:       s.startedAt.Format(time.RFC3339),
@@ -237,6 +331,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			conn:         conn,
 			writeTimeout: s.cfg.WriteTimeout,
 			cancel:       cCancel,
+			streams:      make(map[string]context.CancelFunc),
 		}
 		s.mu.Lock()
 		s.clients[cc] = struct{}{}
@@ -270,6 +365,7 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 		if sub != nil {
 			s.removeSubscriber(sub)
 		}
+		cc.closeAllStreams()
 		cc.cancel()
 		_ = cc.conn.Close()
 		s.mu.Lock()
@@ -329,12 +425,155 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 			}
 			continue
 		}
+		if frame.Method == "stream.open" {
+			if err := s.handleStreamOpen(ctx, cc, frame); err != nil {
+				return
+			}
+			continue
+		}
+		if frame.Method == "stream.close" {
+			if err := s.handleStreamClose(cc, frame); err != nil {
+				return
+			}
+			continue
+		}
 
 		resp := s.dispatch(ctx, frame)
 		if err := cc.send(resp); err != nil {
 			return
 		}
 	}
+}
+
+func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Frame) error {
+	var params struct {
+		StreamID string          `json:"streamId,omitempty"`
+		Method   string          `json:"method"`
+		Params   json.RawMessage `json:"params,omitempty"`
+	}
+	if len(frame.Params) == 0 || json.Unmarshal(frame.Params, &params) != nil {
+		return cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "invalid stream.open params"))
+	}
+	method := strings.TrimSpace(params.Method)
+	s.mu.RLock()
+	handler, ok := s.streamHandlers[method]
+	s.mu.RUnlock()
+	if !ok {
+		return cc.send(NewErrorResponse(frame.ID, ErrCodeMethodNotFound, fmt.Sprintf("unknown stream method %q", method)))
+	}
+	streamID := strings.TrimSpace(params.StreamID)
+	if streamID == "" {
+		streamID = fmt.Sprintf("st-%d", s.streamSeq.Add(1))
+	}
+	if err := validateID(streamID); err != nil {
+		return cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()))
+	}
+	sCtx, sCancel := context.WithCancel(ctx)
+	cc.streamsMu.Lock()
+	if prev, exists := cc.streams[streamID]; exists {
+		prev()
+	}
+	cc.streams[streamID] = sCancel
+	cc.streamsMu.Unlock()
+
+	resp, rErr := NewResponse(frame.ID, map[string]any{
+		"streamId": streamID,
+		"method":   method,
+	})
+	if rErr != nil {
+		sCancel()
+		return cc.send(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()))
+	}
+	if err := cc.send(resp); err != nil {
+		sCancel()
+		return err
+	}
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			sCancel()
+			cc.streamsMu.Lock()
+			delete(cc.streams, streamID)
+			cc.streamsMu.Unlock()
+		}()
+		var seq atomic.Uint64
+		var eofSent atomic.Bool
+		send := func(payload any, eof bool) error {
+			if eof {
+				eofSent.Store(true)
+			}
+			chunk, err := NewStreamChunk(streamID, seq.Add(1), payload, eof)
+			if err != nil {
+				return err
+			}
+			return cc.send(chunk)
+		}
+		err := handler(sCtx, params.Params, send)
+		if !eofSent.Load() && sCtx.Err() == nil {
+			var payload any
+			if err != nil {
+				payload = map[string]string{"error": err.Error()}
+			}
+			if chunk, cErr := NewStreamChunk(streamID, seq.Add(1), payload, true); cErr == nil {
+				_ = cc.send(chunk)
+			}
+		}
+	}()
+	return nil
+}
+
+func (s *Server) handleStreamClose(cc *clientConn, frame Frame) error {
+	var params struct {
+		StreamID string `json:"streamId"`
+	}
+	if len(frame.Params) == 0 || json.Unmarshal(frame.Params, &params) != nil || strings.TrimSpace(params.StreamID) == "" {
+		return cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "streamId is required"))
+	}
+	cc.streamsMu.Lock()
+	cancel, ok := cc.streams[params.StreamID]
+	if ok {
+		delete(cc.streams, params.StreamID)
+	}
+	cc.streamsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	resp, _ := NewResponse(frame.ID, map[string]any{"closed": ok, "streamId": params.StreamID})
+	return cc.send(resp)
+}
+
+func (s *Server) handleHello(raw json.RawMessage) (HelloResult, error) {
+	var p HelloParams
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return HelloResult{}, fmt.Errorf("invalid hello params: %w", err)
+		}
+	}
+	caps := s.Capabilities()
+	var matched []string
+	for _, req := range p.RequestedCapabilities {
+		req = strings.TrimSpace(req)
+		if req != "" && slices.Contains(caps, req) {
+			matched = append(matched, req)
+		}
+	}
+	expected := strings.TrimSpace(p.ExpectedVersion)
+	if expected == "" {
+		expected = strings.TrimSpace(p.ClientVersion)
+	}
+	upgradeReq := expected != "" && expected != s.cfg.Version
+	return HelloResult{
+		Version:             s.cfg.Version,
+		ProtocolVersion:     ProtocolVersion,
+		Capabilities:        caps,
+		MatchedCapabilities: matched,
+		PID:                 os.Getpid(),
+		StartedAt:           s.startedAt.Format(time.RFC3339),
+		UpgradeRequired:     upgradeReq,
+		HandoffReady:        true,
+	}, nil
 }
 
 func (s *Server) dispatch(ctx context.Context, frame Frame) Frame {
@@ -352,7 +591,12 @@ func (s *Server) dispatch(ctx context.Context, frame Frame) Frame {
 		res = map[string]any{
 			"version":         s.cfg.Version,
 			"protocolVersion": ProtocolVersion,
+			"capabilities":    s.Capabilities(),
+			"pid":             os.Getpid(),
+			"startedAt":       s.startedAt.Format(time.RFC3339),
 		}
+	case "hello":
+		res, err = s.handleHello(frame.Params)
 	case "status":
 		res = s.SnapshotStatus()
 	default:

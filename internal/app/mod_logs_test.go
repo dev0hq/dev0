@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/logs"
 )
 
 func TestNormalizeLogWatchKeyOSAware(t *testing.T) {
@@ -56,7 +58,11 @@ func TestWatchLogFilePreservesStructuredJSONFields(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		entries := logsAPI.QueryLogs("structured-watch.log", "err", "", 10)
+		res := logsAPI.QueryLogsV2(logs.QueryV2Options{Query: "level:>=err source:structured-watch.log request_id:req-99", Limit: 10})
+		if res.Error != "" {
+			t.Fatalf("QueryLogsV2 error: %s", res.Error)
+		}
+		entries := res.Entries
 		if len(entries) > 0 {
 			got := entries[0]
 			if got.Message != "watch structured" {

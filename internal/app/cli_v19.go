@@ -24,6 +24,7 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "down", Summary: "Stop all running services and watchers"},
 		{Name: "status", Summary: "Show compact JSON status of services, PHP pools, watchers, and sites"},
 		{Name: "top", Summary: "Show live snapshot of services, watchers, memory/CPU, and dev0d status"},
+		{Name: "attach", Summary: "Attach to or manage detachable dev0d PTY sessions: attach <session> | --list | --create | --kill <id>"},
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
 		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
 		{Name: CLIVaultCommandName, Summary: "Seal, unseal, or inspect .dev0.vault workspace secrets: vault <seal|unseal|status> [flags]"},
@@ -88,6 +89,9 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 			return map[string]any{"table": FormatTopTable(snap), "snapshot": snap}, true, nil
 		}
 		return snap, true, nil
+	case "attach":
+		res, err := a.runCLIAttach(args)
+		return res, true, err
 	case "run":
 		res, err := a.runCLISiteTask(args)
 		return res, true, err

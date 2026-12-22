@@ -34,6 +34,12 @@ func ConfigureHiddenProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP
 }
 
+// JobLimits optionally bounds memory and CPU usage for processes assigned to a JobObject.
+type JobLimits struct {
+	MemoryLimitMB int
+	CPULimitPct   int
+}
+
 // JobObject binds spawned child processes so Windows terminates them automatically
 // when the job handle is closed (or the parent exits/crashes).
 type JobObject struct {
@@ -43,12 +49,22 @@ type JobObject struct {
 
 // NewJobObject creates a Windows Job Object configured with KILL_ON_JOB_CLOSE.
 func NewJobObject() (*JobObject, error) {
+	return NewJobObjectWithLimits(JobLimits{})
+}
+
+// NewJobObjectWithLimits creates a Windows Job Object with KILL_ON_JOB_CLOSE and optional
+// memory and CPU rate caps.
+func NewJobObjectWithLimits(limits JobLimits) (*JobObject, error) {
 	h, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("CreateJobObject: %w", err)
 	}
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if limits.MemoryLimitMB > 0 {
+		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+		info.JobMemoryLimit = uintptr(limits.MemoryLimitMB) << 20
+	}
 	_, err = windows.SetInformationJobObject(
 		h,
 		windows.JobObjectExtendedLimitInformation,
@@ -58,6 +74,27 @@ func NewJobObject() (*JobObject, error) {
 	if err != nil {
 		_ = windows.CloseHandle(h)
 		return nil, fmt.Errorf("SetInformationJobObject: %w", err)
+	}
+	if limits.CPULimitPct > 0 && limits.CPULimitPct <= 100 {
+		type jobCPURateControlInfo struct {
+			ControlFlags uint32
+			CPURate      uint32
+		}
+		const (
+			jobObjectCPURateControlInformation = 15
+			cpuRateControlEnable               = 0x1
+			cpuRateControlHardCap              = 0x4
+		)
+		cpuInfo := jobCPURateControlInfo{
+			ControlFlags: cpuRateControlEnable | cpuRateControlHardCap,
+			CPURate:      uint32(limits.CPULimitPct * 100),
+		}
+		_, _ = windows.SetInformationJobObject(
+			h,
+			jobObjectCPURateControlInformation,
+			uintptr(unsafe.Pointer(&cpuInfo)),
+			uint32(unsafe.Sizeof(cpuInfo)),
+		)
 	}
 	return &JobObject{handle: h}, nil
 }
@@ -86,6 +123,9 @@ func (j *JobObject) Assign(cmd *exec.Cmd) error {
 // SendGracefulStop returns false on Windows because GUI processes have no shared console
 // for GenerateConsoleCtrlEvent; callers should run manifest StopArgs or fall back to JobObject.Close.
 func SendGracefulStop(_ *exec.Cmd) bool { return false }
+
+// SendSignal returns false on Windows for POSIX signal names; callers fall back to StopArgs or JobObject.Close.
+func SendSignal(_ *exec.Cmd, _ string) bool { return false }
 
 // Close releases the job handle, terminating any assigned child processes.
 func (j *JobObject) Close() error {

@@ -8,12 +8,14 @@ import (
 
 func FuzzDaemonIPCFrame(f *testing.F) {
 	seeds := [][]byte{
+		[]byte(`{"v":4,"type":"request","id":"1","method":"ping"}`),
+		[]byte(`{"v":4,"type":"request","id":"abc","method":"subscribe","params":{"topics":["service.*"]}}`),
+		[]byte(`{"v":4,"type":"response","id":"1","result":{"pong":true}}`),
+		[]byte(`{"v":4,"type":"response","id":"1","error":{"code":"INTERNAL_ERROR","message":"boom"}}`),
+		[]byte(`{"v":4,"type":"event","event":"service.started","seq":42,"params":{"id":"nginx"}}`),
+		[]byte(`{"v":4,"type":"stream","streamId":"st-1","seq":1,"params":{"chunk":"hi"},"eof":false}`),
+		[]byte(`{"v":4,"type":"stream","streamId":"st-1","seq":2,"eof":true}`),
 		[]byte(`{"v":3,"type":"request","id":"1","method":"ping"}`),
-		[]byte(`{"v":3,"type":"request","id":"abc","method":"subscribe","params":{"topics":["service.*"]}}`),
-		[]byte(`{"v":3,"type":"response","id":"1","result":{"pong":true}}`),
-		[]byte(`{"v":3,"type":"response","id":"1","error":{"code":"INTERNAL_ERROR","message":"boom"}}`),
-		[]byte(`{"v":3,"type":"event","event":"service.started","seq":42,"params":{"id":"nginx"}}`),
-		[]byte(`{"v":2,"type":"request","id":"1","method":"ping"}`),
 		[]byte(`{}`),
 		[]byte(`not-json`),
 		[]byte(""),

@@ -140,10 +140,10 @@
         onSelect: onOpenVault,
       },
     ];
-    if (inspection.migratedFromV1) {
+    if (inspection.needsMigration) {
       items.push({
         id: 'migrate',
-        label: 'Migrate v2 → v3',
+        label: 'Migrate v3 → v4',
         icon: 'refresh',
         disabled: Boolean(busyAction),
         onSelect: () => onConfirm('migrate'),
@@ -196,8 +196,8 @@
       {#if isActive}
         <span class="badge ok">Active</span>
       {/if}
-      {#if inspection.migratedFromV1}
-        <span class="badge warn">v2 manifest</span>
+      {#if inspection.needsMigration}
+        <span class="badge warn">v3 manifest</span>
       {:else if inspection.manifest?.schemaVersion}
         <span class="badge mono">v{inspection.manifest.schemaVersion}</span>
       {/if}

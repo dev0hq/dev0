@@ -34,25 +34,34 @@ type logWatchEntry struct {
 	cancel context.CancelFunc
 }
 
-// LogsModule exposes the unified ring buffer and confined file tailer.
+// LogsModule exposes the unified ring buffer, 25 MiB rotating session index, and confined file tailer.
 type LogsModule struct {
 	mu      sync.RWMutex
 	active  bool
 	deps    Deps
 	buf     *logs.RingBuffer
+	idx     *logs.SessionIndex
+	unsub   func()
 	api     *LogsAPI
 	watches map[string]*logWatchEntry
 }
 
-// LogQueryResult returns matched entries alongside any regex compilation error.
+// LogQueryResult returns matched entries alongside any regex or predicate parse error.
 type LogQueryResult struct {
 	Entries []logs.Entry `json:"entries"`
 	Error   string       `json:"error,omitempty"`
 }
 
-// NewLogsModule constructs the Logs module sharing the shell ring buffer.
+// NewLogsModule constructs the Logs module sharing the shell ring buffer and a 25 MiB session index.
 func NewLogsModule(buf *logs.RingBuffer) *LogsModule {
-	m := &LogsModule{buf: buf, watches: make(map[string]*logWatchEntry)}
+	idx := logs.NewSessionIndex(logs.DefaultSessionIndexMaxBytes)
+	m := &LogsModule{buf: buf, idx: idx, watches: make(map[string]*logWatchEntry)}
+	if buf != nil {
+		for _, e := range buf.Query("all", "all", "", 2000) {
+			idx.Add(e)
+		}
+		m.unsub = buf.Subscribe(idx.Add)
+	}
 	m.api = &LogsAPI{m: m}
 	return m
 }
@@ -99,11 +108,16 @@ func (m *LogsModule) Init(deps Deps) error {
 func (m *LogsModule) Close() error {
 	m.mu.Lock()
 	m.active = false
+	unsub := m.unsub
+	m.unsub = nil
 	for p, entry := range m.watches {
 		entry.cancel()
 		delete(m.watches, p)
 	}
 	m.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
 	return nil
 }
 
@@ -111,19 +125,52 @@ func (m *LogsModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "logs",
-			Summary: "Query recent log entries: logs [source] [limit]",
+			Summary: "Query session log index: logs [source] [limit] [--query \"since:15m level:>=warn source:nginx\"]",
 			Run: func(args []string) (any, error) {
-				source := "all"
-				limit := 100
-				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-					source = args[0]
-				}
-				if len(args) > 1 {
-					if n, err := strconv.Atoi(args[1]); err == nil && n > 0 {
-						limit = n
+				opts := logs.QueryV2Options{Limit: 100}
+				positional := make([]string, 0, len(args))
+				for i := 0; i < len(args); i++ {
+					arg := strings.TrimSpace(args[i])
+					switch {
+					case (arg == "--query" || arg == "-q") && i+1 < len(args):
+						i++
+						opts.Query = args[i]
+					case arg == "--since" && i+1 < len(args):
+						i++
+						opts.Since = args[i]
+					case arg == "--level" && i+1 < len(args):
+						i++
+						opts.Level = args[i]
+					case arg == "--min-level" && i+1 < len(args):
+						i++
+						opts.MinLevel = args[i]
+					case arg == "--source" && i+1 < len(args):
+						i++
+						opts.Source = args[i]
+					case arg == "--limit" && i+1 < len(args):
+						i++
+						if n, err := strconv.Atoi(args[i]); err == nil && n > 0 {
+							opts.Limit = n
+						}
+					default:
+						if arg != "" {
+							positional = append(positional, arg)
+						}
 					}
 				}
-				return m.api.QueryLogs(source, "all", "", limit), nil
+				if len(positional) > 0 && opts.Source == "" {
+					opts.Source = positional[0]
+				}
+				if len(positional) > 1 {
+					if n, err := strconv.Atoi(positional[1]); err == nil && n > 0 {
+						opts.Limit = n
+					}
+				}
+				res := m.api.QueryLogsV2(opts)
+				if res.Error != "" {
+					return nil, fmt.Errorf("%s", res.Error)
+				}
+				return res.Entries, nil
 			},
 		},
 	}
@@ -145,12 +192,27 @@ type LogsAPI struct {
 	m *LogsModule
 }
 
-func (api *LogsAPI) QueryLogs(source, level, search string, limit int) []logs.Entry {
-	buf, _, err := api.m.state()
-	if err != nil || buf == nil {
-		return []logs.Entry{}
+// QueryLogsV2 queries the 25 MiB rotating session log index with time-range (`since:15m`)
+// and structured predicate filters (`level:>=warn source:nginx status:500`).
+func (api *LogsAPI) QueryLogsV2(opts logs.QueryV2Options) LogQueryResult {
+	_, _, err := api.m.state()
+	if err != nil {
+		return LogQueryResult{Entries: []logs.Entry{}}
 	}
-	return buf.Query(source, level, search, limit)
+	api.m.mu.RLock()
+	idx := api.m.idx
+	api.m.mu.RUnlock()
+	if idx == nil {
+		return LogQueryResult{Entries: []logs.Entry{}}
+	}
+	entries, qerr := idx.QueryV2(opts)
+	if qerr != nil {
+		return LogQueryResult{Entries: []logs.Entry{}, Error: qerr.Error()}
+	}
+	if entries == nil {
+		entries = []logs.Entry{}
+	}
+	return LogQueryResult{Entries: entries}
 }
 
 // QueryLogsChecked supports minimum-level filtering and surfaces invalid regex errors.
@@ -173,6 +235,12 @@ func (api *LogsAPI) ClearLogs() {
 	buf, _, err := api.m.state()
 	if err == nil && buf != nil {
 		buf.Clear()
+	}
+	api.m.mu.RLock()
+	idx := api.m.idx
+	api.m.mu.RUnlock()
+	if idx != nil {
+		idx.Clear()
 	}
 }
 

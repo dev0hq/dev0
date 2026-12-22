@@ -2,108 +2,88 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
-
-	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-const errConfigV1Unsupported = "config schemaVersion 1 is no longer supported in v3.0.0; upgrade through v2.5.x first"
+type configNetworkV3 struct {
+	WWWRoots    []string `json:"wwwRoots"`
+	TLD         string   `json:"tld"`
+	BindAddress string   `json:"bindAddress"`
+	WebServer   string   `json:"webServer,omitempty"`
+	DNSEnabled  bool     `json:"dnsEnabled"`
+	DNSPort     int      `json:"dnsPort,omitempty"`
+}
+
+type configMCPV3 struct {
+	Enabled bool   `json:"enabled"`
+	Mode    string `json:"mode,omitempty"`
+	Port    int    `json:"port,omitempty"`
+}
 
 type configFileV3 struct {
 	SchemaVersion  int                 `json:"schemaVersion"`
-	UI             configUIV2          `json:"ui"`
-	Network        configNetworkV2     `json:"network"`
-	Runtimes       configRuntimesV2    `json:"runtimes"`
-	BackupsAndLogs configBackupsLogsV2 `json:"backupsAndLogs"`
-	Desktop        configDesktopV2     `json:"desktop"`
-	Safety         configSafetyV2      `json:"safety"`
-	MCP            configMCPV2         `json:"mcp"`
-	Modules        configModulesV2     `json:"modules"`
-	Overrides      configOverridesV2   `json:"overrides"`
+	UI             configUIV4          `json:"ui"`
+	Network        configNetworkV3     `json:"network"`
+	Runtimes       configRuntimesV4    `json:"runtimes"`
+	BackupsAndLogs configBackupsLogsV4 `json:"backupsAndLogs"`
+	Desktop        configDesktopV4     `json:"desktop"`
+	Safety         configSafetyV4      `json:"safety"`
+	MCP            configMCPV3         `json:"mcp"`
+	Modules        configModulesV4     `json:"modules"`
+	Overrides      configOverridesV4   `json:"overrides"`
 	Daemon         DaemonConfig        `json:"daemon"`
 	Remotes        RemotesConfig       `json:"remotes"`
 	Proxy          ProxyConfig         `json:"proxy"`
 }
 
-func toConfigFileV3(cfg Config) configFileV3 {
-	c := cfg.Clone()
-	ver := c.SchemaVersion
-	if ver <= 0 {
-		ver = CurrentSchemaVersion
-	}
-	if c.Keybindings == nil {
-		c.Keybindings = map[string]string{}
-	}
+func v3SeedDefaults(p Paths) configFileV3 {
+	def := Defaults(p)
+	// Preserve v3 baseline defaults (nginx proxy, daemon opt-in) when migrating partial v3 files
+	// so existing users never get silently flipped to native proxy.
+	def.SchemaVersion = 3
+	def.WebServer = "nginx"
+	def.Proxy.Engine = "nginx"
+	def.Daemon.Enabled = false
+	def.Daemon.AutoStart = false
+	v4 := toConfigFileV4(def)
 	return configFileV3{
-		SchemaVersion: ver,
-		UI: configUIV2{
-			Theme:               c.Theme,
-			AccentOverride:      c.AccentOverride,
-			Density:             c.Density,
-			FontSize:            c.FontSize,
-			TranslucentBackdrop: c.TranslucentBackdrop,
+		SchemaVersion: 3,
+		UI:            v4.UI,
+		Network: configNetworkV3{
+			WWWRoots:    v4.Network.WWWRoots,
+			TLD:         v4.Network.TLD,
+			BindAddress: v4.Network.BindAddress,
+			WebServer:   "nginx",
+			DNSEnabled:  v4.Network.DNSEnabled,
+			DNSPort:     v4.Network.DNSPort,
 		},
-		Network: configNetworkV2{
-			WWWRoots:    c.WWWRoots,
-			TLD:         c.TLD,
-			BindAddress: c.BindAddress,
-			WebServer:   c.WebServer,
-			DNSEnabled:  c.DNSEnabled,
-			DNSPort:     c.DNSPort,
+		Runtimes:       v4.Runtimes,
+		BackupsAndLogs: v4.BackupsAndLogs,
+		Desktop:        v4.Desktop,
+		Safety:         v4.Safety,
+		MCP: configMCPV3{
+			Enabled: false,
+			Mode:    "read-only",
+			Port:    0,
 		},
-		Runtimes: configRuntimesV2{
-			RuntimeDir:    c.RuntimeDir,
-			ActivePHP:     c.ActivePHP,
-			DefaultEditor: c.DefaultEditor,
-			CustomEditors: c.CustomEditors,
-			Profiles:      c.Profiles,
-		},
-		BackupsAndLogs: configBackupsLogsV2{
-			BackupDir:       c.BackupDir,
-			BackupRetention: c.BackupRetention,
-			BackupSchedule:  c.BackupSchedule,
-			LogRotateMaxMB:  c.LogRotateMaxMB,
-			LogRotateKeep:   c.LogRotateKeep,
-		},
-		Desktop: configDesktopV2{
-			LaunchAtStartup:      c.LaunchAtStartup,
-			StartMinimized:       c.StartMinimized,
-			AutoStartServices:    c.AutoStartServices,
-			AutoStartTray:        c.AutoStartTray,
-			MinimizeToTray:       c.MinimizeToTray,
-			NotificationsEnabled: c.NotificationsEnabled,
-			AutoCheckUpdates:     c.AutoCheckUpdates,
-			GlobalHotkey:         c.GlobalHotkey,
-		},
-		Safety: configSafetyV2{
-			SafeModeDefault: c.SafeModeDefault,
-		},
-		MCP: configMCPV2{
-			Enabled: c.MCPEnabled,
-		},
-		Modules: configModulesV2{
-			EnabledModules:  c.EnabledModules,
-			DisabledModules: c.DisabledModules,
-		},
-		Overrides: configOverridesV2{
-			Keybindings:      c.Keybindings,
-			Hooks:            c.Hooks,
-			ServicePorts:     c.ServicePorts,
-			ServiceBinaries:  c.ServiceBinaries,
-			SiteNodeVersions: c.SiteNodeVersions,
-		},
-		Daemon:  c.Daemon,
-		Remotes: c.Remotes,
-		Proxy:   c.Proxy,
+		Modules:   v4.Modules,
+		Overrides: v4.Overrides,
+		Daemon:    v4.Daemon,
+		Remotes:   v4.Remotes,
+		Proxy:     v4.Proxy,
 	}
 }
 
 func fromConfigFileV3(v3 configFileV3) Config {
+	mcpCfg := MCPConfig{
+		Enabled: v3.MCP.Enabled,
+		Mode:    v3.MCP.Mode,
+		Port:    v3.MCP.Port,
+	}
+	if strings.TrimSpace(mcpCfg.Mode) == "" {
+		mcpCfg.Mode = "read-only"
+	}
 	return Config{
 		SchemaVersion:        v3.SchemaVersion,
 		Theme:                v3.UI.Theme,
@@ -136,7 +116,8 @@ func fromConfigFileV3(v3 configFileV3) Config {
 		AutoCheckUpdates:     v3.Desktop.AutoCheckUpdates,
 		GlobalHotkey:         v3.Desktop.GlobalHotkey,
 		SafeModeDefault:      v3.Safety.SafeModeDefault,
-		MCPEnabled:           v3.MCP.Enabled,
+		MCPEnabled:           mcpCfg.Enabled,
+		MCP:                  mcpCfg,
 		EnabledModules:       v3.Modules.EnabledModules,
 		DisabledModules:      v3.Modules.DisabledModules,
 		Keybindings:          v3.Overrides.Keybindings,
@@ -150,57 +131,38 @@ func fromConfigFileV3(v3 configFileV3) Config {
 	}
 }
 
-func marshalConfigV3(cfg Config) ([]byte, error) {
-	v3 := toConfigFileV3(cfg)
-	data, err := json.MarshalIndent(v3, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal config: %w", err)
-	}
-	return append(data, '\n'), nil
-}
-
 func decodeConfigV3(data []byte, p Paths) (Config, error) {
-	v3 := toConfigFileV3(Defaults(p))
+	v3 := v3SeedDefaults(p)
 	if err := json.Unmarshal(data, &v3); err != nil {
 		return Config{}, fmt.Errorf("parse config v3: %w", err)
 	}
 	var rawSections struct {
+		Network   map[string]json.RawMessage `json:"network"`
+		Proxy     map[string]json.RawMessage `json:"proxy"`
 		Overrides map[string]json.RawMessage `json:"overrides"`
 	}
-	if err := json.Unmarshal(data, &rawSections); err == nil && rawSections.Overrides != nil {
-		if kbRaw, hasKB := rawSections.Overrides["keybindings"]; hasKB {
-			var kb map[string]string
-			if err := json.Unmarshal(kbRaw, &kb); err != nil {
-				return Config{}, fmt.Errorf("parse config v3 keybindings: %w", err)
+	if err := json.Unmarshal(data, &rawSections); err == nil {
+		if rawSections.Overrides != nil {
+			if kbRaw, hasKB := rawSections.Overrides["keybindings"]; hasKB {
+				var kb map[string]string
+				if err := json.Unmarshal(kbRaw, &kb); err != nil {
+					return Config{}, fmt.Errorf("parse config v3 keybindings: %w", err)
+				}
+				if kb == nil {
+					kb = map[string]string{}
+				}
+				v3.Overrides.Keybindings = kb
 			}
-			if kb == nil {
-				kb = map[string]string{}
+		}
+		// If the v3 file explicitly set network.webServer without setting proxy.engine,
+		// promote network.webServer into proxy.engine so user choice is preserved losslessly.
+		_, hasProxyEngine := rawSections.Proxy["engine"]
+		_, hasNetWebServer := rawSections.Network["webServer"]
+		if !hasProxyEngine && hasNetWebServer {
+			if ws := strings.ToLower(strings.TrimSpace(v3.Network.WebServer)); ws != "" {
+				v3.Proxy.Engine = ws
 			}
-			v3.Overrides.Keybindings = kb
 		}
 	}
 	return fromConfigFileV3(v3), nil
-}
-
-func backupV2Config(configFile string, data []byte) error {
-	dir := filepath.Dir(configFile)
-	base := filepath.Join(dir, "config.v2")
-	raw := fsutil.UniqueBackupPath(base)
-	suffix := strings.TrimPrefix(raw, base+".bak-")
-	cand := filepath.Join(dir, fmt.Sprintf("config.v2.%s.bak.json", suffix))
-	if _, err := os.Stat(cand); !errors.Is(err, os.ErrNotExist) {
-		found := false
-		for i := 1; i < 1000; i++ {
-			alt := filepath.Join(dir, fmt.Sprintf("config.v2.%s-%d.bak.json", suffix, i))
-			if _, statErr := os.Stat(alt); errors.Is(statErr, os.ErrNotExist) {
-				cand = alt
-				found = true
-				break
-			}
-		}
-		if !found {
-			cand = filepath.Join(dir, fmt.Sprintf("config.v2.%s-%d.bak.json", suffix, time.Now().UnixNano()))
-		}
-	}
-	return fsutil.WriteAtomicTemp(dir, "config-v2-bak-*.tmp", cand, data, 0o600)
 }

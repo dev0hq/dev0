@@ -253,18 +253,19 @@ func (b *DaemonServiceBackend) StopAll() []services.ServiceStatus {
 
 // DaemonBridgeStatus describes the configured and live status of the per-user dev0d daemon.
 type DaemonBridgeStatus struct {
-	Enabled         bool    `json:"enabled"`
-	AutoStart       bool    `json:"autoStart"`
-	Reachable       bool    `json:"reachable"`
-	Endpoint        string  `json:"endpoint"`
-	Version         string  `json:"version,omitempty"`
-	ProtocolVersion int     `json:"protocolVersion,omitempty"`
-	PID             int     `json:"pid,omitempty"`
-	UptimeSeconds   int64   `json:"uptimeSeconds,omitempty"`
-	Clients         int     `json:"clients,omitempty"`
-	Subscribers     int     `json:"subscribers,omitempty"`
-	MemoryAllocMB   float64 `json:"memoryAllocMb,omitempty"`
-	Error           string  `json:"error,omitempty"`
+	Enabled         bool     `json:"enabled"`
+	AutoStart       bool     `json:"autoStart"`
+	Reachable       bool     `json:"reachable"`
+	Endpoint        string   `json:"endpoint"`
+	Version         string   `json:"version,omitempty"`
+	ProtocolVersion int      `json:"protocolVersion,omitempty"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+	PID             int      `json:"pid,omitempty"`
+	UptimeSeconds   int64    `json:"uptimeSeconds,omitempty"`
+	Clients         int      `json:"clients,omitempty"`
+	Subscribers     int      `json:"subscribers,omitempty"`
+	MemoryAllocMB   float64  `json:"memoryAllocMb,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 // ProbeDaemonStatus queries dev0d on endpoint (or the default per-user endpoint when empty).
@@ -296,6 +297,7 @@ func ProbeDaemonStatus(cfg config.DaemonConfig, endpoint string) DaemonBridgeSta
 	out.Reachable = true
 	out.Version = st.Version
 	out.ProtocolVersion = st.ProtocolVersion
+	out.Capabilities = st.Capabilities
 	out.PID = st.PID
 	out.UptimeSeconds = st.UptimeSeconds
 	out.Clients = st.Clients
@@ -380,6 +382,45 @@ func StopDaemonProcess(ctx context.Context, endpoint string) error {
 	cCtx, cancel := context.WithTimeout(ctx, daemonMutateTimeout)
 	defer cancel()
 	return daemon.NewClient(ep, daemon.DefaultDialTimeout).Shutdown(cCtx)
+}
+
+// CheckDaemonUpgradeHandoff performs an IPC v4 hello handshake against endpoint and reports
+// whether a running dev0d instance has a mismatched version requiring graceful handoff.
+func CheckDaemonUpgradeHandoff(ctx context.Context, endpoint, expectedVersion string) (daemon.HelloResult, error) {
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" {
+		var err error
+		ep, err = daemon.DefaultEndpoint()
+		if err != nil {
+			return daemon.HelloResult{}, err
+		}
+	}
+	hCtx, cancel := context.WithTimeout(ctx, daemonListTimeout)
+	defer cancel()
+	return daemon.NewClient(ep, daemon.DefaultDialTimeout).CheckUpgradeHandoff(hCtx, expectedVersion)
+}
+
+// EnsureDaemonReadyWithHandoff ensures dev0d is running and performs a graceful restart handoff
+// when the running daemon's version mismatches expectedVersion and autoStart is enabled.
+func EnsureDaemonReadyWithHandoff(ctx context.Context, endpoint, expectedVersion string, autoStart bool, logFn func(string, string, string)) {
+	if hello, err := CheckDaemonUpgradeHandoff(ctx, endpoint, expectedVersion); err == nil {
+		if hello.UpgradeRequired && hello.HandoffReady && autoStart {
+			if logFn != nil {
+				logFn("daemon", "info", fmt.Sprintf("dev0d version skew (%s -> %s); performing graceful handoff", hello.Version, expectedVersion))
+			}
+			_ = StopDaemonProcess(ctx, endpoint)
+			time.Sleep(100 * time.Millisecond)
+			if err := StartDaemonProcess(ctx, endpoint); err != nil && logFn != nil {
+				logFn("daemon", "warn", fmt.Sprintf("dev0d handoff restart skipped (using in-process): %v", err))
+			}
+		}
+		return
+	}
+	if autoStart {
+		if err := StartDaemonProcess(ctx, endpoint); err != nil && logFn != nil {
+			logFn("daemon", "warn", fmt.Sprintf("dev0d auto-start skipped (using in-process): %v", err))
+		}
+	}
 }
 
 // DaemonFanOut subscribes to dev0d's logs:live and services:state event streams and forwards

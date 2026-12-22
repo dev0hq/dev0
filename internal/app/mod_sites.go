@@ -514,8 +514,8 @@ func (api *SitesAPI) CreateSiteScaffold(name, templateKind string) (vhosts.Site,
 	if tld == "" {
 		tld = "test"
 	}
-	manifest := config.WorkspaceManifestV3{
-		SchemaVersion: config.WorkspaceSchemaVersionV3,
+	manifest := config.WorkspaceManifestV4{
+		SchemaVersion: config.WorkspaceSchemaVersionV4,
 		Name:          clean,
 		Domain:        strings.ToLower(clean) + "." + tld,
 		Runtime:       kind,

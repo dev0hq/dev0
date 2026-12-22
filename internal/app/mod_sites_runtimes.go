@@ -105,7 +105,7 @@ func (api *SitesAPI) SetSitePHPVersion(sitePath, phpVersion string) error {
 			tld = "test"
 		}
 		name := filepath.Base(cleanDir)
-		rawMap["schemaVersion"] = config.WorkspaceSchemaVersionV3
+		rawMap["schemaVersion"] = config.WorkspaceSchemaVersionV4
 		rawMap["name"] = name
 		rawMap["runtime"] = "php"
 		rawMap["services"] = []string{"nginx", "php"}
@@ -115,7 +115,7 @@ func (api *SitesAPI) SetSitePHPVersion(sitePath, phpVersion string) error {
 	}
 
 	if _, hasSchema := rawMap["schemaVersion"]; !hasSchema {
-		rawMap["schemaVersion"] = config.WorkspaceSchemaVersionV3
+		rawMap["schemaVersion"] = config.WorkspaceSchemaVersionV4
 	}
 
 	runtimes, _ := rawMap["runtimes"].(map[string]any)

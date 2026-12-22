@@ -1,14 +1,14 @@
 import * as wailsLogs from '../../../bindings/github.com/dev0hq/dev0/internal/app/logsapi';
 import { invoke } from '../../lib/invoke';
-import type { ErrorGroup, LogEntry, LogFilterPreset, LogQueryResult } from '../../lib/types';
+import type { ErrorGroup, LogEntry, LogFilterPreset, LogQueryResult, LogQueryV2Options } from '../../lib/types';
 
 export const logsApi = {
-  queryLogs: (source: string, level: string, search: string, limit: number) =>
-    invoke<LogEntry[]>(
+  queryLogsV2: (opts: LogQueryV2Options) =>
+    invoke<LogQueryResult>(
       'LogsAPI',
-      'QueryLogs',
-      () => wailsLogs.QueryLogs(source, level, search, limit),
-      () => import('../../lib/fallbackBoot').then((m) => m.FALLBACK_BOOT.logs),
+      'QueryLogsV2',
+      () => wailsLogs.QueryLogsV2(opts as unknown as Parameters<typeof wailsLogs.QueryLogsV2>[0]),
+      () => import('../../lib/fallbackBoot').then((m) => ({ entries: m.FALLBACK_BOOT.logs })),
     ),
   clearLogs: () =>
     invoke<void>(

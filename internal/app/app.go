@@ -84,6 +84,14 @@ type App struct {
 	stopCancel          context.CancelFunc
 	stopOnce            sync.Once
 	quitting            atomic.Bool
+	stopStackOnQuit     atomic.Bool
+	inProcess           bool
+}
+
+// AppOptions controls process runtime behavior at startup.
+type AppOptions struct {
+	// InProcess bypasses dev0d completely and supervises all services in-process as an emergency fallback.
+	InProcess bool
 }
 
 // SetIconBytes stores embedded application icon bytes used for the Wails v3 native system tray.
@@ -271,10 +279,15 @@ func (a *App) buildDeps() Deps {
 			return store.DBConnection{}, moduleDisabledError("database")
 		},
 		SwitchActivePHP: a.runtimeAPI.switchActivePHP,
+		InProcess:       a.inProcess,
 	}
 }
 
 func newAppWithDeps(paths config.Paths, cfg config.Config, metaDB *store.DB, secrets store.SecretStore, modules []Module) (*App, error) {
+	return newAppWithDepsOptions(paths, cfg, metaDB, secrets, modules, AppOptions{})
+}
+
+func newAppWithDepsOptions(paths config.Paths, cfg config.Config, metaDB *store.DB, secrets store.SecretStore, modules []Module, opts AppOptions) (*App, error) {
 	logBuf := logs.NewRingBuffer(2000)
 	stopCtx, stopCancel := context.WithCancel(context.Background())
 	a := &App{
@@ -286,6 +299,7 @@ func newAppWithDeps(paths config.Paths, cfg config.Config, metaDB *store.DB, sec
 		stopCtx:     stopCtx,
 		stopCancel:  stopCancel,
 		trayDirtyCh: make(chan struct{}, 1),
+		inProcess:   opts.InProcess,
 	}
 	a.host = NewModuleHost(Deps{})
 	a.shellAPI = &ShellAPI{a: a}
@@ -324,6 +338,11 @@ func newAppWithDeps(paths config.Paths, cfg config.Config, metaDB *store.DB, sec
 
 // New constructs the App shell and initializes only enabled Go modules.
 func New() (*App, error) {
+	return NewWithOptions(AppOptions{})
+}
+
+// NewWithOptions constructs the App shell with explicit runtime options such as --in-process fallback.
+func NewWithOptions(opts AppOptions) (*App, error) {
 	paths, err := config.ResolvePaths("")
 	if err != nil {
 		return nil, err
@@ -337,13 +356,30 @@ func New() (*App, error) {
 		return nil, err
 	}
 	secrets := store.NewKeyringStore("dev0")
-	a, err := newAppWithDeps(paths, cfg, metaDB, secrets, nil)
+	a, err := newAppWithDepsOptions(paths, cfg, metaDB, secrets, nil, opts)
 	if err != nil {
 		_ = metaDB.Close()
 		return nil, err
 	}
-	a.logBuf.Append("app", "ok", fmt.Sprintf("initialized dev0 %s (%s/%s)", AppVersion, runtime.GOOS, runtime.GOARCH))
+	modeNote := ""
+	if opts.InProcess {
+		modeNote = " [in-process fallback]"
+	}
+	a.logBuf.Append("app", "ok", fmt.Sprintf("initialized dev0 %s (%s/%s)%s", AppVersion, runtime.GOOS, runtime.GOARCH, modeNote))
 	return a, nil
+}
+
+// IsInProcessMode reports whether dev0 was launched with --in-process to bypass dev0d.
+func (a *App) IsInProcessMode() bool {
+	return a != nil && a.inProcess
+}
+
+// IsDaemonModeActive reports whether dev0d runtime ownership is active (enabled and not bypassed by --in-process).
+func (a *App) IsDaemonModeActive() bool {
+	if a == nil || a.inProcess {
+		return false
+	}
+	return a.getConfig().Daemon.Enabled
 }
 
 // Services returns the slim shell RPC API, core runtime tools, and every registered module Wails v3 service.
@@ -373,7 +409,8 @@ func (a *App) RunCLI(name string, args []string) (any, bool, error) {
 
 // IsMCPEnabled reports whether the opt-in local MCP bridge is enabled in config.json.
 func (a *App) IsMCPEnabled() bool {
-	return a.getConfig().MCPEnabled
+	cfg := a.getConfig()
+	return cfg.MCP.Enabled || cfg.MCPEnabled
 }
 
 // PrepareTray creates the native system tray before wailsApp.Run() so Wails v3 sees custom
@@ -496,6 +533,11 @@ func (a *App) Shutdown() {
 	}
 	if w != nil && w.Updater != nil {
 		w.Updater.StopPeriodicCheck()
+	}
+	if a.stopStackOnQuit.Load() && a.IsDaemonModeActive() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = StopDaemonProcess(stopCtx, "")
+		cancel()
 	}
 	if a.host != nil {
 		a.host.CloseAll()

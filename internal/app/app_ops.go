@@ -83,12 +83,27 @@ func (a *App) ConfirmQuitWithCriticalOps() bool {
 	return confirmed
 }
 
-// QuitApp signals shutdown and exits the Wails v3 application.
-func (a *App) QuitApp() {
+// QuitGUIOnly exits the GUI while leaving the dev0d background stack running.
+func (a *App) QuitGUIOnly() {
+	a.stopStackOnQuit.Store(false)
 	a.quitting.Store(true)
 	if w, _ := a.getWails(); w != nil {
 		w.Quit()
 	}
+}
+
+// QuitAndStopStack stops managed local services and shuts down dev0d before exiting the GUI.
+func (a *App) QuitAndStopStack() {
+	a.stopStackOnQuit.Store(true)
+	a.quitting.Store(true)
+	if w, _ := a.getWails(); w != nil {
+		w.Quit()
+	}
+}
+
+// QuitApp signals full shutdown (stopping the local stack and dev0d) and exits the Wails v3 application.
+func (a *App) QuitApp() {
+	a.QuitAndStopStack()
 }
 
 // ReadKnownHosts returns trusted SSH fingerprints for inspection in Settings.
@@ -227,10 +242,15 @@ func (a *App) GetConfig() config.Config { return a.getConfig() }
 
 // SaveConfig validates, persists, reconciles enabled modules, and notifies active modules.
 func (a *App) SaveConfig(next config.Config) (config.Config, error) {
+	prev := a.getConfig()
+	if next.MCPEnabled != prev.MCPEnabled && next.MCP.Enabled == prev.MCP.Enabled {
+		next.MCP.Enabled = next.MCPEnabled
+	} else if next.MCP.Enabled != prev.MCP.Enabled && next.MCPEnabled == prev.MCPEnabled {
+		next.MCPEnabled = next.MCP.Enabled
+	}
 	if err := config.Validate(next); err != nil {
 		return config.Config{}, err
 	}
-	prev := a.getConfig()
 	normalized := config.Normalize(next, a.paths)
 	if err := validateSafeDir("backup directory", normalized.BackupDir); err != nil {
 		return config.Config{}, err

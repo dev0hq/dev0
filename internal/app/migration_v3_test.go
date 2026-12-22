@@ -2,9 +2,7 @@ package app
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -12,108 +10,7 @@ import (
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-func TestMigrationV2ToV3ConfigBackupAndDefaults(t *testing.T) {
-	baseDir := filepath.Join(t.TempDir(), "dev0")
-	paths, err := config.ResolvePaths(baseDir)
-	if err != nil {
-		t.Fatalf("ResolvePaths: %v", err)
-	}
-	if err := paths.EnsureDirs(); err != nil {
-		t.Fatalf("EnsureDirs: %v", err)
-	}
-
-	v2Raw := []byte(`{
-  "schemaVersion": 2,
-  "ui": {
-    "theme": "dark",
-    "density": "compact",
-    "fontSize": 15,
-    "translucentBackdrop": false
-  },
-  "network": {
-    "wwwRoots": ["D:\\www"],
-    "tld": "test",
-    "bindAddress": "127.0.0.1",
-    "webServer": "caddy",
-    "dnsEnabled": false,
-    "dnsPort": 5353
-  },
-  "runtimes": {
-    "runtimeDir": ` + quoteJSON(t, paths.RuntimesDir) + `,
-    "activePhp": "8.4"
-  },
-  "backupsAndLogs": {
-    "backupDir": ` + quoteJSON(t, paths.BackupsDir) + `,
-    "backupRetention": 12
-  },
-  "desktop": {
-    "minimizeToTray": false,
-    "notificationsEnabled": false
-  },
-  "safety": {
-    "safeModeDefault": false
-  },
-  "mcp": {
-    "enabled": true
-  },
-  "modules": {
-    "enabledModules": ["services", "sites", "settings"],
-    "disabledModules": ["redis"]
-  },
-  "overrides": {
-    "keybindings": {"palette": "Ctrl+K"}
-  }
-}`)
-	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v2-seed-*.tmp", paths.ConfigFile, v2Raw, 0o600); err != nil {
-		t.Fatalf("seed v2 config: %v", err)
-	}
-
-	cfg, err := config.Load(paths)
-	if err != nil {
-		t.Fatalf("config.Load v2->v3: %v", err)
-	}
-	if cfg.SchemaVersion != 3 {
-		t.Fatalf("expected schemaVersion 3, got %d", cfg.SchemaVersion)
-	}
-	if cfg.Daemon.Enabled {
-		t.Fatal("expected daemon.enabled to default to false after migration")
-	}
-	if cfg.Proxy.Engine != "caddy" {
-		t.Fatalf("expected proxy.engine to inherit v2 webServer caddy, got %q", cfg.Proxy.Engine)
-	}
-	if cfg.SafeModeDefault || cfg.MinimizeToTray || cfg.NotificationsEnabled {
-		t.Fatal("expected explicit false values preserved across v2->v3 migration")
-	}
-	if !cfg.MCPEnabled {
-		t.Fatal("expected mcp.enabled=true preserved across v2->v3 migration")
-	}
-
-	backups, err := filepath.Glob(filepath.Join(paths.BaseDir, "config.v2.*.bak.json"))
-	if err != nil {
-		t.Fatalf("glob v2 backups: %v", err)
-	}
-	if len(backups) != 1 {
-		t.Fatalf("expected 1 v2 backup, got %v", backups)
-	}
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(backups[0])
-		if err != nil {
-			t.Fatalf("stat backup: %v", err)
-		}
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("expected backup mode 0600, got %o", perm)
-		}
-	}
-	bakData, err := fsutil.ReadFileCapped(backups[0], 1<<20)
-	if err != nil {
-		t.Fatalf("read backup: %v", err)
-	}
-	if string(bakData) != string(v2Raw) {
-		t.Fatal("backup bytes do not match original v2 config")
-	}
-}
-
-func TestMigrationV3RejectsFlatV1ConfigAndWorkspace(t *testing.T) {
+func TestMigrationV4RejectsLegacyBelowV3ConfigAndWorkspace(t *testing.T) {
 	paths, err := config.ResolvePaths(t.TempDir())
 	if err != nil {
 		t.Fatalf("ResolvePaths: %v", err)
@@ -122,58 +19,55 @@ func TestMigrationV3RejectsFlatV1ConfigAndWorkspace(t *testing.T) {
 		t.Fatalf("EnsureDirs: %v", err)
 	}
 
-	wantCfgErr := "config schemaVersion 1 is no longer supported in v3.0.0; upgrade through v2.5.x first"
 	for _, raw := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
+		`{"schemaVersion":2,"ui":{"theme":"dark"}}`,
 	} {
-		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v1-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
+		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || err.Error() != wantCfgErr {
-			t.Fatalf("expected %q for %s, got %v", wantCfgErr, raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
+			t.Fatalf("expected upgrade-via-v3.4.x error for %s, got %v", raw, err)
 		}
 	}
 
-	wantWsErr := "workspace manifest v1 is no longer supported in v3.0.0; upgrade through v2.5.x first"
 	wsDir := t.TempDir()
 	wsPath := filepath.Join(wsDir, config.WorkspaceManifestFilename)
 	for _, raw := range []string{
 		`{"name":"old-app","phpVersion":"8.2"}`,
 		`{"schemaVersion":1,"name":"old-app"}`,
+		`{"schemaVersion":2,"name":"old-v2-app"}`,
 	} {
-		if err := fsutil.WriteAtomicTemp(wsDir, "ws-v1-*.tmp", wsPath, []byte(raw), 0o644); err != nil {
+		if err := fsutil.WriteAtomicTemp(wsDir, "ws-legacy-*.tmp", wsPath, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || err.Error() != wantWsErr {
-			t.Fatalf("expected %q for %s, got %v", wantWsErr, raw, err)
+		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
+			t.Fatalf("expected upgrade-via-v3.4.x workspace error for %s, got %v", raw, err)
 		}
 	}
 }
 
-func TestMigrationV3NativeWebServerValidation(t *testing.T) {
+func TestMigrationV4NativeProxyDefaultAndValidation(t *testing.T) {
 	paths, err := config.ResolvePaths(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Defaults(paths)
-	if cfg.WebServer != "nginx" || cfg.Proxy.Engine != "nginx" {
-		t.Fatalf("expected default nginx, got webServer=%q proxy.engine=%q", cfg.WebServer, cfg.Proxy.Engine)
+	if cfg.Proxy.Engine != "native" || cfg.WebServer != "native" {
+		t.Fatalf("expected fresh install default native, got proxy.engine=%q webServer=%q", cfg.Proxy.Engine, cfg.WebServer)
 	}
-	cfg.WebServer = "native"
-	cfg.Proxy.Engine = "native"
+	if !cfg.Daemon.Enabled || !cfg.Daemon.AutoStart {
+		t.Fatalf("expected fresh install default daemon enabled+autoStart, got %+v", cfg.Daemon)
+	}
+	cfg.Proxy.Engine = "caddy"
 	if err := config.Validate(cfg); err != nil {
-		t.Fatalf("expected native webServer/proxy.engine valid, got %v", err)
+		t.Fatalf("expected caddy valid, got %v", err)
 	}
 	norm := config.Normalize(cfg, paths)
-	if norm.WebServer != "native" || norm.Proxy.Engine != "native" {
-		t.Fatalf("expected native preserved by Normalize, got webServer=%q proxy.engine=%q", norm.WebServer, norm.Proxy.Engine)
+	if norm.Proxy.Engine != "caddy" || norm.WebServer != "caddy" {
+		t.Fatalf("expected caddy preserved by Normalize, got proxy.engine=%q webServer=%q", norm.Proxy.Engine, norm.WebServer)
 	}
-	cfg.WebServer = "invalid-engine"
-	if err := config.Validate(cfg); err == nil {
-		t.Fatal("expected invalid webServer to fail Validate")
-	}
-	cfg.WebServer = "native"
 	cfg.Proxy.Engine = "invalid-engine"
 	if err := config.Validate(cfg); err == nil {
 		t.Fatal("expected invalid proxy.engine to fail Validate")

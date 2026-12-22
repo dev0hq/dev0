@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -209,7 +210,7 @@ func TestServiceManifestValidationAndBuiltInOverrideRejected(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsLegacyV1Config(t *testing.T) {
+func TestLoadRejectsLegacyV1AndV2Config(t *testing.T) {
 	dir := t.TempDir()
 	paths, err := ResolvePaths(dir)
 	if err != nil {
@@ -218,12 +219,13 @@ func TestLoadRejectsLegacyV1Config(t *testing.T) {
 	for _, raw := range []string{
 		`{"theme":"dark","enabledModules":["services","sites","settings"]}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
+		`{"schemaVersion":2,"ui":{"theme":"dark"}}`,
 	} {
 		if err := os.WriteFile(paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(paths); err == nil || err.Error() != errConfigV1Unsupported {
-			t.Fatalf("expected v1 rejection error %q for %s, got %v", errConfigV1Unsupported, raw, err)
+		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
+			t.Fatalf("expected legacy rejection error for %s, got %v", raw, err)
 		}
 	}
 }
@@ -289,14 +291,19 @@ func TestBuiltInServicesAndLifecycleValidation(t *testing.T) {
 		}
 	}
 	base := ServiceManifest{
-		ID:             "api",
-		Name:           "API",
-		BinaryNames:    []string{"api.exe"},
-		DefaultPorts:   []int{8080},
-		DependsOn:      []string{"postgres"},
-		RestartPolicy:  "on-failure",
-		StopTimeoutSec: 5,
-		StopBinary:     "api-ctl.exe",
+		ID:                 "api",
+		Name:               "API",
+		BinaryNames:        []string{"api.exe"},
+		DefaultPorts:       []int{8080},
+		DependsOn:          []string{"postgres"},
+		RestartPolicy:      "on-failure",
+		StopTimeoutSec:     5,
+		StopBinary:         "api-ctl.exe",
+		Readiness:          &ServiceReadiness{Probe: "tcp:8080", IntervalMs: 200, TimeoutSec: 15, InitialDelayMs: 100},
+		GracefulStopSignal: "SIGTERM",
+		EnvFromVault:       []string{"API_SECRET", "DB_PASSWORD"},
+		MemoryLimitMB:      512,
+		CPULimitPct:        50,
 	}
 	if err := base.Validate(); err != nil {
 		t.Fatalf("expected valid lifecycle manifest, got %v", err)
@@ -312,6 +319,14 @@ func TestBuiltInServicesAndLifecycleValidation(t *testing.T) {
 		{"negative timeout", func(m *ServiceManifest) { m.StopTimeoutSec = -1 }},
 		{"slash in stopBinary", func(m *ServiceManifest) { m.StopBinary = `sub\ctl.exe` }},
 		{"dotdot in stopBinary", func(m *ServiceManifest) { m.StopBinary = `..ctl.exe` }},
+		{"bad readiness interval", func(m *ServiceManifest) { m.Readiness = &ServiceReadiness{IntervalMs: 10} }},
+		{"bad readiness timeout", func(m *ServiceManifest) { m.Readiness = &ServiceReadiness{TimeoutSec: 300} }},
+		{"bad readiness probe", func(m *ServiceManifest) { m.Readiness = &ServiceReadiness{Probe: "cmd:sh -c whoami; id"} }},
+		{"bad stop signal", func(m *ServiceManifest) { m.GracefulStopSignal = "SIGKILL" }},
+		{"blocked envFromVault", func(m *ServiceManifest) { m.EnvFromVault = []string{"PATH"} }},
+		{"bad envFromVault", func(m *ServiceManifest) { m.EnvFromVault = []string{"BAD=KEY"} }},
+		{"low memoryLimitMb", func(m *ServiceManifest) { m.MemoryLimitMB = 4 }},
+		{"high cpuLimitPct", func(m *ServiceManifest) { m.CPULimitPct = 101 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

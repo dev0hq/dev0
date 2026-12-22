@@ -200,7 +200,7 @@
         ctx.pushLog('workspaces', 'ok', `Revoked trust for ${dir}`);
       } else {
         await workspacesApi.migrateWorkspaceManifest(dir);
-        ctx.pushLog('workspaces', 'ok', `Migrated .dev0.json to v3 in ${dir}`);
+        ctx.pushLog('workspaces', 'ok', `Migrated .dev0.json to v4 in ${dir}`);
       }
       await inspect(dir);
     } catch (err) {
@@ -254,43 +254,25 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (confirmAction !== null || vaultModalOpen) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      tag === 'SELECT' ||
-      (e.target as HTMLElement | null)?.isContentEditable
-    ) {
-      return;
-    }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (confirmAction !== null || vaultModalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (railEntries.length === 0) return;
       e.preventDefault();
       const idx = railEntries.findIndex((r) => r.path.toLowerCase() === projectDir.trim().toLowerCase());
+      const step = e.key === 'ArrowDown' ? 1 : -1;
       const nextIdx =
-        e.key === 'ArrowDown'
-          ? idx < 0
-            ? 0
-            : (idx + 1) % railEntries.length
-          : idx <= 0
-            ? railEntries.length - 1
-            : idx - 1;
+        idx < 0 ? (step > 0 ? 0 : railEntries.length - 1) : (idx + step + railEntries.length) % railEntries.length;
       void inspect(railEntries[nextIdx].path);
       return;
     }
     if (!inspection?.hasManifest || busyAction) return;
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (!inspection.trust.trusted) {
-        confirmAction = 'trust';
-      } else if (isActiveWorkspace) {
-        void runLifecycle('down');
-      } else {
-        void runLifecycle(hasOtherActive ? 'switch' : 'up');
-      }
+      if (!inspection.trust.trusted) confirmAction = 'trust';
+      else void runLifecycle(isActiveWorkspace ? 'down' : hasOtherActive ? 'switch' : 'up');
     } else if (e.key === 'd' || e.key === 'D') {
       e.preventDefault();
       void runDoctor();
@@ -321,7 +303,7 @@
       {#if inspection}
         <span class="mono muted truncate">{inspection.manifest?.name || inspection.path}</span>
       {:else}
-        <span class="muted">.dev0.json v3</span>
+        <span class="muted">.dev0.json v4</span>
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -378,7 +360,7 @@
               title={errMsg ? 'Could not inspect workspace' : 'Select a workspace'}
               description={errMsg
                 ? 'Check the directory path and permissions, then retry.'
-                : 'Pick a local site from the rail or browse to a folder containing .dev0.json v3.'}
+                : 'Pick a local site from the rail or browse to a folder containing .dev0.json v4.'}
               centered={true}
             />
           {:else}

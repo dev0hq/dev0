@@ -461,17 +461,23 @@ func (a *App) populateTrayMenu(
 	})
 
 	menu.AddSeparator()
-	quitLabel := "Quit dev0"
+	if a.IsDaemonModeActive() {
+		quitGUIItem := menu.Add("Quit GUI only (keep stack running)")
+		quitGUIItem.OnClick(func(_ *application.Context) {
+			a.QuitGUIOnly()
+		})
+	}
+	quitStopLabel := "Quit & stop stack"
 	if running > 0 {
 		word := "service"
 		if running != 1 {
 			word = "services"
 		}
-		quitLabel = fmt.Sprintf("Quit dev0 (stops %d %s)", running, word)
+		quitStopLabel = fmt.Sprintf("Quit & stop stack (stops %d %s)", running, word)
 	}
-	exitItem := menu.Add(quitLabel)
+	exitItem := menu.Add(quitStopLabel)
 	exitItem.OnClick(func(_ *application.Context) {
-		a.QuitApp()
+		a.QuitAndStopStack()
 	})
 }
 

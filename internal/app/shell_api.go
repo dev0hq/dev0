@@ -37,6 +37,8 @@ func (s *ShellAPI) WindowControl(windowName, action string) error {
 }
 func (s *ShellAPI) RestoreWindow()                    { s.a.RestoreWindow() }
 func (s *ShellAPI) QuitApp()                          { s.a.QuitApp() }
+func (s *ShellAPI) QuitGUIOnly()                      { s.a.QuitGUIOnly() }
+func (s *ShellAPI) QuitAndStopStack()                 { s.a.QuitAndStopStack() }
 func (s *ShellAPI) GetAutostartStatus() (bool, error) { return s.a.GetAutostartStatus() }
 func (s *ShellAPI) SaveFileWithDialog(title, defaultFilename, filterName, pattern, content string) (string, error) {
 	return s.a.SaveFileWithDialog(title, defaultFilename, filterName, pattern, content)

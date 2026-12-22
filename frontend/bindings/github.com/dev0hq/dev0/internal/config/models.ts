@@ -46,6 +46,7 @@ export class Config {
     "notificationsEnabled": boolean;
     "autoCheckUpdates": boolean;
     "mcpEnabled"?: boolean;
+    "mcp": MCPConfig;
     "translucentBackdrop": boolean;
     "globalHotkey"?: string;
     "safeModeDefault": boolean;
@@ -110,6 +111,9 @@ export class Config {
         if (!("autoCheckUpdates" in $$source)) {
             this["autoCheckUpdates"] = false;
         }
+        if (!("mcp" in $$source)) {
+            this["mcp"] = (new MCPConfig());
+        }
         if (!("translucentBackdrop" in $$source)) {
             this["translucentBackdrop"] = false;
         }
@@ -142,16 +146,17 @@ export class Config {
         const $$createField5_0 = $$createType0;
         const $$createField19_0 = $$createType2;
         const $$createField20_0 = $$createType4;
-        const $$createField32_0 = $$createType0;
+        const $$createField29_0 = $$createType5;
         const $$createField33_0 = $$createType0;
-        const $$createField34_0 = $$createType5;
-        const $$createField35_0 = $$createType5;
+        const $$createField34_0 = $$createType0;
+        const $$createField35_0 = $$createType6;
         const $$createField36_0 = $$createType6;
-        const $$createField37_0 = $$createType5;
-        const $$createField38_0 = $$createType5;
-        const $$createField39_0 = $$createType7;
+        const $$createField37_0 = $$createType7;
+        const $$createField38_0 = $$createType6;
+        const $$createField39_0 = $$createType6;
         const $$createField40_0 = $$createType8;
         const $$createField41_0 = $$createType9;
+        const $$createField42_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
@@ -162,35 +167,38 @@ export class Config {
         if ("profiles" in $$parsedSource) {
             $$parsedSource["profiles"] = $$createField20_0($$parsedSource["profiles"]);
         }
+        if ("mcp" in $$parsedSource) {
+            $$parsedSource["mcp"] = $$createField29_0($$parsedSource["mcp"]);
+        }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField32_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField33_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField33_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField34_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField34_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField35_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField35_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField36_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField36_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField37_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField37_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField38_0($$parsedSource["serviceBinaries"]);
         }
         if ("siteNodeVersions" in $$parsedSource) {
-            $$parsedSource["siteNodeVersions"] = $$createField38_0($$parsedSource["siteNodeVersions"]);
+            $$parsedSource["siteNodeVersions"] = $$createField39_0($$parsedSource["siteNodeVersions"]);
         }
         if ("daemon" in $$parsedSource) {
-            $$parsedSource["daemon"] = $$createField39_0($$parsedSource["daemon"]);
+            $$parsedSource["daemon"] = $$createField40_0($$parsedSource["daemon"]);
         }
         if ("remotes" in $$parsedSource) {
-            $$parsedSource["remotes"] = $$createField40_0($$parsedSource["remotes"]);
+            $$parsedSource["remotes"] = $$createField41_0($$parsedSource["remotes"]);
         }
         if ("proxy" in $$parsedSource) {
-            $$parsedSource["proxy"] = $$createField41_0($$parsedSource["proxy"]);
+            $$parsedSource["proxy"] = $$createField42_0($$parsedSource["proxy"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
@@ -279,6 +287,40 @@ export class EditorConfig {
 }
 
 /**
+ * MCPConfig configures the opt-in local MCP server and HTTP hub.
+ */
+export class MCPConfig {
+    "enabled": boolean;
+
+    /**
+     * read-only | interactive-write
+     */
+    "mode"?: string;
+
+    /**
+     * 0 (ephemeral) or 1024..65535
+     */
+    "port"?: number;
+
+    /** Creates a new MCPConfig instance. */
+    constructor($$source: Partial<MCPConfig> = {}) {
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPConfig($$parsedSource as Partial<MCPConfig>);
+    }
+}
+
+/**
  * Paths holds resolved directories used by dev0 on Windows.
  */
 export class Paths {
@@ -358,10 +400,10 @@ export class ProjectManifest {
      */
     static createFrom($$source: any = {}): ProjectManifest {
         const $$createField7_0 = $$createType0;
-        const $$createField8_0 = $$createType11;
+        const $$createField8_0 = $$createType12;
         const $$createField9_0 = $$createType0;
-        const $$createField10_0 = $$createType5;
-        const $$createField11_0 = $$createType5;
+        const $$createField10_0 = $$createType6;
+        const $$createField11_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("services" in $$parsedSource) {
             $$parsedSource["services"] = $$createField7_0($$parsedSource["services"]);
@@ -387,7 +429,7 @@ export class ProjectManifest {
  */
 export class ProxyConfig {
     /**
-     * nginx | caddy | apache | native
+     * native | nginx | caddy | apache
      */
     "engine": string;
     "httpPort": number;
@@ -487,6 +529,23 @@ export class ServiceManifest {
     "stopBinary"?: string;
     "stopArgs"?: string[];
     "stopTimeoutSec"?: number;
+    "readiness"?: ServiceReadiness | null;
+
+    /**
+     * SIGTERM | SIGINT | SIGHUP | SIGQUIT
+     */
+    "gracefulStopSignal"?: string;
+    "envFromVault"?: string[];
+
+    /**
+     * 0 (unlimited) or 16..65536
+     */
+    "memoryLimitMb"?: number;
+
+    /**
+     * 0 (unlimited) or 1..100
+     */
+    "cpuLimitPct"?: number;
 
     /** Creates a new ServiceManifest instance. */
     constructor($$source: Partial<ServiceManifest> = {}) {
@@ -521,12 +580,14 @@ export class ServiceManifest {
     static createFrom($$source: any = {}): ServiceManifest {
         const $$createField3_0 = $$createType0;
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType12;
+        const $$createField5_0 = $$createType13;
         const $$createField6_0 = $$createType0;
-        const $$createField7_0 = $$createType5;
+        const $$createField7_0 = $$createType6;
         const $$createField8_0 = $$createType0;
         const $$createField15_0 = $$createType0;
         const $$createField19_0 = $$createType0;
+        const $$createField21_0 = $$createType15;
+        const $$createField23_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("binaryNames" in $$parsedSource) {
             $$parsedSource["binaryNames"] = $$createField3_0($$parsedSource["binaryNames"]);
@@ -552,7 +613,52 @@ export class ServiceManifest {
         if ("stopArgs" in $$parsedSource) {
             $$parsedSource["stopArgs"] = $$createField19_0($$parsedSource["stopArgs"]);
         }
+        if ("readiness" in $$parsedSource) {
+            $$parsedSource["readiness"] = $$createField21_0($$parsedSource["readiness"]);
+        }
+        if ("envFromVault" in $$parsedSource) {
+            $$parsedSource["envFromVault"] = $$createField23_0($$parsedSource["envFromVault"]);
+        }
         return new ServiceManifest($$parsedSource as Partial<ServiceManifest>);
+    }
+}
+
+/**
+ * ServiceReadiness declares structured readiness probe parameters in ServiceManifest v2.
+ */
+export class ServiceReadiness {
+    /**
+     * tcp:<port>, http:<url>, or cmd:<allowlisted>
+     */
+    "probe"?: string;
+
+    /**
+     * 50..30000 ms
+     */
+    "intervalMs"?: number;
+
+    /**
+     * 1..120 s
+     */
+    "timeoutSec"?: number;
+
+    /**
+     * 0..30000 ms
+     */
+    "initialDelayMs"?: number;
+
+    /** Creates a new ServiceReadiness instance. */
+    constructor($$source: Partial<ServiceReadiness> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServiceReadiness instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ServiceReadiness {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ServiceReadiness($$parsedSource as Partial<ServiceReadiness>);
     }
 }
 
@@ -581,7 +687,7 @@ export class StackProfile {
      * Creates a new StackProfile instance from a string or object.
      */
     static createFrom($$source: any = {}): StackProfile {
-        const $$createField5_0 = $$createType6;
+        const $$createField5_0 = $$createType7;
         const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("servicePorts" in $$parsedSource) {
@@ -639,32 +745,32 @@ export class WatcherSpec {
 }
 
 /**
- * WorkspaceDatabaseV2 declares a workspace database configuration.
+ * WorkspaceDatabase declares a workspace database configuration.
  */
-export class WorkspaceDatabaseV2 {
+export class WorkspaceDatabase {
     "engine"?: string;
     "name"?: string;
     "seedCommand"?: string;
 
-    /** Creates a new WorkspaceDatabaseV2 instance. */
-    constructor($$source: Partial<WorkspaceDatabaseV2> = {}) {
+    /** Creates a new WorkspaceDatabase instance. */
+    constructor($$source: Partial<WorkspaceDatabase> = {}) {
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new WorkspaceDatabaseV2 instance from a string or object.
+     * Creates a new WorkspaceDatabase instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceDatabaseV2 {
+    static createFrom($$source: any = {}): WorkspaceDatabase {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WorkspaceDatabaseV2($$parsedSource as Partial<WorkspaceDatabaseV2>);
+        return new WorkspaceDatabase($$parsedSource as Partial<WorkspaceDatabase>);
     }
 }
 
 /**
- * WorkspaceManifestV3 is the declarative .dev0.json v3 workspace schema.
+ * WorkspaceManifestV4 is the declarative .dev0.json v4 workspace schema.
  */
-export class WorkspaceManifestV3 {
+export class WorkspaceManifestV4 {
     "schemaVersion": number;
     "name"?: string;
     "domain"?: string;
@@ -672,20 +778,20 @@ export class WorkspaceManifestV3 {
     "editor"?: string;
     "proxyPort"?: number;
     "docRoot"?: string;
-    "runtimes"?: WorkspaceRuntimesV2;
+    "runtimes"?: WorkspaceRuntimes;
     "services"?: string[];
     "watchers"?: WatcherSpec[];
-    "tasks"?: WorkspaceTaskV2[];
-    "database"?: WorkspaceDatabaseV2 | null;
+    "tasks"?: WorkspaceTask[];
+    "database"?: WorkspaceDatabase | null;
     "env"?: { [_ in string]?: string };
-    "routes"?: WorkspaceRouteV2[];
+    "routes"?: WorkspaceRoute[];
     "hooks"?: { [_ in string]?: string };
     "logFiles"?: string[];
-    "remote"?: WorkspaceRemoteV3 | null;
-    "proxy"?: WorkspaceProxyV3 | null;
+    "remote"?: WorkspaceRemote | null;
+    "proxy"?: WorkspaceProxy | null;
 
-    /** Creates a new WorkspaceManifestV3 instance. */
-    constructor($$source: Partial<WorkspaceManifestV3> = {}) {
+    /** Creates a new WorkspaceManifestV4 instance. */
+    constructor($$source: Partial<WorkspaceManifestV4> = {}) {
         if (!("schemaVersion" in $$source)) {
             this["schemaVersion"] = 0;
         }
@@ -694,20 +800,20 @@ export class WorkspaceManifestV3 {
     }
 
     /**
-     * Creates a new WorkspaceManifestV3 instance from a string or object.
+     * Creates a new WorkspaceManifestV4 instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceManifestV3 {
-        const $$createField7_0 = $$createType13;
+    static createFrom($$source: any = {}): WorkspaceManifestV4 {
+        const $$createField7_0 = $$createType16;
         const $$createField8_0 = $$createType0;
-        const $$createField9_0 = $$createType11;
-        const $$createField10_0 = $$createType15;
-        const $$createField11_0 = $$createType17;
-        const $$createField12_0 = $$createType5;
-        const $$createField13_0 = $$createType19;
-        const $$createField14_0 = $$createType5;
+        const $$createField9_0 = $$createType12;
+        const $$createField10_0 = $$createType18;
+        const $$createField11_0 = $$createType20;
+        const $$createField12_0 = $$createType6;
+        const $$createField13_0 = $$createType22;
+        const $$createField14_0 = $$createType6;
         const $$createField15_0 = $$createType0;
-        const $$createField16_0 = $$createType21;
-        const $$createField17_0 = $$createType23;
+        const $$createField16_0 = $$createType24;
+        const $$createField17_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
             $$parsedSource["runtimes"] = $$createField7_0($$parsedSource["runtimes"]);
@@ -742,72 +848,73 @@ export class WorkspaceManifestV3 {
         if ("proxy" in $$parsedSource) {
             $$parsedSource["proxy"] = $$createField17_0($$parsedSource["proxy"]);
         }
-        return new WorkspaceManifestV3($$parsedSource as Partial<WorkspaceManifestV3>);
+        return new WorkspaceManifestV4($$parsedSource as Partial<WorkspaceManifestV4>);
     }
 }
 
 /**
- * WorkspaceProxyV3 declares optional reverse-proxy settings inside .dev0.json v3.
+ * WorkspaceProxy declares optional reverse-proxy settings inside .dev0.json v4.
  */
-export class WorkspaceProxyV3 {
+export class WorkspaceProxy {
     /**
-     * nginx | caddy | apache | native
+     * native | nginx | caddy | apache
      */
     "engine"?: string;
     "httpPort"?: number;
     "httpsPort"?: number;
     "trafficCapture"?: boolean;
 
-    /** Creates a new WorkspaceProxyV3 instance. */
-    constructor($$source: Partial<WorkspaceProxyV3> = {}) {
+    /** Creates a new WorkspaceProxy instance. */
+    constructor($$source: Partial<WorkspaceProxy> = {}) {
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new WorkspaceProxyV3 instance from a string or object.
+     * Creates a new WorkspaceProxy instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceProxyV3 {
+    static createFrom($$source: any = {}): WorkspaceProxy {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WorkspaceProxyV3($$parsedSource as Partial<WorkspaceProxyV3>);
+        return new WorkspaceProxy($$parsedSource as Partial<WorkspaceProxy>);
     }
 }
 
 /**
- * WorkspaceRemoteV3 declares an optional remote devbox binding inside .dev0.json v3.
+ * WorkspaceRemote declares an optional remote devbox binding inside .dev0.json v4.
  */
-export class WorkspaceRemoteV3 {
+export class WorkspaceRemote {
     "devbox"?: string;
+    "sshHostId"?: string;
     "host"?: string;
     "workDir"?: string;
     "autoUse"?: boolean;
 
-    /** Creates a new WorkspaceRemoteV3 instance. */
-    constructor($$source: Partial<WorkspaceRemoteV3> = {}) {
+    /** Creates a new WorkspaceRemote instance. */
+    constructor($$source: Partial<WorkspaceRemote> = {}) {
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new WorkspaceRemoteV3 instance from a string or object.
+     * Creates a new WorkspaceRemote instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceRemoteV3 {
+    static createFrom($$source: any = {}): WorkspaceRemote {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WorkspaceRemoteV3($$parsedSource as Partial<WorkspaceRemoteV3>);
+        return new WorkspaceRemote($$parsedSource as Partial<WorkspaceRemote>);
     }
 }
 
 /**
- * WorkspaceRouteV2 defines a local reverse-proxy route rule inside .dev0.json v2.
+ * WorkspaceRoute defines a local reverse-proxy route rule inside .dev0.json v4.
  */
-export class WorkspaceRouteV2 {
+export class WorkspaceRoute {
     "path": string;
     "target"?: string;
     "proxyPass"?: string;
     "description"?: string;
 
-    /** Creates a new WorkspaceRouteV2 instance. */
-    constructor($$source: Partial<WorkspaceRouteV2> = {}) {
+    /** Creates a new WorkspaceRoute instance. */
+    constructor($$source: Partial<WorkspaceRoute> = {}) {
         if (!("path" in $$source)) {
             this["path"] = "";
         }
@@ -816,48 +923,48 @@ export class WorkspaceRouteV2 {
     }
 
     /**
-     * Creates a new WorkspaceRouteV2 instance from a string or object.
+     * Creates a new WorkspaceRoute instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceRouteV2 {
+    static createFrom($$source: any = {}): WorkspaceRoute {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WorkspaceRouteV2($$parsedSource as Partial<WorkspaceRouteV2>);
+        return new WorkspaceRoute($$parsedSource as Partial<WorkspaceRoute>);
     }
 }
 
 /**
- * WorkspaceRuntimesV2 declares desired local runtime versions for a workspace.
+ * WorkspaceRuntimes declares desired local runtime versions for a workspace.
  */
-export class WorkspaceRuntimesV2 {
+export class WorkspaceRuntimes {
     "php"?: string;
     "node"?: string;
     "composer"?: string;
 
-    /** Creates a new WorkspaceRuntimesV2 instance. */
-    constructor($$source: Partial<WorkspaceRuntimesV2> = {}) {
+    /** Creates a new WorkspaceRuntimes instance. */
+    constructor($$source: Partial<WorkspaceRuntimes> = {}) {
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new WorkspaceRuntimesV2 instance from a string or object.
+     * Creates a new WorkspaceRuntimes instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceRuntimesV2 {
+    static createFrom($$source: any = {}): WorkspaceRuntimes {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WorkspaceRuntimesV2($$parsedSource as Partial<WorkspaceRuntimesV2>);
+        return new WorkspaceRuntimes($$parsedSource as Partial<WorkspaceRuntimes>);
     }
 }
 
 /**
- * WorkspaceTaskV2 defines a named project task command inside .dev0.json v2.
+ * WorkspaceTask defines a named project task command inside .dev0.json v4.
  */
-export class WorkspaceTaskV2 {
+export class WorkspaceTask {
     "name": string;
     "command": string;
     "workDir"?: string;
     "description"?: string;
 
-    /** Creates a new WorkspaceTaskV2 instance. */
-    constructor($$source: Partial<WorkspaceTaskV2> = {}) {
+    /** Creates a new WorkspaceTask instance. */
+    constructor($$source: Partial<WorkspaceTask> = {}) {
         if (!("name" in $$source)) {
             this["name"] = "";
         }
@@ -869,11 +976,11 @@ export class WorkspaceTaskV2 {
     }
 
     /**
-     * Creates a new WorkspaceTaskV2 instance from a string or object.
+     * Creates a new WorkspaceTask instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceTaskV2 {
+    static createFrom($$source: any = {}): WorkspaceTask {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WorkspaceTaskV2($$parsedSource as Partial<WorkspaceTaskV2>);
+        return new WorkspaceTask($$parsedSource as Partial<WorkspaceTask>);
     }
 }
 
@@ -883,22 +990,25 @@ const $$createType1 = EditorConfig.createFrom;
 const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = StackProfile.createFrom;
 const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = $Create.Map($Create.Any, $Create.Any);
+const $$createType5 = MCPConfig.createFrom;
 const $$createType6 = $Create.Map($Create.Any, $Create.Any);
-const $$createType7 = DaemonConfig.createFrom;
-const $$createType8 = RemotesConfig.createFrom;
-const $$createType9 = ProxyConfig.createFrom;
-const $$createType10 = WatcherSpec.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $Create.Array($Create.Any);
-const $$createType13 = WorkspaceRuntimesV2.createFrom;
-const $$createType14 = WorkspaceTaskV2.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = WorkspaceDatabaseV2.createFrom;
-const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = WorkspaceRouteV2.createFrom;
-const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = WorkspaceRemoteV3.createFrom;
-const $$createType21 = $Create.Nullable($$createType20);
-const $$createType22 = WorkspaceProxyV3.createFrom;
-const $$createType23 = $Create.Nullable($$createType22);
+const $$createType7 = $Create.Map($Create.Any, $Create.Any);
+const $$createType8 = DaemonConfig.createFrom;
+const $$createType9 = RemotesConfig.createFrom;
+const $$createType10 = ProxyConfig.createFrom;
+const $$createType11 = WatcherSpec.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $Create.Array($Create.Any);
+const $$createType14 = ServiceReadiness.createFrom;
+const $$createType15 = $Create.Nullable($$createType14);
+const $$createType16 = WorkspaceRuntimes.createFrom;
+const $$createType17 = WorkspaceTask.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = WorkspaceDatabase.createFrom;
+const $$createType20 = $Create.Nullable($$createType19);
+const $$createType21 = WorkspaceRoute.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = WorkspaceRemote.createFrom;
+const $$createType24 = $Create.Nullable($$createType23);
+const $$createType25 = WorkspaceProxy.createFrom;
+const $$createType26 = $Create.Nullable($$createType25);

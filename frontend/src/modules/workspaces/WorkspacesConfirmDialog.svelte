@@ -19,12 +19,12 @@
     ? 'Approve workspace trust?'
     : action === 'revoke'
       ? 'Revoke workspace trust?'
-      : 'Migrate .dev0.json to v3?'}
+      : 'Migrate .dev0.json to v4?'}
   description={action === 'trust'
     ? 'Trust pins this workspace to the exact SHA-256 digest of its current .dev0.json. Any future edit will require re-approval.'
     : action === 'revoke'
       ? 'Revoking trust blocks execution of workspace-declared commands until re-approved.'
-      : 'Upgrades .dev0.json to schemaVersion 3 atomically and saves a backup copy of the v2 manifest.'}
+      : 'Upgrades .dev0.json to schemaVersion 4 atomically and saves a backup copy of the v3 manifest.'}
   {onClose}
 >
   {#snippet body()}
@@ -48,7 +48,7 @@
   {#snippet actions()}
     <UiButton onclick={onClose}>Cancel</UiButton>
     <UiButton variant={action === 'revoke' ? 'danger' : 'primary'} onclick={onConfirm}>
-      {action === 'trust' ? 'Approve & pin digest' : action === 'revoke' ? 'Revoke trust' : 'Migrate to v3'}
+      {action === 'trust' ? 'Approve & pin digest' : action === 'revoke' ? 'Revoke trust' : 'Migrate to v4'}
     </UiButton>
   {/snippet}
 </UiAlertDialog>

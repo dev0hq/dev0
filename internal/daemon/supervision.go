@@ -30,7 +30,12 @@ type RuntimeHost interface {
 	RecentLogs(source string, limit int) []logs.Entry
 }
 
-// ServiceStateEvent describes a service lifecycle transition published over IPC Protocol v3.
+// LogIndexHost optionally extends RuntimeHost with bounded rotating QueryLogsV2 support.
+type LogIndexHost interface {
+	QueryLogsV2(opts logs.QueryV2Options) ([]logs.Entry, error)
+}
+
+// ServiceStateEvent describes a service lifecycle transition published over IPC Protocol v4.
 type ServiceStateEvent struct {
 	ID        string `json:"id"`
 	Event     string `json:"event"`
@@ -129,6 +134,19 @@ func RegisterSupervisionHandlers(srv *Server, host RuntimeHost, onShutdown func(
 				return err
 			}
 		}
+		if logIdx, ok := host.(LogIndexHost); ok {
+			if err := srv.Register("logs.query_v2", func(_ context.Context, raw json.RawMessage) (any, error) {
+				var opts logs.QueryV2Options
+				if len(raw) > 0 {
+					if err := json.Unmarshal(raw, &opts); err != nil {
+						return nil, fmt.Errorf("invalid logs.query_v2 params: %w", err)
+					}
+				}
+				return logIdx.QueryLogsV2(opts)
+			}); err != nil {
+				return err
+			}
+		}
 	}
 
 	if onShutdown != nil {
@@ -206,6 +224,13 @@ func (c *Client) StopAllServices(ctx context.Context) ([]services.ServiceStatus,
 func (c *Client) RecentLogs(ctx context.Context, source string, limit int) ([]logs.Entry, error) {
 	var out []logs.Entry
 	err := c.Call(ctx, "logs.recent", recentLogsParams{Source: source, Limit: limit}, &out)
+	return out, err
+}
+
+// QueryLogsV2 queries dev0d's 25 MiB rotating session log index with structured predicates.
+func (c *Client) QueryLogsV2(ctx context.Context, opts logs.QueryV2Options) ([]logs.Entry, error) {
+	var out []logs.Entry
+	err := c.Call(ctx, "logs.query_v2", opts, &out)
 	return out, err
 }
 

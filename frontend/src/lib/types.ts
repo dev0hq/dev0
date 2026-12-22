@@ -201,6 +201,20 @@ export interface PHPIniPatch {
   directives: Record<string, string>;
 }
 
+export interface MCPConfig {
+  enabled: boolean;
+  mode?: 'read-only' | 'interactive-write' | string;
+  port?: number;
+}
+
+export interface LogQueryV2Options {
+  query?: string;
+  source?: string;
+  level?: string;
+  minLevel?: string;
+  since?: string;
+  limit?: number;
+}
 export interface Config {
   schemaVersion?: number;
   theme: ThemeMode;
@@ -228,6 +242,7 @@ export interface Config {
   notificationsEnabled?: boolean;
   autoCheckUpdates?: boolean;
   mcpEnabled?: boolean;
+  mcp?: MCPConfig;
   translucentBackdrop?: boolean;
   globalHotkey?: string;
   safeModeDefault: boolean;
@@ -252,6 +267,12 @@ export interface DroppedFileInfo {
   kind: 'sql' | 'dir' | 'key' | 'file' | string;
 }
 
+export interface ServiceReadiness {
+  probe?: string;
+  intervalMs?: number;
+  timeoutSec?: number;
+  initialDelayMs?: number;
+}
 export interface ServiceManifest {
   id: string;
   name: string;
@@ -274,6 +295,11 @@ export interface ServiceManifest {
   stopBinary?: string;
   stopArgs?: string[];
   stopTimeoutSec?: number;
+  readiness?: ServiceReadiness;
+  gracefulStopSignal?: string;
+  envFromVault?: string[];
+  memoryLimitMb?: number;
+  cpuLimitPct?: number;
 }
 
 export interface ServiceStatus {

@@ -118,6 +118,23 @@ func collectDependencyOrder(manifests []config.ServiceManifest, targetID string)
 }
 
 func (m *Manager) waitForServiceReady(mf config.ServiceManifest, activePort int, timeout time.Duration) bool {
+	pollInterval := dependencyPollInterval
+	var initialDelay time.Duration
+	rawProbe := mf.HealthProbe
+	if mf.Readiness != nil {
+		if strings.TrimSpace(mf.Readiness.Probe) != "" {
+			rawProbe = mf.Readiness.Probe
+		}
+		if mf.Readiness.TimeoutSec > 0 {
+			timeout = time.Duration(mf.Readiness.TimeoutSec) * time.Second
+		}
+		if mf.Readiness.IntervalMs >= 50 {
+			pollInterval = time.Duration(mf.Readiness.IntervalMs) * time.Millisecond
+		}
+		if mf.Readiness.InitialDelayMs > 0 {
+			initialDelay = time.Duration(mf.Readiness.InitialDelayMs) * time.Millisecond
+		}
+	}
 	if timeout <= 0 {
 		timeout = dependencyReadyTimeout
 	}
@@ -127,13 +144,21 @@ func (m *Manager) waitForServiceReady(mf config.ServiceManifest, activePort int,
 	m.mu.RUnlock()
 
 	probe := ""
-	if mf.HealthProbe != "" {
-		probe = renderProbe(mf.HealthProbe, m.templateVars(mf, activePort, bindAddr))
+	if rawProbe != "" {
+		probe = renderProbe(rawProbe, m.templateVars(mf, activePort, bindAddr))
 	} else if activePort > 0 {
 		probe = fmt.Sprintf("tcp:%d", activePort)
 	}
 	if probe == "" {
 		return true
+	}
+
+	if initialDelay > 0 {
+		select {
+		case <-stopCh:
+			return false
+		case <-time.After(min(initialDelay, timeout)):
+		}
 	}
 
 	deadline := time.Now().Add(timeout)
@@ -156,7 +181,7 @@ func (m *Manager) waitForServiceReady(mf config.ServiceManifest, activePort int,
 		if ProbeHealth(probe, bindAddr, probeTimeout) {
 			return true
 		}
-		waitStep := min(dependencyPollInterval, time.Until(deadline))
+		waitStep := min(pollInterval, time.Until(deadline))
 		if waitStep <= 0 {
 			return false
 		}
@@ -294,6 +319,9 @@ func (m *Manager) stopAndDone(id string) (<-chan struct{}, error) {
 	gracefulSent := false
 	if cmd != nil && cmd.Process != nil {
 		gracefulSent = m.runGracefulStop(mf, binary, port, bindAddr, timeout)
+		if !gracefulSent && strings.TrimSpace(mf.GracefulStopSignal) != "" {
+			gracefulSent = winproc.SendSignal(cmd, mf.GracefulStopSignal)
+		}
 		if !gracefulSent {
 			gracefulSent = winproc.SendGracefulStop(cmd)
 		}

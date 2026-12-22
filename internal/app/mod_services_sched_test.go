@@ -68,7 +68,7 @@ func TestSaveScheduledJobValidatesWorkDir(t *testing.T) {
 	}
 }
 
-func TestCreateSiteScaffoldEmitsValidWorkspaceManifestV3(t *testing.T) {
+func TestCreateSiteScaffoldEmitsValidWorkspaceManifestV4(t *testing.T) {
 	a, _ := newTestApp(t)
 	sitesAPI := testMod[*SitesModule](t, a, "sites").api
 
@@ -78,15 +78,15 @@ func TestCreateSiteScaffoldEmitsValidWorkspaceManifestV3(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateSiteScaffold(%s) failed: %v", kind, err)
 		}
-		manifest, migrated, err := config.LoadWorkspaceManifest(site.Path)
-		if err != nil || manifest == nil || migrated {
-			t.Fatalf("LoadWorkspaceManifest(%s): manifest=%+v migrated=%v err=%v", kind, manifest, migrated, err)
+		manifest, needsMig, err := config.LoadWorkspaceManifest(site.Path)
+		if err != nil || manifest == nil || needsMig {
+			t.Fatalf("LoadWorkspaceManifest(%s): manifest=%+v needsMig=%v err=%v", kind, manifest, needsMig, err)
 		}
-		if manifest.SchemaVersion != config.WorkspaceSchemaVersionV3 {
-			t.Fatalf("expected schemaVersion 3 for %s, got %d", kind, manifest.SchemaVersion)
+		if manifest.SchemaVersion != config.WorkspaceSchemaVersionV4 {
+			t.Fatalf("expected schemaVersion 4 for %s, got %d", kind, manifest.SchemaVersion)
 		}
 		insp, err := workspace.Inspect(site.Path, nil)
-		if err != nil || !insp.HasManifest || insp.MigratedFromV1 {
+		if err != nil || !insp.HasManifest || insp.NeedsMigration {
 			t.Fatalf("workspace.Inspect(%s): insp=%+v err=%v", kind, insp, err)
 		}
 		doc, err := workspace.Doctor(site.Path, nil, nil)

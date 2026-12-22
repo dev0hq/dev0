@@ -108,8 +108,16 @@ export function PickFile(title: string, filterName: string, pattern: string): $C
     return $Call.ByID(3776702033, title, filterName, pattern);
 }
 
+export function QuitAndStopStack(): $CancellablePromise<void> {
+    return $Call.ByID(2110181134);
+}
+
 export function QuitApp(): $CancellablePromise<void> {
     return $Call.ByID(2868673692);
+}
+
+export function QuitGUIOnly(): $CancellablePromise<void> {
+    return $Call.ByID(1996241346);
 }
 
 export function ReadKnownHosts(): $CancellablePromise<string> {

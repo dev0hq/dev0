@@ -3,5 +3,6 @@
 
 export {
     Entry,
-    ErrorGroup
+    ErrorGroup,
+    QueryV2Options
 } from "./models.js";

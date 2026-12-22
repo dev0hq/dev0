@@ -220,7 +220,7 @@ func defaultRunWorkspaceHook(deps Deps, canon, command string) (pty.ExecResult, 
 	return sh.Run(canon, command)
 }
 
-func (m *WorkspacesModule) runTrustedHook(deps Deps, canon, hookName string, manifest *config.WorkspaceManifestV3) (ran bool, err error) {
+func (m *WorkspacesModule) runTrustedHook(deps Deps, canon, hookName string, manifest *config.WorkspaceManifestV4) (ran bool, err error) {
 	if manifest == nil || len(manifest.Hooks) == 0 {
 		return false, nil
 	}

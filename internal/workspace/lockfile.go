@@ -20,8 +20,10 @@ import (
 const (
 	// LockfileName is the deterministic lockfile written alongside .dev0.json.
 	LockfileName = ".dev0.lock"
-	// LockfileVersion is the current .dev0.lock format version.
-	LockfileVersion = 1
+	// LockfileVersionV1 is the legacy .dev0.lock format version supported for read compatibility.
+	LockfileVersionV1 = 1
+	// LockfileVersion is the current path-free cross-OS .dev0.lock format version.
+	LockfileVersion = 2
 	maxLockBytes    = 512 << 10 // 512 KiB
 )
 
@@ -43,9 +45,11 @@ type Lockfile struct {
 
 // LockfileOptions controls lockfile generation behavior.
 type LockfileOptions struct {
-	// Portable omits machine-local binary paths and OS-specific binary SHA-256 digests
-	// so .dev0.lock can be committed cleanly across teammates and operating systems.
+	// Portable omits OS-specific binary SHA-256 digests so .dev0.lock can be committed cleanly
+	// across teammates and operating systems. Lockfile v2 is always path-free and portable by default.
 	Portable bool
+	// IncludeBinarySHA256 records optional binary SHA-256 digests while keeping lockfiles path-free.
+	IncludeBinarySHA256 bool
 }
 
 // DriftItem describes a single mismatch between .dev0.lock and the current workspace state.
@@ -87,8 +91,17 @@ func ReadLockfile(projectDir string) (*Lockfile, error) {
 	if err := json.Unmarshal(data, &lf); err != nil {
 		return nil, fmt.Errorf("parse lockfile: %w", err)
 	}
-	if lf.Version != LockfileVersion {
-		return nil, fmt.Errorf("unsupported lockfile version %d (expected %d)", lf.Version, LockfileVersion)
+	if lf.Version != LockfileVersion && lf.Version != LockfileVersionV1 {
+		return nil, fmt.Errorf("unsupported lockfile version %d (supported: %d, %d)", lf.Version, LockfileVersionV1, LockfileVersion)
+	}
+	if lf.Version == LockfileVersion {
+		// v2 lockfiles are path-free by specification; ensure any stray path is cleared.
+		for k, rt := range lf.Runtimes {
+			if rt.Path != "" {
+				rt.Path = ""
+				lf.Runtimes[k] = rt
+			}
+		}
 	}
 	if strings.TrimSpace(lf.ManifestSHA256) == "" {
 		return nil, errors.New("lockfile missing manifestSha256")
@@ -115,8 +128,16 @@ func WriteLockfile(projectDir string, lf Lockfile) error {
 	if lf.Version == 0 {
 		lf.Version = LockfileVersion
 	}
-	if lf.Version != LockfileVersion {
+	if lf.Version != LockfileVersion && lf.Version != LockfileVersionV1 {
 		return fmt.Errorf("unsupported lockfile version %d (expected %d)", lf.Version, LockfileVersion)
+	}
+	if lf.Version == LockfileVersion {
+		cleaned := make(map[string]ResolvedRuntime, len(lf.Runtimes))
+		for k, rt := range lf.Runtimes {
+			rt.Path = ""
+			cleaned[k] = rt
+		}
+		lf.Runtimes = cleaned
 	}
 	if strings.TrimSpace(lf.ManifestSHA256) == "" {
 		return errors.New("lockfile missing manifestSha256")
@@ -138,18 +159,20 @@ func WriteLockfile(projectDir string, lf Lockfile) error {
 	return nil
 }
 
-// BuildLockfile constructs a Lockfile from the current .dev0.json hash and resolved runtimes.
+// BuildLockfile constructs a path-free cross-OS v2 Lockfile from the current .dev0.json hash
+// and resolved runtimes.
 func BuildLockfile(projectDir string, runtimes map[string]ResolvedRuntime) (Lockfile, error) {
-	return BuildLockfileWithOptions(projectDir, runtimes, LockfileOptions{})
+	return BuildLockfileWithOptions(projectDir, runtimes, LockfileOptions{Portable: true})
 }
 
-// BuildLockfilePortable constructs a team-portable Lockfile omitting machine-local binary paths
-// and OS-specific binary SHA-256 hashes.
+// BuildLockfilePortable constructs a team-portable path-free v2 Lockfile omitting machine-local
+// binary paths and OS-specific binary SHA-256 hashes.
 func BuildLockfilePortable(projectDir string, runtimes map[string]ResolvedRuntime) (Lockfile, error) {
 	return BuildLockfileWithOptions(projectDir, runtimes, LockfileOptions{Portable: true})
 }
 
-// BuildLockfileWithOptions constructs a Lockfile from the current .dev0.json hash and resolved runtimes.
+// BuildLockfileWithOptions constructs a v2 path-free Lockfile from the current .dev0.json hash
+// and resolved runtimes.
 func BuildLockfileWithOptions(projectDir string, runtimes map[string]ResolvedRuntime, opts LockfileOptions) (Lockfile, error) {
 	if _, _, err := config.LoadWorkspaceManifest(projectDir); err != nil {
 		return Lockfile{}, err
@@ -158,6 +181,7 @@ func BuildLockfileWithOptions(projectDir string, runtimes map[string]ResolvedRun
 	if err != nil {
 		return Lockfile{}, err
 	}
+	portable := opts.Portable || !opts.IncludeBinarySHA256
 	copied := make(map[string]ResolvedRuntime, len(runtimes))
 	for k, v := range runtimes {
 		key := strings.ToLower(strings.TrimSpace(k))
@@ -167,15 +191,14 @@ func BuildLockfileWithOptions(projectDir string, runtimes map[string]ResolvedRun
 		entry := ResolvedRuntime{
 			Version: strings.TrimSpace(v.Version),
 		}
-		if !opts.Portable {
+		if opts.IncludeBinarySHA256 && !opts.Portable {
 			entry.SHA256 = strings.ToLower(strings.TrimSpace(v.SHA256))
-			entry.Path = strings.TrimSpace(v.Path)
 		}
 		copied[key] = entry
 	}
 	return Lockfile{
 		Version:        LockfileVersion,
-		Portable:       opts.Portable,
+		Portable:       portable,
 		ManifestSHA256: strings.ToLower(strings.TrimSpace(sha)),
 		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
 		Runtimes:       copied,

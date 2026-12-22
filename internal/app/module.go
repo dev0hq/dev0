@@ -168,6 +168,7 @@ type Deps struct {
 	SwitchActivePHP       func(version string) error
 	Host                  *ModuleHost
 	Bus                   *EventBus
+	InProcess             bool
 }
 
 var (

@@ -15,7 +15,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 3
+const CurrentSchemaVersion = 4
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
@@ -109,10 +109,17 @@ type RemotesConfig struct {
 
 // ProxyConfig configures the local reverse-proxy engine and ports.
 type ProxyConfig struct {
-	Engine         string `json:"engine"` // nginx | caddy | apache | native
+	Engine         string `json:"engine"` // native | nginx | caddy | apache
 	HTTPPort       int    `json:"httpPort"`
 	HTTPSPort      int    `json:"httpsPort"`
 	TrafficCapture bool   `json:"trafficCapture"`
+}
+
+// MCPConfig configures the opt-in local MCP server and HTTP hub.
+type MCPConfig struct {
+	Enabled bool   `json:"enabled"`
+	Mode    string `json:"mode,omitempty"` // read-only | interactive-write
+	Port    int    `json:"port,omitempty"` // 0 (ephemeral) or 1024..65535
 }
 
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
@@ -146,6 +153,7 @@ type Config struct {
 	NotificationsEnabled bool              `json:"notificationsEnabled"`
 	AutoCheckUpdates     bool              `json:"autoCheckUpdates"`
 	MCPEnabled           bool              `json:"mcpEnabled,omitempty"`
+	MCP                  MCPConfig         `json:"mcp"`
 	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
 	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
 	SafeModeDefault      bool              `json:"safeModeDefault"`
@@ -220,7 +228,7 @@ func Defaults(p Paths) Config {
 		WWWRoots:             []string{defaultWWW},
 		TLD:                  "test",
 		BindAddress:          "127.0.0.1",
-		WebServer:            "nginx",
+		WebServer:            "native",
 		DNSEnabled:           false,
 		DNSPort:              5353,
 		RuntimeDir:           p.RuntimesDir,
@@ -235,11 +243,17 @@ func Defaults(p Paths) Config {
 		MinimizeToTray:       true,
 		NotificationsEnabled: true,
 		AutoCheckUpdates:     false,
-		TranslucentBackdrop:  false,
-		GlobalHotkey:         "",
-		SafeModeDefault:      true,
-		EnabledModules:       slices.Clone(DefaultEnabledModules),
-		DisabledModules:      []string{},
+		MCPEnabled:           false,
+		MCP: MCPConfig{
+			Enabled: false,
+			Mode:    "read-only",
+			Port:    0,
+		},
+		TranslucentBackdrop: false,
+		GlobalHotkey:        "",
+		SafeModeDefault:     true,
+		EnabledModules:      slices.Clone(DefaultEnabledModules),
+		DisabledModules:     []string{},
 		Keybindings: map[string]string{
 			"palette": "Ctrl+K",
 			"logs":    "Ctrl+`",
@@ -247,8 +261,8 @@ func Defaults(p Paths) Config {
 		},
 		Hooks: map[string]string{},
 		Daemon: DaemonConfig{
-			Enabled:        false,
-			AutoStart:      false,
+			Enabled:        true,
+			AutoStart:      true,
 			IdleTimeoutSec: 300,
 		},
 		Remotes: RemotesConfig{
@@ -256,7 +270,7 @@ func Defaults(p Paths) Config {
 			AllowAutoTunnel:   false,
 		},
 		Proxy: ProxyConfig{
-			Engine:         "nginx",
+			Engine:         "native",
 			HTTPPort:       80,
 			HTTPSPort:      443,
 			TrafficCapture: false,
@@ -264,9 +278,9 @@ func Defaults(p Paths) Config {
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v3 file.
-// v2 sectioned files are backed up and atomically migrated to schemaVersion 3.
-// Legacy v1 flat files (schemaVersion 0 or 1) are rejected with an upgrade error.
+// Load reads config.json layered over defaults. Missing config.json creates a default v4 file.
+// v3 sectioned files are backed up and atomically migrated to schemaVersion 4 while preserving
+// the user's chosen proxy engine. Legacy v1/v2 files (< 3) are rejected with an upgrade error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -292,32 +306,34 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 2 {
-		return Config{}, errors.New(errConfigV1Unsupported)
+	if version < 3 {
+		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV3(data, p)
+		cfg, err := decodeConfigV4(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v2 sectioned JSON losslessly to canonical v3 format.
-	cfg, err := decodeConfigV2(data, p)
+	// Migrate v3 sectioned JSON losslessly to canonical v4 format, preserving the existing engine choice.
+	cfg, err := decodeConfigV3(data, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
-	defaults := Defaults(p)
 	cfg.SchemaVersion = CurrentSchemaVersion
-	cfg.Daemon = defaults.Daemon
-	cfg.Remotes = defaults.Remotes
-	cfg.Proxy = defaults.Proxy
-	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
-		cfg.Proxy.Engine = ws
+	pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
+	if pe != "nginx" && pe != "caddy" && pe != "apache" && pe != "native" {
+		if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
+			cfg.Proxy.Engine = ws
+		} else {
+			cfg.Proxy.Engine = "nginx"
+		}
 	}
+	cfg.WebServer = cfg.Proxy.Engine
 	cfg = Normalize(cfg, p)
-	if err := backupV2Config(p.ConfigFile, data); err != nil {
-		return Config{}, fmt.Errorf("backup v2 config %s: %w", p.ConfigFile, err)
+	if err := backupV3Config(p.ConfigFile, data); err != nil {
+		return Config{}, fmt.Errorf("backup v3 config %s: %w", p.ConfigFile, err)
 	}
 	if err := Save(p, cfg); err != nil {
 		return Config{}, err
@@ -365,6 +381,12 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Proxy.HTTPSPort != 0 && (cfg.Proxy.HTTPSPort < 1 || cfg.Proxy.HTTPSPort > 65535) {
 		return fmt.Errorf("proxy.httpsPort must be between 1 and 65535 (got %d)", cfg.Proxy.HTTPSPort)
+	}
+	if mode := strings.ToLower(strings.TrimSpace(cfg.MCP.Mode)); mode != "" && mode != "read-only" && mode != "interactive-write" {
+		return fmt.Errorf("invalid mcp.mode %q (use read-only or interactive-write)", cfg.MCP.Mode)
+	}
+	if cfg.MCP.Port != 0 && (cfg.MCP.Port < 1024 || cfg.MCP.Port > 65535) {
+		return fmt.Errorf("mcp.port must be 0 or between 1024 and 65535 (got %d)", cfg.MCP.Port)
 	}
 	if cfg.DNSPort != 0 && cfg.DNSPort != 53 && (cfg.DNSPort < 1024 || cfg.DNSPort > 65535) {
 		return fmt.Errorf("dnsPort must be 53 or between 1024 and 65535 (got %d)", cfg.DNSPort)
@@ -460,23 +482,40 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.BindAddress = "127.0.0.1"
 	}
-	switch strings.ToLower(strings.TrimSpace(cfg.WebServer)) {
-	case "nginx", "caddy", "apache", "native":
-		cfg.WebServer = strings.ToLower(strings.TrimSpace(cfg.WebServer))
-	default:
-		cfg.WebServer = "nginx"
-	}
 	if cfg.Daemon.IdleTimeoutSec <= 0 || cfg.Daemon.IdleTimeoutSec > 86400 {
 		cfg.Daemon.IdleTimeoutSec = 300
 	}
 	if cfg.Remotes.DefaultTimeoutSec <= 0 || cfg.Remotes.DefaultTimeoutSec > 3600 {
 		cfg.Remotes.DefaultTimeoutSec = 30
 	}
-	switch strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine)) {
-	case "nginx", "caddy", "apache", "native":
-		cfg.Proxy.Engine = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
+	isEngine := func(v string) bool {
+		return v == "nginx" || v == "caddy" || v == "apache" || v == "native"
+	}
+	pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
+	ws := strings.ToLower(strings.TrimSpace(cfg.WebServer))
+	switch {
+	case isEngine(pe):
+		cfg.Proxy.Engine = pe
+		cfg.WebServer = pe
+	case isEngine(ws):
+		cfg.Proxy.Engine = ws
+		cfg.WebServer = ws
 	default:
-		cfg.Proxy.Engine = "nginx"
+		cfg.Proxy.Engine = "native"
+		cfg.WebServer = "native"
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.MCP.Mode)) {
+	case "read-only", "interactive-write":
+		cfg.MCP.Mode = strings.ToLower(strings.TrimSpace(cfg.MCP.Mode))
+	default:
+		cfg.MCP.Mode = "read-only"
+	}
+	if cfg.MCP.Port != 0 && (cfg.MCP.Port < 1024 || cfg.MCP.Port > 65535) {
+		cfg.MCP.Port = 0
+	}
+	if cfg.MCPEnabled || cfg.MCP.Enabled {
+		cfg.MCPEnabled = true
+		cfg.MCP.Enabled = true
 	}
 	if cfg.Proxy.HTTPPort < 1 || cfg.Proxy.HTTPPort > 65535 {
 		cfg.Proxy.HTTPPort = 80
@@ -576,13 +615,13 @@ func Normalize(cfg Config, p Paths) Config {
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 3 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 4 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV3(cfg)
+	data, err := marshalConfigV4(cfg)
 	if err != nil {
 		return err
 	}

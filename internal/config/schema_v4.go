@@ -4,25 +4,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-type configFileV2 struct {
-	SchemaVersion  int                 `json:"schemaVersion"`
-	UI             configUIV2          `json:"ui"`
-	Network        configNetworkV2     `json:"network"`
-	Runtimes       configRuntimesV2    `json:"runtimes"`
-	BackupsAndLogs configBackupsLogsV2 `json:"backupsAndLogs"`
-	Desktop        configDesktopV2     `json:"desktop"`
-	Safety         configSafetyV2      `json:"safety"`
-	MCP            configMCPV2         `json:"mcp"`
-	Modules        configModulesV2     `json:"modules"`
-	Overrides      configOverridesV2   `json:"overrides"`
+func errConfigLegacyUnsupported(version int) error {
+	displayVer := version
+	if displayVer <= 0 {
+		displayVer = 1
+	}
+	return fmt.Errorf("config schemaVersion %d is no longer supported in v4.0.0; upgrade through v3.4.x first", displayVer)
 }
 
-type configUIV2 struct {
+type configUIV4 struct {
 	Theme               ThemeMode `json:"theme"`
 	AccentOverride      string    `json:"accentOverride,omitempty"`
 	Density             Density   `json:"density"`
@@ -30,16 +28,16 @@ type configUIV2 struct {
 	TranslucentBackdrop bool      `json:"translucentBackdrop"`
 }
 
-type configNetworkV2 struct {
+// configNetworkV4 consolidates network.webServer into proxy.engine in schemaVersion 4.
+type configNetworkV4 struct {
 	WWWRoots    []string `json:"wwwRoots"`
 	TLD         string   `json:"tld"`
 	BindAddress string   `json:"bindAddress"`
-	WebServer   string   `json:"webServer,omitempty"`
 	DNSEnabled  bool     `json:"dnsEnabled"`
 	DNSPort     int      `json:"dnsPort,omitempty"`
 }
 
-type configRuntimesV2 struct {
+type configRuntimesV4 struct {
 	RuntimeDir    string         `json:"runtimeDir"`
 	ActivePHP     string         `json:"activePhp,omitempty"`
 	DefaultEditor string         `json:"defaultEditor,omitempty"`
@@ -47,7 +45,7 @@ type configRuntimesV2 struct {
 	Profiles      []StackProfile `json:"profiles,omitempty"`
 }
 
-type configBackupsLogsV2 struct {
+type configBackupsLogsV4 struct {
 	BackupDir       string `json:"backupDir"`
 	BackupRetention int    `json:"backupRetention"`
 	BackupSchedule  string `json:"backupSchedule,omitempty"`
@@ -55,7 +53,7 @@ type configBackupsLogsV2 struct {
 	LogRotateKeep   int    `json:"logRotateKeep,omitempty"`
 }
 
-type configDesktopV2 struct {
+type configDesktopV4 struct {
 	LaunchAtStartup      bool   `json:"launchAtStartup"`
 	StartMinimized       bool   `json:"startMinimized"`
 	AutoStartServices    bool   `json:"autoStartServices"`
@@ -66,25 +64,37 @@ type configDesktopV2 struct {
 	GlobalHotkey         string `json:"globalHotkey,omitempty"`
 }
 
-type configSafetyV2 struct {
+type configSafetyV4 struct {
 	SafeModeDefault bool `json:"safeModeDefault"`
 }
 
-type configMCPV2 struct {
-	Enabled bool `json:"enabled"`
-}
-
-type configModulesV2 struct {
+type configModulesV4 struct {
 	EnabledModules  []string `json:"enabledModules"`
 	DisabledModules []string `json:"disabledModules"`
 }
 
-type configOverridesV2 struct {
+type configOverridesV4 struct {
 	Keybindings      map[string]string `json:"keybindings"`
 	Hooks            map[string]string `json:"hooks,omitempty"`
 	ServicePorts     map[string]int    `json:"servicePorts,omitempty"`
 	ServiceBinaries  map[string]string `json:"serviceBinaries,omitempty"`
 	SiteNodeVersions map[string]string `json:"siteNodeVersions,omitempty"`
+}
+
+type configFileV4 struct {
+	SchemaVersion  int                 `json:"schemaVersion"`
+	UI             configUIV4          `json:"ui"`
+	Network        configNetworkV4     `json:"network"`
+	Runtimes       configRuntimesV4    `json:"runtimes"`
+	BackupsAndLogs configBackupsLogsV4 `json:"backupsAndLogs"`
+	Desktop        configDesktopV4     `json:"desktop"`
+	Safety         configSafetyV4      `json:"safety"`
+	MCP            MCPConfig           `json:"mcp"`
+	Modules        configModulesV4     `json:"modules"`
+	Overrides      configOverridesV4   `json:"overrides"`
+	Daemon         DaemonConfig        `json:"daemon"`
+	Remotes        RemotesConfig       `json:"remotes"`
+	Proxy          ProxyConfig         `json:"proxy"`
 }
 
 // ValidationReport describes the outcome of validating config.json without modifying disk.
@@ -97,47 +107,50 @@ type ValidationReport struct {
 	Error         string              `json:"error,omitempty"`
 }
 
-func toConfigFileV2(cfg Config) configFileV2 {
+func toConfigFileV4(cfg Config) configFileV4 {
 	c := cfg.Clone()
 	ver := c.SchemaVersion
 	if ver <= 0 {
-		ver = 2
+		ver = CurrentSchemaVersion
 	}
 	if c.Keybindings == nil {
 		c.Keybindings = map[string]string{}
 	}
-	return configFileV2{
+	mcpCfg := c.MCP
+	if mcpCfg.Mode == "" {
+		mcpCfg.Mode = "read-only"
+	}
+	return configFileV4{
 		SchemaVersion: ver,
-		UI: configUIV2{
+		UI: configUIV4{
 			Theme:               c.Theme,
 			AccentOverride:      c.AccentOverride,
 			Density:             c.Density,
 			FontSize:            c.FontSize,
 			TranslucentBackdrop: c.TranslucentBackdrop,
 		},
-		Network: configNetworkV2{
+		Network: configNetworkV4{
 			WWWRoots:    c.WWWRoots,
 			TLD:         c.TLD,
 			BindAddress: c.BindAddress,
-			WebServer:   c.WebServer,
 			DNSEnabled:  c.DNSEnabled,
 			DNSPort:     c.DNSPort,
 		},
-		Runtimes: configRuntimesV2{
+		Runtimes: configRuntimesV4{
 			RuntimeDir:    c.RuntimeDir,
 			ActivePHP:     c.ActivePHP,
 			DefaultEditor: c.DefaultEditor,
 			CustomEditors: c.CustomEditors,
 			Profiles:      c.Profiles,
 		},
-		BackupsAndLogs: configBackupsLogsV2{
+		BackupsAndLogs: configBackupsLogsV4{
 			BackupDir:       c.BackupDir,
 			BackupRetention: c.BackupRetention,
 			BackupSchedule:  c.BackupSchedule,
 			LogRotateMaxMB:  c.LogRotateMaxMB,
 			LogRotateKeep:   c.LogRotateKeep,
 		},
-		Desktop: configDesktopV2{
+		Desktop: configDesktopV4{
 			LaunchAtStartup:      c.LaunchAtStartup,
 			StartMinimized:       c.StartMinimized,
 			AutoStartServices:    c.AutoStartServices,
@@ -147,68 +160,105 @@ func toConfigFileV2(cfg Config) configFileV2 {
 			AutoCheckUpdates:     c.AutoCheckUpdates,
 			GlobalHotkey:         c.GlobalHotkey,
 		},
-		Safety: configSafetyV2{
+		Safety: configSafetyV4{
 			SafeModeDefault: c.SafeModeDefault,
 		},
-		MCP: configMCPV2{
-			Enabled: c.MCPEnabled,
-		},
-		Modules: configModulesV2{
+		MCP: mcpCfg,
+		Modules: configModulesV4{
 			EnabledModules:  c.EnabledModules,
 			DisabledModules: c.DisabledModules,
 		},
-		Overrides: configOverridesV2{
+		Overrides: configOverridesV4{
 			Keybindings:      c.Keybindings,
 			Hooks:            c.Hooks,
 			ServicePorts:     c.ServicePorts,
 			ServiceBinaries:  c.ServiceBinaries,
 			SiteNodeVersions: c.SiteNodeVersions,
 		},
+		Daemon:  c.Daemon,
+		Remotes: c.Remotes,
+		Proxy:   c.Proxy,
 	}
 }
 
-func fromConfigFileV2(v2 configFileV2) Config {
+func fromConfigFileV4(v4 configFileV4) Config {
 	return Config{
-		SchemaVersion:        v2.SchemaVersion,
-		Theme:                v2.UI.Theme,
-		AccentOverride:       v2.UI.AccentOverride,
-		Density:              v2.UI.Density,
-		FontSize:             v2.UI.FontSize,
-		TranslucentBackdrop:  v2.UI.TranslucentBackdrop,
-		WWWRoots:             v2.Network.WWWRoots,
-		TLD:                  v2.Network.TLD,
-		BindAddress:          v2.Network.BindAddress,
-		WebServer:            v2.Network.WebServer,
-		DNSEnabled:           v2.Network.DNSEnabled,
-		DNSPort:              v2.Network.DNSPort,
-		RuntimeDir:           v2.Runtimes.RuntimeDir,
-		ActivePHP:            v2.Runtimes.ActivePHP,
-		DefaultEditor:        v2.Runtimes.DefaultEditor,
-		CustomEditors:        v2.Runtimes.CustomEditors,
-		Profiles:             v2.Runtimes.Profiles,
-		BackupDir:            v2.BackupsAndLogs.BackupDir,
-		BackupRetention:      v2.BackupsAndLogs.BackupRetention,
-		BackupSchedule:       v2.BackupsAndLogs.BackupSchedule,
-		LogRotateMaxMB:       v2.BackupsAndLogs.LogRotateMaxMB,
-		LogRotateKeep:        v2.BackupsAndLogs.LogRotateKeep,
-		LaunchAtStartup:      v2.Desktop.LaunchAtStartup,
-		StartMinimized:       v2.Desktop.StartMinimized,
-		AutoStartServices:    v2.Desktop.AutoStartServices,
-		AutoStartTray:        v2.Desktop.AutoStartTray,
-		MinimizeToTray:       v2.Desktop.MinimizeToTray,
-		NotificationsEnabled: v2.Desktop.NotificationsEnabled,
-		AutoCheckUpdates:     v2.Desktop.AutoCheckUpdates,
-		GlobalHotkey:         v2.Desktop.GlobalHotkey,
-		SafeModeDefault:      v2.Safety.SafeModeDefault,
-		MCPEnabled:           v2.MCP.Enabled,
-		EnabledModules:       v2.Modules.EnabledModules,
-		DisabledModules:      v2.Modules.DisabledModules,
-		Keybindings:          v2.Overrides.Keybindings,
-		Hooks:                v2.Overrides.Hooks,
-		ServicePorts:         v2.Overrides.ServicePorts,
-		ServiceBinaries:      v2.Overrides.ServiceBinaries,
-		SiteNodeVersions:     v2.Overrides.SiteNodeVersions,
+		SchemaVersion:        v4.SchemaVersion,
+		Theme:                v4.UI.Theme,
+		AccentOverride:       v4.UI.AccentOverride,
+		Density:              v4.UI.Density,
+		FontSize:             v4.UI.FontSize,
+		TranslucentBackdrop:  v4.UI.TranslucentBackdrop,
+		WWWRoots:             v4.Network.WWWRoots,
+		TLD:                  v4.Network.TLD,
+		BindAddress:          v4.Network.BindAddress,
+		WebServer:            v4.Proxy.Engine,
+		DNSEnabled:           v4.Network.DNSEnabled,
+		DNSPort:              v4.Network.DNSPort,
+		RuntimeDir:           v4.Runtimes.RuntimeDir,
+		ActivePHP:            v4.Runtimes.ActivePHP,
+		DefaultEditor:        v4.Runtimes.DefaultEditor,
+		CustomEditors:        v4.Runtimes.CustomEditors,
+		Profiles:             v4.Runtimes.Profiles,
+		BackupDir:            v4.BackupsAndLogs.BackupDir,
+		BackupRetention:      v4.BackupsAndLogs.BackupRetention,
+		BackupSchedule:       v4.BackupsAndLogs.BackupSchedule,
+		LogRotateMaxMB:       v4.BackupsAndLogs.LogRotateMaxMB,
+		LogRotateKeep:        v4.BackupsAndLogs.LogRotateKeep,
+		LaunchAtStartup:      v4.Desktop.LaunchAtStartup,
+		StartMinimized:       v4.Desktop.StartMinimized,
+		AutoStartServices:    v4.Desktop.AutoStartServices,
+		AutoStartTray:        v4.Desktop.AutoStartTray,
+		MinimizeToTray:       v4.Desktop.MinimizeToTray,
+		NotificationsEnabled: v4.Desktop.NotificationsEnabled,
+		AutoCheckUpdates:     v4.Desktop.AutoCheckUpdates,
+		GlobalHotkey:         v4.Desktop.GlobalHotkey,
+		SafeModeDefault:      v4.Safety.SafeModeDefault,
+		MCPEnabled:           v4.MCP.Enabled,
+		MCP:                  v4.MCP,
+		EnabledModules:       v4.Modules.EnabledModules,
+		DisabledModules:      v4.Modules.DisabledModules,
+		Keybindings:          v4.Overrides.Keybindings,
+		Hooks:                v4.Overrides.Hooks,
+		ServicePorts:         v4.Overrides.ServicePorts,
+		ServiceBinaries:      v4.Overrides.ServiceBinaries,
+		SiteNodeVersions:     v4.Overrides.SiteNodeVersions,
+		Daemon:               v4.Daemon,
+		Remotes:              v4.Remotes,
+		Proxy:                v4.Proxy,
 	}
+}
+
+func marshalConfigV4(cfg Config) ([]byte, error) {
+	v4 := toConfigFileV4(cfg)
+	data, err := json.MarshalIndent(v4, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal config: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+func decodeConfigV4(data []byte, p Paths) (Config, error) {
+	v4 := toConfigFileV4(Defaults(p))
+	if err := json.Unmarshal(data, &v4); err != nil {
+		return Config{}, fmt.Errorf("parse config v4: %w", err)
+	}
+	var rawSections struct {
+		Overrides map[string]json.RawMessage `json:"overrides"`
+	}
+	if err := json.Unmarshal(data, &rawSections); err == nil && rawSections.Overrides != nil {
+		if kbRaw, hasKB := rawSections.Overrides["keybindings"]; hasKB {
+			var kb map[string]string
+			if err := json.Unmarshal(kbRaw, &kb); err != nil {
+				return Config{}, fmt.Errorf("parse config v4 keybindings: %w", err)
+			}
+			if kb == nil {
+				kb = map[string]string{}
+			}
+			v4.Overrides.Keybindings = kb
+		}
+	}
+	return fromConfigFileV4(v4), nil
 }
 
 func peekSchemaVersion(data []byte) (int, error) {
@@ -234,27 +284,27 @@ func peekSchemaVersion(data []byte) (int, error) {
 	return version, nil
 }
 
-func decodeConfigV2(data []byte, p Paths) (Config, error) {
-	v2 := toConfigFileV2(Defaults(p))
-	if err := json.Unmarshal(data, &v2); err != nil {
-		return Config{}, fmt.Errorf("parse config v2: %w", err)
-	}
-	var rawSections struct {
-		Overrides map[string]json.RawMessage `json:"overrides"`
-	}
-	if err := json.Unmarshal(data, &rawSections); err == nil && rawSections.Overrides != nil {
-		if kbRaw, hasKB := rawSections.Overrides["keybindings"]; hasKB {
-			var kb map[string]string
-			if err := json.Unmarshal(kbRaw, &kb); err != nil {
-				return Config{}, fmt.Errorf("parse config v2 keybindings: %w", err)
+func backupV3Config(configFile string, data []byte) error {
+	dir := filepath.Dir(configFile)
+	base := filepath.Join(dir, "config.v3")
+	raw := fsutil.UniqueBackupPath(base)
+	suffix := strings.TrimPrefix(raw, base+".bak-")
+	cand := filepath.Join(dir, fmt.Sprintf("config.v3.%s.bak.json", suffix))
+	if _, err := os.Stat(cand); !errors.Is(err, os.ErrNotExist) {
+		found := false
+		for i := 1; i < 1000; i++ {
+			alt := filepath.Join(dir, fmt.Sprintf("config.v3.%s-%d.bak.json", suffix, i))
+			if _, statErr := os.Stat(alt); errors.Is(statErr, os.ErrNotExist) {
+				cand = alt
+				found = true
+				break
 			}
-			if kb == nil {
-				kb = map[string]string{}
-			}
-			v2.Overrides.Keybindings = kb
+		}
+		if !found {
+			cand = filepath.Join(dir, fmt.Sprintf("config.v3.%s-%d.bak.json", suffix, time.Now().UnixNano()))
 		}
 	}
-	return fromConfigFileV2(v2), nil
+	return fsutil.WriteAtomicTemp(dir, "config-v3-bak-*.tmp", cand, data, 0o600)
 }
 
 // ValidateFile checks JSON syntax, schemaVersion, and Validate(cfg) without modifying disk.
@@ -281,8 +331,8 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Error = err.Error()
 		return report, err
 	}
-	if version < 2 {
-		err = errors.New(errConfigV1Unsupported)
+	if version < 3 {
+		err = errConfigLegacyUnsupported(version)
 		report.Error = err.Error()
 		return report, err
 	}
@@ -291,10 +341,10 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 	}
 	var cfg Config
 	if version == CurrentSchemaVersion {
-		cfg, err = decodeConfigV3(data, p)
+		cfg, err = decodeConfigV4(data, p)
 	} else {
 		report.NeedsMigrate = true
-		cfg, err = decodeConfigV2(data, p)
+		cfg, err = decodeConfigV3(data, p)
 	}
 	if err != nil {
 		report.Error = err.Error()

@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// ProtocolVersion is the IPC Protocol v3 wire version.
-	ProtocolVersion = 3
+	// ProtocolVersion is the IPC Protocol v4 wire version.
+	ProtocolVersion = 4
 	// MaxFrameBytes is the hard upper bound (1 MiB) on a single encoded JSON frame payload.
 	MaxFrameBytes = 1 << 20
 	// DefaultDialTimeout bounds IPC client connection attempts so UI/CLI calls never stall.
@@ -26,6 +26,8 @@ const (
 	FrameTypeResponse = "response"
 	// FrameTypeEvent identifies a daemon-to-client asynchronous event frame.
 	FrameTypeEvent = "event"
+	// FrameTypeStream identifies a multiplexed stream data/EOF frame in IPC Protocol v4.
+	FrameTypeStream = "stream"
 
 	// Error codes carried in IPCError.Code.
 	ErrCodeInvalidFrame   = "INVALID_FRAME"
@@ -74,17 +76,19 @@ func (e *IPCError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
 
-// Frame is the single JSON envelope for IPC Protocol v3 requests, responses, and events.
+// Frame is the single JSON envelope for IPC Protocol v4 requests, responses, events, and multiplexed streams.
 type Frame struct {
-	Version int             `json:"v"`
-	Type    string          `json:"type"`
-	ID      string          `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Event   string          `json:"event,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *IPCError       `json:"error,omitempty"`
-	Seq     uint64          `json:"seq,omitempty"`
+	Version  int             `json:"v"`
+	Type     string          `json:"type"`
+	ID       string          `json:"id,omitempty"`
+	StreamID string          `json:"streamId,omitempty"`
+	Method   string          `json:"method,omitempty"`
+	Event    string          `json:"event,omitempty"`
+	Params   json.RawMessage `json:"params,omitempty"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Error    *IPCError       `json:"error,omitempty"`
+	Seq      uint64          `json:"seq,omitempty"`
+	EOF      bool            `json:"eof,omitempty"`
 }
 
 // NewRequest constructs a validated request Frame with ProtocolVersion set.
@@ -165,7 +169,31 @@ func NewEvent(event string, seq uint64, payload any) (Frame, error) {
 	return f, nil
 }
 
-// Validate enforces strict IPC Protocol v3 invariants on f.
+// NewStreamChunk constructs a validated IPC Protocol v4 multiplexed stream chunk frame.
+func NewStreamChunk(streamID string, seq uint64, payload any, eof bool) (Frame, error) {
+	var raw json.RawMessage
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return Frame{}, fmt.Errorf("marshal stream payload: %w", err)
+		}
+		raw = b
+	}
+	f := Frame{
+		Version:  ProtocolVersion,
+		Type:     FrameTypeStream,
+		StreamID: streamID,
+		Seq:      seq,
+		Params:   raw,
+		EOF:      eof,
+	}
+	if err := f.Validate(); err != nil {
+		return Frame{}, err
+	}
+	return f, nil
+}
+
+// Validate enforces strict IPC Protocol v4 invariants on f.
 func (f Frame) Validate() error {
 	if f.Version != ProtocolVersion {
 		return fmt.Errorf("%w: unsupported protocol version %d (want %d)", ErrInvalidFrame, f.Version, ProtocolVersion)
@@ -178,15 +206,15 @@ func (f Frame) Validate() error {
 		if len(f.Method) == 0 || len(f.Method) > maxFrameMethodLen || !validMethodRe.MatchString(f.Method) {
 			return fmt.Errorf("%w: invalid request method %q", ErrInvalidFrame, f.Method)
 		}
-		if f.Event != "" || f.Error != nil || len(f.Result) > 0 || f.Seq != 0 {
-			return fmt.Errorf("%w: unexpected response/event fields in request frame", ErrInvalidFrame)
+		if f.Event != "" || f.StreamID != "" || f.EOF || f.Error != nil || len(f.Result) > 0 || f.Seq != 0 {
+			return fmt.Errorf("%w: unexpected response/event/stream fields in request frame", ErrInvalidFrame)
 		}
 	case FrameTypeResponse:
 		if err := validateID(f.ID); err != nil {
 			return err
 		}
-		if f.Method != "" || f.Event != "" || len(f.Params) > 0 || f.Seq != 0 {
-			return fmt.Errorf("%w: unexpected request/event fields in response frame", ErrInvalidFrame)
+		if f.Method != "" || f.Event != "" || f.StreamID != "" || f.EOF || len(f.Params) > 0 || f.Seq != 0 {
+			return fmt.Errorf("%w: unexpected request/event/stream fields in response frame", ErrInvalidFrame)
 		}
 		if f.Error != nil && len(f.Result) > 0 {
 			return fmt.Errorf("%w: response frame cannot contain both result and error", ErrInvalidFrame)
@@ -198,8 +226,15 @@ func (f Frame) Validate() error {
 		if len(f.Event) == 0 || len(f.Event) > maxFrameEventLen || !validEventRe.MatchString(f.Event) {
 			return fmt.Errorf("%w: invalid event name %q", ErrInvalidFrame, f.Event)
 		}
-		if f.ID != "" || f.Method != "" || f.Error != nil || len(f.Result) > 0 {
-			return fmt.Errorf("%w: unexpected request/response fields in event frame", ErrInvalidFrame)
+		if f.ID != "" || f.StreamID != "" || f.EOF || f.Method != "" || f.Error != nil || len(f.Result) > 0 {
+			return fmt.Errorf("%w: unexpected request/response/stream fields in event frame", ErrInvalidFrame)
+		}
+	case FrameTypeStream:
+		if err := validateID(f.StreamID); err != nil {
+			return err
+		}
+		if f.ID != "" || f.Method != "" || f.Event != "" || f.Error != nil || len(f.Result) > 0 {
+			return fmt.Errorf("%w: unexpected request/response/event fields in stream frame", ErrInvalidFrame)
 		}
 	default:
 		return fmt.Errorf("%w: unknown frame type %q", ErrInvalidFrame, f.Type)

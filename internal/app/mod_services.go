@@ -62,6 +62,19 @@ func (m *ServicesModule) Init(deps Deps) error {
 	mgr.LoadOverrides(cfg.ServicePorts, cfg.ServiceBinaries)
 	mgr.SetLogRotation(cfg.LogRotateMaxMB, cfg.LogRotateKeep)
 	mgr.SetRuntimeBinDirs(deps.RuntimeBinDirs)
+	if deps.Secrets != nil {
+		mgr.SetVaultEnvResolver(func(serviceID string, keys []string) map[string]string {
+			out := make(map[string]string, len(keys))
+			for _, k := range keys {
+				if val, err := deps.Secrets.Get("dev0/service/" + serviceID + "/" + k); err == nil && val != "" {
+					out[k] = val
+				} else if val, err := deps.Secrets.Get("dev0/vault/" + k); err == nil && val != "" {
+					out[k] = val
+				}
+			}
+			return out
+		})
+	}
 	mgr.SetOnStateChange(func(id, event, detail string) {
 		if deps.OnServiceStateChanged != nil {
 			deps.OnServiceStateChanged()
@@ -79,7 +92,7 @@ func (m *ServicesModule) Init(deps Deps) error {
 	})
 	localBackend := NewInProcessServiceBackend(mgr)
 	bridgeBackend := NewDaemonServiceBackend("", localBackend, func() bool {
-		return deps.Config != nil && deps.Config().Daemon.Enabled
+		return !deps.InProcess && deps.Config != nil && deps.Config().Daemon.Enabled
 	}, deps.Log)
 	m.mu.Lock()
 	m.deps = deps
@@ -121,7 +134,7 @@ func (m *ServicesModule) Start(ctx context.Context) {
 		return
 	}
 	cfg := deps.Config()
-	if cfg.Daemon.Enabled {
+	if !deps.InProcess && cfg.Daemon.Enabled {
 		go m.attachDaemonBridge(ctx, deps, cfg.Daemon)
 	}
 	if cfg.AutoStartServices {
@@ -132,11 +145,7 @@ func (m *ServicesModule) Start(ctx context.Context) {
 }
 
 func (m *ServicesModule) attachDaemonBridge(ctx context.Context, deps Deps, dcfg config.DaemonConfig) {
-	if dcfg.AutoStart {
-		if err := StartDaemonProcess(ctx, ""); err != nil && deps.Log != nil {
-			deps.Log("daemon", "warn", fmt.Sprintf("dev0d auto-start skipped (using in-process): %v", err))
-		}
-	}
+	EnsureDaemonReadyWithHandoff(ctx, "", AppVersion, dcfg.AutoStart, deps.Log)
 	fo, err := StartDaemonFanOut(ctx, "",
 		func(entry logs.Entry) {
 			if deps.Log != nil {

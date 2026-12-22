@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/logs"
 	"golang.org/x/term"
 )
 
@@ -456,7 +457,7 @@ func (a *App) tailServiceLinesForTop(id string, limit int) []string {
 	if a.host != nil {
 		if modAny, ok := a.host.Get("logs"); ok {
 			if lm, ok := modAny.(*LogsModule); ok {
-				entries := lm.api.QueryLogs(id, "", "", limit)
+				entries := lm.api.QueryLogsV2(logs.QueryV2Options{Source: id, Limit: limit}).Entries
 				out := make([]string, 0, len(entries))
 				for _, e := range entries {
 					out = append(out, fmt.Sprintf("[%s] %s: %s", e.TS, e.Level, e.Message))

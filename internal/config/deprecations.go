@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// DeprecationNotice describes a legacy schema or compatibility shim scheduled for removal in v4.0.0.
+// DeprecationNotice describes a legacy schema or compatibility shim scheduled for future removal.
 type DeprecationNotice struct {
 	Code            string `json:"code"`
 	Subject         string `json:"subject"`
@@ -15,66 +15,61 @@ type DeprecationNotice struct {
 	MigrationHint   string `json:"migrationHint"`
 }
 
-// ConfigV2DeprecationNotice returns the structured v4.0.0 removal warning for config.json schemaVersion 2.
-func ConfigV2DeprecationNotice() DeprecationNotice {
+// ConfigV3DeprecationNotice returns the structured removal warning for config.json schemaVersion 3.
+func ConfigV3DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
-		Code:            "CONFIG_SCHEMA_V2_DEPRECATED",
-		Subject:         "config.json (schemaVersion: 2)",
-		DeprecatedSince: "v3.4.0",
-		RemoveIn:        "v4.0.0",
-		Message:         "config.json schemaVersion 2 auto-migration shim is deprecated and will be removed in v4.0.0.",
-		MigrationHint:   "Launch dev0 v3.4.x once (or save settings) to auto-migrate config.json to schemaVersion 3 before upgrading to v4.0.0.",
+		Code:            "CONFIG_SCHEMA_V3_DEPRECATED",
+		Subject:         "config.json (schemaVersion: 3)",
+		DeprecatedSince: "v4.0.0",
+		RemoveIn:        "v5.0.0",
+		Message:         "config.json schemaVersion 3 auto-migration shim is deprecated in v4.0.0.",
+		MigrationHint:   "Launch dev0 v4.0.0 once (or save settings) to auto-migrate config.json to schemaVersion 4.",
 	}
 }
 
-// WorkspaceV2DeprecationNotice returns the structured v4.0.0 removal warning for .dev0.json schemaVersion 2.
-func WorkspaceV2DeprecationNotice() DeprecationNotice {
+// WorkspaceV3DeprecationNotice returns the structured removal warning for .dev0.json schemaVersion 3.
+func WorkspaceV3DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
-		Code:            "WORKSPACE_SCHEMA_V2_DEPRECATED",
-		Subject:         ".dev0.json (schemaVersion: 2)",
-		DeprecatedSince: "v3.4.0",
-		RemoveIn:        "v4.0.0",
-		Message:         "Workspace manifest .dev0.json schemaVersion 2 auto-adapt shim is deprecated and will be removed in v4.0.0.",
-		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" or click Migrate in Workspaces before upgrading to v4.0.0.`,
+		Code:            "WORKSPACE_SCHEMA_V3_DEPRECATED",
+		Subject:         ".dev0.json (schemaVersion: 3)",
+		DeprecatedSince: "v4.0.0",
+		RemoveIn:        "v5.0.0",
+		Message:         "Workspace manifest .dev0.json schemaVersion 3 auto-adapt shim is deprecated in v4.0.0.",
+		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" or click Migrate in Workspaces to upgrade to schemaVersion 4.`,
 	}
 }
 
-// LegacyWebServerFieldDeprecationNotice returns the v4.0.0 consolidation notice for network.webServer.
+// LegacyWebServerFieldDeprecationNotice returns the consolidation notice for network.webServer.
 func LegacyWebServerFieldDeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "CONFIG_NETWORK_WEBSERVER_DEPRECATED",
 		Subject:         "config.json network.webServer",
 		DeprecatedSince: "v3.4.0",
 		RemoveIn:        "v4.0.0",
-		Message:         "network.webServer is superseded by proxy.engine and will be consolidated into proxy.engine in v4.0.0.",
-		MigrationHint:   "Set proxy.engine in config.json (or save Settings -> Stack & Network) so proxy.engine is authoritative.",
+		Message:         "network.webServer was consolidated into proxy.engine in v4.0.0 and is ignored on schemaVersion 4.",
+		MigrationHint:   "Set proxy.engine in config.json (or save Settings -> Stack & Network) and remove network.webServer.",
 	}
 }
 
 // CheckConfigDeprecations inspects raw config.json bytes without mutating disk and returns
-// structured v4.0.0 deprecation notices for any legacy v2 schema or superseded fields.
+// structured deprecation notices for any legacy v3 schema or obsolete fields.
 func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 	version, err := peekSchemaVersion(data)
 	if err != nil {
 		return nil, err
 	}
 	var notices []DeprecationNotice
-	if version == 2 {
-		notices = append(notices, ConfigV2DeprecationNotice())
+	if version == 3 {
+		notices = append(notices, ConfigV3DeprecationNotice())
 	}
-	if version == CurrentSchemaVersion {
+	if version >= 3 {
 		var raw struct {
 			Network struct {
 				WebServer string `json:"webServer"`
 			} `json:"network"`
-			Proxy struct {
-				Engine string `json:"engine"`
-			} `json:"proxy"`
 		}
 		if json.Unmarshal(data, &raw) == nil {
-			ws := strings.ToLower(strings.TrimSpace(raw.Network.WebServer))
-			pe := strings.ToLower(strings.TrimSpace(raw.Proxy.Engine))
-			if ws != "" && pe != "" && ws != pe {
+			if strings.TrimSpace(raw.Network.WebServer) != "" {
 				notices = append(notices, LegacyWebServerFieldDeprecationNotice())
 			}
 		}
@@ -83,14 +78,14 @@ func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 }
 
 // CheckWorkspaceDeprecations inspects raw .dev0.json bytes without mutating disk and returns
-// structured v4.0.0 deprecation notices for legacy v2 workspace manifests.
+// structured deprecation notices for legacy v3 workspace manifests.
 func CheckWorkspaceDeprecations(data []byte) ([]DeprecationNotice, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
 		return nil, err
 	}
-	if version == WorkspaceSchemaVersionV2 {
-		return []DeprecationNotice{WorkspaceV2DeprecationNotice()}, nil
+	if version == WorkspaceSchemaVersionV3 {
+		return []DeprecationNotice{WorkspaceV3DeprecationNotice()}, nil
 	}
 	return nil, nil
 }

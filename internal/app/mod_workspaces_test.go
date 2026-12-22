@@ -12,6 +12,7 @@ import (
 	"github.com/dev0hq/dev0/internal/nodemgr"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/workspace"
 )
 
 func newTestWorkspacesModule(t *testing.T) (*WorkspacesModule, *store.DB) {
@@ -46,7 +47,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 	mod, _ := newTestWorkspacesModule(t)
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":2,"name":"ws-app","runtimes":{"php":"8.3"},"services":["nginx"]}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":3,"name":"ws-app","runtimes":{"php":"8.3"},"services":["nginx"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -55,16 +56,16 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 		t.Fatal("expected RequireTrusted to reject untrusted workspace")
 	}
 
-	// Inspect v1 manifest.
+	// Inspect v3 manifest.
 	insp, err := mod.api.InspectWorkspace(dir)
 	if err != nil {
 		t.Fatalf("InspectWorkspace: %v", err)
 	}
-	if !insp.HasManifest || !insp.MigratedFromV1 || insp.Trust.Trusted {
+	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
 		t.Fatalf("unexpected inspect result: %+v", insp)
 	}
 
-	// Migrate v1 -> v2.
+	// Migrate v3 -> v4.
 	if err := mod.api.MigrateWorkspaceManifest(dir); err != nil {
 		t.Fatalf("MigrateWorkspaceManifest: %v", err)
 	}
@@ -79,13 +80,13 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 		t.Fatalf("expected trusted after approval: status=%+v err=%v", status, err)
 	}
 
-	// Generate lockfile and verify doctor is clean.
+	// Generate path-free v2 lockfile and verify doctor is clean.
 	lf, err := mod.api.GenerateWorkspaceLock(dir)
 	if err != nil {
 		t.Fatalf("GenerateWorkspaceLock: %v", err)
 	}
-	if lf.Runtimes["php"].Version != "8.3.12" || lf.Runtimes["php"].SHA256 == "" {
-		t.Fatalf("expected resolved php runtime with sha256, got %+v", lf.Runtimes)
+	if lf.Version != workspace.LockfileVersion || !lf.Portable || lf.Runtimes["php"].Version != "8.3.12" || lf.Runtimes["php"].Path != "" {
+		t.Fatalf("expected path-free v2 lockfile with php 8.3.12, got %+v", lf)
 	}
 	report, err := mod.api.WorkspaceDoctor(dir)
 	if err != nil {
@@ -96,7 +97,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 	}
 
 	// Modifying manifest MUST invalidate trust (fail-closed).
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":3,"name":"tampered"}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":4,"name":"tampered"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mod.RequireTrusted(dir); err == nil {
@@ -116,7 +117,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 func TestWorkspacesModuleCLIAndDisabled(t *testing.T) {
 	mod, _ := newTestWorkspacesModule(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":2,"name":"cli-ws"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":3,"name":"cli-ws"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -361,18 +362,18 @@ func TestResolveWorkspaceRuntimesUsesRealScannedNodeVersion(t *testing.T) {
 	}
 
 	// Manifest requests "20" -> resolves to exact installed "20.18.1" + real binary SHA-256.
-	rt := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV3{
-		SchemaVersion: config.WorkspaceSchemaVersionV3,
-		Runtimes:      config.WorkspaceRuntimesV2{Node: "20"},
+	rt := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV4{
+		SchemaVersion: config.WorkspaceSchemaVersionV4,
+		Runtimes:      config.WorkspaceRuntimes{Node: "20"},
 	})
 	if rt["node"].Version != "20.18.1" || rt["node"].Path != node20 || rt["node"].SHA256 == "" {
 		t.Fatalf("expected resolved real Node 20.18.1 with SHA-256, got %+v", rt["node"])
 	}
 
 	// Manifest requests uninstalled "18" -> reports actual active installed "22.11.0" instead of faking "18".
-	rtMismatch := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV3{
-		SchemaVersion: config.WorkspaceSchemaVersionV3,
-		Runtimes:      config.WorkspaceRuntimesV2{Node: "18"},
+	rtMismatch := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV4{
+		SchemaVersion: config.WorkspaceSchemaVersionV4,
+		Runtimes:      config.WorkspaceRuntimes{Node: "18"},
 	})
 	if rtMismatch["node"].Version != "22.11.0" || rtMismatch["node"].Path != node22 {
 		t.Fatalf("expected active installed Node 22.11.0 rather than faked 18, got %+v", rtMismatch["node"])

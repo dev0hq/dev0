@@ -20,7 +20,7 @@ func phpVersionMatches(installed, want string) bool {
 
 // resolveWorkspaceRuntimes collects declared runtime versions and optional binary SHA-256
 // hashes using only read-only metadata discovery (never executing project commands).
-func resolveWorkspaceRuntimes(deps Deps, manifest *config.WorkspaceManifestV3) map[string]workspace.ResolvedRuntime {
+func resolveWorkspaceRuntimes(deps Deps, manifest *config.WorkspaceManifestV4) map[string]workspace.ResolvedRuntime {
 	out := make(map[string]workspace.ResolvedRuntime)
 	if manifest == nil {
 		return out
