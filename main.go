@@ -205,7 +205,7 @@ func main() {
 	var appSvc *app.App
 	instanceKey, err := app.LoadOrCreateInstanceKey()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to initialize single-instance key: %v\n", err)
+		app.ReportFatalStartupError("Failed to initialize single-instance key", err)
 		os.Exit(1)
 	}
 	wailsApp := application.New(application.Options{
@@ -267,7 +267,7 @@ func main() {
 
 	appSvc, err = app.NewWithOptions(app.AppOptions{InProcess: inProcess})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to initialize dev0: %v\n", err)
+		app.ReportFatalStartupError("Failed to initialize dev0", err)
 		os.Exit(1)
 	}
 	appSvc.SetIconBytes(appIcon)
@@ -324,7 +324,7 @@ func main() {
 
 	if err := wailsApp.Run(); err != nil {
 		appSvc.Shutdown()
-		fmt.Fprintf(os.Stderr, "Wails error: %v\n", err)
+		app.ReportFatalStartupError("Wails error", err)
 		os.Exit(1)
 	}
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-func TestLegacyV2ConfigRejectedWithUpgradeGuidance(t *testing.T) {
+func TestLegacyV2ConfigAutoMigratesToV4(t *testing.T) {
 	baseDir := filepath.Join(t.TempDir(), "dev0")
 	paths, err := config.ResolvePaths(baseDir)
 	if err != nil {
@@ -29,13 +30,34 @@ func TestLegacyV2ConfigRejectedWithUpgradeGuidance(t *testing.T) {
 		t.Fatalf("write v2 config.json: %v", err)
 	}
 
-	if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
-		t.Fatalf("expected v2 rejection with v3.4.x upgrade guidance, got %v", err)
+	rep, err := config.ValidateFile(paths)
+	if err != nil || !rep.Valid || rep.SchemaVersion != 2 || !rep.NeedsMigrate {
+		t.Fatalf("expected ValidateFile valid+needsMigrate for v2, got rep=%+v err=%v", rep, err)
 	}
 
-	rep, err := config.ValidateFile(paths)
-	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade through v3.4.x first") {
-		t.Fatalf("expected ValidateFile rejection for v2, got rep=%+v err=%v", rep, err)
+	cfg, err := config.Load(paths)
+	if err != nil {
+		t.Fatalf("Load v2 config: %v", err)
+	}
+	if cfg.SchemaVersion != config.CurrentSchemaVersion {
+		t.Fatalf("expected schemaVersion %d, got %d", config.CurrentSchemaVersion, cfg.SchemaVersion)
+	}
+	if cfg.Proxy.Engine != "caddy" || cfg.WebServer != "caddy" {
+		t.Fatalf("expected caddy preserved, got proxy.engine=%q webServer=%q", cfg.Proxy.Engine, cfg.WebServer)
+	}
+	entries, err := os.ReadDir(paths.BaseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundBackup bool
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "config.v2.") && strings.HasSuffix(e.Name(), ".bak.json") {
+			foundBackup = true
+			break
+		}
+	}
+	if !foundBackup {
+		t.Fatalf("expected config.v2.*.bak.json backup file in %s", paths.BaseDir)
 	}
 }
 

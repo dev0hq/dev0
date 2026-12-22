@@ -1,10 +1,10 @@
 {
   "fixed": {
-    "file_version": "4.0.1"
+    "file_version": "4.0.2"
   },
   "info": {
     "0000": {
-      "ProductVersion": "4.0.1",
+      "ProductVersion": "4.0.2",
       "CompanyName": "dev0hq",
       "FileDescription": "dev0 — Local stack, SSH & database workbench",
       "LegalCopyright": "Copyright (c) 2026 Bikash Shrestha",

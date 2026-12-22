@@ -23,7 +23,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-var AppVersion = "4.0.1"
+var AppVersion = "4.0.2"
 
 // BootstrapPayload is returned once on app boot to hydrate the Svelte shell.
 type BootstrapPayload struct {

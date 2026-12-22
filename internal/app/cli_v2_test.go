@@ -232,7 +232,7 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("expected error for v1 config, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 0 || !strings.Contains(report.Error, "no longer supported in v4.0.0") {
+		if report.Valid || report.SchemaVersion != 0 || !strings.Contains(report.Error, "no longer supported in v4.0.x") {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
@@ -255,28 +255,37 @@ func TestCLIConfigValidate(t *testing.T) {
 			t.Fatalf("expected error for v1 config, got ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 1 || !strings.Contains(report.Error, "no longer supported in v4.0.0") {
+		if report.Valid || report.SchemaVersion != 1 || !strings.Contains(report.Error, "no longer supported in v4.0.x") {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
 
-	t.Run("legacy v2 config rejected with upgrade message", func(t *testing.T) {
+	t.Run("legacy v2 config is read-only and reports needsMigrate", func(t *testing.T) {
 		a := newCLITestApp(t)
 		orig := `{"schemaVersion":2,"ui":{"theme":"dark"}}`
 		if err := os.WriteFile(a.paths.ConfigFile, []byte(orig), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		res, ok, err := a.runCoreCLI("config", []string{"validate"})
-		if !ok || err == nil {
-			t.Fatalf("expected error for legacy v2 config, got ok=%v err=%v", ok, err)
+		if !ok || err != nil {
+			t.Fatalf("unexpected error for legacy v2 config: ok=%v err=%v", ok, err)
 		}
 		report := res.(CLIConfigValidationReport)
-		if report.Valid || report.SchemaVersion != 2 || !strings.Contains(report.Error, "upgrade through v3.4.x first") {
+		if !report.Valid || report.SchemaVersion != 2 || !report.NeedsMigrate || report.Error != "" {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 		after, readErr := os.ReadFile(a.paths.ConfigFile)
 		if readErr != nil || string(after) != orig {
 			t.Fatalf("config validate mutated v2 file")
+		}
+		entries, dirErr := os.ReadDir(filepath.Dir(a.paths.ConfigFile))
+		if dirErr != nil {
+			t.Fatal(dirErr)
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".bak") {
+				t.Fatalf("config validate must not create backup files, found %s", e.Name())
+			}
 		}
 	})
 

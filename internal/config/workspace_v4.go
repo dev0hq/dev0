@@ -15,7 +15,9 @@ import (
 )
 
 const (
-	// WorkspaceSchemaVersionV3 is the legacy v3 schema version auto-adapted by v4.0.0.
+	// WorkspaceSchemaVersionV2 is the legacy v2 schema version auto-adapted by v4.0.x.
+	WorkspaceSchemaVersionV2 = 2
+	// WorkspaceSchemaVersionV3 is the legacy v3 schema version auto-adapted by v4.0.x.
 	WorkspaceSchemaVersionV3 = 3
 	// WorkspaceSchemaVersionV4 is the current schema version for declarative .dev0.json manifests.
 	WorkspaceSchemaVersionV4 = 4
@@ -29,7 +31,7 @@ func errWorkspaceLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("workspace manifest v%d is no longer supported in v4.0.0; upgrade through v3.4.x first", displayVer)
+	return fmt.Errorf("workspace manifest v%d is no longer supported in v4.0.x; upgrade through v2.5.0 or v3.0.0 first", displayVer)
 }
 
 // WorkspaceRuntimes declares desired local runtime versions for a workspace.
@@ -336,8 +338,8 @@ func peekWorkspaceSchemaVersion(data []byte) (int, error) {
 	return version, nil
 }
 
-// ParseWorkspaceManifest decodes raw .dev0.json bytes, adapting v3 manifests into v4
-// (returning needsMigration=true), rejecting v1/v2 manifests, and rejecting schemaVersion > 4 or < 0.
+// ParseWorkspaceManifest decodes raw .dev0.json bytes, adapting v2/v3 manifests into v4
+// (returning needsMigration=true), rejecting v1 manifests, and rejecting schemaVersion > 4 or < 0.
 func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV4, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -346,7 +348,7 @@ func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV4, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV3 {
+	if version < WorkspaceSchemaVersionV2 {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
 	if version > WorkspaceSchemaVersionV4 {
@@ -362,11 +364,11 @@ func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV4, bool, error) {
 		}
 		return &m, false, nil
 	}
-	var v3 WorkspaceManifestV3
-	if err := json.Unmarshal(data, &v3); err != nil {
-		return nil, false, fmt.Errorf("parse workspace manifest v3: %w", err)
+	var legacy WorkspaceManifestV3
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return nil, false, fmt.Errorf("parse workspace manifest v%d: %w", version, err)
 	}
-	adapted := AdaptWorkspaceManifestV3(v3)
+	adapted := AdaptWorkspaceManifestV3(legacy)
 	if err := adapted.Validate(); err != nil {
 		return nil, true, fmt.Errorf("validate adapted workspace manifest: %w", err)
 	}
@@ -412,12 +414,16 @@ func ManifestSHA256(projectDir string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// MigrateWorkspaceFile upgrades a v3 <projectDir>/.dev0.json to canonical v4 JSON atomically,
-// writing a timestamped v3 backup first. Already-v4 manifests are left untouched.
+// MigrateWorkspaceFile upgrades a v2/v3 <projectDir>/.dev0.json to canonical v4 JSON atomically,
+// writing a timestamped legacy backup first. Already-v4 manifests are left untouched.
 func MigrateWorkspaceFile(projectDir string) error {
 	raw, err := readWorkspaceManifestBytes(projectDir)
 	if err != nil {
 		return fmt.Errorf("read workspace manifest: %w", err)
+	}
+	version, err := peekWorkspaceSchemaVersion(raw)
+	if err != nil {
+		return err
 	}
 	manifest, needsMigration, err := ParseWorkspaceManifest(raw)
 	if err != nil {
@@ -432,9 +438,9 @@ func MigrateWorkspaceFile(projectDir string) error {
 	}
 	out = append(out, '\n')
 
-	backupPath := workspaceV3BackupPath(projectDir)
-	if err := fsutil.WriteAtomicTemp(projectDir, ".dev0-v3-bak-*.tmp", backupPath, raw, 0o600); err != nil {
-		return fmt.Errorf("backup v3 workspace manifest: %w", err)
+	backupPath := workspaceLegacyBackupPath(projectDir, version)
+	if err := fsutil.WriteAtomicTemp(projectDir, fmt.Sprintf(".dev0-v%d-bak-*.tmp", version), backupPath, raw, 0o600); err != nil {
+		return fmt.Errorf("backup v%d workspace manifest: %w", version, err)
 	}
 	target := filepath.Join(projectDir, WorkspaceManifestFilename)
 	if err := fsutil.WriteAtomicTemp(projectDir, ".dev0-v4-*.tmp", target, out, 0o644); err != nil {
@@ -444,19 +450,19 @@ func MigrateWorkspaceFile(projectDir string) error {
 	return nil
 }
 
-func workspaceV3BackupPath(projectDir string) string {
-	base := filepath.Join(projectDir, ".dev0.v3")
+func workspaceLegacyBackupPath(projectDir string, version int) string {
+	base := filepath.Join(projectDir, fmt.Sprintf(".dev0.v%d", version))
 	raw := fsutil.UniqueBackupPath(base)
 	suffix := strings.TrimPrefix(raw, base+".bak-")
-	cand := filepath.Join(projectDir, fmt.Sprintf(".dev0.v3.%s.bak.json", suffix))
+	cand := filepath.Join(projectDir, fmt.Sprintf(".dev0.v%d.%s.bak.json", version, suffix))
 	if _, err := os.Stat(cand); errors.Is(err, os.ErrNotExist) {
 		return cand
 	}
 	for i := 1; i < 1000; i++ {
-		alt := filepath.Join(projectDir, fmt.Sprintf(".dev0.v3.%s-%d.bak.json", suffix, i))
+		alt := filepath.Join(projectDir, fmt.Sprintf(".dev0.v%d.%s-%d.bak.json", version, suffix, i))
 		if _, err := os.Stat(alt); errors.Is(err, os.ErrNotExist) {
 			return alt
 		}
 	}
-	return filepath.Join(projectDir, fmt.Sprintf(".dev0.v3.%s-%d.bak.json", suffix, time.Now().UnixNano()))
+	return filepath.Join(projectDir, fmt.Sprintf(".dev0.v%d.%s-%d.bak.json", version, suffix, time.Now().UnixNano()))
 }

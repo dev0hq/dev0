@@ -279,8 +279,8 @@ func Defaults(p Paths) Config {
 }
 
 // Load reads config.json layered over defaults. Missing config.json creates a default v4 file.
-// v3 sectioned files are backed up and atomically migrated to schemaVersion 4 while preserving
-// the user's chosen proxy engine. Legacy v1/v2 files (< 3) are rejected with an upgrade error.
+// v2 and v3 sectioned files are backed up and atomically migrated to schemaVersion 4 while preserving
+// the user's chosen proxy engine. Legacy v1 files (< 2) are rejected with an upgrade error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -306,7 +306,7 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 3 {
+	if version < 2 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
@@ -316,7 +316,7 @@ func Load(p Paths) (Config, error) {
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v3 sectioned JSON losslessly to canonical v4 format, preserving the existing engine choice.
+	// Migrate v2/v3 sectioned JSON losslessly to canonical v4 format, preserving the existing engine choice.
 	cfg, err := decodeConfigV3(data, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
@@ -332,8 +332,8 @@ func Load(p Paths) (Config, error) {
 	}
 	cfg.WebServer = cfg.Proxy.Engine
 	cfg = Normalize(cfg, p)
-	if err := backupV3Config(p.ConfigFile, data); err != nil {
-		return Config{}, fmt.Errorf("backup v3 config %s: %w", p.ConfigFile, err)
+	if err := backupLegacyConfig(p.ConfigFile, version, data); err != nil {
+		return Config{}, fmt.Errorf("backup v%d config %s: %w", version, p.ConfigFile, err)
 	}
 	if err := Save(p, cfg); err != nil {
 		return Config{}, err

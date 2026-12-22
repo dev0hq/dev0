@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.0.2] - 2026-12-22
+
+### Fixed
+
+- **Direct `v2 → v4` Config & Workspace Auto-Migration:** Restored lossless automatic migration for `schemaVersion: 2` `config.json` and `.dev0.json` files (preserving `network.webServer` → `proxy.engine` and writing `0600` `config.v2.*.bak.json` / `.dev0.v2.*.bak.json` backups), fixing silent startup failures when upgrading directly from `v2.x` via Scoop (`internal/config/config.go`, `schema_v4.go`, `workspace_v4.go`, `deprecations.go`). Only `v1` (`< 2`) files remain rejected.
+- **Visible Fatal GUI Startup Errors:** Added `app.ReportFatalStartupError` (`internal/app/startup_error_{windows,other}.go`, wired into `main.go`) to write `<BaseDir>/logs/startup-error.log` and show a native Windows error `MessageBoxW` when `-H windowsgui` fails to initialize instead of exiting silently.
+- **`publish-scoop` PowerShell Syntax:** Fixed backtick-continued `.Replace(...)` method chaining in `.github/workflows/release.yml` (`3e69ef1`) so stable release tags auto-update `dev0hq/scoop-bucket` cleanly.
+
 ## [4.0.1] - 2026-12-22
 
 ### Fixed

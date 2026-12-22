@@ -59,10 +59,10 @@ func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 		return nil, err
 	}
 	var notices []DeprecationNotice
-	if version == 3 {
+	if version == 2 || version == 3 {
 		notices = append(notices, ConfigV3DeprecationNotice())
 	}
-	if version >= 3 {
+	if version >= 2 {
 		var raw struct {
 			Network struct {
 				WebServer string `json:"webServer"`
@@ -84,7 +84,7 @@ func CheckWorkspaceDeprecations(data []byte) ([]DeprecationNotice, error) {
 	if err != nil {
 		return nil, err
 	}
-	if version == WorkspaceSchemaVersionV3 {
+	if version == WorkspaceSchemaVersionV2 || version == WorkspaceSchemaVersionV3 {
 		return []DeprecationNotice{WorkspaceV3DeprecationNotice()}, nil
 	}
 	return nil, nil

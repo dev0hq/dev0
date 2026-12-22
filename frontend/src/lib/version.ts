@@ -1,1 +1,1 @@
-export const FALLBACK_APP_VERSION = '4.0.1';
+export const FALLBACK_APP_VERSION = '4.0.2';

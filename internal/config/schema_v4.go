@@ -17,7 +17,7 @@ func errConfigLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("config schemaVersion %d is no longer supported in v4.0.0; upgrade through v3.4.x first", displayVer)
+	return fmt.Errorf("config schemaVersion %d is no longer supported in v4.0.x; upgrade through v2.5.0 or v3.0.0 first", displayVer)
 }
 
 type configUIV4 struct {
@@ -284,16 +284,16 @@ func peekSchemaVersion(data []byte) (int, error) {
 	return version, nil
 }
 
-func backupV3Config(configFile string, data []byte) error {
+func backupLegacyConfig(configFile string, version int, data []byte) error {
 	dir := filepath.Dir(configFile)
-	base := filepath.Join(dir, "config.v3")
+	base := filepath.Join(dir, fmt.Sprintf("config.v%d", version))
 	raw := fsutil.UniqueBackupPath(base)
 	suffix := strings.TrimPrefix(raw, base+".bak-")
-	cand := filepath.Join(dir, fmt.Sprintf("config.v3.%s.bak.json", suffix))
+	cand := filepath.Join(dir, fmt.Sprintf("config.v%d.%s.bak.json", version, suffix))
 	if _, err := os.Stat(cand); !errors.Is(err, os.ErrNotExist) {
 		found := false
 		for i := 1; i < 1000; i++ {
-			alt := filepath.Join(dir, fmt.Sprintf("config.v3.%s-%d.bak.json", suffix, i))
+			alt := filepath.Join(dir, fmt.Sprintf("config.v%d.%s-%d.bak.json", version, suffix, i))
 			if _, statErr := os.Stat(alt); errors.Is(statErr, os.ErrNotExist) {
 				cand = alt
 				found = true
@@ -301,10 +301,10 @@ func backupV3Config(configFile string, data []byte) error {
 			}
 		}
 		if !found {
-			cand = filepath.Join(dir, fmt.Sprintf("config.v3.%s-%d.bak.json", suffix, time.Now().UnixNano()))
+			cand = filepath.Join(dir, fmt.Sprintf("config.v%d.%s-%d.bak.json", version, suffix, time.Now().UnixNano()))
 		}
 	}
-	return fsutil.WriteAtomicTemp(dir, "config-v3-bak-*.tmp", cand, data, 0o600)
+	return fsutil.WriteAtomicTemp(dir, fmt.Sprintf("config-v%d-bak-*.tmp", version), cand, data, 0o600)
 }
 
 // ValidateFile checks JSON syntax, schemaVersion, and Validate(cfg) without modifying disk.
@@ -331,7 +331,7 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Error = err.Error()
 		return report, err
 	}
-	if version < 3 {
+	if version < 2 {
 		err = errConfigLegacyUnsupported(version)
 		report.Error = err.Error()
 		return report, err

@@ -20,23 +20,53 @@ func TestWorkspaceLoadMissingReturnsNil(t *testing.T) {
 	}
 }
 
-func TestWorkspaceLoadV1AndV2Rejected(t *testing.T) {
+func TestWorkspaceLoadV1RejectedAndV2Migrates(t *testing.T) {
 	for _, raw := range []string{
 		`{"name": "legacy-app", "domain": "legacy.test", "phpVersion": "8.3"}`,
 		`{"schemaVersion": 1, "name": "legacy-app"}`,
-		`{"schemaVersion": 2, "name": "v2-app"}`,
 	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, WorkspaceManifestFilename)
 		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := LoadWorkspaceManifest(dir); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
-			t.Fatalf("expected v1/v2 rejection for %s, got %v", raw, err)
+		if _, _, err := LoadWorkspaceManifest(dir); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
+			t.Fatalf("expected v1 rejection for %s, got %v", raw, err)
 		}
-		if err := MigrateWorkspaceFile(dir); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
-			t.Fatalf("expected migrate v1/v2 rejection for %s, got %v", raw, err)
+		if err := MigrateWorkspaceFile(dir); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
+			t.Fatalf("expected migrate v1 rejection for %s, got %v", raw, err)
 		}
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, WorkspaceManifestFilename)
+	v2Raw := `{"schemaVersion": 2, "name": "v2-app", "domain": "v2.test", "runtimes": {"php": "8.3"}}`
+	if err := os.WriteFile(path, []byte(v2Raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, needsMig, err := LoadWorkspaceManifest(dir)
+	if err != nil {
+		t.Fatalf("LoadWorkspaceManifest v2: %v", err)
+	}
+	if !needsMig || m.SchemaVersion != WorkspaceSchemaVersionV4 || m.Runtimes.PHP != "8.3" {
+		t.Fatalf("unexpected adapted v2 manifest: m=%+v needsMig=%v", m, needsMig)
+	}
+	if err := MigrateWorkspaceFile(dir); err != nil {
+		t.Fatalf("MigrateWorkspaceFile v2: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundBackup bool
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".dev0.v2.") && strings.HasSuffix(e.Name(), ".bak.json") {
+			foundBackup = true
+			break
+		}
+	}
+	if !foundBackup {
+		t.Fatalf("expected .dev0.v2.*.bak.json backup file in %s", dir)
 	}
 }
 
@@ -144,7 +174,6 @@ func TestWorkspaceManifestSHA256AndValidationV4(t *testing.T) {
 	badCases := []string{
 		`{"name":"v1-unversioned"}`,
 		`{"schemaVersion":1,"name":"v1"}`,
-		`{"schemaVersion":2,"name":"v2"}`,
 		`{"schemaVersion":4,"docRoot":"../escape"}`,
 		`{"schemaVersion":4,"env":{"PATH":"/evil"}}`,
 		`{"schemaVersion":4,"env":{"LD_PRELOAD":"/evil.so"}}`,

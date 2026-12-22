@@ -210,7 +210,7 @@ func TestServiceManifestValidationAndBuiltInOverrideRejected(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsLegacyV1AndV2Config(t *testing.T) {
+func TestLoadRejectsLegacyV1Config(t *testing.T) {
 	dir := t.TempDir()
 	paths, err := ResolvePaths(dir)
 	if err != nil {
@@ -219,12 +219,11 @@ func TestLoadRejectsLegacyV1AndV2Config(t *testing.T) {
 	for _, raw := range []string{
 		`{"theme":"dark","enabledModules":["services","sites","settings"]}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
-		`{"schemaVersion":2,"ui":{"theme":"dark"}}`,
 	} {
 		if err := os.WriteFile(paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v3.4.x first") {
+		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
 			t.Fatalf("expected legacy rejection error for %s, got %v", raw, err)
 		}
 	}

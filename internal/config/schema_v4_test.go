@@ -308,9 +308,8 @@ func TestV4RejectsLegacyAndMalformedSchemas(t *testing.T) {
 		content string
 		wantMsg string
 	}{
-		{"unversioned v1", `{"theme":"dark"}`, "upgrade through v3.4.x first"},
-		{"explicit v1", `{"schemaVersion": 1, "theme":"dark"}`, "upgrade through v3.4.x first"},
-		{"legacy v2", `{"schemaVersion": 2, "ui":{"theme":"dark"}}`, "upgrade through v3.4.x first"},
+		{"unversioned v1", `{"theme":"dark"}`, "upgrade through v2.5.0 or v3.0.0 first"},
+		{"explicit v1", `{"schemaVersion": 1, "theme":"dark"}`, "upgrade through v2.5.0 or v3.0.0 first"},
 		{"future version 99", `{"schemaVersion": 99}`, "unsupported config schemaVersion"},
 		{"negative version", `{"schemaVersion": -1}`, "invalid config schemaVersion"},
 		{"string version", `{"schemaVersion": "4"}`, "invalid schemaVersion"},
