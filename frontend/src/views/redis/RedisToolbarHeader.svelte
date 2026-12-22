@@ -11,11 +11,10 @@
     type UiMenuItem,
     type UiSelectItem,
   } from '../../components/ui';
-  import type { DBConnection } from '../../lib/types';
-  import type { RedisKeyspaceDB } from '../../modules/redis/api';
+  import type { RedisConnection, RedisKeyspaceDB } from '../../modules/redis/api';
 
   interface Props {
-    activeConn: DBConnection | null;
+    activeConn: RedisConnection | null;
     safeModeDefault: boolean;
     connMenuItems: UiMenuItem[];
     errMsg: string;

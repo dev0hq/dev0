@@ -4,13 +4,13 @@
   import { UiButton, UiMetaRow, UiStatusDot } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
   import type { RedisPubSubMessage } from '../../modules/redis/api';
-  import type { DBConnection } from '../../lib/types';
+  import type { RedisConnection } from '../../modules/redis/api';
   import RedisPubSubFeed from './RedisPubSubFeed.svelte';
   import RedisPubSubPublishBar from './RedisPubSubPublishBar.svelte';
   import { decodePubSubFrame, encodePubSubCtrl, parseAddrList } from './redisHelpers';
 
   interface Props {
-    conn: DBConnection | null;
+    conn: RedisConnection | null;
     onLog: (source: string, level: string, message: string) => void;
     onGuardMutation: (
       title: string,

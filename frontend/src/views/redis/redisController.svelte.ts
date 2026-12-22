@@ -1,7 +1,7 @@
 import { invalidateCache } from '../../lib/ttlCache';
 import { copyText, loadPref, savePref } from '../../lib/ui';
-import { redisApi, type RedisKeyspaceDB } from '../../modules/redis/api';
-import type { DBConnection, RedisKeyDetail, RedisKeyInfo, SSHHost } from '../../lib/types';
+import { redisApi, type RedisConnection, type RedisKeyspaceDB, type RedisModuleInfo } from '../../modules/redis/api';
+import type { RedisKeyDetail, RedisKeyInfo, SSHHost } from '../../lib/types';
 import type { UiSelectItem } from '../../components/ui';
 import { isMutatingCommand, MAX_CLI_HISTORY, type RedisInspectorTab } from './redisHelpers';
 import {
@@ -24,7 +24,8 @@ export class RedisController {
   private keyspaceSeq = 0;
   private histSeq = 0;
 
-  connections = $state.raw<DBConnection[]>([]);
+  connections = $state.raw<RedisConnection[]>([]);
+  modules = $state.raw<RedisModuleInfo[]>([]);
   sshHosts = $state.raw<SSHHost[]>([]);
   selectedId = $state(loadPref('redisConnId', ''));
   pattern = $state('*');
@@ -49,7 +50,7 @@ export class RedisController {
   cliHistIdx = $state(-1);
   errMsg = $state('');
   formOpen = $state(false);
-  editingConn = $state<DBConnection | null>(null);
+  editingConn = $state<RedisConnection | null>(null);
   inspectorTab = $state<RedisInspectorTab>('value');
   mainPaneMode = $state<'explorer' | 'stats'>('explorer');
   loadingConns = $state(false);
@@ -58,13 +59,13 @@ export class RedisController {
   loadingMore = $state(false);
   inspecting = $state(false);
   cliRunning = $state(false);
-  deleteConnTarget = $state<DBConnection | null>(null);
-  pendingCliConfirm = $state<{ conn: DBConnection; cmd: string } | null>(null);
+  deleteConnTarget = $state<RedisConnection | null>(null);
+  pendingCliConfirm = $state<{ conn: RedisConnection; cmd: string } | null>(null);
   pendingDeleteKey = $state<string | null>(null);
   pendingBulkDeleteKeys = $state.raw<string[]>([]);
   pendingProdAction = $state<PendingProdAction | null>(null);
 
-  redisConns = $derived(this.connections.filter((c) => c.engine === 'redis'));
+  redisConns = $derived(this.connections);
   activeConn = $derived(this.redisConns.find((c) => c.id === this.selectedId) ?? null);
   connSelectItems = $derived<UiSelectItem[]>(this.redisConns.map((c) => ({ value: c.id, label: c.label })));
   sshSelectItems = $derived<UiSelectItem[]>([
@@ -99,7 +100,7 @@ export class RedisController {
     this.onLog = onLog;
   }
 
-  openConnForm = (c: DBConnection | null = null) => {
+  openConnForm = (c: RedisConnection | null = null) => {
     this.editingConn = c;
     this.formOpen = true;
   };
@@ -180,8 +181,16 @@ export class RedisController {
     this.keyspaceSeq++;
     this.resetTransientState();
     const target = this.connections.find((c) => c.id === id);
-    this.activeDbIndex =
-      target?.mode === 'cluster' ? 0 : Math.max(0, Number.parseInt(target?.databaseName || '0', 10) || 0);
+    this.activeDbIndex = target?.mode === 'cluster' ? 0 : Math.max(0, target?.databaseIndex ?? 0);
+    this.modules = [];
+    if (id) {
+      void redisApi
+        .redisDetectModules(id)
+        .then((list) => {
+          if (this.selectedId === id) this.modules = list;
+        })
+        .catch(() => undefined);
+    }
     if (id && target && target.mode !== 'cluster') void this.loadKeyspaceDBs(id);
     void this.loadConsoleHistory(id);
   };
@@ -214,7 +223,7 @@ export class RedisController {
       const data = await fetchRedisConnectionsAndSSH(forceConns);
       this.connections = data.connections;
       this.sshHosts = data.sshHosts;
-      const nextRedis = data.connections.filter((c) => c.engine === 'redis');
+      const nextRedis = data.connections;
       if (nextRedis.length === 0) {
         this.selectedId = '';
         this.resetTransientState();
@@ -233,7 +242,7 @@ export class RedisController {
     }
   };
 
-  testConn = async (c: DBConnection) => {
+  testConn = async (c: RedisConnection) => {
     this.testingId = c.id;
     this.errMsg = '';
     try {
@@ -478,11 +487,11 @@ export class RedisController {
     this.deleteKeysBatch(targets, true);
   };
 
-  handleSavedConn = async (saved: DBConnection) => {
+  handleSavedConn = async (saved: RedisConnection) => {
     this.editingConn = null;
     this.formOpen = false;
     this.onLog('redis', 'ok', `Saved Redis connection "${saved.label}"`);
-    invalidateCache('db:connections');
+    invalidateCache('redis:connections');
     this.selectConn(saved.id);
     await this.refresh(true);
   };

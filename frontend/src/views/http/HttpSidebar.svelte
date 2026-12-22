@@ -12,6 +12,7 @@
     selectedRequestId: string;
     onSelectSaved: (saved: HTTPSavedRequest) => void;
     onSelectHistory: (req: HTTPRequestSpec) => void;
+    onRunCollection?: (col: HTTPCollection) => void;
     onCollectionsChanged: () => void;
     onHistoryCleared: () => void;
     onLog: (source: string, level: string, message: string) => void;
@@ -24,6 +25,7 @@
     selectedRequestId,
     onSelectSaved,
     onSelectHistory,
+    onRunCollection,
     onCollectionsChanged,
     onHistoryCleared,
     onLog,
@@ -198,6 +200,16 @@
                 <span class="col-name truncate" title={col.name}>{col.name}</span>
                 <span class="mono muted col-cnt">{reqs.length}</span>
               </button>
+              {#if onRunCollection && reqs.length > 0}
+                <UiButton
+                  variant="icon"
+                  size="sm"
+                  icon="play"
+                  title={`Run collection "${col.name}"`}
+                  ariaLabel={`Run collection ${col.name}`}
+                  onclick={() => onRunCollection(col)}
+                />
+              {/if}
               <UiButton
                 variant="icon"
                 size="sm"

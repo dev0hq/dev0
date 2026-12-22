@@ -213,6 +213,17 @@ export function ReplayWebhook(eventID: string, targetURL: string): $CancellableP
 }
 
 /**
+ * RunHTTPCollection executes all saved requests in collectionID sequentially against envID
+ * (or the active environment when envID is empty), hydrating keyring secrets, chaining
+ * extracted session variables between steps, and evaluating per-request assertions.
+ */
+export function RunHTTPCollection(collectionID: string, envID: string, stopOnError: boolean): $CancellablePromise<httpclient$0.CollectionRunResult> {
+    return $Call.ByID(2248222969, collectionID, envID, stopOnError).then(($result: any) => {
+        return $$createType24($result);
+    });
+}
+
+/**
  * SaveHTTPAssertion inserts or updates an assertion rule.
  */
 export function SaveHTTPAssertion(r: httpclient$0.AssertionRule): $CancellablePromise<httpclient$0.AssertionRule> {
@@ -314,7 +325,7 @@ export function SetWebhookMock(mock: httpclient$0.WebhookMock): $CancellableProm
  */
 export function StartTrafficProxy(targetURL: string): $CancellablePromise<httpclient$0.TrafficProxyStatus> {
     return $Call.ByID(3993271843, targetURL).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
@@ -338,19 +349,19 @@ export function StopWebhookCatcher(): $CancellablePromise<void> {
  */
 export function TrafficProxyStatus(): $CancellablePromise<httpclient$0.TrafficProxyStatus> {
     return $Call.ByID(3128921313).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
 export function WebhookStatus(): $CancellablePromise<$models.WebhookSnapshot> {
     return $Call.ByID(3182078955).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
 export function WebhookSummaries(): $CancellablePromise<$models.WebhookSnapshot> {
     return $Call.ByID(3440700031).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -379,5 +390,6 @@ const $$createType20 = $Create.Array($$createType19);
 const $$createType21 = httpclient$0.WebhookForwardRule.createFrom;
 const $$createType22 = $Create.Array($$createType21);
 const $$createType23 = httpclient$0.Response.createFrom;
-const $$createType24 = httpclient$0.TrafficProxyStatus.createFrom;
-const $$createType25 = $models.WebhookSnapshot.createFrom;
+const $$createType24 = httpclient$0.CollectionRunResult.createFrom;
+const $$createType25 = httpclient$0.TrafficProxyStatus.createFrom;
+const $$createType26 = $models.WebhookSnapshot.createFrom;

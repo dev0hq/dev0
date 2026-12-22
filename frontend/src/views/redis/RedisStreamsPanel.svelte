@@ -1,13 +1,13 @@
 <script lang="ts">
   import { UiButton, UiEmptyState, UiMetaRow, UiTabs, type UiTabItem } from '../../components/ui';
-  import { redisApi, type RedisStreamRangeResult } from '../../modules/redis/api';
+  import { redisApi, type RedisConnection, type RedisStreamRangeResult } from '../../modules/redis/api';
   import { copyText } from '../../lib/ui';
-  import type { DBConnection } from '../../lib/types';
+  import { parseStreamFieldsInput } from './redisHelpers';
   import RedisStreamAddForm from './RedisStreamAddForm.svelte';
   import RedisStreamGroupsPane from './RedisStreamGroupsPane.svelte';
 
   interface Props {
-    conn: DBConnection | null;
+    conn: RedisConnection | null;
     initialKey?: string;
     onLog: (source: string, level: string, message: string) => void;
     onGuardMutation: (
@@ -67,42 +67,9 @@
 
   function toggleOrder() {
     reverseOrder = !reverseOrder;
-    if (reverseOrder && rangeStart === '-' && rangeEnd === '+') {
-      rangeStart = '+';
-      rangeEnd = '-';
-    } else if (!reverseOrder && rangeStart === '+' && rangeEnd === '-') {
-      rangeStart = '-';
-      rangeEnd = '+';
-    }
+    if (reverseOrder && rangeStart === '-' && rangeEnd === '+') [rangeStart, rangeEnd] = ['+', '-'];
+    else if (!reverseOrder && rangeStart === '+' && rangeEnd === '-') [rangeStart, rangeEnd] = ['-', '+'];
     if (conn && streamKey.trim()) void loadStream();
-  }
-
-  function parseFieldsInput(raw: string): Record<string, string> {
-    const trimmed = raw.trim();
-    if (!trimmed) throw new Error('Enter at least one field (JSON object or field=value lines).');
-    if (trimmed.startsWith('{')) {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('JSON fields must be a flat object.');
-      }
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-        if (!k.trim()) throw new Error('Field name cannot be empty.');
-        out[k] = typeof v === 'string' ? v : JSON.stringify(v);
-      }
-      if (Object.keys(out).length === 0) throw new Error('At least one field is required.');
-      return out;
-    }
-    const out: Record<string, string> = {};
-    for (const line of trimmed.split(/\r?\n/)) {
-      const t = line.trim();
-      if (!t) continue;
-      const idx = t.indexOf('=');
-      if (idx <= 0) throw new Error(`Invalid field line "${t}" (use field=value or JSON).`);
-      out[t.slice(0, idx).trim()] = t.slice(idx + 1).trim();
-    }
-    if (Object.keys(out).length === 0) throw new Error('At least one field is required.');
-    return out;
   }
 
   async function loadStream() {
@@ -159,7 +126,7 @@
     if (!conn || conn.readOnly || !streamKey.trim() || adding) return;
     let fields: Record<string, string>;
     try {
-      fields = parseFieldsInput(rawFieldsText);
+      fields = parseStreamFieldsInput(rawFieldsText);
     } catch (err) {
       errMsg = String(err);
       return;

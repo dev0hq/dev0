@@ -27,14 +27,21 @@ func (m *HTTPModule) loadEnvironmentVars(deps Deps, envID string) map[string]str
 	if id == "" || deps.DB == nil || deps.DB.SQL() == nil {
 		return nil
 	}
-	var raw string
-	err := deps.DB.SQL().QueryRow(`SELECT variables_json FROM http_environments WHERE id = ?`, id).Scan(&raw)
+	var raw, secretRef string
+	err := deps.DB.SQL().QueryRow(`SELECT variables_json, secret_ref FROM http_environments WHERE id = ?`, id).Scan(&raw, &secretRef)
 	if err != nil {
 		return nil
 	}
 	vars := make(map[string]string)
 	if json.Unmarshal([]byte(raw), &vars) != nil {
 		return nil
+	}
+	if secretRef != "" {
+		for k, v := range loadHTTPEnvSecrets(deps, secretRef) {
+			if v != "" {
+				vars[k] = v
+			}
+		}
 	}
 	return vars
 }
@@ -160,7 +167,8 @@ func (api *HTTPAPI) SendHTTPRequestWithEnv(requestID, envID string, req httpclie
 	}
 	envVars := api.m.loadEnvironmentVars(deps, effectiveEnvID)
 	sessVars := api.m.snapshotSessionVars()
-	interp := httpclient.InterpolateRequest(req, envVars, sessVars)
+	hydrated := hydrateHTTPRequestSecrets(deps, req)
+	interp := httpclient.InterpolateRequest(hydrated, envVars, sessVars)
 
 	ctx := context.Background()
 	var cancel context.CancelFunc

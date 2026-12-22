@@ -182,14 +182,20 @@
             bind:value={editName}
           />
           <p class="env-note muted">
-            Use <code>{'{{var}}'}</code> in URL, headers, body, or auth. Sensitive keys (token/secret/password) are stripped
-            from SQLite; store ephemeral secrets in Session vars.
+            Use <code>{'{{var}}'}</code> in URL, headers, body, or auth. Sensitive keys (token/secret/password/api_key) are
+            stored in your OS keyring via SecretRef (never plaintext in SQLite).
           </p>
           <div class="kv-list">
             {#each rows as row, idx (idx)}
+              {@const isSec = isSecretKeyName(row.key)}
               <div class="kv-edit-row">
                 <input class="ui-input mono" placeholder="key" bind:value={row.key} />
-                <input class="ui-input mono" placeholder="value" bind:value={row.value} />
+                <input
+                  class="ui-input mono"
+                  type={isSec ? 'password' : 'text'}
+                  placeholder={isSec ? 'Saved in OS keyring (enter to update)' : 'value'}
+                  bind:value={row.value}
+                />
                 <UiButton
                   variant="icon"
                   size="sm"

@@ -469,34 +469,6 @@ func (c *Client) GetInfo(conn store.DBConnection, password, section string) (str
 	return rc.Info(ctx, sec).Result()
 }
 
-// GetSlowLog returns recent Redis SLOWLOG entries.
-func (c *Client) GetSlowLog(conn store.DBConnection, password string, limit int64) ([]SlowLogEntry, error) {
-	if limit <= 0 || limit > 128 {
-		limit = 32
-	}
-	rc, release, err := c.acquire(conn, password)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	raw, err := rc.SlowLogGet(ctx, limit).Result()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]SlowLogEntry, 0, len(raw))
-	for _, entry := range raw {
-		out = append(out, SlowLogEntry{
-			ID:         entry.ID,
-			Time:       entry.Time.UTC().Format(time.RFC3339),
-			DurationUs: entry.Duration.Microseconds(),
-			Args:       entry.Args,
-		})
-	}
-	return out, nil
-}
-
 // Exec runs a safe-mode validated Redis command line.
 func (c *Client) Exec(conn store.DBConnection, password, commandLine string, safeMode bool) (string, error) {
 	if err := ValidateCommand(commandLine, conn.ReadOnly, safeMode); err != nil {

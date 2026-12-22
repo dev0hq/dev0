@@ -1,7 +1,7 @@
 import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { copyText, loadPref, savePref } from '../../lib/ui';
-import { reviewsApi, type ReviewCapabilities } from '../../modules/reviews/api';
+import { reviewsApi, type CheckAnnotation, type ReviewCapabilities } from '../../modules/reviews/api';
 import type { DiffFile, GitAccount, PullRequest, PullRequestThread, Site } from '../../lib/types';
 import { ReviewsActionsState } from './reviewsActions.svelte';
 import {
@@ -49,6 +49,8 @@ export class ReviewsController {
   prs = $state.raw<PullRequest[]>([]);
   prPage = $state(1);
   diffs = $state.raw<DiffFile[]>([]);
+  checkAnnotations = $state.raw<CheckAnnotation[]>([]);
+  fromCache = $state(false);
   thread = $state.raw<PullRequestThread | null>(null);
   loadingThread = $state(false);
   threadErr = $state('');
@@ -305,10 +307,22 @@ export class ReviewsController {
     this.loadingPRs = true;
     this.errMsg = '';
     this.accountErrors = [];
+    if (targetPage === 1 && this.prs.length === 0) {
+      void reviewsApi
+        .listCachedPullRequests(reqScope)
+        .then((cached) => {
+          if (seq === this.prsSeq && this.loadingPRs && (cached.items?.length ?? 0) > 0) {
+            this.prs = cached.items;
+            this.fromCache = true;
+          }
+        })
+        .catch(() => undefined);
+    }
     try {
       const batch = await reviewsApi.listPullRequestsDetailed(reqScope, targetPage);
       if (seq !== this.prsSeq) return;
       this.prs = batch.items ?? [];
+      this.fromCache = false;
       if (reqScope === 'review' && targetPage === 1) {
         this.setAwaitingCount(this.prs.length);
       }
@@ -376,6 +390,7 @@ export class ReviewsController {
     const seq = ++this.diffSeq;
     this.selectedPR = pr;
     this.diffs = [];
+    this.checkAnnotations = [];
     this.thread = null;
     this.threadErr = '';
     this.diffFilter = '';
@@ -388,6 +403,14 @@ export class ReviewsController {
     this.scopeErr = null;
     void this.loadCapabilities(pr.accountId);
     void this.loadThread(pr);
+    void reviewsApi
+      .listPRCheckAnnotations(pr.accountId, pr.repo, pr.number)
+      .then((anns) => {
+        if (seq === this.diffSeq) this.checkAnnotations = anns;
+      })
+      .catch(() => {
+        if (seq === this.diffSeq) this.checkAnnotations = [];
+      });
     try {
       const next = await reviewsApi.getPullRequestDiff(pr.accountId, pr.repo, pr.number);
       if (seq === this.diffSeq) this.diffs = next;
@@ -404,6 +427,7 @@ export class ReviewsController {
     this.capSeq++;
     this.selectedPR = null;
     this.diffs = [];
+    this.checkAnnotations = [];
     this.thread = null;
     this.threadErr = '';
     this.loadingThread = false;

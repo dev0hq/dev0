@@ -258,3 +258,38 @@ export function decodePubSubFrame(
   }
   return null;
 }
+
+export function formatRedisBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function parseStreamFieldsInput(raw: string): Record<string, string> {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('Enter at least one field (JSON object or field=value lines).');
+  if (trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('JSON fields must be a flat object.');
+    }
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!k.trim()) throw new Error('Field name cannot be empty.');
+      out[k] = typeof v === 'string' ? v : JSON.stringify(v);
+    }
+    if (Object.keys(out).length === 0) throw new Error('At least one field is required.');
+    return out;
+  }
+  const out: Record<string, string> = {};
+  for (const line of trimmed.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    const idx = t.indexOf('=');
+    if (idx <= 0) throw new Error(`Invalid field line "${t}" (use field=value or JSON).`);
+    out[t.slice(0, idx).trim()] = t.slice(idx + 1).trim();
+  }
+  if (Object.keys(out).length === 0) throw new Error('At least one field is required.');
+  return out;
+}

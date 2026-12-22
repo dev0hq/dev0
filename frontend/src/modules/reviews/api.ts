@@ -30,6 +30,25 @@ export interface ReviewWorktreeInfo {
   isMain: boolean;
 }
 
+export interface CheckAnnotation {
+  path: string;
+  startLine: number;
+  endLine: number;
+  level: 'notice' | 'warning' | 'failure' | string;
+  title?: string;
+  message: string;
+  checkName?: string;
+}
+
+export interface PullRequestCursorBatch {
+  items: PullRequest[];
+  errors?: string[];
+  nextCursor?: string;
+  hasMore: boolean;
+  fromCache?: boolean;
+  cachedAt?: string;
+}
+
 export const reviewsApi = {
   listGitAccounts: () =>
     invoke<GitAccount[]>(
@@ -125,5 +144,26 @@ export const reviewsApi = {
   removeReviewWorktree: (repoDir: string, worktreePath: string, force = false) =>
     invoke<void>('ReviewsAPI', 'RemoveReviewWorktree', () =>
       wailsReviews.RemoveReviewWorktree(repoDir, worktreePath, force),
+    ),
+  listCachedPullRequests: (scope: string) =>
+    invoke<PullRequestCursorBatch>(
+      'ReviewsAPI',
+      'ListCachedPullRequests',
+      () => wailsReviews.ListCachedPullRequests(scope),
+      () => ({ items: [], hasMore: false, fromCache: true }),
+    ),
+  listPullRequestsCursor: (scope: string, cursor = '', limit = 30) =>
+    invoke<PullRequestCursorBatch>(
+      'ReviewsAPI',
+      'ListPullRequestsCursor',
+      () => wailsReviews.ListPullRequestsCursor(scope, cursor, limit),
+      () => ({ items: [], hasMore: false }),
+    ),
+  listPRCheckAnnotations: (accountId: string, repo: string, num: number) =>
+    invoke<CheckAnnotation[]>(
+      'ReviewsAPI',
+      'ListPRCheckAnnotations',
+      () => wailsReviews.ListPRCheckAnnotations(accountId, repo, num),
+      () => [],
     ),
 };

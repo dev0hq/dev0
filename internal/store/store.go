@@ -14,7 +14,17 @@ import (
 
 // DB wraps the pure-Go SQLite metadata database (zero CGO required).
 type DB struct {
-	sql *sql.DB
+	sql        *sql.DB
+	path       string
+	v3BackedUp bool
+}
+
+// Path returns the filesystem path this SQLite store was opened from (empty for in-memory DBs).
+func (d *DB) Path() string {
+	if d == nil {
+		return ""
+	}
+	return d.path
 }
 
 // sqliteFileURI builds a safe SQLite file: URI from a filesystem path without allowing query/fragment injection.
@@ -50,7 +60,7 @@ func Open(path string) (*DB, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("ping sqlite %s: %w", path, err)
 	}
-	db := &DB{sql: conn}
+	db := &DB{sql: conn, path: path}
 	if err := db.migrate(); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -181,6 +191,12 @@ func (d *DB) migrate() error {
 		if exists > 0 {
 			continue
 		}
+		upperDDL := strings.ToUpper(m.DDL)
+		if !d.v3BackedUp && d.path != "" && (strings.Contains(upperDDL, "DROP TABLE") || strings.Contains(upperDDL, "DELETE FROM")) {
+			if _, berr := d.BackupBeforeMigration(); berr == nil {
+				d.v3BackedUp = true
+			}
+		}
 		tx, err := d.sql.Begin()
 		if err != nil {
 			return fmt.Errorf("begin migration %d: %w", m.Version, err)
@@ -227,6 +243,12 @@ func (d *DB) ApplyModuleMigrations(moduleID string, migrations []Migration) erro
 		}
 		if exists > 0 {
 			continue
+		}
+		upperDDL := strings.ToUpper(m.DDL)
+		if !d.v3BackedUp && d.path != "" && (strings.Contains(upperDDL, "DROP TABLE") || strings.Contains(upperDDL, "DELETE FROM")) {
+			if _, berr := d.BackupBeforeMigration(); berr == nil {
+				d.v3BackedUp = true
+			}
 		}
 		tx, err := d.sql.Begin()
 		if err != nil {

@@ -81,21 +81,50 @@ export function GetReviewCapabilities(accountID: string): $CancellablePromise<gi
     });
 }
 
+/**
+ * ListCachedPullRequests hydrates the PR/MR inbox instantaneously from SQLite reviews_inbox_cache
+ * for zero-latency startup and offline inspection (never stores tokens).
+ */
+export function ListCachedPullRequests(scope: string): $CancellablePromise<$models.PullRequestCursorBatch> {
+    return $Call.ByID(3506548878, scope).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
 export function ListGitAccounts(): $CancellablePromise<store$0.GitAccount[]> {
     return $Call.ByID(652740115).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
+    });
+}
+
+/**
+ * ListPRCheckAnnotations returns file+line CI check-run annotations for overlaying in ReviewsDiffPane.
+ */
+export function ListPRCheckAnnotations(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.CheckAnnotation[]> {
+    return $Call.ByID(2088958889, accountID, repo, $number).then(($result: any) => {
+        return $$createType8($result);
     });
 }
 
 export function ListPullRequests(scope: string): $CancellablePromise<githost$0.PullRequest[]> {
     return $Call.ByID(1998591980, scope).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType10($result);
+    });
+}
+
+/**
+ * ListPullRequestsCursor fetches open PRs/MRs across enabled accounts using ForgeV2 cursor pagination
+ * and updates reviews_inbox_cache on first-page fetches.
+ */
+export function ListPullRequestsCursor(scope: string, cursor: string, limit: number): $CancellablePromise<$models.PullRequestCursorBatch> {
+    return $Call.ByID(3882841134, scope, cursor, limit).then(($result: any) => {
+        return $$createType4($result);
     });
 }
 
 export function ListPullRequestsDetailed(scope: string, page: number): $CancellablePromise<$models.PullRequestBatch> {
     return $Call.ByID(3553649572, scope, page).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType11($result);
     });
 }
 
@@ -104,7 +133,7 @@ export function ListPullRequestsDetailed(scope: string, page: number): $Cancella
  */
 export function ListReviewWorktrees(projectDir: string): $CancellablePromise<gitlocal$0.WorktreeInfo[]> {
     return $Call.ByID(1971917201, projectDir).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType13($result);
     });
 }
 
@@ -132,7 +161,7 @@ export function PostPRComment(accountID: string, repo: string, $number: number, 
 
 export function RegisteredGitProviders(): $CancellablePromise<string[]> {
     return $Call.ByID(4148255775).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType14($result);
     });
 }
 
@@ -153,7 +182,7 @@ export function RequestChangesPR(accountID: string, repo: string, $number: numbe
 
 export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<store$0.GitAccount> {
     return $Call.ByID(2294797247, acct, pat).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -162,7 +191,7 @@ export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $Cancella
  */
 export function TestGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<$models.GitAccountTestResult> {
     return $Call.ByID(1053309846, acct, pat).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType15($result);
     });
 }
 
@@ -171,12 +200,15 @@ const $$createType0 = githost$0.DiffFile.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = githost$0.PullRequestThread.createFrom;
 const $$createType3 = githost$0.ReviewCapabilities.createFrom;
-const $$createType4 = store$0.GitAccount.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = githost$0.PullRequest.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $models.PullRequestBatch.createFrom;
-const $$createType9 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType4 = $models.PullRequestCursorBatch.createFrom;
+const $$createType5 = store$0.GitAccount.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = githost$0.CheckAnnotation.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = githost$0.PullRequest.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $Create.Array($Create.Any);
-const $$createType12 = $models.GitAccountTestResult.createFrom;
+const $$createType11 = $models.PullRequestBatch.createFrom;
+const $$createType12 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $Create.Array($Create.Any);
+const $$createType15 = $models.GitAccountTestResult.createFrom;

@@ -41,6 +41,16 @@ export function CheckRegistryUpdates(indexURL: string): $CancellablePromise<plug
 }
 
 /**
+ * CheckSignedRegistryUpdates fetches indexURL, enforces fail-closed Ed25519 signature verification when
+ * pinnedPublicKey (hex or base64) or an embedded signature is present, and diffs entries against local installs.
+ */
+export function CheckSignedRegistryUpdates(indexURL: string, pinnedPublicKey: string): $CancellablePromise<plugins$0.RegistryEntryStatus[]> {
+    return $Call.ByID(2547254807, indexURL, pinnedPublicKey).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
  * DeleteRegistryBookmark removes a saved registry bookmark by ID.
  */
 export function DeleteRegistryBookmark(id: string): $CancellablePromise<void> {

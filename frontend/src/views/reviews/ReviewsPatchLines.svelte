@@ -1,6 +1,7 @@
 <script lang="ts">
   import { UiButton } from '../../components/ui';
   import type { ReviewComment } from '../../lib/types';
+  import type { CheckAnnotation } from '../../modules/reviews/api';
 
   interface ParsedDiffLine {
     idx: number;
@@ -14,12 +15,21 @@
     path: string;
     patch: string;
     inlineComments: ReviewComment[];
+    annotations?: CheckAnnotation[];
     canInlineComment: boolean;
     inlineBusy: boolean;
     onSubmitInlineComment: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => Promise<boolean>;
   }
 
-  let { path, patch, inlineComments, canInlineComment, inlineBusy, onSubmitInlineComment }: Props = $props();
+  let {
+    path,
+    patch,
+    inlineComments,
+    annotations = [],
+    canInlineComment,
+    inlineBusy,
+    onSubmitInlineComment,
+  }: Props = $props();
 
   let composerKey = $state('');
   let composerLine = $state(0);
@@ -80,6 +90,18 @@
     return map;
   });
 
+  const annotationsByLine = $derived.by(() => {
+    const map = new Map<number, CheckAnnotation[]>();
+    for (const a of annotations) {
+      if (a.path !== path || !a.startLine) continue;
+      const line = a.endLine >= a.startLine ? a.endLine : a.startLine;
+      const list = map.get(line) ?? [];
+      list.push(a);
+      map.set(line, list);
+    }
+    return map;
+  });
+
   function anchorForLine(l: ParsedDiffLine): { key: string; line: number; side: 'RIGHT' | 'LEFT' } | null {
     if (l.kind === 'del' && l.oldLine !== null) {
       return { key: `LEFT:${l.oldLine}`, line: l.oldLine, side: 'LEFT' };
@@ -118,6 +140,7 @@
   {#each parsedLines as l (l.idx)}
     {@const anchor = anchorForLine(l)}
     {@const lineComments = anchor ? (commentsByAnchor.get(anchor.key) ?? []) : []}
+    {@const lineAnnotations = l.newLine !== null ? (annotationsByLine.get(l.newLine) ?? []) : []}
     <div class="pl-row pl-{l.kind}">
       <span class="pl-gutter">
         {#if canInlineComment && anchor}
@@ -136,6 +159,21 @@
       <span class="pl-num">{l.newLine ?? ''}</span>
       <span class="pl-code">{l.text || ' '}</span>
     </div>
+
+    {#if lineAnnotations.length > 0}
+      <div class="pl-annotations">
+        {#each lineAnnotations as ann, aIdx (`${ann.checkName ?? ''}:${ann.startLine}:${aIdx}`)}
+          <div class="pl-ann">
+            <span class="badge {ann.level === 'failure' ? 'err' : ann.level === 'warning' ? 'warn' : ''}">
+              {ann.level || 'notice'}
+            </span>
+            {#if ann.checkName}<strong class="mono">{ann.checkName}</strong>{/if}
+            {#if ann.title}<span>{ann.title}:</span>{/if}
+            <span class="pl-ann-msg">{ann.message}</span>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     {#if lineComments.length > 0}
       <div class="pl-thread">
@@ -272,5 +310,26 @@
   }
   .pl-composer-acts {
     justify-content: flex-end;
+  }
+  .pl-annotations {
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    padding: 5px 12px 5px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: var(--font-ui);
+  }
+  .pl-ann {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 0.7857rem;
+  }
+  .pl-ann-msg {
+    color: var(--text-2);
+    overflow-wrap: anywhere;
   }
 </style>

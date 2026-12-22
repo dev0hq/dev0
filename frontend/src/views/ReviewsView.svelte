@@ -117,6 +117,7 @@
     <ReviewsDiffPane
       selectedPR={ctrl.selectedPR}
       diffs={ctrl.diffs}
+      checkAnnotations={ctrl.checkAnnotations}
       indexedFilteredDiffs={ctrl.indexedFilteredDiffs}
       bind:diffFilter={ctrl.diffFilter}
       bind:expandedDiffs={ctrl.expandedDiffs}
@@ -161,7 +162,9 @@
     {#snippet meta()}
       {#if ctrl.accounts.length > 0}
         <span>
-          {ctrl.filteredPRs.length}{ctrl.prs.length !== ctrl.filteredPRs.length ? ` / ${ctrl.prs.length}` : ''} open
+          {ctrl.filteredPRs.length}{ctrl.prs.length !== ctrl.filteredPRs.length ? ` / ${ctrl.prs.length}` : ''} open{ctrl.fromCache
+            ? ' (cached)'
+            : ''}
         </span>
       {:else}
         <span>No accounts</span>

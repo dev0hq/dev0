@@ -1,10 +1,14 @@
 <script lang="ts">
   import { UiButton, UiEmptyState, UiMetaRow } from '../../components/ui';
-  import { redisApi, type RedisStreamGroupInfo, type RedisStreamPendingEntry } from '../../modules/redis/api';
-  import type { DBConnection } from '../../lib/types';
+  import {
+    redisApi,
+    type RedisConnection,
+    type RedisStreamGroupInfo,
+    type RedisStreamPendingEntry,
+  } from '../../modules/redis/api';
 
   interface Props {
-    conn: DBConnection | null;
+    conn: RedisConnection | null;
     streamKey: string;
     onLog: (source: string, level: string, message: string) => void;
     onGuardMutation: (

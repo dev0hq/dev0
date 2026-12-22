@@ -2,6 +2,7 @@
   import { EditorView } from '@codemirror/view';
   import { UiButton, UiCodeEditor, UiMetaRow } from '../../components/ui';
   import type { QueryResult } from '../../lib/types';
+  import type { DBTxStatus } from '../../modules/database/api';
   import { extractStatementAtCursor, MAX_SQL_TABS, type SqlTab } from './sqlUtils';
 
   interface Props {
@@ -17,8 +18,13 @@
     isReadOnly: boolean;
     running: boolean;
     explaining?: boolean;
+    txStatus?: DBTxStatus | null;
+    txBusy?: boolean;
     timeoutSec?: number;
     onTimeoutChange?: (sec: number) => void;
+    onBeginTx?: () => void;
+    onCommitTx?: () => void;
+    onRollbackTx?: () => void;
     onRun: (explicitSql?: string) => void;
     onExplain?: () => void;
     onOpenDdl?: () => void;
@@ -44,8 +50,13 @@
     isReadOnly,
     running,
     explaining = false,
+    txStatus = null,
+    txBusy = false,
     timeoutSec = 30,
     onTimeoutChange,
+    onBeginTx,
+    onCommitTx,
+    onRollbackTx,
     onRun,
     onExplain,
     onOpenDdl,
@@ -154,6 +165,19 @@
       {/if}
     </div>
     <div class="row-gap-sm sql-head-actions">
+      {#if hasActive && !isReadOnly && onBeginTx && onCommitTx && onRollbackTx}
+        {#if txStatus?.active}
+          <span class="badge warn mono" title="Pinned session transaction (5m idle auto-rollback)">
+            TX ({txStatus.statementCount ?? 0})
+          </span>
+          <UiButton size="sm" variant="ghost" disabled={txBusy} onclick={onCommitTx}>Commit</UiButton>
+          <UiButton size="sm" variant="ghost" disabled={txBusy} onclick={onRollbackTx}>Rollback</UiButton>
+        {:else}
+          <UiButton size="sm" variant="ghost" disabled={txBusy} title="Begin pinned transaction" onclick={onBeginTx}>
+            Begin Tx
+          </UiButton>
+        {/if}
+      {/if}
       {#if onTimeoutChange}
         <label class="timeout-wrap mono muted" title="Query timeout in seconds (1–300)">
           <span>Timeout</span>

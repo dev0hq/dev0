@@ -198,6 +198,72 @@ export class DaemonBridgeStatus {
 }
 
 /**
+ * DiscoveredDBSource represents a workspace (.dev0.json) or remote-tunneled database
+ * surfaced alongside saved SQL connections and db:driver plugins in the DB sidebar.
+ */
+export class DiscoveredDBSource {
+    "id": string;
+
+    /**
+     * workspace | remote
+     */
+    "kind": string;
+    "label": string;
+
+    /**
+     * mysql | postgres | sqlite
+     */
+    "engine": string;
+    "host": string;
+    "port": number;
+    "databaseName"?: string;
+    "sourceName": string;
+    "env": string;
+    "readOnly": boolean;
+
+    /** Creates a new DiscoveredDBSource instance. */
+    constructor($$source: Partial<DiscoveredDBSource> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("sourceName" in $$source)) {
+            this["sourceName"] = "";
+        }
+        if (!("env" in $$source)) {
+            this["env"] = "";
+        }
+        if (!("readOnly" in $$source)) {
+            this["readOnly"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DiscoveredDBSource instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DiscoveredDBSource {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DiscoveredDBSource($$parsedSource as Partial<DiscoveredDBSource>);
+    }
+}
+
+/**
  * GitAccountTestResult summarizes a live connectivity and scope check for a Git host account.
  */
 export class GitAccountTestResult {
@@ -265,11 +331,14 @@ export class HTTPCollection {
 
 /**
  * HTTPEnvironment holds reusable key-value template variables (e.g. {{baseUrl}}).
+ * Secret variable values live exclusively in the OS keyring under SecretRef.
  */
 export class HTTPEnvironment {
     "id": string;
     "name": string;
     "variables": { [_ in string]?: string };
+    "secretRef"?: string;
+    "secretKeys"?: string[];
     "updatedAt": string;
 
     /** Creates a new HTTPEnvironment instance. */
@@ -295,9 +364,13 @@ export class HTTPEnvironment {
      */
     static createFrom($$source: any = {}): HTTPEnvironment {
         const $$createField2_0 = $$createType16;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("variables" in $$parsedSource) {
             $$parsedSource["variables"] = $$createField2_0($$parsedSource["variables"]);
+        }
+        if ("secretKeys" in $$parsedSource) {
+            $$parsedSource["secretKeys"] = $$createField4_0($$parsedSource["secretKeys"]);
         }
         return new HTTPEnvironment($$parsedSource as Partial<HTTPEnvironment>);
     }
@@ -564,6 +637,7 @@ export class MCPHubStatus {
     "tokenPreview": string;
     "auditCount": number;
     "pendingCount": number;
+    "approverConnected": boolean;
     "error"?: string;
 
     /** Creates a new MCPHubStatus instance. */
@@ -585,6 +659,9 @@ export class MCPHubStatus {
         }
         if (!("pendingCount" in $$source)) {
             this["pendingCount"] = 0;
+        }
+        if (!("approverConnected" in $$source)) {
+            this["approverConnected"] = false;
         }
 
         Object.assign(this, $$source);
@@ -815,6 +892,7 @@ export class PluginHostContextSnapshot {
 export class PluginInfo {
     "manifest": plugins$0.PluginManifest;
     "dir": string;
+    "protocolVersion"?: number;
     "approved": boolean;
     "approvedSha256"?: string;
     "approvedCapabilities"?: string[];
@@ -860,13 +938,13 @@ export class PluginInfo {
      */
     static createFrom($$source: any = {}): PluginInfo {
         const $$createField0_0 = $$createType26;
-        const $$createField4_0 = $$createType15;
+        const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField0_0($$parsedSource["manifest"]);
         }
         if ("approvedCapabilities" in $$parsedSource) {
-            $$parsedSource["approvedCapabilities"] = $$createField4_0($$parsedSource["approvedCapabilities"]);
+            $$parsedSource["approvedCapabilities"] = $$createField5_0($$parsedSource["approvedCapabilities"]);
         }
         return new PluginInfo($$parsedSource as Partial<PluginInfo>);
     }
@@ -1017,42 +1095,42 @@ export class PullRequestBatch {
 }
 
 /**
- * QueryBookmark stores a user-saved SQL snippet attached to a connection or global scope.
+ * PullRequestCursorBatch returns cursor-paginated PR/MR results alongside per-account errors.
  */
-export class QueryBookmark {
-    "id": string;
-    "connectionId": string;
-    "name": string;
-    "statement": string;
-    "createdAt": string;
+export class PullRequestCursorBatch {
+    "items": githost$0.PullRequest[];
+    "errors"?: string[];
+    "nextCursor"?: string;
+    "hasMore": boolean;
+    "fromCache"?: boolean;
+    "cachedAt"?: string;
 
-    /** Creates a new QueryBookmark instance. */
-    constructor($$source: Partial<QueryBookmark> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
+    /** Creates a new PullRequestCursorBatch instance. */
+    constructor($$source: Partial<PullRequestCursorBatch> = {}) {
+        if (!("items" in $$source)) {
+            this["items"] = [];
         }
-        if (!("connectionId" in $$source)) {
-            this["connectionId"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("statement" in $$source)) {
-            this["statement"] = "";
-        }
-        if (!("createdAt" in $$source)) {
-            this["createdAt"] = "";
+        if (!("hasMore" in $$source)) {
+            this["hasMore"] = false;
         }
 
         Object.assign(this, $$source);
     }
 
     /**
-     * Creates a new QueryBookmark instance from a string or object.
+     * Creates a new PullRequestCursorBatch instance from a string or object.
      */
-    static createFrom($$source: any = {}): QueryBookmark {
+    static createFrom($$source: any = {}): PullRequestCursorBatch {
+        const $$createField0_0 = $$createType28;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new QueryBookmark($$parsedSource as Partial<QueryBookmark>);
+        if ("items" in $$parsedSource) {
+            $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
+        }
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField1_0($$parsedSource["errors"]);
+        }
+        return new PullRequestCursorBatch($$parsedSource as Partial<PullRequestCursorBatch>);
     }
 }
 
@@ -1431,6 +1509,35 @@ export class RemoteWithTrust {
             $$parsedSource["activeTunnels"] = $$createField2_0($$parsedSource["activeTunnels"]);
         }
         return new RemoteWithTrust($$parsedSource as Partial<RemoteWithTrust>);
+    }
+}
+
+/**
+ * SSHHostOptions stores v4 per-host transport options (allowlisted SHA-pinned ProxyCommand and FIDO2 key type).
+ */
+export class SSHHostOptions {
+    "hostId": string;
+    "proxyCommand"?: string;
+    "proxyCommandSha256"?: string;
+    "proxyTemplate"?: string;
+    "keyType"?: string;
+    "updatedAt"?: string;
+
+    /** Creates a new SSHHostOptions instance. */
+    constructor($$source: Partial<SSHHostOptions> = {}) {
+        if (!("hostId" in $$source)) {
+            this["hostId"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SSHHostOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SSHHostOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SSHHostOptions($$parsedSource as Partial<SSHHostOptions>);
     }
 }
 

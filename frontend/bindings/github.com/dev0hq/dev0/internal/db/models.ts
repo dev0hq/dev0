@@ -954,6 +954,39 @@ export class TablePreviewOptions {
     }
 }
 
+/**
+ * TxStatus summarizes the state of an opt-in pinned session transaction on a connection.
+ */
+export class TxStatus {
+    "active": boolean;
+    "connId": string;
+    "txId"?: string;
+    "startedAt"?: string;
+    "lastActivityAt"?: string;
+    "idleTimeoutSec"?: number;
+    "statementCount"?: number;
+
+    /** Creates a new TxStatus instance. */
+    constructor($$source: Partial<TxStatus> = {}) {
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+        if (!("connId" in $$source)) {
+            this["connId"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TxStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TxStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TxStatus($$parsedSource as Partial<TxStatus>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = ERTable.createFrom;
 const $$createType1 = $Create.Array($$createType0);

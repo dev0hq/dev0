@@ -23,11 +23,22 @@ import * as ssh$0 from "../ssh/models.js";
 import * as $models from "./models.js";
 
 /**
+ * AutoStartRemoteTunnels checks config.remotes.allowAutoTunnel and starts declared tunnels for
+ * trusted, non-production devboxes. Production devboxes (env == "prod" / "production") are
+ * STRICTLY skipped and NEVER auto-tunneled without interactive confirmation.
+ */
+export function AutoStartRemoteTunnels(): $CancellablePromise<ssh$0.TunnelStatus[]> {
+    return $Call.ByID(537896481).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * CheckRemoteStatus verifies trust (fail-closed) before querying remote service status over SSH.
  */
 export function CheckRemoteStatus(id: string): $CancellablePromise<$models.RemoteStatusReport> {
     return $Call.ByID(2739454281, id).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType2($result);
     });
 }
 
@@ -37,7 +48,7 @@ export function CheckRemoteStatus(id: string): $CancellablePromise<$models.Remot
  */
 export function ControlRemoteService(id: string, service: string, action: string, confirmProd: boolean): $CancellablePromise<$models.RemoteServiceActionResult> {
     return $Call.ByID(1674446133, id, service, action, confirmProd).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
@@ -53,7 +64,17 @@ export function DeleteRemote(id: string): $CancellablePromise<void> {
  */
 export function GetRemoteLogs(id: string, service: string, lines: number): $CancellablePromise<$models.RemoteLogsResult> {
     return $Call.ByID(2571843740, id, service, lines).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
+    });
+}
+
+/**
+ * ListActiveTunneledEndpoints returns all currently active local loopback endpoints forwarded to
+ * remote devboxes (tagged by inferred kind: postgres, mysql, redis, http, tcp) for DB/Redis discovery.
+ */
+export function ListActiveTunneledEndpoints(): $CancellablePromise<remote$0.TunneledEndpoint[]> {
+    return $Call.ByID(1284749996).then(($result: any) => {
+        return $$createType6($result);
     });
 }
 
@@ -62,7 +83,7 @@ export function GetRemoteLogs(id: string, service: string, lines: number): $Canc
  */
 export function ListRemoteLogStreams(): $CancellablePromise<$models.RemoteLogStreamInfo[]> {
     return $Call.ByID(1102365334).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType8($result);
     });
 }
 
@@ -71,7 +92,7 @@ export function ListRemoteLogStreams(): $CancellablePromise<$models.RemoteLogStr
  */
 export function ListRemotes(): $CancellablePromise<remote$0.Devbox[]> {
     return $Call.ByID(67602762).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType10($result);
     });
 }
 
@@ -81,8 +102,16 @@ export function ListRemotes(): $CancellablePromise<remote$0.Devbox[]> {
  */
 export function ListRemotesWithTrust(): $CancellablePromise<$models.RemoteWithTrust[]> {
     return $Call.ByID(3688627540).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType12($result);
     });
+}
+
+/**
+ * MigrateLegacyDevboxes upgrades any saved v3 devboxes storing inline host/port/user (missing sshHostId
+ * or schema_version < 4) to canonical v4 Devbox entries linked to a saved SSHHost record.
+ */
+export function MigrateLegacyDevboxes(): $CancellablePromise<number> {
+    return $Call.ByID(3401584735);
 }
 
 /**
@@ -98,7 +127,7 @@ export function RevokeRemoteTrust(id: string): $CancellablePromise<void> {
  */
 export function SaveRemote(box: remote$0.Devbox): $CancellablePromise<remote$0.Devbox> {
     return $Call.ByID(2304160104, box).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType9($result);
     });
 }
 
@@ -108,7 +137,7 @@ export function SaveRemote(box: remote$0.Devbox): $CancellablePromise<remote$0.D
  */
 export function StartRemoteTunnels(id: string, confirmProd: boolean): $CancellablePromise<ssh$0.TunnelStatus[]> {
     return $Call.ByID(3077314874, id, confirmProd).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType1($result);
     });
 }
 
@@ -132,7 +161,7 @@ export function StopRemoteTunnels(id: string): $CancellablePromise<number> {
  */
 export function StreamRemoteLogs(id: string, service: string, lines: number): $CancellablePromise<$models.RemoteLogStreamInfo> {
     return $Call.ByID(2559641222, id, service, lines).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType7($result);
     });
 }
 
@@ -144,7 +173,7 @@ export function StreamRemoteLogs(id: string, service: string, lines: number): $C
  */
 export function SyncWorkspaceRemotes(projectDir: string): $CancellablePromise<$models.RemoteSyncResult> {
     return $Call.ByID(2688943624, projectDir).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
@@ -153,7 +182,7 @@ export function SyncWorkspaceRemotes(projectDir: string): $CancellablePromise<$m
  */
 export function TrustRemote(id: string): $CancellablePromise<remote$0.TrustRecord> {
     return $Call.ByID(3386402193, id).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
@@ -163,22 +192,24 @@ export function TrustRemote(id: string): $CancellablePromise<remote$0.TrustRecor
  */
 export function ValidateRemoteTunnels(id: string, confirmProd: boolean): $CancellablePromise<remote$0.TunnelValidationResult> {
     return $Call.ByID(4064071494, id, confirmProd).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType15($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = $models.RemoteStatusReport.createFrom;
-const $$createType1 = $models.RemoteServiceActionResult.createFrom;
-const $$createType2 = $models.RemoteLogsResult.createFrom;
-const $$createType3 = $models.RemoteLogStreamInfo.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = remote$0.Devbox.createFrom;
+const $$createType0 = ssh$0.TunnelStatus.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $models.RemoteStatusReport.createFrom;
+const $$createType3 = $models.RemoteServiceActionResult.createFrom;
+const $$createType4 = $models.RemoteLogsResult.createFrom;
+const $$createType5 = remote$0.TunneledEndpoint.createFrom;
 const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $models.RemoteWithTrust.createFrom;
+const $$createType7 = $models.RemoteLogStreamInfo.createFrom;
 const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = ssh$0.TunnelStatus.createFrom;
+const $$createType9 = remote$0.Devbox.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $models.RemoteSyncResult.createFrom;
-const $$createType12 = remote$0.TrustRecord.createFrom;
-const $$createType13 = remote$0.TunnelValidationResult.createFrom;
+const $$createType11 = $models.RemoteWithTrust.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $models.RemoteSyncResult.createFrom;
+const $$createType14 = remote$0.TrustRecord.createFrom;
+const $$createType15 = remote$0.TunnelValidationResult.createFrom;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { UiButton, UiCodeEditor, UiEmptyState, UiTabs } from '../../components/ui';
-  import type { DBConnection, RedisKeyDetail } from '../../lib/types';
+  import type { RedisKeyDetail } from '../../lib/types';
+  import type { RedisConnection } from '../../modules/redis/api';
   import { redisApi } from '../../modules/redis/api';
   import RedisCollectionEditor from './RedisCollectionEditor.svelte';
   import {
@@ -12,7 +13,7 @@
   } from './redisHelpers';
 
   interface Props {
-    activeConn: DBConnection | null;
+    activeConn: RedisConnection | null;
     detail: RedisKeyDetail | null;
     inspecting: boolean;
     renameVal: string;

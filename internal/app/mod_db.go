@@ -16,15 +16,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// QueryBookmark stores a user-saved SQL snippet attached to a connection or global scope.
-type QueryBookmark struct {
-	ID           string `json:"id"`
-	ConnectionID string `json:"connectionId"`
-	Name         string `json:"name"`
-	Statement    string `json:"statement"`
-	CreatedAt    string `json:"createdAt"`
-}
-
 // DBModule owns SQL database connections, query execution, schema diff, ER diagram, imports, and scheduled backups.
 type DBModule struct {
 	mu     sync.RWMutex
@@ -65,6 +56,12 @@ func (m *DBModule) Migrations() []store.Migration {
 			);`,
 		},
 		savedQueriesMigration(),
+		{
+			Version: 3,
+			DDL: `INSERT OR IGNORE INTO saved_queries (id, folder, title, conn_id, sql_text, updated_at)
+			SELECT id, 'Migrated', name, connection_id, statement, created_at FROM db_query_bookmarks;
+			DROP TABLE IF EXISTS db_query_bookmarks;`,
+		},
 	}
 }
 
@@ -304,16 +301,20 @@ func (api *DBAPI) SaveDBConnection(c store.DBConnection, password string) (store
 		}
 		return store.DBConnection{}, err
 	}
+	if sqlMgr, _, serr := api.m.state(); serr == nil {
+		_ = sqlMgr.RollbackTx(c.ID)
+	}
 	db.EvictPool(c.ID)
 	redisx.EvictPool(c.ID)
 	return c, nil
 }
 
 func (api *DBAPI) DeleteDBConnection(id string) error {
-	_, deps, err := api.m.state()
+	sqlMgr, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
+	_ = sqlMgr.RollbackTx(id)
 	if c, ok, err := deps.DB.GetDBConnection(id); err == nil && ok && c.SecretRef != "" {
 		_ = deps.Secrets.Delete(c.SecretRef)
 	}
@@ -447,66 +448,6 @@ func (api *DBAPI) ClearQueryHistory(connID string) error {
 		return err
 	}
 	_, err = deps.DB.SQL().Exec(`DELETE FROM query_history WHERE connection_id = ?`, connID)
-	return err
-}
-
-func (api *DBAPI) ListQueryBookmarks(connID string) ([]QueryBookmark, error) {
-	_, deps, err := api.m.state()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := deps.DB.SQL().Query(
-		`SELECT id, connection_id, name, statement, created_at FROM db_query_bookmarks WHERE connection_id = ? OR connection_id = '' ORDER BY name`,
-		strings.TrimSpace(connID),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := make([]QueryBookmark, 0)
-	for rows.Next() {
-		var b QueryBookmark
-		if err := rows.Scan(&b.ID, &b.ConnectionID, &b.Name, &b.Statement, &b.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
-}
-
-func (api *DBAPI) SaveQueryBookmark(b QueryBookmark) (QueryBookmark, error) {
-	_, deps, err := api.m.state()
-	if err != nil {
-		return QueryBookmark{}, err
-	}
-	if strings.TrimSpace(b.Name) == "" || strings.TrimSpace(b.Statement) == "" {
-		return QueryBookmark{}, fmt.Errorf("bookmark name and SQL statement are required")
-	}
-	if strings.TrimSpace(b.ID) == "" {
-		id, err := store.NewSecretRef("qbm")
-		if err != nil {
-			return QueryBookmark{}, err
-		}
-		b.ID = id
-	}
-	if b.CreatedAt == "" {
-		b.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	_, err = deps.DB.SQL().Exec(
-		`INSERT INTO db_query_bookmarks (id, connection_id, name, statement, created_at)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, statement=excluded.statement, connection_id=excluded.connection_id`,
-		b.ID, strings.TrimSpace(b.ConnectionID), strings.TrimSpace(b.Name), b.Statement, b.CreatedAt,
-	)
-	return b, err
-}
-
-func (api *DBAPI) DeleteQueryBookmark(id string) error {
-	_, deps, err := api.m.state()
-	if err != nil {
-		return err
-	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM db_query_bookmarks WHERE id = ?`, id)
 	return err
 }
 

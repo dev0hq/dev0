@@ -4,7 +4,9 @@
 export {
     CommandResult,
     GeneratedKeyInfo,
+    KeyInfo,
     MultiHostResult,
+    ProxyCommandSpec,
     SFTPEntry,
     SFTPTextFile,
     SSHConfigHost,

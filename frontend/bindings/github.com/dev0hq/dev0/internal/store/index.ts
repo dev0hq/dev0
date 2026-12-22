@@ -5,6 +5,7 @@ export {
     DBConnection,
     GitAccount,
     QueryHistoryEntry,
+    RedisConnection,
     RegisteredSite,
     SSHHost,
     Snippet

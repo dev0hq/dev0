@@ -7,5 +7,6 @@ export {
     TrustRecord,
     TrustStatus,
     TunnelSpec,
-    TunnelValidationResult
+    TunnelValidationResult,
+    TunneledEndpoint
 } from "./models.js";

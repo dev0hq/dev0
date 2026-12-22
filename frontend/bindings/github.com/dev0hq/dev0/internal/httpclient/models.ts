@@ -175,6 +175,139 @@ export class CapturedExchange {
 }
 
 /**
+ * CollectionRunResult aggregates all step outcomes for a sequential collection run.
+ */
+export class CollectionRunResult {
+    "collectionId": string;
+    "collectionName": string;
+    "environmentId"?: string;
+    "totalSteps": number;
+    "executedSteps": number;
+    "passedSteps": number;
+    "failedSteps": number;
+    "totalAssertions": number;
+    "passedAssertions": number;
+    "failedAssertions": number;
+    "durationMs": number;
+    "aborted"?: boolean;
+    "steps": CollectionStepResult[];
+
+    /** Creates a new CollectionRunResult instance. */
+    constructor($$source: Partial<CollectionRunResult> = {}) {
+        if (!("collectionId" in $$source)) {
+            this["collectionId"] = "";
+        }
+        if (!("collectionName" in $$source)) {
+            this["collectionName"] = "";
+        }
+        if (!("totalSteps" in $$source)) {
+            this["totalSteps"] = 0;
+        }
+        if (!("executedSteps" in $$source)) {
+            this["executedSteps"] = 0;
+        }
+        if (!("passedSteps" in $$source)) {
+            this["passedSteps"] = 0;
+        }
+        if (!("failedSteps" in $$source)) {
+            this["failedSteps"] = 0;
+        }
+        if (!("totalAssertions" in $$source)) {
+            this["totalAssertions"] = 0;
+        }
+        if (!("passedAssertions" in $$source)) {
+            this["passedAssertions"] = 0;
+        }
+        if (!("failedAssertions" in $$source)) {
+            this["failedAssertions"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("steps" in $$source)) {
+            this["steps"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollectionRunResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CollectionRunResult {
+        const $$createField12_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("steps" in $$parsedSource) {
+            $$parsedSource["steps"] = $$createField12_0($$parsedSource["steps"]);
+        }
+        return new CollectionRunResult($$parsedSource as Partial<CollectionRunResult>);
+    }
+}
+
+/**
+ * CollectionStepResult records the outcome of executing one CollectionStep.
+ */
+export class CollectionStepResult {
+    "index": number;
+    "requestId": string;
+    "name": string;
+    "method": string;
+    "url": string;
+    "status": number;
+    "durationMs": number;
+    "passed": boolean;
+    "error"?: string;
+    "assertions"?: AssertionResult[];
+    "publicExtracted"?: { [_ in string]?: string };
+
+    /** Creates a new CollectionStepResult instance. */
+    constructor($$source: Partial<CollectionStepResult> = {}) {
+        if (!("index" in $$source)) {
+            this["index"] = 0;
+        }
+        if (!("requestId" in $$source)) {
+            this["requestId"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("passed" in $$source)) {
+            this["passed"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CollectionStepResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CollectionStepResult {
+        const $$createField9_0 = $$createType4;
+        const $$createField10_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("assertions" in $$parsedSource) {
+            $$parsedSource["assertions"] = $$createField9_0($$parsedSource["assertions"]);
+        }
+        if ("publicExtracted" in $$parsedSource) {
+            $$parsedSource["publicExtracted"] = $$createField10_0($$parsedSource["publicExtracted"]);
+        }
+        return new CollectionStepResult($$parsedSource as Partial<CollectionStepResult>);
+    }
+}
+
+/**
  * ExtractorRule extracts a value from an HTTP response into a named variable.
  */
 export class ExtractorRule {
@@ -286,7 +419,7 @@ export class GraphQLTypeSummary {
      * Creates a new GraphQLTypeSummary instance from a string or object.
      */
     static createFrom($$source: any = {}): GraphQLTypeSummary {
-        const $$createField2_0 = $$createType1;
+        const $$createField2_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fields" in $$parsedSource) {
             $$parsedSource["fields"] = $$createField2_0($$parsedSource["fields"]);
@@ -313,6 +446,9 @@ export class Request {
     "authToken"?: string;
     "authHeader"?: string;
     "multipart"?: { [_ in string]?: string };
+    "secretRef"?: string;
+    "hasAuthSecret"?: boolean;
+    "secretHeaderKeys"?: string[];
 
     /** Creates a new Request instance. */
     constructor($$source: Partial<Request> = {}) {
@@ -338,12 +474,16 @@ export class Request {
     static createFrom($$source: any = {}): Request {
         const $$createField2_0 = $$createType0;
         const $$createField9_0 = $$createType0;
+        const $$createField12_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField2_0($$parsedSource["headers"]);
         }
         if ("multipart" in $$parsedSource) {
             $$parsedSource["multipart"] = $$createField9_0($$parsedSource["multipart"]);
+        }
+        if ("secretHeaderKeys" in $$parsedSource) {
+            $$parsedSource["secretHeaderKeys"] = $$createField12_0($$parsedSource["secretHeaderKeys"]);
         }
         return new Request($$parsedSource as Partial<Request>);
     }
@@ -386,7 +526,7 @@ export class Response {
      */
     static createFrom($$source: any = {}): Response {
         const $$createField3_0 = $$createType0;
-        const $$createField5_0 = $$createType3;
+        const $$createField5_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
@@ -601,6 +741,10 @@ export class WebhookMock {
 
 // Private type creation functions
 const $$createType0 = $Create.Map($Create.Any, $Create.Any);
-const $$createType1 = $Create.Array($Create.Any);
-const $$createType2 = TimingBreakdown.createFrom;
-const $$createType3 = $Create.Nullable($$createType2);
+const $$createType1 = CollectionStepResult.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = AssertionResult.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = $Create.Array($Create.Any);
+const $$createType6 = TimingBreakdown.createFrom;
+const $$createType7 = $Create.Nullable($$createType6);

@@ -45,6 +45,7 @@ type DBConnection struct {
 	MasterName    string   `json:"masterName,omitempty"`    // Redis Sentinel master name
 	SentinelAddrs []string `json:"sentinelAddrs,omitempty"` // Redis Sentinel host:port seeds
 	ClusterAddrs  []string `json:"clusterAddrs,omitempty"`  // Redis Cluster host:port seeds
+	Protocol      int      `json:"protocol,omitempty"`      // Redis protocol version (0/2 = RESP2, 3 = RESP3)
 	CreatedAt     string   `json:"createdAt"`
 }
 

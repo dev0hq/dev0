@@ -15,7 +15,6 @@ import type {
   ImportPreview,
   ImportResult,
   PlanNode,
-  QueryBookmark,
   QueryPlan,
   QueryResult,
   QueryResultSet,
@@ -25,6 +24,29 @@ import type {
   TableDDL,
   TableDetails,
 } from '../../lib/types';
+
+export interface DBTxStatus {
+  active: boolean;
+  connId: string;
+  txId?: string;
+  startedAt?: string;
+  lastActivityAt?: string;
+  idleTimeoutSec?: number;
+  statementCount?: number;
+}
+
+export interface DiscoveredDBSource {
+  id: string;
+  kind: 'workspace' | 'remote' | string;
+  label: string;
+  engine: string;
+  host: string;
+  port: number;
+  databaseName?: string;
+  sourceName: string;
+  env: string;
+  readOnly: boolean;
+}
 
 export interface ColumnSpecInput {
   name: string;
@@ -189,10 +211,6 @@ export const databaseApi = {
     invoke<ImportResult>('DBAPI', 'ImportSQLText', () => wailsDB.ImportSQLText(connId, fileName, sqlText)),
   getDBERDiagram: (connId: string) =>
     invoke<ERDiagram>('DBAPI', 'GetDBERDiagram', () => wailsDB.GetDBERDiagram(connId)),
-  updateDBRow: (connId: string, table: string, pkCol: string, pkVal: unknown, targetCol: string, newVal: unknown) =>
-    invoke<void>('DBAPI', 'UpdateDBRow', () => wailsDB.UpdateDBRow(connId, table, pkCol, pkVal, targetCol, newVal)),
-  deleteDBRow: (connId: string, table: string, pkCol: string, pkVal: unknown) =>
-    invoke<void>('DBAPI', 'DeleteDBRow', () => wailsDB.DeleteDBRow(connId, table, pkCol, pkVal)),
   insertDBRow: (connId: string, table: string, values: Record<string, unknown>) =>
     invoke<void>('DBAPI', 'InsertDBRow', () => wailsDB.InsertDBRow(connId, table, values)),
   searchQueryHistory: (connId: string, search: string, limit: number) =>
@@ -206,19 +224,23 @@ export const databaseApi = {
     invoke<void>('DBAPI', 'DeleteQueryHistoryEntry', () => wailsDB.DeleteQueryHistoryEntry(id)),
   clearQueryHistory: (connId: string) =>
     invoke<void>('DBAPI', 'ClearQueryHistory', () => wailsDB.ClearQueryHistory(connId)),
-  listQueryBookmarks: (connId: string) =>
-    invoke<QueryBookmark[]>(
+  beginDBTx: (connId: string) => invoke<DBTxStatus>('DBAPI', 'BeginDBTx', () => wailsDB.BeginDBTx(connId)),
+  commitDBTx: (connId: string) => invoke<void>('DBAPI', 'CommitDBTx', () => wailsDB.CommitDBTx(connId)),
+  rollbackDBTx: (connId: string) => invoke<void>('DBAPI', 'RollbackDBTx', () => wailsDB.RollbackDBTx(connId)),
+  getDBTxStatus: (connId: string) =>
+    invoke<DBTxStatus>(
       'DBAPI',
-      'ListQueryBookmarks',
-      () => wailsDB.ListQueryBookmarks(connId),
+      'GetDBTxStatus',
+      () => wailsDB.GetDBTxStatus(connId),
+      () => ({ active: false, connId }),
+    ),
+  listUnifiedDBSources: () =>
+    invoke<DiscoveredDBSource[]>(
+      'DBAPI',
+      'ListUnifiedDBSources',
+      () => wailsDB.ListUnifiedDBSources(),
       () => [],
     ),
-  saveQueryBookmark: (bookmark: QueryBookmark) =>
-    invoke<QueryBookmark>('DBAPI', 'SaveQueryBookmark', () =>
-      wailsDB.SaveQueryBookmark(bookmark as unknown as Parameters<typeof wailsDB.SaveQueryBookmark>[0]),
-    ),
-  deleteQueryBookmark: (id: string) =>
-    invoke<void>('DBAPI', 'DeleteQueryBookmark', () => wailsDB.DeleteQueryBookmark(id)),
   getDBTableDetails: (connId: string, table: string) =>
     invoke<TableDetails>('DBAPI', 'GetDBTableDetails', () => wailsDB.GetDBTableDetails(connId, table)),
   updateDBRowByKey: (

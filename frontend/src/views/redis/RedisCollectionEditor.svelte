@@ -1,12 +1,18 @@
 <script lang="ts">
   import { UiButton } from '../../components/ui';
-  import { redisApi, type RedisHashField, type RedisListItem, type RedisZSetMember } from '../../modules/redis/api';
-  import type { DBConnection } from '../../lib/types';
+  import {
+    redisApi,
+    type RedisConnection,
+    type RedisHashField,
+    type RedisListItem,
+    type RedisZSetMember,
+  } from '../../modules/redis/api';
   import RedisCollectionTable from './RedisCollectionTable.svelte';
   import type { RedisCollectionType } from './redisHelpers';
+  import { buildCollectionTableHandlers, loadRedisCollectionPage } from './redisOps';
 
   interface Props {
-    conn: DBConnection | null;
+    conn: RedisConnection | null;
     keyName: string;
     keyType: RedisCollectionType;
     onCopy: (text: string, msg: string) => void;
@@ -87,36 +93,27 @@
     if (!conn || !keyName) return;
     const connId = conn.id;
     const targetKey = keyName;
-    const targetType = keyType;
     const seq = ++loadSeq;
     loading = true;
     errMsg = '';
     try {
-      if (targetType === 'hash') {
-        const res = await redisApi.redisHashScan(connId, targetKey, cursor, matchPattern.trim() || '*', PAGE_SIZE);
-        if (seq !== loadSeq || conn?.id !== connId || keyName !== targetKey) return;
-        hashFields = res.fields;
-        totalLength = res.length;
-        nextCursor = res.cursor;
-      } else if (targetType === 'set') {
-        const res = await redisApi.redisSetScan(connId, targetKey, cursor, matchPattern.trim() || '*', PAGE_SIZE);
-        if (seq !== loadSeq || conn?.id !== connId || keyName !== targetKey) return;
-        setMembers = res.members;
-        totalLength = res.length;
-        nextCursor = res.cursor;
-      } else if (targetType === 'list') {
-        const res = await redisApi.redisListRange(connId, targetKey, start, start + PAGE_SIZE - 1);
-        if (seq !== loadSeq || conn?.id !== connId || keyName !== targetKey) return;
-        listItems = res.items;
-        totalLength = res.length;
-        pageStart = res.start;
-      } else {
-        const res = await redisApi.redisZSetRange(connId, targetKey, start, start + PAGE_SIZE - 1);
-        if (seq !== loadSeq || conn?.id !== connId || keyName !== targetKey) return;
-        zsetMembers = res.members;
-        totalLength = res.length;
-        pageStart = res.start;
-      }
+      const page = await loadRedisCollectionPage(
+        connId,
+        targetKey,
+        keyType,
+        cursor,
+        start,
+        matchPattern.trim() || '*',
+        PAGE_SIZE,
+      );
+      if (seq !== loadSeq || conn?.id !== connId || keyName !== targetKey) return;
+      totalLength = page.totalLength;
+      if (page.hashFields) hashFields = page.hashFields;
+      if (page.setMembers) setMembers = page.setMembers;
+      if (page.listItems) listItems = page.listItems;
+      if (page.zsetMembers) zsetMembers = page.zsetMembers;
+      if (page.nextCursor !== undefined) nextCursor = page.nextCursor;
+      if (page.pageStart !== undefined) pageStart = page.pageStart;
     } catch (err) {
       if (seq === loadSeq && conn?.id === connId) errMsg = String(err);
     } finally {
@@ -173,39 +170,60 @@
     });
   }
 
+  function mut(title: string, msg: string, btn: string, op: (cp: boolean) => Promise<unknown>, logMsg: string) {
+    runWrite(title, msg, btn, async (cp) => {
+      await op(cp);
+      onLog('redis', 'ok', logMsg);
+    });
+  }
+
+  const tableHandlers = buildCollectionTableHandlers(
+    () => conn!.id,
+    () => keyName,
+    mut,
+  );
+
   function handleAddSubmit() {
-    if (!conn) return;
-    if (keyType === 'hash' && addPrimary) {
-      const f = addPrimary;
-      const v = addSecondary;
-      runWrite(`Set hash field "${f}"?`, `Run HSET on "${keyName}" [${conn.env}]?`, 'Set field', async (cp) => {
-        await redisApi.redisHashSet(conn!.id, keyName, f, v, cp);
-        addPrimary = '';
-        addSecondary = '';
-        onLog('redis', 'ok', `HSET ${keyName} ${f}`);
-      });
-    } else if (keyType === 'list' && addPrimary !== '') {
+    if (!conn || addPrimary === '') return;
+    const v = addPrimary;
+    if (keyType === 'hash') {
+      const val = addSecondary;
+      mut(
+        `Set hash field "${v}"?`,
+        `Run HSET on "${keyName}" [${conn.env}]?`,
+        'Set field',
+        async (cp) => {
+          await redisApi.redisHashSet(conn!.id, keyName, v, val, cp);
+          addPrimary = '';
+          addSecondary = '';
+        },
+        `HSET ${keyName} ${v}`,
+      );
+    } else if (keyType === 'list') {
       pushList(false);
-    } else if (keyType === 'set' && addPrimary !== '') {
-      const m = addPrimary;
-      runWrite(`Add member to "${keyName}"?`, `Run SADD on "${keyName}" [${conn.env}]?`, 'Add member', async (cp) => {
-        await redisApi.redisSetAdd(conn!.id, keyName, [m], cp);
-        addPrimary = '';
-        onLog('redis', 'ok', `SADD ${keyName}`);
-      });
-    } else if (keyType === 'zset' && addPrimary !== '') {
+    } else if (keyType === 'set') {
+      mut(
+        `Add member to "${keyName}"?`,
+        `Run SADD on "${keyName}" [${conn.env}]?`,
+        'Add member',
+        async (cp) => {
+          await redisApi.redisSetAdd(conn!.id, keyName, [v], cp);
+          addPrimary = '';
+        },
+        `SADD ${keyName}`,
+      );
+    } else {
       const score = Number(addScore);
       if (!Number.isFinite(score)) return void (errMsg = 'Score must be a finite number.');
-      const m = addPrimary;
-      runWrite(
-        `Add ZSet member "${m}"?`,
+      mut(
+        `Add ZSet member "${v}"?`,
         `Run ZADD (${score}) on "${keyName}" [${conn.env}]?`,
         'Add member',
         async (cp) => {
-          await redisApi.redisZSetAdd(conn!.id, keyName, score, m, cp);
+          await redisApi.redisZSetAdd(conn!.id, keyName, score, v, cp);
           addPrimary = '';
-          onLog('redis', 'ok', `ZADD ${keyName} ${score} ${m}`);
         },
+        `ZADD ${keyName} ${score} ${v}`,
       );
     }
   }
@@ -214,11 +232,16 @@
     if (!conn || addPrimary === '') return;
     const val = addPrimary;
     const cmd = left ? 'LPUSH' : 'RPUSH';
-    runWrite(`${cmd} to "${keyName}"?`, `Run ${cmd} on "${keyName}" [${conn.env}]?`, cmd, async (cp) => {
-      await redisApi.redisListPush(conn!.id, keyName, [val], left, cp);
-      addPrimary = '';
-      onLog('redis', 'ok', `${cmd} ${keyName}`);
-    });
+    mut(
+      `${cmd} to "${keyName}"?`,
+      `Run ${cmd} on "${keyName}" [${conn.env}]?`,
+      cmd,
+      async (cp) => {
+        await redisApi.redisListPush(conn!.id, keyName, [val], left, cp);
+        addPrimary = '';
+      },
+      `${cmd} ${keyName}`,
+    );
   }
 </script>
 
@@ -339,56 +362,7 @@
     {setMembers}
     {zsetMembers}
     {onCopy}
-    onUpdateHash={(field, value) =>
-      runWrite(`Update hash field "${field}"?`, `Overwrite "${field}" in "${keyName}"?`, 'Update field', async (cp) => {
-        await redisApi.redisHashSet(conn!.id, keyName, field, value, cp);
-        onLog('redis', 'ok', `Updated ${keyName}.${field}`);
-      })}
-    onDeleteHash={(field) =>
-      runWrite(`Delete hash field "${field}"?`, `Remove "${field}" from "${keyName}"?`, 'Delete field', async (cp) => {
-        await redisApi.redisHashDel(conn!.id, keyName, [field], cp);
-        onLog('redis', 'ok', `HDEL ${keyName} ${field}`);
-      })}
-    onUpdateList={(index, value) =>
-      runWrite(
-        `Update list index ${index}?`,
-        `Run LSET at index ${index} in "${keyName}"?`,
-        'Update item',
-        async (cp) => {
-          await redisApi.redisListSet(conn!.id, keyName, index, value, cp);
-          onLog('redis', 'ok', `LSET ${keyName}[${index}]`);
-        },
-      )}
-    onDeleteList={(value) =>
-      runWrite(`Remove item from "${keyName}"?`, `Run LREM 1 on "${keyName}"?`, 'Remove item', async (cp) => {
-        await redisApi.redisListRem(conn!.id, keyName, 1, value, cp);
-        onLog('redis', 'ok', `LREM ${keyName}`);
-      })}
-    onDeleteSet={(member) =>
-      runWrite(`Remove set member?`, `Run SREM "${member}" on "${keyName}"?`, 'Remove member', async (cp) => {
-        await redisApi.redisSetRem(conn!.id, keyName, [member], cp);
-        onLog('redis', 'ok', `SREM ${keyName}`);
-      })}
-    onUpdateZSet={(member, score) =>
-      runWrite(
-        `Update score for "${member}"?`,
-        `Set score to ${score} in "${keyName}"?`,
-        'Update score',
-        async (cp) => {
-          await redisApi.redisZSetAdd(conn!.id, keyName, score, member, cp);
-          onLog('redis', 'ok', `ZADD ${keyName} ${score} ${member}`);
-        },
-      )}
-    onDeleteZSet={(member) =>
-      runWrite(
-        `Remove ZSet member "${member}"?`,
-        `Run ZREM "${member}" on "${keyName}"?`,
-        'Remove member',
-        async (cp) => {
-          await redisApi.redisZSetRem(conn!.id, keyName, [member], cp);
-          onLog('redis', 'ok', `ZREM ${keyName} ${member}`);
-        },
-      )}
+    {...tableHandlers}
   />
 </div>
 

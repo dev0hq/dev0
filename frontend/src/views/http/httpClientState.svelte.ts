@@ -1,6 +1,9 @@
 import {
   httpApi,
   type CapturedExchange,
+  type CollectionRunResult,
+  type HTTPEnvironmentV4,
+  type HTTPRequestSpecV4,
   type HTTPResponseWithTimings,
   type SessionVarView,
 } from '../../modules/http/api';
@@ -8,7 +11,6 @@ import type {
   AssertionRule,
   ExtractorRule,
   HTTPCollection,
-  HTTPEnvironment,
   HTTPHistoryItem,
   HTTPRequestSpec,
   HTTPRuleEvalResult,
@@ -44,14 +46,102 @@ export interface HttpPrefillPayload {
 
 export type HttpReqTab = 'params' | 'headers' | 'body' | 'auth' | 'rules';
 export type HttpRespTab = 'body' | 'headers' | 'tests';
+export const MAX_HTTP_TABS = 8;
+
+export interface HttpTabSummary {
+  id: string;
+  title: string;
+  method: string;
+}
+
+interface HttpTabState {
+  id: string;
+  selectedRequestId: string;
+  selectedRequestName: string;
+  selectedCollectionId: string;
+  reqTab: HttpReqTab;
+  method: string;
+  url: string;
+  paramRows: KvRow[];
+  headerRows: KvRow[];
+  headersText: string;
+  headersRawMode: boolean;
+  bodyMode: HttpBodyMode;
+  reqBody: string;
+  multipartRows: KvRow[];
+  timeoutSec: number;
+  authType: HttpAuthType;
+  authUser: string;
+  authToken: string;
+  authHeader: string;
+  secretRef: string;
+  hasAuthSecret: boolean;
+  resp: HTTPResponseWithTimings | null;
+  respTab: HttpRespTab;
+  evalResult: HTTPRuleEvalResult | null;
+  errMsg: string;
+}
+
+function makeDefaultHttpTab(seq: number): HttpTabState {
+  return {
+    id: `htab-${seq}`,
+    selectedRequestId: '',
+    selectedRequestName: '',
+    selectedCollectionId: '',
+    reqTab: 'headers',
+    method: 'GET',
+    url: 'http://127.0.0.1:8025/api/v1/messages',
+    paramRows: [],
+    headerRows: parseHeadersToKvRows('Accept: application/json'),
+    headersText: 'Accept: application/json',
+    headersRawMode: false,
+    bodyMode: 'raw',
+    reqBody: '',
+    multipartRows: [],
+    timeoutSec: 30,
+    authType: 'none',
+    authUser: '',
+    authToken: '',
+    authHeader: 'X-Api-Key',
+    secretRef: '',
+    hasAuthSecret: false,
+    resp: null,
+    respTab: 'body',
+    evalResult: null,
+    errMsg: '',
+  };
+}
+
+function deriveTabTitle(t: { selectedRequestName: string; url: string }): string {
+  if (t.selectedRequestName.trim()) return t.selectedRequestName.trim();
+  const raw = t.url.trim();
+  if (!raw) return 'New request';
+  try {
+    const u = new URL(raw);
+    return u.pathname && u.pathname !== '/' ? u.pathname : u.host;
+  } catch {
+    return raw.slice(0, 28);
+  }
+}
 
 export class HttpClientState {
+  private tabSeq = 1;
+  private tabStore = $state.raw<HttpTabState[]>([makeDefaultHttpTab(1)]);
+  activeTabId = $state('htab-1');
+
   collections = $state.raw<HTTPCollection[]>([]);
   savedRequests = $state.raw<HTTPSavedRequest[]>([]);
   history = $state.raw<HTTPHistoryItem[]>([]);
-  environments = $state.raw<HTTPEnvironment[]>([]);
+  environments = $state.raw<HTTPEnvironmentV4[]>([]);
   activeEnvId = $state('');
   sessionVars = $state.raw<SessionVarView[]>([]);
+
+  runningCollection = $state(false);
+  runnerDialogOpen = $state(false);
+  runnerCollectionId = $state('');
+  runnerStopOnError = $state(false);
+  runnerResult = $state.raw<CollectionRunResult | null>(null);
+  runnerErr = $state('');
 
   selectedRequestId = $state('');
   selectedRequestName = $state('');
@@ -83,13 +173,146 @@ export class HttpClientState {
   authUser = $state('');
   authToken = $state('');
   authHeader = $state('X-Api-Key');
+  secretRef = $state('');
+  hasAuthSecret = $state(false);
   errMsg = $state('');
   jsonHintErr = $state('');
+
+  tabSummaries = $derived<HttpTabSummary[]>(
+    this.tabStore.map((t) =>
+      t.id === this.activeTabId
+        ? {
+            id: t.id,
+            method: this.method,
+            title: deriveTabTitle({ selectedRequestName: this.selectedRequestName, url: this.url }),
+          }
+        : { id: t.id, method: t.method, title: deriveTabTitle(t) },
+    ),
+  );
 
   private readonly onLog: LogFn;
 
   constructor(onLog: LogFn) {
     this.onLog = onLog;
+  }
+
+  private snapshotActiveTab(): HttpTabState {
+    return {
+      id: this.activeTabId,
+      selectedRequestId: this.selectedRequestId,
+      selectedRequestName: this.selectedRequestName,
+      selectedCollectionId: this.selectedCollectionId,
+      reqTab: this.reqTab,
+      method: this.method,
+      url: this.url,
+      paramRows: this.paramRows,
+      headerRows: this.headerRows,
+      headersText: this.headersText,
+      headersRawMode: this.headersRawMode,
+      bodyMode: this.bodyMode,
+      reqBody: this.reqBody,
+      multipartRows: this.multipartRows,
+      timeoutSec: this.timeoutSec,
+      authType: this.authType,
+      authUser: this.authUser,
+      authToken: this.authToken,
+      authHeader: this.authHeader,
+      secretRef: this.secretRef,
+      hasAuthSecret: this.hasAuthSecret,
+      resp: this.resp,
+      respTab: this.respTab,
+      evalResult: this.evalResult,
+      errMsg: this.errMsg,
+    };
+  }
+
+  private hydrateTab(t: HttpTabState) {
+    this.activeTabId = t.id;
+    this.selectedRequestId = t.selectedRequestId;
+    this.selectedRequestName = t.selectedRequestName;
+    this.selectedCollectionId = t.selectedCollectionId;
+    this.reqTab = t.reqTab;
+    this.method = t.method;
+    this.url = t.url;
+    this.paramRows = t.paramRows;
+    this.headerRows = t.headerRows;
+    this.headersText = t.headersText;
+    this.headersRawMode = t.headersRawMode;
+    this.bodyMode = t.bodyMode;
+    this.reqBody = t.reqBody;
+    this.multipartRows = t.multipartRows;
+    this.timeoutSec = t.timeoutSec;
+    this.authType = t.authType;
+    this.authUser = t.authUser;
+    this.authToken = t.authToken;
+    this.authHeader = t.authHeader;
+    this.secretRef = t.secretRef;
+    this.hasAuthSecret = t.hasAuthSecret;
+    this.resp = t.resp;
+    this.respTab = t.respTab;
+    this.evalResult = t.evalResult;
+    this.errMsg = t.errMsg;
+    this.respShowFull = false;
+    this.respFormatted = '';
+    this.jsonHintErr = '';
+  }
+
+  selectTab(id: string) {
+    if (id === this.activeTabId) return;
+    const saved = this.snapshotActiveTab();
+    this.tabStore = this.tabStore.map((t) => (t.id === saved.id ? saved : t));
+    const target = this.tabStore.find((t) => t.id === id);
+    if (!target) return;
+    this.hydrateTab(target);
+    void this.refreshRules();
+  }
+
+  addTab() {
+    if (this.tabStore.length >= MAX_HTTP_TABS) return;
+    const saved = this.snapshotActiveTab();
+    const fresh = makeDefaultHttpTab(++this.tabSeq);
+    this.tabStore = [...this.tabStore.map((t) => (t.id === saved.id ? saved : t)), fresh];
+    this.hydrateTab(fresh);
+    void this.refreshRules();
+  }
+
+  closeTab(id: string) {
+    if (this.tabStore.length <= 1) return;
+    const saved = this.snapshotActiveTab();
+    const updated = this.tabStore.map((t) => (t.id === saved.id ? saved : t));
+    const idx = updated.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const next = updated.filter((t) => t.id !== id);
+    this.tabStore = next;
+    if (this.activeTabId === id) {
+      const fallback = next[Math.min(idx, next.length - 1)];
+      this.hydrateTab(fallback);
+      void this.refreshRules();
+    }
+  }
+
+  async runCollection(collectionId: string, stopOnError = this.runnerStopOnError) {
+    if (!collectionId || this.runningCollection) return;
+    this.runnerCollectionId = collectionId;
+    this.runnerStopOnError = stopOnError;
+    this.runnerDialogOpen = true;
+    this.runningCollection = true;
+    this.runnerErr = '';
+    try {
+      const res = await httpApi.runHTTPCollection(collectionId, this.activeEnvId, stopOnError);
+      this.runnerResult = res;
+      this.onLog(
+        'http',
+        res.failedSteps === 0 ? 'ok' : 'warn',
+        `Collection "${res.collectionName}": ${res.passedSteps}/${res.executedSteps} passed (${res.durationMs} ms)`,
+      );
+      void this.refreshEnvsAndVars();
+    } catch (err) {
+      this.runnerErr = String(err);
+      this.onLog('http', 'err', this.runnerErr);
+    } finally {
+      this.runningCollection = false;
+    }
   }
 
   setUrl(nextUrl: string) {
@@ -123,7 +346,7 @@ export class HttpClientState {
     }
   }
 
-  buildRequestSpec(): HTTPRequestSpec {
+  buildRequestSpec(): HTTPRequestSpecV4 {
     const noBody = this.method === 'GET' || this.method === 'HEAD';
     const mp = !noBody && this.bodyMode === 'multipart' ? kvRowsToRecord(this.multipartRows) : undefined;
     const hasMp = Boolean(mp && Object.keys(mp).length > 0);
@@ -138,10 +361,12 @@ export class HttpClientState {
       authUser: this.authType === 'basic' ? this.authUser : undefined,
       authToken: this.authType !== 'none' ? this.authToken : undefined,
       authHeader: this.authType === 'api-key' ? this.authHeader : undefined,
+      secretRef: this.secretRef || undefined,
+      hasAuthSecret: this.hasAuthSecret || undefined,
     };
   }
 
-  loadRequestSpec(req: HTTPRequestSpec) {
+  loadRequestSpec(req: HTTPRequestSpecV4) {
     const nextMethod = (req.method || 'GET').toUpperCase();
     this.method = ALLOWED_METHODS.has(nextMethod) ? nextMethod : 'GET';
     this.setUrl(req.url ?? '');
@@ -161,6 +386,8 @@ export class HttpClientState {
     this.authUser = req.authUser ?? '';
     this.authToken = req.authToken ?? '';
     this.authHeader = req.authHeader || 'X-Api-Key';
+    this.secretRef = req.secretRef ?? '';
+    this.hasAuthSecret = Boolean(req.hasAuthSecret);
     const hasPayload = this.reqBody !== '' || this.multipartRows.length > 0;
     this.reqTab = hasPayload && this.method !== 'GET' && this.method !== 'HEAD' ? 'body' : 'headers';
     this.errMsg = '';

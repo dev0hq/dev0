@@ -1,15 +1,14 @@
 <script lang="ts">
   import { UiButton, UiDialog, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
-  import { databaseApi } from '../../modules/database/api';
-  import type { DBConnection } from '../../lib/types';
+  import { redisApi, type RedisConnection } from '../../modules/redis/api';
   import { ENV_OPTIONS, MODE_OPTIONS, parseAddrList, TLS_OPTIONS } from './redisHelpers';
 
   interface Props {
     open: boolean;
-    editingConn: DBConnection | null;
+    editingConn: RedisConnection | null;
     sshSelectItems: UiSelectItem[];
     onClose: () => void;
-    onSaved: (saved: DBConnection) => Promise<void>;
+    onSaved: (saved: RedisConnection) => Promise<void>;
   }
 
   let { open, editingConn, sshSelectItems, onClose, onSaved }: Props = $props();
@@ -28,6 +27,7 @@
   let tlsMode = $state('');
   let env = $state<'local' | 'staging' | 'production'>('local');
   let readOnly = $state(false);
+  let useResp3 = $state(false);
   let password = $state('');
   let formErr = $state('');
 
@@ -46,18 +46,19 @@
     tlsMode = '';
     env = 'local';
     readOnly = false;
+    useResp3 = false;
     password = '';
     formErr = '';
   }
 
-  function hydrate(c: DBConnection) {
+  function hydrate(c: RedisConnection) {
     editingId = c.id;
     label = c.label;
     host = c.host;
     port = c.port || 6379;
     username = c.username || '';
     redisMode = c.mode === 'sentinel' || c.mode === 'cluster' ? c.mode : 'standalone';
-    dbIndex = redisMode === 'cluster' ? '0' : c.databaseName || '0';
+    dbIndex = redisMode === 'cluster' ? '0' : String(c.databaseIndex ?? 0);
     masterName = c.masterName || '';
     sentinelAddrsText = (c.sentinelAddrs ?? []).join('\n');
     clusterAddrsText = (c.clusterAddrs ?? []).join('\n');
@@ -65,6 +66,7 @@
     tlsMode = c.tlsMode || '';
     env = c.env === 'staging' || c.env === 'production' ? c.env : 'local';
     readOnly = c.env === 'production' ? true : c.readOnly;
+    useResp3 = c.protocol === 3;
     password = '';
     formErr = '';
   }
@@ -129,15 +131,13 @@
     const pw = password;
     const targetEnv = env;
     const targetReadOnly = targetEnv === 'production' ? true : readOnly;
-    const payload: DBConnection = {
+    const payload: RedisConnection = {
       id: editingId || '',
       label: label.trim(),
-      engine: 'redis',
       host: cleanHost,
       port: p,
       username: username.trim(),
-      databaseName: cleanDB,
-      filePath: '',
+      databaseIndex: Number.parseInt(cleanDB, 10) || 0,
       secretRef: '',
       sshHostId,
       env: targetEnv,
@@ -147,9 +147,10 @@
       masterName: redisMode === 'sentinel' ? masterName.trim() : '',
       sentinelAddrs: redisMode === 'sentinel' ? sentinelAddrs : [],
       clusterAddrs: redisMode === 'cluster' ? clusterAddrs : [],
+      protocol: useResp3 ? 3 : 2,
     };
     try {
-      const saved = await databaseApi.saveDBConnection(payload as DBConnection, pw);
+      const saved = await redisApi.saveRedisConnection(payload, pw);
       resetForm();
       await onSaved(saved);
     } catch (err) {
@@ -292,6 +293,10 @@
             onchange={(e) => (readOnly = (e.currentTarget as HTMLInputElement).checked)}
           />
           <span>Read-only</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" bind:checked={useResp3} />
+          <span>RESP3 protocol</span>
         </label>
         {#if env === 'production'}
           <span class="form-hint">Locked for production</span>

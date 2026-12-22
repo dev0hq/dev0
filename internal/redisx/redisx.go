@@ -52,13 +52,17 @@ type ScanResult struct {
 	NextCursor string    `json:"nextCursor,omitempty"`
 }
 
-// TestResult summarizes a live Redis connection test (PING + topology + DBSIZE).
+// TestResult summarizes a live Redis connection test (PING + topology + DBSIZE + modules).
 type TestResult struct {
-	Mode      string `json:"mode"`
-	Version   string `json:"version"`
-	DBSize    int64  `json:"dbSize"`
-	LatencyMs int64  `json:"latencyMs"`
-	Shards    int    `json:"shards,omitempty"`
+	Mode      string       `json:"mode"`
+	Version   string       `json:"version"`
+	DBSize    int64        `json:"dbSize"`
+	LatencyMs int64        `json:"latencyMs"`
+	Shards    int          `json:"shards,omitempty"`
+	Protocol  int          `json:"protocol,omitempty"`
+	Modules   []ModuleInfo `json:"modules,omitempty"`
+	HasJSON   bool         `json:"hasJson,omitempty"`
+	HasSearch bool         `json:"hasSearch,omitempty"`
 }
 
 // KeyspaceDB summarizes key counts reported by INFO keyspace for one logical DB.
@@ -82,14 +86,6 @@ func NewClient(dial DialFunc) *Client {
 func isLoopbackHost(host string) bool {
 	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
 	return h == "127.0.0.1" || h == "::1" || h == "localhost"
-}
-
-// SlowLogEntry represents a single entry returned by Redis SLOWLOG GET.
-type SlowLogEntry struct {
-	ID         int64    `json:"id"`
-	Time       string   `json:"time"`
-	DurationUs int64    `json:"durationUs"`
-	Args       []string `json:"args"`
 }
 
 func resolveRedisTLS(conn store.DBConnection, host string, multiHost bool) *tls.Config {
@@ -221,12 +217,17 @@ func buildUniversalOptions(conn store.DBConnection, password string, dial DialFu
 
 	primaryHost := splitHostOrRaw(addrs[0])
 	multiHost := len(addrs) > 1
+	proto := 2
+	if conn.Protocol == 3 {
+		proto = 3
+	}
 	opts := &redis.UniversalOptions{
 		Addrs:           addrs,
 		MasterName:      masterName,
 		Username:        strings.TrimSpace(conn.Username),
 		Password:        password,
 		DB:              dbIndex,
+		Protocol:        proto,
 		PoolSize:        2,
 		ConnMaxIdleTime: redisPoolIdleTTL,
 		DialTimeout:     6 * time.Second,
@@ -283,6 +284,11 @@ func hashRedisConfig(conn store.DBConnection, password string) string {
 	writeField(strings.TrimSpace(conn.DatabaseName))
 	writeField(conn.SSHHostID)
 	writeField(strings.ToLower(strings.TrimSpace(conn.TLSMode)))
+	proto := 2
+	if conn.Protocol == 3 {
+		proto = 3
+	}
+	writeField(strconv.Itoa(proto))
 	writeField(password)
 	return hex.EncodeToString(h.Sum(nil))
 }

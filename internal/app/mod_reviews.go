@@ -164,6 +164,7 @@ func (api *ReviewsAPI) DeleteGitAccount(id string) error {
 	if g, ok, err := deps.DB.GetGitAccount(id); err == nil && ok && g.SecretRef != "" {
 		_ = deps.Secrets.Delete(g.SecretRef)
 	}
+	deleteReviewsInboxCacheForAccount(deps, id)
 	githost.EvictAccount(id)
 	return deps.DB.DeleteGitAccount(id)
 }
@@ -284,6 +285,9 @@ func (api *ReviewsAPI) ListPullRequestsDetailed(scope string, page int) (PullReq
 				return
 			}
 			results[idx].prs = prs
+			if page == 1 {
+				upsertReviewsInboxCache(deps, a.ID, scope, prs)
+			}
 		}(i, acct)
 	}
 	wg.Wait()

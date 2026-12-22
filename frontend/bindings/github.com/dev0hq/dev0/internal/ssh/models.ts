@@ -86,6 +86,42 @@ export class GeneratedKeyInfo {
 }
 
 /**
+ * KeyInfo describes an inspected SSH key file (public or private), including FIDO2 metadata.
+ */
+export class KeyInfo {
+    "path"?: string;
+    "keyType": string;
+    "fingerprint"?: string;
+    "comment"?: string;
+    "application"?: string;
+    "isFido2": boolean;
+    "requiresTouch": boolean;
+
+    /** Creates a new KeyInfo instance. */
+    constructor($$source: Partial<KeyInfo> = {}) {
+        if (!("keyType" in $$source)) {
+            this["keyType"] = "";
+        }
+        if (!("isFido2" in $$source)) {
+            this["isFido2"] = false;
+        }
+        if (!("requiresTouch" in $$source)) {
+            this["requiresTouch"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new KeyInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): KeyInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new KeyInfo($$parsedSource as Partial<KeyInfo>);
+    }
+}
+
+/**
  * MultiHostResult summarizes one host's execution inside a multi-host snippet run.
  */
 export class MultiHostResult {
@@ -123,6 +159,54 @@ export class MultiHostResult {
     static createFrom($$source: any = {}): MultiHostResult {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new MultiHostResult($$parsedSource as Partial<MultiHostResult>);
+    }
+}
+
+/**
+ * ProxyCommandSpec is a validated, allowlisted ProxyCommand parsed into binary + argv + SHA-256 pin.
+ */
+export class ProxyCommandSpec {
+    "template": string;
+    "command": string;
+    "binary": string;
+    "args": string[];
+    "sha256": string;
+    "canonical": string;
+
+    /** Creates a new ProxyCommandSpec instance. */
+    constructor($$source: Partial<ProxyCommandSpec> = {}) {
+        if (!("template" in $$source)) {
+            this["template"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("binary" in $$source)) {
+            this["binary"] = "";
+        }
+        if (!("args" in $$source)) {
+            this["args"] = [];
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
+        }
+        if (!("canonical" in $$source)) {
+            this["canonical"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProxyCommandSpec instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProxyCommandSpec {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("args" in $$parsedSource) {
+            $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
+        }
+        return new ProxyCommandSpec($$parsedSource as Partial<ProxyCommandSpec>);
     }
 }
 
@@ -216,6 +300,7 @@ export class SSHConfigHost {
     "port": number;
     "identityFile"?: string;
     "proxyJump"?: string;
+    "proxyCommand"?: string;
 
     /** Creates a new SSHConfigHost instance. */
     constructor($$source: Partial<SSHConfigHost> = {}) {
@@ -289,3 +374,6 @@ export class TunnelStatus {
         return new TunnelStatus($$parsedSource as Partial<TunnelStatus>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = $Create.Array($Create.Any);

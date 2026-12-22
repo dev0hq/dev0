@@ -15,13 +15,17 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// RedisModule owns the cursor-based Redis explorer and safe-mode console.
+// RedisModule owns the cursor-based Redis explorer, dedicated Redis connections, telemetry, and safe-mode console.
 type RedisModule struct {
-	mu          sync.RWMutex
-	deps        Deps
-	client      *redisx.Client
-	dbOverrides map[string]int
-	api         *RedisAPI
+	mu                sync.RWMutex
+	deps              Deps
+	client            *redisx.Client
+	dbOverrides       map[string]int
+	telemetryCancel   context.CancelFunc
+	telemetryConnID   string
+	telemetryInterval time.Duration
+	telemetryWG       sync.WaitGroup
+	api               *RedisAPI
 }
 
 // NewRedisModule constructs the Redis module with its bound Wails RPC struct.
@@ -86,6 +90,9 @@ func (m *RedisModule) Init(deps Deps) error {
 		if err := EnsureRedisConsoleHistoryTable(deps.DB); err != nil {
 			return err
 		}
+		if err := deps.DB.MigrateRedisConnections(); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
 	m.deps = deps
@@ -93,14 +100,44 @@ func (m *RedisModule) Init(deps Deps) error {
 	if m.dbOverrides == nil {
 		m.dbOverrides = make(map[string]int)
 	}
+	if m.telemetryInterval <= 0 {
+		m.telemetryInterval = 2 * time.Second
+	}
 	m.mu.Unlock()
 	return nil
 }
 
 func (m *RedisModule) resolveConn(deps Deps, connID string) (store.DBConnection, string, error) {
-	c, pw, err := deps.ResolveConn(connID)
-	if err != nil {
-		return store.DBConnection{}, "", err
+	var (
+		c   store.DBConnection
+		pw  string
+		err error
+	)
+	if deps.DB != nil {
+		rc, found, gerr := deps.DB.GetRedisConnection(connID)
+		if gerr != nil {
+			return store.DBConnection{}, "", gerr
+		}
+		if found {
+			c = rc.ToDBConnection()
+			if rc.SecretRef != "" && deps.Secrets != nil {
+				if secret, serr := deps.Secrets.Get(rc.SecretRef); serr == nil {
+					pw = secret
+				}
+			}
+		} else if deps.ResolveConn != nil {
+			c, pw, err = deps.ResolveConn(connID)
+			if err != nil {
+				return store.DBConnection{}, "", err
+			}
+		} else {
+			return store.DBConnection{}, "", fmt.Errorf("redis connection %q not found", connID)
+		}
+	} else {
+		c, pw, err = deps.ResolveConn(connID)
+		if err != nil {
+			return store.DBConnection{}, "", err
+		}
 	}
 	if !strings.EqualFold(strings.TrimSpace(c.Mode), "cluster") {
 		m.mu.RLock()
@@ -113,6 +150,7 @@ func (m *RedisModule) resolveConn(deps Deps, connID string) (store.DBConnection,
 }
 
 func (m *RedisModule) Close() error {
+	m.stopTelemetry()
 	m.mu.Lock()
 	client := m.client
 	m.client = nil
@@ -133,17 +171,7 @@ func (m *RedisModule) CLICommands() []CLICommand {
 				if err != nil {
 					return nil, err
 				}
-				conns, err := deps.DB.ListDBConnections()
-				if err != nil {
-					return nil, err
-				}
-				out := make([]any, 0)
-				for _, c := range conns {
-					if strings.EqualFold(c.Engine, "redis") {
-						out = append(out, c)
-					}
-				}
-				return out, nil
+				return deps.DB.ListRedisConnections()
 			},
 		},
 	}
@@ -294,18 +322,6 @@ func (api *RedisAPI) RedisInfo(connID, section string) (string, error) {
 		return "", err
 	}
 	return client.GetInfo(c, pw, section)
-}
-
-func (api *RedisAPI) RedisSlowLog(connID string, limit int64) ([]redisx.SlowLogEntry, error) {
-	client, deps, err := api.m.state()
-	if err != nil {
-		return nil, err
-	}
-	c, pw, err := api.m.resolveConn(deps, connID)
-	if err != nil {
-		return nil, err
-	}
-	return client.GetSlowLog(c, pw, limit)
 }
 
 func (api *RedisAPI) RedisStreamRange(connID, key, start, end string, count int64) (redisx.StreamRangeResult, error) {
@@ -477,7 +493,7 @@ func (a *App) handleRedisPubSubStream(conn *application.StreamConn) {
 		sendRedisPubSubCtrl(conn, &writeMu, redisPubSubCtrlMsg{Type: "error", Message: err.Error()})
 		return
 	}
-	c, pw, err := deps.ResolveConn(openMsg.ConnID)
+	c, pw, err := rm.resolveConn(deps, openMsg.ConnID)
 	if err != nil {
 		sendRedisPubSubCtrl(conn, &writeMu, redisPubSubCtrlMsg{Type: "error", Message: err.Error()})
 		return

@@ -348,6 +348,7 @@ export class PluginManifest {
     "id": string;
     "name": string;
     "version": string;
+    "protocolVersion"?: number;
     "entry": string;
     "sha256": string;
     "capabilities": string[];
@@ -381,10 +382,10 @@ export class PluginManifest {
      * Creates a new PluginManifest instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginManifest {
-        const $$createField5_0 = $$createType13;
+        const $$createField6_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("capabilities" in $$parsedSource) {
-            $$parsedSource["capabilities"] = $$createField5_0($$parsedSource["capabilities"]);
+            $$parsedSource["capabilities"] = $$createField6_0($$parsedSource["capabilities"]);
         }
         return new PluginManifest($$parsedSource as Partial<PluginManifest>);
     }
@@ -450,6 +451,7 @@ export class PluginStatus {
     "id": string;
     "name": string;
     "version": string;
+    "protocolVersion"?: number;
     "state": PluginState;
     "pid"?: number;
     "startedAt"?: string;
@@ -479,10 +481,10 @@ export class PluginStatus {
      * Creates a new PluginStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginStatus {
-        const $$createField6_0 = $$createType13;
+        const $$createField7_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("capabilities" in $$parsedSource) {
-            $$parsedSource["capabilities"] = $$createField6_0($$parsedSource["capabilities"]);
+            $$parsedSource["capabilities"] = $$createField7_0($$parsedSource["capabilities"]);
         }
         return new PluginStatus($$parsedSource as Partial<PluginStatus>);
     }

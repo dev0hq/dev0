@@ -49,11 +49,14 @@ type HTTPHistoryItem struct {
 }
 
 // HTTPEnvironment holds reusable key-value template variables (e.g. {{baseUrl}}).
+// Secret variable values live exclusively in the OS keyring under SecretRef.
 type HTTPEnvironment struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	Variables map[string]string `json:"variables"`
-	UpdatedAt string            `json:"updatedAt"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Variables  map[string]string `json:"variables"`
+	SecretRef  string            `json:"secretRef,omitempty"`
+	SecretKeys []string          `json:"secretKeys,omitempty"`
+	UpdatedAt  string            `json:"updatedAt"`
 }
 
 // HTTPModule owns the local API tester, collections/history/environments, and persistent webhook catcher.
@@ -202,6 +205,13 @@ func (m *HTTPModule) Migrations() []store.Migration {
 				enabled INTEGER NOT NULL DEFAULT 1
 			);`,
 		},
+		{
+			Version: 3,
+			DDL: `
+			ALTER TABLE http_environments ADD COLUMN secret_ref TEXT NOT NULL DEFAULT '';
+			ALTER TABLE http_environments ADD COLUMN secret_keys_json TEXT NOT NULL DEFAULT '[]';
+			ALTER TABLE http_requests ADD COLUMN secret_ref TEXT NOT NULL DEFAULT '';`,
+		},
 	}
 }
 
@@ -209,10 +219,8 @@ func (m *HTTPModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "http",
-			Summary: "Show webhook catcher status",
-			Run: func(_ []string) (any, error) {
-				return m.api.WebhookStatus(), nil
-			},
+			Summary: "Show webhook status or run a collection: http [status | run <collection> [--env <env>] [--stop-on-error]]",
+			Run:     m.runHTTPCLI,
 		},
 	}
 }
@@ -394,6 +402,22 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 	if err != nil {
 		return err
 	}
+	if deps.Secrets != nil {
+		if rows, qerr := deps.DB.SQL().Query(`SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id); qerr == nil {
+			var refs []string
+			for rows.Next() {
+				var ref string
+				if rows.Scan(&ref) == nil && strings.TrimSpace(ref) != "" {
+					refs = append(refs, ref)
+				}
+			}
+			_ = rows.Err()
+			_ = rows.Close()
+			for _, ref := range refs {
+				_ = deps.Secrets.Delete(ref)
+			}
+		}
+	}
 	tx, err := deps.DB.SQL().Begin()
 	if err != nil {
 		return err
@@ -416,9 +440,9 @@ func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, e
 	}
 	var rows *sql.Rows
 	if collectionID == "" {
-		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, updated_at FROM http_requests ORDER BY name`)
+		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, secret_ref, updated_at FROM http_requests ORDER BY name`)
 	} else {
-		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, updated_at FROM http_requests WHERE collection_id = ? ORDER BY name`, collectionID)
+		rows, err = deps.DB.SQL().Query(`SELECT id, collection_id, name, request_json, secret_ref, updated_at FROM http_requests WHERE collection_id = ? ORDER BY name`, collectionID)
 	}
 	if err != nil {
 		return nil, err
@@ -427,11 +451,14 @@ func (api *HTTPAPI) ListHTTPRequests(collectionID string) ([]HTTPSavedRequest, e
 	out := make([]HTTPSavedRequest, 0)
 	for rows.Next() {
 		var r HTTPSavedRequest
-		var raw string
-		if err := rows.Scan(&r.ID, &r.CollectionID, &r.Name, &raw, &r.UpdatedAt); err != nil {
+		var raw, secretRef string
+		if err := rows.Scan(&r.ID, &r.CollectionID, &r.Name, &raw, &secretRef, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(raw), &r.Request)
+		if secretRef != "" && r.Request.SecretRef == "" {
+			r.Request.SecretRef = secretRef
+		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -448,22 +475,29 @@ func (api *HTTPAPI) SaveHTTPRequest(r HTTPSavedRequest) (HTTPSavedRequest, error
 	if r.Name == "" {
 		return HTTPSavedRequest{}, fmt.Errorf("request name required")
 	}
+	var existingRef string
 	if r.ID == "" {
 		r.ID, err = store.NewSecretRef("hreq")
 		if err != nil {
 			return HTTPSavedRequest{}, err
 		}
+	} else {
+		_ = deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_requests WHERE id = ?`, r.ID).Scan(&existingRef)
 	}
 	r.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	r.Request = redactHTTPRequest(r.Request)
+	scrubbed, err := persistHTTPRequestSecrets(deps, existingRef, r.Request)
+	if err != nil {
+		return HTTPSavedRequest{}, err
+	}
+	r.Request = scrubbed
 	raw, err := json.Marshal(r.Request)
 	if err != nil {
 		return HTTPSavedRequest{}, err
 	}
 	_, err = deps.DB.SQL().Exec(
-		`INSERT INTO http_requests (id, collection_id, name, request_json, updated_at) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET collection_id=excluded.collection_id, name=excluded.name, request_json=excluded.request_json, updated_at=excluded.updated_at`,
-		r.ID, r.CollectionID, r.Name, string(raw), r.UpdatedAt,
+		`INSERT INTO http_requests (id, collection_id, name, request_json, secret_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET collection_id=excluded.collection_id, name=excluded.name, request_json=excluded.request_json, secret_ref=excluded.secret_ref, updated_at=excluded.updated_at`,
+		r.ID, r.CollectionID, r.Name, string(raw), r.Request.SecretRef, r.UpdatedAt,
 	)
 	return r, err
 }
@@ -472,6 +506,10 @@ func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
 	deps, err := api.m.dbDeps()
 	if err != nil {
 		return err
+	}
+	var existingRef string
+	if deps.Secrets != nil && deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_requests WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
+		_ = deps.Secrets.Delete(existingRef)
 	}
 	_, err = deps.DB.SQL().Exec(`DELETE FROM http_requests WHERE id = ?`, id)
 	return err
@@ -517,7 +555,7 @@ func (api *HTTPAPI) ListHTTPEnvironments() ([]HTTPEnvironment, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, name, variables_json, updated_at FROM http_environments ORDER BY name`)
+	rows, err := deps.DB.SQL().Query(`SELECT id, name, variables_json, secret_ref, secret_keys_json, updated_at FROM http_environments ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -525,12 +563,15 @@ func (api *HTTPAPI) ListHTTPEnvironments() ([]HTTPEnvironment, error) {
 	out := make([]HTTPEnvironment, 0)
 	for rows.Next() {
 		var env HTTPEnvironment
-		var raw string
-		if err := rows.Scan(&env.ID, &env.Name, &raw, &env.UpdatedAt); err != nil {
+		var raw, secretKeysJSON string
+		if err := rows.Scan(&env.ID, &env.Name, &raw, &env.SecretRef, &secretKeysJSON, &env.UpdatedAt); err != nil {
 			return nil, err
 		}
 		env.Variables = map[string]string{}
 		_ = json.Unmarshal([]byte(raw), &env.Variables)
+		if secretKeysJSON != "" && secretKeysJSON != "[]" {
+			_ = json.Unmarshal([]byte(secretKeysJSON), &env.SecretKeys)
+		}
 		out = append(out, env)
 	}
 	return out, rows.Err()
@@ -544,25 +585,37 @@ func (api *HTTPAPI) SaveHTTPEnvironment(env HTTPEnvironment) (HTTPEnvironment, e
 	if env.Name == "" {
 		return HTTPEnvironment{}, fmt.Errorf("environment name required")
 	}
+	var existingRef string
 	if env.ID == "" {
 		env.ID, err = store.NewSecretRef("henv")
 		if err != nil {
 			return HTTPEnvironment{}, err
 		}
+	} else {
+		_ = deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_environments WHERE id = ?`, env.ID).Scan(&existingRef)
 	}
 	if env.Variables == nil {
 		env.Variables = map[string]string{}
 	}
-	env.Variables = redactHTTPEnvVars(env.Variables)
+	env, err = persistHTTPEnvSecrets(deps, existingRef, env)
+	if err != nil {
+		return HTTPEnvironment{}, err
+	}
 	env.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	raw, err := json.Marshal(env.Variables)
 	if err != nil {
 		return HTTPEnvironment{}, err
 	}
+	secretKeysRaw := "[]"
+	if len(env.SecretKeys) > 0 {
+		if b, merr := json.Marshal(env.SecretKeys); merr == nil {
+			secretKeysRaw = string(b)
+		}
+	}
 	_, err = deps.DB.SQL().Exec(
-		`INSERT INTO http_environments (id, name, variables_json, updated_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, variables_json=excluded.variables_json, updated_at=excluded.updated_at`,
-		env.ID, env.Name, string(raw), env.UpdatedAt,
+		`INSERT INTO http_environments (id, name, variables_json, secret_ref, secret_keys_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, variables_json=excluded.variables_json, secret_ref=excluded.secret_ref, secret_keys_json=excluded.secret_keys_json, updated_at=excluded.updated_at`,
+		env.ID, env.Name, string(raw), env.SecretRef, secretKeysRaw, env.UpdatedAt,
 	)
 	return env, err
 }
@@ -571,6 +624,10 @@ func (api *HTTPAPI) DeleteHTTPEnvironment(id string) error {
 	deps, err := api.m.dbDeps()
 	if err != nil {
 		return err
+	}
+	var existingRef string
+	if deps.Secrets != nil && deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_environments WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
+		_ = deps.Secrets.Delete(existingRef)
 	}
 	_, err = deps.DB.SQL().Exec(`DELETE FROM http_environments WHERE id = ?`, id)
 	if err == nil {

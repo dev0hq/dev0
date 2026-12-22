@@ -274,30 +274,6 @@ func (api *DBAPI) GetDBERDiagram(connID string) (db.ERDiagram, error) {
 	return sqlMgr.BuildERDiagram(c, pw)
 }
 
-func (api *DBAPI) UpdateDBRow(connID, table, pkCol string, pkVal any, targetCol string, newVal any) error {
-	sqlMgr, deps, err := api.m.state()
-	if err != nil {
-		return err
-	}
-	c, pw, err := deps.ResolveConn(connID)
-	if err != nil {
-		return err
-	}
-	return sqlMgr.UpdateRow(c, pw, table, pkCol, pkVal, targetCol, newVal)
-}
-
-func (api *DBAPI) DeleteDBRow(connID, table, pkCol string, pkVal any) error {
-	sqlMgr, deps, err := api.m.state()
-	if err != nil {
-		return err
-	}
-	c, pw, err := deps.ResolveConn(connID)
-	if err != nil {
-		return err
-	}
-	return sqlMgr.DeleteRow(c, pw, table, pkCol, pkVal)
-}
-
 func (api *DBAPI) InsertDBRow(connID, table string, values map[string]any) error {
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {

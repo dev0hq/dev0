@@ -155,15 +155,23 @@ func TestToCurlIncludesAuthAndBody(t *testing.T) {
 		URL:       "https://api.example.test/v1/items",
 		AuthType:  "bearer",
 		AuthToken: "tok123",
-		Headers:   map[string]string{"Content-Type": "application/json"},
-		Body:      `{"ok":true}`,
+		Headers: map[string]string{
+			"Content-Type": "application/json",
+			"X-Api-Key":    "secret-header-val",
+		},
+		Body: `{"ok":true}`,
 	})
 	if curl == "" || curl[0:4] != "curl" {
 		t.Fatalf("unexpected curl: %q", curl)
 	}
-	for _, sub := range []string{"-X POST", "Bearer tok123", "Content-Type: application/json", `{"ok":true}`} {
+	for _, sub := range []string{"-X POST", "Bearer [REDACTED]", "X-Api-Key: [REDACTED]", "Content-Type: application/json", `{"ok":true}`} {
 		if !containsStr(curl, sub) {
 			t.Fatalf("expected %q in curl output %q", sub, curl)
+		}
+	}
+	for _, leak := range []string{"tok123", "secret-header-val"} {
+		if containsStr(curl, leak) {
+			t.Fatalf("secret %q leaked in curl output %q", leak, curl)
 		}
 	}
 	injected := ToCurl(Request{Method: "GET;id", URL: "https://api.example.test"})

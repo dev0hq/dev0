@@ -1,14 +1,14 @@
 <script lang="ts">
   import ConfirmModal from '../../components/ConfirmModal.svelte';
-  import type { DBConnection } from '../../lib/types';
+  import type { RedisConnection } from '../../modules/redis/api';
   import type { PendingProdAction } from './redisOps';
 
   interface Props {
-    deleteConnTarget: DBConnection | null;
-    pendingCliConfirm: { conn: DBConnection; cmd: string } | null;
+    deleteConnTarget: RedisConnection | null;
+    pendingCliConfirm: { conn: RedisConnection; cmd: string } | null;
     pendingDeleteKey: string | null;
     pendingBulkDeleteKeys?: string[];
-    bulkDeleteConn?: DBConnection | null;
+    bulkDeleteConn?: RedisConnection | null;
     pendingProdAction: PendingProdAction | null;
     onCancelDeleteConn: () => void;
     onConfirmDeleteConn: () => void;

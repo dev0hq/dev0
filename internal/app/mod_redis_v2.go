@@ -82,7 +82,7 @@ func (api *RedisAPI) RedisSelectDB(connID string, dbIndex int) error {
 	if dbIndex < 0 || dbIndex > 15 {
 		return fmt.Errorf("logical Redis DB index must be between 0 and 15")
 	}
-	c, _, err := deps.ResolveConn(connID)
+	c, _, err := api.m.resolveConn(deps, connID)
 	if err != nil {
 		return err
 	}

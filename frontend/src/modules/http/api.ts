@@ -43,6 +43,47 @@ export interface HTTPTimingBreakdown {
 export type HTTPResponseWithTimings = HTTPResponseSpec & {
   timings?: HTTPTimingBreakdown;
 };
+
+export interface CollectionStepResult {
+  index: number;
+  requestId: string;
+  name: string;
+  method: string;
+  url: string;
+  status: number;
+  durationMs: number;
+  passed: boolean;
+  error?: string;
+  assertions?: import('../../lib/types').AssertionResult[];
+  publicExtracted?: Record<string, string>;
+}
+
+export interface CollectionRunResult {
+  collectionId: string;
+  collectionName: string;
+  environmentId?: string;
+  totalSteps: number;
+  executedSteps: number;
+  passedSteps: number;
+  failedSteps: number;
+  totalAssertions: number;
+  passedAssertions: number;
+  failedAssertions: number;
+  durationMs: number;
+  aborted?: boolean;
+  steps: CollectionStepResult[];
+}
+
+export type HTTPRequestSpecV4 = HTTPRequestSpec & {
+  secretRef?: string;
+  hasAuthSecret?: boolean;
+  secretHeaderKeys?: string[];
+};
+
+export type HTTPEnvironmentV4 = HTTPEnvironment & {
+  secretRef?: string;
+  secretKeys?: string[];
+};
 import type {
   AssertionRule,
   ExtractorRule,
@@ -305,8 +346,12 @@ export const httpApi = {
       () => wailsHTTP.ClearSessionVars(),
       () => undefined,
     ),
-  sendHTTPRequestWithEnv: (requestId: string, envId: string, req: HTTPRequestSpec) =>
+  sendHTTPRequestWithEnv: (requestId: string, envId: string, req: HTTPRequestSpecV4) =>
     invoke<HTTPResponseWithTimings>('HTTPAPI', 'SendHTTPRequestWithEnv', () =>
       wailsHTTP.SendHTTPRequestWithEnv(requestId, envId, req as unknown as whttp.Request),
+    ),
+  runHTTPCollection: (collectionId: string, envId = '', stopOnError = false) =>
+    invoke<CollectionRunResult>('HTTPAPI', 'RunHTTPCollection', () =>
+      wailsHTTP.RunHTTPCollection(collectionId, envId, stopOnError),
     ),
 };

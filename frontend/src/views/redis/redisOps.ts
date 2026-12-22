@@ -1,9 +1,16 @@
 import type { UiMenuItem } from '../../components/ui';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
-import { databaseApi } from '../../modules/database/api';
-import { redisApi } from '../../modules/redis/api';
+import {
+  redisApi,
+  type RedisConnection,
+  type RedisHashField,
+  type RedisListItem,
+  type RedisTestResult,
+  type RedisZSetMember,
+} from '../../modules/redis/api';
+import type { RedisCollectionType } from './redisHelpers';
 import { sshApi } from '../../modules/ssh/api';
-import type { DBConnection, RedisKeyDetail, RedisKeyInfo, SSHHost } from '../../lib/types';
+import type { RedisKeyDetail, RedisKeyInfo, SSHHost } from '../../lib/types';
 
 export interface PendingProdAction {
   title: string;
@@ -13,12 +20,12 @@ export interface PendingProdAction {
 }
 
 export function buildConnMenuItems(opts: {
-  activeConn: DBConnection | null;
+  activeConn: RedisConnection | null;
   testingId: string;
   onNewConn: () => void;
-  onTestConn: (c: DBConnection) => void;
-  onEditConn: (c: DBConnection) => void;
-  onDeleteConn: (c: DBConnection) => void;
+  onTestConn: (c: RedisConnection) => void;
+  onEditConn: (c: RedisConnection) => void;
+  onDeleteConn: (c: RedisConnection) => void;
   onRefresh: () => void;
 }): UiMenuItem[] {
   const { activeConn, testingId, onNewConn, onTestConn, onEditConn, onDeleteConn, onRefresh } = opts;
@@ -52,7 +59,7 @@ export function buildConnMenuItems(opts: {
 
 export function buildKeyMenuItems(opts: {
   detail: RedisKeyDetail | null;
-  activeConn: DBConnection | null;
+  activeConn: RedisConnection | null;
   onCopyKey: (key: string) => void;
   onCopyVal: (val: string) => void;
   onEditKey: (detail: RedisKeyDetail) => void;
@@ -94,23 +101,23 @@ export function mergeScannedKeys(existing: RedisKeyInfo[], incoming: RedisKeyInf
 
 export async function fetchRedisConnectionsAndSSH(
   forceConns = false,
-): Promise<{ connections: DBConnection[]; sshHosts: SSHHost[] }> {
+): Promise<{ connections: RedisConnection[]; sshHosts: SSHHost[] }> {
   const [connections, sshHosts] = await Promise.all([
-    cachedFetch('db:connections', 45_000, () => databaseApi.listDBConnections(), forceConns),
+    cachedFetch('redis:connections', 45_000, () => redisApi.listRedisConnections(), forceConns),
     cachedFetch('ssh:hosts', 45_000, () => sshApi.listSSHHosts(), false),
   ]);
   return { connections, sshHosts };
 }
 
 export async function deleteRedisConnection(id: string): Promise<void> {
-  await databaseApi.deleteDBConnection(id);
-  invalidateCache('db:connections');
+  await redisApi.deleteRedisConnection(id);
+  invalidateCache('redis:connections');
 }
 
 export async function fetchSlowLogFormatted(connId: string): Promise<string> {
-  const entries = await redisApi.redisSlowLog(connId, 32);
+  const entries = await redisApi.redisSlowlog(connId, 32);
   return entries.length
-    ? entries.map((e) => `#${e.id} [${e.time}] (${e.durationUs}us) ${e.args.join(' ')}`).join('\n')
+    ? entries.map((e) => `#${e.id} [${e.timestamp}] (${e.durationUs}us) ${e.args.join(' ')}`).join('\n')
     : '(slowlog empty)';
 }
 
@@ -119,11 +126,121 @@ export async function fetchConsoleHistoryCommands(connId: string, limit: number)
   return list.map((e) => e.command);
 }
 
-export function formatRedisTestSummary(
-  label: string,
-  res: { mode: string; version: string; dbSize: number; latencyMs: number; shards?: number },
-): string {
+export interface RedisCollectionPage {
+  totalLength: number;
+  nextCursor?: number;
+  pageStart?: number;
+  hashFields?: RedisHashField[];
+  listItems?: RedisListItem[];
+  setMembers?: string[];
+  zsetMembers?: RedisZSetMember[];
+}
+
+export async function loadRedisCollectionPage(
+  connId: string,
+  keyName: string,
+  keyType: RedisCollectionType,
+  cursor: number,
+  start: number,
+  pattern: string,
+  pageSize: number,
+): Promise<RedisCollectionPage> {
+  if (keyType === 'hash') {
+    const res = await redisApi.redisHashScan(connId, keyName, cursor, pattern, pageSize);
+    return { hashFields: res.fields, totalLength: res.length, nextCursor: res.cursor };
+  }
+  if (keyType === 'set') {
+    const res = await redisApi.redisSetScan(connId, keyName, cursor, pattern, pageSize);
+    return { setMembers: res.members, totalLength: res.length, nextCursor: res.cursor };
+  }
+  if (keyType === 'list') {
+    const res = await redisApi.redisListRange(connId, keyName, start, start + pageSize - 1);
+    return { listItems: res.items, totalLength: res.length, pageStart: res.start };
+  }
+  const res = await redisApi.redisZSetRange(connId, keyName, start, start + pageSize - 1);
+  return { zsetMembers: res.members, totalLength: res.length, pageStart: res.start };
+}
+
+export type RedisCollectionMutateFn = (
+  title: string,
+  msg: string,
+  btn: string,
+  op: (cp: boolean) => Promise<unknown>,
+  logMsg: string,
+) => void;
+
+export function buildCollectionTableHandlers(
+  getConnId: () => string,
+  getKeyName: () => string,
+  mut: RedisCollectionMutateFn,
+) {
+  return {
+    onUpdateHash: (f: string, v: string) =>
+      mut(
+        `Update hash field "${f}"?`,
+        `Overwrite "${f}" in "${getKeyName()}"?`,
+        'Update field',
+        (cp) => redisApi.redisHashSet(getConnId(), getKeyName(), f, v, cp),
+        `Updated ${getKeyName()}.${f}`,
+      ),
+    onDeleteHash: (f: string) =>
+      mut(
+        `Delete hash field "${f}"?`,
+        `Remove "${f}" from "${getKeyName()}"?`,
+        'Delete field',
+        (cp) => redisApi.redisHashDel(getConnId(), getKeyName(), [f], cp),
+        `HDEL ${getKeyName()} ${f}`,
+      ),
+    onUpdateList: (i: number, v: string) =>
+      mut(
+        `Update list index ${i}?`,
+        `Run LSET at index ${i} in "${getKeyName()}"?`,
+        'Update item',
+        (cp) => redisApi.redisListSet(getConnId(), getKeyName(), i, v, cp),
+        `LSET ${getKeyName()}[${i}]`,
+      ),
+    onDeleteList: (v: string) =>
+      mut(
+        `Remove item from "${getKeyName()}"?`,
+        `Run LREM 1 on "${getKeyName()}"?`,
+        'Remove item',
+        (cp) => redisApi.redisListRem(getConnId(), getKeyName(), 1, v, cp),
+        `LREM ${getKeyName()}`,
+      ),
+    onDeleteSet: (m: string) =>
+      mut(
+        'Remove set member?',
+        `Run SREM "${m}" on "${getKeyName()}"?`,
+        'Remove member',
+        (cp) => redisApi.redisSetRem(getConnId(), getKeyName(), [m], cp),
+        `SREM ${getKeyName()}`,
+      ),
+    onUpdateZSet: (m: string, s: number) =>
+      mut(
+        `Update score for "${m}"?`,
+        `Set score to ${s} in "${getKeyName()}"?`,
+        'Update score',
+        (cp) => redisApi.redisZSetAdd(getConnId(), getKeyName(), s, m, cp),
+        `ZADD ${getKeyName()} ${s} ${m}`,
+      ),
+    onDeleteZSet: (m: string) =>
+      mut(
+        `Remove ZSet member "${m}"?`,
+        `Run ZREM "${m}" on "${getKeyName()}"?`,
+        'Remove member',
+        (cp) => redisApi.redisZSetRem(getConnId(), getKeyName(), [m], cp),
+        `ZREM ${getKeyName()} ${m}`,
+      ),
+  };
+}
+
+export function formatRedisTestSummary(label: string, res: RedisTestResult): string {
   const shardInfo = res.shards ? `, ${res.shards} shards` : '';
   const verInfo = res.version ? ` v${res.version}` : '';
-  return `Connection "${label}" OK (${res.mode}${verInfo}${shardInfo}, ${res.dbSize} keys, ${res.latencyMs} ms)`;
+  const protoInfo = res.protocol === 3 ? ', RESP3' : '';
+  const modTags: string[] = [];
+  if (res.hasJson) modTags.push('RedisJSON');
+  if (res.hasSearch) modTags.push('RediSearch');
+  const modInfo = modTags.length ? `, modules: ${modTags.join('+')}` : '';
+  return `Connection "${label}" OK (${res.mode}${verInfo}${protoInfo}${shardInfo}${modInfo}, ${res.dbSize} keys, ${res.latencyMs} ms)`;
 }

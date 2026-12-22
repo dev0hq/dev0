@@ -194,19 +194,24 @@ type cancelEntry struct {
 	cancel context.CancelFunc
 }
 
-// Manager pools active DB handles and tracks cancellable in-flight queries.
+// Manager pools active DB handles and tracks cancellable in-flight queries and pinned transactions.
 type Manager struct {
-	mu           sync.Mutex
-	dial         DialFunc
-	nextCancelID uint64
-	cancels      map[string]cancelEntry
+	mu            sync.Mutex
+	dial          DialFunc
+	nextCancelID  uint64
+	cancels       map[string]cancelEntry
+	txMu          sync.Mutex
+	txs           map[string]*pinnedTx
+	txIdleTimeout time.Duration
 }
 
 // NewManager creates a database query/introspection manager.
 func NewManager(dial DialFunc) *Manager {
 	return &Manager{
-		dial:    dial,
-		cancels: make(map[string]cancelEntry),
+		dial:          dial,
+		cancels:       make(map[string]cancelEntry),
+		txs:           make(map[string]*pinnedTx),
+		txIdleTimeout: defaultTxIdleTimeout,
 	}
 }
 
@@ -304,8 +309,9 @@ func ClosePools() {
 	}
 }
 
-// ClosePools closes all pooled *sql.DB handles created by this Manager.
+// ClosePools safely rolls back any active pinned transactions and closes all pooled *sql.DB handles created by this Manager.
 func (m *Manager) ClosePools() {
+	m.RollbackAllTxs()
 	var closed []*sql.DB
 	dbPoolMu.Lock()
 	for k, e := range dbPools {

@@ -5,6 +5,8 @@ export {
     AssertionResult,
     AssertionRule,
     CapturedExchange,
+    CollectionRunResult,
+    CollectionStepResult,
     ExtractorRule,
     GraphQLRequest,
     GraphQLTypeSummary,

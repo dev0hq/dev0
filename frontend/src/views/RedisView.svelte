@@ -90,6 +90,7 @@
           {#if ctrl.mainPaneMode === 'stats'}
             <RedisStatsTab
               conn={ctrl.activeConn}
+              modules={ctrl.modules}
               onInspectKey={(k) => {
                 ctrl.mainPaneMode = 'explorer';
                 void ctrl.inspect(k);

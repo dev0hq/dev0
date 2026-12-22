@@ -1,20 +1,16 @@
 <script lang="ts">
-  import {
-    UiButton,
-    UiDialog,
-    UiDropdownMenu,
-    UiFormField,
-    UiSelect,
-    UiStatusDot,
-    type UiMenuItem,
-    type UiSelectItem,
-  } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
   import type { DBConnection, SSHHost } from '../../lib/types';
+  import type { DiscoveredDBSource } from '../../modules/database/api';
+  import type { PluginInfo } from '../../modules/plugins/api';
+  import DbConnectionDialog from './DbConnectionDialog.svelte';
 
   interface Props {
     sqlConns: DBConnection[];
     sshHosts: SSHHost[];
     engines: string[];
+    pluginDrivers?: PluginInfo[];
+    unifiedSources?: DiscoveredDBSource[];
     selectedId: string;
     loading: boolean;
     form: DBConnection;
@@ -33,12 +29,16 @@
     onPickSQLiteFile: () => void;
     onPasswordChange: (val: string) => void;
     onSave: () => void;
+    onOpenPluginDb?: (plugin: PluginInfo) => void;
+    onAdoptUnifiedSource?: (src: DiscoveredDBSource) => void;
   }
 
   let {
     sqlConns,
     sshHosts,
     engines,
+    pluginDrivers = [],
+    unifiedSources = [],
     selectedId,
     loading,
     form = $bindable(),
@@ -57,57 +57,21 @@
     onPickSQLiteFile,
     onPasswordChange,
     onSave,
+    onOpenPluginDb,
+    onAdoptUnifiedSource,
   }: Props = $props();
 
-  const engineOptions = $derived.by(() => {
-    const filtered = engines.filter((e) => e !== 'redis');
-    return filtered.length > 0 ? filtered : ['mysql', 'postgres', 'sqlite'];
-  });
+  const totalCount = $derived(sqlConns.length + pluginDrivers.length + unifiedSources.length);
 
-  const engineItems = $derived<UiSelectItem[]>(engineOptions.map((eng) => ({ value: eng, label: eng })));
-
-  const sshItems = $derived<UiSelectItem[]>([
-    { value: '', label: 'Direct (no SSH)' },
-    ...sshHosts.map((h) => ({ value: h.id, label: `SSH: ${h.label}` })),
-  ]);
-
-  const TLS_ITEMS: UiSelectItem[] = [
-    { value: '', label: 'Default (auto)' },
-    { value: 'verify-full', label: 'verify-full' },
-    { value: 'verify-ca', label: 'verify-ca' },
-    { value: 'require', label: 'require' },
-    { value: 'disable', label: 'disable' },
-  ];
-
-  const ENV_ITEMS: UiSelectItem[] = [
-    { value: 'local', label: 'local' },
-    { value: 'staging', label: 'staging' },
-    { value: 'production', label: 'production' },
-  ];
-
-  function envTone(c: DBConnection): 'ok' | 'warn' | 'err' {
-    if (c.env === 'production') return 'err';
-    if (c.env === 'staging') return 'warn';
+  function envTone(env: string): 'ok' | 'warn' | 'err' {
+    if (env === 'production') return 'err';
+    if (env === 'staging') return 'warn';
     return 'ok';
   }
 
   function envLabel(c: DBConnection): string {
     const base = c.env === 'production' ? 'production' : c.env === 'staging' ? 'staging' : c.env || 'local';
     return c.readOnly ? `${base} · read-only` : base;
-  }
-
-  function handleEngineChange(nextEngine: string) {
-    form.engine = nextEngine;
-    if (nextEngine === 'mysql' && (!form.port || form.port === 5432)) {
-      form.port = 3306;
-    } else if (nextEngine === 'postgres' && (!form.port || form.port === 3306)) {
-      form.port = 5432;
-    }
-  }
-
-  function handleEnvChange(nextEnv: string) {
-    form.env = nextEnv as DBConnection['env'];
-    if (nextEnv === 'production') form.readOnly = true;
   }
 
   function closeDialog() {
@@ -124,30 +88,14 @@
         disabled: testingId === c.id,
         onSelect: () => onTestConn(c),
       },
-      {
-        id: 'edit',
-        label: 'Edit',
-        icon: 'edit',
-        onSelect: () => onEditConn(c),
-      },
+      { id: 'edit', label: 'Edit', icon: 'edit', onSelect: () => onEditConn(c) },
     ];
     if (onPopOutConn) {
-      items.push({
-        id: 'popout',
-        label: 'Open in window',
-        icon: 'external',
-        onSelect: () => onPopOutConn(c),
-      });
+      items.push({ id: 'popout', label: 'Open in window', icon: 'external', onSelect: () => onPopOutConn(c) });
     }
     items.push(
       { kind: 'separator', id: 'sep-danger' },
-      {
-        id: 'delete',
-        label: 'Delete',
-        icon: 'trash',
-        danger: true,
-        onSelect: () => onDeleteConn(c),
-      },
+      { id: 'delete', label: 'Delete', icon: 'trash', danger: true, onSelect: () => onDeleteConn(c) },
     );
     return items;
   }
@@ -156,7 +104,7 @@
 <div class="db-conns-section">
   <div class="wb-sidebar-head">
     <span class="sidebar-title">Connections</span>
-    <span class="mono muted sidebar-count">{sqlConns.length}</span>
+    <span class="mono muted sidebar-count">{totalCount}</span>
     <span class="flex-1"></span>
     <UiButton
       variant="icon"
@@ -172,12 +120,12 @@
   </div>
 
   <div class="conn-list">
-    {#if loading && sqlConns.length === 0}
+    {#if loading && totalCount === 0}
       <div class="conn-skel-wrap">
         <div class="skel conn-skel"></div>
         <div class="skel conn-skel"></div>
       </div>
-    {:else if sqlConns.length === 0}
+    {:else if totalCount === 0}
       <div class="sidebar-empty">
         <span class="muted">No connections</span>
         <UiButton size="sm" icon="plus" onclick={onToggleForm}>Add</UiButton>
@@ -192,7 +140,7 @@
             onclick={() => onPickConn(c.id)}
           >
             <div class="conn-title-line">
-              <UiStatusDot tone={envTone(c)} title={envLabel(c)} />
+              <UiStatusDot tone={envTone(c.env)} title={envLabel(c)} />
               <span class="list-row-title">{c.label}</span>
               {#if c.readOnly}
                 <span class="ro-tag mono">RO</span>
@@ -224,150 +172,56 @@
           </div>
         </div>
       {/each}
+
+      {#each pluginDrivers as pl (pl.manifest.id)}
+        <div class="list-row conn-row">
+          <button class="list-row-main conn-btn" type="button" onclick={() => onOpenPluginDb?.(pl)}>
+            <div class="conn-title-line">
+              <UiStatusDot tone={pl.running ? 'ok' : 'warn'} title="db:driver plugin" />
+              <span class="list-row-title">{pl.manifest.name || pl.manifest.id}</span>
+              <span class="src-tag mono">plugin</span>
+            </div>
+            <div class="list-row-sub mono">db:driver · {pl.manifest.id}</div>
+          </button>
+        </div>
+      {/each}
+
+      {#each unifiedSources as src (src.id)}
+        <div class="list-row conn-row">
+          <button
+            class="list-row-main conn-btn"
+            type="button"
+            title={`Configure ${src.kind} DB "${src.label}"`}
+            onclick={() => onAdoptUnifiedSource?.(src)}
+          >
+            <div class="conn-title-line">
+              <UiStatusDot tone={envTone(src.env)} title={`${src.kind} (${src.env})`} />
+              <span class="list-row-title">{src.label}</span>
+              <span class="src-tag mono">{src.kind}</span>
+            </div>
+            <div class="list-row-sub mono">
+              {src.engine} · {src.host}:{src.port}
+            </div>
+          </button>
+        </div>
+      {/each}
     {/if}
   </div>
 </div>
 
-<UiDialog open={formOpen} onClose={closeDialog} title={editingId ? 'Edit connection' : 'New connection'} width="540px">
-  <form
-    class="stack"
-    onsubmit={(e) => {
-      e.preventDefault();
-      onSave();
-    }}
-  >
-    <div class="form-grid-2">
-      <UiFormField label="Label" forId="db-conn-label" required>
-        <input id="db-conn-label" class="ui-input" placeholder="local-app" bind:value={form.label} />
-      </UiFormField>
-      <UiFormField label="Engine" forId="db-conn-engine">
-        <UiSelect
-          id="db-conn-engine"
-          fullWidth
-          mono
-          ariaLabel="Database engine"
-          items={engineItems}
-          value={form.engine}
-          onValueChange={handleEngineChange}
-        />
-      </UiFormField>
-
-      {#if form.engine === 'sqlite'}
-        <div class="span-2">
-          <UiFormField label="SQLite file path" forId="sqlite-file-path" required>
-            <div class="row-gap-sm">
-              <input
-                id="sqlite-file-path"
-                class="ui-input mono flex-1"
-                placeholder="C:\path\to\database.sqlite"
-                bind:value={form.filePath}
-              />
-              <UiButton onclick={onPickSQLiteFile}>Browse</UiButton>
-            </div>
-          </UiFormField>
-        </div>
-      {:else}
-        <UiFormField label="Host" forId="db-conn-host" required>
-          <input id="db-conn-host" class="ui-input mono" placeholder="127.0.0.1" bind:value={form.host} />
-        </UiFormField>
-        <UiFormField label="Port" forId="db-conn-port" required>
-          <input
-            id="db-conn-port"
-            class="ui-input mono"
-            type="number"
-            min="1"
-            max="65535"
-            placeholder={form.engine === 'mysql' ? '3306' : '5432'}
-            bind:value={form.port}
-          />
-        </UiFormField>
-        <UiFormField label="Username" forId="db-conn-user" required>
-          <input
-            id="db-conn-user"
-            class="ui-input mono"
-            placeholder={form.engine === 'mysql' ? 'root' : 'postgres'}
-            bind:value={form.username}
-          />
-        </UiFormField>
-        <UiFormField label="Database" forId="db-conn-name" required>
-          <input id="db-conn-name" class="ui-input mono" placeholder="app_dev" bind:value={form.databaseName} />
-        </UiFormField>
-        <UiFormField label="Password (Keyring)" forId="db-conn-pass">
-          <input
-            id="db-conn-pass"
-            class="ui-input"
-            type="password"
-            autocomplete="new-password"
-            placeholder={editingId ? 'Leave blank to keep saved' : 'Stored in Keyring'}
-            value={password}
-            oninput={(e) => onPasswordChange((e.currentTarget as HTMLInputElement).value)}
-          />
-        </UiFormField>
-        <UiFormField label="SSH tunnel" forId="db-conn-ssh">
-          <UiSelect
-            id="db-conn-ssh"
-            fullWidth
-            ariaLabel="SSH tunnel"
-            items={sshItems}
-            value={form.sshHostId}
-            onValueChange={(v) => (form.sshHostId = v)}
-          />
-        </UiFormField>
-        <UiFormField label="TLS mode" forId="db-conn-tls">
-          <UiSelect
-            id="db-conn-tls"
-            fullWidth
-            mono
-            ariaLabel="TLS mode"
-            items={TLS_ITEMS}
-            value={form.tlsMode || ''}
-            onValueChange={(v) => (form.tlsMode = v)}
-          />
-        </UiFormField>
-        {#if form.tlsMode === 'disable'}
-          <div class="field-error span-2">Warning: TLS disabled. Credentials and query data travel in plaintext.</div>
-        {/if}
-      {/if}
-
-      <UiFormField label="Environment" forId="db-conn-env">
-        <UiSelect
-          id="db-conn-env"
-          fullWidth
-          ariaLabel="Environment"
-          items={ENV_ITEMS}
-          value={form.env}
-          onValueChange={handleEnvChange}
-        />
-      </UiFormField>
-
-      <div class="chk-wrap">
-        <label class="chk">
-          <input
-            type="checkbox"
-            checked={form.env === 'production' ? true : form.readOnly}
-            disabled={form.env === 'production'}
-            onchange={(e) => (form.readOnly = (e.currentTarget as HTMLInputElement).checked)}
-          />
-          <span>Read-only</span>
-        </label>
-        {#if form.env === 'production'}
-          <span class="form-hint">Locked for production</span>
-        {/if}
-      </div>
-    </div>
-
-    {#if formErr}
-      <div class="field-error" role="alert">{formErr}</div>
-    {/if}
-
-    <div class="form-actions">
-      <UiButton onclick={closeDialog}>Cancel</UiButton>
-      <UiButton variant="primary" type="submit">
-        {editingId ? 'Update connection' : 'Save connection'}
-      </UiButton>
-    </div>
-  </form>
-</UiDialog>
+<DbConnectionDialog
+  open={formOpen}
+  {editingId}
+  bind:form
+  {password}
+  {formErr}
+  {engines}
+  {sshHosts}
+  onClose={closeDialog}
+  {onPickSQLiteFile}
+  {onPasswordChange}
+  {onSave}
+/>
 
 <style>
   .db-conns-section {
@@ -378,13 +232,13 @@
     max-height: 44%;
     border-bottom: 1px solid var(--border);
   }
-  .sidebar-title {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    color: var(--muted);
-  }
+  .sidebar-title,
   .sidebar-count {
     font-size: 0.7857rem;
+  }
+  .sidebar-title {
+    font-weight: 600;
+    color: var(--muted);
   }
   .conn-list {
     flex: 1;
@@ -409,8 +263,9 @@
     gap: 6px;
     min-width: 0;
   }
-  .ro-tag {
-    font-size: 0.7857rem;
+  .ro-tag,
+  .src-tag {
+    font-size: 0.7143rem;
     color: var(--muted);
     flex: none;
   }
@@ -431,28 +286,5 @@
     gap: 8px;
     padding: 10px 12px;
     font-size: 0.8571rem;
-  }
-  .span-2 {
-    grid-column: 1 / -1;
-  }
-  .chk-wrap {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    gap: 2px;
-    padding-bottom: 4px;
-    min-width: 0;
-  }
-  .chk {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.9286rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .chk input {
-    width: auto;
-    margin: 0;
   }
 </style>

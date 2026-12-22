@@ -111,8 +111,17 @@ func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, p
 	}
 
 	start := time.Now()
+	pinned, hasTx := m.activeTx(conn.ID)
 	if returnsResultRows(execSQL) {
-		res, err := queryAllResultSets(ctx, handle, execSQL)
+		var (
+			res QueryResult
+			err error
+		)
+		if hasTx {
+			res, err = queryAllResultSetsWithArgs(ctx, pinned, execSQL)
+		} else {
+			res, err = queryAllResultSets(ctx, handle, execSQL)
+		}
 		if err != nil {
 			return QueryResult{}, err
 		}
@@ -121,7 +130,12 @@ func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, p
 		return res, nil
 	}
 
-	res, err := handle.ExecContext(ctx, execSQL)
+	var res sql.Result
+	if hasTx {
+		res, err = pinned.ExecContext(ctx, execSQL)
+	} else {
+		res, err = handle.ExecContext(ctx, execSQL)
+	}
 	if err != nil {
 		return QueryResult{}, err
 	}

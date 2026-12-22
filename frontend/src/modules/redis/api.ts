@@ -1,4 +1,5 @@
 import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/app/redisapi';
+import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
 import type {
   RedisKeyDetail,
@@ -6,11 +7,48 @@ import type {
   RedisMemoryStats,
   RedisPubSubMessage,
   RedisScanResult,
-  RedisSlowLogEntry,
   RedisSlowlogV2Entry,
   RedisStreamEntry,
   RedisStreamRangeResult,
 } from '../../lib/types';
+
+export interface RedisConnection {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  username: string;
+  databaseIndex: number;
+  secretRef: string;
+  sshHostId: string;
+  env: 'local' | 'staging' | 'production' | string;
+  readOnly: boolean;
+  tlsMode: string;
+  mode?: 'standalone' | 'sentinel' | 'cluster' | string;
+  masterName?: string;
+  sentinelAddrs?: string[];
+  clusterAddrs?: string[];
+  protocol?: number;
+  createdAt?: string;
+}
+
+export interface RedisModuleInfo {
+  name: string;
+  version: number;
+}
+
+export interface RedisTelemetrySample {
+  connId: string;
+  timestamp: string;
+  usedMemoryBytes: number;
+  peakMemoryBytes: number;
+  opsPerSec: number;
+  connectedClients: number;
+  keyspaceHits: number;
+  keyspaceMisses: number;
+  hitRate: number;
+  totalKeys: number;
+}
 
 export interface RedisTestResult {
   mode: string;
@@ -18,6 +56,10 @@ export interface RedisTestResult {
   dbSize: number;
   latencyMs: number;
   shards?: number;
+  protocol?: number;
+  modules?: RedisModuleInfo[];
+  hasJson?: boolean;
+  hasSearch?: boolean;
 }
 
 export interface RedisKeyspaceDB {
@@ -111,6 +153,40 @@ export type {
 };
 
 export const redisApi = {
+  listRedisConnections: () =>
+    invoke<RedisConnection[]>(
+      'RedisAPI',
+      'ListRedisConnections',
+      () => wailsRedis.ListRedisConnections(),
+      () => [],
+    ),
+  saveRedisConnection: (c: RedisConnection, password: string) =>
+    invoke<RedisConnection>('RedisAPI', 'SaveRedisConnection', () =>
+      wailsRedis.SaveRedisConnection(c as unknown as wstore.RedisConnection, password),
+    ),
+  deleteRedisConnection: (id: string) =>
+    invoke<void>('RedisAPI', 'DeleteRedisConnection', () => wailsRedis.DeleteRedisConnection(id)),
+  redisDetectModules: (connId: string) =>
+    invoke<RedisModuleInfo[]>(
+      'RedisAPI',
+      'RedisDetectModules',
+      () => wailsRedis.RedisDetectModules(connId),
+      () => [],
+    ),
+  startRedisTelemetry: (connId: string) =>
+    invoke<void>(
+      'RedisAPI',
+      'StartRedisTelemetry',
+      () => wailsRedis.StartRedisTelemetry(connId),
+      () => undefined,
+    ),
+  stopRedisTelemetry: () =>
+    invoke<void>(
+      'RedisAPI',
+      'StopRedisTelemetry',
+      () => wailsRedis.StopRedisTelemetry(),
+      () => undefined,
+    ),
   redisTestConnection: (id: string) =>
     invoke<RedisTestResult>('RedisAPI', 'RedisTestConnection', () => wailsRedis.RedisTestConnection(id)),
   redisScan: (connId: string, pattern: string, cursor: number, count: number) =>
@@ -144,8 +220,6 @@ export const redisApi = {
     invoke<void>('RedisAPI', 'RedisSetTTL', () => wailsRedis.RedisSetTTL(connId, key, ttlSeconds, confirmProd)),
   redisInfo: (connId: string, section = '') =>
     invoke<string>('RedisAPI', 'RedisInfo', () => wailsRedis.RedisInfo(connId, section)),
-  redisSlowLog: (connId: string, limit = 32) =>
-    invoke<RedisSlowLogEntry[]>('RedisAPI', 'RedisSlowLog', () => wailsRedis.RedisSlowLog(connId, limit)),
   redisStreamRange: (connId: string, key: string, start = '-', end = '+', count = 50) =>
     invoke<RedisStreamRangeResult>('RedisAPI', 'RedisStreamRange', () =>
       wailsRedis.RedisStreamRange(connId, key, start, end, count),

@@ -318,6 +318,34 @@ export class MemoryStats {
 }
 
 /**
+ * ModuleInfo describes a loaded Redis server module reported by MODULE LIST.
+ */
+export class ModuleInfo {
+    "name": string;
+    "version": number;
+
+    /** Creates a new ModuleInfo instance. */
+    constructor($$source: Partial<ModuleInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("version" in $$source)) {
+            this["version"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ModuleInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ModuleInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ModuleInfo($$parsedSource as Partial<ModuleInfo>);
+    }
+}
+
+/**
  * ScanResult holds one page of SCAN results (never uses blocking KEYS *).
  */
 export class ScanResult {
@@ -387,46 +415,6 @@ export class SetScanResult {
             $$parsedSource["members"] = $$createField3_0($$parsedSource["members"]);
         }
         return new SetScanResult($$parsedSource as Partial<SetScanResult>);
-    }
-}
-
-/**
- * SlowLogEntry represents a single entry returned by Redis SLOWLOG GET.
- */
-export class SlowLogEntry {
-    "id": number;
-    "time": string;
-    "durationUs": number;
-    "args": string[];
-
-    /** Creates a new SlowLogEntry instance. */
-    constructor($$source: Partial<SlowLogEntry> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = 0;
-        }
-        if (!("time" in $$source)) {
-            this["time"] = "";
-        }
-        if (!("durationUs" in $$source)) {
-            this["durationUs"] = 0;
-        }
-        if (!("args" in $$source)) {
-            this["args"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SlowLogEntry instance from a string or object.
-     */
-    static createFrom($$source: any = {}): SlowLogEntry {
-        const $$createField3_0 = $$createType8;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("args" in $$parsedSource) {
-            $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
-        }
-        return new SlowLogEntry($$parsedSource as Partial<SlowLogEntry>);
     }
 }
 
@@ -619,7 +607,7 @@ export class StreamRangeResult {
 }
 
 /**
- * TestResult summarizes a live Redis connection test (PING + topology + DBSIZE).
+ * TestResult summarizes a live Redis connection test (PING + topology + DBSIZE + modules).
  */
 export class TestResult {
     "mode": string;
@@ -627,6 +615,10 @@ export class TestResult {
     "dbSize": number;
     "latencyMs": number;
     "shards"?: number;
+    "protocol"?: number;
+    "modules"?: ModuleInfo[];
+    "hasJson"?: boolean;
+    "hasSearch"?: boolean;
 
     /** Creates a new TestResult instance. */
     constructor($$source: Partial<TestResult> = {}) {
@@ -650,7 +642,11 @@ export class TestResult {
      * Creates a new TestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): TestResult {
+        const $$createField6_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("modules" in $$parsedSource) {
+            $$parsedSource["modules"] = $$createField6_0($$parsedSource["modules"]);
+        }
         return new TestResult($$parsedSource as Partial<TestResult>);
     }
 }
@@ -722,7 +718,7 @@ export class ZSetRangeResult {
      * Creates a new ZSetRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ZSetRangeResult {
-        const $$createField4_0 = $$createType13;
+        const $$createField4_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("members" in $$parsedSource) {
             $$parsedSource["members"] = $$createField4_0($$parsedSource["members"]);
@@ -744,5 +740,7 @@ const $$createType8 = $Create.Array($Create.Any);
 const $$createType9 = $Create.Map($Create.Any, $Create.Any);
 const $$createType10 = StreamEntry.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = ZSetMember.createFrom;
+const $$createType12 = ModuleInfo.createFrom;
 const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = ZSetMember.createFrom;
+const $$createType15 = $Create.Array($$createType14);

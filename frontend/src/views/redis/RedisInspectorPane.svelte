@@ -1,6 +1,7 @@
 <script lang="ts">
   import { UiButton, UiDropdownMenu, UiMetaRow, UiTabs, type UiMenuItem } from '../../components/ui';
-  import type { DBConnection, RedisKeyDetail } from '../../lib/types';
+  import type { RedisKeyDetail } from '../../lib/types';
+  import type { RedisConnection } from '../../modules/redis/api';
   import RedisStreamsPanel from './RedisStreamsPanel.svelte';
   import RedisProbabilisticPanel from './RedisProbabilisticPanel.svelte';
   import RedisPubSubPanel from './RedisPubSubPanel.svelte';
@@ -10,7 +11,7 @@
 
   interface Props {
     inspectorTab: RedisInspectorTab;
-    activeConn: DBConnection | null;
+    activeConn: RedisConnection | null;
     selectedId: string;
     detail: RedisKeyDetail | null;
     inspecting: boolean;

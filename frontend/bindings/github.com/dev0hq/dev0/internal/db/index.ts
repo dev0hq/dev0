@@ -24,5 +24,6 @@ export {
     TableDDL,
     TableDetails,
     TableFilter,
-    TablePreviewOptions
+    TablePreviewOptions,
+    TxStatus
 } from "./models.js";

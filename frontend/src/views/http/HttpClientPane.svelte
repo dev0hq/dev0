@@ -4,7 +4,9 @@
   import HttpRealtimePanel from './HttpRealtimePanel.svelte';
   import HttpRequestPane from './HttpRequestPane.svelte';
   import HttpResponsePane from './HttpResponsePane.svelte';
+  import HttpRunnerDialog from './HttpRunnerDialog.svelte';
   import HttpSidebar from './HttpSidebar.svelte';
+  import HttpTabBar from './HttpTabBar.svelte';
   import type { HttpClientState } from './httpClientState.svelte';
   import { METHOD_OPTIONS, type HttpClientProtocol } from './httpHelpers';
 
@@ -71,6 +73,9 @@
       client.selectedRequestId = saved.id;
       client.selectedRequestName = saved.name;
       client.selectedCollectionId = saved.collectionId;
+      const savedReq = saved.request as { secretRef?: string; hasAuthSecret?: boolean };
+      client.secretRef = savedReq.secretRef ?? '';
+      client.hasAuthSecret = Boolean(savedReq.hasAuthSecret);
       onCloseSaveBar();
       void client.refreshCollections();
       void client.refreshRules();
@@ -112,6 +117,13 @@
 
 {#snippet restWorkspace()}
   <div class="rest-col">
+    <HttpTabBar
+      tabs={client.tabSummaries}
+      activeTabId={client.activeTabId}
+      onSelect={(id) => client.selectTab(id)}
+      onAdd={() => client.addTab()}
+      onClose={(id) => client.closeTab(id)}
+    />
     <div class="http-req-bar">
       <UiSelect
         mono
@@ -218,6 +230,7 @@
         selectedRequestId={client.selectedRequestId}
         onSelectSaved={(s) => client.selectSavedRequest(s)}
         onSelectHistory={(r) => client.selectHistoryItem(r)}
+        onRunCollection={(col) => void client.runCollection(col.id)}
         onCollectionsChanged={() => void client.refreshCollections()}
         onHistoryCleared={() => (client.history = [])}
         {onLog}
@@ -230,6 +243,17 @@
 {:else}
   {@render restWorkspace()}
 {/if}
+
+<HttpRunnerDialog
+  open={client.runnerDialogOpen}
+  running={client.runningCollection}
+  result={client.runnerResult}
+  error={client.runnerErr}
+  stopOnError={client.runnerStopOnError}
+  onStopOnErrorChange={(v) => (client.runnerStopOnError = v)}
+  onRerun={() => void client.runCollection(client.runnerCollectionId, client.runnerStopOnError)}
+  onClose={() => (client.runnerDialogOpen = false)}
+/>
 
 <style>
   .client-subbar {

@@ -250,6 +250,8 @@
               sqlConns={ctrl.conn.sqlConns}
               sshHosts={ctrl.conn.sshHosts}
               engines={ctrl.conn.engines}
+              pluginDrivers={dbDriverPlugins}
+              unifiedSources={ctrl.conn.unifiedSources}
               selectedId={ctrl.conn.selectedId}
               loading={ctrl.conn.loadingConns}
               bind:form={ctrl.conn.form}
@@ -271,6 +273,8 @@
               onPickSQLiteFile={ctrl.conn.pickSQLiteFile}
               onPasswordChange={(v) => (ctrl.conn.password = v)}
               onSave={ctrl.conn.saveConn}
+              onOpenPluginDb={() => (pluginDbOpen = true)}
+              onAdoptUnifiedSource={ctrl.conn.adoptUnifiedSource}
             />
             <DbTablesSidebar
               hasActive={Boolean(ctrl.conn.active)}
@@ -322,8 +326,13 @@
                   isReadOnly={Boolean(ctrl.conn.active?.readOnly)}
                   running={Boolean(ctrl.query.runningId)}
                   explaining={ctrl.query.explaining}
+                  txStatus={ctrl.query.txStatus}
+                  txBusy={ctrl.query.txBusy}
                   timeoutSec={ctrl.query.queryTimeoutSec}
                   onTimeoutChange={(sec) => (ctrl.query.queryTimeoutSec = sec)}
+                  onBeginTx={() => void ctrl.query.beginTx()}
+                  onCommitTx={() => void ctrl.query.commitTx()}
+                  onRollbackTx={() => void ctrl.query.rollbackTx()}
                   onRun={(explicit) => void ctrl.query.runQuery(0, explicit)}
                   onExplain={ctrl.query.explainQuery}
                   onOpenDdl={openDdlView}

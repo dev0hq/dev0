@@ -1,15 +1,16 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
   import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
-  import type { DBConnection, RedisKeyDetail, RedisKeyInfo } from '../../lib/types';
+  import type { RedisKeyDetail, RedisKeyInfo } from '../../lib/types';
+  import type { RedisConnection } from '../../modules/redis/api';
   import { KEY_TYPE_OPTIONS } from './redisHelpers';
   import RedisKeyListRows from './RedisKeyListRows.svelte';
   import { buildNamespaceTree, flattenVisibleTree } from './redisNamespaceTree';
 
   interface Props {
-    redisConns: DBConnection[];
+    redisConns: RedisConnection[];
     connSelectItems: UiSelectItem[];
-    activeConn: DBConnection | null;
+    activeConn: RedisConnection | null;
     selectedId: string;
     loadingConns: boolean;
     pattern: string;
@@ -25,7 +26,7 @@
     hasPanePrimary?: boolean;
     onSelectConn: (id: string) => void;
     onNewConn: () => void;
-    onEditConn: (c: DBConnection) => void;
+    onEditConn: (c: RedisConnection) => void;
     onPatternChange: (val: string) => void;
     onKeyFilterChange: (val: string) => void;
     onKeyTypeFilterChange: (val: string) => void;

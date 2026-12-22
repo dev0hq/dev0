@@ -268,7 +268,11 @@
                 id="http-auth-secret"
                 class="ui-input mono"
                 type="password"
-                placeholder={client.authType === 'bearer' ? 'Bearer token or {{api_token}}' : 'Secret / password'}
+                placeholder={client.hasAuthSecret
+                  ? 'Saved in OS keyring (leave blank to keep)'
+                  : client.authType === 'bearer'
+                    ? 'Bearer token or {{api_token}}'
+                    : 'Secret / password'}
                 bind:value={client.authToken}
               />
             </UiFormField>

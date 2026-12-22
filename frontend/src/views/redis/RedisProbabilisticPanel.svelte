@@ -1,10 +1,9 @@
 <script lang="ts">
   import { UiButton, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
-  import { redisApi } from '../../modules/redis/api';
-  import type { DBConnection } from '../../lib/types';
+  import { redisApi, type RedisConnection } from '../../modules/redis/api';
 
   interface Props {
-    conn: DBConnection | null;
+    conn: RedisConnection | null;
     onLog: (source: string, level: string, message: string) => void;
     onGuardMutation: (
       title: string,

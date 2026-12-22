@@ -1,7 +1,7 @@
 <script lang="ts">
   import { UiButton, UiDropdownMenu, UiTabs, type UiMenuItem, type UiTabItem } from '../../components/ui';
   import type { DiffFile, PullRequest, PullRequestThread } from '../../lib/types';
-  import type { ReviewCapabilities } from '../../modules/reviews/api';
+  import type { CheckAnnotation, ReviewCapabilities } from '../../modules/reviews/api';
   import ReviewsConversationPanel from './ReviewsConversationPanel.svelte';
   import { PATCH_PREVIEW_LIMIT, type IndexedDiffItem } from './reviewsHelpers';
   import ReviewsPatchLines from './ReviewsPatchLines.svelte';
@@ -9,6 +9,7 @@
   interface Props {
     selectedPR: PullRequest;
     diffs: DiffFile[];
+    checkAnnotations?: CheckAnnotation[];
     indexedFilteredDiffs: IndexedDiffItem[];
     diffFilter: string;
     expandedDiffs: Record<string, boolean>;
@@ -35,6 +36,7 @@
   let {
     selectedPR,
     diffs,
+    checkAnnotations = [],
     indexedFilteredDiffs,
     diffFilter = $bindable(),
     expandedDiffs = $bindable(),
@@ -188,6 +190,7 @@
         {@const patchText = df.patch || ''}
         {@const showFull = Boolean(fullPatchDiffs[key])}
         {@const isTrunc = patchText.length > PATCH_PREVIEW_LIMIT && !showFull}
+        {@const fileAnnotations = checkAnnotations.filter((a) => a.path === df.path)}
         <div class="diff-file">
           <div class="file-head">
             <button
@@ -200,6 +203,14 @@
             >
               <span class="mono file-path" title={df.path}>{df.path}</span>
               <span class="file-counts mono">
+                {#if fileAnnotations.length > 0}
+                  <span
+                    class="badge {fileAnnotations.some((a) => a.level === 'failure') ? 'err' : 'warn'}"
+                    title={`${fileAnnotations.length} CI check annotation(s)`}
+                  >
+                    CI {fileAnnotations.length}
+                  </span>
+                {/if}
                 <span class="add-cnt">+{counts.adds}</span>
                 <span class="del-cnt">-{counts.dels}</span>
                 <span class="muted toggle-word">{isExpanded ? 'Hide' : 'Show'}</span>
@@ -231,6 +242,7 @@
                   path={df.path}
                   patch={displayedPatch}
                   {inlineComments}
+                  annotations={fileAnnotations}
                   canInlineComment={supportsThreads && (capabilities === null || capabilities.canComment)}
                   {inlineBusy}
                   onSubmitInlineComment={onPostInlineComment}

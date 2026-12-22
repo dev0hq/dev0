@@ -6,6 +6,53 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * CheckAnnotation represents a file+line CI check-run or pipeline diagnostic annotation
+ * overlaid directly onto diff lines in ReviewsDiffPane.
+ */
+export class CheckAnnotation {
+    "path": string;
+    "startLine": number;
+    "endLine": number;
+
+    /**
+     * notice | warning | failure
+     */
+    "level": string;
+    "title"?: string;
+    "message": string;
+    "checkName"?: string;
+
+    /** Creates a new CheckAnnotation instance. */
+    constructor($$source: Partial<CheckAnnotation> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("startLine" in $$source)) {
+            this["startLine"] = 0;
+        }
+        if (!("endLine" in $$source)) {
+            this["endLine"] = 0;
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CheckAnnotation instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CheckAnnotation {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CheckAnnotation($$parsedSource as Partial<CheckAnnotation>);
+    }
+}
+
+/**
  * DiffFile describes one changed file inside a PR/MR.
  */
 export class DiffFile {

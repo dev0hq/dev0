@@ -26,7 +26,7 @@ var secretVarKeywords = []string{
 // IsSecretVarName reports whether a variable or header name should be treated as sensitive
 // and never persisted in plaintext to history or SQLite.
 func IsSecretVarName(name string) bool {
-	low := strings.ToLower(strings.TrimSpace(name))
+	low := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "_")
 	if low == "" {
 		return false
 	}

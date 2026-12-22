@@ -104,16 +104,19 @@ func jsonDepthWithin(data []byte, maxDepth int) bool {
 
 // Request describes a manual HTTP request executed from the dev0 API tester.
 type Request struct {
-	Method     string            `json:"method"`
-	URL        string            `json:"url"`
-	Headers    map[string]string `json:"headers"`
-	Body       string            `json:"body"`
-	TimeoutSec int               `json:"timeoutSec,omitempty"`
-	AuthType   string            `json:"authType,omitempty"` // none | bearer | basic | api-key
-	AuthUser   string            `json:"authUser,omitempty"`
-	AuthToken  string            `json:"authToken,omitempty"`
-	AuthHeader string            `json:"authHeader,omitempty"`
-	Multipart  map[string]string `json:"multipart,omitempty"`
+	Method           string            `json:"method"`
+	URL              string            `json:"url"`
+	Headers          map[string]string `json:"headers"`
+	Body             string            `json:"body"`
+	TimeoutSec       int               `json:"timeoutSec,omitempty"`
+	AuthType         string            `json:"authType,omitempty"` // none | bearer | basic | api-key
+	AuthUser         string            `json:"authUser,omitempty"`
+	AuthToken        string            `json:"authToken,omitempty"`
+	AuthHeader       string            `json:"authHeader,omitempty"`
+	Multipart        map[string]string `json:"multipart,omitempty"`
+	SecretRef        string            `json:"secretRef,omitempty"`
+	HasAuthSecret    bool              `json:"hasAuthSecret,omitempty"`
+	SecretHeaderKeys []string          `json:"secretHeaderKeys,omitempty"`
 }
 
 // Response captures status, headers, timing, and pretty-printed body.
@@ -126,7 +129,8 @@ type Response struct {
 	Timings    *TimingBreakdown  `json:"timings,omitempty"`
 }
 
-// ToCurl formats req as a portable cURL command string.
+// ToCurl formats req as a portable cURL command string with all auth tokens,
+// sensitive headers, and sensitive multipart values replaced by [REDACTED].
 func ToCurl(req Request) string {
 	method := strings.ToUpper(strings.TrimSpace(req.Method))
 	if method == "" {
@@ -147,25 +151,33 @@ func ToCurl(req Request) string {
 	hdrs := make(map[string]string, len(req.Headers)+1)
 	for k, v := range req.Headers {
 		if strings.TrimSpace(k) != "" {
-			hdrs[k] = v
+			if IsSecretVarName(k) {
+				hdrs[k] = "[REDACTED]"
+			} else {
+				hdrs[k] = v
+			}
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(req.AuthType)) {
 	case "bearer":
-		if req.AuthToken != "" {
-			hdrs["Authorization"] = "Bearer " + req.AuthToken
+		if req.AuthToken != "" || req.HasAuthSecret {
+			hdrs["Authorization"] = "Bearer [REDACTED]"
 		}
 	case "basic":
-		if req.AuthUser != "" || req.AuthToken != "" {
-			parts = append(parts, "-u", shellQuote(req.AuthUser+":"+req.AuthToken))
+		if req.AuthUser != "" || req.AuthToken != "" || req.HasAuthSecret {
+			user := req.AuthUser
+			if user == "" {
+				user = "[REDACTED]"
+			}
+			parts = append(parts, "-u", shellQuote(user+":[REDACTED]"))
 		}
 	case "api-key":
 		hdr := strings.TrimSpace(req.AuthHeader)
 		if hdr == "" {
 			hdr = "X-Api-Key"
 		}
-		if req.AuthToken != "" {
-			hdrs[hdr] = req.AuthToken
+		if req.AuthToken != "" || req.HasAuthSecret {
+			hdrs[hdr] = "[REDACTED]"
 		}
 	}
 	keys := make([]string, 0, len(hdrs))
@@ -183,7 +195,11 @@ func ToCurl(req Request) string {
 		}
 		sort.Strings(mkeys)
 		for _, k := range mkeys {
-			parts = append(parts, "-F", shellQuote(k+"="+req.Multipart[k]))
+			val := req.Multipart[k]
+			if IsSecretVarName(k) {
+				val = "[REDACTED]"
+			}
+			parts = append(parts, "-F", shellQuote(k+"="+val))
 		}
 	} else if req.Body != "" {
 		parts = append(parts, "--data-raw", shellQuote(req.Body))

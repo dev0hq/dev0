@@ -225,12 +225,21 @@ func (c *Client) TestConnection(conn store.DBConnection, password string) (TestR
 		}
 	}
 
+	proto := 2
+	if conn.Protocol == 3 {
+		proto = 3
+	}
+	modules := detectModulesWithClient(ctx, rc)
 	return TestResult{
 		Mode:      mode,
 		Version:   version,
 		DBSize:    dbSize,
 		LatencyMs: latencyMs,
 		Shards:    shards,
+		Protocol:  proto,
+		Modules:   modules,
+		HasJSON:   HasRedisJSON(modules),
+		HasSearch: HasRediSearch(modules),
 	}, nil
 }
 

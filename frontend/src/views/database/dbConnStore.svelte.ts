@@ -1,7 +1,7 @@
 import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { loadPref, savePref } from '../../lib/ui';
-import { databaseApi } from '../../modules/database/api';
+import { databaseApi, type DiscoveredDBSource } from '../../modules/database/api';
 import { sshApi } from '../../modules/ssh/api';
 import type { BackupInfo, ColumnInfo, DBConnection, ForeignKeyEdge, SSHHost } from '../../lib/types';
 import { emptyConnForm } from './dbHelpers';
@@ -23,6 +23,7 @@ export class DbConnStore {
   private describeSeq = 0;
 
   connections = $state.raw<DBConnection[]>([]);
+  unifiedSources = $state.raw<DiscoveredDBSource[]>([]);
   sshHosts = $state.raw<SSHHost[]>([]);
   engines = $state.raw<string[]>(['mysql', 'postgres', 'sqlite']);
   selectedId = $state(loadPref('dbConnId', ''));
@@ -66,7 +67,7 @@ export class DbConnStore {
     this.loadingConns = true;
     this.loadErr = '';
     try {
-      const [nextConns, nextSSH, nextBackups, nextEngines] = await Promise.all([
+      const [nextConns, nextSSH, nextBackups, nextEngines, nextUnified] = await Promise.all([
         cachedFetch('db:connections', 45_000, () => databaseApi.listDBConnections(), force),
         cachedFetch('ssh:hosts', 45_000, () => sshApi.listSSHHosts(), force),
         cachedFetch('db:backups', 30_000, () => databaseApi.listDBBackups(), force),
@@ -76,8 +77,10 @@ export class DbConnStore {
           () => databaseApi.registeredDBEngines().catch(() => ['mysql', 'postgres', 'sqlite']),
           force,
         ),
+        cachedFetch('db:unified-sources', 30_000, () => databaseApi.listUnifiedDBSources().catch(() => []), force),
       ]);
       this.connections = nextConns;
+      this.unifiedSources = nextUnified;
       this.sshHosts = nextSSH;
       this.cb.onBackupsLoaded(nextBackups);
       if (nextEngines.length > 0) this.engines = nextEngines;
@@ -215,6 +218,23 @@ export class DbConnStore {
         }
       });
     await Promise.all([describePromise, fkPromise, this.cb.onSelectTablePreview(connId, tbl)]);
+  };
+
+  adoptUnifiedSource = (src: DiscoveredDBSource) => {
+    this.editingId = '';
+    this.form = {
+      ...emptyConnForm(),
+      label: src.label,
+      engine: src.engine,
+      host: src.host,
+      port: src.port,
+      databaseName: src.databaseName ?? '',
+      env: src.env === 'production' || src.env === 'staging' ? src.env : 'local',
+      readOnly: src.readOnly,
+    };
+    this.password = '';
+    this.formErr = '';
+    this.formOpen = true;
   };
 
   startEditConn = (c: DBConnection) => {

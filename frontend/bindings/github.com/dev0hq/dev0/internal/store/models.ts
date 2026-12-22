@@ -54,6 +54,11 @@ export class DBConnection {
      * Redis Cluster host:port seeds
      */
     "clusterAddrs"?: string[];
+
+    /**
+     * Redis protocol version (0/2 = RESP2, 3 = RESP3)
+     */
+    "protocol"?: number;
     "createdAt": string;
 
     /** Creates a new DBConnection instance. */
@@ -210,6 +215,117 @@ export class QueryHistoryEntry {
     static createFrom($$source: any = {}): QueryHistoryEntry {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new QueryHistoryEntry($$parsedSource as Partial<QueryHistoryEntry>);
+    }
+}
+
+/**
+ * RedisConnection represents a saved Redis connection profile stored in its dedicated
+ * redis_connections SQLite table (decoupled from SQL db_connections in v4.0.0).
+ * Secrets always live in OS keyring under SecretRef.
+ */
+export class RedisConnection {
+    "id": string;
+    "label": string;
+    "host": string;
+    "port": number;
+    "username": string;
+    "databaseIndex": number;
+    "secretRef": string;
+    "sshHostId": string;
+
+    /**
+     * local, staging, production
+     */
+    "env": string;
+    "readOnly": boolean;
+
+    /**
+     * "", disable, require, skip-verify, verify-ca, verify-full
+     */
+    "tlsMode": string;
+
+    /**
+     * "", standalone, sentinel, cluster
+     */
+    "mode"?: string;
+
+    /**
+     * Redis Sentinel master name
+     */
+    "masterName"?: string;
+
+    /**
+     * Redis Sentinel host:port seeds
+     */
+    "sentinelAddrs"?: string[];
+
+    /**
+     * Redis Cluster host:port seeds
+     */
+    "clusterAddrs"?: string[];
+
+    /**
+     * 0/2 = RESP2, 3 = RESP3
+     */
+    "protocol"?: number;
+    "createdAt": string;
+
+    /** Creates a new RedisConnection instance. */
+    constructor($$source: Partial<RedisConnection> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("username" in $$source)) {
+            this["username"] = "";
+        }
+        if (!("databaseIndex" in $$source)) {
+            this["databaseIndex"] = 0;
+        }
+        if (!("secretRef" in $$source)) {
+            this["secretRef"] = "";
+        }
+        if (!("sshHostId" in $$source)) {
+            this["sshHostId"] = "";
+        }
+        if (!("env" in $$source)) {
+            this["env"] = "";
+        }
+        if (!("readOnly" in $$source)) {
+            this["readOnly"] = false;
+        }
+        if (!("tlsMode" in $$source)) {
+            this["tlsMode"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RedisConnection instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RedisConnection {
+        const $$createField13_0 = $$createType0;
+        const $$createField14_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sentinelAddrs" in $$parsedSource) {
+            $$parsedSource["sentinelAddrs"] = $$createField13_0($$parsedSource["sentinelAddrs"]);
+        }
+        if ("clusterAddrs" in $$parsedSource) {
+            $$parsedSource["clusterAddrs"] = $$createField14_0($$parsedSource["clusterAddrs"]);
+        }
+        return new RedisConnection($$parsedSource as Partial<RedisConnection>);
     }
 }
 

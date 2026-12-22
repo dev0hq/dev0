@@ -6,10 +6,11 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
- * Devbox describes a declarative remote SSH development environment.
+ * Devbox describes a declarative remote SSH development environment (v4 canonical schema).
  * Credentials (passwords, private keys, tokens) are never stored on Devbox.
  */
 export class Devbox {
+    "schemaVersion"?: number;
     "id": string;
     "name": string;
     "host": string;
@@ -18,6 +19,7 @@ export class Devbox {
     "env"?: string;
     "supervisor": string;
     "sshHostId"?: string;
+    "sshHostFingerprint"?: string;
     "services": string[];
     "tunnels": TunnelSpec[];
     "updatedAt"?: string;
@@ -56,14 +58,14 @@ export class Devbox {
      * Creates a new Devbox instance from a string or object.
      */
     static createFrom($$source: any = {}): Devbox {
-        const $$createField8_0 = $$createType0;
-        const $$createField9_0 = $$createType2;
+        const $$createField10_0 = $$createType0;
+        const $$createField11_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("services" in $$parsedSource) {
-            $$parsedSource["services"] = $$createField8_0($$parsedSource["services"]);
+            $$parsedSource["services"] = $$createField10_0($$parsedSource["services"]);
         }
         if ("tunnels" in $$parsedSource) {
-            $$parsedSource["tunnels"] = $$createField9_0($$parsedSource["tunnels"]);
+            $$parsedSource["tunnels"] = $$createField11_0($$parsedSource["tunnels"]);
         }
         return new Devbox($$parsedSource as Partial<Devbox>);
     }
@@ -257,6 +259,68 @@ export class TunnelValidationResult {
             $$parsedSource["normalized"] = $$createField5_0($$parsedSource["normalized"]);
         }
         return new TunnelValidationResult($$parsedSource as Partial<TunnelValidationResult>);
+    }
+}
+
+/**
+ * TunneledEndpoint describes an active local loopback endpoint forwarded to a remote devbox service
+ * (such as PostgreSQL, MySQL, or Redis) so peer modules can connect without duplicating tunnel config.
+ */
+export class TunneledEndpoint {
+    "devboxId": string;
+    "devboxName": string;
+    "env": string;
+    "tunnelName"?: string;
+
+    /**
+     * postgres | mysql | redis | http | tcp
+     */
+    "kind": string;
+    "localAddr": string;
+    "localPort": number;
+    "remoteHost": string;
+    "remotePort": number;
+    "active": boolean;
+
+    /** Creates a new TunneledEndpoint instance. */
+    constructor($$source: Partial<TunneledEndpoint> = {}) {
+        if (!("devboxId" in $$source)) {
+            this["devboxId"] = "";
+        }
+        if (!("devboxName" in $$source)) {
+            this["devboxName"] = "";
+        }
+        if (!("env" in $$source)) {
+            this["env"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("localAddr" in $$source)) {
+            this["localAddr"] = "";
+        }
+        if (!("localPort" in $$source)) {
+            this["localPort"] = 0;
+        }
+        if (!("remoteHost" in $$source)) {
+            this["remoteHost"] = "";
+        }
+        if (!("remotePort" in $$source)) {
+            this["remotePort"] = 0;
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TunneledEndpoint instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TunneledEndpoint {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TunneledEndpoint($$parsedSource as Partial<TunneledEndpoint>);
     }
 }
 

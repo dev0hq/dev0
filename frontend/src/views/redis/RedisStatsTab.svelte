@@ -1,15 +1,18 @@
 <script lang="ts">
   import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
-  import { redisApi } from '../../modules/redis/api';
-  import type { DBConnection, RedisMemoryStats, RedisSlowlogV2Entry } from '../../lib/types';
+  import { redisApi, type RedisConnection, type RedisModuleInfo } from '../../modules/redis/api';
+  import type { RedisMemoryStats, RedisSlowlogV2Entry } from '../../lib/types';
+  import { formatRedisBytes } from './redisHelpers';
+  import RedisTelemetryBar from './RedisTelemetryBar.svelte';
 
   interface Props {
-    conn: DBConnection | null;
+    conn: RedisConnection | null;
+    modules?: RedisModuleInfo[];
     onInspectKey?: (key: string) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  let { conn, onInspectKey, onLog }: Props = $props();
+  let { conn, modules = [], onInspectKey, onLog }: Props = $props();
 
   const SAMPLE_OPTIONS: UiSelectItem[] = [
     { value: '100', label: '100 keys' },
@@ -37,12 +40,7 @@
 
   const maxTopBytes = $derived(memStats?.topKeys?.reduce((max, item) => Math.max(max, item.bytes), 0) || 1);
 
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  }
+  const formatBytes = formatRedisBytes;
 
   function formatDurationUs(us: number): string {
     if (us >= 1000) return `${(us / 1000).toFixed(2)} ms`;
@@ -153,6 +151,8 @@
       </div>
     {/if}
 
+    <RedisTelemetryBar {conn} {modules} {onLog} />
+
     <section class="rs-section">
       <div class="rs-head">
         <div class="row-gap">
@@ -211,6 +211,8 @@
         </div>
       {/if}
     </section>
+
+    <RedisTelemetryBar {conn} {modules} {onLog} />
 
     <section class="rs-section">
       <div class="rs-head">

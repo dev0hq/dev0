@@ -2,6 +2,7 @@ import { copyText } from '../../lib/ui';
 import {
   databaseApi,
   type AnalyzedQueryPlan,
+  type DBTxStatus,
   type QueryResultSet,
   type TableFilterInput,
 } from '../../modules/database/api';
@@ -36,6 +37,8 @@ export class DbQueryStore {
   private historySeq = 0;
 
   queryTimeoutSec = $state(30);
+  txStatus = $state.raw<DBTxStatus | null>(null);
+  txBusy = $state(false);
   result = $state.raw<QueryResult | null>(null);
   errorMsg = $state('');
   runningId = $state('');
@@ -143,6 +146,73 @@ export class DbQueryStore {
     this.historySeq++;
     this.cancelInFlightQuery();
     this.tabs.restoreForConn(connId);
+    this.txStatus = null;
+    if (connId) void this.refreshTxStatus(connId);
+  };
+
+  refreshTxStatus = async (connId?: string) => {
+    const id = connId ?? this.cb.getActive()?.id ?? '';
+    if (!id) {
+      this.txStatus = null;
+      return;
+    }
+    try {
+      const st = await databaseApi.getDBTxStatus(id);
+      if (this.cb.getActive()?.id === id) this.txStatus = st.active ? st : null;
+    } catch {
+      if (this.cb.getActive()?.id === id) this.txStatus = null;
+    }
+  };
+
+  beginTx = async () => {
+    const active = this.cb.getActive();
+    if (!active || active.readOnly || this.txBusy) return;
+    this.txBusy = true;
+    this.errorMsg = '';
+    try {
+      const st = await databaseApi.beginDBTx(active.id);
+      if (this.cb.getActive()?.id === active.id) this.txStatus = st;
+      this.cb.onLog('db', 'info', `Started transaction on "${active.label}" (5m idle auto-rollback)`);
+    } catch (err) {
+      this.errorMsg = String(err);
+    } finally {
+      this.txBusy = false;
+    }
+  };
+
+  commitTx = async () => {
+    const active = this.cb.getActive();
+    if (!active || this.txBusy) return;
+    this.txBusy = true;
+    this.errorMsg = '';
+    try {
+      await databaseApi.commitDBTx(active.id);
+      this.txStatus = null;
+      this.cb.onLog('db', 'ok', `Committed transaction on "${active.label}"`);
+      this.cb.onSchemaMutated(active.id);
+    } catch (err) {
+      this.errorMsg = String(err);
+      void this.refreshTxStatus(active.id);
+    } finally {
+      this.txBusy = false;
+    }
+  };
+
+  rollbackTx = async () => {
+    const active = this.cb.getActive();
+    if (!active || this.txBusy) return;
+    this.txBusy = true;
+    this.errorMsg = '';
+    try {
+      await databaseApi.rollbackDBTx(active.id);
+      this.txStatus = null;
+      this.cb.onLog('db', 'warn', `Rolled back transaction on "${active.label}"`);
+    } catch (err) {
+      this.errorMsg = String(err);
+      void this.refreshTxStatus(active.id);
+    } finally {
+      this.txBusy = false;
+    }
   };
 
   cancelInFlightQuery = () => {
@@ -284,6 +354,7 @@ export class DbQueryStore {
       this.result = next;
       this.activeResultSetIdx = 0;
       if (this.historyOpen) void this.loadHistory();
+      if (this.txStatus?.active) void this.refreshTxStatus(connId);
       if (!isSingleReadOnlyQuery(sqlText) && /\b(CREATE|ALTER|DROP|RENAME)\b/i.test(sqlText)) {
         this.cb.onSchemaMutated(connId);
       }
