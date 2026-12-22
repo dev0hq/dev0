@@ -284,6 +284,7 @@ export class SSHHost {
      */
     "env": string;
     "folder": string;
+    "forwardAgent"?: boolean;
     "createdAt": string;
 
     /** Creates a new SSHHost instance. */

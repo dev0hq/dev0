@@ -263,6 +263,14 @@ export function SetSiteAliases(siteID: string, aliases: string[]): $CancellableP
 }
 
 /**
+ * SetSitePHPVersion persists a per-site PHP version override inside <sitePath>/.dev0.json.
+ * Passing an empty phpVersion clears the override.
+ */
+export function SetSitePHPVersion(sitePath: string, phpVersion: string): $CancellablePromise<void> {
+    return $Call.ByID(1043562287, sitePath, phpVersion);
+}
+
+/**
  * SetTunnelToken saves a tunnel provider auth token strictly in SecretStore (Windows Credential Manager).
  */
 export function SetTunnelToken(provider: string, token: string): $CancellablePromise<void> {

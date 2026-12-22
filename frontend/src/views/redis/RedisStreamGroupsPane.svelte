@@ -136,7 +136,7 @@
       centered
       icon="layers"
       title="No stream selected"
-      description="Enter a stream key above to inspect consumer groups."
+      description="Select a stream key to inspect consumer groups."
     />
   {:else if groups.length === 0 && !loadingGroups}
     <UiEmptyState

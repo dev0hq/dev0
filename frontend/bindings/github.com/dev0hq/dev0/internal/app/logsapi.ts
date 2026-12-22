@@ -97,7 +97,7 @@ export function TailLogFile(path: string, parserName: string, maxLines: number):
 }
 
 /**
- * TailMergedLogFiles tails and merges multiple validated log files sorted by timestamp.
+ * TailMergedLogFiles tails and merges up to 8 validated log files sorted by timestamp.
  */
 export function TailMergedLogFiles(paths: string[], limit: number): $CancellablePromise<logs$0.Entry[]> {
     return $Call.ByID(1682770360, paths, limit).then(($result: any) => {

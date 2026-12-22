@@ -149,6 +149,50 @@ export class BootstrapPayload {
 }
 
 /**
+ * DaemonBridgeStatus describes the configured and live status of the per-user dev0d daemon.
+ */
+export class DaemonBridgeStatus {
+    "enabled": boolean;
+    "autoStart": boolean;
+    "reachable": boolean;
+    "endpoint": string;
+    "version"?: string;
+    "protocolVersion"?: number;
+    "pid"?: number;
+    "uptimeSeconds"?: number;
+    "clients"?: number;
+    "subscribers"?: number;
+    "memoryAllocMb"?: number;
+    "error"?: string;
+
+    /** Creates a new DaemonBridgeStatus instance. */
+    constructor($$source: Partial<DaemonBridgeStatus> = {}) {
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("autoStart" in $$source)) {
+            this["autoStart"] = false;
+        }
+        if (!("reachable" in $$source)) {
+            this["reachable"] = false;
+        }
+        if (!("endpoint" in $$source)) {
+            this["endpoint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DaemonBridgeStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DaemonBridgeStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DaemonBridgeStatus($$parsedSource as Partial<DaemonBridgeStatus>);
+    }
+}
+
+/**
  * GitAccountTestResult summarizes a live connectivity and scope check for a Git host account.
  */
 export class GitAccountTestResult {
@@ -709,6 +753,58 @@ export class PluginApproval {
 }
 
 /**
+ * PluginHostContextSnapshot carries strictly scoped, secret-redacted host context for a plugin.
+ * Only fields whose corresponding read:* capability was explicitly approved are populated.
+ */
+export class PluginHostContextSnapshot {
+    "pluginId": string;
+    "granted": string[];
+    "sites"?: PluginSiteSnapshot[];
+    "services"?: PluginServiceSnapshot[];
+    "logs"?: PluginLogSnapshot[];
+    "generatedAt": string;
+
+    /** Creates a new PluginHostContextSnapshot instance. */
+    constructor($$source: Partial<PluginHostContextSnapshot> = {}) {
+        if (!("pluginId" in $$source)) {
+            this["pluginId"] = "";
+        }
+        if (!("granted" in $$source)) {
+            this["granted"] = [];
+        }
+        if (!("generatedAt" in $$source)) {
+            this["generatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginHostContextSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginHostContextSnapshot {
+        const $$createField1_0 = $$createType17;
+        const $$createField2_0 = $$createType21;
+        const $$createField3_0 = $$createType23;
+        const $$createField4_0 = $$createType25;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("granted" in $$parsedSource) {
+            $$parsedSource["granted"] = $$createField1_0($$parsedSource["granted"]);
+        }
+        if ("sites" in $$parsedSource) {
+            $$parsedSource["sites"] = $$createField2_0($$parsedSource["sites"]);
+        }
+        if ("services" in $$parsedSource) {
+            $$parsedSource["services"] = $$createField3_0($$parsedSource["services"]);
+        }
+        if ("logs" in $$parsedSource) {
+            $$parsedSource["logs"] = $$createField4_0($$parsedSource["logs"]);
+        }
+        return new PluginHostContextSnapshot($$parsedSource as Partial<PluginHostContextSnapshot>);
+    }
+}
+
+/**
  * PluginInfo combines discovered plugin metadata, approval status, digest verification, and runtime state.
  */
 export class PluginInfo {
@@ -758,7 +854,7 @@ export class PluginInfo {
      * Creates a new PluginInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginInfo {
-        const $$createField0_0 = $$createType20;
+        const $$createField0_0 = $$createType26;
         const $$createField4_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
@@ -768,6 +864,113 @@ export class PluginInfo {
             $$parsedSource["approvedCapabilities"] = $$createField4_0($$parsedSource["approvedCapabilities"]);
         }
         return new PluginInfo($$parsedSource as Partial<PluginInfo>);
+    }
+}
+
+/**
+ * PluginLogSnapshot is a redacted log entry delivered only to plugins granted read:logs.
+ */
+export class PluginLogSnapshot {
+    "ts"?: string;
+    "source": string;
+    "level": string;
+    "message": string;
+
+    /** Creates a new PluginLogSnapshot instance. */
+    constructor($$source: Partial<PluginLogSnapshot> = {}) {
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginLogSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginLogSnapshot {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PluginLogSnapshot($$parsedSource as Partial<PluginLogSnapshot>);
+    }
+}
+
+/**
+ * PluginServiceSnapshot is a redacted service summary delivered only to plugins granted read:services.
+ */
+export class PluginServiceSnapshot {
+    "id": string;
+    "name": string;
+    "running": boolean;
+    "port"?: number;
+    "pid"?: number;
+    "health"?: string;
+
+    /** Creates a new PluginServiceSnapshot instance. */
+    constructor($$source: Partial<PluginServiceSnapshot> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginServiceSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginServiceSnapshot {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PluginServiceSnapshot($$parsedSource as Partial<PluginServiceSnapshot>);
+    }
+}
+
+/**
+ * PluginSiteSnapshot is a redacted site summary delivered only to plugins granted read:sites.
+ */
+export class PluginSiteSnapshot {
+    "name": string;
+    "domain": string;
+    "path": string;
+    "runtime"?: string;
+    "tlsEnabled"?: boolean;
+    "aliases"?: string[];
+
+    /** Creates a new PluginSiteSnapshot instance. */
+    constructor($$source: Partial<PluginSiteSnapshot> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginSiteSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginSiteSnapshot {
+        const $$createField5_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("aliases" in $$parsedSource) {
+            $$parsedSource["aliases"] = $$createField5_0($$parsedSource["aliases"]);
+        }
+        return new PluginSiteSnapshot($$parsedSource as Partial<PluginSiteSnapshot>);
     }
 }
 
@@ -795,7 +998,7 @@ export class PullRequestBatch {
      * Creates a new PullRequestBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestBatch {
-        const $$createField0_0 = $$createType22;
+        const $$createField0_0 = $$createType28;
         const $$createField1_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
@@ -1123,8 +1326,8 @@ export class RemoteStatusReport {
      * Creates a new RemoteStatusReport instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteStatusReport {
-        const $$createField7_0 = $$createType23;
-        const $$createField8_0 = $$createType25;
+        const $$createField7_0 = $$createType29;
+        const $$createField8_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("trust" in $$parsedSource) {
             $$parsedSource["trust"] = $$createField7_0($$parsedSource["trust"]);
@@ -1133,6 +1336,51 @@ export class RemoteStatusReport {
             $$parsedSource["services"] = $$createField8_0($$parsedSource["services"]);
         }
         return new RemoteStatusReport($$parsedSource as Partial<RemoteStatusReport>);
+    }
+}
+
+/**
+ * RemoteSyncResult summarizes workspace .dev0.json v3 remote block imports.
+ * Every newly synced or updated devbox always lands untrusted until explicitly approved.
+ */
+export class RemoteSyncResult {
+    "synced": remote$0.Devbox[];
+    "skipped": string[];
+    "errors": string[];
+
+    /** Creates a new RemoteSyncResult instance. */
+    constructor($$source: Partial<RemoteSyncResult> = {}) {
+        if (!("synced" in $$source)) {
+            this["synced"] = [];
+        }
+        if (!("skipped" in $$source)) {
+            this["skipped"] = [];
+        }
+        if (!("errors" in $$source)) {
+            this["errors"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RemoteSyncResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RemoteSyncResult {
+        const $$createField0_0 = $$createType33;
+        const $$createField1_0 = $$createType17;
+        const $$createField2_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("synced" in $$parsedSource) {
+            $$parsedSource["synced"] = $$createField0_0($$parsedSource["synced"]);
+        }
+        if ("skipped" in $$parsedSource) {
+            $$parsedSource["skipped"] = $$createField1_0($$parsedSource["skipped"]);
+        }
+        if ("errors" in $$parsedSource) {
+            $$parsedSource["errors"] = $$createField2_0($$parsedSource["errors"]);
+        }
+        return new RemoteSyncResult($$parsedSource as Partial<RemoteSyncResult>);
     }
 }
 
@@ -1164,9 +1412,9 @@ export class RemoteWithTrust {
      * Creates a new RemoteWithTrust instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteWithTrust {
-        const $$createField0_0 = $$createType26;
-        const $$createField1_0 = $$createType23;
-        const $$createField2_0 = $$createType28;
+        const $$createField0_0 = $$createType32;
+        const $$createField1_0 = $$createType29;
+        const $$createField2_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("devbox" in $$parsedSource) {
             $$parsedSource["devbox"] = $$createField0_0($$parsedSource["devbox"]);
@@ -1419,7 +1667,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType30;
+        const $$createField2_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -1439,6 +1687,8 @@ export class WorkspaceActionResult {
     "servicesStarted": string[];
     "watchersStarted": string[];
     "watchersStopped": string[];
+    "remoteTunnelsStarted"?: string[];
+    "proxyApplied"?: string;
     "hooksRun": string[];
     "errors": string[];
 
@@ -1483,7 +1733,8 @@ export class WorkspaceActionResult {
         const $$createField5_0 = $$createType17;
         const $$createField6_0 = $$createType17;
         const $$createField7_0 = $$createType17;
-        const $$createField8_0 = $$createType17;
+        const $$createField9_0 = $$createType17;
+        const $$createField10_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("servicesStarted" in $$parsedSource) {
             $$parsedSource["servicesStarted"] = $$createField4_0($$parsedSource["servicesStarted"]);
@@ -1494,11 +1745,14 @@ export class WorkspaceActionResult {
         if ("watchersStopped" in $$parsedSource) {
             $$parsedSource["watchersStopped"] = $$createField6_0($$parsedSource["watchersStopped"]);
         }
+        if ("remoteTunnelsStarted" in $$parsedSource) {
+            $$parsedSource["remoteTunnelsStarted"] = $$createField7_0($$parsedSource["remoteTunnelsStarted"]);
+        }
         if ("hooksRun" in $$parsedSource) {
-            $$parsedSource["hooksRun"] = $$createField7_0($$parsedSource["hooksRun"]);
+            $$parsedSource["hooksRun"] = $$createField9_0($$parsedSource["hooksRun"]);
         }
         if ("errors" in $$parsedSource) {
-            $$parsedSource["errors"] = $$createField8_0($$parsedSource["errors"]);
+            $$parsedSource["errors"] = $$createField10_0($$parsedSource["errors"]);
         }
         return new WorkspaceActionResult($$parsedSource as Partial<WorkspaceActionResult>);
     }
@@ -1606,14 +1860,21 @@ const $$createType16 = httpclient$0.Request.createFrom;
 const $$createType17 = $Create.Array($Create.Any);
 const $$createType18 = httpclient$0.AssertionResult.createFrom;
 const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = plugins$0.PluginManifest.createFrom;
-const $$createType21 = githost$0.PullRequest.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = remote$0.TrustStatus.createFrom;
-const $$createType24 = remote$0.RemoteService.createFrom;
+const $$createType20 = PluginSiteSnapshot.createFrom;
+const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = PluginServiceSnapshot.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = PluginLogSnapshot.createFrom;
 const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = remote$0.Devbox.createFrom;
-const $$createType27 = ssh$0.TunnelStatus.createFrom;
+const $$createType26 = plugins$0.PluginManifest.createFrom;
+const $$createType27 = githost$0.PullRequest.createFrom;
 const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = httpclient$0.WebhookEvent.createFrom;
-const $$createType30 = $Create.Array($$createType29);
+const $$createType29 = remote$0.TrustStatus.createFrom;
+const $$createType30 = remote$0.RemoteService.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = remote$0.Devbox.createFrom;
+const $$createType33 = $Create.Array($$createType32);
+const $$createType34 = ssh$0.TunnelStatus.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = httpclient$0.WebhookEvent.createFrom;
+const $$createType37 = $Create.Array($$createType36);

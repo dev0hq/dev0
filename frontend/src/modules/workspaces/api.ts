@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
 import * as wailsWorkspaces from '../../../bindings/github.com/dev0hq/dev0/internal/app/workspacesapi';
 import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
@@ -62,8 +61,6 @@ export interface DaemonBridgeStatus {
   error?: string;
 }
 
-const WS_SVC = 'github.com/dev0hq/dev0/internal/app.WorkspacesAPI';
-
 export const workspacesApi = {
   listLocalSites: () =>
     invoke<Site[]>(
@@ -90,7 +87,7 @@ export const workspacesApi = {
     ),
   generateWorkspaceLockPortable: (projectDir: string) =>
     invoke<WorkspaceLockfile>('WorkspacesAPI', 'GenerateWorkspaceLockPortable', () =>
-      Call.ByName(`${WS_SVC}.GenerateWorkspaceLockPortable`, projectDir),
+      wailsWorkspaces.GenerateWorkspaceLockPortable(projectDir),
     ),
   migrateWorkspaceManifest: (projectDir: string) =>
     invoke<void>('WorkspacesAPI', 'MigrateWorkspaceManifest', () =>
@@ -132,11 +129,9 @@ export const workspacesApi = {
     invoke<DaemonBridgeStatus>(
       'WorkspacesAPI',
       'GetDaemonStatus',
-      () => Call.ByName(`${WS_SVC}.GetDaemonStatus`),
+      () => wailsWorkspaces.GetDaemonStatus(),
       () => ({ enabled: false, autoStart: false, reachable: false, endpoint: '' }),
     ),
-  startDaemon: () =>
-    invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StartDaemon', () => Call.ByName(`${WS_SVC}.StartDaemon`)),
-  stopDaemon: () =>
-    invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StopDaemon', () => Call.ByName(`${WS_SVC}.StopDaemon`)),
+  startDaemon: () => invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StartDaemon', () => wailsWorkspaces.StartDaemon()),
+  stopDaemon: () => invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StopDaemon', () => wailsWorkspaces.StopDaemon()),
 };

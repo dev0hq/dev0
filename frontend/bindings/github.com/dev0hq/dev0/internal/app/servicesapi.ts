@@ -296,6 +296,15 @@ export function SearchMeilisearchIndex(endpoint: string, indexUID: string, query
     });
 }
 
+/**
+ * SetPHPPoolWorkers updates the worker count (1..4) for version, restarting the pool cleanly if running.
+ */
+export function SetPHPPoolWorkers(version: string, workers: number): $CancellablePromise<services$0.PHPPoolStatus[]> {
+    return $Call.ByID(1532316461, version, workers).then(($result: any) => {
+        return $$createType15($result);
+    });
+}
+
 export function SetServiceBinary(id: string, binaryPath: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1652582258, id, binaryPath).then(($result: any) => {
         return $$createType22($result);
@@ -323,10 +332,19 @@ export function StartAllServices(): $CancellablePromise<services$0.ServiceStatus
 }
 
 /**
- * StartPHPPool starts a dedicated loopback PHP-CGI pool for version.
+ * StartPHPPool starts a dedicated loopback PHP-CGI pool for version using its configured worker count.
  */
 export function StartPHPPool(version: string): $CancellablePromise<services$0.PHPPoolStatus> {
     return $Call.ByID(363679310, version).then(($result: any) => {
+        return $$createType14($result);
+    });
+}
+
+/**
+ * StartPHPPoolWithWorkers starts a dedicated loopback PHP-CGI pool for version with 1..4 workers.
+ */
+export function StartPHPPoolWithWorkers(version: string, workers: number): $CancellablePromise<services$0.PHPPoolStatus> {
+    return $Call.ByID(2769211381, version, workers).then(($result: any) => {
         return $$createType14($result);
     });
 }

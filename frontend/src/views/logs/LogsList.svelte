@@ -138,12 +138,12 @@
         {@const gKey = `grp-${grp.fingerprint}`}
         {@const isExpanded = expandedKey === gKey}
         {@const isSelected = selectedKey === gKey}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div
           class="entry"
           class:is-expanded={isExpanded}
           class:is-selected={isSelected}
-          onclick={() => onSelectKey?.(gKey)}
+          role="presentation"
+          onpointerdown={() => onSelectKey?.(gKey)}
         >
           <div class="row">
             <span class="badge {grp.level === 'err' ? 'red' : 'warn'} mono">×{grp.count}</span>
@@ -215,12 +215,12 @@
       {@const isExpanded = expandedKey === key}
       {@const isSelected = selectedKey === key}
       {@const isJson = entry.details ? (isExpanded ? isJsonDetails(entry) : looksLikeJson(entry.details)) : false}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
         class="entry"
         class:is-expanded={isExpanded}
         class:is-selected={isSelected}
-        onclick={() => onSelectKey?.(key)}
+        role="presentation"
+        onpointerdown={() => onSelectKey?.(key)}
       >
         <div class="row">
           <span class="mono muted ts">{entry.ts}</span>

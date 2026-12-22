@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --experimental-strip-types --test src/lib/lib.test.ts src/lib/moduleRegistry.test.ts src/lib/shellHelpers.test.ts src/views/redis/redisNamespaceTree.test.ts src/views/logs/logsHelpers.test.ts src/views/database/sqlUtils.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/lib.test.ts src/lib/moduleRegistry.test.ts src/lib/shellHelpers.test.ts src/views/redis/redisNamespaceTree.test.ts src/views/redis/redisCommandHints.test.ts src/views/logs/logsHelpers.test.ts src/views/database/sqlUtils.test.ts src/views/http/httpHelpers.test.ts src/components/terminal/xtermAddons.test.ts src/views/terminal/terminalLayout.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",

@@ -48,17 +48,36 @@ export function DeleteRegistryBookmark(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * GetPluginContextSnapshot builds a scoped, redacted host context snapshot strictly matching
+ * the approved read:sites / read:services / read:logs capabilities of pluginID.
+ */
+export function GetPluginContextSnapshot(pluginID: string): $CancellablePromise<$models.PluginHostContextSnapshot> {
+    return $Call.ByID(1405050610, pluginID).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
  * InstallFromRegistry downloads, verifies SHA-256 in constant time, and installs an entry without auto-enabling or auto-approving.
  */
 export function InstallFromRegistry(entry: plugins$0.RegistryEntry): $CancellablePromise<plugins$0.RegistryInstallResult> {
     return $Call.ByID(424225728, entry).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
 export function ListPacks(): $CancellablePromise<plugins$0.Pack[]> {
     return $Call.ByID(3181283974).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
+    });
+}
+
+/**
+ * ListPacksDetailed returns all valid Tier A packs alongside any per-file parse errors.
+ */
+export function ListPacksDetailed(): $CancellablePromise<plugins$0.PacksLoadResult> {
+    return $Call.ByID(2453132806).then(($result: any) => {
+        return $$createType7($result);
     });
 }
 
@@ -67,13 +86,13 @@ export function ListPacks(): $CancellablePromise<plugins$0.Pack[]> {
  */
 export function ListPluginRegistry(indexURL: string): $CancellablePromise<plugins$0.RegistryEntry[]> {
     return $Call.ByID(2035518132, indexURL).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType9($result);
     });
 }
 
 export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
     return $Call.ByID(1808565504).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
@@ -82,7 +101,7 @@ export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
  */
 export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBookmark[]> {
     return $Call.ByID(1947499720).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
@@ -91,7 +110,7 @@ export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBoo
  */
 export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBookmark> {
     return $Call.ByID(3177956425).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -100,7 +119,17 @@ export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBo
  */
 export function ProxyPluginLoopbackHTTP(pluginID: string, method: string, rawURL: string, body: string): $CancellablePromise<plugins$0.LoopbackHTTPResponse> {
     return $Call.ByID(2509780686, pluginID, method, rawURL, body).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
+    });
+}
+
+/**
+ * PushPluginContext delivers a fresh scoped, redacted host context snapshot via context.update
+ * to a running approved plugin granted at least one read:* capability.
+ */
+export function PushPluginContext(pluginID: string): $CancellablePromise<$models.PluginHostContextSnapshot> {
+    return $Call.ByID(47225190, pluginID).then(($result: any) => {
+        return $$createType3($result);
     });
 }
 
@@ -112,11 +141,21 @@ export function QueryPluginDB(pluginID: string, query: string): $CancellableProm
 }
 
 /**
+ * ReloadPacks reloads Tier A packs, surfaces per-file parse errors, and notifies
+ * ServicesModule and HTTPModule via ReloadManifests and EventBus events.
+ */
+export function ReloadPacks(): $CancellablePromise<plugins$0.PacksLoadResult> {
+    return $Call.ByID(616143809).then(($result: any) => {
+        return $$createType7($result);
+    });
+}
+
+/**
  * RenderPluginPanel calls ui.panel on an approved ui:panel plugin and strictly validates the schema (zero raw HTML).
  */
 export function RenderPluginPanel(pluginID: string): $CancellablePromise<plugins$0.PluginPanelSchema> {
     return $Call.ByID(4292097171, pluginID).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType15($result);
     });
 }
 
@@ -129,7 +168,7 @@ export function RevokePlugin(id: string): $CancellablePromise<void> {
  */
 export function SaveRegistryBookmark(name: string, rawURL: string): $CancellablePromise<$models.RegistryBookmark> {
     return $Call.ByID(4280830342, name, rawURL).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -142,7 +181,7 @@ export function SetPluginAutoStart(id: string, enabled: boolean): $CancellablePr
 
 export function StartPlugin(id: string): $CancellablePromise<plugins$0.PluginStatus> {
     return $Call.ByID(1879926343, id).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType16($result);
     });
 }
 
@@ -171,7 +210,7 @@ export function UninstallPlugin(id: string): $CancellablePromise<void> {
  */
 export function UpdateFromRegistry(entry: plugins$0.RegistryEntry): $CancellablePromise<plugins$0.RegistryInstallResult> {
     return $Call.ByID(2356172290, entry).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -179,15 +218,17 @@ export function UpdateFromRegistry(entry: plugins$0.RegistryEntry): $Cancellable
 const $$createType0 = $models.PluginApproval.createFrom;
 const $$createType1 = plugins$0.RegistryEntryStatus.createFrom;
 const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = plugins$0.RegistryInstallResult.createFrom;
-const $$createType4 = plugins$0.Pack.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = plugins$0.RegistryEntry.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $models.PluginInfo.createFrom;
+const $$createType3 = $models.PluginHostContextSnapshot.createFrom;
+const $$createType4 = plugins$0.RegistryInstallResult.createFrom;
+const $$createType5 = plugins$0.Pack.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = plugins$0.PacksLoadResult.createFrom;
+const $$createType8 = plugins$0.RegistryEntry.createFrom;
 const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $models.RegistryBookmark.createFrom;
+const $$createType10 = $models.PluginInfo.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = plugins$0.LoopbackHTTPResponse.createFrom;
-const $$createType13 = plugins$0.PluginPanelSchema.createFrom;
-const $$createType14 = plugins$0.PluginStatus.createFrom;
+const $$createType12 = $models.RegistryBookmark.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = plugins$0.LoopbackHTTPResponse.createFrom;
+const $$createType15 = plugins$0.PluginPanelSchema.createFrom;
+const $$createType16 = plugins$0.PluginStatus.createFrom;

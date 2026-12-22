@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsPlugins from '../../../bindings/github.com/dev0hq/dev0/internal/app/pluginsapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wplugins from '../../../bindings/github.com/dev0hq/dev0/internal/plugins/models';
@@ -105,14 +104,14 @@ export const pluginsApi = {
     invoke<PacksLoadResult>(
       'PluginsAPI',
       'ListPacksDetailed',
-      () => Call.ByName('github.com/dev0hq/dev0/internal/app.PluginsAPI.ListPacksDetailed'),
+      () => wailsPlugins.ListPacksDetailed() as unknown as Promise<PacksLoadResult>,
       () => ({ packs: [], errors: [] }),
     ),
   reloadPacks: () =>
     invoke<PacksLoadResult>(
       'PluginsAPI',
       'ReloadPacks',
-      () => Call.ByName('github.com/dev0hq/dev0/internal/app.PluginsAPI.ReloadPacks'),
+      () => wailsPlugins.ReloadPacks() as unknown as Promise<PacksLoadResult>,
       () => ({ packs: [], errors: [] }),
     ),
   listPlugins: () =>

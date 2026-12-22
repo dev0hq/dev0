@@ -36,6 +36,7 @@ export {
 
 export {
     BootstrapPayload,
+    DaemonBridgeStatus,
     GitAccountTestResult,
     HTTPCollection,
     HTTPEnvironment,
@@ -50,7 +51,11 @@ export {
     ModuleManifest,
     NativeProxyStatus,
     PluginApproval,
+    PluginHostContextSnapshot,
     PluginInfo,
+    PluginLogSnapshot,
+    PluginServiceSnapshot,
+    PluginSiteSnapshot,
     PullRequestBatch,
     QueryBookmark,
     RedisConsoleHistoryEntry,
@@ -59,6 +64,7 @@ export {
     RemoteLogsResult,
     RemoteServiceActionResult,
     RemoteStatusReport,
+    RemoteSyncResult,
     RemoteWithTrust,
     SavedQuery,
     SavedTunnel,

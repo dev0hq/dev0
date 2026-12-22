@@ -6,6 +6,8 @@ export {
     LogParser,
     LoopbackHTTPResponse,
     Pack,
+    PackLoadError,
+    PacksLoadResult,
     PanelAction,
     PanelCard,
     PanelTable,

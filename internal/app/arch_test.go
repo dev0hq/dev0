@@ -411,11 +411,8 @@ func TestArchMaxSvelteFileLOC(t *testing.T) {
 	root := repoRoot(t)
 	feSrcDir := filepath.Join(root, "frontend", "src")
 
-	// Temporary Wave 3 cross-slice allowlist (must be empty after Wave 3 merge).
-	// Stale entries already <= maxSvelteFileLOC fail this test so they are removed immediately.
-	grandfathered := map[string]string{
-		"frontend/src/views/DatabaseView.svelte": "reduced <= 500 LOC by v33-data-http; remove on Wave 3 merge",
-	}
+	// Every frontend/src/**/*.svelte component must stay <= 500 LOC (zero exceptions).
+	grandfathered := map[string]string{}
 
 	countLines := func(data []byte) int {
 		if len(data) == 0 {

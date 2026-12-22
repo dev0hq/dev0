@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/app/sitesapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wscaffold from '../../../bindings/github.com/dev0hq/dev0/internal/scaffold/models';
@@ -176,7 +175,5 @@ export const sitesApi = {
       () => [],
     ),
   setSitePHPVersion: (sitePath: string, phpVersion: string) =>
-    invoke<void>('SitesAPI', 'SetSitePHPVersion', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.SitesAPI.SetSitePHPVersion', sitePath, phpVersion),
-    ),
+    invoke<void>('SitesAPI', 'SetSitePHPVersion', () => wailsSites.SetSitePHPVersion(sitePath, phpVersion)),
 };

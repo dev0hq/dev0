@@ -36,11 +36,30 @@ export function GenerateWorkspaceLock(projectDir: string): $CancellablePromise<w
 }
 
 /**
+ * GenerateWorkspaceLockPortable writes a team-portable .dev0.lock omitting machine-local binary
+ * paths and OS-specific binary SHA-256 hashes.
+ */
+export function GenerateWorkspaceLockPortable(projectDir: string): $CancellablePromise<workspace$0.Lockfile> {
+    return $Call.ByID(118017846, projectDir).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * GetDaemonStatus returns live reachability and configuration status for the opt-in dev0d daemon.
+ */
+export function GetDaemonStatus(): $CancellablePromise<$models.DaemonBridgeStatus> {
+    return $Call.ByID(1827872084).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * GetWorkspaceVaultStatus checks .dev0.vault existence and lists key names currently unsealed in OS keyring.
  */
 export function GetWorkspaceVaultStatus(projectDir: string): $CancellablePromise<$models.WorkspaceVaultStatus> {
     return $Call.ByID(995247723, projectDir).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -49,7 +68,7 @@ export function GetWorkspaceVaultStatus(projectDir: string): $CancellablePromise
  */
 export function InspectWorkspace(projectDir: string): $CancellablePromise<workspace$0.Inspection> {
     return $Call.ByID(391588183, projectDir).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -73,7 +92,25 @@ export function RevokeWorkspaceTrust(projectDir: string): $CancellablePromise<vo
  */
 export function SealWorkspaceVault(projectDir: string, passphrase: string, secrets: { [_ in string]?: string }): $CancellablePromise<$models.WorkspaceVaultResult> {
     return $Call.ByID(2779149104, projectDir, passphrase, secrets).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
+    });
+}
+
+/**
+ * StartDaemon starts the per-user dev0d daemon in the background and returns its updated status.
+ */
+export function StartDaemon(): $CancellablePromise<$models.DaemonBridgeStatus> {
+    return $Call.ByID(31017902).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * StopDaemon asks the running dev0d daemon to shut down cleanly and returns its updated status.
+ */
+export function StopDaemon(): $CancellablePromise<$models.DaemonBridgeStatus> {
+    return $Call.ByID(3122199502).then(($result: any) => {
+        return $$createType1($result);
     });
 }
 
@@ -82,7 +119,7 @@ export function SealWorkspaceVault(projectDir: string, passphrase: string, secre
  */
 export function TrustWorkspace(projectDir: string): $CancellablePromise<workspace$0.TrustRecord> {
     return $Call.ByID(867542253, projectDir).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -92,7 +129,7 @@ export function TrustWorkspace(projectDir: string): $CancellablePromise<workspac
  */
 export function UnsealWorkspaceVault(projectDir: string, passphrase: string): $CancellablePromise<$models.WorkspaceVaultResult> {
     return $Call.ByID(3872290299, projectDir, passphrase).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -101,7 +138,7 @@ export function UnsealWorkspaceVault(projectDir: string, passphrase: string): $C
  */
 export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspace$0.DoctorReport> {
     return $Call.ByID(984582816, projectDir).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -110,7 +147,7 @@ export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspa
  */
 export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2923498879, projectDir).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -119,7 +156,7 @@ export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.W
  */
 export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspace$0.TrustStatus> {
     return $Call.ByID(3222445845, projectDir).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType8($result);
     });
 }
 
@@ -129,7 +166,7 @@ export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspa
  */
 export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2396300851, projectDir).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -140,16 +177,17 @@ export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models
  */
 export function WorkspaceUp(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(1771697686, projectDir).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = workspace$0.Lockfile.createFrom;
-const $$createType1 = $models.WorkspaceVaultStatus.createFrom;
-const $$createType2 = workspace$0.Inspection.createFrom;
-const $$createType3 = $models.WorkspaceVaultResult.createFrom;
-const $$createType4 = workspace$0.TrustRecord.createFrom;
-const $$createType5 = workspace$0.DoctorReport.createFrom;
-const $$createType6 = $models.WorkspaceActionResult.createFrom;
-const $$createType7 = workspace$0.TrustStatus.createFrom;
+const $$createType1 = $models.DaemonBridgeStatus.createFrom;
+const $$createType2 = $models.WorkspaceVaultStatus.createFrom;
+const $$createType3 = workspace$0.Inspection.createFrom;
+const $$createType4 = $models.WorkspaceVaultResult.createFrom;
+const $$createType5 = workspace$0.TrustRecord.createFrom;
+const $$createType6 = workspace$0.DoctorReport.createFrom;
+const $$createType7 = $models.WorkspaceActionResult.createFrom;
+const $$createType8 = workspace$0.TrustStatus.createFrom;

@@ -22,6 +22,8 @@ export class PHPPoolStatus {
      */
     "status": string;
     "pid": number;
+    "workers"?: number;
+    "workerPorts"?: number[];
     "memoryMb"?: number;
     "cpuPercent"?: number;
     "processCount"?: number;
@@ -56,7 +58,11 @@ export class PHPPoolStatus {
      * Creates a new PHPPoolStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): PHPPoolStatus {
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("workerPorts" in $$parsedSource) {
+            $$parsedSource["workerPorts"] = $$createField6_0($$parsedSource["workerPorts"]);
+        }
         return new PHPPoolStatus($$parsedSource as Partial<PHPPoolStatus>);
     }
 }

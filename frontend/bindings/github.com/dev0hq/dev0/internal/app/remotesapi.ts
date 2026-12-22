@@ -137,11 +137,23 @@ export function StreamRemoteLogs(id: string, service: string, lines: number): $C
 }
 
 /**
+ * SyncWorkspaceRemotes scans either a single projectDir (when non-empty) or all discovered
+ * workspace directories for `.dev0.json` v3 `remote` blocks and upserts them into Remotes.
+ * Imported devboxes NEVER receive automatic trust approval; changing any canonical field
+ * also invalidates prior SHA-256 trust until re-approved by the user.
+ */
+export function SyncWorkspaceRemotes(projectDir: string): $CancellablePromise<$models.RemoteSyncResult> {
+    return $Call.ByID(2688943624, projectDir).then(($result: any) => {
+        return $$createType11($result);
+    });
+}
+
+/**
  * TrustRemote pins approval for a saved devbox to the SHA-256 of its canonical spec.
  */
 export function TrustRemote(id: string): $CancellablePromise<remote$0.TrustRecord> {
     return $Call.ByID(3386402193, id).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType12($result);
     });
 }
 
@@ -151,7 +163,7 @@ export function TrustRemote(id: string): $CancellablePromise<remote$0.TrustRecor
  */
 export function ValidateRemoteTunnels(id: string, confirmProd: boolean): $CancellablePromise<remote$0.TunnelValidationResult> {
     return $Call.ByID(4064071494, id, confirmProd).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType13($result);
     });
 }
 
@@ -167,5 +179,6 @@ const $$createType7 = $models.RemoteWithTrust.createFrom;
 const $$createType8 = $Create.Array($$createType7);
 const $$createType9 = ssh$0.TunnelStatus.createFrom;
 const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = remote$0.TrustRecord.createFrom;
-const $$createType12 = remote$0.TunnelValidationResult.createFrom;
+const $$createType11 = $models.RemoteSyncResult.createFrom;
+const $$createType12 = remote$0.TrustRecord.createFrom;
+const $$createType13 = remote$0.TunnelValidationResult.createFrom;

@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi';
 import { invoke } from '../../lib/invoke';
 import type {
@@ -159,11 +158,11 @@ export const servicesApi = {
     invoke<PHPPoolStatus>('ServicesAPI', 'StartPHPPool', () => wailsServices.StartPHPPool(version)),
   startPHPPoolWithWorkers: (version: string, workers: number) =>
     invoke<PHPPoolStatus>('ServicesAPI', 'StartPHPPoolWithWorkers', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.ServicesAPI.StartPHPPoolWithWorkers', version, workers),
+      wailsServices.StartPHPPoolWithWorkers(version, workers),
     ),
   setPHPPoolWorkers: (version: string, workers: number) =>
     invoke<PHPPoolStatus[]>('ServicesAPI', 'SetPHPPoolWorkers', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.ServicesAPI.SetPHPPoolWorkers', version, workers),
+      wailsServices.SetPHPPoolWorkers(version, workers),
     ),
   stopPHPPool: (version: string) =>
     invoke<void>('ServicesAPI', 'StopPHPPool', () => wailsServices.StopPHPPool(version)),

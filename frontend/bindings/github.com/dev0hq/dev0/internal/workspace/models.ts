@@ -237,6 +237,7 @@ export class LockDriftReport {
  */
 export class Lockfile {
     "version": number;
+    "portable"?: boolean;
     "manifestSha256": string;
     "generatedAt": string;
     "runtimes": { [_ in string]?: ResolvedRuntime };
@@ -263,10 +264,10 @@ export class Lockfile {
      * Creates a new Lockfile instance from a string or object.
      */
     static createFrom($$source: any = {}): Lockfile {
-        const $$createField3_0 = $$createType12;
+        const $$createField4_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
-            $$parsedSource["runtimes"] = $$createField3_0($$parsedSource["runtimes"]);
+            $$parsedSource["runtimes"] = $$createField4_0($$parsedSource["runtimes"]);
         }
         return new Lockfile($$parsedSource as Partial<Lockfile>);
     }

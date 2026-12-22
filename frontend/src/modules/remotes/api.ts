@@ -1,4 +1,3 @@
-import { Call } from '@wailsio/runtime';
 import * as wailsRemotes from '../../../bindings/github.com/dev0hq/dev0/internal/app/remotesapi';
 import * as wailsSSH from '../../../bindings/github.com/dev0hq/dev0/internal/app/sshapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
@@ -374,7 +373,7 @@ export const remotesApi = {
     invoke<RemoteSyncResult>(
       'RemotesAPI',
       'SyncWorkspaceRemotes',
-      () => Call.ByName('github.com/dev0hq/dev0/internal/app.RemotesAPI.SyncWorkspaceRemotes', projectDir),
+      () => wailsRemotes.SyncWorkspaceRemotes(projectDir),
       () => ({ synced: [], skipped: [], errors: [] }),
     ),
 };
