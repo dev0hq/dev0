@@ -181,15 +181,28 @@ func ReadBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
 	}
 }
 
-// RPCClient sends bounded newline-delimited JSON-RPC 2.0 requests over stdio.
+type rpcCallResult struct {
+	resp RPCResponse
+	err  error
+}
+
+// RPCClient sends and receives bounded newline-delimited JSON-RPC 2.0 frames over stdio
+// with full bidirectional support (Plugin Protocol v3) and v2 request-response compatibility.
 type RPCClient struct {
-	mu      sync.Mutex
-	stdin   io.WriteCloser
-	stdout  *bufio.Reader
-	nextID  atomic.Int64
-	timeout time.Duration
-	redact  func(string) string
-	closed  bool
+	writeMu        sync.Mutex
+	mu             sync.Mutex
+	stdin          io.WriteCloser
+	stdout         *bufio.Reader
+	nextID         atomic.Int64
+	timeout        time.Duration
+	redact         func(string) string
+	closed         bool
+	closeErr       error
+	readStarted    bool
+	pending        map[int64]chan rpcCallResult
+	onRequest      InboundRequestHandler
+	onNotification InboundNotificationHandler
+	inboundSem     chan struct{}
 }
 
 // NewRPCClient constructs a bounded stdio JSON-RPC 2.0 client.
@@ -201,11 +214,181 @@ func NewRPCClient(stdin io.WriteCloser, stdout io.Reader, timeout time.Duration,
 		redact = func(s string) string { return s }
 	}
 	return &RPCClient{
-		stdin:   stdin,
-		stdout:  bufio.NewReaderSize(stdout, 32<<10),
-		timeout: timeout,
-		redact:  redact,
+		stdin:      stdin,
+		stdout:     bufio.NewReaderSize(stdout, 32<<10),
+		timeout:    timeout,
+		redact:     redact,
+		pending:    make(map[int64]chan rpcCallResult),
+		inboundSem: make(chan struct{}, 8),
 	}
+}
+
+// SetHandlers registers bidirectional Plugin Protocol v3 inbound request and notification
+// handlers and starts the background stdout reader loop immediately.
+func (c *RPCClient) SetHandlers(onReq InboundRequestHandler, onNotif InboundNotificationHandler) {
+	c.mu.Lock()
+	c.onRequest = onReq
+	c.onNotification = onNotif
+	c.ensureReaderLocked()
+	c.mu.Unlock()
+}
+
+func (c *RPCClient) ensureReaderLocked() {
+	if c.readStarted || c.closed || c.stdout == nil {
+		return
+	}
+	c.readStarted = true
+	go c.readLoop()
+}
+
+func (c *RPCClient) readLoop() {
+	for {
+		line, err := ReadBoundedLine(c.stdout, MaxRPCMessageBytes)
+		if err != nil {
+			c.failAllPending(fmt.Errorf("read json-rpc response: %w", err))
+			return
+		}
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var probe struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      *int64          `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		if uerr := json.Unmarshal(trimmed, &probe); uerr != nil {
+			c.failAllPending(fmt.Errorf("%w: %w", ErrInvalidFrame, uerr))
+			return
+		}
+
+		// Inbound plugin-initiated request or notification (Protocol v3).
+		if probe.Method != "" {
+			if probe.JSONRPC != JSONRPCVersion || hasControlChars(probe.Method) {
+				c.failAllPending(fmt.Errorf("%w: invalid inbound method frame", ErrInvalidFrame))
+				return
+			}
+			if probe.ID == nil {
+				c.mu.Lock()
+				notifFn := c.onNotification
+				c.mu.Unlock()
+				if notifFn != nil {
+					paramsCopy := append(json.RawMessage(nil), probe.Params...)
+					methodCopy := probe.Method
+					select {
+					case c.inboundSem <- struct{}{}:
+						go func() {
+							defer func() { <-c.inboundSem }()
+							notifFn(methodCopy, paramsCopy)
+						}()
+					default:
+						// Drop notification under extreme saturation to protect host responsiveness.
+					}
+				}
+				continue
+			}
+
+			req, perr := ParseRPCRequest(trimmed)
+			if perr != nil {
+				c.writeInboundResponse(*probe.ID, nil, &RPCError{Code: rpcErrInvalidParams, Message: "invalid json-rpc request"})
+				continue
+			}
+			c.mu.Lock()
+			reqFn := c.onRequest
+			c.mu.Unlock()
+			select {
+			case c.inboundSem <- struct{}{}:
+				go func(r RPCRequest) {
+					defer func() { <-c.inboundSem }()
+					if reqFn == nil {
+						c.writeInboundResponse(r.ID, nil, &RPCError{Code: rpcErrMethodNotFound, Message: "host method not supported"})
+						return
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+					defer cancel()
+					result, rpcErr := reqFn(ctx, r)
+					c.writeInboundResponse(r.ID, result, rpcErr)
+				}(req)
+			default:
+				c.writeInboundResponse(req.ID, nil, &RPCError{Code: rpcErrInternal, Message: "host request concurrency limit reached"})
+			}
+			continue
+		}
+
+		// Outbound response matching a pending host request.
+		resp, perr := ParseRPCResponse(trimmed)
+		if perr != nil {
+			c.failAllPending(perr)
+			return
+		}
+		if resp.ID == nil {
+			c.failAllPending(fmt.Errorf("%w: missing response id", ErrInvalidFrame))
+			return
+		}
+		c.mu.Lock()
+		ch, ok := c.pending[*resp.ID]
+		if ok {
+			delete(c.pending, *resp.ID)
+		}
+		c.mu.Unlock()
+		if ok {
+			ch <- rpcCallResult{resp: resp}
+		}
+	}
+}
+
+func (c *RPCClient) writeInboundResponse(id int64, result any, rpcErr *RPCError) {
+	resp := RPCResponse{
+		JSONRPC: JSONRPCVersion,
+		ID:      &id,
+	}
+	if rpcErr != nil {
+		resp.Error = &RPCError{
+			Code:    rpcErr.Code,
+			Message: c.redact(rpcErr.Message),
+			Data:    rpcErr.Data,
+		}
+	} else {
+		raw, err := json.Marshal(result)
+		if err != nil {
+			resp.Error = &RPCError{Code: rpcErrInternal, Message: "marshal host response failed"}
+		} else {
+			resp.Result = raw
+		}
+	}
+	frame, err := EncodeRPCFrame(resp)
+	if err != nil {
+		return
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	closed := c.closed
+	stdin := c.stdin
+	c.mu.Unlock()
+	if closed || stdin == nil {
+		return
+	}
+	_, _ = stdin.Write(frame)
+}
+
+func (c *RPCClient) failAllPending(err error) {
+	c.mu.Lock()
+	if c.closeErr == nil {
+		c.closeErr = err
+	}
+	pending := c.pending
+	c.pending = make(map[int64]chan rpcCallResult)
+	c.mu.Unlock()
+
+	for _, ch := range pending {
+		select {
+		case ch <- rpcCallResult{err: err}:
+		default:
+		}
+	}
+	_ = c.Close()
 }
 
 // Call invokes method with optional params and decodes the JSON result into resultOut.
@@ -257,73 +440,73 @@ func (c *RPCClient) CallRaw(ctx context.Context, method string, params any) (jso
 		return nil, err
 	}
 
+	ch := make(chan rpcCallResult, 1)
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed || c.stdin == nil || c.stdout == nil {
+		c.mu.Unlock()
 		return nil, ErrClientClosed
 	}
+	c.pending[id] = ch
+	c.ensureReaderLocked()
+	stdin := c.stdin
+	c.mu.Unlock()
 
-	if err := writeAllContext(ctx, c.stdin, frame); err != nil {
-		_ = c.closeLocked()
-		return nil, fmt.Errorf("write json-rpc request: %w", err)
+	c.writeMu.Lock()
+	werr := writeAllContext(ctx, stdin, frame)
+	c.writeMu.Unlock()
+	if werr != nil {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		_ = c.Close()
+		return nil, fmt.Errorf("write json-rpc request: %w", werr)
 	}
 
-	type readResult struct {
-		line []byte
-		err  error
-	}
-	ch := make(chan readResult, 1)
-	go func() {
-		line, rerr := ReadBoundedLine(c.stdout, MaxRPCMessageBytes)
-		ch <- readResult{line: line, err: rerr}
-	}()
-
-	var rr readResult
 	select {
 	case <-ctx.Done():
-		// Closing stdin interrupts the child and prevents frame desynchronization on future calls.
-		_ = c.closeLocked()
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
 		return nil, fmt.Errorf("plugin rpc call timed out: %w", ctx.Err())
-	case rr = <-ch:
-	}
-
-	if rr.err != nil {
-		_ = c.closeLocked()
-		return nil, fmt.Errorf("read json-rpc response: %w", rr.err)
-	}
-	resp, err := ParseRPCResponse(rr.line)
-	if err != nil {
-		_ = c.closeLocked()
-		return nil, err
-	}
-	if resp.ID == nil || *resp.ID != id {
-		_ = c.closeLocked()
-		return nil, fmt.Errorf("%w: mismatched response id", ErrInvalidFrame)
-	}
-	if resp.Error != nil {
-		return nil, &RPCError{
-			Code:    resp.Error.Code,
-			Message: c.redact(resp.Error.Message),
-			Data:    resp.Error.Data,
+	case res := <-ch:
+		if res.err != nil {
+			return nil, res.err
 		}
+		if res.resp.Error != nil {
+			return nil, &RPCError{
+				Code:    res.resp.Error.Code,
+				Message: c.redact(res.resp.Error.Message),
+				Data:    res.resp.Error.Data,
+			}
+		}
+		return res.resp.Result, nil
 	}
-	return resp.Result, nil
 }
 
 // Close closes the underlying stdin pipe and marks the client closed.
 func (c *RPCClient) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.closeLocked()
-}
-
-func (c *RPCClient) closeLocked() error {
 	if c.closed {
+		c.mu.Unlock()
 		return nil
 	}
 	c.closed = true
-	if c.stdin != nil {
-		return c.stdin.Close()
+	stdin := c.stdin
+	pending := c.pending
+	c.pending = make(map[int64]chan rpcCallResult)
+	c.mu.Unlock()
+
+	for _, ch := range pending {
+		select {
+		case ch <- rpcCallResult{err: ErrClientClosed}:
+		default:
+		}
+	}
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if stdin != nil {
+		return stdin.Close()
 	}
 	return nil
 }

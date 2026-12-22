@@ -15,16 +15,20 @@ import (
 )
 
 const (
+	// DevboxSchemaVersion is the current canonical Devbox schema version (v4 references SSHHostID + fingerprint).
+	DevboxSchemaVersion = 4
+
 	SupervisorSystemd       = "systemd"
 	SupervisorSupervisord   = "supervisord"
 	SupervisorDockerCompose = "docker-compose"
 	SupervisorPM2           = "pm2"
 
-	maxDevboxIDLen   = 64
-	maxDevboxNameLen = 128
-	maxHostLen       = 253
-	maxUserLen       = 64
-	maxSSHHostIDLen  = 128
+	maxDevboxIDLen    = 64
+	maxDevboxNameLen  = 128
+	maxHostLen        = 253
+	maxUserLen        = 64
+	maxSSHHostIDLen   = 128
+	maxFingerprintLen = 128
 )
 
 var (
@@ -34,20 +38,22 @@ var (
 	envNameRe  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
 )
 
-// Devbox describes a declarative remote SSH development environment.
+// Devbox describes a declarative remote SSH development environment (v4 canonical schema).
 // Credentials (passwords, private keys, tokens) are never stored on Devbox.
 type Devbox struct {
-	ID         string       `json:"id"`
-	Name       string       `json:"name"`
-	Host       string       `json:"host"`
-	Port       int          `json:"port"`
-	User       string       `json:"user"`
-	Env        string       `json:"env,omitempty"`
-	Supervisor string       `json:"supervisor"`
-	SSHHostID  string       `json:"sshHostId,omitempty"`
-	Services   []string     `json:"services"`
-	Tunnels    []TunnelSpec `json:"tunnels"`
-	UpdatedAt  string       `json:"updatedAt,omitempty"`
+	SchemaVersion      int          `json:"schemaVersion,omitempty"`
+	ID                 string       `json:"id"`
+	Name               string       `json:"name"`
+	Host               string       `json:"host"`
+	Port               int          `json:"port"`
+	User               string       `json:"user"`
+	Env                string       `json:"env,omitempty"`
+	Supervisor         string       `json:"supervisor"`
+	SSHHostID          string       `json:"sshHostId,omitempty"`
+	SSHHostFingerprint string       `json:"sshHostFingerprint,omitempty"`
+	Services           []string     `json:"services"`
+	Tunnels            []TunnelSpec `json:"tunnels"`
+	UpdatedAt          string       `json:"updatedAt,omitempty"`
 }
 
 // TrustRecord persists user approval for a devbox ID pinned to an exact spec SHA-256.
@@ -168,8 +174,11 @@ func ValidateUser(user string) (string, error) {
 
 // NormalizeDevbox validates and normalizes all fields on d.
 func NormalizeDevbox(d Devbox) (Devbox, error) {
-	if HasControlChars(d.ID) || HasControlChars(d.Name) || HasControlChars(d.Env) || HasControlChars(d.SSHHostID) {
+	if HasControlChars(d.ID) || HasControlChars(d.Name) || HasControlChars(d.Env) || HasControlChars(d.SSHHostID) || HasControlChars(d.SSHHostFingerprint) {
 		return Devbox{}, errors.New("devbox metadata contains control characters")
+	}
+	if d.SchemaVersion <= 0 {
+		d.SchemaVersion = DevboxSchemaVersion
 	}
 	d.ID = strings.TrimSpace(d.ID)
 	if d.ID == "" {
@@ -218,6 +227,10 @@ func NormalizeDevbox(d Devbox) (Devbox, error) {
 	if len(d.SSHHostID) > maxSSHHostIDLen || strings.ContainsAny(d.SSHHostID, " \t") {
 		return Devbox{}, fmt.Errorf("invalid sshHostId %q", d.SSHHostID)
 	}
+	d.SSHHostFingerprint = strings.TrimSpace(d.SSHHostFingerprint)
+	if len(d.SSHHostFingerprint) > maxFingerprintLen || strings.ContainsAny(d.SSHHostFingerprint, " \t") {
+		return Devbox{}, fmt.Errorf("invalid sshHostFingerprint %q", d.SSHHostFingerprint)
+	}
 
 	seenSvc := make(map[string]struct{}, len(d.Services))
 	normSvc := make([]string, 0, len(d.Services))
@@ -254,7 +267,8 @@ func ValidateDevbox(d Devbox) error {
 }
 
 // CanonicalSpec builds the deterministic canonical string representation used for trust pinning:
-// host:port:user:supervisor:services:tunnels
+// v4:<sshHostId>:<sshHostFingerprint>:<host>:<port>:<user>:<supervisor>:<services>:<tunnels>
+// Including sshHostFingerprint ensures any SSH host key rotation immediately invalidates trust.
 func CanonicalSpec(d Devbox) (string, error) {
 	norm, err := NormalizeDevbox(d)
 	if err != nil {
@@ -262,7 +276,34 @@ func CanonicalSpec(d Devbox) (string, error) {
 	}
 	svcPart := strings.Join(norm.Services, ",")
 	tunPart := CanonicalTunnelsString(norm.Tunnels)
-	return fmt.Sprintf("%s:%d:%s:%s:%s:%s", norm.Host, norm.Port, norm.User, norm.Supervisor, svcPart, tunPart), nil
+	return fmt.Sprintf("v4:%s:%s:%s:%d:%s:%s:%s:%s",
+		norm.SSHHostID, norm.SSHHostFingerprint,
+		norm.Host, norm.Port, norm.User, norm.Supervisor, svcPart, tunPart), nil
+}
+
+// MigrateDevboxV3ToV4 upgrades a legacy v3 Devbox (with inline host/port/user) to canonical v4
+// by resolving its SSHHostID and optional SSH host key fingerprint through resolver.
+// Returns the upgraded Devbox and true if any v3->v4 migration mutation occurred.
+func MigrateDevboxV3ToV4(d Devbox, resolver func(host string, port int, user string) (sshHostID, fingerprint string, ok bool)) (Devbox, bool) {
+	changed := false
+	if d.SchemaVersion < DevboxSchemaVersion {
+		d.SchemaVersion = DevboxSchemaVersion
+		changed = true
+	}
+	if strings.TrimSpace(d.SSHHostID) == "" && resolver != nil && strings.TrimSpace(d.Host) != "" {
+		port := d.Port
+		if port <= 0 {
+			port = 22
+		}
+		if hostID, fp, ok := resolver(strings.TrimSpace(d.Host), port, strings.TrimSpace(d.User)); ok && strings.TrimSpace(hostID) != "" {
+			d.SSHHostID = strings.TrimSpace(hostID)
+			if strings.TrimSpace(fp) != "" {
+				d.SSHHostFingerprint = strings.TrimSpace(fp)
+			}
+			changed = true
+		}
+	}
+	return d, changed
 }
 
 // SpecSHA256 returns the lowercase hex SHA-256 digest of d's canonical remote spec.

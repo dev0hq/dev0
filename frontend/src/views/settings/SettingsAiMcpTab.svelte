@@ -13,6 +13,7 @@
   } from '../../lib/mcpApi';
   import { copyText, loadPref, savePref } from '../../lib/ui';
   import type { Config } from '../../lib/types';
+  import SettingsMcpHubSection from './SettingsMcpHubSection.svelte';
   import { validateMcpPort } from './settingsHelpers';
 
   interface Props {
@@ -50,6 +51,9 @@
 
   const portError = $derived(validateMcpPort(portDraft));
   const mcpEnabled = $derived(Boolean(draft.mcpEnabled));
+  const approverConnected = $derived(
+    (status as MCPHubStatus & { approverConnected?: boolean }).approverConnected ?? coreApi.isDesktop(),
+  );
 
   let offUpdated: (() => void) | null = null;
   let offPending: (() => void) | null = null;
@@ -126,19 +130,6 @@
     const snippet = buildMcpClientJson(client, status.url, sessionToken);
     const ok = await copyText(snippet);
     onLog('mcp', ok ? 'ok' : 'warn', ok ? `Copied ${label} MCP JSON config.` : 'Clipboard write failed.');
-  }
-
-  function formatTime(iso: string): string {
-    const dt = new Date(iso);
-    return Number.isNaN(dt.getTime())
-      ? iso
-      : dt.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  }
-
-  function badgeClass(st: string): string {
-    if (st === 'ok' || st === 'approved' || st === 'started') return 'ok';
-    if (st === 'pending') return 'warn';
-    return st === 'denied' || st === 'timeout' || st === 'error' ? 'err' : 'off';
   }
 
   onMount(() => {
@@ -284,77 +275,7 @@
   </div>
 </section>
 
-<section class="settings-section">
-  <div class="section-head">
-    <h2 class="section-title">Pending Write Approvals</h2>
-    <span class="badge {pendingWrites.length > 0 ? 'warn' : 'off'} mono">{pendingWrites.length}</span>
-  </div>
-  <div class="section-body form-stack">
-    {#if pendingWrites.length === 0}
-      <p class="form-hint">No pending write requests. Live requests also trigger the global approval dialog.</p>
-    {:else}
-      {#each pendingWrites as item (item.id)}
-        <div class="pending-card">
-          <div class="row-wrap">
-            <strong class="mono hub-sm">{item.tool}</strong>
-            <span class="mono muted hub-xs">{formatTime(item.createdAt)}</span>
-            <span class="flex-1"></span>
-            <UiButton
-              variant="primary"
-              size="sm"
-              icon="check"
-              disabled={resolvingId === item.id}
-              onclick={() => void resolveWrite(item, true)}
-            >
-              Approve
-            </UiButton>
-            <UiButton
-              variant="danger"
-              size="sm"
-              icon="close"
-              disabled={resolvingId === item.id}
-              onclick={() => void resolveWrite(item, false)}
-            >
-              Reject
-            </UiButton>
-          </div>
-          <pre class="pending-args mono hub-xs">{item.argsJSON}</pre>
-        </div>
-      {/each}
-    {/if}
-  </div>
-</section>
-
-<section class="settings-section">
-  <div class="section-head">
-    <h2 class="section-title">Redacted Audit Log</h2>
-    <span class="badge off mono">{auditLog.length} / 200</span>
-  </div>
-  <div class="section-body">
-    {#if auditLog.length === 0}
-      <p class="form-hint">No MCP activity recorded yet.</p>
-    {:else}
-      <div class="hub-table-scroll">
-        <table class="hub-table hub-sm">
-          <thead>
-            <tr><th>Time</th><th>Tool</th><th>Mode</th><th>Status</th><th>Summary</th></tr>
-          </thead>
-          <tbody>
-            {#each auditLog as entry (entry.id)}
-              <tr>
-                <td class="mono muted nowrap">{formatTime(entry.time)}</td>
-                <td class="mono nowrap">{entry.tool}</td>
-                <td class="mono muted nowrap">{entry.mode}</td>
-                <td class="nowrap"><span class="badge {badgeClass(entry.status)} mono">{entry.status}</span></td>
-                <td class="break-word">{entry.summary}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </div>
-</section>
+<SettingsMcpHubSection {pendingWrites} {auditLog} {approverConnected} {resolvingId} onResolveWrite={resolveWrite} />
 
 <style>
   .settings-section {
@@ -408,61 +329,5 @@
     margin-left: 8px;
     font-family: var(--font-sans);
     font-size: 0.7857rem;
-  }
-  .pending-card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-  }
-  .pending-args {
-    margin: 0;
-    padding: 8px;
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    max-height: 110px;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-  .hub-table-scroll {
-    max-height: 240px;
-    overflow: auto;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-  }
-  .hub-table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  .hub-table th,
-  .hub-table td {
-    padding: 6px 10px;
-    text-align: left;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-  .hub-table th {
-    position: sticky;
-    top: 0;
-    background: var(--surface);
-    color: var(--muted);
-    font-weight: 600;
-    font-size: 0.7857rem;
-  }
-  .hub-sm {
-    font-size: 0.8571rem;
-  }
-  .hub-xs {
-    font-size: 0.7857rem;
-  }
-  .nowrap {
-    white-space: nowrap;
-  }
-  .break-word {
-    word-break: break-word;
   }
 </style>

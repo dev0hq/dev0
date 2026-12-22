@@ -32,6 +32,7 @@
   const authItems: UiSelectItem[] = [
     { value: 'key', label: 'SSH private key' },
     { value: 'agent', label: 'SSH Agent' },
+    { value: 'fido2', label: 'FIDO2 Security Key (sk-*)' },
     { value: 'password', label: 'Password' },
   ];
 
@@ -97,9 +98,11 @@
   const secretLabel = $derived(
     hostForm.authType === 'password'
       ? 'SSH password (OS Keyring)'
-      : hostForm.authType === 'agent'
-        ? 'SSH agent uses your loaded OS keys (no secret stored)'
-        : 'Key passphrase (optional, OS Keyring)',
+      : hostForm.authType === 'fido2'
+        ? 'FIDO2 sk-* hardware keys authenticate via your local SSH agent (touch required)'
+        : hostForm.authType === 'agent'
+          ? 'SSH agent uses your loaded OS keys (no secret stored)'
+          : 'Key passphrase (optional, OS Keyring)',
   );
 
   const secretPlaceholder = $derived(
@@ -248,7 +251,13 @@
             </div>
           </UiFormField>
         {/if}
-        {#if hostForm.authType !== 'agent'}
+        {#if hostForm.authType === 'fido2'}
+          <div class="span-all inline-banner warn warn-box" role="status">
+            Supports <code>sk-ssh-ed25519@openssh.com</code> and <code>sk-ecdsa-sha2-nistp256@openssh.com</code>
+            hardware tokens loaded in your local SSH agent (<code>ssh-add</code>).
+          </div>
+        {/if}
+        {#if hostForm.authType !== 'agent' && hostForm.authType !== 'fido2'}
           <UiFormField label={secretLabel} forId="ssh-host-secret" className="span-all">
             <input
               id="ssh-host-secret"

@@ -12,7 +12,14 @@ export interface PacksLoadResult {
   packs: PluginPack[];
   errors?: PackLoadError[];
 }
-export type PluginInfo = wapp.PluginInfo;
+export interface PluginPanelUpdateEvent {
+  pluginId: string;
+  schema: PluginPanelSchema;
+}
+
+export type PluginInfo = wapp.PluginInfo & {
+  protocolVersion?: number;
+};
 export type PluginApproval = wapp.PluginApproval;
 export type PluginStatus = wplugins.PluginStatus;
 
@@ -168,6 +175,21 @@ export const pluginsApi = {
       'PluginsAPI',
       'CheckRegistryUpdates',
       () => wailsPlugins.CheckRegistryUpdates(indexURL) as unknown as Promise<RegistryEntryStatus[]>,
+      () => [],
+    ),
+  checkSignedRegistryUpdates: (indexURL: string, pinnedPublicKey: string) =>
+    invoke<RegistryEntryStatus[]>(
+      'PluginsAPI',
+      'CheckSignedRegistryUpdates',
+      () => {
+        const api = wailsPlugins as unknown as {
+          CheckSignedRegistryUpdates?: (u: string, k: string) => Promise<RegistryEntryStatus[]>;
+        };
+        if (api.CheckSignedRegistryUpdates) {
+          return api.CheckSignedRegistryUpdates(indexURL, pinnedPublicKey);
+        }
+        return wailsPlugins.CheckRegistryUpdates(indexURL) as unknown as Promise<RegistryEntryStatus[]>;
+      },
       () => [],
     ),
   updateFromRegistry: (entry: RegistryEntry) =>

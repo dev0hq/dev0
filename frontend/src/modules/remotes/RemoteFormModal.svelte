@@ -5,7 +5,7 @@
   interface Props {
     open: boolean;
     editing: Devbox | null;
-    sshHosts: { id: string; label: string; host: string; port: number }[];
+    sshHosts: { id: string; label: string; host: string; port: number; username?: string }[];
     saving: boolean;
     onSave: (box: Devbox) => Promise<void>;
     onClose: () => void;
@@ -79,6 +79,16 @@
       .replace(/[^a-z0-9._-]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 64);
+  }
+
+  function selectSshHost(nextId: string) {
+    sshHostId = nextId;
+    const found = sshHosts.find((h) => h.id === nextId);
+    if (found) {
+      host = found.host;
+      port = String(found.port || 22);
+      if (found.username) user = found.username;
+    }
   }
 
   function addTunnel() {
@@ -232,18 +242,11 @@
     </div>
 
     <UiFormField
-      label="Linked SSH host"
+      label="Linked SSH host (canonical v4 identity)"
       forId="rm-ssh-host"
-      hint="Required for live status, service actions, and log tailing over SSH."
+      hint="Canonical SSHHost reference. Host key fingerprint changes automatically invalidate SHA-256 trust."
     >
-      <UiSelect
-        id="rm-ssh-host"
-        items={sshHostItems}
-        value={sshHostId}
-        fullWidth
-        mono
-        onValueChange={(v) => (sshHostId = v)}
-      />
+      <UiSelect id="rm-ssh-host" items={sshHostItems} value={sshHostId} fullWidth mono onValueChange={selectSshHost} />
     </UiFormField>
 
     <UiFormField

@@ -5,7 +5,22 @@ import type * as wremote from '../../../bindings/github.com/dev0hq/dev0/internal
 import type { SSHHost, SSHTunnelStatus } from '../../lib/types';
 import { invoke } from '../../lib/invoke';
 
-export type Devbox = wremote.Devbox;
+export type Devbox = wremote.Devbox & {
+  schemaVersion?: number;
+  sshHostFingerprint?: string;
+};
+export interface TunneledEndpoint {
+  devboxId: string;
+  devboxName: string;
+  env: string;
+  tunnelName?: string;
+  kind: 'postgres' | 'mysql' | 'redis' | 'http' | 'tcp' | string;
+  localAddr: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  active: boolean;
+}
 export type TunnelSpec = wremote.TunnelSpec;
 export type TrustRecord = wremote.TrustRecord;
 export type TrustStatus = wremote.TrustStatus;
@@ -91,11 +106,13 @@ export function canonicalTunnels(tunnels: TunnelSpec[]): string {
 }
 
 export function canonicalSpec(box: Devbox): string {
+  const sshHostId = (box.sshHostId ?? '').trim();
+  const fp = (box.sshHostFingerprint ?? '').trim();
   const host = (box.host ?? '').trim().toLowerCase();
   const user = (box.user ?? '').trim();
   const sup = (box.supervisor ?? 'systemd').trim().toLowerCase();
   const services = [...new Set((box.services ?? []).map((s) => s.trim()).filter(Boolean))].sort().join(',');
-  return `${host}:${box.port}:${user}:${sup}:${services}:${canonicalTunnels(box.tunnels ?? [])}`;
+  return `v4:${sshHostId}:${fp}:${host}:${box.port}:${user}:${sup}:${services}:${canonicalTunnels(box.tunnels ?? [])}`;
 }
 
 export async function computeSpecSha256(box: Devbox): Promise<string> {
@@ -375,5 +392,29 @@ export const remotesApi = {
       'SyncWorkspaceRemotes',
       () => wailsRemotes.SyncWorkspaceRemotes(projectDir),
       () => ({ synced: [], skipped: [], errors: [] }),
+    ),
+  listActiveTunneledEndpoints: () =>
+    invoke<TunneledEndpoint[]>(
+      'RemotesAPI',
+      'ListActiveTunneledEndpoints',
+      () => {
+        const api = wailsRemotes as unknown as {
+          ListActiveTunneledEndpoints?: () => Promise<TunneledEndpoint[]>;
+        };
+        return api.ListActiveTunneledEndpoints ? api.ListActiveTunneledEndpoints() : Promise.resolve([]);
+      },
+      () => [],
+    ),
+  autoStartRemoteTunnels: () =>
+    invoke<SSHTunnelStatus[]>(
+      'RemotesAPI',
+      'AutoStartRemoteTunnels',
+      () => {
+        const api = wailsRemotes as unknown as {
+          AutoStartRemoteTunnels?: () => Promise<SSHTunnelStatus[]>;
+        };
+        return api.AutoStartRemoteTunnels ? api.AutoStartRemoteTunnels() : Promise.resolve([]);
+      },
+      () => [],
     ),
 };

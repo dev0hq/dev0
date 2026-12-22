@@ -151,6 +151,24 @@ type Manager struct {
 	onTunnelsChanged   func()
 	onHostStateChanged func(HostStateEvent)
 	agentDialer        func() (net.Conn, error)
+	proxyLookup        ProxyCommandLookup
+}
+
+// SetProxyCommandLookup registers a callback resolving optional SHA-pinned allowlisted ProxyCommands.
+func (m *Manager) SetProxyCommandLookup(fn ProxyCommandLookup) {
+	m.mu.Lock()
+	m.proxyLookup = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) lookupProxyCommand(hostID string) (ProxyCommandConfig, error) {
+	m.mu.RLock()
+	fn := m.proxyLookup
+	m.mu.RUnlock()
+	if fn == nil {
+		return ProxyCommandConfig{}, nil
+	}
+	return fn(hostID)
 }
 
 // SetOnHostStateChanged registers a callback invoked on SSH host connect, disconnect,

@@ -150,6 +150,11 @@
       <UiStatusDot tone="ok" />
       <span class="rm-trust-label">Trusted</span>
       <span class="mono muted rm-sha" title={activeSha}>{shortSha(activeSha)}</span>
+      {#if devbox.sshHostFingerprint}
+        <span class="mono muted rm-sha" title="Pinned SSH host key fingerprint: {devbox.sshHostFingerprint}">
+          key:{shortSha(devbox.sshHostFingerprint)}
+        </span>
+      {/if}
       {#if trust?.approvedAt}
         <span class="muted rm-sha">Approved {new Date(trust.approvedAt).toLocaleDateString()}</span>
       {/if}

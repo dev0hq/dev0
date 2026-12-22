@@ -76,6 +76,30 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 		}
 		cleanup = func() { _ = agentConn.Close() }
 		auths = append(auths, xssh.PublicKeysCallback(ag.Signers))
+	case AuthTypeFIDO2:
+		agentConn, err := dialSSHAgent()
+		if err != nil {
+			cleanup()
+			return nil, func() {}, fmt.Errorf("FIDO2 security key requires an active SSH agent: %w", err)
+		}
+		ag := agent.NewClient(agentConn)
+		signers, serr := ag.Signers()
+		if serr != nil {
+			_ = agentConn.Close()
+			return nil, cleanup, fmt.Errorf("list SSH agent FIDO2 keys: %w", serr)
+		}
+		var fidoSigners []xssh.Signer
+		for _, s := range signers {
+			if s != nil && s.PublicKey() != nil && IsFIDO2KeyType(s.PublicKey().Type()) {
+				fidoSigners = append(fidoSigners, s)
+			}
+		}
+		if len(fidoSigners) == 0 {
+			_ = agentConn.Close()
+			return nil, cleanup, errors.New("no FIDO2 (sk-*) security key loaded in SSH agent; run ssh-add with your hardware token")
+		}
+		cleanup = func() { _ = agentConn.Close() }
+		auths = append(auths, xssh.PublicKeys(fidoSigners...))
 	case "key":
 		keyPath := h.KeyPath
 		if keyPath == "" {
@@ -94,29 +118,56 @@ func buildClientConfig(h store.SSHHost, secret string, cb xssh.HostKeyCallback) 
 			signer, err = xssh.ParsePrivateKey(raw)
 		}
 		if err != nil {
-			cleanup()
-			return nil, func() {}, fmt.Errorf("parse SSH key: %w", err)
+			if info, ierr := InspectPrivateKeyBytes(raw); ierr == nil && info.IsFIDO2 {
+				agentConn, aerr := dialSSHAgent()
+				if aerr == nil {
+					ag := agent.NewClient(agentConn)
+					if signers, serr := ag.Signers(); serr == nil {
+						for _, s := range signers {
+							if s != nil && s.PublicKey() != nil && xssh.FingerprintSHA256(s.PublicKey()) == info.Fingerprint {
+								cleanup = func() { _ = agentConn.Close() }
+								auths = append(auths, xssh.PublicKeys(s))
+								signer = s
+								err = nil
+								break
+							}
+						}
+					}
+					if err != nil {
+						_ = agentConn.Close()
+					}
+				}
+				if err != nil {
+					cleanup()
+					return nil, func() {}, fmt.Errorf("FIDO2 key %s (%s) requires SSH agent; load it via ssh-add or switch Auth method to FIDO2", keyPath, info.KeyType)
+				}
+			} else {
+				cleanup()
+				return nil, func() {}, fmt.Errorf("parse SSH key: %w", err)
+			}
 		}
-		// Automatically attach sibling OpenSSH certificate (<key>-cert.pub) when present.
-		certPath := strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + "-cert.pub"
-		if certRaw, cerr := readBoundedSSHKey(certPath); cerr == nil {
-			if pub, _, _, _, perr := xssh.ParseAuthorizedKey(certRaw); perr == nil {
-				if cert, ok := pub.(*xssh.Certificate); ok {
-					if cs, serr := xssh.NewCertSigner(cert, signer); serr == nil {
-						signer = cs
+		if len(auths) == 0 && signer != nil {
+			// Automatically attach sibling OpenSSH certificate (<key>-cert.pub) when present.
+			certPath := strings.TrimSuffix(keyPath, filepath.Ext(keyPath)) + "-cert.pub"
+			if certRaw, cerr := readBoundedSSHKey(certPath); cerr == nil {
+				if pub, _, _, _, perr := xssh.ParseAuthorizedKey(certRaw); perr == nil {
+					if cert, ok := pub.(*xssh.Certificate); ok {
+						if cs, serr := xssh.NewCertSigner(cert, signer); serr == nil {
+							signer = cs
+						}
+					}
+				}
+			} else if certRaw, cerr := readBoundedSSHKey(keyPath + "-cert.pub"); cerr == nil {
+				if pub, _, _, _, perr := xssh.ParseAuthorizedKey(certRaw); perr == nil {
+					if cert, ok := pub.(*xssh.Certificate); ok {
+						if cs, serr := xssh.NewCertSigner(cert, signer); serr == nil {
+							signer = cs
+						}
 					}
 				}
 			}
-		} else if certRaw, cerr := readBoundedSSHKey(keyPath + "-cert.pub"); cerr == nil {
-			if pub, _, _, _, perr := xssh.ParseAuthorizedKey(certRaw); perr == nil {
-				if cert, ok := pub.(*xssh.Certificate); ok {
-					if cs, serr := xssh.NewCertSigner(cert, signer); serr == nil {
-						signer = cs
-					}
-				}
-			}
+			auths = append(auths, xssh.PublicKeys(signer))
 		}
-		auths = append(auths, xssh.PublicKeys(signer))
 	default:
 		if secret != "" {
 			auths = append(auths, xssh.Password(secret))
@@ -167,7 +218,22 @@ func (m *Manager) connectEntry(hostID string, visited map[string]bool) (*clientE
 	defer cleanupAuth()
 	addr := net.JoinHostPort(h.Host, strconv.Itoa(h.Port))
 	var client *xssh.Client
-	if h.JumpHostID != "" {
+	proxyCfg, perr := m.lookupProxyCommand(hostID)
+	if perr != nil {
+		return nil, fmt.Errorf("resolve SSH proxy command: %w", perr)
+	}
+	if strings.TrimSpace(proxyCfg.Command) != "" {
+		conn, derr := DialProxyCommand(context.Background(), proxyCfg.Command, proxyCfg.SHA256, h.Host, h.Port, h.Username)
+		if derr != nil {
+			return nil, fmt.Errorf("dial via proxy command: %w", derr)
+		}
+		ncc, chans, reqs, nerr := xssh.NewClientConn(conn, addr, cfg)
+		if nerr != nil {
+			_ = conn.Close()
+			return nil, nerr
+		}
+		client = xssh.NewClient(ncc, chans, reqs)
+	} else if h.JumpHostID != "" {
 		jumpEntry, err := m.connectEntry(h.JumpHostID, visited)
 		if err != nil {
 			return nil, fmt.Errorf("connect jump host %s: %w", h.JumpHostID, err)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,21 +33,25 @@ const (
 
 // PluginStatus captures live status and redacted stderr diagnostics for a plugin.
 type PluginStatus struct {
-	ID           string      `json:"id"`
-	Name         string      `json:"name"`
-	Version      string      `json:"version"`
-	State        PluginState `json:"state"`
-	PID          int         `json:"pid,omitempty"`
-	StartedAt    string      `json:"startedAt,omitempty"`
-	Capabilities []string    `json:"capabilities,omitempty"`
-	LastStderr   string      `json:"lastStderr,omitempty"`
-	LastError    string      `json:"lastError,omitempty"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Version         string      `json:"version"`
+	ProtocolVersion int         `json:"protocolVersion,omitempty"`
+	State           PluginState `json:"state"`
+	PID             int         `json:"pid,omitempty"`
+	StartedAt       string      `json:"startedAt,omitempty"`
+	Capabilities    []string    `json:"capabilities,omitempty"`
+	LastStderr      string      `json:"lastStderr,omitempty"`
+	LastError       string      `json:"lastError,omitempty"`
 }
 
-// SupervisorConfig configures out-of-process plugin supervision and redaction.
+// SupervisorConfig configures out-of-process plugin supervision, Protocol v3 hooks, and OS resource caps.
 type SupervisorConfig struct {
 	Redact         func(string) string
 	OnLog          func(pluginID, level, message string)
+	OnHostQuery    HostQueryHandler
+	OnPanelUpdate  PanelUpdateHandler
+	SandboxLimits  SandboxLimits
 	RPCTimeout     time.Duration
 	StopTimeout    time.Duration
 	MaxStderrBytes int
@@ -55,15 +60,17 @@ type SupervisorConfig struct {
 type managedPlugin struct {
 	plugin    DiscoveredPlugin
 	cmd       *exec.Cmd
-	job       *winproc.JobObject
+	sandbox   *Sandbox
 	client    *RPCClient
 	stderr    *redactingWriter
 	startedAt string
 	done      chan struct{}
 
-	mu        sync.Mutex
-	state     PluginState
-	lastError string
+	mu              sync.Mutex
+	state           PluginState
+	protocolVersion int
+	latestPanel     *PluginPanelSchema
+	lastError       string
 }
 
 // Supervisor launches, isolates, queries, and stops Tier B stdio JSON-RPC plugins.
@@ -126,14 +133,21 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	cmd := exec.Command(entryPath)
 	cmd.Dir = plugin.Dir
 	cmd.Env = minimalPluginEnv()
-	winproc.ConfigureHiddenWindow(cmd)
+
+	sandbox, err := NewSandbox(s.cfg.SandboxLimits)
+	if err != nil {
+		return PluginStatus{}, fmt.Errorf("plugin %q sandbox: %w", plugin.Manifest.ID, err)
+	}
+	sandbox.ConfigureCmd(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		_ = sandbox.Close()
 		return PluginStatus{}, fmt.Errorf("plugin %q stdin pipe: %w", plugin.Manifest.ID, err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = sandbox.Close()
 		_ = stdin.Close()
 		return PluginStatus{}, fmt.Errorf("plugin %q stdout pipe: %w", plugin.Manifest.ID, err)
 	}
@@ -141,39 +155,42 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	stderrWriter := newRedactingWriter(plugin.Manifest.ID, s.cfg.MaxStderrBytes, s.cfg.Redact, s.cfg.OnLog)
 	cmd.Stderr = stderrWriter
 
-	job, err := winproc.NewJobObject()
-	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		return PluginStatus{}, fmt.Errorf("plugin %q job object: %w", plugin.Manifest.ID, err)
-	}
-
 	if err := cmd.Start(); err != nil {
-		_ = job.Close()
+		_ = sandbox.Close()
 		_ = stdin.Close()
 		_ = stdout.Close()
 		return PluginStatus{}, fmt.Errorf("start plugin %q: %w", plugin.Manifest.ID, err)
 	}
 
-	if err := job.Assign(cmd); err != nil {
+	if err := sandbox.Assign(cmd); err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
-		_ = job.Close()
+		_ = sandbox.Close()
 		_ = stdin.Close()
 		_ = stdout.Close()
-		return PluginStatus{}, fmt.Errorf("assign plugin %q to job object: %w", plugin.Manifest.ID, err)
+		return PluginStatus{}, fmt.Errorf("assign plugin %q to sandbox: %w", plugin.Manifest.ID, err)
 	}
 
+	client := NewRPCClient(stdin, stdout, s.cfg.RPCTimeout, s.cfg.Redact)
 	mp := &managedPlugin{
-		plugin:    plugin,
-		cmd:       cmd,
-		job:       job,
-		client:    NewRPCClient(stdin, stdout, s.cfg.RPCTimeout, s.cfg.Redact),
-		stderr:    stderrWriter,
-		startedAt: time.Now().UTC().Format(time.RFC3339),
-		done:      make(chan struct{}),
-		state:     StateRunning,
+		plugin:          plugin,
+		cmd:             cmd,
+		sandbox:         sandbox,
+		client:          client,
+		stderr:          stderrWriter,
+		startedAt:       time.Now().UTC().Format(time.RFC3339),
+		done:            make(chan struct{}),
+		state:           StateRunning,
+		protocolVersion: plugin.Manifest.EffectiveProtocolVersion(),
 	}
+	client.SetHandlers(
+		func(callCtx context.Context, req RPCRequest) (any, *RPCError) {
+			return s.handleInboundRequest(callCtx, mp, req)
+		},
+		func(method string, params json.RawMessage) {
+			s.handleInboundNotification(mp, method, params)
+		},
+	)
 
 	s.mu.Lock()
 	s.plugins[plugin.Manifest.ID] = mp
@@ -184,11 +201,61 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	return s.snapshot(mp), nil
 }
 
+func (s *Supervisor) handleInboundRequest(ctx context.Context, mp *managedPlugin, req RPCRequest) (any, *RPCError) {
+	switch req.Method {
+	case MethodHostQuery:
+		queryReq, _, rpcErr := AuthorizeHostQuery(mp.plugin.Manifest.Capabilities, req.Params)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		if s.cfg.OnHostQuery == nil {
+			return nil, &RPCError{Code: rpcErrInternal, Message: "host.query handler is not configured"}
+		}
+		mp.mu.Lock()
+		mp.protocolVersion = ProtocolVersion
+		mp.mu.Unlock()
+		res, err := s.cfg.OnHostQuery(ctx, mp.plugin.Manifest.ID, queryReq)
+		if err != nil {
+			return nil, &RPCError{Code: rpcErrInternal, Message: s.cfg.Redact(err.Error())}
+		}
+		return res, nil
+	default:
+		return nil, &RPCError{Code: rpcErrMethodNotFound, Message: fmt.Sprintf("unknown host method %q", req.Method)}
+	}
+}
+
+func (s *Supervisor) handleInboundNotification(mp *managedPlugin, method string, params json.RawMessage) {
+	if method != MethodUIPanelUpdate {
+		return
+	}
+	if !slices.Contains(mp.plugin.Manifest.Capabilities, CapUIPanel) {
+		if s.cfg.OnLog != nil {
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", "rejected ui.panel.update notification: ui:panel capability not granted")
+		}
+		return
+	}
+	schema, err := ParseAndValidatePanelSchema(params)
+	if err != nil {
+		if s.cfg.OnLog != nil {
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("rejected invalid ui.panel.update schema: %v", err))
+		}
+		return
+	}
+	mp.mu.Lock()
+	mp.protocolVersion = ProtocolVersion
+	schemaCopy := schema
+	mp.latestPanel = &schemaCopy
+	mp.mu.Unlock()
+	if s.cfg.OnPanelUpdate != nil {
+		s.cfg.OnPanelUpdate(mp.plugin.Manifest.ID, schema)
+	}
+}
+
 func (s *Supervisor) waitProcess(mp *managedPlugin) {
 	err := mp.cmd.Wait()
 	mp.stderr.Flush()
 	_ = mp.client.Close()
-	_ = mp.job.Close()
+	_ = mp.sandbox.Close()
 
 	mp.mu.Lock()
 	if err != nil {
@@ -248,7 +315,7 @@ func (s *Supervisor) stopManaged(mp *managedPlugin) error {
 	case <-time.After(s.cfg.StopTimeout):
 	}
 
-	_ = mp.job.Close()
+	_ = mp.sandbox.Close()
 	if mp.cmd.Process != nil {
 		_ = mp.cmd.Process.Kill()
 	}
@@ -295,6 +362,7 @@ func (s *Supervisor) snapshot(mp *managedPlugin) PluginStatus {
 	mp.mu.Lock()
 	state := mp.state
 	lastErr := mp.lastError
+	protoVer := mp.protocolVersion
 	mp.mu.Unlock()
 	pid := 0
 	if state == StateRunning && mp.cmd.Process != nil {
@@ -302,15 +370,16 @@ func (s *Supervisor) snapshot(mp *managedPlugin) PluginStatus {
 	}
 	caps := append([]string(nil), mp.plugin.Manifest.Capabilities...)
 	return PluginStatus{
-		ID:           mp.plugin.Manifest.ID,
-		Name:         mp.plugin.Manifest.Name,
-		Version:      mp.plugin.Manifest.Version,
-		State:        state,
-		PID:          pid,
-		StartedAt:    mp.startedAt,
-		Capabilities: caps,
-		LastStderr:   mp.stderr.String(),
-		LastError:    lastErr,
+		ID:              mp.plugin.Manifest.ID,
+		Name:            mp.plugin.Manifest.Name,
+		Version:         mp.plugin.Manifest.Version,
+		ProtocolVersion: protoVer,
+		State:           state,
+		PID:             pid,
+		StartedAt:       mp.startedAt,
+		Capabilities:    caps,
+		LastStderr:      mp.stderr.String(),
+		LastError:       lastErr,
 	}
 }
 

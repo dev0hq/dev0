@@ -157,11 +157,25 @@ func (api *PluginsAPI) SetPluginAutoStart(id string, enabled bool) error {
 
 // CheckRegistryUpdates fetches indexURL and diffs every entry against locally installed plugins and packs.
 func (api *PluginsAPI) CheckRegistryUpdates(indexURL string) ([]plugins.RegistryEntryStatus, error) {
+	return api.CheckSignedRegistryUpdates(indexURL, "")
+}
+
+// CheckSignedRegistryUpdates fetches indexURL, enforces fail-closed Ed25519 signature verification when
+// pinnedPublicKey (hex or base64) or an embedded signature is present, and diffs entries against local installs.
+func (api *PluginsAPI) CheckSignedRegistryUpdates(indexURL, pinnedPublicKey string) ([]plugins.RegistryEntryStatus, error) {
 	deps, _, err := api.m.state()
 	if err != nil {
 		return nil, err
 	}
-	entries, err := plugins.FetchRegistryIndex(nonNilContext(deps.StopCtx), indexURL)
+	var pinnedBytes []byte
+	if trimmedKey := strings.TrimSpace(pinnedPublicKey); trimmedKey != "" {
+		pub, perr := plugins.ParseEd25519PublicKey(trimmedKey)
+		if perr != nil {
+			return nil, perr
+		}
+		pinnedBytes = pub
+	}
+	entries, err := plugins.FetchSignedRegistryIndex(nonNilContext(deps.StopCtx), indexURL, pinnedBytes)
 	if err != nil {
 		return nil, err
 	}

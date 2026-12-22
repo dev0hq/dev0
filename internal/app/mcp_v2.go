@@ -27,10 +27,11 @@ const (
 
 // MCPPolicy controls whether mutating MCP tool calls are allowed.
 // Enforcement fails closed: any mode other than "interactive-write", a nil ConfirmWrite callback,
-// or a false confirmation result rejects mutating tool calls. Safe Mode guards remain active.
+// or a false/error confirmation result rejects mutating tool calls. Safe Mode guards remain active.
 type MCPPolicy struct {
-	Mode         string
-	ConfirmWrite func(tool string, args json.RawMessage) bool
+	Mode            string
+	ConfirmWrite    func(tool string, args json.RawMessage) bool
+	ConfirmWriteErr func(tool string, args json.RawMessage) error
 }
 
 // DefaultMCPPolicy returns the default strictly read-only MCP policy.
@@ -55,12 +56,15 @@ func (p MCPPolicy) AllowCall(tool string, mutating bool, args json.RawMessage) e
 	if mode != MCPModeInteractiveWrite {
 		return fmt.Errorf("mcp policy %q rejects mutating tool %q", mode, tool)
 	}
-	if p.ConfirmWrite == nil {
-		return fmt.Errorf("mcp interactive-write requires ConfirmWrite callback for tool %q", tool)
-	}
 	raw := bytes.TrimSpace(args)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		raw = []byte("{}")
+	}
+	if p.ConfirmWriteErr != nil {
+		return p.ConfirmWriteErr(tool, append(json.RawMessage(nil), raw...))
+	}
+	if p.ConfirmWrite == nil {
+		return fmt.Errorf("mcp interactive-write requires ConfirmWrite callback for tool %q", tool)
 	}
 	if !p.ConfirmWrite(tool, append(json.RawMessage(nil), raw...)) {
 		return fmt.Errorf("mcp write confirmation denied for tool %q", tool)

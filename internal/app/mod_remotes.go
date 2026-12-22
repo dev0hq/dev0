@@ -61,14 +61,15 @@ type RemoteCommandRunner func(hostID, command string) (ssh.CommandResult, error)
 // RemotesModule manages declarative remote SSH devboxes, fail-closed SHA-256 trust pinning,
 // safe systemd/supervisord control, bounded log tailing, and loopback tunnel validation.
 type RemotesModule struct {
-	mu           sync.RWMutex
-	active       bool
-	deps         Deps
-	api          *RemotesAPI
-	runner       RemoteCommandRunner
-	streamRunner RemoteLogStreamRunner
-	tunnelCtrl   RemoteTunnelController
-	logStreams   map[string]*remoteLogStream
+	mu                sync.RWMutex
+	active            bool
+	deps              Deps
+	api               *RemotesAPI
+	runner            RemoteCommandRunner
+	streamRunner      RemoteLogStreamRunner
+	tunnelCtrl        RemoteTunnelController
+	fingerprintLookup func(host string, port int) (string, error)
+	logStreams        map[string]*remoteLogStream
 }
 
 var (
@@ -118,6 +119,11 @@ func (m *RemotesModule) Migrations() []store.Migration {
 				tunnels_json TEXT NOT NULL DEFAULT '[]',
 				updated_at TEXT NOT NULL
 			);`,
+		},
+		{
+			Version: 2,
+			DDL: `ALTER TABLE remote_devboxes ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 3;
+			ALTER TABLE remote_devboxes ADD COLUMN ssh_host_fingerprint TEXT NOT NULL DEFAULT '';`,
 		},
 	}
 }
@@ -196,7 +202,7 @@ func (m *RemotesModule) runSSH(deps Deps, hostID, command string) (ssh.CommandRe
 }
 
 // RequireTrusted loads the saved devbox by ID and fails closed unless its canonical
-// spec SHA-256 matches a pinned approval record in trusted_remotes.
+// spec SHA-256 (including live SSH host key fingerprint) matches a pinned approval record in trusted_remotes.
 func (m *RemotesModule) RequireTrusted(id string) (remote.Devbox, remote.TrustStatus, error) {
 	deps, err := m.state()
 	if err != nil {
@@ -206,6 +212,7 @@ func (m *RemotesModule) RequireTrusted(id string) (remote.Devbox, remote.TrustSt
 	if err != nil {
 		return remote.Devbox{}, remote.TrustStatus{ID: strings.TrimSpace(id), Trusted: false, Reason: err.Error()}, err
 	}
+	box = m.resolveCanonicalDevbox(deps, box)
 	status, err := m.trustStore(deps).RequireTrusted(box)
 	if err != nil {
 		return box, status, err
@@ -349,10 +356,10 @@ func loadRemoteDevbox(deps Deps, id string) (remote.Devbox, error) {
 	var box remote.Devbox
 	var servicesJSON, tunnelsJSON string
 	err = sqlDB.QueryRow(
-		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at
+		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint
 		 FROM remote_devboxes WHERE id = ?`,
 		cleanID,
-	).Scan(&box.ID, &box.Name, &box.Host, &box.Port, &box.User, &box.Env, &box.Supervisor, &box.SSHHostID, &servicesJSON, &tunnelsJSON, &box.UpdatedAt)
+	).Scan(&box.ID, &box.Name, &box.Host, &box.Port, &box.User, &box.Env, &box.Supervisor, &box.SSHHostID, &servicesJSON, &tunnelsJSON, &box.UpdatedAt, &box.SchemaVersion, &box.SSHHostFingerprint)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return remote.Devbox{}, fmt.Errorf("remote devbox %q not found", cleanID)
@@ -403,7 +410,7 @@ func (api *RemotesAPI) ListRemotes() ([]remote.Devbox, error) {
 		return nil, err
 	}
 	rows, err := sqlDB.Query(
-		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at
+		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint
 		 FROM remote_devboxes ORDER BY name, id`,
 	)
 	if err != nil {
@@ -415,7 +422,7 @@ func (api *RemotesAPI) ListRemotes() ([]remote.Devbox, error) {
 	for rows.Next() {
 		var box remote.Devbox
 		var servicesJSON, tunnelsJSON string
-		if err := rows.Scan(&box.ID, &box.Name, &box.Host, &box.Port, &box.User, &box.Env, &box.Supervisor, &box.SSHHostID, &servicesJSON, &tunnelsJSON, &box.UpdatedAt); err != nil {
+		if err := rows.Scan(&box.ID, &box.Name, &box.Host, &box.Port, &box.User, &box.Env, &box.Supervisor, &box.SSHHostID, &servicesJSON, &tunnelsJSON, &box.UpdatedAt, &box.SchemaVersion, &box.SSHHostFingerprint); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(servicesJSON), &box.Services); err != nil {
@@ -435,6 +442,10 @@ func (api *RemotesAPI) ListRemotes() ([]remote.Devbox, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	_ = rows.Close()
+	for i := range out {
+		out[i] = api.m.resolveCanonicalDevbox(deps, out[i])
+	}
 	return out, nil
 }
 
@@ -449,10 +460,12 @@ func (api *RemotesAPI) SaveRemote(box remote.Devbox) (remote.Devbox, error) {
 	if err != nil {
 		return remote.Devbox{}, err
 	}
+	box = api.m.resolveCanonicalDevbox(deps, box)
 	norm, err := remote.NormalizeDevbox(box)
 	if err != nil {
 		return remote.Devbox{}, err
 	}
+	norm.SchemaVersion = remote.DevboxSchemaVersion
 	norm.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	servicesJSON, err := json.Marshal(norm.Services)
 	if err != nil {
@@ -463,14 +476,15 @@ func (api *RemotesAPI) SaveRemote(box remote.Devbox) (remote.Devbox, error) {
 		return remote.Devbox{}, err
 	}
 	_, err = sqlDB.Exec(
-		`INSERT INTO remote_devboxes (id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO remote_devboxes (id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		 name=excluded.name, host=excluded.host, port=excluded.port, username=excluded.username,
 		 env=excluded.env, supervisor=excluded.supervisor, ssh_host_id=excluded.ssh_host_id,
-		 services_json=excluded.services_json, tunnels_json=excluded.tunnels_json, updated_at=excluded.updated_at`,
+		 services_json=excluded.services_json, tunnels_json=excluded.tunnels_json, updated_at=excluded.updated_at,
+		 schema_version=excluded.schema_version, ssh_host_fingerprint=excluded.ssh_host_fingerprint`,
 		norm.ID, norm.Name, norm.Host, norm.Port, norm.User, norm.Env, norm.Supervisor, norm.SSHHostID,
-		string(servicesJSON), string(tunnelsJSON), norm.UpdatedAt,
+		string(servicesJSON), string(tunnelsJSON), norm.UpdatedAt, norm.SchemaVersion, norm.SSHHostFingerprint,
 	)
 	if err != nil {
 		return remote.Devbox{}, err
@@ -515,6 +529,7 @@ func (api *RemotesAPI) TrustRemote(id string) (remote.TrustRecord, error) {
 	if err != nil {
 		return remote.TrustRecord{}, err
 	}
+	box = api.m.resolveCanonicalDevbox(deps, box)
 	rec, err := api.m.trustStore(deps).Trust(box)
 	if err != nil {
 		return remote.TrustRecord{}, err

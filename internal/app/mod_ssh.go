@@ -89,6 +89,16 @@ func (m *SSHModule) Init(deps Deps) error {
 			deps.Log("ssh", "warn", fmt.Sprintf("SSH host %s disconnected (%s)", ev.HostID, ev.Reason))
 		}
 	})
+	mgr.SetProxyCommandLookup(func(hostID string) (ssh.ProxyCommandConfig, error) {
+		opts, err := loadSSHHostOptions(deps.DB, hostID)
+		if err != nil {
+			return ssh.ProxyCommandConfig{}, err
+		}
+		return ssh.ProxyCommandConfig{
+			Command: opts.ProxyCommand,
+			SHA256:  opts.ProxyCommandSHA256,
+		}, nil
+	})
 	m.mu.Lock()
 	m.deps = deps
 	m.sshMgr = mgr
@@ -121,6 +131,16 @@ func (m *SSHModule) Migrations() []store.Migration {
 				remote_addr TEXT NOT NULL DEFAULT '',
 				local_addr TEXT NOT NULL DEFAULT '',
 				created_at TEXT NOT NULL
+			);`,
+		},
+		{
+			Version: 2,
+			DDL: `CREATE TABLE IF NOT EXISTS ssh_host_options (
+				host_id TEXT PRIMARY KEY,
+				proxy_command TEXT NOT NULL DEFAULT '',
+				proxy_command_sha256 TEXT NOT NULL DEFAULT '',
+				key_type TEXT NOT NULL DEFAULT '',
+				updated_at TEXT NOT NULL DEFAULT ''
 			);`,
 		},
 	}

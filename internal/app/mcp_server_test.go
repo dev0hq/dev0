@@ -462,7 +462,8 @@ func TestMCPAuditRingBufferRedactionAndCap(t *testing.T) {
 	h.token = "secret-bearer-token-999"
 	h.mu.Unlock()
 
-	for i := 0; i < 250; i++ {
+	total := maxMCPAuditEntries + 50
+	for i := 0; i < total; i++ {
 		summary := fmt.Sprintf("event-%d password=super-pw-%d token=secret-bearer-token-999", i, i)
 		a.recordMCPAudit("db_query", MCPModeReadOnly, "ok", summary)
 	}
@@ -471,8 +472,9 @@ func TestMCPAuditRingBufferRedactionAndCap(t *testing.T) {
 	if len(entries) != maxMCPAuditEntries {
 		t.Fatalf("expected audit cap %d, got %d", maxMCPAuditEntries, len(entries))
 	}
-	if !strings.Contains(entries[0].Summary, "event-249") {
-		t.Fatalf("expected newest entry first (event-249), got %q", entries[0].Summary)
+	wantNewest := fmt.Sprintf("event-%d", total-1)
+	if !strings.Contains(entries[0].Summary, wantNewest) {
+		t.Fatalf("expected newest entry first (%s), got %q", wantNewest, entries[0].Summary)
 	}
 	if !strings.Contains(entries[len(entries)-1].Summary, "event-50") {
 		t.Fatalf("expected oldest retained entry event-50, got %q", entries[len(entries)-1].Summary)

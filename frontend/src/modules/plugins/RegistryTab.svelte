@@ -4,6 +4,7 @@
 
   let {
     indexUrl = $bindable(''),
+    pinnedKey = $bindable(''),
     entries = [],
     bookmarks = [],
     officialPreset,
@@ -17,6 +18,7 @@
     onUpdate,
   }: {
     indexUrl: string;
+    pinnedKey?: string;
     entries: RegistryEntryStatus[];
     bookmarks: RegistryBookmark[];
     officialPreset: RegistryBookmark | null;
@@ -142,9 +144,19 @@
   {/each}
 </div>
 
+<div class="reg-toolbar">
+  <input
+    class="reg-input mono"
+    type="text"
+    placeholder="Optional Ed25519 pinned public key (hex or base64, fail-closed verification)"
+    aria-label="Pinned Ed25519 public key"
+    bind:value={pinnedKey}
+  />
+</div>
+
 <p class="reg-note">
-  Read-only SHA-256 index (1 MiB max). HTTPS, loopback HTTP, or local file URLs only. Installed and updated plugins are
-  never auto-enabled or auto-approved.
+  Read-only SHA-256 index (1 MiB max) with fail-closed Ed25519 signature verification when signed or pinned. Installed
+  and updated plugins are never auto-enabled or auto-approved.
 </p>
 
 {#if entries.length === 0 && !loading}

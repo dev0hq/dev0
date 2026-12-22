@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiButton, UiEmptyState, UiTabs, UiToolbar, type UiTabItem } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
   import PanelPreview from './PanelPreview.svelte';
   import PluginCard from './PluginCard.svelte';
@@ -14,6 +16,7 @@
     type PluginInfo,
     type PluginPack,
     type PluginPanelSchema,
+    type PluginPanelUpdateEvent,
     type RegistryBookmark,
     type RegistryEntry,
     type RegistryEntryStatus,
@@ -29,6 +32,7 @@
   let bookmarks = $state.raw<RegistryBookmark[]>([]);
   let officialPreset = $state<RegistryBookmark | null>(null);
   let registryUrl = $state('');
+  let registryPinnedKey = $state('');
   let registryLoading = $state(false);
   let installingId = $state('');
   let loading = $state(false);
@@ -177,7 +181,10 @@
     registryLoading = true;
     errMsg = '';
     try {
-      registryEntries = await pluginsApi.checkRegistryUpdates(url);
+      const key = registryPinnedKey.trim();
+      registryEntries = key
+        ? await pluginsApi.checkSignedRegistryUpdates(url, key)
+        : await pluginsApi.checkRegistryUpdates(url);
     } catch (err) {
       errMsg = String(err);
       ctx.pushLog('plugins', 'err', errMsg);
@@ -230,7 +237,24 @@
     }
   }
 
-  onMount(() => void refresh());
+  let offPanelUpdate: (() => void) | null = null;
+
+  onMount(() => {
+    void refresh();
+    if (coreApi.isDesktop()) {
+      offPanelUpdate = Events.On('plugins:panel-update', (ev: { data?: PluginPanelUpdateEvent }) => {
+        const payload = ev?.data;
+        if (payload && panelPlugin?.manifest.id === payload.pluginId && payload.schema) {
+          panelSchema = payload.schema;
+        }
+      });
+    }
+  });
+
+  onDestroy(() => {
+    offPanelUpdate?.();
+    offPanelUpdate = null;
+  });
 </script>
 
 <div class="workbench">
@@ -341,6 +365,7 @@
     {:else if activeTab === 'registry'}
       <RegistryTab
         bind:indexUrl={registryUrl}
+        bind:pinnedKey={registryPinnedKey}
         entries={registryEntries}
         {bookmarks}
         {officialPreset}

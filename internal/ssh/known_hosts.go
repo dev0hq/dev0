@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -174,6 +175,59 @@ func (m *Manager) TrustKnownHostsLine(line string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.appendKnownHostsLineLocked(trimmed)
+}
+
+// LookupKnownHostFingerprint returns the SHA-256 fingerprint (SHA256:...) for host:port from knownHostsPath.
+// Recognizes standard and FIDO2 (sk-*) public keys. Returns ("", nil) when the host is not yet pinned.
+func LookupKnownHostFingerprint(knownHostsPath, host string, port int) (string, error) {
+	cleanHost := strings.TrimSpace(host)
+	if cleanHost == "" {
+		return "", nil
+	}
+	if port <= 0 {
+		port = 22
+	}
+	data, err := fsutil.ReadFileCapped(knownHostsPath, 2<<20)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	wantNorm := knownhosts.Normalize(net.JoinHostPort(cleanHost, strconv.Itoa(port)))
+	wantBare := strings.ToLower(cleanHost)
+	rest := data
+	for len(rest) > 0 {
+		marker, hosts, pubKey, _, next, perr := xssh.ParseKnownHosts(rest)
+		if perr != nil {
+			// Skip malformed or comment lines safely by advancing past the current line.
+			idx := strings.IndexByte(string(rest), '\n')
+			if idx < 0 {
+				break
+			}
+			rest = rest[idx+1:]
+			continue
+		}
+		rest = next
+		if marker == "revoked" || pubKey == nil {
+			continue
+		}
+		for _, entryHost := range hosts {
+			eh := strings.ToLower(strings.TrimSpace(entryHost))
+			if eh == strings.ToLower(wantNorm) || (port == 22 && eh == wantBare) {
+				return xssh.FingerprintSHA256(pubKey), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// HostFingerprint returns the pinned known_hosts SHA-256 fingerprint for host:port under the manager lock.
+func (m *Manager) HostFingerprint(host string, port int) (string, error) {
+	m.mu.RLock()
+	path := m.knownHostsPath
+	m.mu.RUnlock()
+	return LookupKnownHostFingerprint(path, host, port)
 }
 
 func (m *Manager) hostKeyCallback() xssh.HostKeyCallback {

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	maxMCPAuditEntries     = 200
+	maxMCPAuditEntries     = maxMCPAuditRingRows
 	maxMCPAuditSummaryLen  = 512
 	defaultMCPWriteTimeout = 60 * time.Second
 	mcpHubTokenBytes       = 32
@@ -46,14 +46,15 @@ type MCPPendingWrite struct {
 
 // MCPHubStatus reports the live state of the opt-in loopback MCP HTTP hub.
 type MCPHubStatus struct {
-	Running      bool   `json:"running"`
-	URL          string `json:"url"`
-	Port         int    `json:"port,omitempty"`
-	Mode         string `json:"mode"`
-	TokenPreview string `json:"tokenPreview"`
-	AuditCount   int    `json:"auditCount"`
-	PendingCount int    `json:"pendingCount"`
-	Error        string `json:"error,omitempty"`
+	Running           bool   `json:"running"`
+	URL               string `json:"url"`
+	Port              int    `json:"port,omitempty"`
+	Mode              string `json:"mode"`
+	TokenPreview      string `json:"tokenPreview"`
+	AuditCount        int    `json:"auditCount"`
+	PendingCount      int    `json:"pendingCount"`
+	ApproverConnected bool   `json:"approverConnected"`
+	Error             string `json:"error,omitempty"`
 }
 
 type pendingMCPWriteItem struct {
@@ -62,22 +63,24 @@ type pendingMCPWriteItem struct {
 }
 
 type mcpHubState struct {
-	mu           sync.Mutex
-	running      bool
-	server       *http.Server
-	listener     net.Listener
-	url          string
-	port         int
-	mode         string
-	token        string // held strictly in memory; never written to disk or logs
-	lastErr      string
-	stopCh       chan struct{}
-	writeTimeout time.Duration
-	bus          *EventBus
-	audit        []MCPAuditEntry
-	pending      map[string]*pendingMCPWriteItem
-	pendingOrder []string
-	seq          uint64
+	mu               sync.Mutex
+	running          bool
+	server           *http.Server
+	listener         net.Listener
+	url              string
+	port             int
+	mode             string
+	token            string // held strictly in memory; never written to disk or logs
+	lastErr          string
+	stopCh           chan struct{}
+	writeTimeout     time.Duration
+	bus              *EventBus
+	audit            []MCPAuditEntry
+	auditHydrated    bool
+	approverOverride *bool
+	pending          map[string]*pendingMCPWriteItem
+	pendingOrder     []string
+	seq              uint64
 }
 
 var (
@@ -198,7 +201,7 @@ func truncateMCPSummary(s string) string {
 	return s[:maxMCPAuditSummaryLen] + "…"
 }
 
-func (h *mcpHubState) recordAuditLocked(tool, mode, status, summary string) {
+func (h *mcpHubState) recordAuditLocked(tool, mode, status, summary string) MCPAuditEntry {
 	entry := MCPAuditEntry{
 		ID:      h.nextIDLocked("aud"),
 		Time:    time.Now().UTC().Format(time.RFC3339),
@@ -216,28 +219,32 @@ func (h *mcpHubState) recordAuditLocked(tool, mode, status, summary string) {
 		copy(h.audit, h.audit[overflow:])
 		h.audit = h.audit[:maxMCPAuditEntries]
 	}
+	return entry
 }
 
 func (a *App) recordMCPAudit(tool, mode, status, summary string) {
-	h := a.existingMCPHub()
+	h := a.mcpHub()
 	if h == nil {
 		return
 	}
+	a.hydrateMCPAudit(h)
 	h.mu.Lock()
-	h.recordAuditLocked(tool, mode, status, summary)
+	entry := h.recordAuditLocked(tool, mode, status, summary)
 	h.mu.Unlock()
+	a.persistMCPAudit(entry)
 }
 
-func (h *mcpHubState) statusLocked() MCPHubStatus {
+func (h *mcpHubState) statusLocked(approverConnected bool) MCPHubStatus {
 	return MCPHubStatus{
-		Running:      h.running,
-		URL:          h.url,
-		Port:         h.port,
-		Mode:         h.mode,
-		TokenPreview: maskMCPToken(h.token),
-		AuditCount:   len(h.audit),
-		PendingCount: len(h.pending),
-		Error:        h.lastErr,
+		Running:           h.running,
+		URL:               h.url,
+		Port:              h.port,
+		Mode:              h.mode,
+		TokenPreview:      maskMCPToken(h.token),
+		AuditCount:        len(h.audit),
+		PendingCount:      len(h.pending),
+		ApproverConnected: approverConnected,
+		Error:             h.lastErr,
 	}
 }
 
@@ -263,16 +270,35 @@ func (h *mcpHubState) writeTimeoutOrDefaultLocked() time.Duration {
 	return defaultMCPWriteTimeout
 }
 
+func (a *App) requestMCPWriteApprovalErr(tool string, args json.RawMessage) error {
+	if !a.HasMCPApprover() {
+		a.recordMCPAudit(tool, MCPModeInteractiveWrite, "denied", ErrMCPNoGUIApprover.Error())
+		if h := a.existingMCPHub(); h != nil {
+			h.mu.Lock()
+			st := h.statusLocked(false)
+			h.mu.Unlock()
+			a.emitMCPHubUpdated(st)
+		}
+		return ErrMCPNoGUIApprover
+	}
+	if !a.requestMCPWriteApproval(tool, args) {
+		return fmt.Errorf("mcp write confirmation denied for tool %q", tool)
+	}
+	return nil
+}
+
 func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 	h := a.mcpHub()
 	if h == nil {
 		return false
 	}
+	a.hydrateMCPAudit(h)
 	raw := bytes.TrimSpace(args)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		raw = []byte("{}")
 	}
 
+	approver := a.HasMCPApprover()
 	h.mu.Lock()
 	id := h.nextIDLocked("wr")
 	stopCh := h.stopCh
@@ -292,9 +318,10 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 	}
 	h.pending[id] = item
 	h.pendingOrder = append(h.pendingOrder, id)
-	h.recordAuditLocked(item.entry.Tool, mode, "pending", "awaiting user approval")
-	stAfterQueue := h.statusLocked()
+	pendingEntry := h.recordAuditLocked(item.entry.Tool, mode, "pending", "awaiting user approval")
+	stAfterQueue := h.statusLocked(approver)
 	h.mu.Unlock()
+	a.persistMCPAudit(pendingEntry)
 
 	Publish(a.MCPBus(), "mcp:write-pending", item.entry)
 	a.emitEvent("mcp:write-pending", item.entry)
@@ -311,14 +338,16 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 		case <-timer.C:
 			h.mu.Lock()
 			var stTimeout MCPHubStatus
+			var timeoutEntry MCPAuditEntry
 			removedAny := false
 			if _, removed := h.removePendingLocked(id); removed {
 				removedAny = true
-				h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
-				stTimeout = h.statusLocked()
+				timeoutEntry = h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
+				stTimeout = h.statusLocked(a.hasMCPApproverLocked(h))
 			}
 			h.mu.Unlock()
 			if removedAny {
+				a.persistMCPAudit(timeoutEntry)
 				a.emitMCPHubUpdated(stTimeout)
 			}
 			return false
@@ -330,22 +359,30 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 		return approved
 	case <-stopCh:
 		h.mu.Lock()
+		var stopEntry MCPAuditEntry
+		removedAny := false
 		if _, removed := h.removePendingLocked(id); removed {
-			h.recordAuditLocked(item.entry.Tool, h.mode, "denied", "hub stopped before approval")
+			removedAny = true
+			stopEntry = h.recordAuditLocked(item.entry.Tool, h.mode, "denied", "hub stopped before approval")
 		}
 		h.mu.Unlock()
+		if removedAny {
+			a.persistMCPAudit(stopEntry)
+		}
 		return false
 	case <-timer.C:
 		h.mu.Lock()
 		var stTimeout MCPHubStatus
+		var timeoutEntry MCPAuditEntry
 		removedAny := false
 		if _, removed := h.removePendingLocked(id); removed {
 			removedAny = true
-			h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
-			stTimeout = h.statusLocked()
+			timeoutEntry = h.recordAuditLocked(item.entry.Tool, h.mode, "timeout", "write approval timed out (denied)")
+			stTimeout = h.statusLocked(a.hasMCPApproverLocked(h))
 		}
 		h.mu.Unlock()
 		if removedAny {
+			a.persistMCPAudit(timeoutEntry)
 			a.emitMCPHubUpdated(stTimeout)
 		}
 		return false
@@ -377,9 +414,11 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 	}
 
 	h := a.mcpHub()
+	a.hydrateMCPAudit(h)
+	approver := a.HasMCPApprover()
 	h.mu.Lock()
 	if h.running {
-		st := h.statusLocked()
+		st := h.statusLocked(approver)
 		h.mu.Unlock()
 		return st, "", errors.New("mcp loopback server is already running")
 	}
@@ -406,6 +445,7 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 	policy := MCPPolicy{Mode: normalizedMode}
 	if normalizedMode == MCPModeInteractiveWrite {
 		policy.ConfirmWrite = a.requestMCPWriteApproval
+		policy.ConfirmWriteErr = a.requestMCPWriteApprovalErr
 	}
 
 	mux := http.NewServeMux()
@@ -423,7 +463,7 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 
 	h.mu.Lock()
 	if h.running {
-		st := h.statusLocked()
+		st := h.statusLocked(approver)
 		h.mu.Unlock()
 		_ = ln.Close()
 		return st, "", errors.New("mcp loopback server is already running")
@@ -437,9 +477,10 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 	h.token = token
 	h.lastErr = ""
 	h.stopCh = stopCh
-	h.recordAuditLocked("mcp_hub", normalizedMode, "started", "listening at "+url)
-	status := h.statusLocked()
+	startEntry := h.recordAuditLocked("mcp_hub", normalizedMode, "started", "listening at "+url)
+	status := h.statusLocked(approver)
 	h.mu.Unlock()
+	a.persistMCPAudit(startEntry)
 
 	a.emitMCPHubUpdated(status)
 	if a.logBuf != nil {
@@ -452,6 +493,7 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 			redacted := store.Redact(serveErr.Error())
 			h.mu.Lock()
 			var stErr MCPHubStatus
+			var errEntry MCPAuditEntry
 			changed := false
 			if h.server == srv {
 				changed = true
@@ -466,11 +508,12 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 					close(h.stopCh)
 					h.stopCh = nil
 				}
-				h.recordAuditLocked("mcp_hub", h.mode, "error", redacted)
-				stErr = h.statusLocked()
+				errEntry = h.recordAuditLocked("mcp_hub", h.mode, "error", redacted)
+				stErr = h.statusLocked(a.hasMCPApproverLocked(h))
 			}
 			h.mu.Unlock()
 			if changed {
+				a.persistMCPAudit(errEntry)
 				a.emitMCPHubUpdated(stErr)
 			}
 			if a.logBuf != nil {
@@ -503,23 +546,27 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.mode = ""
 	h.token = ""
 	h.stopCh = nil
+	var stopEntries []MCPAuditEntry
 	for _, id := range append([]string(nil), h.pendingOrder...) {
 		if item, removed := h.removePendingLocked(id); removed {
 			select {
 			case item.decision <- false:
 			default:
 			}
-			h.recordAuditLocked(item.entry.Tool, mode, "denied", "hub stopped before approval")
+			stopEntries = append(stopEntries, h.recordAuditLocked(item.entry.Tool, mode, "denied", "hub stopped before approval"))
 		}
 	}
 	if stopCh != nil {
 		close(stopCh)
 	}
 	if wasRunning {
-		h.recordAuditLocked("mcp_hub", mode, "stopped", "loopback MCP hub stopped")
+		stopEntries = append(stopEntries, h.recordAuditLocked("mcp_hub", mode, "stopped", "loopback MCP hub stopped"))
 	}
-	stAfterStop := h.statusLocked()
+	stAfterStop := h.statusLocked(a.hasMCPApproverLocked(h))
 	h.mu.Unlock()
+	for _, entry := range stopEntries {
+		a.persistMCPAudit(entry)
+	}
 
 	if wasRunning {
 		a.emitMCPHubUpdated(stAfterStop)
@@ -544,25 +591,28 @@ func (a *App) StopMCPLoopbackServer() error {
 
 // GetMCPHubStatus returns a snapshot of the loopback MCP hub state without exposing the token.
 func (a *App) GetMCPHubStatus() MCPHubStatus {
-	h := a.existingMCPHub()
+	h := a.mcpHub()
 	if h == nil {
 		return MCPHubStatus{Mode: MCPModeReadOnly}
 	}
+	a.hydrateMCPAudit(h)
+	approver := a.HasMCPApprover()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	st := h.statusLocked()
+	st := h.statusLocked(approver)
 	if st.Mode == "" {
 		st.Mode = MCPModeReadOnly
 	}
 	return st
 }
 
-// ListMCPAuditLog returns up to the last 200 redacted MCP audit entries, newest first.
+// ListMCPAuditLog returns up to the last 1,000 persisted redacted MCP audit entries, newest first.
 func (a *App) ListMCPAuditLog() []MCPAuditEntry {
-	h := a.existingMCPHub()
+	h := a.mcpHub()
 	if h == nil {
 		return []MCPAuditEntry{}
 	}
+	a.hydrateMCPAudit(h)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]MCPAuditEntry, len(h.audit))
@@ -611,9 +661,10 @@ func (a *App) ResolveMCPWrite(id string, approve bool) error {
 		status = "approved"
 		summary = "approved by user"
 	}
-	h.recordAuditLocked(item.entry.Tool, h.mode, status, summary)
-	stAfterResolve := h.statusLocked()
+	resolveEntry := h.recordAuditLocked(item.entry.Tool, h.mode, status, summary)
+	stAfterResolve := h.statusLocked(a.hasMCPApproverLocked(h))
 	h.mu.Unlock()
+	a.persistMCPAudit(resolveEntry)
 
 	select {
 	case item.decision <- approve:

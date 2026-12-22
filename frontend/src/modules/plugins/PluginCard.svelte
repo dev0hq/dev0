@@ -117,6 +117,11 @@
       {/if}
       <span class="pl-name truncate">{p.manifest.name}</span>
       <span class="mono muted pl-ver">v{p.manifest.version}</span>
+      {#if p.protocolVersion === 3}
+        <span class="badge ok mono">v3</span>
+      {:else if p.protocolVersion === 2}
+        <span class="badge off mono">v2 compat</span>
+      {/if}
       {#if !p.digestOk}
         <span class="badge err">Digest mismatch</span>
       {:else if hasCapDrift}
@@ -166,6 +171,12 @@
         <div class="kv-row">
           <span class="kv-label">ID</span>
           <span class="mono">{p.manifest.id}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">Protocol</span>
+          <span class="mono">
+            {p.protocolVersion === 3 ? 'v3 (bidirectional JSON-RPC 2.0)' : 'v2 compatibility shim'}
+          </span>
         </div>
         <div class="kv-row">
           <span class="kv-label">SHA-256</span>

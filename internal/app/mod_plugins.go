@@ -34,22 +34,29 @@ type PluginApproval struct {
 	AutoStart    bool     `json:"autoStart"`
 }
 
+// PluginPanelUpdateEvent is published whenever a Protocol v3 plugin streams a validated ui.panel.update notification.
+type PluginPanelUpdateEvent struct {
+	PluginID string                    `json:"pluginId"`
+	Schema   plugins.PluginPanelSchema `json:"schema"`
+}
+
 // PluginInfo combines discovered plugin metadata, approval status, digest verification, and runtime state.
 type PluginInfo struct {
-	Manifest       plugins.PluginManifest `json:"manifest"`
-	Dir            string                 `json:"dir"`
-	Approved       bool                   `json:"approved"`
-	ApprovedSHA256 string                 `json:"approvedSha256,omitempty"`
-	ApprovedCaps   []string               `json:"approvedCapabilities,omitempty"`
-	ApprovedAt     string                 `json:"approvedAt,omitempty"`
-	AutoStart      bool                   `json:"autoStart"`
-	DigestOK       bool                   `json:"digestOk"`
-	VerifyError    string                 `json:"verifyError,omitempty"`
-	Running        bool                   `json:"running"`
-	State          plugins.PluginState    `json:"state"`
-	PID            int                    `json:"pid,omitempty"`
-	LastStderr     string                 `json:"lastStderr,omitempty"`
-	LastError      string                 `json:"lastError,omitempty"`
+	Manifest        plugins.PluginManifest `json:"manifest"`
+	Dir             string                 `json:"dir"`
+	ProtocolVersion int                    `json:"protocolVersion,omitempty"`
+	Approved        bool                   `json:"approved"`
+	ApprovedSHA256  string                 `json:"approvedSha256,omitempty"`
+	ApprovedCaps    []string               `json:"approvedCapabilities,omitempty"`
+	ApprovedAt      string                 `json:"approvedAt,omitempty"`
+	AutoStart       bool                   `json:"autoStart"`
+	DigestOK        bool                   `json:"digestOk"`
+	VerifyError     string                 `json:"verifyError,omitempty"`
+	Running         bool                   `json:"running"`
+	State           plugins.PluginState    `json:"state"`
+	PID             int                    `json:"pid,omitempty"`
+	LastStderr      string                 `json:"lastStderr,omitempty"`
+	LastError       string                 `json:"lastError,omitempty"`
 }
 
 // PluginVerifyResult reports SHA-256 and approval verification for a single plugin.
@@ -121,6 +128,41 @@ func (m *PluginsModule) Init(deps Deps) error {
 				logFn("plugin:"+pluginID, level, message)
 			}
 		},
+		OnHostQuery: func(_ context.Context, pluginID string, req plugins.HostQueryRequest) (any, error) {
+			d, _, err := m.state()
+			if err != nil {
+				return nil, err
+			}
+			plugin, err := findDiscoveredPlugin(d.Paths.BaseDir, pluginID)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkPluginApproved(d.DB, plugin); err != nil {
+				return nil, err
+			}
+			snap := buildPluginContextSnapshot(d, plugin, req.Limit)
+			switch req.Scope {
+			case "sites":
+				return snap.Sites, nil
+			case "services":
+				return snap.Services, nil
+			case "logs":
+				return snap.Logs, nil
+			default:
+				return snap, nil
+			}
+		},
+		OnPanelUpdate: func(pluginID string, schema plugins.PluginPanelSchema) {
+			d, _, err := m.state()
+			if err != nil {
+				return
+			}
+			ev := PluginPanelUpdateEvent{PluginID: pluginID, Schema: schema}
+			Publish(d.Bus, "plugins:panel-update", ev)
+			if d.EventsEmit != nil {
+				d.EventsEmit("plugins:panel-update", ev)
+			}
+		},
 	})
 	m.mu.Lock()
 	m.deps = deps
@@ -189,7 +231,12 @@ func (api *PluginsAPI) ListPlugins() ([]PluginInfo, error) {
 	}
 	out := make([]PluginInfo, 0, len(discovered))
 	for _, p := range discovered {
-		info := PluginInfo{Manifest: p.Manifest, Dir: p.Dir, State: plugins.StateStopped}
+		info := PluginInfo{
+			Manifest:        p.Manifest,
+			Dir:             p.Dir,
+			ProtocolVersion: p.Manifest.EffectiveProtocolVersion(),
+			State:           plugins.StateStopped,
+		}
 		if err := plugins.VerifyPluginBinarySHA256(p.Dir, p.Manifest); err != nil {
 			info.VerifyError = err.Error()
 		} else {
@@ -203,6 +250,9 @@ func (api *PluginsAPI) ListPlugins() ([]PluginInfo, error) {
 		if sup != nil {
 			if st, ok := sup.Status(p.Manifest.ID); ok {
 				info.State, info.Running, info.PID = st.State, st.State == plugins.StateRunning, st.PID
+				if st.ProtocolVersion > 0 {
+					info.ProtocolVersion = st.ProtocolVersion
+				}
 				info.LastStderr, info.LastError = st.LastStderr, st.LastError
 			}
 		}

@@ -47,10 +47,14 @@ const (
 var ErrRegistryDigestMismatch = errors.New("registry artifact sha256 mismatch")
 
 // RegistryIndex wraps a read-only plugin/pack registry index document.
+// Optional Ed25519 signature fields (Signature, PublicKey, KeyID) are verified fail-closed when present.
 type RegistryIndex struct {
 	SchemaVersion int             `json:"schemaVersion,omitempty"`
 	Name          string          `json:"name,omitempty"`
 	UpdatedAt     string          `json:"updatedAt,omitempty"`
+	KeyID         string          `json:"keyId,omitempty"`
+	PublicKey     string          `json:"publicKey,omitempty"`
+	Signature     string          `json:"signature,omitempty"`
 	Entries       []RegistryEntry `json:"entries"`
 }
 
@@ -181,6 +185,9 @@ func ParseRegistryIndexJSON(data []byte) ([]RegistryEntry, error) {
 			return nil, fmt.Errorf("decode registry index array: %w", err)
 		}
 	case '{':
+		if err := VerifyRegistrySignature(trimmed, nil); err != nil {
+			return nil, err
+		}
 		var idx RegistryIndex
 		if err := dec.Decode(&idx); err != nil {
 			return nil, fmt.Errorf("decode registry index: %w", err)

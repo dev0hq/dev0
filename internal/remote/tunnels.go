@@ -180,3 +180,59 @@ func CanonicalTunnelsString(tunnels []TunnelSpec) string {
 	sort.Strings(entries)
 	return strings.Join(entries, ",")
 }
+
+// TunneledEndpoint describes an active local loopback endpoint forwarded to a remote devbox service
+// (such as PostgreSQL, MySQL, or Redis) so peer modules can connect without duplicating tunnel config.
+type TunneledEndpoint struct {
+	DevboxID   string `json:"devboxId"`
+	DevboxName string `json:"devboxName"`
+	Env        string `json:"env"`
+	TunnelName string `json:"tunnelName,omitempty"`
+	Kind       string `json:"kind"` // postgres | mysql | redis | http | tcp
+	LocalAddr  string `json:"localAddr"`
+	LocalPort  int    `json:"localPort"`
+	RemoteHost string `json:"remoteHost"`
+	RemotePort int    `json:"remotePort"`
+	Active     bool   `json:"active"`
+}
+
+// InferTunnelKind classifies a remote tunnel as postgres, mysql, redis, http, or tcp based on port/name.
+func InferTunnelKind(spec TunnelSpec) string {
+	low := strings.ToLower(strings.TrimSpace(spec.Name))
+	switch {
+	case strings.Contains(low, "redis") || spec.RemotePort == 6379:
+		return "redis"
+	case strings.Contains(low, "postgres") || strings.Contains(low, "pg") || spec.RemotePort == 5432:
+		return "postgres"
+	case strings.Contains(low, "mysql") || strings.Contains(low, "maria") || spec.RemotePort == 3306:
+		return "mysql"
+	case strings.Contains(low, "http") || strings.Contains(low, "web") || spec.RemotePort == 80 || spec.RemotePort == 443 || spec.RemotePort == 8080:
+		return "http"
+	default:
+		return "tcp"
+	}
+}
+
+// ClassifyTunneledEndpoint builds a TunneledEndpoint summary for a declared devbox tunnel.
+func ClassifyTunneledEndpoint(box Devbox, spec TunnelSpec, active bool) TunneledEndpoint {
+	norm, err := NormalizeTunnelSpec(spec)
+	if err != nil {
+		norm = spec
+	}
+	bind := norm.BindAddr
+	if bind == "" {
+		bind = DefaultLoopbackBind
+	}
+	return TunneledEndpoint{
+		DevboxID:   box.ID,
+		DevboxName: box.Name,
+		Env:        box.Env,
+		TunnelName: norm.Name,
+		Kind:       InferTunnelKind(norm),
+		LocalAddr:  net.JoinHostPort(bind, fmt.Sprintf("%d", norm.LocalPort)),
+		LocalPort:  norm.LocalPort,
+		RemoteHost: norm.RemoteHost,
+		RemotePort: norm.RemotePort,
+		Active:     active,
+	}
+}

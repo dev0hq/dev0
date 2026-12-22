@@ -27,6 +27,7 @@ type SSHConfigHost struct {
 	Port         int    `json:"port"`
 	IdentityFile string `json:"identityFile,omitempty"`
 	ProxyJump    string `json:"proxyJump,omitempty"`
+	ProxyCommand string `json:"proxyCommand,omitempty"`
 }
 
 func stripSSHComment(line string) string {
@@ -223,6 +224,13 @@ func parseSSHConfigTextWithIncludes(raw, home string, onInclude func(pattern str
 				jumpVal := strings.Trim(val, `"`)
 				for i := range current {
 					current[i].ProxyJump = jumpVal
+				}
+			}
+		case "proxycommand":
+			if !skip {
+				cmdVal := strings.Trim(val, `"`)
+				for i := range current {
+					current[i].ProxyCommand = cmdVal
 				}
 			}
 		}
