@@ -6,8 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-22
+
+Major platform, architecture, and design release completing the Quiet Graphite Workbench across all 13 tabs, promoting the per-user `dev0d` daemon (IPC Protocol v4) and pure-Go `"native"` reverse proxy to fresh-install defaults, introducing `schemaVersion: 4` configuration/manifests and Plugin Protocol v3, and removing legacy v1/v2 shims and duplicate RPCs. Existing `v3.x` installs migrate losslessly with automatic `0600` backups.
+
+### Breaking Changes
+
+- **`config.json` `schemaVersion: 4` & `.dev0.json` `schemaVersion: 4`:** Consolidated `network.webServer` → `proxy.engine` (`"native"` default on fresh installs; existing `v3.x` choices preserved with `config.v3.*.bak.json`), enabled `dev0d` by default (`--in-process` emergency fallback in `main.go`), and removed legacy `schema_v2.go` / `workspace_v2.go` shims (`< v3` files fail with an upgrade-via-`v3.4.x` message).
+- **Path-Free `.dev0.lock` v2 & Model/RPC Cleanups:** Made cross-OS path-free `.dev0.lock` `version: 2` the default (retaining v1 read compatibility), renamed `workspace.Inspection.MigratedFromV1` → `NeedsMigration`, retired `LogsAPI.QueryLogs` (replaced by `QueryLogsV2`), retired single-PK `DBAPI.UpdateDBRow`/`DeleteDBRow` and `DBAPI.*QueryBookmark*` (losslessly migrated to `saved_queries`), retired duplicate `RedisAPI.RedisSlowLog`, and decoupled Redis connections into a dedicated `redis_connections` SQLite table with pre-migration `dev0.v3.*.bak.db` backups.
+- **Retired Legacy v1 CSS:** Deleted all retired v1 `.page-head`, `.summary-strip`, `.metric*`, `.table-wrap`, `.panel*`, and `.empty-state` classes from `frontend/src/styles/tokens.css`.
+
 ### Added
 
+- **IPC Protocol v4, Authoritative `dev0d` Daemon, PTY Mux & 25 MiB Log Index:**
+  - Upgraded `internal/daemon/` to IPC Protocol v4 (`hello` capability handshake, multiplexed `FrameTypeStream`, graceful upgrade handoff), added detachable PTY session registry (`64 KiB/session` scrollback, `pty.create`/`attach`/`detach`/`write`/`resize`/`list`/`kill`, `dev0 --cli attach <session>`), added bounded rotating `25 MiB` session log index (`QueryLogsV2` with `since:15m` and structured `level:>=warn source:nginx` predicates), added `ServiceManifest` v2 (`readiness`, `gracefulStopSignal`, `envFromVault`, `memoryLimitMB`, `cpuLimitPct`), and split tray quit into `Quit GUI only` vs `Quit & stop stack`.
+- **Database Transactions, Redis RESP3/Telemetry, HTTP Keyring Secrets & Runner, Reviews `ForgeV2`:**
+  - Added opt-in pinned DB session transactions (`BeginDBTx`/`CommitDBTx`/`RollbackDBTx`/`GetDBTxStatus` with 5m idle auto-rollback) and unified `db:driver` + workspace/remote DB source discovery (`ListUnifiedDBSources`).
+  - Added opt-in Redis RESP3 (`Protocol: 3`), RedisJSON/RediSearch module detection (`RedisDetectModules`), 2s `redis:telemetry` EventBus feed (`RedisTelemetryBar`), and `FuzzRedisClusterCursor`.
+  - Upgraded HTTP secrets (auth tokens, sensitive headers, secret env vars) to OS keyring `SecretRef` with zero plaintext in SQLite and `[REDACTED]` cURL output, added 8-tab HTTP workbench (`HttpTabBar`), sequential Collection Runner (`RunHTTPCollection`, `dev0 --cli http run`), and `FuzzCollectionRunner`.
+  - Added `ForgeV2` capability interface (cursor pagination + file+line CI check annotations `ListPRCheckAnnotations` for GitHub & GitLab) and `reviews_inbox_cache` SQLite startup hydration.
+- **SSH FIDO2 & `ProxyCommand`, `Devbox` v4 Auto-Tunneling, Plugin Protocol v3 & SQLite MCP Audit:**
+  - Added SSH FIDO2 (`sk-ssh-ed25519` / `sk-ecdsa-sha2-nistp256`) key recognition and allowlisted SHA-256 pinned `ProxyCommand` templates (`aws ssm`, `cloudflared access ssh`, `ssh -W`) via `ssh_host_options`.
+  - Upgraded `remote.Devbox` to `SchemaVersion = 4` (pinning `SSHHostID` + `SSHHostFingerprint` in canonical SHA-256 spec so host-key rotation invalidates trust fail-closed) with `allowAutoTunnel` startup automation (skipping untrusted/prod devboxes).
+  - Upgraded Tier B plugins to bidirectional JSON-RPC 2.0 **Protocol v3** (`host.query` + streaming `ui.panel.update` with v2 negotiation shim), Ed25519 signed `RegistryIndex` verification (`CheckSignedRegistryUpdates`), and OS sandbox resource caps (`JobObject` / POSIX process group + `RLIMIT_AS`).
+  - Added SQLite-persisted redacted MCP audit log (`mcp_audit_log`, 1,000-row ring) and fail-closed headless approver guard (`ErrMCPNoGUIApprover`).
+- **Bundle, Architecture, E2E, Packaging, SBOM & `v4.0.0` Docs:**
+  - Lazy-loaded `CommandPalette`, `LogDrawer`, `McpApprovalModal`, and `ShellPopout` (shrinking eager `index.js` to `~66.6 kB` / `~22.0 kB` gzip), trimmed `frontend/src/lib/types.ts` via type-only Wails binding re-exports, and tightened `TestArchMaxSvelteFileLOC` to `<= 450 LOC` with **0 exceptions** across every `.svelte` file.
+  - Expanded Playwright E2E matrix (`dark`/`light`, `compact`/`comfortable`, `1280×720`/`768×640`/200% zoom, 4 LeftRail clusters, a11y landmarks), reached **18/18** weekly fuzz targets, added CycloneDX 1.5 SBOM + `actions/attest-build-provenance@v2`, added Homebrew cask template + `dev0d` Scoop/Winget packaging, and authored `docs/migration/v3-to-v4.md` + updated all guides.
 - **FastCGI Maturity, Multi-Worker PHP Pools, `dev0 top --watch` & Opt-In `dev0d` Supervision:**
   - Streamed `FCGI_STDIN` chunks directly from `req.Body` (`ErrFCGIBodyTooLarge` → `413`) with optional `FCGI_KEEP_CONN` idle connection pooling (`internal/proxy/fcgi_pool.go`) and automatic 30-day leaf TLS certificate renewal (`internal/vhosts/tls.go`).
   - Added multi-worker PHP pools (`1..4` workers, `StartPHPPoolWithWorkers`/`SetPHPPoolWorkers`), CLI verbs `services start-all|stop-all|pools|jobs`, inline Site Aliases editor, Loopback DNS toolbar status dot, auto-discovered project tasks, and per-site PHP/Node version selectors.

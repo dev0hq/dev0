@@ -94,7 +94,7 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `~37.2 MB` (`amd64`) binary; downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `~40.2 MB` `dev0.exe` + `12.5 MB` `dev0d.exe` (`amd64`); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
@@ -106,8 +106,8 @@ Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM �
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (`v1.9.0` baseline)** | `37.2 MB` (`amd64`) | Local `-trimpath` production binary (`v1.6.0` was `36.5 MB` / `33.6 MB arm64`) |
-| **Eager frontend `index.js` (`v2.0.0`)** | `74.6 kB` (`24.9 kB` gzip) | Down from `796.7 KB` via lazy CodeMirror 6 engine (`codeEditorEngine`), dynamic SQL/JSON grammars, and `vendor-bits-ui` chunking |
+| **`dev0.exe` binary size (`v4.0.0`)** | `40.2 MB` (`amd64`) | Local `-trimpath -ldflags "-H windowsgui -s -w"` production binary (`dev0d.exe` daemon: `12.5 MB`) |
+| **Eager frontend `index.js` (`v4.0.0`)** | `66.62 kB` (`22.03 kB` gzip) | Down from `796.7 KB` via lazy CodeMirror 6 engine (`codeEditorEngine`), lazy shell modals/drawers (`CommandPalette`, `LogDrawer`, `McpApprovalModal`), and `vendor-bits-ui` chunking |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
