@@ -64,6 +64,8 @@ Run checks matching every layer touched:
   cd ..
   ```
 - **RPC / Wails / desktop changes:** regenerate bindings (`wails3 generate bindings -ts -d frontend/bindings`) and compile `go build -tags production -ldflags "-H windowsgui" -o build/bin/dev0.exe .`.
+- **Windows `.syso` resource files (cross-platform safety):** Never commit an unconstrained root `dev0.syso` (Go links it as `000000.o` on macOS/Linux). Always scope as `dev0_windows_amd64.syso` and `dev0_windows_arm64.syso`, regenerate both after `bump-version.mjs`, and verify `go list -f '{{.SysoFiles}}' .` returns `[]` for `GOOS=linux`/`darwin` and only the matching file for `windows/amd64` and `windows/arm64`.
+- **Workflow `pwsh` blocks:** Validate any edited inline PowerShell blocks in `.github/workflows/*.yml` with `[System.Management.Automation.Language.Parser]::ParseInput(...)` before committing.
 - **Docs / GitHub Pages (`docs/**`):**
   ```powershell
   cd docs
@@ -82,6 +84,7 @@ Run checks matching every layer touched:
    git commit -S -m "feat(sites): describe change concisely"
    ```
    Verify signature if needed with `git log -1 --show-signature --oneline`.
+   If GPG pinentry cache expires during long multi-wave runs, never push unsigned commits to `main`; unlock GPG (`echo ok | gpg --clearsign`), re-sign with `git rebase --exec "git commit --amend --no-edit -S" <last-signed-sha>`, and verify `100%` `G` via `git log --format="%h %G? %s" origin/main..HEAD` before pushing.
 3. Push safely in PowerShell 5.1 (never combine `$ErrorActionPreference = 'Stop'` with `2>&1` on `git push` or `git tag -v`; check `$LASTEXITCODE`):
    ```powershell
    git push -u origin <type>/<slug>
@@ -101,14 +104,16 @@ Run checks matching every layer touched:
    git merge --ff-only origin/main
    ```
 3. Cut releases **only** at release boundaries defined in `RELEASING.md` (`## Release Cadence`):
+   - **Multi-wave delivery:** When building toward a single target release, stack verified waves under `CHANGELOG.md` `[Unreleased]` without cutting intermediate `v*` tags.
    - **Docs/website:** deployed automatically by `.github/workflows/pages.yml` on merge to `main` — no tag required.
    - **Software releases:** follow the full checklist in `RELEASING.md` (bump all 5 version files + `CHANGELOG.md` + review/update `README.md` via PR, run `govulncheck` + `npm audit --audit-level=high`, merge, create signed annotated tag `vX.Y.Z`, push tag).
-   - **Post-tag verification:** confirm the GitHub Release has `dev0-vX.Y.Z-windows-amd64.exe`, `dev0-vX.Y.Z-windows-amd64-installer.exe`, and `SHA256SUMS.txt`, and confirm `dev0hq/scoop-bucket` `bucket/dev0.json` matches the portable `.exe` SHA-256 (for non-prerelease tags).
+   - **Post-tag verification:** confirm all 6 OS/arch jobs (`windows`/`macos`/`linux` × `amd64`/`arm64`) pass, the GitHub Release includes `dev0` + `dev0d` archives/installers, 6-platform Ed25519ph `manifest.json`, `sbom.cdx.json`, and `SHA256SUMS.txt`, and `dev0hq/scoop-bucket` `bucket/dev0.json` matches both `dev0.exe` and `dev0d.exe` SHA-256 hashes (for non-prerelease tags).
    - **Note on `release.yml`:** Windows Chocolatey steps must keep adding NSIS to `$env:GITHUB_PATH`; never remove that step.
 
 ## Hard Guardrails
 
 - Never force-push `main`, and never delete or rewrite a published `v*` tag (cut a new patch tag instead).
+- Never commit an unconstrained root `*.syso` file without `_<goos>_<goarch>` suffix.
 - Never echo, store, or pass pasted tokens/secrets into commands or files.
 - Never commit `frontend/dist/`, `build/bin/`, or `docs/.vitepress/dist/`.
 - Ask for confirmation before destructive actions (deleting remote tags/branches, resetting history, uninstall/data removal).

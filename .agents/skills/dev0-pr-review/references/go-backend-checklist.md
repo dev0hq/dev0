@@ -95,7 +95,10 @@ Apply to `*.go`, `go.mod`, `go.sum`, `main.go`, `build/windows/**`, and `.github
   skipping Scoop updates, and `SHA256SUMS.txt` lowercase hex format.
 - **`.github/workflows/*.yml`:** Check minimal `permissions:`, `persist-credentials: false`,
   checksum verification for downloaded tools, and no secret interpolation directly in `run:` scripts
-  (pass via `env:`).
+  (pass via `env:`). For inline `pwsh` blocks, flag backtick-continued `.Method(...)` calls and
+  verify syntax with `[System.Management.Automation.Language.Parser]::ParseInput(...)`.
+- **Windows `.syso` files:** Flag any root `*.syso` file missing `_windows_<arch>` build-constraint
+  suffixes (causes cross-OS link failures on Linux `arm64` and macOS).
 - **Release vs. feature PRs:** Do not bump version strings outside release PRs; release PRs must
   update all 5 version locations (`internal/app/app.go`, `frontend/src/lib/version.ts`,
   `build/windows/info.json`, `build/windows/wails.exe.manifest`, `build/windows/installer/dev0.nsi`)
