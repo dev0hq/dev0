@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-22
+
+### Fixed
+
+- **Cross-OS Release Linking (`.syso` Arch Scoping):** Replaced the unconstrained root `dev0.syso` Windows COFF object with build-constrained `dev0_windows_amd64.syso` and `dev0_windows_arm64.syso` generated via `wails3 generate syso`, preventing Go from linking the Windows x86-64 COFF resource (`000000.o`) during native Linux `arm64` and macOS builds (`build/windows/Taskfile.yml`, `.github/workflows/release.yml`).
+
 ## [4.0.0] - 2026-12-22
 
 Major platform, architecture, and design release completing the Quiet Graphite Workbench across all 13 tabs, promoting the per-user `dev0d` daemon (IPC Protocol v4) and pure-Go `"native"` reverse proxy to fresh-install defaults, introducing `schemaVersion: 4` configuration/manifests and Plugin Protocol v3, and removing legacy v1/v2 shims and duplicate RPCs. Existing `v3.x` installs migrate losslessly with automatic `0600` backups.

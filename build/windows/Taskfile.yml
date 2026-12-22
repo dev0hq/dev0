@@ -8,10 +8,11 @@ vars:
 
 tasks:
   generate:syso:
-    summary: Generate Windows resource object (.syso) embedding d0 icon and manifest
+    summary: Generate arch-scoped Windows resource objects (.syso) embedding d0 icon and manifest
     dir: ../..
     cmds:
-      - wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out dev0.syso
+      - wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out dev0_windows_amd64.syso
+      - wails3 generate syso -arch arm64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out dev0_windows_arm64.syso
 
   build:
     summary: Build production Windows GUI binary (no console window)

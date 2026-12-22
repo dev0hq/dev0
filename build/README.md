@@ -8,7 +8,7 @@ Contains Wails v3 build assets, Taskfiles, Windows metadata, and installer scrip
 - `Taskfile.yml` — Shared Wails v3 tasks (`generate:bindings`, `install:frontend:deps`, `build:frontend`, `build:server`, `package`).
 - `windows/` — Primary target packaging assets:
   - `Taskfile.yml` — Windows tasks (`generate:syso`, `build`, `build:mcp`, `package`).
-  - `icon.ico` — Application icon embedded in `dev0.exe` and `dev0.syso`.
+  - `icon.ico` — Application icon embedded in `dev0.exe` and `dev0_windows_<arch>.syso`.
   - `info.json` — Windows PE version/product metadata used by `wails3 generate syso`.
   - `wails.exe.manifest` — Windows application manifest (DPI awareness, Common Controls v6).
   - `installer/dev0.nsi` — **Canonical** per-user NSIS installer compiled by CI (`.github/workflows/release.yml`) and `task windows:package`.

@@ -142,6 +142,8 @@ jobs:
             Write-Output '::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) updater binary.'
           }
           New-Item -ItemType Directory -Force -Path build\bin | Out-Null
+          wails3 generate syso -arch $arch -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out "dev0_windows_$arch.syso"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exeOut = "build\bin\dev0-$arch.exe"
           $daemonOut = "build\bin\dev0d-$arch.exe"
           $installerOut = "build\bin\dev0-$arch-installer.exe"

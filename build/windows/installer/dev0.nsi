@@ -3,10 +3,10 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "4.0.0"
+  !define APP_VERSION "4.0.1"
 !endif
 !ifndef APP_FILE_VERSION
-  !define APP_FILE_VERSION "4.0.0.0"
+  !define APP_FILE_VERSION "4.0.1.0"
 !endif
 !ifndef APP_ARCH
   !define APP_ARCH "amd64"
