@@ -123,6 +123,7 @@ type Response struct {
 	DurationMs int64             `json:"durationMs"`
 	Headers    map[string]string `json:"headers"`
 	Body       string            `json:"body"`
+	Timings    *TimingBreakdown  `json:"timings,omitempty"`
 }
 
 // ToCurl formats req as a portable cURL command string.
@@ -280,12 +281,15 @@ func SendWithContext(parentCtx context.Context, req Request) (Response, error) {
 		client = localInsecureHTTPClient
 	}
 	start := time.Now()
+	trace := newTraceRecorder(start)
+	httpReq = httpReq.WithContext(trace.withContext(ctx))
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return Response{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	doneAt := time.Now()
 	body := string(raw)
 	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "json") && len(raw) <= maxPrettyJSONBytes && jsonDepthWithin(raw, maxPrettyJSONDepth) {
 		var pretty bytes.Buffer
@@ -300,9 +304,10 @@ func SendWithContext(parentCtx context.Context, req Request) (Response, error) {
 	return Response{
 		Status:     resp.StatusCode,
 		StatusText: resp.Status,
-		DurationMs: time.Since(start).Milliseconds(),
+		DurationMs: doneAt.Sub(start).Milliseconds(),
 		Headers:    hdrs,
 		Body:       body,
+		Timings:    trace.finalize(doneAt),
 	}, nil
 }
 

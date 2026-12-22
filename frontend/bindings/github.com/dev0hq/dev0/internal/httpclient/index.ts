@@ -10,6 +10,7 @@ export {
     GraphQLTypeSummary,
     Request,
     Response,
+    TimingBreakdown,
     TrafficProxyStatus,
     WebhookEvent,
     WebhookForwardRule,

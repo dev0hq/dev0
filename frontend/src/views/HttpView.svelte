@@ -23,8 +23,10 @@
   import { copyText } from '../lib/ui';
   import { isDesktop } from '../lib/invoke';
   import type { Site, WebhookEvent } from '../lib/types';
+  import { buildHttpClientMenuItems } from './http/httpMenus';
   import {
     buildCurlCommand,
+    kvRowsToRecord,
     sanitizeURLsInText,
     type HttpClientProtocol,
     type HttpTopMode,
@@ -43,6 +45,7 @@
   let activeMode = $state<HttpTopMode>('client');
   let clientProtocol = $state<HttpClientProtocol>('rest');
   let sidebarOpen = $state(true);
+  let saveBarOpen = $state(false);
   let importOpen = $state(false);
   let pasteCurlOpen = $state(false);
   let envDialogOpen = $state(false);
@@ -66,8 +69,31 @@
     { id: 'traffic', label: 'Traffic' },
   ]);
 
-  const siteOriginItems = $derived<UiSelectItem[]>(
-    sites.map((s) => ({ value: `${s.tlsEnabled ? 'https' : 'http'}://${s.domain}`, label: s.domain })),
+  const envItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'No env' },
+    ...client.environments.map((e) => ({ value: e.id, label: e.name })),
+  ]);
+
+  const clientMenuItems = $derived<UiMenuItem[]>(
+    buildHttpClientMenuItems({
+      protocol: clientProtocol,
+      saveBarOpen,
+      sessionVarCount: client.sessionVars.length,
+      sites,
+      onToggleSaveBar: () => (saveBarOpen = !saveBarOpen),
+      onCopyCurl: copyAsCurl,
+      onOpenPasteCurl: () => (pasteCurlOpen = true),
+      onOpenImport: () => (importOpen = true),
+      onOpenEnvs: () => {
+        envDialogTab = 'envs';
+        envDialogOpen = true;
+      },
+      onOpenVars: () => {
+        envDialogTab = 'session';
+        envDialogOpen = true;
+      },
+      onApplySiteOrigin: (origin) => client.applySiteOrigin(origin),
+    }),
   );
 
   const whMenuItems = $derived.by<UiMenuItem[]>(() => {
@@ -129,8 +155,15 @@
   }
 
   function copyAsCurl() {
+    const mp = client.bodyMode === 'multipart' ? kvRowsToRecord(client.multipartRows) : undefined;
     void safeCopy(
-      buildCurlCommand(client.method, client.url, client.headersText, client.reqBody),
+      buildCurlCommand(
+        client.method,
+        client.url,
+        client.headersText,
+        client.bodyMode === 'raw' ? client.reqBody : '',
+        mp,
+      ),
       'Copied request as cURL',
     );
   }
@@ -211,7 +244,13 @@
   }
 
   onMount(() => {
-    void Promise.all([refreshWH(), client.refreshCollections(), client.refreshHistory(), client.refreshEnvsAndVars()]);
+    void Promise.all([
+      refreshWH(),
+      client.refreshCollections(),
+      client.refreshHistory(),
+      client.refreshEnvsAndVars(),
+      client.refreshRules(),
+    ]);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     if (isDesktop('HTTPAPI')) {
       offWebhookEvent = Events.On('http:webhook-event', (event) => {
@@ -241,22 +280,22 @@
     {/snippet}
     {#snippet actions()}
       {#if activeMode === 'client'}
-        {#if sites.length > 0 && clientProtocol === 'rest'}
-          <UiSelect
-            compact
-            ariaLabel="Fill site URL"
-            placeholder="Site origin…"
-            items={siteOriginItems}
-            value=""
-            onValueChange={(origin) => client.applySiteOrigin(origin)}
-            className="site-origin-select"
-          />
-        {/if}
-        {#if clientProtocol === 'rest'}
-          <UiButton size="sm" variant="ghost" icon="copy" onclick={copyAsCurl}>Copy cURL</UiButton>
-          <UiButton size="sm" variant="ghost" icon="upload" onclick={() => (pasteCurlOpen = true)}>Paste cURL</UiButton>
-        {/if}
-        <UiButton size="sm" variant="ghost" icon="upload" onclick={() => (importOpen = true)}>Import</UiButton>
+        <UiSelect
+          compact
+          ariaLabel="Active environment"
+          items={envItems}
+          value={client.activeEnvId}
+          onValueChange={(id) => void client.setActiveEnv(id)}
+          className="env-select"
+        />
+        <UiDropdownMenu
+          triggerClass="btn-icon sm"
+          triggerIcon="more-horizontal"
+          triggerIconSize={14}
+          align="end"
+          ariaLabel="HTTP client actions"
+          items={clientMenuItems}
+        />
       {:else if activeMode === 'webhooks'}
         <input
           class="ui-input mono port-in"
@@ -303,17 +342,21 @@
         {client}
         protocol={clientProtocol}
         {sidebarOpen}
+        {saveBarOpen}
         onProtocolChange={(p) => (clientProtocol = p)}
         onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
-        onOpenEnvDialog={(t) => {
-          envDialogTab = t;
-          envDialogOpen = true;
-        }}
+        onCloseSaveBar={() => (saveBarOpen = false)}
         onSafeCopy={(text, msg) => void safeCopy(text, msg)}
         {onLog}
       />
     {:else if activeMode === 'traffic'}
-      <HttpTrafficPanel {sites} onReplay={replayTraffic} {onLog} />
+      <HttpTrafficPanel
+        {sites}
+        onReplay={replayTraffic}
+        onSafeCopy={(text, msg) => void safeCopy(text, msg)}
+        onAssertionSaved={() => void client.refreshRules()}
+        {onLog}
+      />
     {:else}
       <HttpWebhooksPane
         {sites}
@@ -368,7 +411,8 @@
 />
 
 <style>
-  :global(.site-origin-select) {
+  :global(.env-select) {
+    min-width: 110px;
     max-width: 170px;
   }
   .port-in {

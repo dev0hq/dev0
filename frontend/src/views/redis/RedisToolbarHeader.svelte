@@ -2,6 +2,7 @@
   import {
     UiButton,
     UiDropdownMenu,
+    UiMetaRow,
     UiSafeModeBadge,
     UiSelect,
     UiStatusDot,
@@ -66,15 +67,17 @@
   {#snippet meta()}
     {#if activeConn}
       <UiStatusDot tone={activeEnvTone} label={activeConn.label} title={activeConn.env} />
-      <span class="mono muted truncate meta-host">
-        {#if activeMode === 'sentinel'}
-          sentinel:{activeConn.masterName || '?'}
-        {:else if activeMode === 'cluster'}
-          cluster ({activeConn.clusterAddrs?.length || 1} seeds)
-        {:else}
-          {activeConn.host}:{activeConn.port}
-        {/if}
-      </span>
+      <UiMetaRow
+        mono
+        items={[
+          activeMode === 'sentinel'
+            ? `sentinel:${activeConn.masterName || '?'}`
+            : activeMode === 'cluster'
+              ? `cluster (${activeConn.clusterAddrs?.length || 1} seeds)`
+              : `${activeConn.host}:${activeConn.port}`,
+          activeConn.sshHostId ? 'SSH' : null,
+        ]}
+      />
       {#if activeMode !== 'cluster' && onSelectDb}
         <UiSelect
           compact
@@ -84,9 +87,6 @@
           onValueChange={(v) => onSelectDb(Number(v) || 0)}
           className="redis-db-select"
         />
-      {/if}
-      {#if activeConn.sshHostId}
-        <span class="mono muted meta-tag">SSH</span>
       {/if}
     {:else}
       <span class="muted">No connection</span>
@@ -142,13 +142,6 @@
 {/if}
 
 <style>
-  .meta-host {
-    font-size: 0.8571rem;
-  }
-  .meta-tag {
-    font-size: 0.7857rem;
-    flex: none;
-  }
   :global(.redis-db-select) {
     min-width: 78px;
     max-width: 120px;

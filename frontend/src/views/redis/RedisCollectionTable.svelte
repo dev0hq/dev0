@@ -121,7 +121,7 @@
   {/if}
 {/snippet}
 
-<div class="col-table-wrap">
+<div class="col-grid-scroll">
   {#if loading && isEmpty}
     <div class="col-skel-wrap">
       <div class="skel col-skel"></div>
@@ -293,7 +293,7 @@
 </div>
 
 <style>
-  .col-table-wrap {
+  .col-grid-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -324,7 +324,7 @@
     font-size: 0.7857rem;
     font-weight: 600;
     color: var(--muted);
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
   .col-table td {

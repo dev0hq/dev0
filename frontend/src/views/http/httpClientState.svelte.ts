@@ -1,19 +1,34 @@
-import { httpApi, type CapturedExchange, type SessionVarView } from '../../modules/http/api';
+import {
+  httpApi,
+  type CapturedExchange,
+  type HTTPResponseWithTimings,
+  type SessionVarView,
+} from '../../modules/http/api';
 import type {
+  AssertionRule,
+  ExtractorRule,
   HTTPCollection,
   HTTPEnvironment,
   HTTPHistoryItem,
   HTTPRequestSpec,
-  HTTPResponseSpec,
+  HTTPRuleEvalResult,
   HTTPSavedRequest,
 } from '../../lib/types';
 import {
   ALLOWED_METHODS,
+  applyQueryParamsToUrl,
   headersToText,
+  kvRowsToHeadersText,
+  kvRowsToRecord,
   parseHeaders,
+  parseHeadersToKvRows,
+  parseQueryParamsFromUrl,
+  recordToKvRows,
   sanitizeLogURL,
   sanitizeURLsInText,
   type HttpAuthType,
+  type HttpBodyMode,
+  type KvRow,
   type ParsedCurl,
 } from './httpHelpers';
 
@@ -27,6 +42,9 @@ export interface HttpPrefillPayload {
   body?: string;
 }
 
+export type HttpReqTab = 'params' | 'headers' | 'body' | 'auth' | 'rules';
+export type HttpRespTab = 'body' | 'headers' | 'tests';
+
 export class HttpClientState {
   collections = $state.raw<HTTPCollection[]>([]);
   savedRequests = $state.raw<HTTPSavedRequest[]>([]);
@@ -39,13 +57,23 @@ export class HttpClientState {
   selectedRequestName = $state('');
   selectedCollectionId = $state('');
 
-  reqTab = $state<'body' | 'headers' | 'auth'>('headers');
+  reqTab = $state<HttpReqTab>('headers');
   method = $state('GET');
   url = $state('http://127.0.0.1:8025/api/v1/messages');
+  paramRows = $state.raw<KvRow[]>([]);
+  headerRows = $state.raw<KvRow[]>(parseHeadersToKvRows('Accept: application/json'));
   headersText = $state('Accept: application/json');
+  headersRawMode = $state(false);
+  bodyMode = $state<HttpBodyMode>('raw');
   reqBody = $state('');
-  resp = $state.raw<HTTPResponseSpec | null>(null);
-  respTab = $state<'body' | 'headers'>('body');
+  multipartRows = $state.raw<KvRow[]>([]);
+
+  extractors = $state.raw<ExtractorRule[]>([]);
+  assertions = $state.raw<AssertionRule[]>([]);
+  evalResult = $state.raw<HTTPRuleEvalResult | null>(null);
+
+  resp = $state.raw<HTTPResponseWithTimings | null>(null);
+  respTab = $state<HttpRespTab>('body');
   respShowFull = $state(false);
   respFormatted = $state('');
   sending = $state(false);
@@ -64,6 +92,30 @@ export class HttpClientState {
     this.onLog = onLog;
   }
 
+  setUrl(nextUrl: string) {
+    this.url = nextUrl;
+    this.paramRows = parseQueryParamsFromUrl(nextUrl);
+  }
+
+  setParamRows(next: KvRow[]) {
+    this.paramRows = next;
+    this.url = applyQueryParamsToUrl(this.url, next);
+  }
+
+  setHeaderRows(next: KvRow[]) {
+    this.headerRows = next;
+    this.headersText = kvRowsToHeadersText(next);
+  }
+
+  setHeadersText(raw: string) {
+    this.headersText = raw;
+    this.headerRows = parseHeadersToKvRows(raw);
+  }
+
+  setMultipartRows(next: KvRow[]) {
+    this.multipartRows = next;
+  }
+
   setMethod(next: string) {
     this.method = next;
     if ((next === 'GET' || next === 'HEAD') && this.reqTab === 'body') {
@@ -72,11 +124,15 @@ export class HttpClientState {
   }
 
   buildRequestSpec(): HTTPRequestSpec {
+    const noBody = this.method === 'GET' || this.method === 'HEAD';
+    const mp = !noBody && this.bodyMode === 'multipart' ? kvRowsToRecord(this.multipartRows) : undefined;
+    const hasMp = Boolean(mp && Object.keys(mp).length > 0);
     return {
       method: this.method,
       url: this.url,
-      headers: parseHeaders(this.headersText),
-      body: this.method === 'GET' || this.method === 'HEAD' ? '' : this.reqBody,
+      headers: this.headersRawMode ? parseHeaders(this.headersText) : kvRowsToRecord(this.headerRows),
+      body: noBody || this.bodyMode !== 'raw' ? '' : this.reqBody,
+      multipart: hasMp ? mp : undefined,
       timeoutSec: Number(this.timeoutSec) || 30,
       authType: this.authType === 'none' ? '' : this.authType,
       authUser: this.authType === 'basic' ? this.authUser : undefined,
@@ -88,16 +144,25 @@ export class HttpClientState {
   loadRequestSpec(req: HTTPRequestSpec) {
     const nextMethod = (req.method || 'GET').toUpperCase();
     this.method = ALLOWED_METHODS.has(nextMethod) ? nextMethod : 'GET';
-    this.url = req.url ?? '';
-    this.headersText = headersToText(req.headers);
+    this.setUrl(req.url ?? '');
+    this.setHeadersText(headersToText(req.headers));
     this.reqBody = req.body ?? '';
+    this.multipartRows = recordToKvRows(req.multipart);
+    if (this.multipartRows.length > 0) {
+      this.bodyMode = 'multipart';
+    } else if (this.reqBody) {
+      this.bodyMode = 'raw';
+    } else {
+      this.bodyMode = 'none';
+    }
     this.timeoutSec = req.timeoutSec || 30;
     const at = (req.authType || 'none') as HttpAuthType;
     this.authType = at === 'bearer' || at === 'basic' || at === 'api-key' ? at : 'none';
     this.authUser = req.authUser ?? '';
     this.authToken = req.authToken ?? '';
     this.authHeader = req.authHeader || 'X-Api-Key';
-    this.reqTab = this.reqBody && this.method !== 'GET' && this.method !== 'HEAD' ? 'body' : 'headers';
+    const hasPayload = this.reqBody !== '' || this.multipartRows.length > 0;
+    this.reqTab = hasPayload && this.method !== 'GET' && this.method !== 'HEAD' ? 'body' : 'headers';
     this.errMsg = '';
   }
 
@@ -106,26 +171,29 @@ export class HttpClientState {
     this.selectedRequestName = saved.name;
     this.selectedCollectionId = saved.collectionId;
     this.loadRequestSpec(saved.request);
+    void this.refreshRules();
   }
 
   selectHistoryItem(req: HTTPRequestSpec) {
     this.selectedRequestId = '';
     this.selectedRequestName = '';
     this.loadRequestSpec(req);
+    void this.refreshRules();
   }
 
   applyPrefill(prefill: HttpPrefillPayload) {
     if (prefill.method && ALLOWED_METHODS.has(prefill.method.toUpperCase())) {
       this.method = prefill.method.toUpperCase();
     }
-    if (prefill.url) this.url = prefill.url;
+    if (prefill.url) this.setUrl(prefill.url);
     if (typeof prefill.headers === 'string') {
-      this.headersText = prefill.headers;
+      this.setHeadersText(prefill.headers);
     } else if (prefill.headers && typeof prefill.headers === 'object') {
-      this.headersText = headersToText(prefill.headers);
+      this.setHeadersText(headersToText(prefill.headers));
     }
     if (typeof prefill.body === 'string') {
       this.reqBody = prefill.body;
+      this.bodyMode = prefill.body ? 'raw' : 'none';
       if (prefill.body && this.method !== 'GET' && this.method !== 'HEAD') this.reqTab = 'body';
     }
     if ((this.method === 'GET' || this.method === 'HEAD') && this.reqTab === 'body') {
@@ -136,9 +204,10 @@ export class HttpClientState {
 
   applyPasteCurl(parsed: ParsedCurl) {
     this.method = parsed.method;
-    this.url = parsed.url;
-    if (parsed.headers.length > 0) this.headersText = parsed.headers.join('\n');
+    this.setUrl(parsed.url);
+    if (parsed.headers.length > 0) this.setHeadersText(parsed.headers.join('\n'));
     this.reqBody = parsed.body;
+    this.bodyMode = parsed.body ? 'raw' : 'none';
     this.errMsg = '';
     this.onLog('http', 'ok', 'Imported cURL command');
   }
@@ -151,17 +220,18 @@ export class HttpClientState {
       picked.pathname = current.pathname;
       picked.search = current.search;
       picked.hash = current.hash;
-      this.url = picked.toString();
+      this.setUrl(picked.toString());
     } catch {
-      this.url = `${origin}/api/health`;
+      this.setUrl(`${origin}/api/health`);
     }
   }
 
   replayTraffic(ex: CapturedExchange) {
     if (ALLOWED_METHODS.has(ex.method.toUpperCase())) this.method = ex.method.toUpperCase();
-    this.url = ex.url;
-    this.headersText = headersToText(ex.reqHeaders);
+    this.setUrl(ex.url);
+    this.setHeadersText(headersToText(ex.reqHeaders));
     this.reqBody = ex.reqBody ?? '';
+    this.bodyMode = this.reqBody ? 'raw' : 'none';
     this.reqTab = this.reqBody && this.method !== 'GET' && this.method !== 'HEAD' ? 'body' : 'headers';
     this.errMsg = '';
     this.onLog('traffic', 'ok', `Loaded ${ex.method} ${sanitizeLogURL(ex.url)} into HTTP client`);
@@ -176,6 +246,19 @@ export class HttpClientState {
         this.selectedRequestId = '';
         this.selectedRequestName = '';
       }
+    } catch (err) {
+      this.onLog('http', 'err', String(err));
+    }
+  }
+
+  async refreshRules() {
+    try {
+      const [exts, asrts] = await Promise.all([
+        httpApi.listHTTPExtractors(this.selectedRequestId),
+        httpApi.listHTTPAssertions(this.selectedRequestId),
+      ]);
+      this.extractors = exts;
+      this.assertions = asrts;
     } catch (err) {
       this.onLog('http', 'err', String(err));
     }
@@ -214,6 +297,19 @@ export class HttpClientState {
     }
   }
 
+  async evaluateCurrentResponse() {
+    if (!this.resp) return;
+    try {
+      const res = await httpApi.evaluateHTTPRules(this.resp, this.selectedRequestId);
+      this.evalResult = res;
+      if (Object.keys(res.extracted ?? {}).length > 0) {
+        void this.refreshEnvsAndVars();
+      }
+    } catch (err) {
+      this.onLog('http', 'warn', `Rule evaluation failed: ${String(err)}`);
+    }
+  }
+
   async sendReq() {
     if (this.sending) return;
     this.sending = true;
@@ -223,6 +319,7 @@ export class HttpClientState {
     this.jsonHintErr = '';
     this.respShowFull = false;
     this.respFormatted = '';
+    this.evalResult = null;
     try {
       this.resp = await httpApi.sendHTTPRequestTracked(reqId, this.buildRequestSpec());
       this.respTab = 'body';
@@ -231,6 +328,7 @@ export class HttpClientState {
         this.resp.status >= 200 && this.resp.status < 400 ? 'ok' : 'warn',
         `${this.method} ${sanitizeLogURL(this.url)} → ${this.resp.status} (${this.resp.durationMs} ms)`,
       );
+      await this.evaluateCurrentResponse();
       void this.refreshHistory();
       void this.refreshEnvsAndVars();
     } catch (err) {

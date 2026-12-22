@@ -194,7 +194,7 @@
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
     min-width: 0;

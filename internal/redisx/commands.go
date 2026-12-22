@@ -91,6 +91,7 @@ var readOnlyAllowedCommands = map[string]bool{
 	"XRANGE":           true,
 	"XREVRANGE":        true,
 	"XINFO":            true,
+	"XPENDING":         true,
 	"XREAD":            true,
 	"BITCOUNT":         true,
 	"BITPOS":           true,

@@ -189,7 +189,7 @@
     gap: 8px;
     min-height: 36px;
     padding: 4px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
     min-width: 0;

@@ -113,3 +113,17 @@ export async function fetchSlowLogFormatted(connId: string): Promise<string> {
     ? entries.map((e) => `#${e.id} [${e.time}] (${e.durationUs}us) ${e.args.join(' ')}`).join('\n')
     : '(slowlog empty)';
 }
+
+export async function fetchConsoleHistoryCommands(connId: string, limit: number): Promise<string[]> {
+  const list = await redisApi.redisConsoleHistory(connId, limit);
+  return list.map((e) => e.command);
+}
+
+export function formatRedisTestSummary(
+  label: string,
+  res: { mode: string; version: string; dbSize: number; latencyMs: number; shards?: number },
+): string {
+  const shardInfo = res.shards ? `, ${res.shards} shards` : '';
+  const verInfo = res.version ? ` v${res.version}` : '';
+  return `Connection "${label}" OK (${res.mode}${verInfo}${shardInfo}, ${res.dbSize} keys, ${res.latencyMs} ms)`;
+}

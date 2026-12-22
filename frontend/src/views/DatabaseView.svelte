@@ -2,18 +2,13 @@
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import DbBottomPane from './database/DbBottomPane.svelte';
-  import DbConfirmModals from './database/DbConfirmModals.svelte';
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
   import { DbController } from './database/dbController.svelte';
-  import DbImportDialog from './database/DbImportDialog.svelte';
-  import DbInsertRowDialog from './database/DbInsertRowDialog.svelte';
-  import DbQueryHistoryDialog from './database/DbQueryHistoryDialog.svelte';
+  import DbDialogsHost from './database/DbDialogsHost.svelte';
   import DbSqlEditorPane from './database/DbSqlEditorPane.svelte';
-  import DbStreamExportDialog from './database/DbStreamExportDialog.svelte';
   import DbTablesSidebar from './database/DbTablesSidebar.svelte';
+  import { buildDbToolbarMenuItems } from './database/dbToolbarMenu';
   import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
-  import TableDdlDesignerModal from './database/TableDdlDesignerModal.svelte';
-  import TableDdlModal from './database/TableDdlModal.svelte';
   import PluginDbQueryDrawer from '../modules/plugins/PluginDbQueryDrawer.svelte';
   import { PluginDbRunner } from '../modules/plugins/pluginDbRunner';
   import type { PluginInfo } from '../modules/plugins/api';
@@ -63,56 +58,32 @@
     focusEditor: () => sqlEditorPaneRef?.focus(),
   });
 
-  const dbToolbarMenuItems = $derived.by<UiMenuItem[]>(() => [
-    {
-      id: 'new-conn',
-      label: 'New connection',
-      icon: 'plus',
-      onSelect: () => {
+  function openDdlView() {
+    if (!ctrl.conn.active) return;
+    if (ctrl.conn.activeTable) ddlModalOpen = true;
+    else ddlDesignerOpen = true;
+  }
+
+  const dbToolbarMenuItems = $derived<UiMenuItem[]>(
+    buildDbToolbarMenuItems({
+      active: ctrl.conn.active,
+      activeTable: ctrl.conn.activeTable,
+      importingSQL: ctrl.ops.importingSQL,
+      dumping: ctrl.ops.dumping,
+      pluginCount: dbDriverPlugins.length,
+      pluginDbOpen,
+      onNewConn: () => {
         if (ctrl.conn.editingId) ctrl.conn.cancelEditConn();
         ctrl.conn.formOpen = true;
       },
-    },
-    {
-      id: 'table-ddl',
-      label: ctrl.conn.activeTable ? 'Inspect table DDL…' : 'New table / DDL…',
-      icon: 'code',
-      disabled: !ctrl.conn.active,
-      onSelect: () => {
-        if (ctrl.conn.activeTable) ddlModalOpen = true;
-        else ddlDesignerOpen = true;
-      },
-    },
-    {
-      id: 'new-table',
-      label: 'Visual DDL Designer…',
-      icon: 'layers',
-      disabled: !ctrl.conn.active,
-      onSelect: () => (ddlDesignerOpen = true),
-    },
-    { kind: 'separator', id: 'sep-io' },
-    {
-      id: 'import-sql',
-      label: ctrl.ops.importingSQL ? 'Importing…' : 'Import .sql',
-      icon: 'upload',
-      disabled: !ctrl.conn.active || ctrl.conn.active.readOnly || ctrl.ops.importingSQL,
-      onSelect: () => void ctrl.ops.importSQLPicker(),
-    },
-    {
-      id: 'snapshot',
-      label: ctrl.ops.dumping ? 'Saving…' : ctrl.conn.active?.engine === 'sqlite' ? 'Snapshot' : 'Dump .sql',
-      icon: 'download',
-      disabled: !ctrl.conn.active || ctrl.ops.dumping,
-      onSelect: () => void ctrl.ops.snapshot(),
-    },
-    { kind: 'separator', id: 'sep-refresh' },
-    {
-      id: 'refresh',
-      label: 'Refresh connections',
-      icon: 'refresh',
-      onSelect: () => void ctrl.conn.refresh(true),
-    },
-  ]);
+      onOpenDdl: openDdlView,
+      onOpenDesigner: () => (ddlDesignerOpen = true),
+      onTogglePluginDb: () => (pluginDbOpen = !pluginDbOpen),
+      onImportSQL: () => void ctrl.ops.importSQLPicker(),
+      onSnapshot: () => void ctrl.ops.snapshot(),
+      onRefresh: () => void ctrl.conn.refresh(true),
+    }),
+  );
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (
@@ -139,12 +110,8 @@
   onMount(() => {
     void ctrl.conn.refresh(false);
     void PluginDbRunner.listActiveDbDriverPlugins()
-      .then((list) => {
-        dbDriverPlugins = list;
-      })
-      .catch(() => {
-        dbDriverPlugins = [];
-      });
+      .then((list) => (dbDriverPlugins = list))
+      .catch(() => (dbDriverPlugins = []));
     if (coreApi.isDesktop()) {
       offFileDrop = Events.On('shell:files-dropped', (event) => {
         if (!ctrl.conn.active) return;
@@ -188,17 +155,6 @@
       <UiSafeModeBadge enabled={safeModeDefault} />
     {/snippet}
     {#snippet actions()}
-      {#if dbDriverPlugins.length > 0}
-        <UiButton
-          size="sm"
-          icon="plug"
-          active={pluginDbOpen}
-          title="Query approved db:driver plugins"
-          onclick={() => (pluginDbOpen = !pluginDbOpen)}
-        >
-          Plugin DB
-        </UiButton>
-      {/if}
       <UiButton
         variant="icon"
         icon="bookmark"
@@ -216,16 +172,6 @@
         ariaLabel="Query history"
         onclick={ctrl.query.toggleHistory}
       />
-      <UiButton
-        size="sm"
-        icon="zap"
-        disabled={!ctrl.conn.active || !ctrl.query.sql.trim() || ctrl.query.explaining}
-        loading={ctrl.query.explaining}
-        title="Explain query plan"
-        onclick={ctrl.query.explainQuery}
-      >
-        Explain
-      </UiButton>
       {#if ctrl.query.runningId}
         <UiButton size="sm" icon="stop" onclick={ctrl.query.cancelInFlightQuery}>Cancel</UiButton>
       {:else}
@@ -375,9 +321,12 @@
                   hasActive={Boolean(ctrl.conn.active)}
                   isReadOnly={Boolean(ctrl.conn.active?.readOnly)}
                   running={Boolean(ctrl.query.runningId)}
+                  explaining={ctrl.query.explaining}
                   timeoutSec={ctrl.query.queryTimeoutSec}
                   onTimeoutChange={(sec) => (ctrl.query.queryTimeoutSec = sec)}
                   onRun={(explicit) => void ctrl.query.runQuery(0, explicit)}
+                  onExplain={ctrl.query.explainQuery}
+                  onOpenDdl={openDdlView}
                   onFormat={ctrl.query.formatActiveSql}
                   onSelectTab={ctrl.query.selectSqlTab}
                   onAddTab={() => ctrl.query.addSqlTab()}
@@ -411,73 +360,20 @@
   </div>
 </div>
 
-<TableDdlModal
-  open={ddlModalOpen}
-  connId={ctrl.conn.active?.id ?? ''}
-  table={ctrl.conn.activeTable}
-  onClose={() => (ddlModalOpen = false)}
-  onLoadSql={(sql) => {
+<DbDialogsHost
+  {ctrl}
+  {ddlModalOpen}
+  {ddlDesignerOpen}
+  onCloseDdlModal={() => (ddlModalOpen = false)}
+  onCloseDdlDesigner={() => (ddlDesignerOpen = false)}
+  onLoadSql={(sql, closeDesigner) => {
     ctrl.query.sql = sql;
+    if (closeDesigner) ddlDesignerOpen = false;
     sqlEditorPaneRef?.focus();
     onLog('db', 'info', 'Loaded DDL preview into SQL editor');
   }}
   {onLog}
 />
-
-<TableDdlDesignerModal
-  open={ddlDesignerOpen}
-  engine={ctrl.conn.active?.engine ?? 'sqlite'}
-  table={ctrl.conn.activeTable}
-  onClose={() => (ddlDesignerOpen = false)}
-  onLoadSql={(sql) => {
-    ctrl.query.sql = sql;
-    ddlDesignerOpen = false;
-    sqlEditorPaneRef?.focus();
-    onLog('db', 'info', 'Loaded DDL preview into SQL editor');
-  }}
-  {onLog}
-/>
-
-<DbImportDialog
-  open={ctrl.ops.importOpen}
-  active={ctrl.conn.active}
-  tables={ctrl.conn.tables}
-  activeTable={ctrl.conn.activeTable}
-  onClose={() => (ctrl.ops.importOpen = false)}
-  onImported={(connId, table) =>
-    ctrl.conn.activeTable === table ? ctrl.query.loadTablePreview(connId, table, 0) : ctrl.conn.selectTable(table)}
-  {onLog}
-/>
-
-<DbQueryHistoryDialog
-  open={ctrl.query.historyOpen}
-  loading={ctrl.query.historyLoading}
-  error={ctrl.query.historyErr}
-  items={ctrl.query.historyItems}
-  onClose={() => (ctrl.query.historyOpen = false)}
-  onRestore={ctrl.query.restoreHistoryItem}
-/>
-
-<DbInsertRowDialog
-  open={ctrl.edit.insertOpen}
-  active={ctrl.conn.active}
-  activeTable={ctrl.conn.activeTable}
-  tableCols={ctrl.conn.tableCols}
-  onClose={() => (ctrl.edit.insertOpen = false)}
-  onInserted={(connId, table) => ctrl.query.refreshGridAfterWrite(connId, table)}
-  {onLog}
-/>
-
-<DbStreamExportDialog
-  open={ctrl.ops.streamExportOpen}
-  active={ctrl.conn.active}
-  activeTable={ctrl.conn.activeTable}
-  resolveQuery={ctrl.query.resolveExportQuery}
-  onClose={() => (ctrl.ops.streamExportOpen = false)}
-  {onLog}
-/>
-
-<DbConfirmModals {ctrl} />
 
 <style>
   .db-plugin-drawer-wrap {

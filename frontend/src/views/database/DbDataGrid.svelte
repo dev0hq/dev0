@@ -323,7 +323,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: 5px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
   }
@@ -346,7 +346,7 @@
     position: sticky;
     top: 0;
     z-index: var(--z-sticky);
-    background: var(--bg-ctx);
+    background: var(--bg);
     padding: 6px 12px;
     white-space: nowrap;
   }

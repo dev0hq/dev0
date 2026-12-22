@@ -1,38 +1,41 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { Stream, type WailsSocket } from '@wailsio/runtime';
-  import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
+  import { UiButton, UiMetaRow, UiStatusDot } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
   import type { RedisPubSubMessage } from '../../modules/redis/api';
   import type { DBConnection } from '../../lib/types';
+  import RedisPubSubFeed from './RedisPubSubFeed.svelte';
+  import RedisPubSubPublishBar from './RedisPubSubPublishBar.svelte';
   import { decodePubSubFrame, encodePubSubCtrl, parseAddrList } from './redisHelpers';
-  import { computeVirtualWindow, MAX_VIRTUAL_ROWS } from './redisVirtualWindow';
 
   interface Props {
     conn: DBConnection | null;
     onLog: (source: string, level: string, message: string) => void;
+    onGuardMutation: (
+      title: string,
+      message: string,
+      confirmLabel: string,
+      run: (confirmProd: boolean) => Promise<void>,
+    ) => void;
   }
 
   const MAX_MESSAGES = 500;
   const MAX_TARGETS = 32;
-  const MSG_ROW_HEIGHT = 68;
-  const OVERSCAN = 8;
 
-  let { conn, onLog }: Props = $props();
+  let { conn, onLog, onGuardMutation }: Props = $props();
 
   let channelsInput = $state('');
   let patternsInput = $state('*');
   let connState = $state<'idle' | 'connecting' | 'live' | 'error'>('idle');
   let paused = $state(false);
+  let publishOpen = $state(false);
   let messages = $state.raw<RedisPubSubMessage[]>([]);
   let droppedTotal = $state(0);
   let pausedCount = $state(0);
   let errMsg = $state('');
   let selectedMsg = $state<RedisPubSubMessage | null>(null);
-
-  let listEl: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
-  let viewportHeight = $state(420);
 
   type StreamSocket = WailsSocket | WebSocket;
   let socket: StreamSocket | null = null;
@@ -50,12 +53,6 @@
           ? 'err'
           : 'off',
   );
-  const win = $derived(
-    computeVirtualWindow(messages.length, scrollTop, viewportHeight, MSG_ROW_HEIGHT, OVERSCAN, MAX_VIRTUAL_ROWS),
-  );
-  const visibleMessages = $derived(
-    messages.slice(win.start, win.end).map((msg, offset) => ({ msg, idx: win.start + offset })),
-  );
 
   $effect(() => {
     const cid = conn?.id ?? '';
@@ -68,17 +65,6 @@
       errMsg = '';
       connState = 'idle';
     }
-  });
-
-  onMount(() => {
-    if (!listEl) return;
-    viewportHeight = listEl.clientHeight || 420;
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) viewportHeight = entry.contentRect.height || 420;
-    });
-    ro.observe(listEl);
-    return () => ro.disconnect();
   });
 
   function stopStream() {
@@ -204,6 +190,7 @@
     </UiButton>
     <UiButton
       size="sm"
+      variant="ghost"
       icon={paused ? 'play' : 'pause'}
       disabled={connState !== 'live'}
       onclick={() => {
@@ -213,6 +200,17 @@
     >
       {paused ? `Resume${pausedCount ? ` (${pausedCount})` : ''}` : 'Pause'}
     </UiButton>
+    {#if conn && !conn.readOnly}
+      <UiButton
+        size="sm"
+        variant="ghost"
+        icon="send"
+        ariaPressed={publishOpen}
+        onclick={() => (publishOpen = !publishOpen)}
+      >
+        Publish
+      </UiButton>
+    {/if}
     <UiButton
       variant="icon"
       size="sm"
@@ -229,9 +227,7 @@
   </form>
 
   <div class="pubsub-meta">
-    <span class="mono muted meta-text">
-      {messages.length} / {MAX_MESSAGES} buffered · max {MAX_TARGETS} channels/patterns
-    </span>
+    <UiMetaRow mono items={[`${messages.length} / ${MAX_MESSAGES} buffered`, `max ${MAX_TARGETS} targets`]} />
     {#if droppedTotal > 0}
       <span class="mono drop-warn">{droppedTotal} dropped (backpressure)</span>
     {/if}
@@ -244,66 +240,18 @@
     </div>
   {/if}
 
-  <div
-    class="msg-list"
-    bind:this={listEl}
-    onscroll={(e) => {
-      scrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
-    }}
-  >
-    {#if !conn}
-      <UiEmptyState centered icon="zap" title="No connection" description="Select a Redis connection to subscribe." />
-    {:else if messages.length === 0}
-      <UiEmptyState
-        centered
-        icon="zap"
-        title={connState === 'live' ? 'Listening for messages…' : 'Not subscribed'}
-        description="Enter channels or glob patterns (max 32 total) and click Subscribe."
-      />
-    {:else}
-      {#if win.padTop > 0}
-        <div class="v-spacer" style:height={`${win.padTop}px`} aria-hidden="true"></div>
-      {/if}
-      {#each visibleMessages as { msg, idx } (`${msg.timestamp}-${idx}`)}
-        <div class="msg-slot">
-          <button
-            type="button"
-            class="msg-row"
-            class:sel-msg={selectedMsg === msg}
-            onclick={() => (selectedMsg = selectedMsg === msg ? null : msg)}
-          >
-            <div class="msg-head">
-              <span class="mono msg-kind">{msg.kind === 'pmessage' ? 'PM' : 'CH'}</span>
-              <span class="mono msg-ch">{msg.channel}</span>
-              {#if msg.pattern}
-                <span class="mono muted msg-pat">({msg.pattern})</span>
-              {/if}
-              <span class="mono muted msg-ts">{msg.timestamp.slice(11, 23)}</span>
-            </div>
-            <div class="mono msg-payload" title={msg.payload}>{msg.payload}</div>
-          </button>
-        </div>
-      {/each}
-      {#if win.padBottom > 0}
-        <div class="v-spacer" style:height={`${win.padBottom}px`} aria-hidden="true"></div>
-      {/if}
-    {/if}
-  </div>
+  <RedisPubSubFeed
+    hasConn={Boolean(conn)}
+    {connState}
+    {messages}
+    {selectedMsg}
+    {scrollTop}
+    onSelectMsg={(m) => (selectedMsg = m)}
+    onScrollTopChange={(v) => (scrollTop = v)}
+  />
 
-  {#if selectedMsg}
-    <div class="msg-detail">
-      <div class="msg-detail-head">
-        <span class="mono muted">{selectedMsg.channel} · {selectedMsg.timestamp}</span>
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="close"
-          ariaLabel="Close message detail"
-          onclick={() => (selectedMsg = null)}
-        />
-      </div>
-      <pre class="msg-detail-body">{selectedMsg.payload}</pre>
-    </div>
+  {#if publishOpen && conn && !conn.readOnly}
+    <RedisPubSubPublishBar {conn} {onLog} {onGuardMutation} onError={(msg) => (errMsg = msg)} />
   {/if}
 </div>
 
@@ -321,7 +269,7 @@
     align-items: center;
     gap: 6px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
   }
   .pubsub-bar {
@@ -334,121 +282,18 @@
   }
   .target-in {
     flex: 1;
-    min-width: 140px;
+    min-width: 130px;
     height: var(--input-h-sm);
     font-size: 0.8571rem;
     padding: 0 8px;
   }
-  .meta-text,
   .drop-warn {
     font-size: 0.7857rem;
-  }
-  .drop-warn {
     color: var(--accent);
   }
   .err-wrap {
     flex: 1;
     min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .msg-list {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 8px 12px;
-    display: flex;
-    flex-direction: column;
-  }
-  .v-spacer {
-    flex: none;
-    width: 100%;
-    pointer-events: none;
-  }
-  .msg-slot {
-    height: 68px;
-    padding-bottom: 6px;
-    flex: none;
-  }
-  .msg-row {
-    width: 100%;
-    height: 100%;
-    text-align: left;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 6px 10px;
-  }
-  .msg-row:hover {
-    background: var(--surface-hover);
-  }
-  .msg-row.sel-msg {
-    border-color: var(--accent);
-  }
-  .msg-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 4px;
-    min-width: 0;
-  }
-  .msg-kind {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    color: var(--teal);
-    flex: none;
-  }
-  .msg-ch {
-    font-size: 0.8571rem;
-    color: var(--text);
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .msg-pat,
-  .msg-ts {
-    font-size: 0.7857rem;
-    flex: none;
-  }
-  .msg-ts {
-    margin-left: auto;
-  }
-  .msg-payload {
-    font-size: 0.8571rem;
-    line-height: 1.4;
-    color: var(--term-text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .msg-detail {
-    flex: none;
-    max-height: 180px;
-    display: flex;
-    flex-direction: column;
-    border-top: 1px solid var(--border);
-    background: var(--bg-ctx);
-  }
-  .msg-detail-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 4px 12px;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.7857rem;
-  }
-  .msg-detail-body {
-    margin: 0;
-    padding: 8px 12px;
-    overflow: auto;
-    font-family: var(--font-mono);
-    font-size: 0.8571rem;
-    line-height: 1.45;
-    color: var(--term-text);
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 </style>

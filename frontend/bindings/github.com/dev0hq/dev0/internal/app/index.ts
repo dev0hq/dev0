@@ -53,6 +53,7 @@ export {
     PluginInfo,
     PullRequestBatch,
     QueryBookmark,
+    RedisConsoleHistoryEntry,
     RegistryBookmark,
     RemoteLogStreamInfo,
     RemoteLogsResult,

@@ -849,6 +849,46 @@ export class QueryBookmark {
 }
 
 /**
+ * RedisConsoleHistoryEntry represents one persisted, redacted Redis console command.
+ */
+export class RedisConsoleHistoryEntry {
+    "id": number;
+    "connectionId": string;
+    "command": string;
+    "ok": boolean;
+    "executedAt": string;
+
+    /** Creates a new RedisConsoleHistoryEntry instance. */
+    constructor($$source: Partial<RedisConsoleHistoryEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = 0;
+        }
+        if (!("connectionId" in $$source)) {
+            this["connectionId"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("executedAt" in $$source)) {
+            this["executedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RedisConsoleHistoryEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RedisConsoleHistoryEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RedisConsoleHistoryEntry($$parsedSource as Partial<RedisConsoleHistoryEntry>);
+    }
+}
+
+/**
  * RegistryBookmark stores a user-saved plugin/pack registry index URL.
  */
 export class RegistryBookmark {

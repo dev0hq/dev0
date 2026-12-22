@@ -1,37 +1,39 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import {
-    UiButton,
-    UiCodeEditor,
-    UiEmptyState,
-    UiSplitPane,
-    UiStatusDot,
-    UiTabs,
-    type CodeEditorLang,
-    type UiTabItem,
-  } from '../../components/ui';
-  import HttpHeadersList from './HttpHeadersList.svelte';
+  import { UiButton, UiEmptyState, UiSelect, UiSplitPane, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import HttpTrafficDetailPane from './HttpTrafficDetailPane.svelte';
   import { httpApi, type CapturedExchange } from '../../modules/http/api';
   import { isDesktop } from '../../lib/invoke';
   import type { Site } from '../../lib/types';
-  import {
-    detectBodyLang,
-    formatBytes,
-    getHeaderValue,
-    headerEntries,
-    methodBadgeTone,
-    sanitizeURLsInText,
-    statusTone,
-  } from './httpHelpers';
+  import { methodBadgeTone, sanitizeURLsInText, statusTone } from './httpHelpers';
 
   interface Props {
     sites: Site[];
     onReplay: (ex: CapturedExchange) => void;
+    onSafeCopy: (text: string, okMsg: string) => void;
+    onAssertionSaved?: () => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  let { sites, onReplay, onLog }: Props = $props();
+  let { sites, onReplay, onSafeCopy, onAssertionSaved, onLog }: Props = $props();
+
+  const METHOD_FILTERS: UiSelectItem[] = [
+    { value: 'all', label: 'All methods' },
+    { value: 'GET', label: 'GET' },
+    { value: 'POST', label: 'POST' },
+    { value: 'PUT', label: 'PUT' },
+    { value: 'PATCH', label: 'PATCH' },
+    { value: 'DELETE', label: 'DELETE' },
+  ];
+  const STATUS_FILTERS: UiSelectItem[] = [
+    { value: 'all', label: 'All status' },
+    { value: '2xx', label: '2xx' },
+    { value: '3xx', label: '3xx' },
+    { value: '4xx', label: '4xx' },
+    { value: '5xx', label: '5xx' },
+    { value: 'err', label: 'Error' },
+  ];
 
   let targetURL = $state('http://127.0.0.1:8000');
   let targetSeeded = false;
@@ -42,31 +44,35 @@
   let errMsg = $state('');
   let exchanges = $state.raw<CapturedExchange[]>([]);
   let selectedId = $state('');
-  let detailPane = $state<'req' | 'resp'>('resp');
-  let detailSub = $state<'body' | 'headers'>('body');
+  let searchQuery = $state('');
+  let methodFilter = $state('all');
+  let statusFilter = $state('all');
 
   let refreshSeq = 0;
   let offTrafficCaptured: (() => void) | null = null;
 
+  const filteredExchanges = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return exchanges.filter((ex) => {
+      if (methodFilter !== 'all' && ex.method.toUpperCase() !== methodFilter) return false;
+      if (statusFilter === '2xx' && (ex.statusCode < 200 || ex.statusCode >= 300)) return false;
+      if (statusFilter === '3xx' && (ex.statusCode < 300 || ex.statusCode >= 400)) return false;
+      if (statusFilter === '4xx' && (ex.statusCode < 400 || ex.statusCode >= 500)) return false;
+      if (statusFilter === '5xx' && (ex.statusCode < 500 || ex.statusCode >= 600)) return false;
+      if (statusFilter === 'err' && ex.statusCode !== 0 && ex.statusCode < 400) return false;
+      if (
+        q &&
+        !ex.url.toLowerCase().includes(q) &&
+        !ex.host.toLowerCase().includes(q) &&
+        !ex.method.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  });
+
   const selected = $derived(exchanges.find((ex) => ex.id === selectedId) ?? null);
-  const reqHeadersList = $derived(headerEntries(selected?.reqHeaders));
-  const respHeadersList = $derived(headerEntries(selected?.respHeaders));
-  const activeHeaders = $derived(detailPane === 'req' ? reqHeadersList : respHeadersList);
-  const activeBody = $derived((detailPane === 'req' ? selected?.reqBody : selected?.respBody) ?? '');
-  const activeContentType = $derived(
-    getHeaderValue(detailPane === 'req' ? selected?.reqHeaders : selected?.respHeaders, 'content-type'),
-  );
-  const activeLang = $derived<CodeEditorLang>(detectBodyLang(activeBody, activeContentType));
-
-  const paneTabs = $derived<UiTabItem[]>([
-    { id: 'resp', label: 'Response' },
-    { id: 'req', label: 'Request' },
-  ]);
-
-  const subTabs = $derived<UiTabItem[]>([
-    { id: 'body', label: 'Body' },
-    { id: 'headers', label: 'Headers', count: activeHeaders.length },
-  ]);
 
   $effect(() => {
     if (!targetSeeded && sites.length > 0 && targetURL === 'http://127.0.0.1:8000') {
@@ -206,9 +212,19 @@
       if (e.key === 'Enter' && !running && !busy) void toggleProxy();
     }}
   />
+  {#if running && listenAddr}
+    <button
+      type="button"
+      class="proxy-url-chip mono"
+      title={`Copy http://${listenAddr}/ (proxying ${activeTarget})`}
+      onclick={() => onSafeCopy(`http://${listenAddr}/`, 'Copied traffic proxy URL')}
+    >
+      http://{listenAddr}
+    </button>
+  {/if}
   <UiButton
     size="sm"
-    variant={running ? 'default' : 'primary'}
+    variant={!running && !selected ? 'primary' : 'default'}
     icon={running ? 'stop' : 'play'}
     disabled={busy}
     onclick={toggleProxy}
@@ -229,13 +245,6 @@
   </UiButton>
 </div>
 
-{#if running && listenAddr}
-  <div class="inline-banner ok">
-    <span class="mono truncate">Proxy http://{listenAddr} → {activeTarget}</span>
-    <span class="muted banner-note">Loopback / *.test only · secrets redacted</span>
-  </div>
-{/if}
-
 {#if errMsg}
   <div class="inline-banner err" role="alert">
     <span class="err-text">{errMsg}</span>
@@ -246,7 +255,7 @@
 <UiSplitPane
   storageKey="httpTrafficSplit"
   defaultSize={330}
-  minFirst={220}
+  minFirst={230}
   maxFirst={520}
   minSecond={300}
   ariaLabel="Resize captured traffic list"
@@ -255,20 +264,49 @@
     <aside class="wb-sidebar traffic-pane">
       <div class="wb-sidebar-head">
         <span class="sidebar-title">Captured</span>
-        <span class="mono muted sidebar-count">{exchanges.length}</span>
+        <span class="mono muted sidebar-count">{filteredExchanges.length}/{exchanges.length}</span>
+      </div>
+      <div class="traffic-filters">
+        <input
+          class="ui-input sm-in flex-1"
+          type="text"
+          aria-label="Search captured traffic"
+          placeholder="Filter URL or host…"
+          bind:value={searchQuery}
+        />
+        <UiSelect
+          compact
+          ariaLabel="Filter method"
+          items={METHOD_FILTERS}
+          value={methodFilter}
+          onValueChange={(v) => (methodFilter = v)}
+        />
+        <UiSelect
+          compact
+          ariaLabel="Filter status"
+          items={STATUS_FILTERS}
+          value={statusFilter}
+          onValueChange={(v) => (statusFilter = v)}
+        />
       </div>
       <div class="wb-sidebar-list">
-        {#if exchanges.length === 0}
+        {#if filteredExchanges.length === 0}
           <UiEmptyState
             centered
             icon="activity"
-            title={running ? 'Waiting for traffic' : 'Traffic proxy stopped'}
-            description={running
-              ? `Send requests to http://${listenAddr}/ to inspect them.`
-              : 'Start the opt-in loopback proxy to inspect local requests.'}
+            title={exchanges.length > 0
+              ? 'No matching requests'
+              : running
+                ? 'Waiting for traffic'
+                : 'Traffic proxy stopped'}
+            description={exchanges.length > 0
+              ? 'Clear or adjust the search, method, or status filters above.'
+              : running
+                ? `Send requests to http://${listenAddr}/ to inspect them.`
+                : 'Start the opt-in loopback proxy to inspect local requests.'}
           />
         {:else}
-          {#each exchanges as ex (ex.id)}
+          {#each filteredExchanges as ex (ex.id)}
             <button
               type="button"
               class="list-row tx-row"
@@ -287,69 +325,7 @@
   {/snippet}
 
   {#snippet second()}
-    <section class="wb-pane traffic-pane">
-      {#if !selected}
-        <UiEmptyState
-          centered
-          icon="http"
-          title="No exchange selected"
-          description="Pick a captured request to inspect redacted headers, body, and latency."
-        />
-      {:else}
-        <div class="tx-head">
-          <div class="tx-summary min-w-0">
-            <span class="mono method-tag tone-{methodBadgeTone(selected.method)}">{selected.method}</span>
-            <span class="mono tx-url" title={selected.url}>{selected.url}</span>
-            <span class="mono status-pill tone-{statusTone(selected.statusCode)}">{selected.statusCode || 'ERR'}</span>
-            <span class="mono muted tx-ms">{selected.durationMs} ms</span>
-          </div>
-          <UiButton size="sm" variant="primary" icon="send" onclick={() => onReplay(selected)}>
-            Replay in HTTP Client
-          </UiButton>
-        </div>
-
-        {#if selected.truncated}
-          <div class="inline-banner warn">Body preview truncated at 256 KiB.</div>
-        {/if}
-
-        <div class="wb-pane-head tabs-head">
-          <div class="row-gap">
-            <UiTabs
-              variant="underline"
-              size="sm"
-              ariaLabel="Exchange direction"
-              items={paneTabs}
-              value={detailPane}
-              onValueChange={(v) => (detailPane = v as 'req' | 'resp')}
-            />
-            <UiTabs
-              variant="segmented"
-              size="sm"
-              ariaLabel="Exchange section"
-              items={subTabs}
-              value={detailSub}
-              onValueChange={(v) => (detailSub = v as 'body' | 'headers')}
-            />
-          </div>
-          {#if detailSub === 'body'}
-            <span class="mono muted tx-ms">{formatBytes(activeBody)}</span>
-          {:else}
-            <span class="mono muted tx-ms">{activeHeaders.length} headers</span>
-          {/if}
-        </div>
-
-        {#if detailSub === 'body'}
-          <UiCodeEditor
-            value={activeBody || '(empty body)'}
-            lang={activeLang}
-            readOnly
-            ariaLabel={detailPane === 'req' ? 'Captured request body' : 'Captured response body'}
-          />
-        {:else}
-          <HttpHeadersList headers={activeHeaders} emptyText="No captured headers." />
-        {/if}
-      {/if}
-    </section>
+    <HttpTrafficDetailPane {selected} {onReplay} {onSafeCopy} {onAssertionSaved} {onLog} />
   {/snippet}
 </UiSplitPane>
 
@@ -359,14 +335,38 @@
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
     min-width: 0;
   }
-  .banner-note {
+  .proxy-url-chip {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--teal);
+    padding: 2px 8px;
     font-size: 0.7857rem;
-    white-space: nowrap;
+    cursor: pointer;
+    flex: none;
+  }
+  .proxy-url-chip:hover {
+    border-color: var(--accent-border);
+  }
+  .traffic-filters {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    flex: none;
+  }
+  .sm-in {
+    height: var(--input-h-sm);
+    font-size: 0.8571rem;
+    padding: 0 8px;
+    min-width: 0;
   }
   .traffic-pane {
     height: 100%;
@@ -385,28 +385,6 @@
     gap: 8px;
     padding: 7px 10px;
     cursor: pointer;
-  }
-  .tx-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 12px;
-    background: var(--bg-ctx);
-    border-bottom: 1px solid var(--border);
-    flex: none;
-    min-width: 0;
-  }
-  .tx-summary {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1;
-  }
-  .tabs-head {
-    padding: 0 12px 0 0;
-    gap: 8px;
-    min-height: 36px;
   }
   .method-tag {
     font-size: 0.7857rem;
@@ -434,8 +412,7 @@
   .method-tag.tone-off {
     color: var(--text-2);
   }
-  .tx-path,
-  .tx-url {
+  .tx-path {
     flex: 1;
     min-width: 0;
     overflow: hidden;

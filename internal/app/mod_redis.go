@@ -83,6 +83,9 @@ func (m *RedisModule) Init(deps Deps) error {
 		if err := EnsureRedisTopologyColumns(deps.DB); err != nil {
 			return err
 		}
+		if err := EnsureRedisConsoleHistoryTable(deps.DB); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
 	m.deps = deps
@@ -216,7 +219,9 @@ func (api *RedisAPI) RedisExecConfirmed(connID, commandLine string, confirmProd 
 	if strings.EqualFold(c.Env, "production") && !confirmProd {
 		safeMode = true
 	}
-	return client.Exec(c, pw, commandLine, safeMode)
+	out, execErr := client.Exec(c, pw, commandLine, safeMode)
+	api.m.recordConsoleHistory(deps, connID, commandLine, execErr == nil)
+	return out, execErr
 }
 
 func (api *RedisAPI) RedisSetKey(connID, key, value string, ttlSeconds int64, confirmProd bool) error {

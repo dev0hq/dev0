@@ -8,8 +8,10 @@ import {
   buildConnMenuItems,
   buildKeyMenuItems,
   deleteRedisConnection,
+  fetchConsoleHistoryCommands,
   fetchRedisConnectionsAndSSH,
   fetchSlowLogFormatted,
+  formatRedisTestSummary,
   mergeScannedKeys,
   type PendingProdAction,
 } from './redisOps';
@@ -20,6 +22,7 @@ export class RedisController {
   private inspectSeq = 0;
   private cliSeq = 0;
   private keyspaceSeq = 0;
+  private histSeq = 0;
 
   connections = $state.raw<DBConnection[]>([]);
   sshHosts = $state.raw<SSHHost[]>([]);
@@ -128,13 +131,35 @@ export class RedisController {
     }
   };
 
-  selectConn = (id: string) => {
-    this.selectedId = id;
-    savePref('redisConnId', id);
-    this.scanSeq++;
-    this.inspectSeq++;
-    this.cliSeq++;
-    this.keyspaceSeq++;
+  loadConsoleHistory = async (connId: string) => {
+    if (!connId) return void (this.cliHistory = []);
+    const seq = ++this.histSeq;
+    try {
+      const cmds = await fetchConsoleHistoryCommands(connId, MAX_CLI_HISTORY);
+      if (seq === this.histSeq && this.selectedId === connId) {
+        this.cliHistory = cmds;
+        this.cliHistIdx = -1;
+      }
+    } catch {
+      if (seq === this.histSeq && this.selectedId === connId) this.cliHistory = [];
+    }
+  };
+
+  clearConsoleHistory = async () => {
+    const connId = this.selectedId;
+    if (!connId) return;
+    try {
+      await redisApi.clearRedisConsoleHistory(connId);
+      if (this.selectedId !== connId) return;
+      this.cliHistory = [];
+      this.cliHistIdx = -1;
+      this.onLog('redis', 'ok', 'Cleared persisted Redis console history');
+    } catch (err) {
+      if (this.selectedId === connId) this.errMsg = String(err);
+    }
+  };
+
+  private resetTransientState() {
     this.scanning = this.loadingMore = this.inspecting = this.cliRunning = false;
     this.keys = [];
     this.selectedKeys = [];
@@ -142,15 +167,23 @@ export class RedisController {
     this.hasScanned = false;
     this.keyFilter = '';
     this.detail = null;
-    this.renameVal = '';
-    this.ttlVal = '';
-    this.cliOut = '';
-    this.errMsg = '';
+    this.renameVal = this.ttlVal = this.cliOut = this.errMsg = '';
     this.keyspaceDbs = [];
+  }
+
+  selectConn = (id: string) => {
+    this.selectedId = id;
+    savePref('redisConnId', id);
+    this.scanSeq++;
+    this.inspectSeq++;
+    this.cliSeq++;
+    this.keyspaceSeq++;
+    this.resetTransientState();
     const target = this.connections.find((c) => c.id === id);
     this.activeDbIndex =
       target?.mode === 'cluster' ? 0 : Math.max(0, Number.parseInt(target?.databaseName || '0', 10) || 0);
     if (id && target && target.mode !== 'cluster') void this.loadKeyspaceDBs(id);
+    void this.loadConsoleHistory(id);
   };
 
   switchLogicalDB = async (dbIdx: number) => {
@@ -184,17 +217,13 @@ export class RedisController {
       const nextRedis = data.connections.filter((c) => c.engine === 'redis');
       if (nextRedis.length === 0) {
         this.selectedId = '';
-        this.keys = [];
-        this.selectedKeys = [];
-        this.detail = null;
-        this.nextCursorToken = '0';
-        this.keyspaceDbs = [];
-        this.hasScanned = false;
+        this.resetTransientState();
       } else if (!nextRedis.some((c) => c.id === this.selectedId)) {
         this.selectConn(nextRedis[0].id);
       } else if (this.selectedId) {
         const cur = nextRedis.find((c) => c.id === this.selectedId);
         if (cur && cur.mode !== 'cluster') void this.loadKeyspaceDBs(cur.id);
+        void this.loadConsoleHistory(this.selectedId);
       }
     } catch (err) {
       this.errMsg = String(err);
@@ -209,13 +238,7 @@ export class RedisController {
     this.errMsg = '';
     try {
       const res = await redisApi.redisTestConnection(c.id);
-      const shardInfo = res.shards ? `, ${res.shards} shards` : '';
-      const verInfo = res.version ? ` v${res.version}` : '';
-      this.onLog(
-        'redis',
-        'ok',
-        `Connection "${c.label}" OK (${res.mode}${verInfo}${shardInfo}, ${res.dbSize} keys, ${res.latencyMs} ms)`,
-      );
+      this.onLog('redis', 'ok', formatRedisTestSummary(c.label, res));
     } catch (err) {
       this.errMsg = `Test failed for "${c.label}": ${String(err)}`;
       this.onLog('redis', 'err', this.errMsg);
@@ -287,8 +310,10 @@ export class RedisController {
       if (seq !== this.cliSeq || (connId && this.selectedId !== connId)) return;
       this.cliOut = out;
       if (saveCmd) {
-        if (this.cliHistory[0] !== saveCmd) this.cliHistory = [saveCmd, ...this.cliHistory].slice(0, MAX_CLI_HISTORY);
         this.cliHistIdx = -1;
+        if (connId) void this.loadConsoleHistory(connId);
+        else if (this.cliHistory[0] !== saveCmd)
+          this.cliHistory = [saveCmd, ...this.cliHistory].slice(0, MAX_CLI_HISTORY);
       }
     } catch (err) {
       if (seq === this.cliSeq && (!connId || this.selectedId === connId)) this.errMsg = String(err);
@@ -329,10 +354,10 @@ export class RedisController {
       `Save key "${keyName}" on production?`,
       `Overwrite "${keyName}" on production Redis "${this.activeConn.label}"?`,
       'Save key',
-      (confirmProd) =>
+      (cp) =>
         this.runMutateKey(
           connId,
-          () => redisApi.redisSetKey(connId, keyName, this.editKeyValue, Number(this.editKeyTTL) || 0, confirmProd),
+          () => redisApi.redisSetKey(connId, keyName, this.editKeyValue, Number(this.editKeyTTL) || 0, cp),
           async () => {
             this.onLog('redis', 'ok', `Saved key "${keyName}"`);
             this.editKeyOpen = false;
@@ -344,18 +369,18 @@ export class RedisController {
   };
 
   renameActiveKey = () => {
-    if (!this.activeConn || !this.detail || !this.renameVal.trim() || this.renameVal.trim() === this.detail.key) return;
+    const nextName = this.renameVal.trim();
+    if (!this.activeConn || !this.detail || !nextName || nextName === this.detail.key) return;
     const connId = this.activeConn.id;
     const oldKey = this.detail.key;
-    const nextName = this.renameVal.trim();
     this.guardProdMutation(
       `Rename "${oldKey}" on production?`,
       `Rename "${oldKey}" to "${nextName}" on production Redis "${this.activeConn.label}"?`,
       'Rename key',
-      (confirmProd) =>
+      (cp) =>
         this.runMutateKey(
           connId,
-          () => redisApi.redisRenameKey(connId, oldKey, nextName, confirmProd),
+          () => redisApi.redisRenameKey(connId, oldKey, nextName, cp),
           async () => {
             this.onLog('redis', 'ok', `Renamed key to "${nextName}"`);
             this.renameVal = '';
@@ -376,10 +401,10 @@ export class RedisController {
       'Update TTL on production?',
       `Set TTL for "${targetKey}" to ${secs}s on production Redis "${this.activeConn.label}"?`,
       'Set TTL',
-      (confirmProd) =>
+      (cp) =>
         this.runMutateKey(
           connId,
-          () => redisApi.redisSetTTL(connId, targetKey, secs, confirmProd),
+          () => redisApi.redisSetTTL(connId, targetKey, secs, cp),
           async () => {
             this.onLog('redis', 'ok', `Updated TTL for "${targetKey}" to ${secs}s`);
             this.ttlVal = '';
@@ -419,27 +444,7 @@ export class RedisController {
     }
   };
 
-  confirmDeleteSingleKey = () => {
-    const k = this.pendingDeleteKey;
-    this.pendingDeleteKey = null;
-    if (!this.activeConn || !k) return;
-    const connId = this.activeConn.id;
-    const confirmProd = this.activeConn.env === 'production' && !this.activeConn.readOnly;
-    void this.runMutateKey(
-      connId,
-      () => redisApi.redisDeleteKeys(connId, [k], confirmProd),
-      () => {
-        this.onLog('redis', 'ok', `Deleted key "${k}"`);
-        if (this.detail?.key === k) this.detail = null;
-        this.keys = this.keys.filter((item) => item.key !== k);
-        this.selectedKeys = this.selectedKeys.filter((item) => item !== k);
-      },
-    );
-  };
-
-  confirmBulkDelete = () => {
-    const targets = this.pendingBulkDeleteKeys;
-    this.pendingBulkDeleteKeys = [];
+  private deleteKeysBatch(targets: string[], clearSelected: boolean) {
     if (!this.activeConn || targets.length === 0) return;
     const connId = this.activeConn.id;
     const confirmProd = this.activeConn.env === 'production' && !this.activeConn.readOnly;
@@ -448,13 +453,29 @@ export class RedisController {
       connId,
       () => redisApi.redisDeleteKeys(connId, targets, confirmProd),
       () => {
-        this.onLog('redis', 'ok', `Deleted ${targets.length} key${targets.length === 1 ? '' : 's'}`);
+        this.onLog(
+          'redis',
+          'ok',
+          targets.length === 1 ? `Deleted key "${targets[0]}"` : `Deleted ${targets.length} keys`,
+        );
         if (this.detail && drop.has(this.detail.key)) this.detail = null;
         this.keys = this.keys.filter((item) => !drop.has(item.key));
-        this.selectedKeys = [];
-        void this.loadKeyspaceDBs(connId);
+        this.selectedKeys = clearSelected ? [] : this.selectedKeys.filter((item) => !drop.has(item));
+        if (clearSelected) void this.loadKeyspaceDBs(connId);
       },
     );
+  }
+
+  confirmDeleteSingleKey = () => {
+    const k = this.pendingDeleteKey;
+    this.pendingDeleteKey = null;
+    if (k) this.deleteKeysBatch([k], false);
+  };
+
+  confirmBulkDelete = () => {
+    const targets = this.pendingBulkDeleteKeys;
+    this.pendingBulkDeleteKeys = [];
+    this.deleteKeysBatch(targets, true);
   };
 
   handleSavedConn = async (saved: DBConnection) => {
@@ -467,14 +488,10 @@ export class RedisController {
   };
 
   loadServerInfo = () => {
-    if (!this.activeConn) return;
-    const id = this.activeConn.id;
-    void this.runCliCall(() => redisApi.redisInfo(id, ''), id);
+    if (this.activeConn) void this.runCliCall(() => redisApi.redisInfo(this.activeConn!.id, ''), this.activeConn.id);
   };
 
   loadSlowLog = () => {
-    if (!this.activeConn) return;
-    const id = this.activeConn.id;
-    void this.runCliCall(() => fetchSlowLogFormatted(id), id);
+    if (this.activeConn) void this.runCliCall(() => fetchSlowLogFormatted(this.activeConn!.id), this.activeConn.id);
   };
 }

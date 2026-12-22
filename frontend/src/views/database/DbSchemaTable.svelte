@@ -56,7 +56,7 @@
     position: sticky;
     top: 0;
     z-index: var(--z-sticky);
-    background: var(--bg-ctx);
+    background: var(--bg);
     padding: 7px 12px;
     white-space: nowrap;
   }

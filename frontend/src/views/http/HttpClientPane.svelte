@@ -12,20 +12,30 @@
     client: HttpClientState;
     protocol: HttpClientProtocol;
     sidebarOpen: boolean;
+    saveBarOpen: boolean;
     onProtocolChange: (p: HttpClientProtocol) => void;
     onToggleSidebar: () => void;
-    onOpenEnvDialog: (tab: 'envs' | 'session') => void;
+    onCloseSaveBar: () => void;
     onSafeCopy: (text: string, okMsg: string) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  let { client, protocol, sidebarOpen, onProtocolChange, onToggleSidebar, onOpenEnvDialog, onSafeCopy, onLog }: Props =
-    $props();
+  let {
+    client,
+    protocol,
+    sidebarOpen,
+    saveBarOpen,
+    onProtocolChange,
+    onToggleSidebar,
+    onCloseSaveBar,
+    onSafeCopy,
+    onLog,
+  }: Props = $props();
 
-  let saveBarOpen = $state(false);
   let saveName = $state('');
   let saveColId = $state('');
   let savingReq = $state(false);
+  let prevSaveBarOpen = false;
 
   const protocolTabs: UiTabItem[] = [
     { id: 'rest', label: 'REST' },
@@ -34,29 +44,18 @@
     { id: 'sse', label: 'SSE' },
   ];
 
-  const envItems = $derived<UiSelectItem[]>([
-    { value: '', label: 'No env' },
-    ...client.environments.map((e) => ({ value: e.id, label: e.name })),
-  ]);
-
   const colItems = $derived<UiSelectItem[]>([
     { value: '', label: 'Unfiled' },
     ...client.collections.map((c) => ({ value: c.id, label: c.name })),
   ]);
 
-  const sessionSummary = $derived(
-    client.sessionVars.length > 0
-      ? client.sessionVars.map((sv) => `${sv.key}=${sv.isSecret ? '••••' : sv.value}`).join(', ')
-      : 'No active session variables',
-  );
-
-  function toggleSaveBar() {
-    if (!saveBarOpen) {
+  $effect(() => {
+    if (saveBarOpen && !prevSaveBarOpen) {
       saveName = client.selectedRequestName || `${client.method} ${client.url.replace(/^https?:\/\/[^/]+/, '') || '/'}`;
       saveColId = client.selectedCollectionId || client.collections[0]?.id || '';
     }
-    saveBarOpen = !saveBarOpen;
-  }
+    prevSaveBarOpen = saveBarOpen;
+  });
 
   async function saveCurrentRequest() {
     const name = saveName.trim();
@@ -72,8 +71,9 @@
       client.selectedRequestId = saved.id;
       client.selectedRequestName = saved.name;
       client.selectedCollectionId = saved.collectionId;
-      saveBarOpen = false;
+      onCloseSaveBar();
       void client.refreshCollections();
+      void client.refreshRules();
       onLog('http', 'ok', `Saved request "${saved.name}"`);
     } catch (err) {
       client.errMsg = String(err);
@@ -105,20 +105,9 @@
       onValueChange={(v) => onProtocolChange(v as HttpClientProtocol)}
     />
   </div>
-  <div class="row-gap-sm">
-    <UiSelect
-      compact
-      ariaLabel="Active environment"
-      items={envItems}
-      value={client.activeEnvId}
-      onValueChange={(id) => void client.setActiveEnv(id)}
-      className="env-select"
-    />
-    <UiButton size="sm" variant="ghost" icon="sliders" onclick={() => onOpenEnvDialog('envs')}>Envs</UiButton>
-    <UiButton size="sm" variant="ghost" icon="key" title={sessionSummary} onclick={() => onOpenEnvDialog('session')}>
-      Vars{client.sessionVars.length > 0 ? ` (${client.sessionVars.length})` : ''}
-    </UiButton>
-  </div>
+  {#if client.selectedRequestName && protocol === 'rest'}
+    <span class="muted req-name truncate">{client.selectedRequestName}</span>
+  {/if}
 </div>
 
 {#snippet restWorkspace()}
@@ -137,21 +126,14 @@
         type="text"
         aria-label="Request URL"
         placeholder={'https://{{baseUrl}}/api/health'}
-        bind:value={client.url}
+        value={client.url}
+        oninput={(e) => client.setUrl((e.currentTarget as HTMLInputElement).value)}
         onkeydown={(e) => {
           if (e.key === 'Enter' && !client.sending) {
             e.preventDefault();
             void client.sendReq();
           }
         }}
-      />
-      <UiButton
-        variant="icon"
-        size="sm"
-        icon="save"
-        title="Save request to collection"
-        ariaLabel="Save request"
-        onclick={toggleSaveBar}
       />
       {#if client.sending}
         <UiButton onclick={() => void client.cancelReq()}>Cancel</UiButton>
@@ -181,8 +163,8 @@
           value={saveColId}
           onValueChange={(v) => (saveColId = v)}
         />
-        <UiButton size="sm" variant="primary" type="submit" disabled={savingReq || !saveName.trim()}>Save</UiButton>
-        <UiButton size="sm" variant="ghost" onclick={() => (saveBarOpen = false)}>Cancel</UiButton>
+        <UiButton size="sm" type="submit" disabled={savingReq || !saveName.trim()}>Save</UiButton>
+        <UiButton size="sm" variant="ghost" onclick={onCloseSaveBar}>Cancel</UiButton>
       </form>
     {/if}
 
@@ -208,7 +190,7 @@
       ariaLabel="Resize request and response panes"
     >
       {#snippet first()}
-        <HttpRequestPane {client} />
+        <HttpRequestPane {client} {onLog} />
       {/snippet}
       {#snippet second()}
         <HttpResponsePane {client} {onSafeCopy} />
@@ -256,13 +238,13 @@
     justify-content: space-between;
     gap: 8px;
     padding: 5px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
   }
-  :global(.env-select) {
-    min-width: 110px;
-    max-width: 170px;
+  .req-name {
+    font-size: 0.7857rem;
+    max-width: 240px;
   }
   .rest-col {
     display: flex;
@@ -278,7 +260,7 @@
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
     min-width: 0;

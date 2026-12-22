@@ -77,6 +77,30 @@ export interface RedisZSetRangeResult {
   members: RedisZSetMember[];
 }
 
+export interface RedisStreamGroupInfo {
+  name: string;
+  consumers: number;
+  pending: number;
+  lastDeliveredId: string;
+  entriesRead: number;
+  lag: number;
+}
+
+export interface RedisStreamPendingEntry {
+  id: string;
+  consumer: string;
+  idleMs: number;
+  retryCount: number;
+}
+
+export interface RedisConsoleHistoryEntry {
+  id: number;
+  connectionId: string;
+  command: string;
+  ok: boolean;
+  executedAt: string;
+}
+
 export type {
   RedisKeyMemoryEntry,
   RedisMemoryStats,
@@ -183,4 +207,46 @@ export const redisApi = {
     invoke<number>('RedisAPI', 'RedisZSetAdd', () => wailsRedis.RedisZSetAdd(connId, key, score, member, confirmProd)),
   redisZSetRem: (connId: string, key: string, members: string[], confirmProd: boolean) =>
     invoke<number>('RedisAPI', 'RedisZSetRem', () => wailsRedis.RedisZSetRem(connId, key, members, confirmProd)),
+
+  // Wave 3 Streams v2, Pub/Sub Publish, and Console History
+  redisStreamRevRange: (connId: string, key: string, start = '+', end = '-', count = 50) =>
+    invoke<RedisStreamRangeResult>('RedisAPI', 'RedisStreamRevRange', () =>
+      wailsRedis.RedisStreamRevRange(connId, key, start, end, count),
+    ),
+  redisStreamTrim: (connId: string, key: string, maxLen: number, approx: boolean, confirmProd: boolean) =>
+    invoke<number>('RedisAPI', 'RedisStreamTrim', () =>
+      wailsRedis.RedisStreamTrim(connId, key, maxLen, approx, confirmProd),
+    ),
+  redisStreamInfoGroups: (connId: string, key: string) =>
+    invoke<RedisStreamGroupInfo[]>(
+      'RedisAPI',
+      'RedisStreamInfoGroups',
+      () => wailsRedis.RedisStreamInfoGroups(connId, key),
+      () => [],
+    ),
+  redisStreamPending: (connId: string, key: string, group: string, count = 50) =>
+    invoke<RedisStreamPendingEntry[]>(
+      'RedisAPI',
+      'RedisStreamPending',
+      () => wailsRedis.RedisStreamPending(connId, key, group, count),
+      () => [],
+    ),
+  redisStreamAck: (connId: string, key: string, group: string, ids: string[], confirmProd: boolean) =>
+    invoke<number>('RedisAPI', 'RedisStreamAck', () => wailsRedis.RedisStreamAck(connId, key, group, ids, confirmProd)),
+  redisPublish: (connId: string, channel: string, payload: string, confirmProd: boolean) =>
+    invoke<number>('RedisAPI', 'RedisPublish', () => wailsRedis.RedisPublish(connId, channel, payload, confirmProd)),
+  redisConsoleHistory: (connId: string, limit = 200) =>
+    invoke<RedisConsoleHistoryEntry[]>(
+      'RedisAPI',
+      'RedisConsoleHistory',
+      () => wailsRedis.RedisConsoleHistory(connId, limit),
+      () => [],
+    ),
+  clearRedisConsoleHistory: (connId: string) =>
+    invoke<void>(
+      'RedisAPI',
+      'ClearRedisConsoleHistory',
+      () => wailsRedis.ClearRedisConsoleHistory(connId),
+      () => undefined,
+    ),
 };

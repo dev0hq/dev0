@@ -45,18 +45,51 @@ func (m *HTTPModule) autoForwardWebhook(wh *httpclient.WebhookServer, ev httpcli
 	}
 }
 
-// SendGraphQL executes a GraphQL query/mutation over HTTP POST.
+func (api *HTTPAPI) activeMergedVars(deps Deps) map[string]string {
+	envVars := api.m.loadEnvironmentVars(deps, api.GetActiveHTTPEnvironment())
+	sessVars := api.m.snapshotSessionVars()
+	return httpclient.MergeVars(envVars, sessVars)
+}
+
+// SendGraphQL executes a GraphQL query/mutation over HTTP POST, interpolating {{var}} placeholders.
 func (api *HTTPAPI) SendGraphQL(req httpclient.GraphQLRequest) (httpclient.Response, error) {
-	if _, _, err := api.m.server(); err != nil {
+	_, deps, err := api.m.server()
+	if err != nil {
 		return httpclient.Response{}, err
+	}
+	if merged := api.activeMergedVars(deps); len(merged) > 0 {
+		req.URL, _, _ = httpclient.InterpolateString(req.URL, merged)
+		req.AuthUser, _, _ = httpclient.InterpolateString(req.AuthUser, merged)
+		req.AuthToken, _, _ = httpclient.InterpolateString(req.AuthToken, merged)
+		req.AuthHeader, _, _ = httpclient.InterpolateString(req.AuthHeader, merged)
+		if len(req.Headers) > 0 {
+			hdrs := make(map[string]string, len(req.Headers))
+			for k, v := range req.Headers {
+				nv, _, _ := httpclient.InterpolateString(v, merged)
+				hdrs[k] = nv
+			}
+			req.Headers = hdrs
+		}
 	}
 	return httpclient.SendGraphQL(req)
 }
 
 // IntrospectGraphQL fetches a compact schema type/field summary from a GraphQL endpoint.
 func (api *HTTPAPI) IntrospectGraphQL(rawURL string, headers map[string]string) ([]httpclient.GraphQLTypeSummary, error) {
-	if _, _, err := api.m.server(); err != nil {
+	_, deps, err := api.m.server()
+	if err != nil {
 		return nil, err
+	}
+	if merged := api.activeMergedVars(deps); len(merged) > 0 {
+		rawURL, _, _ = httpclient.InterpolateString(rawURL, merged)
+		if len(headers) > 0 {
+			hdrs := make(map[string]string, len(headers))
+			for k, v := range headers {
+				nv, _, _ := httpclient.InterpolateString(v, merged)
+				hdrs[k] = nv
+			}
+			headers = hdrs
+		}
 	}
 	return httpclient.IntrospectGraphQL(rawURL, headers)
 }

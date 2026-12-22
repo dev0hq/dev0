@@ -233,7 +233,7 @@
     gap: 8px;
     min-height: 36px;
     padding: 4px 12px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     flex: none;
   }
@@ -284,7 +284,7 @@
     position: sticky;
     top: 0;
     z-index: var(--z-sticky);
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
     padding: 7px 12px;
     text-align: left;

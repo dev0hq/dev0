@@ -258,7 +258,7 @@ export function SaveWebhookForwardRule(r: httpclient$0.WebhookForwardRule): $Can
 }
 
 /**
- * SendGraphQL executes a GraphQL query/mutation over HTTP POST.
+ * SendGraphQL executes a GraphQL query/mutation over HTTP POST, interpolating {{var}} placeholders.
  */
 export function SendGraphQL(req: httpclient$0.GraphQLRequest): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(1722915795, req).then(($result: any) => {

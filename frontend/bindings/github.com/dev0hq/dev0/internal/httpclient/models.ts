@@ -358,6 +358,7 @@ export class Response {
     "durationMs": number;
     "headers": { [_ in string]?: string };
     "body": string;
+    "timings"?: TimingBreakdown | null;
 
     /** Creates a new Response instance. */
     constructor($$source: Partial<Response> = {}) {
@@ -385,11 +386,56 @@ export class Response {
      */
     static createFrom($$source: any = {}): Response {
         const $$createField3_0 = $$createType0;
+        const $$createField5_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
         }
+        if ("timings" in $$parsedSource) {
+            $$parsedSource["timings"] = $$createField5_0($$parsedSource["timings"]);
+        }
         return new Response($$parsedSource as Partial<Response>);
+    }
+}
+
+/**
+ * TimingBreakdown reports per-phase request timing in milliseconds.
+ */
+export class TimingBreakdown {
+    "dnsMs": number;
+    "tcpMs": number;
+    "tlsMs": number;
+    "ttfbMs": number;
+    "transferMs": number;
+    "reused"?: boolean;
+
+    /** Creates a new TimingBreakdown instance. */
+    constructor($$source: Partial<TimingBreakdown> = {}) {
+        if (!("dnsMs" in $$source)) {
+            this["dnsMs"] = 0;
+        }
+        if (!("tcpMs" in $$source)) {
+            this["tcpMs"] = 0;
+        }
+        if (!("tlsMs" in $$source)) {
+            this["tlsMs"] = 0;
+        }
+        if (!("ttfbMs" in $$source)) {
+            this["ttfbMs"] = 0;
+        }
+        if (!("transferMs" in $$source)) {
+            this["transferMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TimingBreakdown instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TimingBreakdown {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TimingBreakdown($$parsedSource as Partial<TimingBreakdown>);
     }
 }
 
@@ -556,3 +602,5 @@ export class WebhookMock {
 // Private type creation functions
 const $$createType0 = $Create.Map($Create.Any, $Create.Any);
 const $$createType1 = $Create.Array($Create.Any);
+const $$createType2 = TimingBreakdown.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);

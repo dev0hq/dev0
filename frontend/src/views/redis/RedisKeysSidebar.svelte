@@ -22,6 +22,7 @@
     loadingMore: boolean;
     detail: RedisKeyDetail | null;
     selectedKeys: string[];
+    hasPanePrimary?: boolean;
     onSelectConn: (id: string) => void;
     onNewConn: () => void;
     onEditConn: (c: DBConnection) => void;
@@ -50,6 +51,7 @@
     loadingMore,
     detail,
     selectedKeys,
+    hasPanePrimary = false,
     onSelectConn,
     onNewConn,
     onEditConn,
@@ -158,7 +160,7 @@
       }}
     />
     <UiButton
-      variant="primary"
+      variant={hasPanePrimary ? 'default' : 'primary'}
       size="sm"
       disabled={!selectedId || scanning}
       loading={scanning}
@@ -355,7 +357,7 @@
     gap: 8px;
     padding: 6px 10px;
     border-top: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
   }
   .foot-meta {

@@ -19,6 +19,15 @@
   let { onLog, safeModeDefault = true }: Props = $props();
   const ctrl = new RedisController((source, level, message) => onLog(source, level, message));
 
+  const hasPanePrimary = $derived(
+    ctrl.mainPaneMode === 'explorer' &&
+      (ctrl.inspectorTab === 'console' ||
+        ctrl.inspectorTab === 'streams' ||
+        ctrl.inspectorTab === 'pubsub' ||
+        ctrl.inspectorTab === 'prob' ||
+        (ctrl.inspectorTab === 'value' && Boolean(ctrl.detail))),
+  );
+
   onMount(() => void ctrl.refresh(false));
 </script>
 
@@ -63,6 +72,7 @@
           loadingMore={ctrl.loadingMore}
           detail={ctrl.detail}
           selectedKeys={ctrl.selectedKeys}
+          {hasPanePrimary}
           onSelectConn={ctrl.selectConn}
           onNewConn={() => ctrl.openConnForm()}
           onEditConn={ctrl.openConnForm}
@@ -76,7 +86,7 @@
         />
       {/snippet}
       {#snippet second()}
-        <div class="wb-pane" style="height: 100%">
+        <div class="wb-pane redis-pane-host">
           {#if ctrl.mainPaneMode === 'stats'}
             <RedisStatsTab
               conn={ctrl.activeConn}
@@ -98,6 +108,7 @@
               cliCmd={ctrl.cliCmd}
               cliOut={ctrl.cliOut}
               cliRunning={ctrl.cliRunning}
+              cliHistory={ctrl.cliHistory}
               keyMenuItems={ctrl.keyMenuItems}
               onTabChange={(t) => (ctrl.inspectorTab = t)}
               onRefreshKey={ctrl.inspect}
@@ -111,6 +122,7 @@
               onRunCli={ctrl.requestRunCli}
               onLoadServerInfo={ctrl.loadServerInfo}
               onLoadSlowLog={ctrl.loadSlowLog}
+              onClearHistory={() => void ctrl.clearConsoleHistory()}
               onCliKeydown={ctrl.handleCliKeydown}
               onGuardMutation={ctrl.guardProdMutation}
               {onLog}
@@ -172,3 +184,9 @@
     await fn?.();
   }}
 />
+
+<style>
+  .redis-pane-host {
+    height: 100%;
+  }
+</style>

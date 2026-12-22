@@ -207,7 +207,7 @@
     flex-direction: column;
     gap: 8px;
     padding: 8px 14px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-top: 1px solid var(--border-strong);
     flex: none;
   }
@@ -269,7 +269,7 @@
     align-items: center;
     gap: 6px;
     padding: 6px 14px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     border-top: 1px solid var(--border);
     font-size: 0.8571rem;
     flex: none;

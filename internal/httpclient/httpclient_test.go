@@ -172,6 +172,49 @@ func TestToCurlIncludesAuthAndBody(t *testing.T) {
 	}
 }
 
+func TestSendWithTimingsAndMultipart(t *testing.T) {
+	var gotField, gotContentType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotContentType = r.Header.Get("Content-Type")
+		if err := r.ParseMultipartForm(1 << 20); err == nil {
+			gotField = r.FormValue("note")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"saved":true}`))
+	}))
+	defer srv.Close()
+
+	resp, err := Send(Request{
+		Method:    "POST",
+		URL:       srv.URL + "/upload",
+		Multipart: map[string]string{"note": "hello-world"},
+	})
+	if err != nil {
+		t.Fatalf("Send multipart failed: %v", err)
+	}
+	if resp.Status != 200 || gotField != "hello-world" || !strings.HasPrefix(gotContentType, "multipart/form-data;") {
+		t.Fatalf("unexpected multipart handling: status=%d field=%q ct=%q", resp.Status, gotField, gotContentType)
+	}
+	if resp.Timings == nil {
+		t.Fatal("expected Response.Timings populated")
+	}
+	if resp.Timings.DNSMs < 0 || resp.Timings.TCPMs < 0 || resp.Timings.TLSMs < 0 || resp.Timings.TTFBMs < 0 || resp.Timings.TransferMs < 0 {
+		t.Fatalf("expected non-negative timing values, got %+v", resp.Timings)
+	}
+
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer tlsSrv.Close()
+	tlsResp, err := Send(Request{Method: "GET", URL: tlsSrv.URL})
+	if err != nil {
+		t.Fatalf("Send TLS failed: %v", err)
+	}
+	if tlsResp.Timings == nil || tlsResp.Timings.TLSMs < 0 {
+		t.Fatalf("expected TLS timing breakdown, got %+v", tlsResp.Timings)
+	}
+}
+
 func containsStr(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || (len(sub) > 0 && findSub(s, sub)))
 }

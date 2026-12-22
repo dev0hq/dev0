@@ -153,13 +153,13 @@
       </div>
     {/if}
 
-    <section class="rs-card">
+    <section class="rs-section">
       <div class="rs-head">
         <div class="row-gap">
           <strong class="rs-title">Memory Sampling</strong>
           {#if memStats}
-            <span class="rs-badge mono">{memStats.sampledKeys} sampled</span>
-            <span class="rs-badge mono">{formatBytes(memStats.totalBytes)}</span>
+            <span class="badge mono">{memStats.sampledKeys} sampled</span>
+            <span class="badge mono">{formatBytes(memStats.totalBytes)}</span>
           {/if}
         </div>
         <div class="row-gap-sm">
@@ -198,7 +198,7 @@
               >
                 {item.key}
               </button>
-              <span class="rs-badge mono">{item.type || 'key'}</span>
+              <span class="badge mono">{item.type || 'key'}</span>
               <div class="rs-bar-track" aria-hidden="true">
                 <div
                   class="rs-bar-fill"
@@ -212,11 +212,11 @@
       {/if}
     </section>
 
-    <section class="rs-card">
+    <section class="rs-section">
       <div class="rs-head">
         <div class="row-gap">
           <strong class="rs-title">Slowlog</strong>
-          <span class="rs-badge mono">{slowlog.length} entries</span>
+          <span class="badge mono">{slowlog.length} entries</span>
         </div>
         <div class="row-gap-sm">
           <UiSelect
@@ -243,7 +243,7 @@
           {/if}
         </div>
       {:else}
-        <div class="rs-table-wrap">
+        <div class="rs-scroll">
           <table class="rs-table">
             <thead>
               <tr><th>ID</th><th>Duration</th><th>Timestamp</th><th>Command</th></tr>
@@ -270,16 +270,13 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    background: var(--bg);
   }
-  .rs-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    padding: var(--panel-pad);
+  .rs-section {
+    border-bottom: 1px solid var(--border);
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -294,14 +291,6 @@
   .rs-title {
     font-size: 0.9286rem;
     font-weight: 600;
-  }
-  .rs-badge {
-    font-size: 0.7857rem;
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-2);
   }
   .rs-empty {
     font-size: 0.8571rem;
@@ -349,7 +338,7 @@
     color: var(--text-2);
     font-size: 0.7857rem;
   }
-  .rs-table-wrap {
+  .rs-scroll {
     overflow-x: auto;
   }
   .rs-table {

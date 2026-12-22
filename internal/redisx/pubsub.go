@@ -222,3 +222,31 @@ func awaitSubAcks(ctx context.Context, ps *redis.PubSub, expected int, early *[]
 	}
 	return nil
 }
+
+// Publish sends a message to a Redis Pub/Sub channel and returns the number of receiving clients.
+func (c *Client) Publish(conn store.DBConnection, password, channel, payload string, safeMode bool) (int64, error) {
+	if conn.ReadOnly {
+		return 0, fmt.Errorf("connection %q is read-only", conn.Label)
+	}
+	channel = strings.TrimSpace(channel)
+	if channel == "" {
+		return 0, fmt.Errorf("channel name is required")
+	}
+	if err := ValidateCommand("PUBLISH", conn.ReadOnly, safeMode); err != nil {
+		return 0, err
+	}
+	if len(payload) > maxRedisStringBytes {
+		return 0, fmt.Errorf("payload exceeds maximum length (%d bytes)", maxRedisStringBytes)
+	}
+
+	rc, release, err := c.acquire(conn, password)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	return rc.Publish(ctx, channel, payload).Result()
+}

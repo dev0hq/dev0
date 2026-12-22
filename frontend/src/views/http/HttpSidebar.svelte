@@ -292,7 +292,7 @@
     gap: 6px;
     padding: 6px 8px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
   }
   .sm-input {
     height: var(--input-h-sm);
@@ -306,7 +306,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 4px 6px;
-    background: var(--bg-ctx);
+    background: var(--bg);
     gap: 4px;
   }
   .col-toggle {

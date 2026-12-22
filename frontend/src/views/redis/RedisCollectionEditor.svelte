@@ -406,7 +406,7 @@
     gap: 6px;
     padding: 6px 12px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
     flex-wrap: wrap;
   }

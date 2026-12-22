@@ -282,7 +282,7 @@
     gap: 10px;
     padding: 6px 12px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
     min-width: 0;
   }
@@ -323,7 +323,7 @@
     gap: 10px;
     padding: 5px 12px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
     flex-wrap: wrap;
   }

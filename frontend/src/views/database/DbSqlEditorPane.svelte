@@ -16,9 +16,12 @@
     hasActive: boolean;
     isReadOnly: boolean;
     running: boolean;
+    explaining?: boolean;
     timeoutSec?: number;
     onTimeoutChange?: (sec: number) => void;
     onRun: (explicitSql?: string) => void;
+    onExplain?: () => void;
+    onOpenDdl?: () => void;
     onFormat: () => void;
     onSelectTab: (id: string) => void;
     onAddTab: () => void;
@@ -40,9 +43,12 @@
     hasActive,
     isReadOnly,
     running,
+    explaining = false,
     timeoutSec = 30,
     onTimeoutChange,
     onRun,
+    onExplain,
+    onOpenDdl,
     onFormat,
     onSelectTab,
     onAddTab,
@@ -166,6 +172,31 @@
           />
           <span>s</span>
         </label>
+      {/if}
+      {#if onExplain}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="zap"
+          disabled={!hasActive || !sql.trim() || explaining}
+          loading={explaining}
+          title="Explain query plan"
+          onclick={onExplain}
+        >
+          Explain
+        </UiButton>
+      {/if}
+      {#if onOpenDdl}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="layers"
+          disabled={!hasActive}
+          title={activeTable ? `Inspect DDL for ${activeTable}` : 'Open visual DDL designer'}
+          onclick={onOpenDdl}
+        >
+          DDL
+        </UiButton>
       {/if}
       <UiButton
         variant="icon"

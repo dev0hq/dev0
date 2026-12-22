@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton } from '../../components/ui';
+  import { matchRedisHint } from './redisCommandHints';
   import { VIEWER_PREVIEW_LIMIT } from './redisHelpers';
 
   interface Props {
@@ -7,10 +8,12 @@
     cliCmd: string;
     cliOut: string;
     cliRunning: boolean;
+    cliHistory?: string[];
     onCliCmdChange: (val: string) => void;
     onRunCli: (explicit?: string) => void;
     onLoadServerInfo: () => void;
     onLoadSlowLog: () => void;
+    onClearHistory?: () => void;
     onCliKeydown: (e: KeyboardEvent) => void;
   }
 
@@ -19,12 +22,18 @@
     cliCmd,
     cliOut,
     cliRunning,
+    cliHistory = [],
     onCliCmdChange,
     onRunCli,
     onLoadServerInfo,
     onLoadSlowLog,
+    onClearHistory,
     onCliKeydown,
   }: Props = $props();
+
+  let historyOpen = $state(false);
+
+  const activeHint = $derived(matchRedisHint(cliCmd));
 
   const cliOutPreview = $derived.by(() => {
     if (!cliOut) return '';
@@ -34,15 +43,68 @@
 </script>
 
 <div class="cli-quick-bar">
-  {#each ['PING', 'DBSIZE'] as qCmd (qCmd)}
-    <UiButton size="sm" variant="ghost" disabled={!selectedId || cliRunning} onclick={() => onRunCli(qCmd)}>
-      {qCmd}
+  <div class="row-gap-sm">
+    {#each ['PING', 'DBSIZE'] as qCmd (qCmd)}
+      <UiButton size="sm" variant="ghost" disabled={!selectedId || cliRunning} onclick={() => onRunCli(qCmd)}>
+        {qCmd}
+      </UiButton>
+    {/each}
+    <UiButton size="sm" variant="ghost" disabled={!selectedId} onclick={onLoadServerInfo}>INFO</UiButton>
+    <UiButton size="sm" variant="ghost" disabled={!selectedId} onclick={onLoadSlowLog}>SLOWLOG</UiButton>
+  </div>
+  <div class="row-gap-sm">
+    <UiButton
+      size="sm"
+      variant="ghost"
+      icon="history"
+      ariaPressed={historyOpen}
+      disabled={!selectedId}
+      onclick={() => (historyOpen = !historyOpen)}
+    >
+      History{cliHistory.length > 0 ? ` (${cliHistory.length})` : ''}
     </UiButton>
-  {/each}
-  <UiButton size="sm" variant="ghost" disabled={!selectedId} onclick={onLoadServerInfo}>INFO</UiButton>
-  <UiButton size="sm" variant="ghost" disabled={!selectedId} onclick={onLoadSlowLog}>SLOWLOG</UiButton>
+  </div>
 </div>
-<pre class="redis-viewer">{cliOutPreview || 'Run a safe command below (↑/↓ for history).'}</pre>
+
+{#if historyOpen}
+  <div class="cli-hist-drawer" role="region" aria-label="Redis command history">
+    <div class="cli-hist-head">
+      <span class="muted hist-lbl">Saved commands (redacted, last 200)</span>
+      {#if onClearHistory && cliHistory.length > 0}
+        <UiButton size="sm" variant="ghost" icon="trash" onclick={onClearHistory}>Clear</UiButton>
+      {/if}
+    </div>
+    {#if cliHistory.length === 0}
+      <div class="muted hist-empty">No persisted commands for this connection yet.</div>
+    {:else}
+      <div class="cli-hist-list">
+        {#each cliHistory.slice(0, 40) as cmd, idx (`${cmd}-${idx}`)}
+          <button
+            type="button"
+            class="hist-row mono truncate"
+            title={cmd}
+            onclick={() => {
+              onCliCmdChange(cmd);
+              historyOpen = false;
+            }}
+          >
+            {cmd}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<pre class="redis-viewer">{cliOutPreview || 'Run a safe command below (↑/↓ for persisted history).'}</pre>
+
+{#if activeHint}
+  <div class="cli-hint-bar">
+    <span class="mono hint-syntax">{activeHint.syntax}</span>
+    <span class="muted hint-summary">{activeHint.summary}</span>
+  </div>
+{/if}
+
 <div class="cli-input-bar">
   <span class="mono muted cli-prompt" aria-hidden="true">&gt;</span>
   <input
@@ -83,11 +145,75 @@
   .cli-quick-bar {
     display: flex;
     align-items: center;
-    gap: 4px;
+    justify-content: space-between;
+    gap: 8px;
     padding: 5px 10px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
+  }
+  .cli-hist-drawer {
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    max-height: 160px;
+    display: flex;
+    flex-direction: column;
+    flex: none;
+  }
+  .cli-hist-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .hist-lbl,
+  .hist-empty {
+    font-size: 0.7857rem;
+  }
+  .hist-empty {
+    padding: 8px 10px;
+  }
+  .cli-hist-list {
+    overflow: auto;
+    padding: 4px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .hist-row {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 0.7857rem;
+    cursor: pointer;
+  }
+  .hist-row:hover {
+    background: var(--surface-2);
+  }
+  .cli-hint-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 0.7857rem;
+    flex: none;
+  }
+  .hint-syntax {
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hint-summary {
+    flex: none;
+    white-space: nowrap;
   }
   .cli-input-bar {
     display: flex;
@@ -95,7 +221,7 @@
     gap: 8px;
     padding: 8px 12px;
     border-top: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
     flex: none;
   }
   .cli-prompt {

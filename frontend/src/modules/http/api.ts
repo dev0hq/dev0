@@ -30,6 +30,19 @@ export interface SessionVarView {
   value: string;
   isSecret: boolean;
 }
+
+export interface HTTPTimingBreakdown {
+  dnsMs: number;
+  tcpMs: number;
+  tlsMs: number;
+  ttfbMs: number;
+  transferMs: number;
+  reused?: boolean;
+}
+
+export type HTTPResponseWithTimings = HTTPResponseSpec & {
+  timings?: HTTPTimingBreakdown;
+};
 import type {
   AssertionRule,
   ExtractorRule,
@@ -50,7 +63,7 @@ import type {
 
 export const httpApi = {
   sendHTTPRequest: (req: HTTPRequestSpec) =>
-    invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequest', () =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'SendHTTPRequest', () =>
       wailsHTTP.SendHTTPRequest(req as unknown as whttp.Request),
     ),
   startWebhookCatcher: (port = 4040) =>
@@ -93,9 +106,9 @@ export const httpApi = {
       () => undefined,
     ),
   replayWebhook: (eventId: string, targetUrl: string) =>
-    invoke<HTTPResponseSpec>('HTTPAPI', 'ReplayWebhook', () => wailsHTTP.ReplayWebhook(eventId, targetUrl)),
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'ReplayWebhook', () => wailsHTTP.ReplayWebhook(eventId, targetUrl)),
   sendHTTPRequestTracked: (requestId: string, req: HTTPRequestSpec) =>
-    invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequestTracked', () =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'SendHTTPRequestTracked', () =>
       wailsHTTP.SendHTTPRequestTracked(requestId, req as unknown as whttp.Request),
     ),
   cancelHTTPRequest: (requestId: string) =>
@@ -163,7 +176,7 @@ export const httpApi = {
   deleteWebhookEvent: (eventId: string) =>
     invoke<void>('HTTPAPI', 'DeleteWebhookEvent', () => wailsHTTP.DeleteWebhookEvent(eventId)),
   sendGraphQL: (req: GraphQLRequestSpec) =>
-    invoke<HTTPResponseSpec>('HTTPAPI', 'SendGraphQL', () =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'SendGraphQL', () =>
       wailsHTTP.SendGraphQL(req as unknown as Parameters<typeof wailsHTTP.SendGraphQL>[0]),
     ),
   introspectGraphQL: (url: string, headers: Record<string, string>) =>
@@ -293,7 +306,7 @@ export const httpApi = {
       () => undefined,
     ),
   sendHTTPRequestWithEnv: (requestId: string, envId: string, req: HTTPRequestSpec) =>
-    invoke<HTTPResponseSpec>('HTTPAPI', 'SendHTTPRequestWithEnv', () =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'SendHTTPRequestWithEnv', () =>
       wailsHTTP.SendHTTPRequestWithEnv(requestId, envId, req as unknown as whttp.Request),
     ),
 };

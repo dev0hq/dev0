@@ -503,6 +503,86 @@ export class StreamEntry {
 }
 
 /**
+ * StreamGroupInfo describes one consumer group returned by XINFO GROUPS.
+ */
+export class StreamGroupInfo {
+    "name": string;
+    "consumers": number;
+    "pending": number;
+    "lastDeliveredId": string;
+    "entriesRead": number;
+    "lag": number;
+
+    /** Creates a new StreamGroupInfo instance. */
+    constructor($$source: Partial<StreamGroupInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("consumers" in $$source)) {
+            this["consumers"] = 0;
+        }
+        if (!("pending" in $$source)) {
+            this["pending"] = 0;
+        }
+        if (!("lastDeliveredId" in $$source)) {
+            this["lastDeliveredId"] = "";
+        }
+        if (!("entriesRead" in $$source)) {
+            this["entriesRead"] = 0;
+        }
+        if (!("lag" in $$source)) {
+            this["lag"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamGroupInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamGroupInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamGroupInfo($$parsedSource as Partial<StreamGroupInfo>);
+    }
+}
+
+/**
+ * StreamPendingEntry describes one unacknowledged entry returned by XPENDING.
+ */
+export class StreamPendingEntry {
+    "id": string;
+    "consumer": string;
+    "idleMs": number;
+    "retryCount": number;
+
+    /** Creates a new StreamPendingEntry instance. */
+    constructor($$source: Partial<StreamPendingEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("consumer" in $$source)) {
+            this["consumer"] = "";
+        }
+        if (!("idleMs" in $$source)) {
+            this["idleMs"] = 0;
+        }
+        if (!("retryCount" in $$source)) {
+            this["retryCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamPendingEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamPendingEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamPendingEntry($$parsedSource as Partial<StreamPendingEntry>);
+    }
+}
+
+/**
  * StreamRangeResult holds stream length metadata plus the requested XRANGE slice.
  */
 export class StreamRangeResult {

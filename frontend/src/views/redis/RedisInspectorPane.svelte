@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton, UiDropdownMenu, UiTabs, type UiMenuItem } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, UiMetaRow, UiTabs, type UiMenuItem } from '../../components/ui';
   import type { DBConnection, RedisKeyDetail } from '../../lib/types';
   import RedisStreamsPanel from './RedisStreamsPanel.svelte';
   import RedisProbabilisticPanel from './RedisProbabilisticPanel.svelte';
@@ -19,6 +19,7 @@
     cliCmd: string;
     cliOut: string;
     cliRunning: boolean;
+    cliHistory: string[];
     keyMenuItems: UiMenuItem[];
     onTabChange: (tab: RedisInspectorTab) => void;
     onRefreshKey: (key: string) => void;
@@ -32,6 +33,7 @@
     onRunCli: (explicit?: string) => void;
     onLoadServerInfo: () => void;
     onLoadSlowLog: () => void;
+    onClearHistory: () => void;
     onCliKeydown: (e: KeyboardEvent) => void;
     onGuardMutation: (
       title: string,
@@ -53,6 +55,7 @@
     cliCmd,
     cliOut,
     cliRunning,
+    cliHistory,
     keyMenuItems,
     onTabChange,
     onRefreshKey,
@@ -66,6 +69,7 @@
     onRunCli,
     onLoadServerInfo,
     onLoadSlowLog,
+    onClearHistory,
     onCliKeydown,
     onGuardMutation,
     onLog,
@@ -86,7 +90,7 @@
     />
     {#if inspectorTab === 'value' && detail && detailTTL}
       <div class="row-gap-sm min-w-0">
-        <span class="mono muted head-meta">{detail.type} · TTL {detailTTL.text}</span>
+        <UiMetaRow mono items={[detail.type, `TTL ${detailTTL.text}`]} />
         <UiButton
           variant="icon"
           size="sm"
@@ -157,10 +161,12 @@
       {cliCmd}
       {cliOut}
       {cliRunning}
+      {cliHistory}
       {onCliCmdChange}
       {onRunCli}
       {onLoadServerInfo}
       {onLoadSlowLog}
+      {onClearHistory}
       {onCliKeydown}
     />
   {:else if inspectorTab === 'streams'}
@@ -173,17 +179,13 @@
   {:else if inspectorTab === 'prob'}
     <RedisProbabilisticPanel conn={activeConn} {onLog} {onGuardMutation} />
   {:else if inspectorTab === 'pubsub'}
-    <RedisPubSubPanel conn={activeConn} {onLog} />
+    <RedisPubSubPanel conn={activeConn} {onLog} {onGuardMutation} />
   {/if}
 </section>
 
 <style>
   .redis-main {
     height: 100%;
-  }
-  .head-meta {
-    font-size: 0.7857rem;
-    white-space: nowrap;
   }
   .redis-tabs-head {
     padding: 0 10px 0 0;

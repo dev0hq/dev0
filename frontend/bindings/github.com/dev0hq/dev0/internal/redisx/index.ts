@@ -16,6 +16,8 @@ export {
     SlowLogEntry,
     SlowlogEntry,
     StreamEntry,
+    StreamGroupInfo,
+    StreamPendingEntry,
     StreamRangeResult,
     TestResult,
     ZSetMember,

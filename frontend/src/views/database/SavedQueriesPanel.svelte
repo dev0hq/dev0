@@ -127,7 +127,7 @@
 </script>
 
 {#if open}
-  <aside class="sq-panel" aria-label="Saved SQL queries">
+  <aside class="sq-drawer" aria-label="Saved SQL queries">
     <div class="wb-pane-head sq-head">
       <strong class="sq-title">Saved Queries</strong>
       <div class="row-gap-sm">
@@ -158,7 +158,6 @@
       </label>
       <UiButton
         size="sm"
-        variant="primary"
         type="submit"
         icon="save"
         disabled={saving || !title.trim() || !currentSql.trim()}
@@ -249,7 +248,7 @@
 </UiAlertDialog>
 
 <style>
-  .sq-panel {
+  .sq-drawer {
     width: min(280px, 42vw);
     min-width: 200px;
     flex: none;
@@ -273,7 +272,7 @@
     gap: 6px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--border);
-    background: var(--surface);
+    background: var(--bg);
   }
   .sq-search-wrap {
     padding: 6px 10px;
@@ -327,11 +326,11 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-sm);
     padding: 5px 4px 5px 6px;
   }
   .sq-row:hover {
-    background: var(--surface-hover);
+    background: var(--surface-2);
   }
   .sq-row-btn {
     flex: 1;

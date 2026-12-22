@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { Stream, type WailsSocket } from '@wailsio/runtime';
-  import { UiButton, UiCodeEditor, UiEmptyState, UiStatusDot } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
-  import { httpApi } from '../../modules/http/api';
-  import type { GraphQLTypeSummary, HTTPResponseSpec, StreamFrame } from '../../lib/types';
+  import type { StreamFrame } from '../../lib/types';
+  import HttpGraphqlPane from './HttpGraphqlPane.svelte';
+  import HttpRealtimeHeadersDrawer from './HttpRealtimeHeadersDrawer.svelte';
+  import { buildAuthHeaders, kvRowsToRecord, type HttpAuthType, type KvRow } from './httpHelpers';
 
   interface Props {
     mode: 'graphql' | 'ws' | 'sse';
@@ -16,16 +18,13 @@
 
   let { mode, onLog }: Props = $props();
 
-  // GraphQL state
-  let gqlUrl = $state('http://127.0.0.1:8080/graphql');
-  let gqlQuery = $state('query Health {\n  __typename\n}');
-  let gqlVars = $state('{}');
-  let gqlResp = $state.raw<HTTPResponseSpec | null>(null);
-  let gqlTypes = $state.raw<GraphQLTypeSummary[]>([]);
-  let gqlBusy = $state(false);
-  let gqlErr = $state('');
+  let drawerOpen = $state(false);
+  let authType = $state<HttpAuthType>('none');
+  let authUser = $state('');
+  let authToken = $state('');
+  let authHeader = $state('X-Api-Key');
+  let headerRows = $state.raw<KvRow[]>([]);
 
-  // WS / SSE state
   let streamUrl = $state('ws://127.0.0.1:8080/ws');
   let streamSendText = $state('{"type":"ping"}');
   let connState = $state<'idle' | 'connecting' | 'live' | 'error'>('idle');
@@ -34,8 +33,11 @@
   type StreamSocket = WailsSocket | WebSocket;
   let lastMode = '';
   let socket: StreamSocket | null = null;
-  let gqlSeq = 0;
   const encoder = new TextEncoder();
+
+  const configuredHeaderCount = $derived(
+    headerRows.filter((r) => r.enabled && r.key.trim()).length + (authType !== 'none' ? 1 : 0),
+  );
 
   $effect(() => {
     if (mode !== lastMode) {
@@ -95,10 +97,11 @@
     connState = 'connecting';
     const endpoint = mode === 'ws' ? 'http:ws' : 'http:sse';
     const ws = Stream(endpoint);
+    const headers = buildAuthHeaders(kvRowsToRecord(headerRows), authType, authUser, authToken, authHeader);
     socket = ws;
     ws.onopen = () => {
       if (socket !== ws) return;
-      sendCtrl(ws, { type: 'open', url: streamUrl.trim() });
+      sendCtrl(ws, { type: 'open', url: streamUrl.trim(), headers });
     };
     ws.onmessage = (ev) => {
       if (socket !== ws) return;
@@ -110,9 +113,7 @@
           connState = 'error';
           streamErr = frame.data ?? 'stream error';
         }
-        if (frame.kind === 'closed') {
-          connState = 'idle';
-        }
+        if (frame.kind === 'closed') connState = 'idle';
         appendFrame(frame);
       } catch {
         // Ignore malformed frame
@@ -137,116 +138,27 @@
     sendCtrl(socket, { type: 'send', data: streamSendText });
   }
 
-  async function runGraphQL() {
-    const seq = ++gqlSeq;
-    gqlBusy = true;
-    gqlErr = '';
-    try {
-      const next = await httpApi.sendGraphQL({
-        url: gqlUrl.trim(),
-        query: gqlQuery,
-        variables: gqlVars.trim(),
-      });
-      if (seq !== gqlSeq) return;
-      gqlResp = next;
-      onLog('http', 'ok', `GraphQL ${next.status} (${next.durationMs} ms)`);
-    } catch (err) {
-      if (seq === gqlSeq) gqlErr = String(err);
-    } finally {
-      if (seq === gqlSeq) gqlBusy = false;
-    }
-  }
-
-  async function introspect() {
-    const seq = ++gqlSeq;
-    gqlBusy = true;
-    gqlErr = '';
-    try {
-      const next = await httpApi.introspectGraphQL(gqlUrl.trim(), {});
-      if (seq !== gqlSeq) return;
-      gqlTypes = next;
-      onLog('http', 'ok', `Introspected ${next.length} GraphQL type(s)`);
-    } catch (err) {
-      if (seq === gqlSeq) gqlErr = String(err);
-    } finally {
-      if (seq === gqlSeq) gqlBusy = false;
-    }
-  }
-
   onDestroy(disconnect);
 </script>
 
 <div class="rt-root">
   {#if mode === 'graphql'}
-    <div class="rt-bar">
-      <input
-        class="ui-input mono rt-url"
-        type="text"
-        aria-label="GraphQL endpoint URL"
-        placeholder="http://127.0.0.1:8080/graphql"
-        bind:value={gqlUrl}
-      />
-      <UiButton size="sm" disabled={gqlBusy || !gqlUrl.trim()} onclick={introspect}>Introspect</UiButton>
-      <UiButton
-        variant="primary"
-        size="sm"
-        disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()}
-        onclick={runGraphQL}
-      >
-        {gqlBusy ? 'Sending…' : 'Send'}
-      </UiButton>
-    </div>
-    {#if gqlErr}
-      <div class="inline-banner err" role="alert">{gqlErr}</div>
-    {/if}
-    <div class="gql-grid">
-      <div class="gql-col">
-        <div class="pane-cap mono muted">Query</div>
-        <UiCodeEditor
-          ariaLabel="GraphQL query"
-          lang="text"
-          minHeight="180px"
-          bind:value={gqlQuery}
-          onRun={runGraphQL}
-        />
-        <div class="pane-cap mono muted">Variables (JSON)</div>
-        <UiCodeEditor ariaLabel="GraphQL variables" lang="json" minHeight="100px" bind:value={gqlVars} />
-      </div>
-      <div class="gql-col">
-        <div class="pane-cap mono muted">
-          {gqlResp ? `Response · HTTP ${gqlResp.status} · ${gqlResp.durationMs} ms` : 'Response'}
-        </div>
-        {#if gqlResp}
-          <UiCodeEditor
-            ariaLabel="GraphQL response"
-            lang="json"
-            readOnly={true}
-            minHeight="220px"
-            value={gqlResp.body}
-          />
-        {:else}
-          <UiEmptyState
-            icon="code"
-            title="No response yet"
-            description="Run a GraphQL query or introspect schema."
-            centered
-          />
-        {/if}
-        {#if gqlTypes.length > 0}
-          <div class="schema-box">
-            <div class="pane-cap mono muted">Schema ({gqlTypes.length} types)</div>
-            <div class="schema-list">
-              {#each gqlTypes.slice(0, 30) as t (`${t.kind}:${t.name}`)}
-                <div class="schema-item mono">
-                  <strong>{t.name}</strong>
-                  <span class="muted">{t.kind}{t.fields?.length ? ` · ${t.fields.slice(0, 6).join(', ')}` : ''}</span>
-                </div>
-              {/each}
-            </div>
-          </div>
-        {/if}
-      </div>
-    </div>
+    <HttpGraphqlPane
+      {drawerOpen}
+      {authType}
+      {authUser}
+      {authToken}
+      {authHeader}
+      {headerRows}
+      {configuredHeaderCount}
+      onToggleDrawer={() => (drawerOpen = !drawerOpen)}
+      onAuthTypeChange={(v) => (authType = v)}
+      onAuthUserChange={(v) => (authUser = v)}
+      onAuthTokenChange={(v) => (authToken = v)}
+      onAuthHeaderChange={(v) => (authHeader = v)}
+      onHeaderRowsChange={(rows) => (headerRows = rows)}
+      {onLog}
+    />
   {:else}
     <div class="rt-bar">
       <UiStatusDot
@@ -261,6 +173,15 @@
         placeholder={mode === 'ws' ? 'ws://127.0.0.1:8080/ws' : 'http://127.0.0.1:8080/events'}
         bind:value={streamUrl}
       />
+      <UiButton
+        size="sm"
+        variant="ghost"
+        icon="key"
+        ariaPressed={drawerOpen}
+        onclick={() => (drawerOpen = !drawerOpen)}
+      >
+        Headers / Auth{configuredHeaderCount > 0 ? ` (${configuredHeaderCount})` : ''}
+      </UiButton>
       {#if connState === 'live' || connState === 'connecting'}
         <UiButton size="sm" onclick={disconnect}>Disconnect</UiButton>
       {:else}
@@ -268,6 +189,20 @@
       {/if}
       <UiButton size="sm" variant="ghost" disabled={frames.length === 0} onclick={() => (frames = [])}>Clear</UiButton>
     </div>
+    {#if drawerOpen}
+      <HttpRealtimeHeadersDrawer
+        {authType}
+        {authUser}
+        {authToken}
+        {authHeader}
+        {headerRows}
+        onAuthTypeChange={(v) => (authType = v)}
+        onAuthUserChange={(v) => (authUser = v)}
+        onAuthTokenChange={(v) => (authToken = v)}
+        onAuthHeaderChange={(v) => (authHeader = v)}
+        onHeaderRowsChange={(rows) => (headerRows = rows)}
+      />
+    {/if}
     {#if streamErr}
       <div class="inline-banner err" role="alert">{streamErr}</div>
     {/if}
@@ -324,52 +259,13 @@
     gap: 8px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
+    background: var(--bg);
   }
   .rt-url {
     flex: 1;
     min-width: 0;
     height: var(--input-h-sm);
     font-size: 0.8571rem;
-  }
-  .gql-grid {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    overflow: hidden;
-  }
-  .gql-col {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow-y: auto;
-    border-right: 1px solid var(--border);
-  }
-  .gql-col:last-child {
-    border-right: none;
-  }
-  .pane-cap {
-    padding: 6px 12px;
-    font-size: 0.7857rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
-  }
-  .schema-box {
-    border-top: 1px solid var(--border);
-  }
-  .schema-list {
-    padding: 6px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 160px;
-    overflow-y: auto;
-    font-size: 0.7857rem;
-  }
-  .schema-item {
-    display: flex;
-    gap: 8px;
   }
   .rt-timeline {
     flex: 1;
