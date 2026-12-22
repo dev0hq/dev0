@@ -5,6 +5,7 @@
 <script lang="ts">
   import { UiAlertDialog, UiButton, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
   import GitWorktreesSection, { type GitWorktreeEntry } from './GitWorktreesSection.svelte';
+  import './gitWriteControls.css';
 
   interface Props {
     repoPath: string;
@@ -376,108 +377,3 @@
     </UiButton>
   {/snippet}
 </UiAlertDialog>
-
-<style>
-  .git-write-controls {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    min-width: 0;
-  }
-  .gw-block {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    min-width: 0;
-  }
-  .gw-block:first-of-type {
-    padding-top: 0;
-    border-top: none;
-  }
-  .gw-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .gw-title {
-    margin: 0;
-    font-size: 0.9286rem;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .gw-meta {
-    font-size: 0.7857rem;
-  }
-  .gw-row {
-    gap: 6px;
-    align-items: center;
-  }
-  .gw-grow {
-    flex: 1;
-    min-width: 180px;
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-  }
-  .gw-remote {
-    width: 120px;
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-  }
-  .gw-textarea {
-    resize: vertical;
-    min-height: 56px;
-    font-size: 0.8571rem;
-    padding: 8px 10px;
-  }
-  .gw-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .gw-check input[type='checkbox'] {
-    accent-color: var(--accent);
-  }
-  .gw-file-list {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-    max-height: 180px;
-    overflow: auto;
-  }
-  .gw-file-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--border);
-    cursor: pointer;
-  }
-  .gw-file-row:last-child {
-    border-bottom: none;
-  }
-  .gw-file-row input[type='checkbox'] {
-    accent-color: var(--accent);
-    flex: none;
-  }
-  .gw-file-path {
-    font-size: 0.7857rem;
-    overflow-wrap: anywhere;
-  }
-  .gw-error {
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--red);
-    color: var(--red);
-    background: var(--bg-deep);
-    font-size: 0.7857rem;
-    overflow-wrap: anywhere;
-  }
-</style>

@@ -1,0 +1,119 @@
+.git-write-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.git-write-controls .gw-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.git-write-controls .gw-block:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.git-write-controls .gw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-write-controls .gw-title {
+  margin: 0;
+  font-size: 0.9286rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.git-write-controls .gw-meta {
+  font-size: 0.7857rem;
+}
+
+.git-write-controls .gw-row {
+  gap: 6px;
+  align-items: center;
+}
+
+.git-write-controls .gw-grow {
+  flex: 1;
+  min-width: 180px;
+  height: var(--input-h-sm);
+  font-size: 0.8571rem;
+}
+
+.git-write-controls .gw-remote {
+  width: 120px;
+  height: var(--input-h-sm);
+  font-size: 0.8571rem;
+}
+
+.git-write-controls .gw-textarea {
+  resize: vertical;
+  min-height: 56px;
+  font-size: 0.8571rem;
+  padding: 8px 10px;
+}
+
+.git-write-controls .gw-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8571rem;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.git-write-controls .gw-check input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+.git-write-controls .gw-file-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  max-height: 180px;
+  overflow: auto;
+}
+
+.git-write-controls .gw-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.git-write-controls .gw-file-row:last-child {
+  border-bottom: none;
+}
+
+.git-write-controls .gw-file-row input[type='checkbox'] {
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.git-write-controls .gw-file-path {
+  font-size: 0.7857rem;
+  overflow-wrap: anywhere;
+}
+
+.git-write-controls .gw-error {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--red);
+  color: var(--red);
+  background: var(--bg-deep);
+  font-size: 0.7857rem;
+  overflow-wrap: anywhere;
+}

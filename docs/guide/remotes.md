@@ -1,32 +1,28 @@
 # Remote SSH Devboxes
 
-The **Remotes** module (`internal/remote`, `internal/app/mod_remotes.go`, `frontend/src/modules/remotes/`) lets you inspect and control declarative remote SSH devboxes over existing saved SSH connections while keeping credentials strictly in the OS keyring / Windows Credential Manager.
+The **Remotes** module (`internal/remote`, `internal/app/mod_remotes*.go`, `frontend/src/modules/remotes/`) lets you inspect, control, stream logs from, and tunnel into declarative remote SSH devboxes while keeping all credentials strictly in the OS keyring / Windows Credential Manager.
 
-## Core Design & Guardrails
+## Canonical `Devbox` v4 & Guardrails
 
-- **No stored credentials:** `remote_devboxes` rows store only metadata (`id`, `name`, `host`, `port`, `username`, `env`, `supervisor`, `ssh_host_id`, `services_json`, `tunnels_json`, `updated_at`). Authentication reuses the saved host entry in the **SSH** module (`sshHostId`).
-- **Fail-closed SHA-256 trust pinning (`trusted_remotes`):** before any remote SSH execution (`CheckRemoteStatus`, `ControlRemoteService`, `GetRemoteLogs`), `dev0` computes the SHA-256 of the devbox's canonical spec:
-  `host:port:user:supervisor:services:tunnels`
-  (services and tunnels are normalized and sorted). Execution is blocked unless a matching record exists in `trusted_remotes` (constant-time compare via `subtle.ConstantTimeCompare`). Editing any canonical field invalidates trust automatically until you explicitly re-trust the devbox.
-- **Production confirmation guard (`confirmProd`):** devboxes with `env` set to `"prod"` or `"production"` block service control actions and tunnel validation/activation unless you explicitly pass `confirmProd = true` (or `--confirm-prod` on CLI).
-- **Declared-service allowlist:** when a devbox declares a non-empty `services` list, `ControlRemoteService` and `GetRemoteLogs` reject any unit not present in that list.
-- **Strict command & unit validation:** unit names must match `^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$` (no `..`, spaces, or shell metacharacters) and are POSIX single-quoted via `ShellQuote`. Only `status`, `start`, `stop`, and `restart` actions are allowed.
-- **TOFU SSH verification:** SSH errors pass through `wrapTOFU`, surfacing host-key mismatches clearly.
+- **Canonical `SSHHost` identity (`v4.0.0`):** `Devbox` v4 references a canonical `SSHHostID` from the **SSH** module instead of duplicating inline host/port/user fields (existing v3 devboxes auto-migrate by linking/resolving their `SSHHost`). SSH hosts also support FIDO2 hardware keys (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`), opt-in `forwardAgent` (default `false`), and SHA-pinned / allowlisted `ProxyCommand` templates (`aws ssm start-session`, `cloudflared access ssh`, `ssh -W`).
+- **Fail-closed SHA-256 trust pinning (`trusted_remotes`):** before any remote SSH execution (`CheckRemoteStatus`, `ControlRemoteService`, `GetRemoteLogs`, `StreamRemoteLogs`, `StartRemoteTunnels`), `dev0` computes the SHA-256 of the devbox's canonical spec — including **`sshHostFingerprint`** in `v4.0.0` so SSH host-key changes invalidate trust automatically until you explicitly re-trust the devbox.
+- **Production confirmation guard (`confirmProd`):** devboxes with `env` set to `"prod"` or `"production"` block service control and tunnel activation unless you explicitly confirm (`confirmProd = true` or `--confirm-prod`). `config.remotes.allowAutoTunnel` **strictly never** auto-tunnels `production` devboxes.
+- **Declared-service allowlist & POSIX single-quoting:** unit names must match `^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$` and are quoted via `ShellQuote`. Only `status`, `start`, `stop`, and `restart` actions are allowed.
 
 ## Supported Supervisors
 
-| Supervisor | List Command | Control Command | Log Command |
+| Supervisor | List Command | Control Command | Logs / Live Stream |
 | --- | --- | --- | --- |
-| `systemd` | `systemctl --user list-units --type=service --all --no-pager --no-legend --plain` | `systemctl --user <status\|start\|stop\|restart> [--no-pager] -- '<unit>'` | `journalctl --user -u '<unit>' -n <lines> --no-pager --output=short-iso` |
-| `supervisord` | `supervisorctl status` | `supervisorctl <status\|start\|stop\|restart> '<unit>'` | `supervisorctl tail -<bytes> '<unit>'` |
+| `systemd` | `systemctl --user list-units --type=service --all --no-pager --no-legend --plain` | `systemctl --user <status\|start\|stop\|restart> [--no-pager] -- '<unit>'` | `journalctl --user -u '<unit>'` (snapshot & `-f` live stream) |
+| `supervisord` | `supervisorctl status` | `supervisorctl <status\|start\|stop\|restart> '<unit>'` | `supervisorctl tail` (snapshot & `-f` live stream) |
+| `docker-compose` | `docker compose ps --format json` | `docker compose <ps\|start\|stop\|restart> '<service>'` | `docker compose logs --no-color` |
+| `pm2` | `pm2 jlist` | `pm2 <describe\|start\|stop\|restart> '<app>'` | `pm2 logs --nostream` |
 
-Source: [`internal/remote/services.go`](../../internal/remote/services.go) and [`internal/remote/logs.go`](../../internal/remote/logs.go).
+Source: [`internal/remote/services.go`](../../internal/remote/services.go) and [`internal/remote/logs.go`](../../internal/remote/logs.go). `FuzzRemoteSupervisors` fuzzes all 4 supervisor parsers and command builders.
 
-`systemd` uses **`systemctl --user`** and **`journalctl --user`**, so remote devboxes never need passwordless `sudo`.
+## Bounded, Redacted Logs & Live Streaming
 
-## Bounded, Redacted Logs
-
-`GetRemoteLogs` enforces hard caps and sanitization before returning output to the UI:
+`GetRemoteLogs` (snapshot) and `StreamRemoteLogs` / `StopRemoteLogStream` (live `-f` multiplexed onto `logs:live` under source `remote:<id>:<unit>`, max `4` concurrent streams, `250 ms` batching) enforce hard caps and `store.Redact` scrubbing before returning output to the UI:
 
 | Limit | Value | Constant |
 | --- | --- | --- |
@@ -35,11 +31,9 @@ Source: [`internal/remote/services.go`](../../internal/remote/services.go) and [
 | Maximum raw bytes | `256 KiB` | `MaxLogBytes` |
 | Maximum single line length | `8192` bytes | `MaxLogLineBytes` |
 
-Unsafe ASCII control characters (except `\t`) are stripped, and every line is scrubbed through `store.Redact`. When any cap triggers, `truncated` is `true` in the response.
+## Loopback-Only Tunnel Matrix & Auto-Tunneling
 
-## Loopback-Only Tunnel Matrix
-
-Each devbox can declare a list of local-to-remote port forwards (`tunnels`):
+Each devbox can declare local-to-remote port forwards (`tunnels`):
 
 ```json
 {
@@ -51,16 +45,13 @@ Each devbox can declare a list of local-to-remote port forwards (`tunnels`):
 }
 ```
 
-Validation rules ([`internal/remote/tunnels.go`](../../internal/remote/tunnels.go)):
+- **Loopback binds only:** `bindAddr` accepts only `127.0.0.1`, `::1`, or `localhost`.
+- **Conflict detection & port bounds:** detects duplicate `(bindAddr, localPort)` bindings and enforces `1–65535`.
+- **Opt-in `allowAutoTunnel`:** when `remotes.allowAutoTunnel: true` in `config.json`, trusted non-production devbox tunnels start on attach and surface active tunneled DB/Redis endpoints directly in **Databases** and **Redis**. Production devboxes always require interactive confirmation.
 
-- **Loopback binds only:** `bindAddr` defaults to `"127.0.0.1"` and accepts only `127.0.0.1`, `::1`, or `localhost`. Wildcard binds (`0.0.0.0`, `::`), LAN IPs, and non-localhost hostnames are rejected.
-- **Conflict detection:** duplicate canonical `(bindAddr, localPort)` bindings within a devbox are reported in `conflicts` (`localhost` normalizes to `127.0.0.1` for collision checks).
-- **Port bounds:** both `localPort` and `remotePort` must be in `1–65535`.
-- **Production guard:** when `env` is `prod` or `production`, `ValidateTunnels` sets `requiresProdConfirm: true` and `valid: false` unless `confirmProd` is `true`.
+## Configuration (`config.json` v4 & `.dev0.json` v4)
 
-## Configuration (`config.json` & `.dev0.json`)
-
-Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 3`):
+Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 4`):
 
 ```json
 {
@@ -71,10 +62,7 @@ Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 3`):
 }
 ```
 
-- `remotes.defaultTimeoutSec`: `0–3600` (default `30`).
-- `remotes.allowAutoTunnel`: `false` by default (never auto-opens tunnels without opt-in).
-
-Optional workspace binding inside `<project>\.dev0.json` (`schemaVersion: 3`):
+Workspace binding inside `<project>\.dev0.json` (`schemaVersion: 4`) lands untrusted on sync until SHA-256 approved:
 
 ```json
 {
@@ -87,11 +75,7 @@ Optional workspace binding inside `<project>\.dev0.json` (`schemaVersion: 3`):
 }
 ```
 
-`validateWorkspaceRemote` rejects control characters, invalid host characters/spaces/`..`, network paths (`\\`, `//`), and `..` traversal segments in `workDir`.
-
 ## CLI Commands (`--cli remote`)
-
-All commands return the standard `v3` JSON envelope:
 
 ```powershell
 dev0.exe --cli remote list
@@ -100,17 +84,7 @@ dev0.exe --cli remote revoke staging-eu
 dev0.exe --cli remote status staging-eu
 dev0.exe --cli remote service staging-eu php-fpm.service restart
 dev0.exe --cli remote service prod-eu nginx.service restart --confirm-prod
-dev0.exe --cli remote tunnels staging-eu
-dev0.exe --cli remote tunnels prod-eu --confirm-prod
+dev0.exe --cli remote tunnels up staging-eu
+dev0.exe --cli remote tunnels down staging-eu
+dev0.exe --cli remote tunnels up prod-eu --confirm-prod
 ```
-
-| Subcommand | Usage | Notes |
-| --- | --- | --- |
-| `list` | `remote list` | List all saved devboxes (no credentials) |
-| `trust` | `remote trust <id>` | Pin approval to the current canonical spec SHA-256 |
-| `revoke` | `remote revoke <id>` | Delete pinned trust record |
-| `status` | `remote status <id>` | Verify trust (fail-closed) and list remote services over SSH |
-| `service` | `remote service <id> <service> <status\|start\|stop\|restart> [--confirm-prod]` | Control a declared unit (trust + `confirmProd` for prod) |
-| `tunnels` | `remote tunnels <id> [--confirm-prod]` | Validate loopback-only tunnel matrix (`confirmProd` for prod) |
-
-Note: `GetRemoteLogs` is exposed via the **Remotes** Wails RPC (`RemotesAPI`) and GUI view.

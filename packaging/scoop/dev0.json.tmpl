@@ -1,34 +1,55 @@
 {
   "version": "__VERSION__",
-  "description": "Lightweight, Docker-free local dev workbench for Windows (Nginx, PHP, MySQL, Postgres, Redis, Mailpit, SSH/SFTP, DB, HTTP & PR/MR inbox).",
+  "description": "Lightweight, Docker-free local and remote dev workbench (native Go proxy, dev0d daemon, PHP, MySQL, Postgres, Redis, Mailpit, SSH/SFTP, HTTP & PR/MR inbox).",
   "homepage": "https://github.com/dev0hq/dev0",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-amd64.exe#/dev0.exe",
-      "hash": "__SHA256__"
+      "url": [
+        "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-amd64.exe#/dev0.exe",
+        "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0d-v__VERSION__-windows-amd64.exe#/dev0d.exe"
+      ],
+      "hash": [
+        "__SHA256__",
+        "__DAEMON_SHA256__"
+      ]
     },
     "arm64": {
-      "url": "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-arm64.exe#/dev0.exe",
-      "hash": "__SHA256_ARM64__"
+      "url": [
+        "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0-v__VERSION__-windows-arm64.exe#/dev0.exe",
+        "https://github.com/dev0hq/dev0/releases/download/v__VERSION__/dev0d-v__VERSION__-windows-arm64.exe#/dev0d.exe"
+      ],
+      "hash": [
+        "__SHA256_ARM64__",
+        "__DAEMON_SHA256_ARM64__"
+      ]
     }
   },
-  "bin": "dev0.exe",
+  "bin": [
+    "dev0.exe",
+    "dev0d.exe"
+  ],
   "shortcuts": [
     [
       "dev0.exe",
       "dev0"
     ]
   ],
-  "notes": "All user data is stored in %AppData%\\dev0\\. Requires Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).",
+  "notes": "Bundles both dev0.exe (desktop GUI & CLI) and dev0d.exe (per-user runtime daemon). All user data is stored in %AppData%\\dev0\\. Requires Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).",
   "checkver": "github",
   "autoupdate": {
     "architecture": {
       "64bit": {
-        "url": "https://github.com/dev0hq/dev0/releases/download/v$version/dev0-v$version-windows-amd64.exe#/dev0.exe"
+        "url": [
+          "https://github.com/dev0hq/dev0/releases/download/v$version/dev0-v$version-windows-amd64.exe#/dev0.exe",
+          "https://github.com/dev0hq/dev0/releases/download/v$version/dev0d-v$version-windows-amd64.exe#/dev0d.exe"
+        ]
       },
       "arm64": {
-        "url": "https://github.com/dev0hq/dev0/releases/download/v$version/dev0-v$version-windows-arm64.exe#/dev0.exe"
+        "url": [
+          "https://github.com/dev0hq/dev0/releases/download/v$version/dev0-v$version-windows-arm64.exe#/dev0.exe",
+          "https://github.com/dev0hq/dev0/releases/download/v$version/dev0d-v$version-windows-arm64.exe#/dev0d.exe"
+        ]
       }
     },
     "hash": {

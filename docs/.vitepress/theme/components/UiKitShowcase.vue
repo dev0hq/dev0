@@ -50,14 +50,13 @@ const colorGroups: { title: string; items: ColorSwatch[] }[] = [
   {
     title: 'Surfaces & hairlines',
     items: [
-      { token: '--bg', role: 'App canvas', dark: '#141311', light: '#f3f0ea' },
-      { token: '--bg-deep', role: 'Inputs & code wells', dark: '#0f0e0c', light: '#e8e4dc' },
-      { token: '--bg-ctx', role: 'Toolbars & rail', dark: '#181613', light: '#ece9e2' },
-      { token: '--surface', role: 'Elevated panels & dialogs', dark: '#1c1a17', light: '#fcfbf8' },
-      { token: '--surface-2', role: 'Active row tonal step', dark: '#24211d', light: '#edeae3' },
+      { token: '--bg', role: 'L1 App canvas', dark: '#151412', light: '#f6f4ef' },
+      { token: '--bg-deep', role: 'L0 Frame & code wells', dark: '#11100e', light: '#eae6de' },
+      { token: '--surface', role: 'L2 Elevated dialogs & controls', dark: '#1c1a17', light: '#fcfbf8' },
+      { token: '--surface-2', role: 'L2 Active row & selection', dark: '#23201c', light: '#edeae3' },
       { token: '--surface-hover', role: 'Row hover', dark: '#292520', light: '#e5e1d8' },
-      { token: '--border', role: '1px pane hairline', dark: '#2f2b25', light: '#d4cfc5' },
-      { token: '--border-strong', role: 'Control border', dark: '#433d34', light: '#b6afa3' },
+      { token: '--border', role: '1px structural hairline', dark: '#26231e', light: '#ded9cf' },
+      { token: '--border-strong', role: 'Control & dialog border', dark: '#433d34', light: '#b6afa3' },
     ],
   },
   {
@@ -194,7 +193,7 @@ const activeAccentHex = computed(() =>
   previewTheme.value === 'light' ? activePreset.value.lightHex : activePreset.value.hex,
 );
 const activeAccentInk = computed(() => pickInk(activeAccentHex.value));
-const activeCanvasHex = computed(() => (previewTheme.value === 'light' ? '#f3f0ea' : '#141311'));
+const activeCanvasHex = computed(() => (previewTheme.value === 'light' ? '#f6f4ef' : '#151412'));
 const accentInkContrast = computed(() => contrastRatio(activeAccentHex.value, activeAccentInk.value).toFixed(1));
 const accentCanvasContrast = computed(() => contrastRatio(activeAccentHex.value, activeCanvasHex.value).toFixed(1));
 
@@ -743,7 +742,7 @@ onBeforeUnmount(() => {
     <div class="k-section k-section-last">
       <div class="k-sec-head">
         <h3 class="k-sec-title">6. The Rack Line Workbench</h3>
-        <span class="k-sec-meta">Collapsible 56px / 176px rail · flat hairlines · hover actions · {{ lastAction }}</span>
+        <span class="k-sec-meta">Collapsible 48px / 172px rail · flat hairlines · hover actions · {{ lastAction }}</span>
       </div>
       <div class="k-wb-frame">
         <aside class="k-wb-rail" :class="{ collapsed: railCollapsed }">

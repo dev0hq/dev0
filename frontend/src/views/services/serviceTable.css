@@ -1,0 +1,199 @@
+.svc-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.svc-wrap .svc-table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.svc-wrap .col-service {
+  width: 24%;
+}
+
+.svc-wrap .col-source {
+  width: 9%;
+}
+
+.svc-wrap .col-version {
+  width: 10%;
+}
+
+.svc-wrap .col-port {
+  width: 10%;
+}
+
+.svc-wrap .col-probe {
+  width: 14%;
+}
+
+.svc-wrap .col-status {
+  width: 12%;
+}
+
+.svc-wrap .col-ctrl {
+  width: 21%;
+}
+
+.svc-wrap .col-right {
+  text-align: right;
+}
+
+.svc-wrap .svc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 14px;
+  font-size: 0.7857rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.svc-wrap .svc-table tbody td {
+  padding: var(--row-pad-y) 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.svc-wrap .svc-row:hover {
+  background: var(--surface-hover);
+}
+
+.svc-wrap .empty-td {
+  padding: 0;
+  border-bottom: none;
+}
+
+.svc-wrap .text-cell {
+  min-width: 0;
+}
+
+.svc-wrap .ellipsis-cell,
+.svc-wrap .probe-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svc-wrap .truncate {
+  display: block;
+}
+
+.svc-wrap .status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.svc-wrap .status-stopped {
+  font-size: 0.8571rem;
+}
+
+.svc-wrap .telemetry-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 13px;
+}
+
+.svc-wrap .telemetry-text {
+  font-size: 0.7857rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.svc-wrap .pid-hint {
+  font-size: 0.7857rem;
+  padding-left: 13px;
+}
+
+.svc-wrap .err-hint {
+  font-size: 0.8571rem;
+  color: var(--red);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.svc-wrap .conflict-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.svc-wrap .conflict-btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.svc-wrap .row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.svc-wrap .install-ico {
+  color: var(--accent);
+}
+
+.svc-wrap .install-ico:hover:not(:disabled) {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.svc-wrap .port-td {
+  overflow: visible;
+}
+
+.svc-wrap .skel-name {
+  height: 14px;
+  width: 72%;
+}
+
+.svc-wrap .skel-src {
+  height: 14px;
+  width: 65%;
+}
+
+.svc-wrap .skel-ver {
+  height: 14px;
+  width: 55%;
+}
+
+.svc-wrap .skel-port {
+  height: 14px;
+  width: 60%;
+}
+
+.svc-wrap .skel-probe {
+  height: 14px;
+  width: 80%;
+}
+
+.svc-wrap .skel-status {
+  height: 16px;
+  width: 64%;
+}
+
+.svc-wrap .skel-ctrl {
+  height: 24px;
+  width: 78%;
+  margin-left: auto;
+}
+
+@media (max-width: 980px) {
+  .svc-wrap .svc-table thead th,
+  .svc-wrap .svc-table tbody td {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}

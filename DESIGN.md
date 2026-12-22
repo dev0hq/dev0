@@ -1,6 +1,6 @@
 ---
 name: dev0
-description: "Quiet Graphite Workbench — ultra-minimal, high-density desktop cockpit for local services, sites, workspaces, logs, SSH, remotes, databases, Redis, HTTP, and PR reviews."
+description: "Quiet Graphite Workbench v4 — ultra-minimal, high-density desktop cockpit for local services, sites, workspaces, logs, SSH, remotes, databases, Redis, HTTP, plugins, and PR reviews."
 colors:
   primary: "#e5a93b"
   primary-light: "#835714"
@@ -92,6 +92,12 @@ spacing:
   control-gap-compact: "6px"
   list-row-pad-comfortable: "8px 12px"
   list-row-pad-compact: "5px 10px"
+  titlebar-h: "38px"
+  statusbar-h: "26px"
+  toolbar-h-comfortable: "44px"
+  toolbar-h-compact: "38px"
+  rail-w-collapsed: "48px"
+  rail-w-expanded: "172px"
   btn-h: "34px"
   btn-h-sm: "28px"
   input-h: "32px"
@@ -151,9 +157,8 @@ components:
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
     padding: "2px 8px"
-  panel:
-    backgroundColor: "{colors.surface}"
-    rounded: "{rounded.lg}"
+  wb-pane:
+    backgroundColor: "{colors.bg}"
     padding: "{spacing.panel-pad-comfortable}"
   tooltip:
     backgroundColor: "{colors.surface-2}"
@@ -170,22 +175,25 @@ Colors: primary: primary #e5a93b; tertiary: teal #57b8a8; neutral: bg #151412; p
 Fonts: IBM Plex Sans (chrome 400/600, title, body); Bricolage Grotesque (brand wordmark, dialog titles, empty-state titles); JetBrains Mono (mono, metric, label)
 Spacing: row-pad-y-comfortable 10px, row-pad-y-compact 6px, panel-pad-comfortable 14px 16px, panel-pad-compact 10px 12px, control-gap-comfortable 10px, control-gap-compact 6px (+6 more in the frontmatter)
 Radius: xs 3px, sm 4px, md 4px, lg 8px, xl 8px, full 9999px
-North Star: "Quiet Graphite Workbench"
+North Star: "Quiet Graphite Workbench (v4 Locked)"
 Dials: VARIANCE 2 | MOTION 1 | DENSITY 9
+Frame Budget: 64px vertical shell frame (38px TitleBar + 26px unified ShellStatusBar absorbing collapsed LogDrawer); 4-cluster LeftRail (48px collapsed / 172px expanded: Local Stack, Data & API, Remote & Shell, Inspect & Code; bottom-pinned Settings + Collapse; zero dots on healthy/idle modules).
 Signature Element: "The Quiet Rack Line" — 3 disciplined tonal layers (`--bg-deep`, `--bg`, `--surface`/`--surface-2`) separated by whisper-fine 1px structural hairlines, anchored by the geometric d0 rack monogram, a crisp 2px active edge indicator + `--surface-2` tonal selection, borderless ghost secondary toolbar actions, text-first status, and live teal/amber/red status dots tied to daemon/session state. Sustained in titlebar mark, left rail, settings tabs, active list/table rows, inspector tabs, and tray popover.
 Rules:
 - The 3-Layer Surface & Structural Hairline Rule. Use strictly 3 tonal layers — L0 Frame/Well (`--bg-deep`), L1 Canvas (`--bg`, with `--bg-ctx: var(--bg)`), and L2 Lift/Selection (`--surface`/`--surface-2`). Apply softened `--border` strictly to structural pane, table, and form boundaries; zero resting shadows on flat UI (`--shadow-sm`/`--shadow-lg` exclusively on portaled overlays, dialogs, tooltips, and toasts).
+- The Zero Legacy v1 CSS Rule (v4 Locked). Retired v1 classes (`.page-head`, `.page-sub`, `.summary-strip`, `.metric`, `.metric-*`, `.table-wrap`, `.panel`, `.panel-head`, `.panel-body`, `.empty-state`) are permanently deleted from `tokens.css`. Every view uses `.workbench`, `<UiToolbar>`, `<UiSplitPane>`, `<UiEmptyState>`, `<UiMetaRow>`, and flat hairline rows.
 - The Borderless Ghost Toolbar Rule. Secondary `.btn` controls inside `.wb-toolbar` (non-primary, non-danger) are borderless and transparent at rest, lifting to `--surface-2` on hover or keyboard focus so toolbars recede until needed.
 - The Token-Only Color Rule. Reference colors, radii, shadows, and layers exclusively via CSS custom properties from `frontend/src/styles/tokens.css` so dark/light switching and `accentOverride` remain intact.
-- The Zero Box-in-Box Rule. Split panes use single `border-right` / `border-bottom` hairlines, never outer padded `.panel` cards around inner bordered cards.
-- The One Primary + One Overflow Rule. Every view or pane header shows at most 1 primary button, 1–2 secondary/icon actions, and places remaining actions inside a `⋯` `<UiDropdownMenu>`.
-- The No Self-Narrating Chrome Rule. No feature-list `page-sub` paragraphs, no right-side architecture tags (`ETag cached`, `Live preview`, `Guardrails`, `Stops with dev0`), and no backend implementation names (`Wails v3`, `zip-slip`, `HKCU`) in user copy.
+- The Zero Box-in-Box Rule. Split panes use single `border-right` / `border-bottom` hairlines, never outer padded cards around inner bordered cards.
+- The One Primary + One Overflow Rule. Every view or pane header shows at most 1 primary button, 1–2 secondary/icon actions, and places remaining actions inside a `⋯` `<UiDropdownMenu>` (max 1 toolbar row per view).
+- The No Self-Narrating Chrome Rule. No feature-list subtitle paragraphs, no right-side architecture tags (`ETag cached`, `Live preview`, `Guardrails`, `Stops with dev0`), and no backend implementation names (`Wails v3`, `zip-slip`, `HKCU`) in user copy.
 - The Rare Amber Rule. Solid `--accent` is reserved strictly for (1) the single primary action per view, (2) `:focus-visible` rings + text caret, and (3) `2px` active edge indicators + actionable alert/unread dots. Selected nav, list, palette, and floating menu rows (`.ui-floating-item[data-highlighted]`) use `var(--surface-2)` — not `--accent-bg`.
 - The Text-First Status & `.badge.err` Contract. Render neutral, stopped, and count metadata as plain `--text-2`/`--muted` text (use `<UiMetaRow>` flex gaps instead of ` · ` middle-dot strings). Reserve earned tint pills (`.badge.err`, `.badge.red`, `.badge.warn`) strictly for `PROD`, errors, conflicts, untrusted/drifted specs, and active warnings. Both `.badge.err` and `.badge.red` map to `--red-bg` / `--red`.
 - The Two-Weight Chrome Typography Rule. `IBM Plex Sans` (`400` Regular + `600` Semibold) owns all UI chrome (toolbars, headings, tabs, buttons, labels, body, statusbar). Reserve `Bricolage Grotesque` strictly for the Brand wordmark, `UiDialog` titles, and `UiEmptyState` titles.
 - The Tabular Measurement Rule. Keep monospace (`--font-mono`, `tabular-nums`) strictly for code, data, ports, PIDs, paths, hosts, versions, SQL, JSON, logs, diff text, metrics, and keycaps — never on view headers, theme toggles, section headings, or statusbar chrome.
 - The Zero Red Row Wall Rule. Destructive row actions live inside hover-revealed `⋯` menus or edit dialogs, never as permanent red `.btn-danger` pills repeated down a list.
 - The Layered Portal Rule. Portaled `bits-ui` menus, context menus, selects, and popovers always render on `--z-floating` (`115`), strictly above dialogs (`85–95`) and alert dialogs (`100`).
+- The Component Size & Bundle Discipline Rule (v4 Locked). Every `.svelte` component stays `<= 450 LOC` (`TestArchMaxSvelteFileLOC`), eager `index.js` stays `<= 80 kB` raw / `<= 26 kB` gzip, and Playwright verifies dark/light, compact/comfortable, `768×640`/`1280×720`, and `200%` zoom zero horizontal overflow.
 Elevation:
 - Subtle lift (--shadow-sm): Dark 0 8px 24px rgba(10, 9, 7, 0.42), light 0 8px 24px rgba(26, 24, 21, 0.14) — popovers, tooltips, and toast notifications.
 - Z-index scale: --z-base: 1, --z-sticky: 5, --z-popover: 25, --z-palette: 50, --z-menu: 60, --z-modal: 85, --z-dialog: 90, --z-dialog-top: 95, --z-alert: 100, --z-floating: 115, --z-tooltip: 120, --z-toast: 130.

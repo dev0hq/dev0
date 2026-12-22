@@ -13,11 +13,12 @@ PackageUrl: https://github.com/dev0hq/dev0
 License: MIT
 LicenseUrl: https://github.com/dev0hq/dev0/blob/main/LICENSE
 Copyright: Copyright (c) 2026 Bikash Shrestha
-ShortDescription: Lightweight, Docker-free local dev workbench for Windows.
+ShortDescription: Lightweight, Docker-free local and remote dev workbench with dev0d daemon.
 Description: >-
-  Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, .test sites,
-  SSH/SFTP, SQL databases, Redis keys, HTTP/webhooks, and read-only PR/MR
-  reviews from one native Go + Wails desktop app.
+  Manage native pure-Go proxy, Nginx/Caddy/Apache, PHP, MySQL/MariaDB, PostgreSQL,
+  Redis, Mailpit, .test sites, declarative workspaces, SSH/SFTP, Remote Devboxes,
+  SQL databases, Redis keys, HTTP/webhooks, plugins, and PR/MR reviews from one
+  native Go + Wails desktop app and per-user dev0d daemon.
 Tags:
   - development
   - local-dev
@@ -29,6 +30,7 @@ Tags:
   - ssh
   - database
   - wails
+  - dev0d
 ReleaseNotesUrl: https://github.com/dev0hq/dev0/releases/tag/v__VERSION__
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

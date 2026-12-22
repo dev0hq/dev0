@@ -157,26 +157,36 @@
     }
   }
 
-  async function showHeaders() {
+  async function toggleLazyMode(target: 'headers' | 'raw') {
     if (!selected) return;
-    if (viewMode === 'headers') {
+    if (viewMode === target) {
       viewMode = 'text';
       return;
     }
-    if (!selectedHeaders) {
+    const needsLoad = target === 'headers' ? !selectedHeaders : !selectedRaw;
+    if (needsLoad) {
       const id = selected.id;
       const seq = msgSeq;
       try {
-        const hdrs = await servicesApi.mailpitGetHeaders(id);
-        if (seq !== msgSeq || !open || selected?.id !== id) return;
-        selectedHeaders = hdrs;
+        if (target === 'headers') {
+          const hdrs = await servicesApi.mailpitGetHeaders(id);
+          if (seq !== msgSeq || !open || selected?.id !== id) return;
+          selectedHeaders = hdrs;
+        } else {
+          const raw = await servicesApi.mailpitGetRawMessage(id);
+          if (seq !== msgSeq || !open || selected?.id !== id) return;
+          selectedRaw = raw;
+        }
       } catch (err) {
         if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
         return;
       }
     }
-    viewMode = 'headers';
+    viewMode = target;
   }
+
+  const showHeaders = () => toggleLazyMode('headers');
+  const showRaw = () => toggleLazyMode('raw');
 
   async function saveAttachment(msgId: string, partId: string, fileName: string) {
     savingAttachment = partId;
@@ -188,27 +198,6 @@
     } finally {
       if (savingAttachment === partId) savingAttachment = '';
     }
-  }
-
-  async function showRaw() {
-    if (!selected) return;
-    if (viewMode === 'raw') {
-      viewMode = 'text';
-      return;
-    }
-    if (!selectedRaw) {
-      const id = selected.id;
-      const seq = msgSeq;
-      try {
-        const raw = await servicesApi.mailpitGetRawMessage(id);
-        if (seq !== msgSeq || !open || selected?.id !== id) return;
-        selectedRaw = raw;
-      } catch (err) {
-        if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
-        return;
-      }
-    }
-    viewMode = 'raw';
   }
 
   async function copyField(text: string, label: string) {

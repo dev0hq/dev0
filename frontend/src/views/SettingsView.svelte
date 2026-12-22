@@ -22,7 +22,7 @@
     plainEqual,
     type SettingsTab,
   } from './settings/settingsHelpers';
-  import { createSettingsNumberDrafts, parseBoundedInt } from './settings/settingsNumberDrafts.svelte';
+  import { createSettingsNumberDrafts } from './settings/settingsNumberDrafts.svelte';
   import './settings/settingsView.css';
   import {
     computeNextTabIndex,
@@ -102,6 +102,7 @@
   let confirmState = $state<ConfirmState | null>(null);
 
   const nums = createSettingsNumberDrafts(untrack(() => cfg));
+  const numHandlers = nums.handlers(() => draft, scheduleAppearanceApply);
   const errs = $derived(nums.validateAll(draft));
   const visibleTabs = $derived(filterSettingsTabs(railSearch));
   const isDirty = $derived(!plainEqual(draft, baselineObj));
@@ -359,66 +360,8 @@
           retentionDraft={nums.retention}
           retentionError={errs.retentionError}
           onDraftChange={(next) => (draft = next)}
-          onDaemonIdleInput={(val) => {
-            nums.daemonIdle = val;
-            parseBoundedInt(
-              val,
-              (n) => (draft.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(draft.daemon ?? {}), idleTimeoutSec: n }),
-              (n) => n >= 0 && n <= 86400,
-            );
-          }}
-          onFontSizeInput={(val) => {
-            nums.fontSize = val;
-            parseBoundedInt(
-              val,
-              (n) => {
-                draft.fontSize = n;
-                scheduleAppearanceApply();
-              },
-              (n) => n >= 12 && n <= 18,
-            );
-          }}
+          {...numHandlers}
           onScheduleAppearanceApply={scheduleAppearanceApply}
-          onDnsPortInput={(val) => {
-            nums.dnsPort = val;
-            parseBoundedInt(
-              val,
-              (n) => (draft.dnsPort = n),
-              (n) => n === 53 || (n >= 1024 && n <= 65535),
-            );
-          }}
-          onProxyHttpPortInput={(val) => {
-            nums.proxyHttpPort = val;
-            parseBoundedInt(
-              val,
-              (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpPort: n }),
-              (n) => n >= 1 && n <= 65535,
-            );
-          }}
-          onProxyHttpsPortInput={(val) => {
-            nums.proxyHttpsPort = val;
-            parseBoundedInt(
-              val,
-              (n) => (draft.proxy = { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), httpsPort: n }),
-              (n) => n >= 1 && n <= 65535,
-            );
-          }}
-          onRemotesTimeoutInput={(val) => {
-            nums.remotesTimeout = val;
-            parseBoundedInt(
-              val,
-              (n) => (draft.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(draft.remotes ?? {}), defaultTimeoutSec: n }),
-              (n) => n >= 5 && n <= 600,
-            );
-          }}
-          onRetentionDraftChange={(val) => {
-            nums.retention = val;
-            parseBoundedInt(
-              val,
-              (n) => (draft.backupRetention = n),
-              (n) => n >= 1 && n <= 100,
-            );
-          }}
           onMergeServerFields={mergeServerFields}
           {onImported}
           onExportPlainProfile={doExport}

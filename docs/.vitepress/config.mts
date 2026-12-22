@@ -6,7 +6,7 @@ const GITHUB_BLOB = `${GITHUB_REPO}/blob/main`;
 export default defineConfig({
   title: 'dev0',
   description:
-    'Lightweight, Docker-free local dev workbench for Windows. Native Go + Wails desktop app for Nginx, PHP, MySQL, PostgreSQL, Redis, Mailpit, .test sites, SSH/SFTP, SQL, HTTP/webhooks, and PR/MR reviews.',
+    'Lightweight, Docker-free local and remote dev workbench. Native Go + Wails desktop app & dev0d daemon with native pure-Go proxy, PHP, MySQL, PostgreSQL, Redis, Mailpit, .test sites, SSH/SFTP, Remote Devboxes, SQL, HTTP/webhooks, plugins, and PR/MR reviews.',
   lang: 'en-US',
   base: '/dev0/',
   appearance: 'dark',
@@ -16,7 +16,7 @@ export default defineConfig({
 
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/dev0/icon.svg' }],
-    ['meta', { name: 'theme-color', content: '#141311' }],
+    ['meta', { name: 'theme-color', content: '#151412' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'dev0' }],
     ['meta', { property: 'og:title', content: 'dev0 — Local dev workbench for Windows' }],
@@ -121,6 +121,7 @@ export default defineConfig({
       {
         text: 'Migration',
         items: [
+          { text: 'Upgrading v3 → v4', link: '/migration/v3-to-v4' },
           { text: 'Upgrading v2 → v3', link: '/migration/v2-to-v3' },
           { text: 'Upgrading v1 → v2', link: '/migration/v1-to-v2' },
         ],

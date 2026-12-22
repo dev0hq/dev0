@@ -1,11 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import CommandPalette from './components/CommandPalette.svelte';
-  import LogDrawer from './components/LogDrawer.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import ToastStack from './components/ToastStack.svelte';
-  import McpApprovalModal from './components/shell/McpApprovalModal.svelte';
-  import ShellPopout from './components/shell/ShellPopout.svelte';
   import ShellRail from './components/shell/ShellRail.svelte';
   import ShellSkeleton from './components/shell/ShellSkeleton.svelte';
   import ShellStatusBar from './components/shell/ShellStatusBar.svelte';
@@ -19,8 +15,10 @@
   import {
     clearAllShellLogs,
     closeShellWindowByName,
+    createOverlayLoader,
     createShellBus,
     startShellSession,
+    type ShellOverlays,
   } from './components/shell/shellRuntime';
   import { createToastState } from './components/shell/toastState.svelte';
   import { TooltipProvider } from './components/ui';
@@ -51,13 +49,18 @@
   import { loadPref, savePref } from './lib/ui';
   import { isPopoutModule, parseWindowLocation } from './lib/window';
   import type { BootstrapPayload, Config, Site, ThemeMode } from './lib/types';
+  import './components/shell/appShell.css';
 
   const winLoc = parseWindowLocation(typeof window !== 'undefined' ? window.location.search : '');
-  const windowMode = winLoc.mode;
-  const popoutModuleId = winLoc.moduleId;
-  const popoutTargetId = winLoc.targetId;
-  const currentWindowName = winLoc.windowName;
+  const {
+    mode: windowMode,
+    moduleId: popoutModuleId,
+    targetId: popoutTargetId,
+    windowName: currentWindowName,
+  } = winLoc;
   const popoverModulePromise = windowMode === 'popover' ? import('./components/TrayPopover.svelte') : null;
+  const popoutModulePromise =
+    windowMode === 'module' && popoutModuleId ? import('./components/shell/ShellPopout.svelte') : null;
 
   const toast = createToastState();
   const bus = createShellBus();
@@ -77,8 +80,17 @@
   let logDrawerHeight = $state(clampLogDrawerHeight(loadPref('logDrawerHeight', '160')));
   let saveState = $state('');
   let loadError = $state('');
+  let mcpActive = $state(false);
   let localLogSeq = 0;
   let unmounted = false;
+
+  // Lazy-loaded shell overlays keep the eager index.js bundle <= 80 kB raw / <= 26 kB gz.
+  let overlays = $state<ShellOverlays>({ palette: null, logDrawer: null, mcpModal: null });
+  const ensureOverlay = createOverlayLoader({
+    getOverlays: () => overlays,
+    setOverlays: (next) => (overlays = next),
+    isUnmounted: () => unmounted,
+  });
 
   const bootedModuleIds = new Set<string>();
   const allModules = $derived<ModuleSpec[]>(mergeModulesWithManifests(DISCOVERED_MODULES, payload?.modules));
@@ -124,12 +136,10 @@
     openModals = { ...openModals, [id]: true };
     await ensureModalLoaded(id);
   }
-
   function closeModal(id: string) {
     const next = removeModalEntry(openModals, id);
     if (next) openModals = next;
   }
-
   async function selectView(id: string) {
     const allowed = resolveAllowedView(visibleModules, id);
     activeView = allowed;
@@ -138,14 +148,12 @@
     await tick();
     await coreApi.saveLastView(allowed);
   }
-
   async function setTheme(mode: ThemeMode) {
     if (!cfg) return;
     cfg = { ...cfg, theme: mode };
     applyShellAppearance(cfg);
     await handleSaveConfig(cfg, `Theme set to ${mode}`);
   }
-
   function syncKeptAliveModules(nextCfg: Config) {
     const enabled = new Set(
       getVisibleModules(allModules, nextCfg.enabledModules, nextCfg.disabledModules).map((m) => m.id),
@@ -155,7 +163,6 @@
       void selectView(allModules.find((m) => enabled.has(m.id))?.id ?? 'settings');
     }
   }
-
   function handleSaveConfig(next: Config, note = 'Settings saved'): Promise<Config | null> {
     const prev = cfg;
     return persistShellConfig({
@@ -177,7 +184,6 @@
       },
     });
   }
-
   async function handleConfigImported(next: Config) {
     cfg = next;
     applyShellAppearance(next);
@@ -185,7 +191,6 @@
     bus.emit('services:refresh');
     bus.emit('sites:refresh');
   }
-
   function toggleModule(id: string) {
     if (!cfg) return;
     const nextCfg = computeNextModuleToggleConfig(allModules, visibleModules, cfg, id);
@@ -229,7 +234,7 @@
   );
   const drawerVisible = $derived(!logCollapsed && activeView !== 'logs');
   const commands = $derived(
-    shellCtx
+    paletteOpen && shellCtx
       ? buildShellCommands({
           shellCtx,
           visibleModules,
@@ -244,6 +249,13 @@
     visibleModules.filter((m) => m.keepAlive && visitedKeepAlive[m.id] && loadedViews[m.id]),
   );
 
+  $effect(() => {
+    if (paletteOpen) ensureOverlay('palette', () => import('./components/CommandPalette.svelte'));
+    if (drawerVisible) ensureOverlay('logDrawer', () => import('./components/LogDrawer.svelte'));
+    if ((mcpActive || cfg?.mcpEnabled) && coreApi.isDesktop()) {
+      ensureOverlay('mcpModal', () => import('./components/shell/McpApprovalModal.svelte'));
+    }
+  });
   $effect(() => {
     if (windowMode === 'popover') return;
     if (
@@ -286,6 +298,7 @@
         onToast: toast.show,
         onPushLog: pushLog,
         onBus: bus.on,
+        onMcpActivity: () => (mcpActive = true),
       },
       ensureViewLoaded,
       openModal,
@@ -310,27 +323,30 @@
     {@const Popover = mod.default}
     <Popover />
   {/await}
-{:else if windowMode === 'module' && popoutModuleId}
-  <ShellPopout
-    ready={Boolean(payload)}
-    windowName={currentWindowName}
-    {popoutModuleId}
-    {popoutBaseTitle}
-    {popoutTitleSuffix}
-    {loadError}
-    {shellCtx}
-    {loadedViews}
-    {loadedModals}
-    {openModals}
-    {allModals}
-    toasts={toast.items}
-    onOpenPalette={() => (paletteOpen = true)}
-    onCloseModal={closeModal}
-    onCloseWindow={closeCurrentWindow}
-    onDismissToast={toast.dismiss}
-    onPauseToast={toast.pause}
-    onResumeToast={toast.resume}
-  />
+{:else if windowMode === 'module' && popoutModuleId && popoutModulePromise}
+  {#await popoutModulePromise then mod}
+    {@const Popout = mod.default}
+    <Popout
+      ready={Boolean(payload)}
+      windowName={currentWindowName}
+      {popoutModuleId}
+      {popoutBaseTitle}
+      {popoutTitleSuffix}
+      {loadError}
+      {shellCtx}
+      {loadedViews}
+      {loadedModals}
+      {openModals}
+      {allModals}
+      toasts={toast.items}
+      onOpenPalette={() => (paletteOpen = true)}
+      onCloseModal={closeModal}
+      onCloseWindow={closeCurrentWindow}
+      onDismissToast={toast.dismiss}
+      onPauseToast={toast.pause}
+      onResumeToast={toast.resume}
+    />
+  {/await}
 {:else}
   <TooltipProvider delayDuration={350} skipDelayDuration={200}>
     <div class="window">
@@ -382,14 +398,17 @@
               <div class="view-keep" class:hidden={activeView !== mod.id}><KeptView ctx={shellCtx} /></div>
             {/each}
           </main>
-          <LogDrawer
-            collapsed={!drawerVisible}
-            shortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
-            onOpenLogs={() => selectView('logs')}
-            onToggle={toggleLogs}
-            onClear={clearAllShellLogs}
-            onResizeHeight={setLogDrawerHeight}
-          />
+          {#if overlays.logDrawer}
+            {@const LogDrawerComp = overlays.logDrawer}
+            <LogDrawerComp
+              collapsed={!drawerVisible}
+              shortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
+              onOpenLogs={() => selectView('logs')}
+              onToggle={toggleLogs}
+              onClear={clearAllShellLogs}
+              onResizeHeight={setLogDrawerHeight}
+            />
+          {/if}
         </div>
         <ShellStatusBar
           left={partitionedStatus.left}
@@ -408,57 +427,14 @@
         {/each}
       {/if}
     </div>
-    <CommandPalette open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
-    <McpApprovalModal onLog={pushLog} />
+    {#if overlays.palette}
+      {@const PaletteComp = overlays.palette}
+      <PaletteComp open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
+    {/if}
+    {#if overlays.mcpModal}
+      {@const McpModalComp = overlays.mcpModal}
+      <McpModalComp onLog={pushLog} />
+    {/if}
     <ToastStack items={toast.items} onDismiss={toast.dismiss} onPause={toast.pause} onResume={toast.resume} />
   </TooltipProvider>
 {/if}
-
-<style>
-  .window {
-    display: grid;
-    grid-template-rows: var(--titlebar-h, 38px) 1fr var(--statusbar-h, 26px);
-    height: 100dvh;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-  .shell {
-    display: grid;
-    grid-template-columns: var(--rail-w) minmax(0, 1fr);
-    grid-template-rows: 1fr 148px;
-    min-height: 0;
-  }
-  .shell.rail-expanded {
-    grid-template-columns: var(--rail-w-expanded) minmax(0, 1fr);
-  }
-  .shell.log-collapsed {
-    grid-template-rows: 1fr 0px;
-  }
-  .main {
-    grid-row: 1 / 2;
-    overflow: hidden;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    min-width: 0;
-    min-height: 0;
-  }
-  .view-keep {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    gap: 0;
-    overflow: hidden;
-  }
-  .view-keep.hidden {
-    display: none;
-  }
-  .fatal {
-    padding: 40px;
-    color: var(--text-2);
-  }
-</style>

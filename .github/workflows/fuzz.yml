@@ -42,6 +42,8 @@ jobs:
             "./internal/httpclient:FuzzHTTPVarInterpolate"
             "./internal/remote:FuzzRemoteSupervisors"
             "./internal/plugins:FuzzPluginPanelSchema"
+            "./internal/redisx:FuzzRedisClusterCursor"
+            "./internal/httpclient:FuzzCollectionRunner"
           )
           for entry in "${targets[@]}"; do
             pkg="${entry%%:*}"

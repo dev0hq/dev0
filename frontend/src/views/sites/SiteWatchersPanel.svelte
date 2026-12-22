@@ -8,6 +8,7 @@
   import { copyText } from '../../lib/ui';
   import { sitesApi } from '../../modules/sites/api';
   import type { ProjectTask, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import './siteWatchersPanel.css';
 
   interface Props {
     selected: Site;
@@ -388,96 +389,3 @@
     if (op) void onRunGitAction(op.label, op.fn);
   }}
 />
-
-<style>
-  .site-panels {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    min-width: 0;
-  }
-  .site-panels.dual {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    gap: 24px;
-  }
-  .wb-section {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
-  }
-  .git-section {
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }
-  .share-split {
-    padding-left: 20px;
-    border-left: 1px solid var(--border);
-  }
-  .sec-meta {
-    font-size: 0.7857rem;
-  }
-  .task-row,
-  .form-row {
-    gap: 6px;
-  }
-  .task-btn {
-    gap: 5px;
-  }
-  .task-src {
-    font-size: 0.7143rem;
-  }
-  .watcher-name {
-    width: 112px;
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-  }
-  .watcher-cmd {
-    flex: 1;
-    min-width: 180px;
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-  }
-  .wt-input {
-    width: 180px;
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-  }
-  .flat-list {
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-  }
-  .watcher-row {
-    padding: 8px 4px;
-  }
-  .err-hint {
-    font-size: 0.7857rem;
-    color: var(--red);
-    overflow-wrap: anywhere;
-  }
-  .empty-hint {
-    margin: 4px 0 0;
-    font-size: 0.8571rem;
-    color: var(--muted);
-  }
-  .link-btn {
-    color: var(--accent);
-    text-align: left;
-    text-decoration: underline;
-    overflow-wrap: anywhere;
-    font-size: 0.8571rem;
-  }
-  @media (max-width: 1100px) {
-    .site-panels.dual {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .share-split {
-      padding-left: 0;
-      padding-top: 16px;
-      border-left: none;
-      border-top: 1px solid var(--border);
-    }
-  }
-</style>

@@ -1,0 +1,188 @@
+.log-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.log-list .entry {
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--border);
+  content-visibility: auto;
+  contain-intrinsic-size: 0 30px;
+}
+
+.log-list .entry:hover {
+  background: var(--surface-hover);
+}
+
+.log-list .entry.is-expanded {
+  background: var(--surface);
+}
+
+.log-list .entry.is-selected {
+  background: var(--surface-2);
+  box-shadow: inset 2px 0 0 var(--border-strong);
+}
+
+.log-list .entry.is-selected .row-hover-actions,
+.log-list .entry.is-expanded .row-hover-actions,
+.log-list .entry:hover .row-hover-actions,
+.log-list .entry:focus-within .row-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.log-list .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+}
+
+.log-list .ts,
+.log-list .src,
+.log-list .lvl {
+  flex: none;
+}
+
+.log-list .ts {
+  width: 72px;
+  font-size: 0.7857rem;
+}
+
+.log-list .src {
+  width: 84px;
+  font-size: 0.8571rem;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-list .lvl {
+  width: 58px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7857rem;
+  color: var(--muted);
+}
+
+.log-list .lvl-err {
+  color: var(--red);
+}
+
+.log-list .lvl-warn {
+  color: var(--accent);
+}
+
+.log-list .lvl-ok {
+  color: var(--teal);
+}
+
+.log-list .msg {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8571rem;
+  word-break: break-word;
+}
+
+.log-list .details-wrap {
+  margin: 6px 0 2px;
+  background: var(--bg-deep);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.log-list .details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.7857rem;
+}
+
+.log-list .details-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.log-list .details {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.8571rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  color: var(--text-2);
+}
+
+.log-list .skel-ts,
+.log-list .skel-src,
+.log-list .skel-lvl,
+.log-list .skel-msg {
+  height: 12px;
+  flex: none;
+}
+
+.log-list .skel-ts {
+  width: 64px;
+}
+
+.log-list .skel-src {
+  width: 72px;
+}
+
+.log-list .skel-lvl {
+  width: 44px;
+}
+
+.log-list .skel-msg {
+  flex: 1;
+}
+
+.log-list .virtual-spacer {
+  flex: none;
+  width: 100%;
+  pointer-events: none;
+}
+
+.log-list .field-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 340px;
+  overflow: hidden;
+}
+
+.log-list .field-chip {
+  font-size: 0.7857rem;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: var(--surface-2);
+  color: var(--muted);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.log-list .field-chip:hover,
+.log-list .field-chip:focus-visible,
+.log-list .field-chip.active {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.log-list .field-chip.active {
+  background: var(--surface);
+}

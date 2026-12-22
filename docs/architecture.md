@@ -1,19 +1,20 @@
 # Architecture Overview
 
-`dev0` pairs a native Go backend (`github.com/dev0hq/dev0`) with a Svelte 5 + TypeScript frontend over Wails `v3.1.0`. The GUI process never runs elevated.
+`dev0` pairs a native Go backend (`github.com/dev0hq/dev0`) and per-user **`dev0d` runtime daemon** with a Svelte 5 + TypeScript frontend over Wails `v3.1.0`. The GUI process never runs elevated.
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts)"]
-    Daemon["cmd/dev0d (headless per-user daemon, IPC v3)"]
+    Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts, --in-process)"]
+    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v4, PTY mux, session log index)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
-    Core["Core & Foundation (config v3, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins, db, redisx, ssh, httpclient, githost, share, pty, ...)"]
-    FE["frontend/src (App.svelte shell + auto-discovered modules/* + decomposed views/*)"]
-    Bind["frontend/bindings (wails3 generated TS RPC) + HandleStream"]
+    Core["Core & Foundation (config v4, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v3, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
+    FE["frontend/src (App.svelte thin shell + lazy overlays + auto-discovered modules/* + views/*)"]
+    Bind["frontend/bindings (wails3 generated TS RPC & models) + HandleStream"]
 
     Main --> Shell
+    Main --> Daemon
     Daemon --> Sub
     Shell --> Mods
     Mods --> Sub
@@ -24,72 +25,49 @@ flowchart TD
     Bind --> Mods
 ```
 
-## Key Boundaries
+## Key Boundaries & Hard Ceilings
 
 1. **Acyclic DAG (`depguard` in [`.golangci.yml`](../.golangci.yml)):**
    - Packages outside `internal/app/` and `main.go` must not import `internal/app`.
    - Foundation packages (`internal/fsutil`, `internal/registry`, `internal/winproc`) must not import other `internal/*` packages.
    - Enforced by `TestArchInternalImportBoundaries` in [`internal/app/arch_test.go`](../internal/app/arch_test.go).
-2. **Modular file size cap:**
-   - `TestArchMaxGoFileLOC` ensures no new non-test Go source file exceeds `1,000 LOC`.
-3. **Least-privilege separation:**
+2. **Modular file size ceilings (`internal/app/arch_test.go`):**
+   - `TestArchMaxGoFileLOC` enforces **`<= 800 LOC`** across every non-test Go source file (zero exceptions).
+   - `TestArchMaxSvelteFileLOC` enforces **`<= 450 LOC`** across every `frontend/src/**/*.svelte` component.
+3. **Frontend bundle & design discipline (`Quiet Graphite Workbench v4`):**
+   - Eager `index.js` stays **`<= 80 kB` raw / `<= 26 kB` gzip** via lazy-loaded overlays (`CommandPalette`, `LogDrawer`, `McpApprovalModal`, `ShellPopout`, `TrayPopover`), lazy CodeMirror 6 (`codeEditorEngine`), and `vendor-bits-ui` chunking.
+   - Retired v1 CSS classes are deleted from `frontend/src/styles/tokens.css`; `frontend/src/lib/types.ts` re-exports Wails v3 generated models directly as type-only bindings.
+4. **Least-privilege separation:**
    - `--sync-hosts` executes as an isolated one-shot process launched via UAC only when requested (`main.go`, `internal/vhosts/elevate_windows.go`). Local CA trust runs non-elevated per-user via `certutil -user`.
-4. **OS isolation & POSIX Beta:**
+5. **OS isolation & Cross-Platform:**
    - Platform-specific code lives in `*_windows.go` / `*_other.go` pairs (enforced by `TestArchWindowsOtherPairs`).
-   - macOS/Linux compile cleanly under `GOOS=linux go vet -tags purego ./internal/...` (**POSIX Beta** — Windows 10/11 remains the primary supported desktop platform).
-5. **Module discovery:**
+   - Windows 10/11 (`amd64`/`arm64`), macOS (`arm64`/`amd64`), and Linux (`amd64`/`arm64`) all ship `dev0` + `dev0d` release artifacts with `GOOS=linux` and `GOOS=darwin` `go vet -tags purego ./internal/...` verified on every change.
+6. **Module discovery:**
    - Backend modules register once in `builtinModules()` ([`internal/app/modules.go`](../internal/app/modules.go)).
-   - Frontend modules under `frontend/src/modules/<id>/index.ts` are auto-discovered via `import.meta.glob` in `frontend/src/lib/moduleLoader.ts`.
-6. **Streaming & RPC:**
+   - Frontend modules under `frontend/src/modules/<id>/index.ts` are auto-discovered via `import.meta.glob` in `frontend/src/lib/moduleLoader.ts` and organized into 4 LeftRail clusters (`Local Stack`, `Data & API`, `Remote & Shell`, `Inspect & Code`).
+7. **Streaming & RPC:**
    - Typed RPC uses Wails v3 generated bindings under `frontend/bindings/`.
    - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
-7. **Build modes:**
-   - Default desktop app (`-tags production -ldflags "-H windowsgui"`).
-   - Headless HTTP/WebSocket server (`-tags server`, defaults to `127.0.0.1:18080`, no auth).
-   - Local test automation MCP server (`-tags mcp`, dev/testing only).
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
 
-## What Changed in `v3.0.0`
+## What Changed in `v4.0.0`
 
-- **Headless per-user daemon (`cmd/dev0d`, `internal/daemon`):** optional background process speaking IPC Protocol v3 (4-byte length-prefixed JSON, `1 MiB` frame cap, `DisallowUnknownFields`) over a Windows Named Pipe with protected current-user SDDL DACL or a `0600` Unix domain socket inside a `0700` dir — zero TCP listener. Supports `ping`, `version`, `status`, and bounded non-blocking `subscribe` event fan-out. See [Headless Daemon (`dev0d`)](./guide/daemon.md).
-- **Remote SSH Devboxes (`internal/remote`, `internal/app/mod_remotes.go`, `frontend/src/modules/remotes/`):** `RemotesModule` (`RemotesAPI`, `--cli remote`) stores metadata-only `remote_devboxes` rows, enforces fail-closed SHA-256 `trusted_remotes` pinning, `systemd --user` / `supervisord` control with `confirmProd` guard, bounded redacted logs (`2000` lines / `256 KiB`), and loopback-only tunnel validation. See [Remote SSH Devboxes](./guide/remotes.md).
-- **Native Go Proxy & FastCGI (`internal/proxy`):** opt-in 4th selectable engine (`"native"` alongside `nginx`/`caddy`/`apache`; default stays `"nginx"`) featuring strict loopback binding, `atomic.Pointer` zero-downtime `RouteTable` hot-swap, dynamic SNI TLS 1.2+ with HTTP/2 ALPN (`SNIStore`, bounded LRU cache), WebSocket/SSE passthrough, pure-Go FastCGI v1 client with document-root confinement, and optional `256 KiB` traffic capture tap. See [Native Go Proxy & FastCGI](./guide/native-proxy.md).
-- **Schema v3 & CLI v3 (`internal/config/{schema_v3,workspace_v3}.go`, `internal/app/cli_v2.go`, `internal/app/cli_top.go`):** `config.json` `schemaVersion: 3` (`daemon`, `remotes`, `proxy`) with lossless v2 auto-migration and `config.v2.*.bak.json` backup; `.dev0.json` v3 (`remote`, `proxy`); dropped v1 config/manifest readers and `--legacy-json`; `CLIVersion: 3`; added `--cli top [--table]`.
-- **12 Fuzz Targets:** `FuzzMCPFrame`, `FuzzServiceManifestValidate`, `FuzzVaultEnvelope`, `FuzzDaemonIPCFrame`, `FuzzValidateQuery`, `FuzzImportParsers`, `FuzzLogParsers`, `FuzzPluginJSONRPC`, `FuzzProxyRouter`, `FuzzFastCGIRecord`, `FuzzDNSHandleQuery`, and `FuzzWorkspaceManifest`.
+- **Authoritative `dev0d` Runtime & IPC Protocol v4 (`cmd/dev0d`, `internal/daemon`, `internal/app/daemon_bridge.go`):** `dev0d` becomes the default per-user runtime host over Named Pipe / `0600` Unix socket (zero TCP listener) with IPC v4 capability handshakes, multiplexed event streaming, detachable PTY sessions (`64 KiB/session` scrollback ring, `dev0 --cli attach <session>`), and a bounded `25 MiB` rotating session log index (`QueryLogsV2`). Emergency `--in-process` fallback is retained through `v4.0.x`, and the tray distinguishes **Quit GUI only** from **Quit & stop stack**.
+- **Native Go Proxy Default & Schema v4 (`internal/proxy`, `internal/config/{schema_v4,workspace_v4}.go`):** Fresh installs default `proxy.engine = "native"` (upgraded v3 configs preserve `nginx`/`caddy`/`apache`). `config.json` `schemaVersion: 4` consolidates `network.webServer` → `proxy.engine` and adds structured `mcp` config (`enabled`, `mode`, `port`). `.dev0.json` v4 & path-free `.dev0.lock` v2 drop `v2` schema shims. `ServiceManifest` v2 adds readiness, graceful stop signal, vault env, and memory/CPU cap fields.
+- **Data, Redis, HTTP & Reviews Unification:**
+  - **Database:** retires `db_query_bookmarks` (lossless migration to `saved_queries`, pre-migration `dev0.v3.*.bak.db`) and single-PK `UpdateDBRow`/`DeleteDBRow`; adds opt-in pinned session transactions (`BeginDBTx`/`CommitDBTx`/`RollbackDBTx` with 5-minute idle auto-rollback); unifies `db:driver` plugins & remote-tunneled DBs.
+  - **Redis:** splits connections into dedicated `redis_connections` (zero `databaseApi` imports in Redis UI), retires duplicate `RedisSlowLog`, adds opt-in RESP3 + RedisJSON/RediSearch detection and 2s live telemetry EventBus feed (`redis:telemetry`).
+  - **HTTP:** persists auth/env secrets safely via OS keyring `SecretRef` (never plaintext in SQLite/JSON/`ToCurl`), adds multi-tab request workbench and sequential Collection Runner (`dev0 --cli http run`).
+  - **Reviews:** adds `ForgeV2` capability interface (cursor pagination, CI check-run diff annotations, SQLite `reviews_inbox_cache`).
+- **SSH FIDO2, Canonical `Devbox` v4, Plugin Protocol v3 & SQLite MCP Audit:**
+  - **SSH & Remotes:** recognizes FIDO2 `sk-*` keys and allowlisted `ProxyCommand` templates (`aws ssm`, `cloudflared access ssh`, `ssh -W`); canonical `Devbox` v4 references `SSHHostID` and pins `sshHostFingerprint` in SHA-256 trust; opt-in `allowAutoTunnel` (never auto-tunneling `production`).
+  - **Plugins v3:** Ed25519-signed remote registry verification (`VerifyRegistrySignature`), bidirectional JSON-RPC 2.0 (`host.query` + `ui.panel.update`, v2 adapter shim kept for `v4.0.x`), and OS resource caps (`sandbox_windows.go`/`sandbox_other.go`).
+  - **MCP Hub:** persists 1,000-row redacted `mcp_audit_log` in SQLite and fails closed on `interactive-write` when no GUI approver is connected.
+- **Quiet Graphite Workbench v4 Lock & 18 Fuzz Targets:** Deleted all retired v1 CSS from `tokens.css`, locked `DESIGN.md` v4 & `docs/ui-kit.md`, trimmed `types.ts` via generated Wails bindings, cut eager `index.js` below `80 kB` / `26 kB` gz, expanded Playwright to dark/light + compact/comfortable + `768×640`/`1280×720`/`200%` zoom, added CycloneDX SBOM + SLSA build provenance in `release.yml`, and expanded weekly fuzzing to **18 targets** (`+FuzzRedisClusterCursor`, `+FuzzCollectionRunner`).
 
-## What Changed in `v2.0.0` (Waves 1–4)
+## Earlier Releases (`v1.9.0` → `v3.4.0`)
 
-### Wave 1 — Config v2, CLI v2, Lazy Editor & Backend Splits
-
-- **`config.json` `schemaVersion: 2` (`internal/config/schema_v2.go`):** sectioned canonical layout with lossless v1 auto-migration, timestamped `config.v1.*.bak.json` (`0600`) backup, and read-only `ValidateFile`.
-- **`--cli` v2 JSON envelope (`internal/app/cli_v2.go`):** uniform `{ ok, version: 2, command, data, error }` contract with `--legacy-json` escape hatch and read-only `config path` / `config validate`.
-- **Backend monolith splits:** decomposed `internal/db/driver.go` into `driver.go`, `sqlite.go`, `mysql.go`, `postgres.go`, `schema.go`, `query.go`; decomposed `internal/services/manager.go` into `manager.go`, `env.go`, `status.go`, `supervisor.go`, `lifecycle.go` (every file `<= 500 LOC`).
-- **Lazy CodeMirror & shim retirement:** extracted `codeEditorEngine.ts` with dynamic `@codemirror/lang-sql` and `@codemirror/lang-json` imports (`UiCodeEditor.svelte` `153 LOC`, zero static CodeMirror imports); retired `frontend/src/lib/backend.ts` and `frontend/src/lib/modules.ts`.
-
-### Wave 2 — `EventBus`, Capability Interfaces & Frontend Decomposition
-
-- **Typed in-process `EventBus` (`internal/app/event_bus.go`):** copy-on-write, lock-free dispatch (`Subscribe[T]`, `Publish[T]`) with topic isolation.
-- **Capability interfaces (`internal/app/module.go`):** narrow `ConfigStore`, `SiteReader`, `ServiceController`, `DBResolver`, and `RuntimeProvider` interfaces satisfied by `*app.Deps`, plus optional `Deps.Bus *EventBus`.
-- **End-to-end v1 → v2 migration test (`internal/app/migration_v2_test.go`)** and `TestArchMaxGoFileLOC`.
-- **Full Svelte decomposition:** decomposed `DatabaseView`, `ReviewsView`, `RedisView`, `HttpView`, `SettingsView`, `SitesView`, `LogsView`, `SshView`, `TerminalView`, and `App.svelte` into cohesive sub-components (`<= 550 LOC` each) under `views/<area>/` and `components/shell/`.
-- **Vendor chunking (`frontend/vite.config.ts`):** split `bits-ui` / `@floating-ui` / `runed` into `vendor-bits-ui`, cutting eager `index-*.js` from `796.7 KB` → `74.6 kB` (`24.9 kB` gzip).
-
-### Wave 3 — Workspaces, Plugins & MCP v2
-
-- **Declarative Workspaces (`internal/workspace`, `internal/config/workspace_v2.go`, `internal/app/mod_workspaces.go`):** `.dev0.json` v2 manifest, `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, public JSON Schemas under `docs/public/schemas/`, and `workspace` CLI subcommands.
-- **Packs & Plugins (`internal/plugins`, `internal/app/mod_plugins.go`):** Tier A declarative `packs.d/*.json` (zero executable code) and Tier B out-of-process stdio JSON-RPC `plugins.d/<id>/` with SHA-256 verification, capability allowlist, `plugin_approvals` opt-in (`DefaultEnabled: false`), and redacted stderr logging. MongoDB stays out-of-core as an optional preset/plugin.
-- **MCP v2 (`internal/app/mcp_v2.go`):** `resources` (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), `prompts` (`diagnose_site`, `inspect_slow_query`), fail-closed `MCPPolicy` (`read-only` default vs `interactive-write`), and loopback-only Streamable HTTP handler with ephemeral constant-time Bearer auth.
-
-### Wave 4 — DB, Redis & Fuzzing Hardening
-
-- **Databases (`internal/db/ddl.go`, `internal/app/mod_db_v2.go`):** SQLite `saved_queries` migration v2 (`ListSavedQueries`, `SaveQuery`, `DeleteSavedQuery`) and `GetDBTableDDL` inspector.
-- **Redis (`internal/redisx/stats.go`, `internal/app/mod_redis_v2.go`):** bounded `SCAN` + `MEMORY USAGE` sampler (`RedisMemoryStats`) and read-only `SLOWLOG` viewer (`RedisSlowlog`, capped at `128`).
-- **Fuzz targets:** added fuzz coverage across `mcp_fuzz_test.go`, `workspace/fuzz_test.go`, `plugins/fuzz_test.go`, and `httpclient/import_fuzz_test.go` alongside v1.9's SQL, DNS, log parser, and service manifest fuzzers.
-
-## Earlier Additions Through `v1.9.0`
-
-- **Services, Telemetry & Scheduling:** `internal/winproc/telemetry_{windows,other}.go`, `internal/services/php_pools.go`, `internal/services/scheduler.go`, and `internal/presetsinspect/`.
-- **HTTP & Real-Time Streams:** `internal/httpclient/{realtime,graphql,import,rules}.go` and `internal/app/streams_http.go` (`http:ws`, `http:sse`).
-- **SSH, Sites & CLI/MCP:** `internal/ssh/{sftp_edit,keygen}.go`, `internal/vhosts/tasks.go`, `internal/app/cli_v19.go`, and `internal/app/mcp_server.go`.
-- **Runtimes, Vhosts & Tunnels:** `internal/nodemgr/`, `internal/phpmgr/dlls.go`, `internal/vhosts/{dns,caddy,apache}.go`, `internal/share/` (`cloudflared`, `ngrok`, `zrok`, `localtunnel`), `internal/githost/` (`ReviewWriter` across 6 forges), and `internal/app/updater.go` (`ed25519ph`).
+- **`v3.0.0` – `v3.4.0`:** Introduced `dev0d` IPC v3, Remote SSH Devboxes (`systemd`/`supervisord`/`docker-compose`/`pm2`), live pure-Go `native` proxy with `/index.php` front-controller & FastCGI keep-alive, interactive `dev0 top --watch`, `.dev0.vault` UI/CLI, mutating MCP tools with global approval dialog, Quiet Graphite Phases 1–4 distill across all 13 modules, and `16` weekly Go fuzz targets.
+- **`v2.0.0` – `v2.5.0`:** Sectioned `config.json` v2, typed lock-free `EventBus`, narrow capability interfaces, lazy CodeMirror 6 (`codeEditorEngine`), declarative `.dev0.json` workspaces, Tier A `packs.d/` & Tier B `plugins.d/` runtime bridges, and MCP v2 resources/prompts.
+- **`v1.9.0` & earlier:** Windows Job Object telemetry, PHP pools, cron scheduler, GraphQL/WS/SSE streams, SFTP inline editor, 6-forge `ReviewWriter`, and Ed25519ph updater manifests.

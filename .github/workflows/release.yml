@@ -449,6 +449,57 @@ jobs:
             -manifest dist-release/manifest.json \
             -dir dist-release
 
+      - name: Generate Go-module CycloneDX SBOM (sbom.cdx.json)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          python3 - "$version" <<'PY' > dist-release/sbom.cdx.json
+          import json, subprocess, sys, datetime
+          version = sys.argv[1]
+          out = subprocess.check_output(["go", "list", "-m", "-json", "all"], text=True)
+          dec = json.JSONDecoder()
+          idx, mods = 0, []
+          while idx < len(out):
+            while idx < len(out) and out[idx].isspace():
+              idx += 1
+            if idx >= len(out):
+              break
+            obj, idx = dec.raw_decode(out, idx)
+            mods.append(obj)
+          components = []
+          for m in mods:
+            if m.get("Main"):
+              continue
+            path = m.get("Path", "")
+            ver = m.get("Version", "")
+            purl = f"pkg:golang/{path}@{ver}" if ver else f"pkg:golang/{path}"
+            components.append({
+              "type": "library",
+              "name": path,
+              "version": ver,
+              "purl": purl,
+            })
+          bom = {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "version": 1,
+            "metadata": {
+              "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "component": {
+                "type": "application",
+                "name": "dev0",
+                "version": version,
+                "purl": f"pkg:golang/github.com/dev0hq/dev0@v{version}",
+                "licenses": [{"license": {"id": "MIT"}}],
+              },
+            },
+            "components": components,
+          }
+          print(json.dumps(bom, indent=2))
+          PY
+
       - name: Generate SHA256SUMS.txt
         run: |
           set -euo pipefail
@@ -470,12 +521,24 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
           name: windows-release-artifacts
           path: dist-release
+
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@v2
+        continue-on-error: true
+        with:
+          subject-path: |
+            dist-release/dev0-*
+            dist-release/dev0d-*
+            dist-release/sbom.cdx.json
+            dist-release/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -529,7 +592,14 @@ jobs:
           }
           $sha256Amd64 = Get-Checksum "dev0-$tag-windows-amd64.exe"
           $sha256Arm64 = Get-Checksum "dev0-$tag-windows-arm64.exe"
-          $manifest = (Get-Content -Raw packaging/scoop/dev0.json.tmpl).Replace('__VERSION__', $version).Replace('__SHA256__', $sha256Amd64).Replace('__SHA256_ARM64__', $sha256Arm64)
+          $daemonSha256Amd64 = Get-Checksum "dev0d-$tag-windows-amd64.exe"
+          $daemonSha256Arm64 = Get-Checksum "dev0d-$tag-windows-arm64.exe"
+          $manifest = (Get-Content -Raw packaging/scoop/dev0.json.tmpl) `
+            .Replace('__VERSION__', $version) `
+            .Replace('__SHA256__', $sha256Amd64) `
+            .Replace('__SHA256_ARM64__', $sha256Arm64) `
+            .Replace('__DAEMON_SHA256__', $daemonSha256Amd64) `
+            .Replace('__DAEMON_SHA256_ARM64__', $daemonSha256Arm64)
           $contentB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($manifest))
           $headers = @{
             Authorization          = "Bearer $env:SCOOP_BUCKET_TOKEN"

@@ -1,7 +1,8 @@
+import type { Component } from 'svelte';
 import { Events, JSONStream, type JSONSocket } from '@wailsio/runtime';
 import { coreApi } from '../../lib/coreApi';
 import { logStore } from '../../lib/logStore.svelte';
-import type { ModuleSpec, ShellEventHandler } from '../../lib/moduleTypes';
+import type { CommandEntry, ModuleSpec, ShellEventHandler } from '../../lib/moduleTypes';
 import { invalidateCache } from '../../lib/ttlCache';
 import { DISCOVERED_MODULES } from '../../lib/moduleLoader';
 import { getVisibleModules, mergeModulesWithManifests } from '../../lib/moduleRegistry';
@@ -68,6 +69,7 @@ export interface ShellEventHandlers {
   onToast: (kind: 'info' | 'ok' | 'warn' | 'err', message: string) => void;
   onPushLog: (source: string, level: string, message: string) => void;
   onBus: (event: string, handler: ShellEventHandler) => () => void;
+  onMcpActivity?: () => void;
 }
 
 export function attachShellListeners(h: ShellEventHandlers): () => void {
@@ -143,6 +145,12 @@ export function attachShellListeners(h: ShellEventHandlers): () => void {
       }),
       Events.On('shell:update-ready', () => {
         h.onToast('info', 'Update staged — restart dev0 from Settings to apply.');
+      }),
+      Events.On('mcp:write-pending', () => {
+        h.onMcpActivity?.();
+      }),
+      Events.On('mcp:hub-updated', () => {
+        h.onMcpActivity?.();
       }),
       Events.On('shell:second-instance', (event) => {
         if (h.windowMode !== 'main') return;
@@ -230,6 +238,39 @@ export function startShellSession(opts: {
       }),
     onDispose: opts.onDispose,
   });
+}
+
+export interface ShellOverlays {
+  palette: Component<{ open: boolean; commands: CommandEntry[]; onClose: () => void }> | null;
+  logDrawer: Component<{
+    collapsed: boolean;
+    shortcut: string;
+    onOpenLogs: () => void;
+    onToggle: () => void;
+    onClear: () => void;
+    onResizeHeight: (px: number) => void;
+  }> | null;
+  mcpModal: Component<{ onLog?: (source: string, level: string, message: string) => void }> | null;
+}
+
+export function createOverlayLoader(opts: {
+  getOverlays: () => ShellOverlays;
+  setOverlays: (next: ShellOverlays) => void;
+  isUnmounted: () => boolean;
+}) {
+  const loading = new Set<string>();
+  return function ensureOverlay<K extends keyof ShellOverlays>(
+    key: K,
+    loader: () => Promise<{ default: NonNullable<ShellOverlays[K]> }>,
+  ) {
+    if (opts.getOverlays()[key] || loading.has(key)) return;
+    loading.add(key);
+    void loader()
+      .then((m) => {
+        if (!opts.isUnmounted()) opts.setOverlays({ ...opts.getOverlays(), [key]: m.default });
+      })
+      .finally(() => loading.delete(key));
+  };
 }
 
 export type { LoadedModalComp, LoadedViewComp };

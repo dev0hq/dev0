@@ -1,77 +1,62 @@
-# Local MCP Bridge (`--mcp`)
+# Local MCP Bridge & Hub (`--mcp`)
 
-`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`). It is **disabled by default** and enforces fail-closed policy and Safe Mode checks on every call.
+`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_hub.go`). It is **disabled by default** and enforces fail-closed policy, Safe Mode, `confirmProd`, and interactive write approval on every call.
 
 ## Enabling the Bridge
 
-Choose either option for the stdio transport (`dev0.exe --mcp`):
-
-1. **In Settings:** Open **Settings → Safety → Logs & Local MCP Bridge** and toggle **Enable opt-in local read-first MCP bridge** (sets `"mcp": { "enabled": true }` in `config.json` v2).
-2. **Per-invocation flag:** Pass `--allow` explicitly when launching:
+1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section in `v4.0.0`, no hidden modal) and enable the MCP bridge (`config.json` v4 `"mcp": { "enabled": true, "mode": "read-only", "port": 0 }`).
+2. **Per-invocation stdio flag:** Pass `--allow` explicitly when launching:
    ```powershell
    dev0.exe --mcp --allow
    ```
 
 When neither `mcp.enabled: true` nor `--allow` is set, `dev0.exe --mcp` prints setup instructions and exits with code `2`.
 
-## Policy Model (`MCPPolicy`)
+## Policy Model & Fail-Closed Headless Guard
 
-In v2, `ServeMCPWithPolicy` and `NewMCPLoopbackHandlerWithPolicy` enforce `MCPPolicy` fail-closed:
-
-- **`read-only` (default — `MCPModeReadOnly`):** Rejects every mutating tool call. `ServeMCP` and `NewMCPLoopbackHandler` always default to `read-only`.
-- **`interactive-write` (`MCPModeInteractiveWrite`):** Allows mutating tool calls **only** when a non-nil `ConfirmWrite(tool, args)` callback explicitly returns `true`. Any unknown mode, nil callback, or denied confirmation rejects the call.
-- Safe Mode guards remain active on every `db_query` and `redis_cmd` invocation regardless of policy mode or connection flags.
+- **`read-only` (default — `MCPModeReadOnly`):** Rejects every mutating tool call.
+- **`interactive-write` (`MCPModeInteractiveWrite`):** Allows mutating tools **only** when a live GUI approver approves the global `<UiAlertDialog>` (`mcp:write-pending` EventBus event + OS notification) within `60s`.
+- **Fail-closed headless guard (`v4.0.0`):** If `interactive-write` receives a mutating call when **no GUI approver is connected**, it returns an explicit error immediately instead of waiting for timeout.
+- Safe Mode and `confirmProd` guards remain active regardless of policy mode.
 
 ## Available Tools
 
-All responses are automatically redacted through `store.Redact`.
+All responses and audit entries are automatically scrubbed through `store.Redact`.
+
+### Read-Only Tools (Always Available When Enabled)
 
 | Tool | Parameters | Guardrails |
 | --- | --- | --- |
 | `doctor` | *(none)* | Read-only environment diagnostics |
 | `services_status` | *(none)* | Managed services, watchers, and PHP pool status |
 | `sites_list` | *(none)* | Discovered `.test` sites |
-| `logs_tail` | `source?`, `level?`, `limit?` (max `200`) | Secret-redacted ring buffer entries |
+| `logs_tail` | `source?`, `level?`, `limit?` (max `200`) | Secret-redacted session log entries |
 | `db_query` | `connId`, `sql`, `limit?` (max `200`) | Strictly read-only + Safe Mode (`ValidateQuery(sql, true, true)`) |
 | `redis_cmd` | `connId`, `command` | Strictly read-only allowlist (`ValidateCommand(cmd, true, true)`) |
 | `mailpit_list` | *(none)* | Recent local Mailpit message summaries |
 
-## MCP Resources (`resources/list`, `resources/read`)
+### Opt-In Mutating Tools (`interactive-write` + Live Approval Required)
 
-| URI | MIME Type | Contents |
-| --- | --- | --- |
-| `dev0://sites` | `application/json` | Discovered local `.test` sites (secret-redacted) |
-| `dev0://services` | `application/json` | Live managed service, watcher, and PHP pool status (secret-redacted) |
-| `dev0://logs/recent` | `application/json` | Last `100` secret-redacted log ring buffer entries |
+| Tool | Guardrails |
+| --- | --- |
+| `service_restart` | Requires `interactive-write` + human approval |
+| `workspace_up` | Requires `interactive-write` + `trusted_workspaces` SHA-256 + human approval |
+| `db_write_query` | Requires `interactive-write` + Safe Mode + `confirmProd` + human approval |
+| `redis_write_cmd` | Requires `interactive-write` + Safe Mode + `confirmProd` + human approval |
 
-## MCP Prompts (`prompts/list`, `prompts/get`)
+## MCP Resources & Prompts
 
-| Prompt | Arguments | Purpose |
-| --- | --- | --- |
-| `diagnose_site` | `domain?` | Guided read-only diagnosis referencing `dev0://sites`, `dev0://services`, `dev0://logs/recent`, and `doctor` |
-| `inspect_slow_query` | `connId` *(required)*, `sql` *(required)* | Guided read-only Safe Mode analysis (e.g., `EXPLAIN` via `db_query`) |
+- **Resources:** `dev0://sites`, `dev0://services`, `dev0://logs/recent` (all `application/json`, secret-redacted).
+- **Prompts:** `diagnose_site` (`domain?`), `inspect_slow_query` (`connId`, `sql`).
 
-## Loopback Streamable HTTP Transport & In-GUI MCP Hub
+## Loopback Streamable HTTP Hub & SQLite Audit Log
 
-In addition to stdio (`4 MiB` frame buffer), `App.NewMCPLoopbackHandler(token)` / `App.NewMCPLoopbackHandlerWithPolicy(token, policy)` expose an opt-in **loopback-only Streamable HTTP** `http.Handler`:
+Open **Settings → AI & MCP Hub** to control the loopback-only Streamable HTTP server:
 
-- **Loopback enforcement:** Rejects any `RemoteAddr` outside `127.0.0.1` / `::1` with `403 Forbidden`.
-- **Method & headers:** `POST` only (`405` otherwise); sets `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
-- **Ephemeral Bearer token:** Requires a non-empty in-memory Bearer token validated via `crypto/subtle.ConstantTimeCompare` (`401` + `WWW-Authenticate: Bearer` otherwise). Tokens are never persisted to disk or logs.
-- **Size limit:** Request bodies capped at `1 MiB` (`413 Request Entity Too Large`).
-- **Notifications:** JSON-RPC `notifications/*` without `id` return `202 Accepted`.
-
-### In-GUI Opt-In MCP Hub (`internal/app/mcp_hub.go`)
-
-Open **Settings → Safety → MCP Hub** (`SettingsMcpHubModal.svelte`) to manage the loopback Streamable HTTP server interactively:
-
-- **Opt-in & loopback-only:** Binds strictly to `127.0.0.1:0` (ephemeral OS-assigned free port) and refuses to start unless `mcp.enabled: true` (`IsMCPEnabled()`).
-- **Mode selector:** Choose `read-only` (default) or `interactive-write` via `UiSelect`.
-- **Ephemeral Bearer token:** Generated with `crypto/rand` (32-byte hex), held strictly in memory (never written to disk or logs), returned once to the UI for one-click **Copy**; status reports only `tokenPreview`.
-- **Live `interactive-write` approval modal:** Pending write requests appear in **Pending Write Approvals** with **Approve** / **Reject** controls (`ListPendingMCPWrites`, `ResolveMCPWrite(id, approve)`). The approval channel is fail-closed and defaults to deny on timeout (`60s`).
-- **Redacted audit log:** Bounded ring buffer of the last `200` calls (`ListMCPAuditLog`: `id`, `time`, `tool`, `mode`, `status`, `summary`), redacted via `store.Redact`.
-
-`ShellAPI` RPC methods: `StartMCPLoopbackServer(mode)`, `StopMCPLoopbackServer()`, `GetMCPHubStatus()`, `ListMCPAuditLog()`, `ListPendingMCPWrites()`, and `ResolveMCPWrite(id, approve)`.
+- **Loopback-only binding:** Binds strictly to `127.0.0.1:0` (ephemeral free port) or an optional pinned loopback port `127.0.0.1:<port>` (`mcp.port`), rejecting any non-loopback `RemoteAddr` with `403 Forbidden`.
+- **Ephemeral Bearer token:** Generated with `crypto/rand` (32-byte hex), kept strictly in memory (never written to disk or logs), verified with `crypto/subtle.ConstantTimeCompare`, with one-click **Copy client JSON** for Claude, Cursor, and VS Code.
+- **Persistent redacted SQLite audit log (`v4.0.0`):** Every call is redacted via `store.Redact` before insertion into SQLite table `mcp_audit_log` (capped 1,000-row ring hydrated across restarts).
+- **Zero polling:** Pending write approvals push instantly via `mcp:write-pending` on `EventBus`, raising a global Shell approval dialog from any tab.
 
 ## Example Client Configuration (stdio)
 

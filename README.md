@@ -11,8 +11,8 @@
 ![Go](https://img.shields.io/badge/go-1.26+-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-**A lightweight, Docker-free local dev workbench for Windows.**  
-Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH/SFTP, SQL databases, Redis keys, HTTP/webhooks, and PR/MR reviews from one native Go + Wails desktop app.
+**A lightweight, Docker-free local and remote dev workbench.**  
+Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, declarative workspaces, SSH/SFTP, Remote Devboxes, SQL databases, HTTP/webhooks, plugins, and PR/MR reviews from one native Go + Wails desktop app backed by the per-user `dev0d` daemon.
 
 ![dev0 preview cycling through Services, Sites, Databases, HTTP & Webhooks, and Light theme](docs/assets/demo.gif)
 
@@ -73,18 +73,18 @@ Manage Nginx, PHP, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, `.test` sites, SSH
 
 | Module | What it does |
 | --- | --- |
-| **Services** | Start, stop, restart, auto-restart (`dependsOn`), health-probe, native Job Object CPU/RAM telemetry, concurrent per-version PHP-CGI pools, local cron scheduled jobs, and loopback MinIO/S3 & Meilisearch inspectors — plus opt-in presets (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
-| **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, Nginx/Caddy/Apache TLS vhosts, CodeMirror 6 `.env`/config editor, project task discovery, local Git write ops & worktrees, scaffolds (`react`, `vue`, `svelte`, `nextjs`, `symfony`, `express`, `django`, etc.), watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel` with Credential Manager auth). |
-| **Logs** | Unified live tail across services and app events, structured JSON field chips, stack-trace error grouping, configurable log rotation, saved filter presets, plus a collapsible bottom drawer (``Ctrl+` ``). |
-| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, read-only `~/.ssh/config` import preview, SFTP file browser with inline CodeMirror 6 editor (mtime conflict checks), Ed25519 key generator, multi-host snippet runner, port-forward tunnels, and reusable deploy snippets. |
-| **Databases** | MySQL, PostgreSQL, and SQLite explorer (including over SSH) with schema-aware SQL autocomplete (`@codemirror/autocomplete`), saved SQL queries, table DDL inspector & visual DDL/alter designer, multi-result-set tabs, safe `EXPLAIN` query plans, streaming CSV/JSON import & disk export (>5,000 rows), JSON cell inspector, Foreign Key jump, interactive SVG ER diagrams, backups, dumps, schema diff SQL export, and read-only production guards. |
-| **Redis** | Cursor-based `SCAN` namespace browser, TTL/CRUD editors, Streams, HyperLogLog, Bitmap, live Pub/Sub (`redis:pubsub`), bounded memory usage sampling, read-only `SLOWLOG`, Sentinel/Cluster modes (`redis.UniversalClient`), and safe-mode console. |
-| **HTTP & Webhooks** | HTTP, GraphQL (with schema introspection), live WebSocket & SSE streams (`http:ws`, `http:sse`), opt-in loopback HTTP traffic inspector proxy with one-click replay, OpenAPI 3.x / Postman v2.1 / cURL import, response extractors & assertions, local-only webhook auto-forward rules, and webhook catcher/replayer. |
-| **Reviews** | Interactive PR/MR reviews (Approve, Request Changes, Comment, Merge, bounded CI logs, unified CodeMirror 6 diff) across GitHub, GitLab (with `All open` default scope, **Test connection**, `/api/v4` normalization, Bearer 401 fallback, `/diffs` → `/changes` fallback, and self-hosted private-IP HTTPS support), Bitbucket, Gitea, Forgejo, and Azure DevOps using PATs from Windows Credential Manager. |
-| **Terminal** | Local Windows ConPTY tabs (and POSIX controlling PTY via `github.com/creack/pty` on macOS/Linux) with horizontal/vertical split panes and project-rooted task runner. |
-| **Doctor & Mailpit** | Built-in environment diagnostics (with managed stack RAM summary and cross-OS CA trust check) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
-| **Workspaces & Plugins** | Declarative `.dev0.json` v3 manifests (`remote`, `proxy`) with `.dev0.lock` drift detection, fail-closed `trusted_workspaces` SHA-256 approval, live `workspace up/down/switch` with TitleBar/Tray Switcher, and `.dev0.vault` (`scrypt` + AES-256-GCM) workspace secrets; opt-in Tier A `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC `plugins.d/` plugins (`db:driver`, zero-HTML `ui:panel`, `http:loopback`, SHA-256 read-only Registry; MongoDB stays out-of-core). |
-| **Remotes & `dev0d` (`v3.0.0`)** | Declarative Remote SSH Devboxes (`internal/remote`, `trusted_remotes` SHA-256 pinning, `systemd --user` / `supervisord` control, `confirmProd` guard, bounded redacted logs, loopback-only tunnels); optional headless per-user `dev0d` daemon (`cmd/dev0d`, Named Pipe / `0600` Unix socket, IPC v3, zero TCP listener); opt-in pure-Go reverse proxy & PHP FastCGI engine (`"native"`, SNI TLS 1.2+ H2, hot-swap routing; default stays `"nginx"`). |
+| **Services** | Start, stop, restart, topological `dependsOn` readiness, health-probe latency, native Job Object CPU/RAM telemetry, auto-restarting multi-worker PHP-CGI pools, local cron scheduled jobs, `ServiceManifest` v2 resource limits, and loopback MinIO/S3 & Meilisearch inspectors — plus opt-in presets (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
+| **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, **native pure-Go proxy & FastCGI engine** (default on fresh installs; Nginx/Caddy/Apache remain selectable) with `/index.php` front-controller fallback, SNI TLS 1.2+ H2 auto-renewal, CodeMirror 6 `.env`/config editor, auto-discovered tasks, local Git write ops & worktrees, scaffolds, watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel`). |
+| **Logs** | Unified virtualized live tail across local services, multi-file merged logs, and remote devbox streams (`logs:live`), bounded `25 MiB` rotating session index (`QueryLogsV2` with `since:15m` and structured predicates), clickable JSON field chips, stack-trace error grouping, Caddy/Symfony parsers, `.jsonl` export, and unified StatusBar log drawer (``Ctrl+` ``). |
+| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, FIDO2 `sk-*` key recognition, allowlisted `ProxyCommand` templates (`aws ssm`, `cloudflared access ssh`, `ssh -W`), opt-in agent forwarding, unified `~/.ssh/config` `Include`/`ProxyJump` import, full SFTP browser with mtime-safe CodeMirror 6 editor, Ed25519 key generator, `-L`/`-R`/`-D` saved tunnels, and multi-host deploy snippets. |
+| **Databases** | Multi-schema MySQL, PostgreSQL, and SQLite explorer (including SSH & unified `db:driver` / remote-tunneled DBs) with multi-tab SQL editor, schema-aware autocomplete, pinned session transactions (`BeginDBTx`/`CommitDBTx`/`RollbackDBTx` with 5-min idle rollback), virtualized 5k-row sortable/filterable grid, composite-PK staged batch edits, local `EXPLAIN ANALYZE`, visual DDL/alter designer, streaming CSV/JSON import & export, interactive SVG ER diagrams, backups, schema diff SQL export, and Safe Mode guards. |
+| **Redis** | Dedicated `redis_connections` table, cursor-based `ForEachMaster` Cluster/Sentinel/Standalone `SCAN` namespace tree & bulk delete, inline `db0–db15` switcher, typed Hash/List/Set/ZSet editors, Streams v2 (`XREVRANGE`/`XTRIM`/Groups), live Pub/Sub (`PUBLISH`), opt-in RESP3 + RedisJSON/RediSearch detection, 2s live memory/info telemetry, `SLOWLOG`, and Safe Mode console with history. |
+| **HTTP & Webhooks** | Multi-tab REST / GraphQL (introspection) / WebSocket / SSE client with KV Params/Headers/Multipart, Collections/History/Environments (`{{var}}` interpolation), OS keyring `SecretRef` secrets (never plaintext in SQLite/`ToCurl`), sequential Collection Runner (`--cli http run`), `httptrace` waterfall, response extractors & assertions, live loopback Traffic Inspector (wired to native proxy tap), and webhook catcher/mock/HMAC/forward rules. |
+| **Reviews** | Interactive `ForgeV2` PR/MR reviews across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps: conversation threads, line-anchored inline diff comments, CI check-run diff annotations, disposable `git worktree` checkout, SQLite offline inbox cache, opt-in ETag refresh, CLI (`--cli reviews`), and OS keyring tokens. |
+| **Terminal** | Detachable `dev0d` PTY multiplexer (`64 KiB/session` scrollback ring, `dev0 --cli attach <session>`), Windows ConPTY + POSIX controlling PTY, live-preserving horizontal/vertical split panes, per-site PHP/Node/workspace env injection, lazy `@xterm/addon-web-links` & `@xterm/addon-search`, OSC 7/133 titles/markers, and SQLite Runner history. |
+| **Doctor & Mailpit** | Built-in environment diagnostics (stack RAM, cross-OS CA trust, `dev0d`, native proxy, plugin & remote drift with one-click jumps) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
+| **Workspaces & Plugins** | Declarative `.dev0.json` v4 manifests with path-free `.dev0.lock` v2, fail-closed `trusted_workspaces` SHA-256 approval, live `workspace up/down/switch` with TitleBar/Tray Switcher & `Ctrl+K`, and `.dev0.vault` (`scrypt` + AES-256-GCM) CLI/UI secret bundles; opt-in Tier A `packs.d/` packs and Tier B **Plugin Protocol v3** out-of-process stdio JSON-RPC plugins (Ed25519-signed registries, bidirectional `host.query`/`ui.panel.update`, OS resource caps; MongoDB stays out-of-core). |
+| **Remotes, `dev0d` & MCP Hub** | Canonical `Devbox` v4 linked to `SSHHost` (pinning `sshHostFingerprint` in SHA-256 trust), `systemd`/`supervisord`/`docker-compose`/`pm2` control, live `-f` remote log streaming, loopback tunnels + opt-in non-prod `allowAutoTunnel`; default per-user **`dev0d` daemon** (IPC v4, Named Pipe / `0600` Unix socket, zero TCP listener, `--in-process` fallback); opt-in MCP Hub with mutating tools behind global approval dialog and persistent redacted SQLite `mcp_audit_log`. |
 
 ## Performance & Comparison
 
@@ -375,16 +375,17 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 ## Documentation
 
 - [Documentation Site (GitHub Pages)](https://dev0hq.github.io/dev0/) — Guides, module walkthrough, CLI reference, benchmarks, and troubleshooting
-- [docs/configuration.md](docs/configuration.md) — `config.json` v3, `.dev0.json` v3, and `services.d/*.json` schemas
-- [docs/migration/v2-to-v3.md](docs/migration/v2-to-v3.md) — Upgrading from `v2.5.x` to `v3.0.0` (breaking changes, auto-migration, rollback)
-- [docs/guide/daemon.md](docs/guide/daemon.md) — Optional headless `dev0d` daemon (IPC v3, Named Pipe / Unix socket)
-- [docs/guide/remotes.md](docs/guide/remotes.md) — Remote SSH Devboxes (`systemd --user`, `supervisord`, SHA-256 trust pinning)
-- [docs/guide/native-proxy.md](docs/guide/native-proxy.md) — Pure-Go reverse proxy & PHP FastCGI engine (`"native"`)
-- [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, and Wails v3 streaming overview
+- [docs/configuration.md](docs/configuration.md) — `config.json` v4, `.dev0.json` v4, `.dev0.lock` v2, and `services.d/*.json` schemas
+- [docs/migration/v3-to-v4.md](docs/migration/v3-to-v4.md) — Upgrading from `v3.x` to `v4.0.0` (breaking changes, auto-migration, `--in-process` fallback, rollback drill)
+- [docs/migration/v2-to-v3.md](docs/migration/v2-to-v3.md) — Upgrading from `v2.5.x` to `v3.0.0`
+- [docs/guide/daemon.md](docs/guide/daemon.md) — Default per-user `dev0d` daemon (IPC v4, detachable PTYs, Named Pipe / Unix socket)
+- [docs/guide/remotes.md](docs/guide/remotes.md) — Remote SSH Devboxes (`Devbox` v4, `systemd`/`supervisord`/`docker-compose`/`pm2`, SHA-256 trust pinning)
+- [docs/guide/native-proxy.md](docs/guide/native-proxy.md) — Pure-Go reverse proxy & PHP FastCGI engine (`"native"` default on fresh installs)
+- [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, `<= 800`/`<= 450` LOC ceilings, and 18 fuzz targets
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, hooks, extension points, CI parity, and PR workflow
-- [DESIGN.md](DESIGN.md) — Warm Graphite Workbench tokens, layout shell, and UI rules
-- [RELEASING.md](RELEASING.md) — Tag-driven releases, installer packaging, and rollback notes
-- [packaging/README.md](packaging/README.md) — Scoop bucket and WinGet manifest templates
+- [DESIGN.md](DESIGN.md) — Quiet Graphite Workbench v4 locked tokens, 64px frame, and UI rules
+- [RELEASING.md](RELEASING.md) — Tag-driven cross-OS releases, CycloneDX SBOM, SLSA provenance, and rollback notes
+- [packaging/README.md](packaging/README.md) — Scoop, WinGet, and Homebrew Cask templates (bundling `dev0` + `dev0d`)
 - [SECURITY.md](SECURITY.md) — Private vulnerability reporting and security boundaries
 - [CHANGELOG.md](CHANGELOG.md) — Notable changes by release
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Community standards

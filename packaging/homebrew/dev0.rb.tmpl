@@ -1,0 +1,30 @@
+cask "dev0" do
+  arch arm: "arm64", intel: "amd64"
+
+  version "__VERSION__"
+  sha256 arm:   "__SHA256_DARWIN_ARM64__",
+         intel: "__SHA256_DARWIN_AMD64__"
+
+  url "https://github.com/dev0hq/dev0/releases/download/v#{version}/dev0-v#{version}-darwin-#{arch}.tar.gz"
+  name "dev0"
+  desc "Lightweight, Docker-free local and remote dev workbench with dev0d daemon"
+  homepage "https://github.com/dev0hq/dev0"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  binary "dev0"
+  binary "dev0d"
+
+  zap trash: [
+    "~/Library/Application Support/dev0",
+    "~/Library/Logs/dev0",
+  ]
+
+  caveats <<~EOS
+    dev0 bundles both `dev0` (desktop GUI & CLI) and `dev0d` (per-user runtime daemon).
+    To run without the background daemon for troubleshooting, pass `--in-process`.
+  EOS
+end

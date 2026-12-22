@@ -1,5 +1,6 @@
 import type { Config } from '../../lib/types';
 import {
+  DEFAULT_DAEMON_CONFIG,
   DEFAULT_PROXY_CONFIG,
   DEFAULT_REMOTES_CONFIG,
   validateAccent,
@@ -120,5 +121,80 @@ export function createSettingsNumberDrafts(initial: Config) {
     },
     sync,
     validateAll,
+    handlers(getDraft: () => Config, onAppearanceChange: () => void) {
+      return {
+        onDaemonIdleInput(val: string) {
+          daemonIdle = val;
+          parseBoundedInt(
+            val,
+            (n) => {
+              const d = getDraft();
+              d.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(d.daemon ?? {}), idleTimeoutSec: n };
+            },
+            (n) => n >= 0 && n <= 86400,
+          );
+        },
+        onFontSizeInput(val: string) {
+          fontSize = val;
+          parseBoundedInt(
+            val,
+            (n) => {
+              getDraft().fontSize = n;
+              onAppearanceChange();
+            },
+            (n) => n >= 12 && n <= 18,
+          );
+        },
+        onDnsPortInput(val: string) {
+          dnsPort = val;
+          parseBoundedInt(
+            val,
+            (n) => (getDraft().dnsPort = n),
+            (n) => n === 53 || (n >= 1024 && n <= 65535),
+          );
+        },
+        onProxyHttpPortInput(val: string) {
+          proxyHttpPort = val;
+          parseBoundedInt(
+            val,
+            (n) => {
+              const d = getDraft();
+              d.proxy = { ...DEFAULT_PROXY_CONFIG, ...(d.proxy ?? {}), httpPort: n };
+            },
+            (n) => n >= 1 && n <= 65535,
+          );
+        },
+        onProxyHttpsPortInput(val: string) {
+          proxyHttpsPort = val;
+          parseBoundedInt(
+            val,
+            (n) => {
+              const d = getDraft();
+              d.proxy = { ...DEFAULT_PROXY_CONFIG, ...(d.proxy ?? {}), httpsPort: n };
+            },
+            (n) => n >= 1 && n <= 65535,
+          );
+        },
+        onRemotesTimeoutInput(val: string) {
+          remotesTimeout = val;
+          parseBoundedInt(
+            val,
+            (n) => {
+              const d = getDraft();
+              d.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(d.remotes ?? {}), defaultTimeoutSec: n };
+            },
+            (n) => n >= 5 && n <= 600,
+          );
+        },
+        onRetentionDraftChange(val: string) {
+          retention = val;
+          parseBoundedInt(
+            val,
+            (n) => (getDraft().backupRetention = n),
+            (n) => n >= 1 && n <= 100,
+          );
+        },
+      };
+    },
   };
 }

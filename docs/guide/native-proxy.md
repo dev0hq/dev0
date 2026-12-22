@@ -1,20 +1,19 @@
 # Native Go Proxy & FastCGI Engine
 
-Starting in `v3.0.0`, `dev0` includes a pure-Go loopback reverse proxy, static file server, and PHP FastCGI v1 client (`internal/proxy`) as an **opt-in 4th selectable engine** (`"native"`) alongside `nginx`, `caddy`, and `apache`.
+Starting in **`v4.0.0`**, `dev0`'s pure-Go loopback reverse proxy, static file server, and PHP FastCGI v1 client (`internal/proxy`) is the **default engine (`"native"`) for fresh installs**.
 
-The default engine stays **`"nginx"`** — opting into `"native"` is explicit.
+::: info Existing configs preserved
+Upgrading an existing `v3.x` `config.json` preserves your saved `"nginx"`, `"caddy"`, or `"apache"` choice unchanged. All 4 engines (`native`, `nginx`, `caddy`, `apache`) remain selectable in **Settings → Stack & Network** and stack profiles.
+:::
 
 ## Selecting the Engine
 
-### Global (`config.json` `schemaVersion: 3`)
+### Global (`config.json` `schemaVersion: 4`)
 
-Set `proxy.engine` (or `network.webServer`) to `"native"`:
+`config.json` v4 consolidates `network.webServer` into `proxy.engine`:
 
 ```json
 {
-  "network": {
-    "webServer": "native"
-  },
   "proxy": {
     "engine": "native",
     "httpPort": 80,
@@ -24,9 +23,9 @@ Set `proxy.engine` (or `network.webServer`) to `"native"`:
 }
 ```
 
-Valid engines: `"nginx"` *(default)*, `"caddy"`, `"apache"`, `"native"`. Port bounds: `1–65535`.
+Valid engines: `"native"` *(fresh default)*, `"nginx"`, `"caddy"`, `"apache"`. Port bounds: `1–65535`. If port `80`/`443` is busy, `dev0` reports the exact owning PID from `internal/ports` and lets you configure fallback ports (e.g. `8080`/`8443`).
 
-### Per-Project (`.dev0.json` `schemaVersion: 3`)
+### Per-Project (`.dev0.json` `schemaVersion: 4`)
 
 ```json
 {
@@ -49,67 +48,37 @@ Valid engines: `"nginx"` *(default)*, `"caddy"`, `"apache"`, `"native"`. Port bo
 
 [`internal/proxy/router.go`](../../internal/proxy/router.go) stores the immutable route snapshot behind an `atomic.Pointer[routeSnapshot]`:
 
-- Request dispatch performs lock-free lookups by normalized `Host` header.
-- `Server.Reload(routes)` validates **every** route first (domain syntax, duplicate detection, port ranges, TLS cert/key presence), then swaps the pointer atomically.
+- Lock-free lookup by normalized `Host` header, supporting per-site **Aliases** and **path-prefix routes** (`/api` → upstream port).
+- `Server.Reload(routes)` validates **every** route first (domain syntax, duplicate detection, port ranges, TLS cert/key presence), then swaps the pointer atomically on every `SyncVhostsNow`.
 - If validation fails, the previous route table remains active untouched.
 
-### 3. Dynamic SNI TLS 1.2+ with HTTP/2 ALPN (`SNIStore`)
+### 3. Dynamic SNI TLS 1.2+ with HTTP/2 ALPN & Auto-Renewal
 
-[`internal/proxy/tls_sni.go`](../../internal/proxy/tls_sni.go) configures `tls.Config` with:
-
-- `MinVersion: tls.VersionTLS12`
-- `NextProtos: []string{"h2", "http/1.1"}`
-- Dynamic `GetCertificate` lookup against the active `RouteTable` (using normalized SNI server name).
-- Bounded LRU certificate cache (`defaultMaxTLSCache = 256`) that automatically reloads keypairs when cert/key paths, modification times, or file sizes change, plus explicit `Invalidate(domain)`.
+[`internal/proxy/tls_sni.go`](../../internal/proxy/tls_sni.go) configures `tls.Config` with `MinVersion: tls.VersionTLS12`, `NextProtos: []string{"h2", "http/1.1"}`, dynamic `GetCertificate` lookup, and a bounded `256`-entry LRU cache that reloads updated certs automatically. Leaf certificates generated in `internal/vhosts/tls.go` auto-renew within `30` days of expiry.
 
 ### 4. Reverse Proxy, WebSocket & SSE Passthrough
 
-For routes with `proxyPort > 0`, `serveReverseProxy` forwards to `http://127.0.0.1:<proxyPort>` using `httputil.ReverseProxy`:
+For routes with `proxyPort > 0`, `serveReverseProxy` forwards to the configured loopback target using `httputil.ReverseProxy` with `FlushInterval: -1` (instant SSE flush), `http.Hijacker` support (WebSockets), `X-Forwarded-*` / `X-Real-IP` headers, HTTP→HTTPS redirect when TLS is enabled, and `Proxy: nil` transport isolation.
 
-- `FlushInterval: -1` flushes Server-Sent Events (SSE) and streaming responses immediately.
-- `tapResponseWriter` implements `http.Flusher`, `http.Hijacker`, and `Unwrap()`, preserving WebSocket upgrades and streaming when traffic capture is enabled.
-- Preserves the incoming `Host`, sets `X-Forwarded-*` (including `X-Forwarded-Proto: https` when TLS is active), and sets `X-Real-IP`.
-- Uses a dedicated `http.Transport` with `Proxy: nil` (no accidental outbound system proxy routing).
+### 5. PHP FastCGI v1 Client, Front-Controller Fallback & Keep-Alive Pool
 
-### 5. PHP FastCGI v1 Client & Path Confinement
+[`internal/proxy/fcgi.go`](../../internal/proxy/fcgi.go) implements FastCGI v1 directly in pure Go:
 
-[`internal/proxy/fcgi.go`](../../internal/proxy/fcgi.go) implements FastCGI v1 directly in pure Go (no external proxy binary required):
+- **Front-controller `/index.php` fallback:** cleanly routes Laravel, Symfony, and WordPress pretty URLs (e.g. `/users/42` → `public/index.php`) with accurate `SCRIPT_FILENAME` and `PATH_INFO`.
+- **Streaming `FCGI_STDIN` & optional `FCGI_KEEP_CONN` pool:** streams request bodies in chunks instead of pre-buffering and reuses FastCGI connections safely across concurrent PHP-CGI workers.
+- **Strict document-root confinement:** rejects null bytes, control chars, backslashes, invalid UTF-8, `..` traversal, and symlinks escaping `docRoot`.
+- **Hardening & caps:** strips `HTTP_PROXY` (*httpoxy* protection), drops hop-by-hop headers, validates CGI `Status` (`100–599`), and caps headers (`64 KiB`), stderr (`16 KiB`), params (`1 MiB`), and body (`32 MiB`).
 
-- **Strict document-root confinement:** `ResolveStaticPath` and `ResolveScriptFilename` reject null bytes, control chars, backslashes, invalid UTF-8, explicit `..` segments, and symlinks resolving outside `docRoot` (including ancestor symlink checks for non-existent paths).
-- **Safe `PATH_INFO` handling:** splits `.php/...` URLs cleanly and falls back to `index.php` for directory requests (or `index.html` for static sites).
-- **Hard protocol limits:**
-  - `FastCGITimeout`: `60s` default.
-  - `MaxBodyBytes` (`fcgiDefaultMaxStdin`): `32 MiB`.
-  - `fcgiMaxHeaderBytes`: `64 KiB`.
-  - `fcgiMaxStderrBytes`: `16 KiB`.
-  - `fcgiMaxParamLen`: `1 MiB`.
-- **Hardening:** strips `HTTP_PROXY` to prevent *httpoxy*, drops hop-by-hop headers from CGI responses, validates `Status` codes (`100–599`), rejects CRLF/malformed headers, and verifies 8-byte record padding and `FCGI_REQUEST_COMPLETE`.
+### 6. Live HTTP Traffic Inspector Integration
 
-### 6. Optional Traffic Capture Tap
-
-`Server.SetTap(fn)` atomically installs or clears an in-process `TapFunc` via `atomic.Pointer[TapFunc]`:
-
-- Default off (`proxy.trafficCapture: false`, zero overhead when `nil`).
-- Captures request/response metadata, headers, and bodies capped at `256 KiB` (`defaultMaxTapBodyBytes`), setting `Truncated: true` when clipped.
-- Skips body buffering for WebSocket upgrade requests (`Upgrade: websocket`).
-- Uses only stdlib types (`TapEvent`), keeping `internal/proxy` decoupled from `internal/app`.
-
-## Default Timeouts
-
-| Setting | Default |
-| --- | --- |
-| `ReadHeaderTimeout` | `10s` |
-| `IdleTimeout` | `120s` |
-| `FastCGITimeout` | `60s` |
-| `MaxTLSCache` | `256` entries |
-| `MaxTapBodyBytes` | `256 KiB` |
+When `proxy.trafficCapture: true`, `Server.SetTap` feeds `TrafficProxy.Record` in real time over `EventBus` (`http:traffic-captured`), allowing one-click **Replay** and **"Save as Assertion"** in the **HTTP → Traffic** tab with `256 KiB` body caps and automatic header/secret redaction.
 
 ## Fuzzing & Verification
 
 `internal/proxy` ships two fuzz targets in [`internal/proxy/fuzz_test.go`](../../internal/proxy/fuzz_test.go):
 
-- `FuzzProxyRouter` — fuzzes host normalization, route validation, and document-root confinement.
-- `FuzzFastCGIRecord` — fuzzes FastCGI v1 wire record decoding and padding invariants.
+- `FuzzProxyRouter` — host normalization, route validation, and document-root confinement.
+- `FuzzFastCGIRecord` — FastCGI v1 wire record decoding and padding invariants.
 
 ```powershell
 go test ./internal/proxy/...
