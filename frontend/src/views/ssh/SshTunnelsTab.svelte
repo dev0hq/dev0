@@ -5,6 +5,7 @@
   import { copyText } from '../../lib/ui';
   import type { SavedTunnel, SSHHost, SSHTunnelStatus } from '../../lib/types';
   import { connTone } from './sshDrawerHelpers';
+  import './sshTunnelsTab.css';
 
   interface Props {
     hosts: SSHHost[];
@@ -163,7 +164,7 @@
   }
 </script>
 
-<div class="wt-drawer-body">
+<div class="wt-drawer-body ssh-tunnels-tab">
   {#if activeHost}
     {@const activeConn = connStateFor(activeHost.id)}
     <div class="host-strip">
@@ -370,116 +371,3 @@
     {/if}
   </div>
 </div>
-
-<style>
-  .wt-drawer-body {
-    flex: 1;
-    padding: var(--panel-pad);
-    display: flex;
-    flex-direction: column;
-    gap: var(--control-gap);
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .host-strip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.8571rem;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--border);
-  }
-  .host-strip .badge {
-    margin-left: auto;
-  }
-  .kind-seg {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-deep);
-  }
-  .kind-btn {
-    height: 24px;
-    font-size: 0.7857rem;
-    font-family: var(--font-mono);
-    border-radius: var(--radius-xs);
-    color: var(--muted);
-    background: transparent;
-  }
-  .kind-btn:hover,
-  .kind-btn:focus-visible {
-    color: var(--text);
-  }
-  .kind-btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -1px;
-  }
-  .kind-btn.active {
-    background: var(--surface-2);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .drawer-form {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .drawer-in {
-    height: var(--input-h-sm);
-    padding: 0 8px;
-    border-radius: var(--radius-sm);
-    font-size: 0.8571rem;
-  }
-  .port-in {
-    width: 74px;
-    flex: none;
-  }
-  .section-label {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    color: var(--muted);
-    padding-top: 4px;
-    border-top: 1px solid var(--border);
-  }
-  .saved-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 150px;
-    overflow-y: auto;
-  }
-  .tun-head {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 0.8571rem;
-    min-width: 0;
-  }
-  .env-end {
-    margin-left: auto;
-  }
-  .item-sub {
-    font-size: 0.7857rem;
-  }
-  .drawer-empty {
-    font-size: 0.8571rem;
-    color: var(--muted);
-    padding: 6px 4px;
-  }
-  .drawer-hint {
-    font-size: 0.7857rem;
-    color: var(--muted);
-  }
-  .sftp-list {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .drawer-item {
-    padding: 7px 6px;
-  }
-</style>

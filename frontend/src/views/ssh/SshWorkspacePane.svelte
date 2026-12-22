@@ -6,6 +6,7 @@
   import type { Snippet, SSHHost } from '../../lib/types';
   import { connTone } from './sshDrawerHelpers';
   import SshWelcomeGrid from './SshWelcomeGrid.svelte';
+  import './sshWorkspacePane.css';
 
   interface SessionTab {
     tabId: string;
@@ -123,7 +124,7 @@
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
-<section class="wb-pane flex-1" aria-label="SSH sessions workspace">
+<section class="wb-pane flex-1 ssh-ws-pane" aria-label="SSH sessions workspace">
   <div class="wt-tabbar">
     <div class="wt-tabs" role="tablist" aria-label="Open SSH session tabs">
       {#each tabs as tab, idx (tab.tabId)}
@@ -303,172 +304,3 @@
     </div>
   {/if}
 </section>
-
-<style>
-  .wt-tabbar {
-    height: 34px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    background: var(--bg);
-    border-bottom: 1px solid var(--border);
-    padding-right: 6px;
-    gap: 4px;
-  }
-  .wt-tabs {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: stretch;
-    overflow-x: auto;
-    height: 100%;
-  }
-  .wt-tab {
-    display: inline-flex;
-    align-items: center;
-    border-right: 1px solid var(--border);
-    border-bottom: 2px solid transparent;
-    max-width: 180px;
-    flex: none;
-    padding-right: 4px;
-  }
-  .wt-tab.active {
-    background: var(--term-bg);
-    border-bottom-color: var(--accent);
-  }
-  .wt-tab-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 100%;
-    padding: 0 6px 0 10px;
-    font-size: 0.8571rem;
-    color: var(--muted);
-    min-width: 0;
-  }
-  .wt-tab.active .wt-tab-btn {
-    color: var(--text);
-  }
-  .wt-tab-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 120px;
-  }
-  .tab-fwd {
-    font-size: 0.7143rem;
-    padding: 0 5px;
-  }
-  .wt-tab-x {
-    display: grid;
-    place-items: center;
-    color: var(--muted);
-    width: 20px;
-    height: 20px;
-    border-radius: var(--radius-xs);
-    flex: none;
-  }
-  .wt-tab-x:hover,
-  .wt-tab-x:focus-visible {
-    color: var(--text);
-    background: var(--surface-2);
-  }
-  .wt-mode-btn {
-    height: 22px;
-    padding: 0 8px;
-    font-size: 0.7857rem;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--border-strong);
-    color: var(--text-2);
-    white-space: nowrap;
-    flex: none;
-  }
-  .wt-mode-btn:hover,
-  .wt-mode-btn.active {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  .wt-mode-btn.reconnect {
-    color: var(--accent);
-    border-color: var(--accent-border);
-    background: var(--surface-2);
-  }
-  .wt-stage {
-    flex: 1;
-    min-height: 0;
-    position: relative;
-    background: var(--term-bg);
-    overflow: hidden;
-  }
-  .wt-pane {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .wt-subpane {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .wt-pane.hidden,
-  .wt-subpane.hidden {
-    display: none;
-  }
-  .wt-cmd-out {
-    margin: 0;
-    padding: var(--panel-pad);
-    height: 100%;
-    overflow: auto;
-    font-family: var(--font-mono);
-    font-size: 0.9286rem;
-    color: var(--term-text);
-    white-space: pre-wrap;
-  }
-  .wt-quickbar {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px 10px;
-    background: var(--bg);
-    border-top: 1px solid var(--border);
-  }
-  .wt-chips {
-    display: flex;
-    gap: 4px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-  .wt-chip {
-    height: 22px;
-    padding: 0 8px;
-    display: inline-flex;
-    align-items: center;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--border-strong);
-    background: var(--bg-deep);
-    color: var(--text-2);
-    font-size: 0.7857rem;
-    white-space: nowrap;
-    flex: none;
-  }
-  .wt-chip:hover:not(:disabled) {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  .wt-chip:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .wt-send {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .wt-send-in {
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-  }
-</style>

@@ -1,0 +1,168 @@
+.ssh-ws-pane .wt-tabbar {
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding-right: 6px;
+  gap: 4px;
+}
+.ssh-ws-pane .wt-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  height: 100%;
+}
+.ssh-ws-pane .wt-tab {
+  display: inline-flex;
+  align-items: center;
+  border-right: 1px solid var(--border);
+  border-bottom: 2px solid transparent;
+  max-width: 180px;
+  flex: none;
+  padding-right: 4px;
+}
+.ssh-ws-pane .wt-tab.active {
+  background: var(--term-bg);
+  border-bottom-color: var(--accent);
+}
+.ssh-ws-pane .wt-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 6px 0 10px;
+  font-size: 0.8571rem;
+  color: var(--muted);
+  min-width: 0;
+}
+.ssh-ws-pane .wt-tab.active .wt-tab-btn {
+  color: var(--text);
+}
+.ssh-ws-pane .wt-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+.ssh-ws-pane .tab-fwd {
+  font-size: 0.7143rem;
+  padding: 0 5px;
+}
+.ssh-ws-pane .wt-tab-x {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  flex: none;
+}
+.ssh-ws-pane .wt-tab-x:hover,
+.ssh-ws-pane .wt-tab-x:focus-visible {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.ssh-ws-pane .wt-mode-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 0.7857rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+.ssh-ws-pane .wt-mode-btn:hover,
+.ssh-ws-pane .wt-mode-btn:focus-visible,
+.ssh-ws-pane .wt-mode-btn.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.ssh-ws-pane .wt-mode-btn.reconnect {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--surface-2);
+}
+.ssh-ws-pane .wt-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--term-bg);
+  overflow: hidden;
+}
+.ssh-ws-pane .wt-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ssh-ws-pane .wt-subpane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ssh-ws-pane .wt-pane.hidden,
+.ssh-ws-pane .wt-subpane.hidden {
+  display: none;
+}
+.ssh-ws-pane .wt-cmd-out {
+  margin: 0;
+  padding: var(--panel-pad);
+  height: 100%;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.9286rem;
+  color: var(--term-text);
+  white-space: pre-wrap;
+}
+.ssh-ws-pane .wt-quickbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.ssh-ws-pane .wt-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.ssh-ws-pane .wt-chip {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-deep);
+  color: var(--text-2);
+  font-size: 0.7857rem;
+  white-space: nowrap;
+  flex: none;
+}
+.ssh-ws-pane .wt-chip:hover:not(:disabled),
+.ssh-ws-pane .wt-chip:focus-visible:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.ssh-ws-pane .wt-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ssh-ws-pane .wt-send {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ssh-ws-pane .wt-send-in {
+  height: var(--input-h-sm);
+  font-size: 0.8571rem;
+}

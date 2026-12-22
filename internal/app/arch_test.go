@@ -411,16 +411,8 @@ func TestArchMaxSvelteFileLOC(t *testing.T) {
 	root := repoRoot(t)
 	feSrcDir := filepath.Join(root, "frontend", "src")
 
-	// Temporary Wave 4 peer-owned files (refactored in parallel branches; clear to empty on integration).
-	grandfathered := map[string]string{
-		"frontend/src/modules/workspaces/View.svelte":           "owned by v40-daemon-schema",
-		"frontend/src/views/SshView.svelte":                     "owned by v40-remote-plugins-mcp",
-		"frontend/src/views/database/DbConnectionsPanel.svelte": "owned by v40-data-http-reviews",
-		"frontend/src/views/redis/RedisStreamsPanel.svelte":     "owned by v40-data-http-reviews",
-		"frontend/src/views/settings/SettingsAiMcpTab.svelte":   "owned by v40-remote-plugins-mcp",
-		"frontend/src/views/ssh/SshTunnelsTab.svelte":           "owned by v40-remote-plugins-mcp",
-		"frontend/src/views/ssh/SshWorkspacePane.svelte":        "owned by v40-remote-plugins-mcp",
-	}
+	// Every frontend/src/**/*.svelte component must stay <= 450 LOC (zero exceptions).
+	grandfathered := map[string]string{}
 
 	countLines := func(data []byte) int {
 		if len(data) == 0 {

@@ -1,0 +1,110 @@
+.ssh-tunnels-tab.wt-drawer-body {
+  flex: 1;
+  padding: var(--panel-pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--control-gap);
+  min-height: 0;
+  overflow-y: auto;
+}
+.ssh-tunnels-tab .host-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8571rem;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.ssh-tunnels-tab .host-strip .badge {
+  margin-left: auto;
+}
+.ssh-tunnels-tab .kind-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+}
+.ssh-tunnels-tab .kind-btn {
+  height: 24px;
+  font-size: 0.7857rem;
+  font-family: var(--font-mono);
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  background: transparent;
+}
+.ssh-tunnels-tab .kind-btn:hover,
+.ssh-tunnels-tab .kind-btn:focus-visible {
+  color: var(--text);
+}
+.ssh-tunnels-tab .kind-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.ssh-tunnels-tab .kind-btn.active {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+.ssh-tunnels-tab .drawer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ssh-tunnels-tab .drawer-in {
+  height: var(--input-h-sm);
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8571rem;
+}
+.ssh-tunnels-tab .port-in {
+  width: 74px;
+  flex: none;
+}
+.ssh-tunnels-tab .section-label {
+  font-size: 0.7857rem;
+  font-weight: 600;
+  color: var(--muted);
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.ssh-tunnels-tab .saved-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.ssh-tunnels-tab .tun-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8571rem;
+  min-width: 0;
+}
+.ssh-tunnels-tab .env-end {
+  margin-left: auto;
+}
+.ssh-tunnels-tab .item-sub {
+  font-size: 0.7857rem;
+}
+.ssh-tunnels-tab .drawer-empty {
+  font-size: 0.8571rem;
+  color: var(--muted);
+  padding: 6px 4px;
+}
+.ssh-tunnels-tab .drawer-hint {
+  font-size: 0.7857rem;
+  color: var(--muted);
+}
+.ssh-tunnels-tab .sftp-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ssh-tunnels-tab .drawer-item {
+  padding: 7px 6px;
+}

@@ -33,6 +33,7 @@ func TestExtendedDoctorDaemonChecks(t *testing.T) {
 	cfg := config.Defaults(paths)
 
 	// Disabled + unreachable -> ok (in-process).
+	cfg.Daemon.Enabled = false
 	rep := RunWithOptions(cfg, paths, nil, "", Options{
 		DaemonStatus: &DaemonProbeResult{Reachable: false},
 	})

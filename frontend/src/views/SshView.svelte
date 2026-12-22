@@ -1,20 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import ConfirmModal from '../components/ConfirmModal.svelte';
   import { UiSplitPane } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText, loadPref, savePref } from '../lib/ui';
   import { makeWindowInstanceTag, shouldHandleWindowEvent } from '../lib/window';
   import { sshApi } from '../modules/ssh/api';
   import type { SSHHost, SSHTunnelStatus } from '../lib/types';
-  import HostEditorModal from './ssh/HostEditorModal.svelte';
-  import SshConfigImportDialog from './ssh/SshConfigImportDialog.svelte';
   import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
+  import SshModalsHost from './ssh/SshModalsHost.svelte';
   import SshSessionSidebar from './ssh/SshSessionSidebar.svelte';
-  import SshTofuDialog from './ssh/SshTofuDialog.svelte';
   import SshToolbar from './ssh/SshToolbar.svelte';
-  import SshV18Modals from './ssh/SshV18Modals.svelte';
   import SshWorkspacePane from './ssh/SshWorkspacePane.svelte';
   import {
     buildHostContextMenuItems,
@@ -395,75 +391,26 @@
   </div>
 </div>
 
-<SshConfigImportDialog
-  open={configImportOpen}
-  existingHosts={res.hosts}
-  onClose={() => (configImportOpen = false)}
-  onImported={async () => {
-    await res.refresh(true, 'hosts');
-  }}
-  {onLog}
-/>
-
-<SshV18Modals
-  hosts={res.hosts}
-  sftpEditOpen={sftp.editModalOpen}
-  sftpHost={activeHost}
-  sftpPath={sftp.file}
-  bind:sftpContent={sftp.content}
-  bind:sftpModTime={sftp.editMtime}
-  onCloseSftpEdit={() => (sftp.editModalOpen = false)}
+<SshModalsHost
+  {res}
+  {sftp}
+  {activeHost}
+  {configImportOpen}
   {keygenOpen}
-  onCloseKeygen={() => (keygenOpen = false)}
   {multiHostOpen}
-  onCloseMultiHost={() => (multiHostOpen = false)}
-  {onLog}
-/>
-
-<HostEditorModal
-  open={res.editorOpen}
-  editingExisting={res.editingExisting}
-  hostForm={res.hostForm}
-  hostSecret={res.hostSecret}
-  hosts={res.hosts}
-  saving={res.savingHost}
-  saveError={res.saveError}
-  activeTabCount={editorActiveTabCount}
-  activeTunnelCount={editorActiveTunnelCount}
-  onClose={() => {
-    if (!res.savingHost) res.editorOpen = false;
-  }}
-  onSave={res.saveHost}
-  onDelete={res.askDeleteHost}
-  onPickKey={res.pickKeyFile}
-  onFormChange={(next) => (res.hostForm = next)}
-  onSecretChange={(val) => (res.hostSecret = val)}
-/>
-
-<SshTofuDialog
+  {editorActiveTabCount}
+  {editorActiveTunnelCount}
   {tofuModal}
-  onCancel={cancelTofu}
-  onCopyFingerprint={() => void copyTofuFingerprint()}
+  {confirmState}
+  onCloseConfigImport={() => (configImportOpen = false)}
+  onCloseKeygen={() => (keygenOpen = false)}
+  onCloseMultiHost={() => (multiHostOpen = false)}
+  onCancelTofu={cancelTofu}
+  onCopyTofuFingerprint={() => void copyTofuFingerprint()}
   onTrustAndRetry={() => void trustAndRetry()}
   {onOpenSafetySettings}
-/>
-
-<ConfirmModal
-  open={confirmState !== null}
-  title={confirmState?.title ?? ''}
-  message={confirmState?.message ?? ''}
-  detail={confirmState?.detail ?? ''}
-  confirmLabel={confirmState?.confirmLabel ?? 'Confirm'}
-  danger={confirmState?.danger ?? false}
-  onCancel={() => (confirmState = null)}
-  onConfirm={async () => {
-    const fn = confirmState?.run;
-    try {
-      await fn?.();
-    } finally {
-      confirmState = null;
-    }
-  }}
+  onClearConfirm={() => (confirmState = null)}
+  {onLog}
 />
 
 <style>
