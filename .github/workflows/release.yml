@@ -596,12 +596,12 @@ jobs:
           $sha256Arm64 = Get-Checksum "dev0-$tag-windows-arm64.exe"
           $daemonSha256Amd64 = Get-Checksum "dev0d-$tag-windows-amd64.exe"
           $daemonSha256Arm64 = Get-Checksum "dev0d-$tag-windows-arm64.exe"
-          $manifest = (Get-Content -Raw packaging/scoop/dev0.json.tmpl) `
-            .Replace('__VERSION__', $version) `
-            .Replace('__SHA256__', $sha256Amd64) `
-            .Replace('__SHA256_ARM64__', $sha256Arm64) `
-            .Replace('__DAEMON_SHA256__', $daemonSha256Amd64) `
-            .Replace('__DAEMON_SHA256_ARM64__', $daemonSha256Arm64)
+          $manifest = Get-Content -Raw packaging/scoop/dev0.json.tmpl
+          $manifest = $manifest.Replace('__VERSION__', $version)
+          $manifest = $manifest.Replace('__SHA256__', $sha256Amd64)
+          $manifest = $manifest.Replace('__SHA256_ARM64__', $sha256Arm64)
+          $manifest = $manifest.Replace('__DAEMON_SHA256__', $daemonSha256Amd64)
+          $manifest = $manifest.Replace('__DAEMON_SHA256_ARM64__', $daemonSha256Arm64)
           $contentB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($manifest))
           $headers = @{
             Authorization          = "Bearer $env:SCOOP_BUCKET_TOKEN"
