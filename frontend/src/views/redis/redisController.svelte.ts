@@ -346,9 +346,10 @@ export class RedisController {
     message: string,
     confirmLabel: string,
     run: (confirmProd: boolean) => Promise<void>,
+    includeReadOnly = false,
   ) => {
     if (!this.activeConn) return;
-    if (this.activeConn.env === 'production' && !this.activeConn.readOnly) {
+    if (this.activeConn.env === 'production' && (includeReadOnly || !this.activeConn.readOnly)) {
       this.pendingProdAction = { title, message, confirmLabel, run: () => run(true) };
       return;
     }

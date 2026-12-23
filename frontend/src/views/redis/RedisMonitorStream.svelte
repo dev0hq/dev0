@@ -12,6 +12,7 @@
       message: string,
       confirmLabel: string,
       run: (confirmProd: boolean) => Promise<void>,
+      includeReadOnly?: boolean,
     ) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
@@ -121,12 +122,13 @@
       void stopMonitor();
       return;
     }
-    if (conn.env === 'production' && !conn.readOnly) {
+    if (conn.env === 'production') {
       onGuardMutation(
         'Start MONITOR on production?',
         `MONITOR adds server overhead on "${conn.label}". Stream is redacted and auto-stops after 5 minutes.`,
         'Start MONITOR',
         startMonitor,
+        true,
       );
       return;
     }

@@ -12,6 +12,7 @@
       message: string,
       confirmLabel: string,
       run: (confirmProd: boolean) => Promise<void>,
+      includeReadOnly?: boolean,
     ) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
