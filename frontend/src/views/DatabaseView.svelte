@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import DbBottomPane from './database/DbBottomPane.svelte';
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
   import { DbController } from './database/dbController.svelte';
   import DbDialogsHost from './database/DbDialogsHost.svelte';
-  import DbSqlEditorPane from './database/DbSqlEditorPane.svelte';
-  import DbTablesSidebar from './database/DbTablesSidebar.svelte';
+  import type { QueryResultTabId } from './database/DbQueryWorkspace.svelte';
+  import DbSqlActivityLog from './database/DbSqlActivityLog.svelte';
   import { buildDbToolbarMenuItems } from './database/dbToolbarMenu';
+  import DbWorkspaceHost from './database/DbWorkspaceHost.svelte';
+  import DbWorkspaceTabs from './database/DbWorkspaceTabs.svelte';
   import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
   import PluginDbQueryDrawer from '../modules/plugins/PluginDbQueryDrawer.svelte';
   import { PluginDbRunner } from '../modules/plugins/pluginDbRunner';
@@ -44,7 +45,8 @@
 
   const currentWindowName = $derived(windowName.trim() || 'main');
   const isPopout = $derived(currentWindowName !== 'main');
-  let sqlEditorPaneRef: DbSqlEditorPane | undefined = $state();
+  let workspaceHostRef: DbWorkspaceHost | undefined = $state();
+  let queryResultTab = $state<QueryResultTabId>('results');
   let savedQueriesOpen = $state(false);
   let ddlModalOpen = $state(false);
   let ddlDesignerOpen = $state(false);
@@ -55,7 +57,7 @@
     onLog: (source, level, message) => onLog(source, level, message),
     getIsPopout: () => isPopout,
     getInitialTargetId: () => initialTargetId,
-    focusEditor: () => sqlEditorPaneRef?.focus(),
+    focusEditor: () => workspaceHostRef?.focusQueryEditor(),
   });
 
   function openDdlView() {
@@ -76,9 +78,12 @@
         if (ctrl.conn.editingId) ctrl.conn.cancelEditConn();
         ctrl.conn.formOpen = true;
       },
+      onNewDatabase: () => ctrl.openCreateDbDialog(),
+      onNewTable: () => ctrl.openTableDesigner('', 'create'),
       onOpenDdl: openDdlView,
       onOpenDesigner: () => (ddlDesignerOpen = true),
       onTogglePluginDb: () => (pluginDbOpen = !pluginDbOpen),
+      onExportSQL: ctrl.openTransferDialog,
       onImportSQL: () => void ctrl.ops.importSQLPicker(),
       onSnapshot: () => void ctrl.ops.snapshot(),
       onRefresh: () => void ctrl.conn.refresh(true),
@@ -90,7 +95,11 @@
       e.key === 'Escape' &&
       !ctrl.edit.insertOpen &&
       !ctrl.ops.streamExportOpen &&
+      !ctrl.createDbOpen &&
+      !ctrl.transferOpen &&
       !ctrl.conn.deleteConnTarget &&
+      !ctrl.dropDbTarget &&
+      !ctrl.maintTarget &&
       !ctrl.edit.deleteRowTarget &&
       !ctrl.ops.restoreTarget &&
       !ctrl.ops.pruneConfirmOpen &&
@@ -181,7 +190,11 @@
           icon="play"
           disabled={!ctrl.conn.active || !ctrl.query.sql.trim()}
           title="Run query (Ctrl+Enter)"
-          onclick={() => ctrl.query.runQuery(0)}
+          onclick={() => {
+            ctrl.workspaceTab = 'query';
+            queryResultTab = 'results';
+            void ctrl.query.runQuery(0);
+          }}
         >
           Run
         </UiButton>
@@ -240,8 +253,8 @@
         storageKey="dbSplit"
         defaultSize={250}
         minFirst={190}
-        maxFirst={400}
-        minSecond={360}
+        maxFirst={420}
+        minSecond={400}
         ariaLabel="Resize database sidebar"
       >
         {#snippet first()}
@@ -253,6 +266,12 @@
               pluginDrivers={dbDriverPlugins}
               unifiedSources={ctrl.conn.unifiedSources}
               selectedId={ctrl.conn.selectedId}
+              activeDatabase={ctrl.conn.activeDatabase}
+              serverDatabasesByConn={ctrl.conn.serverDatabasesByConn}
+              expandedConns={ctrl.conn.expandedConns}
+              loadingDbsByConn={ctrl.conn.loadingDbsByConn}
+              pinnedDatabases={ctrl.conn.pinnedDatabases}
+              showSystemDbs={ctrl.conn.showSystemDbs}
               loading={ctrl.conn.loadingConns}
               bind:form={ctrl.conn.form}
               password={ctrl.conn.password}
@@ -275,18 +294,12 @@
               onSave={ctrl.conn.saveConn}
               onOpenPluginDb={() => (pluginDbOpen = true)}
               onAdoptUnifiedSource={ctrl.conn.adoptUnifiedSource}
-            />
-            <DbTablesSidebar
-              hasActive={Boolean(ctrl.conn.active)}
-              schemas={ctrl.conn.pgSchemas}
-              selectedSchema={ctrl.conn.selectedSchema}
-              tables={ctrl.conn.tables}
-              filteredTables={ctrl.conn.filteredTables}
-              bind:tableFilter={ctrl.conn.tableFilter}
-              activeTable={ctrl.conn.activeTable}
-              loadingTables={ctrl.conn.loadingTables}
-              onSelectSchema={(s) => void ctrl.conn.selectSchema(s)}
-              onSelectTable={ctrl.conn.selectTable}
+              onToggleExpandConn={(id) => void ctrl.conn.toggleExpandConn(id)}
+              onSelectDatabase={(cid, db) => void ctrl.conn.selectDatabase(cid, db)}
+              onTogglePinDatabase={ctrl.conn.togglePinDatabase}
+              onToggleShowSystemDbs={ctrl.conn.toggleShowSystemDbs}
+              onNewDatabase={ctrl.openCreateDbDialog}
+              onDropDatabase={ctrl.requestDropDatabase}
             />
           </aside>
         {/snippet}
@@ -296,60 +309,36 @@
             class="db-main-pane"
             class:drop-active={ctrl.ops.draggingSQL}
             data-file-drop-target
-            aria-label="SQL editor and dump dropzone"
+            aria-label="Database workbench and dump dropzone"
             ondragenter={ctrl.ops.handleSQLDragEnter}
             ondragover={ctrl.ops.handleSQLDragOver}
             ondragleave={ctrl.ops.handleSQLDragLeave}
             ondrop={ctrl.ops.handleSQLDrop}
           >
-            <UiSplitPane
-              direction="vertical"
-              storageKey="dbEditorSplit"
-              defaultSize={200}
-              minFirst={110}
-              maxFirst={460}
-              minSecond={160}
-              ariaLabel="Resize SQL editor"
-            >
-              {#snippet first()}
-                <DbSqlEditorPane
-                  bind:this={sqlEditorPaneRef}
-                  bind:sql={ctrl.query.sql}
-                  sqlTabs={ctrl.query.sqlTabs}
-                  activeSqlTabId={ctrl.query.activeSqlTabId}
-                  sqlSchema={ctrl.conn.sqlSchema}
-                  draggingSQL={ctrl.ops.draggingSQL}
-                  activeTable={ctrl.conn.activeTable}
-                  result={ctrl.query.result}
-                  errorMsg={ctrl.query.errorMsg}
-                  hasActive={Boolean(ctrl.conn.active)}
-                  isReadOnly={Boolean(ctrl.conn.active?.readOnly)}
-                  running={Boolean(ctrl.query.runningId)}
-                  explaining={ctrl.query.explaining}
-                  txStatus={ctrl.query.txStatus}
-                  txBusy={ctrl.query.txBusy}
-                  timeoutSec={ctrl.query.queryTimeoutSec}
-                  onTimeoutChange={(sec) => (ctrl.query.queryTimeoutSec = sec)}
-                  onBeginTx={() => void ctrl.query.beginTx()}
-                  onCommitTx={() => void ctrl.query.commitTx()}
-                  onRollbackTx={() => void ctrl.query.rollbackTx()}
-                  onRun={(explicit) => void ctrl.query.runQuery(0, explicit)}
-                  onExplain={ctrl.query.explainQuery}
-                  onOpenDdl={openDdlView}
-                  onFormat={ctrl.query.formatActiveSql}
-                  onSelectTab={ctrl.query.selectSqlTab}
-                  onAddTab={() => ctrl.query.addSqlTab()}
-                  onCloseTab={ctrl.query.closeSqlTab}
-                  onClear={() => (ctrl.query.sql = '')}
-                  onOpenImport={() => (ctrl.ops.importOpen = true)}
-                  onDismissError={() => (ctrl.query.errorMsg = '')}
-                />
-              {/snippet}
+            <DbWorkspaceTabs
+              value={ctrl.workspaceTab}
+              onValueChange={ctrl.handleWorkspaceTabChange}
+              hasActive={Boolean(ctrl.conn.active)}
+              activeDatabase={ctrl.conn.activeDatabase}
+              activeTable={ctrl.conn.activeTable}
+              objectCount={ctrl.conn.objects.length}
+              rowCount={ctrl.query.activeResultSet?.rowCount}
+              erTableCount={ctrl.ops.erDiagram?.tables.length}
+              backupCount={ctrl.ops.backups.length}
+              sqlLogCount={ctrl.activityLog.count}
+              sqlLogOpen={ctrl.sqlLogOpen}
+              onToggleSqlLog={ctrl.toggleSqlLog}
+            />
 
-              {#snippet second()}
-                <DbBottomPane {ctrl} {onLog} />
-              {/snippet}
-            </UiSplitPane>
+            <DbWorkspaceHost bind:this={workspaceHostRef} {ctrl} bind:queryResultTab onOpenDdl={openDdlView} {onLog} />
+
+            <DbSqlActivityLog
+              entries={ctrl.activityLog.entries}
+              open={ctrl.sqlLogOpen}
+              onToggleOpen={ctrl.toggleSqlLog}
+              onClear={ctrl.activityLog.clear}
+              onOpenInQuery={(sql) => ctrl.openSqlInQueryTab(sql)}
+            />
           </section>
         {/snippet}
       </UiSplitPane>
@@ -359,8 +348,7 @@
       connId={ctrl.conn.active?.id ?? ''}
       currentSql={ctrl.query.sql}
       onLoadSql={(sqlText, title) => {
-        ctrl.query.sql = sqlText;
-        sqlEditorPaneRef?.focus();
+        ctrl.openSqlInQueryTab(sqlText, title);
         onLog('db', 'info', `Loaded saved query "${title}"`);
       }}
       onClose={() => (savedQueriesOpen = false)}
@@ -376,9 +364,8 @@
   onCloseDdlModal={() => (ddlModalOpen = false)}
   onCloseDdlDesigner={() => (ddlDesignerOpen = false)}
   onLoadSql={(sql, closeDesigner) => {
-    ctrl.query.sql = sql;
+    ctrl.openSqlInQueryTab(sql, 'ddl.sql');
     if (closeDesigner) ddlDesignerOpen = false;
-    sqlEditorPaneRef?.focus();
     onLog('db', 'info', 'Loaded DDL preview into SQL editor');
   }}
   {onLog}
@@ -393,27 +380,24 @@
     font-weight: 600;
     flex: none;
   }
-  .db-wb-row {
+  .db-wb-row,
+  .db-split-wrap {
     display: flex;
     flex-direction: row;
     min-width: 0;
-  }
-  .db-split-wrap {
+    min-height: 0;
     flex: 1;
+  }
+  .db-sidebar,
+  .db-main-pane {
+    height: 100%;
     min-width: 0;
     min-height: 0;
-    display: flex;
-  }
-  .db-sidebar {
-    height: 100%;
   }
   .db-main-pane {
     display: flex;
     flex-direction: column;
     flex: 1;
-    min-width: 0;
-    min-height: 0;
-    height: 100%;
     overflow: hidden;
   }
   .db-main-pane.drop-active {

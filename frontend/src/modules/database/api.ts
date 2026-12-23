@@ -370,13 +370,7 @@ export const databaseApi = {
     ),
   createDBDatabase: (connId: string, name: string, charset = '', collation = '') =>
     invoke<void>('DBAPI', 'CreateDBDatabase', () => wailsDB.CreateDBDatabase(connId, name, charset, collation)),
-  createDBDatabaseConfirmed: (
-    connId: string,
-    name: string,
-    charset = '',
-    collation = '',
-    confirmProd = false,
-  ) =>
+  createDBDatabaseConfirmed: (connId: string, name: string, charset = '', collation = '', confirmProd = false) =>
     invoke<void>('DBAPI', 'CreateDBDatabaseConfirmed', () =>
       wailsDB.CreateDBDatabaseConfirmed(connId, name, charset, collation, confirmProd),
     ),
@@ -408,9 +402,7 @@ export const databaseApi = {
       () => [],
     ),
   applyDBTableDDL: (connId: string, database: string, statements: string[], confirmProd = false) =>
-    invoke<void>('DBAPI', 'ApplyDBTableDDL', () =>
-      wailsDB.ApplyDBTableDDL(connId, database, statements, confirmProd),
-    ),
+    invoke<void>('DBAPI', 'ApplyDBTableDDL', () => wailsDB.ApplyDBTableDDL(connId, database, statements, confirmProd)),
   maintainDBTables: (connId: string, database: string, tables: string[], op: string, confirmProd = false) =>
     invoke<string[]>(
       'DBAPI',
@@ -452,9 +444,7 @@ export const databaseApi = {
       () => [],
     ),
   getDBERDiagramInDatabase: (connId: string, database: string) =>
-    invoke<ERDiagram>('DBAPI', 'GetDBERDiagramInDatabase', () =>
-      wailsDB.GetDBERDiagramInDatabase(connId, database),
-    ),
+    invoke<ERDiagram>('DBAPI', 'GetDBERDiagramInDatabase', () => wailsDB.GetDBERDiagramInDatabase(connId, database)),
   explainDBQueryInDatabase: (connId: string, database: string, sqlText: string) =>
     invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQueryInDatabase', () =>
       wailsDB.ExplainDBQueryInDatabase(connId, database, sqlText),
@@ -471,13 +461,7 @@ export const databaseApi = {
     confirmProd = false,
   ) =>
     invoke<void>('DBAPI', 'ApplyDBBatchEditsInDatabase', () =>
-      wailsDB.ApplyDBBatchEditsInDatabase(
-        connId,
-        database,
-        table,
-        edits as unknown as wdb.RowEdit[],
-        confirmProd,
-      ),
+      wailsDB.ApplyDBBatchEditsInDatabase(connId, database, table, edits as unknown as wdb.RowEdit[], confirmProd),
     ),
   insertDBRowInDatabase: (connId: string, database: string, table: string, values: Record<string, unknown>) =>
     invoke<void>('DBAPI', 'InsertDBRowInDatabase', () =>
@@ -494,12 +478,7 @@ export const databaseApi = {
     invoke<void>('DBAPI', 'UpdateDBRowByKeyInDatabase', () =>
       wailsDB.UpdateDBRowByKeyInDatabase(connId, database, table, pkValues, targetCol, newVal),
     ),
-  deleteDBRowByKeyInDatabase: (
-    connId: string,
-    database: string,
-    table: string,
-    pkValues: Record<string, unknown>,
-  ) =>
+  deleteDBRowByKeyInDatabase: (connId: string, database: string, table: string, pkValues: Record<string, unknown>) =>
     invoke<void>('DBAPI', 'DeleteDBRowByKeyInDatabase', () =>
       wailsDB.DeleteDBRowByKeyInDatabase(connId, database, table, pkValues),
     ),
@@ -513,9 +492,7 @@ export const databaseApi = {
       () => [],
     ),
   killDBServerProcess: (connId: string, processId: string, confirmProd = false) =>
-    invoke<void>('DBAPI', 'KillDBServerProcess', () =>
-      wailsDB.KillDBServerProcess(connId, processId, confirmProd),
-    ),
+    invoke<void>('DBAPI', 'KillDBServerProcess', () => wailsDB.KillDBServerProcess(connId, processId, confirmProd)),
   listDBServerVariables: (connId: string, filter = '') =>
     invoke<ServerKV[]>(
       'DBAPI',

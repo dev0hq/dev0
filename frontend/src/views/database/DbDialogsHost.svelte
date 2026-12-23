@@ -1,9 +1,11 @@
 <script lang="ts">
   import DbConfirmModals from './DbConfirmModals.svelte';
+  import DbCreateDatabaseDialog from './DbCreateDatabaseDialog.svelte';
   import DbImportDialog from './DbImportDialog.svelte';
   import DbInsertRowDialog from './DbInsertRowDialog.svelte';
   import DbQueryHistoryDialog from './DbQueryHistoryDialog.svelte';
   import DbStreamExportDialog from './DbStreamExportDialog.svelte';
+  import DbTransferDialog from './DbTransferDialog.svelte';
   import TableDdlDesignerModal from './TableDdlDesignerModal.svelte';
   import TableDdlModal from './TableDdlModal.svelte';
   import type { DbController } from './dbController.svelte';
@@ -20,6 +22,23 @@
 
   let { ctrl, ddlModalOpen, ddlDesignerOpen, onCloseDdlModal, onCloseDdlDesigner, onLoadSql, onLog }: Props = $props();
 </script>
+
+<DbCreateDatabaseDialog
+  open={ctrl.createDbOpen}
+  conn={ctrl.createDbTargetConn ?? ctrl.conn.active}
+  onClose={() => (ctrl.createDbOpen = false)}
+  onCreate={(connId, name, charset, collation, confirmProd) =>
+    ctrl.conn.createDatabase(connId, name, charset, collation, confirmProd)}
+/>
+
+<DbTransferDialog
+  open={ctrl.transferOpen}
+  active={ctrl.conn.active}
+  database={ctrl.conn.activeDatabase}
+  tables={ctrl.conn.tables}
+  onClose={() => (ctrl.transferOpen = false)}
+  {onLog}
+/>
 
 <TableDdlModal
   open={ddlModalOpen}

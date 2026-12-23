@@ -7,6 +7,11 @@
   }
 
   let { ctrl }: Props = $props();
+
+  const dropDbIsProd = $derived(ctrl.dropDbTarget?.conn.env === 'production');
+  const maintIsProd = $derived(ctrl.conn.active?.env === 'production');
+  const maintVerb = $derived(ctrl.maintTarget?.op === 'drop' ? 'Drop' : 'Truncate');
+  const maintCount = $derived(ctrl.maintTarget?.tables.length ?? 0);
 </script>
 
 <ConfirmModal
@@ -17,6 +22,31 @@
   danger={true}
   onCancel={() => (ctrl.conn.deleteConnTarget = null)}
   onConfirm={ctrl.conn.confirmDeleteConn}
+/>
+
+<ConfirmModal
+  open={ctrl.dropDbTarget !== null}
+  title={`Drop database "${ctrl.dropDbTarget?.dbName ?? ''}"?`}
+  message={dropDbIsProd
+    ? `PRODUCTION WARNING: Permanently drop database "${ctrl.dropDbTarget?.dbName ?? ''}" on "${ctrl.dropDbTarget?.conn.label ?? ''}"? All tables and data will be destroyed.`
+    : `Permanently drop database "${ctrl.dropDbTarget?.dbName ?? ''}" on "${ctrl.dropDbTarget?.conn.label ?? ''}"? All tables and data will be lost.`}
+  confirmLabel={dropDbIsProd ? 'Drop production database' : 'Drop database'}
+  danger={true}
+  onCancel={() => (ctrl.dropDbTarget = null)}
+  onConfirm={ctrl.confirmDropDatabase}
+/>
+
+<ConfirmModal
+  open={ctrl.maintTarget !== null}
+  title={`${maintVerb} ${maintCount} table${maintCount === 1 ? '' : 's'}?`}
+  message={maintIsProd
+    ? `PRODUCTION WARNING: ${maintVerb} ${maintCount} table${maintCount === 1 ? '' : 's'} on production connection "${ctrl.conn.active?.label ?? ''}"? This cannot be undone.`
+    : `${maintVerb} ${maintCount} selected table${maintCount === 1 ? '' : 's'} in "${ctrl.conn.activeDatabase || ctrl.conn.active?.label || ''}"? This cannot be undone.`}
+  detail={ctrl.maintTarget?.tables.join('\n') ?? ''}
+  confirmLabel={maintIsProd ? `${maintVerb} on production` : `${maintVerb} table${maintCount === 1 ? '' : 's'}`}
+  danger={true}
+  onCancel={() => (ctrl.maintTarget = null)}
+  onConfirm={ctrl.confirmMaintainTables}
 />
 
 <ConfirmModal
