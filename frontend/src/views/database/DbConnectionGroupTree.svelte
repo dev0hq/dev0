@@ -53,9 +53,9 @@
   {@const sshLabel = c.sshHostId ? (rest.sshLabelById.get(c.sshHostId) ?? '') : ''}
   <div role="treeitem" aria-expanded={open} aria-selected={c.id === rest.selectedId}>
     <div
-      class="list-row"
+      class="list-row conn-row"
       class:sel-row={c.id === rest.selectedId && !rest.activeDatabase}
-      style={depth > 0 ? `padding-left: ${8 + depth * 12}px` : undefined}
+      style={depth > 0 ? `padding-left: ${6 + depth * 10}px` : undefined}
     >
       {#if rest.onToggleExpandConn}
         <button
@@ -215,9 +215,19 @@
   }
   .conn-sub {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 2px 5px;
     min-width: 0;
+    white-space: normal;
+  }
+  .conn-row :global(.row-hover-actions) {
+    display: none;
+  }
+  .conn-row:hover :global(.row-hover-actions),
+  .conn-row:focus-within :global(.row-hover-actions),
+  .conn-row.sel-row :global(.row-hover-actions) {
+    display: inline-flex;
   }
   .ssh-tag {
     font-size: 0.7143rem;

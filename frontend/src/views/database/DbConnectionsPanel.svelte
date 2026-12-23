@@ -95,11 +95,11 @@
     onDropDatabase,
     connGroupMode,
     collapsedGroups,
-    existingFolders: _existingFolders = [],
+    existingFolders = [],
     onSetConnGroupMode,
     onToggleGroupCollapse,
-    onTestConnDraft: _onTestConnDraft,
-    onSshHostCreated: _onSshHostCreated,
+    onTestConnDraft,
+    onSshHostCreated,
   }: Props = $props();
 
   const GROUP_MODES: Array<{ id: ConnGroupMode; icon: string; label: string }> = [
@@ -313,10 +313,13 @@
   {formErr}
   {engines}
   {sshHosts}
+  {existingFolders}
   onClose={closeDialog}
   {onPickSQLiteFile}
   {onPasswordChange}
   {onSave}
+  {onTestConnDraft}
+  {onSshHostCreated}
 />
 
 <style>

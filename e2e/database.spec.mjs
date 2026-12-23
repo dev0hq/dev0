@@ -417,4 +417,215 @@ test.describe('Database Workbench v5.0 (HeidiSQL split)', () => {
     await stripToggle.click();
     await expect(stripToggle).toHaveAttribute('aria-expanded', 'false');
   });
+
+  test('supports nested folder grouping, mode switching, inline SSH creation, and pre-save connection test (v5.1)', async ({ page }) => {
+    const { byId, dbIds, shellIds } = buildSyntheticHandlers();
+    const sshIds = readBindingCallIds('sshapi.ts');
+    const saveConfigId = shellIds.get('SaveConfig');
+    const listSshHostsId = sshIds.get('ListSSHHosts');
+    const saveSshHostId = sshIds.get('SaveSSHHost');
+    const testDraftId = dbIds.get('TestDBConnectionDraft');
+    const listConnsId = dbIds.get('ListDBConnections');
+
+    const groupedConns = [
+      {
+        id: 'conn-acme-staging',
+        label: 'acme-app',
+        engine: 'mysql',
+        host: '127.0.0.1',
+        port: 3307,
+        username: 'acme',
+        databaseName: 'acme_staging',
+        filePath: '',
+        sshHostId: 'ssh-bastion-1',
+        tlsMode: 'require',
+        env: 'staging',
+        folder: 'Clients/Acme',
+        readOnly: false,
+        createdAt: '2026-12-23T00:00:00Z',
+      },
+      {
+        id: 'conn-prod-core',
+        label: 'prod-core',
+        engine: 'postgres',
+        host: 'db.internal',
+        port: 5432,
+        username: 'readonly',
+        databaseName: 'core',
+        filePath: '',
+        sshHostId: '',
+        tlsMode: 'verify-full',
+        env: 'production',
+        folder: 'Production',
+        readOnly: true,
+        createdAt: '2026-12-23T00:00:00Z',
+      },
+      {
+        id: 'conn-local-mysql',
+        label: 'local-mysql',
+        engine: 'mysql',
+        host: '127.0.0.1',
+        port: 3306,
+        username: 'root',
+        databaseName: '',
+        filePath: '',
+        sshHostId: '',
+        tlsMode: '',
+        env: 'local',
+        folder: '',
+        readOnly: false,
+        createdAt: '2026-12-23T00:00:00Z',
+      },
+    ];
+
+    const sshHosts = [
+      {
+        id: 'ssh-bastion-1',
+        label: 'prod-bastion',
+        host: '203.0.113.10',
+        port: 22,
+        username: 'deploy',
+        authType: 'key',
+        keyPath: '~/.ssh/id_ed25519',
+        secretRef: '',
+        jumpHostId: '',
+        env: 'staging',
+        folder: '',
+        forwardAgent: false,
+      },
+    ];
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await waitForAppBoot(page);
+
+    await page.route('**/wails/runtime', async (route) => {
+      const req = route.request();
+      let payload = {};
+      try {
+        payload = JSON.parse(req.postData() || '{}');
+      } catch {
+        payload = {};
+      }
+      const methodId = Number(payload.args?.methodID);
+      const args = Array.isArray(payload.args?.args) ? payload.args.args : [];
+      let data = [];
+      if (payload.object === 0 && methodId === saveConfigId && args.length > 0) {
+        data = args[0];
+      } else if (payload.object === 0 && methodId === listConnsId) {
+        data = groupedConns;
+      } else if (payload.object === 0 && methodId === listSshHostsId) {
+        data = sshHosts;
+      } else if (payload.object === 0 && methodId === saveSshHostId && args[0]) {
+        const created = { ...args[0], id: 'ssh-created-1', secretRef: args[1] ? 'keyring:ssh-created-1' : '' };
+        sshHosts.push(created);
+        data = created;
+      } else if (payload.object === 0 && methodId === testDraftId && args[0]) {
+        data = {
+          ok: true,
+          latencyMs: 14,
+          serverVersion: 'MySQL 8.4.3',
+          viaSsh: Boolean(args[0].sshHostId),
+          tlsActive: args[0].tlsMode !== 'disable',
+          message: '',
+        };
+      } else if (payload.object === 0 && byId.has(methodId)) {
+        data = byId.get(methodId);
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(data),
+      });
+    });
+
+    await page.evaluate(() => {
+      window.wails = { invoke: () => {} };
+    });
+
+    await railButtonLocator(page, 'Databases').click();
+
+    const sidebar = page.locator('aside.db-sidebar');
+    // Folder grouping defaults: nested Clients -> Acme -> acme-app, Production -> prod-core, Ungrouped -> local-mysql.
+    const clientsGroup = sidebar.locator('button.group-row', { hasText: 'Clients' });
+    const acmeGroup = sidebar.locator('button.group-row', { hasText: 'Acme' });
+    const prodGroup = sidebar.locator('button.group-row', { hasText: 'Production' });
+    const ungroupedGroup = sidebar.locator('button.group-row', { hasText: 'Ungrouped' });
+    await expect(clientsGroup).toBeVisible();
+    await expect(acmeGroup).toBeVisible();
+    await expect(prodGroup).toBeVisible();
+    await expect(ungroupedGroup).toBeVisible();
+    await expect(sidebar.getByText('acme-app', { exact: true })).toBeVisible();
+    await expect(sidebar.getByText('SSH: prod-bastion')).toBeVisible();
+
+    // Select SSH-tunneled connection and verify subtle toolbar metadata.
+    await sidebar.getByText('acme-app', { exact: true }).click();
+    await expect(page.locator('header, .wb-toolbar, .toolbar').getByText('via SSH: prod-bastion')).toBeVisible();
+
+    // Capture grouped DB sidebar screenshots (dark & light themes).
+    const root = page.locator('html');
+    await runPaletteCommand(page, 'Theme: Dark');
+    await expect(root).toHaveAttribute('data-resolved-theme', 'dark');
+    await assertNoHorizontalOverflow(page, 'DB v5.1 groups dark 1280x720');
+    await page.screenshot({ path: path.join(screenshotDir, 'db-v51-groups-dark.png') });
+
+    await runPaletteCommand(page, 'Theme: Light');
+    await expect(root).toHaveAttribute('data-resolved-theme', 'light');
+    await assertNoHorizontalOverflow(page, 'DB v5.1 groups light 1280x720');
+    await page.screenshot({ path: path.join(screenshotDir, 'db-v51-groups-light.png') });
+
+    // Collapse & expand nested folder.
+    await runPaletteCommand(page, 'Theme: Dark');
+    await clientsGroup.click();
+    await expect(clientsGroup).toHaveAttribute('aria-expanded', 'false');
+    await expect(sidebar.getByText('acme-app', { exact: true })).toHaveCount(0);
+    await clientsGroup.click();
+    await expect(clientsGroup).toHaveAttribute('aria-expanded', 'true');
+    await expect(sidebar.getByText('acme-app', { exact: true })).toBeVisible();
+
+    // Switch grouping modes: Env -> Flat -> Folder.
+    await sidebar.getByRole('button', { name: 'Group by environment' }).click();
+    await expect(sidebar.locator('button.group-row', { hasText: 'Staging' })).toBeVisible();
+    await expect(sidebar.locator('button.group-row', { hasText: 'Production' })).toBeVisible();
+    await expect(sidebar.locator('button.group-row', { hasText: 'Local' })).toBeVisible();
+
+    await sidebar.getByRole('button', { name: 'Flat list' }).click();
+    await expect(sidebar.locator('button.group-row')).toHaveCount(0);
+    await expect(sidebar.getByText('acme-app', { exact: true })).toBeVisible();
+
+    await sidebar.getByRole('button', { name: 'Group by folder' }).click();
+    await expect(clientsGroup).toBeVisible();
+
+    // Open New connection modal -> General (Folder / Group datalist) -> SSH Tunnel (Create & attach) -> Test connection.
+    await sidebar.getByRole('button', { name: 'New connection' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New connection' });
+    await expect(dialog).toBeVisible();
+
+    const folderInput = dialog.locator('#db-conn-folder');
+    await expect(folderInput).toBeVisible();
+    const folderOptions = await dialog.locator('#db-conn-folders option').evaluateAll((els) => els.map((e) => e.getAttribute('value')));
+    expect(folderOptions).toEqual(['Clients/Acme', 'Production']);
+
+    await dialog.locator('#db-conn-label').fill('acme-analytics');
+    await folderInput.fill('Clients/Acme');
+    await dialog.locator('#db-conn-host').fill('127.0.0.1');
+
+    // Switch to SSH Tunnel tab -> Create & attach inline host.
+    await dialog.getByRole('tab', { name: /SSH Tunnel/ }).click();
+    await dialog.getByRole('tab', { name: 'Create & attach' }).click();
+    await dialog.locator('#db-ssh-label').fill('edge-bastion');
+    await dialog.locator('#db-ssh-host').fill('198.51.100.7');
+    await dialog.locator('#db-ssh-user').fill('ops');
+    await dialog.getByRole('button', { name: 'Save & attach SSH host' }).click();
+
+    await expect(dialog.getByRole('tab', { name: 'Saved SSH host' })).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.getByText('edge-bastion', { exact: true })).toBeVisible();
+
+    // Click pre-save Test connection and verify inline latency + server version banner.
+    await dialog.getByRole('button', { name: 'Test connection' }).click();
+    await expect(dialog.getByText(/Connected in 14 ms · MySQL 8\.4\.3 · via SSH: edge-bastion · TLS/)).toBeVisible();
+
+    await page.screenshot({ path: path.join(screenshotDir, 'db-v51-dialog-dark.png') });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+  });
 });

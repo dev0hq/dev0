@@ -66,6 +66,13 @@
     else ddlDesignerOpen = true;
   }
 
+  const activeSshMeta = $derived.by(() => {
+    const sshId = ctrl.conn.active?.sshHostId;
+    if (!sshId) return null;
+    const host = ctrl.conn.sshHosts.find((s) => s.id === sshId);
+    return host?.label ? `via SSH: ${host.label}` : 'via SSH';
+  });
+
   const dbToolbarMenuItems = $derived<UiMenuItem[]>(
     buildDbToolbarMenuItems({
       active: ctrl.conn.active,
@@ -156,6 +163,7 @@
           items={[
             ctrl.conn.active.engine,
             ctrl.conn.active.engine === 'sqlite' ? null : `${ctrl.conn.active.host}:${ctrl.conn.active.port}`,
+            activeSshMeta,
           ]}
         />
       {:else}
@@ -300,6 +308,13 @@
               onToggleShowSystemDbs={ctrl.conn.toggleShowSystemDbs}
               onNewDatabase={ctrl.openCreateDbDialog}
               onDropDatabase={ctrl.requestDropDatabase}
+              connGroupMode={ctrl.conn.connGroupMode}
+              collapsedGroups={ctrl.conn.collapsedGroups}
+              existingFolders={ctrl.conn.existingFolders}
+              onSetConnGroupMode={ctrl.conn.setConnGroupMode}
+              onToggleGroupCollapse={ctrl.conn.toggleGroupCollapse}
+              onTestConnDraft={ctrl.conn.testConnDraft}
+              onSshHostCreated={ctrl.conn.handleSshHostCreated}
             />
           </aside>
         {/snippet}

@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-23
+
+Adds DBeaver-style nested connection folder grouping, an inline SSH Tunnel tab with create-and-attach bastion creation and TOFU retry, opt-in production write unlock, and pre-save draft connection testing with latency, server version, SSH, and TLS telemetry. Zero breaking config or SQLite schema migrations.
+
+### Added
+
+- **Connection Folders & Detailed/Draft Test RPCs (`internal/store`, `internal/app/`):**
+  - Added optional `folder` field on `DBConnection` with normalization, plus `TestDBConnectionDetailed` and `TestDBConnectionDraft` RPCs returning latency (`latencyMs`), `serverVersion`, `viaSsh`, and `tlsActive`.
+- **Nested Connection Grouping Tree (`frontend/src/views/database/`):**
+  - Added `dbConnGrouping.ts` (`folder` / `env` / `flat` modes, nested `/`-path merging, search across SSH bastion labels) and recursive `DbConnectionGroupTree.svelte` with persistent expand/collapse state, count badges, keyboard navigation, and `SSH: <hostLabel>` badges.
+  - Wired `Folder | Env | Flat` mode toggles in `DbConnectionsPanel.svelte` and subtle `via SSH: <hostLabel>` metadata in `DatabaseView.svelte` toolbar.
+- **SSH Tunnel Tab, Inline Host Creation & Pre-Save Testing (`DbConnectionDialog.svelte`, `DbConnectionSshTab.svelte`):**
+  - Added `General | SSH Tunnel` tabs with `Folder / Group` datalist autocomplete, `Direct (no SSH) | Saved SSH host | Create & attach` inline bastion creator (OS Keyring secrets, optional jump host, immediate secret clearing), and pre-save **Test connection** footer button with inline latency/version/SSH/TLS status and `Trust host key & retry` TOFU flow.
+  - Production environment defaults `readOnly` to `true` while permitting explicit opt-in write unlock with inline warning banner (`PROD` vs `PROD RO`).
+- **Docs & E2E:**
+  - Updated `docs/guide/database.md` and `README.md`, and expanded `e2e/database.spec.mjs` with nested folder grouping, mode switching, inline SSH Tunnel creation, and pre-save connection testing coverage.
+
 ## [5.0.0] - 2026-12-23
 
 Major **Database Workbench** overhaul delivering a HeidiSQL-style split layout, server-level multi-database connections, inline Table Designer, Power Data Grid, Server Admin console, streaming SQL dump dialog, expanded `db` CLI verbs, and three read-only MCP tools. Zero breaking `config.json` or SQLite schema migrations — existing `v4.x` connections open directly.

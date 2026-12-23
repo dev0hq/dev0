@@ -12,6 +12,13 @@ Starting in **`v5.0.0`**, the **Databases** module uses a HeidiSQL-style workben
 `databaseName` is optional when creating a MySQL or PostgreSQL connection. Leave it blank to connect at the server level, browse every catalog you have access to, and pool connections cleanly per `(connID, database)`.
 :::
 
+## Connection Folders, SSH Tunneling & Draft Testing (`v5.1.0`)
+
+- **Nested folder grouping:** Organize saved connections into hierarchical `/`-delimited folders (for example `Clients/Acme` or `Production/Core`) via the **Folder / Group** input in the connection dialog. The sidebar header offers **`Folder | Env | Flat`** grouping toggles with persistent expand/collapse state, auto-expanding matching branches while filtering (including SSH bastion labels).
+- **Inline SSH Tunnel tab:** Non-SQLite connections include a **`SSH Tunnel`** tab with `Direct (no SSH) | Saved SSH host | Create & attach` modes. Create a bastion/tunnel host inline (including optional jump host and OS Keyring password/passphrase) without leaving the dialog; secrets are cleared from the form immediately after saving. When a draft or saved SSH test hits an unknown host key, click **Trust host key & retry** to approve the TOFU challenge and re-run the check.
+- **Opt-in production write unlock:** Selecting `production` defaults **Read-only** to checked, while allowing explicit unlock when needed. Unlocked production connections display an inline warning banner and still require `confirmProd` confirmation for destructive and batch operations.
+- **Pre-save `Test connection`:** Test unsaved or edited connection drafts directly from the dialog footer (`testDBConnectionDraft`) to see inline latency (`Connected in <ms> ms`), server version, `via SSH: <hostLabel>`, and `TLS` status before saving.
+
 ## Workspace Tabs
 
 | Tab | What it does |
