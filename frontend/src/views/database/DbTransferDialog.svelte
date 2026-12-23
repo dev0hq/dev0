@@ -38,6 +38,8 @@
   });
   let insertBatchSize = $state(100);
   let gzip = $state(false);
+  let encrypt = $state(false);
+  let passphrase = $state('');
   let outDir = $state('');
   let fileName = $state('');
   let exporting = $state(false);
@@ -67,17 +69,29 @@
     if (open && !prevOpen) {
       errorMsg = '';
       progress = null;
+      passphrase = '';
       tableFilter = '';
       selectedTables = [...tables];
       const stem = (database || active?.databaseName || active?.label || 'database').replace(/[^a-zA-Z0-9._-]+/g, '_');
-      fileName = `${stem || 'database'}.sql${gzip ? '.gz' : ''}`;
+      fileName = `${stem || 'database'}.sql${encrypt ? '.gz.enc' : gzip ? '.gz' : ''}`;
+    } else if (!open && prevOpen) {
+      passphrase = '';
     }
     prevOpen = open;
   });
 
   function toggleGzip(next: boolean) {
+    if (encrypt) return;
     gzip = next;
-    fileName = `${fileName.replace(/\.(sql\.gz|sql|gz)$/i, '') || 'database'}.sql${next ? '.gz' : ''}`;
+    fileName = `${fileName.replace(/\.(sql\.gz\.enc|sql\.gz|sql|gz|enc)$/i, '') || 'database'}.sql${next ? '.gz' : ''}`;
+  }
+
+  function toggleEncrypt(next: boolean) {
+    encrypt = next;
+    if (next) gzip = true;
+    else passphrase = '';
+    const base = fileName.replace(/\.(sql\.gz\.enc|sql\.gz|sql|gz|enc)$/i, '') || 'database';
+    fileName = `${base}.sql${next ? '.gz.enc' : gzip ? '.gz' : ''}`;
   }
 
   async function pickOutDir() {
@@ -95,6 +109,7 @@
     if (!outDir.trim()) return void (errorMsg = 'Choose an output directory.');
     const cleanName = fileName.trim();
     if (!cleanName || /[\\/]|\.\./.test(cleanName)) return void (errorMsg = 'Enter a valid file name.');
+    if (encrypt && !passphrase.trim()) return void (errorMsg = 'Enter a backup encryption passphrase.');
     const batch = Number.isFinite(insertBatchSize) ? Math.min(1000, Math.max(1, Math.round(insertBatchSize))) : 100;
     insertBatchSize = batch;
     const opts: SQLExportOptions = {
@@ -102,19 +117,28 @@
       tables: selectedTables.length > 0 ? selectedTables : undefined,
       ...flags,
       insertBatchSize: batch,
-      gzip,
+      gzip: encrypt ? true : gzip,
       outPath: joinExportPath(outDir, cleanName),
     };
+    const secret = passphrase;
+    passphrase = '';
     exporting = true;
     errorMsg = '';
     progress = null;
     try {
-      const res = await databaseApi.exportDBSQLAdvanced(active.id, opts);
-      onLog?.('db', 'ok', `Exported ${res.rows.toLocaleString()} rows (${formatBytes(res.bytes)}) to ${res.outPath}`);
+      const res = encrypt
+        ? await databaseApi.exportEncryptedDBBackup(active.id, opts, secret)
+        : await databaseApi.exportDBSQLAdvanced(active.id, opts);
+      onLog?.(
+        'db',
+        'ok',
+        `${encrypt ? 'Exported encrypted backup' : 'Exported'} ${res.rows.toLocaleString()} rows (${formatBytes(res.bytes)}) to ${res.outPath}`,
+      );
       onClose();
     } catch (err) {
       errorMsg = String(err);
     } finally {
+      passphrase = '';
       exporting = false;
     }
   }
@@ -212,13 +236,41 @@
       <label class="chk-item">
         <input
           type="checkbox"
-          disabled={exporting}
-          checked={gzip}
+          disabled={exporting || encrypt}
+          checked={gzip || encrypt}
           onchange={(e) => toggleGzip((e.currentTarget as HTMLInputElement).checked)}
         />
         <span>gzip (<span class="mono">.sql.gz</span>)</span>
       </label>
+      <label class="chk-item">
+        <input
+          type="checkbox"
+          disabled={exporting}
+          checked={encrypt}
+          onchange={(e) => toggleEncrypt((e.currentTarget as HTMLInputElement).checked)}
+        />
+        <span>Encrypt backup (AES-256-GCM <span class="mono">.sql.gz.enc</span>)</span>
+      </label>
     </div>
+
+    {#if encrypt}
+      <UiFormField
+        label="Encryption passphrase"
+        forId="transfer-enc-pass"
+        required
+        hint="Used once to encrypt this backup and cleared immediately. Not stored."
+      >
+        <input
+          id="transfer-enc-pass"
+          class="ui-input"
+          type="password"
+          autocomplete="new-password"
+          disabled={exporting}
+          placeholder="Enter strong passphrase…"
+          bind:value={passphrase}
+        />
+      </UiFormField>
+    {/if}
 
     <div class="form-grid-2">
       <UiFormField label="Insert batch size (1–1000)" forId="transfer-batch-size">
@@ -238,7 +290,7 @@
           class="ui-input mono"
           type="text"
           disabled={exporting}
-          placeholder={`dump.sql${gzip ? '.gz' : ''}`}
+          placeholder={`dump.sql${encrypt ? '.gz.enc' : gzip ? '.gz' : ''}`}
           bind:value={fileName}
         />
       </UiFormField>
@@ -273,7 +325,7 @@
     <div class="form-actions">
       <UiButton disabled={exporting} onclick={onClose}>Cancel</UiButton>
       <UiButton variant="primary" type="submit" disabled={exporting || !active} loading={exporting}>
-        {exporting ? 'Exporting…' : 'Export SQL'}
+        {exporting ? 'Exporting…' : encrypt ? 'Export encrypted' : 'Export SQL'}
       </UiButton>
     </div>
   </form>

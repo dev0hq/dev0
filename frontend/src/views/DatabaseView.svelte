@@ -4,6 +4,7 @@
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
   import { DbController } from './database/dbController.svelte';
   import DbDialogsHost from './database/DbDialogsHost.svelte';
+  import DbQuickJumpDialog from './database/DbQuickJumpDialog.svelte';
   import type { QueryResultTabId } from './database/DbQueryWorkspace.svelte';
   import DbSqlActivityLog from './database/DbSqlActivityLog.svelte';
   import { buildDbToolbarMenuItems } from './database/dbToolbarMenu';
@@ -50,6 +51,7 @@
   let savedQueriesOpen = $state(false);
   let ddlModalOpen = $state(false);
   let ddlDesignerOpen = $state(false);
+  let quickJumpOpen = $state(false);
   let dbDriverPlugins = $state<PluginInfo[]>([]);
   let pluginDbOpen = $state(false);
 
@@ -98,6 +100,11 @@
   );
 
   function handleWindowKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      quickJumpOpen = true;
+      return;
+    }
     if (
       e.key === 'Escape' &&
       !ctrl.edit.insertOpen &&
@@ -172,6 +179,13 @@
       <UiSafeModeBadge enabled={safeModeDefault} />
     {/snippet}
     {#snippet actions()}
+      <UiButton
+        variant="icon"
+        icon="search"
+        title="Quick jump (Ctrl+P)"
+        ariaLabel="Quick jump"
+        onclick={() => (quickJumpOpen = true)}
+      />
       <UiButton
         variant="icon"
         icon="bookmark"
@@ -384,6 +398,12 @@
     onLog('db', 'info', 'Loaded DDL preview into SQL editor');
   }}
   {onLog}
+/>
+
+<DbQuickJumpDialog
+  open={quickJumpOpen}
+  onClose={() => (quickJumpOpen = false)}
+  onJump={(hit) => void ctrl.jumpToCatalogHit(hit)}
 />
 
 <style>

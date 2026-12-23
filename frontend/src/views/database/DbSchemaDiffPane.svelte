@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiSelect, UiTabs, type UiSelectItem, type UiTabItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import { copyText } from '../../lib/ui';
   import { databaseApi } from '../../modules/database/api';
   import type { DBConnection, SchemaDiff } from '../../lib/types';
+  import DbDataDiffPane from './DbDataDiffPane.svelte';
 
   interface Props {
     active: DBConnection | null;
@@ -11,6 +12,8 @@
     diffTargetId: string;
     diffResult: SchemaDiff | null;
     diffing?: boolean;
+    sourceDatabase?: string;
+    tables?: string[];
     onDiffTargetChange: (id: string) => void;
     onRunDiff: () => void;
     onLog: (source: string, level: string, message: string) => void;
@@ -22,10 +25,18 @@
     diffTargetId,
     diffResult,
     diffing = false,
+    sourceDatabase = '',
+    tables = [],
     onDiffTargetChange,
     onRunDiff,
     onLog,
   }: Props = $props();
+
+  let mode = $state<'schema' | 'data'>('schema');
+  const modeTabs: UiTabItem[] = [
+    { id: 'schema', label: 'Schema Diff' },
+    { id: 'data', label: 'Data Diff' },
+  ];
 
   const targetItems = $derived<UiSelectItem[]>([
     { value: '', label: 'Select target connection…' },
@@ -72,90 +83,104 @@
 <section class="wb-pane diff-pane">
   <div class="sub-bar">
     <div class="row-gap-sm flex-1 min-w-0">
-      <UiSelect
-        compact
-        ariaLabel="Diff target connection"
-        placeholder="Target connection…"
-        items={targetItems}
-        value={diffTargetId}
-        onValueChange={onDiffTargetChange}
-        className="diff-select"
-      />
-      <UiButton
-        variant="primary"
+      <UiTabs
+        variant="segmented"
         size="sm"
-        disabled={!active || !diffTargetId || diffing}
-        loading={diffing}
-        onclick={onRunDiff}
-      >
-        {diffing ? 'Comparing…' : 'Compare'}
-      </UiButton>
+        ariaLabel="Diff mode"
+        items={modeTabs}
+        value={mode}
+        onValueChange={(v) => (mode = v as 'schema' | 'data')}
+      />
+      {#if mode === 'schema'}
+        <UiSelect
+          compact
+          ariaLabel="Diff target connection"
+          placeholder="Target connection…"
+          items={targetItems}
+          value={diffTargetId}
+          onValueChange={onDiffTargetChange}
+          className="diff-select"
+        />
+        <UiButton
+          variant="primary"
+          size="sm"
+          disabled={!active || !diffTargetId || diffing}
+          loading={diffing}
+          onclick={onRunDiff}
+        >
+          {diffing ? 'Comparing…' : 'Compare'}
+        </UiButton>
+      {/if}
     </div>
   </div>
 
-  <div class="sec-scroll">
-    {#if diffing}
-      <div class="skel-pad">
-        <div class="skel block-skel"></div>
-      </div>
-    {:else if diffResult}
-      {#if schemasMatch}
-        <div class="inline-banner ok">
-          <span>Schemas match. No table or column differences detected.</span>
+  {#if mode === 'data'}
+    <DbDataDiffPane {active} {diffTargetConns} initialTargetId={diffTargetId} {sourceDatabase} {tables} {onLog} />
+  {:else}
+    <div class="sec-scroll">
+      {#if diffing}
+        <div class="skel-pad">
+          <div class="skel block-skel"></div>
         </div>
-      {:else}
-        <div class="diff-block">
-          {#if diffResult.missingInTarget.length > 0}
-            <div class="diff-row">
-              <span class="diff-label text-warn">Missing in target ({diffResult.missingInTarget.length})</span>
-              <div class="mono diff-items">{diffResult.missingInTarget.join(', ')}</div>
-            </div>
-          {/if}
-          {#if diffResult.missingInSource.length > 0}
-            <div class="diff-row">
-              <span class="diff-label text-err">Missing in source ({diffResult.missingInSource.length})</span>
-              <div class="mono diff-items">{diffResult.missingInSource.join(', ')}</div>
-            </div>
-          {/if}
-          {#if diffResult.columnDiffs.length > 0}
-            <div class="diff-row">
-              <span class="diff-label text-2">Column diffs ({diffResult.columnDiffs.length})</span>
-              <ul class="mono diff-list">
-                {#each diffResult.columnDiffs as item, idx (`${item}:${idx}`)}
-                  <li>{item}</li>
-                {/each}
-              </ul>
-            </div>
-          {/if}
-        </div>
-        {#if diffResult.patchPreview.trim()}
-          <div class="sub-bar patch-bar">
-            <span class="sub-heading">SQL patch</span>
-            <div class="row-gap-sm">
-              <UiButton size="sm" icon="download" onclick={() => void exportMigrationSQL()}>
-                Export .sql migration
-              </UiButton>
-              <UiButton
-                size="sm"
-                icon="copy"
-                onclick={() => diffResult && handleCopy(diffResult.patchPreview, 'Copied schema diff patch')}
-              >
-                Copy patch
-              </UiButton>
-            </div>
+      {:else if diffResult}
+        {#if schemasMatch}
+          <div class="inline-banner ok">
+            <span>Schemas match. No table or column differences detected.</span>
           </div>
-          <pre class="sql-preview">{diffResult.patchPreview}</pre>
+        {:else}
+          <div class="diff-block">
+            {#if diffResult.missingInTarget.length > 0}
+              <div class="diff-row">
+                <span class="diff-label text-warn">Missing in target ({diffResult.missingInTarget.length})</span>
+                <div class="mono diff-items">{diffResult.missingInTarget.join(', ')}</div>
+              </div>
+            {/if}
+            {#if diffResult.missingInSource.length > 0}
+              <div class="diff-row">
+                <span class="diff-label text-err">Missing in source ({diffResult.missingInSource.length})</span>
+                <div class="mono diff-items">{diffResult.missingInSource.join(', ')}</div>
+              </div>
+            {/if}
+            {#if diffResult.columnDiffs.length > 0}
+              <div class="diff-row">
+                <span class="diff-label text-2">Column diffs ({diffResult.columnDiffs.length})</span>
+                <ul class="mono diff-list">
+                  {#each diffResult.columnDiffs as item, idx (`${item}:${idx}`)}
+                    <li>{item}</li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+          {#if diffResult.patchPreview.trim()}
+            <div class="sub-bar patch-bar">
+              <span class="sub-heading">SQL patch</span>
+              <div class="row-gap-sm">
+                <UiButton size="sm" icon="download" onclick={() => void exportMigrationSQL()}>
+                  Export .sql migration
+                </UiButton>
+                <UiButton
+                  size="sm"
+                  icon="copy"
+                  onclick={() => diffResult && handleCopy(diffResult.patchPreview, 'Copied schema diff patch')}
+                >
+                  Copy patch
+                </UiButton>
+              </div>
+            </div>
+            <pre class="sql-preview">{diffResult.patchPreview}</pre>
+          {/if}
         {/if}
+      {:else}
+        <UiEmptyState
+          centered
+          icon="git-branch"
+          title="Schema diff"
+          description="Choose a target connection above to compare tables and columns against the active database."
+        />
       {/if}
-    {:else}
-      <UiEmptyState
-        centered
-        icon="git-branch"
-        title="Schema diff"
-        description="Choose a target connection above to compare tables and columns against the active database."
-      />
-    {/if}
-  </div>
+    </div>
+  {/if}
 </section>
 
 <style>

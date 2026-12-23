@@ -244,6 +244,8 @@
       diffTargetId={ctrl.ops.diffTargetId}
       diffResult={ctrl.ops.diffResult}
       diffing={ctrl.ops.diffing}
+      sourceDatabase={ctrl.conn.activeDatabase}
+      tables={ctrl.conn.tables}
       onDiffTargetChange={(id) => (ctrl.ops.diffTargetId = id)}
       onRunDiff={ctrl.ops.runDiff}
       {onLog}
@@ -257,6 +259,8 @@
       onRestoreSQL={(b) => (ctrl.ops.restoreSQLTarget = b)}
       onDeleteBackup={(b) => (ctrl.ops.deleteBackupTarget = b)}
       onPruneBackups={() => (ctrl.ops.pruneConfirmOpen = true)}
+      onEncryptedRestored={(connId) => void ctrl.conn.pickConn(connId, ctrl.conn.activeDatabase || undefined)}
+      {onLog}
     />
   {:else if ctrl.workspaceTab === 'server'}
     <DbServerPane active={ctrl.conn.active} isReadOnly={Boolean(ctrl.conn.active?.readOnly)} {onLog} />
