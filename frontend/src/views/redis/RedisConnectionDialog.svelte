@@ -7,14 +7,16 @@
     open: boolean;
     editingConn: RedisConnection | null;
     sshSelectItems: UiSelectItem[];
+    folders?: Record<string, string>;
     onClose: () => void;
     onSaved: (saved: RedisConnection) => Promise<void>;
   }
 
-  let { open, editingConn, sshSelectItems, onClose, onSaved }: Props = $props();
+  let { open, editingConn, sshSelectItems, folders = {}, onClose, onSaved }: Props = $props();
 
   let editingId = $state('');
   let label = $state('');
+  let folder = $state('');
   let host = $state('127.0.0.1');
   let port = $state(6379);
   let username = $state('');
@@ -30,10 +32,14 @@
   let useResp3 = $state(false);
   let password = $state('');
   let formErr = $state('');
+  let testing = $state(false);
+  let testMsg = $state('');
+  let testOk = $state(false);
 
   function resetForm() {
     editingId = '';
     label = '';
+    folder = '';
     host = '127.0.0.1';
     port = 6379;
     username = '';
@@ -49,11 +55,15 @@
     useResp3 = false;
     password = '';
     formErr = '';
+    testing = false;
+    testMsg = '';
+    testOk = false;
   }
 
   function hydrate(c: RedisConnection) {
     editingId = c.id;
     label = c.label;
+    folder = folders[c.id] ?? '';
     host = c.host;
     port = c.port || 6379;
     username = c.username || '';
@@ -69,6 +79,9 @@
     useResp3 = c.protocol === 3;
     password = '';
     formErr = '';
+    testing = false;
+    testMsg = '';
+    testOk = false;
   }
 
   $effect(() => {
@@ -85,63 +98,37 @@
     onClose();
   }
 
-  async function saveConn() {
-    formErr = '';
-    if (!label.trim()) {
-      formErr = 'Enter a label for the Redis connection.';
-      return;
-    }
+  function buildDraftPayload(): RedisConnection | null {
     const sentinelAddrs = parseAddrList(sentinelAddrsText);
     const clusterAddrs = parseAddrList(clusterAddrsText);
     let cleanHost = host.trim();
     let p = Number(port);
     if (redisMode === 'standalone') {
-      if (!cleanHost) {
-        formErr = 'Enter a host for the Redis connection.';
-        return;
-      }
-      if (!Number.isInteger(p) || p < 1 || p > 65535) {
-        formErr = 'Enter a valid port (1–65535).';
-        return;
-      }
+      if (!cleanHost) return ((formErr = 'Enter a host for the Redis connection.'), null);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) return ((formErr = 'Enter a valid port (1–65535).'), null);
     } else if (redisMode === 'sentinel') {
-      if (!masterName.trim()) {
-        formErr = 'Sentinel mode requires a master name.';
-        return;
-      }
-      if (sentinelAddrs.length === 0) {
-        formErr = 'Enter at least one Sentinel address (host:port).';
-        return;
-      }
+      if (!masterName.trim()) return ((formErr = 'Sentinel mode requires a master name.'), null);
+      if (sentinelAddrs.length === 0) return ((formErr = 'Enter at least one Sentinel address (host:port).'), null);
       if (!cleanHost) cleanHost = sentinelAddrs[0].split(':')[0] || '127.0.0.1';
       if (!Number.isInteger(p) || p < 1 || p > 65535) p = 26379;
     } else if (redisMode === 'cluster') {
-      if (clusterAddrs.length === 0) {
-        formErr = 'Enter at least one Cluster seed address (host:port).';
-        return;
-      }
+      if (clusterAddrs.length === 0) return ((formErr = 'Enter at least one Cluster seed address (host:port).'), null);
       if (!cleanHost) cleanHost = clusterAddrs[0].split(':')[0] || '127.0.0.1';
       if (!Number.isInteger(p) || p < 1 || p > 65535) p = 6379;
     }
     const cleanDB = redisMode === 'cluster' ? '0' : dbIndex.trim() || '0';
-    if (!/^\d+$/.test(cleanDB)) {
-      formErr = 'Database index must be a non-negative integer.';
-      return;
-    }
-    const pw = password;
-    const targetEnv = env;
-    const targetReadOnly = targetEnv === 'production' ? true : readOnly;
-    const payload: RedisConnection = {
+    if (!/^\d+$/.test(cleanDB)) return ((formErr = 'Database index must be a non-negative integer.'), null);
+    return {
       id: editingId || '',
-      label: label.trim(),
+      label: label.trim() || 'draft',
       host: cleanHost,
       port: p,
       username: username.trim(),
       databaseIndex: Number.parseInt(cleanDB, 10) || 0,
       secretRef: '',
       sshHostId,
-      env: targetEnv,
-      readOnly: targetReadOnly,
+      env,
+      readOnly: env === 'production' ? true : readOnly,
       tlsMode: tlsMode || '',
       mode: redisMode,
       masterName: redisMode === 'sentinel' ? masterName.trim() : '',
@@ -149,8 +136,43 @@
       clusterAddrs: redisMode === 'cluster' ? clusterAddrs : [],
       protocol: useResp3 ? 3 : 2,
     };
+  }
+
+  async function testDraft() {
+    formErr = '';
+    testMsg = '';
+    const payload = buildDraftPayload();
+    if (!payload) return;
+    testing = true;
+    try {
+      const raw = (await redisApi.redisTestConnectionDraft(payload, password)) as unknown as Record<string, unknown>;
+      const ver = String(raw.serverVersion ?? raw.version ?? '');
+      const topo = String(raw.topology ?? raw.mode ?? payload.mode ?? 'standalone');
+      const lat = Number(raw.latencyMs ?? 0);
+      const viaSsh = raw.viaSsh ? ' · SSH' : '';
+      const tls = raw.tlsActive ? ' · TLS' : '';
+      testOk = raw.ok !== false;
+      testMsg = testOk
+        ? `OK · ${lat} ms${ver ? ` · v${ver}` : ''} · ${topo}${viaSsh}${tls}`
+        : String(raw.message ?? 'Connection check failed');
+    } catch (err) {
+      testOk = false;
+      testMsg = String(err);
+    } finally {
+      testing = false;
+    }
+  }
+
+  async function saveConn() {
+    formErr = '';
+    if (!label.trim()) return void (formErr = 'Enter a label for the Redis connection.');
+    const payload = buildDraftPayload();
+    if (!payload) return;
+    const pw = password;
+    const nextFolder = folder.trim();
     try {
       const saved = await redisApi.saveRedisConnection(payload, pw);
+      if (saved?.id) await redisApi.setRedisConnectionFolder(saved.id, nextFolder).catch(() => undefined);
       resetForm();
       await onSaved(saved);
     } catch (err) {
@@ -177,6 +199,9 @@
     <div class="form-grid-2">
       <UiFormField label="Label" forId="redis-label" required>
         <input id="redis-label" class="ui-input" placeholder="local-redis" bind:value={label} />
+      </UiFormField>
+      <UiFormField label="Folder / Group" forId="redis-folder">
+        <input id="redis-folder" class="ui-input" placeholder="Core/Cache (optional)" bind:value={folder} />
       </UiFormField>
       <UiFormField label="Topology mode" forId="redis-mode">
         <UiSelect
@@ -281,6 +306,9 @@
           onValueChange={(v) => (tlsMode = v)}
         />
       </UiFormField>
+      {#if sshHostId}
+        <div class="span-2"><span class="badge ok">Via SSH tunnel</span></div>
+      {/if}
       {#if tlsMode === 'disable'}
         <div class="field-error span-2">Warning: TLS disabled. Credentials and values travel in plaintext.</div>
       {/if}
@@ -304,11 +332,19 @@
       </div>
     </div>
 
+    {#if testMsg}
+      <div class="inline-banner {testOk ? 'ok' : 'err'}" role="status">{testMsg}</div>
+    {/if}
+
     {#if formErr}
       <div class="field-error" role="alert">{formErr}</div>
     {/if}
 
     <div class="form-actions">
+      <UiButton icon="plug" loading={testing} disabled={testing} onclick={() => void testDraft()}>
+        Test connection
+      </UiButton>
+      <span class="flex-1"></span>
       <UiButton onclick={closeDialog}>Cancel</UiButton>
       <UiButton variant="primary" type="submit">{editingId ? 'Update connection' : 'Save connection'}</UiButton>
     </div>

@@ -45,7 +45,7 @@ export interface HttpPrefillPayload {
 }
 
 export type HttpReqTab = 'params' | 'headers' | 'body' | 'auth' | 'rules';
-export type HttpRespTab = 'body' | 'headers' | 'tests';
+export type HttpRespTab = 'body' | 'headers' | 'tests' | 'extractors' | 'diff';
 export const MAX_HTTP_TABS = 8;
 
 export interface HttpTabSummary {

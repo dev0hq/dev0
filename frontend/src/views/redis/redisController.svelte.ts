@@ -25,6 +25,7 @@ export class RedisController {
   private histSeq = 0;
 
   connections = $state.raw<RedisConnection[]>([]);
+  folders = $state.raw<Record<string, string>>({});
   modules = $state.raw<RedisModuleInfo[]>([]);
   sshHosts = $state.raw<SSHHost[]>([]);
   selectedId = $state(loadPref('redisConnId', ''));
@@ -52,7 +53,7 @@ export class RedisController {
   formOpen = $state(false);
   editingConn = $state<RedisConnection | null>(null);
   inspectorTab = $state<RedisInspectorTab>('value');
-  mainPaneMode = $state<'explorer' | 'stats'>('explorer');
+  mainPaneMode = $state<'explorer' | 'stats' | 'lua' | 'memory'>('explorer');
   loadingConns = $state(false);
   testingId = $state('');
   scanning = $state(false);
@@ -67,7 +68,12 @@ export class RedisController {
 
   redisConns = $derived(this.connections);
   activeConn = $derived(this.redisConns.find((c) => c.id === this.selectedId) ?? null);
-  connSelectItems = $derived<UiSelectItem[]>(this.redisConns.map((c) => ({ value: c.id, label: c.label })));
+  connSelectItems = $derived<UiSelectItem[]>(
+    this.redisConns.map((c) => {
+      const f = this.folders[c.id]?.trim();
+      return { value: c.id, label: f ? `${f} / ${c.label}` : c.label };
+    }),
+  );
   sshSelectItems = $derived<UiSelectItem[]>([
     { value: '', label: 'Direct (no SSH)' },
     ...this.sshHosts.map((h) => ({ value: h.id, label: `SSH: ${h.label}` })),
@@ -220,8 +226,12 @@ export class RedisController {
     this.loadingConns = true;
     this.errMsg = '';
     try {
-      const data = await fetchRedisConnectionsAndSSH(forceConns);
+      const [data, folderMap] = await Promise.all([
+        fetchRedisConnectionsAndSSH(forceConns),
+        redisApi.listRedisConnectionFolders().catch(() => ({})),
+      ]);
       this.connections = data.connections;
+      this.folders = folderMap;
       this.sshHosts = data.sshHosts;
       const nextRedis = data.connections;
       if (nextRedis.length === 0) {

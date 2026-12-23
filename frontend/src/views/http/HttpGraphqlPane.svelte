@@ -1,7 +1,7 @@
 <script lang="ts">
   import { UiButton, UiCodeEditor, UiEmptyState, UiMetaRow } from '../../components/ui';
   import { httpApi, type HTTPResponseWithTimings } from '../../modules/http/api';
-  import type { GraphQLTypeSummary } from '../../lib/types';
+  import type { GraphQLSchemaSummary } from '../../lib/types';
   import HttpRealtimeHeadersDrawer from './HttpRealtimeHeadersDrawer.svelte';
   import { buildAuthHeaders, kvRowsToRecord, type HttpAuthType, type KvRow } from './httpHelpers';
 
@@ -44,10 +44,18 @@
   let gqlQuery = $state('query Health {\n  __typename\n}');
   let gqlVars = $state('{}');
   let gqlResp = $state.raw<HTTPResponseWithTimings | null>(null);
-  let gqlTypes = $state.raw<GraphQLTypeSummary[]>([]);
+  let gqlSchema = $state.raw<GraphQLSchemaSummary | null>(null);
+  let schemaOpen = $state(false);
+  let schemaFilter = $state('');
   let gqlBusy = $state(false);
   let gqlErr = $state('');
   let gqlSeq = 0;
+
+  const filteredTypes = $derived.by(() => {
+    const list = gqlSchema?.types ?? [];
+    const q = schemaFilter.trim().toLowerCase();
+    return q ? list.filter((t) => t.name.toLowerCase().includes(q) || t.kind.toLowerCase().includes(q)) : list;
+  });
 
   async function runGraphQL() {
     const seq = ++gqlSeq;
@@ -81,15 +89,24 @@
     gqlErr = '';
     try {
       const hdrs = buildAuthHeaders(kvRowsToRecord(headerRows), authType, authUser, authToken, authHeader);
-      const next = await httpApi.introspectGraphQL(gqlUrl.trim(), hdrs);
+      const next = await httpApi.introspectGraphQLSchema(gqlUrl.trim(), hdrs);
       if (seq !== gqlSeq) return;
-      gqlTypes = next;
-      onLog('http', 'ok', `Introspected ${next.length} GraphQL type(s)`);
+      gqlSchema = next;
+      schemaOpen = true;
+      onLog(
+        'http',
+        'ok',
+        `Introspected ${next.queryFields.length} query, ${next.mutationFields.length} mutation, ${next.types.length} type(s)`,
+      );
     } catch (err) {
       if (seq === gqlSeq) gqlErr = String(err);
     } finally {
       if (seq === gqlSeq) gqlBusy = false;
     }
+  }
+
+  function insertField(kind: 'query' | 'mutation', fieldName: string) {
+    gqlQuery = `${kind} {\n  ${fieldName}\n}`;
   }
 </script>
 
@@ -111,7 +128,9 @@
   <UiButton size="sm" variant="ghost" icon="key" ariaPressed={drawerOpen} onclick={onToggleDrawer}>
     Headers / Auth{configuredHeaderCount > 0 ? ` (${configuredHeaderCount})` : ''}
   </UiButton>
-  <UiButton size="sm" variant="ghost" disabled={gqlBusy || !gqlUrl.trim()} onclick={introspect}>Introspect</UiButton>
+  <UiButton size="sm" variant="ghost" disabled={gqlBusy || !gqlUrl.trim()} onclick={introspect}>
+    Introspect schema
+  </UiButton>
   <UiButton variant="primary" size="sm" disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()} onclick={runGraphQL}>
     {gqlBusy ? 'Sending…' : 'Send'}
   </UiButton>
@@ -160,11 +179,51 @@
         centered
       />
     {/if}
-    {#if gqlTypes.length > 0}
+    {#if schemaOpen && gqlSchema}
       <div class="schema-box">
-        <div class="pane-cap muted">Schema ({gqlTypes.length} types)</div>
+        <div class="pane-cap muted">
+          <span>Schema ({gqlSchema.types.length} types)</span>
+          <div class="row-gap-sm">
+            <input
+              class="ui-input mono schema-filter"
+              type="text"
+              aria-label="Filter GraphQL types"
+              placeholder="Filter types…"
+              bind:value={schemaFilter}
+            />
+            <UiButton
+              variant="icon"
+              size="sm"
+              icon="close"
+              ariaLabel="Close schema drawer"
+              onclick={() => (schemaOpen = false)}
+            />
+          </div>
+        </div>
         <div class="schema-list">
-          {#each gqlTypes.slice(0, 30) as t (`${t.kind}:${t.name}`)}
+          {#if gqlSchema.queryFields.length > 0}
+            <div class="schema-sec">
+              <div class="schema-sec-title muted">Query ({gqlSchema.queryFields.length})</div>
+              <div class="chip-wrap">
+                {#each gqlSchema.queryFields as f (f)}
+                  <button type="button" class="schema-chip mono" onclick={() => insertField('query', f)}>{f}</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          {#if gqlSchema.mutationFields.length > 0}
+            <div class="schema-sec">
+              <div class="schema-sec-title muted">Mutation ({gqlSchema.mutationFields.length})</div>
+              <div class="chip-wrap">
+                {#each gqlSchema.mutationFields as f (f)}
+                  <button type="button" class="schema-chip mono" onclick={() => insertField('mutation', f)}>
+                    {f}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          {#each filteredTypes.slice(0, 40) as t (`${t.kind}:${t.name}`)}
             <div class="schema-item mono">
               <strong>{t.name}</strong>
               <span class="muted">{t.kind}{t.fields?.length ? ` · ${t.fields.slice(0, 6).join(', ')}` : ''}</span>
@@ -232,10 +291,44 @@
     padding: 6px 12px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-height: 160px;
+    gap: 6px;
+    max-height: 220px;
     overflow-y: auto;
     font-size: 0.7857rem;
+  }
+  .schema-filter {
+    width: 120px;
+    height: var(--input-h-sm);
+    font-size: 0.7857rem;
+    padding: 0 6px;
+  }
+  .schema-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .schema-sec-title {
+    font-weight: 600;
+  }
+  .chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .schema-chip {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: var(--radius-xs);
+    padding: 2px 6px;
+    font-size: 0.7143rem;
+    cursor: pointer;
+  }
+  .schema-chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .schema-item {
     display: flex;
