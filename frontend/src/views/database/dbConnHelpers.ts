@@ -1,6 +1,7 @@
 import { loadPref } from '../../lib/ui';
 import type { BackupInfo, DBConnection } from '../../lib/types';
 import type { ActivityLogEntryInput } from './dbActivityLogStore.svelte';
+import type { ConnGroupMode } from './dbConnGrouping';
 
 export type ObjectKindFilter = 'all' | 'table' | 'view' | 'trigger' | 'routine' | 'event';
 
@@ -44,17 +45,37 @@ export function validateConnForm(form: DBConnection): string {
   return '';
 }
 
+export function loadConnGroupMode(): ConnGroupMode {
+  const raw = loadPref('dbConnGroupMode', 'folder');
+  return raw === 'folder' || raw === 'env' || raw === 'flat' ? raw : 'folder';
+}
+
+export function loadCollapsedGroups(): Record<string, boolean> {
+  try {
+    const raw = JSON.parse(loadPref('dbConnCollapsedGroups', '{}')) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v) out[k] = true;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export function buildConnPayload(form: DBConnection, editingId: string): DBConnection {
   return {
     ...form,
     id: editingId || '',
     label: form.label.trim(),
+    folder: (form.folder ?? '').trim(),
     host: form.host.trim(),
     port: Number(form.port) || 0,
     username: form.username.trim(),
     databaseName: form.databaseName.trim(),
     filePath: form.filePath.trim(),
-    readOnly: form.env === 'production' ? true : form.readOnly,
+    readOnly: Boolean(form.readOnly),
     tlsMode: form.engine === 'sqlite' ? '' : form.tlsMode || '',
   };
 }

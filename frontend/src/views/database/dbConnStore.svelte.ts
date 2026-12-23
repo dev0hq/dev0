@@ -1,11 +1,20 @@
 import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { loadPref, savePref } from '../../lib/ui';
-import { databaseApi, type DatabaseInfo, type DBObjectInfo, type DiscoveredDBSource } from '../../modules/database/api';
+import {
+  databaseApi,
+  type ConnectionTestResult,
+  type DatabaseInfo,
+  type DBObjectInfo,
+  type DiscoveredDBSource,
+} from '../../modules/database/api';
 import { sshApi } from '../../modules/ssh/api';
 import type { ColumnInfo, DBConnection, ForeignKeyEdge, SSHHost } from '../../lib/types';
+import { extractUniqueFolders, type ConnGroupMode } from './dbConnGrouping';
 import {
   buildConnPayload,
+  loadCollapsedGroups,
+  loadConnGroupMode,
   loadPinnedDbs,
   validateConnForm,
   type DbConnStoreCallbacks,
@@ -33,6 +42,8 @@ export class DbConnStore {
   loadingDbsByConn = $state.raw<Record<string, boolean>>({});
   showSystemDbs = $state(loadPref('dbShowSystemDbs', '0') === '1');
   pinnedDatabases = $state.raw<Record<string, boolean>>(loadPinnedDbs());
+  connGroupMode = $state<ConnGroupMode>(loadConnGroupMode());
+  collapsedGroups = $state.raw<Record<string, boolean>>(loadCollapsedGroups());
   objects = $state.raw<DBObjectInfo[]>([]);
   objectKindFilter = $state<ObjectKindFilter>('all');
   objectFilter = $state('');
@@ -58,6 +69,7 @@ export class DbConnStore {
   password = $state('');
 
   sqlConns = $derived(this.connections.filter((c) => c.engine !== 'redis'));
+  existingFolders = $derived(extractUniqueFolders(this.sqlConns));
   diffTargetConns = $derived(this.sqlConns.filter((c) => c.id !== this.selectedId));
   active = $derived(this.sqlConns.find((c) => c.id === this.selectedId) ?? null);
   pkCols = $derived(this.tableCols.filter((c) => c.primaryKey).map((c) => c.name));
@@ -192,6 +204,19 @@ export class DbConnStore {
   toggleShowSystemDbs = () => {
     this.showSystemDbs = !this.showSystemDbs;
     savePref('dbShowSystemDbs', this.showSystemDbs ? '1' : '0');
+  };
+
+  setConnGroupMode = (mode: ConnGroupMode) => {
+    this.connGroupMode = mode;
+    savePref('dbConnGroupMode', mode);
+  };
+
+  toggleGroupCollapse = (key: string) => {
+    const next = { ...this.collapsedGroups };
+    if (next[key]) delete next[key];
+    else next[key] = true;
+    this.collapsedGroups = next;
+    savePref('dbConnCollapsedGroups', JSON.stringify(next));
   };
 
   selectDatabase = async (connId: string, dbName: string) => {
@@ -407,13 +432,30 @@ export class DbConnStore {
     this.testingId = c.id;
     this.cb.onError('');
     try {
-      await databaseApi.testDBConnection(c.id);
-      this.cb.onLog('db', 'ok', `Connection "${c.label}" succeeded`);
+      const res = await databaseApi.testDBConnectionDetailed(c.id);
+      if (!res.ok) {
+        this.fail(`Test failed for "${c.label}": ${res.message || 'Connection failed'}`);
+        return;
+      }
+      const ver = res.serverVersion ? ` (${res.serverVersion})` : '';
+      this.cb.onLog('db', 'ok', `Connected "${c.label}" in ${res.latencyMs} ms${ver}${res.viaSsh ? ' via SSH' : ''}`);
     } catch (err) {
       this.fail(`Test failed for "${c.label}": ${err}`);
     } finally {
       this.testingId = '';
     }
+  };
+
+  testConnDraft = async (form: DBConnection, password: string): Promise<ConnectionTestResult> => {
+    const payload = buildConnPayload(form, this.editingId || form.id || '');
+    return databaseApi.testDBConnectionDraft(payload, password);
+  };
+
+  handleSshHostCreated = (host: SSHHost) => {
+    const exists = this.sshHosts.some((h) => h.id === host.id);
+    this.sshHosts = exists ? this.sshHosts.map((h) => (h.id === host.id ? host : h)) : [...this.sshHosts, host];
+    invalidateCache('ssh:hosts');
+    this.form.sshHostId = host.id;
   };
 
   confirmDeleteConn = async () => {

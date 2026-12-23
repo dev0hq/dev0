@@ -98,6 +98,7 @@ export function emptyConnForm(): DBConnection {
     secretRef: '',
     sshHostId: '',
     env: 'local',
+    folder: '',
     readOnly: false,
     tlsMode: '',
   };

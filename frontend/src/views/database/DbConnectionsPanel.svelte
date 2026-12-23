@@ -1,11 +1,12 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
-  import type { DBConnection, SSHHost } from '../../lib/types';
+  import { UiButton, UiStatusDot, type UiMenuItem } from '../../components/ui';
+  import type { ConnectionTestResult, DBConnection, SSHHost } from '../../lib/types';
   import type { DatabaseInfo, DiscoveredDBSource } from '../../modules/database/api';
   import type { PluginInfo } from '../../modules/plugins/api';
-  import DbConnectionDbTree from './DbConnectionDbTree.svelte';
   import DbConnectionDialog from './DbConnectionDialog.svelte';
+  import DbConnectionGroupTree from './DbConnectionGroupTree.svelte';
+  import { buildConnGroupTree, filterConnections, type ConnGroupMode } from './dbConnGrouping';
 
   interface Props {
     sqlConns: DBConnection[];
@@ -45,6 +46,13 @@
     onToggleShowSystemDbs?: () => void;
     onNewDatabase?: (conn: DBConnection) => void;
     onDropDatabase?: (conn: DBConnection, dbName: string) => void;
+    connGroupMode?: ConnGroupMode;
+    collapsedGroups?: Record<string, boolean>;
+    existingFolders?: string[];
+    onSetConnGroupMode?: (m: ConnGroupMode) => void;
+    onToggleGroupCollapse?: (key: string) => void;
+    onTestConnDraft?: (form: DBConnection, password: string) => Promise<ConnectionTestResult>;
+    onSshHostCreated?: (host: SSHHost) => void;
   }
 
   let {
@@ -85,17 +93,48 @@
     onToggleShowSystemDbs,
     onNewDatabase,
     onDropDatabase,
+    connGroupMode,
+    collapsedGroups,
+    existingFolders: _existingFolders = [],
+    onSetConnGroupMode,
+    onToggleGroupCollapse,
+    onTestConnDraft: _onTestConnDraft,
+    onSshHostCreated: _onSshHostCreated,
   }: Props = $props();
 
+  const GROUP_MODES: Array<{ id: ConnGroupMode; icon: string; label: string }> = [
+    { id: 'folder', icon: 'folder', label: 'Group by folder' },
+    { id: 'env', icon: 'layers', label: 'Group by environment' },
+    { id: 'flat', icon: 'logs', label: 'Flat list' },
+  ];
+
   let connFilter = $state('');
+  let localGroupMode = $state<ConnGroupMode>('folder');
+  let localCollapsedGroups = $state.raw<Record<string, boolean>>({});
+  const effectiveGroupMode = $derived(connGroupMode ?? localGroupMode);
+  const effectiveCollapsedGroups = $derived(collapsedGroups ?? localCollapsedGroups);
   const q = $derived(connFilter.trim().toLowerCase());
-  const filteredConns = $derived(
-    q
-      ? sqlConns.filter((c) => `${c.label} ${c.engine} ${c.host} ${c.databaseName}`.toLowerCase().includes(q))
-      : sqlConns,
-  );
+  const sshLabelById = $derived(new Map(sshHosts.map((h) => [h.id, h.label])));
+  const filteredConns = $derived(filterConnections(sqlConns, connFilter, sshLabelById));
+  const groupTree = $derived(buildConnGroupTree(filteredConns, effectiveGroupMode));
   const totalCount = $derived(sqlConns.length + pluginDrivers.length + unifiedSources.length);
   const envTone = (e: string): 'ok' | 'warn' | 'err' => (e === 'production' ? 'err' : e === 'staging' ? 'warn' : 'ok');
+
+  function setGroupMode(mode: ConnGroupMode) {
+    if (onSetConnGroupMode) onSetConnGroupMode(mode);
+    else localGroupMode = mode;
+  }
+
+  function toggleGroupCollapse(key: string) {
+    if (onToggleGroupCollapse) {
+      onToggleGroupCollapse(key);
+      return;
+    }
+    const next = { ...localCollapsedGroups };
+    if (next[key]) delete next[key];
+    else next[key] = true;
+    localCollapsedGroups = next;
+  }
 
   const extraRows = $derived([
     ...pluginDrivers.map((pl) => ({
@@ -153,6 +192,21 @@
     <span class="sb-meta">Connections</span>
     <span class="mono sb-meta">{totalCount}</span>
     <span class="flex-1"></span>
+    <div class="grp-toggle" role="group" aria-label="Group connections by">
+      {#each GROUP_MODES as m (m.id)}
+        <UiButton
+          variant="icon"
+          size="sm"
+          icon={m.icon}
+          iconSize={12}
+          active={effectiveGroupMode === m.id}
+          ariaPressed={effectiveGroupMode === m.id}
+          title={m.label}
+          ariaLabel={m.label}
+          onclick={() => setGroupMode(m.id)}
+        />
+      {/each}
+    </div>
     {#if onToggleShowSystemDbs}
       <UiButton
         variant="icon"
@@ -206,75 +260,30 @@
         <UiButton size="sm" icon="plus" onclick={onToggleForm}>Add</UiButton>
       </div>
     {:else}
-      {#each filteredConns as c (c.id)}
-        {@const open = Boolean(expandedConns[c.id])}
-        <div role="treeitem" aria-expanded={open} aria-selected={c.id === selectedId}>
-          <div class="list-row" class:sel-row={c.id === selectedId && !activeDatabase}>
-            {#if onToggleExpandConn}
-              <button
-                class="btn-icon sm chev"
-                type="button"
-                aria-label={`${open ? 'Collapse' : 'Expand'} ${c.label}`}
-                aria-expanded={open}
-                onclick={() => onToggleExpandConn(c.id)}
-              >
-                <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} />
-              </button>
-            {/if}
-            <button
-              class="list-row-main"
-              type="button"
-              aria-pressed={c.id === selectedId}
-              onclick={() => onPickConn(c.id)}
-            >
-              <span class="row-gap-sm min-w-0">
-                <UiStatusDot tone={envTone(c.env)} title={`${c.env || 'local'}${c.readOnly ? ' · read-only' : ''}`} />
-                <span class="list-row-title">{c.label}</span>
-                {#if c.readOnly}<span class="tag mono muted">RO</span>{/if}
-              </span>
-              <span class="list-row-sub mono">
-                {c.engine}{c.engine === 'sqlite' ? '' : ` · ${c.host}:${c.port}`}{c.sshHostId ? ' · SSH' : ''}
-              </span>
-            </button>
-            <div class="row-hover-actions">
-              <UiButton
-                variant="icon"
-                size="sm"
-                icon="plug"
-                disabled={testingId === c.id}
-                loading={testingId === c.id}
-                title={`Test ${c.label}`}
-                ariaLabel={`Test connection ${c.label}`}
-                onclick={() => onTestConn(c)}
-              />
-              <UiDropdownMenu
-                triggerClass="btn-icon sm"
-                triggerIcon="more-horizontal"
-                triggerIconSize={14}
-                align="end"
-                ariaLabel={`Actions for ${c.label}`}
-                items={connMenu(c)}
-              />
-            </div>
-          </div>
-          {#if open}
-            <DbConnectionDbTree
-              conn={c}
-              {selectedId}
-              {activeDatabase}
-              databases={serverDatabasesByConn[c.id] ?? []}
-              loading={Boolean(loadingDbsByConn[c.id])}
-              {pinnedDatabases}
-              {showSystemDbs}
-              {onPickConn}
-              {onSelectDatabase}
-              {onTogglePinDatabase}
-              {onNewDatabase}
-              {onDropDatabase}
-            />
-          {/if}
-        </div>
-      {/each}
+      <DbConnectionGroupTree
+        nodes={groupTree}
+        mode={effectiveGroupMode}
+        {sshLabelById}
+        {selectedId}
+        {activeDatabase}
+        {serverDatabasesByConn}
+        {expandedConns}
+        {loadingDbsByConn}
+        {pinnedDatabases}
+        {showSystemDbs}
+        {testingId}
+        collapsedGroups={effectiveCollapsedGroups}
+        searchActive={Boolean(q)}
+        onToggleGroupCollapse={toggleGroupCollapse}
+        {onPickConn}
+        {onTestConn}
+        onConnMenu={connMenu}
+        {onToggleExpandConn}
+        {onSelectDatabase}
+        {onTogglePinDatabase}
+        {onNewDatabase}
+        {onDropDatabase}
+      />
 
       {#if q && filteredConns.length === 0}
         <div class="sb-empty-match muted">No match for "{connFilter}".</div>
@@ -348,9 +357,14 @@
     outline: 2px solid transparent;
     outline-offset: -2px;
   }
-  .chev {
-    color: var(--muted);
-    margin-left: -4px;
+  .grp-toggle {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding: 1px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-deep);
   }
   .tag {
     font-size: 0.7143rem;
