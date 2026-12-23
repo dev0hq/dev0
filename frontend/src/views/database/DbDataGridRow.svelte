@@ -1,21 +1,19 @@
-<script lang="ts">
-  import Icon from '../../components/Icon.svelte';
-  import { UiButton } from '../../components/ui';
+<script lang="ts" module>
   import type { ForeignKeyEdge } from '../../lib/types';
-  import { buildRowPKValues, serializeRowPK, type CellPreview } from './dbHelpers';
 
-  interface Props {
-    rIdx: number;
-    row: unknown[];
+  export interface RowSharedContext {
     columns: string[];
-    previewRow: CellPreview[] | undefined;
+    visibleColIndices: number[];
+    colWidths: Record<string, number>;
     activeTable: string;
     pkCols: string[];
     pkColSet: Set<string>;
     canEditRows: boolean;
+    selectable: boolean;
     stagedUpdateMap: Map<string, unknown>;
     stagedDeleteSet: Set<string>;
     fkByColumn: Map<string, ForeignKeyEdge>;
+    onToggleSelect?: (rIdx: number) => void;
     onInspectCell: (col: string, cell: unknown) => void;
     onEditCell: (pkValues: Record<string, unknown>, col: string, cell: unknown) => void;
     onJumpFK: (fk: ForeignKeyEdge, cellVal: unknown) => void;
@@ -32,43 +30,57 @@
       row: unknown[],
     ) => void;
   }
-
-  let {
-    rIdx,
-    row,
-    columns,
-    previewRow,
-    activeTable,
-    pkCols,
-    pkColSet,
-    canEditRows,
-    stagedUpdateMap,
-    stagedDeleteSet,
-    fkByColumn,
-    onInspectCell,
-    onEditCell,
-    onJumpFK,
-    onCopyRowJSON,
-    onDeleteRow,
-    onCellKeydown,
-  }: Props = $props();
-
-  const rowPK = $derived(canEditRows ? buildRowPKValues(pkCols, columns, row) : null);
-  const rowKey = $derived(rowPK ? serializeRowPK(rowPK) : '');
-  const isRowDeleted = $derived(Boolean(rowKey && stagedDeleteSet.has(rowKey)));
 </script>
 
-<tr class="v-row" class:staged-delete={isRowDeleted}>
-  {#each row as cell, cIdx (cIdx)}
-    {@const colName = columns[cIdx]}
+<script lang="ts">
+  import Icon from '../../components/Icon.svelte';
+  import { UiButton } from '../../components/ui';
+  import { buildRowPKValues, serializeRowPK, type CellPreview } from './dbHelpers';
+
+  interface Props {
+    rIdx: number;
+    row: unknown[];
+    previewRow: CellPreview[] | undefined;
+    selected?: boolean;
+    ctx: RowSharedContext;
+  }
+
+  let { rIdx, row, previewRow, selected = false, ctx }: Props = $props();
+
+  const rowPK = $derived(ctx.canEditRows ? buildRowPKValues(ctx.pkCols, ctx.columns, row) : null);
+  const rowKey = $derived(rowPK ? serializeRowPK(rowPK) : '');
+  const isRowDeleted = $derived(Boolean(rowKey && ctx.stagedDeleteSet.has(rowKey)));
+</script>
+
+<tr class="v-row" class:staged-delete={isRowDeleted} class:selected-row={selected}>
+  {#if ctx.selectable}
+    <td class="col-sel-cell">
+      <input
+        type="checkbox"
+        class="row-chk"
+        checked={selected}
+        aria-label={`Select row ${rIdx + 1}`}
+        onchange={() => ctx.onToggleSelect?.(rIdx)}
+      />
+    </td>
+  {/if}
+  {#each ctx.visibleColIndices as cIdx (cIdx)}
+    {@const colName = ctx.columns[cIdx]}
+    {@const cell = row[cIdx]}
     {@const preview = previewRow?.[cIdx]}
-    {@const isPKCol = pkColSet.has(colName.toLowerCase())}
-    {@const cellEditable = Boolean(canEditRows && rowPK && !isPKCol && !isRowDeleted)}
+    {@const isPKCol = ctx.pkColSet.has(colName.toLowerCase())}
+    {@const cellEditable = Boolean(ctx.canEditRows && rowPK && !isPKCol && !isRowDeleted)}
     {@const stagedKey = rowKey ? `${rowKey}::${colName}` : ''}
-    {@const hasStagedVal = Boolean(stagedKey && stagedUpdateMap.has(stagedKey))}
-    {@const effectiveCell = hasStagedVal ? stagedUpdateMap.get(stagedKey) : cell}
-    {@const fk = activeTable ? fkByColumn.get(colName.toLowerCase()) : undefined}
-    <td class="mono cell-td" class:editable={cellEditable} class:staged-cell={hasStagedVal}>
+    {@const hasStagedVal = Boolean(stagedKey && ctx.stagedUpdateMap.has(stagedKey))}
+    {@const effectiveCell = hasStagedVal ? ctx.stagedUpdateMap.get(stagedKey) : cell}
+    {@const fk = ctx.activeTable ? ctx.fkByColumn.get(colName.toLowerCase()) : undefined}
+    {@const customW = ctx.colWidths[colName]}
+    <td
+      class="mono cell-td"
+      class:editable={cellEditable}
+      class:staged-cell={hasStagedVal}
+      style={customW ? `width: ${customW}px; min-width: ${customW}px; max-width: ${customW}px;` : undefined}
+    >
       <div class="cell-inner">
         <button
           type="button"
@@ -80,11 +92,11 @@
               ? 'Inspect (Enter) / Edit (Double-click or F2) / Copy (Ctrl+C)'
               : 'Inspect (Enter) / Copy (Ctrl+C)'}
           aria-label={`${colName}: ${effectiveCell === null ? 'NULL' : String(effectiveCell)}`}
-          onclick={() => onInspectCell(colName, effectiveCell)}
+          onclick={() => ctx.onInspectCell(colName, effectiveCell)}
           ondblclick={() => {
-            if (cellEditable && rowPK) onEditCell(rowPK, colName, effectiveCell);
+            if (cellEditable && rowPK) ctx.onEditCell(rowPK, colName, effectiveCell);
           }}
-          onkeydown={(e) => onCellKeydown(e, rIdx, cIdx, cellEditable, rowPK, colName, effectiveCell, row)}
+          onkeydown={(e) => ctx.onCellKeydown(e, rIdx, cIdx, cellEditable, rowPK, colName, effectiveCell, row)}
         >
           {#if effectiveCell === null}
             <span class="null-badge">NULL</span>
@@ -100,7 +112,7 @@
             type="button"
             title="Jump to {fk.toTable}.{fk.toColumn} = {preview.text}"
             aria-label="Follow foreign key to {fk.toTable}.{fk.toColumn}"
-            onclick={() => onJumpFK(fk, cell)}
+            onclick={() => ctx.onJumpFK(fk, cell)}
           >
             <Icon name="arrow-right" size={11} />
           </button>
@@ -116,9 +128,9 @@
         icon="copy"
         title="Copy row as JSON (Ctrl+Shift+C)"
         ariaLabel="Copy row as JSON"
-        onclick={() => onCopyRowJSON(row)}
+        onclick={() => ctx.onCopyRowJSON(row)}
       />
-      {#if canEditRows && rowPK}
+      {#if ctx.canEditRows && rowPK}
         <UiButton
           variant="icon"
           size="sm"
@@ -126,7 +138,7 @@
           className="danger"
           title="Delete row"
           ariaLabel="Delete row"
-          onclick={() => onDeleteRow(rowPK)}
+          onclick={() => ctx.onDeleteRow(rowPK)}
         />
       {/if}
     </div>
@@ -140,12 +152,26 @@
   .v-row:hover {
     background: var(--row-hover);
   }
+  .v-row.selected-row {
+    background: var(--accent-bg);
+  }
   .v-row.staged-delete {
     opacity: 0.55;
     text-decoration: line-through;
   }
   td {
     padding: 0;
+  }
+  .col-sel-cell {
+    width: 32px;
+    min-width: 32px;
+    text-align: center;
+    padding: 0 4px;
+  }
+  .row-chk {
+    margin: 0;
+    cursor: pointer;
+    vertical-align: middle;
   }
   .cell-td {
     max-width: 320px;

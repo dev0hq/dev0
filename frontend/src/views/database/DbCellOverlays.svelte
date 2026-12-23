@@ -1,7 +1,7 @@
 <script lang="ts">
   import { coreApi } from '../../lib/coreApi';
-  import { UiButton, UiCodeEditor } from '../../components/ui';
-  import type { EditCellState, InspectCellState } from './dbHelpers';
+  import { UiButton, UiCodeEditor, UiTabs, type UiTabItem } from '../../components/ui';
+  import { formatBytes, formatBytesHexPreview, type EditCellState, type InspectCellState } from './dbHelpers';
 
   interface Props {
     activeTable: string;
@@ -51,6 +51,41 @@
 
   const editIsMultiline = $derived(Boolean(editCell && (editCell.val.includes('\n') || editCell.val.length > 80)));
 
+  let inspectMode = $state<'text' | 'json' | 'hex'>('text');
+
+  $effect(() => {
+    const ic = inspectCell;
+    if (!ic) {
+      inspectMode = 'text';
+      return;
+    }
+    inspectMode = ic.isJSON ? 'json' : 'text';
+  });
+
+  const inspectTabs = $derived<UiTabItem[]>([
+    { id: 'text', label: 'Text' },
+    { id: 'json', label: 'JSON', disabled: !inspectCell?.isJSON },
+    { id: 'hex', label: 'Hex', disabled: Boolean(inspectCell?.isNull) },
+  ]);
+
+  const inspectCharLen = $derived(
+    inspectCell ? (inspectCell.charLength ?? (inspectCell.isNull ? 0 : inspectCell.raw.length)) : 0,
+  );
+  const inspectByteLen = $derived(
+    inspectCell
+      ? (inspectCell.byteLength ?? (inspectCell.isNull ? 0 : new TextEncoder().encode(inspectCell.raw).length))
+      : 0,
+  );
+  const inspectHex = $derived(
+    inspectCell && inspectMode === 'hex' && !inspectCell.isNull ? formatBytesHexPreview(inspectCell.raw) : '',
+  );
+  const inspectCopyText = $derived.by(() => {
+    if (!inspectCell) return '';
+    if (inspectMode === 'hex' && inspectHex) return inspectHex;
+    if (inspectMode === 'json' && inspectCell.isJSON) return inspectCell.formatted;
+    return inspectCell.raw;
+  });
+
   function autofocusNode(node: HTMLElement) {
     queueMicrotask(() => {
       if (node.isConnected) node.focus();
@@ -61,22 +96,31 @@
 {#if inspectCell}
   <div class="inspector-bar" role="group" aria-label={`Inspect column ${inspectCell.col}`}>
     <div class="inspector-head">
-      <span class="mono row-gap-sm">
-        <strong>{inspectCell.col}</strong>
+      <div class="inspector-title row-gap-sm">
+        <strong class="mono">{inspectCell.col}</strong>
         {#if inspectCell.isNull}
           <span class="null-badge">NULL</span>
         {:else if inspectCell.isJSON}
           <span class="badge off">JSON</span>
         {/if}
-      </span>
+        <span class="mono muted inspector-meta">
+          {inspectCharLen} ch · {formatBytes(inspectByteLen)}
+        </span>
+      </div>
       <div class="row-gap-sm">
-        <UiButton size="sm" icon="copy" onclick={() => inspectCell && onCopyText(inspectCell.raw, 'Cell value copied')}>
-          Copy
-        </UiButton>
+        <UiTabs
+          variant="segmented"
+          size="sm"
+          ariaLabel="Cell inspector format"
+          items={inspectTabs}
+          value={inspectMode}
+          onValueChange={(v) => (inspectMode = v === 'json' || v === 'hex' ? v : 'text')}
+        />
+        <UiButton size="sm" icon="copy" onclick={() => onCopyText(inspectCopyText, 'Cell value copied')}>Copy</UiButton>
         <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close inspector" onclick={onCloseInspector} />
       </div>
     </div>
-    {#if inspectCell.isJSON}
+    {#if inspectMode === 'json' && inspectCell.isJSON}
       <div class="inspector-json">
         <UiCodeEditor
           ariaLabel="JSON cell inspector"
@@ -86,8 +130,10 @@
           value={inspectCell.formatted}
         />
       </div>
+    {:else if inspectMode === 'hex'}
+      <pre class="inspector-body">{inspectHex}</pre>
     {:else}
-      <pre class="inspector-body">{inspectCell.formatted}</pre>
+      <pre class="inspector-body">{inspectCell.isNull ? inspectCell.formatted : inspectCell.raw}</pre>
     {/if}
   </div>
 {/if}
@@ -216,7 +262,15 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
+  }
+  .inspector-title {
+    min-width: 0;
+  }
+  .inspector-meta {
+    font-size: 0.7857rem;
+    white-space: nowrap;
   }
   .inspector-body {
     margin: 0;

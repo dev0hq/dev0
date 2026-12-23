@@ -1,8 +1,12 @@
-import type { DBConnection, ForeignKeyEdge } from '../../lib/types';
+import type { DBConnection, ForeignKeyEdge, TableSortSpec } from '../../lib/types';
 import type { QueryResultSet } from '../../modules/database/api';
+
+export type { TableSortSpec };
 
 export const MAX_SQL_DROP_BYTES = 16 * 1024 * 1024;
 export const MAX_CELL_PREVIEW = 512;
+export const MAX_WHERE_HISTORY = 15;
+export const DATA_PAGE_SIZES = [50, 100, 500, 1000] as const;
 export const TABLE_PAGE_SIZE = 50;
 export const QUERY_PAGE_SIZE = 200;
 
@@ -44,11 +48,14 @@ export interface InspectCellState {
   formatted: string;
   isJSON: boolean;
   isNull: boolean;
+  charLength?: number;
+  byteLength?: number;
 }
 
 export interface DeleteRowTarget {
   connId: string;
   connLabel: string;
+  database?: string;
   table: string;
   pkValues: Record<string, unknown>;
   pkSummary: string;
@@ -188,9 +195,18 @@ export function buildCellPreviews(resultSet: QueryResultSet | null): CellPreview
 
 export function inspectCellValue(col: string, cell: unknown): InspectCellState {
   if (cell === null) {
-    return { col, raw: 'NULL', formatted: 'SQL NULL (no value)', isJSON: false, isNull: true };
+    return {
+      col,
+      raw: 'NULL',
+      formatted: 'SQL NULL (no value)',
+      isJSON: false,
+      isNull: true,
+      charLength: 0,
+      byteLength: 0,
+    };
   }
   const raw = String(cell);
+  const byteLength = new TextEncoder().encode(raw).length;
   let formatted = raw;
   let isJSON = false;
   const trimmed = raw.trim();
@@ -202,5 +218,115 @@ export function inspectCellValue(col: string, cell: unknown): InspectCellState {
       // Keep raw string.
     }
   }
-  return { col, raw, formatted, isJSON, isNull: false };
+  return { col, raw, formatted, isJSON, isNull: false, charLength: raw.length, byteLength };
+}
+
+/** Formats UTF-8 bytes of a cell string into a bounded hex + ASCII preview dump. */
+export function formatBytesHexPreview(text: string, maxBytes = 256): string {
+  if (!text) return '(empty)';
+  const allBytes = new TextEncoder().encode(text);
+  const slice = allBytes.slice(0, Math.max(16, maxBytes));
+  const lines: string[] = [];
+  for (let i = 0; i < slice.length; i += 16) {
+    const chunk = slice.slice(i, i + 16);
+    const offset = i.toString(16).padStart(4, '0');
+    const hexParts: string[] = [];
+    let ascii = '';
+    for (let j = 0; j < 16; j++) {
+      if (j < chunk.length) {
+        const b = chunk[j];
+        hexParts.push(b.toString(16).padStart(2, '0'));
+        ascii += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        hexParts.push('  ');
+      }
+    }
+    lines.push(`${offset}: ${hexParts.slice(0, 8).join(' ')}  ${hexParts.slice(8).join(' ')}  |${ascii}|`);
+  }
+  if (allBytes.length > slice.length) {
+    lines.push(`… (${allBytes.length} bytes total, showing first ${slice.length})`);
+  }
+  return lines.join('\n');
+}
+
+/** Prepends a trimmed WHERE clause into history, deduplicating and bounding length. */
+export function pushWhereHistory(existing: string[], clause: string, max = MAX_WHERE_HISTORY): string[] {
+  const trimmed = clause.trim();
+  if (!trimmed) return existing.slice(0, max);
+  return [trimmed, ...existing.filter((item) => item !== trimmed)].slice(0, max);
+}
+
+/** Estimates an auto-fit column width (px) from header and up to 100 sample rows. */
+export function computeAutoFitColWidth(col: string, colIdx: number, rows: unknown[][]): number {
+  let maxLen = col.length + 4;
+  const sample = Math.min(rows.length, 100);
+  for (let i = 0; i < sample; i++) {
+    const cell = rows[i]?.[colIdx];
+    const len = cell === null || cell === undefined ? 4 : String(cell).length;
+    if (len > maxLen) maxLen = len;
+  }
+  return Math.round(Math.min(480, Math.max(80, maxLen * 7.8 + 32)));
+}
+
+/** Computes virtualized row window and top/bottom spacer heights. */
+export function computeVirtualRange(
+  totalRows: number,
+  viewportHeight: number,
+  scrollTop: number,
+  rowHeight = 30,
+  overscan = 6,
+  maxMounted = 76,
+): { start: number; end: number; topPad: number; bottomPad: number } {
+  if (totalRows === 0) return { start: 0, end: 0, topPad: 0, bottomPad: 0 };
+  const count = Math.min(maxMounted, Math.max(20, Math.ceil(viewportHeight / rowHeight) + overscan * 2));
+  const start = Math.max(0, Math.min(totalRows - 1, Math.floor(scrollTop / rowHeight) - overscan));
+  const end = Math.min(totalRows, start + count);
+  return { start, end, topPad: start * rowHeight, bottomPad: Math.max(0, (totalRows - end) * rowHeight) };
+}
+
+/** Splits staged row edits into quick lookup maps for cell updates and deleted row keys. */
+export function buildStagedEditMaps(edits: StagedRowEdit[]): {
+  updates: Map<string, unknown>;
+  deletes: Set<string>;
+} {
+  const updates = new Map<string, unknown>();
+  const deletes = new Set<string>();
+  for (const ed of edits) {
+    if (ed.op === 'update' && ed.targetCol) updates.set(`${ed.rowKey}::${ed.targetCol}`, ed.newVal);
+    else if (ed.op === 'delete') deletes.add(ed.rowKey);
+  }
+  return { updates, deletes };
+}
+
+/** Resolves the next grid cell coordinates for arrow-key navigation across visible columns. */
+export function resolveGridArrowTarget(
+  key: string,
+  rIdx: number,
+  cIdx: number,
+  totalRows: number,
+  visibleCols: number[],
+): { r: number; c: number } | null {
+  const pos = visibleCols.indexOf(cIdx);
+  if (key === 'ArrowDown') return { r: Math.min(totalRows - 1, rIdx + 1), c: cIdx };
+  if (key === 'ArrowUp') return { r: Math.max(0, rIdx - 1), c: cIdx };
+  if (key === 'ArrowRight' && pos >= 0 && pos < visibleCols.length - 1) return { r: rIdx, c: visibleCols[pos + 1] };
+  if (key === 'ArrowLeft' && pos > 0) return { r: rIdx, c: visibleCols[pos - 1] };
+  return null;
+}
+
+/** Resolves sort direction and 1-based rank for a column header. */
+export function getColumnSortMeta(
+  col: string,
+  sorts: TableSortSpec[],
+  sortCol: string,
+  sortDir: 'ASC' | 'DESC' | '',
+): { dir: 'ASC' | 'DESC' | ''; rank: number } {
+  if (sorts.length > 0) {
+    const idx = sorts.findIndex((s) => s.column === col);
+    if (idx < 0) return { dir: '', rank: 0 };
+    const rawDir = (sorts[idx].dir ?? '').toUpperCase();
+    const dir = rawDir === 'DESC' ? 'DESC' : rawDir === 'ASC' ? 'ASC' : '';
+    return { dir, rank: sorts.length > 1 ? idx + 1 : 0 };
+  }
+  return sortCol === col && sortDir ? { dir: sortDir, rank: 0 } : { dir: '', rank: 0 };
 }

@@ -1,11 +1,19 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { UiButton, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
-  import type { ForeignKeyEdge, QueryResult } from '../../lib/types';
+  import type { ForeignKeyEdge, QueryResult, TableSortSpec } from '../../lib/types';
   import type { QueryResultSet, TableFilterInput } from '../../modules/database/api';
-  import DbDataGridRow from './DbDataGridRow.svelte';
+  import DbDataGridRow, { type RowSharedContext } from './DbDataGridRow.svelte';
   import DbFilterBar from './DbFilterBar.svelte';
-  import type { CellPreview, StagedRowEdit } from './dbHelpers';
+  import {
+    buildStagedEditMaps,
+    computeAutoFitColWidth,
+    computeVirtualRange,
+    getColumnSortMeta,
+    resolveGridArrowTarget,
+    type CellPreview,
+    type StagedRowEdit,
+  } from './dbHelpers';
 
   const ROW_HEIGHT = 30;
   const OVERSCAN = 6;
@@ -23,15 +31,23 @@
     isTableMode?: boolean;
     sortCol?: string;
     sortDir?: 'ASC' | 'DESC' | '';
+    sorts?: TableSortSpec[];
     filters?: TableFilterInput[];
+    rawWhere?: string;
     filterBarOpen?: boolean;
+    hiddenColumns?: string[];
     pkCols: string[];
     canEditRows: boolean;
+    selectable?: boolean;
+    selectedRowIndices?: number[];
     stagedEdits?: StagedRowEdit[];
     fkByColumn: Map<string, ForeignKeyEdge>;
     onResultSetChange: (idx: number) => void;
-    onToggleSort?: (col: string) => void;
+    onToggleSort?: (col: string, additive?: boolean) => void;
     onApplyFilters?: (next: TableFilterInput[]) => void;
+    onApplyRawWhere?: (clause: string) => void;
+    onToggleRowSelect?: (rIdx: number) => void;
+    onSelectAllVisible?: (indices: number[], select: boolean) => void;
     onNewConnection: () => void;
     onInspectCell: (col: string, cell: unknown) => void;
     onEditCell: (pkValues: Record<string, unknown>, col: string, cell: unknown) => void;
@@ -41,40 +57,14 @@
     onDeleteRow: (pkValues: Record<string, unknown>) => void;
   }
 
-  let {
-    hasActive,
-    running,
-    result,
-    resultSets,
-    activeResultSet,
-    activeResultSetIdx,
-    previewRows,
-    activeTable,
-    isTableMode = false,
-    sortCol = '',
-    sortDir = '',
-    filters = [],
-    filterBarOpen = false,
-    pkCols,
-    canEditRows,
-    stagedEdits = [],
-    fkByColumn,
-    onResultSetChange,
-    onToggleSort,
-    onApplyFilters,
-    onNewConnection,
-    onInspectCell,
-    onEditCell,
-    onJumpFK,
-    onCopyCell,
-    onCopyRowJSON,
-    onDeleteRow,
-  }: Props = $props();
+  let props: Props = $props();
 
   let scrollEl: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
   let viewportHeight = $state(420);
+  let colWidths = $state<Record<string, number>>({});
   let resizeObs: ResizeObserver | null = null;
+  let stopDrag: (() => void) | null = null;
 
   $effect(() => {
     const el = scrollEl;
@@ -83,81 +73,82 @@
     if (!el) return;
     viewportHeight = el.clientHeight || 420;
     if (typeof ResizeObserver !== 'undefined') {
-      resizeObs = new ResizeObserver((entries) => {
-        const h = entries[0]?.contentRect.height;
-        if (h && h > 0) viewportHeight = h;
+      resizeObs = new ResizeObserver((es) => {
+        if (es[0]?.contentRect.height) viewportHeight = es[0].contentRect.height;
       });
       resizeObs.observe(el);
     }
   });
-
   onDestroy(() => {
     resizeObs?.disconnect();
-    resizeObs = null;
+    stopDrag?.();
   });
-
   $effect(() => {
-    void activeResultSet;
+    void props.activeResultSet;
     scrollTop = 0;
     if (scrollEl) scrollEl.scrollTop = 0;
   });
 
-  const totalRows = $derived(activeResultSet?.rows.length ?? 0);
-  const visibleRange = $derived.by(() => {
-    if (totalRows === 0) return { start: 0, end: 0, topPad: 0, bottomPad: 0 };
-    const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
-    const count = Math.min(MAX_MOUNTED_ROWS, Math.max(20, visibleCount));
-    const start = Math.max(0, Math.min(totalRows - 1, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN));
-    const end = Math.min(totalRows, start + count);
-    return {
-      start,
-      end,
-      topPad: start * ROW_HEIGHT,
-      bottomPad: Math.max(0, (totalRows - end) * ROW_HEIGHT),
-    };
-  });
-
-  const visibleSlice = $derived.by(() => {
-    if (!activeResultSet) return [];
-    const { start, end } = visibleRange;
-    const out: { rIdx: number; row: unknown[] }[] = [];
-    for (let i = start; i < end; i++) out.push({ rIdx: i, row: activeResultSet.rows[i] });
-    return out;
-  });
-
-  const pkColSet = $derived(new Set(pkCols.map((c) => c.toLowerCase())));
-  const stagedUpdateMap = $derived.by(() => {
-    const map = new Map<string, unknown>();
-    for (const ed of stagedEdits) {
-      if (ed.op === 'update' && ed.targetCol) map.set(`${ed.rowKey}::${ed.targetCol}`, ed.newVal);
-    }
-    return map;
-  });
-  const stagedDeleteSet = $derived.by(() => {
-    const set = new Set<string>();
-    for (const ed of stagedEdits) {
-      if (ed.op === 'delete') set.add(ed.rowKey);
-    }
-    return set;
-  });
-  const resultSetTabs = $derived<UiTabItem[]>(
-    resultSets.map((set, idx) => ({ id: String(idx), label: `Result ${idx + 1}`, count: set.rowCount })),
+  const totalRows = $derived(props.activeResultSet?.rows.length ?? 0);
+  const visibleRange = $derived(
+    computeVirtualRange(totalRows, viewportHeight, scrollTop, ROW_HEIGHT, OVERSCAN, MAX_MOUNTED_ROWS),
   );
+  const visibleSlice = $derived(
+    props.activeResultSet?.rows.slice(visibleRange.start, visibleRange.end).map((row, i) => ({
+      rIdx: visibleRange.start + i,
+      row,
+    })) ?? [],
+  );
+  const hiddenSet = $derived(new Set(props.hiddenColumns ?? []));
+  const visibleColIndices = $derived(
+    props.activeResultSet?.columns.map((_, i) => i).filter((i) => !hiddenSet.has(props.activeResultSet!.columns[i])) ??
+      [],
+  );
+  const pkColSet = $derived(new Set(props.pkCols.map((c) => c.toLowerCase())));
+  const selectedSet = $derived(new Set(props.selectedRowIndices ?? []));
+  const allVisibleSelected = $derived(visibleSlice.length > 0 && visibleSlice.every((it) => selectedSet.has(it.rIdx)));
+  const stagedMaps = $derived(buildStagedEditMaps(props.stagedEdits ?? []));
+  const resultSetTabs = $derived<UiTabItem[]>(
+    props.resultSets.map((s, idx) => ({ id: String(idx), label: `Result ${idx + 1}`, count: s.rowCount })),
+  );
+  const rowCtx = $derived<RowSharedContext>({
+    columns: props.activeResultSet?.columns ?? [],
+    visibleColIndices,
+    colWidths,
+    activeTable: props.activeTable,
+    pkCols: props.pkCols,
+    pkColSet,
+    canEditRows: props.canEditRows,
+    selectable: Boolean(props.selectable),
+    stagedUpdateMap: stagedMaps.updates,
+    stagedDeleteSet: stagedMaps.deletes,
+    fkByColumn: props.fkByColumn,
+    onToggleSelect: props.onToggleRowSelect,
+    onInspectCell: props.onInspectCell,
+    onEditCell: props.onEditCell,
+    onJumpFK: props.onJumpFK,
+    onCopyRowJSON: props.onCopyRowJSON,
+    onDeleteRow: props.onDeleteRow,
+    onCellKeydown: handleCellKeydown,
+  });
 
-  function focusGridCell(rowIdx: number, colIdx: number) {
-    if (!scrollEl || !activeResultSet) return;
-    const maxR = activeResultSet.rows.length - 1;
-    const maxC = activeResultSet.columns.length - 1;
-    if (maxR < 0 || maxC < 0) return;
-    const nextR = Math.max(0, Math.min(maxR, rowIdx));
-    const nextC = Math.max(0, Math.min(maxC, colIdx));
-    if (nextR < visibleRange.start || nextR >= visibleRange.end) {
-      scrollEl.scrollTop = Math.max(0, nextR * ROW_HEIGHT - viewportHeight / 2);
-      scrollTop = scrollEl.scrollTop;
-    }
-    queueMicrotask(() => {
-      scrollEl?.querySelector<HTMLButtonElement>(`button[data-rc="${nextR}:${nextC}"]`)?.focus();
-    });
+  function startColResize(e: PointerEvent, col: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    stopDrag?.();
+    const startX = e.clientX;
+    const startW =
+      colWidths[col] ?? (e.currentTarget as HTMLElement).closest('th')?.getBoundingClientRect().width ?? 140;
+    const onMove = (ev: PointerEvent) =>
+      (colWidths = { ...colWidths, [col]: Math.round(Math.min(800, Math.max(64, startW + ev.clientX - startX))) });
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      stopDrag = null;
+    };
+    stopDrag = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
   }
 
   function handleCellKeydown(
@@ -172,103 +163,136 @@
   ) {
     if (e.key === 'F2' && cellEditable && rowPK) {
       e.preventDefault();
-      onEditCell(rowPK, colName, effectiveCell);
-    } else if (e.key === 'ArrowDown') {
+      return props.onEditCell(rowPK, colName, effectiveCell);
+    }
+    const nav = resolveGridArrowTarget(e.key, rIdx, cIdx, totalRows, visibleColIndices);
+    if (nav) {
       e.preventDefault();
-      focusGridCell(rIdx + 1, cIdx);
-    } else if (e.key === 'ArrowUp') {
+      if (scrollEl && (nav.r < visibleRange.start || nav.r >= visibleRange.end)) {
+        scrollTop = scrollEl.scrollTop = Math.max(0, nav.r * ROW_HEIGHT - viewportHeight / 2);
+      }
+      queueMicrotask(() => scrollEl?.querySelector<HTMLButtonElement>(`button[data-rc="${nav.r}:${nav.c}"]`)?.focus());
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
       e.preventDefault();
-      focusGridCell(rIdx - 1, cIdx);
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      focusGridCell(rIdx, cIdx + 1);
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      focusGridCell(rIdx, cIdx - 1);
-    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
-      e.preventDefault();
-      onCopyRowJSON(row);
-    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
-      e.preventDefault();
-      onCopyCell?.(effectiveCell);
+      if (e.shiftKey) props.onCopyRowJSON(row);
+      else props.onCopyCell?.(effectiveCell);
     }
   }
 </script>
 
-{#if running}
+{#if props.running}
   <div class="grid-skel-wrap">
-    <div class="skel row-skel"></div>
-    <div class="skel row-skel"></div>
-    <div class="skel row-skel"></div>
+    {#each [0, 1, 2] as n (n)}<div class="skel row-skel"></div>{/each}
   </div>
-{:else if !result}
+{:else if !props.result}
   <UiEmptyState
     centered
     icon="table"
-    title={hasActive ? 'No query result' : 'No connection selected'}
-    description={hasActive
-      ? 'Select a table from the sidebar or run a query above.'
+    title={props.hasActive ? 'No query result' : 'No connection selected'}
+    description={props.hasActive
+      ? 'Select a table or run a query above.'
       : 'Add a connection to browse tables and run SQL.'}
   >
     {#snippet action()}
-      {#if !hasActive}
-        <UiButton variant="primary" size="sm" icon="plus" onclick={onNewConnection}>New connection</UiButton>
+      {#if !props.hasActive}
+        <UiButton variant="primary" size="sm" icon="plus" onclick={props.onNewConnection}>New connection</UiButton>
       {/if}
     {/snippet}
   </UiEmptyState>
 {:else}
-  {#if isTableMode && (filterBarOpen || filters.length > 0) && activeResultSet && onApplyFilters}
-    <DbFilterBar columns={activeResultSet.columns} {filters} onApply={onApplyFilters} />
+  {#if props.isTableMode && (props.filterBarOpen || (props.filters?.length ?? 0) > 0 || (props.rawWhere?.trim().length ?? 0) > 0) && props.activeResultSet && (props.onApplyFilters || props.onApplyRawWhere)}
+    <DbFilterBar
+      columns={props.activeResultSet.columns}
+      filters={props.filters ?? []}
+      rawWhere={props.rawWhere ?? ''}
+      onApply={props.onApplyFilters ?? (() => undefined)}
+      onApplyRawWhere={props.onApplyRawWhere}
+    />
   {/if}
-  {#if resultSets.length > 1}
+  {#if props.resultSets.length > 1}
     <div class="result-sets-bar">
       <UiTabs
         variant="segmented"
         size="sm"
         ariaLabel="Query result sets"
         items={resultSetTabs}
-        value={String(activeResultSetIdx)}
-        onValueChange={(v) => onResultSetChange(Number(v) || 0)}
+        value={String(props.activeResultSetIdx)}
+        onValueChange={(v) => props.onResultSetChange(Number(v) || 0)}
       />
-      <span class="mono muted pane-metrics">{resultSets.length} result sets</span>
+      <span class="mono muted pane-metrics">{props.resultSets.length} result sets</span>
     </div>
   {/if}
-  {#if activeResultSet?.warning || (resultSets.length === 1 && result.warning)}
-    <div class="inline-banner warn">
-      <span>{activeResultSet?.warning || result.warning}</span>
-    </div>
+  {#if props.activeResultSet?.warning || (props.resultSets.length === 1 && props.result.warning)}
+    <div class="inline-banner warn"><span>{props.activeResultSet?.warning || props.result.warning}</span></div>
   {/if}
-  {#if activeResultSet}
-    {@const colSpanAll = activeResultSet.columns.length + 1}
+  {#if props.activeResultSet}
+    {@const activeSet = props.activeResultSet}
+    {@const colSpanAll = visibleColIndices.length + 1 + (props.selectable ? 1 : 0)}
     <div
       class="grid-scroll"
       bind:this={scrollEl}
-      onscroll={(e) => {
-        scrollTop = (e.currentTarget as HTMLDivElement).scrollTop;
-      }}
+      onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
     >
       <table class="data-grid">
         <thead>
           <tr>
-            {#each activeResultSet.columns as col, cIdx (cIdx)}
-              {@const isSorted = isTableMode && sortCol === col && Boolean(sortDir)}
-              <th class="mono" aria-sort={isSorted ? (sortDir === 'ASC' ? 'ascending' : 'descending') : 'none'}>
-                {#if isTableMode && onToggleSort}
-                  <button type="button" class="sort-head-btn mono" onclick={() => onToggleSort(col)}>
+            {#if props.selectable}
+              <th class="col-sel-head">
+                <input
+                  type="checkbox"
+                  class="row-chk"
+                  checked={allVisibleSelected}
+                  aria-label="Select all visible rows"
+                  onchange={(e) =>
+                    props.onSelectAllVisible?.(
+                      visibleSlice.map((it) => it.rIdx),
+                      (e.currentTarget as HTMLInputElement).checked,
+                    )}
+                />
+              </th>
+            {/if}
+            {#each visibleColIndices as cIdx (cIdx)}
+              {@const col = activeSet.columns[cIdx]}
+              {@const sortMeta = props.isTableMode
+                ? getColumnSortMeta(col, props.sorts ?? [], props.sortCol ?? '', props.sortDir ?? '')
+                : { dir: '', rank: 0 }}
+              {@const customW = colWidths[col]}
+              <th
+                class="mono"
+                style={customW ? `width:${customW}px;min-width:${customW}px;max-width:${customW}px` : undefined}
+                aria-sort={sortMeta.dir === 'ASC' ? 'ascending' : sortMeta.dir === 'DESC' ? 'descending' : 'none'}
+              >
+                {#if props.isTableMode && props.onToggleSort}
+                  <button
+                    type="button"
+                    class="sort-head-btn mono"
+                    title="Click to sort, Shift+Click to add secondary sort"
+                    onclick={(e) => props.onToggleSort?.(col, e.shiftKey)}
+                  >
                     <span>{col}</span>
-                    {#if pkColSet.has(col.toLowerCase())}
-                      <span class="pk-tag">PK</span>
-                    {/if}
-                    {#if isSorted}
-                      <span class="sort-ind">{sortDir === 'ASC' ? '▲' : '▼'}</span>
+                    {#if pkColSet.has(col.toLowerCase())}<span class="pk-tag">PK</span>{/if}
+                    {#if sortMeta.dir}
+                      <span class="sort-ind">
+                        {sortMeta.rank > 0 ? `${sortMeta.rank} ` : ''}{sortMeta.dir === 'ASC' ? '▲' : '▼'}
+                      </span>
                     {/if}
                   </button>
                 {:else}
-                  {col}
-                  {#if pkColSet.has(col.toLowerCase())}
-                    <span class="pk-tag">PK</span>
-                  {/if}
+                  {col}{#if pkColSet.has(col.toLowerCase())}<span class="pk-tag">PK</span>{/if}
                 {/if}
+                <span
+                  class="col-resize"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={`Resize ${col} column`}
+                  title="Drag to resize, double-click to auto-fit"
+                  onpointerdown={(e) => startColResize(e, col)}
+                  ondblclick={() =>
+                    (colWidths = {
+                      ...colWidths,
+                      [col]: computeAutoFitColWidth(col, cIdx, activeSet.rows),
+                    })}
+                ></span>
               </th>
             {/each}
             <th class="col-actions-head" aria-label="Row actions"></th>
@@ -277,33 +301,21 @@
         <tbody>
           {#if visibleRange.topPad > 0}
             <tr class="v-spacer" aria-hidden="true">
-              <td colspan={colSpanAll} style={`height: ${visibleRange.topPad}px`}></td>
+              <td colspan={colSpanAll} style={`height:${visibleRange.topPad}px`}></td>
             </tr>
           {/if}
           {#each visibleSlice as item (item.rIdx)}
             <DbDataGridRow
               rIdx={item.rIdx}
               row={item.row}
-              columns={activeResultSet.columns}
-              previewRow={previewRows[item.rIdx]}
-              {activeTable}
-              {pkCols}
-              {pkColSet}
-              {canEditRows}
-              {stagedUpdateMap}
-              {stagedDeleteSet}
-              {fkByColumn}
-              {onInspectCell}
-              {onEditCell}
-              {onJumpFK}
-              {onCopyRowJSON}
-              {onDeleteRow}
-              onCellKeydown={handleCellKeydown}
+              previewRow={props.previewRows[item.rIdx]}
+              selected={selectedSet.has(item.rIdx)}
+              ctx={rowCtx}
             />
           {/each}
           {#if visibleRange.bottomPad > 0}
             <tr class="v-spacer" aria-hidden="true">
-              <td colspan={colSpanAll} style={`height: ${visibleRange.bottomPad}px`}></td>
+              <td colspan={colSpanAll} style={`height:${visibleRange.bottomPad}px`}></td>
             </tr>
           {/if}
         </tbody>
@@ -350,6 +362,29 @@
     padding: 6px 12px;
     white-space: nowrap;
   }
+  .col-sel-head {
+    width: 32px;
+    min-width: 32px;
+    padding: 0 4px;
+    text-align: center;
+  }
+  .row-chk {
+    margin: 0;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  .col-resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .col-resize:hover {
+    background: var(--accent-border);
+  }
   .sort-head-btn {
     display: inline-flex;
     align-items: center;
@@ -371,14 +406,13 @@
     outline-offset: 1px;
     border-radius: var(--radius-xs);
   }
-  .sort-ind {
-    font-size: 0.7143rem;
+  .sort-ind,
+  .pk-tag {
     color: var(--accent);
+    font-size: 0.7143rem;
   }
   .pk-tag {
     margin-left: 4px;
-    font-size: 0.7143rem;
-    color: var(--accent);
     font-weight: 600;
   }
   .v-spacer td {
