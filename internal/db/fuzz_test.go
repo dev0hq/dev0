@@ -74,6 +74,7 @@ func FuzzValidateWhereClause(f *testing.F) {
 		"INSERT INTO t VALUES (1)",
 		"((unbalanced)",
 		"'unclosed",
+		`a = '\' OR 1=1; DROP TABLE users --'`,
 	}
 	for _, s := range seeds {
 		f.Add(s)

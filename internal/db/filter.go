@@ -110,9 +110,8 @@ func ValidateWhereClause(raw string) error {
 		}
 
 		if inSingle {
-			if ch == '\\' && next != 0 {
-				i++
-				continue
+			if ch == '\\' {
+				return fmt.Errorf("WHERE clause must not contain backslashes inside single-quoted strings")
 			}
 			if ch == '\'' {
 				if next == '\'' {
