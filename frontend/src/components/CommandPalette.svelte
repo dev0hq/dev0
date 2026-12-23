@@ -1,8 +1,23 @@
 <script lang="ts">
   import { UiDialog, UiEmptyState } from './ui';
+  import { coreApi } from '../lib/coreApi';
   import type { CommandEntry } from '../lib/moduleTypes';
-  import type { Site } from '../lib/types';
+  import type { GlobalSearchHit, Site } from '../lib/types';
   import { workspacesApi } from '../modules/workspaces/api';
+
+  const KIND_ORDER = ['site', 'service', 'db_conn', 'db_query', 'http_request', 'ssh_host', 'workspace'];
+  const KIND_META: Record<string, { badge: string; group: string }> = {
+    site: { badge: 'site', group: 'Search · Sites' },
+    service: { badge: 'service', group: 'Search · Services' },
+    db_conn: { badge: 'db', group: 'Search · Databases' },
+    db_query: { badge: 'query', group: 'Search · Queries' },
+    http_request: { badge: 'http', group: 'Search · HTTP' },
+    ssh_host: { badge: 'ssh', group: 'Search · SSH' },
+    workspace: { badge: 'workspace', group: 'Search · Workspaces' },
+  };
+  type PaletteRow =
+    | { key: string; group: string; kind: 'cmd'; cmd: CommandEntry }
+    | { key: string; group: string; kind: 'hit'; hit: GlobalSearchHit; badge: string };
 
   interface Props {
     open: boolean;
@@ -19,6 +34,10 @@
   let wsLoading = $state(false);
   let wsBusy = $state(false);
   let wsError = $state('');
+  let searchHits = $state.raw<GlobalSearchHit[]>([]);
+  let searchLoading = $state(false);
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let searchSeq = 0;
   let inputEl: HTMLInputElement | undefined = $state();
   let itemEls = $state<(HTMLButtonElement | undefined)[]>([]);
 
@@ -96,27 +115,76 @@
     }),
   );
 
+  const rows = $derived.by<PaletteRow[]>(() => {
+    const out: PaletteRow[] = filtered.map((cmd) => ({ key: `cmd:${cmd.id}`, group: cmd.group, kind: 'cmd', cmd }));
+    if (pickerMode !== 'commands' || query.trim().length < 2 || searchHits.length === 0) return out;
+    const rank = (k: string) => (KIND_ORDER.indexOf(k) === -1 ? KIND_ORDER.length : KIND_ORDER.indexOf(k));
+    const sorted = [...searchHits].sort((a, b) => rank(a.kind) - rank(b.kind) || b.score - a.score);
+    for (const hit of sorted) {
+      const meta = KIND_META[hit.kind] ?? { badge: hit.kind, group: 'Search · Results' };
+      out.push({ key: `hit:${hit.kind}:${hit.id}`, group: meta.group, kind: 'hit', hit, badge: meta.badge });
+    }
+    return out;
+  });
+
   $effect(() => {
     if (open) {
       pickerMode = 'commands';
       query = '';
       activeIdx = 0;
       wsError = '';
+      searchHits = [];
+      searchLoading = false;
     }
   });
 
   $effect(() => {
-    if (activeIdx >= filtered.length) {
-      activeIdx = Math.max(0, filtered.length - 1);
-    }
-  });
-
-  function run(cmd: CommandEntry) {
-    if (cmd.id === 'switch-workspace' || pickerMode === 'workspaces') {
-      void cmd.action();
+    const q = open && pickerMode === 'commands' ? query.trim() : '';
+    clearTimeout(searchTimer);
+    if (q.length < 2) {
+      searchSeq++;
+      searchHits = [];
+      searchLoading = false;
       return;
     }
-    cmd.action();
+    const seq = ++searchSeq;
+    searchLoading = true;
+    searchTimer = setTimeout(() => {
+      void coreApi
+        .globalSearchV2(q, 30)
+        .then((hits) => {
+          if (seq === searchSeq) searchHits = Array.isArray(hits) ? hits : [];
+        })
+        .catch(() => {
+          if (seq === searchSeq) searchHits = [];
+        })
+        .finally(() => {
+          if (seq === searchSeq) searchLoading = false;
+        });
+    }, 150);
+    return () => clearTimeout(searchTimer);
+  });
+
+  $effect(() => {
+    if (activeIdx >= rows.length) activeIdx = Math.max(0, rows.length - 1);
+  });
+
+  function runRow(row: PaletteRow) {
+    if (row.kind === 'cmd') {
+      if (row.cmd.id === 'switch-workspace' || pickerMode === 'workspaces') {
+        void row.cmd.action();
+        return;
+      }
+      row.cmd.action();
+      onClose();
+      return;
+    }
+    const nav = commands.find((c) => c.id === `nav-${row.hit.moduleId}`);
+    if (nav) void nav.action();
+    else if (row.hit.moduleId === 'sites' && row.hit.targetId) {
+      const siteCmd = commands.find((c) => c.id === `site-open-${row.hit.targetId}`);
+      if (siteCmd) void siteCmd.action();
+    }
     onClose();
   }
 
@@ -131,21 +199,17 @@
         return;
       }
       onClose();
-    } else if (e.key === 'ArrowDown') {
+    } else if (e.key === 'ArrowDown' && rows.length > 0) {
       e.preventDefault();
-      if (filtered.length > 0) {
-        activeIdx = (activeIdx + 1) % filtered.length;
-        itemEls[activeIdx]?.scrollIntoView({ block: 'nearest' });
-      }
-    } else if (e.key === 'ArrowUp') {
+      activeIdx = (activeIdx + 1) % rows.length;
+      itemEls[activeIdx]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'ArrowUp' && rows.length > 0) {
       e.preventDefault();
-      if (filtered.length > 0) {
-        activeIdx = (activeIdx - 1 + filtered.length) % filtered.length;
-        itemEls[activeIdx]?.scrollIntoView({ block: 'nearest' });
-      }
-    } else if (e.key === 'Enter' && filtered.length > 0) {
+      activeIdx = (activeIdx - 1 + rows.length) % rows.length;
+      itemEls[activeIdx]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && rows.length > 0) {
       e.preventDefault();
-      run(filtered[activeIdx] ?? filtered[0]);
+      runRow(rows[activeIdx] ?? rows[0]);
     }
   }
 </script>
@@ -167,7 +231,7 @@
     type="text"
     aria-label={pickerMode === 'workspaces' ? 'Filter workspaces' : 'Filter commands'}
     aria-controls="cmd-listbox"
-    aria-activedescendant={filtered[activeIdx] ? `cmd-opt-${activeIdx}` : undefined}
+    aria-activedescendant={rows[activeIdx] ? `cmd-opt-${activeIdx}` : undefined}
     placeholder={pickerMode === 'workspaces'
       ? 'Select a workspace to switch… (Esc to go back)'
       : 'Jump to module, site, server, service, or command'}
@@ -180,9 +244,9 @@
     <div class="ws-err" role="alert">{wsError}</div>
   {/if}
   <div class="results" id="cmd-listbox" role="listbox">
-    {#if pickerMode === 'workspaces' && wsLoading}
-      <UiEmptyState centered={false} title="Loading local workspaces…" />
-    {:else if filtered.length === 0}
+    {#if (pickerMode === 'workspaces' && wsLoading) || (pickerMode === 'commands' && rows.length === 0 && searchLoading)}
+      <UiEmptyState centered={false} title={pickerMode === 'workspaces' ? 'Loading local workspaces…' : 'Searching…'} />
+    {:else if rows.length === 0}
       <UiEmptyState
         centered={false}
         title={pickerMode === 'workspaces'
@@ -219,9 +283,9 @@
         {/snippet}
       </UiEmptyState>
     {:else}
-      {#each filtered as cmd, idx (cmd.id)}
-        {#if idx === 0 || filtered[idx - 1].group !== cmd.group}
-          <div class="group-head" class:group-sep={idx > 0}>{cmd.group}</div>
+      {#each rows as row, idx (row.key)}
+        {#if idx === 0 || rows[idx - 1].group !== row.group}
+          <div class="group-head" class:group-sep={idx > 0}>{row.group}</div>
         {/if}
         <button
           bind:this={itemEls[idx]}
@@ -233,12 +297,20 @@
           disabled={wsBusy}
           type="button"
           onmouseenter={() => (activeIdx = idx)}
-          onclick={() => run(cmd)}
+          onclick={() => runRow(row)}
         >
-          <span class="label">{cmd.label}</span>
-          <span class="meta">
-            {#if cmd.shortcut}<span class="kbd">{cmd.shortcut}</span>{/if}
-          </span>
+          {#if row.kind === 'cmd'}
+            <span class="label">{row.cmd.label}</span>
+            <span class="meta">
+              {#if row.cmd.shortcut}<span class="kbd">{row.cmd.shortcut}</span>{/if}
+            </span>
+          {:else}
+            <span class="hit-main">
+              <span class="label">{row.hit.title}</span>
+              {#if row.hit.subtitle}<span class="sub">{row.hit.subtitle}</span>{/if}
+            </span>
+            <span class="meta"><span class="kind-badge">{row.badge}</span></span>
+          {/if}
         </button>
       {/each}
     {/if}
@@ -247,7 +319,8 @@
     <span>Up/Down navigate</span>
     <span>Enter {pickerMode === 'workspaces' ? 'switch' : 'run'}</span>
     <span>Esc {pickerMode === 'workspaces' ? 'back' : 'close'}</span>
-    <span class="count">{filtered.length}</span>
+    {#if searchLoading && pickerMode === 'commands'}<span>Searching…</span>{/if}
+    <span class="count">{rows.length}</span>
   </div>
 </UiDialog>
 
@@ -303,11 +376,22 @@
     color: var(--text-2);
     text-align: left;
   }
-  .label {
+  .hit-main {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+  .label,
+  .sub {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .sub {
+    font-size: 0.7857rem;
+    color: var(--muted);
   }
   .meta {
     display: inline-flex;
@@ -315,6 +399,7 @@
     gap: 8px;
     flex: none;
   }
+  .kind-badge,
   .kbd {
     font-family: var(--font-mono);
     font-size: 0.7857rem;
@@ -323,6 +408,10 @@
     background: var(--surface-2);
     border: 1px solid var(--border-strong);
     color: var(--muted);
+  }
+  .kind-badge {
+    border-color: var(--border);
+    color: var(--text-2);
   }
   .item:hover,
   .item.sel {

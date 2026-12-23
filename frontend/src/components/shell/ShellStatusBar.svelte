@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import Icon from '../Icon.svelte';
+  import { coreApi } from '../../lib/coreApi';
   import { logStore } from '../../lib/logStore.svelte';
   import type { ShellContext, StatusItemSpec } from '../../lib/moduleTypes';
 
@@ -22,6 +25,26 @@
     showLogToggle = true,
     onToggleLogs,
   }: Props = $props();
+
+  let windowCount = $state(1);
+  onMount(() => {
+    if (!coreApi.isDesktop()) return;
+    let disposed = false;
+    const refresh = () => {
+      void coreApi
+        .listOpenWindows()
+        .then((list) => {
+          if (!disposed && Array.isArray(list)) windowCount = list.length;
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const off = Events.On('shell:window-sync', refresh);
+    return () => {
+      disposed = true;
+      off();
+    };
+  });
 
   const logs = $derived(logStore.items);
   const logCounts = $derived.by(() => {
@@ -70,6 +93,15 @@
   </div>
   <div class="status-group">
     {@render statusList(right)}
+    {#if windowCount > 1}
+      <span
+        class="status-win"
+        title={`${windowCount} synchronized windows open`}
+        aria-label={`${windowCount} synchronized windows open`}
+      >
+        {windowCount} windows
+      </span>
+    {/if}
     {#if showLogToggle && onToggleLogs}
       <button
         class="status-link status-logs"
@@ -151,6 +183,10 @@
   .status-count {
     font-family: var(--font-mono);
     font-size: 0.7857rem;
+  }
+  .status-win {
+    font-family: var(--font-mono);
+    color: var(--muted);
   }
   @media (max-width: 980px) {
     .status-group {

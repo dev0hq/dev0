@@ -4,18 +4,15 @@
   import WorkspaceSwitcher from './shell/WorkspaceSwitcher.svelte';
   import { coreApi } from '../lib/coreApi';
   import type { ShellContext } from '../lib/moduleTypes';
-  import type { ThemeMode } from '../lib/types';
 
   interface Props {
     ready: boolean;
-    theme?: ThemeMode;
     minimizeToTray?: boolean;
     windowName?: string;
     popoutTitle?: string;
     paletteShortcut?: string;
     ctx?: ShellContext | null;
     onOpenPalette: () => void;
-    onSetTheme?: (mode: ThemeMode) => void;
     onPopOut?: () => void;
   }
 
@@ -32,50 +29,28 @@
 
   const isPopout = $derived(Boolean(popoutTitle) || (Boolean(windowName) && windowName !== 'main'));
 
-  function handleMinimize() {
-    if (isPopout && coreApi.isDesktop()) {
-      void coreApi.windowControl(windowName, 'minimize');
-      return;
-    }
-    void coreApi.windowMinimize();
-  }
-
-  function handleToggleMaximize() {
-    if (isPopout && coreApi.isDesktop()) {
-      void coreApi.windowControl(windowName, 'toggle-maximize');
-      return;
-    }
-    void coreApi.windowToggleMaximize();
-  }
-
-  function handleClose() {
+  function winAction(action: 'minimize' | 'toggle-maximize' | 'close') {
     if (isPopout) {
-      if (coreApi.isDesktop()) {
-        void coreApi.windowControl(windowName, 'close');
-      } else {
-        window.close();
-      }
+      if (coreApi.isDesktop()) void coreApi.windowControl(windowName, action);
+      else if (action === 'close') window.close();
       return;
     }
-    void coreApi.windowClose();
+    if (action === 'minimize') void coreApi.windowMinimize();
+    else if (action === 'toggle-maximize') void coreApi.windowToggleMaximize();
+    else void coreApi.windowClose();
   }
 
   function handleTitlebarDblClick(e: MouseEvent) {
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, select, a, nav, .win-controls, .ws-switcher')) {
-      return;
-    }
-    handleToggleMaximize();
+    if ((e.target as HTMLElement | null)?.closest('button, input, select, a, nav, .win-controls, .ws-switcher')) return;
+    winAction('toggle-maximize');
   }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header class="titlebar" ondblclick={handleTitlebarDblClick}>
-  <div class="top-left">
-    <div class="brand">
-      <BrandMark size={18} />
-      <span class="brand-name">{popoutTitle || 'dev0'}</span>
-    </div>
+  <div class="brand">
+    <BrandMark size={18} />
+    <span class="brand-name">{popoutTitle || 'dev0'}</span>
   </div>
 
   {#if !popoutTitle}
@@ -114,8 +89,8 @@
       <button
         class="btn-icon pop-btn"
         type="button"
-        title="Pop out active view"
-        aria-label="Pop out"
+        title="Open active module in synced window"
+        aria-label="Open active module in synced window"
         onclick={onPopOut}
       >
         <Icon name="external" size={13} />
@@ -133,7 +108,13 @@
           <Icon name="tray" size={14} />
         </button>
       {/if}
-      <button class="win-btn" type="button" title="Minimize" aria-label="Minimize" onclick={handleMinimize}>
+      <button
+        class="win-btn"
+        type="button"
+        title="Minimize"
+        aria-label="Minimize"
+        onclick={() => winAction('minimize')}
+      >
         <Icon name="minimize" size={13} />
       </button>
       <button
@@ -141,7 +122,7 @@
         type="button"
         title="Maximize or restore"
         aria-label="Maximize or restore"
-        onclick={handleToggleMaximize}
+        onclick={() => winAction('toggle-maximize')}
       >
         <Icon name="maximize" size={12} />
       </button>
@@ -150,7 +131,7 @@
         type="button"
         title={!popoutTitle && minimizeToTray ? 'Minimize to tray (Exit via tray menu)' : 'Close'}
         aria-label="Close"
-        onclick={handleClose}
+        onclick={() => winAction('close')}
       >
         <Icon name="close" size={14} />
       </button>
@@ -172,17 +153,12 @@
     user-select: none;
     min-width: 0;
   }
-  .top-left {
+  .brand {
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
     flex: none;
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     font-family: var(--font-display);
     font-weight: 600;
     font-size: 1rem;
