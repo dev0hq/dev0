@@ -28,6 +28,7 @@ export class DBConnection {
      * local, staging, production
      */
     "env": string;
+    "folder"?: string;
     "readOnly": boolean;
 
     /**
@@ -113,14 +114,14 @@ export class DBConnection {
      * Creates a new DBConnection instance from a string or object.
      */
     static createFrom($$source: any = {}): DBConnection {
-        const $$createField15_0 = $$createType0;
         const $$createField16_0 = $$createType0;
+        const $$createField17_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sentinelAddrs" in $$parsedSource) {
-            $$parsedSource["sentinelAddrs"] = $$createField15_0($$parsedSource["sentinelAddrs"]);
+            $$parsedSource["sentinelAddrs"] = $$createField16_0($$parsedSource["sentinelAddrs"]);
         }
         if ("clusterAddrs" in $$parsedSource) {
-            $$parsedSource["clusterAddrs"] = $$createField16_0($$parsedSource["clusterAddrs"]);
+            $$parsedSource["clusterAddrs"] = $$createField17_0($$parsedSource["clusterAddrs"]);
         }
         return new DBConnection($$parsedSource as Partial<DBConnection>);
     }

@@ -435,6 +435,55 @@ func (m *Manager) open(conn store.DBConnection, password string) (*sql.DB, error
 	return factory(conn, password, m.dial)
 }
 
+// ConnectionTestResult holds diagnostic metadata from a transient database connectivity test.
+type ConnectionTestResult struct {
+	OK            bool   `json:"ok"`
+	LatencyMs     int64  `json:"latencyMs"`
+	ServerVersion string `json:"serverVersion,omitempty"`
+	Engine        string `json:"engine"`
+	ViaSSH        bool   `json:"viaSsh"`
+	TLSActive     bool   `json:"tlsActive"`
+	Message       string `json:"message,omitempty"`
+}
+
+func trimServerVersion(engine, raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if engine == "postgres" {
+		if idx := strings.Index(v, " on "); idx > 0 {
+			v = strings.TrimSpace(v[:idx])
+		}
+		if idx := strings.Index(v, ","); idx > 0 {
+			v = strings.TrimSpace(v[:idx])
+		}
+	}
+	if len(v) > 80 {
+		v = strings.TrimSpace(v[:80])
+	}
+	return v
+}
+
+func queryServerVersion(ctx context.Context, handle *sql.DB, engine string) string {
+	var q string
+	switch engine {
+	case "mysql":
+		q = "SELECT VERSION()"
+	case "postgres":
+		q = "SELECT version()"
+	case "sqlite":
+		q = "SELECT sqlite_version()"
+	default:
+		return ""
+	}
+	var raw string
+	if err := handle.QueryRowContext(ctx, q).Scan(&raw); err != nil {
+		return ""
+	}
+	return trimServerVersion(engine, raw)
+}
+
 // TestConnection verifies reachability with a short timeout.
 func (m *Manager) TestConnection(conn store.DBConnection, password string) error {
 	handle, err := m.open(conn, password)
@@ -445,4 +494,48 @@ func (m *Manager) TestConnection(conn store.DBConnection, password string) error
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	return handle.PingContext(ctx)
+}
+
+// TestConnectionDetailed opens a transient (non-pooled) handle, pings with an 8s timeout,
+// and reports latency, server version, SSH tunnel usage, and TLS status.
+func (m *Manager) TestConnectionDetailed(ctx context.Context, conn store.DBConnection, password string) (ConnectionTestResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	engine := strings.ToLower(strings.TrimSpace(conn.Engine))
+	res := ConnectionTestResult{
+		Engine: engine,
+		ViaSSH: strings.TrimSpace(conn.SSHHostID) != "",
+	}
+	if engine != "sqlite" {
+		host := strings.TrimSpace(conn.Host)
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		tlsCfg, tlsErr := resolveDBTLS(conn, host)
+		if tlsErr != nil {
+			return res, scrubErrSecret(tlsErr, password)
+		}
+		res.TLSActive = tlsCfg != nil
+	}
+
+	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	handle, err := m.open(conn, password)
+	if err != nil {
+		return res, scrubErrSecret(err, password)
+	}
+	defer func() { _ = handle.Close() }()
+
+	start := time.Now()
+	if err := handle.PingContext(pingCtx); err != nil {
+		res.LatencyMs = time.Since(start).Milliseconds()
+		return res, scrubErrSecret(err, password)
+	}
+	res.LatencyMs = time.Since(start).Milliseconds()
+	res.ServerVersion = queryServerVersion(pingCtx, handle, engine)
+	res.OK = true
+	res.Message = "Connected"
+	return res, nil
 }

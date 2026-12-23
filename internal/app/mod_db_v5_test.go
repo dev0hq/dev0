@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,8 +11,24 @@ import (
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
 )
+
+type spySecretStore struct {
+	inner  store.SecretStore
+	gotRef string
+	gotVal string
+}
+
+func (s *spySecretStore) Set(k, v string) error { return s.inner.Set(k, v) }
+func (s *spySecretStore) Delete(k string) error { return s.inner.Delete(k) }
+func (s *spySecretStore) Get(k string) (string, error) {
+	v, err := s.inner.Get(k)
+	s.gotRef = k
+	s.gotVal = v
+	return v, err
+}
 
 func seedV5TestDB(t *testing.T) (store.DBConnection, store.DBConnection, store.DBConnection, *DBModule, *store.DB, *bool) {
 	t.Helper()
@@ -414,5 +431,123 @@ func TestDBCLISubcommandsAndMCPTools(t *testing.T) {
 	errResp := a.handleMCPRequest(mcpRequest{JSONRPC: "2.0", ID: 2, Method: "tools/call", Params: params})
 	if m, _ := errResp.Result.(map[string]any); m["isError"] != true {
 		t.Fatalf("expected db_table_schema without table to return isError, got %+v", errResp)
+	}
+}
+
+func TestDBFolderAndDetailedAndDraftConnectionRPCs(t *testing.T) {
+	a, _ := newTestApp(t)
+	dbAPI := testMod[*DBModule](t, a, "database").api
+
+	// Folder round-trip via SaveDBConnection / ListDBConnections.
+	dbFile := filepath.Join(t.TempDir(), "v51.sqlite")
+	saved, err := dbAPI.SaveDBConnection(store.DBConnection{
+		Label:    "App DB",
+		Engine:   "sqlite",
+		FilePath: dbFile,
+		Folder:   "  Client Alpha  ",
+	}, "")
+	if err != nil {
+		t.Fatalf("SaveDBConnection with folder: %v", err)
+	}
+	list, err := dbAPI.ListDBConnections()
+	if err != nil || len(list) != 1 || list[0].Folder != "Client Alpha" {
+		t.Fatalf("expected trimmed folder 'Client Alpha', got=%+v err=%v", list, err)
+	}
+
+	// TestDBConnectionDetailed on saved SQLite connection.
+	res, err := dbAPI.TestDBConnectionDetailed(saved.ID)
+	if err != nil {
+		t.Fatalf("TestDBConnectionDetailed: %v", err)
+	}
+	if !res.OK || res.Engine != "sqlite" || res.ServerVersion == "" || res.ViaSSH || res.TLSActive {
+		t.Fatalf("unexpected TestDBConnectionDetailed result: %+v", res)
+	}
+
+	// TestDBConnectionDraft on unsaved SQLite connection.
+	draftRes, err := dbAPI.TestDBConnectionDraft(store.DBConnection{
+		Engine:   "sqlite",
+		FilePath: filepath.Join(t.TempDir(), "draft.sqlite"),
+	}, "")
+	if err != nil || !draftRes.OK || draftRes.Engine != "sqlite" {
+		t.Fatalf("TestDBConnectionDraft unsaved sqlite: res=%+v err=%v", draftRes, err)
+	}
+
+	// Validation errors.
+	if _, err := dbAPI.TestDBConnectionDraft(store.DBConnection{Engine: "sqlite", FilePath: " "}, ""); err == nil {
+		t.Fatal("expected draft sqlite without filePath to fail")
+	}
+	if _, err := dbAPI.TestDBConnectionDraft(store.DBConnection{Engine: "unknown"}, ""); err == nil {
+		t.Fatal("expected draft unsupported engine to fail")
+	}
+	if _, err := dbAPI.TestDBConnectionDraft(store.DBConnection{Engine: "mysql", Host: "bad host/name"}, ""); err == nil {
+		t.Fatal("expected draft invalid host to fail")
+	}
+	if _, err := dbAPI.TestDBConnectionDraft(store.DBConnection{Engine: "postgres", Host: "127.0.0.1", Port: 70000}, ""); err == nil {
+		t.Fatal("expected draft invalid port to fail")
+	}
+
+	// TestDBConnectionDraft reuses saved keyring secret when password is empty and c.ID matches,
+	// and wraps SSH TOFU errors cleanly without losing the typed challenge.
+	existing, err := dbAPI.SaveDBConnection(store.DBConnection{
+		Label:    "Secret Conn",
+		Engine:   "mysql",
+		Host:     "127.0.0.1",
+		Port:     3306,
+		Username: "root",
+	}, "saved-keyring-pw")
+	if err != nil {
+		t.Fatalf("SaveDBConnection secret conn: %v", err)
+	}
+	spy := &spySecretStore{inner: a.secrets}
+	mod := NewDBModule()
+	if err := mod.Init(Deps{
+		StopCtx: context.Background(),
+		DB:      a.db,
+		Secrets: spy,
+		Config:  func() config.Config { return config.Config{SafeModeDefault: true} },
+		DialSSH: func(_ context.Context, _ string, _ string, _ string) (net.Conn, error) {
+			return nil, &ssh.ErrHostKeyUnknown{
+				ChallengeID: "ch-1",
+				Host:        "bastion.example.com:22",
+				KeyType:     "ssh-ed25519",
+				Fingerprint: "SHA256:abc",
+				Authorized:  "bastion.example.com ssh-ed25519 AAAA",
+			}
+		},
+	}); err != nil {
+		t.Fatalf("mod.Init: %v", err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	_, err = mod.api.TestDBConnectionDraft(store.DBConnection{
+		ID:        existing.ID,
+		Engine:    "mysql",
+		Host:      "127.0.0.1",
+		Port:      3306,
+		Username:  "root",
+		SSHHostID: "ssh-bastion",
+	}, "")
+	if spy.gotRef != existing.SecretRef || spy.gotVal != "saved-keyring-pw" {
+		t.Fatalf("expected saved keyring secret loaded for draft test, got ref=%q val=%q (want ref=%q)", spy.gotRef, spy.gotVal, existing.SecretRef)
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "TOFU_REQUIRED_JSON:") {
+		t.Fatalf("expected TOFU_REQUIRED_JSON error from SSH draft test, got %v", err)
+	}
+
+	// Explicit password must override saved keyring lookup.
+	spy.gotRef, spy.gotVal = "", ""
+	_, err = mod.api.TestDBConnectionDraft(store.DBConnection{
+		ID:        existing.ID,
+		Engine:    "mysql",
+		Host:      "127.0.0.1",
+		Port:      3306,
+		Username:  "root",
+		SSHHostID: "ssh-bastion",
+	}, "explicit-pw")
+	if spy.gotRef != "" {
+		t.Fatalf("expected keyring NOT queried when explicit password provided, got ref=%q", spy.gotRef)
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "TOFU_REQUIRED_JSON:") {
+		t.Fatalf("expected TOFU_REQUIRED_JSON error with explicit password, got %v", err)
 	}
 }

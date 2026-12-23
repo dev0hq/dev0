@@ -6,6 +6,7 @@ import type {
   BackupInfo,
   ColumnDetail,
   ColumnInfo,
+  ConnectionTestResult,
   DatabaseInfo,
   DBConnection,
   DBObjectInfo,
@@ -118,6 +119,7 @@ export interface AnalyzedQueryPlan extends Omit<QueryPlan, 'nodes'> {
 
 export type {
   ColumnDetail,
+  ConnectionTestResult,
   DatabaseInfo,
   DBObjectInfo,
   ExportProgress,
@@ -148,6 +150,34 @@ export const databaseApi = {
     ),
   deleteDBConnection: (id: string) => invoke<void>('DBAPI', 'DeleteDBConnection', () => wailsDB.DeleteDBConnection(id)),
   testDBConnection: (id: string) => invoke<void>('DBAPI', 'TestDBConnection', () => wailsDB.TestDBConnection(id)),
+  testDBConnectionDetailed: (id: string) =>
+    invoke<ConnectionTestResult>(
+      'DBAPI',
+      'TestDBConnectionDetailed',
+      () => wailsDB.TestDBConnectionDetailed(id),
+      () => ({
+        ok: false,
+        latencyMs: 0,
+        engine: '',
+        viaSsh: false,
+        tlsActive: false,
+        message: 'Unavailable in browser preview',
+      }),
+    ),
+  testDBConnectionDraft: (c: DBConnection, password: string) =>
+    invoke<ConnectionTestResult>(
+      'DBAPI',
+      'TestDBConnectionDraft',
+      () => wailsDB.TestDBConnectionDraft(c as unknown as wstore.DBConnection, password),
+      () => ({
+        ok: false,
+        latencyMs: 0,
+        engine: c.engine,
+        viaSsh: Boolean(c.sshHostId),
+        tlsActive: false,
+        message: 'Unavailable in browser preview',
+      }),
+    ),
   listDBSchemas: (id: string) =>
     invoke<string[]>(
       'DBAPI',

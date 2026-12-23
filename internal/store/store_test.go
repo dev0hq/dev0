@@ -221,3 +221,55 @@ func TestQueryHistoryTruncatePruneAndCascadeDelete(t *testing.T) {
 		t.Fatalf("expected history deleted with connection, got %d err=%v", len(after), err)
 	}
 }
+
+func TestDBConnectionFolderRoundTripLegacyAndSorting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "folder.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	// Simulate a legacy DB row created before the folder column existed.
+	if _, err := db.SQL().Exec(`INSERT INTO db_connections (id, label, engine, env, created_at) VALUES ('legacy1', 'Legacy Z', 'sqlite', 'local', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	leg, ok, err := db.GetDBConnection("legacy1")
+	if err != nil || !ok || leg.Folder != "" {
+		t.Fatalf("expected legacy folder default empty, got=%+v ok=%v err=%v", leg, ok, err)
+	}
+
+	// Save connections with folders (including leading/trailing whitespace) to verify trimming + sort order.
+	inputs := []DBConnection{
+		{ID: "c-zeta", Label: "Zeta", Engine: "postgres", Env: "staging", Folder: "  Client B  "},
+		{ID: "c-alpha-pg", Label: "Alpha", Engine: "postgres", Env: "local", Folder: "Client A"},
+		{ID: "c-alpha-my", Label: "Beta", Engine: "mysql", Env: "local", Folder: "Client A"},
+		{ID: "c-prod", Label: "Prod", Engine: "mysql", Env: "production", Folder: "Client A"},
+		{ID: "c-root-a", Label: "Root A", Engine: "sqlite", Env: "local", Folder: "   "},
+	}
+	for _, c := range inputs {
+		if err := db.SaveDBConnection(c); err != nil {
+			t.Fatalf("SaveDBConnection %s: %v", c.ID, err)
+		}
+	}
+
+	got, ok, err := db.GetDBConnection("c-zeta")
+	if err != nil || !ok || got.Folder != "Client B" {
+		t.Fatalf("expected trimmed folder 'Client B', got=%+v ok=%v err=%v", got, ok, err)
+	}
+
+	list, err := db.ListDBConnections()
+	if err != nil {
+		t.Fatalf("ListDBConnections: %v", err)
+	}
+	wantOrder := []string{"legacy1", "c-root-a", "c-alpha-my", "c-alpha-pg", "c-prod", "c-zeta"}
+	if len(list) != len(wantOrder) {
+		t.Fatalf("expected %d connections, got %d: %+v", len(wantOrder), len(list), list)
+	}
+	for i, wantID := range wantOrder {
+		if list[i].ID != wantID {
+			t.Fatalf("order[%d]: got %q (folder=%q, env=%q, engine=%q, label=%q), want %q",
+				i, list[i].ID, list[i].Folder, list[i].Env, list[i].Engine, list[i].Label, wantID)
+		}
+	}
+}

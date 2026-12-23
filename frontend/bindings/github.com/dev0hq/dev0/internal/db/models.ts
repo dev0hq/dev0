@@ -159,6 +159,48 @@ export class ColumnSpec {
 }
 
 /**
+ * ConnectionTestResult holds diagnostic metadata from a transient database connectivity test.
+ */
+export class ConnectionTestResult {
+    "ok": boolean;
+    "latencyMs": number;
+    "serverVersion"?: string;
+    "engine": string;
+    "viaSsh": boolean;
+    "tlsActive": boolean;
+    "message"?: string;
+
+    /** Creates a new ConnectionTestResult instance. */
+    constructor($$source: Partial<ConnectionTestResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("latencyMs" in $$source)) {
+            this["latencyMs"] = 0;
+        }
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("viaSsh" in $$source)) {
+            this["viaSsh"] = false;
+        }
+        if (!("tlsActive" in $$source)) {
+            this["tlsActive"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ConnectionTestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ConnectionTestResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ConnectionTestResult($$parsedSource as Partial<ConnectionTestResult>);
+    }
+}
+
+/**
  * DBObjectInfo describes a database object (table, view, trigger, routine, or event).
  */
 export class DBObjectInfo {

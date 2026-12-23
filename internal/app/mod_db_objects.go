@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 func isDBProdEnv(env string) bool {
@@ -352,4 +355,112 @@ func (api *DBAPI) DeleteDBRowByKeyInDatabase(connID, database, table string, pkV
 		return fmt.Errorf("connection %q is read-only", c.Label)
 	}
 	return sqlMgr.DeleteRowByKey(db.WithDatabase(c, database), pw, table, pkValues)
+}
+
+func (api *DBAPI) runTestConnectionDetailed(sqlMgr *db.Manager, deps Deps, c store.DBConnection, password string) (db.ConnectionTestResult, error) {
+	ctx, cancel := dbCallCtx(deps, 10*time.Second)
+	defer cancel()
+
+	// Preserve typed SSH TOFU challenges across internal/db secret scrubbing.
+	if strings.TrimSpace(c.SSHHostID) != "" && deps.DialSSH != nil {
+		var (
+			tofuMu  sync.Mutex
+			tofuErr error
+		)
+		mgr := db.NewManager(func(dctx context.Context, sshHostID, network, addr string) (net.Conn, error) {
+			nc, derr := deps.DialSSH(dctx, sshHostID, network, addr)
+			if derr != nil {
+				if wrapped := wrapTOFU(derr); wrapped != derr {
+					tofuMu.Lock()
+					tofuErr = wrapped
+					tofuMu.Unlock()
+				}
+			}
+			return nc, derr
+		})
+		res, err := mgr.TestConnectionDetailed(ctx, c, password)
+		if err != nil {
+			tofuMu.Lock()
+			savedTOFU := tofuErr
+			tofuMu.Unlock()
+			if savedTOFU != nil {
+				return res, savedTOFU
+			}
+			return res, wrapTOFU(err)
+		}
+		return res, nil
+	}
+
+	res, err := sqlMgr.TestConnectionDetailed(ctx, c, password)
+	if err != nil {
+		return res, wrapTOFU(err)
+	}
+	return res, nil
+}
+
+// TestDBConnectionDetailed tests a saved DB connection and returns latency, server version, SSH, and TLS details.
+func (api *DBAPI) TestDBConnectionDetailed(id string) (db.ConnectionTestResult, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ConnectionTestResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(id)
+	if err != nil {
+		return db.ConnectionTestResult{}, err
+	}
+	return api.runTestConnectionDetailed(sqlMgr, deps, c, pw)
+}
+
+// TestDBConnectionDraft tests an unsaved or edited DB connection profile before saving.
+// When password is empty and c.ID references a saved connection, the stored keyring secret is reused.
+func (api *DBAPI) TestDBConnectionDraft(c store.DBConnection, password string) (db.ConnectionTestResult, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ConnectionTestResult{}, err
+	}
+	c.ID = strings.TrimSpace(c.ID)
+	c.Engine = strings.ToLower(strings.TrimSpace(c.Engine))
+	c.DatabaseName = strings.TrimSpace(c.DatabaseName)
+	c.FilePath = strings.TrimSpace(c.FilePath)
+	c.Host = strings.TrimSpace(c.Host)
+	c.Username = strings.TrimSpace(c.Username)
+	c.SSHHostID = strings.TrimSpace(c.SSHHostID)
+
+	switch c.Engine {
+	case "sqlite":
+		if c.FilePath == "" {
+			return db.ConnectionTestResult{}, fmt.Errorf("SQLite connection requires a file path")
+		}
+	case "mysql", "postgres":
+		if c.Host == "" {
+			c.Host = "127.0.0.1"
+		}
+		if strings.ContainsAny(c.Host, " \t\r\n/@") {
+			return db.ConnectionTestResult{}, fmt.Errorf("invalid database host %q", c.Host)
+		}
+		if c.Port < 0 || c.Port > 65535 {
+			return db.ConnectionTestResult{}, fmt.Errorf("invalid port %d (expected 1-65535)", c.Port)
+		}
+	default:
+		return db.ConnectionTestResult{}, fmt.Errorf("unsupported database engine %q", c.Engine)
+	}
+
+	if password == "" && c.ID != "" && deps.DB != nil {
+		existing, ok, gerr := deps.DB.GetDBConnection(c.ID)
+		if gerr != nil {
+			return db.ConnectionTestResult{}, gerr
+		}
+		if ok && existing.SecretRef != "" && deps.Secrets != nil {
+			sec, serr := deps.Secrets.Get(existing.SecretRef)
+			if serr != nil {
+				if !store.IsSecretNotFound(serr) {
+					return db.ConnectionTestResult{}, fmt.Errorf("read saved password for %q from Credential Manager: %w", existing.Label, serr)
+				}
+			} else {
+				password = sec
+			}
+		}
+	}
+
+	return api.runTestConnectionDetailed(sqlMgr, deps, c, password)
 }

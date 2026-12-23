@@ -6,7 +6,11 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 type stubSet struct {
@@ -143,5 +147,70 @@ func TestParsePostgresAndMySQLPlanJSON(t *testing.T) {
 	}
 	if len(myNodes) != 2 || myNodes[0].Op != "QUERY BLOCK" || myNodes[1].Relation != "users" || myNodes[1].Op != "REF" {
 		t.Fatalf("unexpected mysql plan nodes: %+v", myNodes)
+	}
+}
+
+func TestTestConnectionDetailedSQLiteAndValidation(t *testing.T) {
+	mgr := NewManager(nil)
+	defer mgr.ClosePools()
+
+	dbFile := filepath.Join(t.TempDir(), "detail.sqlite")
+	res, err := mgr.TestConnectionDetailed(context.Background(), store.DBConnection{
+		ID:       "transient-check",
+		Engine:   "sqlite",
+		FilePath: dbFile,
+	}, "")
+	if err != nil {
+		t.Fatalf("TestConnectionDetailed sqlite: %v", err)
+	}
+	if !res.OK || res.Engine != "sqlite" || res.LatencyMs < 0 || res.ServerVersion == "" || res.ViaSSH || res.TLSActive || res.Message == "" {
+		t.Fatalf("unexpected sqlite ConnectionTestResult: %+v", res)
+	}
+
+	// Must not pool transient handles even when conn.ID is non-empty.
+	dbPoolMu.Lock()
+	_, pooled := dbPools[dbPoolKey{mgr: mgr, connID: "transient-check"}]
+	dbPoolMu.Unlock()
+	if pooled {
+		t.Fatal("expected TestConnectionDetailed not to pool handles")
+	}
+
+	if _, err := mgr.TestConnectionDetailed(context.Background(), store.DBConnection{Engine: "sqlite"}, ""); err == nil {
+		t.Fatal("expected empty SQLite filePath to fail")
+	}
+	if _, err := mgr.TestConnectionDetailed(context.Background(), store.DBConnection{Engine: "oracle"}, ""); err == nil {
+		t.Fatal("expected unsupported engine to fail")
+	}
+	if resBadTLS, err := mgr.TestConnectionDetailed(context.Background(), store.DBConnection{
+		Engine:  "postgres",
+		Host:    "db.example.com",
+		TLSMode: "bogus",
+	}, "s3cr3t"); err == nil || resBadTLS.OK {
+		t.Fatalf("expected invalid tlsMode to fail, got res=%+v err=%v", resBadTLS, err)
+	}
+
+	if got := trimServerVersion("postgres", "PostgreSQL 16.2 (Debian 16.2-1.pgdg120+2) on x86_64-pc-linux-gnu, compiled by gcc"); got != "PostgreSQL 16.2 (Debian 16.2-1.pgdg120+2)" {
+		t.Fatalf("unexpected trimmed postgres version: %q", got)
+	}
+	if got := trimServerVersion("postgres", "PostgreSQL 15.6, compiled by Visual C++ build 1937"); got != "PostgreSQL 15.6" {
+		t.Fatalf("unexpected trimmed postgres version (comma): %q", got)
+	}
+
+	// Secret scrubbing on open failure.
+	const secret = "ultra-secret-pw-99"
+	_ = drivers.Register("secret-fail-test", func(_ store.DBConnection, pw string, _ DialFunc) (*sql.DB, error) {
+		return nil, errors.New("connect failed with password=" + pw)
+	})
+	resScrub, err := mgr.TestConnectionDetailed(context.Background(), store.DBConnection{
+		Engine:    "secret-fail-test",
+		Host:      "db.example.com",
+		SSHHostID: "ssh-1",
+		TLSMode:   "verify-full",
+	}, secret)
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("expected scrubbed error without secret, got %v", err)
+	}
+	if !resScrub.ViaSSH || !resScrub.TLSActive || resScrub.OK {
+		t.Fatalf("expected ViaSSH=true, TLSActive=true, OK=false on failure result, got %+v", resScrub)
 	}
 }

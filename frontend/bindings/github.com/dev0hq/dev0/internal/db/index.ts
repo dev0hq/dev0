@@ -6,6 +6,7 @@ export {
     ColumnDetail,
     ColumnInfo,
     ColumnSpec,
+    ConnectionTestResult,
     DBObjectInfo,
     DatabaseInfo,
     ERDiagram,

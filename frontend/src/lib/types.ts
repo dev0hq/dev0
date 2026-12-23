@@ -23,6 +23,7 @@ export type {
   BackupInfo,
   ColumnDetail,
   ColumnInfo,
+  ConnectionTestResult,
   DatabaseInfo,
   DBObjectInfo,
   ERDiagram,
@@ -412,6 +413,7 @@ export interface DBConnection {
   secretRef: string;
   sshHostId: string;
   env: string;
+  folder?: string;
   readOnly: boolean;
   tlsMode?: string;
   mode?: string;

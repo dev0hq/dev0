@@ -623,6 +623,25 @@ export function TestDBConnection(id: string): $CancellablePromise<void> {
     return $Call.ByID(2854916040, id);
 }
 
+/**
+ * TestDBConnectionDetailed tests a saved DB connection and returns latency, server version, SSH, and TLS details.
+ */
+export function TestDBConnectionDetailed(id: string): $CancellablePromise<db$0.ConnectionTestResult> {
+    return $Call.ByID(996721152, id).then(($result: any) => {
+        return $$createType39($result);
+    });
+}
+
+/**
+ * TestDBConnectionDraft tests an unsaved or edited DB connection profile before saving.
+ * When password is empty and c.ID references a saved connection, the stored keyring secret is reused.
+ */
+export function TestDBConnectionDraft(c: store$0.DBConnection, password: string): $CancellablePromise<db$0.ConnectionTestResult> {
+    return $Call.ByID(2515658939, c, password).then(($result: any) => {
+        return $$createType39($result);
+    });
+}
+
 export function UpdateDBRowByKey(connID: string, table: string, pkValues: { [_ in string]?: any }, targetCol: string, newVal: any): $CancellablePromise<void> {
     return $Call.ByID(856934997, connID, table, pkValues, targetCol, newVal);
 }
@@ -674,3 +693,4 @@ const $$createType35 = $models.DiscoveredDBSource.createFrom;
 const $$createType36 = $Create.Array($$createType35);
 const $$createType37 = db$0.ImportPreview.createFrom;
 const $$createType38 = db$0.QueryResult.createFrom;
+const $$createType39 = db$0.ConnectionTestResult.createFrom;
