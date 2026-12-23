@@ -9,6 +9,9 @@
     type UiTabItem,
   } from '../../components/ui';
   import HttpHeadersList from './HttpHeadersList.svelte';
+  import HttpExtractorsPane from './HttpExtractorsPane.svelte';
+  import HttpResponseDiffPane from './HttpResponseDiffPane.svelte';
+  import type { ResponseExtractorRule, ResponseSnapshot } from '../../lib/types';
   import type { HttpClientState, HttpRespTab } from './httpClientState.svelte';
   import {
     BODY_PREVIEW_LIMIT,
@@ -28,6 +31,8 @@
   }
 
   let { client, onSafeCopy }: Props = $props();
+  let extractorRules = $state.raw<ResponseExtractorRule[]>([]);
+  let pinnedBaseline = $state.raw<ResponseSnapshot | null>(null);
 
   const respHeadersList = $derived(headerEntries(client.resp?.headers));
   const respActiveBody = $derived(client.respFormatted || client.resp?.body || '');
@@ -54,6 +59,8 @@
     { id: 'body', label: 'Body' },
     { id: 'headers', label: 'Headers', count: respHeadersList.length },
     { id: 'tests', label: 'Tests', count: testsBadge },
+    { id: 'extractors', label: 'Extractors', count: extractorRules.length || undefined },
+    { id: 'diff', label: 'Diff', count: pinnedBaseline ? '1' : undefined },
   ]);
 
   const respBodyLang = $derived<CodeEditorLang>(
@@ -140,7 +147,7 @@
             ariaLabel="Copy response headers"
             onclick={() => client.resp && onSafeCopy(headersToText(client.resp.headers), 'Copied response headers')}
           />
-        {:else}
+        {:else if client.respTab === 'tests'}
           <UiButton size="sm" variant="ghost" icon="refresh" onclick={() => void client.evaluateCurrentResponse()}>
             Re-run
           </UiButton>
@@ -175,6 +182,20 @@
       <UiCodeEditor value={respPreview} lang={respBodyLang} readOnly ariaLabel="Response body" />
     {:else if client.respTab === 'headers'}
       <HttpHeadersList headers={respHeadersList} emptyText="No response headers." />
+    {:else if client.respTab === 'extractors'}
+      <HttpExtractorsPane
+        resp={client.resp}
+        rules={extractorRules}
+        onRulesChange={(next) => (extractorRules = next)}
+        {onSafeCopy}
+      />
+    {:else if client.respTab === 'diff'}
+      <HttpResponseDiffPane
+        resp={client.resp}
+        baseline={pinnedBaseline}
+        onPinBaseline={(snap) => (pinnedBaseline = snap)}
+        onClearBaseline={() => (pinnedBaseline = null)}
+      />
     {:else}
       <div class="tests-wrap">
         {#if assertions.length === 0 && extractedEntries.length === 0}

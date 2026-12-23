@@ -4,6 +4,8 @@
   import RedisKeysSidebar from './redis/RedisKeysSidebar.svelte';
   import RedisInspectorPane from './redis/RedisInspectorPane.svelte';
   import RedisStatsTab from './redis/RedisStatsTab.svelte';
+  import RedisLuaPipelinePane from './redis/RedisLuaPipelinePane.svelte';
+  import RedisMemoryTreePane from './redis/RedisMemoryTreePane.svelte';
   import RedisConnectionDialog from './redis/RedisConnectionDialog.svelte';
   import RedisSetKeyDialog from './redis/RedisSetKeyDialog.svelte';
   import RedisConfirmModals from './redis/RedisConfirmModals.svelte';
@@ -97,6 +99,10 @@
               }}
               {onLog}
             />
+          {:else if ctrl.mainPaneMode === 'lua'}
+            <RedisLuaPipelinePane conn={ctrl.activeConn} onGuardMutation={ctrl.guardProdMutation} {onLog} />
+          {:else if ctrl.mainPaneMode === 'memory'}
+            <RedisMemoryTreePane conn={ctrl.activeConn} onGuardMutation={ctrl.guardProdMutation} {onLog} />
           {:else}
             <RedisInspectorPane
               inspectorTab={ctrl.inspectorTab}
@@ -139,6 +145,7 @@
   open={ctrl.formOpen}
   editingConn={ctrl.editingConn}
   sshSelectItems={ctrl.sshSelectItems}
+  folders={ctrl.folders}
   onClose={() => {
     ctrl.editingConn = null;
     ctrl.formOpen = false;

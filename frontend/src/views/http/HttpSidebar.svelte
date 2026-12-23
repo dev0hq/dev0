@@ -1,6 +1,7 @@
 <script lang="ts">
   import ConfirmModal from '../../components/ConfirmModal.svelte';
   import { UiButton, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
+  import HttpImportSpecDialog from './HttpImportSpecDialog.svelte';
   import { httpApi } from '../../modules/http/api';
   import type { HTTPCollection, HTTPHistoryItem, HTTPRequestSpec, HTTPSavedRequest } from '../../lib/types';
   import { methodBadgeTone, sanitizeLogURL, statusTone } from './httpHelpers';
@@ -38,6 +39,7 @@
   let busy = $state(false);
   let errMsg = $state('');
   let deleteColTarget = $state<HTTPCollection | null>(null);
+  let specDialogOpen = $state(false);
 
   const tabs = $derived<UiTabItem[]>([
     { id: 'collections', label: 'Collections', count: savedRequests.length || undefined },
@@ -137,6 +139,14 @@
       onValueChange={(v) => (tab = v as 'collections' | 'history')}
     />
     {#if tab === 'collections'}
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon="upload"
+        title="Import / Export OpenAPI or Postman"
+        ariaLabel="Import or export API spec"
+        onclick={() => (specDialogOpen = true)}
+      />
       <UiButton
         variant="icon"
         size="sm"
@@ -288,6 +298,14 @@
   danger={true}
   onCancel={() => (deleteColTarget = null)}
   onConfirm={confirmDeleteCollection}
+/>
+
+<HttpImportSpecDialog
+  open={specDialogOpen}
+  {collections}
+  onClose={() => (specDialogOpen = false)}
+  onImported={onCollectionsChanged}
+  {onLog}
 />
 
 <style>

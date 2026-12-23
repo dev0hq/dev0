@@ -18,8 +18,8 @@
     safeModeDefault: boolean;
     connMenuItems: UiMenuItem[];
     errMsg: string;
-    mainPaneMode: 'explorer' | 'stats';
-    onMainPaneModeChange: (mode: 'explorer' | 'stats') => void;
+    mainPaneMode: 'explorer' | 'stats' | 'lua' | 'memory';
+    onMainPaneModeChange: (mode: 'explorer' | 'stats' | 'lua' | 'memory') => void;
     activeDbIndex?: number;
     keyspaceDbs?: RedisKeyspaceDB[];
     onSelectDb?: (dbIndex: number) => void;
@@ -30,6 +30,8 @@
   const MODE_TABS = [
     { id: 'explorer', label: 'Explorer' },
     { id: 'stats', label: 'Stats & Slowlog' },
+    { id: 'lua', label: 'Lua & Pipeline' },
+    { id: 'memory', label: 'Memory & Monitor' },
   ];
 
   let {
@@ -98,7 +100,7 @@
       ariaLabel="Redis pane mode"
       items={MODE_TABS}
       value={mainPaneMode}
-      onValueChange={(v) => onMainPaneModeChange(v as 'explorer' | 'stats')}
+      onValueChange={(v) => onMainPaneModeChange(v as 'explorer' | 'stats' | 'lua' | 'memory')}
     />
   {/snippet}
   {#snippet actions()}
