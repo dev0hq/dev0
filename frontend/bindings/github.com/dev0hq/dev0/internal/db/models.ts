@@ -42,6 +42,48 @@ export class BackupInfo {
 }
 
 /**
+ * ColumnDetail holds extended per-column metadata for visual table design.
+ */
+export class ColumnDetail {
+    "name": string;
+    "type": string;
+    "nullable": boolean;
+    "primaryKey": boolean;
+    "autoIncrement"?: boolean;
+    "unique"?: boolean;
+    "default"?: string;
+    "extra"?: string;
+    "collation"?: string;
+    "comment"?: string;
+
+    /** Creates a new ColumnDetail instance. */
+    constructor($$source: Partial<ColumnDetail> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("nullable" in $$source)) {
+            this["nullable"] = false;
+        }
+        if (!("primaryKey" in $$source)) {
+            this["primaryKey"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ColumnDetail instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ColumnDetail {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ColumnDetail($$parsedSource as Partial<ColumnDetail>);
+    }
+}
+
+/**
  * ColumnInfo describes a column inside a database table.
  */
 export class ColumnInfo {
@@ -113,6 +155,93 @@ export class ColumnSpec {
     static createFrom($$source: any = {}): ColumnSpec {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ColumnSpec($$parsedSource as Partial<ColumnSpec>);
+    }
+}
+
+/**
+ * DBObjectInfo describes a database object (table, view, trigger, routine, or event).
+ */
+export class DBObjectInfo {
+    "name": string;
+    "schema"?: string;
+
+    /**
+     * table | view | trigger | routine | event
+     */
+    "kind": string;
+    "rowCountEst": number;
+    "dataBytes": number;
+    "indexBytes": number;
+    "engine"?: string;
+    "collation"?: string;
+    "autoIncrement"?: string;
+    "updatedAt"?: string;
+    "comment"?: string;
+    "subType"?: string;
+
+    /** Creates a new DBObjectInfo instance. */
+    constructor($$source: Partial<DBObjectInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("rowCountEst" in $$source)) {
+            this["rowCountEst"] = 0;
+        }
+        if (!("dataBytes" in $$source)) {
+            this["dataBytes"] = 0;
+        }
+        if (!("indexBytes" in $$source)) {
+            this["indexBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DBObjectInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DBObjectInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DBObjectInfo($$parsedSource as Partial<DBObjectInfo>);
+    }
+}
+
+/**
+ * DatabaseInfo summarizes a database/catalog discovered on a server connection.
+ */
+export class DatabaseInfo {
+    "name": string;
+    "charset"?: string;
+    "collation"?: string;
+    "sizeBytes": number;
+    "tableCount": number;
+    "isSystem"?: boolean;
+    "path"?: string;
+
+    /** Creates a new DatabaseInfo instance. */
+    constructor($$source: Partial<DatabaseInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("sizeBytes" in $$source)) {
+            this["sizeBytes"] = 0;
+        }
+        if (!("tableCount" in $$source)) {
+            this["tableCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DatabaseInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DatabaseInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DatabaseInfo($$parsedSource as Partial<DatabaseInfo>);
     }
 }
 
@@ -565,6 +694,7 @@ export class QueryResult {
     "columns": string[];
     "rows": any[][];
     "rowCount": number;
+    "totalCount"?: number | null;
     "affectedRows": number;
     "durationMs": number;
     "executedSql": string;
@@ -602,7 +732,7 @@ export class QueryResult {
     static createFrom($$source: any = {}): QueryResult {
         const $$createField0_0 = $$createType7;
         const $$createField1_0 = $$createType11;
-        const $$createField8_0 = $$createType15;
+        const $$createField9_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -611,7 +741,7 @@ export class QueryResult {
             $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
         }
         if ("resultSets" in $$parsedSource) {
-            $$parsedSource["resultSets"] = $$createField8_0($$parsedSource["resultSets"]);
+            $$parsedSource["resultSets"] = $$createField9_0($$parsedSource["resultSets"]);
         }
         return new QueryResult($$parsedSource as Partial<QueryResult>);
     }
@@ -699,6 +829,64 @@ export class RowEdit {
 }
 
 /**
+ * SQLExportOptions configures pure-Go streaming SQL schema and data dumps.
+ */
+export class SQLExportOptions {
+    "database"?: string;
+    "tables"?: string[];
+    "includeCreateDb": boolean;
+    "includeDropTable": boolean;
+    "includeCreateTable": boolean;
+    "includeTruncate": boolean;
+    "includeData": boolean;
+    "insertBatchSize": number;
+    "gzip": boolean;
+    "outPath": string;
+
+    /** Creates a new SQLExportOptions instance. */
+    constructor($$source: Partial<SQLExportOptions> = {}) {
+        if (!("includeCreateDb" in $$source)) {
+            this["includeCreateDb"] = false;
+        }
+        if (!("includeDropTable" in $$source)) {
+            this["includeDropTable"] = false;
+        }
+        if (!("includeCreateTable" in $$source)) {
+            this["includeCreateTable"] = false;
+        }
+        if (!("includeTruncate" in $$source)) {
+            this["includeTruncate"] = false;
+        }
+        if (!("includeData" in $$source)) {
+            this["includeData"] = false;
+        }
+        if (!("insertBatchSize" in $$source)) {
+            this["insertBatchSize"] = 0;
+        }
+        if (!("gzip" in $$source)) {
+            this["gzip"] = false;
+        }
+        if (!("outPath" in $$source)) {
+            this["outPath"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SQLExportOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SQLExportOptions {
+        const $$createField1_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tables" in $$parsedSource) {
+            $$parsedSource["tables"] = $$createField1_0($$parsedSource["tables"]);
+        }
+        return new SQLExportOptions($$parsedSource as Partial<SQLExportOptions>);
+    }
+}
+
+/**
  * SchemaDiff describes structural differences between source (e.g. local) and target (e.g. staging).
  */
 export class SchemaDiff {
@@ -758,6 +946,173 @@ export class SchemaDiff {
 }
 
 /**
+ * ServerKV describes a server variable, runtime status metric, or SQLite PRAGMA entry.
+ */
+export class ServerKV {
+    "name": string;
+    "value": string;
+    "category"?: string;
+
+    /** Creates a new ServerKV instance. */
+    constructor($$source: Partial<ServerKV> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServerKV instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ServerKV {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ServerKV($$parsedSource as Partial<ServerKV>);
+    }
+}
+
+/**
+ * ServerProcess describes an active server session or running query entry.
+ */
+export class ServerProcess {
+    "id": string;
+    "user": string;
+    "host": string;
+    "database": string;
+    "command": string;
+    "timeSec": number;
+    "state": string;
+    "query": string;
+
+    /** Creates a new ServerProcess instance. */
+    constructor($$source: Partial<ServerProcess> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("user" in $$source)) {
+            this["user"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("database" in $$source)) {
+            this["database"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("timeSec" in $$source)) {
+            this["timeSec"] = 0;
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("query" in $$source)) {
+            this["query"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServerProcess instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ServerProcess {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ServerProcess($$parsedSource as Partial<ServerProcess>);
+    }
+}
+
+/**
+ * ServerSummary describes high-level engine, uptime, and session metadata for a connected database server.
+ */
+export class ServerSummary {
+    "engine": string;
+    "version": string;
+    "uptimeSec": number;
+    "activeConns": number;
+    "currentUser": string;
+    "currentDatabase": string;
+    "hostname": string;
+    "readOnly": boolean;
+
+    /** Creates a new ServerSummary instance. */
+    constructor($$source: Partial<ServerSummary> = {}) {
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("uptimeSec" in $$source)) {
+            this["uptimeSec"] = 0;
+        }
+        if (!("activeConns" in $$source)) {
+            this["activeConns"] = 0;
+        }
+        if (!("currentUser" in $$source)) {
+            this["currentUser"] = "";
+        }
+        if (!("currentDatabase" in $$source)) {
+            this["currentDatabase"] = "";
+        }
+        if (!("hostname" in $$source)) {
+            this["hostname"] = "";
+        }
+        if (!("readOnly" in $$source)) {
+            this["readOnly"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServerSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ServerSummary {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ServerSummary($$parsedSource as Partial<ServerSummary>);
+    }
+}
+
+/**
+ * ServerUser describes a database account or role visible to the current connection.
+ */
+export class ServerUser {
+    "name": string;
+    "host"?: string;
+    "superuser": boolean;
+    "canLogin": boolean;
+    "grants"?: string;
+
+    /** Creates a new ServerUser instance. */
+    constructor($$source: Partial<ServerUser> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("superuser" in $$source)) {
+            this["superuser"] = false;
+        }
+        if (!("canLogin" in $$source)) {
+            this["canLogin"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ServerUser instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ServerUser {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ServerUser($$parsedSource as Partial<ServerUser>);
+    }
+}
+
+/**
  * TableAlterOp describes a single ALTER TABLE or index operation for DDL preview.
  */
 export class TableAlterOp {
@@ -774,6 +1129,10 @@ export class TableAlterOp {
     "indexName"?: string;
     "indexCols"?: string[];
     "unique"?: boolean;
+    "newTableName"?: string;
+    "tableComment"?: string;
+    "defaultValue"?: string;
+    "nullable"?: boolean | null;
 
     /** Creates a new TableAlterOp instance. */
     constructor($$source: Partial<TableAlterOp> = {}) {
@@ -922,16 +1281,89 @@ export class TableFilter {
 }
 
 /**
+ * TableFullSchema aggregates complete table structure for the visual DDL designer.
+ */
+export class TableFullSchema {
+    "engine": string;
+    "database"?: string;
+    "table": string;
+    "createSql": string;
+    "tableEngine"?: string;
+    "collation"?: string;
+    "comment"?: string;
+    "autoIncrement"?: string;
+    "columns": ColumnDetail[];
+    "indexes": IndexInfo[];
+    "foreignKeys": ForeignKeyEdge[];
+    "triggers": DBObjectInfo[];
+
+    /** Creates a new TableFullSchema instance. */
+    constructor($$source: Partial<TableFullSchema> = {}) {
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("createSql" in $$source)) {
+            this["createSql"] = "";
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("indexes" in $$source)) {
+            this["indexes"] = [];
+        }
+        if (!("foreignKeys" in $$source)) {
+            this["foreignKeys"] = [];
+        }
+        if (!("triggers" in $$source)) {
+            this["triggers"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TableFullSchema instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TableFullSchema {
+        const $$createField8_0 = $$createType20;
+        const $$createField9_0 = $$createType18;
+        const $$createField10_0 = $$createType3;
+        const $$createField11_0 = $$createType22;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField8_0($$parsedSource["columns"]);
+        }
+        if ("indexes" in $$parsedSource) {
+            $$parsedSource["indexes"] = $$createField9_0($$parsedSource["indexes"]);
+        }
+        if ("foreignKeys" in $$parsedSource) {
+            $$parsedSource["foreignKeys"] = $$createField10_0($$parsedSource["foreignKeys"]);
+        }
+        if ("triggers" in $$parsedSource) {
+            $$parsedSource["triggers"] = $$createField11_0($$parsedSource["triggers"]);
+        }
+        return new TableFullSchema($$parsedSource as Partial<TableFullSchema>);
+    }
+}
+
+/**
  * TablePreviewOptions configures sorted, filtered, paginated table previews.
  */
 export class TablePreviewOptions {
+    "database"?: string;
     "sortCol"?: string;
 
     /**
      * ASC | DESC
      */
     "sortDir"?: string;
+    "sorts"?: TableSortSpec[];
     "filters"?: TableFilter[];
+    "rawWhere"?: string;
+    "includeTotalCount"?: boolean;
     "limit"?: number;
     "offset"?: number;
 
@@ -945,12 +1377,45 @@ export class TablePreviewOptions {
      * Creates a new TablePreviewOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TablePreviewOptions {
-        const $$createField2_0 = $$createType20;
+        const $$createField3_0 = $$createType24;
+        const $$createField4_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sorts" in $$parsedSource) {
+            $$parsedSource["sorts"] = $$createField3_0($$parsedSource["sorts"]);
+        }
         if ("filters" in $$parsedSource) {
-            $$parsedSource["filters"] = $$createField2_0($$parsedSource["filters"]);
+            $$parsedSource["filters"] = $$createField4_0($$parsedSource["filters"]);
         }
         return new TablePreviewOptions($$parsedSource as Partial<TablePreviewOptions>);
+    }
+}
+
+/**
+ * TableSortSpec describes a single ORDER BY directive for multi-column sorting.
+ */
+export class TableSortSpec {
+    "column": string;
+
+    /**
+     * ASC | DESC
+     */
+    "dir"?: string;
+
+    /** Creates a new TableSortSpec instance. */
+    constructor($$source: Partial<TableSortSpec> = {}) {
+        if (!("column" in $$source)) {
+            this["column"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TableSortSpec instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TableSortSpec {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TableSortSpec($$parsedSource as Partial<TableSortSpec>);
     }
 }
 
@@ -1007,5 +1472,11 @@ const $$createType15 = $Create.Array($$createType14);
 const $$createType16 = ColumnSpec.createFrom;
 const $$createType17 = IndexInfo.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = TableFilter.createFrom;
+const $$createType19 = ColumnDetail.createFrom;
 const $$createType20 = $Create.Array($$createType19);
+const $$createType21 = DBObjectInfo.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = TableSortSpec.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = TableFilter.createFrom;
+const $$createType26 = $Create.Array($$createType25);

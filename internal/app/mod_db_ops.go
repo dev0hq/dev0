@@ -494,9 +494,7 @@ func (api *DBAPI) GetDBSchemaCompletion(connID, database string) (map[string][]s
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(database) != "" {
-		c.DatabaseName = strings.TrimSpace(database)
-	}
+	c = db.WithDatabase(c, database)
 	return sqlMgr.GetSchemaCompletion(c, pw)
 }
 
@@ -510,8 +508,6 @@ func (api *DBAPI) GetDBForeignKeys(connID, database, table string) ([]db.Foreign
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(database) != "" {
-		c.DatabaseName = strings.TrimSpace(database)
-	}
+	c = db.WithDatabase(c, database)
 	return sqlMgr.ListForeignKeys(c, pw, table)
 }

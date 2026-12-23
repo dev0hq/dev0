@@ -78,6 +78,9 @@ func mcpTools() []mcpToolSpec {
 				},
 			},
 		},
+		mcpDBListDatabasesTool(),
+		mcpDBListObjectsTool(),
+		mcpDBTableSchemaTool(),
 		{
 			Name:        "redis_cmd",
 			Description: "Execute a strictly read-only Redis command against a saved connection.",
@@ -234,6 +237,8 @@ func (a *App) callMCPTool(name string, args map[string]any) (any, error) {
 			lvl = "all"
 		}
 		return a.logBuf.Query(src, lvl, "", intArg("limit", 50, 200)), nil
+	case "db_list_databases", "db_list_objects", "db_table_schema":
+		return a.callMCPDBv5Tool(name, args)
 	case "db_query":
 		sqlText := strArg("sql")
 		connID := strArg("connId")

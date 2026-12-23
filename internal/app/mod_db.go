@@ -69,13 +69,50 @@ func (m *DBModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "db",
-			Summary: "List configured database connections",
-			Run: func(_ []string) (any, error) {
-				_, deps, err := m.state()
-				if err != nil {
-					return nil, err
+			Summary: "Database commands: db [list|databases <connId>|objects <connId> [db]|schema <connId> <table> [db]|processes <connId>]",
+			Run: func(args []string) (any, error) {
+				action := "list"
+				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+					action = strings.ToLower(strings.TrimSpace(args[0]))
 				}
-				return deps.DB.ListDBConnections()
+				switch action {
+				case "list":
+					_, deps, err := m.state()
+					if err != nil {
+						return nil, err
+					}
+					return deps.DB.ListDBConnections()
+				case "databases":
+					if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+						return nil, fmt.Errorf("usage: db databases <connId>")
+					}
+					return m.api.ListDBDatabases(strings.TrimSpace(args[1]))
+				case "objects":
+					if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+						return nil, fmt.Errorf("usage: db objects <connId> [database]")
+					}
+					database := ""
+					if len(args) > 2 {
+						database = strings.TrimSpace(args[2])
+					}
+					return m.api.ListDBObjects(strings.TrimSpace(args[1]), database, "")
+				case "schema":
+					if len(args) < 3 || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[2]) == "" {
+						return nil, fmt.Errorf("usage: db schema <connId> <table> [database]")
+					}
+					database := ""
+					if len(args) > 3 {
+						database = strings.TrimSpace(args[3])
+					}
+					return m.api.GetDBTableFullSchema(strings.TrimSpace(args[1]), database, strings.TrimSpace(args[2]))
+				case "processes":
+					if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+						return nil, fmt.Errorf("usage: db processes <connId>")
+					}
+					return m.api.ListDBServerProcesses(strings.TrimSpace(args[1]))
+				default:
+					return nil, fmt.Errorf("unknown db subcommand %q (expected list, databases, objects, schema, or processes)", action)
+				}
 			},
 		},
 		{
@@ -267,6 +304,13 @@ func (api *DBAPI) SaveDBConnection(c store.DBConnection, password string) (store
 	if err != nil {
 		return store.DBConnection{}, err
 	}
+	c.DatabaseName = strings.TrimSpace(c.DatabaseName)
+	c.FilePath = strings.TrimSpace(c.FilePath)
+	eng := strings.ToLower(strings.TrimSpace(c.Engine))
+	if eng == "sqlite" && c.FilePath == "" {
+		return store.DBConnection{}, fmt.Errorf("SQLite connection requires a file path")
+	}
+	// MySQL and Postgres intentionally allow an empty DatabaseName for server-level connections.
 	var existingRef string
 	if c.ID == "" {
 		ref, err := store.NewSecretRef("db")

@@ -4,8 +4,11 @@ import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/
 import { invoke } from '../../lib/invoke';
 import type {
   BackupInfo,
+  ColumnDetail,
   ColumnInfo,
+  DatabaseInfo,
   DBConnection,
+  DBObjectInfo,
   ERDiagram,
   ExportProgress,
   ExportResult,
@@ -21,8 +24,15 @@ import type {
   RowEdit,
   SavedQuery,
   SchemaDiff,
+  ServerKV,
+  ServerProcess,
+  ServerSummary,
+  ServerUser,
+  SQLExportOptions,
   TableDDL,
   TableDetails,
+  TableFullSchema,
+  TableSortSpec,
 } from '../../lib/types';
 
 export interface DBTxStatus {
@@ -71,6 +81,10 @@ export interface TableAlterOpInput {
   indexName?: string;
   indexCols?: string[];
   unique?: boolean;
+  newTableName?: string;
+  tableComment?: string;
+  defaultValue?: string;
+  nullable?: boolean | null;
 }
 
 export interface TableFilterInput {
@@ -80,9 +94,13 @@ export interface TableFilterInput {
 }
 
 export interface TablePreviewOptionsInput {
+  database?: string;
   sortCol?: string;
   sortDir?: 'ASC' | 'DESC' | '';
+  sorts?: TableSortSpec[];
   filters?: TableFilterInput[];
+  rawWhere?: string;
+  includeTotalCount?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -98,7 +116,23 @@ export interface AnalyzedQueryPlan extends Omit<QueryPlan, 'nodes'> {
   rolledBack?: boolean;
 }
 
-export type { ExportProgress, ExportResult, PlanNode, QueryPlan, QueryResultSet };
+export type {
+  ColumnDetail,
+  DatabaseInfo,
+  DBObjectInfo,
+  ExportProgress,
+  ExportResult,
+  PlanNode,
+  QueryPlan,
+  QueryResultSet,
+  ServerKV,
+  ServerProcess,
+  ServerSummary,
+  ServerUser,
+  SQLExportOptions,
+  TableFullSchema,
+  TableSortSpec,
+};
 
 export const databaseApi = {
   listDBConnections: () =>
@@ -326,5 +360,185 @@ export const databaseApi = {
   exportSchemaDiffSQL: (engine: string, diff: SchemaDiff) =>
     invoke<string>('DBAPI', 'ExportSchemaDiffSQL', () =>
       wailsDB.ExportSchemaDiffSQL(engine, diff as unknown as wdb.SchemaDiff),
+    ),
+  listDBDatabases: (connId: string) =>
+    invoke<DatabaseInfo[]>(
+      'DBAPI',
+      'ListDBDatabases',
+      () => wailsDB.ListDBDatabases(connId),
+      () => [],
+    ),
+  createDBDatabase: (connId: string, name: string, charset = '', collation = '') =>
+    invoke<void>('DBAPI', 'CreateDBDatabase', () => wailsDB.CreateDBDatabase(connId, name, charset, collation)),
+  createDBDatabaseConfirmed: (
+    connId: string,
+    name: string,
+    charset = '',
+    collation = '',
+    confirmProd = false,
+  ) =>
+    invoke<void>('DBAPI', 'CreateDBDatabaseConfirmed', () =>
+      wailsDB.CreateDBDatabaseConfirmed(connId, name, charset, collation, confirmProd),
+    ),
+  dropDBDatabase: (connId: string, name: string, confirmProd = false) =>
+    invoke<void>('DBAPI', 'DropDBDatabase', () => wailsDB.DropDBDatabase(connId, name, confirmProd)),
+  listDBObjects: (connId: string, database = '', schema = '') =>
+    invoke<DBObjectInfo[]>(
+      'DBAPI',
+      'ListDBObjects',
+      () => wailsDB.ListDBObjects(connId, database, schema),
+      () => [],
+    ),
+  getDBObjectDDL: (connId: string, database: string, schema: string, kind: string, name: string) =>
+    invoke<string>(
+      'DBAPI',
+      'GetDBObjectDDL',
+      () => wailsDB.GetDBObjectDDL(connId, database, schema, kind, name),
+      () => '',
+    ),
+  getDBTableFullSchema: (connId: string, database: string, table: string) =>
+    invoke<TableFullSchema>('DBAPI', 'GetDBTableFullSchema', () =>
+      wailsDB.GetDBTableFullSchema(connId, database, table),
+    ),
+  previewTableAlterBatchSQL: (engine: string, table: string, ops: TableAlterOpInput[]) =>
+    invoke<string[]>(
+      'DBAPI',
+      'PreviewTableAlterBatchSQL',
+      () => wailsDB.PreviewTableAlterBatchSQL(engine, table, ops as unknown as wdb.TableAlterOp[]),
+      () => [],
+    ),
+  applyDBTableDDL: (connId: string, database: string, statements: string[], confirmProd = false) =>
+    invoke<void>('DBAPI', 'ApplyDBTableDDL', () =>
+      wailsDB.ApplyDBTableDDL(connId, database, statements, confirmProd),
+    ),
+  maintainDBTables: (connId: string, database: string, tables: string[], op: string, confirmProd = false) =>
+    invoke<string[]>(
+      'DBAPI',
+      'MaintainDBTables',
+      () => wailsDB.MaintainDBTables(connId, database, tables, op, confirmProd),
+      () => [],
+    ),
+  formatDBRows: (
+    engine: string,
+    table: string,
+    columns: string[],
+    rows: unknown[][],
+    pkCols: string[],
+    format: 'insert' | 'update' | 'tsv' | 'markdown' | 'csv' | 'json' | string,
+  ) =>
+    invoke<string>(
+      'DBAPI',
+      'FormatDBRows',
+      () => wailsDB.FormatDBRows(engine, table, columns, rows, pkCols, format),
+      () => '',
+    ),
+  runDBQueryInDatabase: (
+    queryId: string,
+    connId: string,
+    database: string,
+    sqlText: string,
+    limit: number,
+    offset: number,
+    timeoutSec: number,
+  ) =>
+    invoke<QueryResult>('DBAPI', 'RunDBQueryInDatabase', () =>
+      wailsDB.RunDBQueryInDatabase(queryId, connId, database, sqlText, limit, offset, timeoutSec),
+    ),
+  describeDBTableInDatabase: (connId: string, database: string, table: string) =>
+    invoke<ColumnInfo[]>(
+      'DBAPI',
+      'DescribeDBTableInDatabase',
+      () => wailsDB.DescribeDBTableInDatabase(connId, database, table),
+      () => [],
+    ),
+  getDBERDiagramInDatabase: (connId: string, database: string) =>
+    invoke<ERDiagram>('DBAPI', 'GetDBERDiagramInDatabase', () =>
+      wailsDB.GetDBERDiagramInDatabase(connId, database),
+    ),
+  explainDBQueryInDatabase: (connId: string, database: string, sqlText: string) =>
+    invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQueryInDatabase', () =>
+      wailsDB.ExplainDBQueryInDatabase(connId, database, sqlText),
+    ),
+  explainDBQueryAnalyzeInDatabase: (connId: string, database: string, sqlText: string, confirmProd = false) =>
+    invoke<AnalyzedQueryPlan>('DBAPI', 'ExplainDBQueryAnalyzeInDatabase', () =>
+      wailsDB.ExplainDBQueryAnalyzeInDatabase(connId, database, sqlText, confirmProd),
+    ),
+  applyDBBatchEditsInDatabase: (
+    connId: string,
+    database: string,
+    table: string,
+    edits: RowEdit[],
+    confirmProd = false,
+  ) =>
+    invoke<void>('DBAPI', 'ApplyDBBatchEditsInDatabase', () =>
+      wailsDB.ApplyDBBatchEditsInDatabase(
+        connId,
+        database,
+        table,
+        edits as unknown as wdb.RowEdit[],
+        confirmProd,
+      ),
+    ),
+  insertDBRowInDatabase: (connId: string, database: string, table: string, values: Record<string, unknown>) =>
+    invoke<void>('DBAPI', 'InsertDBRowInDatabase', () =>
+      wailsDB.InsertDBRowInDatabase(connId, database, table, values),
+    ),
+  updateDBRowByKeyInDatabase: (
+    connId: string,
+    database: string,
+    table: string,
+    pkValues: Record<string, unknown>,
+    targetCol: string,
+    newVal: unknown,
+  ) =>
+    invoke<void>('DBAPI', 'UpdateDBRowByKeyInDatabase', () =>
+      wailsDB.UpdateDBRowByKeyInDatabase(connId, database, table, pkValues, targetCol, newVal),
+    ),
+  deleteDBRowByKeyInDatabase: (
+    connId: string,
+    database: string,
+    table: string,
+    pkValues: Record<string, unknown>,
+  ) =>
+    invoke<void>('DBAPI', 'DeleteDBRowByKeyInDatabase', () =>
+      wailsDB.DeleteDBRowByKeyInDatabase(connId, database, table, pkValues),
+    ),
+  getDBServerSummary: (connId: string) =>
+    invoke<ServerSummary>('DBAPI', 'GetDBServerSummary', () => wailsDB.GetDBServerSummary(connId)),
+  listDBServerProcesses: (connId: string) =>
+    invoke<ServerProcess[]>(
+      'DBAPI',
+      'ListDBServerProcesses',
+      () => wailsDB.ListDBServerProcesses(connId),
+      () => [],
+    ),
+  killDBServerProcess: (connId: string, processId: string, confirmProd = false) =>
+    invoke<void>('DBAPI', 'KillDBServerProcess', () =>
+      wailsDB.KillDBServerProcess(connId, processId, confirmProd),
+    ),
+  listDBServerVariables: (connId: string, filter = '') =>
+    invoke<ServerKV[]>(
+      'DBAPI',
+      'ListDBServerVariables',
+      () => wailsDB.ListDBServerVariables(connId, filter),
+      () => [],
+    ),
+  listDBServerStatus: (connId: string, filter = '') =>
+    invoke<ServerKV[]>(
+      'DBAPI',
+      'ListDBServerStatus',
+      () => wailsDB.ListDBServerStatus(connId, filter),
+      () => [],
+    ),
+  listDBServerUsers: (connId: string) =>
+    invoke<ServerUser[]>(
+      'DBAPI',
+      'ListDBServerUsers',
+      () => wailsDB.ListDBServerUsers(connId),
+      () => [],
+    ),
+  exportDBSQLAdvanced: (connId: string, opts: SQLExportOptions) =>
+    invoke<ExportResult>('DBAPI', 'ExportDBSQLAdvanced', () =>
+      wailsDB.ExportDBSQLAdvanced(connId, opts as unknown as wdb.SQLExportOptions),
     ),
 };

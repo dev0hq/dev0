@@ -3,8 +3,11 @@
 
 export {
     BackupInfo,
+    ColumnDetail,
     ColumnInfo,
     ColumnSpec,
+    DBObjectInfo,
+    DatabaseInfo,
     ERDiagram,
     ERTable,
     ExportResult,
@@ -19,11 +22,18 @@ export {
     QueryResult,
     QueryResultSet,
     RowEdit,
+    SQLExportOptions,
     SchemaDiff,
+    ServerKV,
+    ServerProcess,
+    ServerSummary,
+    ServerUser,
     TableAlterOp,
     TableDDL,
     TableDetails,
     TableFilter,
+    TableFullSchema,
     TablePreviewOptions,
+    TableSortSpec,
     TxStatus
 } from "./models.js";

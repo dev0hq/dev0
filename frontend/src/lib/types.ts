@@ -21,7 +21,10 @@ export type {
 
 export type {
   BackupInfo,
+  ColumnDetail,
   ColumnInfo,
+  DatabaseInfo,
+  DBObjectInfo,
   ERDiagram,
   ERTable,
   ExportResult,
@@ -35,8 +38,15 @@ export type {
   QueryResultSet,
   RowEdit,
   SchemaDiff,
+  ServerKV,
+  ServerProcess,
+  ServerSummary,
+  ServerUser,
+  SQLExportOptions,
   TableDDL,
   TableDetails,
+  TableFullSchema,
+  TableSortSpec,
 } from '../../bindings/github.com/dev0hq/dev0/internal/db/models';
 
 export type {
