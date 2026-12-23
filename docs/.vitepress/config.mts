@@ -109,6 +109,7 @@ export default defineConfig({
           { text: 'Headless Daemon (dev0d)', link: '/guide/daemon' },
           { text: 'Remote SSH Devboxes', link: '/guide/remotes' },
           { text: 'Native Go Proxy & FastCGI', link: '/guide/native-proxy' },
+          { text: 'Database Workbench', link: '/guide/database' },
           { text: 'Packs & Plugins', link: '/guide/plugins' },
           { text: 'Plugin Authoring Guide', link: '/guide/plugin-authoring' },
           { text: 'Migrating from Laragon or XAMPP', link: '/guide/migration' },
@@ -121,6 +122,7 @@ export default defineConfig({
       {
         text: 'Migration',
         items: [
+          { text: 'Upgrading v4 → v5', link: '/migration/v4-to-v5' },
           { text: 'Upgrading v3 → v4', link: '/migration/v3-to-v4' },
           { text: 'Upgrading v2 → v3', link: '/migration/v2-to-v3' },
           { text: 'Upgrading v1 → v2', link: '/migration/v1-to-v2' },

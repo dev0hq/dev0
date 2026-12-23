@@ -29,6 +29,10 @@ dev0.exe --cli http run <collection> --env <env>      # Run a saved HTTP collect
 dev0.exe --cli remote list                            # List saved remote SSH devboxes
 dev0.exe --cli remote status staging-eu               # Verify SHA-256 trust & query remote services
 dev0.exe --cli remote tunnels up staging-eu           # Start declared loopback tunnels (--confirm-prod for prod)
+dev0.exe --cli db databases <connId>                  # List databases/catalogs on a saved connection
+dev0.exe --cli db objects <connId> [database]         # List tables, views, triggers, routines & events
+dev0.exe --cli db schema <connId> <table> [database]  # Inspect full table DDL schema (columns/indexes/FKs)
+dev0.exe --cli db processes <connId>                  # List active server sessions/queries
 dev0.exe --cli workspace status .                     # Inspect .dev0.json v4, trust, and .dev0.lock v2 drift
 dev0.exe --cli workspace up .                         # Start declared services, pools, watchers & tunnels
 dev0.exe --cli workspace down .                       # Stop active workspace watchers
@@ -48,7 +52,7 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `vhosts` | `sites` (`mod_sites.go`) | Sync result (`sitesCount`, `validated`, `reloaded`) |
 | `logs` | `logs` (`mod_logs.go`) | `logs [source] [limit]` — query session log index (`QueryLogsV2`, supports `since:15m` and structured predicates) |
 | `ssh` | `ssh` (`mod_ssh.go`) | List saved SSH hosts |
-| `db` | `database` (`mod_db.go`) | List configured database connections |
+| `db` | `database` (`mod_db.go`, `mod_db_objects.go`, `mod_db_admin.go`) | `db [list\|databases <connId>\|objects <connId> [database]\|schema <connId> <table> [database]\|processes <connId>]` — inspect connections, catalogs, objects, full table schema, and active server processes |
 | `backups` | `database` (`mod_db.go`) | `backups [list\|prune] [keep]` — manage DB backups |
 | `redis` | `redis` (`mod_redis.go`) | List configured Redis connections (`redis_connections`) |
 | `http` | `http` (`mod_http.go`) | `http [webhooks\|run <collection> --env <env>]` — inspect webhook catcher or execute an HTTP collection |
@@ -82,7 +86,7 @@ See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v3 → v4](..
 
 ## Opt-In MCP Bridge (`--mcp`)
 
-`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing read-only and opt-in mutating tools (`service_restart`, `workspace_up`, `db_write_query`, `redis_write_cmd` — blocked in default `read-only` mode), 3 resources (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), and 2 prompts (`diagnose_site`, `inspect_slow_query`). It is disabled by default — enable in **Settings → AI & MCP Hub** or pass `dev0.exe --mcp --allow`. See [Local MCP Bridge](../guide/mcp.md).
+`dev0.exe --mcp` starts a pure-stdlib JSON-RPC 2.0 MCP server over stdio exposing read-only tools (including `db_list_databases`, `db_list_objects`, and `db_table_schema` added in `v5.0.0`), opt-in mutating tools (`service_restart`, `workspace_up`, `db_write_query`, `redis_write_cmd` — blocked in default `read-only` mode), 3 resources (`dev0://sites`, `dev0://services`, `dev0://logs/recent`), and 2 prompts (`diagnose_site`, `inspect_slow_query`). It is disabled by default — enable in **Settings → AI & MCP Hub** or pass `dev0.exe --mcp --allow`. See [Local MCP Bridge](../guide/mcp.md).
 
 ## Privileged One-Shot Helper Flags
 

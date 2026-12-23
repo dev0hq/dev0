@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-23
+
+Major **Database Workbench** overhaul delivering a HeidiSQL-style split layout, server-level multi-database connections, inline Table Designer, Power Data Grid, Server Admin console, streaming SQL dump dialog, expanded `db` CLI verbs, and three read-only MCP tools. Zero breaking `config.json` or SQLite schema migrations — existing `v4.x` connections open directly.
+
+### Added
+
+- **Server-Level Multi-DB Backend & Core APIs (`internal/db/`):**
+  - Made `databaseName` optional for MySQL/PostgreSQL connections via `WithDatabase` and per-`(connID, database)` pooling (`driver.go`, plus `TotalCount` on `QueryResult`).
+  - Added catalog management (`databases.go`: `ListDatabases`, `CreateDatabaseWithOptions`, `DropDatabase` blocking system DBs), object explorer (`objects.go`: tables/views/triggers/routines/events + DDL lookup), inline DDL designer & maintenance (`ddl_designer.go`: `GetTableFullSchema`, `BuildTableAlterBatchSQL`, `ApplyTableDDL`, allowlisted `MaintainTables`), validated Raw `WHERE` + multi-column sort + optional exact `COUNT(*)` (`filter.go`), row formatter (`export_rows.go`: `insert`/`update`/`tsv`/`markdown`/`csv`/`json`), server admin introspection (`server_info.go`), and pure-Go streaming SQL/gzip dump (`dump_advanced.go`).
+  - Added `FuzzValidateWhereClause` and `FuzzBuildTableAlterBatchSQL` (`internal/db/fuzz_test.go`).
+- **App RPCs, CLI Verbs & Read-Only MCP v5 Tools (`internal/app/`):**
+  - Added `mod_db_objects.go` and `mod_db_admin.go` exposing catalog, object DDL, table designer, table maintenance (`ReadOnly` & `confirmProd` enforced incl. `optimize`), row formatting, database-scoped query/explain/edit RPCs, server process/variable/status/user inspection, process kill guards, and path-validated `ExportDBSQLAdvanced` with `db:export-progress` events.
+  - Expanded `dev0.exe --cli db` with `list`, `databases <connId>`, `objects <connId> [database]`, `schema <connId> <table> [database]`, and `processes <connId>`.
+  - Added read-only MCP v5 tools (`mcp_db_v5.go`): `db_list_databases`, `db_list_objects` (500-object cap), and `db_table_schema` (200-trigger cap).
+- **HeidiSQL Database Workbench UI (`frontend/src/views/database/`):**
+  - Rebuilt `DatabaseView.svelte` with a left Connections & expandable Server → Databases tree (`DbConnectionsPanel`, `DbConnectionDbTree` with pinning & system DB toggle; zero table lists under connections), right 8-tab workspace (`DbWorkspaceTabs`, `DbWorkspaceHost`: `Database | Table | Data | Query | ER | Diff | Backups | Server`), and collapsible `DbSqlActivityLog` strip (`Copy SQL`, `Open in Query`, `Clear`).
+  - Added `DbObjectsPane` / `DbObjectsToolbar`, inline `DbTableDesignerPane` (`Columns | Indexes | Foreign Keys | Options | SQL`), `DbDataPane` (Visual/Raw `WHERE`, multi-sort, column resize/visibility, `Copy As`), `DbQueryWorkspace`, `DbServerPane` (`Processes | Variables | Status | Users`), `DbCreateDatabaseDialog`, and `DbTransferDialog`.
+- **Docs & Migration:**
+  - Added `docs/guide/database.md` and `docs/migration/v4-to-v5.md`, updated VitePress sidebar, CLI reference, architecture overview, README, and `DESIGN.md`.
+
+### Changed
+
+- Retired `DbTablesSidebar.svelte`, `DbBottomPane.svelte`, and `DbSchemaTable.svelte` in favor of the modular 8-tab HeidiSQL workbench panes.
+
 ## [4.0.2] - 2026-12-22
 
 ### Fixed

@@ -51,6 +51,11 @@ flowchart TD
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
 
+## What Changed in `v5.0.0`
+
+- **HeidiSQL Database Workbench (`frontend/src/views/database/*`, `DatabaseView.svelte`):** Split the left sidebar into Connections & expandable Server → Databases tree only (`DbConnectionDbTree.svelte`), retired `DbTablesSidebar`, `DbBottomPane`, and `DbSchemaTable`, and introduced a right 8-tab workspace (`Database | Table | Data | Query | ER | Diff | Backups | Server`) with a collapsible `DbSqlActivityLog` strip, inline `DbTableDesignerPane` (`Columns | Indexes | Foreign Keys | Options | SQL`), `DbDataPane` (Raw `WHERE`, multi-sort, column resize, Copy As), `DbQueryWorkspace`, `DbServerPane`, and `DbTransferDialog` streaming SQL dump UI.
+- **Database Core & App Modules (`internal/db/`, `internal/app/`):** Added `internal/db/{databases,objects,ddl_designer,export_rows,server_info,dump_advanced}.go`, keyed connection pools by `(connID, database)` via `WithDatabase`, added `ValidateWhereClause` + multi-column sort + optional `TotalCount`, added `internal/app/mod_db_{objects,admin}.go` RPCs (enforcing `ReadOnly` & `confirmProd`), expanded `--cli db` verbs, and added read-only MCP v5 tools in `internal/app/mcp_db_v5.go` (`db_list_databases`, `db_list_objects`, `db_table_schema`).
+
 ## What Changed in `v4.0.0`
 
 - **Authoritative `dev0d` Runtime & IPC Protocol v4 (`cmd/dev0d`, `internal/daemon`, `internal/app/daemon_bridge.go`):** `dev0d` becomes the default per-user runtime host over Named Pipe / `0600` Unix socket (zero TCP listener) with IPC v4 capability handshakes, multiplexed event streaming, detachable PTY sessions (`64 KiB/session` scrollback ring, `dev0 --cli attach <session>`), and a bounded `25 MiB` rotating session log index (`QueryLogsV2`). Emergency `--in-process` fallback is retained through `v4.0.x`, and the tray distinguishes **Quit GUI only** from **Quit & stop stack**.
