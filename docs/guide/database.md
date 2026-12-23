@@ -1,6 +1,6 @@
 # Database Workbench
 
-Starting in **`v5.0.0`**, the **Databases** module uses a HeidiSQL-style workbench split designed for fast multi-database browsing, inline schema design, bulk data inspection, and server administration across **MySQL/MariaDB**, **PostgreSQL**, and **SQLite** (including SSH-tunneled connections).
+Starting in **`v5.0.0`** (and expanded in **`v6.0.0`**), the **Databases** module uses a HeidiSQL-style workbench split designed for fast multi-database browsing, inline schema design, bulk data inspection, row-level data diff/sync, encrypted backups, and server administration across **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** (including SSH-tunneled connections).
 
 ## Workbench Layout
 
@@ -28,9 +28,16 @@ Starting in **`v5.0.0`**, the **Databases** module uses a HeidiSQL-style workben
 | **Data** | Power Data Grid with **Visual** and **Raw WHERE** filters (validated, with persisted history), multi-column sorting, column resize & visibility picker, optional exact `SELECT COUNT(*)`, FK jump back/forward history, staged composite-PK inline edits, bulk delete/duplicate, and **Copy As** (`SQL INSERT`, `SQL UPDATE`, `CSV`, `TSV`, `JSON`, `Markdown`). |
 | **Query** | Multi-tab SQL editor (up to 8 tabs) with schema-aware autocomplete, statement-at-cursor execution (`Ctrl+Enter`), formatter (`Shift+Alt+F`), pinned session transactions (`Begin`/`Commit`/`Rollback`), timeout selector, and `EXPLAIN` / rollback-wrapped `EXPLAIN ANALYZE`. |
 | **ER** | Interactive SVG entity-relationship diagram for the active database with click-to-open table data and **Mermaid** copy export. |
-| **Diff** | Compare schemas across connections and export migration SQL. |
-| **Backups** | View, restore, delete, and prune scheduled or manual database backups. |
+| **Diff** | **`Schema Diff \| Data Diff`** toggle: compare schemas across connections and export migration SQL, or run row-level **Data Diff & Sync** with auto-detected PKs, row preview, `SyncSQL`, `readOnly` target lock, and `confirmProd` protection (`v6.0.0`). |
+| **Backups** | View, restore, delete, prune, and restore **AES-256-GCM encrypted `.sql.gz.enc`** backups (`v6.0.0`; passphrases cleared immediately after each RPC). |
 | **Server** | Server Admin console (`Processes`, `Variables`, `Status`, `Users`) with live summary metrics (`Uptime`, `Conns`, `User`, `Host`), optional auto-refresh, case-insensitive filter, and process kill action. |
+
+## Database Pro Additions (`v6.0.0`)
+
+- **MariaDB & MSSQL drivers:** Built-in engine options with default ports (`mariadb`: `3306`, `mssql`: `1433`).
+- **`Ctrl+P` Quick Jump:** Debounced catalog search (`searchDBCatalog`) across connections, databases, and tables with `↑`/`↓`/`Enter` navigation.
+- **Grid Selection Stats:** Compact footer summary strip (`count`, `numericCount`, `nullCount`, `distinctCount`, `sum`, `avg`, `min`, `max`) when rows are selected in **Data**.
+- **Encrypted Backups (`.sql.gz.enc`):** Toggle **Encrypt backup (AES-256-GCM `.sql.gz.enc`)** in **Export SQL…** or click **Restore encrypted…** in **Backups**. Passphrases are never persisted and are cleared immediately pre/post RPC.
 
 ## Export Database as SQL
 
@@ -60,6 +67,8 @@ dev0.exe --cli db databases <connId>
 dev0.exe --cli db objects <connId> [database]
 dev0.exe --cli db schema <connId> <table> [database]
 dev0.exe --cli db processes <connId>
+dev0.exe --cli db query <connId> <sql> [--format json|csv|table]
+dev0.exe --cli db diff <srcId> <tgtId> <table>
 ```
 
 When the [Local MCP Bridge](./mcp.md) is enabled, three additional read-only tools are available:
@@ -68,4 +77,4 @@ When the [Local MCP Bridge](./mcp.md) is enabled, three additional read-only too
 - `db_list_objects` — list tables, views, triggers, routines, and events (capped at `500` objects)
 - `db_table_schema` — inspect full table structure (`columns`, `indexes`, `foreignKeys`, `triggers`, `CREATE` SQL; triggers capped at `200`)
 
-See [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 delta and rollback instructions.
+See [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for the v6.0 delta and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.

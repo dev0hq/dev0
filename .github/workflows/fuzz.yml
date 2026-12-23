@@ -44,6 +44,14 @@ jobs:
             "./internal/plugins:FuzzPluginPanelSchema"
             "./internal/redisx:FuzzRedisClusterCursor"
             "./internal/httpclient:FuzzCollectionRunner"
+            "./internal/db:FuzzValidateWhereClause"
+            "./internal/db:FuzzBuildTableAlterBatchSQL"
+            "./internal/db:FuzzBuildDataSyncSQL"
+            "./internal/db:FuzzDecryptBackupBytes"
+            "./internal/httpclient:FuzzParseOpenAPIOrPostman"
+            "./internal/httpclient:FuzzEvaluateExtractors"
+            "./internal/config:FuzzParseTeamBundle"
+            "./internal/daemon:FuzzDaemonIPCv5"
           )
           for entry in "${targets[@]}"; do
             pkg="${entry%%:*}"

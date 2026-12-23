@@ -137,7 +137,7 @@ test.describe('dev0 smoke & Quiet Graphite v4 visual/a11y matrix', () => {
       await btn.click();
       await expect(btn).toHaveAttribute('aria-current', 'page');
       await expect(main).toBeVisible();
-      await expect(main.locator(':scope > *').first()).toBeVisible();
+      await expect(main.locator(':scope > :not(.hidden)').first()).toBeVisible();
       await expect(page.locator('.fatal')).toHaveCount(0);
       await assertNoHorizontalOverflow(page, `view ${label} 1280x720`);
       const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');

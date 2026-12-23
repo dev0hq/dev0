@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-23
+
+Major workbench release covering the full `v5.2`–`v6.0` cycle: MariaDB/MSSQL database drivers, row-level Data Diff & Sync, `Ctrl+P` Quick Jump, grid selection stats, AES-256-GCM encrypted backups, Redis v2 (Lua/Pipeline, prefix memory tree, live `MONITOR`), HTTP Studio v2 (OpenAPI 3 / Postman v2.1 import & export, extractors, response diff, GraphQL introspection), Stack Topology graph, `.dev0.json` v5 Overlays, secret-free `.dev0.bundle` team bundles, `schemaVersion: 5` config auto-migration, `dev0d` IPC Protocol v5, Plugin Protocol v4, Global Search v2, multi-window sync, and 26 weekly Go fuzz targets.
+
+### Added
+
+- **Database Pro (`internal/db/`, `internal/app/mod_db_v6.go`, `frontend/src/views/database/`):**
+  - Added **MariaDB** (`3306`) and **MSSQL** (`1433`) drivers and default ports in `DbConnectionDialog.svelte`.
+  - Added row-level **Data Diff & Sync** (`data_diff.go`, `DbSchemaDiffPane.svelte` `Schema Diff | Data Diff` toggle, `DbDataDiffPane.svelte`, `DbDataDiffResults.svelte`) with PK auto-detect, generated `SyncSQL`, target `readOnly` disable guard, and `confirmProd` protection.
+  - Added **`Ctrl+P` Quick Jump** (`SearchDBCatalog`, `DbQuickJumpDialog.svelte`), pure grid selection stats (`dbGridStats.ts`, `dbGridStats.test.ts` wired into `frontend/package.json`, `DbSelectionStatsStrip.svelte`), and AES-256-GCM encrypted `.sql.gz.enc` backups/restore (`backup_enc.go`, `DbTransferDialog.svelte`, `DbEncryptedRestoreDialog.svelte`).
+  - Expanded `--cli db` with `query <connId> <sql> [--format json|csv|table]` and `diff <srcId> <tgtId> <table>`.
+- **Redis v2 (`internal/redisx/`, `internal/store/redis_v6.go`, `internal/app/mod_redis_v6.go`, `frontend/src/views/redis/`):**
+  - Added connection folders (`SetRedisConnectionFolder`, `ListRedisConnectionFolders`), SSH tunnel badge, and pre-save draft connection testing (`RedisTestConnectionDraft` / `RedisTestConnectionDetailed`).
+  - Added `Lua & Pipeline` tab (`lua.go`, `RedisLuaPipelinePane.svelte`, `EVAL_RO` badge on RO, max 100 pipeline commands) and `Memory & Monitor` tab (`prefix_mem.go`, `monitor.go`, `RedisMemoryTreePane.svelte`, `RedisMonitorStream.svelte` capped to 200 lines with 5-minute auto-stop and unconditional `confirmProd` on production connections including read-only).
+- **HTTP Studio v2 (`internal/httpclient/`, `internal/app/mod_http_v6.go`, `frontend/src/views/http/`):**
+  - Added OpenAPI 3 / Postman v2.1 collection import and OpenAPI 3.0.3 export (`openapi_import.go`, `HttpImportSpecDialog.svelte`).
+  - Added declarative `jsonpath`/`header`/`regex` variable extractors (`extractors.go`, `HttpExtractorsPane.svelte`), pinned baseline unified/side-by-side response diff (`diff.go`, `HttpResponseDiffPane.svelte`), and 1-click GraphQL schema introspection (`graphql_introspect.go`, `HttpGraphqlPane.svelte`).
+- **Stack Topology, Overlays & Team Bundles (`internal/config/`, `internal/app/`, `frontend/src/views/services/`, `frontend/src/modules/workspaces/`):**
+  - Added live layered **Stack Topology** graph (`mod_topology.go`, `StackTopologyPane.svelte`, `Table | Topology` toggle in `ServicesToolbar.svelte`) with CSS-token SVG edges, port conflict highlights, layer filters, and inspector detail card.
+  - Added `.dev0.json` v5 **Overlays** (`workspace_v5.go`, `WorkspaceOverlaysPanel.svelte`, `SafeMode = true` default, `confirmProd` on prod overlays) and secret-free SHA-256 verified **`.dev0.bundle`** export/import (`bundle.go`, `WorkspaceBundleDialog.svelte`, rejecting secret keys/inline credentials/PEMs with constant-time digest verification).
+- **Platform v5/v4, Global Search v2 & Multi-Window Sync (`internal/config/schema_v5.go`, `internal/daemon/`, `internal/plugins/protocol_v4.go`, `internal/app/`):**
+  - Upgraded `config.json` to `schemaVersion: 5` (`windowSync`, optional `activeOverlay`) with lossless `v2`/`v3`/`v4 → v5` auto-migration and atomic `0600` backups.
+  - Upgraded `dev0d` to **IPC Protocol v5** (`ipc_v5.go`, `MinProtocolVersion = 4` negotiation, bounded 256-LRU `DBPoolBroker`, non-blocking `WindowSyncHub`) and Tier B plugins to **Plugin Protocol v4** (`ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool` with `v4`/`v3`/`v2` fallback).
+  - Added `GlobalSearchV2` (cap 60, redacted) in `CommandPalette.svelte`, multi-window sync indicator in `ShellStatusBar.svelte`, and synced pop-out tooltip in `TitleBar.svelte`.
+- **Testing, Fuzz CI & Docs:**
+  - Fixed `e2e/smoke.spec.mjs` visibility assertion (`:not(.hidden)`), added `e2e/v6.spec.mjs`, registered **8 new fuzz targets** in `.github/workflows/fuzz.yml` (**26 total**), wired `dbGridStats.test.ts` into `frontend/package.json`, added `docs/migration/v5-to-v6.md`, and updated reference docs.
+
 ## [5.1.0] - 2026-12-23
 
 Adds DBeaver-style nested connection folder grouping, an inline SSH Tunnel tab with create-and-attach bastion creation and TOFU retry, opt-in production write unlock, and pre-save draft connection testing with latency, server version, SSH, and TLS telemetry. Zero breaking config or SQLite schema migrations.

@@ -33,7 +33,9 @@ dev0.exe --cli db databases <connId>                  # List databases/catalogs 
 dev0.exe --cli db objects <connId> [database]         # List tables, views, triggers, routines & events
 dev0.exe --cli db schema <connId> <table> [database]  # Inspect full table DDL schema (columns/indexes/FKs)
 dev0.exe --cli db processes <connId>                  # List active server sessions/queries
-dev0.exe --cli workspace status .                     # Inspect .dev0.json v4, trust, and .dev0.lock v2 drift
+dev0.exe --cli db query <connId> <sql> [--format json|csv|table] # Execute query headlessly
+dev0.exe --cli db diff <srcId> <tgtId> <table>        # Row-level data diff between two connections
+dev0.exe --cli workspace status .                     # Inspect .dev0.json v5, trust, and .dev0.lock v2 drift
 dev0.exe --cli workspace up .                         # Start declared services, pools, watchers & tunnels
 dev0.exe --cli workspace down .                       # Stop active workspace watchers
 dev0.exe --cli workspace switch .                     # Switch active workspace (tearing down prior watchers)
@@ -52,7 +54,7 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `vhosts` | `sites` (`mod_sites.go`) | Sync result (`sitesCount`, `validated`, `reloaded`) |
 | `logs` | `logs` (`mod_logs.go`) | `logs [source] [limit]` — query session log index (`QueryLogsV2`, supports `since:15m` and structured predicates) |
 | `ssh` | `ssh` (`mod_ssh.go`) | List saved SSH hosts |
-| `db` | `database` (`mod_db.go`, `mod_db_objects.go`, `mod_db_admin.go`) | `db [list\|databases <connId>\|objects <connId> [database]\|schema <connId> <table> [database]\|processes <connId>]` — inspect connections, catalogs, objects, full table schema, and active server processes |
+| `db` | `database` (`mod_db.go`, `mod_db_objects.go`, `mod_db_admin.go`, `mod_db_v6.go`) | `db [list\|databases <connId>\|objects <connId> [database]\|schema <connId> <table> [database]\|processes <connId>\|query <connId> <sql> [--format json\|csv\|table]\|diff <srcId> <tgtId> <table>]` — inspect connections, catalogs, objects, full table schema, processes, run queries, and diff table data |
 | `backups` | `database` (`mod_db.go`) | `backups [list\|prune] [keep]` — manage DB backups |
 | `redis` | `redis` (`mod_redis.go`) | List configured Redis connections (`redis_connections`) |
 | `http` | `http` (`mod_http.go`) | `http [webhooks\|run <collection> --env <env>]` — inspect webhook catcher or execute an HTTP collection |
@@ -73,16 +75,16 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 
 ## Headless Daemon (`dev0d`) & `--in-process` Fallback
 
-In `v4.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v4** over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
+In `v6.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v5** (negotiating back to v4 via `MinProtocolVersion = 4`) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v4)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v5)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
-dev0.exe --in-process           # Emergency fallback: run GUI in-process without dev0d (retained in v4.0.x)
+dev0.exe --in-process           # Emergency fallback: run GUI in-process without dev0d
 ```
 
-See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v3 → v4](../migration/v3-to-v4.md).
+See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v4/v5 → v6](../migration/v5-to-v6.md).
 
 ## Opt-In MCP Bridge (`--mcp`)
 
@@ -106,13 +108,13 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (`schemaVersion: 4`, sectioned layout) |
-| `config.v3.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v3 |
+| `config.json` | Global workbench config (`schemaVersion: 5`, sectioned layout with `windowSync` & `activeOverlay`) |
+| `config.v{2,3,4}.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v2/v3/v4 |
 | `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `redis_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `mcp_audit_log`, `reviews_inbox_cache`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `dev0.v3.*.bak.db` | Pre-migration SQLite snapshot created before v4 breaking table migrations |
 | `services.d/` | Custom or overridden `ServiceManifest` v2 JSON files |
 | `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
-| `plugins.d/` | Tier B out-of-process stdio JSON-RPC v3 plugins (`plugin.json` + SHA-256 verified binary) |
+| `plugins.d/` | Tier B out-of-process stdio JSON-RPC v4 plugins (`plugin.json` + SHA-256 verified binary; v3/v2 fallback) |
 | `runtimes/` | Downloaded portable runtime binaries (SHA-256 verified) |
 | `logs/` | Managed daemon logs |
 | `backups/` | Scheduled and manual database backups |
@@ -123,7 +125,7 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | Command | Mode | Notes |
 | --- | --- | --- |
 | `go build -trimpath -tags production -ldflags "-H windowsgui -s -w" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
-| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v4`) |
+| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v5`) |
 | `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |
 | `GOOS=linux go vet -tags purego ./internal/...` | Cross-OS check | Non-Windows compilation/vet verification |

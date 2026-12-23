@@ -5,11 +5,11 @@
 ```mermaid
 flowchart TD
     Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts, --in-process)"]
-    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v4, PTY mux, session log index)"]
+    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v5, DB pool broker, window sync, PTY mux)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
-    Core["Core & Foundation (config v4, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v3, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
+    Core["Core & Foundation (config v5, bundle, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v4, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
     FE["frontend/src (App.svelte thin shell + lazy overlays + auto-discovered modules/* + views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC & models) + HandleStream"]
 
@@ -50,6 +50,13 @@ flowchart TD
    - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## What Changed in `v6.0.0`
+
+- **Schema v5, Overlays & Team Bundles (`internal/config/{schema_v5,workspace_v5,bundle}.go`, `internal/app/mod_workspaces_overlay.go`):** Lossless `v2/v3/v4 → v5` `config.json` auto-migration (`windowSync`, `activeOverlay`) with atomic `0600` backups; `.dev0.json` v5 `overlays` (`confirmProd` + `SafeMode` defaults); `.dev0.bundle` secret-free export/import with `DisallowUnknownFields`, recursive forbidden-key/credential/PEM scanning, and constant-time SHA-256 verification.
+- **`dev0d` IPC Protocol v5 & Plugin Protocol v4 (`internal/daemon/`, `internal/plugins/protocol_v4.go`):** IPC v5 maintains `MinProtocolVersion = 4` negotiation and adds bounded 256-LRU `DBPoolBroker` (`db.pool.{list,evict,stats}`) plus non-blocking `WindowSyncHub` (`window.{register,list,broadcast}`). Tier B plugins negotiate Protocol v4 (`v4`/`v3`/`v2` fallback) with `ui:tab`, `formatter:sql`, `formatter:redis`, and `mcp:tool` capabilities.
+- **Database Pro, Redis v2 & HTTP Studio v2:** Added MariaDB/MSSQL drivers, row-level `data_diff.go`, AES-256-GCM `backup_enc.go`, `Ctrl+P` `SearchDBCatalog`, pure `dbGridStats.ts`; Redis folders, draft testing, Lua/Pipeline runner, prefix memory tree, and bounded `MONITOR`; HTTP OpenAPI 3 / Postman v2.1 import & export, extractors, response diff, and GraphQL introspection.
+- **Stack Topology, Global Search v2 & 26 Fuzz Targets:** Added `mod_topology.go` + `StackTopologyPane.svelte` layered SVG graph, `mod_search_v2.go` in `CommandPalette.svelte`, `mod_windows_v6.go` multi-window sync indicator in `ShellStatusBar.svelte`, and expanded weekly Go fuzzing from 18 to **26 targets**.
 
 ## What Changed in `v5.0.0`
 

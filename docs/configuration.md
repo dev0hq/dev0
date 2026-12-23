@@ -2,8 +2,8 @@
 
 `dev0` uses four JSON configuration surfaces:
 
-1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 4`)
-2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 4`) + optional path-free `.dev0.lock` (`version: 2`)
+1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 5`)
+2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 5`) + optional path-free `.dev0.lock` (`version: 2`) + optional `.dev0.bundle` team bundle
 3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json` (`ServiceManifest` v2)
 4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json`
 
@@ -13,29 +13,25 @@ Editor JSON Schemas: [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.js
 
 ---
 
-## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 4`)
+## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 5`)
 
-Schema source: [`internal/config/config.go`](../internal/config/config.go) and [`internal/config/schema_v4.go`](../internal/config/schema_v4.go). Missing files are generated automatically with safe defaults.
+Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v4.go`](../internal/config/schema_v4.go), and [`internal/config/schema_v5.go`](../internal/config/schema_v5.go). Missing files are generated automatically with safe defaults.
 
-### Lossless v3 → v4 Auto-Migration (v1/v2 Removed)
+### Lossless `v2/v3/v4 → v5` Auto-Migration (`v1` Rejected)
 
 When `config.Load` reads `config.json`:
 
-- **Legacy `v1` and `v2` files (`schemaVersion < 3`) are rejected** in `v4.0.0` — upgrade through `v3.4.x` first.
-- **`v3` sectioned files (`schemaVersion: 3`) migrate losslessly:**
-  - Consolidates `network.webServer` into `proxy.engine`, **preserving your existing `nginx`, `caddy`, or `apache` choice unchanged**.
-  - Preserves your existing `daemon` settings (fresh installs default `proxy.engine: "native"`, `daemon.enabled: true`, `daemon.autoStart: true`).
-  - Populates the structured `mcp` section (`enabled`, `mode`, `port`).
-  - Writes a timestamped backup `config.v3.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp`.
-  - Atomically rewrites `config.json` with `"schemaVersion": 4`. Subsequent reloads do not create extra backups.
-- Unknown future versions (`schemaVersion > 4` or `< 0`) are rejected without modifying disk.
+- **Legacy `v1` files (`schemaVersion < 2`) are rejected**; `v2`, `v3`, and `v4` files auto-migrate losslessly to `schemaVersion: 5`.
+- Preserves existing `proxy.engine` choice (mapping `network.webServer` on `v2`/`v3`), explicit `false` booleans, and adds defaults for v5 sections: `windowSync` (`enabled`, `syncActiveWorkspace`) and optional `activeOverlay`.
+- Writes a timestamped `0600` backup (`config.v{2,3,4}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 5`.
+- Unknown future versions (`schemaVersion > 5` or `< 0`) are rejected without modifying disk.
 - Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 
 ### Sectioned v4 Structure (Fresh Install Defaults)
 
 ```json
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "ui": {
     "theme": "system",
     "accentOverride": "",
@@ -114,6 +110,10 @@ When `config.Load` reads `config.json`:
     "httpPort": 80,
     "httpsPort": 443,
     "trafficCapture": false
+  },
+  "windowSync": {
+    "enabled": true,
+    "syncActiveWorkspace": true
   }
 }
 ```
@@ -171,12 +171,19 @@ When `config.Load` reads `config.json`:
 | `proxy` | `httpPort` | `int` | `80` | Loopback HTTP listener port (`1–65535`) |
 | `proxy` | `httpsPort` | `int` | `443` | Loopback HTTPS listener port (`1–65535`) |
 | `proxy` | `trafficCapture` | `bool` | `false` | Opt-in HTTP traffic capture tap (`256 KiB` cap) |
+| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v5 (`WindowSyncHub`) |
+| `windowSync` | `syncActiveWorkspace` | `bool` | `true` | Syncs active workspace selection across open `dev0` windows |
+| *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v5 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |
 
 ---
 
-## 2. Per-Project Manifest (`.dev0.json` v4) & Lockfile (`.dev0.lock` v2)
+## 2. Per-Project Manifest (`.dev0.json` v5), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
 
-Schema source: [`internal/config/workspace_v4.go`](../internal/config/workspace_v4.go) and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
+Schema source: [`internal/config/workspace_v5.go`](../internal/config/workspace_v5.go), [`internal/config/workspace_v4.go`](../internal/config/workspace_v4.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
+
+- **`schemaVersion: 5`** extends v4 with declarative `overlays` (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default.
+- **`MigrateWorkspaceFileV5`** writes an atomic backup before upgrading older manifests.
+- **`.dev0.bundle` (`TeamBundleSchemaVersion = 1`)** exports sanitized, secret-free team bundles (`DisallowUnknownFields`, recursive forbidden-key & inline credential/PEM rejection, constant-time 64-hex SHA-256 verification on import; zero `SecretRef` entries imported).
 
 - `schemaVersion: 4` supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, and `proxy`.
 - Existing `v3` manifests auto-adapt cleanly in memory (`needsMigration: true`); `workspace migrate` backs up `.dev0.v3.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) and writes canonical v4 JSON atomically. **Legacy `v1` and `v2` manifests are rejected in `v4.0.0`.**
