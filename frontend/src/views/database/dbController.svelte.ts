@@ -33,7 +33,7 @@ export class DbController {
   createDbTargetConn = $state<DBConnection | null>(null);
   transferOpen = $state(false);
   dropDbTarget = $state<{ conn: DBConnection; dbName: string } | null>(null);
-  maintTarget = $state<{ tables: string[]; op: 'truncate' | 'drop' } | null>(null);
+  maintTarget = $state<{ tables: string[]; op: 'optimize' | 'truncate' | 'drop' } | null>(null);
 
   private readonly logFn: (source: string, level: string, message: string) => void;
   private readonly focusEditorFn: () => void;
@@ -212,7 +212,7 @@ export class DbController {
 
   requestMaintainTables = (tables: string[], op: TableMaintOp) => {
     if (!this.conn.active || tables.length === 0) return;
-    if (op === 'truncate' || op === 'drop') {
+    if (op === 'truncate' || op === 'drop' || (op === 'optimize' && this.conn.active.env === 'production')) {
       this.maintTarget = { tables: [...tables], op };
       return;
     }

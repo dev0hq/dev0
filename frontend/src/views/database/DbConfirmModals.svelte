@@ -10,7 +10,10 @@
 
   const dropDbIsProd = $derived(ctrl.dropDbTarget?.conn.env === 'production');
   const maintIsProd = $derived(ctrl.conn.active?.env === 'production');
-  const maintVerb = $derived(ctrl.maintTarget?.op === 'drop' ? 'Drop' : 'Truncate');
+  const maintVerb = $derived(
+    ctrl.maintTarget?.op === 'drop' ? 'Drop' : ctrl.maintTarget?.op === 'optimize' ? 'Optimize' : 'Truncate',
+  );
+  const maintIsOptimize = $derived(ctrl.maintTarget?.op === 'optimize');
   const maintCount = $derived(ctrl.maintTarget?.tables.length ?? 0);
 </script>
 
@@ -39,9 +42,11 @@
 <ConfirmModal
   open={ctrl.maintTarget !== null}
   title={`${maintVerb} ${maintCount} table${maintCount === 1 ? '' : 's'}?`}
-  message={maintIsProd
-    ? `PRODUCTION WARNING: ${maintVerb} ${maintCount} table${maintCount === 1 ? '' : 's'} on production connection "${ctrl.conn.active?.label ?? ''}"? This cannot be undone.`
-    : `${maintVerb} ${maintCount} selected table${maintCount === 1 ? '' : 's'} in "${ctrl.conn.activeDatabase || ctrl.conn.active?.label || ''}"? This cannot be undone.`}
+  message={maintIsOptimize
+    ? `PRODUCTION WARNING: Optimize ${maintCount} table${maintCount === 1 ? '' : 's'} on production connection "${ctrl.conn.active?.label ?? ''}"? This may lock or rewrite table storage.`
+    : maintIsProd
+      ? `PRODUCTION WARNING: ${maintVerb} ${maintCount} table${maintCount === 1 ? '' : 's'} on production connection "${ctrl.conn.active?.label ?? ''}"? This cannot be undone.`
+      : `${maintVerb} ${maintCount} selected table${maintCount === 1 ? '' : 's'} in "${ctrl.conn.activeDatabase || ctrl.conn.active?.label || ''}"? This cannot be undone.`}
   detail={ctrl.maintTarget?.tables.join('\n') ?? ''}
   confirmLabel={maintIsProd ? `${maintVerb} on production` : `${maintVerb} table${maintCount === 1 ? '' : 's'}`}
   danger={true}
