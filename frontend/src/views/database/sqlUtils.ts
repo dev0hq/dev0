@@ -4,7 +4,34 @@ export interface SqlTab {
   id: string;
   title: string;
   sql: string;
+  dirty?: boolean;
 }
+
+export interface SqlSnippet {
+  id: string;
+  label: string;
+  sql: string;
+}
+
+export const SQL_SNIPPETS: SqlSnippet[] = [
+  { id: 'select', label: 'SELECT', sql: 'SELECT *\nFROM table_name\nWHERE id = :id\nORDER BY id DESC\nLIMIT 50;' },
+  {
+    id: 'left-join',
+    label: 'LEFT JOIN',
+    sql: 'SELECT a.*, b.name\nFROM table_a a\nLEFT JOIN table_b b ON b.a_id = a.id\nLIMIT 50;',
+  },
+  {
+    id: 'cte',
+    label: 'CTE',
+    sql: 'WITH scoped AS (\n  SELECT *\n  FROM table_name\n  WHERE status = :status\n)\nSELECT * FROM scoped\nLIMIT 100;',
+  },
+  {
+    id: 'upsert',
+    label: 'UPSERT',
+    sql: 'INSERT INTO table_name (id, name)\nVALUES (:id, :name)\nON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;',
+  },
+  { id: 'create-index', label: 'CREATE INDEX', sql: 'CREATE INDEX idx_table_col\nON table_name (column_name);' },
+];
 
 interface SqlSpan {
   start: number;
@@ -398,4 +425,94 @@ export function formatSQL(sql: string): string {
   }
 
   return out.replace(/[ \t]+\n/g, '\n').trim();
+}
+
+function scanSqlParams(sql: string, onParam: (name: string) => string | undefined): string {
+  let out = '';
+  let i = 0;
+  let quote = '';
+  let mode: '' | 'line' | 'block' = '';
+  let dollarTag = '';
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i];
+    const next = sql[i + 1] ?? '';
+    if (mode === 'line') {
+      if (ch === '\n') mode = '';
+      out += ch;
+      i++;
+    } else if (mode === 'block') {
+      const end = ch === '*' && next === '/';
+      out += end ? '*/' : ch;
+      i += end ? 2 : 1;
+      if (end) mode = '';
+    } else if (dollarTag) {
+      const end = ch === '$' && sql.startsWith(dollarTag, i);
+      out += end ? dollarTag : ch;
+      i += end ? dollarTag.length : 1;
+      if (end) dollarTag = '';
+    } else if (quote) {
+      const esc = (quote === "'" && ch === '\\' && next) || (ch === quote && next === quote);
+      if (esc) {
+        out += ch + next;
+        i += 2;
+      } else {
+        if (ch === quote) quote = '';
+        out += ch;
+        i++;
+      }
+    } else if (ch === '-' && next === '-') {
+      mode = 'line';
+      out += '--';
+      i += 2;
+    } else if (ch === '/' && next === '*') {
+      mode = 'block';
+      out += '/*';
+      i += 2;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i++;
+    } else if (ch === '$') {
+      dollarTag = matchDollarTag(sql, i);
+      out += dollarTag || ch;
+      i += dollarTag ? dollarTag.length : 1;
+    } else if (ch === ':' && next === ':') {
+      let j = i;
+      while (j < n && sql[j] === ':') j++;
+      out += sql.slice(i, j);
+      i = j;
+    } else if (ch === ':' && (i === 0 || !/[A-Za-z0-9_:]/.test(sql[i - 1])) && /[A-Za-z_]/.test(next)) {
+      let j = i + 2;
+      while (j < n && /[A-Za-z0-9_]/.test(sql[j])) j++;
+      out += onParam(sql.slice(i + 1, j)) ?? sql.slice(i, j);
+      i = j;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
+function formatSqlParamLiteral(raw: string): string {
+  const t = raw.trim();
+  if (t === '') return "''";
+  if (/^null$/i.test(t)) return 'NULL';
+  if (/^(true|false)$/i.test(t)) return t.toUpperCase();
+  return /^-?\d+(?:\.\d+)?$/.test(t) ? t : `'${raw.replace(/'/g, "''")}'`;
+}
+
+/** Extracts unique `:name` placeholders, ignoring strings, comments, dollar quotes, and `::type` casts. */
+export function extractNamedParams(sql: string): string[] {
+  const seen = new Set<string>();
+  scanSqlParams(sql, (name) => (seen.add(name), undefined));
+  return [...seen];
+}
+
+/** Substitutes `:name` placeholders outside strings, comments, dollar quotes, and `::type` casts. */
+export function substituteNamedParams(sql: string, params: Record<string, string>): string {
+  return scanSqlParams(sql, (name) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? formatSqlParamLiteral(params[name]) : undefined,
+  );
 }
