@@ -6,15 +6,20 @@ import (
 	"strings"
 )
 
-// Supported table alteration operation kinds for BuildAlterTableSQL.
+// Supported table alteration operation kinds for BuildAlterTableSQL and BuildTableAlterBatchSQL.
 const (
-	AlterOpAddColumn       = "AddColumn"
-	AlterOpDropColumn      = "DropColumn"
-	AlterOpRenameColumn    = "RenameColumn"
-	AlterOpAlterColumnType = "AlterColumnType"
-	AlterOpAddForeignKey   = "AddForeignKey"
-	AlterOpAddIndex        = "AddIndex"
-	AlterOpDropIndex       = "DropIndex"
+	AlterOpAddColumn              = "AddColumn"
+	AlterOpDropColumn             = "DropColumn"
+	AlterOpRenameColumn           = "RenameColumn"
+	AlterOpAlterColumnType        = "AlterColumnType"
+	AlterOpAddForeignKey          = "AddForeignKey"
+	AlterOpAddIndex               = "AddIndex"
+	AlterOpDropIndex              = "DropIndex"
+	AlterOpSetTableComment        = "SetTableComment"
+	AlterOpRenameTable            = "RenameTable"
+	AlterOpDropForeignKey         = "DropForeignKey"
+	AlterOpAlterColumnDefault     = "AlterColumnDefault"
+	AlterOpAlterColumnNullability = "AlterColumnNullability"
 )
 
 // ColumnSpec describes a column definition for visual DDL generation.
@@ -42,6 +47,10 @@ type TableAlterOp struct {
 	IndexName      string     `json:"indexName,omitempty"`
 	IndexCols      []string   `json:"indexCols,omitempty"`
 	Unique         bool       `json:"unique,omitempty"`
+	NewTableName   string     `json:"newTableName,omitempty"`
+	TableComment   string     `json:"tableComment,omitempty"`
+	DefaultValue   string     `json:"defaultValue,omitempty"`
+	Nullable       *bool      `json:"nullable,omitempty"`
 }
 
 var allowedFKActions = map[string]string{
