@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiDropdownMenu, UiStatusDot, UiToolbar, type UiMenuItem } from '../../components/ui';
+  import { UiDropdownMenu, UiStatusDot, UiTabs, UiToolbar, type UiMenuItem } from '../../components/ui';
 
   interface Props {
     bindAddress: string;
@@ -16,6 +16,8 @@
     allInstalledRunning: boolean;
     installedCount: number;
     moreMenuItems: UiMenuItem[];
+    viewMode?: 'table' | 'topology';
+    onViewModeChange?: (mode: 'table' | 'topology') => void;
     onQueryChange: (value: string) => void;
     onOpenMailpit: () => void;
     onOpenPresetModal: () => void;
@@ -38,6 +40,8 @@
     allInstalledRunning,
     installedCount,
     moreMenuItems,
+    viewMode = 'table',
+    onViewModeChange,
     onQueryChange,
     onOpenMailpit,
     onOpenPresetModal,
@@ -45,6 +49,11 @@
     onStopAll,
     onStartAll,
   }: Props = $props();
+
+  const viewTabs = [
+    { id: 'table', label: 'Table' },
+    { id: 'topology', label: 'Topology' },
+  ];
 </script>
 
 <UiToolbar title="Services">
@@ -80,23 +89,35 @@
   {/snippet}
 
   {#snippet center()}
-    <div class="svc-search-wrap">
-      <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
-      <input
-        class="ui-input svc-search"
-        type="search"
-        aria-label="Filter services"
-        placeholder="Filter services…"
-        value={svcQuery}
-        oninput={(e) => onQueryChange((e.currentTarget as HTMLInputElement).value)}
+    {#if onViewModeChange}
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="Services view mode"
+        items={viewTabs}
+        value={viewMode}
+        onValueChange={(next) => onViewModeChange(next as 'table' | 'topology')}
       />
-      {#if svcQuery}
-        <span class="mono muted filter-count">{filteredCount}/{totalCount}</span>
-        <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => onQueryChange('')}>
-          <Icon name="close" size={12} />
-        </button>
-      {/if}
-    </div>
+    {/if}
+    {#if viewMode === 'table'}
+      <div class="svc-search-wrap">
+        <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
+        <input
+          class="ui-input svc-search"
+          type="search"
+          aria-label="Filter services"
+          placeholder="Filter services…"
+          value={svcQuery}
+          oninput={(e) => onQueryChange((e.currentTarget as HTMLInputElement).value)}
+        />
+        {#if svcQuery}
+          <span class="mono muted filter-count">{filteredCount}/{totalCount}</span>
+          <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => onQueryChange('')}>
+            <Icon name="close" size={12} />
+          </button>
+        {/if}
+      </div>
+    {/if}
   {/snippet}
 
   {#snippet actions()}

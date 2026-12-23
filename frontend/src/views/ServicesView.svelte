@@ -11,6 +11,7 @@
   import ServicePresetModal from './services/ServicePresetModal.svelte';
   import ServicesToolbar from './services/ServicesToolbar.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
+  import StackTopologyPane from './services/StackTopologyPane.svelte';
   import { ServicesController } from './services/servicesState.svelte';
   import { runtimeApi } from '../lib/coreApi';
   import { servicesApi } from '../modules/services/api';
@@ -47,6 +48,7 @@
   });
 
   let svcQuery = $state('');
+  let viewMode = $state<'table' | 'topology'>('table');
   let killTarget = $state<{ svcName: string; owner: PortOwner } | null>(null);
   let confirmStopAll = $state(false);
   let showScheduledJobsModal = $state(false);
@@ -211,6 +213,8 @@
     {allInstalledRunning}
     installedCount={installedServices.length}
     {moreMenuItems}
+    {viewMode}
+    onViewModeChange={(m) => (viewMode = m)}
     onQueryChange={(v) => (svcQuery = v)}
     {onOpenMailpit}
     onOpenPresetModal={ctrl.openPresetModal}
@@ -225,79 +229,83 @@
   />
 
   <div class="wb-body">
-    <div class="svc-scroll">
-      <ServiceTable
-        services={filteredServices}
-        filterQuery={svcQuery}
-        portOwners={ctrl.portOwners}
-        portEditId={ctrl.portEditId}
-        portEditVal={ctrl.portEditVal}
-        busy={ctrl.busy}
-        loading={ctrl.initialLoading || (ctrl.busy === 'scan' && services.length === 0)}
-        {badgeClass}
-        onClearFilter={() => (svcQuery = '')}
-        onOpenPortEdit={(svc) => {
-          ctrl.portEditId = svc.id;
-          ctrl.portEditVal = String(svc.activePort || svc.ports[0] || '');
-        }}
-        onClosePortEdit={() => (ctrl.portEditId = '')}
-        onPortValChange={(v) => (ctrl.portEditVal = v)}
-        onSavePort={ctrl.savePort}
-        onAssignFreePort={ctrl.assignFreePort}
-        onRequestKill={(svcName, owner) => (killTarget = { svcName, owner })}
-        onSetBinary={(id, binaryPath) =>
-          ctrl.act(`bin-${id}`, async () => {
-            const next = await servicesApi.setServiceBinary(id, binaryPath);
-            onUpdate(next);
-            return next;
-          })}
-        onStart={(id) =>
-          ctrl.act(`start-${id}`, async () => {
-            const next = await servicesApi.startService(id);
-            ctrl.applySingleService(next);
-            return next;
-          })}
-        onStop={(id) => ctrl.act(`stop-${id}`, () => servicesApi.stopService(id), { refreshServices: true })}
-        onRestart={(id) =>
-          ctrl.act(`restart-${id}`, async () => {
-            const next = await servicesApi.restartService(id);
-            ctrl.applySingleService(next);
-            return next;
-          })}
-        onOpenInstall={ctrl.openInstall}
-        {onOpenMailpit}
-        onScan={ctrl.scanInstalled}
-        {onLog}
-      />
-
-      <PhpPoolsStrip
-        phpPools={ctrl.phpPools}
-        busy={ctrl.busy}
-        onSyncPools={() => void ctrl.syncSitePools()}
-        onTogglePool={(pool) => void ctrl.togglePHPPool(pool)}
-        onSetPoolWorkers={(ver, workers) => void ctrl.setPoolWorkers(ver, workers)}
-      />
-
-      {#if ctrl.showPHPPanel}
-        <PhpIniPanel
-          phpVersions={ctrl.phpVersions}
-          selectedPHPDir={ctrl.selectedPHPDir}
-          iniState={ctrl.iniState}
-          iniLoading={ctrl.iniLoading}
-          iniError={ctrl.iniError}
-          iniDirtyCount={ctrl.iniDirtyCount}
-          extDraft={ctrl.extDraft}
-          dirDraft={ctrl.dirDraft}
+    {#if viewMode === 'topology'}
+      <StackTopologyPane {onLog} />
+    {:else}
+      <div class="svc-scroll">
+        <ServiceTable
+          services={filteredServices}
+          filterQuery={svcQuery}
+          portOwners={ctrl.portOwners}
+          portEditId={ctrl.portEditId}
+          portEditVal={ctrl.portEditVal}
           busy={ctrl.busy}
-          onSelectDir={ctrl.requestSelectPHPDir}
-          onSwitchActive={ctrl.switchGlobalPHP}
-          onSaveIni={() => ctrl.saveIni(false)}
-          onSaveAndRestart={() => ctrl.saveIni(true)}
-          onExtChange={(name, val) => (ctrl.extDraft = { ...ctrl.extDraft, [name]: val })}
-          onDirChange={(key, val) => (ctrl.dirDraft = { ...ctrl.dirDraft, [key]: val })}
+          loading={ctrl.initialLoading || (ctrl.busy === 'scan' && services.length === 0)}
+          {badgeClass}
+          onClearFilter={() => (svcQuery = '')}
+          onOpenPortEdit={(svc) => {
+            ctrl.portEditId = svc.id;
+            ctrl.portEditVal = String(svc.activePort || svc.ports[0] || '');
+          }}
+          onClosePortEdit={() => (ctrl.portEditId = '')}
+          onPortValChange={(v) => (ctrl.portEditVal = v)}
+          onSavePort={ctrl.savePort}
+          onAssignFreePort={ctrl.assignFreePort}
+          onRequestKill={(svcName, owner) => (killTarget = { svcName, owner })}
+          onSetBinary={(id, binaryPath) =>
+            ctrl.act(`bin-${id}`, async () => {
+              const next = await servicesApi.setServiceBinary(id, binaryPath);
+              onUpdate(next);
+              return next;
+            })}
+          onStart={(id) =>
+            ctrl.act(`start-${id}`, async () => {
+              const next = await servicesApi.startService(id);
+              ctrl.applySingleService(next);
+              return next;
+            })}
+          onStop={(id) => ctrl.act(`stop-${id}`, () => servicesApi.stopService(id), { refreshServices: true })}
+          onRestart={(id) =>
+            ctrl.act(`restart-${id}`, async () => {
+              const next = await servicesApi.restartService(id);
+              ctrl.applySingleService(next);
+              return next;
+            })}
+          onOpenInstall={ctrl.openInstall}
+          {onOpenMailpit}
+          onScan={ctrl.scanInstalled}
+          {onLog}
         />
-      {/if}
-    </div>
+
+        <PhpPoolsStrip
+          phpPools={ctrl.phpPools}
+          busy={ctrl.busy}
+          onSyncPools={() => void ctrl.syncSitePools()}
+          onTogglePool={(pool) => void ctrl.togglePHPPool(pool)}
+          onSetPoolWorkers={(ver, workers) => void ctrl.setPoolWorkers(ver, workers)}
+        />
+
+        {#if ctrl.showPHPPanel}
+          <PhpIniPanel
+            phpVersions={ctrl.phpVersions}
+            selectedPHPDir={ctrl.selectedPHPDir}
+            iniState={ctrl.iniState}
+            iniLoading={ctrl.iniLoading}
+            iniError={ctrl.iniError}
+            iniDirtyCount={ctrl.iniDirtyCount}
+            extDraft={ctrl.extDraft}
+            dirDraft={ctrl.dirDraft}
+            busy={ctrl.busy}
+            onSelectDir={ctrl.requestSelectPHPDir}
+            onSwitchActive={ctrl.switchGlobalPHP}
+            onSaveIni={() => ctrl.saveIni(false)}
+            onSaveAndRestart={() => ctrl.saveIni(true)}
+            onExtChange={(name, val) => (ctrl.extDraft = { ...ctrl.extDraft, [name]: val })}
+            onDirChange={(key, val) => (ctrl.dirDraft = { ...ctrl.dirDraft, [key]: val })}
+          />
+        {/if}
+      </div>
+    {/if}
   </div>
 </div>
 
