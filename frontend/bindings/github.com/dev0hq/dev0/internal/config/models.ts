@@ -60,6 +60,8 @@ export class Config {
     "daemon": DaemonConfig;
     "remotes": RemotesConfig;
     "proxy": ProxyConfig;
+    "windowSync": WindowSyncConfig;
+    "activeOverlay"?: string;
 
     /** Creates a new Config instance. */
     constructor($$source: Partial<Config> = {}) {
@@ -135,6 +137,9 @@ export class Config {
         if (!("proxy" in $$source)) {
             this["proxy"] = (new ProxyConfig());
         }
+        if (!("windowSync" in $$source)) {
+            this["windowSync"] = (new WindowSyncConfig());
+        }
 
         Object.assign(this, $$source);
     }
@@ -157,6 +162,7 @@ export class Config {
         const $$createField40_0 = $$createType8;
         const $$createField41_0 = $$createType9;
         const $$createField42_0 = $$createType10;
+        const $$createField43_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
@@ -199,6 +205,9 @@ export class Config {
         }
         if ("proxy" in $$parsedSource) {
             $$parsedSource["proxy"] = $$createField42_0($$parsedSource["proxy"]);
+        }
+        if ("windowSync" in $$parsedSource) {
+            $$parsedSource["windowSync"] = $$createField43_0($$parsedSource["windowSync"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
@@ -400,7 +409,7 @@ export class ProjectManifest {
      */
     static createFrom($$source: any = {}): ProjectManifest {
         const $$createField7_0 = $$createType0;
-        const $$createField8_0 = $$createType12;
+        const $$createField8_0 = $$createType13;
         const $$createField9_0 = $$createType0;
         const $$createField10_0 = $$createType6;
         const $$createField11_0 = $$createType6;
@@ -580,13 +589,13 @@ export class ServiceManifest {
     static createFrom($$source: any = {}): ServiceManifest {
         const $$createField3_0 = $$createType0;
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType13;
+        const $$createField5_0 = $$createType14;
         const $$createField6_0 = $$createType0;
         const $$createField7_0 = $$createType6;
         const $$createField8_0 = $$createType0;
         const $$createField15_0 = $$createType0;
         const $$createField19_0 = $$createType0;
-        const $$createField21_0 = $$createType15;
+        const $$createField21_0 = $$createType16;
         const $$createField23_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("binaryNames" in $$parsedSource) {
@@ -745,6 +754,34 @@ export class WatcherSpec {
 }
 
 /**
+ * WindowSyncConfig configures multi-window live state synchronization across dev0 windows and dev0d.
+ */
+export class WindowSyncConfig {
+    "enabled": boolean;
+    "syncActiveWorkspace": boolean;
+
+    /** Creates a new WindowSyncConfig instance. */
+    constructor($$source: Partial<WindowSyncConfig> = {}) {
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("syncActiveWorkspace" in $$source)) {
+            this["syncActiveWorkspace"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WindowSyncConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WindowSyncConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WindowSyncConfig($$parsedSource as Partial<WindowSyncConfig>);
+    }
+}
+
+/**
  * WorkspaceDatabase declares a workspace database configuration.
  */
 export class WorkspaceDatabase {
@@ -803,17 +840,17 @@ export class WorkspaceManifestV4 {
      * Creates a new WorkspaceManifestV4 instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceManifestV4 {
-        const $$createField7_0 = $$createType16;
+        const $$createField7_0 = $$createType17;
         const $$createField8_0 = $$createType0;
-        const $$createField9_0 = $$createType12;
-        const $$createField10_0 = $$createType18;
-        const $$createField11_0 = $$createType20;
+        const $$createField9_0 = $$createType13;
+        const $$createField10_0 = $$createType19;
+        const $$createField11_0 = $$createType21;
         const $$createField12_0 = $$createType6;
-        const $$createField13_0 = $$createType22;
+        const $$createField13_0 = $$createType23;
         const $$createField14_0 = $$createType6;
         const $$createField15_0 = $$createType0;
-        const $$createField16_0 = $$createType24;
-        const $$createField17_0 = $$createType26;
+        const $$createField16_0 = $$createType25;
+        const $$createField17_0 = $$createType27;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
             $$parsedSource["runtimes"] = $$createField7_0($$parsedSource["runtimes"]);
@@ -996,19 +1033,20 @@ const $$createType7 = $Create.Map($Create.Any, $Create.Any);
 const $$createType8 = DaemonConfig.createFrom;
 const $$createType9 = RemotesConfig.createFrom;
 const $$createType10 = ProxyConfig.createFrom;
-const $$createType11 = WatcherSpec.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = $Create.Array($Create.Any);
-const $$createType14 = ServiceReadiness.createFrom;
-const $$createType15 = $Create.Nullable($$createType14);
-const $$createType16 = WorkspaceRuntimes.createFrom;
-const $$createType17 = WorkspaceTask.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = WorkspaceDatabase.createFrom;
-const $$createType20 = $Create.Nullable($$createType19);
-const $$createType21 = WorkspaceRoute.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = WorkspaceRemote.createFrom;
-const $$createType24 = $Create.Nullable($$createType23);
-const $$createType25 = WorkspaceProxy.createFrom;
-const $$createType26 = $Create.Nullable($$createType25);
+const $$createType11 = WindowSyncConfig.createFrom;
+const $$createType12 = WatcherSpec.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $Create.Array($Create.Any);
+const $$createType15 = ServiceReadiness.createFrom;
+const $$createType16 = $Create.Nullable($$createType15);
+const $$createType17 = WorkspaceRuntimes.createFrom;
+const $$createType18 = WorkspaceTask.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = WorkspaceDatabase.createFrom;
+const $$createType21 = $Create.Nullable($$createType20);
+const $$createType22 = WorkspaceRoute.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = WorkspaceRemote.createFrom;
+const $$createType25 = $Create.Nullable($$createType24);
+const $$createType26 = WorkspaceProxy.createFrom;
+const $$createType27 = $Create.Nullable($$createType26);

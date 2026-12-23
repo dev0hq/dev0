@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -307,6 +308,13 @@ func (a *App) OpenModuleWindow(moduleID, targetID string) error {
 		Windows:          winOpts,
 	})
 	a.attachFileDropHandler(win)
+	a.registerOpenWindow(daemon.WindowRecord{
+		WindowID: winName,
+		ModuleID: mod,
+		TargetID: target,
+		Title:    title,
+		Focused:  true,
+	})
 	win.Center()
 	win.Show()
 	win.Focus()

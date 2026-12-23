@@ -15,7 +15,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 4
+const CurrentSchemaVersion = 5
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
@@ -167,6 +167,8 @@ type Config struct {
 	Daemon               DaemonConfig      `json:"daemon"`
 	Remotes              RemotesConfig     `json:"remotes"`
 	Proxy                ProxyConfig       `json:"proxy"`
+	WindowSync           WindowSyncConfig  `json:"windowSync"`
+	ActiveOverlay        string            `json:"activeOverlay,omitempty"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -275,6 +277,10 @@ func Defaults(p Paths) Config {
 			HTTPSPort:      443,
 			TrafficCapture: false,
 		},
+		WindowSync: WindowSyncConfig{
+			Enabled:             true,
+			SyncActiveWorkspace: true,
+		},
 	}
 }
 
@@ -310,28 +316,17 @@ func Load(p Paths) (Config, error) {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV4(data, p)
+		cfg, err := decodeConfigV5(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v2/v3 sectioned JSON losslessly to canonical v4 format, preserving the existing engine choice.
-	cfg, err := decodeConfigV3(data, p)
+	// Migrate v2/v3/v4 sectioned JSON losslessly to canonical v5 format, preserving the existing engine choice.
+	cfg, err := migrateConfigToV5(data, version, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
-	cfg.SchemaVersion = CurrentSchemaVersion
-	pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
-	if pe != "nginx" && pe != "caddy" && pe != "apache" && pe != "native" {
-		if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
-			cfg.Proxy.Engine = ws
-		} else {
-			cfg.Proxy.Engine = "nginx"
-		}
-	}
-	cfg.WebServer = cfg.Proxy.Engine
-	cfg = Normalize(cfg, p)
 	if err := backupLegacyConfig(p.ConfigFile, version, data); err != nil {
 		return Config{}, fmt.Errorf("backup v%d config %s: %w", version, p.ConfigFile, err)
 	}
@@ -452,7 +447,7 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
-	return nil
+	return validateConfigV5(cfg)
 }
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
@@ -612,16 +607,17 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.ServiceBinaries = nil
 	}
+	normalizeConfigV5(&cfg)
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 4 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 5 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV4(cfg)
+	data, err := marshalConfigV5(cfg)
 	if err != nil {
 		return err
 	}

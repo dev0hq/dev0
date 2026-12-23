@@ -25,9 +25,19 @@ export function Bootstrap(): $CancellablePromise<$models.BootstrapPayload> {
     });
 }
 
+/**
+ * BroadcastWindowSync broadcasts a redacted JSON/text sync payload across open windows
+ * and forwards it to dev0d IPC v5 when daemon mode is active and reachable.
+ */
+export function BroadcastWindowSync(topic: string, payload: string): $CancellablePromise<$models.WindowSyncBroadcastResult> {
+    return $Call.ByID(2792106126, topic, payload).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function CheckForUpdates(): $CancellablePromise<$models.UpdateStatus> {
     return $Call.ByID(3646589605).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -44,7 +54,7 @@ export function GetClipboardText(): $CancellablePromise<string> {
  */
 export function GetMCPHubStatus(): $CancellablePromise<$models.MCPHubStatus> {
     return $Call.ByID(1277513159).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -54,7 +64,17 @@ export function GetSecretsHealth(): $CancellablePromise<string> {
 
 export function GetUpdateStatus(): $CancellablePromise<$models.UpdateStatus> {
     return $Call.ByID(4221455989).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
+    });
+}
+
+/**
+ * GlobalSearchV2 searches sites, services, DB connections/saved queries, HTTP saved requests,
+ * SSH hosts, and workspaces, returning ranked, secret-redacted hits capped at 60.
+ */
+export function GlobalSearchV2(query: string, limit: number): $CancellablePromise<$models.GlobalSearchHit[]> {
+    return $Call.ByID(394052785, query, limit).then(($result: any) => {
+        return $$createType5($result);
     });
 }
 
@@ -67,7 +87,16 @@ export function InstallUpdate(): $CancellablePromise<void> {
  */
 export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> {
     return $Call.ByID(3072574237).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType7($result);
+    });
+}
+
+/**
+ * ListOpenWindows returns all open windows tracked in the local hub (and dev0d when active).
+ */
+export function ListOpenWindows(): $CancellablePromise<$models.OpenWindowInfo[]> {
+    return $Call.ByID(3958076983).then(($result: any) => {
+        return $$createType9($result);
     });
 }
 
@@ -76,7 +105,7 @@ export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> 
  */
 export function ListPendingMCPWrites(): $CancellablePromise<$models.MCPPendingWrite[]> {
     return $Call.ByID(1483747223).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType11($result);
     });
 }
 
@@ -145,7 +174,7 @@ export function RestoreWindow(): $CancellablePromise<void> {
 
 export function SaveConfig(next: config$0.Config): $CancellablePromise<config$0.Config> {
     return $Call.ByID(3788116105, next).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType12($result);
     });
 }
 
@@ -170,7 +199,7 @@ export function SetClipboardText(text: string): $CancellablePromise<boolean> {
  */
 export function StartMCPLoopbackServer(mode: string): $CancellablePromise<[$models.MCPHubStatus, string]> {
     return $Call.ByID(3181676560, mode).then(($result: any) => {
-        $result[0] = $$createType2($result[0]);
+        $result[0] = $$createType3($result[0]);
         return $result;
     });
 }
@@ -180,7 +209,7 @@ export function StartMCPLoopbackServer(mode: string): $CancellablePromise<[$mode
  */
 export function StartMCPLoopbackServerOnPort(mode: string, port: number): $CancellablePromise<[$models.MCPHubStatus, string]> {
     return $Call.ByID(2485613418, mode, port).then(($result: any) => {
-        $result[0] = $$createType2($result[0]);
+        $result[0] = $$createType3($result[0]);
         return $result;
     });
 }
@@ -214,10 +243,15 @@ export function WindowToggleMaximize(): $CancellablePromise<void> {
 
 // Private type creation functions
 const $$createType0 = $models.BootstrapPayload.createFrom;
-const $$createType1 = $models.UpdateStatus.createFrom;
-const $$createType2 = $models.MCPHubStatus.createFrom;
-const $$createType3 = $models.MCPAuditEntry.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = $models.MCPPendingWrite.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = config$0.Config.createFrom;
+const $$createType1 = $models.WindowSyncBroadcastResult.createFrom;
+const $$createType2 = $models.UpdateStatus.createFrom;
+const $$createType3 = $models.MCPHubStatus.createFrom;
+const $$createType4 = $models.GlobalSearchHit.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $models.MCPAuditEntry.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = $models.OpenWindowInfo.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $models.MCPPendingWrite.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = config$0.Config.createFrom;

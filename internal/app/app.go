@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/proxy"
@@ -76,6 +77,7 @@ type App struct {
 	host                *ModuleHost
 	shellAPI            *ShellAPI
 	runtimeAPI          *RuntimeAPI
+	winHub              *daemon.WindowSyncHub
 	knownHostsFallback  sync.RWMutex
 	updaterMu           sync.RWMutex
 	latestUpdateVersion string

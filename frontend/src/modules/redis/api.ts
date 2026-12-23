@@ -5,6 +5,8 @@ import type {
   RedisKeyDetail,
   RedisKeyMemoryEntry,
   RedisMemoryStats,
+  RedisPipelineCmdResult,
+  RedisPrefixMemNode,
   RedisPubSubMessage,
   RedisScanResult,
   RedisSlowlogV2Entry,
@@ -146,6 +148,8 @@ export interface RedisConsoleHistoryEntry {
 export type {
   RedisKeyMemoryEntry,
   RedisMemoryStats,
+  RedisPipelineCmdResult,
+  RedisPrefixMemNode,
   RedisPubSubMessage,
   RedisSlowlogV2Entry,
   RedisStreamEntry,
@@ -321,6 +325,48 @@ export const redisApi = {
       'RedisAPI',
       'ClearRedisConsoleHistory',
       () => wailsRedis.ClearRedisConsoleHistory(connId),
+      () => undefined,
+    ),
+  redisTestConnectionDetailed: (id: string) =>
+    invoke<RedisTestResult>('RedisAPI', 'RedisTestConnectionDetailed', () =>
+      wailsRedis.RedisTestConnectionDetailed(id),
+    ),
+  redisTestConnectionDraft: (c: RedisConnection, password: string) =>
+    invoke<RedisTestResult>('RedisAPI', 'RedisTestConnectionDraft', () =>
+      wailsRedis.RedisTestConnectionDraft(c as unknown as wstore.RedisConnection, password),
+    ),
+  setRedisConnectionFolder: (id: string, folder: string) =>
+    invoke<void>('RedisAPI', 'SetRedisConnectionFolder', () => wailsRedis.SetRedisConnectionFolder(id, folder)),
+  listRedisConnectionFolders: () =>
+    invoke<Record<string, string>>(
+      'RedisAPI',
+      'ListRedisConnectionFolders',
+      () => wailsRedis.ListRedisConnectionFolders(),
+      () => ({}),
+    ),
+  redisEvalLua: (connId: string, script: string, keys: string[], args: string[], confirmProd = false) =>
+    invoke<unknown>('RedisAPI', 'RedisEvalLua', () => wailsRedis.RedisEvalLua(connId, script, keys, args, confirmProd)),
+  redisRunPipeline: (connId: string, commands: string[], confirmProd = false) =>
+    invoke<RedisPipelineCmdResult[]>(
+      'RedisAPI',
+      'RedisRunPipeline',
+      () => wailsRedis.RedisRunPipeline(connId, commands, confirmProd),
+      () => [],
+    ),
+  redisAnalyzePrefixMemory: (connId: string, sep = ':', maxKeys = 2000) =>
+    invoke<RedisPrefixMemNode[]>(
+      'RedisAPI',
+      'RedisAnalyzePrefixMemory',
+      () => wailsRedis.RedisAnalyzePrefixMemory(connId, sep, maxKeys),
+      () => [],
+    ),
+  redisStartMonitor: (connId: string, confirmProd = false) =>
+    invoke<void>('RedisAPI', 'RedisStartMonitor', () => wailsRedis.RedisStartMonitor(connId, confirmProd)),
+  redisStopMonitor: (connId: string) =>
+    invoke<void>(
+      'RedisAPI',
+      'RedisStopMonitor',
+      () => wailsRedis.RedisStopMonitor(connId),
       () => undefined,
     ),
 };

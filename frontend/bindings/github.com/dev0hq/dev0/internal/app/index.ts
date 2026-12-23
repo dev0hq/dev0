@@ -36,9 +36,13 @@ export {
 
 export {
     BootstrapPayload,
+    BundleExportResult,
+    BundleImportResult,
+    DBCatalogHit,
     DaemonBridgeStatus,
     DiscoveredDBSource,
     GitAccountTestResult,
+    GlobalSearchHit,
     HTTPCollection,
     HTTPEnvironment,
     HTTPHistoryItem,
@@ -51,6 +55,7 @@ export {
     MCPPendingWrite,
     ModuleManifest,
     NativeProxyStatus,
+    OpenWindowInfo,
     PluginApproval,
     PluginHostContextSnapshot,
     PluginInfo,
@@ -72,9 +77,16 @@ export {
     SavedTunnel,
     SessionVarView,
     ShareTunnelRequest,
+    StackTopology,
+    TopologyConflict,
+    TopologyEdge,
+    TopologyNode,
     UpdateStatus,
     WebhookSnapshot,
+    WindowSyncBroadcastResult,
     WorkspaceActionResult,
+    WorkspaceOverlayInfo,
+    WorkspaceOverlayResult,
     WorkspaceVaultResult,
     WorkspaceVaultStatus
 } from "./models.js";

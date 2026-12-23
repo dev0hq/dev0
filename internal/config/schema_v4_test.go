@@ -110,8 +110,8 @@ func TestV4DefaultsAndNormalize(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := Defaults(paths)
-	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 4 {
-		t.Fatalf("expected Defaults SchemaVersion 4, got %d", def.SchemaVersion)
+	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 5 {
+		t.Fatalf("expected Defaults SchemaVersion 5, got %d", def.SchemaVersion)
 	}
 	if !def.Daemon.Enabled || !def.Daemon.AutoStart {
 		t.Fatalf("expected v4 daemon enabled & autoStart defaults true, got %+v", def.Daemon)
@@ -213,8 +213,8 @@ func TestV3ToV4MigrationPreservesEngineChoiceAndWritesBackup(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load v3 config: %v", err)
 			}
-			if cfg.SchemaVersion != 4 {
-				t.Fatalf("expected schemaVersion 4, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion {
+				t.Fatalf("expected schemaVersion %d, got %d", CurrentSchemaVersion, cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != engine || cfg.WebServer != engine {
 				t.Fatalf("expected preserved engine %q, got proxy.engine=%q webServer=%q", engine, cfg.Proxy.Engine, cfg.WebServer)
@@ -367,8 +367,8 @@ func TestValidateFileV4ReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err = ValidateFile(paths)
-	if err != nil || !rep.Valid || rep.NeedsMigrate || rep.SchemaVersion != 4 {
-		t.Fatalf("unexpected v4 ValidateFile result: rep=%+v err=%v", rep, err)
+	if err != nil || !rep.Valid || rep.NeedsMigrate || rep.SchemaVersion != CurrentSchemaVersion {
+		t.Fatalf("unexpected v5 ValidateFile result: rep=%+v err=%v", rep, err)
 	}
 
 	badV4 := `{"schemaVersion": 4, "mcp": {"mode": "root-access", "port": 22}}`

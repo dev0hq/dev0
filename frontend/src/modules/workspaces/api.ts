@@ -2,7 +2,15 @@ import * as wailsSites from '../../../bindings/github.com/dev0hq/dev0/internal/a
 import * as wailsWorkspaces from '../../../bindings/github.com/dev0hq/dev0/internal/app/workspacesapi';
 import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
 import { invoke } from '../../lib/invoke';
-import type { Site } from '../../lib/types';
+import type {
+  BundleExportResult,
+  BundleImportResult,
+  Site,
+  WorkspaceOverlayInfo,
+  WorkspaceOverlayResult,
+} from '../../lib/types';
+
+export type { BundleExportResult, BundleImportResult, WorkspaceOverlayInfo, WorkspaceOverlayResult };
 
 export type WorkspaceInspection = wws.Inspection & {
   vaultExists?: boolean;
@@ -134,4 +142,23 @@ export const workspacesApi = {
     ),
   startDaemon: () => invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StartDaemon', () => wailsWorkspaces.StartDaemon()),
   stopDaemon: () => invoke<DaemonBridgeStatus>('WorkspacesAPI', 'StopDaemon', () => wailsWorkspaces.StopDaemon()),
+  listWorkspaceOverlays: (projectDir = '') =>
+    invoke<WorkspaceOverlayInfo[]>(
+      'WorkspacesAPI',
+      'ListWorkspaceOverlays',
+      () => wailsWorkspaces.ListWorkspaceOverlays(projectDir),
+      () => [],
+    ),
+  applyWorkspaceOverlay: (projectDir: string, name: string, confirmProd = false) =>
+    invoke<WorkspaceOverlayResult>('WorkspacesAPI', 'ApplyWorkspaceOverlay', () =>
+      wailsWorkspaces.ApplyWorkspaceOverlay(projectDir, name, confirmProd),
+    ),
+  exportDev0Bundle: (projectDir: string, outPath: string) =>
+    invoke<BundleExportResult>('WorkspacesAPI', 'ExportDev0Bundle', () =>
+      wailsWorkspaces.ExportDev0Bundle(projectDir, outPath),
+    ),
+  importDev0Bundle: (inPath: string, expectedSHA256: string) =>
+    invoke<BundleImportResult>('WorkspacesAPI', 'ImportDev0Bundle', () =>
+      wailsWorkspaces.ImportDev0Bundle(inPath, expectedSHA256),
+    ),
 };

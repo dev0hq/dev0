@@ -98,6 +98,39 @@ export class AssertionRule {
 }
 
 /**
+ * BodyDiffHunk represents one line in a unified-style body diff.
+ */
+export class BodyDiffHunk {
+    /**
+     * "equal" | "add" | "remove"
+     */
+    "op": string;
+    "leftNo"?: number;
+    "rightNo"?: number;
+    "text": string;
+
+    /** Creates a new BodyDiffHunk instance. */
+    constructor($$source: Partial<BodyDiffHunk> = {}) {
+        if (!("op" in $$source)) {
+            this["op"] = "";
+        }
+        if (!("text" in $$source)) {
+            this["text"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BodyDiffHunk instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BodyDiffHunk {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BodyDiffHunk($$parsedSource as Partial<BodyDiffHunk>);
+    }
+}
+
+/**
  * CapturedExchange records one redacted HTTP request/response pair observed by TrafficProxy
  * or tapped from another local proxy (e.g. internal/proxy).
  */
@@ -396,6 +429,51 @@ export class GraphQLRequest {
 }
 
 /**
+ * GraphQLSchemaSummary provides a normalized overview of a GraphQL schema's root
+ * query/mutation fields and non-scalar user types.
+ */
+export class GraphQLSchemaSummary {
+    "queryFields": string[];
+    "mutationFields": string[];
+    "types": GraphQLTypeSummary[];
+
+    /** Creates a new GraphQLSchemaSummary instance. */
+    constructor($$source: Partial<GraphQLSchemaSummary> = {}) {
+        if (!("queryFields" in $$source)) {
+            this["queryFields"] = [];
+        }
+        if (!("mutationFields" in $$source)) {
+            this["mutationFields"] = [];
+        }
+        if (!("types" in $$source)) {
+            this["types"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GraphQLSchemaSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GraphQLSchemaSummary {
+        const $$createField0_0 = $$createType5;
+        const $$createField1_0 = $$createType5;
+        const $$createField2_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("queryFields" in $$parsedSource) {
+            $$parsedSource["queryFields"] = $$createField0_0($$parsedSource["queryFields"]);
+        }
+        if ("mutationFields" in $$parsedSource) {
+            $$parsedSource["mutationFields"] = $$createField1_0($$parsedSource["mutationFields"]);
+        }
+        if ("types" in $$parsedSource) {
+            $$parsedSource["types"] = $$createField2_0($$parsedSource["types"]);
+        }
+        return new GraphQLSchemaSummary($$parsedSource as Partial<GraphQLSchemaSummary>);
+    }
+}
+
+/**
  * GraphQLTypeSummary summarizes one GraphQL schema type returned by introspection.
  */
 export class GraphQLTypeSummary {
@@ -425,6 +503,126 @@ export class GraphQLTypeSummary {
             $$parsedSource["fields"] = $$createField2_0($$parsedSource["fields"]);
         }
         return new GraphQLTypeSummary($$parsedSource as Partial<GraphQLTypeSummary>);
+    }
+}
+
+/**
+ * HeaderDiff describes one header added, removed, or modified between two snapshots.
+ */
+export class HeaderDiff {
+    "name": string;
+    "left": string;
+    "right": string;
+
+    /**
+     * "added" | "removed" | "modified"
+     */
+    "change": string;
+
+    /** Creates a new HeaderDiff instance. */
+    constructor($$source: Partial<HeaderDiff> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("left" in $$source)) {
+            this["left"] = "";
+        }
+        if (!("right" in $$source)) {
+            this["right"] = "";
+        }
+        if (!("change" in $$source)) {
+            this["change"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HeaderDiff instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HeaderDiff {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HeaderDiff($$parsedSource as Partial<HeaderDiff>);
+    }
+}
+
+/**
+ * ImportedCollection represents a parsed OpenAPI 3.x or Postman v2.1 collection.
+ */
+export class ImportedCollection {
+    "name": string;
+    "description"?: string;
+
+    /**
+     * "openapi3" | "postman_v2"
+     */
+    "format": string;
+    "baseUrl"?: string;
+    "variables"?: { [_ in string]?: string };
+    "requests": ImportedRequest[];
+
+    /** Creates a new ImportedCollection instance. */
+    constructor($$source: Partial<ImportedCollection> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("requests" in $$source)) {
+            this["requests"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportedCollection instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportedCollection {
+        const $$createField4_0 = $$createType0;
+        const $$createField5_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("variables" in $$parsedSource) {
+            $$parsedSource["variables"] = $$createField4_0($$parsedSource["variables"]);
+        }
+        if ("requests" in $$parsedSource) {
+            $$parsedSource["requests"] = $$createField5_0($$parsedSource["requests"]);
+        }
+        return new ImportedCollection($$parsedSource as Partial<ImportedCollection>);
+    }
+}
+
+/**
+ * ImportedRequest holds a parsed request ready to save into an HTTP collection.
+ */
+export class ImportedRequest {
+    "name": string;
+    "folder"?: string;
+    "request": Request;
+
+    /** Creates a new ImportedRequest instance. */
+    constructor($$source: Partial<ImportedRequest> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("request" in $$source)) {
+            this["request"] = (new Request());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportedRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportedRequest {
+        const $$createField2_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("request" in $$parsedSource) {
+            $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
+        }
+        return new ImportedRequest($$parsedSource as Partial<ImportedRequest>);
     }
 }
 
@@ -526,7 +724,7 @@ export class Response {
      */
     static createFrom($$source: any = {}): Response {
         const $$createField3_0 = $$createType0;
-        const $$createField5_0 = $$createType7;
+        const $$createField5_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
@@ -535,6 +733,141 @@ export class Response {
             $$parsedSource["timings"] = $$createField5_0($$parsedSource["timings"]);
         }
         return new Response($$parsedSource as Partial<Response>);
+    }
+}
+
+/**
+ * ResponseDiffResult summarizes status, header, and line-level body differences.
+ */
+export class ResponseDiffResult {
+    "leftStatus": number;
+    "rightStatus": number;
+    "statusChanged": boolean;
+    "durationDeltaMs": number;
+    "headerDiffs": HeaderDiff[];
+    "bodyHunks": BodyDiffHunk[];
+    "bodyChanged": boolean;
+    "truncated"?: boolean;
+
+    /** Creates a new ResponseDiffResult instance. */
+    constructor($$source: Partial<ResponseDiffResult> = {}) {
+        if (!("leftStatus" in $$source)) {
+            this["leftStatus"] = 0;
+        }
+        if (!("rightStatus" in $$source)) {
+            this["rightStatus"] = 0;
+        }
+        if (!("statusChanged" in $$source)) {
+            this["statusChanged"] = false;
+        }
+        if (!("durationDeltaMs" in $$source)) {
+            this["durationDeltaMs"] = 0;
+        }
+        if (!("headerDiffs" in $$source)) {
+            this["headerDiffs"] = [];
+        }
+        if (!("bodyHunks" in $$source)) {
+            this["bodyHunks"] = [];
+        }
+        if (!("bodyChanged" in $$source)) {
+            this["bodyChanged"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ResponseDiffResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ResponseDiffResult {
+        const $$createField4_0 = $$createType14;
+        const $$createField5_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headerDiffs" in $$parsedSource) {
+            $$parsedSource["headerDiffs"] = $$createField4_0($$parsedSource["headerDiffs"]);
+        }
+        if ("bodyHunks" in $$parsedSource) {
+            $$parsedSource["bodyHunks"] = $$createField5_0($$parsedSource["bodyHunks"]);
+        }
+        return new ResponseDiffResult($$parsedSource as Partial<ResponseDiffResult>);
+    }
+}
+
+/**
+ * ResponseExtractorRule defines one variable extraction rule applied to an HTTP response.
+ * Named ResponseExtractorRule to coexist with legacy ExtractorRule in rules.go.
+ */
+export class ResponseExtractorRule {
+    "varName": string;
+
+    /**
+     * "jsonpath" | "header" | "regex"
+     */
+    "source": string;
+    "expression": string;
+
+    /** Creates a new ResponseExtractorRule instance. */
+    constructor($$source: Partial<ResponseExtractorRule> = {}) {
+        if (!("varName" in $$source)) {
+            this["varName"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("expression" in $$source)) {
+            this["expression"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ResponseExtractorRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ResponseExtractorRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ResponseExtractorRule($$parsedSource as Partial<ResponseExtractorRule>);
+    }
+}
+
+/**
+ * ResponseSnapshot captures the comparable fields of an executed HTTP response.
+ */
+export class ResponseSnapshot {
+    "status": number;
+    "statusText"?: string;
+    "durationMs": number;
+    "headers": { [_ in string]?: string };
+    "body": string;
+
+    /** Creates a new ResponseSnapshot instance. */
+    constructor($$source: Partial<ResponseSnapshot> = {}) {
+        if (!("status" in $$source)) {
+            this["status"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("headers" in $$source)) {
+            this["headers"] = {};
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ResponseSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ResponseSnapshot {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
+        }
+        return new ResponseSnapshot($$parsedSource as Partial<ResponseSnapshot>);
     }
 }
 
@@ -746,5 +1079,14 @@ const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = AssertionResult.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $Create.Array($Create.Any);
-const $$createType6 = TimingBreakdown.createFrom;
-const $$createType7 = $Create.Nullable($$createType6);
+const $$createType6 = GraphQLTypeSummary.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = ImportedRequest.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = Request.createFrom;
+const $$createType11 = TimingBreakdown.createFrom;
+const $$createType12 = $Create.Nullable($$createType11);
+const $$createType13 = HeaderDiff.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = BodyDiffHunk.createFrom;
+const $$createType16 = $Create.Array($$createType15);

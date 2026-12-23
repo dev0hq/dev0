@@ -122,8 +122,8 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.Load v3->v4: %v", err)
 	}
-	if cfg.SchemaVersion != 4 {
-		t.Fatalf("expected schemaVersion 4, got %d", cfg.SchemaVersion)
+	if cfg.SchemaVersion != config.CurrentSchemaVersion {
+		t.Fatalf("expected schemaVersion %d, got %d", config.CurrentSchemaVersion, cfg.SchemaVersion)
 	}
 	if cfg.Proxy.Engine != "caddy" || cfg.WebServer != "caddy" {
 		t.Fatalf("expected existing user's caddy choice preserved, got proxy.engine=%q webServer=%q", cfg.Proxy.Engine, cfg.WebServer)
@@ -162,8 +162,8 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
 	if err := json.Unmarshal(diskBytes, &doc); err != nil {
 		t.Fatalf("unmarshal v4 config: %v", err)
 	}
-	if doc["schemaVersion"] != float64(4) {
-		t.Fatalf("expected on-disk schemaVersion 4, got %v", doc["schemaVersion"])
+	if doc["schemaVersion"] != float64(config.CurrentSchemaVersion) {
+		t.Fatalf("expected on-disk schemaVersion %d, got %v", config.CurrentSchemaVersion, doc["schemaVersion"])
 	}
 	netSec, _ := doc["network"].(map[string]any)
 	if _, hasLegacy := netSec["webServer"]; hasLegacy {

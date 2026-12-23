@@ -346,6 +346,126 @@ export class ModuleInfo {
 }
 
 /**
+ * PipelineCmdResult holds the outcome of one command inside a Redis pipeline batch.
+ */
+export class PipelineCmdResult {
+    "command": string;
+    "ok": boolean;
+    "result"?: string;
+    "error"?: string;
+
+    /** Creates a new PipelineCmdResult instance. */
+    constructor($$source: Partial<PipelineCmdResult> = {}) {
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PipelineCmdResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PipelineCmdResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PipelineCmdResult($$parsedSource as Partial<PipelineCmdResult>);
+    }
+}
+
+/**
+ * PrefixMemNode represents one namespace bucket in a hierarchical Redis prefix memory tree.
+ */
+export class PrefixMemNode {
+    "prefix": string;
+    "keyCount": number;
+    "memoryBytes": number;
+    "children"?: PrefixMemNode[];
+
+    /** Creates a new PrefixMemNode instance. */
+    constructor($$source: Partial<PrefixMemNode> = {}) {
+        if (!("prefix" in $$source)) {
+            this["prefix"] = "";
+        }
+        if (!("keyCount" in $$source)) {
+            this["keyCount"] = 0;
+        }
+        if (!("memoryBytes" in $$source)) {
+            this["memoryBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PrefixMemNode instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PrefixMemNode {
+        const $$createField3_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("children" in $$parsedSource) {
+            $$parsedSource["children"] = $$createField3_0($$parsedSource["children"]);
+        }
+        return new PrefixMemNode($$parsedSource as Partial<PrefixMemNode>);
+    }
+}
+
+/**
+ * RedisTestResult summarizes a detailed Redis connectivity test including
+ * latency, server version, topology mode, DB size, SSH tunnel, and TLS status.
+ */
+export class RedisTestResult {
+    "ok": boolean;
+    "latencyMs": number;
+    "serverVersion": string;
+    "topology": string;
+    "dbSize": number;
+    "viaSsh": boolean;
+    "tlsActive": boolean;
+    "message": string;
+
+    /** Creates a new RedisTestResult instance. */
+    constructor($$source: Partial<RedisTestResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("latencyMs" in $$source)) {
+            this["latencyMs"] = 0;
+        }
+        if (!("serverVersion" in $$source)) {
+            this["serverVersion"] = "";
+        }
+        if (!("topology" in $$source)) {
+            this["topology"] = "";
+        }
+        if (!("dbSize" in $$source)) {
+            this["dbSize"] = 0;
+        }
+        if (!("viaSsh" in $$source)) {
+            this["viaSsh"] = false;
+        }
+        if (!("tlsActive" in $$source)) {
+            this["tlsActive"] = false;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RedisTestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RedisTestResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RedisTestResult($$parsedSource as Partial<RedisTestResult>);
+    }
+}
+
+/**
  * ScanResult holds one page of SCAN results (never uses blocking KEYS *).
  */
 export class ScanResult {
@@ -369,7 +489,7 @@ export class ScanResult {
      * Creates a new ScanResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ScanResult {
-        const $$createField0_0 = $$createType7;
+        const $$createField0_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("keys" in $$parsedSource) {
             $$parsedSource["keys"] = $$createField0_0($$parsedSource["keys"]);
@@ -409,7 +529,7 @@ export class SetScanResult {
      * Creates a new SetScanResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SetScanResult {
-        const $$createField3_0 = $$createType8;
+        const $$createField3_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("members" in $$parsedSource) {
             $$parsedSource["members"] = $$createField3_0($$parsedSource["members"]);
@@ -449,7 +569,7 @@ export class SlowlogEntry {
      * Creates a new SlowlogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): SlowlogEntry {
-        const $$createField3_0 = $$createType8;
+        const $$createField3_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("args" in $$parsedSource) {
             $$parsedSource["args"] = $$createField3_0($$parsedSource["args"]);
@@ -481,7 +601,7 @@ export class StreamEntry {
      * Creates a new StreamEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamEntry {
-        const $$createField1_0 = $$createType9;
+        const $$createField1_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
             $$parsedSource["values"] = $$createField1_0($$parsedSource["values"]);
@@ -597,7 +717,7 @@ export class StreamRangeResult {
      * Creates a new StreamRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamRangeResult {
-        const $$createField2_0 = $$createType11;
+        const $$createField2_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
@@ -642,7 +762,7 @@ export class TestResult {
      * Creates a new TestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): TestResult {
-        const $$createField6_0 = $$createType13;
+        const $$createField6_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("modules" in $$parsedSource) {
             $$parsedSource["modules"] = $$createField6_0($$parsedSource["modules"]);
@@ -718,7 +838,7 @@ export class ZSetRangeResult {
      * Creates a new ZSetRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ZSetRangeResult {
-        const $$createField4_0 = $$createType15;
+        const $$createField4_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("members" in $$parsedSource) {
             $$parsedSource["members"] = $$createField4_0($$parsedSource["members"]);
@@ -734,13 +854,15 @@ const $$createType2 = ListItem.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = KeyMemoryEntry.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = KeyInfo.createFrom;
+const $$createType6 = PrefixMemNode.createFrom;
 const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $Create.Array($Create.Any);
-const $$createType9 = $Create.Map($Create.Any, $Create.Any);
-const $$createType10 = StreamEntry.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = ModuleInfo.createFrom;
+const $$createType8 = KeyInfo.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $Create.Array($Create.Any);
+const $$createType11 = $Create.Map($Create.Any, $Create.Any);
+const $$createType12 = StreamEntry.createFrom;
 const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = ZSetMember.createFrom;
+const $$createType14 = ModuleInfo.createFrom;
 const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = ZSetMember.createFrom;
+const $$createType17 = $Create.Array($$createType16);

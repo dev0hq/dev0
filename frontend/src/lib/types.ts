@@ -3,10 +3,22 @@
 // directly as type-only bindings from Wails v3 generated models (zero runtime bundle cost).
 
 export type {
+  BundleExportResult,
+  BundleImportResult,
+  DBCatalogHit,
+  GlobalSearchHit,
   HTTPRuleEvalResult,
+  OpenWindowInfo,
   PullRequestBatch,
   ShareTunnelRequest,
+  StackTopology,
+  TopologyConflict,
+  TopologyEdge,
+  TopologyNode,
   UpdateStatus,
+  WindowSyncBroadcastResult,
+  WorkspaceOverlayInfo,
+  WorkspaceOverlayResult,
 } from '../../bindings/github.com/dev0hq/dev0/internal/app/models';
 
 export type {
@@ -17,6 +29,7 @@ export type {
   RemotesConfig,
   StackProfile,
   WatcherSpec,
+  WindowSyncConfig,
 } from '../../bindings/github.com/dev0hq/dev0/internal/config/models';
 
 export type {
@@ -25,6 +38,8 @@ export type {
   ColumnInfo,
   ConnectionTestResult,
   DatabaseInfo,
+  DataDiffOptions,
+  DataDiffResult,
   DBObjectInfo,
   ERDiagram,
   ERTable,
@@ -73,7 +88,12 @@ export type {
   AssertionRule,
   ExtractorRule,
   GraphQLRequest as GraphQLRequestSpec,
+  GraphQLSchemaSummary,
   GraphQLTypeSummary,
+  ImportedCollection,
+  ResponseDiffResult,
+  ResponseExtractorRule,
+  ResponseSnapshot,
   WebhookForwardRule,
 } from '../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
 
@@ -115,6 +135,8 @@ export type {
   KeyInfo as RedisKeyInfo,
   KeyMemoryEntry as RedisKeyMemoryEntry,
   MemoryStats as RedisMemoryStats,
+  PipelineCmdResult as RedisPipelineCmdResult,
+  PrefixMemNode as RedisPrefixMemNode,
   ScanResult as RedisScanResult,
   SlowlogEntry as RedisSlowlogV2Entry,
   StreamEntry as RedisStreamEntry,
@@ -161,6 +183,7 @@ import type {
   RemotesConfig,
   StackProfile,
   WatcherSpec,
+  WindowSyncConfig,
 } from '../../bindings/github.com/dev0hq/dev0/internal/config/models';
 import type { DetectedBinary } from '../../bindings/github.com/dev0hq/dev0/internal/downloader/models';
 import type { Status as GitStatus } from '../../bindings/github.com/dev0hq/dev0/internal/gitlocal/models';
@@ -270,6 +293,8 @@ export interface Config {
   daemon?: DaemonConfig;
   remotes?: RemotesConfig;
   proxy?: ProxyConfig;
+  windowSync?: WindowSyncConfig;
+  activeOverlay?: string;
 }
 
 export interface DroppedFileInfo {
@@ -404,7 +429,7 @@ export interface SSHHost {
 export interface DBConnection {
   id: string;
   label: string;
-  engine: 'mysql' | 'postgres' | 'sqlite' | 'redis' | string;
+  engine: 'mysql' | 'mariadb' | 'postgres' | 'mssql' | 'sqlite' | 'redis' | string;
   host: string;
   port: number;
   username: string;

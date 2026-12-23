@@ -45,12 +45,16 @@ var (
 	sha256Pattern   = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 	allowedCapabilities = map[string]struct{}{
-		CapReadSites:    {},
-		CapReadServices: {},
-		CapReadLogs:     {},
-		CapHTTPLoopback: {},
-		CapDBDriver:     {},
-		CapUIPanel:      {},
+		CapReadSites:      {},
+		CapReadServices:   {},
+		CapReadLogs:       {},
+		CapHTTPLoopback:   {},
+		CapDBDriver:       {},
+		CapUIPanel:        {},
+		CapUITab:          {},
+		CapFormatterSQL:   {},
+		CapFormatterRedis: {},
+		CapMCPTool:        {},
 	}
 )
 
@@ -76,12 +80,16 @@ type PluginManifest struct {
 	Description     string   `json:"description,omitempty"`
 }
 
-// EffectiveProtocolVersion returns the declared protocol version (2 or 3), defaulting to v2 compat when omitted.
+// EffectiveProtocolVersion returns the declared protocol version (2, 3, or 4), defaulting to v2 compat when omitted.
 func (m PluginManifest) EffectiveProtocolVersion() int {
-	if m.ProtocolVersion == ProtocolVersion {
+	switch m.ProtocolVersion {
+	case ProtocolVersionV4:
+		return ProtocolVersionV4
+	case ProtocolVersion:
 		return ProtocolVersion
+	default:
+		return ProtocolVersionV2
 	}
-	return ProtocolVersionV2
 }
 
 // DiscoveredPlugin pairs a validated PluginManifest with its resolved local directory and entry path.
@@ -110,8 +118,8 @@ func ValidateManifest(m PluginManifest) error {
 	if !isSafeVersion(m.Version) {
 		return fmt.Errorf("plugin %q has invalid version %q", m.ID, m.Version)
 	}
-	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersionV2 && m.ProtocolVersion != ProtocolVersion {
-		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d or %d)", m.ID, m.ProtocolVersion, ProtocolVersionV2, ProtocolVersion)
+	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersionV2 && m.ProtocolVersion != ProtocolVersion && m.ProtocolVersion != ProtocolVersionV4 {
+		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersionV2, ProtocolVersion, ProtocolVersionV4)
 	}
 	if err := validateRelativeEntry(m.Entry); err != nil {
 		return fmt.Errorf("plugin %q entry: %w", m.ID, err)

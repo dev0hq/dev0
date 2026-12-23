@@ -37,16 +37,18 @@ type HelloParams struct {
 	RequestedCapabilities []string `json:"requestedCapabilities,omitempty"`
 }
 
-// HelloResult reports negotiated IPC v4 capabilities and upgrade handoff readiness.
+// HelloResult reports negotiated IPC v4/v5 capabilities and upgrade handoff readiness.
 type HelloResult struct {
-	Version             string   `json:"version"`
-	ProtocolVersion     int      `json:"protocolVersion"`
-	Capabilities        []string `json:"capabilities"`
-	MatchedCapabilities []string `json:"matchedCapabilities,omitempty"`
-	PID                 int      `json:"pid"`
-	StartedAt           string   `json:"startedAt"`
-	UpgradeRequired     bool     `json:"upgradeRequired,omitempty"`
-	HandoffReady        bool     `json:"handoffReady,omitempty"`
+	Version               string   `json:"version"`
+	ProtocolVersion       int      `json:"protocolVersion"`
+	MinProtocolVersion    int      `json:"minProtocolVersion,omitempty"`
+	ServerProtocolVersion int      `json:"serverProtocolVersion,omitempty"`
+	Capabilities          []string `json:"capabilities"`
+	MatchedCapabilities   []string `json:"matchedCapabilities,omitempty"`
+	PID                   int      `json:"pid"`
+	StartedAt             string   `json:"startedAt"`
+	UpgradeRequired       bool     `json:"upgradeRequired,omitempty"`
+	HandoffReady          bool     `json:"handoffReady,omitempty"`
 }
 
 // StatusInfo describes the live state of a running dev0d daemon.
@@ -229,6 +231,12 @@ func (s *Server) Capabilities() []string {
 	}
 	if _, ok := s.handlers["pty.create"]; ok {
 		set["pty"] = struct{}{}
+	}
+	if _, ok := s.handlers["db.pool.list"]; ok {
+		set["db.pool"] = struct{}{}
+	}
+	if _, ok := s.handlers["window.broadcast"]; ok {
+		set["window.sync"] = struct{}{}
 	}
 	s.mu.RUnlock()
 	out := make([]string, 0, len(set))
@@ -439,6 +447,7 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 		}
 
 		resp := s.dispatch(ctx, frame)
+		resp.Version = frame.Version
 		if err := cc.send(resp); err != nil {
 			return
 		}
@@ -551,6 +560,10 @@ func (s *Server) handleHello(raw json.RawMessage) (HelloResult, error) {
 			return HelloResult{}, fmt.Errorf("invalid hello params: %w", err)
 		}
 	}
+	negotiated, err := NegotiateProtocolVersion(p.ClientProtocol)
+	if err != nil {
+		return HelloResult{}, err
+	}
 	caps := s.Capabilities()
 	var matched []string
 	for _, req := range p.RequestedCapabilities {
@@ -565,14 +578,16 @@ func (s *Server) handleHello(raw json.RawMessage) (HelloResult, error) {
 	}
 	upgradeReq := expected != "" && expected != s.cfg.Version
 	return HelloResult{
-		Version:             s.cfg.Version,
-		ProtocolVersion:     ProtocolVersion,
-		Capabilities:        caps,
-		MatchedCapabilities: matched,
-		PID:                 os.Getpid(),
-		StartedAt:           s.startedAt.Format(time.RFC3339),
-		UpgradeRequired:     upgradeReq,
-		HandoffReady:        true,
+		Version:               s.cfg.Version,
+		ProtocolVersion:       negotiated,
+		MinProtocolVersion:    MinProtocolVersion,
+		ServerProtocolVersion: ProtocolVersion,
+		Capabilities:          caps,
+		MatchedCapabilities:   matched,
+		PID:                   os.Getpid(),
+		StartedAt:             s.startedAt.Format(time.RFC3339),
+		UpgradeRequired:       upgradeReq,
+		HandoffReady:          true,
 	}, nil
 }
 

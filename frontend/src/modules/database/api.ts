@@ -8,6 +8,9 @@ import type {
   ColumnInfo,
   ConnectionTestResult,
   DatabaseInfo,
+  DataDiffOptions,
+  DataDiffResult,
+  DBCatalogHit,
   DBConnection,
   DBObjectInfo,
   ERDiagram,
@@ -121,6 +124,9 @@ export type {
   ColumnDetail,
   ConnectionTestResult,
   DatabaseInfo,
+  DataDiffOptions,
+  DataDiffResult,
+  DBCatalogHit,
   DBObjectInfo,
   ExportProgress,
   ExportResult,
@@ -547,5 +553,28 @@ export const databaseApi = {
   exportDBSQLAdvanced: (connId: string, opts: SQLExportOptions) =>
     invoke<ExportResult>('DBAPI', 'ExportDBSQLAdvanced', () =>
       wailsDB.ExportDBSQLAdvanced(connId, opts as unknown as wdb.SQLExportOptions),
+    ),
+  diffDBTableData: (srcConnId: string, tgtConnId: string, opts: DataDiffOptions) =>
+    invoke<DataDiffResult>('DBAPI', 'DiffDBTableData', () =>
+      wailsDB.DiffDBTableData(srcConnId, tgtConnId, opts as unknown as wdb.DataDiffOptions),
+    ),
+  applyDBDataSync: (tgtConnId: string, database: string, statements: string[], confirmProd = false) =>
+    invoke<void>('DBAPI', 'ApplyDBDataSync', () =>
+      wailsDB.ApplyDBDataSync(tgtConnId, database, statements, confirmProd),
+    ),
+  exportEncryptedDBBackup: (connId: string, opts: SQLExportOptions, passphrase: string) =>
+    invoke<ExportResult>('DBAPI', 'ExportEncryptedDBBackup', () =>
+      wailsDB.ExportEncryptedDBBackup(connId, opts as unknown as wdb.SQLExportOptions, passphrase),
+    ),
+  restoreEncryptedDBBackup: (connId: string, encPath: string, passphrase: string, confirmProd = false) =>
+    invoke<ImportResult>('DBAPI', 'RestoreEncryptedDBBackup', () =>
+      wailsDB.RestoreEncryptedDBBackup(connId, encPath, passphrase, confirmProd),
+    ),
+  searchDBCatalog: (query: string, limit = 20) =>
+    invoke<DBCatalogHit[]>(
+      'DBAPI',
+      'SearchDBCatalog',
+      () => wailsDB.SearchDBCatalog(query, limit),
+      () => [],
     ),
 };

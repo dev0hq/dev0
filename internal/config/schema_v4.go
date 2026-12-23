@@ -340,9 +340,13 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Deprecations = notices
 	}
 	var cfg Config
-	if version == CurrentSchemaVersion {
+	switch version {
+	case CurrentSchemaVersion:
+		cfg, err = decodeConfigV5(data, p)
+	case 4:
+		report.NeedsMigrate = true
 		cfg, err = decodeConfigV4(data, p)
-	} else {
+	default:
 		report.NeedsMigrate = true
 		cfg, err = decodeConfigV3(data, p)
 	}

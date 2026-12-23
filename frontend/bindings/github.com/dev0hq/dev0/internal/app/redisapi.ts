@@ -36,11 +36,29 @@ export function DeleteRedisConnection(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * ListRedisConnectionFolders returns saved folder assignments keyed by Redis connection ID.
+ */
+export function ListRedisConnectionFolders(): $CancellablePromise<{ [_ in string]?: string }> {
+    return $Call.ByID(353449783).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * ListRedisConnections returns all saved Redis connections from the dedicated redis_connections table.
  */
 export function ListRedisConnections(): $CancellablePromise<store$0.RedisConnection[]> {
     return $Call.ByID(2514207175).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
+    });
+}
+
+/**
+ * RedisAnalyzePrefixMemory samples up to 2,000 keys via SCAN + MEMORY USAGE and returns a prefix memory tree.
+ */
+export function RedisAnalyzePrefixMemory(connID: string, sep: string, maxKeys: number): $CancellablePromise<redisx$0.PrefixMemNode[]> {
+    return $Call.ByID(2870613713, connID, sep, maxKeys).then(($result: any) => {
+        return $$createType4($result);
     });
 }
 
@@ -53,7 +71,7 @@ export function RedisBitCount(connID: string, key: string, start: number, end: n
  */
 export function RedisConsoleHistory(connID: string, limit: number): $CancellablePromise<$models.RedisConsoleHistoryEntry[]> {
     return $Call.ByID(2062918629, connID, limit).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType6($result);
     });
 }
 
@@ -66,8 +84,15 @@ export function RedisDeleteKeys(connID: string, keys: string[], confirmProd: boo
  */
 export function RedisDetectModules(connID: string): $CancellablePromise<redisx$0.ModuleInfo[]> {
     return $Call.ByID(1747699850, connID).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType8($result);
     });
+}
+
+/**
+ * RedisEvalLua executes a Lua script honoring ReadOnly (EVAL_RO) and production confirmation.
+ */
+export function RedisEvalLua(connID: string, script: string, keys: string[], args: string[], confirmProd: boolean): $CancellablePromise<any> {
+    return $Call.ByID(550661434, connID, script, keys, args, confirmProd);
 }
 
 export function RedisExec(connID: string, commandLine: string): $CancellablePromise<string> {
@@ -84,7 +109,7 @@ export function RedisGetBit(connID: string, key: string, offset: number): $Cance
 
 export function RedisGetKey(connID: string, key: string): $CancellablePromise<redisx$0.KeyDetail> {
     return $Call.ByID(2415684949, connID, key).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType9($result);
     });
 }
 
@@ -100,7 +125,7 @@ export function RedisHashDel(connID: string, key: string, fields: string[], conf
  */
 export function RedisHashScan(connID: string, key: string, cursor: number, match: string, count: number): $CancellablePromise<redisx$0.HashScanResult> {
     return $Call.ByID(3958090003, connID, key, cursor, match, count).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType10($result);
     });
 }
 
@@ -120,7 +145,7 @@ export function RedisInfo(connID: string, section: string): $CancellablePromise<
  */
 export function RedisKeyspaceDBs(connID: string): $CancellablePromise<redisx$0.KeyspaceDB[]> {
     return $Call.ByID(3678501508, connID).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType12($result);
     });
 }
 
@@ -136,7 +161,7 @@ export function RedisListPush(connID: string, key: string, values: string[], lef
  */
 export function RedisListRange(connID: string, key: string, start: number, stop: number): $CancellablePromise<redisx$0.ListRangeResult> {
     return $Call.ByID(856812811, connID, key, start, stop).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType13($result);
     });
 }
 
@@ -159,7 +184,7 @@ export function RedisListSet(connID: string, key: string, index: number, value: 
  */
 export function RedisMemoryStats(connID: string, maxKeys: number): $CancellablePromise<redisx$0.MemoryStats> {
     return $Call.ByID(1888680292, connID, maxKeys).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType14($result);
     });
 }
 
@@ -182,9 +207,18 @@ export function RedisRenameKey(connID: string, oldKey: string, newKey: string, c
     return $Call.ByID(573517659, connID, oldKey, newKey, confirmProd);
 }
 
+/**
+ * RedisRunPipeline validates and runs up to 100 Redis commands honoring ReadOnly and production confirmation.
+ */
+export function RedisRunPipeline(connID: string, commands: string[], confirmProd: boolean): $CancellablePromise<redisx$0.PipelineCmdResult[]> {
+    return $Call.ByID(555373485, connID, commands, confirmProd).then(($result: any) => {
+        return $$createType16($result);
+    });
+}
+
 export function RedisScan(connID: string, pattern: string, cursor: number, count: number): $CancellablePromise<redisx$0.ScanResult> {
     return $Call.ByID(1424336775, connID, pattern, cursor, count).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType17($result);
     });
 }
 
@@ -193,7 +227,7 @@ export function RedisScan(connID: string, pattern: string, cursor: number, count
  */
 export function RedisScanCursor(connID: string, pattern: string, cursorToken: string, count: number): $CancellablePromise<redisx$0.ScanResult> {
     return $Call.ByID(2303787509, connID, pattern, cursorToken, count).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType17($result);
     });
 }
 
@@ -231,7 +265,7 @@ export function RedisSetRem(connID: string, key: string, members: string[], conf
  */
 export function RedisSetScan(connID: string, key: string, cursor: number, match: string, count: number): $CancellablePromise<redisx$0.SetScanResult> {
     return $Call.ByID(3110005751, connID, key, cursor, match, count).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType18($result);
     });
 }
 
@@ -244,8 +278,22 @@ export function RedisSetTTL(connID: string, key: string, ttlSeconds: number, con
  */
 export function RedisSlowlog(connID: string, count: number): $CancellablePromise<redisx$0.SlowlogEntry[]> {
     return $Call.ByID(3424961779, connID, count).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType20($result);
     });
+}
+
+/**
+ * RedisStartMonitor starts a bounded (5-min auto-stop), redacted MONITOR stream emitting "redis:monitor-line".
+ */
+export function RedisStartMonitor(connID: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(4243952732, connID, confirmProd);
+}
+
+/**
+ * RedisStopMonitor stops any active Redis MONITOR stream for connID.
+ */
+export function RedisStopMonitor(connID: string): $CancellablePromise<void> {
+    return $Call.ByID(1309676028, connID);
 }
 
 /**
@@ -268,7 +316,7 @@ export function RedisStreamDel(connID: string, key: string, ids: string[], confi
  */
 export function RedisStreamInfoGroups(connID: string, key: string): $CancellablePromise<redisx$0.StreamGroupInfo[]> {
     return $Call.ByID(4175895058, connID, key).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType22($result);
     });
 }
 
@@ -277,13 +325,13 @@ export function RedisStreamInfoGroups(connID: string, key: string): $Cancellable
  */
 export function RedisStreamPending(connID: string, key: string, group: string, count: number): $CancellablePromise<redisx$0.StreamPendingEntry[]> {
     return $Call.ByID(3132590493, connID, key, group, count).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType24($result);
     });
 }
 
 export function RedisStreamRange(connID: string, key: string, start: string, end: string, count: number): $CancellablePromise<redisx$0.StreamRangeResult> {
     return $Call.ByID(1198538055, connID, key, start, end, count).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType25($result);
     });
 }
 
@@ -292,7 +340,7 @@ export function RedisStreamRange(connID: string, key: string, start: string, end
  */
 export function RedisStreamRevRange(connID: string, key: string, start: string, end: string, count: number): $CancellablePromise<redisx$0.StreamRangeResult> {
     return $Call.ByID(2903376248, connID, key, start, end, count).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType25($result);
     });
 }
 
@@ -308,7 +356,26 @@ export function RedisStreamTrim(connID: string, key: string, maxLen: number, app
  */
 export function RedisTestConnection(id: string): $CancellablePromise<redisx$0.TestResult> {
     return $Call.ByID(2230282630, id).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType26($result);
+    });
+}
+
+/**
+ * RedisTestConnectionDetailed runs a detailed PING/INFO/DBSIZE check against a saved Redis connection.
+ */
+export function RedisTestConnectionDetailed(id: string): $CancellablePromise<redisx$0.RedisTestResult> {
+    return $Call.ByID(3311768838, id).then(($result: any) => {
+        return $$createType27($result);
+    });
+}
+
+/**
+ * RedisTestConnectionDraft tests an unsaved or edited Redis connection profile.
+ * When password is empty and c.ID references a saved connection, its stored keyring secret is reused.
+ */
+export function RedisTestConnectionDraft(c: store$0.RedisConnection, password: string): $CancellablePromise<redisx$0.RedisTestResult> {
+    return $Call.ByID(1555548645, c, password).then(($result: any) => {
+        return $$createType27($result);
     });
 }
 
@@ -324,7 +391,7 @@ export function RedisZSetAdd(connID: string, key: string, score: number, member:
  */
 export function RedisZSetRange(connID: string, key: string, start: number, stop: number): $CancellablePromise<redisx$0.ZSetRangeResult> {
     return $Call.ByID(2085568669, connID, key, start, stop).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType28($result);
     });
 }
 
@@ -341,8 +408,15 @@ export function RedisZSetRem(connID: string, key: string, members: string[], con
  */
 export function SaveRedisConnection(c: store$0.RedisConnection, password: string): $CancellablePromise<store$0.RedisConnection> {
     return $Call.ByID(1302071949, c, password).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
+}
+
+/**
+ * SetRedisConnectionFolder assigns a grouping folder label to a saved Redis connection.
+ */
+export function SetRedisConnectionFolder(id: string, folder: string): $CancellablePromise<void> {
+    return $Call.ByID(132493896, id, folder);
 }
 
 /**
@@ -361,26 +435,32 @@ export function StopRedisTelemetry(): $CancellablePromise<void> {
 }
 
 // Private type creation functions
-const $$createType0 = store$0.RedisConnection.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $models.RedisConsoleHistoryEntry.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = redisx$0.ModuleInfo.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = redisx$0.KeyDetail.createFrom;
-const $$createType7 = redisx$0.HashScanResult.createFrom;
-const $$createType8 = redisx$0.KeyspaceDB.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = redisx$0.ListRangeResult.createFrom;
-const $$createType11 = redisx$0.MemoryStats.createFrom;
-const $$createType12 = redisx$0.ScanResult.createFrom;
-const $$createType13 = redisx$0.SetScanResult.createFrom;
-const $$createType14 = redisx$0.SlowlogEntry.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = redisx$0.StreamGroupInfo.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = redisx$0.StreamPendingEntry.createFrom;
-const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = redisx$0.StreamRangeResult.createFrom;
-const $$createType21 = redisx$0.TestResult.createFrom;
-const $$createType22 = redisx$0.ZSetRangeResult.createFrom;
+const $$createType0 = $Create.Map($Create.Any, $Create.Any);
+const $$createType1 = store$0.RedisConnection.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = redisx$0.PrefixMemNode.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = $models.RedisConsoleHistoryEntry.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = redisx$0.ModuleInfo.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = redisx$0.KeyDetail.createFrom;
+const $$createType10 = redisx$0.HashScanResult.createFrom;
+const $$createType11 = redisx$0.KeyspaceDB.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = redisx$0.ListRangeResult.createFrom;
+const $$createType14 = redisx$0.MemoryStats.createFrom;
+const $$createType15 = redisx$0.PipelineCmdResult.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = redisx$0.ScanResult.createFrom;
+const $$createType18 = redisx$0.SetScanResult.createFrom;
+const $$createType19 = redisx$0.SlowlogEntry.createFrom;
+const $$createType20 = $Create.Array($$createType19);
+const $$createType21 = redisx$0.StreamGroupInfo.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = redisx$0.StreamPendingEntry.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = redisx$0.StreamRangeResult.createFrom;
+const $$createType26 = redisx$0.TestResult.createFrom;
+const $$createType27 = redisx$0.RedisTestResult.createFrom;
+const $$createType28 = redisx$0.ZSetRangeResult.createFrom;

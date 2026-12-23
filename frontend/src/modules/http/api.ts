@@ -88,6 +88,7 @@ import type {
   AssertionRule,
   ExtractorRule,
   GraphQLRequestSpec,
+  GraphQLSchemaSummary,
   GraphQLTypeSummary,
   HTTPCollection,
   HTTPEnvironment,
@@ -96,6 +97,10 @@ import type {
   HTTPResponseSpec,
   HTTPRuleEvalResult,
   HTTPSavedRequest,
+  ImportedCollection,
+  ResponseDiffResult,
+  ResponseExtractorRule,
+  ResponseSnapshot,
   WebhookEvent,
   WebhookForwardRule,
   WebhookMock,
@@ -353,5 +358,34 @@ export const httpApi = {
   runHTTPCollection: (collectionId: string, envId = '', stopOnError = false) =>
     invoke<CollectionRunResult>('HTTPAPI', 'RunHTTPCollection', () =>
       wailsHTTP.RunHTTPCollection(collectionId, envId, stopOnError),
+    ),
+  importHTTPCollectionSpec: (rawJSON: string) =>
+    invoke<ImportedCollection>('HTTPAPI', 'ImportHTTPCollectionSpec', () =>
+      wailsHTTP.ImportHTTPCollectionSpec(rawJSON),
+    ),
+  exportHTTPCollectionOpenAPI: (collectionId: string) =>
+    invoke<string>('HTTPAPI', 'ExportHTTPCollectionOpenAPI', () => wailsHTTP.ExportHTTPCollectionOpenAPI(collectionId)),
+  extractHTTPResponseVars: (
+    status: number,
+    headers: Record<string, string>,
+    body: string,
+    rules: ResponseExtractorRule[],
+  ) =>
+    invoke<Record<string, string>>(
+      'HTTPAPI',
+      'ExtractHTTPResponseVars',
+      () => wailsHTTP.ExtractHTTPResponseVars(status, headers, body, rules as unknown as whttp.ResponseExtractorRule[]),
+      () => ({}),
+    ),
+  introspectGraphQLSchema: (rawURL: string, headers: Record<string, string>) =>
+    invoke<GraphQLSchemaSummary>('HTTPAPI', 'IntrospectGraphQLSchema', () =>
+      wailsHTTP.IntrospectGraphQLSchema(rawURL, headers),
+    ),
+  diffHTTPResponses: (left: ResponseSnapshot, right: ResponseSnapshot) =>
+    invoke<ResponseDiffResult>('HTTPAPI', 'DiffHTTPResponses', () =>
+      wailsHTTP.DiffHTTPResponses(
+        left as unknown as whttp.ResponseSnapshot,
+        right as unknown as whttp.ResponseSnapshot,
+      ),
     ),
 };

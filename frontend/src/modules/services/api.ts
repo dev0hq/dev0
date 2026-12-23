@@ -19,6 +19,7 @@ import type {
   ServiceManifest,
   ServiceStatus,
   SiteNodeVersion,
+  StackTopology,
   WatcherStatus,
 } from '../../lib/types';
 
@@ -227,5 +228,12 @@ export const servicesApi = {
   searchMeilisearchIndex: (endpoint: string, indexUID: string, query: string, apiKey: string) =>
     invoke<MeiliSearchResult>('ServicesAPI', 'SearchMeilisearchIndex', () =>
       wailsServices.SearchMeilisearchIndex(endpoint, indexUID, query, apiKey),
+    ),
+  getStackTopology: () =>
+    invoke<StackTopology>(
+      'ServicesAPI',
+      'GetStackTopology',
+      () => wailsServices.GetStackTopology(),
+      () => ({ generatedAt: new Date().toISOString(), nodes: [], edges: [], conflicts: [] }),
     ),
 };

@@ -16,6 +16,7 @@ export {
     StackProfile,
     ThemeMode,
     WatcherSpec,
+    WindowSyncConfig,
     WorkspaceDatabase,
     WorkspaceManifestV4,
     WorkspaceProxy,

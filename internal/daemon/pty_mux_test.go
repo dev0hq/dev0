@@ -150,7 +150,7 @@ func TestIPCV4HelloUpgradeHandoffAndMuxStreaming(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Hello: %v", err)
 	}
-	if helloOK.ProtocolVersion != 4 || helloOK.UpgradeRequired || !helloOK.HandoffReady {
+	if helloOK.ProtocolVersion != ProtocolVersion || helloOK.UpgradeRequired || !helloOK.HandoffReady {
 		t.Fatalf("unexpected helloOK: %+v", helloOK)
 	}
 	if !slices.Contains(helloOK.MatchedCapabilities, "streams") || slices.Contains(helloOK.MatchedCapabilities, "nonexistent") {

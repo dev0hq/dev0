@@ -149,6 +149,152 @@ export class BootstrapPayload {
 }
 
 /**
+ * BundleExportResult describes a written sanitized .dev0.bundle artifact.
+ */
+export class BundleExportResult {
+    "path": string;
+    "digestSha256": string;
+    "bytes": number;
+    "dbTemplates": number;
+    "redisTemplates": number;
+    "sshTemplates": number;
+    "savedQueries": number;
+    "httpCollections": number;
+
+    /** Creates a new BundleExportResult instance. */
+    constructor($$source: Partial<BundleExportResult> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("digestSha256" in $$source)) {
+            this["digestSha256"] = "";
+        }
+        if (!("bytes" in $$source)) {
+            this["bytes"] = 0;
+        }
+        if (!("dbTemplates" in $$source)) {
+            this["dbTemplates"] = 0;
+        }
+        if (!("redisTemplates" in $$source)) {
+            this["redisTemplates"] = 0;
+        }
+        if (!("sshTemplates" in $$source)) {
+            this["sshTemplates"] = 0;
+        }
+        if (!("savedQueries" in $$source)) {
+            this["savedQueries"] = 0;
+        }
+        if (!("httpCollections" in $$source)) {
+            this["httpCollections"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BundleExportResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BundleExportResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BundleExportResult($$parsedSource as Partial<BundleExportResult>);
+    }
+}
+
+/**
+ * BundleImportResult describes the outcome of a verified .dev0.bundle import.
+ */
+export class BundleImportResult {
+    "name": string;
+    "digestSha256": string;
+    "importedDb": number;
+    "importedRedis": number;
+    "importedSsh": number;
+    "importedQueries": number;
+    "importedHttp": number;
+
+    /** Creates a new BundleImportResult instance. */
+    constructor($$source: Partial<BundleImportResult> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("digestSha256" in $$source)) {
+            this["digestSha256"] = "";
+        }
+        if (!("importedDb" in $$source)) {
+            this["importedDb"] = 0;
+        }
+        if (!("importedRedis" in $$source)) {
+            this["importedRedis"] = 0;
+        }
+        if (!("importedSsh" in $$source)) {
+            this["importedSsh"] = 0;
+        }
+        if (!("importedQueries" in $$source)) {
+            this["importedQueries"] = 0;
+        }
+        if (!("importedHttp" in $$source)) {
+            this["importedHttp"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BundleImportResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BundleImportResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BundleImportResult($$parsedSource as Partial<BundleImportResult>);
+    }
+}
+
+/**
+ * DBCatalogHit represents a connection, database, or table returned by catalog search.
+ */
+export class DBCatalogHit {
+    /**
+     * connection | database | table
+     */
+    "kind": string;
+    "connId": string;
+    "connLabel": string;
+    "engine": string;
+    "database"?: string;
+    "name": string;
+    "folder"?: string;
+    "env"?: string;
+
+    /** Creates a new DBCatalogHit instance. */
+    constructor($$source: Partial<DBCatalogHit> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("connId" in $$source)) {
+            this["connId"] = "";
+        }
+        if (!("connLabel" in $$source)) {
+            this["connLabel"] = "";
+        }
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DBCatalogHit instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DBCatalogHit {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DBCatalogHit($$parsedSource as Partial<DBCatalogHit>);
+    }
+}
+
+/**
  * DaemonBridgeStatus describes the configured and live status of the per-user dev0d daemon.
  */
 export class DaemonBridgeStatus {
@@ -290,6 +436,52 @@ export class GitAccountTestResult {
     static createFrom($$source: any = {}): GitAccountTestResult {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new GitAccountTestResult($$parsedSource as Partial<GitAccountTestResult>);
+    }
+}
+
+/**
+ * GlobalSearchHit represents a single ranked, redacted item from GlobalSearchV2.
+ */
+export class GlobalSearchHit {
+    /**
+     * site | service | db_conn | db_query | http_request | ssh_host | workspace
+     */
+    "kind": string;
+    "id": string;
+    "title": string;
+    "subtitle"?: string;
+    "moduleId": string;
+    "targetId"?: string;
+    "badge"?: string;
+    "score": number;
+
+    /** Creates a new GlobalSearchHit instance. */
+    constructor($$source: Partial<GlobalSearchHit> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("moduleId" in $$source)) {
+            this["moduleId"] = "";
+        }
+        if (!("score" in $$source)) {
+            this["score"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GlobalSearchHit instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GlobalSearchHit {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new GlobalSearchHit($$parsedSource as Partial<GlobalSearchHit>);
     }
 }
 
@@ -787,6 +979,36 @@ export class NativeProxyStatus {
     static createFrom($$source: any = {}): NativeProxyStatus {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new NativeProxyStatus($$parsedSource as Partial<NativeProxyStatus>);
+    }
+}
+
+/**
+ * OpenWindowInfo describes a live dev0 window tracked for multi-window synchronization.
+ */
+export class OpenWindowInfo {
+    "windowId": string;
+    "moduleId"?: string;
+    "targetId"?: string;
+    "title"?: string;
+    "activeWorkspace"?: string;
+    "focused"?: boolean;
+    "lastSeenAt"?: string;
+
+    /** Creates a new OpenWindowInfo instance. */
+    constructor($$source: Partial<OpenWindowInfo> = {}) {
+        if (!("windowId" in $$source)) {
+            this["windowId"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new OpenWindowInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): OpenWindowInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new OpenWindowInfo($$parsedSource as Partial<OpenWindowInfo>);
     }
 }
 
@@ -1714,6 +1936,196 @@ export class ShareTunnelRequest {
 }
 
 /**
+ * StackTopology captures live nodes, edges, and conflicts connecting Sites -> Proxy -> PHP Pools / Services -> DB / Redis / Remote Tunnels.
+ */
+export class StackTopology {
+    "generatedAt": string;
+    "nodes": TopologyNode[];
+    "edges": TopologyEdge[];
+    "conflicts": TopologyConflict[];
+
+    /** Creates a new StackTopology instance. */
+    constructor($$source: Partial<StackTopology> = {}) {
+        if (!("generatedAt" in $$source)) {
+            this["generatedAt"] = "";
+        }
+        if (!("nodes" in $$source)) {
+            this["nodes"] = [];
+        }
+        if (!("edges" in $$source)) {
+            this["edges"] = [];
+        }
+        if (!("conflicts" in $$source)) {
+            this["conflicts"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StackTopology instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StackTopology {
+        const $$createField1_0 = $$createType37;
+        const $$createField2_0 = $$createType39;
+        const $$createField3_0 = $$createType41;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("nodes" in $$parsedSource) {
+            $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
+        }
+        if ("edges" in $$parsedSource) {
+            $$parsedSource["edges"] = $$createField2_0($$parsedSource["edges"]);
+        }
+        if ("conflicts" in $$parsedSource) {
+            $$parsedSource["conflicts"] = $$createField3_0($$parsedSource["conflicts"]);
+        }
+        return new StackTopology($$parsedSource as Partial<StackTopology>);
+    }
+}
+
+/**
+ * TopologyConflict flags port collisions or broken routing links across the stack.
+ */
+export class TopologyConflict {
+    /**
+     * port_collision | broken_upstream | stopped_dependency
+     */
+    "kind": string;
+
+    /**
+     * warn | error
+     */
+    "severity": string;
+    "resource": string;
+    "message": string;
+    "nodes": string[];
+
+    /** Creates a new TopologyConflict instance. */
+    constructor($$source: Partial<TopologyConflict> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("severity" in $$source)) {
+            this["severity"] = "";
+        }
+        if (!("resource" in $$source)) {
+            this["resource"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("nodes" in $$source)) {
+            this["nodes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TopologyConflict instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TopologyConflict {
+        const $$createField4_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("nodes" in $$parsedSource) {
+            $$parsedSource["nodes"] = $$createField4_0($$parsedSource["nodes"]);
+        }
+        return new TopologyConflict($$parsedSource as Partial<TopologyConflict>);
+    }
+}
+
+/**
+ * TopologyEdge connects two stack topology nodes.
+ */
+export class TopologyEdge {
+    "id": string;
+    "from": string;
+    "to": string;
+    "label"?: string;
+
+    /**
+     * routes | fastcgi | depends | tunnel | proxy
+     */
+    "kind"?: string;
+    "latencyMs"?: number;
+    "active": boolean;
+
+    /** Creates a new TopologyEdge instance. */
+    constructor($$source: Partial<TopologyEdge> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("from" in $$source)) {
+            this["from"] = "";
+        }
+        if (!("to" in $$source)) {
+            this["to"] = "";
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TopologyEdge instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TopologyEdge {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TopologyEdge($$parsedSource as Partial<TopologyEdge>);
+    }
+}
+
+/**
+ * TopologyNode represents a live component in the local dev0 stack graph.
+ */
+export class TopologyNode {
+    "id": string;
+
+    /**
+     * site | proxy | php_pool | service | db | redis | tunnel
+     */
+    "kind": string;
+    "label": string;
+    "status": string;
+    "port"?: number;
+    "latencyMs"?: number;
+    "detail"?: string;
+    "meta"?: { [_ in string]?: string };
+
+    /** Creates a new TopologyNode instance. */
+    constructor($$source: Partial<TopologyNode> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TopologyNode instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TopologyNode {
+        const $$createField7_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField7_0($$parsedSource["meta"]);
+        }
+        return new TopologyNode($$parsedSource as Partial<TopologyNode>);
+    }
+}
+
+/**
  * UpdateStatus reports the current Wails v3 updater state to the frontend.
  */
 export class UpdateStatus {
@@ -1779,12 +2191,52 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType37;
+        const $$createField2_0 = $$createType43;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
         }
         return new WebhookSnapshot($$parsedSource as Partial<WebhookSnapshot>);
+    }
+}
+
+/**
+ * WindowSyncBroadcastResult reports delivery details for BroadcastWindowSync.
+ */
+export class WindowSyncBroadcastResult {
+    "topic": string;
+    "sourceWindow": string;
+    "delivered": number;
+    "seq": number;
+    "viaDaemon": boolean;
+
+    /** Creates a new WindowSyncBroadcastResult instance. */
+    constructor($$source: Partial<WindowSyncBroadcastResult> = {}) {
+        if (!("topic" in $$source)) {
+            this["topic"] = "";
+        }
+        if (!("sourceWindow" in $$source)) {
+            this["sourceWindow"] = "";
+        }
+        if (!("delivered" in $$source)) {
+            this["delivered"] = 0;
+        }
+        if (!("seq" in $$source)) {
+            this["seq"] = 0;
+        }
+        if (!("viaDaemon" in $$source)) {
+            this["viaDaemon"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WindowSyncBroadcastResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WindowSyncBroadcastResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WindowSyncBroadcastResult($$parsedSource as Partial<WindowSyncBroadcastResult>);
     }
 }
 
@@ -1867,6 +2319,89 @@ export class WorkspaceActionResult {
             $$parsedSource["errors"] = $$createField10_0($$parsedSource["errors"]);
         }
         return new WorkspaceActionResult($$parsedSource as Partial<WorkspaceActionResult>);
+    }
+}
+
+/**
+ * WorkspaceOverlayInfo summarizes a declarative overlay from .dev0.json v5.
+ */
+export class WorkspaceOverlayInfo {
+    "name": string;
+    "env"?: string;
+    "dbConnId"?: string;
+    "httpEnv"?: string;
+    "sshTunnels"?: string[];
+    "safeMode": boolean;
+    "isProd": boolean;
+    "active": boolean;
+
+    /** Creates a new WorkspaceOverlayInfo instance. */
+    constructor($$source: Partial<WorkspaceOverlayInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("safeMode" in $$source)) {
+            this["safeMode"] = false;
+        }
+        if (!("isProd" in $$source)) {
+            this["isProd"] = false;
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceOverlayInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceOverlayInfo {
+        const $$createField4_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sshTunnels" in $$parsedSource) {
+            $$parsedSource["sshTunnels"] = $$createField4_0($$parsedSource["sshTunnels"]);
+        }
+        return new WorkspaceOverlayInfo($$parsedSource as Partial<WorkspaceOverlayInfo>);
+    }
+}
+
+/**
+ * WorkspaceOverlayResult reports the outcome of applying a workspace overlay.
+ */
+export class WorkspaceOverlayResult {
+    "name": string;
+    "env"?: string;
+    "dbConnId"?: string;
+    "httpEnv"?: string;
+    "safeMode": boolean;
+    "isProd": boolean;
+    "applied": boolean;
+
+    /** Creates a new WorkspaceOverlayResult instance. */
+    constructor($$source: Partial<WorkspaceOverlayResult> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("safeMode" in $$source)) {
+            this["safeMode"] = false;
+        }
+        if (!("isProd" in $$source)) {
+            this["isProd"] = false;
+        }
+        if (!("applied" in $$source)) {
+            this["applied"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceOverlayResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceOverlayResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceOverlayResult($$parsedSource as Partial<WorkspaceOverlayResult>);
     }
 }
 
@@ -1988,5 +2523,11 @@ const $$createType32 = remote$0.Devbox.createFrom;
 const $$createType33 = $Create.Array($$createType32);
 const $$createType34 = ssh$0.TunnelStatus.createFrom;
 const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = httpclient$0.WebhookEvent.createFrom;
+const $$createType36 = TopologyNode.createFrom;
 const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = TopologyEdge.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = TopologyConflict.createFrom;
+const $$createType41 = $Create.Array($$createType40);
+const $$createType42 = httpclient$0.WebhookEvent.createFrom;
+const $$createType43 = $Create.Array($$createType42);

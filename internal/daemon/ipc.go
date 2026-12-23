@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// ProtocolVersion is the IPC Protocol v4 wire version.
-	ProtocolVersion = 4
+	// ProtocolVersion is the IPC Protocol v5 wire version (backward compatible with v4 via handshake).
+	ProtocolVersion = 5
 	// MaxFrameBytes is the hard upper bound (1 MiB) on a single encoded JSON frame payload.
 	MaxFrameBytes = 1 << 20
 	// DefaultDialTimeout bounds IPC client connection attempts so UI/CLI calls never stall.
@@ -193,10 +193,10 @@ func NewStreamChunk(streamID string, seq uint64, payload any, eof bool) (Frame, 
 	return f, nil
 }
 
-// Validate enforces strict IPC Protocol v4 invariants on f.
+// Validate enforces strict IPC Protocol v4/v5 invariants on f.
 func (f Frame) Validate() error {
-	if f.Version != ProtocolVersion {
-		return fmt.Errorf("%w: unsupported protocol version %d (want %d)", ErrInvalidFrame, f.Version, ProtocolVersion)
+	if !ValidateIPCv5Version(f.Version) {
+		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d)", ErrInvalidFrame, f.Version, MinProtocolVersion, ProtocolVersion)
 	}
 	switch f.Type {
 	case FrameTypeRequest:

@@ -252,6 +252,207 @@ export class DBObjectInfo {
 }
 
 /**
+ * DataDiffOptions configures a bounded primary-key row diff between two tables.
+ */
+export class DataDiffOptions {
+    "sourceDatabase"?: string;
+    "targetDatabase"?: string;
+    "table": string;
+    "keyColumns"?: string[];
+    "maxRows"?: number;
+
+    /** Creates a new DataDiffOptions instance. */
+    constructor($$source: Partial<DataDiffOptions> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DataDiffOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DataDiffOptions {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("keyColumns" in $$parsedSource) {
+            $$parsedSource["keyColumns"] = $$createField3_0($$parsedSource["keyColumns"]);
+        }
+        return new DataDiffOptions($$parsedSource as Partial<DataDiffOptions>);
+    }
+}
+
+/**
+ * DataDiffResult holds row-level differences and SQL statements to sync target to match source.
+ */
+export class DataDiffResult {
+    "table": string;
+    "keyColumns": string[];
+    "columns": string[];
+    "addedRows": { [_ in string]?: any }[];
+    "removedRows": { [_ in string]?: any }[];
+    "changedRows": DataDiffRowChange[];
+    "summary": DataDiffSummary;
+    "syncSql": string[];
+    "truncated"?: boolean;
+
+    /** Creates a new DataDiffResult instance. */
+    constructor($$source: Partial<DataDiffResult> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("keyColumns" in $$source)) {
+            this["keyColumns"] = [];
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("addedRows" in $$source)) {
+            this["addedRows"] = [];
+        }
+        if (!("removedRows" in $$source)) {
+            this["removedRows"] = [];
+        }
+        if (!("changedRows" in $$source)) {
+            this["changedRows"] = [];
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = (new DataDiffSummary());
+        }
+        if (!("syncSql" in $$source)) {
+            this["syncSql"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DataDiffResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DataDiffResult {
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType0;
+        const $$createField3_0 = $$createType2;
+        const $$createField4_0 = $$createType2;
+        const $$createField5_0 = $$createType4;
+        const $$createField6_0 = $$createType5;
+        const $$createField7_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("keyColumns" in $$parsedSource) {
+            $$parsedSource["keyColumns"] = $$createField1_0($$parsedSource["keyColumns"]);
+        }
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField2_0($$parsedSource["columns"]);
+        }
+        if ("addedRows" in $$parsedSource) {
+            $$parsedSource["addedRows"] = $$createField3_0($$parsedSource["addedRows"]);
+        }
+        if ("removedRows" in $$parsedSource) {
+            $$parsedSource["removedRows"] = $$createField4_0($$parsedSource["removedRows"]);
+        }
+        if ("changedRows" in $$parsedSource) {
+            $$parsedSource["changedRows"] = $$createField5_0($$parsedSource["changedRows"]);
+        }
+        if ("summary" in $$parsedSource) {
+            $$parsedSource["summary"] = $$createField6_0($$parsedSource["summary"]);
+        }
+        if ("syncSql" in $$parsedSource) {
+            $$parsedSource["syncSql"] = $$createField7_0($$parsedSource["syncSql"]);
+        }
+        return new DataDiffResult($$parsedSource as Partial<DataDiffResult>);
+    }
+}
+
+/**
+ * DataDiffRowChange describes a row present on both sides with differing non-key values.
+ */
+export class DataDiffRowChange {
+    "key": { [_ in string]?: any };
+    "before": { [_ in string]?: any };
+    "after": { [_ in string]?: any };
+    "changedCols": string[];
+
+    /** Creates a new DataDiffRowChange instance. */
+    constructor($$source: Partial<DataDiffRowChange> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = {};
+        }
+        if (!("before" in $$source)) {
+            this["before"] = {};
+        }
+        if (!("after" in $$source)) {
+            this["after"] = {};
+        }
+        if (!("changedCols" in $$source)) {
+            this["changedCols"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DataDiffRowChange instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DataDiffRowChange {
+        const $$createField0_0 = $$createType1;
+        const $$createField1_0 = $$createType1;
+        const $$createField2_0 = $$createType1;
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("key" in $$parsedSource) {
+            $$parsedSource["key"] = $$createField0_0($$parsedSource["key"]);
+        }
+        if ("before" in $$parsedSource) {
+            $$parsedSource["before"] = $$createField1_0($$parsedSource["before"]);
+        }
+        if ("after" in $$parsedSource) {
+            $$parsedSource["after"] = $$createField2_0($$parsedSource["after"]);
+        }
+        if ("changedCols" in $$parsedSource) {
+            $$parsedSource["changedCols"] = $$createField3_0($$parsedSource["changedCols"]);
+        }
+        return new DataDiffRowChange($$parsedSource as Partial<DataDiffRowChange>);
+    }
+}
+
+/**
+ * DataDiffSummary counts added, removed, changed, and unchanged rows in a diff.
+ */
+export class DataDiffSummary {
+    "added": number;
+    "removed": number;
+    "changed": number;
+    "unchanged": number;
+
+    /** Creates a new DataDiffSummary instance. */
+    constructor($$source: Partial<DataDiffSummary> = {}) {
+        if (!("added" in $$source)) {
+            this["added"] = 0;
+        }
+        if (!("removed" in $$source)) {
+            this["removed"] = 0;
+        }
+        if (!("changed" in $$source)) {
+            this["changed"] = 0;
+        }
+        if (!("unchanged" in $$source)) {
+            this["unchanged"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DataDiffSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DataDiffSummary {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DataDiffSummary($$parsedSource as Partial<DataDiffSummary>);
+    }
+}
+
+/**
  * DatabaseInfo summarizes a database/catalog discovered on a server connection.
  */
 export class DatabaseInfo {
@@ -314,8 +515,8 @@ export class ERDiagram {
      * Creates a new ERDiagram instance from a string or object.
      */
     static createFrom($$source: any = {}): ERDiagram {
-        const $$createField0_0 = $$createType1;
-        const $$createField1_0 = $$createType3;
+        const $$createField0_0 = $$createType7;
+        const $$createField1_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tables" in $$parsedSource) {
             $$parsedSource["tables"] = $$createField0_0($$parsedSource["tables"]);
@@ -350,7 +551,7 @@ export class ERTable {
      * Creates a new ERTable instance from a string or object.
      */
     static createFrom($$source: any = {}): ERTable {
-        const $$createField1_0 = $$createType5;
+        const $$createField1_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -480,7 +681,7 @@ export class ImportDataRequest {
      * Creates a new ImportDataRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ImportDataRequest {
-        const $$createField5_0 = $$createType6;
+        const $$createField5_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columnMap" in $$parsedSource) {
             $$parsedSource["columnMap"] = $$createField5_0($$parsedSource["columnMap"]);
@@ -548,8 +749,8 @@ export class ImportPreview {
      * Creates a new ImportPreview instance from a string or object.
      */
     static createFrom($$source: any = {}): ImportPreview {
-        const $$createField1_0 = $$createType7;
-        const $$createField2_0 = $$createType8;
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -619,7 +820,7 @@ export class IndexInfo {
      * Creates a new IndexInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): IndexInfo {
-        const $$createField1_0 = $$createType7;
+        const $$createField1_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -659,7 +860,7 @@ export class PlanNode {
      * Creates a new PlanNode instance from a string or object.
      */
     static createFrom($$source: any = {}): PlanNode {
-        const $$createField9_0 = $$createType9;
+        const $$createField9_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extra" in $$parsedSource) {
             $$parsedSource["extra"] = $$createField9_0($$parsedSource["extra"]);
@@ -712,9 +913,9 @@ export class QueryPlan {
      * Creates a new QueryPlan instance from a string or object.
      */
     static createFrom($$source: any = {}): QueryPlan {
-        const $$createField4_0 = $$createType7;
-        const $$createField5_0 = $$createType11;
-        const $$createField6_0 = $$createType13;
+        const $$createField4_0 = $$createType0;
+        const $$createField5_0 = $$createType15;
+        const $$createField6_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
@@ -772,9 +973,9 @@ export class QueryResult {
      * Creates a new QueryResult instance from a string or object.
      */
     static createFrom($$source: any = {}): QueryResult {
-        const $$createField0_0 = $$createType7;
-        const $$createField1_0 = $$createType11;
-        const $$createField9_0 = $$createType15;
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType15;
+        const $$createField9_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -818,8 +1019,8 @@ export class QueryResultSet {
      * Creates a new QueryResultSet instance from a string or object.
      */
     static createFrom($$source: any = {}): QueryResultSet {
-        const $$createField0_0 = $$createType7;
-        const $$createField1_0 = $$createType11;
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -857,8 +1058,8 @@ export class RowEdit {
      * Creates a new RowEdit instance from a string or object.
      */
     static createFrom($$source: any = {}): RowEdit {
-        const $$createField1_0 = $$createType9;
-        const $$createField4_0 = $$createType9;
+        const $$createField1_0 = $$createType1;
+        const $$createField4_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("key" in $$parsedSource) {
             $$parsedSource["key"] = $$createField1_0($$parsedSource["key"]);
@@ -919,7 +1120,7 @@ export class SQLExportOptions {
      * Creates a new SQLExportOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): SQLExportOptions {
-        const $$createField1_0 = $$createType7;
+        const $$createField1_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tables" in $$parsedSource) {
             $$parsedSource["tables"] = $$createField1_0($$parsedSource["tables"]);
@@ -970,9 +1171,9 @@ export class SchemaDiff {
      * Creates a new SchemaDiff instance from a string or object.
      */
     static createFrom($$source: any = {}): SchemaDiff {
-        const $$createField0_0 = $$createType7;
-        const $$createField1_0 = $$createType7;
-        const $$createField2_0 = $$createType7;
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("missingInTarget" in $$parsedSource) {
             $$parsedSource["missingInTarget"] = $$createField0_0($$parsedSource["missingInTarget"]);
@@ -1192,8 +1393,8 @@ export class TableAlterOp {
      * Creates a new TableAlterOp instance from a string or object.
      */
     static createFrom($$source: any = {}): TableAlterOp {
-        const $$createField1_0 = $$createType16;
-        const $$createField11_0 = $$createType7;
+        const $$createField1_0 = $$createType20;
+        const $$createField11_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("column" in $$parsedSource) {
             $$parsedSource["column"] = $$createField1_0($$parsedSource["column"]);
@@ -1236,7 +1437,7 @@ export class TableDDL {
      * Creates a new TableDDL instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDDL {
-        const $$createField3_0 = $$createType18;
+        const $$createField3_0 = $$createType22;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField3_0($$parsedSource["indexes"]);
@@ -1280,8 +1481,8 @@ export class TableDetails {
      * Creates a new TableDetails instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDetails {
-        const $$createField2_0 = $$createType7;
-        const $$createField3_0 = $$createType7;
+        const $$createField2_0 = $$createType0;
+        const $$createField3_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField2_0($$parsedSource["indexes"]);
@@ -1370,10 +1571,10 @@ export class TableFullSchema {
      * Creates a new TableFullSchema instance from a string or object.
      */
     static createFrom($$source: any = {}): TableFullSchema {
-        const $$createField8_0 = $$createType20;
-        const $$createField9_0 = $$createType18;
-        const $$createField10_0 = $$createType3;
-        const $$createField11_0 = $$createType22;
+        const $$createField8_0 = $$createType24;
+        const $$createField9_0 = $$createType22;
+        const $$createField10_0 = $$createType9;
+        const $$createField11_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField8_0($$parsedSource["columns"]);
@@ -1419,8 +1620,8 @@ export class TablePreviewOptions {
      * Creates a new TablePreviewOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TablePreviewOptions {
-        const $$createField3_0 = $$createType24;
-        const $$createField4_0 = $$createType26;
+        const $$createField3_0 = $$createType28;
+        const $$createField4_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sorts" in $$parsedSource) {
             $$parsedSource["sorts"] = $$createField3_0($$parsedSource["sorts"]);
@@ -1495,30 +1696,34 @@ export class TxStatus {
 }
 
 // Private type creation functions
-const $$createType0 = ERTable.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = ForeignKeyEdge.createFrom;
-const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = ColumnInfo.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $Create.Map($Create.Any, $Create.Any);
-const $$createType7 = $Create.Array($Create.Any);
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $Create.Map($Create.Any, $Create.Any);
-const $$createType10 = $Create.Array($Create.Any);
+const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = $Create.Map($Create.Any, $Create.Any);
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = DataDiffRowChange.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = DataDiffSummary.createFrom;
+const $$createType6 = ERTable.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = ForeignKeyEdge.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = ColumnInfo.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = PlanNode.createFrom;
-const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = QueryResultSet.createFrom;
+const $$createType12 = $Create.Map($Create.Any, $Create.Any);
+const $$createType13 = $Create.Array($$createType0);
+const $$createType14 = $Create.Array($Create.Any);
 const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = ColumnSpec.createFrom;
-const $$createType17 = IndexInfo.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = ColumnDetail.createFrom;
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = DBObjectInfo.createFrom;
+const $$createType16 = PlanNode.createFrom;
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = QueryResultSet.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = ColumnSpec.createFrom;
+const $$createType21 = IndexInfo.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = TableSortSpec.createFrom;
+const $$createType23 = ColumnDetail.createFrom;
 const $$createType24 = $Create.Array($$createType23);
-const $$createType25 = TableFilter.createFrom;
+const $$createType25 = DBObjectInfo.createFrom;
 const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = TableSortSpec.createFrom;
+const $$createType28 = $Create.Array($$createType27);
+const $$createType29 = TableFilter.createFrom;
+const $$createType30 = $Create.Array($$createType29);

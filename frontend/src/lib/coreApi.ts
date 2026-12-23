@@ -11,6 +11,8 @@ import type {
   DetectedStack,
   DoctorReport,
   EditorInfo,
+  GlobalSearchHit,
+  OpenWindowInfo,
   PHPIniPatch,
   PHPIniSettings,
   PHPVersion,
@@ -18,6 +20,7 @@ import type {
   ReleaseAsset,
   ServiceStatus,
   UpdateStatus,
+  WindowSyncBroadcastResult,
 } from './types';
 
 export const coreApi = {
@@ -215,6 +218,27 @@ export const coreApi = {
       'GetClipboardText',
       () => wailsShell.GetClipboardText(),
       () => '',
+    ),
+  globalSearchV2: (query: string, limit = 30) =>
+    invoke<GlobalSearchHit[]>(
+      'ShellAPI',
+      'GlobalSearchV2',
+      () => wailsShell.GlobalSearchV2(query, limit),
+      () => [],
+    ),
+  listOpenWindows: () =>
+    invoke<OpenWindowInfo[]>(
+      'ShellAPI',
+      'ListOpenWindows',
+      () => wailsShell.ListOpenWindows(),
+      () => [{ windowId: 'main', moduleId: 'shell', title: 'dev0', focused: true }],
+    ),
+  broadcastWindowSync: (topic: string, payload: string) =>
+    invoke<WindowSyncBroadcastResult>(
+      'ShellAPI',
+      'BroadcastWindowSync',
+      () => wailsShell.BroadcastWindowSync(topic, payload),
+      () => ({ topic, sourceWindow: 'main', delivered: 0, seq: 0, viaDaemon: false }),
     ),
   openURL: (url: string) => {
     let parsed: URL;
