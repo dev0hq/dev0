@@ -156,6 +156,7 @@ func (m *RedisModule) Close() error {
 	m.client = nil
 	m.mu.Unlock()
 	if client != nil {
+		client.StopAllMonitors()
 		client.ClosePools()
 	}
 	return nil
