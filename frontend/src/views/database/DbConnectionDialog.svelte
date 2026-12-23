@@ -132,7 +132,7 @@
             bind:value={form.username}
           />
         </UiFormField>
-        <UiFormField label="Database" forId="db-conn-name" required>
+        <UiFormField label="Database" forId="db-conn-name" hint="Leave blank to browse all databases on this server">
           <input id="db-conn-name" class="ui-input mono" placeholder="app_dev" bind:value={form.databaseName} />
         </UiFormField>
         <UiFormField label="Password (Keyring)" forId="db-conn-pass">
