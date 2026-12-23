@@ -4,7 +4,7 @@
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
   import type { Site } from '../../lib/types';
-  import { loadPref, savePref } from '../../lib/ui';
+  import { loadPref } from '../../lib/ui';
   import {
     workspacesApi,
     type WorkspaceActionResult,
@@ -12,6 +12,9 @@
     type WorkspaceInspection,
     type WorkspaceVaultStatus,
   } from './api';
+  import WorkspaceBundleDialog from './WorkspaceBundleDialog.svelte';
+  import WorkspaceOverlaysPanel from './WorkspaceOverlaysPanel.svelte';
+  import { loadRecentWorkspaceDirs, rememberWorkspaceDir, shortDirLabel } from './workspacesHelpers';
   import WorkspacesActionCard from './WorkspacesActionCard.svelte';
   import WorkspacesConfirmDialog from './WorkspacesConfirmDialog.svelte';
   import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
@@ -21,27 +24,15 @@
 
   let { ctx }: { ctx: ShellContext } = $props();
 
-  function loadRecentDirs(): string[] {
-    try {
-      const parsed: unknown = JSON.parse(loadPref('workspacesRecentDirs', '[]'));
-      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function shortDirLabel(dir: string): string {
-    return dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
-  }
-
   let projectDir = $state(loadPref('workspacesLastDir', ''));
-  let recentDirs = $state.raw<string[]>(loadRecentDirs());
+  let recentDirs = $state.raw<string[]>(loadRecentWorkspaceDirs());
   let loadedSites = $state.raw<Site[] | null>(null);
   let sitesLoading = $state(false);
   let sitesErr = $state('');
   let inspection = $state.raw<WorkspaceInspection | null>(null);
   let vaultStatus = $state.raw<WorkspaceVaultStatus | null>(null);
   let vaultModalOpen = $state(false);
+  let bundleModalOpen = $state(false);
   let doctor = $state.raw<WorkspaceDoctorReport | null>(null);
   let actionResult = $state.raw<WorkspaceActionResult | null>(null);
   let activeWorkspaceOverride = $state<string | null>(null);
@@ -87,12 +78,7 @@
   });
 
   function rememberDir(dir: string) {
-    const trimmed = dir.trim();
-    if (!trimmed) return;
-    savePref('workspacesLastDir', trimmed);
-    const next = [trimmed, ...recentDirs.filter((d) => d.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8);
-    recentDirs = next;
-    savePref('workspacesRecentDirs', JSON.stringify(next));
+    recentDirs = rememberWorkspaceDir(recentDirs, dir);
   }
 
   async function loadSites() {
@@ -254,7 +240,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (confirmAction !== null || vaultModalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (confirmAction !== null || vaultModalOpen || bundleModalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
 
@@ -307,6 +293,7 @@
       {/if}
     {/snippet}
     {#snippet actions()}
+      <UiButton size="sm" variant="ghost" icon="archive" onclick={() => (bundleModalOpen = true)}>Bundle</UiButton>
       <UiButton
         size="sm"
         variant="ghost"
@@ -377,6 +364,17 @@
               onOpenVault={() => (vaultModalOpen = true)}
             />
 
+            {#if inspection.path}
+              <WorkspaceOverlaysPanel
+                projectDir={inspection.path}
+                manifestSha={inspection.manifestSha256}
+                onApplied={() => {
+                  if (inspection?.path) void inspect(inspection.path);
+                }}
+                onLog={(src, lvl, msg) => ctx.pushLog(src, lvl, msg)}
+              />
+            {/if}
+
             {#if actionResult}
               <WorkspacesActionCard result={actionResult} onDismiss={() => (actionResult = null)} />
             {/if}
@@ -397,6 +395,14 @@
   {trustHookEntries}
   onClose={() => (confirmAction = null)}
   onConfirm={() => void executeConfirmed()}
+/>
+
+<WorkspaceBundleDialog
+  open={bundleModalOpen}
+  projectDir={inspection?.path ?? projectDir}
+  workspaceName={inspection?.manifest?.name ?? ''}
+  onClose={() => (bundleModalOpen = false)}
+  onLog={(src, lvl, msg) => ctx.pushLog(src, lvl, msg)}
 />
 
 {#if inspection?.path}
