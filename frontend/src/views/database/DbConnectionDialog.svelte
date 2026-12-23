@@ -97,10 +97,12 @@
       title: attachedSsh ? `SSH tunnel via ${attachedSsh.label}` : 'SSH tunnel settings',
     },
   ]);
+  const DEFAULT_PORTS: Record<string, number> = { mysql: 3306, mariadb: 3306, postgres: 5432, mssql: 1433 };
+  const DEFAULT_PORT_SET = new Set([0, 3306, 5432, 1433]);
   const engineItems = $derived<UiSelectItem[]>(
     (engines.filter((e) => e !== 'redis').length
       ? engines.filter((e) => e !== 'redis')
-      : ['mysql', 'postgres', 'sqlite']
+      : ['mysql', 'mariadb', 'postgres', 'mssql', 'sqlite']
     ).map((e) => ({ value: e, label: e })),
   );
   const canTest = $derived(
@@ -110,8 +112,9 @@
   function handleEngineChange(nextEngine: string) {
     form.engine = nextEngine;
     testState = null;
-    if (nextEngine === 'mysql' && (!form.port || form.port === 5432)) form.port = 3306;
-    else if (nextEngine === 'postgres' && (!form.port || form.port === 3306)) form.port = 5432;
+    if (DEFAULT_PORTS[nextEngine] && DEFAULT_PORT_SET.has(Number(form.port) || 0)) {
+      form.port = DEFAULT_PORTS[nextEngine];
+    }
   }
   function handleEnvChange(nextEnv: string) {
     form.env = nextEnv as DBConnection['env'];
@@ -260,7 +263,7 @@
               type="number"
               min="1"
               max="65535"
-              placeholder={form.engine === 'mysql' ? '3306' : '5432'}
+              placeholder={String(DEFAULT_PORTS[form.engine] ?? 5432)}
               bind:value={form.port}
             />
           </UiFormField>
@@ -268,7 +271,11 @@
             <input
               id="db-conn-user"
               class="ui-input mono"
-              placeholder={form.engine === 'mysql' ? 'root' : 'postgres'}
+              placeholder={form.engine === 'mysql' || form.engine === 'mariadb'
+                ? 'root'
+                : form.engine === 'mssql'
+                  ? 'sa'
+                  : 'postgres'}
               bind:value={form.username}
             />
           </UiFormField>

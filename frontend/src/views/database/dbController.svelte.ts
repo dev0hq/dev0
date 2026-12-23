@@ -1,4 +1,4 @@
-import { databaseApi, type DBObjectInfo } from '../../modules/database/api';
+import { databaseApi, type DBCatalogHit, type DBObjectInfo } from '../../modules/database/api';
 import type { DBConnection } from '../../lib/types';
 import { DbActivityLogStore } from './dbActivityLogStore.svelte';
 import { DbBackupDiffStore } from './dbBackupDiffStore.svelte';
@@ -236,5 +236,20 @@ export class DbController {
       this.designerTable = savedTableName;
       this.conn.activeTable = savedTableName;
     }
+  };
+
+  jumpToCatalogHit = async (hit: DBCatalogHit) => {
+    if (hit.kind === 'connection') {
+      await this.conn.pickConn(hit.connId);
+      return;
+    }
+    if (hit.kind === 'database') {
+      await this.conn.selectDatabase(hit.connId, hit.database || hit.name);
+      return;
+    }
+    if (hit.connId !== this.conn.selectedId || (hit.database && hit.database !== this.conn.activeDatabase)) {
+      await this.conn.pickConn(hit.connId, hit.database || undefined);
+    }
+    await this.openTableData(hit.name);
   };
 }

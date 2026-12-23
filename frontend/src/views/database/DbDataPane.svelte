@@ -13,6 +13,7 @@
   import { databaseApi } from '../../modules/database/api';
   import DbCellOverlays from './DbCellOverlays.svelte';
   import DbDataGrid from './DbDataGrid.svelte';
+  import DbSelectionStatsStrip from './DbSelectionStatsStrip.svelte';
   import { DATA_PAGE_SIZES } from './dbHelpers';
 
   type CopyFormat = 'insert' | 'update' | 'csv' | 'tsv' | 'json' | 'markdown';
@@ -308,6 +309,7 @@
       />
     {/if}
   </div>
+  <DbSelectionStatsStrip {columns} {rows} {selectedIndices} />
 </div>
 
 <style>

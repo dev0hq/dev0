@@ -1,6 +1,7 @@
 <script lang="ts">
   import { UiButton, UiEmptyState, UiMetaRow } from '../../components/ui';
   import type { BackupInfo, DBConnection } from '../../lib/types';
+  import DbEncryptedRestoreDialog from './DbEncryptedRestoreDialog.svelte';
   import { formatBytes } from './dbHelpers';
 
   interface Props {
@@ -11,6 +12,8 @@
     onRestoreSQL?: (b: BackupInfo) => void;
     onDeleteBackup?: (b: BackupInfo) => void;
     onPruneBackups: () => void;
+    onEncryptedRestored?: (connId: string) => void;
+    onLog?: (source: string, level: string, message: string) => void;
   }
 
   let {
@@ -21,9 +24,13 @@
     onRestoreSQL,
     onDeleteBackup,
     onPruneBackups,
+    onEncryptedRestored,
+    onLog,
   }: Props = $props();
 
   let matchActiveOnly = $state(false);
+  let encDialogOpen = $state(false);
+  let encInitialPath = $state('');
 
   function formatTimestamp(raw: string): string {
     if (!raw) return '';
@@ -37,10 +44,20 @@
     if (lower.endsWith('.sqlite.bak') || lower.endsWith('.db.bak') || lower.endsWith('.sqlite3.bak')) {
       return '.sqlite.bak';
     }
+    if (lower.endsWith('.sql.gz.enc')) return '.sql.gz.enc';
     if (lower.endsWith('.sql.gz')) return '.sql.gz';
     if (lower.endsWith('.sql')) return '.sql';
     if (lower.endsWith('.bak')) return '.bak';
     return 'file';
+  }
+
+  function isEncryptedBackup(name: string): boolean {
+    return name.toLowerCase().endsWith('.sql.gz.enc');
+  }
+
+  function openEncryptedRestore(path = '') {
+    encInitialPath = path;
+    encDialogOpen = true;
   }
 
   function isSQLDump(name: string): boolean {
@@ -87,6 +104,14 @@
       {#if active}
         <UiButton
           size="sm"
+          disabled={active.readOnly}
+          title={active.readOnly ? 'Restore disabled on read-only connection' : 'Restore encrypted .sql.gz.enc backup'}
+          onclick={() => openEncryptedRestore('')}
+        >
+          Restore encrypted…
+        </UiButton>
+        <UiButton
+          size="sm"
           variant={matchActiveOnly ? 'primary' : 'ghost'}
           ariaPressed={matchActiveOnly}
           onclick={() => (matchActiveOnly = !matchActiveOnly)}
@@ -122,6 +147,7 @@
     {:else}
       {#each visibleBackups as b (b.path)}
         {@const ext = backupExtTag(b.name)}
+        {@const encrypted = isEncryptedBackup(b.name)}
         {@const sqlDump = isSQLDump(b.name)}
         {@const isActiveMatch = matchesActiveDB(b, active)}
         <div class="list-row">
@@ -137,7 +163,16 @@
             </div>
           </div>
           <div class="row-gap-sm backup-actions">
-            {#if active?.engine === 'sqlite' && !sqlDump}
+            {#if active && encrypted}
+              <UiButton
+                size="sm"
+                disabled={active.readOnly}
+                title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore encrypted ${b.name}`}
+                onclick={() => openEncryptedRestore(b.path)}
+              >
+                Restore encrypted
+              </UiButton>
+            {:else if active?.engine === 'sqlite' && !sqlDump}
               <UiButton
                 size="sm"
                 disabled={active.readOnly}
@@ -175,6 +210,15 @@
     {/if}
   </div>
 </section>
+
+<DbEncryptedRestoreDialog
+  open={encDialogOpen}
+  initialPath={encInitialPath}
+  {active}
+  onClose={() => (encDialogOpen = false)}
+  onRestored={onEncryptedRestored}
+  {onLog}
+/>
 
 <style>
   .backups-pane {
