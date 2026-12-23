@@ -24,7 +24,7 @@ dev0.exe --cli doctor                                 # Run stack, dev0d, proxy,
 dev0.exe --cli top --table                            # Snapshot of services, watchers, RAM/CPU & dev0d
 dev0.exe --cli top --watch                            # Interactive ANSI TUI (1s tick, s/r/l/q controls)
 dev0.exe --cli attach <session>                       # Attach terminal to a live dev0d detachable PTY session
-dev0.exe --cli config validate                        # Read-only validation (v3->v4 needsMigrate, <v3 rejected)
+dev0.exe --cli config validate                        # Read-only validation (v2/v3/v4->v5 needsMigrate, <v2 rejected)
 dev0.exe --cli http run <collection> --env <env>      # Run a saved HTTP collection sequentially with assertions
 dev0.exe --cli remote list                            # List saved remote SSH devboxes
 dev0.exe --cli remote status staging-eu               # Verify SHA-256 trust & query remote services
@@ -62,10 +62,10 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `doctor` | `settings` (`mod_settings.go`) | Stack diagnostics (runtimes, ports, CA trust, `dev0d`, native proxy, plugin & remote drift) |
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
 | `vault` | `settings` (`mod_settings.go`) | `vault <seal\|unseal> [dir]` — encrypt or import `.dev0.vault` secrets without plaintext on disk |
-| `workspace` | `workspaces` (`mod_workspaces.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v4 & `.dev0.lock` v2 workflows |
+| `workspace` | `workspaces` (`mod_workspaces.go`, `mod_workspaces_overlay.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v5, overlays, `.dev0.lock` v2 & `.dev0.bundle` workflows |
 | `remote` | `remotes` (`mod_remotes.go`) | `remote <list\|trust\|revoke\|status\|service\|tunnels [up\|down]> [...]` — manage canonical `Devbox` v4 specs, SHA-256 trust pinning, `systemd`/`supervisord`/`docker-compose`/`pm2` control, and loopback tunnels |
 | `plugins` | `plugins` (`mod_plugins.go`) | `plugins <list\|packs\|verify\|start\|stop\|approve --sha256\|revoke\|uninstall> [id]` — manage packs & Tier B plugins *(requires `plugins` module enabled)* |
-| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v4 read-only |
+| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v5 read-only |
 | `attach` | core (`cli_attach.go`) | `attach <session>` — attach to a running `dev0d` detachable PTY session |
 | `up` / `down` | core (`cli_v19.go`) | Start all auto-start services or stop all running services and watchers |
 | `status` | core (`cli_v19.go`) | Compact status of services, PHP pools, watchers, proxy, and sites |

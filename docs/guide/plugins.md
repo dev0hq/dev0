@@ -1,6 +1,6 @@
 # Packs & Plugins (`packs.d/` and `plugins.d/`)
 
-`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v4.0.0`**, Tier B plugins upgrade to **Plugin Protocol v3** (Ed25519-signed registries, bidirectional JSON-RPC 2.0, and OS resource caps).
+`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v6.0.0`**, Tier B plugins support **Plugin Protocol v4** (`NegotiateProtocolV4` with automatic `v4` / `v3` / `v2` fallback negotiation), building on Ed25519-signed registries, bidirectional JSON-RPC 2.0, and OS resource caps.
 
 ::: info Core stays lean
 Extra engines such as **MongoDB** stay out-of-core as optional presets (`services.d/mongodb.json`) or external plugins (`dev0-plugin-mongodb`) rather than bloating the core binary.
@@ -21,7 +21,7 @@ Tier A packs contain **zero executable code**. Drop a `*.json` file into `%AppDa
 
 ---
 
-## Tier B — Out-of-Process Plugins (`%AppData%\dev0\plugins.d\`, Protocol v3)
+## Tier B — Out-of-Process Plugins (`%AppData%\dev0\plugins.d\`, Protocol v4)
 
 Tier B plugins run as **isolated child processes** supervised over newline-delimited **stdio JSON-RPC 2.0** (never in-process Go plugins or DLL injection).
 
@@ -47,13 +47,16 @@ Tier B plugins run as **isolated child processes** supervised over newline-delim
 | `http:loopback` | Loopback-only HTTP inspection requests (`127.0.0.1` / `::1` / `localhost`, zero redirects/credentials) |
 | `db:driver` | External database driver integrated directly into the **Databases** sidebar & query sheet (Safe Mode + NoSQL guard enforced) |
 | `ui:panel` | Zero-HTML schema-validated UI panels (`PluginPanelSchema`) with streaming `ui.panel.update` notifications |
+| `ui:tab` | Custom workbench tab declaration (`PluginTabSpec`, `ui.tab.update`) validated against safe route/ID rules |
+| `formatter:sql` | Custom SQL formatter invoked via `formatter.sql` (`512 KiB` input cap) |
+| `formatter:redis` | Custom Redis value formatter invoked via `formatter.redis` (`512 KiB` input cap) |
+| `mcp:tool` | Custom MCP tool contribution via `mcp.tools.list` (max `64` tools) and `mcp.tools.call` |
 
-### What's New in Plugin Protocol v3 (`v4.0.0`)
+### What's New in Plugin Protocol v4 (`v6.0.0`)
 
-1. **Bidirectional JSON-RPC 2.0 (`ProtocolVersion = 3`):** Granted plugins can invoke `host.query` (`read:sites`, `read:services`, `read:logs` redacted snapshots on demand) and push `ui.panel.update` notifications. A Protocol v2 adapter shim remains active throughout `v4.0.x` with a deprecation notice.
-2. **Ed25519-Signed Remote Registries (`internal/plugins/registry_sig.go`):** `VerifyRegistrySignature` verifies Ed25519 signatures over remote `RegistryIndex` manifests fail-closed whenever a pinned public key or signature is present. Includes one-click **"Official dev0 Registry"** bookmark, update diffing, symlink-safe uninstall, and SHA-verified opt-in `autoStart`.
-3. **OS Sandbox Resource Caps (`sandbox_windows.go` / `sandbox_other.go`):** Supervised child processes run inside Windows Job Objects with memory/process caps (or POSIX process groups with best-effort rlimits).
-4. **Fail-Closed `plugin_approvals`:** Every binary digest (`sha256`) and capability list is verified in constant time before start or call; any drift or update requires explicit re-approval showing the exact SHA/capability diff.
+1. **Negotiated Protocol v4 with `v4` / `v3` / `v2` Fallback (`internal/plugins/protocol_v4.go`):** `NegotiateProtocolV4` sends `protocolVersion: 4` and `minProtocolVersion: 2` in `plugin.hello`, cleanly selecting v4, v3, or the v2 adapter shim when connecting to older plugins.
+2. **Workbench Extension Capabilities:** Adds `ui:tab` (`PluginTabSpec`), `formatter:sql` (`FormatSQLViaPlugin`), `formatter:redis` (`FormatRedisViaPlugin`), and `mcp:tool` (`ListMCPToolsViaPlugin` / `CallMCPToolViaPlugin`).
+3. **Inherited Protocol v3 Security Foundations:** Bidirectional JSON-RPC 2.0 (`host.query`, `ui.panel.update`), Ed25519-signed remote registry verification (`VerifyRegistrySignature` in `registry_sig.go`), OS sandbox resource caps (`sandbox_windows.go` / `sandbox_other.go`), and fail-closed `plugin_approvals` SHA-256 + capability pinning.
 
 For full wire contracts and starters, see the [Plugin Authoring Guide](/guide/plugin-authoring).
 

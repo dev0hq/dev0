@@ -27,7 +27,7 @@ When `config.Load` reads `config.json`:
 - Unknown future versions (`schemaVersion > 5` or `< 0`) are rejected without modifying disk.
 - Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 
-### Sectioned v4 Structure (Fresh Install Defaults)
+### Sectioned v5 Structure (Fresh Install Defaults)
 
 ```json
 {
@@ -122,7 +122,7 @@ When `config.Load` reads `config.json`:
 
 | Section | Key | Type | Fresh Default | Notes |
 | --- | --- | --- | --- | --- |
-| *(root)* | `schemaVersion` | `int` | `4` | Must be `4` on disk (`3` auto-migrates; `< 3` rejected) |
+| *(root)* | `schemaVersion` | `int` | `5` | Must be `5` on disk (`2`/`3`/`4` auto-migrate losslessly; `< 2` rejected) |
 | `ui` | `theme` | `"system" \| "dark" \| "light"` | `"system"` | UI appearance mode |
 | `ui` | `accentOverride` | `string` | `""` | Optional 6-digit hex accent override (live WCAG AA 4.5:1 guard in Settings) |
 | `ui` | `density` | `"compact" \| "comfortable"` | `"comfortable"` | Table and row vertical spacing |
@@ -182,11 +182,9 @@ When `config.Load` reads `config.json`:
 Schema source: [`internal/config/workspace_v5.go`](../internal/config/workspace_v5.go), [`internal/config/workspace_v4.go`](../internal/config/workspace_v4.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
 
 - **`schemaVersion: 5`** extends v4 with declarative `overlays` (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default.
-- **`MigrateWorkspaceFileV5`** writes an atomic backup before upgrading older manifests.
+- Supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, `proxy`, and `overlays`.
+- Existing `v2`, `v3`, and `v4` manifests auto-adapt losslessly in memory (`needsMigration: true`); `MigrateWorkspaceFileV5` / `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v5 JSON. Manifests `< v2`, negative, or `> v5` are rejected.
 - **`.dev0.bundle` (`TeamBundleSchemaVersion = 1`)** exports sanitized, secret-free team bundles (`DisallowUnknownFields`, recursive forbidden-key & inline credential/PEM rejection, constant-time 64-hex SHA-256 verification on import; zero `SecretRef` entries imported).
-
-- `schemaVersion: 4` supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, and `proxy`.
-- Existing `v3` manifests auto-adapt cleanly in memory (`needsMigration: true`); `workspace migrate` backs up `.dev0.v3.<YYYYMMDD-HHMMSS>.bak.json` (`0600`) and writes canonical v4 JSON atomically. **Legacy `v1` and `v2` manifests are rejected in `v4.0.0`.**
 - `workspace lock` emits **path-free `.dev0.lock` `version: 2`** by default (omitting machine-local absolute binary paths to prevent Git churn across teammates while remaining backward-compatible with `version: 1` lockfiles on read).
 
 See [Declarative Workspaces](./guide/workspaces.md), [Remote SSH Devboxes](./guide/remotes.md), and [Native Go Proxy & FastCGI](./guide/native-proxy.md).
@@ -208,4 +206,4 @@ Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/
 ## 4. Updater Signing & Redis Topology
 
 - **Free Ed25519ph updater signing:** release CI reads `DEV0_UPDATER_PRIVKEY` and `DEV0_UPDATER_PUBKEY` (GitHub Repository **Secrets**) and runs `scripts/sign-update` to emit a Wails v3.1.0 `manifest.json` (`sha512` / `ed25519ph`) across Windows, macOS, and Linux artifacts. Signed builds fail closed on invalid keys; unsigned builds verify against `SHA256SUMS.txt`.
-- **Dedicated `redis_connections` table (`v4.0.0`):** Redis connections live in their own SQLite table (`mode`: `""` / `"standalone"` / `"sentinel"` / `"cluster"`, `masterName`, `sentinelAddrs`, `clusterAddrs`, opt-in RESP3 toggle) backed by `redis.UniversalClient`. Passwords stay strictly in the OS keyring / Windows Credential Manager.
+- **Dedicated `redis_connections` table:** Redis connections live in their own SQLite table (`mode`: `""` / `"standalone"` / `"sentinel"` / `"cluster"`, `masterName`, `sentinelAddrs`, `clusterAddrs`, opt-in RESP3 toggle) backed by `redis.UniversalClient`. Passwords stay strictly in the OS keyring / Windows Credential Manager.

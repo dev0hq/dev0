@@ -4,8 +4,8 @@ The **Remotes** module (`internal/remote`, `internal/app/mod_remotes*.go`, `fron
 
 ## Canonical `Devbox` v4 & Guardrails
 
-- **Canonical `SSHHost` identity (`v4.0.0`):** `Devbox` v4 references a canonical `SSHHostID` from the **SSH** module instead of duplicating inline host/port/user fields (existing v3 devboxes auto-migrate by linking/resolving their `SSHHost`). SSH hosts also support FIDO2 hardware keys (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`), opt-in `forwardAgent` (default `false`), and SHA-pinned / allowlisted `ProxyCommand` templates (`aws ssm start-session`, `cloudflared access ssh`, `ssh -W`).
-- **Fail-closed SHA-256 trust pinning (`trusted_remotes`):** before any remote SSH execution (`CheckRemoteStatus`, `ControlRemoteService`, `GetRemoteLogs`, `StreamRemoteLogs`, `StartRemoteTunnels`), `dev0` computes the SHA-256 of the devbox's canonical spec — including **`sshHostFingerprint`** in `v4.0.0` so SSH host-key changes invalidate trust automatically until you explicitly re-trust the devbox.
+- **Canonical `SSHHost` identity:** `Devbox` v4 references a canonical `SSHHostID` from the **SSH** module instead of duplicating inline host/port/user fields (existing v3 devboxes auto-migrate by linking/resolving their `SSHHost`). SSH hosts also support FIDO2 hardware keys (`sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`), opt-in `forwardAgent` (default `false`), and SHA-pinned / allowlisted `ProxyCommand` templates (`aws ssm start-session`, `cloudflared access ssh`, `ssh -W`).
+- **Fail-closed SHA-256 trust pinning (`trusted_remotes`):** before any remote SSH execution (`CheckRemoteStatus`, `ControlRemoteService`, `GetRemoteLogs`, `StreamRemoteLogs`, `StartRemoteTunnels`), `dev0` computes the SHA-256 of the devbox's canonical spec — including **`sshHostFingerprint`** so SSH host-key changes invalidate trust automatically until you explicitly re-trust the devbox.
 - **Production confirmation guard (`confirmProd`):** devboxes with `env` set to `"prod"` or `"production"` block service control and tunnel activation unless you explicitly confirm (`confirmProd = true` or `--confirm-prod`). `config.remotes.allowAutoTunnel` **strictly never** auto-tunnels `production` devboxes.
 - **Declared-service allowlist & POSIX single-quoting:** unit names must match `^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$` and are quoted via `ShellQuote`. Only `status`, `start`, `stop`, and `restart` actions are allowed.
 
@@ -49,9 +49,9 @@ Each devbox can declare local-to-remote port forwards (`tunnels`):
 - **Conflict detection & port bounds:** detects duplicate `(bindAddr, localPort)` bindings and enforces `1–65535`.
 - **Opt-in `allowAutoTunnel`:** when `remotes.allowAutoTunnel: true` in `config.json`, trusted non-production devbox tunnels start on attach and surface active tunneled DB/Redis endpoints directly in **Databases** and **Redis**. Production devboxes always require interactive confirmation.
 
-## Configuration (`config.json` v4 & `.dev0.json` v4)
+## Configuration (`config.json` v5 & `.dev0.json` v5)
 
-Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 4`):
+Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 5`):
 
 ```json
 {
@@ -62,7 +62,7 @@ Global defaults in `%AppData%\dev0\config.json` (`schemaVersion: 4`):
 }
 ```
 
-Workspace binding inside `<project>\.dev0.json` (`schemaVersion: 4`) lands untrusted on sync until SHA-256 approved:
+Workspace binding inside `<project>\.dev0.json` (`schemaVersion: 5`) lands untrusted on sync until SHA-256 approved:
 
 ```json
 {

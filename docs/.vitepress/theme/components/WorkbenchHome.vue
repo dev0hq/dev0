@@ -77,44 +77,44 @@ const activeShotId = ref<ShotId>('services');
 
 const moduleRows = [
   {
-    name: 'Services',
+    name: 'Services & Topology',
     summary:
-      'Lifecycle, health probes, and port-conflict ownership for Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and custom services.d/*.json daemons.',
+      'Lifecycle, health probes, port-conflict ownership, and layered SVG Stack Topology for Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, native Go proxy, and services.d/*.json daemons.',
   },
   {
-    name: 'Sites',
+    name: 'Sites & Workspaces',
     summary:
-      'Zero-config .test discovery, Git status badges, per-site PHP version switching, .env and .dev0.json editing, watchers, local TLS certs, and cloudflared/ngrok tunnels.',
+      'Zero-config .test discovery, Git badges, PHP switching, .dev0.json v5 overlays, .dev0.bundle zero-secret team bundles, .dev0.vault secrets, watchers, local TLS certs, and tunnels.',
   },
   {
-    name: 'Databases',
+    name: 'Databases (HeidiSQL Workbench)',
     summary:
-      'MySQL, PostgreSQL, and SQLite explorer (local or tunneled over SSH) with dumps, scheduled backups, row editing, schema diff, and production guards.',
+      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, Data Diff & Sync, AES-256-GCM .sql.gz.enc backups, Ctrl+P Quick Jump, and Safe Mode guards.',
   },
   {
-    name: 'Redis',
+    name: 'Redis v2',
     summary:
-      'Cursor-based SCAN namespace viewer, key/TTL editor, and safe-mode console that blocks FLUSHDB, FLUSHALL, CONFIG, SHUTDOWN, and EVAL by default.',
+      'Folder-grouped SCAN browser, draft connection testing, Lua & Pipeline runner, prefix memory tree, bounded live MONITOR, and Safe Mode blocking destructive commands by default.',
   },
   {
-    name: 'SSH & SFTP',
+    name: 'SSH & Remotes',
     summary:
-      'Multi-tab SSH sessions, bastion hosts, TOFU known_hosts, SFTP file browser, local port-forward tunnels, and reusable deploy snippets.',
+      'Multi-tab SSH sessions, bastion hosts, TOFU known_hosts, SFTP editor, local port forwards, and canonical Devbox v4 remote control (systemd/supervisord/docker-compose/pm2).',
   },
   {
-    name: 'HTTP & Webhooks',
+    name: 'HTTP Studio v2',
     summary:
-      'Local API request tester paired with a webhook catcher to inspect captured payloads and replay events directly to your .test apps.',
+      'OpenAPI 3 / Postman v2.1 import & export, variable extractors, baseline response diffing, GraphQL introspection, WS/SSE realtime client, and webhook catcher/replayer.',
   },
   {
-    name: 'Logs & Terminal',
+    name: 'Logs, Terminal & Multi-Window Sync',
     summary:
-      'Unified live log stream (Ctrl+` drawer) plus local Windows ConPTY tabs rooted at any project directory. Pop out into standalone windows anytime.',
+      'Unified live log stream (Ctrl+` drawer) plus detachable dev0d PTY ConPTY tabs and live multi-window sync across popped-out modules.',
   },
   {
-    name: 'Reviews, Doctor & Mailpit',
+    name: 'Reviews, Global Search v2 & Plugins v4',
     summary:
-      'Read-only GitHub/GitLab PR/MR inbox using PATs in Credential Manager, built-in stack diagnostics (Doctor), and unread Mailpit inbox viewer.',
+      '6-forge PR/MR inbox, server-backed Ctrl+K Global Search v2, opt-in Plugin Protocol v4 (ui:tab, formatters, mcp:tool), Doctor diagnostics, and Mailpit inbox viewer.',
   },
 ];
 
@@ -127,18 +127,21 @@ const configSnippets: Record<
   project: {
     label: '.dev0.json',
     path: '<project>/.dev0.json',
-    note: 'Commit alongside your app to override domain, PHP version, docRoot, watchers, and extra log files.',
+    note: 'Commit alongside your app to define runtimes, domain, watchers, environment overlays, and extra log files.',
     code: `{
+  "schemaVersion": 5,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
-  "phpVersion": "8.3",
   "docRoot": "public",
-  "services": ["nginx", "php", "mysql", "redis"],
+  "services": ["php", "mysql", "redis"],
   "watchers": [
-    { "name": "vite", "command": "npm run dev", "autoStart": true },
-    { "name": "queue", "command": "php artisan queue:work" }
+    { "name": "vite", "command": "npm run dev", "autoStart": true }
   ],
+  "overlays": {
+    "local": { "env": "local", "dbConnId": "local-mysql", "safeMode": false },
+    "staging": { "env": "staging", "sshTunnels": ["staging-eu"], "safeMode": true }
+  },
   "logFiles": ["storage/logs/laravel.log"]
 }`,
   },
@@ -161,21 +164,15 @@ const configSnippets: Record<
   global: {
     label: 'config.json',
     path: '%AppData%\\dev0\\config.json',
-    note: 'Generated automatically on first launch with loopback binding (127.0.0.1), .test TLD, and Safe Mode enabled.',
+    note: 'Generated automatically on first launch with schemaVersion 5, native proxy, dev0d IPC v5, windowSync, and Safe Mode enabled.',
     code: `{
-  "theme": "system",
-  "density": "comfortable",
-  "fontSize": 14,
-  "wwwRoots": ["%UserProfile%\\\\www"],
-  "tld": "test",
-  "bindAddress": "127.0.0.1",
-  "safeModeDefault": true,
-  "autoCheckUpdates": false,
-  "keybindings": {
-    "palette": "Ctrl+K",
-    "logs": "Ctrl+\`",
-    "refresh": "Ctrl+R"
-  }
+  "schemaVersion": 5,
+  "ui": { "theme": "system", "density": "comfortable", "fontSize": 14 },
+  "network": { "wwwRoots": ["%UserProfile%\\\\www"], "tld": "test", "bindAddress": "127.0.0.1" },
+  "safety": { "safeModeDefault": true },
+  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300 },
+  "proxy": { "engine": "native", "httpPort": 80, "httpsPort": 443 },
+  "windowSync": { "enabled": true, "syncActiveWorkspace": true }
 }`,
   },
 };
@@ -199,11 +196,11 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'Binary size', value: '32.2 MB', note: 'Embedded UI ~149 kB gzipped' },
-  { label: 'Startup (median)', value: '887 ms', note: '3 runs: 1045, 887, 629 ms' },
-  { label: 'Backend idle', value: '10.9 MB', note: 'PrivWS (41.5 MB Total WS)' },
-  { label: 'Total GUI idle', value: '109.5 MB', note: 'Incl. 6 WebView2 processes' },
-  { label: 'Laragon GUI (ref)', value: '6.6 MB', note: 'Win32 shell only, same PC' },
+  { label: 'dev0.exe (v6.0.0)', value: '59.26 MB', note: 'Unstripped local build (16 services / 532 methods)' },
+  { label: 'dev0d.exe (v6.0.0)', value: '18.32 MB', note: 'Unstripped local daemon (IPC Protocol v5)' },
+  { label: 'Eager index.js', value: '67.06 kB', note: '22.24 kB gzip (lazy overlays & CodeMirror 6)' },
+  { label: 'Weekly fuzz targets', value: '26', note: '0 Go files > 800 LOC, 0 .svelte > 450 LOC' },
+  { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },
 ];
 </script>
 
@@ -239,22 +236,22 @@ const metrics = [
               GitHub &rarr;
             </a>
           </div>
-          <dl class="d0-hero-specs" aria-label="Measured local footprint">
+          <dl class="d0-hero-specs" aria-label="Measured v6.0.0 footprint">
             <div>
-              <dt>Binary</dt>
-              <dd>32.2 MB</dd>
+              <dt>dev0.exe</dt>
+              <dd>59.26 MB</dd>
             </div>
             <div>
-              <dt>Startup</dt>
-              <dd>887 ms</dd>
+              <dt>dev0d.exe</dt>
+              <dd>18.32 MB</dd>
             </div>
             <div>
-              <dt>Idle PrivWS</dt>
-              <dd>109.5 MB</dd>
+              <dt>Eager JS</dt>
+              <dd>22.24 kB gz</dd>
             </div>
             <div>
-              <dt>Telemetry</dt>
-              <dd>0 bytes</dd>
+              <dt>Fuzz targets</dt>
+              <dd>26</dd>
             </div>
           </dl>
         </div>

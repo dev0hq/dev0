@@ -3,14 +3,14 @@
 Starting in **`v4.0.0`**, `dev0`'s pure-Go loopback reverse proxy, static file server, and PHP FastCGI v1 client (`internal/proxy`) is the **default engine (`"native"`) for fresh installs**.
 
 ::: info Existing configs preserved
-Upgrading an existing `v3.x` `config.json` preserves your saved `"nginx"`, `"caddy"`, or `"apache"` choice unchanged. All 4 engines (`native`, `nginx`, `caddy`, `apache`) remain selectable in **Settings → Stack & Network** and stack profiles.
+Upgrading an existing `v2`/`v3`/`v4` `config.json` preserves your saved `"nginx"`, `"caddy"`, or `"apache"` choice unchanged. All 4 engines (`native`, `nginx`, `caddy`, `apache`) remain selectable in **Settings → Stack & Network** and stack profiles.
 :::
 
 ## Selecting the Engine
 
-### Global (`config.json` `schemaVersion: 4`)
+### Global (`config.json` `schemaVersion: 5`)
 
-`config.json` v4 consolidates `network.webServer` into `proxy.engine`:
+`config.json` v5 configures the proxy under `proxy.engine` (replacing legacy `network.webServer` on `v2`/`v3` migrations):
 
 ```json
 {
@@ -25,7 +25,7 @@ Upgrading an existing `v3.x` `config.json` preserves your saved `"nginx"`, `"cad
 
 Valid engines: `"native"` *(fresh default)*, `"nginx"`, `"caddy"`, `"apache"`. Port bounds: `1–65535`. If port `80`/`443` is busy, `dev0` reports the exact owning PID from `internal/ports` and lets you configure fallback ports (e.g. `8080`/`8443`).
 
-### Per-Project (`.dev0.json` `schemaVersion: 4`)
+### Per-Project (`.dev0.json` `schemaVersion: 5`)
 
 ```json
 {

@@ -1,6 +1,6 @@
 # Plugin Authoring Guide
 
-Build out-of-process **Tier B plugins** for `dev0` using newline-delimited **JSON-RPC 2.0 over stdio**, least-privilege capabilities, SHA-256 pinning, and strict schema-driven UI panels.
+Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v4** (newline-delimited **JSON-RPC 2.0 over stdio** with automatic `v4`/`v3`/`v2` fallback negotiation), least-privilege capabilities, SHA-256 pinning, and strict schema-driven UI panels.
 
 ---
 
@@ -56,6 +56,7 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 ### Validation & Pinning
 
 - `id`: `^[a-z0-9][a-z0-9_-]{0,63}$`.
+- `protocolVersion`: optional (`2`, `3`, or `4`); `NegotiateProtocolV4` negotiates `v4`, falling back cleanly to `v3` or the `v2` adapter shim.
 - `entry`: relative path inside the plugin directory (no `..`, no absolute paths, no UNC, no symlinks).
 - `sha256`: constant-time verified against the binary before every start and capability bridge call.
 - **Approval snapshot:** Users explicitly approve `(id, sha256, capabilities)` in SQLite `plugin_approvals`. Updating the binary or adding a capability invalidates approval until re-approved.
@@ -70,6 +71,10 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 | `http:loopback` | `ProxyPluginLoopbackHTTP` — strictly `localhost`, `127.0.0.1`, or `::1` only (`netguard.IsLoopbackHost`); rejects non-loopback targets, credentials in URL, and external redirects; `1 MiB` body cap; strips `Set-Cookie` and `Authorization` response headers |
 | `db:driver` | `QueryPluginDB` — routes `db.query` through Safe Mode guards when `safeModeDefault` is `true` |
 | `ui:panel` | `RenderPluginPanel` — invokes `ui.panel` and renders the validated schema with **zero raw HTML** |
+| `ui:tab` | Declares a custom UI tab (`PluginTabSpec`, `ui.tab.update`) with safe ID/title/route validation (`/` prefix, no `..`) |
+| `formatter:sql` | `FormatSQLViaPlugin` — invokes `formatter.sql` (`512 KiB` input cap, `1 MiB` output cap) |
+| `formatter:redis` | `FormatRedisViaPlugin` — invokes `formatter.redis` (`512 KiB` input cap, `1 MiB` output cap) |
+| `mcp:tool` | `ListMCPToolsViaPlugin` (`mcp.tools.list`, max `64` tools) and `CallMCPToolViaPlugin` (`mcp.tools.call`) |
 
 ---
 

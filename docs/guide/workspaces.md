@@ -1,14 +1,14 @@
-# Declarative Workspaces (`.dev0.json` v4)
+# Declarative Workspaces (`.dev0.json` v5)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v4.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, and task definitions alongside path-free **`.dev0.lock` v2** lockfiles and encrypted **`.dev0.vault`** secret bundles — all guarded by fail-closed SHA-256 trust approval.
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v5.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, and environment **overlay** definitions alongside path-free **`.dev0.lock` v2** lockfiles, encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
 
-## `.dev0.json` v4 Manifest
+## `.dev0.json` v5 Manifest
 
-`schemaVersion: 4` is the canonical manifest format in `v4.0.0` (existing `v3` manifests auto-adapt cleanly in memory with `needsMigration: true`; legacy `v1`/`v2` manifests are rejected — migrate via `v3.4.x` first):
+`schemaVersion: 5` is the canonical manifest format in `v6.0.0` (existing `v2`, `v3`, and `v4` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v2`, negative, or `> v5` are rejected):
 
 ```json
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -47,9 +47,38 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v4.go`)
   ],
   "env": { "APP_ENV": "local" },
   "hooks": { "onUp": "echo ready" },
-  "logFiles": ["storage/logs/laravel.log"]
+  "logFiles": ["storage/logs/laravel.log"],
+  "overlays": {
+    "local": {
+      "env": "local",
+      "dbConnId": "local-mysql",
+      "httpEnv": "local",
+      "safeMode": false
+    },
+    "staging": {
+      "env": "staging",
+      "dbConnId": "staging-pg",
+      "httpEnv": "staging",
+      "sshTunnels": ["staging-eu"],
+      "safeMode": true
+    },
+    "prod-tunneled": {
+      "env": "production",
+      "dbConnId": "prod-ro",
+      "httpEnv": "production",
+      "sshTunnels": ["prod-eu"],
+      "safeMode": true
+    }
+  }
 }
 ```
+
+### Environment Overlays (`local`, `staging`, `prod-tunneled`)
+
+`overlays` lets a single `.dev0.json` v5 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
+
+- **Production guardrail (`IsProdOverlay`):** overlays whose name or `env` is `prod`, `production`, or `live` require explicit `confirmProd = true` confirmation and auto-arm **Safe Mode** by default when applying via `ApplyWorkspaceOverlay`.
+- **Active overlay:** persisted optionally in `config.json` `activeOverlay` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`).
 
 ### Key Sections
 
@@ -66,12 +95,13 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v4.go`)
 | `hooks` | Lifecycle hook commands (`onUp` / `onDown`, previewed in Trust dialog) | **Yes** |
 | `env` | Non-privileged environment variable overrides (injected into Terminal PTY & Runner) | No |
 | `logFiles` | Relative project log paths surfaced in **Logs** | No |
+| `overlays` | Non-secret environment overlays (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`); `prod`/`production`/`live` require `confirmProd` and auto-arm Safe Mode | `confirmProd` on prod |
 
 Relative paths are validated against traversal, and network/UNC paths are rejected.
 
 ## Path-Free Lockfile (`.dev0.lock` v2)
 
-In `v4.0.0`, `workspace lock` emits **path-free `.dev0.lock` `version: 2`** by default — omitting machine-local absolute binary paths so checking `.dev0.lock` into Git produces zero cross-OS or cross-teammate diff churn (while still reading `version: 1` lockfiles cleanly):
+In `v4.0.0`+, `workspace lock` emits **path-free `.dev0.lock` `version: 2`** by default — omitting machine-local absolute binary paths so checking `.dev0.lock` into Git produces zero cross-OS or cross-teammate diff churn (while still reading `version: 1` lockfiles cleanly):
 
 ```json
 {
@@ -102,6 +132,13 @@ Execution of workspace-declared commands (`watchers`, `tasks`, `hooks`) and remo
 - **`WorkspaceDown(dir)`:** Stops active watchers associated with `dir`, runs `hooks.onDown` if trusted, and clears the active workspace marker.
 - **`WorkspaceSwitch(dir)`:** Tears down the prior workspace's watchers before running `WorkspaceUp(dir)` and persisting `active_workspace` in SQLite `kv_state`. Accessible from **TitleBar Workspace Switcher**, **Tray Popover**, and **`Ctrl+K` (`Switch workspace…`)**.
 
+## Zero-Secret Team Bundles (`.dev0.bundle`)
+
+`internal/config/bundle.go` (`TeamBundleSchemaVersion = 1`) exports sanitized, shareable `.dev0.bundle` artifacts containing `workspace` metadata (including `overlays`), `dbTemplates`, `redisTemplates`, `sshTemplates`, `savedQueries`, and `httpCollections`.
+
+- **Fail-closed secret scanning:** `ParseTeamBundle` uses `DisallowUnknownFields`, rejects trailing JSON, caps payloads at `2 MiB` (`maxBundleJSONDepth = 24`, `maxBundleItems = 500`), recursively rejects forbidden key names (`password`, `secret`, `secretRef`, `token`, `apiKey`, `privateKey`, `dsn`, `connectionString`, `authorization`, `cookie`, etc.), and blocks PEM private keys, inline URI credentials, and `Bearer` tokens (including sensitive HTTP headers).
+- **SHA-256 verification:** `MarshalTeamBundle` embeds `digestSha256`; `VerifyAndParseTeamBundle` verifies both the embedded digest and caller-supplied `expectedSha256` in constant time (`crypto/subtle.ConstantTimeCompare`) before importing. Zero `SecretRef` entries are imported.
+
 ## Encrypted Workspace Secrets (`.dev0.vault`)
 
 `internal/config/vault.go` encrypts team secrets into `.dev0.vault` (`scrypt` + **AES-256-GCM**, `1 MiB` cap) with zero plaintext on disk. Seal and unseal directly into the OS keyring via the **Workspaces** UI modal or CLI:
@@ -115,13 +152,13 @@ dev0.exe --cli vault unseal [dir]
 
 | Command | Behavior |
 | --- | --- |
-| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v4, trust status, and `.dev0.lock` v2 drift |
+| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v5, trust status, and `.dev0.lock` v2 drift |
 | `dev0.exe --cli workspace doctor [dir]` | Check manifest validity, runtime availability, and drift |
 | `dev0.exe --cli workspace lock [dir]` | Generate or update path-free `.dev0.lock` v2 atomically |
-| `dev0.exe --cli workspace migrate [dir]` | Back up v3 `.dev0.json` to `.dev0.v3.<timestamp>.bak.json` (`0600`) and write canonical v4 JSON |
+| `dev0.exe --cli workspace migrate [dir]` | Back up v2/v3/v4 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v5 JSON |
 | `dev0.exe --cli workspace trust-status [dir]` | Report fail-closed trust status and manifest SHA-256 comparison |
 | `dev0.exe --cli workspace up [dir]` | Start declared services, pools, watchers, hooks & tunnels (trust required) |
 | `dev0.exe --cli workspace down [dir]` | Stop active watchers for `[dir]` |
 | `dev0.exe --cli workspace switch [dir]` | Tear down prior workspace, bring up `[dir]`, and persist as active |
 
-See also [Upgrading v3 → v4](../migration/v3-to-v4.md) and [CLI & Helper Flags](../reference/cli.md).
+See also [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) and [CLI & Helper Flags](../reference/cli.md).

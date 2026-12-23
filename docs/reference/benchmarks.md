@@ -8,19 +8,32 @@
 | --- | --- | --- | --- | --- |
 | Runtime model | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | Desktop shell | Go + Wails + system WebView2 | Native Windows GUI | Native control panel | Electron + daemon |
-| Binary / stack footprint | `~32 MB` app binary; downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
+| Binary / stack footprint | `59.26 MB` `dev0.exe` + `18.32 MB` `dev0d.exe` (unstripped local `v6.0.0`); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
 | Custom services | Declarative `services.d/*.json` | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | Auto `.test` + local TLS | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | Built-in DB, Redis, SSH & PR tools | Yes | External tools (HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | Least-privilege GUI | Never runs GUI as Admin | Often needs Admin | Often needs Admin | Privileged backend service |
 
-## Measured Local Baseline
+## Measured `v6.0.0` Engineering Footprint
+
+Measured on the `v6.0.0` build (local unstripped Windows binaries, production Vite build, `wails3` binding generator, and `arch_test.go` checks):
+
+| Metric | Value | Notes |
+| --- | --- | --- |
+| `dev0.exe` binary size | `59.26 MB` | Unstripped local `v6.0.0` build (includes HeidiSQL DB Workbench, MariaDB/MSSQL, Redis v2, HTTP v2, Topology) |
+| `dev0d.exe` binary size | `18.32 MB` | Unstripped local `v6.0.0` headless daemon (`IPC Protocol v5`, DB pool broker, window sync, PTY mux) |
+| Eager `index.js` chunk | `67.06 kB` raw / `22.24 kB` gzip | Stays under `80 kB` raw / `26 kB` gzip ceiling via lazy overlays & CodeMirror 6 |
+| Weekly Go fuzz targets | `26` | Expanded from `18` (`+DB`, `+HTTP`, `+bundle`, `+IPC v5` fuzzers) |
+| Generated Wails v3 surface | `16` services / `532` methods / `265` models | Zero hand-maintained RPC shims (`frontend/bindings/`) |
+| Modularity ceilings (`arch_test.go`) | `0` Go files `> 800 LOC`, `0` `.svelte` files `> 450 LOC` | Zero grandfathered exceptions |
+
+## Historical Process Memory Baseline (`v1.x` Local Snapshot)
 
 Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM — using **Private Working Set** (`WorkingSetPrivate`, closest to Windows Task Manager) and **Total Working Set** across each app's full process tree:
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| `dev0.exe` binary size | `32.2 MB` | Embedded frontend bundle is `~149 kB` gzipped |
+| `dev0.exe` binary size (`v1.x` ref) | `32.2 MB` | Historical pre-daemon baseline; embedded UI was `~149 kB` gzipped |
 | `dev0` startup (window handle) | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | `dev0` backend only (idle) | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | `dev0` WebView2 shell (idle) | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
