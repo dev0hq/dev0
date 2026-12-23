@@ -1,8 +1,10 @@
 <script lang="ts">
+  import Icon from '../../components/Icon.svelte';
   import { UiButton, UiDropdownMenu, UiStatusDot, type UiMenuItem } from '../../components/ui';
   import type { DBConnection, SSHHost } from '../../lib/types';
-  import type { DiscoveredDBSource } from '../../modules/database/api';
+  import type { DatabaseInfo, DiscoveredDBSource } from '../../modules/database/api';
   import type { PluginInfo } from '../../modules/plugins/api';
+  import DbConnectionDbTree from './DbConnectionDbTree.svelte';
   import DbConnectionDialog from './DbConnectionDialog.svelte';
 
   interface Props {
@@ -12,6 +14,12 @@
     pluginDrivers?: PluginInfo[];
     unifiedSources?: DiscoveredDBSource[];
     selectedId: string;
+    activeDatabase?: string;
+    serverDatabasesByConn?: Record<string, DatabaseInfo[]>;
+    expandedConns?: Record<string, boolean>;
+    loadingDbsByConn?: Record<string, boolean>;
+    pinnedDatabases?: Record<string, boolean>;
+    showSystemDbs?: boolean;
     loading: boolean;
     form: DBConnection;
     password: string;
@@ -31,6 +39,12 @@
     onSave: () => void;
     onOpenPluginDb?: (plugin: PluginInfo) => void;
     onAdoptUnifiedSource?: (src: DiscoveredDBSource) => void;
+    onToggleExpandConn?: (connId: string) => void;
+    onSelectDatabase?: (connId: string, dbName: string) => void;
+    onTogglePinDatabase?: (connId: string, dbName: string) => void;
+    onToggleShowSystemDbs?: () => void;
+    onNewDatabase?: (conn: DBConnection) => void;
+    onDropDatabase?: (conn: DBConnection, dbName: string) => void;
   }
 
   let {
@@ -40,6 +54,12 @@
     pluginDrivers = [],
     unifiedSources = [],
     selectedId,
+    activeDatabase = '',
+    serverDatabasesByConn = {},
+    expandedConns = {},
+    loadingDbsByConn = {},
+    pinnedDatabases = {},
+    showSystemDbs = false,
     loading,
     form = $bindable(),
     password,
@@ -59,27 +79,46 @@
     onSave,
     onOpenPluginDb,
     onAdoptUnifiedSource,
+    onToggleExpandConn,
+    onSelectDatabase,
+    onTogglePinDatabase,
+    onToggleShowSystemDbs,
+    onNewDatabase,
+    onDropDatabase,
   }: Props = $props();
 
+  let connFilter = $state('');
+  const q = $derived(connFilter.trim().toLowerCase());
+  const filteredConns = $derived(
+    q
+      ? sqlConns.filter((c) => `${c.label} ${c.engine} ${c.host} ${c.databaseName}`.toLowerCase().includes(q))
+      : sqlConns,
+  );
   const totalCount = $derived(sqlConns.length + pluginDrivers.length + unifiedSources.length);
+  const envTone = (e: string): 'ok' | 'warn' | 'err' => (e === 'production' ? 'err' : e === 'staging' ? 'warn' : 'ok');
 
-  function envTone(env: string): 'ok' | 'warn' | 'err' {
-    if (env === 'production') return 'err';
-    if (env === 'staging') return 'warn';
-    return 'ok';
-  }
+  const extraRows = $derived([
+    ...pluginDrivers.map((pl) => ({
+      key: `pl:${pl.manifest.id}`,
+      title: pl.manifest.name || pl.manifest.id,
+      tag: 'plugin',
+      sub: `db:driver · ${pl.manifest.id}`,
+      tone: (pl.running ? 'ok' : 'warn') as 'ok' | 'warn' | 'err',
+      hint: 'db:driver plugin',
+      click: () => onOpenPluginDb?.(pl),
+    })),
+    ...unifiedSources.map((s) => ({
+      key: `src:${s.id}`,
+      title: s.label,
+      tag: s.kind,
+      sub: `${s.engine} · ${s.host}:${s.port}`,
+      tone: envTone(s.env),
+      hint: `Configure ${s.kind} DB "${s.label}"`,
+      click: () => onAdoptUnifiedSource?.(s),
+    })),
+  ]);
 
-  function envLabel(c: DBConnection): string {
-    const base = c.env === 'production' ? 'production' : c.env === 'staging' ? 'staging' : c.env || 'local';
-    return c.readOnly ? `${base} · read-only` : base;
-  }
-
-  function closeDialog() {
-    if (editingId) onCancelEdit();
-    if (formOpen) onToggleForm();
-  }
-
-  function menuItemsFor(c: DBConnection): UiMenuItem[] {
+  function connMenu(c: DBConnection): UiMenuItem[] {
     const items: UiMenuItem[] = [
       {
         id: 'test',
@@ -90,22 +129,42 @@
       },
       { id: 'edit', label: 'Edit', icon: 'edit', onSelect: () => onEditConn(c) },
     ];
+    if (onNewDatabase && c.engine !== 'sqlite' && !c.readOnly) {
+      items.push({ id: 'new-db', label: 'New database…', icon: 'plus', onSelect: () => onNewDatabase(c) });
+    }
     if (onPopOutConn) {
       items.push({ id: 'popout', label: 'Open in window', icon: 'external', onSelect: () => onPopOutConn(c) });
     }
-    items.push(
-      { kind: 'separator', id: 'sep-danger' },
-      { id: 'delete', label: 'Delete', icon: 'trash', danger: true, onSelect: () => onDeleteConn(c) },
-    );
-    return items;
+    return [
+      ...items,
+      { kind: 'separator', id: 's' },
+      { id: 'del', label: 'Delete', icon: 'trash', danger: true, onSelect: () => onDeleteConn(c) },
+    ];
+  }
+
+  function closeDialog() {
+    if (editingId) onCancelEdit();
+    if (formOpen) onToggleForm();
   }
 </script>
 
 <div class="db-conns-section">
   <div class="wb-sidebar-head">
-    <span class="sidebar-title">Connections</span>
-    <span class="mono muted sidebar-count">{totalCount}</span>
+    <span class="sb-meta">Connections</span>
+    <span class="mono sb-meta">{totalCount}</span>
     <span class="flex-1"></span>
+    {#if onToggleShowSystemDbs}
+      <UiButton
+        variant="icon"
+        size="sm"
+        icon={showSystemDbs ? 'eye' : 'eye-off'}
+        active={showSystemDbs}
+        ariaPressed={showSystemDbs}
+        title={showSystemDbs ? 'Hide system databases' : 'Show system databases'}
+        ariaLabel={showSystemDbs ? 'Hide system databases' : 'Show system databases'}
+        onclick={onToggleShowSystemDbs}
+      />
+    {/if}
     <UiButton
       variant="icon"
       size="sm"
@@ -119,89 +178,117 @@
     />
   </div>
 
-  <div class="conn-list">
+  <div class="sb-search">
+    <Icon name="search" size={13} />
+    <input
+      class="sb-search-in flex-1"
+      type="text"
+      aria-label="Filter connections"
+      placeholder="Filter connections…"
+      bind:value={connFilter}
+    />
+    {#if connFilter}
+      <button class="btn-icon sm" type="button" aria-label="Clear filter" onclick={() => (connFilter = '')}>
+        <Icon name="close" size={11} />
+      </button>
+    {/if}
+  </div>
+
+  <div class="wb-sidebar-list" role="tree" aria-label="Database connections">
     {#if loading && totalCount === 0}
-      <div class="conn-skel-wrap">
-        <div class="skel conn-skel"></div>
-        <div class="skel conn-skel"></div>
+      <div class="stack-sm sb-pad">
+        <div class="skel sb-skel"></div>
+        <div class="skel sb-skel"></div>
       </div>
     {:else if totalCount === 0}
-      <div class="sidebar-empty">
-        <span class="muted">No connections</span>
+      <div class="row-between sb-pad muted">
+        <span class="sb-note">No connections</span>
         <UiButton size="sm" icon="plus" onclick={onToggleForm}>Add</UiButton>
       </div>
     {:else}
-      {#each sqlConns as c (c.id)}
-        <div class="list-row conn-row" class:sel-row={c.id === selectedId}>
-          <button
-            class="list-row-main conn-btn"
-            type="button"
-            aria-pressed={c.id === selectedId}
-            onclick={() => onPickConn(c.id)}
-          >
-            <div class="conn-title-line">
-              <UiStatusDot tone={envTone(c.env)} title={envLabel(c)} />
-              <span class="list-row-title">{c.label}</span>
-              {#if c.readOnly}
-                <span class="ro-tag mono">RO</span>
-              {/if}
+      {#each filteredConns as c (c.id)}
+        {@const open = Boolean(expandedConns[c.id])}
+        <div role="treeitem" aria-expanded={open} aria-selected={c.id === selectedId}>
+          <div class="list-row" class:sel-row={c.id === selectedId && !activeDatabase}>
+            {#if onToggleExpandConn}
+              <button
+                class="btn-icon sm chev"
+                type="button"
+                aria-label={`${open ? 'Collapse' : 'Expand'} ${c.label}`}
+                aria-expanded={open}
+                onclick={() => onToggleExpandConn(c.id)}
+              >
+                <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} />
+              </button>
+            {/if}
+            <button
+              class="list-row-main"
+              type="button"
+              aria-pressed={c.id === selectedId}
+              onclick={() => onPickConn(c.id)}
+            >
+              <span class="row-gap-sm min-w-0">
+                <UiStatusDot tone={envTone(c.env)} title={`${c.env || 'local'}${c.readOnly ? ' · read-only' : ''}`} />
+                <span class="list-row-title">{c.label}</span>
+                {#if c.readOnly}<span class="tag mono muted">RO</span>{/if}
+              </span>
+              <span class="list-row-sub mono">
+                {c.engine}{c.engine === 'sqlite' ? '' : ` · ${c.host}:${c.port}`}{c.sshHostId ? ' · SSH' : ''}
+              </span>
+            </button>
+            <div class="row-hover-actions">
+              <UiButton
+                variant="icon"
+                size="sm"
+                icon="plug"
+                disabled={testingId === c.id}
+                loading={testingId === c.id}
+                title={`Test ${c.label}`}
+                ariaLabel={`Test connection ${c.label}`}
+                onclick={() => onTestConn(c)}
+              />
+              <UiDropdownMenu
+                triggerClass="btn-icon sm"
+                triggerIcon="more-horizontal"
+                triggerIconSize={14}
+                align="end"
+                ariaLabel={`Actions for ${c.label}`}
+                items={connMenu(c)}
+              />
             </div>
-            <div class="list-row-sub mono">
-              {c.engine}{c.engine === 'sqlite' ? '' : ` · ${c.host}:${c.port}`}{c.sshHostId ? ' · SSH' : ''}
-            </div>
-          </button>
-          <div class="row-hover-actions">
-            <UiButton
-              variant="icon"
-              size="sm"
-              icon="plug"
-              disabled={testingId === c.id}
-              loading={testingId === c.id}
-              title={`Test ${c.label}`}
-              ariaLabel={`Test connection ${c.label}`}
-              onclick={() => onTestConn(c)}
-            />
-            <UiDropdownMenu
-              triggerClass="btn-icon sm"
-              triggerIcon="more-horizontal"
-              triggerIconSize={14}
-              align="end"
-              ariaLabel={`Actions for ${c.label}`}
-              items={menuItemsFor(c)}
-            />
           </div>
+          {#if open}
+            <DbConnectionDbTree
+              conn={c}
+              {selectedId}
+              {activeDatabase}
+              databases={serverDatabasesByConn[c.id] ?? []}
+              loading={Boolean(loadingDbsByConn[c.id])}
+              {pinnedDatabases}
+              {showSystemDbs}
+              {onPickConn}
+              {onSelectDatabase}
+              {onTogglePinDatabase}
+              {onNewDatabase}
+              {onDropDatabase}
+            />
+          {/if}
         </div>
       {/each}
 
-      {#each pluginDrivers as pl (pl.manifest.id)}
-        <div class="list-row conn-row">
-          <button class="list-row-main conn-btn" type="button" onclick={() => onOpenPluginDb?.(pl)}>
-            <div class="conn-title-line">
-              <UiStatusDot tone={pl.running ? 'ok' : 'warn'} title="db:driver plugin" />
-              <span class="list-row-title">{pl.manifest.name || pl.manifest.id}</span>
-              <span class="src-tag mono">plugin</span>
-            </div>
-            <div class="list-row-sub mono">db:driver · {pl.manifest.id}</div>
-          </button>
-        </div>
-      {/each}
+      {#if q && filteredConns.length === 0}
+        <div class="sb-empty-match muted">No match for "{connFilter}".</div>
+      {/if}
 
-      {#each unifiedSources as src (src.id)}
-        <div class="list-row conn-row">
-          <button
-            class="list-row-main conn-btn"
-            type="button"
-            title={`Configure ${src.kind} DB "${src.label}"`}
-            onclick={() => onAdoptUnifiedSource?.(src)}
-          >
-            <div class="conn-title-line">
-              <UiStatusDot tone={envTone(src.env)} title={`${src.kind} (${src.env})`} />
-              <span class="list-row-title">{src.label}</span>
-              <span class="src-tag mono">{src.kind}</span>
-            </div>
-            <div class="list-row-sub mono">
-              {src.engine} · {src.host}:{src.port}
-            </div>
+      {#each extraRows as r (r.key)}
+        <div class="list-row">
+          <button class="list-row-main" type="button" title={r.hint} onclick={r.click}>
+            <span class="row-gap-sm min-w-0">
+              <UiStatusDot tone={r.tone} title={r.hint} />
+              <span class="list-row-title">{r.title}</span>
+              <span class="tag mono muted">{r.tag}</span>
+            </span>
+            <span class="list-row-sub mono">{r.sub}</span>
           </button>
         </div>
       {/each}
@@ -227,64 +314,60 @@
   .db-conns-section {
     display: flex;
     flex-direction: column;
+    flex: 1;
+    height: 100%;
     min-height: 0;
-    flex: 0 1 auto;
-    max-height: 44%;
-    border-bottom: 1px solid var(--border);
   }
-  .sidebar-title,
-  .sidebar-count {
+  .sb-meta {
     font-size: 0.7857rem;
-  }
-  .sidebar-title {
     font-weight: 600;
     color: var(--muted);
   }
-  .conn-list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-  }
-  .conn-row:last-child {
-    border-bottom: none;
-  }
-  .conn-btn {
-    cursor: pointer;
-    background: transparent;
-    border: none;
-    padding: 0;
-    color: inherit;
-  }
-  .conn-title-line {
+  .sb-search {
     display: flex;
     align-items: center;
     gap: 6px;
-    min-width: 0;
-  }
-  .ro-tag,
-  .src-tag {
-    font-size: 0.7143rem;
+    padding: 0 8px 0 10px;
+    height: 32px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
     color: var(--muted);
     flex: none;
   }
-  .conn-skel-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+  .sb-search:focus-within {
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 -1px 0 var(--accent);
+  }
+  .sb-search-in {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.8571rem;
+  }
+  .sb-search-in:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+  }
+  .chev {
+    color: var(--muted);
+    margin-left: -4px;
+  }
+  .tag {
+    font-size: 0.7143rem;
+    flex: none;
+  }
+  .sb-empty-match {
+    padding: 8px 12px;
+    font-size: 0.7857rem;
+  }
+  .sb-pad {
     padding: 8px 10px;
   }
-  .conn-skel {
+  .sb-skel {
     height: 36px;
     width: 100%;
   }
-  .sidebar-empty {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 12px;
+  .sb-note {
     font-size: 0.8571rem;
   }
 </style>

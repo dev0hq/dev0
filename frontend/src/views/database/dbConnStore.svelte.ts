@@ -1,32 +1,43 @@
 import { coreApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { loadPref, savePref } from '../../lib/ui';
-import { databaseApi, type DiscoveredDBSource } from '../../modules/database/api';
+import { databaseApi, type DatabaseInfo, type DBObjectInfo, type DiscoveredDBSource } from '../../modules/database/api';
 import { sshApi } from '../../modules/ssh/api';
-import type { BackupInfo, ColumnInfo, DBConnection, ForeignKeyEdge, SSHHost } from '../../lib/types';
+import type { ColumnInfo, DBConnection, ForeignKeyEdge, SSHHost } from '../../lib/types';
+import {
+  buildConnPayload,
+  loadPinnedDbs,
+  validateConnForm,
+  type DbConnStoreCallbacks,
+  type ObjectKindFilter,
+} from './dbConnHelpers';
 import { emptyConnForm } from './dbHelpers';
 
-export interface DbConnStoreCallbacks {
-  onLog: (source: string, level: string, message: string) => void;
-  getIsPopout: () => boolean;
-  getInitialTargetId: () => string;
-  onBackupsLoaded: (backups: BackupInfo[]) => void;
-  onResetForConnSwitch: (id: string) => void;
-  onSelectTablePreview: (connId: string, tbl: string) => Promise<void>;
-  onError: (msg: string) => void;
-}
+export type { DbConnStoreCallbacks, ObjectKindFilter };
 
 export class DbConnStore {
   private readonly cb: DbConnStoreCallbacks;
   private targetApplied = false;
   tablesSeq = 0;
   private describeSeq = 0;
+  private objectsSeq = 0;
 
   connections = $state.raw<DBConnection[]>([]);
   unifiedSources = $state.raw<DiscoveredDBSource[]>([]);
   sshHosts = $state.raw<SSHHost[]>([]);
   engines = $state.raw<string[]>(['mysql', 'postgres', 'sqlite']);
   selectedId = $state(loadPref('dbConnId', ''));
+  activeDatabase = $state('');
+  serverDatabasesByConn = $state.raw<Record<string, DatabaseInfo[]>>({});
+  expandedConns = $state.raw<Record<string, boolean>>({});
+  loadingDbsByConn = $state.raw<Record<string, boolean>>({});
+  showSystemDbs = $state(loadPref('dbShowSystemDbs', '0') === '1');
+  pinnedDatabases = $state.raw<Record<string, boolean>>(loadPinnedDbs());
+  objects = $state.raw<DBObjectInfo[]>([]);
+  objectKindFilter = $state<ObjectKindFilter>('all');
+  objectFilter = $state('');
+  loadingObjects = $state(false);
+  selectedObjectNames = $state.raw<string[]>([]);
   pgSchemas = $state.raw<string[]>([]);
   selectedSchema = $state('');
   tables = $state.raw<string[]>([]);
@@ -52,8 +63,7 @@ export class DbConnStore {
   pkCols = $derived(this.tableCols.filter((c) => c.primaryKey).map((c) => c.name));
   filteredTables = $derived.by(() => {
     const q = this.tableFilter.trim().toLowerCase();
-    if (!q) return this.tables;
-    return this.tables.filter((t) => t.toLowerCase().includes(q));
+    return q ? this.tables.filter((t) => t.toLowerCase().includes(q)) : this.tables;
   });
   activeEnvTone = $derived<'ok' | 'warn' | 'err'>(
     this.active?.env === 'production' ? 'err' : this.active?.env === 'staging' ? 'warn' : 'ok',
@@ -63,11 +73,48 @@ export class DbConnStore {
     this.cb = cb;
   }
 
+  private fail(err: unknown): string {
+    const msg = String(err);
+    this.cb.onError(msg);
+    this.cb.onLog('db', 'err', msg);
+    return msg;
+  }
+
+  private async runDbOp<T>(
+    connId: string,
+    db: string,
+    sql: string,
+    fn: () => Promise<T>,
+    fallback: T,
+    okMsg: string,
+  ): Promise<T> {
+    const t0 = performance.now();
+    try {
+      const res = await fn();
+      const durationMs = Math.max(0, Math.round(performance.now() - t0));
+      this.cb.onLogActivity?.({ connId, database: db, sql, durationMs, rowCount: 0, status: 'ok' });
+      this.cb.onLog('db', 'ok', okMsg);
+      return res;
+    } catch (err) {
+      const durationMs = Math.max(0, Math.round(performance.now() - t0));
+      this.cb.onLogActivity?.({
+        connId,
+        database: db,
+        sql,
+        durationMs,
+        rowCount: 0,
+        status: 'err',
+        error: this.fail(err),
+      });
+      return fallback;
+    }
+  }
+
   refresh = async (force = false) => {
     this.loadingConns = true;
     this.loadErr = '';
     try {
-      const [nextConns, nextSSH, nextBackups, nextEngines, nextUnified] = await Promise.all([
+      const [conns, ssh, backups, engs, unified] = await Promise.all([
         cachedFetch('db:connections', 45_000, () => databaseApi.listDBConnections(), force),
         cachedFetch('ssh:hosts', 45_000, () => sshApi.listSSHHosts(), force),
         cachedFetch('db:backups', 30_000, () => databaseApi.listDBBackups(), force),
@@ -79,32 +126,32 @@ export class DbConnStore {
         ),
         cachedFetch('db:unified-sources', 30_000, () => databaseApi.listUnifiedDBSources().catch(() => []), force),
       ]);
-      this.connections = nextConns;
-      this.unifiedSources = nextUnified;
-      this.sshHosts = nextSSH;
-      this.cb.onBackupsLoaded(nextBackups);
-      if (nextEngines.length > 0) this.engines = nextEngines;
-      const nextSQL = nextConns.filter((c) => c.engine !== 'redis');
-      const initialTargetId = this.cb.getInitialTargetId();
-      if (!this.targetApplied && initialTargetId && initialTargetId !== 'default') {
+      Object.assign(this, { connections: conns, unifiedSources: unified, sshHosts: ssh });
+      this.cb.onBackupsLoaded(backups);
+      if (engs.length > 0) this.engines = engs;
+      const nextSQL = conns.filter((c) => c.engine !== 'redis');
+      const initId = this.cb.getInitialTargetId();
+      if (!this.targetApplied && initId && initId !== 'default') {
         this.targetApplied = true;
-        const targetConn = nextSQL.find((c) => c.id === initialTargetId);
-        if (targetConn) {
-          await this.pickConn(targetConn.id);
-          return;
-        }
-        this.cb.onLog('db', 'warn', `Requested database connection "${initialTargetId}" was not found.`);
+        const target = nextSQL.find((c) => c.id === initId);
+        if (target) return void (await this.pickConn(target.id));
+        this.cb.onLog('db', 'warn', `Requested database connection "${initId}" was not found.`);
       }
       if (nextSQL.length === 0) {
-        this.selectedId = '';
-        this.tables = [];
-        this.activeTable = '';
-        this.tableCols = [];
+        Object.assign(this, {
+          selectedId: '',
+          activeDatabase: '',
+          tables: [],
+          objects: [],
+          activeTable: '',
+          tableCols: [],
+          selectedObjectNames: [],
+        });
         this.cb.onResetForConnSwitch('');
       } else if (!nextSQL.some((c) => c.id === this.selectedId)) {
         await this.pickConn(nextSQL[0].id);
       } else if (this.selectedId) {
-        await this.pickConn(this.selectedId);
+        await this.pickConn(this.selectedId, this.activeDatabase || undefined);
       }
     } catch (err) {
       this.loadErr = String(err);
@@ -114,63 +161,129 @@ export class DbConnStore {
     }
   };
 
-  pickConn = async (id: string) => {
-    this.selectedId = id;
+  toggleExpandConn = async (connId: string) => {
+    const nextOpen = !this.expandedConns[connId];
+    this.expandedConns = { ...this.expandedConns, [connId]: nextOpen };
+    if (nextOpen && !this.serverDatabasesByConn[connId]) await this.loadDatabasesForConn(connId, false);
+  };
+
+  loadDatabasesForConn = async (connId: string, force = false) => {
+    if (!force && this.serverDatabasesByConn[connId]) return;
+    this.loadingDbsByConn = { ...this.loadingDbsByConn, [connId]: true };
+    try {
+      const dbs = await databaseApi.listDBDatabases(connId);
+      this.serverDatabasesByConn = { ...this.serverDatabasesByConn, [connId]: dbs };
+    } catch (err) {
+      this.cb.onLog('db', 'err', `Failed to list databases: ${err}`);
+    } finally {
+      this.loadingDbsByConn = { ...this.loadingDbsByConn, [connId]: false };
+    }
+  };
+
+  togglePinDatabase = (connId: string, dbName: string) => {
+    const key = `${connId}:${dbName}`;
+    const next = { ...this.pinnedDatabases };
+    if (next[key]) delete next[key];
+    else next[key] = true;
+    this.pinnedDatabases = next;
+    savePref('dbPinnedDatabases', JSON.stringify(Object.keys(next)));
+  };
+
+  toggleShowSystemDbs = () => {
+    this.showSystemDbs = !this.showSystemDbs;
+    savePref('dbShowSystemDbs', this.showSystemDbs ? '1' : '0');
+  };
+
+  selectDatabase = async (connId: string, dbName: string) => {
+    if (connId !== this.selectedId) return void (await this.pickConn(connId, dbName));
+    Object.assign(this, {
+      activeDatabase: dbName,
+      activeTable: '',
+      tableCols: [],
+      tableFKs: [],
+      selectedObjectNames: [],
+    });
+    this.cb.onDatabaseSelected?.(connId, dbName);
+    this.refreshSchemaMetadata(connId);
+  };
+
+  pickConn = async (id: string, initialDb?: string) => {
+    const target = this.sqlConns.find((c) => c.id === id);
+    const dbName = initialDb ?? target?.databaseName ?? '';
+    Object.assign(this, {
+      selectedId: id,
+      activeDatabase: dbName,
+      pgSchemas: [],
+      selectedSchema: '',
+      tables: [],
+      objects: [],
+      selectedObjectNames: [],
+      tableFilter: '',
+      objectFilter: '',
+      activeTable: '',
+      tableCols: [],
+      sqlSchema: {},
+      tableFKs: [],
+      loadingTables: true,
+    });
     if (!this.cb.getIsPopout()) savePref('dbConnId', id);
-    this.pgSchemas = [];
-    this.selectedSchema = '';
-    this.tables = [];
-    this.tableFilter = '';
-    this.activeTable = '';
-    this.tableCols = [];
-    this.sqlSchema = {};
-    this.tableFKs = [];
     this.describeSeq++;
     this.cb.onResetForConnSwitch(id);
-    this.loadingTables = true;
+    if (initialDb !== undefined) this.cb.onDatabaseSelected?.(id, dbName);
     const seq = ++this.tablesSeq;
-    const targetConn = this.sqlConns.find((c) => c.id === id);
+    void this.refreshObjects(id, dbName, '');
     try {
       const [nextTables, nextSchemas] = await Promise.all([
         databaseApi.listDBTablesInSchema(id, ''),
-        targetConn?.engine === 'postgres' ? databaseApi.listDBSchemas(id).catch(() => []) : Promise.resolve([]),
+        target?.engine === 'postgres' ? databaseApi.listDBSchemas(id).catch(() => []) : Promise.resolve([]),
       ]);
       if (seq !== this.tablesSeq) return;
-      this.tables = nextTables;
-      this.pgSchemas = nextSchemas;
+      Object.assign(this, { tables: nextTables, pgSchemas: nextSchemas });
       void databaseApi
-        .getDBSchemaCompletion(id, '')
-        .then((schema) => {
-          if (seq === this.tablesSeq) this.sqlSchema = schema;
-        })
-        .catch((err) => {
-          if (seq === this.tablesSeq) this.cb.onLog('db', 'warn', `Schema autocomplete failed: ${String(err)}`);
-        });
+        .getDBSchemaCompletion(id, dbName)
+        .then((s) => seq === this.tablesSeq && (this.sqlSchema = s))
+        .catch((err) => seq === this.tablesSeq && this.cb.onLog('db', 'warn', `Schema autocomplete failed: ${err}`));
     } catch (err) {
       if (seq !== this.tablesSeq) return;
-      this.tables = [];
-      this.pgSchemas = [];
+      Object.assign(this, { tables: [], pgSchemas: [] });
       this.cb.onError(String(err));
     } finally {
       if (seq === this.tablesSeq) this.loadingTables = false;
     }
   };
 
+  refreshObjects = async (connId = this.selectedId, db = this.activeDatabase, sch = this.selectedSchema) => {
+    if (!connId) return void (this.objects = []);
+    const seq = ++this.objectsSeq;
+    this.loadingObjects = true;
+    try {
+      const list = await databaseApi.listDBObjects(connId, db, sch);
+      if (seq !== this.objectsSeq || this.selectedId !== connId) return;
+      this.objects = list;
+      const tbls = list.filter((o) => o.kind === 'table').map((o) => o.name);
+      if (tbls.length > 0 || db !== '') this.tables = tbls;
+    } catch (err) {
+      if (seq === this.objectsSeq && this.selectedId === connId)
+        this.cb.onLog('db', 'warn', `Failed to list objects: ${err}`);
+    } finally {
+      if (seq === this.objectsSeq) this.loadingObjects = false;
+    }
+  };
+
   refreshSchemaMetadata = (connId: string) => {
-    const schemaSeq = this.tablesSeq;
+    const seq = this.tablesSeq;
+    const db = this.activeDatabase;
+    void this.refreshObjects(connId, db, this.selectedSchema);
     void Promise.all([
       databaseApi.listDBTablesInSchema(connId, this.selectedSchema),
-      databaseApi.getDBSchemaCompletion(connId, ''),
+      databaseApi.getDBSchemaCompletion(connId, db),
     ])
-      .then(([nextTables, nextSchema]) => {
-        if (schemaSeq === this.tablesSeq && this.active?.id === connId) {
-          this.tables = nextTables;
-          this.sqlSchema = nextSchema;
-        }
+      .then(([tbls, schema]) => {
+        if (seq !== this.tablesSeq || this.active?.id !== connId) return;
+        if (this.objects.length === 0 && !db) this.tables = tbls;
+        this.sqlSchema = schema;
       })
-      .catch((err) => {
-        if (this.active?.id === connId) this.cb.onLog('db', 'warn', `Schema refresh failed: ${String(err)}`);
-      });
+      .catch((err) => this.active?.id === connId && this.cb.onLog('db', 'warn', `Schema refresh failed: ${err}`));
   };
 
   selectSchema = async (schema: string) => {
@@ -179,10 +292,10 @@ export class DbConnStore {
     this.selectedSchema = schema;
     this.loadingTables = true;
     const seq = ++this.tablesSeq;
+    void this.refreshObjects(connId, this.activeDatabase, schema);
     try {
-      const nextTables = await databaseApi.listDBTablesInSchema(connId, schema);
-      if (seq !== this.tablesSeq || this.active?.id !== connId) return;
-      this.tables = nextTables;
+      const tbls = await databaseApi.listDBTablesInSchema(connId, schema);
+      if (seq === this.tablesSeq && this.active?.id === connId) this.tables = tbls;
     } catch (err) {
       if (seq === this.tablesSeq && this.active?.id === connId) this.cb.onError(String(err));
     } finally {
@@ -193,35 +306,85 @@ export class DbConnStore {
   selectTable = async (tbl: string) => {
     if (!this.active) return;
     const connId = this.active.id;
+    const db = this.activeDatabase;
     const seq = ++this.describeSeq;
     this.activeTable = tbl;
-    const describePromise = databaseApi
-      .describeDBTable(connId, tbl)
-      .then((cols) => {
-        if (seq === this.describeSeq && this.active?.id === connId) this.tableCols = cols;
-      })
-      .catch((err) => {
-        if (seq === this.describeSeq && this.active?.id === connId) {
-          this.tableCols = [];
-          this.cb.onLog('db', 'warn', `Failed to describe ${tbl}: ${String(err)}`);
-        }
-      });
-    const fkPromise = databaseApi
-      .getDBForeignKeys(connId, '', tbl)
-      .then((fks) => {
-        if (seq === this.describeSeq && this.active?.id === connId) this.tableFKs = fks;
-      })
-      .catch((err) => {
-        if (seq === this.describeSeq && this.active?.id === connId) {
-          this.tableFKs = [];
-          this.cb.onLog('db', 'warn', `Failed to load foreign keys for ${tbl}: ${String(err)}`);
-        }
-      });
-    await Promise.all([describePromise, fkPromise, this.cb.onSelectTablePreview(connId, tbl)]);
+    const ok = () => seq === this.describeSeq && this.active?.id === connId;
+    await Promise.all([
+      databaseApi
+        .describeDBTableInDatabase(connId, db, tbl)
+        .then((cols) => ok() && (this.tableCols = cols))
+        .catch(
+          (err) => ok() && ((this.tableCols = []), this.cb.onLog('db', 'warn', `Failed to describe ${tbl}: ${err}`)),
+        ),
+      databaseApi
+        .getDBForeignKeys(connId, db, tbl)
+        .then((fks) => ok() && (this.tableFKs = fks))
+        .catch(
+          (err) =>
+            ok() &&
+            ((this.tableFKs = []), this.cb.onLog('db', 'warn', `Failed to load foreign keys for ${tbl}: ${err}`)),
+        ),
+      this.cb.onSelectTablePreview(connId, tbl),
+    ]);
+  };
+
+  createDatabase = (connId: string, name: string, charset = '', collation = '', confirmProd = false) =>
+    this.runDbOp(
+      connId,
+      name,
+      `CREATE DATABASE ${name}${charset ? ` CHARACTER SET ${charset}` : ''}${collation ? ` COLLATE ${collation}` : ''};`,
+      async () => {
+        await databaseApi.createDBDatabaseConfirmed(connId, name, charset, collation, confirmProd);
+        await this.loadDatabasesForConn(connId, true);
+        return true;
+      },
+      false,
+      `Created database "${name}"`,
+    );
+
+  dropDatabase = (connId: string, name: string, confirmProd = false) =>
+    this.runDbOp(
+      connId,
+      name,
+      `DROP DATABASE ${name};`,
+      async () => {
+        await databaseApi.dropDBDatabase(connId, name, confirmProd);
+        if (this.selectedId === connId && this.activeDatabase === name)
+          Object.assign(this, {
+            activeDatabase: '',
+            activeTable: '',
+            tables: [],
+            objects: [],
+            selectedObjectNames: [],
+          });
+        await this.loadDatabasesForConn(connId, true);
+        return true;
+      },
+      false,
+      `Dropped database "${name}"`,
+    );
+
+  maintainTables = async (tables: string[], op: string, confirmProd = false): Promise<string[]> => {
+    if (!this.active || tables.length === 0) return [];
+    const { id: connId } = this.active;
+    const db = this.activeDatabase;
+    return this.runDbOp(
+      connId,
+      db,
+      `${op.toUpperCase()} TABLE ${tables.join(', ')};`,
+      async () => {
+        const res = await databaseApi.maintainDBTables(connId, db, tables, op, confirmProd);
+        if (op === 'drop' || op === 'truncate') this.selectedObjectNames = [];
+        await this.refreshObjects(connId, db, this.selectedSchema);
+        return res;
+      },
+      [],
+      `${op} completed on ${tables.length} table(s)`,
+    );
   };
 
   adoptUnifiedSource = (src: DiscoveredDBSource) => {
-    this.editingId = '';
     this.form = {
       ...emptyConnForm(),
       label: src.label,
@@ -232,25 +395,13 @@ export class DbConnStore {
       env: src.env === 'production' || src.env === 'staging' ? src.env : 'local',
       readOnly: src.readOnly,
     };
-    this.password = '';
-    this.formErr = '';
-    this.formOpen = true;
+    Object.assign(this, { editingId: '', password: '', formErr: '', formOpen: true });
   };
 
-  startEditConn = (c: DBConnection) => {
-    this.editingId = c.id;
-    this.form = { ...c };
-    this.password = '';
-    this.formErr = '';
-    this.formOpen = true;
-  };
+  startEditConn = (c: DBConnection) =>
+    void Object.assign(this, { editingId: c.id, form: { ...c }, password: '', formErr: '', formOpen: true });
 
-  cancelEditConn = () => {
-    this.editingId = '';
-    this.form = emptyConnForm();
-    this.password = '';
-    this.formErr = '';
-  };
+  cancelEditConn = () => void Object.assign(this, { editingId: '', form: emptyConnForm(), password: '', formErr: '' });
 
   testConn = async (c: DBConnection) => {
     this.testingId = c.id;
@@ -259,9 +410,7 @@ export class DbConnStore {
       await databaseApi.testDBConnection(c.id);
       this.cb.onLog('db', 'ok', `Connection "${c.label}" succeeded`);
     } catch (err) {
-      const msg = `Test failed for "${c.label}": ${String(err)}`;
-      this.cb.onError(msg);
-      this.cb.onLog('db', 'err', msg);
+      this.fail(`Test failed for "${c.label}": ${err}`);
     } finally {
       this.testingId = '';
     }
@@ -279,8 +428,7 @@ export class DbConnStore {
       this.cb.onLog('db', 'ok', `Deleted connection "${tgt.label}"`);
       await this.refresh(false);
     } catch (err) {
-      this.cb.onError(String(err));
-      this.cb.onLog('db', 'err', String(err));
+      this.fail(err);
     }
   };
 
@@ -294,36 +442,14 @@ export class DbConnStore {
   };
 
   saveConn = async () => {
-    this.formErr = '';
-    if (!this.form.label.trim()) return void (this.formErr = 'Enter a connection label.');
-    if (this.form.engine === 'sqlite') {
-      if (!this.form.filePath.trim()) return void (this.formErr = 'Select or enter a SQLite file path.');
-    } else {
-      if (!this.form.host.trim()) return void (this.formErr = 'Enter a database host.');
-      const p = Number(this.form.port);
-      if (!Number.isInteger(p) || p < 1 || p > 65535) return void (this.formErr = 'Enter a valid port (1–65535).');
-      if (!this.form.username.trim()) return void (this.formErr = 'Enter a username.');
-      if (!this.form.databaseName.trim()) return void (this.formErr = 'Enter a database name.');
-    }
-    const payload: DBConnection = {
-      ...this.form,
-      id: this.editingId || '',
-      label: this.form.label.trim(),
-      host: this.form.host.trim(),
-      port: Number(this.form.port) || 0,
-      username: this.form.username.trim(),
-      databaseName: this.form.databaseName.trim(),
-      filePath: this.form.filePath.trim(),
-      readOnly: this.form.env === 'production' ? true : this.form.readOnly,
-      tlsMode: this.form.engine === 'sqlite' ? '' : this.form.tlsMode || '',
-    };
+    this.formErr = validateConnForm(this.form);
+    if (this.formErr) return;
+    const payload = buildConnPayload(this.form, this.editingId);
     const pw = this.password;
     try {
       const saved = await databaseApi.saveDBConnection(payload, pw);
       invalidateCache('db:connections');
-      this.editingId = '';
-      this.form = emptyConnForm();
-      this.formOpen = false;
+      Object.assign(this, { editingId: '', form: emptyConnForm(), formOpen: false });
       this.cb.onLog('db', 'ok', `Saved connection "${saved.label}"`);
       await this.refresh(false);
       await this.pickConn(saved.id);
