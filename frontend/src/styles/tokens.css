@@ -634,6 +634,14 @@ a:hover {
   pointer-events: none;
 }
 
+tr.sel-row::before {
+  content: none;
+}
+
+tr.sel-row > td:first-child {
+  box-shadow: inset var(--indicator-w) 0 0 var(--accent);
+}
+
 .list-row-main {
   flex: 1;
   min-width: 0;

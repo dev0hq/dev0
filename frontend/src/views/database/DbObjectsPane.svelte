@@ -265,8 +265,10 @@
                 />
               </td>
               <td class="mono obj-name" title={obj.name}>
-                <Icon name={KIND_ICONS[obj.kind] ?? 'layers'} size={13} />
-                <span>{obj.name}</span>
+                <div class="obj-name-inner">
+                  <Icon name={KIND_ICONS[obj.kind] ?? 'layers'} size={13} />
+                  <span>{obj.name}</span>
+                </div>
               </td>
               <td><span class="badge off">{obj.kind}</span></td>
               <td class="mono col-num">{obj.kind === 'table' ? obj.rowCountEst.toLocaleString() : '—'}</td>
@@ -362,6 +364,10 @@
     width: 32px;
     text-align: center;
   }
+  .col-chk input[type='checkbox'] {
+    vertical-align: middle;
+    margin: 0;
+  }
   .col-num {
     text-align: right;
   }
@@ -370,11 +376,13 @@
     width: 1%;
   }
   .obj-name {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .obj-name-inner {
     display: flex;
     align-items: center;
     gap: 6px;
-    color: var(--text);
-    font-weight: 500;
   }
   .obj-cmt {
     max-width: 220px;
