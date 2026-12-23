@@ -69,7 +69,7 @@ func (m *DBModule) CLICommands() []CLICommand {
 	return []CLICommand{
 		{
 			Name:    "db",
-			Summary: "Database commands: db [list|databases <connId>|objects <connId> [db]|schema <connId> <table> [db]|processes <connId>]",
+			Summary: "Database commands: db [list|databases <connId>|objects <connId> [db]|schema <connId> <table> [db]|processes <connId>|query <connId> <sql> [--format json|csv|table]|diff <srcId> <tgtId> <table>]",
 			Run: func(args []string) (any, error) {
 				action := "list"
 				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
@@ -110,8 +110,15 @@ func (m *DBModule) CLICommands() []CLICommand {
 						return nil, fmt.Errorf("usage: db processes <connId>")
 					}
 					return m.api.ListDBServerProcesses(strings.TrimSpace(args[1]))
+				case "query":
+					return runDBQueryCLI(m.api, args[1:])
+				case "diff":
+					if len(args) < 4 || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[2]) == "" || strings.TrimSpace(args[3]) == "" {
+						return nil, fmt.Errorf("usage: db diff <srcId> <tgtId> <table>")
+					}
+					return m.api.DiffDBTableData(strings.TrimSpace(args[1]), strings.TrimSpace(args[2]), db.DataDiffOptions{Table: strings.TrimSpace(args[3])})
 				default:
-					return nil, fmt.Errorf("unknown db subcommand %q (expected list, databases, objects, schema, or processes)", action)
+					return nil, fmt.Errorf("unknown db subcommand %q (expected list, databases, objects, schema, processes, query, or diff)", action)
 				}
 			},
 		},

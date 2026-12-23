@@ -91,7 +91,7 @@ func (m *Manager) ListObjects(ctx context.Context, conn store.DBConnection, pass
 
 func listObjectsWithHandle(ctx context.Context, handle *sql.DB, engine, schema string) ([]DBObjectInfo, error) {
 	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case "mysql":
+	case "mysql", "mariadb":
 		return listMySQLObjects(ctx, handle)
 	case "postgres":
 		return listPostgresObjects(ctx, handle, schema)
@@ -356,7 +356,7 @@ func getObjectDDLWithHandle(ctx context.Context, handle *sql.DB, eng, schema, ki
 		}
 		return ddl, err
 
-	case "mysql":
+	case "mysql", "mariadb":
 		qName, err := quoteIdent(eng, name)
 		if err != nil {
 			return "", err

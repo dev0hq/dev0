@@ -89,7 +89,7 @@ func listTablesWithHandle(ctx context.Context, handle *sql.DB, engine string, pg
 			out = append(out, name)
 		}
 		return out, rows.Err()
-	case "mysql":
+	case "mysql", "mariadb":
 		rows, err := handle.QueryContext(ctx, `SHOW TABLES`)
 		if err != nil {
 			return nil, err
@@ -136,6 +136,8 @@ func listTablesWithHandle(ctx context.Context, handle *sql.DB, engine string, pg
 			out = append(out, formatPGQualifiedTable(schemaName, tableName))
 		}
 		return out, rows.Err()
+	case "mssql":
+		return listMSSQLTables(ctx, handle, selectedSchema)
 	default:
 		return nil, fmt.Errorf("unsupported engine %q", engine)
 	}
@@ -209,7 +211,7 @@ func describeTableWithHandle(ctx context.Context, handle *sql.DB, engine, table 
 			cols = append(cols, ColumnInfo{Name: name, Type: typ, Nullable: nullable == "YES", PrimaryKey: isPK, Default: dflt})
 		}
 		return cols, rows.Err()
-	case "mysql":
+	case "mysql", "mariadb":
 		rows, err := handle.QueryContext(ctx,
 			`SELECT column_name, column_type, is_nullable, column_key, COALESCE(column_default, '')
 			 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? ORDER BY ordinal_position`, table)
@@ -226,6 +228,8 @@ func describeTableWithHandle(ctx context.Context, handle *sql.DB, engine, table 
 			cols = append(cols, ColumnInfo{Name: name, Type: typ, Nullable: nullable == "YES", PrimaryKey: key == "PRI", Default: dflt})
 		}
 		return cols, rows.Err()
+	case "mssql":
+		return describeMSSQLTable(ctx, handle, table)
 	default:
 		return nil, fmt.Errorf("unsupported engine %q", engine)
 	}
@@ -245,7 +249,7 @@ func (m *Manager) DescribeTable(conn store.DBConnection, password, table string)
 
 func loadSchemaMapWithHandle(ctx context.Context, handle *sql.DB, engine string) (map[string][]ColumnInfo, error) {
 	switch strings.ToLower(engine) {
-	case "mysql":
+	case "mysql", "mariadb":
 		rows, err := handle.QueryContext(ctx,
 			`SELECT table_name, column_name, column_type, is_nullable, column_key, COALESCE(column_default, '')
 			 FROM information_schema.columns

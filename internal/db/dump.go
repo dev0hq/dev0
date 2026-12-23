@@ -28,8 +28,8 @@ type DumpOptions struct {
 func FindDumpTool(engine string, extraBinDirs []string) (string, error) {
 	var names []string
 	switch strings.ToLower(engine) {
-	case "mysql":
-		names = []string{"mysqldump.exe", "mysqldump", "mariadb-dump.exe"}
+	case "mysql", "mariadb":
+		names = []string{"mysqldump.exe", "mysqldump", "mariadb-dump.exe", "mariadb-dump"}
 	case "postgres":
 		names = []string{"pg_dump.exe", "pg_dump"}
 	default:
@@ -53,7 +53,7 @@ func FindDumpTool(engine string, extraBinDirs []string) (string, error) {
 		`C:\xampp\mysql\bin\mysqldump.exe`,
 		`C:\Program Files\PostgreSQL\*\bin\pg_dump.exe`,
 	} {
-		if (strings.EqualFold(engine, "mysql") && strings.Contains(pat, "mysql")) ||
+		if (isMySQLFamily(engine) && strings.Contains(pat, "mysql")) ||
 			(strings.EqualFold(engine, "postgres") && strings.Contains(pat, "pg_dump")) {
 			if matches, err := filepath.Glob(pat); err == nil && len(matches) > 0 {
 				return matches[len(matches)-1], nil
@@ -262,7 +262,7 @@ func DumpDatabaseWithOptions(conn store.DBConnection, password, backupDir string
 	}()
 
 	switch strings.ToLower(conn.Engine) {
-	case "mysql":
+	case "mysql", "mariadb":
 		if conn.DatabaseName == "" {
 			return BackupInfo{}, fmt.Errorf("MySQL dump requires an explicit databaseName (refusing implicit --all-databases)")
 		}

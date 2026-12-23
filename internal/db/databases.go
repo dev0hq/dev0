@@ -77,12 +77,14 @@ func (m *Manager) ListDatabases(ctx context.Context, conn store.DBConnection, pa
 
 func listDatabasesWithHandle(ctx context.Context, handle *sql.DB, engine string) ([]DatabaseInfo, error) {
 	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case "mysql":
+	case "mysql", "mariadb":
 		return listMySQLDatabases(ctx, handle)
 	case "postgres":
 		return listPostgresDatabases(ctx, handle)
 	case "sqlite":
 		return listSQLiteDatabases(ctx, handle)
+	case "mssql":
+		return listMSSQLDatabases(ctx, handle)
 	default:
 		return nil, fmt.Errorf("unsupported database engine %q", engine)
 	}
@@ -248,7 +250,7 @@ func buildCreateDatabaseSQL(eng, name, charset, collation string) (string, error
 	var b strings.Builder
 	fmt.Fprintf(&b, "CREATE DATABASE %s", qName)
 	switch eng {
-	case "mysql":
+	case "mysql", "mariadb":
 		if cs != "" {
 			fmt.Fprintf(&b, " CHARACTER SET %s", cs)
 		}

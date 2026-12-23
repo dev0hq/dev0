@@ -125,3 +125,43 @@ func FuzzBuildTableAlterBatchSQL(f *testing.F) {
 		}
 	})
 }
+
+func FuzzBuildDataSyncSQL(f *testing.F) {
+	f.Add("sqlite", "users", "id", "name", "alice", "bob")
+	f.Add("mysql", "users", "id", "email", "a@b.c", "x@y.z")
+	f.Add("mariadb", "orders", "id", "status", "open", "paid")
+	f.Add("postgres", "public.users", "id", "bio", "O'Brien", "it's")
+	f.Add("mssql", "dbo.users", "id", "name", "a]b", "c; DROP TABLE users;--")
+	f.Add("sqlite", "users; DROP TABLE x", "id", "name", "a", "b")
+
+	f.Fuzz(func(t *testing.T, engine, table, keyCol, col, addedVal, changedVal string) {
+		added := []map[string]any{{keyCol: 1, col: addedVal}}
+		removed := []map[string]any{{keyCol: 2, col: "old"}}
+		changed := []DataDiffRowChange{{
+			Key:         map[string]any{keyCol: 3},
+			Before:      map[string]any{keyCol: 3, col: addedVal},
+			After:       map[string]any{keyCol: 3, col: changedVal},
+			ChangedCols: []string{col},
+		}}
+		stmts := BuildDataSyncSQL(engine, table, []string{keyCol}, []string{keyCol, col}, added, removed, changed)
+		for _, s := range stmts {
+			if strings.IndexByte(s, 0) >= 0 {
+				t.Fatalf("generated sync SQL contains NUL byte: %q", s)
+			}
+		}
+	})
+}
+
+func FuzzDecryptBackupBytes(f *testing.F) {
+	f.Add([]byte(""), "secret")
+	f.Add([]byte("DEV0ENC1short"), "secret")
+	f.Add([]byte("BADMAGIC01234567890123456789012345678901234567890123456789"), "secret")
+	f.Add([]byte("DEV0ENC1"), "")
+
+	f.Fuzz(func(t *testing.T, blob []byte, passphrase string) {
+		if len(blob) > 4096 || len(passphrase) > 128 {
+			return
+		}
+		_, _ = DecryptBackupBytes(blob, passphrase)
+	})
+}

@@ -39,15 +39,18 @@ func quoteIdent(engine, ident string) (string, error) {
 	if !identRe.MatchString(ident) {
 		return "", fmt.Errorf("unsafe identifier %q", ident)
 	}
-	if strings.EqualFold(engine, "mysql") {
+	if isMySQLFamily(engine) {
 		return "`" + ident + "`", nil
+	}
+	if isMSSQL(engine) {
+		return "[" + ident + "]", nil
 	}
 	return `"` + ident + `"`, nil
 }
 
 func quoteTableIdent(engine, table string) (string, error) {
 	trimmed := strings.TrimSpace(table)
-	if strings.EqualFold(engine, "postgres") {
+	if strings.EqualFold(engine, "postgres") || isMSSQL(engine) {
 		if schema, name, ok := strings.Cut(trimmed, "."); ok {
 			qs, err := quoteIdent(engine, schema)
 			if err != nil {
@@ -66,6 +69,9 @@ func quoteTableIdent(engine, table string) (string, error) {
 func placeholder(engine string, idx int) string {
 	if strings.EqualFold(engine, "postgres") {
 		return fmt.Sprintf("$%d", idx)
+	}
+	if isMSSQL(engine) {
+		return fmt.Sprintf("@p%d", idx)
 	}
 	return "?"
 }
@@ -163,7 +169,7 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 				edges = nil
 			}
 		}
-	case "mysql":
+	case "mysql", "mariadb":
 		rows, err := handle.QueryContext(ctx, `
 			SELECT table_name, column_name, referenced_table_name, referenced_column_name
 			FROM information_schema.KEY_COLUMN_USAGE
@@ -585,7 +591,7 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 			}
 			_ = rows.Err()
 		}
-	case "mysql":
+	case "mysql", "mariadb":
 		var tblName, createDDL string
 		if handle.QueryRowContext(ctx, "SHOW CREATE TABLE "+qTbl).Scan(&tblName, &createDDL) == nil {
 			out.DDL = createDDL

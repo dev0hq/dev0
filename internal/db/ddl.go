@@ -74,7 +74,7 @@ func getTableDDLWithHandle(ctx context.Context, handle *sql.DB, engine, table st
 	}
 
 	switch eng {
-	case "mysql":
+	case "mysql", "mariadb":
 		createSQL, idxs, err := getMySQLTableDDL(ctx, handle, qTbl)
 		if err != nil {
 			return TableDDL{}, err
@@ -494,8 +494,11 @@ func loadSQLiteIndexColumns(ctx context.Context, handle *sql.DB, indexName strin
 }
 
 func quoteAnyIdent(engine, ident string) string {
-	if strings.EqualFold(engine, "mysql") {
+	if isMySQLFamily(engine) {
 		return "`" + strings.ReplaceAll(ident, "`", "``") + "`"
+	}
+	if isMSSQL(engine) {
+		return quoteMSSQLIdent(ident)
 	}
 	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
 }

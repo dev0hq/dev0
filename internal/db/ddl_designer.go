@@ -84,7 +84,7 @@ func getTableFullSchemaWithHandle(ctx context.Context, handle *sql.DB, eng, data
 	switch eng {
 	case "sqlite":
 		err = populateSQLiteFullSchema(ctx, handle, table, &out)
-	case "mysql":
+	case "mysql", "mariadb":
 		err = populateMySQLFullSchema(ctx, handle, table, &out)
 	case "postgres":
 		err = populatePostgresFullSchema(ctx, handle, table, &out)
@@ -337,7 +337,7 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 				return nil, fmt.Errorf("table comment contains NUL byte")
 			}
 			switch eng {
-			case "mysql":
+			case "mysql", "mariadb":
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s COMMENT = %s;", qTbl, quoteSQLString("mysql", op.TableComment)))
 			case "postgres":
 				stmts = append(stmts, fmt.Sprintf("COMMENT ON TABLE %s IS %s;", qTbl, quoteSQLString("postgres", op.TableComment)))
@@ -373,7 +373,7 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 				return nil, cerr
 			}
 			switch eng {
-			case "mysql":
+			case "mysql", "mariadb":
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s DROP FOREIGN KEY %s;", qTbl, qCon))
 			case "postgres":
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", qTbl, qCon))
@@ -418,7 +418,7 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 					act = "DROP NOT NULL"
 				}
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s;", qTbl, qCol, act))
-			case "mysql":
+			case "mysql", "mariadb":
 				rawType := strings.TrimSpace(op.NewType)
 				if rawType == "" {
 					rawType = strings.TrimSpace(op.Column.Type)
@@ -529,13 +529,13 @@ func (m *Manager) MaintainTables(ctx context.Context, conn store.DBConnection, p
 		}
 		switch normOp {
 		case "analyze":
-			if eng == "mysql" {
+			if isMySQLFamily(eng) {
 				stmts = append(stmts, "ANALYZE TABLE "+qTbl+";")
 			} else {
 				stmts = append(stmts, "ANALYZE "+qTbl+";")
 			}
 		case "optimize":
-			if eng == "mysql" {
+			if isMySQLFamily(eng) {
 				stmts = append(stmts, "OPTIMIZE TABLE "+qTbl+";")
 			} else if eng == "postgres" {
 				stmts = append(stmts, "VACUUM ANALYZE "+qTbl+";")
@@ -543,7 +543,7 @@ func (m *Manager) MaintainTables(ctx context.Context, conn store.DBConnection, p
 				return nil, fmt.Errorf("SQLite does not support per-table optimize; use VACUUM on the database")
 			}
 		case "check":
-			if eng == "mysql" {
+			if isMySQLFamily(eng) {
 				stmts = append(stmts, "CHECK TABLE "+qTbl+";")
 			} else if eng == "sqlite" {
 				stmts = append(stmts, "PRAGMA integrity_check;")

@@ -320,7 +320,7 @@ func ExplainQuery(ctx context.Context, handle *sql.DB, engine, sqlStr string) (Q
 		case "postgres":
 			stmt = "EXPLAIN (FORMAT JSON) " + stmt
 			format = "json"
-		case "mysql":
+		case "mysql", "mariadb":
 			stmt = "EXPLAIN FORMAT=JSON " + stmt
 			format = "json"
 		default:
@@ -330,7 +330,7 @@ func ExplainQuery(ctx context.Context, handle *sql.DB, engine, sqlStr string) (Q
 		switch eng {
 		case "sqlite":
 			format = "sqlite"
-		case "postgres", "mysql":
+		case "postgres", "mysql", "mariadb":
 			if strings.Contains(strings.ToUpper(stmt), "JSON") {
 				format = "json"
 			}
@@ -364,7 +364,7 @@ func ExplainQuery(ctx context.Context, handle *sql.DB, engine, sqlStr string) (Q
 				plan.Nodes = nodes
 			}
 		}
-	case eng == "mysql" && len(qr.Rows) > 0 && len(qr.Rows[0]) > 0:
+	case isMySQLFamily(eng) && len(qr.Rows) > 0 && len(qr.Rows[0]) > 0:
 		if raw, ok := extractJSONText(qr.Rows); ok {
 			if nodes, err := parseMySQLPlanJSON(raw); err == nil {
 				plan.Format = "json"
@@ -456,7 +456,7 @@ func ExplainQueryAnalyze(ctx context.Context, handle *sql.DB, engine, sqlStr str
 		}
 		return plan, nil
 
-	case "mysql":
+	case "mysql", "mariadb":
 		execStmt := "EXPLAIN ANALYZE " + stmt
 		qr, qerr := queryAllResultSetsWithArgs(ctx, tx, execStmt)
 		if qerr != nil {

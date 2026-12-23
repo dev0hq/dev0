@@ -29,8 +29,11 @@ func sanitizeSQLComment(s string) string {
 
 func quotePreviewIdentFor(engine, s string) string {
 	clean := sanitizeSQLComment(s)
-	if strings.EqualFold(engine, "mysql") {
+	if isMySQLFamily(engine) {
 		return "`" + strings.ReplaceAll(clean, "`", "``") + "`"
+	}
+	if isMSSQL(engine) {
+		return quoteMSSQLIdent(clean)
 	}
 	return `"` + strings.ReplaceAll(clean, `"`, `""`) + `"`
 }

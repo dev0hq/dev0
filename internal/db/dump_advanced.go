@@ -76,7 +76,7 @@ func listBaseTablesForDump(ctx context.Context, handle *sql.DB, engine string) (
 			out = append(out, name)
 		}
 		return out, rows.Err()
-	case "mysql":
+	case "mysql", "mariadb":
 		rows, err := handle.QueryContext(
 			ctx,
 			`SELECT table_name FROM information_schema.tables
@@ -137,7 +137,7 @@ func (m *Manager) ExportSQLAdvanced(
 	}
 	eng := strings.ToLower(strings.TrimSpace(conn.Engine))
 	switch eng {
-	case "sqlite", "mysql", "postgres":
+	case "sqlite", "mysql", "mariadb", "postgres":
 	default:
 		return ExportResult{}, fmt.Errorf("unsupported database engine %q", conn.Engine)
 	}
@@ -266,7 +266,7 @@ func (m *Manager) ExportSQLAdvanced(
 			return abort(qerr)
 		}
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			if _, err := fmt.Fprintf(cw, "CREATE DATABASE IF NOT EXISTS %s;\nUSE %s;\n\n", qDB, qDB); err != nil {
 				return abort(err)
 			}

@@ -431,7 +431,7 @@ func (api *DBAPI) TestDBConnectionDraft(c store.DBConnection, password string) (
 		if c.FilePath == "" {
 			return db.ConnectionTestResult{}, fmt.Errorf("SQLite connection requires a file path")
 		}
-	case "mysql", "postgres":
+	case "mysql", "mariadb", "postgres", "mssql":
 		if c.Host == "" {
 			c.Host = "127.0.0.1"
 		}

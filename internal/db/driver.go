@@ -458,6 +458,10 @@ func trimServerVersion(engine, raw string) string {
 		if idx := strings.Index(v, ","); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}
+	} else if engine == "mssql" {
+		if idx := strings.IndexAny(v, "\r\n"); idx > 0 {
+			v = strings.TrimSpace(v[:idx])
+		}
 	}
 	if len(v) > 80 {
 		v = strings.TrimSpace(v[:80])
@@ -468,12 +472,14 @@ func trimServerVersion(engine, raw string) string {
 func queryServerVersion(ctx context.Context, handle *sql.DB, engine string) string {
 	var q string
 	switch engine {
-	case "mysql":
+	case "mysql", "mariadb":
 		q = "SELECT VERSION()"
 	case "postgres":
 		q = "SELECT version()"
 	case "sqlite":
 		q = "SELECT sqlite_version()"
+	case "mssql":
+		q = "SELECT @@VERSION"
 	default:
 		return ""
 	}

@@ -140,7 +140,7 @@ func (m *Manager) GetServerSummary(ctx context.Context, conn store.DBConnection,
 	summary := ServerSummary{Engine: strings.ToLower(strings.TrimSpace(conn.Engine)), ReadOnly: conn.ReadOnly}
 	err := m.withAdminHandle(ctx, conn, password, func(ctx context.Context, h *sql.DB, eng string) error {
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			return getMySQLServerSummary(ctx, h, &summary)
 		case "postgres":
 			return getPostgresServerSummary(ctx, h, &summary)
@@ -222,7 +222,7 @@ func (m *Manager) ListServerProcesses(ctx context.Context, conn store.DBConnecti
 	err := m.withAdminHandle(ctx, conn, password, func(ctx context.Context, h *sql.DB, eng string) error {
 		var qerr error
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			procs, qerr = listMySQLProcesses(ctx, h)
 		case "postgres":
 			procs, qerr = listPostgresProcesses(ctx, h)
@@ -303,7 +303,7 @@ func (m *Manager) KillServerProcess(ctx context.Context, conn store.DBConnection
 	}
 	return m.withAdminHandle(ctx, conn, password, func(ctx context.Context, h *sql.DB, eng string) error {
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			_, qerr := h.ExecContext(ctx, fmt.Sprintf("KILL QUERY %d", pid))
 			return qerr
 		case "postgres":
@@ -338,7 +338,7 @@ func (m *Manager) ListServerVariables(ctx context.Context, conn store.DBConnecti
 	err := m.withAdminHandle(ctx, conn, password, func(ctx context.Context, h *sql.DB, eng string) error {
 		var qerr error
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			items, qerr = queryMySQLKV(ctx, h, `SHOW VARIABLES`, "variable", lf)
 		case "postgres":
 			items, qerr = listPostgresVariables(ctx, h, lf)
@@ -409,7 +409,7 @@ func (m *Manager) ListServerStatus(ctx context.Context, conn store.DBConnection,
 	err := m.withAdminHandle(ctx, conn, password, func(ctx context.Context, h *sql.DB, eng string) error {
 		var qerr error
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			items, qerr = queryMySQLKV(ctx, h, `SHOW GLOBAL STATUS`, "status", lf)
 		case "postgres":
 			items, qerr = listPostgresStatus(ctx, h, lf)
@@ -476,7 +476,7 @@ func (m *Manager) ListServerUsers(ctx context.Context, conn store.DBConnection, 
 	err := m.withAdminHandle(ctx, conn, password, func(ctx context.Context, h *sql.DB, eng string) error {
 		var qerr error
 		switch eng {
-		case "mysql":
+		case "mysql", "mariadb":
 			users, qerr = listMySQLUsers(ctx, h)
 		case "postgres":
 			users, qerr = listPostgresUsers(ctx, h)

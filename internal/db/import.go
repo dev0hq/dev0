@@ -309,7 +309,7 @@ func (m *Manager) importSQLReader(conn store.DBConnection, password, sourceLabel
 	start := time.Now()
 	engine := strings.ToLower(conn.Engine)
 	useTx := engine == "sqlite" || engine == "postgres"
-	useMySQLBatch := engine == "mysql"
+	useMySQLBatch := isMySQLFamily(engine)
 	var (
 		dbHandle     *sql.DB
 		tx           *sql.Tx
@@ -456,7 +456,7 @@ func (m *Manager) CreateDatabase(conn store.DBConnection, password, dbName strin
 		return fmt.Errorf("invalid database name %q", dbName)
 	}
 	switch strings.ToLower(conn.Engine) {
-	case "mysql":
+	case "mysql", "mariadb":
 		rootConn := conn
 		rootConn.DatabaseName = ""
 		handle, err := m.open(rootConn, password)

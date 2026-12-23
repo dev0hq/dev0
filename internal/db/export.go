@@ -418,8 +418,11 @@ func quoteExportIdent(engine, ident string) string {
 	if cleaned == "" {
 		cleaned = "col"
 	}
-	if strings.EqualFold(engine, "mysql") {
+	if isMySQLFamily(engine) {
 		return "`" + strings.ReplaceAll(cleaned, "`", "``") + "`"
+	}
+	if isMSSQL(engine) {
+		return quoteMSSQLIdent(cleaned)
 	}
 	return `"` + strings.ReplaceAll(cleaned, `"`, `""`) + `"`
 }
@@ -487,7 +490,7 @@ func formatSQLLiteral(engine string, v any) string {
 func quoteSQLString(engine, s string) string {
 	s = strings.ReplaceAll(s, "\x00", "")
 	switch engine {
-	case "mysql":
+	case "mysql", "mariadb":
 		r := strings.NewReplacer(
 			`\`, `\\`,
 			`'`, `''`,
