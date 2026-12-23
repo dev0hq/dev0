@@ -64,6 +64,7 @@ type QueryResult struct {
 	Columns      []string         `json:"columns"`
 	Rows         [][]any          `json:"rows"`
 	RowCount     int              `json:"rowCount"`
+	TotalCount   *int64           `json:"totalCount,omitempty"`
 	AffectedRows int64            `json:"affectedRows"`
 	DurationMs   int64            `json:"durationMs"`
 	ExecutedSQL  string           `json:"executedSql"`
@@ -215,9 +216,22 @@ func NewManager(dial DialFunc) *Manager {
 	}
 }
 
+// WithDatabase returns a copy of conn with DatabaseName overridden when
+// database is non-empty (after trimming) and the engine is not sqlite.
+func WithDatabase(conn store.DBConnection, database string) store.DBConnection {
+	dbName := strings.TrimSpace(database)
+	if dbName == "" || strings.EqualFold(conn.Engine, "sqlite") {
+		return conn
+	}
+	out := conn
+	out.DatabaseName = dbName
+	return out
+}
+
 type dbPoolKey struct {
-	mgr    *Manager
-	connID string
+	mgr      *Manager
+	connID   string
+	database string
 }
 
 type dbPoolEntry struct {
@@ -335,7 +349,7 @@ func (m *Manager) acquire(conn store.DBConnection, password string) (*sql.DB, fu
 		return h, func() { _ = h.Close() }, nil
 	}
 
-	key := dbPoolKey{mgr: m, connID: conn.ID}
+	key := dbPoolKey{mgr: m, connID: conn.ID, database: conn.DatabaseName}
 	cfgHash := hashDBConfig(conn, password)
 	now := time.Now()
 

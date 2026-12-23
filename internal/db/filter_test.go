@@ -119,6 +119,74 @@ func TestPreviewTableWithOptionsSQLite(t *testing.T) {
 	if injRes.RowCount != 0 {
 		t.Fatalf("expected 0 rows for injection string value, got %d", injRes.RowCount)
 	}
+
+	// Multi-column sort + validated RawWhere + IncludeTotalCount.
+	advRes, err := mgr.PreviewTableWithOptions(conn, "", "products", TablePreviewOptions{
+		Sorts: []TableSortSpec{
+			{Column: "price", Dir: "DESC"},
+			{Column: "id", Dir: "ASC"},
+		},
+		RawWhere:          "price >= 15 AND name != 'nonexistent'",
+		IncludeTotalCount: true,
+		Limit:             1,
+		Offset:            0,
+	})
+	if err != nil {
+		t.Fatalf("advanced PreviewTableWithOptions: %v", err)
+	}
+	if advRes.RowCount != 1 || advRes.Rows[0][1] != "Beta" {
+		t.Fatalf("unexpected paged row: %+v", advRes.Rows)
+	}
+	if advRes.TotalCount == nil || *advRes.TotalCount != 2 {
+		t.Fatalf("expected TotalCount=2, got %v", advRes.TotalCount)
+	}
+}
+
+func TestValidateWhereClause(t *testing.T) {
+	valid := []string{
+		"",
+		"   ",
+		"status = 'active'",
+		"(price >= 10 AND price <= 50) OR note IS NULL",
+		"name = 'DELETE; -- not SQL'",
+		`email = 'o''brien@example.com'`,
+		`"update" = 'ok'`,
+	}
+	for _, expr := range valid {
+		if err := ValidateWhereClause(expr); err != nil {
+			t.Fatalf("expected valid WHERE %q, got error: %v", expr, err)
+		}
+	}
+
+	invalid := []string{
+		"1=1; DROP TABLE users",
+		"1=1 -- comment",
+		"1=1 /* block */",
+		"1=1 # hash comment",
+		"id = 1 AND INSERT INTO x VALUES (1)",
+		"UPDATE users SET a = 1",
+		"DELETE FROM users",
+		"DROP TABLE users",
+		"ALTER TABLE users ADD x INT",
+		"CREATE TABLE evil (id INT)",
+		"TRUNCATE TABLE users",
+		"GRANT ALL ON x TO y",
+		"REVOKE ALL ON x FROM y",
+		"EXEC sp_who",
+		"1=1 INTO OUTFILE '/tmp/pwn'",
+		"LOAD_FILE('/etc/passwd')",
+		"name = 'unclosed",
+		`col = "unclosed`,
+		"col = `unclosed",
+		"(a = 1",
+		"a = 1)",
+		"a = 'bad\x00val'",
+	}
+	for _, expr := range invalid {
+		if err := ValidateWhereClause(expr); err == nil {
+			t.Fatalf("expected error for unsafe WHERE %q", expr)
+		}
+	}
 }
 
 func TestExplainQueryAnalyzeSafetyAndExecution(t *testing.T) {

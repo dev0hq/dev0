@@ -59,3 +59,68 @@ func FuzzPreviewFilterSQL(f *testing.F) {
 		}
 	})
 }
+
+func FuzzValidateWhereClause(f *testing.F) {
+	seeds := []string{
+		"",
+		"id = 1",
+		"(a = 1 AND b = 'two') OR c IS NULL",
+		"name = 'O''Brien'",
+		"1=1; DROP TABLE users",
+		"1=1 -- comment",
+		"1=1 /* comment */",
+		"INTO OUTFILE '/tmp/a'",
+		"LOAD_FILE('/etc/passwd')",
+		"INSERT INTO t VALUES (1)",
+		"((unbalanced)",
+		"'unclosed",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if err := ValidateWhereClause(raw); err != nil {
+			return
+		}
+		if len(strings.TrimSpace(raw)) > maxRawWhereLength {
+			t.Fatalf("accepted overlong WHERE clause: len=%d", len(raw))
+		}
+		if strings.IndexByte(raw, 0) >= 0 {
+			t.Fatalf("accepted NUL byte in WHERE clause: %q", raw)
+		}
+	})
+}
+
+func FuzzBuildTableAlterBatchSQL(f *testing.F) {
+	f.Add("postgres", "users", "add_column", "bio", "TEXT", "", "", "", "")
+	f.Add("mysql", "users", "set_table_comment", "", "", "", "hello world", "", "")
+	f.Add("postgres", "public.users", "rename_table", "", "", "accounts", "", "", "")
+	f.Add("mysql", "users", "drop_fk", "", "", "", "", "fk_org", "")
+	f.Add("postgres", "users", "alter_column_default", "status", "", "", "", "", "'active'")
+	f.Add("sqlite", "users; DROP TABLE x", "drop_column", "id", "", "", "", "", "")
+	f.Add("mysql", "users", "alter_column_nullability", "email", "VARCHAR(255)", "", "", "", "")
+
+	f.Fuzz(func(t *testing.T, engine, table, kind, colName, colType, newTable, comment, constraint, defaultVal string) {
+		nullable := true
+		ops := []TableAlterOp{{
+			Kind:           kind,
+			ColumnName:     colName,
+			Column:         ColumnSpec{Name: colName, Type: colType, Nullable: true},
+			NewType:        colType,
+			NewTableName:   newTable,
+			TableComment:   comment,
+			ConstraintName: constraint,
+			DefaultValue:   defaultVal,
+			Nullable:       &nullable,
+		}}
+		stmts, err := BuildTableAlterBatchSQL(engine, table, ops)
+		if err != nil {
+			return
+		}
+		for _, s := range stmts {
+			if strings.IndexByte(s, 0) >= 0 {
+				t.Fatalf("generated DDL contains NUL byte: %q", s)
+			}
+		}
+	})
+}
