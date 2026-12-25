@@ -34,6 +34,9 @@ import * as share$0 from "../share/models.js";
 import * as ssh$0 from "../ssh/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as store$0 from "../store/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as vhosts$0 from "../vhosts/models.js";
 
 /**
@@ -698,52 +701,14 @@ export class HTTPSavedRequest {
 }
 
 /**
- * LogFilterPreset persists a reusable log filter configuration in SQLite.
+ * LogFilterPreset aliases store.LogFilterPreset to keep the existing Wails/JSON contract unchanged.
  */
-export class LogFilterPreset {
-    "id": string;
-    "name": string;
-    "source": string;
-    "level": string;
-    "minLevel": string;
-    "search": string;
-    "createdAt": string;
+export const LogFilterPreset = store$0.LogFilterPreset;
 
-    /** Creates a new LogFilterPreset instance. */
-    constructor($$source: Partial<LogFilterPreset> = {}) {
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("source" in $$source)) {
-            this["source"] = "";
-        }
-        if (!("level" in $$source)) {
-            this["level"] = "";
-        }
-        if (!("minLevel" in $$source)) {
-            this["minLevel"] = "";
-        }
-        if (!("search" in $$source)) {
-            this["search"] = "";
-        }
-        if (!("createdAt" in $$source)) {
-            this["createdAt"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LogFilterPreset instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LogFilterPreset {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LogFilterPreset($$parsedSource as Partial<LogFilterPreset>);
-    }
-}
+/**
+ * LogFilterPreset aliases store.LogFilterPreset to keep the existing Wails/JSON contract unchanged.
+ */
+export type LogFilterPreset = store$0.LogFilterPreset;
 
 /**
  * LogQueryResult returns matched entries alongside any regex or predicate parse error.
@@ -901,6 +866,55 @@ export class MCPPendingWrite {
     static createFrom($$source: any = {}): MCPPendingWrite {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new MCPPendingWrite($$parsedSource as Partial<MCPPendingWrite>);
+    }
+}
+
+/**
+ * MCPToolSessionRule describes an in-memory, session-scoped non-prod approval rule for one MCP tool.
+ * Rules are never persisted to disk and never bypass production confirmation or headless fail-closed guards.
+ */
+export class MCPToolSessionRule {
+    "tool": string;
+
+    /**
+     * "once" | "session"
+     */
+    "scope": string;
+    "nonProdOnly": boolean;
+    "createdAt": string;
+
+    /**
+     * 1 for "once", -1 for "session"
+     */
+    "usesRemaining": number;
+
+    /** Creates a new MCPToolSessionRule instance. */
+    constructor($$source: Partial<MCPToolSessionRule> = {}) {
+        if (!("tool" in $$source)) {
+            this["tool"] = "";
+        }
+        if (!("scope" in $$source)) {
+            this["scope"] = "";
+        }
+        if (!("nonProdOnly" in $$source)) {
+            this["nonProdOnly"] = false;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("usesRemaining" in $$source)) {
+            this["usesRemaining"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPToolSessionRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPToolSessionRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPToolSessionRule($$parsedSource as Partial<MCPToolSessionRule>);
     }
 }
 
@@ -1206,6 +1220,48 @@ export class PluginLogSnapshot {
 }
 
 /**
+ * PluginMCPToolInfo pairs a validated Protocol v4 PluginMCPToolSpec with its owning plugin metadata.
+ */
+export class PluginMCPToolInfo {
+    "pluginId": string;
+    "pluginName": string;
+    "name": string;
+    "description": string;
+    "inputSchema"?: { [_ in string]?: any };
+    "readOnly"?: boolean;
+
+    /** Creates a new PluginMCPToolInfo instance. */
+    constructor($$source: Partial<PluginMCPToolInfo> = {}) {
+        if (!("pluginId" in $$source)) {
+            this["pluginId"] = "";
+        }
+        if (!("pluginName" in $$source)) {
+            this["pluginName"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("description" in $$source)) {
+            this["description"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginMCPToolInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginMCPToolInfo {
+        const $$createField4_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("inputSchema" in $$parsedSource) {
+            $$parsedSource["inputSchema"] = $$createField4_0($$parsedSource["inputSchema"]);
+        }
+        return new PluginMCPToolInfo($$parsedSource as Partial<PluginMCPToolInfo>);
+    }
+}
+
+/**
  * PluginServiceSnapshot is a redacted service summary delivered only to plugins granted read:services.
  */
 export class PluginServiceSnapshot {
@@ -1276,6 +1332,45 @@ export class PluginSiteSnapshot {
             $$parsedSource["aliases"] = $$createField5_0($$parsedSource["aliases"]);
         }
         return new PluginSiteSnapshot($$parsedSource as Partial<PluginSiteSnapshot>);
+    }
+}
+
+/**
+ * PluginTabInfo pairs a validated Protocol v4 PluginTabSpec with its owning plugin metadata.
+ */
+export class PluginTabInfo {
+    "pluginId": string;
+    "pluginName": string;
+    "id": string;
+    "title": string;
+    "icon"?: string;
+    "route"?: string;
+    "order"?: number;
+
+    /** Creates a new PluginTabInfo instance. */
+    constructor($$source: Partial<PluginTabInfo> = {}) {
+        if (!("pluginId" in $$source)) {
+            this["pluginId"] = "";
+        }
+        if (!("pluginName" in $$source)) {
+            this["pluginName"] = "";
+        }
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PluginTabInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PluginTabInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PluginTabInfo($$parsedSource as Partial<PluginTabInfo>);
     }
 }
 
@@ -1735,6 +1830,137 @@ export class RemoteWithTrust {
 }
 
 /**
+ * RequestTraceDetail contains full redacted correlation details for a single request trace.
+ */
+export class RequestTraceDetail {
+    "summary": RequestTraceSummary;
+    "reqHeaders"?: { [_ in string]?: string };
+    "respHeaders"?: { [_ in string]?: string };
+    "sqlQueries": TraceSQLActivity[];
+    "logs": TraceLogEntry[];
+    "emails": TraceMailSummary[];
+
+    /** Creates a new RequestTraceDetail instance. */
+    constructor($$source: Partial<RequestTraceDetail> = {}) {
+        if (!("summary" in $$source)) {
+            this["summary"] = (new RequestTraceSummary());
+        }
+        if (!("sqlQueries" in $$source)) {
+            this["sqlQueries"] = [];
+        }
+        if (!("logs" in $$source)) {
+            this["logs"] = [];
+        }
+        if (!("emails" in $$source)) {
+            this["emails"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RequestTraceDetail instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RequestTraceDetail {
+        const $$createField0_0 = $$createType36;
+        const $$createField1_0 = $$createType16;
+        const $$createField2_0 = $$createType16;
+        const $$createField3_0 = $$createType38;
+        const $$createField4_0 = $$createType40;
+        const $$createField5_0 = $$createType42;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("summary" in $$parsedSource) {
+            $$parsedSource["summary"] = $$createField0_0($$parsedSource["summary"]);
+        }
+        if ("reqHeaders" in $$parsedSource) {
+            $$parsedSource["reqHeaders"] = $$createField1_0($$parsedSource["reqHeaders"]);
+        }
+        if ("respHeaders" in $$parsedSource) {
+            $$parsedSource["respHeaders"] = $$createField2_0($$parsedSource["respHeaders"]);
+        }
+        if ("sqlQueries" in $$parsedSource) {
+            $$parsedSource["sqlQueries"] = $$createField3_0($$parsedSource["sqlQueries"]);
+        }
+        if ("logs" in $$parsedSource) {
+            $$parsedSource["logs"] = $$createField4_0($$parsedSource["logs"]);
+        }
+        if ("emails" in $$parsedSource) {
+            $$parsedSource["emails"] = $$createField5_0($$parsedSource["emails"]);
+        }
+        return new RequestTraceDetail($$parsedSource as Partial<RequestTraceDetail>);
+    }
+}
+
+/**
+ * RequestTraceSummary summarizes one correlated .test proxy request trace.
+ */
+export class RequestTraceSummary {
+    "id": string;
+    "exchangeId": string;
+    "requestId"?: string;
+    "method": string;
+    "url": string;
+    "host": string;
+    "statusCode": number;
+    "durationMs": number;
+    "capturedAt": string;
+    "startedAtMs": number;
+    "sqlCount": number;
+    "logCount": number;
+    "mailCount": number;
+
+    /** Creates a new RequestTraceSummary instance. */
+    constructor($$source: Partial<RequestTraceSummary> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("exchangeId" in $$source)) {
+            this["exchangeId"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("statusCode" in $$source)) {
+            this["statusCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("capturedAt" in $$source)) {
+            this["capturedAt"] = "";
+        }
+        if (!("startedAtMs" in $$source)) {
+            this["startedAtMs"] = 0;
+        }
+        if (!("sqlCount" in $$source)) {
+            this["sqlCount"] = 0;
+        }
+        if (!("logCount" in $$source)) {
+            this["logCount"] = 0;
+        }
+        if (!("mailCount" in $$source)) {
+            this["mailCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RequestTraceSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RequestTraceSummary {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RequestTraceSummary($$parsedSource as Partial<RequestTraceSummary>);
+    }
+}
+
+/**
  * SSHHostOptions stores v4 per-host transport options (allowlisted SHA-pinned ProxyCommand and FIDO2 key type).
  */
 export class SSHHostOptions {
@@ -1966,9 +2192,9 @@ export class StackTopology {
      * Creates a new StackTopology instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopology {
-        const $$createField1_0 = $$createType37;
-        const $$createField2_0 = $$createType39;
-        const $$createField3_0 = $$createType41;
+        const $$createField1_0 = $$createType44;
+        const $$createField2_0 = $$createType46;
+        const $$createField3_0 = $$createType48;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -1980,6 +2206,70 @@ export class StackTopology {
             $$parsedSource["conflicts"] = $$createField3_0($$parsedSource["conflicts"]);
         }
         return new StackTopology($$parsedSource as Partial<StackTopology>);
+    }
+}
+
+/**
+ * StackTopologyV7 extends StackTopology with 60s per-node sparklines and ephemeral worktree nodes.
+ */
+export class StackTopologyV7 {
+    "generatedAt": string;
+    "nodes": TopologyNode[];
+    "edges": TopologyEdge[];
+    "conflicts": TopologyConflict[];
+    "sparklines": { [_ in string]?: TopologyNodeSparkline };
+    "worktreeCount": number;
+    "windowSec": number;
+
+    /** Creates a new StackTopologyV7 instance. */
+    constructor($$source: Partial<StackTopologyV7> = {}) {
+        if (!("generatedAt" in $$source)) {
+            this["generatedAt"] = "";
+        }
+        if (!("nodes" in $$source)) {
+            this["nodes"] = [];
+        }
+        if (!("edges" in $$source)) {
+            this["edges"] = [];
+        }
+        if (!("conflicts" in $$source)) {
+            this["conflicts"] = [];
+        }
+        if (!("sparklines" in $$source)) {
+            this["sparklines"] = {};
+        }
+        if (!("worktreeCount" in $$source)) {
+            this["worktreeCount"] = 0;
+        }
+        if (!("windowSec" in $$source)) {
+            this["windowSec"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StackTopologyV7 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StackTopologyV7 {
+        const $$createField1_0 = $$createType44;
+        const $$createField2_0 = $$createType46;
+        const $$createField3_0 = $$createType48;
+        const $$createField4_0 = $$createType50;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("nodes" in $$parsedSource) {
+            $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
+        }
+        if ("edges" in $$parsedSource) {
+            $$parsedSource["edges"] = $$createField2_0($$parsedSource["edges"]);
+        }
+        if ("conflicts" in $$parsedSource) {
+            $$parsedSource["conflicts"] = $$createField3_0($$parsedSource["conflicts"]);
+        }
+        if ("sparklines" in $$parsedSource) {
+            $$parsedSource["sparklines"] = $$createField4_0($$parsedSource["sparklines"]);
+        }
+        return new StackTopologyV7($$parsedSource as Partial<StackTopologyV7>);
     }
 }
 
@@ -2126,6 +2416,204 @@ export class TopologyNode {
 }
 
 /**
+ * TopologyNodeSparkline exposes the bounded 60s sparkline series for a topology node.
+ */
+export class TopologyNodeSparkline {
+    "nodeId": string;
+    "samples": TopologySparklineSample[];
+    "latestLatencyMs": number;
+    "errorCount60s": number;
+
+    /** Creates a new TopologyNodeSparkline instance. */
+    constructor($$source: Partial<TopologyNodeSparkline> = {}) {
+        if (!("nodeId" in $$source)) {
+            this["nodeId"] = "";
+        }
+        if (!("samples" in $$source)) {
+            this["samples"] = [];
+        }
+        if (!("latestLatencyMs" in $$source)) {
+            this["latestLatencyMs"] = 0;
+        }
+        if (!("errorCount60s" in $$source)) {
+            this["errorCount60s"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TopologyNodeSparkline instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TopologyNodeSparkline {
+        const $$createField1_0 = $$createType52;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("samples" in $$parsedSource) {
+            $$parsedSource["samples"] = $$createField1_0($$parsedSource["samples"]);
+        }
+        return new TopologyNodeSparkline($$parsedSource as Partial<TopologyNodeSparkline>);
+    }
+}
+
+/**
+ * TopologySparklineSample captures one latency and error-count point in a node's 60s ring buffer.
+ */
+export class TopologySparklineSample {
+    "ts": string;
+    "latencyMs": number;
+    "errors": number;
+
+    /** Creates a new TopologySparklineSample instance. */
+    constructor($$source: Partial<TopologySparklineSample> = {}) {
+        if (!("ts" in $$source)) {
+            this["ts"] = "";
+        }
+        if (!("latencyMs" in $$source)) {
+            this["latencyMs"] = 0;
+        }
+        if (!("errors" in $$source)) {
+            this["errors"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TopologySparklineSample instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TopologySparklineSample {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TopologySparklineSample($$parsedSource as Partial<TopologySparklineSample>);
+    }
+}
+
+/**
+ * TraceLogEntry is a redacted log line correlated with a captured request trace.
+ */
+export class TraceLogEntry {
+    "id": number;
+    "ts": string;
+    "tsUnixMilli"?: number;
+    "source": string;
+    "level": string;
+    "message": string;
+    "details"?: string;
+
+    /** Creates a new TraceLogEntry instance. */
+    constructor($$source: Partial<TraceLogEntry> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = 0;
+        }
+        if (!("ts" in $$source)) {
+            this["ts"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TraceLogEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TraceLogEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TraceLogEntry($$parsedSource as Partial<TraceLogEntry>);
+    }
+}
+
+/**
+ * TraceMailSummary is a redacted Mailpit message summary correlated with a request trace.
+ */
+export class TraceMailSummary {
+    "id": string;
+    "from": string;
+    "to": string;
+    "subject": string;
+    "snippet": string;
+    "created": string;
+
+    /** Creates a new TraceMailSummary instance. */
+    constructor($$source: Partial<TraceMailSummary> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("from" in $$source)) {
+            this["from"] = "";
+        }
+        if (!("to" in $$source)) {
+            this["to"] = "";
+        }
+        if (!("subject" in $$source)) {
+            this["subject"] = "";
+        }
+        if (!("snippet" in $$source)) {
+            this["snippet"] = "";
+        }
+        if (!("created" in $$source)) {
+            this["created"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TraceMailSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TraceMailSummary {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TraceMailSummary($$parsedSource as Partial<TraceMailSummary>);
+    }
+}
+
+/**
+ * TraceSQLActivity records one redacted SQL query event available for request trace correlation.
+ */
+export class TraceSQLActivity {
+    "id": string;
+    "timestampMs": number;
+    "connectionId"?: string;
+    "database"?: string;
+    "query": string;
+    "durationMs": number;
+    "requestId"?: string;
+    "error"?: string;
+
+    /** Creates a new TraceSQLActivity instance. */
+    constructor($$source: Partial<TraceSQLActivity> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("timestampMs" in $$source)) {
+            this["timestampMs"] = 0;
+        }
+        if (!("query" in $$source)) {
+            this["query"] = "";
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TraceSQLActivity instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TraceSQLActivity {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TraceSQLActivity($$parsedSource as Partial<TraceSQLActivity>);
+    }
+}
+
+/**
  * UpdateStatus reports the current Wails v3 updater state to the frontend.
  */
 export class UpdateStatus {
@@ -2191,7 +2679,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType43;
+        const $$createField2_0 = $$createType54;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -2486,6 +2974,61 @@ export class WorkspaceVaultStatus {
     }
 }
 
+/**
+ * WorktreeStackRequest configures ProvisionWorktreeStack.
+ */
+export class WorktreeStackRequest {
+    /**
+     * site ID, domain, or name
+     */
+    "site": string;
+
+    /**
+     * git branch name
+     */
+    "branch": string;
+
+    /**
+     * opt-in isolated database clone
+     */
+    "cloneDb"?: boolean;
+
+    /**
+     * optional saved DB connection ID
+     */
+    "dbConnId"?: string;
+
+    /**
+     * generate leaf TLS cert (inherits parent site TLS if enabled)
+     */
+    "enableTls"?: boolean;
+
+    /**
+     * optional REDIS_PREFIX override
+     */
+    "redisPrefix"?: string;
+
+    /** Creates a new WorktreeStackRequest instance. */
+    constructor($$source: Partial<WorktreeStackRequest> = {}) {
+        if (!("site" in $$source)) {
+            this["site"] = "";
+        }
+        if (!("branch" in $$source)) {
+            this["branch"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorktreeStackRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorktreeStackRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorktreeStackRequest($$parsedSource as Partial<WorktreeStackRequest>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = config$0.Paths.createFrom;
 const $$createType1 = config$0.Config.createFrom;
@@ -2523,11 +3066,22 @@ const $$createType32 = remote$0.Devbox.createFrom;
 const $$createType33 = $Create.Array($$createType32);
 const $$createType34 = ssh$0.TunnelStatus.createFrom;
 const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = TopologyNode.createFrom;
-const $$createType37 = $Create.Array($$createType36);
-const $$createType38 = TopologyEdge.createFrom;
-const $$createType39 = $Create.Array($$createType38);
-const $$createType40 = TopologyConflict.createFrom;
-const $$createType41 = $Create.Array($$createType40);
-const $$createType42 = httpclient$0.WebhookEvent.createFrom;
-const $$createType43 = $Create.Array($$createType42);
+const $$createType36 = RequestTraceSummary.createFrom;
+const $$createType37 = TraceSQLActivity.createFrom;
+const $$createType38 = $Create.Array($$createType37);
+const $$createType39 = TraceLogEntry.createFrom;
+const $$createType40 = $Create.Array($$createType39);
+const $$createType41 = TraceMailSummary.createFrom;
+const $$createType42 = $Create.Array($$createType41);
+const $$createType43 = TopologyNode.createFrom;
+const $$createType44 = $Create.Array($$createType43);
+const $$createType45 = TopologyEdge.createFrom;
+const $$createType46 = $Create.Array($$createType45);
+const $$createType47 = TopologyConflict.createFrom;
+const $$createType48 = $Create.Array($$createType47);
+const $$createType49 = TopologyNodeSparkline.createFrom;
+const $$createType50 = $Create.Map($Create.Any, $$createType49);
+const $$createType51 = TopologySparklineSample.createFrom;
+const $$createType52 = $Create.Array($$createType51);
+const $$createType53 = httpclient$0.WebhookEvent.createFrom;
+const $$createType54 = $Create.Array($$createType53);

@@ -14,10 +14,20 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as config$0 from "../config/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as daemon$0 from "../daemon/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * AcquireWindowConnectionLock registers active window presence/ownership for a DB, Redis, or SSH connection.
+ */
+export function AcquireWindowConnectionLock(connID: string, kind: string, windowID: string, readOnly: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1504938201, connID, kind, windowID, readOnly);
+}
 
 export function Bootstrap(): $CancellablePromise<$models.BootstrapPayload> {
     return $Call.ByID(774714108).then(($result: any) => {
@@ -39,6 +49,20 @@ export function CheckForUpdates(): $CancellablePromise<$models.UpdateStatus> {
     return $Call.ByID(3646589605).then(($result: any) => {
         return $$createType2($result);
     });
+}
+
+/**
+ * ClearMCPToolSessionRules removes one or all non-prod session approval rules (exposed on ShellAPI).
+ */
+export function ClearMCPToolSessionRules(tool: string): $CancellablePromise<void> {
+    return $Call.ByID(1549704356, tool);
+}
+
+/**
+ * ExportMCPAuditLog exports the redacted MCP audit log as JSON or CSV (exposed on ShellAPI).
+ */
+export function ExportMCPAuditLog(format: string): $CancellablePromise<string> {
+    return $Call.ByID(1389972951, format);
 }
 
 export function GetAutostartStatus(): $CancellablePromise<boolean> {
@@ -69,12 +93,21 @@ export function GetUpdateStatus(): $CancellablePromise<$models.UpdateStatus> {
 }
 
 /**
+ * GetWindowSyncState returns the synchronized WindowSyncHub v2 state snapshot.
+ */
+export function GetWindowSyncState(): $CancellablePromise<daemon$0.WindowState> {
+    return $Call.ByID(2430602678).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
  * GlobalSearchV2 searches sites, services, DB connections/saved queries, HTTP saved requests,
  * SSH hosts, and workspaces, returning ranked, secret-redacted hits capped at 60.
  */
 export function GlobalSearchV2(query: string, limit: number): $CancellablePromise<$models.GlobalSearchHit[]> {
     return $Call.ByID(394052785, query, limit).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -87,7 +120,16 @@ export function InstallUpdate(): $CancellablePromise<void> {
  */
 export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> {
     return $Call.ByID(3072574237).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType8($result);
+    });
+}
+
+/**
+ * ListMCPToolSessionRules returns active non-prod session approval rules (exposed on ShellAPI).
+ */
+export function ListMCPToolSessionRules(): $CancellablePromise<$models.MCPToolSessionRule[]> {
+    return $Call.ByID(1210032867).then(($result: any) => {
+        return $$createType10($result);
     });
 }
 
@@ -96,7 +138,7 @@ export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> 
  */
 export function ListOpenWindows(): $CancellablePromise<$models.OpenWindowInfo[]> {
     return $Call.ByID(3958076983).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType12($result);
     });
 }
 
@@ -105,7 +147,7 @@ export function ListOpenWindows(): $CancellablePromise<$models.OpenWindowInfo[]>
  */
 export function ListPendingMCPWrites(): $CancellablePromise<$models.MCPPendingWrite[]> {
     return $Call.ByID(1483747223).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType14($result);
     });
 }
 
@@ -153,6 +195,13 @@ export function ReadKnownHosts(): $CancellablePromise<string> {
     return $Call.ByID(282857244);
 }
 
+/**
+ * ReleaseWindowConnectionLock releases window presence/ownership for connID.
+ */
+export function ReleaseWindowConnectionLock(connID: string, windowID: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2270768712, connID, windowID);
+}
+
 export function RemoveKnownHost(targetLine: string): $CancellablePromise<string> {
     return $Call.ByID(3397788371, targetLine);
 }
@@ -174,7 +223,7 @@ export function RestoreWindow(): $CancellablePromise<void> {
 
 export function SaveConfig(next: config$0.Config): $CancellablePromise<config$0.Config> {
     return $Call.ByID(3788116105, next).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType15($result);
     });
 }
 
@@ -192,6 +241,25 @@ export function SendTestNotification(): $CancellablePromise<void> {
 
 export function SetClipboardText(text: string): $CancellablePromise<boolean> {
     return $Call.ByID(1777663207, text);
+}
+
+/**
+ * SetMCPToolSessionRule registers a non-prod session approval rule (exposed on ShellAPI).
+ */
+export function SetMCPToolSessionRule(tool: string, scope: string): $CancellablePromise<$models.MCPToolSessionRule> {
+    return $Call.ByID(1767516838, tool, scope).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+/**
+ * SetWindowSyncState updates WindowSyncHub v2 state (active workspace, overlay, detached panes,
+ * connection locks) with secret redaction and forwards to dev0d IPC v6 when active.
+ */
+export function SetWindowSyncState(patch: daemon$0.WindowStatePatch): $CancellablePromise<daemon$0.WindowState> {
+    return $Call.ByID(2976476226, patch).then(($result: any) => {
+        return $$createType4($result);
+    });
 }
 
 /**
@@ -246,12 +314,15 @@ const $$createType0 = $models.BootstrapPayload.createFrom;
 const $$createType1 = $models.WindowSyncBroadcastResult.createFrom;
 const $$createType2 = $models.UpdateStatus.createFrom;
 const $$createType3 = $models.MCPHubStatus.createFrom;
-const $$createType4 = $models.GlobalSearchHit.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $models.MCPAuditEntry.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $models.OpenWindowInfo.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $models.MCPPendingWrite.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = config$0.Config.createFrom;
+const $$createType4 = daemon$0.WindowState.createFrom;
+const $$createType5 = $models.GlobalSearchHit.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $models.MCPAuditEntry.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = $models.MCPToolSessionRule.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = $models.OpenWindowInfo.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $models.MCPPendingWrite.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = config$0.Config.createFrom;

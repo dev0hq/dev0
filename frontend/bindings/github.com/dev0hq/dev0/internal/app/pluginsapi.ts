@@ -32,6 +32,15 @@ export function CallPluginAction(id: string, method: string, params: json$0.RawM
 }
 
 /**
+ * CallPluginMCPTool invokes a declared MCP tool on an approved running v4 plugin holding `mcp:tool`,
+ * strictly enforcing ReadOnly checks, fail-closed interactive-write human approval, and redacted
+ * SQLite audit ring logging.
+ */
+export function CallPluginMCPTool(pluginID: string, toolName: string, args: { [_ in string]?: any }, mode: string): $CancellablePromise<json$0.RawMessage> {
+    return $Call.ByID(154915787, pluginID, toolName, args, mode);
+}
+
+/**
  * CheckRegistryUpdates fetches indexURL and diffs every entry against locally installed plugins and packs.
  */
 export function CheckRegistryUpdates(indexURL: string): $CancellablePromise<plugins$0.RegistryEntryStatus[]> {
@@ -55,6 +64,20 @@ export function CheckSignedRegistryUpdates(indexURL: string, pinnedPublicKey: st
  */
 export function DeleteRegistryBookmark(id: string): $CancellablePromise<void> {
     return $Call.ByID(421892060, id);
+}
+
+/**
+ * FormatRedisWithPlugin invokes `formatter.redis` on an approved running v4 plugin holding `formatter:redis`.
+ */
+export function FormatRedisWithPlugin(pluginID: string, value: string): $CancellablePromise<string> {
+    return $Call.ByID(3383223557, pluginID, value);
+}
+
+/**
+ * FormatSQLWithPlugin invokes `formatter.sql` on an approved running v4 plugin holding `formatter:sql`.
+ */
+export function FormatSQLWithPlugin(pluginID: string, sqlText: string): $CancellablePromise<string> {
+    return $Call.ByID(2089561470, pluginID, sqlText);
 }
 
 /**
@@ -92,17 +115,37 @@ export function ListPacksDetailed(): $CancellablePromise<plugins$0.PacksLoadResu
 }
 
 /**
+ * ListPluginMCPTools lists validated MCP tools exposed by a specific approved v4 plugin,
+ * or across all running approved plugins holding `mcp:tool` when pluginID is empty.
+ */
+export function ListPluginMCPTools(pluginID: string): $CancellablePromise<$models.PluginMCPToolInfo[]> {
+    return $Call.ByID(2028056928, pluginID).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+/**
  * ListPluginRegistry fetches and validates a read-only registry index JSON (1 MiB cap, HTTPS/loopback/file).
  */
 export function ListPluginRegistry(indexURL: string): $CancellablePromise<plugins$0.RegistryEntry[]> {
     return $Call.ByID(2035518132, indexURL).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
+    });
+}
+
+/**
+ * ListPluginTabs queries all running, approved Protocol v4 plugins holding `ui:tab`
+ * via `ui.tabs.list` and returns validated tab descriptors in deterministic order.
+ */
+export function ListPluginTabs(): $CancellablePromise<$models.PluginTabInfo[]> {
+    return $Call.ByID(2951924571).then(($result: any) => {
+        return $$createType13($result);
     });
 }
 
 export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
     return $Call.ByID(1808565504).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType15($result);
     });
 }
 
@@ -111,7 +154,7 @@ export function ListPlugins(): $CancellablePromise<$models.PluginInfo[]> {
  */
 export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBookmark[]> {
     return $Call.ByID(1947499720).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType17($result);
     });
 }
 
@@ -120,7 +163,7 @@ export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBoo
  */
 export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBookmark> {
     return $Call.ByID(3177956425).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType16($result);
     });
 }
 
@@ -129,7 +172,7 @@ export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBo
  */
 export function ProxyPluginLoopbackHTTP(pluginID: string, method: string, rawURL: string, body: string): $CancellablePromise<plugins$0.LoopbackHTTPResponse> {
     return $Call.ByID(2509780686, pluginID, method, rawURL, body).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType18($result);
     });
 }
 
@@ -165,7 +208,7 @@ export function ReloadPacks(): $CancellablePromise<plugins$0.PacksLoadResult> {
  */
 export function RenderPluginPanel(pluginID: string): $CancellablePromise<plugins$0.PluginPanelSchema> {
     return $Call.ByID(4292097171, pluginID).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType19($result);
     });
 }
 
@@ -178,7 +221,7 @@ export function RevokePlugin(id: string): $CancellablePromise<void> {
  */
 export function SaveRegistryBookmark(name: string, rawURL: string): $CancellablePromise<$models.RegistryBookmark> {
     return $Call.ByID(4280830342, name, rawURL).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType16($result);
     });
 }
 
@@ -191,7 +234,7 @@ export function SetPluginAutoStart(id: string, enabled: boolean): $CancellablePr
 
 export function StartPlugin(id: string): $CancellablePromise<plugins$0.PluginStatus> {
     return $Call.ByID(1879926343, id).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType20($result);
     });
 }
 
@@ -233,12 +276,16 @@ const $$createType4 = plugins$0.RegistryInstallResult.createFrom;
 const $$createType5 = plugins$0.Pack.createFrom;
 const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = plugins$0.PacksLoadResult.createFrom;
-const $$createType8 = plugins$0.RegistryEntry.createFrom;
+const $$createType8 = $models.PluginMCPToolInfo.createFrom;
 const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $models.PluginInfo.createFrom;
+const $$createType10 = plugins$0.RegistryEntry.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $models.RegistryBookmark.createFrom;
+const $$createType12 = $models.PluginTabInfo.createFrom;
 const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = plugins$0.LoopbackHTTPResponse.createFrom;
-const $$createType15 = plugins$0.PluginPanelSchema.createFrom;
-const $$createType16 = plugins$0.PluginStatus.createFrom;
+const $$createType14 = $models.PluginInfo.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = $models.RegistryBookmark.createFrom;
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = plugins$0.LoopbackHTTPResponse.createFrom;
+const $$createType19 = plugins$0.PluginPanelSchema.createFrom;
+const $$createType20 = plugins$0.PluginStatus.createFrom;

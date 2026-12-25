@@ -62,6 +62,9 @@ export const FALLBACK_BOOT: BootstrapPayload = {
       enabled: true,
       autoStart: true,
       idleTimeoutSec: 300,
+      ownProxy: false,
+      ownTunnels: false,
+      ownScheduler: false,
     },
     remotes: {
       defaultTimeoutSec: 30,

@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as logs$0 from "../logs/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as store$0 from "../store/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -79,7 +82,7 @@ export function QueryLogsV2(opts: logs$0.QueryV2Options): $CancellablePromise<$m
 }
 
 /**
- * SaveLogFilterPreset inserts or updates a saved log filter preset.
+ * SaveLogFilterPreset inserts or updates a saved log filter preset in SQLite.
  */
 export function SaveLogFilterPreset(p: $models.LogFilterPreset): $CancellablePromise<$models.LogFilterPreset> {
     return $Call.ByID(1515696001, p).then(($result: any) => {
@@ -120,7 +123,7 @@ export function WatchLogFile(path: string, parserName: string): $CancellableProm
 const $$createType0 = logs$0.ErrorGroup.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
-const $$createType3 = $models.LogFilterPreset.createFrom;
+const $$createType3 = store$0.LogFilterPreset.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $models.LogQueryResult.createFrom;
 const $$createType6 = logs$0.Entry.createFrom;

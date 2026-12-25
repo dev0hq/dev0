@@ -359,6 +359,43 @@ export class TrustStatus {
     }
 }
 
+/**
+ * WorkspaceSQLQuery represents one SQL file stored under <projectDir>/.dev0/queries/*.sql.
+ */
+export class WorkspaceSQLQuery {
+    "fileName": string;
+    "name": string;
+    "connection"?: string;
+    "database"?: string;
+    "folder"?: string;
+    "description"?: string;
+    "sql": string;
+    "updatedAt"?: string;
+
+    /** Creates a new WorkspaceSQLQuery instance. */
+    constructor($$source: Partial<WorkspaceSQLQuery> = {}) {
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceSQLQuery instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceSQLQuery {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorkspaceSQLQuery($$parsedSource as Partial<WorkspaceSQLQuery>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = DoctorCheck.createFrom;
 const $$createType1 = $Create.Array($$createType0);

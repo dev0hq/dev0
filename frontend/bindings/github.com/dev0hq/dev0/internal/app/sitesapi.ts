@@ -212,8 +212,27 @@ export function ListSites(): $CancellablePromise<vhosts$0.Site[]> {
     });
 }
 
+/**
+ * ListWorktreeStacks returns persisted ephemeral branch worktree stacks, optionally filtered by site.
+ */
+export function ListWorktreeStacks(siteFilter: string): $CancellablePromise<store$0.WorktreeStack[]> {
+    return $Call.ByID(1529007888, siteFilter).then(($result: any) => {
+        return $$createType14($result);
+    });
+}
+
 export function PreviewHostsBlock(): $CancellablePromise<string> {
     return $Call.ByID(812456308);
+}
+
+/**
+ * ProvisionWorktreeStack creates an isolated Git worktree environment with optional DB clone,
+ * atomic .env rewrite, leaf TLS cert, registered site/route validation, and SQLite persistence.
+ */
+export function ProvisionWorktreeStack(req: $models.WorktreeStackRequest): $CancellablePromise<store$0.WorktreeStack> {
+    return $Call.ByID(39631890, req).then(($result: any) => {
+        return $$createType13($result);
+    });
 }
 
 /**
@@ -221,7 +240,7 @@ export function PreviewHostsBlock(): $CancellablePromise<string> {
  */
 export function QuickCreateApp(req: scaffold$0.Request): $CancellablePromise<scaffold$0.Result> {
     return $Call.ByID(2617988838, req).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType15($result);
     });
 }
 
@@ -303,8 +322,16 @@ export function SyncHostsElevated(): $CancellablePromise<void> {
 
 export function SyncVhostsNow(reload: boolean): $CancellablePromise<vhosts$0.VhostSyncResult> {
     return $Call.ByID(439254466, reload).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType16($result);
     });
+}
+
+/**
+ * TeardownWorktreeStack removes a worktree stack's cloned DB (with fail-closed prod guard),
+ * linked Git worktree, leaf TLS cert, registered site entry, and metadata record.
+ */
+export function TeardownWorktreeStack(stackID: string, force: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3336383083, stackID, force);
 }
 
 export function TrustLocalCA(): $CancellablePromise<void> {
@@ -329,5 +356,7 @@ const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = vhosts$0.ProjectTask.createFrom;
 const $$createType11 = $Create.Array($$createType10);
 const $$createType12 = $Create.Array($$createType0);
-const $$createType13 = scaffold$0.Result.createFrom;
-const $$createType14 = vhosts$0.VhostSyncResult.createFrom;
+const $$createType13 = store$0.WorktreeStack.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = scaffold$0.Result.createFrom;
+const $$createType16 = vhosts$0.VhostSyncResult.createFrom;

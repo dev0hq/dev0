@@ -87,6 +87,9 @@ export const DEFAULT_DAEMON_CONFIG: NonNullable<Config['daemon']> = {
   enabled: false,
   autoStart: false,
   idleTimeoutSec: 300,
+  ownProxy: false,
+  ownTunnels: false,
+  ownScheduler: false,
 };
 
 export const DEFAULT_REMOTES_CONFIG: NonNullable<Config['remotes']> = {

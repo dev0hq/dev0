@@ -6,6 +6,71 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * DBBackupSchedule persists a scheduled encrypted DEV0ENC1 database backup policy.
+ * PassphraseRef holds only an opaque OS keyring key; plaintext passphrases are never stored.
+ */
+export class DBBackupSchedule {
+    "id": string;
+    "connectionId": string;
+    "label": string;
+    "cron": string;
+    "backupDir": string;
+    "retention": number;
+    "passphraseRef": string;
+    "enabled": boolean;
+    "lastRunAt"?: string;
+    "lastStatus"?: string;
+    "lastError"?: string;
+    "lastBackup"?: string;
+    "createdAt": string;
+    "updatedAt": string;
+
+    /** Creates a new DBBackupSchedule instance. */
+    constructor($$source: Partial<DBBackupSchedule> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("connectionId" in $$source)) {
+            this["connectionId"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("cron" in $$source)) {
+            this["cron"] = "";
+        }
+        if (!("backupDir" in $$source)) {
+            this["backupDir"] = "";
+        }
+        if (!("retention" in $$source)) {
+            this["retention"] = 0;
+        }
+        if (!("passphraseRef" in $$source)) {
+            this["passphraseRef"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DBBackupSchedule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DBBackupSchedule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DBBackupSchedule($$parsedSource as Partial<DBBackupSchedule>);
+    }
+}
+
+/**
  * DBConnection represents a saved database or Redis profile.
  */
 export class DBConnection {
@@ -176,6 +241,106 @@ export class GitAccount {
     static createFrom($$source: any = {}): GitAccount {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new GitAccount($$parsedSource as Partial<GitAccount>);
+    }
+}
+
+/**
+ * HTTPRealtimeTemplate persists a reusable WebSocket or SSE message template in SQLite.
+ */
+export class HTTPRealtimeTemplate {
+    "id": string;
+    "name": string;
+
+    /**
+     * ws | sse
+     */
+    "protocol": string;
+    "url": string;
+    "payload": string;
+    "createdAt": string;
+    "updatedAt": string;
+
+    /** Creates a new HTTPRealtimeTemplate instance. */
+    constructor($$source: Partial<HTTPRealtimeTemplate> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("payload" in $$source)) {
+            this["payload"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPRealtimeTemplate instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPRealtimeTemplate {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HTTPRealtimeTemplate($$parsedSource as Partial<HTTPRealtimeTemplate>);
+    }
+}
+
+/**
+ * LogFilterPreset persists a reusable log filter configuration in SQLite.
+ */
+export class LogFilterPreset {
+    "id": string;
+    "name": string;
+    "source": string;
+    "level": string;
+    "minLevel": string;
+    "search": string;
+    "createdAt": string;
+
+    /** Creates a new LogFilterPreset instance. */
+    constructor($$source: Partial<LogFilterPreset> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("minLevel" in $$source)) {
+            this["minLevel"] = "";
+        }
+        if (!("search" in $$source)) {
+            this["search"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogFilterPreset instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogFilterPreset {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LogFilterPreset($$parsedSource as Partial<LogFilterPreset>);
     }
 }
 
@@ -500,6 +665,88 @@ export class Snippet {
     static createFrom($$source: any = {}): Snippet {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new Snippet($$parsedSource as Partial<Snippet>);
+    }
+}
+
+/**
+ * WorktreeStack tracks an ephemeral branch worktree environment linked to a parent site.
+ * Zero secrets are persisted in this table; DB credentials live strictly in OS keyring under DBConnID.
+ */
+export class WorktreeStack {
+    "id": string;
+    "siteId": string;
+    "siteDomain": string;
+    "repoPath": string;
+    "branch": string;
+    "slug": string;
+    "worktreePath": string;
+    "domain": string;
+    "tlsEnabled": boolean;
+    "certFile"?: string;
+    "keyFile"?: string;
+    "dbConnId"?: string;
+    "dbEngine"?: string;
+    "sourceDb"?: string;
+    "clonedDb"?: string;
+    "clonedDbPath"?: string;
+    "redisPrefix"?: string;
+    "envBackup"?: string;
+
+    /**
+     * active, error
+     */
+    "status": string;
+    "createdAt": string;
+    "updatedAt": string;
+
+    /** Creates a new WorktreeStack instance. */
+    constructor($$source: Partial<WorktreeStack> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("siteId" in $$source)) {
+            this["siteId"] = "";
+        }
+        if (!("siteDomain" in $$source)) {
+            this["siteDomain"] = "";
+        }
+        if (!("repoPath" in $$source)) {
+            this["repoPath"] = "";
+        }
+        if (!("branch" in $$source)) {
+            this["branch"] = "";
+        }
+        if (!("slug" in $$source)) {
+            this["slug"] = "";
+        }
+        if (!("worktreePath" in $$source)) {
+            this["worktreePath"] = "";
+        }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("tlsEnabled" in $$source)) {
+            this["tlsEnabled"] = false;
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorktreeStack instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorktreeStack {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorktreeStack($$parsedSource as Partial<WorktreeStack>);
     }
 }
 

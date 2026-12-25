@@ -7,6 +7,7 @@ export {
     Density,
     EditorConfig,
     MCPConfig,
+    MCPPolicyConfig,
     Paths,
     ProjectManifest,
     ProxyConfig,
@@ -23,5 +24,6 @@ export {
     WorkspaceRemote,
     WorkspaceRoute,
     WorkspaceRuntimes,
-    WorkspaceTask
+    WorkspaceTask,
+    WorktreesConfig
 } from "./models.js";

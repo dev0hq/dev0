@@ -62,6 +62,7 @@ export class Config {
     "proxy": ProxyConfig;
     "windowSync": WindowSyncConfig;
     "activeOverlay"?: string;
+    "worktrees": WorktreesConfig;
 
     /** Creates a new Config instance. */
     constructor($$source: Partial<Config> = {}) {
@@ -140,6 +141,9 @@ export class Config {
         if (!("windowSync" in $$source)) {
             this["windowSync"] = (new WindowSyncConfig());
         }
+        if (!("worktrees" in $$source)) {
+            this["worktrees"] = (new WorktreesConfig());
+        }
 
         Object.assign(this, $$source);
     }
@@ -163,6 +167,7 @@ export class Config {
         const $$createField41_0 = $$createType9;
         const $$createField42_0 = $$createType10;
         const $$createField43_0 = $$createType11;
+        const $$createField45_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
@@ -209,6 +214,9 @@ export class Config {
         if ("windowSync" in $$parsedSource) {
             $$parsedSource["windowSync"] = $$createField43_0($$parsedSource["windowSync"]);
         }
+        if ("worktrees" in $$parsedSource) {
+            $$parsedSource["worktrees"] = $$createField45_0($$parsedSource["worktrees"]);
+        }
         return new Config($$parsedSource as Partial<Config>);
     }
 }
@@ -220,6 +228,9 @@ export class DaemonConfig {
     "enabled": boolean;
     "autoStart": boolean;
     "idleTimeoutSec": number;
+    "ownProxy": boolean;
+    "ownTunnels": boolean;
+    "ownScheduler": boolean;
 
     /** Creates a new DaemonConfig instance. */
     constructor($$source: Partial<DaemonConfig> = {}) {
@@ -231,6 +242,15 @@ export class DaemonConfig {
         }
         if (!("idleTimeoutSec" in $$source)) {
             this["idleTimeoutSec"] = 0;
+        }
+        if (!("ownProxy" in $$source)) {
+            this["ownProxy"] = false;
+        }
+        if (!("ownTunnels" in $$source)) {
+            this["ownTunnels"] = false;
+        }
+        if (!("ownScheduler" in $$source)) {
+            this["ownScheduler"] = false;
         }
 
         Object.assign(this, $$source);
@@ -310,11 +330,15 @@ export class MCPConfig {
      * 0 (ephemeral) or 1024..65535
      */
     "port"?: number;
+    "policy": MCPPolicyConfig;
 
     /** Creates a new MCPConfig instance. */
     constructor($$source: Partial<MCPConfig> = {}) {
         if (!("enabled" in $$source)) {
             this["enabled"] = false;
+        }
+        if (!("policy" in $$source)) {
+            this["policy"] = (new MCPPolicyConfig());
         }
 
         Object.assign(this, $$source);
@@ -324,8 +348,38 @@ export class MCPConfig {
      * Creates a new MCPConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): MCPConfig {
+        const $$createField3_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("policy" in $$parsedSource) {
+            $$parsedSource["policy"] = $$createField3_0($$parsedSource["policy"]);
+        }
         return new MCPConfig($$parsedSource as Partial<MCPConfig>);
+    }
+}
+
+/**
+ * MCPPolicyConfig configures AI/MCP session-scoped safety policies in schemaVersion 6.
+ */
+export class MCPPolicyConfig {
+    "allowNonProdSessionRules": boolean;
+    "maxSessionRuleTtlMin"?: number;
+    "auditExportMaxRows"?: number;
+
+    /** Creates a new MCPPolicyConfig instance. */
+    constructor($$source: Partial<MCPPolicyConfig> = {}) {
+        if (!("allowNonProdSessionRules" in $$source)) {
+            this["allowNonProdSessionRules"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPPolicyConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MCPPolicyConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPPolicyConfig($$parsedSource as Partial<MCPPolicyConfig>);
     }
 }
 
@@ -409,7 +463,7 @@ export class ProjectManifest {
      */
     static createFrom($$source: any = {}): ProjectManifest {
         const $$createField7_0 = $$createType0;
-        const $$createField8_0 = $$createType13;
+        const $$createField8_0 = $$createType15;
         const $$createField9_0 = $$createType0;
         const $$createField10_0 = $$createType6;
         const $$createField11_0 = $$createType6;
@@ -589,13 +643,13 @@ export class ServiceManifest {
     static createFrom($$source: any = {}): ServiceManifest {
         const $$createField3_0 = $$createType0;
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType14;
+        const $$createField5_0 = $$createType16;
         const $$createField6_0 = $$createType0;
         const $$createField7_0 = $$createType6;
         const $$createField8_0 = $$createType0;
         const $$createField15_0 = $$createType0;
         const $$createField19_0 = $$createType0;
-        const $$createField21_0 = $$createType16;
+        const $$createField21_0 = $$createType18;
         const $$createField23_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("binaryNames" in $$parsedSource) {
@@ -840,17 +894,17 @@ export class WorkspaceManifestV4 {
      * Creates a new WorkspaceManifestV4 instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceManifestV4 {
-        const $$createField7_0 = $$createType17;
+        const $$createField7_0 = $$createType19;
         const $$createField8_0 = $$createType0;
-        const $$createField9_0 = $$createType13;
-        const $$createField10_0 = $$createType19;
-        const $$createField11_0 = $$createType21;
+        const $$createField9_0 = $$createType15;
+        const $$createField10_0 = $$createType21;
+        const $$createField11_0 = $$createType23;
         const $$createField12_0 = $$createType6;
-        const $$createField13_0 = $$createType23;
+        const $$createField13_0 = $$createType25;
         const $$createField14_0 = $$createType6;
         const $$createField15_0 = $$createType0;
-        const $$createField16_0 = $$createType25;
-        const $$createField17_0 = $$createType27;
+        const $$createField16_0 = $$createType27;
+        const $$createField17_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
             $$parsedSource["runtimes"] = $$createField7_0($$parsedSource["runtimes"]);
@@ -1021,6 +1075,37 @@ export class WorkspaceTask {
     }
 }
 
+/**
+ * WorktreesConfig configures defaults for ephemeral branch worktree stacks in schemaVersion 6.
+ */
+export class WorktreesConfig {
+    "baseDir"?: string;
+    "domainSuffix"?: string;
+    "autoCloneDb": boolean;
+    "autoCleanup": boolean;
+    "maxActive"?: number;
+
+    /** Creates a new WorktreesConfig instance. */
+    constructor($$source: Partial<WorktreesConfig> = {}) {
+        if (!("autoCloneDb" in $$source)) {
+            this["autoCloneDb"] = false;
+        }
+        if (!("autoCleanup" in $$source)) {
+            this["autoCleanup"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorktreesConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorktreesConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorktreesConfig($$parsedSource as Partial<WorktreesConfig>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = EditorConfig.createFrom;
@@ -1034,19 +1119,21 @@ const $$createType8 = DaemonConfig.createFrom;
 const $$createType9 = RemotesConfig.createFrom;
 const $$createType10 = ProxyConfig.createFrom;
 const $$createType11 = WindowSyncConfig.createFrom;
-const $$createType12 = WatcherSpec.createFrom;
-const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = $Create.Array($Create.Any);
-const $$createType15 = ServiceReadiness.createFrom;
-const $$createType16 = $Create.Nullable($$createType15);
-const $$createType17 = WorkspaceRuntimes.createFrom;
-const $$createType18 = WorkspaceTask.createFrom;
-const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = WorkspaceDatabase.createFrom;
-const $$createType21 = $Create.Nullable($$createType20);
-const $$createType22 = WorkspaceRoute.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = WorkspaceRemote.createFrom;
-const $$createType25 = $Create.Nullable($$createType24);
-const $$createType26 = WorkspaceProxy.createFrom;
+const $$createType12 = WorktreesConfig.createFrom;
+const $$createType13 = MCPPolicyConfig.createFrom;
+const $$createType14 = WatcherSpec.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = $Create.Array($Create.Any);
+const $$createType17 = ServiceReadiness.createFrom;
+const $$createType18 = $Create.Nullable($$createType17);
+const $$createType19 = WorkspaceRuntimes.createFrom;
+const $$createType20 = WorkspaceTask.createFrom;
+const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = WorkspaceDatabase.createFrom;
+const $$createType23 = $Create.Nullable($$createType22);
+const $$createType24 = WorkspaceRoute.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = WorkspaceRemote.createFrom;
 const $$createType27 = $Create.Nullable($$createType26);
+const $$createType28 = WorkspaceProxy.createFrom;
+const $$createType29 = $Create.Nullable($$createType28);

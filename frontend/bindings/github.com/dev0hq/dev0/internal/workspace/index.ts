@@ -10,5 +10,6 @@ export {
     Lockfile,
     ResolvedRuntime,
     TrustRecord,
-    TrustStatus
+    TrustStatus,
+    WorkspaceSQLQuery
 } from "./models.js";

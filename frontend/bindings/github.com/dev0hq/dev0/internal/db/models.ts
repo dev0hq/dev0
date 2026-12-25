@@ -561,6 +561,120 @@ export class ERTable {
 }
 
 /**
+ * ExplainPlanNode represents a unified normalized query execution plan tree node
+ * across Postgres, MySQL/MariaDB, SQLite, and MSSQL.
+ */
+export class ExplainPlanNode {
+    "id": string;
+    "parentId"?: string;
+    "op": string;
+    "relation"?: string;
+    "indexName"?: string;
+    "detail"?: string;
+    "estimatedCost"?: number | null;
+    "estimatedRows"?: number | null;
+    "actualRows"?: number | null;
+    "actualTimeMs"?: number | null;
+    "buffersHit"?: number | null;
+    "buffersRead"?: number | null;
+    "warning"?: string;
+    "children"?: ExplainPlanNode[];
+
+    /** Creates a new ExplainPlanNode instance. */
+    constructor($$source: Partial<ExplainPlanNode> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("op" in $$source)) {
+            this["op"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExplainPlanNode instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExplainPlanNode {
+        const $$createField13_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("children" in $$parsedSource) {
+            $$parsedSource["children"] = $$createField13_0($$parsedSource["children"]);
+        }
+        return new ExplainPlanNode($$parsedSource as Partial<ExplainPlanNode>);
+    }
+}
+
+/**
+ * ExplainPlanResult holds raw and normalized hierarchical EXPLAIN output.
+ */
+export class ExplainPlanResult {
+    "engine": string;
+
+    /**
+     * json | sqlite | xml | text
+     */
+    "format": string;
+    "statement": string;
+    "rawPlan"?: string;
+    "root": ExplainPlanNode[];
+    "flat": ExplainPlanNode[];
+    "totalCost"?: number | null;
+    "totalTimeMs"?: number | null;
+    "durationMs": number;
+    "analyzed": boolean;
+    "rolledBack"?: boolean;
+    "warnings"?: string[];
+
+    /** Creates a new ExplainPlanResult instance. */
+    constructor($$source: Partial<ExplainPlanResult> = {}) {
+        if (!("engine" in $$source)) {
+            this["engine"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("statement" in $$source)) {
+            this["statement"] = "";
+        }
+        if (!("root" in $$source)) {
+            this["root"] = [];
+        }
+        if (!("flat" in $$source)) {
+            this["flat"] = [];
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("analyzed" in $$source)) {
+            this["analyzed"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExplainPlanResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExplainPlanResult {
+        const $$createField4_0 = $$createType13;
+        const $$createField5_0 = $$createType13;
+        const $$createField11_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("root" in $$parsedSource) {
+            $$parsedSource["root"] = $$createField4_0($$parsedSource["root"]);
+        }
+        if ("flat" in $$parsedSource) {
+            $$parsedSource["flat"] = $$createField5_0($$parsedSource["flat"]);
+        }
+        if ("warnings" in $$parsedSource) {
+            $$parsedSource["warnings"] = $$createField11_0($$parsedSource["warnings"]);
+        }
+        return new ExplainPlanResult($$parsedSource as Partial<ExplainPlanResult>);
+    }
+}
+
+/**
  * ExportResult summarizes a completed streaming disk export.
  */
 export class ExportResult {
@@ -597,6 +711,104 @@ export class ExportResult {
     static createFrom($$source: any = {}): ExportResult {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ExportResult($$parsedSource as Partial<ExportResult>);
+    }
+}
+
+/**
+ * FKLookupOption represents one selectable referenced row returned by LookupFKValues.
+ */
+export class FKLookupOption {
+    "value": any;
+    "label": string;
+
+    /** Creates a new FKLookupOption instance. */
+    constructor($$source: Partial<FKLookupOption> = {}) {
+        if (!("value" in $$source)) {
+            this["value"] = null;
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FKLookupOption instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FKLookupOption {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new FKLookupOption($$parsedSource as Partial<FKLookupOption>);
+    }
+}
+
+/**
+ * FKLookupRequest configures a capped, parameterized foreign-key value lookup.
+ */
+export class FKLookupRequest {
+    "refTable": string;
+    "refColumn": string;
+    "labelCol"?: string;
+    "search"?: string;
+    "limit"?: number;
+    "database"?: string;
+
+    /** Creates a new FKLookupRequest instance. */
+    constructor($$source: Partial<FKLookupRequest> = {}) {
+        if (!("refTable" in $$source)) {
+            this["refTable"] = "";
+        }
+        if (!("refColumn" in $$source)) {
+            this["refColumn"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FKLookupRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FKLookupRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new FKLookupRequest($$parsedSource as Partial<FKLookupRequest>);
+    }
+}
+
+/**
+ * FKLookupResult returns selectable foreign-key values capped at 50 rows.
+ */
+export class FKLookupResult {
+    "refTable": string;
+    "refColumn": string;
+    "labelCol"?: string;
+    "options": FKLookupOption[];
+    "truncated"?: boolean;
+
+    /** Creates a new FKLookupResult instance. */
+    constructor($$source: Partial<FKLookupResult> = {}) {
+        if (!("refTable" in $$source)) {
+            this["refTable"] = "";
+        }
+        if (!("refColumn" in $$source)) {
+            this["refColumn"] = "";
+        }
+        if (!("options" in $$source)) {
+            this["options"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FKLookupResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FKLookupResult {
+        const $$createField3_0 = $$createType15;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("options" in $$parsedSource) {
+            $$parsedSource["options"] = $$createField3_0($$parsedSource["options"]);
+        }
+        return new FKLookupResult($$parsedSource as Partial<FKLookupResult>);
     }
 }
 
@@ -681,7 +893,7 @@ export class ImportDataRequest {
      * Creates a new ImportDataRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ImportDataRequest {
-        const $$createField5_0 = $$createType12;
+        const $$createField5_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columnMap" in $$parsedSource) {
             $$parsedSource["columnMap"] = $$createField5_0($$parsedSource["columnMap"]);
@@ -750,7 +962,7 @@ export class ImportPreview {
      */
     static createFrom($$source: any = {}): ImportPreview {
         const $$createField1_0 = $$createType0;
-        const $$createField2_0 = $$createType13;
+        const $$createField2_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -914,8 +1126,8 @@ export class QueryPlan {
      */
     static createFrom($$source: any = {}): QueryPlan {
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType15;
-        const $$createField6_0 = $$createType17;
+        const $$createField5_0 = $$createType19;
+        const $$createField6_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
@@ -974,8 +1186,8 @@ export class QueryResult {
      */
     static createFrom($$source: any = {}): QueryResult {
         const $$createField0_0 = $$createType0;
-        const $$createField1_0 = $$createType15;
-        const $$createField9_0 = $$createType19;
+        const $$createField1_0 = $$createType19;
+        const $$createField9_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -1020,7 +1232,7 @@ export class QueryResultSet {
      */
     static createFrom($$source: any = {}): QueryResultSet {
         const $$createField0_0 = $$createType0;
-        const $$createField1_0 = $$createType15;
+        const $$createField1_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -1126,6 +1338,55 @@ export class SQLExportOptions {
             $$parsedSource["tables"] = $$createField1_0($$parsedSource["tables"]);
         }
         return new SQLExportOptions($$parsedSource as Partial<SQLExportOptions>);
+    }
+}
+
+/**
+ * ScheduledBackupRunResult reports the outcome of one encrypted DEV0ENC1 scheduled backup.
+ * It never contains plaintext passphrases or DB credentials.
+ */
+export class ScheduledBackupRunResult {
+    "scheduleId": string;
+    "outPath": string;
+    "fileName": string;
+    "rows": number;
+    "bytes": number;
+    "durationMs": number;
+    "executedAt": string;
+
+    /** Creates a new ScheduledBackupRunResult instance. */
+    constructor($$source: Partial<ScheduledBackupRunResult> = {}) {
+        if (!("scheduleId" in $$source)) {
+            this["scheduleId"] = "";
+        }
+        if (!("outPath" in $$source)) {
+            this["outPath"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = 0;
+        }
+        if (!("bytes" in $$source)) {
+            this["bytes"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("executedAt" in $$source)) {
+            this["executedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduledBackupRunResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ScheduledBackupRunResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScheduledBackupRunResult($$parsedSource as Partial<ScheduledBackupRunResult>);
     }
 }
 
@@ -1393,7 +1654,7 @@ export class TableAlterOp {
      * Creates a new TableAlterOp instance from a string or object.
      */
     static createFrom($$source: any = {}): TableAlterOp {
-        const $$createField1_0 = $$createType20;
+        const $$createField1_0 = $$createType24;
         const $$createField11_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("column" in $$parsedSource) {
@@ -1437,7 +1698,7 @@ export class TableDDL {
      * Creates a new TableDDL instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDDL {
-        const $$createField3_0 = $$createType22;
+        const $$createField3_0 = $$createType26;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField3_0($$parsedSource["indexes"]);
@@ -1571,10 +1832,10 @@ export class TableFullSchema {
      * Creates a new TableFullSchema instance from a string or object.
      */
     static createFrom($$source: any = {}): TableFullSchema {
-        const $$createField8_0 = $$createType24;
-        const $$createField9_0 = $$createType22;
+        const $$createField8_0 = $$createType28;
+        const $$createField9_0 = $$createType26;
         const $$createField10_0 = $$createType9;
-        const $$createField11_0 = $$createType26;
+        const $$createField11_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField8_0($$parsedSource["columns"]);
@@ -1620,8 +1881,8 @@ export class TablePreviewOptions {
      * Creates a new TablePreviewOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TablePreviewOptions {
-        const $$createField3_0 = $$createType28;
-        const $$createField4_0 = $$createType30;
+        const $$createField3_0 = $$createType32;
+        const $$createField4_0 = $$createType34;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sorts" in $$parsedSource) {
             $$parsedSource["sorts"] = $$createField3_0($$parsedSource["sorts"]);
@@ -1708,22 +1969,26 @@ const $$createType8 = ForeignKeyEdge.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = ColumnInfo.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $Create.Map($Create.Any, $Create.Any);
-const $$createType13 = $Create.Array($$createType0);
-const $$createType14 = $Create.Array($Create.Any);
+const $$createType12 = ExplainPlanNode.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = FKLookupOption.createFrom;
 const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = PlanNode.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = QueryResultSet.createFrom;
+const $$createType16 = $Create.Map($Create.Any, $Create.Any);
+const $$createType17 = $Create.Array($$createType0);
+const $$createType18 = $Create.Array($Create.Any);
 const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = ColumnSpec.createFrom;
-const $$createType21 = IndexInfo.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = ColumnDetail.createFrom;
-const $$createType24 = $Create.Array($$createType23);
-const $$createType25 = DBObjectInfo.createFrom;
+const $$createType20 = PlanNode.createFrom;
+const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = QueryResultSet.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = ColumnSpec.createFrom;
+const $$createType25 = IndexInfo.createFrom;
 const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = TableSortSpec.createFrom;
+const $$createType27 = ColumnDetail.createFrom;
 const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = TableFilter.createFrom;
+const $$createType29 = DBObjectInfo.createFrom;
 const $$createType30 = $Create.Array($$createType29);
+const $$createType31 = TableSortSpec.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = TableFilter.createFrom;
+const $$createType34 = $Create.Array($$createType33);
