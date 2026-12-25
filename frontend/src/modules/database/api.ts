@@ -1,6 +1,7 @@
 import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
 import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
+import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
 import { invoke } from '../../lib/invoke';
 import type {
   BackupInfo,
@@ -119,6 +120,15 @@ export interface AnalyzedQueryPlan extends Omit<QueryPlan, 'nodes'> {
   analyzed?: boolean;
   rolledBack?: boolean;
 }
+
+export type ExplainPlanNode = wdb.ExplainPlanNode;
+export type ExplainPlanResult = wdb.ExplainPlanResult;
+export type FKLookupOption = wdb.FKLookupOption;
+export type FKLookupRequest = wdb.FKLookupRequest;
+export type FKLookupResult = wdb.FKLookupResult;
+export type ScheduledBackupRunResult = wdb.ScheduledBackupRunResult;
+export type WorkspaceSQLQuery = wws.WorkspaceSQLQuery;
+export type DBBackupSchedule = wstore.DBBackupSchedule;
 
 export type {
   ColumnDetail,
@@ -577,4 +587,43 @@ export const databaseApi = {
       () => wailsDB.SearchDBCatalog(query, limit),
       () => [],
     ),
+  lookupDBFKValues: (connId: string, req: FKLookupRequest) =>
+    invoke<FKLookupResult>(
+      'DBAPI',
+      'LookupDBFKValues',
+      () => wailsDB.LookupDBFKValues(connId, req as unknown as wdb.FKLookupRequest),
+      () => ({ refTable: req.refTable, refColumn: req.refColumn, options: [], truncated: false }),
+    ),
+  explainDBQueryPlan: (connId: string, database: string, sqlText: string, analyze: boolean, confirmProd = false) =>
+    invoke<ExplainPlanResult>('DBAPI', 'ExplainDBQueryPlan', () =>
+      wailsDB.ExplainDBQueryPlan(connId, database, sqlText, analyze, confirmProd),
+    ),
+  listWorkspaceSQLQueries: (projectDir: string) =>
+    invoke<WorkspaceSQLQuery[]>(
+      'DBAPI',
+      'ListWorkspaceSQLQueries',
+      () => wailsDB.ListWorkspaceSQLQueries(projectDir),
+      () => [],
+    ),
+  saveWorkspaceSQLQuery: (projectDir: string, q: WorkspaceSQLQuery) =>
+    invoke<WorkspaceSQLQuery>('DBAPI', 'SaveWorkspaceSQLQuery', () =>
+      wailsDB.SaveWorkspaceSQLQuery(projectDir, q as unknown as wws.WorkspaceSQLQuery),
+    ),
+  deleteWorkspaceSQLQuery: (projectDir: string, fileName: string) =>
+    invoke<void>('DBAPI', 'DeleteWorkspaceSQLQuery', () => wailsDB.DeleteWorkspaceSQLQuery(projectDir, fileName)),
+  listDBBackupSchedules: (connId: string) =>
+    invoke<DBBackupSchedule[]>(
+      'DBAPI',
+      'ListDBBackupSchedules',
+      () => wailsDB.ListDBBackupSchedules(connId),
+      () => [],
+    ),
+  saveDBBackupSchedule: (sched: DBBackupSchedule, passphrase: string) =>
+    invoke<DBBackupSchedule>('DBAPI', 'SaveDBBackupSchedule', () =>
+      wailsDB.SaveDBBackupSchedule(sched as unknown as wstore.DBBackupSchedule, passphrase),
+    ),
+  deleteDBBackupSchedule: (id: string) =>
+    invoke<void>('DBAPI', 'DeleteDBBackupSchedule', () => wailsDB.DeleteDBBackupSchedule(id)),
+  runDBBackupScheduleNow: (id: string) =>
+    invoke<ScheduledBackupRunResult>('DBAPI', 'RunDBBackupScheduleNow', () => wailsDB.RunDBBackupScheduleNow(id)),
 };

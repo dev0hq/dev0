@@ -88,11 +88,20 @@
           data-rc={`${rIdx}:${cIdx}`}
           title={effectiveCell === null
             ? 'SQL NULL'
-            : cellEditable
-              ? 'Inspect (Enter) / Edit (Double-click or F2) / Copy (Ctrl+C)'
-              : 'Inspect (Enter) / Copy (Ctrl+C)'}
+            : fk
+              ? 'Inspect (Enter) / Ctrl+Click to jump FK / Double-click to edit'
+              : cellEditable
+                ? 'Inspect (Enter) / Edit (Double-click or F2) / Copy (Ctrl+C)'
+                : 'Inspect (Enter) / Copy (Ctrl+C)'}
           aria-label={`${colName}: ${effectiveCell === null ? 'NULL' : String(effectiveCell)}`}
-          onclick={() => ctx.onInspectCell(colName, effectiveCell)}
+          onclick={(e) => {
+            if ((e.ctrlKey || e.metaKey) && fk && preview && !preview.isNull) {
+              e.preventDefault();
+              ctx.onJumpFK(fk, effectiveCell);
+              return;
+            }
+            ctx.onInspectCell(colName, effectiveCell);
+          }}
           ondblclick={() => {
             if (cellEditable && rowPK) ctx.onEditCell(rowPK, colName, effectiveCell);
           }}

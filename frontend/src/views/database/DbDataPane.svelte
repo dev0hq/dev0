@@ -13,6 +13,7 @@
   import { databaseApi } from '../../modules/database/api';
   import DbCellOverlays from './DbCellOverlays.svelte';
   import DbDataGrid from './DbDataGrid.svelte';
+  import DbFkAutocomplete from './DbFkAutocomplete.svelte';
   import DbSelectionStatsStrip from './DbSelectionStatsStrip.svelte';
   import { DATA_PAGE_SIZES } from './dbHelpers';
 
@@ -24,6 +25,8 @@
     grid: GridProps;
     overlay: OverlayProps;
     editCell: ComponentProps<typeof DbCellOverlays>['editCell'];
+    connId?: string;
+    database?: string;
     engine?: string;
     tables?: string[];
     readOnly?: boolean;
@@ -68,6 +71,9 @@
   const hiddenSet = $derived(new Set(hiddenColumns));
   const editable = $derived(Boolean(p.grid.hasActive && p.grid.activeTable && !p.readOnly));
   const gridOffset = $derived(p.gridOffset ?? 0);
+  const activeEditFK = $derived(
+    editCell && p.connId ? (p.grid.fkByColumn?.get(editCell.col.toLowerCase()) ?? null) : null,
+  );
   const showingDisplay = $derived.by(() => {
     const total = p.grid.result?.totalCount;
     if (!p.grid.result || !p.grid.activeResultSet || total == null) return p.showingRange ?? '';
@@ -301,6 +307,20 @@
   <div class="data-body">
     <DbDataGrid {...p.grid} {filterBarOpen} {hiddenColumns} selectable={Boolean(p.grid.onToggleRowSelect)} />
     {#if !p.grid.running && p.grid.result}
+      {#if editCell && activeEditFK && p.connId && !editCell.isNull}
+        <div class="fk-ac-wrap">
+          <DbFkAutocomplete
+            connId={p.connId}
+            database={p.database}
+            fk={activeEditFK}
+            search={editCell.val}
+            onSelect={(val) => {
+              if (editCell) editCell.val = val;
+            }}
+            onJumpFK={p.grid.onJumpFK}
+          />
+        </div>
+      {/if}
       <DbCellOverlays
         {...p.overlay}
         activeTable={p.grid.activeTable}
@@ -325,6 +345,12 @@
   }
   .data-body {
     flex: 1;
+  }
+  .fk-ac-wrap {
+    padding: 6px 14px 0;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    flex: none;
   }
   .data-toolbar,
   .toolbar-group {
