@@ -20,6 +20,7 @@ func (m *HTTPModule) trafficProxy() *httpclient.TrafficProxy {
 	}
 	tp := httpclient.NewTrafficProxy(store.Redact)
 	tp.SetOnRecord(func(ex httpclient.CapturedExchange) {
+		m.recordTraceForExchange(ex)
 		m.mu.RLock()
 		deps := m.deps
 		m.mu.RUnlock()
