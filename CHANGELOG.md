@@ -6,6 +6,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-25
+
+Major daemon-first release consolidating the **`v6.1`–`v7.0`** cycle: Database Pro v2 (FK lookup, multi-engine visual `EXPLAIN`, `.dev0/queries/*.sql`, scheduled `DEV0ENC1` backups, parameterized prompts, pinned tabs), ephemeral branch worktree stacks (`<branch>.<site>.test` + cloned non-prod DB), HTTP Studio v3 (Insomnia v4, WS/SSE templates, Proxy Tap replay, local request trace correlation), live Plugin Protocol v4 runtime wiring, MCP Hub v2 (9 new tools, 3 resources, 3 prompts, non-prod session policies, audit export), 60s pure-SVG topology sparklines, saved log filter presets, native cross-OS packaging (`.dmg`, `.AppImage`, `.deb`, Homebrew cask), SHA-pinned supply-chain CI with frontend CycloneDX SBOM and `0` npm high/critical vulns, **36** weekly Go fuzz targets, **23** Playwright E2E specs, **`config.json` / `.dev0.json` `schemaVersion: 6`**, **`dev0d` IPC Protocol v6**, and **Plugin Protocol v5**.
+
+### Breaking Changes
+
+- **`config.json` & `.dev0.json` `schemaVersion: 6`:** Losslessly auto-migrates `v3`, `v4`, and `v5` files with atomic `0600` backups (`config.v{3,4,5}.*.bak.json`). **Direct `v2` auto-migration is retired** (`schemaVersion < 3` fails with an explicit upgrade-via-`v6.x` error).
+- **`dev0d` IPC Protocol v6 (`MinProtocolVersion = 5`):** Retires IPC Protocol v4. Restart `dev0d` cleanly (**Quit & stop stack**) during upgrade.
+- **Plugin Protocol v5 (`MinPluginProtocolVersion = 3`):** Retires the legacy Protocol v2 adapter shim (`ErrPluginProtocolV2Retired`).
+
+### Added
+
+- **Database Pro v2 (`internal/db/`, `internal/workspace/queries.go`, `internal/store/db_backup_schedules.go`, `internal/app/mod_db_v7.go`, `frontend/src/views/database/`):**
+  - Added parameterized `LookupDBFKValues` (capped at `50` rows) and debounced `DbFkAutocomplete.svelte` with `Ctrl+Click` FK jump in `DbDataPane.svelte`.
+  - Added normalized multi-engine `ExplainDBQueryPlan` (`Postgres`, `MySQL`/`MariaDB`, `SQLite`, `MSSQL`) and `DbExplainPane.svelte` with cost/row bars, sequential-scan warnings, and `confirmProd` enforcement on `ANALYZE`.
+  - Added workspace-shared `.dev0/queries/*.sql` frontmatter parser/sync (`DbRepoQueriesPanel.svelte`, included credential-free in `.dev0.bundle`), parameterized `:param` / `{{param}}` query prompts (`DbParamPromptDialog.svelte`), pinned result tabs, and plugin SQL formatting.
+  - Added scheduled `DEV0ENC1` `.sql.gz.enc` backups (`backup_schedule.go`, `DbBackupSchedulesPanel.svelte`) storing OS keyring passphrase references only.
+- **Ephemeral Branch Worktree Stacks (`internal/db/clone.go`, `internal/vhosts/env_rewrite.go`, `internal/store/worktree_stacks.go`, `internal/app/mod_sites_worktree.go`, `frontend/src/views/{sites,reviews}/`):**
+  - Added 1-click `<branch>.<site>.test` + leaf TLS + optional isolated non-prod DB clone (SQLite copy, Postgres `TEMPLATE`, MySQL/MariaDB streaming clone — strictly refused on `prod`) + atomic `.env` rewrite with `0600` backup.
+  - Added `SiteWorktreeDialog.svelte`, `SiteWorktreeList.svelte`, **Sites** worktree filters/badges, 1-click PR/MR launch/teardown from `ReviewsView`, and `dev0 --cli worktree up|list|down <site> [branch] [--clone-db]`.
+- **HTTP Studio v3, Request Trace & Live Plugin v4 Wiring (`internal/httpclient/insomnia.go`, `internal/store/http_realtime.go`, `internal/app/{mod_http_v7,mod_trace,mod_plugins_v7}.go`, `frontend/src/views/http/`):**
+  - Added Insomnia v4 import/export with secret redaction, saved WS/SSE message templates (`http_realtime_templates`), Proxy Tap replay, and loopback/`.test`-restricted webhook forwarding.
+  - Added opt-in bounded Request Trace correlation ring (`ListRequestTraces`, `GetRequestTraceDetail`) and lazy-loaded `RequestTraceDrawer.svelte`.
+  - Wired live Plugin Protocol v4 runtime hooks (`PluginTabHost.svelte` for `ui:tab`, `formatter:sql`, `formatter:redis`, and federated `mcp:tool` calls as `plugin:<id>:<tool>`).
+- **MCP Hub v2, Observability & StatusBar Polish (`internal/app/{mcp_v6,mcp_policy_v7,mod_topology_v7,mod_logs_presets}.go`, `internal/store/log_presets.go`):**
+  - Added 6 read-only MCP tools (`topology_get`, `db_explain`, `db_diff_schema`, `git_worktree_list`, `remote_services_status`, `proxy_recent_requests`), 3 write-gated tools (`worktree_provision`, `worktree_teardown`, `http_run_collection`), 3 resources (`dev0://topology`, `dev0://workspace/active`, redacted `dev0://site/{domain}/env`), and 3 diagnostic prompts (`diagnose_502`, `review_pr_locally`, `analyze_slow_sql`).
+  - Added in-memory non-prod session rules (`SetMCPToolSessionRule`, `ListMCPToolSessionRules`, `ClearMCPToolSessionRules`; never bypasses `confirmProd` or `ErrMCPNoGUIApprover`) and redacted JSON/CSV `ExportMCPAuditLog` with formula-injection neutralization.
+  - Added 60s pure-SVG topology sparklines & worktree nodes (`GetStackTopologySparklines`), saved SQLite log filter presets (`log_filter_presets`), and Mailpit quick-jump in `ShellStatusBar`.
+- **Platform v7 (`internal/config/{schema_v6,workspace_v6}.go`, `internal/daemon/{ipc_v6,proxy_owner,tunnel_owner,scheduler_owner,window_sync_v2}.go`, `internal/plugins/protocol_v5.go`):**
+  - Upgraded `config.json` to `schemaVersion: 6` (`daemon.ownProxy`, `daemon.ownTunnels`, `daemon.ownScheduler`, `worktrees`, `mcp.policy`) and `.dev0.json` to `schemaVersion: 6` (`queriesDir`, `worktree` template).
+  - Upgraded `dev0d` to **IPC Protocol v6** (`proxy.{status,reload}`, `tunnel.{up,down,list}`, `jobs.{list,trigger,history}`, `window.state.{set,get}`) and `WindowSyncHub` v2 (`activeWorkspace`, `activeOverlay`, `detachedPanes`, `connectionLocks`).
+  - Upgraded Tier B plugins to **Plugin Protocol v5** (`log:parser` / `log.parse`, `db:driver:stream` / `db.query.stream`, `v5`/`v4`/`v3` fallback).
+- **Cross-OS Native Packaging, Supply Chain, Fuzz 36 & E2E 23:**
+  - Added macOS `.app` + `.dmg` + automated `publish-homebrew` cask job (`packaging/homebrew/dev0.rb.tmpl`) and Linux `.AppImage` + `.deb` packaging (`packaging/linux/`).
+  - Pinned all 11 unique GitHub Actions across all workflows to verified 40-char commit SHAs, pinned Chocolatey `nsis` `3.13.0` and `appimagetool` `1.9.1` (SHA-256), emitted `sbom-frontend.cdx.json` (CycloneDX 1.5), and cleared dev-dep `domutils` advisory via `postcss-html.htmlparser2` override (`npm audit --audit-level=high` = `0` vulnerabilities).
+  - Added **10 new Go fuzz targets** (**36 total** in `.github/workflows/fuzz.yml`) and expanded Playwright E2E to **23/23** specs (`worktrees`, `backups-explain`, `mcp-plugins`, `v7`).
+  - Authored [`docs/migration/v6-to-v7.md`](docs/migration/v6-to-v7.md) (with rollback drill), added Tier B DuckDB/analytics `db:driver` reference plugin template to `docs/guide/plugin-authoring.md`, regenerated arch-scoped Windows `.syso` objects, and synced all active docs.
+
+### Fixed
+
+- Fixed Svelte 5 `effect_update_depth_exceeded` in `DbParamPromptDialog.svelte` by wrapping `values` read in `untrack()`.
+- Fixed async CodeMirror mount timing race in `e2e/backups-explain.spec.mjs`.
+- Fixed JSON redaction regexes (`cookieRe`/`jsonKVRe`) in `internal/store/secrets.go` so redacted JSON remains valid.
+
 ## [6.0.0] - 2026-12-23
 
 Major workbench release covering the full `v5.2`–`v6.0` cycle: MariaDB/MSSQL database drivers, row-level Data Diff & Sync, `Ctrl+P` Quick Jump, grid selection stats, AES-256-GCM encrypted backups, Redis v2 (Lua/Pipeline, prefix memory tree, live `MONITOR`), HTTP Studio v2 (OpenAPI 3 / Postman v2.1 import & export, extractors, response diff, GraphQL introspection), Stack Topology graph, `.dev0.json` v5 Overlays, secret-free `.dev0.bundle` team bundles, `schemaVersion: 5` config auto-migration, `dev0d` IPC Protocol v5, Plugin Protocol v4, Global Search v2, multi-window sync, and 26 weekly Go fuzz targets.

@@ -8,23 +8,26 @@
 | --- | --- | --- | --- | --- |
 | Runtime model | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | Desktop shell | Go + Wails + system WebView2 | Native Windows GUI | Native control panel | Electron + daemon |
-| Binary / stack footprint | `59.26 MB` `dev0.exe` + `18.32 MB` `dev0d.exe` (unstripped local `v6.0.0`); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
+| Binary / stack footprint | `43.56 MB` `dev0.exe` + `12.58 MB` `dev0d.exe` (stripped release `v7.0.0`; `60.06 MB` / `18.52 MB` unstripped); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
 | Custom services | Declarative `services.d/*.json` | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | Auto `.test` + local TLS | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | Built-in DB, Redis, SSH & PR tools | Yes | External tools (HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | Least-privilege GUI | Never runs GUI as Admin | Often needs Admin | Often needs Admin | Privileged backend service |
 
-## Measured `v6.0.0` Engineering Footprint
+## Measured `v7.0.0` Engineering Footprint
 
-Measured on the `v6.0.0` build (local unstripped Windows binaries, production Vite build, `wails3` binding generator, and `arch_test.go` checks):
+Measured on the `v7.0.0` build (Windows `amd64` `-trimpath -s -w` release builds & unstripped local builds, production Vite build, `wails3` binding generator, and `arch_test.go` checks):
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| `dev0.exe` binary size | `59.26 MB` | Unstripped local `v6.0.0` build (includes HeidiSQL DB Workbench, MariaDB/MSSQL, Redis v2, HTTP v2, Topology) |
-| `dev0d.exe` binary size | `18.32 MB` | Unstripped local `v6.0.0` headless daemon (`IPC Protocol v5`, DB pool broker, window sync, PTY mux) |
-| Eager `index.js` chunk | `67.06 kB` raw / `22.24 kB` gzip | Stays under `80 kB` raw / `26 kB` gzip ceiling via lazy overlays & CodeMirror 6 |
-| Weekly Go fuzz targets | `26` | Expanded from `18` (`+DB`, `+HTTP`, `+bundle`, `+IPC v5` fuzzers) |
-| Generated Wails v3 surface | `16` services / `532` methods / `265` models | Zero hand-maintained RPC shims (`frontend/bindings/`) |
+| `dev0.exe` binary size (stripped) | `43.56 MB` (`45,677,056 bytes`) | `-trimpath -tags production -ldflags "-H windowsgui -s -w"` |
+| `dev0.exe` binary size (unstripped) | `60.06 MB` (`62,982,144 bytes`) | Under `65 MB` ceiling (includes DB Pro v2, worktrees, HTTP v3, trace, MCP v2, Plugin v5) |
+| `dev0d.exe` binary size (stripped) | `12.58 MB` (`13,194,240 bytes`) | `-trimpath -ldflags "-s -w"` |
+| `dev0d.exe` binary size (unstripped) | `18.52 MB` (`19,424,768 bytes`) | Under `24 MB` ceiling (`IPC Protocol v6`, ownership toggles, `WindowSyncHub` v2) |
+| Eager `index.js` chunk | `71.31 kB` raw / `23.68 kB` gzip | Stays under `80 kB` raw / `26 kB` gzip ceiling via lazy `ShellV7Drawers` & CodeMirror 6 |
+| Weekly Go fuzz targets | `36` | Expanded from `26` (`+10` v7 fuzzers across DB, worktrees, Insomnia, tap, MCP, IPC v6, schema v6) |
+| Frontend & E2E suites | `79/79` unit tests · `23/23` E2E specs | `16` Node test files; Playwright across `smoke`, `database`, `v6`, `worktrees`, `backups-explain`, `mcp-plugins`, `v7` |
+| Generated Wails v3 surface | `16` services / `569` methods / `294` models | Zero hand-maintained RPC shims (`frontend/bindings/`) |
 | Modularity ceilings (`arch_test.go`) | `0` Go files `> 800 LOC`, `0` `.svelte` files `> 450 LOC` | Zero grandfathered exceptions |
 
 ## Historical Process Memory Baseline (`v1.x` Local Snapshot)

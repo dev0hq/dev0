@@ -74,17 +74,17 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | Module | What it does |
 | --- | --- |
 | **Services** | Start, stop, restart, topological `dependsOn` readiness, health-probe latency, layered SVG **Stack Topology** graph (`Table \| Topology`, conflict highlights, layer filters), native Job Object CPU/RAM telemetry, auto-restarting multi-worker PHP-CGI pools, local cron scheduled jobs, `ServiceManifest` v2 resource limits, and loopback MinIO/S3 & Meilisearch inspectors — plus opt-in presets (`caddy`, `meilisearch`, `minio`, `mongodb`, `apache`), Node/NVM & Composer PHAR manager, and PHP ABI/extension DLL manager. |
-| **Sites** | Auto-discovers `.test` projects with subdomain aliases, optional non-elevated loopback wildcard DNS, **native pure-Go proxy & FastCGI engine** (default on fresh installs; Nginx/Caddy/Apache remain selectable) with `/index.php` front-controller fallback, SNI TLS 1.2+ H2 auto-renewal, CodeMirror 6 `.env`/config editor, auto-discovered tasks, local Git write ops & worktrees, scaffolds, watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel`). |
-| **Logs** | Unified virtualized live tail across local services, multi-file merged logs, and remote devbox streams (`logs:live`), bounded `25 MiB` rotating session index (`QueryLogsV2` with `since:15m` and structured predicates), clickable JSON field chips, stack-trace error grouping, Caddy/Symfony parsers, `.jsonl` export, and unified StatusBar log drawer (``Ctrl+` ``). |
-| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, FIDO2 `sk-*` key recognition, allowlisted `ProxyCommand` templates (`aws ssm`, `cloudflared access ssh`, `ssh -W`), opt-in agent forwarding, unified `~/.ssh/config` `Include`/`ProxyJump` import, full SFTP browser with mtime-safe CodeMirror 6 editor, Ed25519 key generator, `-L`/`-R`/`-D` saved tunnels, and multi-host deploy snippets. |
-| **Databases** | HeidiSQL-style multi-schema **MySQL / MariaDB**, **PostgreSQL**, **MSSQL**, and **SQLite** workbench (SSH & `db:driver` / remote-tunneled DBs): nested folder grouping (`Folder \| Env \| Flat`), `Ctrl+P` Quick Jump catalog search, inline SSH tunnel creation/bastion/TOFU retry, pre-save connection testing, opt-in prod write unlock, expandable Server → Databases tree, 8-tab workspace (`Database \| Table \| Data \| Query \| ER \| Diff [Schema \| Data] \| Backups \| Server`), inline Table Designer, Power Data Grid (selection stats strip, Visual/Raw `WHERE`, multi-sort, `Copy As`), row-level Data Diff & Sync, AES-256-GCM encrypted `.sql.gz.enc` backups, `--cli db` (`query`/`diff`), read-only MCP v5 tools, and Safe Mode/`confirmProd` guards. |
-| **Redis** | Dedicated `redis_connections` table with folder grouping & pre-save draft testing, cursor-based `ForEachMaster` Cluster/Sentinel/Standalone `SCAN` tree & bulk delete, `db0–db15` switcher, typed Hash/List/Set/ZSet editors, Streams v2, live Pub/Sub, **Lua & Pipeline** batch runner, `:` **prefix memory tree**, bounded live **`MONITOR`** stream (200-line cap, 5-min auto-stop, `confirmProd`), opt-in RESP3, 2s telemetry, and Safe Mode console. |
-| **HTTP & Webhooks** | Multi-tab REST / GraphQL (1-click **schema introspection**) / WebSocket / SSE client, OpenAPI 3 / Postman v2.1 import & OpenAPI 3.0.3 export, KV Params/Headers/Multipart, Collections/History/Environments (`{{var}}` interpolation), OS keyring `SecretRef` secrets, sequential Collection Runner (`--cli http run`), `httptrace` waterfall, declarative `jsonpath`/`header`/`regex` extractors, pinned baseline **response diff**, live Traffic Inspector, and webhook catcher/mock/HMAC/forward rules. |
-| **Reviews** | Interactive `ForgeV2` PR/MR reviews across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps: conversation threads, line-anchored inline diff comments, CI check-run diff annotations, disposable `git worktree` checkout, SQLite offline inbox cache, opt-in ETag refresh, CLI (`--cli reviews`), and OS keyring tokens. |
+| **Sites** | Auto-discovers `.test` projects with subdomain aliases, **ephemeral branch worktree stacks** (`<branch>.<site>.test` + leaf TLS + optional non-prod DB clone + atomic `.env` rewrite), optional non-elevated loopback wildcard DNS, **native pure-Go proxy & FastCGI engine** (default on fresh installs; Nginx/Caddy/Apache remain selectable) with `/index.php` front-controller fallback, SNI TLS 1.2+ H2 auto-renewal, CodeMirror 6 `.env`/config editor, auto-discovered tasks, local Git write ops & worktrees, scaffolds, watchers, and share tunnels (`cloudflared` / `ngrok` / `zrok` / `localtunnel`). |
+| **Logs** | Unified virtualized live tail across local services, multi-file merged logs, and remote devbox streams (`logs:live`), **saved filter presets** (`log_filter_presets`), bounded `25 MiB` rotating session index (`QueryLogsV2` with `since:15m` and structured predicates), clickable JSON field chips, stack-trace error grouping, Caddy/Symfony parsers, `.jsonl` export, and unified StatusBar log drawer (``Ctrl+` ``). |
+| **SSH & SFTP** | Multi-tab SSH sessions, bastion hosts, FIDO2 `sk-*` key recognition, allowlisted `ProxyCommand` templates (`aws ssm`, `cloudflared access ssh`, `ssh -W`), opt-in agent forwarding, unified `~/.ssh/config` `Include`/`ProxyJump` import, full SFTP browser with mtime-safe CodeMirror 6 editor, Ed25519 key generator, daemon-owned `-L`/`-R`/`-D` saved tunnels (`ownTunnels`), and multi-host deploy snippets. |
+| **Databases** | HeidiSQL-style multi-schema **MySQL / MariaDB**, **PostgreSQL**, **MSSQL**, and **SQLite** workbench (SSH & `db:driver` / remote-tunneled DBs): nested folder grouping (`Folder \| Env \| Flat`), `Ctrl+P` Quick Jump, inline SSH tunnel creation/bastion/TOFU retry, pre-save draft testing, opt-in prod write unlock, expandable Server → Databases tree, 8-tab workspace (`Database \| Table \| Data \| Query \| ER \| Diff [Schema \| Data] \| Backups \| Server`), inline Table Designer, Power Data Grid (FK autocomplete & jump, selection stats, Visual/Raw `WHERE`, multi-sort, `Copy As`), **visual multi-engine `EXPLAIN`**, **`.dev0/queries/*.sql` repo SQL**, parameterized prompts, pinned tabs, Data Diff & Sync, **scheduled `DEV0ENC1` `.sql.gz.enc` backups** (keyring ref only), `--cli db`, read-only MCP tools, and Safe Mode/`confirmProd` guards. |
+| **Redis** | Dedicated `redis_connections` table with folder grouping & pre-save draft testing, cursor-based `ForEachMaster` Cluster/Sentinel/Standalone `SCAN` tree & bulk delete, `db0–db15` switcher, typed Hash/List/Set/ZSet editors, Streams v2, live Pub/Sub, **Lua & Pipeline** batch runner, `:` **prefix memory tree**, bounded live **`MONITOR`** stream (200-line cap, 5-min auto-stop, `confirmProd`), plugin `formatter:redis`, opt-in RESP3, 2s telemetry, and Safe Mode console. |
+| **HTTP & Webhooks** | Multi-tab REST / GraphQL (1-click **schema introspection**) / WebSocket / SSE client (saved WS/SSE templates), OpenAPI 3 / Postman v2.1 / **Insomnia v4** import & export, KV Params/Headers/Multipart, Collections/History/Environments (`{{var}}` interpolation), OS keyring `SecretRef` secrets, sequential Collection Runner (`--cli http run`), `httptrace` waterfall, declarative `jsonpath`/`header`/`regex` extractors, pinned baseline **response diff**, live Traffic Inspector + **Proxy Tap replay & correlated `RequestTraceDrawer`**, and webhook catcher/mock/HMAC/forward rules. |
+| **Reviews** | Interactive `ForgeV2` PR/MR reviews across GitHub, GitLab, Bitbucket, Gitea, Forgejo, and Azure DevOps: conversation threads, line-anchored inline diff comments, CI check-run diff annotations, 1-click **Launch Worktree Stack** & disposable `git worktree` checkout, SQLite offline inbox cache, opt-in ETag refresh, CLI (`--cli reviews`), and OS keyring tokens. |
 | **Terminal** | Detachable `dev0d` PTY multiplexer (`64 KiB/session` scrollback ring, `dev0 --cli attach <session>`), Windows ConPTY + POSIX controlling PTY, live-preserving horizontal/vertical split panes, per-site PHP/Node/workspace env injection, lazy `@xterm/addon-web-links` & `@xterm/addon-search`, OSC 7/133 titles/markers, and SQLite Runner history. |
-| **Doctor & Mailpit** | Built-in environment diagnostics (stack RAM, cross-OS CA trust, `dev0d`, native proxy, plugin & remote drift with one-click jumps) and Mailpit inbox viewer with Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
-| **Workspaces & Plugins** | Declarative `.dev0.json` v5 manifests with **Overlays** (`SafeMode` default, `confirmProd`), secret-free SHA-256 verified **`.dev0.bundle`** team bundles, path-free `.dev0.lock` v2, fail-closed `trusted_workspaces` approval, live `workspace up/down/switch` with Switcher & `Ctrl+K` Global Search v2, and `.dev0.vault` secret bundles; opt-in Tier A `packs.d/` packs and Tier B **Plugin Protocol v4** out-of-process stdio JSON-RPC plugins (`ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`; v3/v2 fallback). |
-| **Remotes, `dev0d` & MCP Hub** | Canonical `Devbox` v4 linked to `SSHHost` (pinning `sshHostFingerprint` in SHA-256 trust), `systemd`/`supervisord`/`docker-compose`/`pm2` control, live `-f` remote log streaming, loopback tunnels + opt-in non-prod `allowAutoTunnel`; default per-user **`dev0d` daemon** (**IPC v5**, DB pool broker, multi-window sync hub, Named Pipe / `0600` Unix socket, zero TCP listener, `--in-process` fallback); opt-in MCP Hub with mutating tools behind global approval dialog and persistent redacted SQLite `mcp_audit_log`. |
+| **Doctor & Mailpit** | Built-in environment diagnostics (stack RAM, cross-OS CA trust, `dev0d`, native proxy, plugin & remote drift with one-click jumps) and Mailpit inbox viewer with StatusBar quick-jump, Headers tab, attachment downloads, and one-click OTP/link quick-copy. |
+| **Workspaces & Plugins** | Declarative `.dev0.json` v6 manifests (**Overlays**, `queriesDir`, `worktree` template), secret-free SHA-256 verified **`.dev0.bundle`** team bundles, path-free `.dev0.lock` v2, fail-closed `trusted_workspaces` approval, live `workspace up/down/switch` & `Ctrl+K` Global Search v2, and `.dev0.vault` secret bundles; opt-in Tier A `packs.d/` packs and Tier B **Plugin Protocol v5** out-of-process stdio JSON-RPC plugins (`log:parser`, `db:driver:stream`, `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`; v4/v3 fallback, v2 retired). |
+| **Remotes, `dev0d` & MCP Hub** | Canonical `Devbox` v4 linked to `SSHHost` (pinning `sshHostFingerprint` in SHA-256 trust), `systemd`/`supervisord`/`docker-compose`/`pm2` control, live `-f` remote log streaming, loopback tunnels + opt-in non-prod `allowAutoTunnel`; default per-user **`dev0d` daemon** (**IPC v6**, `ownProxy`/`ownTunnels`/`ownScheduler`, DB pool broker, **`WindowSyncHub` v2**, Named Pipe / `0600` Unix socket, zero TCP listener, `--in-process` fallback); opt-in **MCP Hub v2** with non-prod session policies, redacted JSON/CSV audit export, global approval dialog, and persistent `mcp_audit_log`. |
 
 ## Performance & Comparison
 
@@ -94,7 +94,7 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `~40.2 MB` `dev0.exe` + `12.5 MB` `dev0d.exe` (`amd64`); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `43.56 MB` `dev0.exe` + `12.58 MB` `dev0d.exe` (stripped `amd64` `v7.0.0`; `60.06 MB` / `18.52 MB` unstripped); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
@@ -106,8 +106,9 @@ Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM �
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (`v6.0.0`)** | `59.26 MB` (`amd64`, unstripped) | `go build -tags production -ldflags "-H windowsgui"` (`62,143,488 bytes`; `dev0d.exe`: `18.32 MB` / `19,212,800 bytes`; `dev0-server-ci.exe`: `58.89 MB` / `61,746,176 bytes`; release CI `-trimpath -s -w` builds are smaller) |
-| **Eager frontend `index.js` (`v6.0.0`)** | `67.06 kB` (`22.24 kB` gzip) | Budget `<= 80 kB raw / <= 26 kB gz`; down from `796.7 KB` via lazy CodeMirror 6 engine, lazy shell modals/drawers (`CommandPalette`, `LogDrawer`, `McpApprovalModal`), and `vendor-bits-ui` chunking |
+| **`dev0.exe` binary size (`v7.0.0`)** | `43.56 MB` stripped (`60.06 MB` unstripped) | `-trimpath -tags production -ldflags "-H windowsgui -s -w"` (`45,677,056 bytes`; unstripped `62,982,144 bytes`, `<= 65 MB` ceiling) |
+| **`dev0d.exe` binary size (`v7.0.0`)** | `12.58 MB` stripped (`18.52 MB` unstripped) | `-trimpath -ldflags "-s -w"` (`13,194,240 bytes`; unstripped `19,424,768 bytes`, `<= 24 MB` ceiling) |
+| **Eager frontend `index.js` (`v7.0.0`)** | `71.31 kB` (`23.68 kB` gzip) | Budget `<= 80 kB raw / <= 26 kB gz`; `16` services / `569` methods / `294` models, **`36` fuzz targets**, **`79/79` unit tests**, **`23/23` E2E specs** |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
@@ -149,10 +150,10 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v2.5.0-windows-amd64-installer.exe` (or `dev0-v2.5.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v7.0.0-windows-amd64-installer.exe` (or `dev0-v7.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v2.5.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v7.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
@@ -160,8 +161,8 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 2: Portable Executable & macOS / Linux Artifacts
 
-- **Windows:** Download `dev0-v2.5.0-windows-amd64.exe` (or `dev0-v2.5.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
-- **macOS & Linux:** Release workflows publish `dev0-v2.5.0-darwin-arm64.tar.gz`, `dev0-v2.5.0-darwin-amd64.tar.gz`, and `dev0-v2.5.0-linux-amd64.tar.gz` (verified against `SHA256SUMS.txt`) with real POSIX controlling PTY (`github.com/creack/pty`, pure Go / zero CGO) and cross-OS CA checks in Doctor.
+- **Windows:** Download `dev0-v7.0.0-windows-amd64.exe` (or `dev0-v7.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+- **macOS & Linux:** Release workflows publish macOS `.dmg` & `.tar.gz` (`arm64`/`amd64`), automated Homebrew cask (`dev0hq/homebrew-tap`), and Linux `.AppImage`, `.deb` & `.tar.gz` (`amd64`/`arm64`) bundling both `dev0` and `dev0d` (verified against `SHA256SUMS.txt`, with real POSIX controlling PTY via pure-Go `github.com/creack/pty`).
 
 ### Option 3: Scoop / WinGet
 
@@ -244,7 +245,10 @@ Safe Mode is **enabled by default** (`safeModeDefault: true`) to prevent acciden
 ```powershell
 dev0.exe --cli doctor                     # Run stack diagnostics
 dev0.exe --cli top --table                # Live services, watchers, RAM/CPU & dev0d status
-dev0.exe --cli config validate            # Read-only config.json v2/v3 validation (v1 rejected)
+dev0.exe --cli config validate            # Read-only config.json v3/v4/v5->v6 validation (<v3 rejected)
+dev0.exe --cli worktree up myapp feat-x --clone-db # Provision <branch>.<site>.test + cloned non-prod DB
+dev0.exe --cli worktree list myapp        # List active ephemeral branch worktree stacks
+dev0.exe --cli worktree down myapp feat-x # Tear down worktree stack, route, and cloned DB
 dev0.exe --cli remote list                # List saved remote SSH devboxes
 dev0.exe --cli remote status staging-eu   # Verify SHA-256 trust & query remote services
 dev0.exe --cli workspace status .         # Inspect .dev0.json v3, trust, and .dev0.lock drift
@@ -326,9 +330,9 @@ All user data lives in `%AppData%\dev0\`:
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (`schemaVersion: 3` sectioned layout; auto-migrates v2 losslessly, rejects v1) |
-| `config.v2.*.bak.json` | Automatic timestamped backup (`0600`) created during v2 → v3 config migration |
-| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `kv_state`, `schema_migrations`, `module_migrations`) |
+| `config.json` | Global workbench config (`schemaVersion: 6` sectioned layout; auto-migrates v3/v4/v5 losslessly, rejects `< v3`) |
+| `config.v{3,4,5}.*.bak.json` | Automatic timestamped backup (`0600`) created during v3/v4/v5 → v6 config migration |
+| `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `redis_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `db_backup_schedules`, `worktree_stacks`, `http_realtime_templates`, `log_filter_presets`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `mcp_audit_log`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `services.d/` | Custom or overridden `ServiceManifest` JSON files |
 | `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
 | `plugins.d/` | Tier B out-of-process stdio JSON-RPC plugins (`plugin.json` + SHA-256 verified binary) |
@@ -375,16 +379,17 @@ Outbound connections happen only for actions you explicitly enable or trigger:
 ## Documentation
 
 - [Documentation Site (GitHub Pages)](https://dev0hq.github.io/dev0/) — Guides, module walkthrough, CLI reference, benchmarks, and troubleshooting
-- [docs/configuration.md](docs/configuration.md) — `config.json` v5, `.dev0.json` v5, `.dev0.bundle`, `.dev0.lock` v2, and `services.d/*.json` schemas
-- [docs/guide/database.md](docs/guide/database.md) — HeidiSQL-style Database Workbench (MariaDB/MSSQL, Data Diff & Sync, `Ctrl+P` Quick Jump, grid stats, encrypted `.sql.gz.enc` backups)
+- [docs/configuration.md](docs/configuration.md) — `config.json` v6, `.dev0.json` v6, `.dev0.bundle`, `.dev0.lock` v2, and `services.d/*.json` schemas
+- [docs/guide/database.md](docs/guide/database.md) — HeidiSQL-style Database Workbench (FK lookup, visual `EXPLAIN`, repo SQL, scheduled encrypted backups, MariaDB/MSSQL, Data Diff & Sync)
+- [docs/migration/v6-to-v7.md](docs/migration/v6-to-v7.md) — Upgrading from `v6.x` to `v7.0.0` (schema v6, IPC v6, Plugin v5, retired v2 shims, rollback drill)
 - [docs/migration/v5-to-v6.md](docs/migration/v5-to-v6.md) — Upgrading from `v4.x`/`v5.x` to `v6.0.0` (auto-migration, IPC v5, Plugin v4, `.dev0.bundle`, rollback)
 - [docs/migration/v4-to-v5.md](docs/migration/v4-to-v5.md) — Upgrading from `v4.x` to `v5.0.0` (zero-loss upgrade, new CLI/MCP tools, rollback)
 - [docs/migration/v3-to-v4.md](docs/migration/v3-to-v4.md) — Upgrading from `v3.x` to `v4.0.0` (breaking changes, auto-migration, `--in-process` fallback, rollback drill)
 - [docs/migration/v2-to-v3.md](docs/migration/v2-to-v3.md) — Upgrading from `v2.5.x` to `v3.0.0`
-- [docs/guide/daemon.md](docs/guide/daemon.md) — Default per-user `dev0d` daemon (IPC v4, detachable PTYs, Named Pipe / Unix socket)
+- [docs/guide/daemon.md](docs/guide/daemon.md) — Default per-user `dev0d` daemon (IPC v6, ownership toggles, `WindowSyncHub` v2, detachable PTYs, Named Pipe / Unix socket)
 - [docs/guide/remotes.md](docs/guide/remotes.md) — Remote SSH Devboxes (`Devbox` v4, `systemd`/`supervisord`/`docker-compose`/`pm2`, SHA-256 trust pinning)
 - [docs/guide/native-proxy.md](docs/guide/native-proxy.md) — Pure-Go reverse proxy & PHP FastCGI engine (`"native"` default on fresh installs)
-- [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, `<= 800`/`<= 450` LOC ceilings, and 26 fuzz targets
+- [docs/architecture.md](docs/architecture.md) — Module host, DAG boundaries, `<= 800`/`<= 450` LOC ceilings, and **36 fuzz targets**
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Setup, hooks, extension points, CI parity, and PR workflow
 - [DESIGN.md](DESIGN.md) — Quiet Graphite Workbench v4 locked tokens, 64px frame, and UI rules
 - [RELEASING.md](RELEASING.md) — Tag-driven cross-OS releases, CycloneDX SBOM, SLSA provenance, and rollback notes

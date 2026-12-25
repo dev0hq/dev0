@@ -1,6 +1,6 @@
 # Database Workbench
 
-Starting in **`v5.0.0`** (and expanded in **`v6.0.0`**), the **Databases** module uses a HeidiSQL-style workbench split designed for fast multi-database browsing, inline schema design, bulk data inspection, row-level data diff/sync, encrypted backups, and server administration across **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** (including SSH-tunneled connections).
+Starting in **`v5.0.0`** (and expanded through **`v7.0.0`**), the **Databases** module uses a HeidiSQL-style workbench split designed for fast multi-database browsing, inline schema design, FK lookup autocomplete, visual multi-engine `EXPLAIN`, bulk data inspection, row-level data diff/sync, scheduled encrypted backups, workspace-shared repo SQL, and server administration across **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** (including SSH-tunneled connections).
 
 ## Workbench Layout
 
@@ -32,12 +32,15 @@ Starting in **`v5.0.0`** (and expanded in **`v6.0.0`**), the **Databases** modul
 | **Backups** | View, restore, delete, prune, and restore **AES-256-GCM encrypted `.sql.gz.enc`** backups (`v6.0.0`; passphrases cleared immediately after each RPC). |
 | **Server** | Server Admin console (`Processes`, `Variables`, `Status`, `Users`) with live summary metrics (`Uptime`, `Conns`, `User`, `Host`), optional auto-refresh, case-insensitive filter, and process kill action. |
 
-## Database Pro Additions (`v6.0.0`)
+## Database Pro Additions (`v6.0.0` – `v7.0.0`)
 
 - **MariaDB & MSSQL drivers:** Built-in engine options with default ports (`mariadb`: `3306`, `mssql`: `1433`).
-- **`Ctrl+P` Quick Jump:** Debounced catalog search (`searchDBCatalog`) across connections, databases, and tables with `↑`/`↓`/`Enter` navigation.
-- **Grid Selection Stats:** Compact footer summary strip (`count`, `numericCount`, `nullCount`, `distinctCount`, `sum`, `avg`, `min`, `max`) when rows are selected in **Data**.
-- **Encrypted Backups (`.sql.gz.enc`):** Toggle **Encrypt backup (AES-256-GCM `.sql.gz.enc`)** in **Export SQL…** or click **Restore encrypted…** in **Backups**. Passphrases are never persisted and are cleared immediately pre/post RPC.
+- **Inline FK lookup & jump (`v7.0.0`):** Debounced `DbFkAutocomplete` dropdown (capped at `50` parameterized rows across SQLite, MySQL/MariaDB, Postgres, and MSSQL) plus `Ctrl+Click` jump to the referenced table filtered by PK.
+- **Visual multi-engine `EXPLAIN` (`v7.0.0`):** Normalized `ExplainPlanNode` tree (`DbExplainPane`) across Postgres `EXPLAIN (ANALYZE, FORMAT JSON)`, MySQL/MariaDB `EXPLAIN FORMAT=JSON`, SQLite `EXPLAIN QUERY PLAN`, and MSSQL `SHOWPLAN_XML` with cost/row bars and sequential-scan warnings (`confirmProd` enforced when `analyze=true` on production).
+- **Repo SQL folder & parameterized prompts (`v7.0.0`):** Sync `.dev0/queries/*.sql` (`-- @dev0 name: ... connection: ...` frontmatter, path-traversal safe, included credential-free in `.dev0.bundle`), detect `:param` / `{{param}}` placeholders via `DbParamPromptDialog`, pin result tabs side-by-side, and format SQL via `formatter:sql` plugins.
+- **Scheduled encrypted backups (`v7.0.0`):** Configure per-connection cron schedules (`keepLast`, target dir, **OS keyring passphrase ref only** — zero plaintext passphrases in SQLite or logs) with manual **Run now** inside **Backups**.
+- **`Ctrl+P` Quick Jump & grid selection stats:** Debounced catalog search (`searchDBCatalog`) across connections, databases, and tables, plus compact footer stats (`count`, `numericCount`, `nullCount`, `distinctCount`, `sum`, `avg`, `min`, `max`).
+- **Encrypted backups (`.sql.gz.enc`):** Toggle **Encrypt backup (AES-256-GCM `.sql.gz.enc`)** in **Export SQL…** or click **Restore encrypted…** in **Backups**. Passphrases are never persisted and are cleared immediately pre/post RPC.
 
 ## Export Database as SQL
 
@@ -77,4 +80,4 @@ When the [Local MCP Bridge](./mcp.md) is enabled, three additional read-only too
 - `db_list_objects` — list tables, views, triggers, routines, and events (capped at `500` objects)
 - `db_table_schema` — inspect full table structure (`columns`, `indexes`, `foreignKeys`, `triggers`, `CREATE` SQL; triggers capped at `200`)
 
-See [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for the v6.0 delta and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.
+See [Upgrading v6 → v7](../migration/v6-to-v7.md) for the v7.0 delta, [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for v6.0, and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.

@@ -1,6 +1,6 @@
 # Plugin Authoring Guide
 
-Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v4** (newline-delimited **JSON-RPC 2.0 over stdio** with automatic `v4`/`v3`/`v2` fallback negotiation), least-privilege capabilities, SHA-256 pinning, and strict schema-driven UI panels.
+Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v5** (newline-delimited **JSON-RPC 2.0 over stdio** with automatic `v5`/`v4`/`v3` fallback negotiation; legacy `v2` shim retired in `v7.0.0`), least-privilege capabilities, SHA-256 pinning, and strict schema-driven UI panels.
 
 ---
 
@@ -56,7 +56,7 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 ### Validation & Pinning
 
 - `id`: `^[a-z0-9][a-z0-9_-]{0,63}$`.
-- `protocolVersion`: optional (`2`, `3`, or `4`); `NegotiateProtocolV4` negotiates `v4`, falling back cleanly to `v3` or the `v2` adapter shim.
+- `protocolVersion`: optional (`3`, `4`, or `5`); `NegotiateProtocolV5` negotiates `v5`, falling back cleanly to `v4` or `v3` (`v2` retired in `v7.0.0`).
 - `entry`: relative path inside the plugin directory (no `..`, no absolute paths, no UNC, no symlinks).
 - `sha256`: constant-time verified against the binary before every start and capability bridge call.
 - **Approval snapshot:** Users explicitly approve `(id, sha256, capabilities)` in SQLite `plugin_approvals`. Updating the binary or adding a capability invalidates approval until re-approved.
@@ -75,6 +75,8 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 | `formatter:sql` | `FormatSQLViaPlugin` — invokes `formatter.sql` (`512 KiB` input cap, `1 MiB` output cap) |
 | `formatter:redis` | `FormatRedisViaPlugin` — invokes `formatter.redis` (`512 KiB` input cap, `1 MiB` output cap) |
 | `mcp:tool` | `ListMCPToolsViaPlugin` (`mcp.tools.list`, max `64` tools) and `CallMCPToolViaPlugin` (`mcp.tools.call`) |
+| `log:parser` | `ParseLogsViaPlugin` (`log.parse`, max `1000` lines / `16 KiB` per line) — Protocol v5 |
+| `db:driver:stream` | `QueryDBStreamViaPlugin` (`db.query.stream`, bounded chunked cursors, Safe Mode enforced) — Protocol v5 |
 
 ---
 
@@ -272,3 +274,46 @@ rl.on('line', (line) => {
 | `ui.panel` | Returns `PluginPanelSchema` with connection count, storage size cards, and databases/collections table (zero raw HTML) |
 | Credentials | Store connection URIs/passwords outside `plugin.json`; accept only explicit loopback targets (`127.0.0.1:27017` / `localhost:27017`) by default |
 | Distribution | Publish `.zip` containing `plugin.json` + binary and expose its SHA-256 digest in a read-only HTTPS registry `index.json` |
+
+---
+
+## 8. Tier B `db:driver` DuckDB / Analytics Reference Template
+
+Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such as **DuckDB** or **ClickHouse** in an isolated out-of-process Tier B plugin speaking Plugin Protocol v5 (`db:driver`, `db:driver:stream`, and optional `ui:tab`).
+
+### Manifest (`plugin.json`)
+
+```json
+{
+  "id": "dev0-plugin-duckdb",
+  "name": "DuckDB Analytics",
+  "version": "1.0.0",
+  "protocolVersion": 5,
+  "entry": "dev0-plugin-duckdb.exe",
+  "sha256": "<64-char-lowercase-hex-sha256>",
+  "capabilities": ["db:driver", "db:driver:stream", "ui:tab"],
+  "description": "Out-of-core DuckDB / Parquet analytics driver (keeps dev0 core CGO_ENABLED=0)"
+}
+```
+
+### Handler Skeleton (`main.go`)
+
+```go
+case "plugin.hello":
+    reply(req.ID, map[string]any{
+        "protocolVersion": 5,
+        "features": []string{"db.query", "db.query.stream", "ui.tab"},
+    }, "")
+case "db.query":
+    // Parse {"query": "..."}, enforce read-only SQLite/DuckDB mode when Safe Mode is active,
+    // and return {"columns": [...], "rows": [...]} within the 1 MiB JSON-RPC frame cap.
+case "db.query.stream":
+    // Parse {"sql": "...", "batchSize": 500, "maxRows": 50000}.
+    // Emit bounded chunks matching {"columns": [...], "rows": [...], "seq": 0, "done": true}.
+case "ui.tab":
+    // Return a validated PluginTabSpec (route starts with "/", zero raw HTML).
+```
+
+- **Build isolation:** Compile the plugin binary separately with `CGO_ENABLED=1` (or wrap the `duckdb` CLI / Python SDK), compute its SHA-256, and place it under `%AppData%\dev0\plugins.d\dev0-plugin-duckdb\`.
+- **Core invariant:** `dev0.exe` and `dev0d.exe` remain strictly `CGO_ENABLED=0` pure Go with zero DuckDB symbols linked into core.
+- **Safe Mode:** `dev0` validates `db.query` and `db.query.stream` statements before forwarding them; reject write/DDL statements and file-export pragmas whenever Safe Mode is enabled.

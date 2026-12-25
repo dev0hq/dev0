@@ -2,8 +2,8 @@
 
 `dev0` uses four JSON configuration surfaces:
 
-1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 5`)
-2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 5`) + optional path-free `.dev0.lock` (`version: 2`) + optional `.dev0.bundle` team bundle
+1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 6`)
+2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 6`) + optional path-free `.dev0.lock` (`version: 2`) + optional `.dev0.bundle` team bundle
 3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json` (`ServiceManifest` v2)
 4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json`
 
@@ -13,25 +13,25 @@ Editor JSON Schemas: [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.js
 
 ---
 
-## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 5`)
+## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 6`)
 
-Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v4.go`](../internal/config/schema_v4.go), and [`internal/config/schema_v5.go`](../internal/config/schema_v5.go). Missing files are generated automatically with safe defaults.
+Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v5.go`](../internal/config/schema_v5.go), and [`internal/config/schema_v6.go`](../internal/config/schema_v6.go). Missing files are generated automatically with safe defaults.
 
-### Lossless `v2/v3/v4 → v5` Auto-Migration (`v1` Rejected)
+### Lossless `v3/v4/v5 → v6` Auto-Migration (`< v3` Rejected)
 
 When `config.Load` reads `config.json`:
 
-- **Legacy `v1` files (`schemaVersion < 2`) are rejected**; `v2`, `v3`, and `v4` files auto-migrate losslessly to `schemaVersion: 5`.
-- Preserves existing `proxy.engine` choice (mapping `network.webServer` on `v2`/`v3`), explicit `false` booleans, and adds defaults for v5 sections: `windowSync` (`enabled`, `syncActiveWorkspace`) and optional `activeOverlay`.
-- Writes a timestamped `0600` backup (`config.v{2,3,4}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 5`.
-- Unknown future versions (`schemaVersion > 5` or `< 0`) are rejected without modifying disk.
+- **Legacy `v1` and `v2` files (`schemaVersion < 3`) are rejected** with an upgrade-via-`v6.x` message; `v3`, `v4`, and `v5` files auto-migrate losslessly to `schemaVersion: 6`.
+- Preserves existing `proxy.engine` choice (mapping `network.webServer` on `v3`), explicit `false` booleans, and adds defaults for v6 fields: `daemon.ownProxy`, `daemon.ownTunnels`, `daemon.ownScheduler`, `worktrees`, and `mcp.policy`.
+- Writes a timestamped `0600` backup (`config.v{3,4,5}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 6`.
+- Unknown future versions (`schemaVersion > 6` or `< 0`) are rejected without modifying disk.
 - Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 
-### Sectioned v5 Structure (Fresh Install Defaults)
+### Sectioned v6 Structure (Fresh Install Defaults)
 
 ```json
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "ui": {
     "theme": "system",
     "accentOverride": "",
@@ -76,7 +76,12 @@ When `config.Load` reads `config.json`:
   "mcp": {
     "enabled": false,
     "mode": "read-only",
-    "port": 0
+    "port": 0,
+    "policy": {
+      "allowNonProdSessionRules": true,
+      "maxSessionRuleTtlMin": 60,
+      "auditExportMaxRows": 1000
+    }
   },
   "modules": {
     "enabledModules": [
@@ -99,7 +104,10 @@ When `config.Load` reads `config.json`:
   "daemon": {
     "enabled": true,
     "autoStart": true,
-    "idleTimeoutSec": 300
+    "idleTimeoutSec": 300,
+    "ownProxy": false,
+    "ownTunnels": false,
+    "ownScheduler": false
   },
   "remotes": {
     "defaultTimeoutSec": 30,
@@ -114,6 +122,11 @@ When `config.Load` reads `config.json`:
   "windowSync": {
     "enabled": true,
     "syncActiveWorkspace": true
+  },
+  "worktrees": {
+    "autoCloneDb": false,
+    "autoCleanup": true,
+    "maxActive": 10
   }
 }
 ```
@@ -122,7 +135,7 @@ When `config.Load` reads `config.json`:
 
 | Section | Key | Type | Fresh Default | Notes |
 | --- | --- | --- | --- | --- |
-| *(root)* | `schemaVersion` | `int` | `5` | Must be `5` on disk (`2`/`3`/`4` auto-migrate losslessly; `< 2` rejected) |
+| *(root)* | `schemaVersion` | `int` | `6` | Must be `6` on disk (`3`/`4`/`5` auto-migrate losslessly; `< 3` rejected) |
 | `ui` | `theme` | `"system" \| "dark" \| "light"` | `"system"` | UI appearance mode |
 | `ui` | `accentOverride` | `string` | `""` | Optional 6-digit hex accent override (live WCAG AA 4.5:1 guard in Settings) |
 | `ui` | `density` | `"compact" \| "comfortable"` | `"comfortable"` | Table and row vertical spacing |
@@ -165,6 +178,11 @@ When `config.Load` reads `config.json`:
 | `daemon` | `enabled` | `bool` | `true` | Enables `dev0d` per-user runtime host (override with `--in-process`) |
 | `daemon` | `autoStart` | `bool` | `true` | Automatically start `dev0d` when launching GUI or CLI |
 | `daemon` | `idleTimeoutSec` | `int` | `300` | Range `0–86400` (`0` disables idle shutdown) |
+| `daemon` | `ownProxy` | `bool` | `false` | Transfer reverse proxy listener ownership to `dev0d` (`proxy.{status,reload}`) |
+| `daemon` | `ownTunnels` | `bool` | `false` | Keep loopback SSH port-forward tunnels alive inside `dev0d` (`tunnel.{up,down,list}`) |
+| `daemon` | `ownScheduler` | `bool` | `false` | Run cron and scheduled encrypted backups inside `dev0d` (`jobs.{list,trigger,history}`) |
+| `mcp` | `policy` | `object` | `allowNonProdSessionRules: true`, `60`, `1000` | Bounds in-memory non-prod session rules and audit export rows (`maxSessionRuleTtlMin: 0–1440`, `auditExportMaxRows: 0–50000`) |
+| `worktrees` | `autoCloneDb` / `autoCleanup` / `maxActive` | `bool` / `bool` / `int` | `false` / `true` / `10` | Ephemeral worktree stack defaults (`baseDir`, `domainSuffix`, `maxActive: 0–100`) |
 | `remotes` | `defaultTimeoutSec` | `int` | `30` | Default SSH command timeout for remote devboxes (`0–3600`) |
 | `remotes` | `allowAutoTunnel` | `bool` | `false` | Auto-start non-production devbox tunnels on attach (never production) |
 | `proxy` | `engine` | `"native" \| "nginx" \| "caddy" \| "apache"` | `"native"` | Canonical proxy engine (replaces `network.webServer`; upgrades preserve prior choice) |
@@ -177,13 +195,13 @@ When `config.Load` reads `config.json`:
 
 ---
 
-## 2. Per-Project Manifest (`.dev0.json` v5), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
+## 2. Per-Project Manifest (`.dev0.json` v6), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
 
-Schema source: [`internal/config/workspace_v5.go`](../internal/config/workspace_v5.go), [`internal/config/workspace_v4.go`](../internal/config/workspace_v4.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
+Schema source: [`internal/config/workspace_v6.go`](../internal/config/workspace_v6.go), [`internal/config/workspace_v5.go`](../internal/config/workspace_v5.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
 
-- **`schemaVersion: 5`** extends v4 with declarative `overlays` (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default.
-- Supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, `proxy`, and `overlays`.
-- Existing `v2`, `v3`, and `v4` manifests auto-adapt losslessly in memory (`needsMigration: true`); `MigrateWorkspaceFileV5` / `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v5 JSON. Manifests `< v2`, negative, or `> v5` are rejected.
+- **`schemaVersion: 6`** extends v5 with `queriesDir` (`.dev0/queries/*.sql`) and `worktree` stack templates (`baseDir`, `domainSuffix`, `cloneDb`, `envOverrides`, `postCreate`). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default; DB cloning is refused fail-closed on `prod`.
+- Supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, `proxy`, `overlays`, `queriesDir`, and `worktree`.
+- Existing `v3`, `v4`, and `v5` manifests auto-adapt losslessly in memory (`needsMigration: true`); `MigrateWorkspaceFileV6` / `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v6 JSON. Manifests `< v3` (incl. `v2`), negative, or `> v6` are rejected.
 - **`.dev0.bundle` (`TeamBundleSchemaVersion = 1`)** exports sanitized, secret-free team bundles (`DisallowUnknownFields`, recursive forbidden-key & inline credential/PEM rejection, constant-time 64-hex SHA-256 verification on import; zero `SecretRef` entries imported).
 - `workspace lock` emits **path-free `.dev0.lock` `version: 2`** by default (omitting machine-local absolute binary paths to prevent Git churn across teammates while remaining backward-compatible with `version: 1` lockfiles on read).
 

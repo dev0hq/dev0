@@ -1,10 +1,10 @@
 # Local MCP Bridge & Hub (`--mcp`)
 
-`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_hub.go`). It is **disabled by default** and enforces fail-closed policy, Safe Mode, `confirmProd`, and interactive write approval on every call.
+`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_v6.go`, `internal/app/mcp_policy_v7.go`, `internal/app/mcp_hub.go`). It is **disabled by default** and enforces fail-closed policy, Safe Mode, `confirmProd`, and interactive write approval on every call.
 
 ## Enabling the Bridge
 
-1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v5 `"mcp": { "enabled": true, "mode": "read-only", "port": 0 }`).
+1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v6 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`).
 2. **Per-invocation stdio flag:** Pass `--allow` explicitly when launching:
    ```powershell
    dev0.exe --mcp --allow
@@ -37,6 +37,12 @@ All responses and audit entries are automatically scrubbed through `store.Redact
 | `db_table_schema` | `connId`, `table`, `database?` | Read-only full table structure: columns, indexes, foreign keys, `CREATE` SQL & triggers (triggers capped at **`200`**) |
 | `redis_cmd` | `connId`, `command` | Strictly read-only allowlist (`ValidateCommand(cmd, true, true)`) |
 | `mailpit_list` | *(none)* | Recent local Mailpit message summaries |
+| `topology_get` | *(none)* | Live stack topology graph with worktree nodes and 60s sparklines (`v7.0.0`) |
+| `db_explain` | `connId`, `sql`, `database?`, `analyze?`, `confirmProd?` | Normalized query plan (`confirmProd` enforced when `analyze=true` on prod) (`v7.0.0`) |
+| `db_diff_schema` | `sourceConnId`, `targetConnId` | Schema diff between two saved connections (`v7.0.0`) |
+| `git_worktree_list` | `site?` | Persisted ephemeral worktree stacks and matching Git worktrees (`v7.0.0`) |
+| `remote_services_status` | `remoteId?` | Saved devboxes or live services on a SHA-256 trusted remote (`v7.0.0`) |
+| `proxy_recent_requests` | `limit?` (max `200`) | Recent secret-redacted captured proxy exchanges (`v7.0.0`) |
 
 ### Opt-In Mutating Tools (`interactive-write` + Live Approval Required)
 
@@ -46,11 +52,20 @@ All responses and audit entries are automatically scrubbed through `store.Redact
 | `workspace_up` | Requires `interactive-write` + `trusted_workspaces` SHA-256 + human approval |
 | `db_write_query` | Requires `interactive-write` + Safe Mode + `confirmProd` + human approval |
 | `redis_write_cmd` | Requires `interactive-write` + Safe Mode + `confirmProd` + human approval |
+| `worktree_provision` | Requires `interactive-write` + prod DB clone guard + human approval (`v7.0.0`) |
+| `worktree_teardown` | Requires `interactive-write` + prod DB guard + human approval (`v7.0.0`) |
+| `http_run_collection` | Requires `interactive-write` + human approval (`v7.0.0`) |
+| `plugin:<id>:<tool>` | Federated Plugin Protocol v4/v5 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring (`v7.0.0`) |
+
+## Scoped Non-Prod Session Policies & Audit Export (`v7.0.0`)
+
+- **In-memory session rules (`SetMCPToolSessionRule`):** Allow-once (`once`) or allow-for-session (`session`) overrides apply strictly to **exact tool names** (no wildcards) on **non-production targets**. Production checks inspect `env`, `overlay`, referenced DB connections, worktree DBs, remote devboxes, and HTTP environments — never bypassing `confirmProd` or `ErrMCPNoGUIApprover`.
+- **Audit log export (`ExportMCPAuditLog`):** Export the redacted `mcp_audit_log` ring as JSON or CSV (with CSV formula-injection neutralization) directly from **Settings → AI & MCP Hub**.
 
 ## MCP Resources & Prompts
 
-- **Resources:** `dev0://sites`, `dev0://services`, `dev0://logs/recent` (all `application/json`, secret-redacted).
-- **Prompts:** `diagnose_site` (`domain?`), `inspect_slow_query` (`connId`, `sql`).
+- **Resources:** `dev0://sites`, `dev0://services`, `dev0://logs/recent`, `dev0://topology`, `dev0://workspace/active`, and redacted `dev0://site/{domain}/env` (all `application/json`, secret-redacted).
+- **Prompts:** `diagnose_site` (`domain?`), `inspect_slow_query` (`connId`, `sql`), `diagnose_502` (`domain?`), `review_pr_locally` (`site?`, `branch?`), and `analyze_slow_sql` (`connId`, `sql`).
 
 ## Loopback Streamable HTTP Hub & SQLite Audit Log
 

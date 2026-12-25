@@ -84,12 +84,12 @@ const moduleRows = [
   {
     name: 'Sites & Workspaces',
     summary:
-      'Zero-config .test discovery, Git badges, PHP switching, .dev0.json v5 overlays, .dev0.bundle zero-secret team bundles, .dev0.vault secrets, watchers, local TLS certs, and tunnels.',
+      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v6 overlays & queriesDir, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
   },
   {
     name: 'Databases (HeidiSQL Workbench)',
     summary:
-      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, Data Diff & Sync, AES-256-GCM .sql.gz.enc backups, Ctrl+P Quick Jump, and Safe Mode guards.',
+      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, FK autocomplete, visual multi-engine EXPLAIN, repo SQL (.dev0/queries), Data Diff & Sync, scheduled DEV0ENC1 backups, and Ctrl+P Quick Jump.',
   },
   {
     name: 'Redis v2',
@@ -99,22 +99,22 @@ const moduleRows = [
   {
     name: 'SSH & Remotes',
     summary:
-      'Multi-tab SSH sessions, bastion hosts, TOFU known_hosts, SFTP editor, local port forwards, and canonical Devbox v4 remote control (systemd/supervisord/docker-compose/pm2).',
+      'Multi-tab SSH sessions, bastion hosts, TOFU known_hosts, SFTP editor, daemon-owned local port forwards, and canonical Devbox v4 remote control (systemd/supervisord/docker-compose/pm2).',
   },
   {
-    name: 'HTTP Studio v2',
+    name: 'HTTP Studio v3',
     summary:
-      'OpenAPI 3 / Postman v2.1 import & export, variable extractors, baseline response diffing, GraphQL introspection, WS/SSE realtime client, and webhook catcher/replayer.',
+      'OpenAPI 3, Postman v2.1 & Insomnia v4 import/export, variable extractors, baseline response diffing, GraphQL introspection, saved WS/SSE templates, Proxy Tap replay, and webhook catcher/forwarding.',
   },
   {
-    name: 'Logs, Terminal & Multi-Window Sync',
+    name: 'Logs, Trace & Multi-Window Sync',
     summary:
-      'Unified live log stream (Ctrl+` drawer) plus detachable dev0d PTY ConPTY tabs and live multi-window sync across popped-out modules.',
+      'Unified live log stream (Ctrl+` drawer) with saved filter presets, correlated Request Trace drawer, detachable dev0d PTY tabs, and WindowSyncHub v2 state sync across popped-out modules.',
   },
   {
-    name: 'Reviews, Global Search v2 & Plugins v4',
+    name: 'Reviews, MCP Hub v2 & Plugins v5',
     summary:
-      '6-forge PR/MR inbox, server-backed Ctrl+K Global Search v2, opt-in Plugin Protocol v4 (ui:tab, formatters, mcp:tool), Doctor diagnostics, and Mailpit inbox viewer.',
+      '6-forge PR/MR inbox with 1-click worktree launch, opt-in MCP Hub v2 with non-prod session policies, Plugin Protocol v5 (log:parser, db:driver:stream, ui:tab, formatters, mcp:tool), Doctor diagnostics, and Mailpit quick-jump.',
   },
 ];
 
@@ -129,12 +129,14 @@ const configSnippets: Record<
     path: '<project>/.dev0.json',
     note: 'Commit alongside your app to define runtimes, domain, watchers, environment overlays, and extra log files.',
     code: `{
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
   "docRoot": "public",
   "services": ["php", "mysql", "redis"],
+  "queriesDir": ".dev0/queries",
+  "worktree": { "domainSuffix": "test", "cloneDb": true },
   "watchers": [
     { "name": "vite", "command": "npm run dev", "autoStart": true }
   ],
@@ -164,15 +166,16 @@ const configSnippets: Record<
   global: {
     label: 'config.json',
     path: '%AppData%\\dev0\\config.json',
-    note: 'Generated automatically on first launch with schemaVersion 5, native proxy, dev0d IPC v5, windowSync, and Safe Mode enabled.',
+    note: 'Generated automatically on first launch with schemaVersion 6, native proxy, dev0d IPC v6, ownership toggles, windowSync, and Safe Mode enabled.',
     code: `{
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "ui": { "theme": "system", "density": "comfortable", "fontSize": 14 },
   "network": { "wwwRoots": ["%UserProfile%\\\\www"], "tld": "test", "bindAddress": "127.0.0.1" },
   "safety": { "safeModeDefault": true },
-  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300 },
+  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300, "ownProxy": false, "ownTunnels": false, "ownScheduler": false },
   "proxy": { "engine": "native", "httpPort": 80, "httpsPort": 443 },
-  "windowSync": { "enabled": true, "syncActiveWorkspace": true }
+  "windowSync": { "enabled": true, "syncActiveWorkspace": true },
+  "worktrees": { "autoCloneDb": false, "autoCleanup": true, "maxActive": 10 }
 }`,
   },
 };
@@ -196,10 +199,10 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'dev0.exe (v6.0.0)', value: '59.26 MB', note: 'Unstripped local build (16 services / 532 methods)' },
-  { label: 'dev0d.exe (v6.0.0)', value: '18.32 MB', note: 'Unstripped local daemon (IPC Protocol v5)' },
-  { label: 'Eager index.js', value: '67.06 kB', note: '22.24 kB gzip (lazy overlays & CodeMirror 6)' },
-  { label: 'Weekly fuzz targets', value: '26', note: '0 Go files > 800 LOC, 0 .svelte > 450 LOC' },
+  { label: 'dev0.exe (v7.0.0)', value: '43.56 MB', note: 'Stripped release (60.06 MB unstripped · 16 svc / 569 methods)' },
+  { label: 'dev0d.exe (v7.0.0)', value: '12.58 MB', note: 'Stripped release (18.52 MB unstripped · IPC Protocol v6)' },
+  { label: 'Eager index.js', value: '71.31 kB', note: '23.68 kB gzip (lazy drawers & CodeMirror 6)' },
+  { label: 'Fuzz targets & E2E', value: '36 / 23', note: '79/79 unit tests · 0 Go > 800 LOC · 0 .svelte > 450 LOC' },
   { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },
 ];
 </script>
@@ -236,22 +239,22 @@ const metrics = [
               GitHub &rarr;
             </a>
           </div>
-          <dl class="d0-hero-specs" aria-label="Measured v6.0.0 footprint">
+          <dl class="d0-hero-specs" aria-label="Measured v7.0.0 footprint">
             <div>
               <dt>dev0.exe</dt>
-              <dd>59.26 MB</dd>
+              <dd>43.56 MB</dd>
             </div>
             <div>
               <dt>dev0d.exe</dt>
-              <dd>18.32 MB</dd>
+              <dd>12.58 MB</dd>
             </div>
             <div>
               <dt>Eager JS</dt>
-              <dd>22.24 kB gz</dd>
+              <dd>23.68 kB gz</dd>
             </div>
             <div>
               <dt>Fuzz targets</dt>
-              <dd>26</dd>
+              <dd>36</dd>
             </div>
           </dl>
         </div>

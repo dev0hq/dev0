@@ -14,12 +14,13 @@ Local Root CA trust (**Trust CA** in **Sites**) runs non-elevated via `certutil.
 
 Safe Mode defaults to **ON** (`safeModeDefault: true`):
 
-- **SQL (`internal/db/guard.go`):** Blocks `DROP`, `TRUNCATE`, `ALTER`, write `PRAGMA`, and `EXPLAIN ANALYZE`. Marking a connection **Read-only** additionally blocks write queries such as `UPDATE` and `DELETE`.
-- **Redis (`internal/redisx/`):** Blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT` (always use `SCAN` instead of `KEYS`). Read-only connections enforce a strict allowlist.
+- **SQL (`internal/db/guard.go`):** Blocks `DROP`, `TRUNCATE`, `ALTER`, write `PRAGMA`, and `EXPLAIN ANALYZE`. Marking a connection **Read-only** additionally blocks write queries such as `UPDATE` and `DELETE`. `EXPLAIN ANALYZE` and worktree DB cloning enforce fail-closed production guards (`prod` connections strictly refuse clone/drop).
+- **Redis (`internal/redisx/`):** Blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT` (always use `SCAN` instead of `KEYS`). Read-only connections enforce a strict allowlist. `MONITOR` requires `confirmProd` even on read-only production connections.
+- **MCP Hub (`internal/app/mcp_hub.go`, `mcp_policy_v7.go`):** Session-scoped `allow-once` / `allow-for-session` rules apply strictly in memory to exact non-production tool names and never bypass `confirmProd` or `ErrMCPNoGUIApprover`. Audit exports neutralize CSV formula injection.
 
 ## Secrets Storage
 
-API tokens (GitHub/GitLab PATs), SSH passwords, and database passwords are stored exclusively in **Windows Credential Manager** via `store.SecretStore` (`internal/store/secrets.go`). Secrets are never written to `config.json`, `dev0.db`, or log files.
+API tokens (GitHub/GitLab PATs), SSH passwords, database passwords, and scheduled encrypted backup passphrase references are stored exclusively in **Windows Credential Manager / OS keyring** via `store.SecretStore` (`internal/store/secrets.go`). Secrets and plaintext passphrases are never written to `config.json`, `dev0.db`, `.dev0.bundle`, or log files.
 
 ## WebView CSP & Loopback Binding
 

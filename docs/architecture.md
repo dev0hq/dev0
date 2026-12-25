@@ -5,11 +5,11 @@
 ```mermaid
 flowchart TD
     Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts, --in-process)"]
-    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v5, DB pool broker, window sync, PTY mux)"]
+    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v6, proxy/tunnel/scheduler ownership, WindowSyncHub v2, PTY mux)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
-    Core["Core & Foundation (config v5, bundle, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v4, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
+    Core["Core & Foundation (config v6, bundle, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v5, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
     FE["frontend/src (App.svelte thin shell + lazy overlays + auto-discovered modules/* + views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC & models) + HandleStream"]
 
@@ -50,6 +50,14 @@ flowchart TD
    - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## What Changed in `v7.0.0`
+
+- **Schema v6 & Retired `v2` Auto-Migration (`internal/config/{schema_v6,workspace_v6}.go`):** Lossless `v3/v4/v5 → v6` `config.json` auto-migration (`daemon.ownProxy`, `daemon.ownTunnels`, `daemon.ownScheduler`, `worktrees`, `mcp.policy`) with atomic `0600` backups (`< v3` rejected); `.dev0.json` v6 adds `queriesDir` and `worktree` template fields; `.dev0.bundle` includes credential-free `.dev0/queries/*.sql` metadata.
+- **`dev0d` IPC Protocol v6 & Plugin Protocol v5 (`internal/daemon/`, `internal/plugins/protocol_v5.go`):** IPC v6 (`MinProtocolVersion = 5`, v4 retired) adds `proxy.{status,reload}`, `tunnel.{up,down,list}`, `jobs.{list,trigger,history}`, and `WindowSyncHub` v2 (`window.state.{set,get}`). Tier B plugins negotiate Protocol v5 (`v5`/`v4`/`v3` fallback, v2 shim retired) adding `log:parser` (`log.parse`) and `db:driver:stream` (`db.query.stream`).
+- **Database Pro v2 & Ephemeral Worktree Stacks (`mod_db_v7.go`, `mod_sites_worktree.go`):** FK lookup autocomplete/jump, visual multi-engine `EXPLAIN` (`confirmProd` on `ANALYZE`), `.dev0/queries/*.sql`, scheduled `DEV0ENC1` backups (keyring ref only), parameterized query prompts, pinned result tabs, and `<branch>.<site>.test` + leaf TLS + non-prod DB clone + atomic `.env` rewrite stacks launched from **Sites**, **Reviews**, or `--cli worktree`.
+- **HTTP Studio v3, Request Trace, Live Plugin v4 Wiring & MCP Hub v2 (`mod_http_v7.go`, `mod_trace.go`, `mod_plugins_v7.go`, `mcp_v6.go`, `mcp_policy_v7.go`):** Insomnia v4 import/export, WS/SSE templates, Proxy Tap replay, correlated lazy `RequestTraceDrawer`, live `PluginTabHost` / SQL & Redis formatters / `mcp:tool` federation, 9 new MCP tools + 3 resources + 3 prompts, non-prod session policies, redacted JSON/CSV audit export, 60s pure-SVG topology sparklines, and saved log filter presets.
+- **Cross-OS Packaging, Supply Chain, Fuzz 36 & E2E 23:** macOS `.dmg` + Homebrew cask, Linux `.AppImage` + `.deb`, SHA-pinned workflows, NSIS `3.13.0`, frontend CycloneDX SBOM, `0` npm high/critical vulns (incl. devDeps), **36** weekly Go fuzz targets, and **23/23** Playwright E2E specs.
 
 ## What Changed in `v6.0.0`
 

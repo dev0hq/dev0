@@ -1,14 +1,14 @@
-# Declarative Workspaces (`.dev0.json` v5)
+# Declarative Workspaces (`.dev0.json` v6)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v5.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, and environment **overlay** definitions alongside path-free **`.dev0.lock` v2** lockfiles, encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v6.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, shared SQL `queriesDir`, and ephemeral **`worktree`** stack template definitions alongside path-free **`.dev0.lock` v2** lockfiles, encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
 
-## `.dev0.json` v5 Manifest
+## `.dev0.json` v6 Manifest
 
-`schemaVersion: 5` is the canonical manifest format in `v6.0.0` (existing `v2`, `v3`, and `v4` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v2`, negative, or `> v5` are rejected):
+`schemaVersion: 6` is the canonical manifest format in `v7.0.0` (existing `v3`, `v4`, and `v5` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v3` including `v2`, negative, or `> v6` are rejected):
 
 ```json
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -48,6 +48,11 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v5.go`,
   "env": { "APP_ENV": "local" },
   "hooks": { "onUp": "echo ready" },
   "logFiles": ["storage/logs/laravel.log"],
+  "queriesDir": ".dev0/queries",
+  "worktree": {
+    "domainSuffix": "test",
+    "cloneDb": true
+  },
   "overlays": {
     "local": {
       "env": "local",
@@ -96,6 +101,8 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v5.go`,
 | `env` | Non-privileged environment variable overrides (injected into Terminal PTY & Runner) | No |
 | `logFiles` | Relative project log paths surfaced in **Logs** | No |
 | `overlays` | Non-secret environment overlays (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`); `prod`/`production`/`live` require `confirmProd` and auto-arm Safe Mode | `confirmProd` on prod |
+| `queriesDir` | Relative repo SQL folder (default `.dev0/queries/*.sql` with `-- @dev0 name: ... connection: ...` frontmatter; included credential-free in `.dev0.bundle`) | No |
+| `worktree` | Reusable template for ephemeral branch stacks (`baseDir`, `domainSuffix`, `cloneDb`, `envOverrides`, `postCreate`; DB cloning strictly refused on `prod`) | `confirmProd` / prod refusal |
 
 Relative paths are validated against traversal, and network/UNC paths are rejected.
 
@@ -152,13 +159,13 @@ dev0.exe --cli vault unseal [dir]
 
 | Command | Behavior |
 | --- | --- |
-| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v5, trust status, and `.dev0.lock` v2 drift |
+| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v6, trust status, and `.dev0.lock` v2 drift |
 | `dev0.exe --cli workspace doctor [dir]` | Check manifest validity, runtime availability, and drift |
 | `dev0.exe --cli workspace lock [dir]` | Generate or update path-free `.dev0.lock` v2 atomically |
-| `dev0.exe --cli workspace migrate [dir]` | Back up v2/v3/v4 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v5 JSON |
+| `dev0.exe --cli workspace migrate [dir]` | Back up v3/v4/v5 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v6 JSON |
 | `dev0.exe --cli workspace trust-status [dir]` | Report fail-closed trust status and manifest SHA-256 comparison |
 | `dev0.exe --cli workspace up [dir]` | Start declared services, pools, watchers, hooks & tunnels (trust required) |
 | `dev0.exe --cli workspace down [dir]` | Stop active watchers for `[dir]` |
 | `dev0.exe --cli workspace switch [dir]` | Tear down prior workspace, bring up `[dir]`, and persist as active |
 
-See also [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) and [CLI & Helper Flags](../reference/cli.md).
+See also [Upgrading v6 → v7](../migration/v6-to-v7.md), [Upgrading v4/v5 → v6](../migration/v5-to-v6.md), and [CLI & Helper Flags](../reference/cli.md).
