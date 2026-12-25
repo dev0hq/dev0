@@ -80,18 +80,20 @@
     void runReplay(target);
   }
 
-  async function runReplay(target: string) {
+  async function runReplay(target: string, localOnly = false) {
     if (replaying) return;
     replaying = true;
     replayErr = '';
     replayResp = null;
     try {
-      replayResp = await httpApi.replayWebhook(event.id, target);
+      replayResp = localOnly
+        ? await httpApi.forwardWebhookToLocalSite(event.id, target)
+        : await httpApi.replayWebhook(event.id, target);
       replayTab = 'body';
       onLog(
         'webhooks',
         replayResp.status >= 200 && replayResp.status < 400 ? 'ok' : 'warn',
-        `Replayed ${event.id} -> ${replayResp.status}`,
+        `${localOnly ? 'Forwarded' : 'Replayed'} ${event.id} -> ${replayResp.status}`,
       );
     } catch (err) {
       replayErr = sanitizeURLsInText(String(err));
@@ -99,6 +101,20 @@
     } finally {
       replaying = false;
     }
+  }
+
+  function forwardToLocalSite() {
+    if (replaying) return;
+    const target = replayURL.trim();
+    if (!target) {
+      replayErr = 'Enter a local loopback or .test target URL.';
+      return;
+    }
+    if (!isLocalOrTestURL(target)) {
+      replayErr = 'Forward to local site only accepts loopback or .test URLs.';
+      return;
+    }
+    void runReplay(target, true);
   }
 </script>
 
@@ -121,6 +137,15 @@
         }
       }}
     />
+    <UiButton
+      size="sm"
+      icon="external"
+      disabled={replaying}
+      title="Forward strictly to local loopback or .test site"
+      onclick={forwardToLocalSite}
+    >
+      Forward .test
+    </UiButton>
     <UiButton
       variant="primary"
       size="sm"

@@ -6,6 +6,7 @@
   import type { StreamFrame } from '../../lib/types';
   import HttpGraphqlPane from './HttpGraphqlPane.svelte';
   import HttpRealtimeHeadersDrawer from './HttpRealtimeHeadersDrawer.svelte';
+  import HttpRealtimeTemplatesBar from './HttpRealtimeTemplatesBar.svelte';
   import { buildAuthHeaders, kvRowsToRecord, type HttpAuthType, type KvRow } from './httpHelpers';
 
   interface Props {
@@ -189,6 +190,16 @@
       {/if}
       <UiButton size="sm" variant="ghost" disabled={frames.length === 0} onclick={() => (frames = [])}>Clear</UiButton>
     </div>
+    <HttpRealtimeTemplatesBar
+      {mode}
+      currentUrl={streamUrl}
+      currentPayload={streamSendText}
+      onLoadTemplate={(tpl) => {
+        streamUrl = tpl.url;
+        if (mode === 'ws' && tpl.payload !== undefined) streamSendText = tpl.payload;
+      }}
+      {onLog}
+    />
     {#if drawerOpen}
       <HttpRealtimeHeadersDrawer
         {authType}
