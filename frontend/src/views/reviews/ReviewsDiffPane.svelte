@@ -1,7 +1,10 @@
 <script lang="ts">
   import { UiButton, UiDropdownMenu, UiTabs, type UiMenuItem, type UiTabItem } from '../../components/ui';
-  import type { DiffFile, PullRequest, PullRequestThread } from '../../lib/types';
+  import { coreApi } from '../../lib/coreApi';
+  import type { DiffFile, PullRequest, PullRequestThread, Site } from '../../lib/types';
   import type { CheckAnnotation, ReviewCapabilities } from '../../modules/reviews/api';
+  import type { WorktreeStack } from '../../modules/sites/api';
+  import { isSafeHostname } from '../sites/sitesViewHelpers';
   import ReviewsConversationPanel from './ReviewsConversationPanel.svelte';
   import { PATCH_PREVIEW_LIMIT, type IndexedDiffItem } from './reviewsHelpers';
   import ReviewsPatchLines from './ReviewsPatchLines.svelte';
@@ -21,6 +24,8 @@
     inlineBusy?: boolean;
     capabilities: ReviewCapabilities | null;
     actionBusy: string;
+    matchedSite?: Site | null;
+    activeStack?: WorktreeStack | null;
     onSetAllDiffs: (expanded: boolean) => void;
     onClose: () => void;
     onOpenApprove: () => void;
@@ -28,6 +33,8 @@
     onOpenComment: () => void;
     onOpenMerge: () => void;
     onOpenCILogs: (pr: PullRequest) => void;
+    onLaunchStack?: (pr: PullRequest) => void;
+    onTeardownStack?: (stack: WorktreeStack) => void;
     onRefreshThread?: () => void;
     onPostInlineComment?: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => Promise<boolean>;
     onCopyText: (text: string, okMsg: string) => void;
@@ -48,6 +55,8 @@
     inlineBusy = false,
     capabilities,
     actionBusy,
+    matchedSite = null,
+    activeStack = null,
     onSetAllDiffs,
     onClose,
     onOpenApprove,
@@ -55,6 +64,8 @@
     onOpenComment,
     onOpenMerge,
     onOpenCILogs,
+    onLaunchStack,
+    onTeardownStack,
     onRefreshThread = () => {},
     onPostInlineComment = async () => false,
     onCopyText,
@@ -160,6 +171,36 @@
       >
         CI logs
       </UiButton>
+      {#if activeStack}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="external"
+          title="Open {activeStack.tlsEnabled ? 'https' : 'http'}://{activeStack.domain}"
+          onclick={() => {
+            if (isSafeHostname(activeStack.domain)) {
+              void coreApi.openURL(`${activeStack.tlsEnabled ? 'https' : 'http'}://${activeStack.domain}`);
+            }
+          }}
+        >
+          {activeStack.domain}
+        </UiButton>
+        {#if onTeardownStack}
+          <UiButton size="sm" variant="danger" icon="trash" onclick={() => onTeardownStack(activeStack)}>
+            Teardown
+          </UiButton>
+        {/if}
+      {:else if matchedSite && selectedPR.headBranch && onLaunchStack}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="layers"
+          title="Launch ephemeral worktree stack for {selectedPR.headBranch}"
+          onclick={() => onLaunchStack(selectedPR)}
+        >
+          Launch stack
+        </UiButton>
+      {/if}
       <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close diff" title="Close (Esc)" onclick={onClose} />
     </div>
   </div>

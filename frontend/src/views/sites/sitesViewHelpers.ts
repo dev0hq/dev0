@@ -1,7 +1,58 @@
 import { sitesApi } from '../../modules/sites/api';
 import type { UiMenuItem, UiTabItem } from '../../components/ui';
 import type { CodeEditorLang } from '../../components/ui';
-import type { EditorInfo, NodeVersion, PHPVersion, Site, SiteNodeVersion } from '../../lib/types';
+import type { EditorInfo, NodeVersion, PHPVersion, Site, SiteNodeVersion, WatcherStatus } from '../../lib/types';
+
+export function normalizeWatcherPath(raw?: string): string {
+  const clean = (raw ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!clean) return '';
+  return /^[a-z]:\//i.test(clean) ? clean.toLowerCase() : clean;
+}
+
+export function watcherMatchesSite(w: WatcherStatus, site: Site): boolean {
+  if (w.site === site.name) return true;
+  const sitePath = normalizeWatcherPath(site.path);
+  const watchDir = normalizeWatcherPath(w.workDir);
+  if (!sitePath || !watchDir) return false;
+  return watchDir === sitePath || watchDir.startsWith(`${sitePath}/`);
+}
+
+export function summarizeWorktreeStacks(stacks: { domain: string; siteDomain: string }[]) {
+  const domains = new Set<string>();
+  const countByParent = new Map<string, number>();
+  for (const w of stacks) {
+    domains.add(w.domain.toLowerCase());
+    const key = w.siteDomain.toLowerCase();
+    countByParent.set(key, (countByParent.get(key) ?? 0) + 1);
+  }
+  return { domains, countByParent };
+}
+
+export function filterSitesList(
+  sites: Site[],
+  query: string,
+  worktreeFilter: 'all' | 'worktrees',
+  worktreeDomainSet: Set<string>,
+): Site[] {
+  const base =
+    worktreeFilter === 'worktrees' ? sites.filter((s) => worktreeDomainSet.has(s.domain.toLowerCase())) : sites;
+  const q = query.trim().toLowerCase();
+  if (!q) return base;
+  return base.filter(
+    (s) =>
+      s.domain.toLowerCase().includes(q) ||
+      s.name.toLowerCase().includes(q) ||
+      s.runtime.toLowerCase().includes(q) ||
+      (s.git.branch || '').toLowerCase().includes(q),
+  );
+}
+
+export function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+  return Boolean(el.closest('.cm-editor, [role="dialog"]'));
+}
 
 export interface SiteMetaProps {
   phpVersions: PHPVersion[];
@@ -54,7 +105,40 @@ export function createGitWriteHandlers(onRefresh: () => void) {
 }
 
 export type EditorMode = 'env' | 'hosts' | 'manifest' | 'vhost' | 'gitdiff';
-export type InspectorTab = EditorMode | 'watchers' | 'share';
+export type InspectorTab = EditorMode | 'watchers' | 'worktrees' | 'share';
+
+export function worktreeSlug(branch: string): string {
+  const lower = branch.trim().toLowerCase();
+  let out = '';
+  let prevDash = false;
+  for (const ch of lower) {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+      out += ch;
+      prevDash = false;
+    } else if (!prevDash && out.length > 0) {
+      out += '-';
+      prevDash = true;
+    }
+  }
+  const trimmed = out
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50)
+    .replace(/-+$/g, '');
+  return trimmed || 'wt';
+}
+
+export function isProdDbEnv(env?: string): boolean {
+  const low = (env ?? '').trim().toLowerCase();
+  if (!low) return false;
+  return (
+    low === 'prod' ||
+    low === 'production' ||
+    low.startsWith('prod-') ||
+    low.startsWith('prod_') ||
+    low.startsWith('production-') ||
+    low.startsWith('production_')
+  );
+}
 
 export const SITE_RUNTIME_OPTIONS = [
   { value: 'php', label: 'php' },
@@ -82,6 +166,7 @@ export function buildInspectorTabs(
   selected: Site | null,
   watchersCount: number,
   shareTunnelsCount: number,
+  worktreesCount = 0,
 ): UiTabItem[] {
   const items: UiTabItem[] = [{ id: 'env', label: '.env' }];
   if (selected?.git.isRepo) {
@@ -95,6 +180,11 @@ export function buildInspectorTabs(
       id: 'watchers',
       label: 'Watchers & Git',
       count: watchersCount > 0 ? watchersCount : undefined,
+    },
+    {
+      id: 'worktrees',
+      label: 'Worktrees',
+      count: worktreesCount > 0 ? worktreesCount : undefined,
     },
     {
       id: 'share',

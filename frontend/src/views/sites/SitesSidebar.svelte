@@ -10,8 +10,12 @@
     selected: Site | null;
     siteQuery: string;
     phpVersions: PHPVersion[];
+    worktreeFilter?: 'all' | 'worktrees';
+    worktreeDomainSet?: Set<string>;
+    worktreeCountByParent?: Map<string, number>;
     searchInputEl?: HTMLInputElement | null;
     onQueryChange: (value: string) => void;
+    onWorktreeFilterChange?: (value: 'all' | 'worktrees') => void;
     onSelectSite: (site: Site) => void;
     onOpenQuickApp: () => void;
     onOpenPaths: () => void;
@@ -24,8 +28,12 @@
     selected,
     siteQuery,
     phpVersions,
+    worktreeFilter = 'all',
+    worktreeDomainSet = new Set<string>(),
+    worktreeCountByParent = new Map<string, number>(),
     searchInputEl = $bindable(null),
     onQueryChange,
+    onWorktreeFilterChange,
     onSelectSite,
     onOpenQuickApp,
     onOpenPaths,
@@ -54,6 +62,30 @@
     {/if}
   </div>
 
+  {#if onWorktreeFilterChange}
+    <div class="wt-filter-bar" role="group" aria-label="Filter sites by worktree stacks">
+      <button
+        class="wt-chip"
+        class:active={worktreeFilter === 'all'}
+        type="button"
+        aria-pressed={worktreeFilter === 'all'}
+        onclick={() => onWorktreeFilterChange('all')}
+      >
+        All ({sites.length})
+      </button>
+      <button
+        class="wt-chip"
+        class:active={worktreeFilter === 'worktrees'}
+        type="button"
+        aria-pressed={worktreeFilter === 'worktrees'}
+        onclick={() => onWorktreeFilterChange('worktrees')}
+      >
+        <Icon name="layers" size={11} />
+        <span>Worktrees ({worktreeDomainSet.size})</span>
+      </button>
+    </div>
+  {/if}
+
   <div class="wb-sidebar-list">
     {#if sites.length === 0}
       <UiEmptyState
@@ -77,6 +109,8 @@
     {:else}
       {#each filteredSites as site (site.domain)}
         {@const phpPort = resolveSitePHPPort(site, phpVersions)}
+        {@const isWorktree = worktreeDomainSet.has(site.domain.toLowerCase())}
+        {@const childCount = worktreeCountByParent.get(site.domain.toLowerCase()) ?? 0}
         <div class="list-row site-row" class:sel-row={selected?.domain === site.domain}>
           <button
             class="list-row-main site-pick-btn"
@@ -84,7 +118,16 @@
             aria-pressed={selected?.domain === site.domain}
             onclick={() => onSelectSite(site)}
           >
-            <span class="list-row-title mono">{site.domain}</span>
+            <span class="site-title-line">
+              <span class="list-row-title mono truncate">{site.domain}</span>
+              {#if isWorktree}
+                <span class="wt-badge mono">wt</span>
+              {:else if childCount > 0}
+                <span class="wt-badge wt-badge-parent mono" title="{childCount} active worktree stack(s)">
+                  {childCount} wt
+                </span>
+              {/if}
+            </span>
             <span class="site-meta-line">
               <span class="mono site-runtime">
                 {site.runtime}{site.manifest?.phpVersion ? ` ${site.manifest.phpVersion}` : ''}{site.proxyPort
@@ -195,5 +238,54 @@
     flex: none;
     color: var(--warn);
     font-size: 0.7143rem;
+  }
+  .wt-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wt-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    background: var(--bg-deep);
+    color: var(--text-2);
+    font-size: 0.7857rem;
+    white-space: nowrap;
+  }
+  .wt-chip:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .wt-chip.active {
+    border-color: var(--accent-border);
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .site-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .wt-badge {
+    flex: none;
+    padding: 0 5px;
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius-sm);
+    background: var(--accent-bg);
+    color: var(--accent);
+    font-size: 0.7143rem;
+    line-height: 1.4;
+  }
+  .wt-badge-parent {
+    border-color: var(--border-strong);
+    background: var(--surface);
+    color: var(--text-2);
   }
 </style>

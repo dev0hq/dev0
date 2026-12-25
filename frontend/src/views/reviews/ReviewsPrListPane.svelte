@@ -6,12 +6,13 @@
     UiEmptyState,
     UiSelect,
     UiStatusDot,
-    type UiMenuItem,
     type UiSelectItem,
   } from '../../components/ui';
   import type { GitAccount, PullRequest, Site } from '../../lib/types';
+  import type { WorktreeStack } from '../../modules/sites/api';
   import {
     ALL_ACCOUNTS,
+    buildPRMenuItems,
     ciDotTone,
     formatRelativeTime,
     type ReviewFilterCI,
@@ -40,6 +41,9 @@
     onOpenInBrowser: (pr: PullRequest) => void;
     onRequestCheckout: (pr: PullRequest) => void;
     onRequestWorktreeCheckout?: (pr: PullRequest) => void;
+    onLaunchStack?: (pr: PullRequest) => void;
+    onTeardownStack?: (stack: WorktreeStack) => void;
+    findStackForPR?: (pr: PullRequest, site: Site | null) => WorktreeStack | null;
     onViewDiff: (pr: PullRequest) => void;
     onOpenCILogs: (pr: PullRequest) => void;
     onCopyText: (text: string, okMsg: string) => void;
@@ -67,6 +71,9 @@
     onOpenInBrowser,
     onRequestCheckout,
     onRequestWorktreeCheckout,
+    onLaunchStack,
+    onTeardownStack,
+    findStackForPR,
     onViewDiff,
     onOpenCILogs,
     onCopyText,
@@ -89,49 +96,16 @@
     ...accounts.map((a) => ({ value: a.id, label: a.label })),
   ]);
 
-  function prMenuItems(pr: PullRequest, matchedSite: Site | null): UiMenuItem[] {
-    const items: UiMenuItem[] = [
-      {
-        id: 'ci-logs',
-        label: 'View CI logs',
-        icon: 'terminal',
-        onSelect: () => onOpenCILogs(pr),
-      },
-    ];
-    if (matchedSite && pr.headBranch && onRequestWorktreeCheckout) {
-      items.push({
-        id: 'checkout-worktree',
-        label: 'Checkout in new worktree…',
-        icon: 'git-branch',
-        onSelect: () => onRequestWorktreeCheckout(pr),
-      });
-    }
-    if (pr.webUrl) {
-      items.push({
-        id: 'copy-url',
-        label: 'Copy URL',
-        icon: 'copy',
-        onSelect: () => onCopyText(pr.webUrl, 'Copied PR URL'),
-      });
-    }
-    if (pr.headBranch) {
-      items.push({
-        id: 'copy-branch',
-        label: 'Copy branch',
-        icon: 'git-branch',
-        onSelect: () => onCopyText(pr.headBranch, 'Copied branch'),
-      });
-    }
-    if (items.length > 0 && pr.webUrl) {
-      items.push({ id: 'sep-open', kind: 'separator' });
-      items.push({
-        id: 'open',
-        label: 'Open in browser',
-        icon: 'external',
-        onSelect: () => onOpenInBrowser(pr),
-      });
-    }
-    return items;
+  function prMenuItems(pr: PullRequest, matchedSite: Site | null) {
+    const stack = findStackForPR?.(pr, matchedSite) ?? null;
+    return buildPRMenuItems(pr, matchedSite, stack, {
+      onOpenCILogs,
+      onRequestWorktreeCheckout,
+      onLaunchStack,
+      onTeardownStack,
+      onCopyText,
+      onOpenInBrowser,
+    });
   }
 </script>
 

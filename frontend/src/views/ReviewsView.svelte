@@ -9,6 +9,7 @@
   import ReviewsDiffPane from './reviews/ReviewsDiffPane.svelte';
   import { scopeHintForProvider, type ReviewScope } from './reviews/reviewsHelpers';
   import ReviewsPrListPane from './reviews/ReviewsPrListPane.svelte';
+  import ReviewsWorktreeDialogs from './reviews/ReviewsWorktreeDialogs.svelte';
 
   interface Props {
     sites: Site[];
@@ -65,6 +66,7 @@
 
   onMount(() => {
     void ctrl.refresh(false);
+    void ctrl.actions.loadWorktreeStacks();
     const onFocusChange = () => ctrl.handleFocusChange();
     window.addEventListener('focus', onFocusChange);
     window.addEventListener('blur', onFocusChange);
@@ -106,6 +108,9 @@
     onOpenInBrowser={(pr) => void ctrl.openInBrowser(pr)}
     onRequestCheckout={ctrl.actions.requestCheckout}
     onRequestWorktreeCheckout={ctrl.actions.requestWorktreeCheckout}
+    onLaunchStack={ctrl.actions.openLaunchStack}
+    onTeardownStack={ctrl.actions.requestTeardownStack}
+    findStackForPR={ctrl.actions.findStackForPR}
     onViewDiff={(pr) => void ctrl.viewDiff(pr)}
     onOpenCILogs={(pr) => void ctrl.actions.openCILogs(pr)}
     onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
@@ -114,8 +119,12 @@
 
 {#snippet diffPane()}
   {#if ctrl.selectedPR}
+    {@const matchedSite = ctrl.matchedSiteByPR.get(ctrl.selectedPR.id) ?? null}
+    {@const activeStack = ctrl.actions.findStackForPR(ctrl.selectedPR, matchedSite)}
     <ReviewsDiffPane
       selectedPR={ctrl.selectedPR}
+      {matchedSite}
+      {activeStack}
       diffs={ctrl.diffs}
       checkAnnotations={ctrl.checkAnnotations}
       indexedFilteredDiffs={ctrl.indexedFilteredDiffs}
@@ -152,6 +161,8 @@
         ctrl.actions.mergeDialogOpen = true;
       }}
       onOpenCILogs={(pr) => void ctrl.actions.openCILogs(pr)}
+      onLaunchStack={ctrl.actions.openLaunchStack}
+      onTeardownStack={ctrl.actions.requestTeardownStack}
       onCopyText={(t, m) => void ctrl.safeCopy(t, m)}
     />
   {/if}
@@ -381,6 +392,18 @@
   onRefresh={(pr) => void ctrl.actions.fetchCILogs(pr)}
   onCopyLogs={(t) => void ctrl.safeCopy(t, 'Copied CI logs')}
   onUpdatePAT={ctrl.openAccountForScopeError}
+/>
+
+<ReviewsWorktreeDialogs
+  launchTarget={ctrl.actions.stackDialogTarget}
+  teardownTarget={ctrl.actions.stackTeardownTarget}
+  teardownBusy={ctrl.actions.stackTeardownBusy}
+  teardownError={ctrl.actions.stackTeardownErr}
+  onCloseLaunch={ctrl.actions.closeLaunchStack}
+  onProvisioned={ctrl.actions.handleStackProvisioned}
+  onCancelTeardown={ctrl.actions.cancelTeardownStack}
+  onConfirmTeardown={(force) => void ctrl.actions.confirmTeardownStack(force)}
+  {onLog}
 />
 
 <style>
