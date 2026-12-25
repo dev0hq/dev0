@@ -212,7 +212,7 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 		return mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"tools": mcpTools()},
+			Result:  map[string]any{"tools": a.listAllMCPTools()},
 		}
 	case "tools/call":
 		if len(bytes.TrimSpace(req.Params)) == 0 {
@@ -231,6 +231,9 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 			if err := json.Unmarshal(rawArgs, &argsMap); err != nil {
 				return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: "invalid params"}}
 			}
+		}
+		if strings.HasPrefix(p.Name, mcpPluginToolPrefix) {
+			return a.handleFederatedPluginMCPTool(req.ID, p.Name, rawArgs, argsMap, policy)
 		}
 		if spec, ok := lookupMCPTool(p.Name); ok {
 			if err := policy.AllowCall(spec.Name, spec.mutating, rawArgs); err != nil {
@@ -260,7 +263,7 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 		return mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"resources": mcpResources()},
+			Result:  map[string]any{"resources": a.listAllMCPResources()},
 		}
 	case "resources/read":
 		if len(bytes.TrimSpace(req.Params)) == 0 {
@@ -306,7 +309,7 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 		return mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"prompts": mcpPrompts()},
+			Result:  map[string]any{"prompts": append(mcpPrompts(), mcpV6Prompts()...)},
 		}
 	case "prompts/get":
 		if len(bytes.TrimSpace(req.Params)) == 0 {
@@ -373,6 +376,9 @@ func (a *App) readMCPResource(uri string) (any, error) {
 		}
 		return []any{}, nil
 	default:
+		if res, handled, err := a.readMCPV6Resource(uri); handled {
+			return res, err
+		}
 		return nil, fmt.Errorf("resource not found: %s", uri)
 	}
 }
@@ -426,6 +432,9 @@ func getMCPPrompt(name string, args map[string]string) (map[string]any, error) {
 			},
 		}, nil
 	default:
+		if res, handled, err := getMCPV6Prompt(name, args); handled {
+			return res, err
+		}
 		return nil, fmt.Errorf("unknown prompt %q", name)
 	}
 }

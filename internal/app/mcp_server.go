@@ -37,7 +37,7 @@ type mcpToolSpec struct {
 }
 
 func mcpTools() []mcpToolSpec {
-	return []mcpToolSpec{
+	base := []mcpToolSpec{
 		{
 			Name:        "doctor",
 			Description: "Run read-only dev0 environment diagnostics.",
@@ -152,6 +152,7 @@ func mcpTools() []mcpToolSpec {
 			mutating: true,
 		},
 	}
+	return append(base, mcpV6Tools()...)
 }
 
 // ServeMCP runs a minimal, opt-in, read-first JSON-RPC 2.0 MCP server over stdio.
@@ -336,6 +337,9 @@ func (a *App) callMCPTool(name string, args map[string]any) (any, error) {
 		}
 		return rm.api.RedisExec(connID, cmdText)
 	default:
+		if res, handled, err := a.callMCPV6Tool(name, args); handled {
+			return res, err
+		}
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
 }
