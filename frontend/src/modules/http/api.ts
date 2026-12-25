@@ -1,7 +1,15 @@
 import * as wailsHTTP from '../../../bindings/github.com/dev0hq/dev0/internal/app/httpapi';
 import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
+import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
+
+export type HTTPRealtimeTemplate = wstore.HTTPRealtimeTemplate;
+export type RequestTraceSummary = wapp.RequestTraceSummary;
+export type RequestTraceDetail = wapp.RequestTraceDetail;
+export type TraceSQLActivity = wapp.TraceSQLActivity;
+export type TraceLogEntry = wapp.TraceLogEntry;
+export type TraceMailSummary = wapp.TraceMailSummary;
 
 export interface CapturedExchange {
   id: string;
@@ -387,5 +395,53 @@ export const httpApi = {
         left as unknown as whttp.ResponseSnapshot,
         right as unknown as whttp.ResponseSnapshot,
       ),
+    ),
+  importInsomniaCollection: (rawJSON: string) =>
+    invoke<ImportedCollection>('HTTPAPI', 'ImportInsomniaCollection', () =>
+      wailsHTTP.ImportInsomniaCollection(rawJSON),
+    ),
+  exportInsomniaCollection: (collectionId: string) =>
+    invoke<string>('HTTPAPI', 'ExportInsomniaCollection', () => wailsHTTP.ExportInsomniaCollection(collectionId)),
+  listHTTPRealtimeTemplates: (protocol = '') =>
+    invoke<HTTPRealtimeTemplate[]>(
+      'HTTPAPI',
+      'ListHTTPRealtimeTemplates',
+      () => wailsHTTP.ListHTTPRealtimeTemplates(protocol),
+      () => [],
+    ),
+  saveHTTPRealtimeTemplate: (tpl: HTTPRealtimeTemplate) =>
+    invoke<HTTPRealtimeTemplate>('HTTPAPI', 'SaveHTTPRealtimeTemplate', () => wailsHTTP.SaveHTTPRealtimeTemplate(tpl)),
+  deleteHTTPRealtimeTemplate: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPRealtimeTemplate', () => wailsHTTP.DeleteHTTPRealtimeTemplate(id)),
+  replayCapturedHTTPRequest: (exchangeId: string, overrideUrl = '') =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'ReplayCapturedHTTPRequest', () =>
+      wailsHTTP.ReplayCapturedHTTPRequest(exchangeId, overrideUrl),
+    ),
+  forwardWebhookToLocalSite: (eventId: string, targetUrl: string) =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'ForwardWebhookToLocalSite', () =>
+      wailsHTTP.ForwardWebhookToLocalSite(eventId, targetUrl),
+    ),
+  setRequestTraceEnabled: (enabled: boolean) =>
+    invoke<boolean>(
+      'HTTPAPI',
+      'SetRequestTraceEnabled',
+      () => wailsHTTP.SetRequestTraceEnabled(enabled),
+      () => enabled,
+    ),
+  listRequestTraces: (limit = 50) =>
+    invoke<RequestTraceSummary[]>(
+      'HTTPAPI',
+      'ListRequestTraces',
+      () => wailsHTTP.ListRequestTraces(limit),
+      () => [],
+    ),
+  getRequestTraceDetail: (traceId: string) =>
+    invoke<RequestTraceDetail>('HTTPAPI', 'GetRequestTraceDetail', () => wailsHTTP.GetRequestTraceDetail(traceId)),
+  clearRequestTraces: () =>
+    invoke<void>(
+      'HTTPAPI',
+      'ClearRequestTraces',
+      () => wailsHTTP.ClearRequestTraces(),
+      () => undefined,
     ),
 };

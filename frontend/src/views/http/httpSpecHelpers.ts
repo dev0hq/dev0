@@ -85,13 +85,26 @@ export async function saveImportedCollection(preview: ImportedCollection): Promi
   return { name: col.name, count };
 }
 
-export function downloadOpenAPIFile(colName: string, json: string) {
+export function downloadSpecFile(colName: string, json: string, suffix = '.openapi.json') {
   const slug = (colName || 'collection').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${slug}.openapi.json`;
+  a.download = `${slug}${suffix}`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadOpenAPIFile(colName: string, json: string) {
+  downloadSpecFile(colName, json, '.openapi.json');
+}
+
+export function looksLikeInsomniaExport(rawJSON: string): boolean {
+  try {
+    const parsed = JSON.parse(rawJSON) as Record<string, unknown>;
+    return parsed?._type === 'export' || parsed?.__export_format === 4;
+  } catch {
+    return false;
+  }
 }

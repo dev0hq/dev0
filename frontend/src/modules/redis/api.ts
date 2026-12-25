@@ -1,3 +1,4 @@
+import * as wailsPlugins from '../../../bindings/github.com/dev0hq/dev0/internal/app/pluginsapi';
 import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/app/redisapi';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
@@ -369,4 +370,6 @@ export const redisApi = {
       () => wailsRedis.RedisStopMonitor(connId),
       () => undefined,
     ),
+  formatRedisWithPlugin: (pluginId: string, value: string) =>
+    invoke<string>('PluginsAPI', 'FormatRedisWithPlugin', () => wailsPlugins.FormatRedisWithPlugin(pluginId, value)),
 };

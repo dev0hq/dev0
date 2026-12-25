@@ -11,7 +11,7 @@
   import { httpApi } from '../../modules/http/api';
   import type { HTTPCollection, ImportedCollection } from '../../lib/types';
   import { copyText } from '../../lib/ui';
-  import { downloadOpenAPIFile, saveImportedCollection } from './httpSpecHelpers';
+  import { downloadSpecFile, looksLikeInsomniaExport, saveImportedCollection } from './httpSpecHelpers';
 
   interface Props {
     open: boolean;
@@ -25,10 +25,23 @@
 
   const TABS: UiTabItem[] = [
     { id: 'import', label: 'Import Spec' },
-    { id: 'export', label: 'Export OpenAPI 3' },
+    { id: 'export', label: 'Export Collection' },
+  ];
+
+  const IMPORT_FORMATS: UiSelectItem[] = [
+    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia)' },
+    { value: 'spec', label: 'OpenAPI 3.x / Postman v2.1' },
+    { value: 'insomnia', label: 'Insomnia v4' },
+  ];
+
+  const EXPORT_FORMATS: UiSelectItem[] = [
+    { value: 'openapi', label: 'OpenAPI 3.0.3' },
+    { value: 'insomnia', label: 'Insomnia v4' },
   ];
 
   let tab = $state<'import' | 'export'>('import');
+  let importFormat = $state<'auto' | 'spec' | 'insomnia'>('auto');
+  let exportFormat = $state<'openapi' | 'insomnia'>('openapi');
   let rawSpec = $state('');
   let preview = $state.raw<ImportedCollection | null>(null);
   let busy = $state(false);
@@ -40,6 +53,7 @@
   let prevOpen = false;
 
   const colItems = $derived<UiSelectItem[]>(collections.map((c) => ({ value: c.id, label: c.name })));
+  const exportLabel = $derived(exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3.0.3');
 
   $effect(() => {
     if (open && !prevOpen) {
@@ -67,7 +81,10 @@
     busy = true;
     errMsg = '';
     try {
-      preview = await httpApi.importHTTPCollectionSpec(rawSpec);
+      const useInsomnia = importFormat === 'insomnia' || (importFormat === 'auto' && looksLikeInsomniaExport(rawSpec));
+      preview = useInsomnia
+        ? await httpApi.importInsomniaCollection(rawSpec)
+        : await httpApi.importHTTPCollectionSpec(rawSpec);
     } catch (err) {
       preview = null;
       errMsg = String(err);
@@ -99,8 +116,11 @@
     busy = true;
     errMsg = '';
     try {
-      exportJson = await httpApi.exportHTTPCollectionOpenAPI(exportColId);
-      onLog('http', 'ok', 'Generated OpenAPI 3.0.3 JSON export');
+      exportJson =
+        exportFormat === 'insomnia'
+          ? await httpApi.exportInsomniaCollection(exportColId)
+          : await httpApi.exportHTTPCollectionOpenAPI(exportColId);
+      onLog('http', 'ok', `Generated ${exportLabel} JSON export`);
     } catch (err) {
       exportJson = '';
       errMsg = String(err);
@@ -112,13 +132,17 @@
   async function copyExport() {
     if (!exportJson) return;
     const ok = await copyText(exportJson);
-    onLog('http', ok ? 'ok' : 'warn', ok ? 'Copied OpenAPI 3 JSON' : 'Clipboard write failed.');
+    onLog('http', ok ? 'ok' : 'warn', ok ? `Copied ${exportLabel} JSON` : 'Clipboard write failed.');
   }
 
   function downloadExport() {
     if (!exportJson) return;
     const col = collections.find((c) => c.id === exportColId);
-    downloadOpenAPIFile(col?.name || 'collection', exportJson);
+    downloadSpecFile(
+      col?.name || 'collection',
+      exportJson,
+      exportFormat === 'insomnia' ? '.insomnia.json' : '.openapi.json',
+    );
   }
 </script>
 
@@ -138,7 +162,19 @@
 
     {#if tab === 'import'}
       <div class="spec-row">
-        <span class="muted spec-hint">Paste OpenAPI 3.x or Postman v2.1 JSON, or choose a file:</span>
+        <div class="row-gap-sm flex-1 min-w-0">
+          <UiSelect
+            compact
+            ariaLabel="Import spec format"
+            items={IMPORT_FORMATS}
+            value={importFormat}
+            onValueChange={(v) => {
+              importFormat = v as 'auto' | 'spec' | 'insomnia';
+              preview = null;
+            }}
+          />
+          <span class="muted spec-hint truncate">Paste JSON or choose a file</span>
+        </div>
         <input
           bind:this={fileInputEl}
           type="file"
@@ -149,11 +185,11 @@
         <UiButton size="sm" icon="upload" onclick={() => fileInputEl?.click()}>Pick JSON</UiButton>
       </div>
       <UiCodeEditor
-        ariaLabel="OpenAPI 3 or Postman v2.1 JSON"
+        ariaLabel="OpenAPI 3, Postman v2.1, or Insomnia v4 JSON"
         lang="json"
         minHeight="180px"
         maxHeight="240px"
-        placeholder={'{"openapi":"3.0.3",...} or Postman v2.1 JSON'}
+        placeholder="OpenAPI 3.x, Postman v2.1, or Insomnia v4 JSON export"
         bind:value={rawSpec}
       />
       {#if preview}
@@ -213,13 +249,23 @@
             }}
           />
         </div>
+        <UiSelect
+          compact
+          ariaLabel="Export format"
+          items={EXPORT_FORMATS}
+          value={exportFormat}
+          onValueChange={(v) => {
+            exportFormat = v as 'openapi' | 'insomnia';
+            exportJson = '';
+          }}
+        />
         <UiButton size="sm" variant="primary" disabled={busy || !exportColId} loading={busy} onclick={generateExport}>
-          Export OpenAPI 3
+          Export {exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3'}
         </UiButton>
       </div>
       {#if exportJson}
         <UiCodeEditor
-          ariaLabel="Exported OpenAPI 3 JSON"
+          ariaLabel={`Exported ${exportLabel} JSON`}
           lang="json"
           readOnly
           minHeight="220px"
@@ -228,7 +274,7 @@
         />
       {:else}
         <div class="empty-export muted">
-          Select a collection and generate a secret-free OpenAPI 3.0.3 JSON document.
+          Select a collection and generate a secret-redacted {exportLabel} JSON document.
         </div>
       {/if}
       {#if errMsg}

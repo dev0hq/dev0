@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { UiButton, UiCodeEditor, UiEmptyState, UiTabs } from '../../components/ui';
   import type { RedisKeyDetail } from '../../lib/types';
+  import { pluginsApi, type PluginInfo } from '../../modules/plugins/api';
   import type { RedisConnection } from '../../modules/redis/api';
   import { redisApi } from '../../modules/redis/api';
   import RedisCollectionEditor from './RedisCollectionEditor.svelte';
@@ -53,7 +55,10 @@
   let draftValue = $state('');
   let dirty = $state(false);
   let saving = $state(false);
+  let formatting = $state(false);
   let saveErr = $state('');
+  let readonlyFormatted = $state('');
+  let redisFormatterPlugin = $state.raw<PluginInfo | null>(null);
   let lastKeySig = '';
 
   const canWrite = $derived(Boolean(activeConn && !activeConn.readOnly));
@@ -61,11 +66,52 @@
     Boolean(detail && detail.type === 'string' && detail.value.length > VIEWER_PREVIEW_LIMIT),
   );
 
+  onMount(async () => {
+    try {
+      const list = await pluginsApi.listPlugins();
+      redisFormatterPlugin =
+        list.find(
+          (p) =>
+            p.approved &&
+            p.running &&
+            Array.isArray(p.manifest.capabilities) &&
+            p.manifest.capabilities.includes('formatter:redis'),
+        ) ?? null;
+    } catch {
+      redisFormatterPlugin = null;
+    }
+  });
+
+  async function formatWithPlugin() {
+    if (!detail || !redisFormatterPlugin || formatting || detail.type !== 'string') return;
+    formatting = true;
+    saveErr = '';
+    try {
+      const formatted = await redisApi.formatRedisWithPlugin(
+        redisFormatterPlugin.manifest.id,
+        dirty ? draftValue : readonlyFormatted || detail.value,
+      );
+      if (canWrite && !isTruncatedString) {
+        draftValue = formatted;
+        dirty = formatted !== detail.value;
+      } else {
+        readonlyFormatted = formatted;
+      }
+      onLog('redis', 'ok', `Formatted via plugin "${redisFormatterPlugin.manifest.name}"`);
+    } catch (err) {
+      saveErr = String(err);
+      onLog('redis', 'err', saveErr);
+    } finally {
+      formatting = false;
+    }
+  }
+
   $effect(() => {
     const sig = detail ? `${detail.key}|${detail.type}|${detail.value}` : '';
     if (sig !== lastKeySig) {
       lastKeySig = sig;
       dirty = false;
+      readonlyFormatted = '';
       saveErr = '';
       if (detail?.type === 'string') {
         const trimmed = detail.value.trim();
@@ -86,9 +132,9 @@
     if (!detail || detail.type !== 'string') {
       return { text: '', lang: 'text' as const, invalidJson: false, truncated: false };
     }
-    if (dirty && stringMode !== 'hex') {
+    if ((dirty || readonlyFormatted) && stringMode !== 'hex') {
       return {
-        text: draftValue,
+        text: dirty ? draftValue : readonlyFormatted,
         lang: stringMode === 'json' ? ('json' as const) : ('text' as const),
         invalidJson: false,
         truncated: false,
@@ -231,6 +277,19 @@
         · preview truncated at 64 KiB
       {/if}
     </span>
+    {#if redisFormatterPlugin && !isTruncatedString}
+      <UiButton
+        size="sm"
+        variant="ghost"
+        icon="code"
+        loading={formatting}
+        disabled={formatting}
+        title={`Format with ${redisFormatterPlugin.manifest.name}`}
+        onclick={() => void formatWithPlugin()}
+      >
+        Format Redis
+      </UiButton>
+    {/if}
     {#if canWrite && stringMode !== 'hex' && !isTruncatedString}
       <div class="str-actions">
         {#if dirty}

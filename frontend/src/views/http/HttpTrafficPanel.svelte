@@ -325,7 +325,7 @@
   {/snippet}
 
   {#snippet second()}
-    <HttpTrafficDetailPane {selected} {onReplay} {onSafeCopy} {onAssertionSaved} {onLog} />
+    <HttpTrafficDetailPane {sites} {selected} {onReplay} {onSafeCopy} {onAssertionSaved} {onLog} />
   {/snippet}
 </UiSplitPane>
 

@@ -22,6 +22,8 @@ export type PluginInfo = wapp.PluginInfo & {
 };
 export type PluginApproval = wapp.PluginApproval;
 export type PluginStatus = wplugins.PluginStatus;
+export type PluginTabInfo = wapp.PluginTabInfo;
+export type PluginMCPToolInfo = wapp.PluginMCPToolInfo;
 
 export interface RegistryEntry {
   id: string;
@@ -224,4 +226,26 @@ export const pluginsApi = {
     invoke<RegistryBookmark>('PluginsAPI', 'SaveRegistryBookmark', () => wailsPlugins.SaveRegistryBookmark(name, url)),
   deleteRegistryBookmark: (id: string) =>
     invoke<void>('PluginsAPI', 'DeleteRegistryBookmark', () => wailsPlugins.DeleteRegistryBookmark(id)),
+  listPluginTabs: () =>
+    invoke<PluginTabInfo[]>(
+      'PluginsAPI',
+      'ListPluginTabs',
+      () => wailsPlugins.ListPluginTabs(),
+      () => [],
+    ),
+  formatSQLWithPlugin: (pluginId: string, sqlText: string) =>
+    invoke<string>('PluginsAPI', 'FormatSQLWithPlugin', () => wailsPlugins.FormatSQLWithPlugin(pluginId, sqlText)),
+  formatRedisWithPlugin: (pluginId: string, value: string) =>
+    invoke<string>('PluginsAPI', 'FormatRedisWithPlugin', () => wailsPlugins.FormatRedisWithPlugin(pluginId, value)),
+  listPluginMCPTools: (pluginId = '') =>
+    invoke<PluginMCPToolInfo[]>(
+      'PluginsAPI',
+      'ListPluginMCPTools',
+      () => wailsPlugins.ListPluginMCPTools(pluginId),
+      () => [],
+    ),
+  callPluginMCPTool: (pluginId: string, toolName: string, args: Record<string, unknown>, mode = 'read-only') =>
+    invoke<unknown>('PluginsAPI', 'CallPluginMCPTool', () =>
+      wailsPlugins.CallPluginMCPTool(pluginId, toolName, args, mode),
+    ),
 };
