@@ -8,22 +8,21 @@ on:
 permissions:
   contents: read
 
-# TODO: Pin third-party actions to full commit SHAs once verified in this repository.
 jobs:
   verify:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -63,16 +62,16 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -83,10 +82,9 @@ jobs:
 
       - name: Install NSIS
         shell: pwsh
-        # TODO: Pin choco package version (e.g. --version=<x.y.z>) once verified for the runner image.
         run: |
           $ErrorActionPreference = 'Stop'
-          choco install nsis --no-progress -y
+          choco install nsis --version=3.13.0 --no-progress -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $nsisDir = @(
             'C:\Program Files (x86)\NSIS',
@@ -176,7 +174,7 @@ jobs:
           Copy-Item $installerOut "dist-release\dev0-$tag-windows-$arch-installer.exe"
 
       - name: Upload build artifacts (${{ matrix.arch }})
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-build-${{ matrix.arch }}
           path: dist-release/*
@@ -191,16 +189,16 @@ jobs:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -220,7 +218,7 @@ jobs:
       - name: Generate Wails v3 bindings
         run: wails3 generate bindings -ts -d frontend/bindings
 
-      - name: Build macOS binary and archive (${{ matrix.arch }})
+      - name: Build macOS binary, .app bundle, .dmg, and archive (${{ matrix.arch }})
         env:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
@@ -232,6 +230,7 @@ jobs:
             exit 1
           fi
           version="${TAG#v}"
+          base_ver="${version%%-*}"
           ldflags="-s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=${version}"
           if [[ -n "${DEV0_UPDATER_PUBKEY:-}" ]]; then
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
@@ -261,8 +260,78 @@ jobs:
           tar -C build/bin -czf "dist-release/dev0-${TAG}-darwin-${TARGET_ARCH}.tar.gz" dev0 dev0d
           tar -C build/bin -czf "dist-release/dev0d-${TAG}-darwin-${TARGET_ARCH}.tar.gz" dev0d
 
+          # Build .app bundle with icon and Info.plist, then package as .dmg.
+          app_dir="build/bin/dev0.app"
+          rm -rf "$app_dir"
+          mkdir -p "${app_dir}/Contents/MacOS" "${app_dir}/Contents/Resources"
+          cp build/bin/dev0 "${app_dir}/Contents/MacOS/dev0"
+          cp build/bin/dev0d "${app_dir}/Contents/MacOS/dev0d"
+          chmod 0755 "${app_dir}/Contents/MacOS/dev0" "${app_dir}/Contents/MacOS/dev0d"
+
+          iconset_dir="$(mktemp -d)/dev0.iconset"
+          mkdir -p "$iconset_dir"
+          for spec in \
+            "16 icon_16x16.png" \
+            "32 icon_16x16@2x.png" \
+            "32 icon_32x32.png" \
+            "64 icon_32x32@2x.png" \
+            "128 icon_128x128.png" \
+            "256 icon_128x128@2x.png" \
+            "256 icon_256x256.png" \
+            "512 icon_256x256@2x.png" \
+            "512 icon_512x512.png" \
+            "1024 icon_512x512@2x.png"; do
+            size="${spec%% *}"
+            name="${spec#* }"
+            sips -z "$size" "$size" build/appicon.png --out "${iconset_dir}/${name}" >/dev/null
+          done
+          iconutil -c icns "$iconset_dir" -o "${app_dir}/Contents/Resources/dev0.icns"
+          rm -rf "$(dirname "$iconset_dir")"
+
+          cat > "${app_dir}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleDisplayName</key>
+            <string>dev0</string>
+            <key>CFBundleExecutable</key>
+            <string>dev0</string>
+            <key>CFBundleIconFile</key>
+            <string>dev0</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.dev0hq.dev0</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>dev0</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${base_ver}</string>
+            <key>CFBundleVersion</key>
+            <string>${version}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Ad-hoc sign so Apple Silicon runs the bundle without invalid-signature kills.
+          codesign --force --deep --sign - "$app_dir"
+          dmg_stage="$(mktemp -d)"
+          trap 'rm -rf "$dmg_stage"' EXIT
+          cp -R "$app_dir" "${dmg_stage}/dev0.app"
+          ln -s /Applications "${dmg_stage}/Applications"
+          hdiutil create -volname "dev0" -srcfolder "$dmg_stage" -ov -format UDZO "dist-release/dev0-${TAG}-darwin-${TARGET_ARCH}.dmg"
+          echo "::notice::Built ad-hoc signed macOS .app bundle and .dmg for ${TARGET_ARCH}."
+
       - name: Upload macOS build artifacts (${{ matrix.arch }})
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-build-${{ matrix.arch }}
           path: dist-release/*
@@ -281,16 +350,16 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -302,6 +371,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \
+            desktop-file-utils \
             pkg-config \
             libgtk-4-dev \
             libwebkitgtk-6.0-dev
@@ -320,7 +390,7 @@ jobs:
       - name: Generate Wails v3 bindings
         run: wails3 generate bindings -ts -d frontend/bindings
 
-      - name: Build Linux binary and archive (${{ matrix.arch }})
+      - name: Build Linux binary, .deb, .AppImage, and archive (${{ matrix.arch }})
         env:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
@@ -344,8 +414,12 @@ jobs:
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
           expected_elf="x86-64"
+          appimage_arch="x86_64"
+          appimagetool_sha256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
           if [[ "$TARGET_ARCH" == "arm64" ]]; then
             expected_elf="ARM aarch64"
+            appimage_arch="aarch64"
+            appimagetool_sha256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
           fi
           file build/bin/dev0 build/bin/dev0d
           file build/bin/dev0 | grep -q "$expected_elf"
@@ -353,8 +427,19 @@ jobs:
           tar -C build/bin -czf "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0 dev0d
           tar -C build/bin -czf "dist-release/dev0d-${TAG}-linux-${TARGET_ARCH}.tar.gz" dev0d
 
+          desktop-file-validate packaging/linux/dev0.desktop
+          bash packaging/linux/package-deb.sh "$TAG" "$TARGET_ARCH" build/bin/dev0 build/bin/dev0d "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.deb"
+
+          tool_dir="$(mktemp -d)"
+          trap 'rm -rf "$tool_dir"' EXIT
+          tool_path="${tool_dir}/appimagetool-${appimage_arch}.AppImage"
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${appimage_arch}.AppImage" -o "$tool_path"
+          echo "${appimagetool_sha256}  ${tool_path}" | sha256sum -c -
+          chmod 0755 "$tool_path"
+          APPIMAGETOOL="$tool_path" bash packaging/linux/package-appimage.sh "$TAG" "$TARGET_ARCH" build/bin/dev0 build/bin/dev0d "dist-release/dev0-${TAG}-linux-${TARGET_ARCH}.AppImage"
+
       - name: Upload Linux build artifacts (${{ matrix.arch }})
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-build-${{ matrix.arch }}
           path: dist-release/*
@@ -366,17 +451,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Download platform build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: '*-build-*'
           merge-multiple: true
@@ -396,12 +487,18 @@ jobs:
             "dev0-${TAG}-windows-arm64-installer.exe"
             "dev0-${TAG}-darwin-arm64.tar.gz"
             "dev0d-${TAG}-darwin-arm64.tar.gz"
+            "dev0-${TAG}-darwin-arm64.dmg"
             "dev0-${TAG}-darwin-amd64.tar.gz"
             "dev0d-${TAG}-darwin-amd64.tar.gz"
+            "dev0-${TAG}-darwin-amd64.dmg"
             "dev0-${TAG}-linux-amd64.tar.gz"
             "dev0d-${TAG}-linux-amd64.tar.gz"
+            "dev0-${TAG}-linux-amd64.deb"
+            "dev0-${TAG}-linux-amd64.AppImage"
             "dev0-${TAG}-linux-arm64.tar.gz"
             "dev0d-${TAG}-linux-arm64.tar.gz"
+            "dev0-${TAG}-linux-arm64.deb"
+            "dev0-${TAG}-linux-arm64.AppImage"
           )
           for artifact in "${expected[@]}"; do
             if [[ ! -f "dist-release/${artifact}" ]]; then
@@ -502,6 +599,27 @@ jobs:
           print(json.dumps(bom, indent=2))
           PY
 
+      - name: Generate frontend npm CycloneDX SBOM (sbom-frontend.cdx.json)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          npm --prefix frontend sbom --sbom-format cyclonedx --package-lock-only > dist-release/sbom-frontend.cdx.json
+          python3 - dist-release/sbom-frontend.cdx.json "${TAG#v}" <<'PY'
+          import json, sys
+          path, version = sys.argv[1], sys.argv[2]
+          with open(path, "r", encoding="utf-8") as f:
+            bom = json.load(f)
+          if bom.get("bomFormat") != "CycloneDX":
+            raise SystemExit(f"Unexpected bomFormat: {bom.get('bomFormat')!r}")
+          comp = bom.setdefault("metadata", {}).setdefault("component", {})
+          comp["name"] = "dev0-frontend"
+          comp["version"] = version
+          with open(path, "w", encoding="utf-8") as f:
+            json.dump(bom, f, indent=2)
+            f.write("\n")
+          PY
+
       - name: Generate SHA256SUMS.txt
         run: |
           set -euo pipefail
@@ -510,7 +628,7 @@ jobs:
           LC_ALL=C sha256sum $(ls -1 | LC_ALL=C sort) > SHA256SUMS.txt
 
       - name: Upload staged release artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-release-artifacts
           path: dist-release/*
@@ -527,23 +645,24 @@ jobs:
       attestations: write
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-release-artifacts
           path: dist-release
 
       - name: Attest build provenance (SLSA)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         continue-on-error: true
         with:
           subject-path: |
             dist-release/dev0-*
             dist-release/dev0d-*
             dist-release/sbom.cdx.json
+            dist-release/sbom-frontend.cdx.json
             dist-release/SHA256SUMS.txt
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
@@ -558,12 +677,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-release-artifacts
           path: dist-release
@@ -661,3 +780,74 @@ jobs:
           & $toolPath update dev0hq.dev0 --version $version --urls $amd64Url $arm64Url --submit --token $env:WINGET_TOKEN
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Output "Submitted WinGet update PR for dev0hq.dev0 $version"
+
+  publish-homebrew:
+    needs: [stage-release, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-release-artifacts
+          path: dist-release
+
+      - name: Update dev0hq/homebrew-tap cask
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:HOMEBREW_TAP_TOKEN) {
+            Write-Output '::notice::HOMEBREW_TAP_TOKEN is not configured; skipping dev0hq/homebrew-tap update.'
+            exit 0
+          }
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Unexpected stable release tag format: $env:TAG"
+          }
+          $tag = $env:TAG
+          $version = $tag.TrimStart('v')
+          $sums = Get-Content dist-release/SHA256SUMS.txt
+          function Get-Checksum([string]$name) {
+            $line = $sums | Where-Object { $_ -match "\s+$([regex]::Escape($name))$" } | Select-Object -First 1
+            if (-not $line) {
+              throw "Checksum for $name not found in SHA256SUMS.txt"
+            }
+            return ($line -split '\s+')[0].ToLowerInvariant()
+          }
+          $sha256Arm64 = Get-Checksum "dev0-$tag-darwin-arm64.dmg"
+          $sha256Amd64 = Get-Checksum "dev0-$tag-darwin-amd64.dmg"
+          $cask = Get-Content -Raw packaging/homebrew/dev0.rb.tmpl
+          $cask = $cask.Replace('__VERSION__', $version)
+          $cask = $cask.Replace('__SHA256_DARWIN_ARM64__', $sha256Arm64)
+          $cask = $cask.Replace('__SHA256_DARWIN_AMD64__', $sha256Amd64)
+          $contentB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($cask))
+          $headers = @{
+            Authorization          = "Bearer $env:HOMEBREW_TAP_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $apiUrl = 'https://api.github.com/repos/dev0hq/homebrew-tap/contents/Casks/dev0.rb'
+          $existingSha = $null
+          try {
+            $existing = Invoke-RestMethod -Method Get -Uri $apiUrl -Headers $headers
+            $existingSha = $existing.sha
+          } catch {
+            if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw }
+          }
+          $body = @{
+            message = "chore(dev0): update to $tag"
+            content = $contentB64
+            branch  = 'main'
+          }
+          if ($existingSha) { $body.sha = $existingSha }
+          Invoke-RestMethod -Method Put -Uri $apiUrl -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json) | Out-Null
+          Write-Output "Updated dev0hq/homebrew-tap Casks/dev0.rb to $tag"

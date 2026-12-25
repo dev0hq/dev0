@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=dev0
+GenericName=Local Development Workbench
+Comment=Lightweight, Docker-free local and remote dev workbench (native Go proxy, dev0d daemon, PHP, databases, Redis, Mailpit, SSH/SFTP, HTTP & PR/MR inbox)
+Exec=dev0 %U
+TryExec=dev0
+Icon=dev0
+Terminal=false
+Categories=Development;WebDevelopment;
+StartupWMClass=dev0
+Keywords=dev;local;php;mysql;postgres;redis;ssh;http;proxy;workbench;

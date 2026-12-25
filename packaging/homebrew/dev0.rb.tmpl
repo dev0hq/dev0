@@ -5,7 +5,7 @@ cask "dev0" do
   sha256 arm:   "__SHA256_DARWIN_ARM64__",
          intel: "__SHA256_DARWIN_AMD64__"
 
-  url "https://github.com/dev0hq/dev0/releases/download/v#{version}/dev0-v#{version}-darwin-#{arch}.tar.gz"
+  url "https://github.com/dev0hq/dev0/releases/download/v#{version}/dev0-v#{version}-darwin-#{arch}.dmg"
   name "dev0"
   desc "Lightweight, Docker-free local and remote dev workbench with dev0d daemon"
   homepage "https://github.com/dev0hq/dev0"
@@ -15,8 +15,11 @@ cask "dev0" do
     strategy :github_latest
   end
 
-  binary "dev0"
-  binary "dev0d"
+  depends_on macos: ">= :monterey"
+
+  app "dev0.app"
+  binary "#{appdir}/dev0.app/Contents/MacOS/dev0"
+  binary "#{appdir}/dev0.app/Contents/MacOS/dev0d"
 
   zap trash: [
     "~/Library/Application Support/dev0",
@@ -26,5 +29,7 @@ cask "dev0" do
   caveats <<~EOS
     dev0 bundles both `dev0` (desktop GUI & CLI) and `dev0d` (per-user runtime daemon).
     To run without the background daemon for troubleshooting, pass `--in-process`.
+    If macOS Gatekeeper blocks an unsigned build, run:
+      xattr -dr com.apple.quarantine "#{appdir}/dev0.app"
   EOS
 end
