@@ -223,7 +223,7 @@ func TestLoadRejectsLegacyV1Config(t *testing.T) {
 		if err := os.WriteFile(paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
+		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
 			t.Fatalf("expected legacy rejection error for %s, got %v", raw, err)
 		}
 	}

@@ -10,12 +10,10 @@ import (
 )
 
 const (
-	// ProtocolVersion is the current Plugin Protocol v3 (bidirectional JSON-RPC 2.0).
+	// ProtocolVersion is the baseline Plugin Protocol v3 (bidirectional JSON-RPC 2.0).
 	ProtocolVersion = 3
-	// ProtocolVersionV2 is the legacy Plugin Protocol v2 adapter shim retained through v4.0.x.
-	ProtocolVersionV2 = 2
 
-	// MethodPluginHello negotiates Plugin Protocol v3 capabilities with v2 fallback.
+	// MethodPluginHello negotiates Plugin Protocol v3..v5 capabilities (v2 retired in v7.0.0).
 	MethodPluginHello = "plugin.hello"
 	// MethodHostQuery allows a v3 plugin to pull redacted host snapshots on demand.
 	MethodHostQuery = "host.query"
@@ -105,8 +103,7 @@ func AuthorizeHostQuery(grantedCaps []string, rawParams json.RawMessage) (HostQu
 }
 
 // NegotiateProtocol performs a `plugin.hello` handshake with a running plugin.
-// If the plugin is a legacy Protocol v2 plugin (returning -32601 method not found or omitting
-// protocolVersion >= 3), it cleanly activates the Protocol v2 adapter shim without failing.
+// Legacy Protocol v2 plugins (returning -32601 or protocolVersion < 3) are rejected in v7.0.0.
 func (s *Supervisor) NegotiateProtocol(ctx context.Context, id string) (int, error) {
 	mp, ok := s.get(id)
 	if !ok {
@@ -114,31 +111,24 @@ func (s *Supervisor) NegotiateProtocol(ctx context.Context, id string) (int, err
 	}
 	raw, err := mp.client.CallRaw(ctx, MethodPluginHello, HelloParams{
 		ProtocolVersion:    ProtocolVersion,
-		MinProtocolVersion: ProtocolVersionV2,
+		MinProtocolVersion: MinPluginProtocolVersion,
 		Capabilities:       append([]string(nil), mp.plugin.Manifest.Capabilities...),
 	})
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) && rpcErr.Code == rpcErrMethodNotFound {
-			mp.mu.Lock()
-			mp.protocolVersion = ProtocolVersionV2
-			mp.mu.Unlock()
-			return ProtocolVersionV2, nil
+			return 0, ErrPluginProtocolV2Retired
 		}
 		return 0, err
 	}
 	var res HelloResult
-	if uerr := json.Unmarshal(raw, &res); uerr == nil && res.ProtocolVersion == ProtocolVersion {
+	if uerr := json.Unmarshal(raw, &res); uerr == nil && res.ProtocolVersion >= MinPluginProtocolVersion && res.ProtocolVersion <= ProtocolVersionV5 {
 		mp.mu.Lock()
-		mp.protocolVersion = ProtocolVersion
+		mp.protocolVersion = res.ProtocolVersion
 		mp.mu.Unlock()
-		return ProtocolVersion, nil
+		return res.ProtocolVersion, nil
 	}
-	// Legacy v2 adapter shim fallback.
-	mp.mu.Lock()
-	mp.protocolVersion = ProtocolVersionV2
-	mp.mu.Unlock()
-	return ProtocolVersionV2, nil
+	return 0, ErrPluginProtocolV2Retired
 }
 
 // LatestPanelSchema returns the most recent validated `ui.panel.update` schema streamed by a running v3 plugin.

@@ -26,8 +26,8 @@ func TestMigrationV4RejectsLegacyBelowV2ConfigAndWorkspace(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
-			t.Fatalf("expected upgrade-via-v2.5.0/v3.0.0 error for %s, got %v", raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
+			t.Fatalf("expected upgrade via v6.x error for %s, got %v", raw, err)
 		}
 	}
 
@@ -40,8 +40,8 @@ func TestMigrationV4RejectsLegacyBelowV2ConfigAndWorkspace(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(wsDir, "ws-legacy-*.tmp", wsPath, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
-			t.Fatalf("expected upgrade-via-v2.5.0/v3.0.0 workspace error for %s, got %v", raw, err)
+		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
+			t.Fatalf("expected upgrade via v6.x workspace error for %s, got %v", raw, err)
 		}
 	}
 }

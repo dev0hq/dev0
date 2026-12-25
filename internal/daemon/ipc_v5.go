@@ -8,16 +8,16 @@ import (
 	"strings"
 )
 
-// MinProtocolVersion is the lowest IPC protocol version accepted by dev0d v5.
-const MinProtocolVersion = 4
+// MinProtocolVersion is the lowest IPC protocol version accepted by dev0d v7 (v4 retired).
+const MinProtocolVersion = 5
 
-// ValidateIPCv5Version reports whether v is a supported IPC wire version (v4 or v5).
+// ValidateIPCv5Version reports whether v is a supported IPC wire version (v5 or v6).
 func ValidateIPCv5Version(v int) bool {
 	return v >= MinProtocolVersion && v <= ProtocolVersion
 }
 
 // NegotiateProtocolVersion chooses the highest mutually supported IPC version between
-// a connecting client and this server (v4..v5). A value of 0 selects ProtocolVersion (v5).
+// a connecting client and this server (v5..v6). A value of 0 selects ProtocolVersion (v6).
 func NegotiateProtocolVersion(clientProto int) (int, error) {
 	if clientProto == 0 {
 		return ProtocolVersion, nil

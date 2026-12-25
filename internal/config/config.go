@@ -15,7 +15,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 5
+const CurrentSchemaVersion = 6
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
@@ -99,6 +99,9 @@ type DaemonConfig struct {
 	Enabled        bool `json:"enabled"`
 	AutoStart      bool `json:"autoStart"`
 	IdleTimeoutSec int  `json:"idleTimeoutSec"`
+	OwnProxy       bool `json:"ownProxy"`
+	OwnTunnels     bool `json:"ownTunnels"`
+	OwnScheduler   bool `json:"ownScheduler"`
 }
 
 // RemotesConfig configures default behavior for remote SSH devboxes.
@@ -117,9 +120,10 @@ type ProxyConfig struct {
 
 // MCPConfig configures the opt-in local MCP server and HTTP hub.
 type MCPConfig struct {
-	Enabled bool   `json:"enabled"`
-	Mode    string `json:"mode,omitempty"` // read-only | interactive-write
-	Port    int    `json:"port,omitempty"` // 0 (ephemeral) or 1024..65535
+	Enabled bool            `json:"enabled"`
+	Mode    string          `json:"mode,omitempty"` // read-only | interactive-write
+	Port    int             `json:"port,omitempty"` // 0 (ephemeral) or 1024..65535
+	Policy  MCPPolicyConfig `json:"policy"`
 }
 
 // Config is the user-editable global configuration persisted at %AppData%\dev0\config.json.
@@ -169,6 +173,7 @@ type Config struct {
 	Proxy                ProxyConfig       `json:"proxy"`
 	WindowSync           WindowSyncConfig  `json:"windowSync"`
 	ActiveOverlay        string            `json:"activeOverlay,omitempty"`
+	Worktrees            WorktreesConfig   `json:"worktrees"`
 }
 
 // Paths holds resolved directories used by dev0 on Windows.
@@ -250,6 +255,11 @@ func Defaults(p Paths) Config {
 			Enabled: false,
 			Mode:    "read-only",
 			Port:    0,
+			Policy: MCPPolicyConfig{
+				AllowNonProdSessionRules: true,
+				MaxSessionRuleTTLMin:     60,
+				AuditExportMaxRows:       1000,
+			},
 		},
 		TranslucentBackdrop: false,
 		GlobalHotkey:        "",
@@ -281,12 +291,17 @@ func Defaults(p Paths) Config {
 			Enabled:             true,
 			SyncActiveWorkspace: true,
 		},
+		Worktrees: WorktreesConfig{
+			AutoCloneDB: false,
+			AutoCleanup: true,
+			MaxActive:   10,
+		},
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v4 file.
-// v2 and v3 sectioned files are backed up and atomically migrated to schemaVersion 4 while preserving
-// the user's chosen proxy engine. Legacy v1 files (< 2) are rejected with an upgrade error.
+// Load reads config.json layered over defaults. Missing config.json creates a default v6 file.
+// v3, v4, and v5 sectioned files are backed up and atomically migrated to schemaVersion 6 while preserving
+// the user's chosen proxy engine. Legacy files (< v3, including v2) are rejected with an upgrade error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -312,18 +327,18 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 2 {
+	if version < 3 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV5(data, p)
+		cfg, err := decodeConfigV6(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v2/v3/v4 sectioned JSON losslessly to canonical v5 format, preserving the existing engine choice.
-	cfg, err := migrateConfigToV5(data, version, p)
+	// Migrate v3/v4/v5 sectioned JSON losslessly to canonical v6 format, preserving the existing engine choice.
+	cfg, err := migrateConfigToV6(data, version, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
@@ -447,7 +462,7 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
-	return validateConfigV5(cfg)
+	return validateConfigV6(cfg)
 }
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
@@ -607,17 +622,17 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.ServiceBinaries = nil
 	}
-	normalizeConfigV5(&cfg)
+	normalizeConfigV6(&cfg)
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 5 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 6 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV5(cfg)
+	data, err := marshalConfigV6(cfg)
 	if err != nil {
 		return err
 	}

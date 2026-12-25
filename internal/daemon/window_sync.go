@@ -46,11 +46,13 @@ type WindowSyncMessage struct {
 
 // WindowSyncHub maintains open window registrations and performs bounded non-blocking broadcasts.
 type WindowSyncHub struct {
-	mu      sync.RWMutex
-	windows map[string]WindowRecord
-	subs    map[string]map[chan WindowSyncMessage]struct{}
-	seq     atomic.Uint64
-	dropped atomic.Uint64
+	mu        sync.RWMutex
+	windows   map[string]WindowRecord
+	subs      map[string]map[chan WindowSyncMessage]struct{}
+	seq       atomic.Uint64
+	dropped   atomic.Uint64
+	stateInit sync.Once
+	state     *windowStateStore
 }
 
 // NewWindowSyncHub constructs a new WindowSyncHub.
