@@ -16,6 +16,39 @@ import type {
   WorktreeInfo,
 } from '../../lib/types';
 
+export interface WorktreeStackRequest {
+  site: string;
+  branch: string;
+  cloneDb?: boolean;
+  dbConnId?: string;
+  enableTls?: boolean;
+  redisPrefix?: string;
+}
+
+export interface WorktreeStack {
+  id: string;
+  siteId: string;
+  siteDomain: string;
+  repoPath: string;
+  branch: string;
+  slug: string;
+  worktreePath: string;
+  domain: string;
+  tlsEnabled: boolean;
+  certFile?: string;
+  keyFile?: string;
+  dbConnId?: string;
+  dbEngine?: string;
+  sourceDb?: string;
+  clonedDb?: string;
+  clonedDbPath?: string;
+  redisPrefix?: string;
+  envBackup?: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const sitesApi = {
   listSites: () =>
     invoke<Site[]>(
@@ -176,4 +209,17 @@ export const sitesApi = {
     ),
   setSitePHPVersion: (sitePath: string, phpVersion: string) =>
     invoke<void>('SitesAPI', 'SetSitePHPVersion', () => wailsSites.SetSitePHPVersion(sitePath, phpVersion)),
+  provisionWorktreeStack: (req: WorktreeStackRequest) =>
+    invoke<WorktreeStack>('SitesAPI', 'ProvisionWorktreeStack', () =>
+      wailsSites.ProvisionWorktreeStack(req as unknown as wapp.WorktreeStackRequest),
+    ),
+  listWorktreeStacks: (siteFilter = '') =>
+    invoke<WorktreeStack[]>(
+      'SitesAPI',
+      'ListWorktreeStacks',
+      () => wailsSites.ListWorktreeStacks(siteFilter),
+      () => [],
+    ),
+  teardownWorktreeStack: (stackId: string, force = false) =>
+    invoke<void>('SitesAPI', 'TeardownWorktreeStack', () => wailsSites.TeardownWorktreeStack(stackId, force)),
 };

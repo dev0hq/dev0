@@ -10,9 +10,19 @@
   import RegisterSiteModal from './sites/RegisterSiteModal.svelte';
   import SiteInspectorPane from './sites/SiteInspectorPane.svelte';
   import SitesSidebar from './sites/SitesSidebar.svelte';
+  import SiteWorktreeDialog from './sites/SiteWorktreeDialog.svelte';
   import TunnelAuthModal from './sites/TunnelAuthModal.svelte';
   import { createSitesState } from './sites/sitesState.svelte';
-  import { buildInspectorTabs, buildSiteMenuItems, getEditorAriaLabel, getEditorLang } from './sites/sitesViewHelpers';
+  import {
+    buildInspectorTabs,
+    buildSiteMenuItems,
+    filterSitesList,
+    getEditorAriaLabel,
+    getEditorLang,
+    isEditableTarget,
+    summarizeWorktreeStacks,
+    watcherMatchesSite,
+  } from './sites/sitesViewHelpers';
 
   interface Props {
     sites: Site[];
@@ -65,40 +75,24 @@
   let confirmMigrateSite = $state<Site | null>(null);
   let searchInputEl = $state<HTMLInputElement | null>(null);
 
-  function normalizeWatcherPath(raw?: string): string {
-    const clean = (raw ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
-    if (!clean) return '';
-    return /^[a-z]:\//i.test(clean) ? clean.toLowerCase() : clean;
-  }
-
-  function watcherMatchesSite(w: WatcherStatus, site: Site): boolean {
-    if (w.site === site.name) return true;
-    const sitePath = normalizeWatcherPath(site.path);
-    const watchDir = normalizeWatcherPath(w.workDir);
-    if (!sitePath || !watchDir) return false;
-    return watchDir === sitePath || watchDir.startsWith(`${sitePath}/`);
-  }
-
   const isReadOnly = $derived(st.editorMode !== 'env' || st.envLoading || Boolean(st.envLoadError));
-  const isEditorTab = $derived(st.activeTab !== 'watchers' && st.activeTab !== 'share');
+  const isEditorTab = $derived(st.activeTab !== 'watchers' && st.activeTab !== 'worktrees' && st.activeTab !== 'share');
+  const worktreeSummary = $derived(summarizeWorktreeStacks(st.worktreeStacks));
+  const worktreeDomainSet = $derived(worktreeSummary.domains);
+  const worktreeCountByParent = $derived(worktreeSummary.countByParent);
+  const selectedWorktreeCount = $derived(
+    st.selected ? (worktreeCountByParent.get(st.selected.domain.toLowerCase()) ?? 0) : 0,
+  );
   const selectedWatchers = $derived(st.selected ? watchers.filter((w) => watcherMatchesSite(w, st.selected!)) : []);
   const selectedShareTunnels = $derived(st.selected ? shareTunnels.filter((t) => t.site === st.selected?.domain) : []);
   const resolvedEditor = $derived.by(() => {
     const want = st.pickedEditorId || st.selected?.manifest?.editor || defaultEditor;
     return st.foundEditors.find((e) => e.id === want) ?? st.foundEditors[0] ?? null;
   });
-  const filteredSites = $derived.by(() => {
-    const q = st.siteQuery.trim().toLowerCase();
-    if (!q) return sites;
-    return sites.filter(
-      (s) =>
-        s.domain.toLowerCase().includes(q) ||
-        s.name.toLowerCase().includes(q) ||
-        s.runtime.toLowerCase().includes(q) ||
-        (s.git.branch || '').toLowerCase().includes(q),
-    );
-  });
-  const inspectorTabs = $derived(buildInspectorTabs(st.selected, selectedWatchers.length, selectedShareTunnels.length));
+  const filteredSites = $derived(filterSitesList(sites, st.siteQuery, st.worktreeFilter, worktreeDomainSet));
+  const inspectorTabs = $derived(
+    buildInspectorTabs(st.selected, selectedWatchers.length, selectedShareTunnels.length, selectedWorktreeCount),
+  );
   const editorAriaLabel = $derived(getEditorAriaLabel(st.editorMode, st.selected));
   const editorLang = $derived(getEditorLang(st.editorMode));
 
@@ -137,18 +131,17 @@
     });
   }
 
-  function isEditableTarget(el: EventTarget | null): boolean {
-    if (!(el instanceof HTMLElement)) return false;
-    const tag = el.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
-    return Boolean(el.closest('.cm-editor, [role="dialog"]'));
-  }
-
   function handleKeydown(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (quickOpen || regOpen || st.tunnelAuthOpen || confirmMigrateSite !== null || st.pendingDiscard !== null) {
+    if (
+      quickOpen ||
+      regOpen ||
+      st.worktreeDialogOpen ||
+      st.tunnelAuthOpen ||
+      confirmMigrateSite !== null ||
+      st.pendingDiscard !== null
+    )
       return;
-    }
     if (isEditableTarget(e.target)) return;
 
     if (e.key === '/') {
@@ -215,6 +208,7 @@
 
   onMount(() => {
     void st.loadMeta(false);
+    void st.loadWorktreeStacks();
   });
 </script>
 
@@ -262,8 +256,12 @@
         selected={st.selected}
         siteQuery={st.siteQuery}
         phpVersions={st.phpVersions}
+        worktreeFilter={st.worktreeFilter}
+        {worktreeDomainSet}
+        {worktreeCountByParent}
         bind:searchInputEl
         onQueryChange={(v) => (st.siteQuery = v)}
+        onWorktreeFilterChange={(v) => (st.worktreeFilter = v)}
         onSelectSite={st.requestSelectSite}
         onOpenQuickApp={openQuickApp}
         {onOpenPaths}
@@ -308,6 +306,8 @@
         tasksLoading={st.tasksLoading}
         {selectedWatchers}
         {selectedShareTunnels}
+        worktreeStacks={st.worktreeStacks}
+        worktreeStacksLoading={st.worktreeStacksLoading}
         watcherName={st.watcherName}
         watcherCmd={st.watcherCmd}
         gitBranches={st.gitBranches}
@@ -332,6 +332,8 @@
         onRunQuickTask={(label, cmd, target) => void st.runQuickTask(label, cmd, target)}
         onConfirmMigrate={(target) => (confirmMigrateSite = target)}
         onRunGitAction={st.runGitAction}
+        onOpenWorktreeDialog={() => (st.worktreeDialogOpen = true)}
+        onRefreshWorktrees={() => void st.loadWorktreeStacks()}
         {onJumpTerminal}
         {onRefresh}
         {onLog}
@@ -367,6 +369,18 @@
   onTLSChange={(v) => (qaTLS = v)}
   onCreateDBChange={(v) => (qaCreateDB = v)}
   onDBEngineChange={(v) => (qaDBEngine = v)}
+/>
+
+<SiteWorktreeDialog
+  open={st.worktreeDialogOpen}
+  site={st.selected}
+  gitBranches={st.gitBranches}
+  onClose={() => (st.worktreeDialogOpen = false)}
+  onProvisioned={() => {
+    void st.loadWorktreeStacks();
+    onRefresh();
+  }}
+  {onLog}
 />
 
 <TunnelAuthModal

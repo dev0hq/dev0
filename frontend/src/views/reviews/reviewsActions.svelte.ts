@@ -1,5 +1,7 @@
 import { reviewsApi } from '../../modules/reviews/api';
+import { sitesApi, type WorktreeStack } from '../../modules/sites/api';
 import type { PullRequest, Site } from '../../lib/types';
+import { worktreeSlug } from '../sites/sitesViewHelpers';
 import {
   isScopeDeniedMessage,
   type DirtyCheckoutTarget,
@@ -49,6 +51,11 @@ export class ReviewsActionsState {
   worktreeCleanupTarget = $state<WorktreeCleanupTarget | null>(null);
   worktreeCleanupBusy = $state(false);
   checkingOutId = $state('');
+  worktreeStacks = $state.raw<WorktreeStack[]>([]);
+  stackDialogTarget = $state<{ pr: PullRequest; site: Site } | null>(null);
+  stackTeardownTarget = $state<WorktreeStack | null>(null);
+  stackTeardownBusy = $state(false);
+  stackTeardownErr = $state('');
 
   anyActionDialogOpen = $derived(
     this.approveDialogOpen ||
@@ -56,7 +63,9 @@ export class ReviewsActionsState {
       this.commentDialogOpen ||
       this.mergeDialogOpen ||
       this.ciLogsDialogOpen ||
-      this.worktreeCleanupTarget !== null,
+      this.worktreeCleanupTarget !== null ||
+      this.stackDialogTarget !== null ||
+      this.stackTeardownTarget !== null,
   );
 
   constructor(host: ReviewsActionHost) {
@@ -295,5 +304,87 @@ export class ReviewsActionsState {
     }
     if (match.git.dirty > 0) return void (this.dirtyCheckoutTarget = { pr, site: match });
     void this.performCheckout(pr, match);
+  };
+
+  loadWorktreeStacks = async () => {
+    try {
+      this.worktreeStacks = await sitesApi.listWorktreeStacks('');
+    } catch {
+      // Keep previous list on transient refresh failure.
+    }
+  };
+
+  findStackForPR = (pr: PullRequest, site: Site | null): WorktreeStack | null => {
+    if (!site || !pr.headBranch) return null;
+    const siteDomain = site.domain.toLowerCase();
+    const branch = pr.headBranch.trim();
+    const slug = worktreeSlug(branch);
+    return (
+      this.worktreeStacks.find(
+        (s) => s.siteDomain.toLowerCase() === siteDomain && (s.branch === branch || s.slug === slug),
+      ) ?? null
+    );
+  };
+
+  openLaunchStack = (pr: PullRequest) => {
+    const match = this.host.getMatchedSite(pr.id);
+    if (!match) {
+      const msg = `No local site matched remote ${pr.repo}.`;
+      this.host.setErrMsg(msg);
+      this.host.onLog('reviews', 'warn', msg);
+      return;
+    }
+    if (!pr.headBranch) {
+      this.host.setErrMsg('Pull request has no head branch.');
+      return;
+    }
+    this.stackDialogTarget = { pr, site: match };
+  };
+
+  closeLaunchStack = () => {
+    this.stackDialogTarget = null;
+  };
+
+  handleStackProvisioned = (stack: WorktreeStack) => {
+    this.host.setErrMsg('');
+    const msg = `Launched worktree stack ${stack.domain}${stack.clonedDb ? ` (DB: ${stack.clonedDb})` : ''}.`;
+    this.host.setOkMsg(msg);
+    this.host.onLog('reviews', 'ok', msg);
+    void this.loadWorktreeStacks();
+    this.host.onSitesChanged?.();
+  };
+
+  requestTeardownStack = (stack: WorktreeStack) => {
+    this.stackTeardownErr = '';
+    this.stackTeardownTarget = stack;
+  };
+
+  cancelTeardownStack = () => {
+    this.stackTeardownTarget = null;
+    this.stackTeardownErr = '';
+  };
+
+  confirmTeardownStack = async (force: boolean) => {
+    const tgt = this.stackTeardownTarget;
+    if (!tgt || this.stackTeardownBusy) return;
+    this.stackTeardownBusy = true;
+    this.stackTeardownErr = '';
+    this.host.setErrMsg('');
+    try {
+      await sitesApi.teardownWorktreeStack(tgt.id, force);
+      this.stackTeardownTarget = null;
+      const msg = `Tore down worktree stack ${tgt.domain}.`;
+      this.host.setOkMsg(msg);
+      this.host.onLog('reviews', 'ok', msg);
+      void this.loadWorktreeStacks();
+      this.host.onSitesChanged?.();
+    } catch (err) {
+      const msg = `Teardown failed: ${String(err)}`;
+      this.stackTeardownErr = msg;
+      this.host.setErrMsg(msg);
+      this.host.onLog('reviews', 'err', msg);
+    } finally {
+      this.stackTeardownBusy = false;
+    }
   };
 }

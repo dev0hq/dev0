@@ -1,4 +1,74 @@
+import type { UiMenuItem } from '../../components/ui';
 import type { DiffFile, GitAccount, PullRequest, Site } from '../../lib/types';
+import type { WorktreeStack } from '../../modules/sites/api';
+
+export function buildPRMenuItems(
+  pr: PullRequest,
+  matchedSite: Site | null,
+  stack: WorktreeStack | null,
+  handlers: {
+    onOpenCILogs: (pr: PullRequest) => void;
+    onRequestWorktreeCheckout?: (pr: PullRequest) => void;
+    onLaunchStack?: (pr: PullRequest) => void;
+    onTeardownStack?: (stack: WorktreeStack) => void;
+    onCopyText: (text: string, okMsg: string) => void;
+    onOpenInBrowser: (pr: PullRequest) => void;
+  },
+): UiMenuItem[] {
+  const items: UiMenuItem[] = [
+    { id: 'ci-logs', label: 'View CI logs', icon: 'terminal', onSelect: () => handlers.onOpenCILogs(pr) },
+  ];
+  if (matchedSite && pr.headBranch && handlers.onRequestWorktreeCheckout) {
+    items.push({
+      id: 'checkout-worktree',
+      label: 'Checkout in new worktree…',
+      icon: 'git-branch',
+      onSelect: () => handlers.onRequestWorktreeCheckout?.(pr),
+    });
+  }
+  if (stack && handlers.onTeardownStack) {
+    items.push({
+      id: 'teardown-stack',
+      label: `Teardown stack (${stack.domain})…`,
+      icon: 'trash',
+      danger: true,
+      onSelect: () => handlers.onTeardownStack?.(stack),
+    });
+  } else if (matchedSite && pr.headBranch && handlers.onLaunchStack) {
+    items.push({
+      id: 'launch-stack',
+      label: 'Launch worktree stack…',
+      icon: 'layers',
+      onSelect: () => handlers.onLaunchStack?.(pr),
+    });
+  }
+  if (pr.webUrl) {
+    items.push({
+      id: 'copy-url',
+      label: 'Copy URL',
+      icon: 'copy',
+      onSelect: () => handlers.onCopyText(pr.webUrl, 'Copied PR URL'),
+    });
+  }
+  if (pr.headBranch) {
+    items.push({
+      id: 'copy-branch',
+      label: 'Copy branch',
+      icon: 'git-branch',
+      onSelect: () => handlers.onCopyText(pr.headBranch, 'Copied branch'),
+    });
+  }
+  if (items.length > 0 && pr.webUrl) {
+    items.push({ id: 'sep-open', kind: 'separator' });
+    items.push({
+      id: 'open',
+      label: 'Open in browser',
+      icon: 'external',
+      onSelect: () => handlers.onOpenInBrowser(pr),
+    });
+  }
+  return items;
+}
 
 export const PATCH_PREVIEW_LIMIT = 32 * 1024;
 export const ALL_ACCOUNTS = '__all__';

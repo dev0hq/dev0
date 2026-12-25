@@ -12,9 +12,11 @@
     type UiTabItem,
   } from '../../components/ui';
   import type { EditorInfo, ProjectTask, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import type { WorktreeStack } from '../../modules/sites/api';
   import GitWriteControls from './GitWriteControls.svelte';
   import SiteMetaStrip from './SiteMetaStrip.svelte';
   import SiteWatchersPanel from './SiteWatchersPanel.svelte';
+  import SiteWorktreeList from './SiteWorktreeList.svelte';
   import { createGitWriteHandlers, type EditorMode, type InspectorTab, type SiteMetaProps } from './sitesViewHelpers';
 
   interface Props {
@@ -40,6 +42,8 @@
     tasksLoading: boolean;
     selectedWatchers: WatcherStatus[];
     selectedShareTunnels: ShareTunnelInfo[];
+    worktreeStacks: WorktreeStack[];
+    worktreeStacksLoading?: boolean;
     watcherName: string;
     watcherCmd: string;
     gitBranches: string[];
@@ -64,6 +68,8 @@
     onRunQuickTask: (label: string, command: string, target?: Site | null) => void;
     onConfirmMigrate: (target: Site) => void;
     onRunGitAction: (label: string, fn: () => Promise<string>) => Promise<boolean>;
+    onOpenWorktreeDialog: () => void;
+    onRefreshWorktrees: () => void;
     onJumpTerminal?: (path: string) => void;
     onRefresh: () => void;
     onLog: (source: string, level: string, message: string) => void;
@@ -92,6 +98,8 @@
     tasksLoading,
     selectedWatchers,
     selectedShareTunnels,
+    worktreeStacks,
+    worktreeStacksLoading = false,
     watcherName,
     watcherCmd,
     gitBranches,
@@ -116,6 +124,8 @@
     onRunQuickTask,
     onConfirmMigrate,
     onRunGitAction,
+    onOpenWorktreeDialog,
+    onRefreshWorktrees,
     onJumpTerminal,
     onRefresh,
     onLog,
@@ -191,6 +201,18 @@
           {/if}
         </div>
 
+        {#if selected.git.isRepo}
+          <button
+            class="btn btn-sm btn-ghost"
+            type="button"
+            title="Launch ephemeral branch worktree stack for {selected.domain}"
+            onclick={onOpenWorktreeDialog}
+          >
+            <Icon name="layers" size={13} />
+            <span>Worktree</span>
+          </button>
+        {/if}
+
         <button
           class="btn btn-sm btn-ghost"
           type="button"
@@ -251,7 +273,21 @@
     </div>
 
     <div class="wb-body">
-      {#if activeTab === 'watchers' || activeTab === 'share'}
+      {#if activeTab === 'worktrees'}
+        <div class="wb-scroll">
+          <SiteWorktreeList
+            stacks={worktreeStacks}
+            selectedDomain={selected.domain}
+            loading={worktreeStacksLoading}
+            onOpenLaunch={selected.git.isRepo ? onOpenWorktreeDialog : undefined}
+            onRefresh={() => {
+              onRefreshWorktrees();
+              onRefresh();
+            }}
+            {onLog}
+          />
+        </div>
+      {:else if activeTab === 'watchers' || activeTab === 'share'}
         <div class="wb-scroll">
           <SiteWatchersPanel
             {selected}

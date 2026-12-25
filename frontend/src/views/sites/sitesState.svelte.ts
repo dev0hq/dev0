@@ -2,7 +2,7 @@ import { coreApi, runtimeApi } from '../../lib/coreApi';
 import { cachedFetch, invalidateCache } from '../../lib/ttlCache';
 import { copyText } from '../../lib/ui';
 import { servicesApi } from '../../modules/services/api';
-import { sitesApi } from '../../modules/sites/api';
+import { sitesApi, type WorktreeStack } from '../../modules/sites/api';
 import { terminalApi } from '../../modules/terminal/api';
 import type {
   DNSStatus,
@@ -60,6 +60,10 @@ export function createSitesState(deps: SitesStateDeps) {
   let siteTasks = $state.raw<ProjectTask[]>([]);
   let tasksLoading = $state(false);
   let pickedEditorId = $state('');
+  let worktreeStacks = $state.raw<WorktreeStack[]>([]);
+  let worktreeStacksLoading = $state(false);
+  let worktreeFilter = $state<'all' | 'worktrees'>('all');
+  let worktreeDialogOpen = $state(false);
   let editorSeq = 0;
   let branchesSeq = 0;
   let metaSeq = 0;
@@ -307,10 +311,22 @@ export function createSitesState(deps: SitesStateDeps) {
     );
   }
 
+  async function loadWorktreeStacks() {
+    worktreeStacksLoading = true;
+    try {
+      worktreeStacks = await sitesApi.listWorktreeStacks('');
+    } catch (err) {
+      deps.onLog('worktree', 'warn', `Failed to load worktree stacks: ${String(err)}`);
+    } finally {
+      worktreeStacksLoading = false;
+    }
+  }
+
   function handleTabChange(next: string) {
     const tab = next as InspectorTab;
-    if (tab === 'watchers' || tab === 'share') {
+    if (tab === 'watchers' || tab === 'worktrees' || tab === 'share') {
       activeTab = tab;
+      if (tab === 'worktrees') void loadWorktreeStacks();
       return;
     }
     if (tab === 'env' && editorMode === 'env') {
@@ -562,6 +578,7 @@ export function createSitesState(deps: SitesStateDeps) {
     invalidateCache('meta:nodeVersions');
     deps.onRefresh();
     void loadMeta(true);
+    void loadWorktreeStacks();
     if (selected) void loadSiteExtras(selected);
   }
 
@@ -695,6 +712,25 @@ export function createSitesState(deps: SitesStateDeps) {
     set pendingDiscard(v: PendingDiscardState | null) {
       pendingDiscard = v;
     },
+    get worktreeStacks() {
+      return worktreeStacks;
+    },
+    get worktreeStacksLoading() {
+      return worktreeStacksLoading;
+    },
+    get worktreeFilter() {
+      return worktreeFilter;
+    },
+    set worktreeFilter(v: 'all' | 'worktrees') {
+      worktreeFilter = v;
+    },
+    get worktreeDialogOpen() {
+      return worktreeDialogOpen;
+    },
+    set worktreeDialogOpen(v: boolean) {
+      worktreeDialogOpen = v;
+    },
+    loadWorktreeStacks,
     syncWithSites,
     loadMeta,
     requestSelectSite,
