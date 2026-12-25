@@ -189,16 +189,17 @@ export function createLogsFileState(deps: LogsFileDeps) {
     }
   }
 
-  async function savePreset(source: string, level: string, minLevelMode: boolean, search: string) {
+  async function savePreset(source: string, level: string, minLevelMode: boolean, search: string, customName = '') {
     const lvlLabel = minLevelMode && level !== 'all' ? `${level}+` : level;
     const nameParts = [source !== 'all' ? source : 'all', lvlLabel !== 'all' ? lvlLabel : 'all'];
     if (search.trim()) nameParts.push(search.trim().slice(0, 18));
+    const name = customName.trim() || nameParts.join(' / ');
     savingPreset = true;
     presetErr = '';
     try {
       const saved = await logsApi.saveLogFilterPreset({
         id: '',
-        name: nameParts.join(' / '),
+        name,
         source,
         level,
         minLevel: minLevelMode ? level : '',

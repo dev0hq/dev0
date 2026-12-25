@@ -1,4 +1,4 @@
-import type { UiTabItem } from '../../components/ui';
+import type { UiMenuItem, UiTabItem } from '../../components/ui';
 import type { LogEntry } from '../../lib/types';
 
 export const MODE_TABS: UiTabItem[] = [
@@ -379,4 +379,47 @@ export function filterLogEntries(
     out.push({ entry: e, key });
   }
   return out;
+}
+
+export function buildLogMoreMenuItems(opts: {
+  mode: 'buffer' | 'file';
+  hasDisplayed: boolean;
+  hasLiveLogs: boolean;
+  onExport: (format: 'log' | 'jsonl') => void;
+  onScroll: (edge: 'top' | 'bottom') => void;
+  onRequestClear: () => void;
+}): UiMenuItem[] {
+  const items: UiMenuItem[] = [
+    {
+      id: 'export-log',
+      label: 'Export .log…',
+      icon: 'download',
+      disabled: !opts.hasDisplayed,
+      onSelect: () => opts.onExport('log'),
+    },
+    {
+      id: 'export-jsonl',
+      label: 'Export .jsonl…',
+      icon: 'code',
+      disabled: !opts.hasDisplayed,
+      onSelect: () => opts.onExport('jsonl'),
+    },
+    { kind: 'separator', id: 'sep-nav' },
+    { id: 'top', label: 'Jump to top', icon: 'arrow-up', onSelect: () => opts.onScroll('top') },
+    { id: 'bottom', label: 'Jump to bottom', icon: 'arrow-down', onSelect: () => opts.onScroll('bottom') },
+  ];
+  if (opts.mode === 'buffer') {
+    items.push(
+      { kind: 'separator', id: 'sep-clear' },
+      {
+        id: 'clear',
+        label: 'Clear buffer',
+        icon: 'trash',
+        danger: true,
+        disabled: !opts.hasLiveLogs,
+        onSelect: opts.onRequestClear,
+      },
+    );
+  }
+  return items;
 }

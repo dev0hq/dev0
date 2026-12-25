@@ -8,18 +8,29 @@ export type {
   DBCatalogHit,
   GlobalSearchHit,
   HTTPRuleEvalResult,
+  MCPToolSessionRule,
   OpenWindowInfo,
   PullRequestBatch,
   ShareTunnelRequest,
   StackTopology,
+  StackTopologyV7,
   TopologyConflict,
   TopologyEdge,
   TopologyNode,
+  TopologyNodeSparkline,
+  TopologySparklineSample,
   UpdateStatus,
   WindowSyncBroadcastResult,
   WorkspaceOverlayInfo,
   WorkspaceOverlayResult,
 } from '../../bindings/github.com/dev0hq/dev0/internal/app/models';
+
+export type {
+  ConnectionLockEntry,
+  DetachedPaneState,
+  WindowState,
+  WindowStatePatch,
+} from '../../bindings/github.com/dev0hq/dev0/internal/daemon/models';
 
 export type {
   DaemonConfig,

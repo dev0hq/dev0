@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import type { UiMenuItem } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import type { LogEntry } from '../lib/types';
   import LogsFilterBar from './logs/LogsFilterBar.svelte';
   import LogsList from './logs/LogsList.svelte';
+  import LogsPresetsBar from './logs/LogsPresetsBar.svelte';
   import LogsToolbar from './logs/LogsToolbar.svelte';
   import { createLogsFileState } from './logs/logsFileState.svelte';
   import {
+    buildLogMoreMenuItems,
     compileLogFilter,
     filterLogEntries,
     formatEntriesAsJSONL,
@@ -263,38 +264,16 @@
       watchedFile: fs.watchedFile,
     }),
   );
-  const moreMenuItems = $derived.by<UiMenuItem[]>(() => [
-    {
-      id: 'export-log',
-      label: 'Export .log…',
-      icon: 'download',
-      disabled: displayedRows.length === 0,
-      onSelect: () => void exportVisibleLogs('log'),
-    },
-    {
-      id: 'export-jsonl',
-      label: 'Export .jsonl…',
-      icon: 'code',
-      disabled: displayedRows.length === 0,
-      onSelect: () => void exportVisibleLogs('jsonl'),
-    },
-    { kind: 'separator', id: 'sep-nav' },
-    { id: 'top', label: 'Jump to top', icon: 'arrow-up', onSelect: () => scrollLogs('top') },
-    { id: 'bottom', label: 'Jump to bottom', icon: 'arrow-down', onSelect: () => scrollLogs('bottom') },
-    ...(mode === 'buffer'
-      ? [
-          { kind: 'separator', id: 'sep-clear' } as UiMenuItem,
-          {
-            id: 'clear',
-            label: 'Clear buffer',
-            icon: 'trash',
-            danger: true,
-            disabled: liveLogs.length === 0,
-            onSelect: () => (confirmClear = true),
-          } as UiMenuItem,
-        ]
-      : []),
-  ]);
+  const moreMenuItems = $derived(
+    buildLogMoreMenuItems({
+      mode,
+      hasDisplayed: displayedRows.length > 0,
+      hasLiveLogs: liveLogs.length > 0,
+      onExport: (format) => void exportVisibleLogs(format),
+      onScroll: scrollLogs,
+      onRequestClear: () => (confirmClear = true),
+    }),
+  );
 
   function runBannerAction(kind: ActiveLogBanner['actionKind']) {
     if (kind === 'loadFile') void fs.loadFile(false);
@@ -392,6 +371,21 @@
     onDeletePreset={(id) => void fs.removePresetById(id)}
     onSavePreset={() => void fs.savePreset(source, level, minLevelMode, search)}
   />
+
+  {#if mode === 'buffer'}
+    <LogsPresetsBar
+      presets={fs.presets}
+      selectedPresetId={fs.selectedPresetId}
+      savingPreset={fs.savingPreset}
+      {source}
+      {level}
+      {minLevelMode}
+      {search}
+      onApply={applyPreset}
+      onSave={(name) => void fs.savePreset(source, level, minLevelMode, search, name)}
+      onDelete={(id) => void fs.removePresetById(id)}
+    />
+  {/if}
 
   {#if activeBanner}
     <div class="inline-banner {activeBanner.tone} row-gap-sm" role={activeBanner.tone === 'info' ? 'status' : 'alert'}>
