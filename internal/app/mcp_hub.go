@@ -80,6 +80,7 @@ type mcpHubState struct {
 	approverOverride *bool
 	pending          map[string]*pendingMCPWriteItem
 	pendingOrder     []string
+	sessionRules     map[string]*MCPToolSessionRule
 	seq              uint64
 }
 
@@ -280,6 +281,9 @@ func (a *App) requestMCPWriteApprovalErr(tool string, args json.RawMessage) erro
 			a.emitMCPHubUpdated(st)
 		}
 		return ErrMCPNoGUIApprover
+	}
+	if a.tryConsumeMCPSessionRule(tool, args) {
+		return nil
 	}
 	if !a.requestMCPWriteApproval(tool, args) {
 		return fmt.Errorf("mcp write confirmation denied for tool %q", tool)
@@ -546,6 +550,7 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.mode = ""
 	h.token = ""
 	h.stopCh = nil
+	h.sessionRules = nil
 	var stopEntries []MCPAuditEntry
 	for _, id := range append([]string(nil), h.pendingOrder...) {
 		if item, removed := h.removePendingLocked(id); removed {
