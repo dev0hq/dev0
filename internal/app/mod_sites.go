@@ -98,6 +98,7 @@ func (m *SitesModule) CLICommands() []CLICommand {
 				return m.api.SyncVhostsNow(true)
 			},
 		},
+		m.worktreeCLICommand(),
 	}
 }
 
