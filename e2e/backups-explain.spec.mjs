@@ -43,6 +43,7 @@ async function waitForAppBoot(page) {
 async function typeIntoSqlEditor(page, sqlText) {
   const cm = page.locator('.cm-content').first();
   const ta = page.locator('textarea.sql-editor, textarea[aria-label*="SQL"]').first();
+  await expect(cm.or(ta).first()).toBeVisible();
   if ((await cm.count()) > 0 && (await cm.isVisible())) {
     await cm.click();
     await page.keyboard.press('Control+a');
