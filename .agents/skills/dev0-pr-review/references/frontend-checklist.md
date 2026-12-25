@@ -73,6 +73,11 @@ Apply to `frontend/**` (`*.svelte`, `*.ts`, `*.js`, `*.css`, config files) and `
   - Keep `tabular-nums` for changing counts/ports/metrics so rows do not jitter during polling.
   - Verify `isDesktop()` browser-preview parity (no uncaught rejections when desktop bridge is absent).
   - Confirm UI PRs include dark, light, and compact verification screenshots (or note missing coverage).
+- **Tables, selection & Playwright quirks:**
+  - Never use `::before { content: '' }` on `<tr>` (inserts an anonymous table-cell box shifting columns right); suppress with `tr.sel-row::before { content: none }` and draw the active bar via `box-shadow: inset var(--indicator-w) 0 0 var(--accent)` on `tr.sel-row > td:first-child`.
+  - Never apply `display: flex` directly to `<td>` (breaks cell border/height alignment); wrap cell contents in an inner flex `<div>`.
+  - Match frontend `confirmProd` prompts strictly to backend guards, including load-bearing or destructive actions on read-only production connections (e.g., DB `OPTIMIZE`, Redis `MONITOR`).
+  - In Playwright tests against keep-alive views (`.view-keep.hidden`), assert `main.locator(':scope > :not(.hidden)').first()` rather than `:scope > *`.
 
 ## Frontend tests & dependencies
 

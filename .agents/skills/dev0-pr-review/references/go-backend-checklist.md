@@ -51,6 +51,7 @@ Apply to `*.go`, `go.mod`, `go.sum`, `main.go`, `build/windows/**`, and `.github
 - **SQL & Redis safety:**
   - Parameterized SQL queries only (never `fmt.Sprintf` with values); quote identifiers strictly per
     dialect when dynamic table/column names are unavoidable.
+  - Cross-dialect SQL validators (e.g., `ValidateWhereClause`) must fail closed on backslashes inside single-quoted literals — never treat `\'` as an escape, since SQLite/Postgres treat `\` literally while MySQL escapes `'` (`''` is the portable escape).
   - Respect `internal/db/guard.go` (production guard) and Redis safe-mode / cursor-based `SCAN`
     (never `KEYS *` on user databases).
 - **SSH safety:** Preserve TOFU `known_hosts` verification (`encodeTOFUError` /

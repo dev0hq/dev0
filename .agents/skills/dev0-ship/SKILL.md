@@ -52,6 +52,7 @@ Run checks matching every layer touched:
   go test ./...
   go build -tags server -o build/bin/dev0-server-ci.exe .
   ```
+  Keep dependencies pure-Go (`CGO_ENABLED=0` clean across Windows, Linux, and macOS); verify `GOOS=linux` and `GOOS=darwin` `go vet -tags purego ./internal/...` when adding drivers or system packages.
 - **Frontend (`frontend/**`):**
   ```powershell
   cd frontend
@@ -74,6 +75,7 @@ Run checks matching every layer touched:
   cd ..
   ```
   Visually check UI or docs changes in both dark and light modes (and mobile width for docs) with zero console errors, 404s, or layout shift.
+  When verifying in isolated git worktrees without `node_modules`, use temporary directory junctions and remove them (along with `frontend/dist`, `docs/.vitepress/{dist,cache}`, and `build/bin`) before committing.
 - **Secret scan (if installed locally):** `gitleaks protect --staged --redact --no-banner --config=.gitleaks.toml`.
 
 ## Phase 4 — Commit, Push & PR
@@ -104,9 +106,9 @@ Run checks matching every layer touched:
    git merge --ff-only origin/main
    ```
 3. Cut releases **only** at release boundaries defined in `RELEASING.md` (`## Release Cadence`):
-   - **Multi-wave delivery:** When building toward a single target release, stack verified waves under `CHANGELOG.md` `[Unreleased]` without cutting intermediate `v*` tags.
+   - **Multi-wave delivery:** When building toward a single target release (e.g., `v5.0.0` or `v6.0.0`), stack verified waves locally under `CHANGELOG.md` `[Unreleased]` without pushing or cutting intermediate `v*` tags; tag and push only the final target version once every gate passes.
    - **Docs/website:** deployed automatically by `.github/workflows/pages.yml` on merge to `main` — no tag required.
-   - **Software releases:** follow the full checklist in `RELEASING.md` (bump all 5 version files + `CHANGELOG.md` + review/update `README.md` via PR, run `govulncheck` + `npm audit --audit-level=high`, merge, create signed annotated tag `vX.Y.Z`, push tag).
+   - **Software releases:** follow the full checklist in `RELEASING.md` (bump all 5 version files + `CHANGELOG.md` + review/update `README.md` via PR, sweep all active docs — `docs/guide/*.md`, `docs/configuration.md`, `docs/reference/{cli,benchmarks}.md`, `docs/.vitepress/theme/components/WorkbenchHome.vue`, and `AGENTS.md` — for stale `schemaVersion`, protocol versions, fuzz counts, and footprint numbers while leaving historical `docs/migration/v*-to-v*.md` untouched, run `govulncheck` + `npm audit --omit=dev --audit-level=high` for shipped deps when unfixable linter dev-deps are tracked by `security-audit.yml`, merge, create signed annotated tag `vX.Y.Z`, push tag).
    - **Post-tag verification:** confirm all 6 OS/arch jobs (`windows`/`macos`/`linux` × `amd64`/`arm64`) pass, the GitHub Release includes `dev0` + `dev0d` archives/installers, 6-platform Ed25519ph `manifest.json`, `sbom.cdx.json`, and `SHA256SUMS.txt`, and `dev0hq/scoop-bucket` `bucket/dev0.json` matches both `dev0.exe` and `dev0d.exe` SHA-256 hashes (for non-prerelease tags).
    - **Note on `release.yml`:** Windows Chocolatey steps must keep adding NSIS to `$env:GITHUB_PATH`; never remove that step.
 
