@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState, UiMetaRow } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiMetaRow, UiTabs, type UiTabItem } from '../../components/ui';
   import type { BackupInfo, DBConnection } from '../../lib/types';
+  import DbBackupSchedulesPanel from './DbBackupSchedulesPanel.svelte';
   import DbEncryptedRestoreDialog from './DbEncryptedRestoreDialog.svelte';
   import { formatBytes } from './dbHelpers';
 
@@ -31,6 +32,12 @@
   let matchActiveOnly = $state(false);
   let encDialogOpen = $state(false);
   let encInitialPath = $state('');
+  let viewTab = $state<'backups' | 'schedules'>('backups');
+
+  const backupTabs = $derived<UiTabItem[]>([
+    { id: 'backups', label: 'Backups', icon: 'archive', count: backups.length || undefined },
+    { id: 'schedules', label: 'Schedules', icon: 'clock' },
+  ]);
 
   function formatTimestamp(raw: string): string {
     if (!raw) return '';
@@ -95,120 +102,138 @@
 
 <section class="wb-pane backups-pane">
   <div class="sub-bar">
-    <span class="mono muted sub-meta">
-      {visibleBackups.length}{matchActiveOnly ? ` / ${backups.length}` : ''} backup{visibleBackups.length === 1
-        ? ''
-        : 's'}
-    </span>
-    <div class="row-gap-sm">
-      {#if active}
-        <UiButton
-          size="sm"
-          disabled={active.readOnly}
-          title={active.readOnly ? 'Restore disabled on read-only connection' : 'Restore encrypted .sql.gz.enc backup'}
-          onclick={() => openEncryptedRestore('')}
-        >
-          Restore encrypted…
-        </UiButton>
-        <UiButton
-          size="sm"
-          variant={matchActiveOnly ? 'primary' : 'ghost'}
-          ariaPressed={matchActiveOnly}
-          onclick={() => (matchActiveOnly = !matchActiveOnly)}
-        >
-          Active DB
-        </UiButton>
-      {/if}
-      <UiButton size="sm" disabled={backups.length === 0 || pruning} loading={pruning} onclick={onPruneBackups}>
-        {pruning ? 'Pruning…' : 'Prune old'}
-      </UiButton>
-    </div>
-  </div>
-
-  <div class="sec-scroll">
-    {#if backups.length === 0}
-      <UiEmptyState
-        centered
-        icon="archive"
-        title="No backups yet"
-        description="Create a Snapshot or SQL dump from the Database toolbar."
+    <div class="row-gap-sm min-w-0">
+      <UiTabs
+        variant="segmented"
+        size="sm"
+        ariaLabel="Backup views"
+        items={backupTabs}
+        value={viewTab}
+        onValueChange={(v) => (viewTab = v === 'schedules' ? 'schedules' : 'backups')}
       />
-    {:else if visibleBackups.length === 0}
-      <UiEmptyState
-        centered
-        icon="archive"
-        title="No matching backups"
-        description={`None matched "${active?.label ?? ''}".`}
-      >
-        {#snippet action()}
-          <UiButton size="sm" onclick={() => (matchActiveOnly = false)}>Show all backups</UiButton>
-        {/snippet}
-      </UiEmptyState>
-    {:else}
-      {#each visibleBackups as b (b.path)}
-        {@const ext = backupExtTag(b.name)}
-        {@const encrypted = isEncryptedBackup(b.name)}
-        {@const sqlDump = isSQLDump(b.name)}
-        {@const isActiveMatch = matchesActiveDB(b, active)}
-        <div class="list-row">
-          <div class="list-row-main">
-            <div class="row-gap-sm min-w-0">
-              <span class="list-row-title mono" title={b.name}>{b.name}</span>
-              {#if isActiveMatch}
-                <span class="active-dot-tag">active</span>
-              {/if}
-            </div>
-            <div class="list-row-sub">
-              <UiMetaRow mono items={[ext, formatBytes(b.size), b.createdAt ? formatTimestamp(b.createdAt) : null]} />
-            </div>
-          </div>
-          <div class="row-gap-sm backup-actions">
-            {#if active && encrypted}
-              <UiButton
-                size="sm"
-                disabled={active.readOnly}
-                title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore encrypted ${b.name}`}
-                onclick={() => openEncryptedRestore(b.path)}
-              >
-                Restore encrypted
-              </UiButton>
-            {:else if active?.engine === 'sqlite' && !sqlDump}
-              <UiButton
-                size="sm"
-                disabled={active.readOnly}
-                title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name}`}
-                onclick={() => onRestoreBackup(b)}
-              >
-                Restore
-              </UiButton>
-            {:else if active && onRestoreSQL && sqlDump}
-              <UiButton
-                size="sm"
-                disabled={active.readOnly}
-                title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore SQL dump ${b.name}`}
-                onclick={() => onRestoreSQL(b)}
-              >
-                Restore SQL
-              </UiButton>
-            {/if}
-            {#if onDeleteBackup}
-              <div class="row-hover-actions">
-                <UiButton
-                  variant="icon"
-                  size="sm"
-                  icon="trash"
-                  className="danger"
-                  title={`Delete ${b.name}`}
-                  ariaLabel={`Delete backup ${b.name}`}
-                  onclick={() => onDeleteBackup(b)}
-                />
-              </div>
-            {/if}
-          </div>
-        </div>
-      {/each}
+      {#if viewTab === 'backups'}
+        <span class="mono muted sub-meta">
+          {visibleBackups.length}{matchActiveOnly ? ` / ${backups.length}` : ''}
+        </span>
+      {/if}
+    </div>
+    {#if viewTab === 'backups'}
+      <div class="row-gap-sm">
+        {#if active}
+          <UiButton
+            size="sm"
+            disabled={active.readOnly}
+            title={active.readOnly
+              ? 'Restore disabled on read-only connection'
+              : 'Restore encrypted .sql.gz.enc backup'}
+            onclick={() => openEncryptedRestore('')}
+          >
+            Restore encrypted…
+          </UiButton>
+          <UiButton
+            size="sm"
+            variant={matchActiveOnly ? 'primary' : 'ghost'}
+            ariaPressed={matchActiveOnly}
+            onclick={() => (matchActiveOnly = !matchActiveOnly)}
+          >
+            Active DB
+          </UiButton>
+        {/if}
+        <UiButton size="sm" disabled={backups.length === 0 || pruning} loading={pruning} onclick={onPruneBackups}>
+          {pruning ? 'Pruning…' : 'Prune old'}
+        </UiButton>
+      </div>
     {/if}
   </div>
+
+  {#if viewTab === 'schedules'}
+    <DbBackupSchedulesPanel {active} {onLog} />
+  {:else}
+    <div class="sec-scroll">
+      {#if backups.length === 0}
+        <UiEmptyState
+          centered
+          icon="archive"
+          title="No backups yet"
+          description="Create a Snapshot or SQL dump from the Database toolbar."
+        />
+      {:else if visibleBackups.length === 0}
+        <UiEmptyState
+          centered
+          icon="archive"
+          title="No matching backups"
+          description={`None matched "${active?.label ?? ''}".`}
+        >
+          {#snippet action()}
+            <UiButton size="sm" onclick={() => (matchActiveOnly = false)}>Show all backups</UiButton>
+          {/snippet}
+        </UiEmptyState>
+      {:else}
+        {#each visibleBackups as b (b.path)}
+          {@const ext = backupExtTag(b.name)}
+          {@const encrypted = isEncryptedBackup(b.name)}
+          {@const sqlDump = isSQLDump(b.name)}
+          {@const isActiveMatch = matchesActiveDB(b, active)}
+          <div class="list-row">
+            <div class="list-row-main">
+              <div class="row-gap-sm min-w-0">
+                <span class="list-row-title mono" title={b.name}>{b.name}</span>
+                {#if isActiveMatch}
+                  <span class="active-dot-tag">active</span>
+                {/if}
+              </div>
+              <div class="list-row-sub">
+                <UiMetaRow mono items={[ext, formatBytes(b.size), b.createdAt ? formatTimestamp(b.createdAt) : null]} />
+              </div>
+            </div>
+            <div class="row-gap-sm backup-actions">
+              {#if active && encrypted}
+                <UiButton
+                  size="sm"
+                  disabled={active.readOnly}
+                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore encrypted ${b.name}`}
+                  onclick={() => openEncryptedRestore(b.path)}
+                >
+                  Restore encrypted
+                </UiButton>
+              {:else if active?.engine === 'sqlite' && !sqlDump}
+                <UiButton
+                  size="sm"
+                  disabled={active.readOnly}
+                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name}`}
+                  onclick={() => onRestoreBackup(b)}
+                >
+                  Restore
+                </UiButton>
+              {:else if active && onRestoreSQL && sqlDump}
+                <UiButton
+                  size="sm"
+                  disabled={active.readOnly}
+                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore SQL dump ${b.name}`}
+                  onclick={() => onRestoreSQL(b)}
+                >
+                  Restore SQL
+                </UiButton>
+              {/if}
+              {#if onDeleteBackup}
+                <div class="row-hover-actions">
+                  <UiButton
+                    variant="icon"
+                    size="sm"
+                    icon="trash"
+                    className="danger"
+                    title={`Delete ${b.name}`}
+                    ariaLabel={`Delete backup ${b.name}`}
+                    onclick={() => onDeleteBackup(b)}
+                  />
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      {/if}
+    </div>
+  {/if}
 </section>
 
 <DbEncryptedRestoreDialog

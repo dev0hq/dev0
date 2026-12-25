@@ -101,6 +101,9 @@
   export function focus() {
     editorRef?.focus();
   }
+  export function resolveRawStatement(): string {
+    return resolveStatementToRun();
+  }
   export function resolveSqlForRun(): string {
     const raw = resolveStatementToRun();
     return !raw || namedParams.length === 0 ? raw : substituteNamedParams(raw, paramValues);

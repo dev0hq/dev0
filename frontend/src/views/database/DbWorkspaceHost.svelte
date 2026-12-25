@@ -123,6 +123,8 @@
         onCloseExport: () => (ctrl.ops.exported = ''),
       }}
       bind:editCell={ctrl.edit.editCell}
+      connId={ctrl.conn.active?.id}
+      database={ctrl.conn.activeDatabase}
       engine={ctrl.conn.active?.engine}
       tables={ctrl.conn.tables}
       readOnly={Boolean(ctrl.conn.active?.readOnly)}
@@ -228,6 +230,7 @@
       onExportCSV={() => void ctrl.ops.exportAs('csv')}
       onExportJSON={() => void ctrl.ops.exportAs('json')}
       onOpenTransfer={ctrl.openTransferDialog}
+      {onLog}
     />
   {:else if ctrl.workspaceTab === 'er'}
     <ERDiagramView
