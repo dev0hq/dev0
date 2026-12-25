@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { UiButton, UiDialog, UiFormField } from '../../components/ui';
   import { extractSqlParams, substituteSqlParams } from './sqlParams';
 
@@ -19,9 +20,10 @@
 
   $effect(() => {
     if (!open) return;
+    const prev = untrack(() => values);
     const next: Record<string, string> = {};
     for (const p of extractSqlParams(sql)) {
-      next[p.name] = initialValues[p.name] ?? values[p.name] ?? '';
+      next[p.name] = initialValues[p.name] ?? prev[p.name] ?? '';
     }
     values = next;
   });

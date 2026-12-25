@@ -184,6 +184,7 @@ async function installSyntheticRuntime(page, { customHandler } = {}) {
   bind(svcIds, 'ListWatchers', []);
   bind(svcIds, 'MailpitUnread', 0);
   bind(svcIds, 'GetStackTopology', sampleTopology);
+  bind(svcIds, 'GetStackTopologySparklines', sampleTopology);
 
   bind(shellIds, 'GetEnv', {});
   bind(shellIds, 'GlobalSearchV2', sampleSearchHits);
