@@ -1,0 +1,451 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dev0hq/dev0/internal/httpclient"
+	"github.com/dev0hq/dev0/internal/logs"
+	"github.com/dev0hq/dev0/internal/mailpit"
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+const (
+	maxRequestTraces         = 200
+	maxTraceSQLRing          = 500
+	maxTraceItemsPerRequest  = 50
+	traceWindowBeforeMs      = 250
+	traceWindowAfterMs       = 2000
+	defaultTraceMailpitURL   = "http://127.0.0.1:8025"
+	maxTraceQueryStringBytes = 2048
+)
+
+// TraceSQLActivity records one redacted SQL query event available for request trace correlation.
+type TraceSQLActivity struct {
+	ID           string `json:"id"`
+	TimestampMs  int64  `json:"timestampMs"`
+	ConnectionID string `json:"connectionId,omitempty"`
+	Database     string `json:"database,omitempty"`
+	Query        string `json:"query"`
+	DurationMs   int64  `json:"durationMs"`
+	RequestID    string `json:"requestId,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// TraceLogEntry is a redacted log line correlated with a captured request trace.
+type TraceLogEntry struct {
+	ID          int64  `json:"id"`
+	TS          string `json:"ts"`
+	TSUnixMilli int64  `json:"tsUnixMilli,omitempty"`
+	Source      string `json:"source"`
+	Level       string `json:"level"`
+	Message     string `json:"message"`
+	Details     string `json:"details,omitempty"`
+}
+
+// TraceMailSummary is a redacted Mailpit message summary correlated with a request trace.
+type TraceMailSummary struct {
+	ID      string `json:"id"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Subject string `json:"subject"`
+	Snippet string `json:"snippet"`
+	Created string `json:"created"`
+}
+
+// RequestTraceSummary summarizes one correlated .test proxy request trace.
+type RequestTraceSummary struct {
+	ID          string `json:"id"`
+	ExchangeID  string `json:"exchangeId"`
+	RequestID   string `json:"requestId,omitempty"`
+	Method      string `json:"method"`
+	URL         string `json:"url"`
+	Host        string `json:"host"`
+	StatusCode  int    `json:"statusCode"`
+	DurationMs  int64  `json:"durationMs"`
+	CapturedAt  string `json:"capturedAt"`
+	StartedAtMs int64  `json:"startedAtMs"`
+	SQLCount    int    `json:"sqlCount"`
+	LogCount    int    `json:"logCount"`
+	MailCount   int    `json:"mailCount"`
+}
+
+// RequestTraceDetail contains full redacted correlation details for a single request trace.
+type RequestTraceDetail struct {
+	Summary     RequestTraceSummary `json:"summary"`
+	ReqHeaders  map[string]string   `json:"reqHeaders,omitempty"`
+	RespHeaders map[string]string   `json:"respHeaders,omitempty"`
+	SQLQueries  []TraceSQLActivity  `json:"sqlQueries"`
+	Logs        []TraceLogEntry     `json:"logs"`
+	Emails      []TraceMailSummary  `json:"emails"`
+}
+
+type requestTraceRecord struct {
+	summary     RequestTraceSummary
+	endedAtMs   int64
+	reqHeaders  map[string]string
+	respHeaders map[string]string
+}
+
+type requestTraceStore struct {
+	mu             sync.Mutex
+	enabled        bool
+	seq            uint64
+	sqlSeq         uint64
+	traces         []requestTraceRecord
+	sqlActivity    []TraceSQLActivity
+	mailpitFetcher func(baseURL, query string, start, limit int) (mailpit.MessagePage, error)
+}
+
+var traceStores sync.Map
+
+func (m *HTTPModule) traceStore() *requestTraceStore {
+	if v, ok := traceStores.Load(m); ok {
+		return v.(*requestTraceStore)
+	}
+	ts := &requestTraceStore{}
+	actual, _ := traceStores.LoadOrStore(m, ts)
+	return actual.(*requestTraceStore)
+}
+
+func extractRequestID(ex httpclient.CapturedExchange) string {
+	for _, hdrMap := range []map[string]string{ex.ReqHeaders, ex.RespHeaders} {
+		for k, v := range hdrMap {
+			lk := strings.ToLower(strings.TrimSpace(k))
+			if lk == "x-request-id" || lk == "x-correlation-id" {
+				clean := strings.TrimSpace(v)
+				if clean != "" && !isRedactionPlaceholder(clean) {
+					return store.Redact(clean)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func redactTraceHeaders(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		if isSensitiveHTTPKey(k) || strings.EqualFold(strings.TrimSpace(k), "set-cookie") {
+			out[k] = "[REDACTED]"
+		} else {
+			out[k] = store.Redact(v)
+		}
+	}
+	return out
+}
+
+func parseTraceTimestampMs(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UnixMilli()
+		}
+	}
+	return 0
+}
+
+// RecordSQLActivity appends a redacted SQL activity entry to the trace correlation ring when enabled.
+func (m *HTTPModule) RecordSQLActivity(entry TraceSQLActivity) {
+	if m == nil {
+		return
+	}
+	ts := m.traceStore()
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if !ts.enabled {
+		return
+	}
+	ts.sqlSeq++
+	if strings.TrimSpace(entry.ID) == "" {
+		entry.ID = fmt.Sprintf("sql-%d", ts.sqlSeq)
+	}
+	if entry.TimestampMs <= 0 {
+		entry.TimestampMs = time.Now().UnixMilli()
+	}
+	q := store.Redact(entry.Query)
+	if len(q) > maxTraceQueryStringBytes {
+		q = q[:maxTraceQueryStringBytes] + "…"
+	}
+	entry.Query = q
+	entry.Error = store.Redact(entry.Error)
+	entry.RequestID = store.Redact(strings.TrimSpace(entry.RequestID))
+	entry.ConnectionID = store.Redact(strings.TrimSpace(entry.ConnectionID))
+	entry.Database = store.Redact(strings.TrimSpace(entry.Database))
+
+	ts.sqlActivity = append(ts.sqlActivity, entry)
+	if len(ts.sqlActivity) > maxTraceSQLRing {
+		overflow := len(ts.sqlActivity) - maxTraceSQLRing
+		copy(ts.sqlActivity, ts.sqlActivity[overflow:])
+		ts.sqlActivity = ts.sqlActivity[:maxTraceSQLRing]
+	}
+}
+
+func (m *HTTPModule) recordTraceForExchange(ex httpclient.CapturedExchange) {
+	if m == nil {
+		return
+	}
+	ts := m.traceStore()
+	ts.mu.Lock()
+	if !ts.enabled {
+		ts.mu.Unlock()
+		return
+	}
+	endMs := parseTraceTimestampMs(ex.CapturedAt)
+	if endMs <= 0 {
+		endMs = time.Now().UnixMilli()
+	}
+	dur := ex.DurationMs
+	if dur < 0 {
+		dur = 0
+	}
+	startMs := endMs - dur
+	ts.seq++
+	id := fmt.Sprintf("tr-%d-%d", endMs, ts.seq)
+	reqID := extractRequestID(ex)
+	rec := requestTraceRecord{
+		summary: RequestTraceSummary{
+			ID:          id,
+			ExchangeID:  ex.ID,
+			RequestID:   reqID,
+			Method:      ex.Method,
+			URL:         store.Redact(ex.URL),
+			Host:        store.Redact(ex.Host),
+			StatusCode:  ex.StatusCode,
+			DurationMs:  dur,
+			CapturedAt:  ex.CapturedAt,
+			StartedAtMs: startMs,
+		},
+		endedAtMs:   endMs,
+		reqHeaders:  redactTraceHeaders(ex.ReqHeaders),
+		respHeaders: redactTraceHeaders(ex.RespHeaders),
+	}
+	ts.traces = append(ts.traces, rec)
+	if len(ts.traces) > maxRequestTraces {
+		overflow := len(ts.traces) - maxRequestTraces
+		copy(ts.traces, ts.traces[overflow:])
+		ts.traces = ts.traces[:maxRequestTraces]
+	}
+	ts.mu.Unlock()
+}
+
+func matchesTraceWindow(eventMs, startMs, endMs int64) bool {
+	if eventMs <= 0 || startMs <= 0 {
+		return false
+	}
+	return eventMs >= startMs-traceWindowBeforeMs && eventMs <= endMs+traceWindowAfterMs
+}
+
+func logEntryMatchesRequestID(e logs.Entry, reqID string) bool {
+	if reqID == "" {
+		return false
+	}
+	low := strings.ToLower(reqID)
+	for k, v := range e.Fields {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if (lk == "request_id" || lk == "x-request-id" || lk == "correlation_id" || lk == "x-correlation-id") &&
+			strings.EqualFold(strings.TrimSpace(v), reqID) {
+			return true
+		}
+	}
+	if strings.Contains(strings.ToLower(e.Raw), low) {
+		return true
+	}
+	if e.Details != "" && strings.Contains(strings.ToLower(e.Details), low) {
+		return true
+	}
+	return false
+}
+
+func mailpitBaseURLForTrace(deps Deps) (string, bool) {
+	if deps.ListServiceStatuses != nil {
+		for _, st := range deps.ListServiceStatuses() {
+			if strings.EqualFold(st.ID, "mailpit") && strings.EqualFold(st.Status, "running") {
+				port := st.ActivePort
+				if port <= 0 {
+					port = 8025
+				}
+				return fmt.Sprintf("http://127.0.0.1:%d", port), true
+			}
+		}
+	}
+	return defaultTraceMailpitURL, false
+}
+
+func (m *HTTPModule) correlateTrace(deps Deps, rec requestTraceRecord, includeMailpit bool) RequestTraceDetail {
+	ts := m.traceStore()
+	reqID := rec.summary.RequestID
+	startMs := rec.summary.StartedAtMs
+	endMs := rec.endedAtMs
+
+	// 1. SQL activity correlation (by exact RequestID or timestamp window).
+	sqlOut := make([]TraceSQLActivity, 0)
+	ts.mu.Lock()
+	for i := len(ts.sqlActivity) - 1; i >= 0 && len(sqlOut) < maxTraceItemsPerRequest; i-- {
+		s := ts.sqlActivity[i]
+		match := (reqID != "" && s.RequestID != "" && strings.EqualFold(s.RequestID, reqID)) ||
+			matchesTraceWindow(s.TimestampMs, startMs, endMs)
+		if match {
+			sqlOut = append(sqlOut, s)
+		}
+	}
+	fetcher := ts.mailpitFetcher
+	ts.mu.Unlock()
+
+	// 2. logs.RingBuffer correlation (by X-Request-Id or timestamp window).
+	logOut := make([]TraceLogEntry, 0)
+	if deps.Host != nil {
+		if modAny, ok := deps.Host.Get("logs"); ok {
+			if lm, ok := modAny.(*LogsModule); ok && lm.buf != nil {
+				entries := lm.buf.Query("all", "all", "", 500)
+				for _, e := range entries {
+					if len(logOut) >= maxTraceItemsPerRequest {
+						break
+					}
+					if logEntryMatchesRequestID(e, reqID) || matchesTraceWindow(e.TSUnixMilli, startMs, endMs) {
+						logOut = append(logOut, TraceLogEntry{
+							ID:          e.ID,
+							TS:          e.TS,
+							TSUnixMilli: e.TSUnixMilli,
+							Source:      store.Redact(e.Source),
+							Level:       e.Level,
+							Message:     store.Redact(e.Message),
+							Details:     store.Redact(e.Details),
+						})
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Mailpit correlation (only when requested in detail view and Mailpit is running or mocked).
+	mailOut := make([]TraceMailSummary, 0)
+	if includeMailpit {
+		baseURL, running := mailpitBaseURLForTrace(deps)
+		if fetcher == nil && running {
+			fetcher = mailpit.SearchMessages
+		}
+		if fetcher != nil {
+			query := ""
+			if page, err := fetcher(baseURL, query, 0, 50); err == nil {
+				lowReqID := strings.ToLower(reqID)
+				for _, msg := range page.Messages {
+					if len(mailOut) >= maxTraceItemsPerRequest {
+						break
+					}
+					createdMs := parseTraceTimestampMs(msg.Created)
+					idMatch := lowReqID != "" && (strings.Contains(strings.ToLower(msg.Subject), lowReqID) ||
+						strings.Contains(strings.ToLower(msg.Snippet), lowReqID))
+					if idMatch || matchesTraceWindow(createdMs, startMs, endMs) {
+						mailOut = append(mailOut, TraceMailSummary{
+							ID:      msg.ID,
+							From:    store.Redact(msg.From),
+							To:      store.Redact(msg.To),
+							Subject: store.Redact(msg.Subject),
+							Snippet: store.Redact(msg.Snippet),
+							Created: msg.Created,
+						})
+					}
+				}
+			}
+		}
+	}
+
+	summary := rec.summary
+	summary.SQLCount = len(sqlOut)
+	summary.LogCount = len(logOut)
+	summary.MailCount = len(mailOut)
+	return RequestTraceDetail{
+		Summary:     summary,
+		ReqHeaders:  rec.reqHeaders,
+		RespHeaders: rec.respHeaders,
+		SQLQueries:  sqlOut,
+		Logs:        logOut,
+		Emails:      mailOut,
+	}
+}
+
+// SetRequestTraceEnabled enables or disables opt-in request trace correlation recording.
+func (api *HTTPAPI) SetRequestTraceEnabled(enabled bool) bool {
+	if _, _, err := api.m.server(); err != nil {
+		return false
+	}
+	ts := api.m.traceStore()
+	ts.mu.Lock()
+	ts.enabled = enabled
+	ts.mu.Unlock()
+	return enabled
+}
+
+// ListRequestTraces returns up to limit most recent correlated proxy request traces (newest first).
+func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
+	_, deps, err := api.m.server()
+	if err != nil {
+		return []RequestTraceSummary{}
+	}
+	if limit <= 0 || limit > maxRequestTraces {
+		limit = maxRequestTraces
+	}
+	ts := api.m.traceStore()
+	ts.mu.Lock()
+	n := min(len(ts.traces), limit)
+	recs := make([]requestTraceRecord, 0, n)
+	for i := len(ts.traces) - 1; i >= len(ts.traces)-n; i-- {
+		recs = append(recs, ts.traces[i])
+	}
+	ts.mu.Unlock()
+
+	out := make([]RequestTraceSummary, 0, len(recs))
+	for _, rec := range recs {
+		detail := api.m.correlateTrace(deps, rec, false)
+		out = append(out, detail.Summary)
+	}
+	return out
+}
+
+// GetRequestTraceDetail returns full correlated SQL queries, logs, and Mailpit messages for traceID.
+func (api *HTTPAPI) GetRequestTraceDetail(traceID string) (RequestTraceDetail, error) {
+	_, deps, err := api.m.server()
+	if err != nil {
+		return RequestTraceDetail{}, err
+	}
+	id := strings.TrimSpace(traceID)
+	if id == "" {
+		return RequestTraceDetail{}, fmt.Errorf("trace id is required")
+	}
+	ts := api.m.traceStore()
+	ts.mu.Lock()
+	var found *requestTraceRecord
+	for i := len(ts.traces) - 1; i >= 0; i-- {
+		if ts.traces[i].summary.ID == id || ts.traces[i].summary.ExchangeID == id {
+			cp := ts.traces[i]
+			found = &cp
+			break
+		}
+	}
+	ts.mu.Unlock()
+	if found == nil {
+		return RequestTraceDetail{}, fmt.Errorf("request trace %q not found", id)
+	}
+	return api.m.correlateTrace(deps, *found, true), nil
+}
+
+// ClearRequestTraces drops all buffered request traces and correlated SQL activity entries.
+func (api *HTTPAPI) ClearRequestTraces() {
+	if _, _, err := api.m.server(); err != nil {
+		return
+	}
+	ts := api.m.traceStore()
+	ts.mu.Lock()
+	ts.traces = nil
+	ts.sqlActivity = nil
+	ts.mu.Unlock()
+}
