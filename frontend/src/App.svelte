@@ -5,6 +5,7 @@
   import ShellRail from './components/shell/ShellRail.svelte';
   import ShellSkeleton from './components/shell/ShellSkeleton.svelte';
   import ShellStatusBar from './components/shell/ShellStatusBar.svelte';
+  import ShellV7Drawers from './components/shell/ShellV7Drawers.svelte';
   import {
     applyShellAppearance,
     buildShellCommands,
@@ -435,6 +436,7 @@
       {@const McpModalComp = overlays.mcpModal}
       <McpModalComp onLog={pushLog} />
     {/if}
+    <ShellV7Drawers on={bus.on} onLog={pushLog} />
     <ToastStack items={toast.items} onDismiss={toast.dismiss} onPause={toast.pause} onResume={toast.resume} />
   </TooltipProvider>
 {/if}
