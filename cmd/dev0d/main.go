@@ -148,6 +148,27 @@ func main() {
 	if err := daemon.RegisterSupervisionHandlers(srv, runtimeHost, stop); err != nil {
 		log.Fatalf("dev0d: register supervision handlers: %v", err)
 	}
+	broker := daemon.NewDBPoolBroker()
+	winHub := daemon.NewWindowSyncHub()
+	if err := daemon.RegisterIPCv5Handlers(srv, broker, winHub); err != nil {
+		log.Fatalf("dev0d: register ipc v5 handlers: %v", err)
+	}
+	var ownProxy, ownTunnels, ownScheduler bool
+	if paths, pErr := config.ResolvePaths(""); pErr == nil {
+		if cfg, cErr := config.Load(paths); cErr == nil {
+			ownProxy = cfg.Daemon.OwnProxy
+			ownTunnels = cfg.Daemon.OwnTunnels
+			ownScheduler = cfg.Daemon.OwnScheduler
+		}
+	}
+	if err := daemon.RegisterIPCv6Handlers(srv, daemon.IPCv6Deps{
+		Proxy:     daemon.NewProxyOwner(ownProxy, nil),
+		Tunnels:   daemon.NewTunnelOwner(ownTunnels, nil),
+		Scheduler: daemon.NewSchedulerOwner(ownScheduler, nil),
+		Hub:       winHub,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
+	}
 	ptyMux := daemon.NewPTYMux(nil, srv)
 	defer ptyMux.CloseAll()
 	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {

@@ -63,6 +63,11 @@ func fullTestConfigV4(p Paths) Config {
 			Enabled: true,
 			Mode:    "interactive-write",
 			Port:    19191,
+			Policy: MCPPolicyConfig{
+				AllowNonProdSessionRules: true,
+				MaxSessionRuleTTLMin:     60,
+				AuditExportMaxRows:       1000,
+			},
 		},
 		EnabledModules:   []string{"services", "sites", "settings"},
 		DisabledModules:  []string{"redis", "http"},
@@ -85,6 +90,11 @@ func fullTestConfigV4(p Paths) Config {
 			HTTPPort:       8080,
 			HTTPSPort:      8443,
 			TrafficCapture: true,
+		},
+		Worktrees: WorktreesConfig{
+			AutoCloneDB: false,
+			AutoCleanup: true,
+			MaxActive:   10,
 		},
 	}
 }
@@ -110,8 +120,8 @@ func TestV4DefaultsAndNormalize(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := Defaults(paths)
-	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 5 {
-		t.Fatalf("expected Defaults SchemaVersion 5, got %d", def.SchemaVersion)
+	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 6 {
+		t.Fatalf("expected Defaults SchemaVersion 6, got %d", def.SchemaVersion)
 	}
 	if !def.Daemon.Enabled || !def.Daemon.AutoStart {
 		t.Fatalf("expected v4 daemon enabled & autoStart defaults true, got %+v", def.Daemon)
@@ -308,8 +318,9 @@ func TestV4RejectsLegacyAndMalformedSchemas(t *testing.T) {
 		content string
 		wantMsg string
 	}{
-		{"unversioned v1", `{"theme":"dark"}`, "upgrade through v2.5.0 or v3.0.0 first"},
-		{"explicit v1", `{"schemaVersion": 1, "theme":"dark"}`, "upgrade through v2.5.0 or v3.0.0 first"},
+		{"unversioned v1", `{"theme":"dark"}`, "upgrade via v6.x"},
+		{"explicit v1", `{"schemaVersion": 1, "theme":"dark"}`, "upgrade via v6.x"},
+		{"explicit v2", `{"schemaVersion": 2, "ui":{"theme":"dark"}}`, "upgrade via v6.x"},
 		{"future version 99", `{"schemaVersion": 99}`, "unsupported config schemaVersion"},
 		{"negative version", `{"schemaVersion": -1}`, "invalid config schemaVersion"},
 		{"string version", `{"schemaVersion": "4"}`, "invalid schemaVersion"},

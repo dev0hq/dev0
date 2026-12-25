@@ -1,0 +1,168 @@
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPluginProtocolV5CapabilitiesAndManifestValidation(t *testing.T) {
+	m := PluginManifest{
+		ID:              "v5-stream",
+		Name:            "V5 Stream Plugin",
+		Version:         "1.0.0",
+		ProtocolVersion: ProtocolVersionV5,
+		Entry:           "bin/plugin.exe",
+		SHA256:          strings.Repeat("b", 64),
+		Capabilities:    []string{CapLogParser, CapDBDriverStream},
+	}
+	if err := ValidateManifest(m); err != nil {
+		t.Fatalf("ValidateManifest v5: %v", err)
+	}
+	if m.EffectiveProtocolVersion() != ProtocolVersionV5 {
+		t.Fatalf("expected EffectiveProtocolVersion 5, got %d", m.EffectiveProtocolVersion())
+	}
+
+	// Retired v2 manifest is rejected cleanly.
+	v2 := m
+	v2.ProtocolVersion = 2
+	if err := ValidateManifest(v2); !errors.Is(err, ErrPluginProtocolV2Retired) {
+		t.Fatalf("expected ErrPluginProtocolV2Retired for v2 manifest, got %v", err)
+	}
+}
+
+func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
+	newMock := func(caps []string, replyProto int, methodNotFound bool) (*Supervisor, func()) {
+		cInR, cInW := io.Pipe()
+		cOutR, cOutW := io.Pipe()
+		client := NewRPCClient(cInW, cOutR, 2*time.Second, func(s string) string {
+			return strings.ReplaceAll(s, "SECRET_VAL", "[REDACTED]")
+		})
+		sup := NewSupervisor(SupervisorConfig{
+			Redact: func(s string) string { return strings.ReplaceAll(s, "SECRET_VAL", "[REDACTED]") },
+		})
+		sup.plugins["p5"] = &managedPlugin{
+			plugin: DiscoveredPlugin{
+				Manifest: PluginManifest{
+					ID:              "p5",
+					Name:            "Mock V5",
+					Version:         "1.0.0",
+					ProtocolVersion: replyProto,
+					Capabilities:    caps,
+				},
+			},
+			client:          client,
+			state:           StateRunning,
+			protocolVersion: replyProto,
+		}
+		go func() {
+			dec := json.NewDecoder(cInR)
+			enc := json.NewEncoder(cOutW)
+			for {
+				var req RPCRequest
+				if err := dec.Decode(&req); err != nil {
+					return
+				}
+				var resp RPCResponse
+				resp.JSONRPC = "2.0"
+				idCopy := req.ID
+				resp.ID = &idCopy
+				switch req.Method {
+				case MethodPluginHello:
+					if methodNotFound {
+						resp.Error = &RPCError{Code: rpcErrMethodNotFound, Message: "not found"}
+					} else {
+						resp.Result, _ = json.Marshal(HelloResult{ProtocolVersion: replyProto, Features: []string{"stream"}})
+					}
+				case MethodLogParse:
+					resp.Result, _ = json.Marshal(map[string]any{
+						"entries": []ParsedLogLine{
+							{Timestamp: "2026-01-01T00:00:00Z", Level: "error", Message: "failed token=SECRET_VAL", Fields: map[string]string{"k": "SECRET_VAL"}},
+						},
+					})
+				case MethodDBQueryStream:
+					resp.Result, _ = json.Marshal(map[string]any{
+						"chunks": []DBQueryStreamChunk{
+							{Columns: []string{"id", "name"}, Rows: [][]any{{1, "alice"}, {2, "bob"}}, Seq: 1},
+							{Columns: []string{"id", "name"}, Rows: [][]any{{3, "carol"}}, Seq: 2, Done: true},
+						},
+					})
+				default:
+					resp.Error = &RPCError{Code: rpcErrMethodNotFound, Message: "unknown"}
+				}
+				if err := enc.Encode(resp); err != nil {
+					return
+				}
+			}
+		}()
+		cleanup := func() {
+			_ = client.Close()
+			_ = cInR.Close()
+			_ = cOutW.Close()
+		}
+		return sup, cleanup
+	}
+
+	ctx := context.Background()
+
+	// Negotiate v5, v4, v3 fallback cleanly.
+	for _, want := range []int{ProtocolVersionV5, ProtocolVersionV4, ProtocolVersionV3} {
+		sup, cleanup := newMock([]string{CapLogParser, CapDBDriverStream}, want, false)
+		got, _, err := sup.NegotiateProtocolV5(ctx, "p5")
+		if err != nil || got != want {
+			cleanup()
+			t.Fatalf("NegotiateProtocolV5 want %d got %d err=%v", want, got, err)
+		}
+		cleanup()
+	}
+
+	// Reject legacy v2 both via hello=-32601 and via protocolVersion=2.
+	supMissing, cleanupMissing := newMock([]string{CapReadSites}, 2, true)
+	if _, _, err := supMissing.NegotiateProtocolV5(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV2Retired) {
+		cleanupMissing()
+		t.Fatalf("expected ErrPluginProtocolV2Retired on -32601, got %v", err)
+	}
+	cleanupMissing()
+
+	supV2, cleanupV2 := newMock([]string{CapReadSites}, 2, false)
+	if _, _, err := supV2.NegotiateProtocolV5(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV2Retired) {
+		cleanupV2()
+		t.Fatalf("expected ErrPluginProtocolV2Retired on protocolVersion=2, got %v", err)
+	}
+	cleanupV2()
+
+	// Verify log:parser redaction and db:driver:stream chunk delivery.
+	sup, cleanup := newMock([]string{CapLogParser, CapDBDriverStream}, ProtocolVersionV5, false)
+	defer cleanup()
+
+	entries, err := sup.ParseLogsViaPlugin(ctx, "p5", LogParseRequest{Source: "nginx", Lines: []string{"err SECRET_VAL"}})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ParseLogsViaPlugin got=%+v err=%v", entries, err)
+	}
+	if strings.Contains(entries[0].Message, "SECRET_VAL") || strings.Contains(entries[0].Fields["k"], "SECRET_VAL") {
+		t.Fatalf("expected redacted log entries, got %+v", entries[0])
+	}
+
+	var chunks []DBQueryStreamChunk
+	rows, err := sup.StreamDBQueryViaPlugin(ctx, "p5", DBQueryStreamRequest{SQL: "SELECT id, name FROM users"}, func(c DBQueryStreamChunk) error {
+		chunks = append(chunks, c)
+		return nil
+	})
+	if err != nil || rows != 3 || len(chunks) != 2 || !chunks[1].Done {
+		t.Fatalf("StreamDBQueryViaPlugin rows=%d chunks=%+v err=%v", rows, chunks, err)
+	}
+
+	// Capability denial checks.
+	supNoCap, cleanupNoCap := newMock([]string{CapReadSites}, ProtocolVersionV5, false)
+	defer cleanupNoCap()
+	if _, err := supNoCap.ParseLogsViaPlugin(ctx, "p5", LogParseRequest{Lines: []string{"hi"}}); err == nil {
+		t.Fatal("expected log:parser capability denial")
+	}
+	if _, err := supNoCap.StreamDBQueryViaPlugin(ctx, "p5", DBQueryStreamRequest{SQL: "SELECT 1"}, nil); err == nil {
+		t.Fatal("expected db:driver:stream capability denial")
+	}
+}

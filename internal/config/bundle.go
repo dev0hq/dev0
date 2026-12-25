@@ -9,8 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+
+	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
 const (
@@ -58,6 +63,9 @@ var (
 	inlineURICredPattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@`)
 	bearerPattern        = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}`)
 	pemKeyPattern        = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	kvSecretPattern      = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|passphrase)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s;,]+)`)
+	bundleSQLNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}\.sql$`)
+	bundleFrontKeyRe     = regexp.MustCompile(`(?i)(?:^|\s)(name|connection|database|folder|description):\s*`)
 )
 
 // TeamBundleWorkspace holds sanitized non-secret workspace metadata exported in a team bundle.
@@ -119,6 +127,18 @@ type TeamBundleSavedQuery struct {
 	Description string `json:"description,omitempty"`
 }
 
+// TeamBundleWorkspaceQuery stores credential-stripped metadata for a .dev0/queries/*.sql file.
+type TeamBundleWorkspaceQuery struct {
+	FileName    string `json:"fileName"`
+	Name        string `json:"name"`
+	Connection  string `json:"connection,omitempty"`
+	Database    string `json:"database,omitempty"`
+	Folder      string `json:"folder,omitempty"`
+	Description string `json:"description,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Bytes       int    `json:"bytes,omitempty"`
+}
+
 // TeamBundleHTTPRequest is a sanitized HTTP request entry inside a team bundle collection.
 type TeamBundleHTTPRequest struct {
 	Name    string            `json:"name"`
@@ -137,16 +157,17 @@ type TeamBundleHTTPCollection struct {
 
 // TeamBundle is the sanitized, SHA-256-verified .dev0.bundle artifact for team sharing.
 type TeamBundle struct {
-	SchemaVersion   int                        `json:"schemaVersion"`
-	Name            string                     `json:"name,omitempty"`
-	CreatedAt       string                     `json:"createdAt,omitempty"`
-	Workspace       *TeamBundleWorkspace       `json:"workspace,omitempty"`
-	DBTemplates     []TeamBundleDBTemplate     `json:"dbTemplates,omitempty"`
-	RedisTemplates  []TeamBundleRedisTemplate  `json:"redisTemplates,omitempty"`
-	SSHTemplates    []TeamBundleSSHTemplate    `json:"sshTemplates,omitempty"`
-	SavedQueries    []TeamBundleSavedQuery     `json:"savedQueries,omitempty"`
-	HTTPCollections []TeamBundleHTTPCollection `json:"httpCollections,omitempty"`
-	DigestSHA256    string                     `json:"digestSha256"`
+	SchemaVersion    int                        `json:"schemaVersion"`
+	Name             string                     `json:"name,omitempty"`
+	CreatedAt        string                     `json:"createdAt,omitempty"`
+	Workspace        *TeamBundleWorkspace       `json:"workspace,omitempty"`
+	DBTemplates      []TeamBundleDBTemplate     `json:"dbTemplates,omitempty"`
+	RedisTemplates   []TeamBundleRedisTemplate  `json:"redisTemplates,omitempty"`
+	SSHTemplates     []TeamBundleSSHTemplate    `json:"sshTemplates,omitempty"`
+	SavedQueries     []TeamBundleSavedQuery     `json:"savedQueries,omitempty"`
+	WorkspaceQueries []TeamBundleWorkspaceQuery `json:"workspaceQueries,omitempty"`
+	HTTPCollections  []TeamBundleHTTPCollection `json:"httpCollections,omitempty"`
+	DigestSHA256     string                     `json:"digestSha256"`
 }
 
 func normalizeBundleKey(k string) string {
@@ -221,8 +242,25 @@ func (b TeamBundle) Validate() error {
 	}
 	if len(b.DBTemplates) > maxBundleItems || len(b.RedisTemplates) > maxBundleItems ||
 		len(b.SSHTemplates) > maxBundleItems || len(b.SavedQueries) > maxBundleItems ||
-		len(b.HTTPCollections) > maxBundleItems {
+		len(b.WorkspaceQueries) > maxBundleItems || len(b.HTTPCollections) > maxBundleItems {
 		return fmt.Errorf("team bundle exceeds %d entries per section", maxBundleItems)
+	}
+	for i, wq := range b.WorkspaceQueries {
+		fn := strings.TrimSpace(wq.FileName)
+		if !bundleSQLNamePattern.MatchString(fn) || strings.Contains(fn, "..") || strings.ContainsAny(fn, `/\`) {
+			return fmt.Errorf("invalid workspaceQueries[%d] fileName %q", i, wq.FileName)
+		}
+		if strings.TrimSpace(wq.Name) == "" || hasControlChars(wq.Name) ||
+			hasControlChars(wq.Connection) || hasControlChars(wq.Database) ||
+			hasControlChars(wq.Folder) || hasControlChars(wq.Description) {
+			return fmt.Errorf("invalid workspaceQueries[%d]", i)
+		}
+		if wq.SHA256 != "" && !hexSHA256Pattern.MatchString(strings.TrimSpace(wq.SHA256)) {
+			return fmt.Errorf("invalid workspaceQueries[%d] sha256", i)
+		}
+		if wq.Bytes < 0 {
+			return fmt.Errorf("invalid workspaceQueries[%d] bytes", i)
+		}
 	}
 	for i, tpl := range b.DBTemplates {
 		if strings.TrimSpace(tpl.Label) == "" || hasControlChars(tpl.Label) || hasControlChars(tpl.Host) {
@@ -388,4 +426,121 @@ func MarshalTeamBundle(b TeamBundle) ([]byte, string, error) {
 		return nil, "", err
 	}
 	return out, digest, nil
+}
+
+// StripBundleCredentials removes inline URI credentials, bearer tokens, private key headers,
+// and key=value secret assignments from metadata strings exported into a .dev0.bundle.
+func StripBundleCredentials(s string) string {
+	out := pemKeyPattern.ReplaceAllString(s, "[REDACTED_KEY]")
+	out = inlineURICredPattern.ReplaceAllString(out, "[REDACTED_URI_CREDS]@")
+	out = bearerPattern.ReplaceAllString(out, "Bearer [REDACTED]")
+	out = kvSecretPattern.ReplaceAllString(out, "$1=[REDACTED]")
+	return strings.TrimSpace(out)
+}
+
+func parseWorkspaceQueryHeader(raw string, fallbackName string) TeamBundleWorkspaceQuery {
+	meta := TeamBundleWorkspaceQuery{Name: fallbackName}
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "--") {
+			break
+		}
+		body := strings.TrimSpace(strings.TrimPrefix(trimmed, "--"))
+		if !strings.HasPrefix(strings.ToLower(body), "@dev0") {
+			continue
+		}
+		rest := strings.TrimSpace(body[len("@dev0"):])
+		locs := bundleFrontKeyRe.FindAllStringSubmatchIndex(rest, -1)
+		for i, loc := range locs {
+			key := strings.ToLower(rest[loc[2]:loc[3]])
+			valEnd := len(rest)
+			if i+1 < len(locs) {
+				valEnd = locs[i+1][0]
+			}
+			val := strings.TrimSpace(rest[loc[1]:valEnd])
+			val = strings.Trim(val, `"'`)
+			val = StripBundleCredentials(strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(val))
+			switch key {
+			case "name":
+				if val != "" {
+					meta.Name = val
+				}
+			case "connection":
+				meta.Connection = val
+			case "database":
+				meta.Database = val
+			case "folder":
+				meta.Folder = val
+			case "description":
+				meta.Description = val
+			}
+		}
+	}
+	return meta
+}
+
+// CollectWorkspaceQueriesForBundle scans <projectDir>/<queriesRelDir> (default ".dev0/queries")
+// for *.sql files, extracts credential-stripped frontmatter metadata, and records SHA-256 digests.
+// Symlinks and path traversal are rejected.
+func CollectWorkspaceQueriesForBundle(projectDir, queriesRelDir string) ([]TeamBundleWorkspaceQuery, error) {
+	rel := strings.TrimSpace(queriesRelDir)
+	if rel == "" {
+		rel = ".dev0/queries"
+	}
+	if err := validateRelativeWorkspacePath("queriesDir", rel); err != nil {
+		return nil, err
+	}
+	targetDir := filepath.Join(projectDir, filepath.FromSlash(rel))
+	info, err := os.Lstat(targetDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("stat queries dir: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil, errors.New("queries directory must be a non-symlink directory")
+	}
+	entries, err := fsutil.ReadDirCapped(targetDir, maxBundleItems+1)
+	if err != nil {
+		return nil, fmt.Errorf("read queries dir: %w", err)
+	}
+	if len(entries) > maxBundleItems {
+		return nil, fmt.Errorf("queries dir exceeds %d entry limit", maxBundleItems)
+	}
+	var out []TeamBundleWorkspaceQuery
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !bundleSQLNamePattern.MatchString(name) || strings.Contains(name, "..") {
+			continue
+		}
+		full := filepath.Join(targetDir, name)
+		fi, lerr := os.Lstat(full)
+		if lerr != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			continue
+		}
+		data, rerr := fsutil.ReadFileCapped(full, maxTeamBundleBytes)
+		if rerr != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		meta := parseWorkspaceQueryHeader(string(data), strings.TrimSuffix(name, ".sql"))
+		meta.FileName = name
+		meta.Name = StripBundleCredentials(meta.Name)
+		meta.Connection = StripBundleCredentials(meta.Connection)
+		meta.Database = StripBundleCredentials(meta.Database)
+		meta.Folder = StripBundleCredentials(meta.Folder)
+		meta.Description = StripBundleCredentials(meta.Description)
+		if meta.Name == "" {
+			meta.Name = strings.TrimSuffix(name, ".sql")
+		}
+		meta.SHA256 = hex.EncodeToString(sum[:])
+		meta.Bytes = len(data)
+		out = append(out, meta)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].FileName < out[j].FileName })
+	return out, nil
 }

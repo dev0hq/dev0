@@ -17,12 +17,6 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 		wantProxy string
 	}{
 		{
-			name:      "v2 preserves caddy",
-			version:   2,
-			payload:   `{"schemaVersion":2,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"caddy"}}`,
-			wantProxy: "caddy",
-		},
-		{
 			name:      "v3 preserves apache and false flags",
 			version:   3,
 			payload:   `{"schemaVersion":3,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1","webServer":"apache"},"safety":{"safeModeDefault":false},"desktop":{"minimizeToTray":false}}`,
@@ -56,8 +50,8 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 5 {
-				t.Fatalf("expected schemaVersion 5, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 6 {
+				t.Fatalf("expected schemaVersion 6, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -90,8 +84,8 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if err := json.Unmarshal(rawDisk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(5) {
-				t.Fatalf("expected on-disk schemaVersion 5, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(CurrentSchemaVersion) {
+				t.Fatalf("expected on-disk schemaVersion %d, got %v", CurrentSchemaVersion, doc["schemaVersion"])
 			}
 		})
 	}

@@ -1,0 +1,108 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/store"
+)
+
+func redactWindowStatePatch(patch daemon.WindowStatePatch) daemon.WindowStatePatch {
+	out := patch
+	if patch.ActiveWorkspace != nil {
+		v := store.Redact(strings.TrimSpace(*patch.ActiveWorkspace))
+		out.ActiveWorkspace = &v
+	}
+	if patch.ActiveOverlay != nil {
+		v := store.Redact(strings.TrimSpace(*patch.ActiveOverlay))
+		out.ActiveOverlay = &v
+	}
+	if patch.DetachedPanes != nil {
+		cp := make([]daemon.DetachedPaneState, len(*patch.DetachedPanes))
+		for i, p := range *patch.DetachedPanes {
+			p.Title = store.Redact(p.Title)
+			cp[i] = p
+		}
+		out.DetachedPanes = &cp
+	}
+	if strings.TrimSpace(out.UpdatedBy) == "" {
+		out.UpdatedBy = "main"
+	}
+	return out
+}
+
+// SetWindowSyncState updates WindowSyncHub v2 state (active workspace, overlay, detached panes,
+// connection locks) with secret redaction and forwards to dev0d IPC v6 when active.
+func (s *ShellAPI) SetWindowSyncState(patch daemon.WindowStatePatch) (daemon.WindowState, error) {
+	if s == nil || s.a == nil {
+		return daemon.WindowState{}, errors.New("shell unavailable")
+	}
+	return s.a.SetWindowSyncState(patch)
+}
+
+// SetWindowSyncState applies a redacted WindowSyncHub v2 state patch locally and via dev0d when active.
+func (a *App) SetWindowSyncState(patch daemon.WindowStatePatch) (daemon.WindowState, error) {
+	clean := redactWindowStatePatch(patch)
+	hub := a.ensureWindowHub()
+	state, err := hub.SetState(clean)
+	if err != nil {
+		return daemon.WindowState{}, err
+	}
+	a.emitEvent("shell:window-state-v2", state)
+
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		defer cancel()
+		c := daemon.NewClient("", daemon.DefaultDialTimeout)
+		var daemonState daemon.WindowState
+		if callErr := c.Call(ctx, "window.state.set", clean, &daemonState); callErr == nil {
+			return daemonState, nil
+		}
+	}
+	return state, nil
+}
+
+// GetWindowSyncState returns the synchronized WindowSyncHub v2 state snapshot.
+func (s *ShellAPI) GetWindowSyncState() daemon.WindowState {
+	if s == nil || s.a == nil {
+		return daemon.WindowState{}
+	}
+	return s.a.GetWindowSyncState()
+}
+
+// GetWindowSyncState queries dev0d IPC v6 when active, falling back to the local WindowSyncHub v2.
+func (a *App) GetWindowSyncState() daemon.WindowState {
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		defer cancel()
+		c := daemon.NewClient("", daemon.DefaultDialTimeout)
+		var daemonState daemon.WindowState
+		if err := c.Call(ctx, "window.state.get", nil, &daemonState); err == nil {
+			return daemonState
+		}
+	}
+	return a.ensureWindowHub().GetState()
+}
+
+// AcquireWindowConnectionLock registers active window presence/ownership for a DB, Redis, or SSH connection.
+func (s *ShellAPI) AcquireWindowConnectionLock(connID, kind, windowID string, readOnly bool) error {
+	if s == nil || s.a == nil {
+		return errors.New("shell unavailable")
+	}
+	return s.a.ensureWindowHub().AcquireConnectionLock(daemon.ConnectionLockEntry{
+		ConnID:   connID,
+		Kind:     kind,
+		WindowID: windowID,
+		ReadOnly: readOnly,
+	})
+}
+
+// ReleaseWindowConnectionLock releases window presence/ownership for connID.
+func (s *ShellAPI) ReleaseWindowConnectionLock(connID, windowID string) bool {
+	if s == nil || s.a == nil {
+		return false
+	}
+	return s.a.ensureWindowHub().ReleaseConnectionLock(connID, windowID)
+}

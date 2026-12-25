@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func TestPluginProtocolV4NegotiationAndRPCs(t *testing.T) {
 				resp.ID = &idCopy
 				switch req.Method {
 				case MethodPluginHello:
-					if replyProto == ProtocolVersionV2 {
+					if replyProto == 2 {
 						resp.Error = &RPCError{Code: rpcErrMethodNotFound, Message: "not found"}
 					} else {
 						resp.Result, _ = json.Marshal(HelloResult{ProtocolVersion: replyProto, Features: []string{"fmt"}})
@@ -104,7 +105,7 @@ func TestPluginProtocolV4NegotiationAndRPCs(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	for _, want := range []int{ProtocolVersionV4, ProtocolVersionV3, ProtocolVersionV2} {
+	for _, want := range []int{ProtocolVersionV4, ProtocolVersionV3} {
 		sup, cleanup := newMockSupervisor([]string{CapFormatterSQL, CapFormatterRedis, CapMCPTool}, want)
 		got, _, err := sup.NegotiateProtocolV4(ctx, "p1")
 		if err != nil || got != want {
@@ -135,6 +136,14 @@ func TestPluginProtocolV4NegotiationAndRPCs(t *testing.T) {
 		}
 		cleanup()
 	}
+
+	// Retired v2 plugin rejected cleanly.
+	supV2, cleanupV2 := newMockSupervisor([]string{CapReadSites}, 2)
+	if _, _, err := supV2.NegotiateProtocolV4(ctx, "p1"); !errors.Is(err, ErrPluginProtocolV2Retired) {
+		cleanupV2()
+		t.Fatalf("expected ErrPluginProtocolV2Retired, got %v", err)
+	}
+	cleanupV2()
 
 	// Capability denial check.
 	supNoCap, cleanup := newMockSupervisor([]string{CapReadSites}, ProtocolVersionV4)

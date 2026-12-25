@@ -92,7 +92,7 @@ func (t PluginMCPToolSpec) Validate() error {
 }
 
 // NegotiateProtocolV4 negotiates Plugin Protocol v4 with a running plugin, cleanly falling
-// back to v3 or the v2 adapter shim when the plugin reports an older protocol version.
+// back to v3 while rejecting retired legacy v2 plugins.
 func (s *Supervisor) NegotiateProtocolV4(ctx context.Context, id string) (int, []string, error) {
 	mp, ok := s.get(id)
 	if !ok {
@@ -100,16 +100,13 @@ func (s *Supervisor) NegotiateProtocolV4(ctx context.Context, id string) (int, [
 	}
 	raw, err := mp.client.CallRaw(ctx, MethodPluginHello, HelloParams{
 		ProtocolVersion:    ProtocolVersionV4,
-		MinProtocolVersion: ProtocolVersionV2,
+		MinProtocolVersion: MinPluginProtocolVersion,
 		Capabilities:       append([]string(nil), mp.plugin.Manifest.Capabilities...),
 	})
 	if err != nil {
 		var rpcErr *RPCError
 		if errors.As(err, &rpcErr) && rpcErr.Code == rpcErrMethodNotFound {
-			mp.mu.Lock()
-			mp.protocolVersion = ProtocolVersionV2
-			mp.mu.Unlock()
-			return ProtocolVersionV2, nil, nil
+			return 0, nil, ErrPluginProtocolV2Retired
 		}
 		return 0, nil, err
 	}
@@ -123,10 +120,7 @@ func (s *Supervisor) NegotiateProtocolV4(ctx context.Context, id string) (int, [
 			return res.ProtocolVersion, res.Features, nil
 		}
 	}
-	mp.mu.Lock()
-	mp.protocolVersion = ProtocolVersionV2
-	mp.mu.Unlock()
-	return ProtocolVersionV2, nil, nil
+	return 0, nil, ErrPluginProtocolV2Retired
 }
 
 func (s *Supervisor) requirePluginCap(id, requiredCap string) (*managedPlugin, error) {

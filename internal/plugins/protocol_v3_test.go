@@ -240,9 +240,8 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 	if _, err := sup.Start(context.Background(), v2Plugin); err != nil {
 		t.Fatalf("Start v2 plugin: %v", err)
 	}
-	v2Ver, err := sup.NegotiateProtocol(context.Background(), v2Plugin.Manifest.ID)
-	if err != nil || v2Ver != ProtocolVersionV2 {
-		t.Fatalf("expected v2 shim fallback (%d), got ver=%d err=%v", ProtocolVersionV2, v2Ver, err)
+	if _, err := sup.NegotiateProtocol(context.Background(), v2Plugin.Manifest.ID); !errors.Is(err, ErrPluginProtocolV2Retired) {
+		t.Fatalf("expected ErrPluginProtocolV2Retired on legacy v2 plugin, got err=%v", err)
 	}
 }
 

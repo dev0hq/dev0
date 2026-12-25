@@ -30,10 +30,10 @@ func TestWorkspaceLoadV1RejectedAndV2Migrates(t *testing.T) {
 		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := LoadWorkspaceManifest(dir); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
+		if _, _, err := LoadWorkspaceManifest(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
 			t.Fatalf("expected v1 rejection for %s, got %v", raw, err)
 		}
-		if err := MigrateWorkspaceFile(dir); err == nil || !strings.Contains(err.Error(), "upgrade through v2.5.0 or v3.0.0 first") {
+		if err := MigrateWorkspaceFile(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
 			t.Fatalf("expected migrate v1 rejection for %s, got %v", raw, err)
 		}
 	}

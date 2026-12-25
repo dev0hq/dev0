@@ -55,6 +55,8 @@ var (
 		CapFormatterSQL:   {},
 		CapFormatterRedis: {},
 		CapMCPTool:        {},
+		CapLogParser:      {},
+		CapDBDriverStream: {},
 	}
 )
 
@@ -80,15 +82,15 @@ type PluginManifest struct {
 	Description     string   `json:"description,omitempty"`
 }
 
-// EffectiveProtocolVersion returns the declared protocol version (2, 3, or 4), defaulting to v2 compat when omitted.
+// EffectiveProtocolVersion returns the declared protocol version (3, 4, or 5), defaulting to v3 when omitted.
 func (m PluginManifest) EffectiveProtocolVersion() int {
 	switch m.ProtocolVersion {
+	case ProtocolVersionV5:
+		return ProtocolVersionV5
 	case ProtocolVersionV4:
 		return ProtocolVersionV4
-	case ProtocolVersion:
-		return ProtocolVersion
 	default:
-		return ProtocolVersionV2
+		return ProtocolVersion
 	}
 }
 
@@ -118,8 +120,11 @@ func ValidateManifest(m PluginManifest) error {
 	if !isSafeVersion(m.Version) {
 		return fmt.Errorf("plugin %q has invalid version %q", m.ID, m.Version)
 	}
-	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersionV2 && m.ProtocolVersion != ProtocolVersion && m.ProtocolVersion != ProtocolVersionV4 {
-		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersionV2, ProtocolVersion, ProtocolVersionV4)
+	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersion && m.ProtocolVersion != ProtocolVersionV4 && m.ProtocolVersion != ProtocolVersionV5 {
+		if m.ProtocolVersion == 2 {
+			return fmt.Errorf("plugin %q: %w", m.ID, ErrPluginProtocolV2Retired)
+		}
+		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersion, ProtocolVersionV4, ProtocolVersionV5)
 	}
 	if err := validateRelativeEntry(m.Entry); err != nil {
 		return fmt.Errorf("plugin %q entry: %w", m.ID, err)

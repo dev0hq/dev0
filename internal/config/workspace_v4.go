@@ -31,7 +31,7 @@ func errWorkspaceLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("workspace manifest v%d is no longer supported in v4.0.x; upgrade through v2.5.0 or v3.0.0 first", displayVer)
+	return fmt.Errorf("workspace manifest v%d is no longer supported in v7.0.x; upgrade via v6.x first", displayVer)
 }
 
 // WorkspaceRuntimes declares desired local runtime versions for a workspace.

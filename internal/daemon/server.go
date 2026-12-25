@@ -238,6 +238,18 @@ func (s *Server) Capabilities() []string {
 	if _, ok := s.handlers["window.broadcast"]; ok {
 		set["window.sync"] = struct{}{}
 	}
+	if _, ok := s.handlers["proxy.status"]; ok {
+		set["proxy.owner"] = struct{}{}
+	}
+	if _, ok := s.handlers["tunnel.list"]; ok {
+		set["tunnel.owner"] = struct{}{}
+	}
+	if _, ok := s.handlers["jobs.list"]; ok {
+		set["jobs.owner"] = struct{}{}
+	}
+	if _, ok := s.handlers["window.state.get"]; ok {
+		set["window.state.v2"] = struct{}{}
+	}
 	s.mu.RUnlock()
 	out := make([]string, 0, len(set))
 	for k := range set {
