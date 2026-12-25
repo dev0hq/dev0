@@ -1,6 +1,6 @@
 import type { TopologyConflict, TopologyEdge, TopologyNode } from '../../lib/types';
 
-export type KindFilter = 'all' | 'site' | 'proxy' | 'runtime' | 'data';
+export type KindFilter = 'all' | 'site' | 'worktree' | 'proxy' | 'runtime' | 'data';
 
 export interface EdgeGeom {
   id: string;
@@ -14,6 +14,7 @@ export interface EdgeGeom {
 export const TOPOLOGY_FILTERS: { id: KindFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'site', label: 'Sites' },
+  { id: 'worktree', label: 'Worktrees' },
   { id: 'proxy', label: 'Proxy' },
   { id: 'runtime', label: 'PHP & Services' },
   { id: 'data', label: 'DB, Redis & Tunnels' },
@@ -21,12 +22,14 @@ export const TOPOLOGY_FILTERS: { id: KindFilter; label: string }[] = [
 
 export function groupOfKind(kind: string): Exclude<KindFilter, 'all'> {
   if (kind === 'site') return 'site';
+  if (kind === 'worktree') return 'worktree';
   if (kind === 'proxy') return 'proxy';
   if (kind === 'php_pool' || kind === 'service') return 'runtime';
   return 'data';
 }
 
 export function kindLabel(kind: string): string {
+  if (kind === 'worktree') return 'Worktree';
   if (kind === 'php_pool') return 'PHP pool';
   if (kind === 'db') return 'Database';
   if (kind === 'redis') return 'Redis';
@@ -52,14 +55,18 @@ export function nodeStatusTone(
 ): 'ok' | 'warn' | 'err' | 'off' {
   const cSev = conflictMap.get(nodeId);
   if (cSev === 'error' || status === 'conflict' || status === 'error') return 'err';
-  if (status === 'running' || status === 'tls') return 'ok';
+  if (status === 'running' || status === 'tls' || status === 'active') return 'ok';
   if (cSev === 'warn' || status === 'missing') return 'warn';
   return 'off';
 }
 
 export function buildColumns(nodes: TopologyNode[]) {
   return [
-    { id: 'site', title: 'Sites', nodes: nodes.filter((n) => n.kind === 'site') },
+    {
+      id: 'site',
+      title: 'Sites & Worktrees',
+      nodes: nodes.filter((n) => n.kind === 'site' || n.kind === 'worktree'),
+    },
     { id: 'proxy', title: 'Proxy', nodes: nodes.filter((n) => n.kind === 'proxy') },
     {
       id: 'runtime',

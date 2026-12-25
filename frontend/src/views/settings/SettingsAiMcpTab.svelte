@@ -13,6 +13,7 @@
   } from '../../lib/mcpApi';
   import { copyText, loadPref, savePref } from '../../lib/ui';
   import type { Config } from '../../lib/types';
+  import McpPolicyRulesPanel from './McpPolicyRulesPanel.svelte';
   import SettingsMcpHubSection from './SettingsMcpHubSection.svelte';
   import { validateMcpPort } from './settingsHelpers';
 
@@ -275,7 +276,9 @@
   </div>
 </section>
 
-<SettingsMcpHubSection {pendingWrites} {auditLog} {approverConnected} {resolvingId} onResolveWrite={resolveWrite} />
+<SettingsMcpHubSection {pendingWrites} {approverConnected} {resolvingId} onResolveWrite={resolveWrite} />
+
+<McpPolicyRulesPanel {auditLog} onRefresh={refreshAll} {onLog} />
 
 <style>
   .settings-section {

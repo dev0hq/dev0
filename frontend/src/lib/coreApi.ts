@@ -1,6 +1,7 @@
 import * as wailsShell from '../../bindings/github.com/dev0hq/dev0/internal/app/shellapi';
 import * as wailsRuntime from '../../bindings/github.com/dev0hq/dev0/internal/app/runtimeapi';
 import type * as wconfig from '../../bindings/github.com/dev0hq/dev0/internal/config/models';
+import type * as wdaemon from '../../bindings/github.com/dev0hq/dev0/internal/daemon/models';
 import type * as wimporter from '../../bindings/github.com/dev0hq/dev0/internal/importer/models';
 import type * as wphp from '../../bindings/github.com/dev0hq/dev0/internal/phpmgr/models';
 import { invoke, isDesktop } from './invoke';
@@ -12,6 +13,7 @@ import type {
   DoctorReport,
   EditorInfo,
   GlobalSearchHit,
+  MCPToolSessionRule,
   OpenWindowInfo,
   PHPIniPatch,
   PHPIniSettings,
@@ -19,9 +21,44 @@ import type {
   PortOwner,
   ReleaseAsset,
   ServiceStatus,
+  StackTopologyV7,
   UpdateStatus,
+  WindowState,
+  WindowStatePatch,
   WindowSyncBroadcastResult,
 } from './types';
+
+export interface DaemonOwnershipStatus {
+  enabled: boolean;
+  autoStart: boolean;
+  ownProxy: boolean;
+  ownTunnels: boolean;
+  ownScheduler: boolean;
+  ownedLabels: string[];
+  activeCount: number;
+}
+
+export function getDaemonOwnershipStatus(cfg?: Pick<Config, 'daemon'> | null): DaemonOwnershipStatus {
+  const d = cfg?.daemon;
+  const enabled = Boolean(d?.enabled);
+  const autoStart = Boolean(d?.autoStart);
+  const ownProxy = enabled && Boolean(d?.ownProxy);
+  const ownTunnels = enabled && Boolean(d?.ownTunnels);
+  const ownScheduler = enabled && Boolean(d?.ownScheduler);
+  const ownedLabels: string[] = [];
+  if (ownProxy) ownedLabels.push('proxy');
+  if (ownTunnels) ownedLabels.push('tunnels');
+  if (ownScheduler) ownedLabels.push('scheduler');
+  return {
+    enabled,
+    autoStart,
+    ownProxy,
+    ownTunnels,
+    ownScheduler,
+    ownedLabels,
+    activeCount: ownedLabels.length,
+  };
+}
 
 export const coreApi = {
   isDesktop: () => isDesktop('ShellAPI'),
@@ -240,6 +277,78 @@ export const coreApi = {
       () => wailsShell.BroadcastWindowSync(topic, payload),
       () => ({ topic, sourceWindow: 'main', delivered: 0, seq: 0, viaDaemon: false }),
     ),
+  getWindowSyncState: () =>
+    invoke<WindowState>(
+      'ShellAPI',
+      'GetWindowSyncState',
+      () => wailsShell.GetWindowSyncState(),
+      () => ({ version: 0, detachedPanes: [], connectionLocks: [] }),
+    ),
+  setWindowSyncState: (patch: WindowStatePatch) =>
+    invoke<WindowState>(
+      'ShellAPI',
+      'SetWindowSyncState',
+      () => wailsShell.SetWindowSyncState(patch as unknown as wdaemon.WindowStatePatch),
+      () => ({ version: 0, detachedPanes: [], connectionLocks: [] }),
+    ),
+  acquireWindowConnectionLock: (connId: string, kind: string, windowId: string, readOnly: boolean) =>
+    invoke<void>(
+      'ShellAPI',
+      'AcquireWindowConnectionLock',
+      () => wailsShell.AcquireWindowConnectionLock(connId, kind, windowId, readOnly),
+      () => undefined,
+    ),
+  releaseWindowConnectionLock: (connId: string, windowId: string) =>
+    invoke<boolean>(
+      'ShellAPI',
+      'ReleaseWindowConnectionLock',
+      () => wailsShell.ReleaseWindowConnectionLock(connId, windowId),
+      () => false,
+    ),
+  setMCPToolSessionRule: (tool: string, scope: 'once' | 'session') =>
+    invoke<MCPToolSessionRule>('ShellAPI', 'SetMCPToolSessionRule', () =>
+      wailsShell.SetMCPToolSessionRule(tool, scope),
+    ),
+  listMCPToolSessionRules: () =>
+    invoke<MCPToolSessionRule[]>(
+      'ShellAPI',
+      'ListMCPToolSessionRules',
+      () => wailsShell.ListMCPToolSessionRules(),
+      () => [],
+    ),
+  clearMCPToolSessionRules: (tool = '') =>
+    invoke<void>(
+      'ShellAPI',
+      'ClearMCPToolSessionRules',
+      () => wailsShell.ClearMCPToolSessionRules(tool),
+      () => undefined,
+    ),
+  exportMCPAuditLog: (format: 'json' | 'csv') =>
+    invoke<string>(
+      'ShellAPI',
+      'ExportMCPAuditLog',
+      () => wailsShell.ExportMCPAuditLog(format),
+      () => (format === 'csv' ? 'id,time,tool,mode,status,summary\n' : '[]'),
+    ),
+  getStackTopologySparklines: () =>
+    invoke<StackTopologyV7>(
+      'ServicesAPI',
+      'GetStackTopologySparklines',
+      () =>
+        import('../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi').then((m) =>
+          m.GetStackTopologySparklines(),
+        ),
+      () => ({
+        generatedAt: new Date().toISOString(),
+        nodes: [],
+        edges: [],
+        conflicts: [],
+        sparklines: {},
+        worktreeCount: 0,
+        windowSec: 60,
+      }),
+    ),
+  getDaemonOwnershipStatus,
   openURL: (url: string) => {
     let parsed: URL;
     try {

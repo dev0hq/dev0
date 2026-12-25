@@ -167,6 +167,68 @@
   border-color: var(--red-border);
 }
 
+.topo-node.is-worktree {
+  border-style: dashed;
+  border-color: var(--accent-border);
+}
+
+.topo-wt-pill {
+  font-size: 0.7143rem;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-bg);
+  color: var(--banner-warn-fg);
+  border: 1px solid var(--accent-border);
+  flex: none;
+}
+
+.topo-spark-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.topo-spark {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.topo-spark-stat {
+  font-size: 0.7143rem;
+  color: var(--muted);
+  flex: none;
+}
+
+.topo-spark-stat.err {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.topo-ins-spark {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-deep);
+}
+
+.topo-spark-lg {
+  display: block;
+  flex: none;
+}
+
+.topo-spark-meta {
+  font-size: 0.7857rem;
+}
+
 .topo-node-top,
 .topo-node-sub {
   display: flex;

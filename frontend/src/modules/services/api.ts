@@ -20,6 +20,7 @@ import type {
   ServiceStatus,
   SiteNodeVersion,
   StackTopology,
+  StackTopologyV7,
   WatcherStatus,
 } from '../../lib/types';
 
@@ -235,5 +236,20 @@ export const servicesApi = {
       'GetStackTopology',
       () => wailsServices.GetStackTopology(),
       () => ({ generatedAt: new Date().toISOString(), nodes: [], edges: [], conflicts: [] }),
+    ),
+  getStackTopologySparklines: () =>
+    invoke<StackTopologyV7>(
+      'ServicesAPI',
+      'GetStackTopologySparklines',
+      () => wailsServices.GetStackTopologySparklines(),
+      () => ({
+        generatedAt: new Date().toISOString(),
+        nodes: [],
+        edges: [],
+        conflicts: [],
+        sparklines: {},
+        worktreeCount: 0,
+        windowSec: 60,
+      }),
     ),
 };

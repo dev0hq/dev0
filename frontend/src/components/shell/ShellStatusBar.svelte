@@ -2,9 +2,10 @@
   import { onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
   import Icon from '../Icon.svelte';
-  import { coreApi } from '../../lib/coreApi';
+  import { coreApi, getDaemonOwnershipStatus } from '../../lib/coreApi';
   import { logStore } from '../../lib/logStore.svelte';
   import type { ShellContext, StatusItemSpec } from '../../lib/moduleTypes';
+  import type { WindowState } from '../../lib/types';
 
   interface Props {
     left: StatusItemSpec[];
@@ -27,16 +28,20 @@
   }: Props = $props();
 
   let windowCount = $state(1);
+  let syncState = $state.raw<WindowState | null>(null);
+
   onMount(() => {
     if (!coreApi.isDesktop()) return;
     let disposed = false;
     const refresh = () => {
-      void coreApi
-        .listOpenWindows()
-        .then((list) => {
-          if (!disposed && Array.isArray(list)) windowCount = list.length;
-        })
-        .catch(() => {});
+      void Promise.all([
+        coreApi.listOpenWindows().catch(() => null),
+        coreApi.getWindowSyncState().catch(() => null),
+      ]).then(([list, state]) => {
+        if (disposed) return;
+        if (Array.isArray(list)) windowCount = list.length;
+        if (state) syncState = state;
+      });
     };
     refresh();
     const off = Events.On('shell:window-sync', refresh);
@@ -56,6 +61,34 @@
       else if (lvl === 'warn') warn++;
     }
     return { err, warn };
+  });
+
+  const mailpitUnread = $derived(ctx.getData<number>('mailpitUnread', 0));
+  const hasMailpitItem = $derived(right.some((item) => item.id === 'services-mailpit'));
+  const daemonStatus = $derived(getDaemonOwnershipStatus(ctx.cfg));
+  const daemonTooltip = $derived(
+    daemonStatus.activeCount > 0
+      ? `dev0d owns: ${daemonStatus.ownedLabels.join(', ')} (click to configure)`
+      : 'dev0d daemon enabled (click to configure ownership)',
+  );
+  const lockCount = $derived(syncState?.connectionLocks?.length ?? 0);
+  const detachedCount = $derived(syncState?.detachedPanes?.length ?? 0);
+  const showWindowBadge = $derived(windowCount > 1 || lockCount > 0 || detachedCount > 0);
+  const windowBadgeText = $derived.by(() => {
+    const parts: string[] = [];
+    if (windowCount > 1) parts.push(`${windowCount} win`);
+    if (detachedCount > 0) parts.push(`${detachedCount} detached`);
+    if (lockCount > 0) parts.push(`${lockCount} lock${lockCount === 1 ? '' : 's'}`);
+    return parts.join(' · ');
+  });
+  const windowBadgeTooltip = $derived.by(() => {
+    const lines = [`Window sync v2: ${windowCount} open window${windowCount === 1 ? '' : 's'}`];
+    if (syncState?.activeWorkspace) lines.push(`Workspace: ${syncState.activeWorkspace}`);
+    if (syncState?.activeOverlay) lines.push(`Overlay: ${syncState.activeOverlay}`);
+    if (detachedCount > 0) lines.push(`${detachedCount} detached pane${detachedCount === 1 ? '' : 's'}`);
+    if (lockCount > 0) lines.push(`${lockCount} active connection lock${lockCount === 1 ? '' : 's'}`);
+    if (syncState?.version) lines.push(`Rev v${syncState.version}`);
+    return lines.join(' · ');
   });
 </script>
 
@@ -90,16 +123,41 @@
 <footer class="statusbar">
   <div class="status-group">
     {@render statusList(left)}
+    {#if daemonStatus.enabled}
+      <button
+        class="status-link status-daemon"
+        class:status-ok={daemonStatus.activeCount > 0}
+        type="button"
+        title={daemonTooltip}
+        aria-label={daemonTooltip}
+        onclick={() => ctx.selectView('settings')}
+      >
+        <Icon name="cpu" size={12} />
+        <span>
+          dev0d{#if daemonStatus.activeCount > 0}<span class="status-count">
+              · {daemonStatus.ownedLabels.join('/')}
+            </span>{/if}
+        </span>
+      </button>
+    {/if}
   </div>
   <div class="status-group">
     {@render statusList(right)}
-    {#if windowCount > 1}
-      <span
-        class="status-win"
-        title={`${windowCount} synchronized windows open`}
-        aria-label={`${windowCount} synchronized windows open`}
+    {#if mailpitUnread > 0 && !hasMailpitItem}
+      <button
+        class="status-link status-warn"
+        type="button"
+        title={`Open Mailpit (${mailpitUnread} unread)`}
+        aria-label={`Open Mailpit (${mailpitUnread} unread)`}
+        onclick={() => ctx.openModal('mailpit')}
       >
-        {windowCount} windows
+        <Icon name="mail" size={12} />
+        <span>{mailpitUnread} unread</span>
+      </button>
+    {/if}
+    {#if showWindowBadge}
+      <span class="status-win" title={windowBadgeTooltip} aria-label={windowBadgeTooltip}>
+        {windowBadgeText}
       </span>
     {/if}
     {#if showLogToggle && onToggleLogs}
@@ -179,6 +237,9 @@
   .status-logs.active {
     color: var(--text);
     background: var(--surface-2);
+  }
+  .status-daemon {
+    font-family: var(--font-mono);
   }
   .status-count {
     font-family: var(--font-mono);

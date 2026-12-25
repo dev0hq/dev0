@@ -3,7 +3,8 @@
   import Icon from '../../components/Icon.svelte';
   import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
   import { servicesApi } from '../../modules/services/api';
-  import type { StackTopology, TopologyConflict } from '../../lib/types';
+  import type { StackTopologyV7, TopologyConflict } from '../../lib/types';
+  import { buildSparklineSummary, formatSparklineTitle } from './topologySparkline';
   import {
     buildColumns,
     buildConflictMap,
@@ -24,7 +25,7 @@
 
   let { onLog }: Props = $props();
 
-  let topology = $state.raw<StackTopology | null>(null);
+  let topology = $state.raw<StackTopologyV7 | null>(null);
   let loading = $state(false);
   let errMsg = $state('');
   let kindFilter = $state<KindFilter>('all');
@@ -38,6 +39,9 @@
   const allNodes = $derived(topology?.nodes ?? []);
   const allEdges = $derived(topology?.edges ?? []);
   const conflicts = $derived(topology?.conflicts ?? []);
+  const sparklines = $derived(topology?.sparklines ?? {});
+  const windowSec = $derived(topology?.windowSec || 60);
+  const worktreeCount = $derived(topology?.worktreeCount ?? 0);
   const conflictMap = $derived(buildConflictMap(conflicts));
   const visibleNodes = $derived(
     kindFilter === 'all' ? allNodes : allNodes.filter((n) => groupOfKind(n.kind) === kindFilter),
@@ -91,7 +95,7 @@
     loading = true;
     errMsg = '';
     try {
-      const next = await servicesApi.getStackTopology();
+      const next = await servicesApi.getStackTopologySparklines();
       topology = next;
       if (selectedId && !next.nodes.some((n) => n.id === selectedId)) selectedId = '';
       await tick();
@@ -155,6 +159,9 @@
     </div>
     <div class="topo-meta">
       <span class="mono muted">{allNodes.length} nodes · {allEdges.length} edges</span>
+      {#if worktreeCount > 0}
+        <span class="badge off mono">{worktreeCount} wt</span>
+      {/if}
       {#if conflicts.length > 0}
         <span class="badge err">{conflicts.length} conflict{conflicts.length === 1 ? '' : 's'}</span>
       {/if}
@@ -242,9 +249,16 @@
               {:else}
                 {#each col.nodes as node (node.id)}
                   {@const cSev = conflictMap.get(node.id)}
+                  {@const isWorktree = node.kind === 'worktree'}
+                  {@const spark = buildSparklineSummary(sparklines[node.id]?.samples, {
+                    width: 84,
+                    height: 18,
+                    pad: 2,
+                  })}
                   <button
                     type="button"
                     class="topo-node"
+                    class:is-worktree={isWorktree}
                     class:selected={selectedId === node.id}
                     class:has-conflict={Boolean(cSev)}
                     class:conflict-err={cSev === 'error'}
@@ -255,6 +269,9 @@
                     <div class="topo-node-top">
                       <UiStatusDot tone={nodeStatusTone(node.status, node.id, conflictMap)} />
                       <span class="topo-node-label truncate">{node.label}</span>
+                      {#if isWorktree}
+                        <span class="topo-wt-pill mono">wt</span>
+                      {/if}
                       {#if cSev}
                         <span class="topo-warn-ico" class:err={cSev === 'error'} aria-label="Conflict">
                           <Icon name="alert-triangle" size={12} />
@@ -268,6 +285,36 @@
                         {#if node.latencyMs}<span class="muted">{node.latencyMs}ms</span>{/if}
                       </span>
                     </div>
+                    {#if spark.sampleCount > 0}
+                      <div class="topo-spark-row" title={formatSparklineTitle(spark, windowSec)}>
+                        <svg
+                          class="topo-spark"
+                          width={spark.width}
+                          height={spark.height}
+                          viewBox={`0 0 ${spark.width} ${spark.height}`}
+                          aria-hidden="true"
+                        >
+                          <polyline
+                            fill="none"
+                            stroke={spark.hasErrors ? 'var(--red)' : 'var(--teal)'}
+                            stroke-width="1.4"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            points={spark.points}
+                          />
+                          {#each spark.errorDots as dot, di (`${node.id}:err:${di}`)}
+                            <circle cx={dot.x} cy={dot.y} r="2" fill="var(--red)" />
+                          {/each}
+                        </svg>
+                        <span class="topo-spark-stat mono" class:err={spark.hasErrors}>
+                          {#if spark.hasErrors}
+                            {spark.totalErrors}e
+                          {:else}
+                            p{spark.peakLatencyMs}ms
+                          {/if}
+                        </span>
+                      </div>
+                    {/if}
                   </button>
                 {/each}
               {/if}
@@ -280,6 +327,11 @@
 
   {#if selectedNode}
     {@const selTone = nodeStatusTone(selectedNode.status, selectedNode.id, conflictMap)}
+    {@const selSpark = buildSparklineSummary(sparklines[selectedNode.id]?.samples, {
+      width: 180,
+      height: 28,
+      pad: 2,
+    })}
     <aside class="topo-inspector" aria-label="Selected node details">
       <div class="topo-ins-head">
         <div class="row-gap">
@@ -290,6 +342,35 @@
         </div>
         <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close inspector" onclick={() => (selectedId = '')} />
       </div>
+      {#if selSpark.sampleCount > 0}
+        <div class="topo-ins-spark">
+          <svg
+            class="topo-spark-lg"
+            width={selSpark.width}
+            height={selSpark.height}
+            viewBox={`0 0 ${selSpark.width} ${selSpark.height}`}
+            aria-label={formatSparklineTitle(selSpark, windowSec)}
+          >
+            <polyline
+              fill="none"
+              stroke={selSpark.hasErrors ? 'var(--red)' : 'var(--teal)'}
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              points={selSpark.points}
+            />
+            {#each selSpark.errorDots as dot, di (`sel:err:${di}`)}
+              <circle cx={dot.x} cy={dot.y} r="2.2" fill="var(--red)" />
+            {/each}
+          </svg>
+          <span class="mono muted topo-spark-meta">
+            {windowSec}s · avg {selSpark.avgLatencyMs}ms · peak {selSpark.peakLatencyMs}ms · last {selSpark.latestLatencyMs}ms
+          </span>
+          {#if selSpark.totalErrors > 0}
+            <span class="badge err mono">{selSpark.totalErrors} err</span>
+          {/if}
+        </div>
+      {/if}
       <div class="topo-ins-grid">
         <div class="kv-row"><span class="muted">ID</span><span class="mono truncate">{selectedNode.id}</span></div>
         <div class="kv-row">

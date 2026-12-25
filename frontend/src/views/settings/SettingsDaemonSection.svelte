@@ -55,6 +55,48 @@
         onchange={(e) => patchDaemon({ autoStart: (e.currentTarget as HTMLInputElement).checked })}
       />
     </label>
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Own local reverse proxy in dev0d</span>
+        <span class="check-row-desc">
+          Keeps the native Go reverse proxy supervised by dev0d across GUI restarts (IPC v6 <code>proxy.*</code>).
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={daemon.ownProxy}
+        disabled={!daemon.enabled}
+        onchange={(e) => patchDaemon({ ownProxy: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Own SSH &amp; devbox tunnels in dev0d</span>
+        <span class="check-row-desc">
+          Keeps loopback-only port-forward tunnels active when the desktop window closes (IPC v6 <code>tunnel.*</code>).
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={daemon.ownTunnels}
+        disabled={!daemon.enabled}
+        onchange={(e) => patchDaemon({ ownTunnels: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Own scheduled jobs in dev0d</span>
+        <span class="check-row-desc">
+          Runs local cron jobs inside the headless daemon with bounded run history (IPC v6 <code>jobs.*</code>).
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={daemon.ownScheduler}
+        disabled={!daemon.enabled}
+        onchange={(e) => patchDaemon({ ownScheduler: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
   </div>
   <div class="field-block">
     <UiFormField
