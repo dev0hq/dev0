@@ -478,7 +478,7 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		dbConnID = cloneConn.ID
 	}
 
-	wtPath, err := gitlocal.CheckoutBranchWorktree(ctx, parent.Path, branch, wwwRoot)
+	wtPath, err := checkoutBranchWorktreeShared(ctx, deps, "", parent.Path, branch, wwwRoot)
 	if err != nil {
 		return store.WorktreeStack{}, err
 	}

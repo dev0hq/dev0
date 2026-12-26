@@ -8,11 +8,23 @@
     loading: boolean;
     error: string;
     canComment: boolean;
+    resolvedIds?: Record<string, boolean>;
     onRefresh: () => void;
     onOpenComment: () => void;
+    onToggleResolved?: (commentId: string, resolved: boolean) => void;
   }
 
-  let { selectedPR, thread, loading, error, canComment, onRefresh, onOpenComment }: Props = $props();
+  let {
+    selectedPR,
+    thread,
+    loading,
+    error,
+    canComment,
+    resolvedIds = {},
+    onRefresh,
+    onOpenComment,
+    onToggleResolved,
+  }: Props = $props();
 
   function formatTime(raw: string): string {
     if (!raw) return '';
@@ -62,11 +74,18 @@
       <div class="conv-empty muted">No conversation or inline comments yet.</div>
     {:else}
       {#each thread.comments as c (c.id)}
+        {@const isResolved = Boolean(resolvedIds[c.id])}
         <article class="conv-item">
           <div class="conv-item-head">
             <strong>@{c.author || 'reviewer'}</strong>
             {#if c.kind === 'inline' && c.path}
               <span class="badge mono">{c.path}{c.line ? `:${c.line}` : ''}</span>
+              {#if isResolved}<span class="badge ok">resolved</span>{/if}
+              {#if onToggleResolved}
+                <UiButton size="sm" variant="ghost" onclick={() => onToggleResolved(c.id, !isResolved)}>
+                  {isResolved ? 'Unresolve' : 'Resolve'}
+                </UiButton>
+              {/if}
             {:else if c.kind === 'review' && c.state}
               <span class="badge {c.state === 'approved' ? 'ok' : c.state === 'changes_requested' ? 'err' : ''}">
                 {c.state.replace(/_/g, ' ')}

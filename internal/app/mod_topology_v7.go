@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -196,8 +198,18 @@ func appendWorktreeTopologyNodes(topo *StackTopology, deps Deps) int {
 		if status == "" {
 			status = "active"
 		}
+		dirMissing := false
+		if strings.TrimSpace(wt.WorktreePath) != "" {
+			if info, serr := os.Stat(wt.WorktreePath); serr != nil || !info.IsDir() {
+				dirMissing = true
+				status = "missing_dir"
+			}
+		}
+		hasClonedDB := wt.ClonedDB != "" || wt.ClonedDBPath != ""
 		detail := wt.Branch
-		if wt.ClonedDB != "" || wt.ClonedDBPath != "" {
+		if dirMissing {
+			detail = fmt.Sprintf("%s · dir missing", wt.Branch)
+		} else if hasClonedDB {
 			detail = fmt.Sprintf("%s · db cloned", wt.Branch)
 		}
 		topo.Nodes = append(topo.Nodes, TopologyNode{
@@ -210,10 +222,20 @@ func appendWorktreeTopologyNodes(topo *StackTopology, deps Deps) int {
 				"siteDomain": wt.SiteDomain,
 				"branch":     wt.Branch,
 				"slug":       wt.Slug,
-				"dbCloned":   strconv.FormatBool(wt.ClonedDB != "" || wt.ClonedDBPath != ""),
+				"dbCloned":   strconv.FormatBool(hasClonedDB),
+				"dirMissing": strconv.FormatBool(dirMissing),
 				"tlsEnabled": strconv.FormatBool(wt.TLSEnabled),
 			},
 		})
+		if dirMissing {
+			topo.Conflicts = append(topo.Conflicts, TopologyConflict{
+				Kind:     "missing_worktree_dir",
+				Severity: "warn",
+				Resource: store.Redact(wt.Domain),
+				Message:  fmt.Sprintf("Worktree directory missing for %s (%s)", store.Redact(wt.Domain), store.Redact(filepath.Base(wt.WorktreePath))),
+				Nodes:    []string{nodeID},
+			})
+		}
 		parentNodeID := "site:" + wt.SiteDomain
 		if existingNodes[parentNodeID] {
 			topo.Edges = append(topo.Edges, TopologyEdge{
@@ -222,6 +244,45 @@ func appendWorktreeTopologyNodes(topo *StackTopology, deps Deps) int {
 				To:     nodeID,
 				Label:  wt.Branch,
 				Kind:   "worktree",
+				Active: strings.EqualFold(status, "active"),
+			})
+		}
+		if hasClonedDB {
+			cloneLabel := wt.ClonedDB
+			if cloneLabel == "" {
+				cloneLabel = filepath.Base(wt.ClonedDBPath)
+			}
+			targetDBNodeID := ""
+			if wt.DBConnID != "" {
+				cand := "db:" + wt.DBConnID
+				if existingNodes[cand] {
+					targetDBNodeID = cand
+				}
+			}
+			if targetDBNodeID == "" {
+				targetDBNodeID = "db:clone:" + wt.ID
+				if !existingNodes[targetDBNodeID] {
+					existingNodes[targetDBNodeID] = true
+					cloneStatus := "active"
+					if dirMissing {
+						cloneStatus = "stale"
+					}
+					topo.Nodes = append(topo.Nodes, TopologyNode{
+						ID:     targetDBNodeID,
+						Kind:   "db",
+						Label:  store.Redact(cloneLabel),
+						Status: cloneStatus,
+						Detail: store.Redact(fmt.Sprintf("%s clone", wt.DBEngine)),
+						Meta:   map[string]string{"cloned": "true", "worktreeId": wt.ID},
+					})
+				}
+			}
+			topo.Edges = append(topo.Edges, TopologyEdge{
+				ID:     fmt.Sprintf("e:%s->%s", nodeID, targetDBNodeID),
+				From:   nodeID,
+				To:     targetDBNodeID,
+				Label:  store.Redact(cloneLabel),
+				Kind:   "cloned_db",
 				Active: strings.EqualFold(status, "active"),
 			})
 		}
@@ -244,7 +305,7 @@ func appendWorktreeTopologyNodes(topo *StackTopology, deps Deps) int {
 
 func nodeErrorSignal(n TopologyNode) int {
 	st := strings.ToLower(strings.TrimSpace(n.Status))
-	if st == "error" || st == "failed" || st == "crashed" || st == "unhealthy" {
+	if st == "error" || st == "failed" || st == "crashed" || st == "unhealthy" || st == "missing_dir" {
 		return 1
 	}
 	return 0
@@ -276,5 +337,6 @@ func (api *ServicesAPI) GetStackTopologySparklines() StackTopologyV7 {
 		ring.record(n.ID, n.LatencyMs, nodeErrorSignal(n), now)
 	}
 	out.Sparklines = ring.snapshot(nodeIDs, now)
+	ensureTopologySamplerStarted(api.m, deps)
 	return out
 }

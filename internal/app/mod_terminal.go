@@ -509,17 +509,21 @@ func (m *TerminalModule) persistRunnerHistory(deps Deps, res pty.ExecResult) {
 	)
 }
 
-func (m *TerminalModule) loadRunnerHistory(deps Deps) ([]pty.ExecResult, bool) {
+func (m *TerminalModule) loadRunnerHistory(deps Deps, includeOutput bool) ([]pty.ExecResult, bool) {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return nil, false
 	}
-	rows, err := deps.DB.SQL().Query(
-		`SELECT command, work_dir, exit_code, duration_ms
+	query := `SELECT command, work_dir, exit_code, duration_ms
 		 FROM terminal_runner_history
 		 ORDER BY id DESC
-		 LIMIT ?`,
-		maxPersistedRunnerHistory,
-	)
+		 LIMIT ?`
+	if includeOutput {
+		query = `SELECT command, work_dir, exit_code, duration_ms, output
+		 FROM terminal_runner_history
+		 ORDER BY id DESC
+		 LIMIT ?`
+	}
+	rows, err := deps.DB.SQL().Query(query, maxPersistedRunnerHistory)
 	if err != nil {
 		return nil, false
 	}
@@ -527,8 +531,16 @@ func (m *TerminalModule) loadRunnerHistory(deps Deps) ([]pty.ExecResult, bool) {
 	out := make([]pty.ExecResult, 0, 16)
 	for rows.Next() {
 		var item pty.ExecResult
-		if scanErr := rows.Scan(&item.Command, &item.WorkDir, &item.ExitCode, &item.DurationMs); scanErr != nil {
-			return nil, false
+		if includeOutput {
+			var rawOut string
+			if scanErr := rows.Scan(&item.Command, &item.WorkDir, &item.ExitCode, &item.DurationMs, &rawOut); scanErr != nil {
+				return nil, false
+			}
+			item.Output = store.Redact(truncateUTF8Bytes(rawOut, maxPersistedRunnerOutput))
+		} else {
+			if scanErr := rows.Scan(&item.Command, &item.WorkDir, &item.ExitCode, &item.DurationMs); scanErr != nil {
+				return nil, false
+			}
 		}
 		out = append(out, item)
 	}
@@ -556,7 +568,20 @@ func (api *TerminalAPI) LocalCommandHistory() []pty.ExecResult {
 	if err != nil {
 		return []pty.ExecResult{}
 	}
-	if persisted, ok := api.m.loadRunnerHistory(deps); ok {
+	if persisted, ok := api.m.loadRunnerHistory(deps, false); ok {
+		return persisted
+	}
+	return sh.HistorySummaries()
+}
+
+// LocalCommandHistoryWithPreview returns persisted runner history optionally including the
+// capped, secret-redacted output preview for each command on demand.
+func (api *TerminalAPI) LocalCommandHistoryWithPreview(includeOutput bool) []pty.ExecResult {
+	sh, _, deps, err := api.m.state()
+	if err != nil {
+		return []pty.ExecResult{}
+	}
+	if persisted, ok := api.m.loadRunnerHistory(deps, includeOutput); ok {
 		return persisted
 	}
 	return sh.HistorySummaries()

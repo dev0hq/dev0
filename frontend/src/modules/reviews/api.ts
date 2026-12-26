@@ -40,6 +40,42 @@ export interface CheckAnnotation {
   checkName?: string;
 }
 
+export interface CheckRun {
+  id: string;
+  name: string;
+  status: string;
+  conclusion?: string;
+  startedAt?: string;
+  completedAt?: string;
+  htmlUrl?: string;
+  summary?: string;
+  annotationsCount: number;
+}
+
+export interface PRChecksSummary {
+  headSha?: string;
+  status: 'pending' | 'success' | 'failure' | 'unknown' | string;
+  totalCount: number;
+  passedCount: number;
+  failedCount: number;
+  pendingCount: number;
+  runs: CheckRun[];
+  annotations: CheckAnnotation[];
+}
+
+export interface DraftReviewComment {
+  path: string;
+  line: number;
+  side?: 'RIGHT' | 'LEFT' | string;
+  body: string;
+}
+
+export interface DraftReviewRequest {
+  event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' | string;
+  body?: string;
+  comments?: DraftReviewComment[];
+}
+
 export interface PullRequestCursorBatch {
   items: PullRequest[];
   errors?: string[];
@@ -165,5 +201,41 @@ export const reviewsApi = {
       'ListPRCheckAnnotations',
       () => wailsReviews.ListPRCheckAnnotations(accountId, repo, num),
       () => [],
+    ),
+  getPRChecks: (accountId: string, repo: string, num: number) =>
+    invoke<PRChecksSummary>(
+      'ReviewsAPI',
+      'GetPRChecks',
+      () =>
+        (
+          wailsReviews as unknown as {
+            GetPRChecks: (a: string, r: string, n: number) => Promise<PRChecksSummary>;
+          }
+        ).GetPRChecks(accountId, repo, num),
+      () => ({
+        status: 'unknown',
+        totalCount: 0,
+        passedCount: 0,
+        failedCount: 0,
+        pendingCount: 0,
+        runs: [],
+        annotations: [],
+      }),
+    ),
+  setPRThreadResolved: (accountId: string, repo: string, num: number, threadId: string, resolved: boolean) =>
+    invoke<void>('ReviewsAPI', 'SetPRThreadResolved', () =>
+      (
+        wailsReviews as unknown as {
+          SetPRThreadResolved: (a: string, r: string, n: number, t: string, res: boolean) => Promise<void>;
+        }
+      ).SetPRThreadResolved(accountId, repo, num, threadId, resolved),
+    ),
+  submitDraftReview: (accountId: string, repo: string, num: number, req: DraftReviewRequest) =>
+    invoke<void>('ReviewsAPI', 'SubmitDraftReview', () =>
+      (
+        wailsReviews as unknown as {
+          SubmitDraftReview: (a: string, r: string, n: number, q: DraftReviewRequest) => Promise<void>;
+        }
+      ).SubmitDraftReview(accountId, repo, num, req),
     ),
 };

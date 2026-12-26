@@ -18,7 +18,10 @@
     annotations?: CheckAnnotation[];
     canInlineComment: boolean;
     inlineBusy: boolean;
+    resolvedIds?: Record<string, boolean>;
     onSubmitInlineComment: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => Promise<boolean>;
+    onQueueDraftComment?: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => void;
+    onToggleResolved?: (commentId: string, resolved: boolean) => void;
   }
 
   let {
@@ -28,7 +31,10 @@
     annotations = [],
     canInlineComment,
     inlineBusy,
+    resolvedIds = {},
     onSubmitInlineComment,
+    onQueueDraftComment,
+    onToggleResolved,
   }: Props = $props();
 
   let composerKey = $state('');
@@ -178,10 +184,23 @@
     {#if lineComments.length > 0}
       <div class="pl-thread">
         {#each lineComments as c (c.id)}
+          {@const isResolved = Boolean(resolvedIds[c.id])}
           <div class="pl-comment">
             <div class="pl-comment-head">
               <strong>@{c.author || 'reviewer'}</strong>
               <span class="muted">line {c.line}</span>
+              {#if isResolved}
+                <span class="badge ok">resolved</span>
+              {/if}
+              {#if onToggleResolved}
+                <UiButton
+                  size="sm"
+                  variant="ghost"
+                  onclick={() => onToggleResolved(c.id, !isResolved)}
+                >
+                  {isResolved ? 'Unresolve' : 'Resolve'}
+                </UiButton>
+              {/if}
             </div>
             <div class="pl-comment-body">{c.body}</div>
           </div>
@@ -205,6 +224,26 @@
         {/if}
         <div class="row-gap-sm pl-composer-acts">
           <UiButton size="sm" variant="ghost" disabled={inlineBusy} onclick={() => (composerKey = '')}>Cancel</UiButton>
+          {#if onQueueDraftComment}
+            <UiButton
+              size="sm"
+              variant="ghost"
+              disabled={inlineBusy}
+              onclick={() => {
+                const trimmed = composerBody.trim();
+                if (!trimmed) {
+                  composerErr = 'Enter a comment before adding to draft.';
+                  return;
+                }
+                onQueueDraftComment(path, composerLine, composerSide, trimmed);
+                composerKey = '';
+                composerBody = '';
+                composerErr = '';
+              }}
+            >
+              Add to draft
+            </UiButton>
+          {/if}
           <UiButton size="sm" variant="primary" type="submit" loading={inlineBusy} disabled={inlineBusy}>
             Post inline comment
           </UiButton>

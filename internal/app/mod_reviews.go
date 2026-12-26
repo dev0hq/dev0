@@ -543,14 +543,7 @@ func (api *ReviewsAPI) CheckoutBranchWorktree(projectDir, branch string) (string
 	root := matchingWWWRootFor(cleanDir, roots)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	wtPath, err := gitlocal.CheckoutBranchWorktree(ctx, cleanDir, branch, root)
-	if err != nil {
-		return "", err
-	}
-	if deps.Log != nil {
-		deps.Log("reviews", "ok", fmt.Sprintf("checked out %s in new worktree %s", strings.TrimSpace(branch), wtPath))
-	}
-	return wtPath, nil
+	return checkoutBranchWorktreeShared(ctx, deps, "reviews", cleanDir, branch, root)
 }
 
 // ListReviewWorktrees returns linked Git worktrees registered under projectDir.

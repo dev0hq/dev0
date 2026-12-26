@@ -2,12 +2,18 @@
   import { UiButton, UiDropdownMenu, UiTabs, type UiMenuItem, type UiTabItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { DiffFile, PullRequest, PullRequestThread, Site } from '../../lib/types';
-  import type { CheckAnnotation, ReviewCapabilities } from '../../modules/reviews/api';
+  import {
+    reviewsApi,
+    type CheckAnnotation,
+    type DraftReviewComment,
+    type PRChecksSummary,
+    type ReviewCapabilities,
+  } from '../../modules/reviews/api';
   import type { WorktreeStack } from '../../modules/sites/api';
   import { isSafeHostname } from '../sites/sitesViewHelpers';
   import ReviewsConversationPanel from './ReviewsConversationPanel.svelte';
-  import { PATCH_PREVIEW_LIMIT, type IndexedDiffItem } from './reviewsHelpers';
-  import ReviewsPatchLines from './ReviewsPatchLines.svelte';
+  import ReviewsDiffFileCard from './ReviewsDiffFileCard.svelte';
+  import { type IndexedDiffItem } from './reviewsHelpers';
 
   interface Props {
     selectedPR: PullRequest;
@@ -71,21 +77,87 @@
     onCopyText,
   }: Props = $props();
 
-  let activeTab = $state<'conversation' | 'files'>('files');
+  let activeTab = $state<'conversation' | 'files' | 'checks'>('files');
+  let checksSummary = $state.raw<PRChecksSummary | null>(null);
+  let checksLoading = $state(false);
+  let checksErr = $state('');
+  let draftComments = $state.raw<DraftReviewComment[]>([]);
+  let draftBusy = $state(false);
+  let draftErr = $state('');
+  let resolvedIds = $state<Record<string, boolean>>({});
+  let lastPRId = $state('');
 
   const supportsThreads = $derived(
-    selectedPR.provider === 'github' ||
-      selectedPR.provider === 'gitlab' ||
-      selectedPR.provider === 'gitea' ||
-      selectedPR.provider === 'forgejo' ||
-      selectedPR.provider === 'bitbucket' ||
-      selectedPR.provider === 'azuredevops',
+    ['github', 'gitlab', 'gitea', 'forgejo', 'bitbucket', 'azuredevops'].includes(selectedPR.provider),
   );
   const inlineComments = $derived((thread?.comments ?? []).filter((c) => c.kind === 'inline'));
+  const checksLabel = $derived(
+    checksSummary ? `Checks (${checksSummary.totalCount})` : checkAnnotations.length > 0 ? `Checks (${checkAnnotations.length})` : 'Checks',
+  );
   const paneTabs = $derived<UiTabItem[]>([
     { id: 'conversation', label: `Conversation${thread ? ` (${thread.comments.length})` : ''}` },
     { id: 'files', label: `Files (${diffs.length})` },
+    { id: 'checks', label: checksLabel },
   ]);
+
+  $effect(() => {
+    const id = selectedPR.id;
+    if (id !== lastPRId) {
+      lastPRId = id;
+      checksSummary = null;
+      checksErr = '';
+      draftComments = [];
+      draftErr = '';
+      resolvedIds = {};
+    }
+  });
+
+  async function loadChecks() {
+    const pr = selectedPR;
+    checksLoading = true;
+    checksErr = '';
+    try {
+      const res = await reviewsApi.getPRChecks(pr.accountId, pr.repo, pr.number);
+      if (selectedPR.id === pr.id) checksSummary = res;
+    } catch (err) {
+      if (selectedPR.id === pr.id) checksErr = String(err);
+    } finally {
+      if (selectedPR.id === pr.id) checksLoading = false;
+    }
+  }
+
+  function queueDraft(path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) {
+    draftErr = '';
+    draftComments = [...draftComments, { path, line, side, body }];
+  }
+
+  async function submitDraft(event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', body: string) {
+    if (draftBusy || draftComments.length === 0) return;
+    draftBusy = true;
+    draftErr = '';
+    try {
+      await reviewsApi.submitDraftReview(selectedPR.accountId, selectedPR.repo, selectedPR.number, {
+        event,
+        body,
+        comments: draftComments,
+      });
+      draftComments = [];
+      onRefreshThread();
+    } catch (err) {
+      draftErr = String(err);
+    } finally {
+      draftBusy = false;
+    }
+  }
+
+  async function toggleResolved(commentId: string, resolved: boolean) {
+    try {
+      await reviewsApi.setPRThreadResolved(selectedPR.accountId, selectedPR.repo, selectedPR.number, commentId, resolved);
+      resolvedIds = { ...resolvedIds, [commentId]: resolved };
+    } catch (err) {
+      draftErr = String(err);
+    }
+  }
 
   const reviewMenuItems = $derived<UiMenuItem[]>([
     {
@@ -128,7 +200,10 @@
         ariaLabel="Pull request view mode"
         items={paneTabs}
         value={activeTab}
-        onValueChange={(next) => (activeTab = next as 'conversation' | 'files')}
+        onValueChange={(next) => {
+          activeTab = next as 'conversation' | 'files' | 'checks';
+          if (activeTab === 'checks' && !checksSummary && !checksLoading) void loadChecks();
+        }}
       />
       <span class="mono truncate diff-repo" title={capabilities?.notes || `${selectedPR.repo}#${selectedPR.number}`}>
         {selectedPR.repo}#{selectedPR.number}
@@ -205,6 +280,22 @@
     </div>
   </div>
 
+  {#if draftComments.length > 0 || draftErr}
+    {#await import('./ReviewsDraftReviewBar.svelte') then mod}
+      <mod.default
+        comments={draftComments}
+        busy={draftBusy}
+        error={draftErr}
+        onRemove={(idx) => (draftComments = draftComments.filter((_, i) => i !== idx))}
+        onDiscard={() => {
+          draftComments = [];
+          draftErr = '';
+        }}
+        onSubmit={(ev, body) => void submitDraft(ev, body)}
+      />
+    {/await}
+  {/if}
+
   <div class="diff-list">
     {#if activeTab === 'conversation'}
       <ReviewsConversationPanel
@@ -213,9 +304,21 @@
         loading={loadingThread}
         error={threadErr}
         canComment={capabilities === null || capabilities.canComment}
+        {resolvedIds}
         onRefresh={onRefreshThread}
         {onOpenComment}
+        onToggleResolved={(id, res) => void toggleResolved(id, res)}
       />
+    {:else if activeTab === 'checks'}
+      {#await import('./ReviewsChecksPanel.svelte') then mod}
+        <mod.default
+          summary={checksSummary}
+          loading={checksLoading}
+          error={checksErr}
+          onRefresh={() => void loadChecks()}
+          onOpenLogs={() => onOpenCILogs(selectedPR)}
+        />
+      {/await}
     {:else if loadingDiff}
       <div class="skel-wrap">
         <div class="skel row-skel"></div>
@@ -227,90 +330,24 @@
       <div class="diff-note">No files match "{diffFilter}".</div>
     {:else}
       {#each indexedFilteredDiffs as { df, key, counts } (key)}
-        {@const isExpanded = Boolean(expandedDiffs[key])}
-        {@const patchText = df.patch || ''}
-        {@const showFull = Boolean(fullPatchDiffs[key])}
-        {@const isTrunc = patchText.length > PATCH_PREVIEW_LIMIT && !showFull}
-        {@const fileAnnotations = checkAnnotations.filter((a) => a.path === df.path)}
-        <div class="diff-file">
-          <div class="file-head">
-            <button
-              class="file-name"
-              type="button"
-              aria-expanded={isExpanded}
-              onclick={() => {
-                expandedDiffs = { ...expandedDiffs, [key]: !isExpanded };
-              }}
-            >
-              <span class="mono file-path" title={df.path}>{df.path}</span>
-              <span class="file-counts mono">
-                {#if fileAnnotations.length > 0}
-                  <span
-                    class="badge {fileAnnotations.some((a) => a.level === 'failure') ? 'err' : 'warn'}"
-                    title={`${fileAnnotations.length} CI check annotation(s)`}
-                  >
-                    CI {fileAnnotations.length}
-                  </span>
-                {/if}
-                <span class="add-cnt">+{counts.adds}</span>
-                <span class="del-cnt">-{counts.dels}</span>
-                <span class="muted toggle-word">{isExpanded ? 'Hide' : 'Show'}</span>
-              </span>
-            </button>
-            <div class="row-gap-sm file-actions">
-              <UiButton
-                variant="icon"
-                size="sm"
-                icon="copy"
-                ariaLabel="Copy file path"
-                title="Copy path"
-                onclick={() => onCopyText(df.path, 'Copied file path')}
-              />
-              {#if patchText}
-                <UiButton size="sm" variant="ghost" onclick={() => onCopyText(patchText, 'Copied file patch')}>
-                  Copy patch
-                </UiButton>
-              {/if}
-            </div>
-          </div>
-          {#if isExpanded}
-            {#if !patchText}
-              <div class="diff-binary">(binary or empty diff)</div>
-            {:else}
-              {@const displayedPatch = isTrunc ? patchText.slice(0, PATCH_PREVIEW_LIMIT) : patchText}
-              <div class="patch-wrap">
-                <ReviewsPatchLines
-                  path={df.path}
-                  patch={displayedPatch}
-                  {inlineComments}
-                  annotations={fileAnnotations}
-                  canInlineComment={supportsThreads && (capabilities === null || capabilities.canComment)}
-                  {inlineBusy}
-                  onSubmitInlineComment={onPostInlineComment}
-                />
-                {#if isTrunc}
-                  <div class="diff-trunc-note mono">
-                    … (truncated at 32 KiB of {patchText.length} chars)
-                  </div>
-                {/if}
-              </div>
-              {#if patchText.length > PATCH_PREVIEW_LIMIT}
-                <div class="patch-actions">
-                  <UiButton
-                    size="sm"
-                    onclick={() => {
-                      fullPatchDiffs = { ...fullPatchDiffs, [key]: !fullPatchDiffs[key] };
-                    }}
-                  >
-                    {fullPatchDiffs[key]
-                      ? 'Show 32 KiB preview'
-                      : `Show full patch (${Math.ceil(patchText.length / 1024)} KiB)`}
-                  </UiButton>
-                </div>
-              {/if}
-            {/if}
-          {/if}
-        </div>
+        <ReviewsDiffFileCard
+          {df}
+          fileKey={key}
+          {counts}
+          isExpanded={Boolean(expandedDiffs[key])}
+          showFull={Boolean(fullPatchDiffs[key])}
+          fileAnnotations={checkAnnotations.filter((a) => a.path === df.path)}
+          {inlineComments}
+          canInlineComment={supportsThreads && (capabilities === null || capabilities.canComment)}
+          {inlineBusy}
+          {resolvedIds}
+          onToggleExpand={() => (expandedDiffs = { ...expandedDiffs, [key]: !expandedDiffs[key] })}
+          onToggleFull={() => (fullPatchDiffs = { ...fullPatchDiffs, [key]: !fullPatchDiffs[key] })}
+          {onCopyText}
+          onSubmitInlineComment={onPostInlineComment}
+          onQueueDraftComment={queueDraft}
+          onToggleResolved={(id, res) => void toggleResolved(id, res)}
+        />
       {/each}
     {/if}
   </div>
@@ -352,77 +389,5 @@
     padding: 16px 14px;
     font-size: 0.8571rem;
     color: var(--muted);
-  }
-  .diff-binary {
-    padding: 12px 14px;
-    background: var(--bg-deep);
-    font-size: 0.8571rem;
-    color: var(--muted);
-  }
-  .diff-file {
-    border-bottom: 1px solid var(--border);
-  }
-  .file-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: var(--bg);
-    border-bottom: 1px solid var(--border);
-    padding-right: 10px;
-  }
-  .file-name {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding: 7px 14px;
-    font-weight: 600;
-    text-align: left;
-    color: var(--text);
-  }
-  .file-path {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  .file-counts {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.8571rem;
-    font-weight: 400;
-    flex: none;
-    white-space: nowrap;
-  }
-  .toggle-word {
-    font-family: var(--font-ui);
-    font-weight: 400;
-  }
-  .add-cnt {
-    color: var(--teal);
-  }
-  .del-cnt {
-    color: var(--red);
-  }
-  .file-actions {
-    flex: none;
-  }
-  .patch-wrap {
-    background: var(--bg-deep);
-  }
-  .diff-trunc-note {
-    padding: 4px 12px;
-    background: var(--surface);
-    color: var(--accent);
-    font-size: 0.7857rem;
-    border-top: 1px solid var(--border);
-  }
-  .patch-actions {
-    padding: 8px 14px;
-    background: var(--bg);
-    border-top: 1px solid var(--border);
   }
 </style>

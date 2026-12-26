@@ -61,10 +61,18 @@ func TestWorkspaceOverlaysAndBundleRoundTrip(t *testing.T) {
 	t.Cleanup(func() { a.host.CloseAll() })
 
 	wsDir := t.TempDir()
+	qDir := filepath.Join(wsDir, ".dev0", "queries")
+	if err := os.MkdirAll(qDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qDir, "orders.sql"), []byte("-- @dev0 name: Orders\nSELECT * FROM orders;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	manifest := `{
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "name": "shop",
   "domain": "shop.test",
+  "queriesDir": ".dev0/queries",
   "overlays": {
     "staging": {"env": "staging", "dbConnId": "db-1", "httpEnv": "stg", "safeMode": false},
     "prod": {"env": "production", "dbConnId": "db-1", "safeMode": false}
@@ -101,10 +109,10 @@ func TestWorkspaceOverlaysAndBundleRoundTrip(t *testing.T) {
 		t.Fatal("expected SafeModeDefault enabled after applying prod overlay")
 	}
 
-	// Export sanitized bundle & verify zero secrets.
+	// Export sanitized bundle & verify zero secrets + .dev0/queries/*.sql export.
 	bundlePath := filepath.Join(t.TempDir(), "team.dev0.bundle")
 	exp, err := wm.api.ExportDev0Bundle(wsDir, bundlePath)
-	if err != nil || exp.DigestSHA256 == "" || exp.DBTemplates != 1 || exp.RedisTemplates != 1 || exp.SSHTemplates != 1 {
+	if err != nil || exp.DigestSHA256 == "" || exp.DBTemplates != 1 || exp.RedisTemplates != 1 || exp.SSHTemplates != 1 || exp.WorkspaceQueries != 1 {
 		t.Fatalf("ExportDev0Bundle got=%+v err=%v", exp, err)
 	}
 	rawBundle, err := os.ReadFile(bundlePath)
@@ -123,9 +131,28 @@ func TestWorkspaceOverlaysAndBundleRoundTrip(t *testing.T) {
 		t.Fatal("expected bad digest import rejected")
 	}
 
+	// Dry-run preview shows creates before first import without mutating DB.
+	prev1, err := wm.api.PreviewDev0Bundle(bundlePath, exp.DigestSHA256)
+	if err != nil || prev1.Created != 3 || prev1.Updated != 0 || prev1.WorkspaceQueries != 1 {
+		t.Fatalf("PreviewDev0Bundle before import got=%+v err=%v", prev1, err)
+	}
+
 	// Successful verified import.
 	imp, err := wm.api.ImportDev0Bundle(bundlePath, exp.DigestSHA256)
-	if err != nil || imp.ImportedDB != 1 || imp.ImportedRedis != 1 || imp.ImportedSSH != 1 {
+	if err != nil || imp.ImportedDB != 1 || imp.ImportedRedis != 1 || imp.ImportedSSH != 1 || imp.Created != 3 {
 		t.Fatalf("ImportDev0Bundle got=%+v err=%v", imp, err)
+	}
+
+	// Re-importing the exact same bundle is a deterministic upsert with 0 duplicates.
+	prev2, err := wm.api.PreviewDev0Bundle(bundlePath, exp.DigestSHA256)
+	if err != nil || prev2.Created != 0 || prev2.Unchanged != 3 {
+		t.Fatalf("PreviewDev0Bundle after import expected unchanged=3, got=%+v err=%v", prev2, err)
+	}
+	imp2, err := wm.api.ImportDev0Bundle(bundlePath, exp.DigestSHA256)
+	if err != nil || imp2.Created != 0 || imp2.Unchanged != 3 {
+		t.Fatalf("ImportDev0Bundle second pass got=%+v err=%v", imp2, err)
+	}
+	if conns, cerr := db.ListDBConnections(); cerr != nil || len(conns) != 2 {
+		t.Fatalf("expected 2 DB connections (original + 1 deterministic upsert), got %d err=%v", len(conns), cerr)
 	}
 }

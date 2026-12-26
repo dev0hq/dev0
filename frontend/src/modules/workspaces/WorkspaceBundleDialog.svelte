@@ -1,7 +1,7 @@
 <script lang="ts">
   import { UiButton, UiDialog, UiFormField, UiTabs } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
-  import { workspacesApi, type BundleExportResult, type BundleImportResult } from './api';
+  import { workspacesApi, type BundleDiffPreview, type BundleExportResult, type BundleImportResult } from './api';
   import { resolveBundleOutputPath, sanitizeBundleBaseName, SHA256_RE } from './workspacesHelpers';
 
   interface Props {
@@ -28,6 +28,7 @@
   let errMsg = $state('');
   let copied = $state(false);
   let exportResult = $state.raw<BundleExportResult | null>(null);
+  let diffPreview = $state.raw<BundleDiffPreview | null>(null);
   let importResult = $state.raw<BundleImportResult | null>(null);
 
   const shaTrimmed = $derived(expectedSha.trim());
@@ -43,6 +44,7 @@
     errMsg = '';
     copied = false;
     exportResult = null;
+    diffPreview = null;
     importResult = null;
   });
 
@@ -91,6 +93,21 @@
     } catch (err) {
       errMsg = String(err);
       onLog('workspaces', 'err', errMsg);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handlePreview() {
+    if (!inPath.trim()) return void (errMsg = 'Choose a .dev0.bundle file to preview.');
+    if (!shaValid) return void (errMsg = 'Enter the expected 64-character SHA-256 hex digest.');
+    busy = true;
+    errMsg = '';
+    diffPreview = null;
+    try {
+      diffPreview = await workspacesApi.previewDev0Bundle(inPath.trim(), shaTrimmed.toLowerCase());
+    } catch (err) {
+      errMsg = String(err);
     } finally {
       busy = false;
     }
@@ -181,6 +198,7 @@
           <div class="mono muted bd-counts">
             {exportResult.dbTemplates} DB · {exportResult.redisTemplates} Redis · {exportResult.sshTemplates} SSH ·
             {exportResult.savedQueries} queries · {exportResult.httpCollections} HTTP
+            {#if exportResult.workspaceQueries} · {exportResult.workspaceQueries} sql files{/if}
           </div>
         </div>
       {/if}
@@ -226,6 +244,29 @@
           bind:value={expectedSha}
         />
       </UiFormField>
+      {#if diffPreview}
+        <div class="bd-note" role="status">
+          <div class="row-between">
+            <strong>Dry-run diff ({diffPreview.name || 'bundle'})</strong>
+            <span class="mono muted">
+              +{diffPreview.created} create · ~{diffPreview.updated} update · ={diffPreview.unchanged} unchanged
+            </span>
+          </div>
+          {#if diffPreview.items.length > 0}
+            <div class="bd-diff-list mono">
+              {#each diffPreview.items.slice(0, 12) as item (item.id)}
+                <div class="bd-diff-row">
+                  <span class="badge {item.action === 'create' ? 'ok' : item.action === 'update' ? 'warn' : ''}">
+                    {item.action}
+                  </span>
+                  <span>{item.section}</span>
+                  <span class="truncate">{item.label}</span>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if importResult}
         <div class="bd-result" role="status">
           <strong class="text-ok">Imported {importResult.name || 'bundle'}</strong>
@@ -237,6 +278,15 @@
       {/if}
       <div class="form-actions">
         <UiButton onclick={onClose}>Close</UiButton>
+        <UiButton
+          variant="ghost"
+          icon="search"
+          loading={busy}
+          disabled={busy || !inPath.trim() || !shaValid}
+          onclick={() => void handlePreview()}
+        >
+          Preview diff
+        </UiButton>
         <UiButton
           variant="primary"
           icon="upload"
@@ -281,5 +331,20 @@
   }
   .bd-counts {
     font-size: 0.7857rem;
+  }
+  .bd-diff-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+    font-size: 0.7857rem;
+    max-height: 140px;
+    overflow-y: auto;
+  }
+  .bd-diff-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 6px;
+    align-items: center;
   }
 </style>

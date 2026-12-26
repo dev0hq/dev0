@@ -208,6 +208,213 @@ func storeWorkspaceVaultInKeyring(deps Deps, canon string, keys []string, secret
 	return deps.Secrets.Set(workspaceVaultKeysRef(canon), string(encodedKeys))
 }
 
+func readVaultKeyIndex(deps Deps, canon string) []string {
+	if deps.Secrets == nil {
+		return nil
+	}
+	raw, err := deps.Secrets.Get(workspaceVaultKeysRef(canon))
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var keys []string
+	if json.Unmarshal([]byte(raw), &keys) != nil {
+		return nil
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// WorkspaceVaultDiff reports key-level drift between .dev0.vault and the OS keyring without exposing values.
+type WorkspaceVaultDiff struct {
+	Path      string   `json:"path"`
+	Added     []string `json:"added"`     // present in .dev0.vault, missing in keyring
+	Removed   []string `json:"removed"`   // present in keyring, missing in .dev0.vault
+	Changed   []string `json:"changed"`   // present in both with different values
+	Unchanged []string `json:"unchanged"` // identical
+}
+
+// DeleteWorkspaceVaultKey deletes a single unsealed secret key from the OS keyring without touching .dev0.vault.
+func (api *WorkspacesAPI) DeleteWorkspaceVaultKey(projectDir, key string) (WorkspaceVaultStatus, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return WorkspaceVaultStatus{}, err
+	}
+	if deps.Secrets == nil {
+		return WorkspaceVaultStatus{}, errors.New("OS keyring secret store unavailable")
+	}
+	cleanKey := strings.TrimSpace(key)
+	if cleanKey == "" || strings.ContainsAny(cleanKey, "\x00\r\n=") {
+		return WorkspaceVaultStatus{}, fmt.Errorf("invalid vault secret key %q", key)
+	}
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		return WorkspaceVaultStatus{}, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		return WorkspaceVaultStatus{}, err
+	}
+	_ = deps.Secrets.Delete(workspaceVaultSecretRef(canon, cleanKey))
+	prev := readVaultKeyIndex(deps, canon)
+	next := make([]string, 0, len(prev))
+	for _, k := range prev {
+		if k != cleanKey {
+			next = append(next, k)
+		}
+	}
+	if len(next) == 0 {
+		_ = deps.Secrets.Delete(workspaceVaultKeysRef(canon))
+	} else if encoded, merr := json.Marshal(next); merr == nil {
+		if serr := deps.Secrets.Set(workspaceVaultKeysRef(canon), string(encoded)); serr != nil {
+			return WorkspaceVaultStatus{}, serr
+		}
+	}
+	if deps.Log != nil {
+		deps.Log("workspaces", "ok", fmt.Sprintf("deleted vault key %s from OS keyring", cleanKey))
+	}
+	return api.GetWorkspaceVaultStatus(canon)
+}
+
+// LockWorkspaceVault clears all unsealed vault secrets and their key index from the OS keyring,
+// leaving the encrypted .dev0.vault file untouched on disk.
+func (api *WorkspacesAPI) LockWorkspaceVault(projectDir string) (WorkspaceVaultStatus, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return WorkspaceVaultStatus{}, err
+	}
+	if deps.Secrets == nil {
+		return WorkspaceVaultStatus{}, errors.New("OS keyring secret store unavailable")
+	}
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		return WorkspaceVaultStatus{}, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		return WorkspaceVaultStatus{}, err
+	}
+	keys := readVaultKeyIndex(deps, canon)
+	for _, k := range keys {
+		_ = deps.Secrets.Delete(workspaceVaultSecretRef(canon, k))
+	}
+	_ = deps.Secrets.Delete(workspaceVaultKeysRef(canon))
+	if deps.Log != nil {
+		deps.Log("workspaces", "ok", fmt.Sprintf("locked workspace vault (%d key(s) cleared from OS keyring)", len(keys)))
+	}
+	return api.GetWorkspaceVaultStatus(canon)
+}
+
+// RotateWorkspaceVaultPassphrase decrypts .dev0.vault with oldPassphrase and re-seals it atomically
+// using newPassphrase (scrypt + AES-256-GCM) without modifying OS keyring values or returning secrets.
+func (api *WorkspacesAPI) RotateWorkspaceVaultPassphrase(projectDir, oldPassphrase, newPassphrase string) (WorkspaceVaultResult, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return WorkspaceVaultResult{}, err
+	}
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		return WorkspaceVaultResult{}, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		return WorkspaceVaultResult{}, err
+	}
+	if len(newPassphrase) < 12 {
+		return WorkspaceVaultResult{}, errors.New("new vault passphrase must be at least 12 characters")
+	}
+	vaultPath := filepath.Join(canon, config.WorkspaceVaultFilename)
+	secrets, err := config.LoadVaultFile(vaultPath, oldPassphrase)
+	if err != nil {
+		return WorkspaceVaultResult{}, err
+	}
+	defer func() {
+		for k := range secrets {
+			delete(secrets, k)
+		}
+	}()
+	if err := config.SaveVaultFile(vaultPath, newPassphrase, secrets); err != nil {
+		return WorkspaceVaultResult{}, err
+	}
+	keys := make([]string, 0, len(secrets))
+	for k := range secrets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if deps.Log != nil {
+		deps.Log("workspaces", "ok", fmt.Sprintf("rotated passphrase for %s (%d secret(s))", config.WorkspaceVaultFilename, len(keys)))
+	}
+	return WorkspaceVaultResult{
+		Path:         canon,
+		VaultPath:    vaultPath,
+		SecretCount:  len(keys),
+		Keys:         keys,
+		StoredInRing: len(readVaultKeyIndex(deps, canon)) > 0,
+	}, nil
+}
+
+// DiffWorkspaceVault compares the encrypted .dev0.vault contents against the currently unsealed
+// OS keyring entries, returning only key names (never secret values).
+func (api *WorkspacesAPI) DiffWorkspaceVault(projectDir, passphrase string) (WorkspaceVaultDiff, error) {
+	deps, err := api.m.state()
+	if err != nil {
+		return WorkspaceVaultDiff{}, err
+	}
+	clean, err := validateExistingLocalDir(projectDir)
+	if err != nil {
+		return WorkspaceVaultDiff{}, err
+	}
+	canon, err := workspace.CanonicalProjectPath(clean)
+	if err != nil {
+		return WorkspaceVaultDiff{}, err
+	}
+	vaultPath := filepath.Join(canon, config.WorkspaceVaultFilename)
+	vaultSecrets, err := config.LoadVaultFile(vaultPath, passphrase)
+	if err != nil {
+		return WorkspaceVaultDiff{}, err
+	}
+	defer func() {
+		for k := range vaultSecrets {
+			delete(vaultSecrets, k)
+		}
+	}()
+	diff := WorkspaceVaultDiff{
+		Path:      canon,
+		Added:     []string{},
+		Removed:   []string{},
+		Changed:   []string{},
+		Unchanged: []string{},
+	}
+	ringSet := make(map[string]bool)
+	for _, k := range readVaultKeyIndex(deps, canon) {
+		ringSet[k] = true
+		vVal, inVault := vaultSecrets[k]
+		if !inVault {
+			diff.Removed = append(diff.Removed, k)
+			continue
+		}
+		rVal, rerr := deps.Secrets.Get(workspaceVaultSecretRef(canon, k))
+		if rerr != nil {
+			diff.Added = append(diff.Added, k)
+			continue
+		}
+		if sha256.Sum256([]byte(rVal)) == sha256.Sum256([]byte(vVal)) {
+			diff.Unchanged = append(diff.Unchanged, k)
+		} else {
+			diff.Changed = append(diff.Changed, k)
+		}
+	}
+	for k := range vaultSecrets {
+		if !ringSet[k] {
+			diff.Added = append(diff.Added, k)
+		}
+	}
+	sort.Strings(diff.Added)
+	sort.Strings(diff.Removed)
+	sort.Strings(diff.Changed)
+	sort.Strings(diff.Unchanged)
+	return diff, nil
+}
+
 // workspaceHookRunner executes a workspace lifecycle hook command in canon with bounded timeout.
 // Overridable in unit tests.
 var workspaceHookRunner = defaultRunWorkspaceHook
