@@ -1,10 +1,10 @@
 # Local MCP Bridge & Hub (`--mcp`)
 
-`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_v6.go`, `internal/app/mcp_policy_v7.go`, `internal/app/mcp_hub.go`). It is **disabled by default** and enforces fail-closed policy, Safe Mode, `confirmProd`, and interactive write approval on every call.
+`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_v6.go`, `internal/app/mcp_policy_v7.go`, `internal/app/mcp_daemon_v3.go`, `internal/app/mcp_hub.go`). In **`v8.0.0`**, MCP Hub v3 can optionally run inside `dev0d` (`daemon.ownMCP: true`), emitting `notifications/tools/list_changed` and `notifications/resources/updated` while strictly failing closed with `ErrMCPNoGUIApprover` whenever no GUI approver is attached. It is **disabled by default**.
 
 ## Enabling the Bridge
 
-1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v6 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`).
+1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v7 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`).
 2. **Per-invocation stdio flag:** Pass `--allow` explicitly when launching:
    ```powershell
    dev0.exe --mcp --allow
@@ -55,12 +55,12 @@ All responses and audit entries are automatically scrubbed through `store.Redact
 | `worktree_provision` | Requires `interactive-write` + prod DB clone guard + human approval (`v7.0.0`) |
 | `worktree_teardown` | Requires `interactive-write` + prod DB guard + human approval (`v7.0.0`) |
 | `http_run_collection` | Requires `interactive-write` + human approval (`v7.0.0`) |
-| `plugin:<id>:<tool>` | Federated Plugin Protocol v4/v5 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring (`v7.0.0`) |
+| `plugin:<id>:<tool>` | Federated Plugin Protocol v4–v6 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring |
 
-## Scoped Non-Prod Session Policies & Audit Export (`v7.0.0`)
+## Scoped Non-Prod Session Policies & Audit Query/Export (`v7.0.0` – `v8.0.0`)
 
-- **In-memory session rules (`SetMCPToolSessionRule`):** Allow-once (`once`) or allow-for-session (`session`) overrides apply strictly to **exact tool names** (no wildcards) on **non-production targets**. Production checks inspect `env`, `overlay`, referenced DB connections, worktree DBs, remote devboxes, and HTTP environments — never bypassing `confirmProd` or `ErrMCPNoGUIApprover`.
-- **Audit log export (`ExportMCPAuditLog`):** Export the redacted `mcp_audit_log` ring as JSON or CSV (with CSV formula-injection neutralization) directly from **Settings → AI & MCP Hub**.
+- **In-memory session rules (`SetMCPToolSessionRuleWithTTL`):** Allow-once (`once`) or TTL-bounded allow-for-session (`session`, default 30m / capped by `policy.maxSessionRuleTtlMin`) overrides apply strictly to **exact tool names** (no wildcards) on **non-production targets**. Production checks inspect `env`, `overlay`, referenced DB connections, worktree DBs, remote devboxes, and HTTP environments — never bypassing `confirmProd` or `ErrMCPNoGUIApprover`.
+- **Audit query & export (`QueryMCPAuditLog`, `ExportMCPAuditLog`):** Filter/paginate or export the redacted `mcp_audit_log` ring (1,000-row cap) as JSON or CSV (with CSV formula-injection neutralization) directly from **Settings → AI & MCP Hub**.
 
 ## MCP Resources & Prompts
 

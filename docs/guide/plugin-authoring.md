@@ -1,6 +1,6 @@
 # Plugin Authoring Guide
 
-Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v5** (newline-delimited **JSON-RPC 2.0 over stdio** with automatic `v5`/`v4`/`v3` fallback negotiation; legacy `v2` shim retired in `v7.0.0`), least-privilege capabilities, SHA-256 pinning, and strict schema-driven UI panels.
+Build out-of-process **Tier B plugins** for `dev0` using **Plugin Protocol v6** (newline-delimited **JSON-RPC 2.0 over stdio** with automatic `v6`/`v5`/`v4` fallback negotiation; legacy **`v3` retired in `v8.0.0`**), least-privilege capabilities, SHA-256 pinning, incremental `db.query.stream.chunk` / `db.query.stream.end` streaming, and strict schema-driven UI panels.
 
 ---
 
@@ -56,7 +56,7 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 ### Validation & Pinning
 
 - `id`: `^[a-z0-9][a-z0-9_-]{0,63}$`.
-- `protocolVersion`: optional (`3`, `4`, or `5`); `NegotiateProtocolV5` negotiates `v5`, falling back cleanly to `v4` or `v3` (`v2` retired in `v7.0.0`).
+- `protocolVersion`: optional (`4`, `5`, or `6`); `MinPluginProtocolVersion = 4` (`v3` retired in `v8.0.0`).
 - `entry`: relative path inside the plugin directory (no `..`, no absolute paths, no UNC, no symlinks).
 - `sha256`: constant-time verified against the binary before every start and capability bridge call.
 - **Approval snapshot:** Users explicitly approve `(id, sha256, capabilities)` in SQLite `plugin_approvals`. Updating the binary or adding a capability invalidates approval until re-approved.
@@ -76,7 +76,7 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 | `formatter:redis` | `FormatRedisViaPlugin` — invokes `formatter.redis` (`512 KiB` input cap, `1 MiB` output cap) |
 | `mcp:tool` | `ListMCPToolsViaPlugin` (`mcp.tools.list`, max `64` tools) and `CallMCPToolViaPlugin` (`mcp.tools.call`) |
 | `log:parser` | `ParseLogsViaPlugin` (`log.parse`, max `1000` lines / `16 KiB` per line) — Protocol v5 |
-| `db:driver:stream` | `QueryDBStreamViaPlugin` (`db.query.stream`, bounded chunked cursors, Safe Mode enforced) — Protocol v5 |
+| `db:driver:stream` | Incremental streaming notifications (`db.query.stream.chunk` / `db.query.stream.end`, bounded per-frame + total row/timeout caps, Safe Mode enforced) — Protocol v6 |
 
 ---
 

@@ -14,20 +14,20 @@
 | Built-in DB, Redis, SSH & PR tools | Yes | External tools (HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | Least-privilege GUI | Never runs GUI as Admin | Often needs Admin | Often needs Admin | Privileged backend service |
 
-## Measured `v7.0.0` Engineering Footprint
+## Measured `v8.0.0` Engineering Footprint & Targets
 
-Measured on the `v7.0.0` build (Windows `amd64` `-trimpath -s -w` release builds & unstripped local builds, production Vite build, `wails3` binding generator, and `arch_test.go` checks):
+> **Integrator stamp note:** Binary sizes (`dev0.exe`, `dev0d.exe`) and final generated Wails v3 RPC/model counts below show the verified `v7.0.0` / Wave 3 baseline until the release integrator stamps the final `v8.0.0` Wave 4 build numbers.
 
-| Metric | Value | Notes |
+| Metric | Value / Target | Notes |
 | --- | --- | --- |
-| `dev0.exe` binary size (stripped) | `43.56 MB` (`45,677,056 bytes`) | `-trimpath -tags production -ldflags "-H windowsgui -s -w"` |
-| `dev0.exe` binary size (unstripped) | `60.06 MB` (`62,982,144 bytes`) | Under `65 MB` ceiling (includes DB Pro v2, worktrees, HTTP v3, trace, MCP v2, Plugin v5) |
-| `dev0d.exe` binary size (stripped) | `12.58 MB` (`13,194,240 bytes`) | `-trimpath -ldflags "-s -w"` |
-| `dev0d.exe` binary size (unstripped) | `18.52 MB` (`19,424,768 bytes`) | Under `24 MB` ceiling (`IPC Protocol v6`, ownership toggles, `WindowSyncHub` v2) |
-| Eager `index.js` chunk | `71.31 kB` raw / `23.68 kB` gzip | Stays under `80 kB` raw / `26 kB` gzip ceiling via lazy `ShellV7Drawers` & CodeMirror 6 |
-| Weekly Go fuzz targets | `36` | Expanded from `26` (`+10` v7 fuzzers across DB, worktrees, Insomnia, tap, MCP, IPC v6, schema v6) |
-| Frontend & E2E suites | `79/79` unit tests · `23/23` E2E specs | `16` Node test files; Playwright across `smoke`, `database`, `v6`, `worktrees`, `backups-explain`, `mcp-plugins`, `v7` |
-| Generated Wails v3 surface | `16` services / `569` methods / `297` models | Zero hand-maintained RPC shims (`frontend/bindings/`) |
+| `dev0.exe` binary size (stripped) | `<= 48 MB` *(v7.0.0 ref: `43.56 MB`)* | `-trimpath -tags production -ldflags "-H windowsgui -s -w"` — *stamp after Wave 4 final build* |
+| `dev0.exe` binary size (unstripped) | `<= 65 MB` *(v7.0.0 ref: `60.06 MB`)* | *stamp after Wave 4 final build* |
+| `dev0d.exe` binary size (stripped) | `<= 15 MB` *(v7.0.0 ref: `12.58 MB`)* | `-trimpath -ldflags "-s -w"` — *stamp after Wave 4 final build* |
+| `dev0d.exe` binary size (unstripped) | `<= 24 MB` *(v7.0.0 ref: `18.52 MB`)* | `IPC Protocol v7`, persistent PTY, MCP Hub v3, `WindowSyncHub` v3, `DBPoolBroker` v2 |
+| Eager `index.js` chunk | `<= 80 kB` raw / `<= 26 kB` gz | Wave 3 baseline: `72.82 kB` raw / `24.12 kB` gz (CI-enforced; new `v8.0` panes lazy-loaded) |
+| Weekly Go fuzz targets | `48` | 4-way sharded matrix (`12` targets/shard) + PR `5s` touched-package smoke |
+| Frontend & E2E suites | `79/79` unit tests · `12` E2E specs (`39` tests) | Playwright covers `smoke`, `database`, `v6`, `v7`, `v8`, `worktrees`, `backups-explain`, `mcp-plugins`, `updater-settings`, `redis-studio`, `http-studio`, `reviews-ci` |
+| Generated Wails v3 surface | *stamp after Wave 4 merge* | Wave 3 baseline: `16` services / `636` methods / `333` models (`frontend/bindings/`) |
 | Modularity ceilings (`arch_test.go`) | `0` Go files `> 800 LOC`, `0` `.svelte` files `> 450 LOC` | Zero grandfathered exceptions |
 
 ## Historical Process Memory Baseline (`v1.x` Local Snapshot)

@@ -78,6 +78,13 @@ func TestValidateAndDueBackupScheduleCron(t *testing.T) {
 	if IsBackupScheduleDue(sched, now.Add(24*time.Hour)) {
 		t.Fatal("expected disabled schedule never due")
 	}
+
+	if matchCronField("*", 70, 0, 59) || matchCronField("*", -1, 0, 59) {
+		t.Fatal("expected wildcard cron field to reject out-of-bounds values")
+	}
+	if !matchCronField("*", 0, 0, 59) || !matchCronField("*", 59, 0, 59) {
+		t.Fatal("expected wildcard cron field to match in-bounds values")
+	}
 }
 
 func TestRunScheduledEncryptedBackupAndPrune(t *testing.T) {

@@ -24,7 +24,7 @@ dev0.exe --cli doctor                                 # Run stack, dev0d, proxy,
 dev0.exe --cli top --table                            # Snapshot of services, watchers, RAM/CPU & dev0d
 dev0.exe --cli top --watch                            # Interactive ANSI TUI (1s tick, s/r/l/q controls)
 dev0.exe --cli attach <session>                       # Attach terminal to a live dev0d detachable PTY session
-dev0.exe --cli config validate                        # Read-only validation (v3/v4/v5->v6 needsMigrate, <v3 rejected)
+dev0.exe --cli config validate                        # Read-only validation (v4/v5/v6->v7 needsMigrate, <v4 rejected)
 dev0.exe --cli worktree up <site> <branch> [--clone-db] # Provision isolated <branch>.<site>.test worktree stack
 dev0.exe --cli worktree list [site]                   # List active ephemeral branch worktree stacks
 dev0.exe --cli worktree down <site> <branch>          # Tear down worktree stack, route, and cloned non-prod DB
@@ -38,7 +38,7 @@ dev0.exe --cli db schema <connId> <table> [database]  # Inspect full table DDL s
 dev0.exe --cli db processes <connId>                  # List active server sessions/queries
 dev0.exe --cli db query <connId> <sql> [--format json|csv|table] # Execute query headlessly
 dev0.exe --cli db diff <srcId> <tgtId> <table>        # Row-level data diff between two connections
-dev0.exe --cli workspace status .                     # Inspect .dev0.json v6, trust, and .dev0.lock v2 drift
+dev0.exe --cli workspace status .                     # Inspect .dev0.json v7, trust, and .dev0.lock v2 drift
 dev0.exe --cli workspace up .                         # Start declared services, pools, watchers & tunnels
 dev0.exe --cli workspace down .                       # Stop active workspace watchers
 dev0.exe --cli workspace switch .                     # Switch active workspace (tearing down prior watchers)
@@ -66,10 +66,10 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `doctor` | `settings` (`mod_settings.go`) | Stack diagnostics (runtimes, ports, CA trust, `dev0d`, native proxy, plugin & remote drift) |
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
 | `vault` | `settings` (`mod_settings.go`) | `vault <seal\|unseal> [dir]` — encrypt or import `.dev0.vault` secrets without plaintext on disk |
-| `workspace` | `workspaces` (`mod_workspaces.go`, `mod_workspaces_overlay.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v6, overlays, `.dev0.lock` v2 & `.dev0.bundle` workflows |
+| `workspace` | `workspaces` (`mod_workspaces.go`, `mod_workspaces_overlay.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v7, overlays, `.dev0.lock` v2 (`LockfileVersionV1` retired) & `.dev0.bundle` workflows |
 | `remote` | `remotes` (`mod_remotes.go`) | `remote <list\|trust\|revoke\|status\|service\|tunnels [up\|down]> [...]` — manage canonical `Devbox` v4 specs, SHA-256 trust pinning, `systemd`/`supervisord`/`docker-compose`/`pm2` control, and loopback tunnels |
 | `plugins` | `plugins` (`mod_plugins.go`) | `plugins <list\|packs\|verify\|start\|stop\|approve --sha256\|revoke\|uninstall> [id]` — manage packs & Tier B plugins *(requires `plugins` module enabled)* |
-| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v6 read-only |
+| `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v7 read-only |
 | `attach` | core (`cli_attach.go`) | `attach <session>` — attach to a running `dev0d` detachable PTY session |
 | `up` / `down` | core (`cli_v19.go`) | Start all auto-start services or stop all running services and watchers |
 | `status` | core (`cli_v19.go`) | Compact status of services, PHP pools, watchers, proxy, and sites |
@@ -79,16 +79,16 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 
 ## Headless Daemon (`dev0d`) & `--in-process` Fallback
 
-In `v7.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v6** (negotiating back to v5 via `MinProtocolVersion = 5`; legacy v4 retired) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
+In `v8.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v7** (negotiating back to v6 via `MinProtocolVersion = 6`; legacy **v5 retired**) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v6)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v7)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 dev0.exe --in-process           # Emergency fallback: run GUI in-process without dev0d
 ```
 
-See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v6 → v7](../migration/v6-to-v7.md).
+See [Headless Daemon (`dev0d`)](../guide/daemon.md) and [Upgrading v7 → v8](../migration/v7-to-v8.md).
 
 ## Opt-In MCP Bridge (`--mcp`)
 
@@ -112,8 +112,8 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 
 | Path | Contents |
 | --- | --- |
-| `config.json` | Global workbench config (`schemaVersion: 6`, sectioned layout with `daemon.own*`, `worktrees`, `mcp.policy`, `windowSync` & `activeOverlay`) |
-| `config.v{3,4,5}.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v3/v4/v5 (`< v3` rejected) |
+| `config.json` | Global workbench config (`schemaVersion: 7`, sectioned layout with `daemon.own*` incl. `ownPTY`/`ownMCP`, `worktrees`, `mcp.policy`, `windowSync` & `activeOverlay`) |
+| `config.v{4,5,6}.*.bak.json` | Automatic timestamped backup (`0600`) created when migrating from v4/v5/v6 (`< v4` rejected) |
 | `dev0.db` | Local SQLite store (`sites`, `ssh_hosts`, `db_connections`, `redis_connections`, `snippets`, `git_accounts`, `query_history`, `saved_queries`, `db_backup_schedules`, `worktree_stacks`, `http_realtime_templates`, `log_filter_presets`, `trusted_workspaces`, `trusted_remotes`, `remote_devboxes`, `plugin_approvals`, `mcp_audit_log`, `reviews_inbox_cache`, `kv_state`, `schema_migrations`, `module_migrations`) |
 | `dev0.v3.*.bak.db` | Pre-migration SQLite snapshot created before v4 breaking table migrations |
 | `services.d/` | Custom or overridden `ServiceManifest` v2 JSON files |

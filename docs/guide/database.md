@@ -32,7 +32,10 @@ Starting in **`v5.0.0`** (and expanded through **`v7.0.0`**), the **Databases** 
 | **Backups** | View, restore, delete, prune, and restore **AES-256-GCM encrypted `.sql.gz.enc`** backups (`v6.0.0`; passphrases cleared immediately after each RPC). |
 | **Server** | Server Admin console (`Processes`, `Variables`, `Status`, `Users`) with live summary metrics (`Uptime`, `Conns`, `User`, `Host`), optional auto-refresh, case-insensitive filter, and process kill action. |
 
-## Database Pro Additions (`v6.0.0` – `v7.0.0`)
+## Database Pro Additions (`v6.0.0` – `v8.0.0`)
+
+- **SQL Query Plan Regression Diff (`v8.0.0`):** `DbPlanDiffPane` compares baseline and candidate `ExplainPlanResult` trees (cost delta, row delta, sequential-scan regressions, added/removed index usage, verdict & summary).
+- **Streaming chunked AEAD backups (`DEV0ENC2`, `v7.2+` / `v8.0.0`):** Lifts the `128 MiB` in-memory backup cap while preserving backward-compatible `DEV0ENC1` restore and OS keyring passphrase refs only.
 
 - **MariaDB & MSSQL drivers:** Built-in engine options with default ports (`mariadb`: `3306`, `mssql`: `1433`).
 - **Inline FK lookup & jump (`v7.0.0`):** Debounced `DbFkAutocomplete` dropdown (capped at `50` parameterized rows across SQLite, MySQL/MariaDB, Postgres, and MSSQL) plus `Ctrl+Click` jump to the referenced table filtered by PK.
@@ -80,4 +83,4 @@ When the [Local MCP Bridge](./mcp.md) is enabled, three additional read-only too
 - `db_list_objects` — list tables, views, triggers, routines, and events (capped at `500` objects)
 - `db_table_schema` — inspect full table structure (`columns`, `indexes`, `foreignKeys`, `triggers`, `CREATE` SQL; triggers capped at `200`)
 
-See [Upgrading v6 → v7](../migration/v6-to-v7.md) for the v7.0 delta, [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for v6.0, and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.
+See [Upgrading v7 → v8](../migration/v7-to-v8.md) for the v8.0 delta, [Upgrading v6 → v7](../migration/v6-to-v7.md) for v7.0, [Upgrading v4/v5 → v6](../migration/v5-to-v6.md) for v6.0, and [Upgrading v4 → v5](../migration/v4-to-v5.md) for the v5.0 workbench transition.

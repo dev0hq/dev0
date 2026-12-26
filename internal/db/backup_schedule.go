@@ -97,7 +97,7 @@ func validCronField(field string, minVal, maxVal int) bool {
 
 func matchCronField(field string, val, minVal, maxVal int) bool {
 	if field == "*" {
-		return true
+		return val >= minVal && val <= maxVal
 	}
 	span := maxVal - minVal + 1
 	for _, part := range strings.Split(field, ",") {
