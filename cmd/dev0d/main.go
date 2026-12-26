@@ -335,13 +335,18 @@ func main() {
 	if err := daemon.RegisterWindowLockHandlers(srv, winHub); err != nil {
 		log.Fatalf("dev0d: register window.lock handlers: %v", err)
 	}
-	var ownProxy, ownTunnels, ownScheduler bool
+	var (
+		ownProxy, ownTunnels, ownScheduler, ownMCP bool
+		initCfg                                    config.Config
+	)
 	cfgPaths, pErr := config.ResolvePaths("")
 	if pErr == nil {
 		if cfg, cErr := config.Load(cfgPaths); cErr == nil {
+			initCfg = cfg
 			ownProxy = cfg.Daemon.OwnProxy
 			ownTunnels = cfg.Daemon.OwnTunnels
 			ownScheduler = cfg.Daemon.OwnScheduler
+			ownMCP = cfg.Daemon.Enabled && cfg.Daemon.OwnMCP
 		}
 	}
 	var (
@@ -474,10 +479,15 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
 	}
-	// Integrator seam: wire IPCv7Deps.MCP via cmd/dev0d/mcp_wiring.go here after merging w1-mcp-windows.
+	mcpWiring, err := wireDaemonMCPFromRuntime(srv, ownMCP, version, initCfg, host, logFn)
+	if err != nil {
+		log.Fatalf("dev0d: wire mcp v3: %v", err)
+	}
+	defer func() { _ = mcpWiring.Close() }()
 	if err := daemon.RegisterIPCv7Handlers(srv, daemon.IPCv7Deps{
 		Hub:    winHub,
 		Broker: broker,
+		MCP:    mcpWiring.Handler,
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v7 handlers: %v", err)
 	}

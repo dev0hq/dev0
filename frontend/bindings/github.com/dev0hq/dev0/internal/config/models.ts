@@ -45,6 +45,7 @@ export class Config {
     "minimizeToTray": boolean;
     "notificationsEnabled": boolean;
     "autoCheckUpdates": boolean;
+    "updateChannel"?: string;
     "mcpEnabled"?: boolean;
     "mcp": MCPConfig;
     "translucentBackdrop": boolean;
@@ -155,19 +156,19 @@ export class Config {
         const $$createField5_0 = $$createType0;
         const $$createField19_0 = $$createType2;
         const $$createField20_0 = $$createType4;
-        const $$createField29_0 = $$createType5;
-        const $$createField33_0 = $$createType0;
+        const $$createField30_0 = $$createType5;
         const $$createField34_0 = $$createType0;
-        const $$createField35_0 = $$createType6;
+        const $$createField35_0 = $$createType0;
         const $$createField36_0 = $$createType6;
-        const $$createField37_0 = $$createType7;
-        const $$createField38_0 = $$createType6;
+        const $$createField37_0 = $$createType6;
+        const $$createField38_0 = $$createType7;
         const $$createField39_0 = $$createType6;
-        const $$createField40_0 = $$createType8;
-        const $$createField41_0 = $$createType9;
-        const $$createField42_0 = $$createType10;
-        const $$createField43_0 = $$createType11;
-        const $$createField45_0 = $$createType12;
+        const $$createField40_0 = $$createType6;
+        const $$createField41_0 = $$createType8;
+        const $$createField42_0 = $$createType9;
+        const $$createField43_0 = $$createType10;
+        const $$createField44_0 = $$createType11;
+        const $$createField46_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
@@ -179,43 +180,43 @@ export class Config {
             $$parsedSource["profiles"] = $$createField20_0($$parsedSource["profiles"]);
         }
         if ("mcp" in $$parsedSource) {
-            $$parsedSource["mcp"] = $$createField29_0($$parsedSource["mcp"]);
+            $$parsedSource["mcp"] = $$createField30_0($$parsedSource["mcp"]);
         }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField33_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField34_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField34_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField35_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField35_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField36_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField36_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField37_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField37_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField38_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField38_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField39_0($$parsedSource["serviceBinaries"]);
         }
         if ("siteNodeVersions" in $$parsedSource) {
-            $$parsedSource["siteNodeVersions"] = $$createField39_0($$parsedSource["siteNodeVersions"]);
+            $$parsedSource["siteNodeVersions"] = $$createField40_0($$parsedSource["siteNodeVersions"]);
         }
         if ("daemon" in $$parsedSource) {
-            $$parsedSource["daemon"] = $$createField40_0($$parsedSource["daemon"]);
+            $$parsedSource["daemon"] = $$createField41_0($$parsedSource["daemon"]);
         }
         if ("remotes" in $$parsedSource) {
-            $$parsedSource["remotes"] = $$createField41_0($$parsedSource["remotes"]);
+            $$parsedSource["remotes"] = $$createField42_0($$parsedSource["remotes"]);
         }
         if ("proxy" in $$parsedSource) {
-            $$parsedSource["proxy"] = $$createField42_0($$parsedSource["proxy"]);
+            $$parsedSource["proxy"] = $$createField43_0($$parsedSource["proxy"]);
         }
         if ("windowSync" in $$parsedSource) {
-            $$parsedSource["windowSync"] = $$createField43_0($$parsedSource["windowSync"]);
+            $$parsedSource["windowSync"] = $$createField44_0($$parsedSource["windowSync"]);
         }
         if ("worktrees" in $$parsedSource) {
-            $$parsedSource["worktrees"] = $$createField45_0($$parsedSource["worktrees"]);
+            $$parsedSource["worktrees"] = $$createField46_0($$parsedSource["worktrees"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
