@@ -1,14 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import ConfirmModal from '../components/ConfirmModal.svelte';
   import type { UiMenuItem } from '../components/ui';
   import PhpIniPanel from './services/PhpIniPanel.svelte';
   import PhpPoolsStrip from './services/PhpPoolsStrip.svelte';
-  import PresetInspectModal from './services/PresetInspectModal.svelte';
-  import RuntimeInstallModal from './services/RuntimeInstallModal.svelte';
-  import RuntimesModal from './services/RuntimesModal.svelte';
-  import ScheduledJobsModal from './services/ScheduledJobsModal.svelte';
-  import ServicePresetModal from './services/ServicePresetModal.svelte';
+  import ServicesModalsHost from './services/ServicesModalsHost.svelte';
   import ServicesToolbar from './services/ServicesToolbar.svelte';
   import ServiceTable from './services/ServiceTable.svelte';
   import StackTopologyPane from './services/StackTopologyPane.svelte';
@@ -309,128 +304,22 @@
   </div>
 </div>
 
-<ConfirmModal
-  open={confirmStopAll}
-  title="Stop all running services?"
-  message={`Stop ${runningCount} running service${runningCount === 1 ? '' : 's'}?`}
-  detail={runningServices.map((s) => `${s.name}${s.activePort ? ` (:${s.activePort})` : ''}`).join('\n')}
-  confirmLabel="Stop all"
-  danger={true}
-  busy={ctrl.busy === 'stop-all'}
-  onCancel={() => {
-    if (ctrl.busy !== 'stop-all') confirmStopAll = false;
-  }}
-  onConfirm={async () => {
-    const ok = await ctrl.act('stop-all', async () => {
-      const next = await servicesApi.stopAllServices();
-      onUpdate(next);
-      return next;
-    });
-    if (ok) confirmStopAll = false;
-  }}
-/>
-
-<ConfirmModal
-  open={ctrl.pendingPHPDir !== null}
-  title="Discard unsaved php.ini changes?"
-  message={`Switching PHP versions will discard ${ctrl.iniDirtyCount} unsaved change${ctrl.iniDirtyCount === 1 ? '' : 's'}.`}
-  confirmLabel="Discard & switch"
-  danger={true}
-  onCancel={() => (ctrl.pendingPHPDir = null)}
-  onConfirm={() => {
-    const nextDir = ctrl.pendingPHPDir;
-    ctrl.pendingPHPDir = null;
-    if (nextDir) void ctrl.loadIni(nextDir);
-  }}
-/>
-
-<ConfirmModal
-  open={killTarget !== null}
-  title="Stop blocking process?"
-  message={`Terminate ${killTarget?.owner.processName ?? ''} (PID ${killTarget?.owner.pid ?? 0}) occupying port ${killTarget?.owner.port ?? 0} for ${killTarget?.svcName ?? ''}?`}
-  confirmLabel="Stop PID"
-  danger={true}
-  onCancel={() => (killTarget = null)}
-  onConfirm={() => {
-    const tgt = killTarget;
-    killTarget = null;
-    if (tgt) {
-      void ctrl.act(
-        `kill-${tgt.owner.pid}`,
-        () => runtimeApi.killPortOwner(tgt.owner.port, tgt.owner.pid, tgt.owner.processName),
-        { refreshServices: true, refreshPorts: true },
-      );
-    }
-  }}
-/>
-
-<RuntimeInstallModal
-  service={ctrl.installSvc}
-  installURL={ctrl.installURL}
-  installSHA={ctrl.installSHA}
-  installPage={ctrl.installPage}
-  installBusy={ctrl.installBusy}
-  installPhase={ctrl.installPhase}
-  urlValid={ctrl.installURLValid}
-  shaValid={ctrl.installSHAValid}
-  onURLChange={(v) => (ctrl.installURL = v)}
-  onSHAChange={(v) => (ctrl.installSHA = v)}
-  onResolveLatest={ctrl.resolveLatest}
-  onInstall={ctrl.runInstall}
-  onClose={ctrl.closeInstall}
-/>
-
-<ServicePresetModal
-  open={ctrl.showPresetModal}
-  presets={ctrl.presets}
-  installedIds={services.map((s) => s.id)}
-  loading={ctrl.presetsLoading}
-  installingId={ctrl.presetInstallingId}
-  error={ctrl.presetError}
-  onInstall={ctrl.installPreset}
-  onRetry={ctrl.loadPresets}
-  onClose={ctrl.closePresetModal}
-/>
-
-<RuntimesModal
-  open={ctrl.showRuntimesModal}
-  nodeVersions={ctrl.nodeVersions}
-  composerStatus={ctrl.composerStatus}
-  phpVersions={ctrl.phpVersions}
-  selectedPHPDir={ctrl.rtPHPDir || ctrl.selectedPHPDir}
-  phpABI={ctrl.phpABI}
-  phpDLLs={ctrl.phpDLLs}
-  nodeLoading={ctrl.nodeRuntimesLoading}
-  phpLoading={ctrl.phpRuntimesLoading}
-  busy={ctrl.runtimesBusy}
-  nodeError={ctrl.nodeRuntimesError}
-  phpError={ctrl.phpRuntimesError}
-  initialTab={ctrl.runtimesTab}
-  onSelectPHPDir={(dir) => {
-    void ctrl.refreshPHPRuntimes(dir);
-  }}
-  onRefreshNode={() => {
-    void ctrl.refreshNodeRuntimes();
-  }}
-  onInstallComposer={(sha) => {
-    void ctrl.handleInstallComposer(sha);
-  }}
-  onRefreshPHP={() => {
-    void ctrl.refreshPHPRuntimes();
-  }}
-  onInstallDLL={(dir, src, enable) => {
-    void ctrl.handleInstallDLL(dir, src, enable);
-  }}
-  onClose={ctrl.closeRuntimesModal}
-/>
-
-<ScheduledJobsModal open={showScheduledJobsModal} onClose={() => (showScheduledJobsModal = false)} {onLog} />
-
-<PresetInspectModal
-  open={showInspectModal}
-  initialTab={inspectTab}
-  onClose={() => (showInspectModal = false)}
+<ServicesModalsHost
+  {ctrl}
+  {services}
+  {runningServices}
+  {runningCount}
+  {confirmStopAll}
+  {killTarget}
+  {showScheduledJobsModal}
+  {showInspectModal}
+  {inspectTab}
+  {onUpdate}
   {onLog}
+  onCloseStopAll={() => (confirmStopAll = false)}
+  onClearKillTarget={() => (killTarget = null)}
+  onCloseScheduledJobs={() => (showScheduledJobsModal = false)}
+  onCloseInspect={() => (showInspectModal = false)}
 />
 
 <style>

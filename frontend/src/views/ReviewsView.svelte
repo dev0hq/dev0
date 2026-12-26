@@ -4,10 +4,11 @@
   import type { Site } from '../lib/types';
   import ReviewsAccountsDialog from './reviews/ReviewsAccountsDialog.svelte';
   import ReviewsActionDialogs from './reviews/ReviewsActionDialogs.svelte';
+  import ReviewsBanners from './reviews/ReviewsBanners.svelte';
   import ReviewsCILogsDialog from './reviews/ReviewsCILogsDialog.svelte';
   import { ReviewsController } from './reviews/reviewsController.svelte';
   import ReviewsDiffPane from './reviews/ReviewsDiffPane.svelte';
-  import { scopeHintForProvider, type ReviewScope } from './reviews/reviewsHelpers';
+  import type { ReviewScope } from './reviews/reviewsHelpers';
   import ReviewsPrListPane from './reviews/ReviewsPrListPane.svelte';
   import ReviewsWorktreeDialogs from './reviews/ReviewsWorktreeDialogs.svelte';
 
@@ -20,7 +21,6 @@
 
   let { sites, onLog, onSitesChanged, onAwaitingCountChange }: Props = $props();
   let accountsDialogRef: ReviewsAccountsDialog | undefined = $state();
-  let accountErrorsExpanded = $state(false);
 
   const ctrl = new ReviewsController({
     getSites: () => sites,
@@ -219,96 +219,21 @@
     {/snippet}
   </UiToolbar>
 
-  {#if activeBanner === 'scope' && ctrl.scopeErr}
-    <div class="inline-banner err scope-banner" role="alert">
-      <div class="scope-banner-body">
-        <span class="scope-banner-title">Token scope insufficient (HTTP 403)</span>
-        <span class="scope-banner-msg">{ctrl.scopeErr.message}</span>
-        <span class="scope-banner-hint">{scopeHintForProvider(ctrl.scopeErr.provider)}</span>
-      </div>
-      <div class="row-gap-sm scope-banner-actions">
-        <UiButton size="sm" icon="key" onclick={ctrl.openAccountForScopeError}>Update access token</UiButton>
-        <UiButton size="sm" variant="ghost" onclick={() => (ctrl.scopeErr = null)}>Dismiss</UiButton>
-      </div>
-    </div>
-  {:else if activeBanner === 'accounts'}
-    {@const firstErr = ctrl.accountErrors[0]}
-    <div class="inline-banner err scope-banner" role="alert">
-      <div class="scope-banner-body">
-        <span class="scope-banner-title">
-          {ctrl.accountErrors.length === 1
-            ? 'Account fetch failed'
-            : `${ctrl.accountErrors.length} accounts failed to fetch`}
-        </span>
-        <div class="acct-err-row">
-          <span class="scope-banner-msg">
-            {#if firstErr.label}<strong>{firstErr.label}:</strong>
-            {/if}{firstErr.message}
-          </span>
-          <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError(firstErr.accountId)}>
-            Edit account
-          </UiButton>
-        </div>
-        {#if ctrl.accountErrors.length > 1 && accountErrorsExpanded}
-          {#each ctrl.accountErrors.slice(1) as ae, i (`${ae.accountId || ae.label || 'err'}-${i}`)}
-            <div class="acct-err-row">
-              <span class="scope-banner-msg">
-                {#if ae.label}<strong>{ae.label}:</strong>
-                {/if}{ae.message}
-              </span>
-              <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError(ae.accountId)}>
-                Edit account
-              </UiButton>
-            </div>
-          {/each}
-        {/if}
-      </div>
-      <div class="row-gap-sm scope-banner-actions">
-        {#if ctrl.accountErrors.length > 1}
-          <UiButton size="sm" variant="ghost" onclick={() => (accountErrorsExpanded = !accountErrorsExpanded)}>
-            {accountErrorsExpanded ? 'Hide details' : `+${ctrl.accountErrors.length - 1} more`}
-          </UiButton>
-        {/if}
-        <UiButton
-          size="sm"
-          icon="refresh"
-          loading={ctrl.loadingPRs}
-          disabled={ctrl.loadingPRs}
-          onclick={() => void ctrl.loadPRs(ctrl.prPage)}
-        >
-          Retry
-        </UiButton>
-        <UiButton
-          size="sm"
-          variant="ghost"
-          onclick={() => {
-            ctrl.accountErrors = [];
-            accountErrorsExpanded = false;
-          }}
-        >
-          Dismiss
-        </UiButton>
-      </div>
-    </div>
-  {:else if activeBanner === 'err'}
-    <div class="inline-banner err" role="alert">
-      <span class="truncate">{ctrl.errMsg}</span>
-      <div class="row-gap-sm scope-banner-actions">
-        <UiButton size="sm" variant="ghost" icon="refresh" onclick={() => void ctrl.loadPRs(ctrl.prPage)}>
-          Retry
-        </UiButton>
-        <UiButton size="sm" variant="ghost" icon="key" onclick={() => ctrl.openAccountForError()}>
-          Edit account
-        </UiButton>
-        <UiButton size="sm" variant="ghost" onclick={() => (ctrl.errMsg = '')}>Dismiss</UiButton>
-      </div>
-    </div>
-  {:else if activeBanner === 'ok'}
-    <div class="inline-banner ok" role="status">
-      <span class="truncate">{ctrl.okMsg}</span>
-      <UiButton size="sm" variant="ghost" onclick={() => (ctrl.okMsg = '')}>Dismiss</UiButton>
-    </div>
-  {/if}
+  <ReviewsBanners
+    {activeBanner}
+    scopeErr={ctrl.scopeErr}
+    accountErrors={ctrl.accountErrors}
+    errMsg={ctrl.errMsg}
+    okMsg={ctrl.okMsg}
+    loadingPRs={ctrl.loadingPRs}
+    onDismissScopeErr={() => (ctrl.scopeErr = null)}
+    onOpenAccountForScopeError={ctrl.openAccountForScopeError}
+    onOpenAccountForError={(id) => ctrl.openAccountForError(id)}
+    onRetry={() => void ctrl.loadPRs(ctrl.prPage)}
+    onDismissAccountErrors={() => (ctrl.accountErrors = [])}
+    onDismissErr={() => (ctrl.errMsg = '')}
+    onDismissOk={() => (ctrl.okMsg = '')}
+  />
 
   <div class="wb-body">
     {#if ctrl.selectedPR}
@@ -405,38 +330,3 @@
   onConfirmTeardown={(force) => void ctrl.actions.confirmTeardownStack(force)}
   {onLog}
 />
-
-<style>
-  .scope-banner {
-    align-items: flex-start;
-    gap: 12px;
-  }
-  .scope-banner-body {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .scope-banner-title {
-    font-weight: 600;
-    font-size: 0.8571rem;
-  }
-  .scope-banner-msg {
-    font-family: var(--font-mono);
-    font-size: 0.7857rem;
-    overflow-wrap: anywhere;
-  }
-  .scope-banner-hint {
-    font-size: 0.7857rem;
-    color: var(--text-2);
-  }
-  .scope-banner-actions {
-    flex: none;
-  }
-  .acct-err-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-</style>

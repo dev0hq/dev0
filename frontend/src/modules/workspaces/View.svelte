@@ -12,15 +12,18 @@
     type WorkspaceInspection,
     type WorkspaceVaultStatus,
   } from './api';
-  import WorkspaceBundleDialog from './WorkspaceBundleDialog.svelte';
   import WorkspaceOverlaysPanel from './WorkspaceOverlaysPanel.svelte';
-  import { loadRecentWorkspaceDirs, rememberWorkspaceDir, shortDirLabel } from './workspacesHelpers';
+  import { loadRecentWorkspaceDirs, rememberWorkspaceDir } from './workspacesHelpers';
+  import {
+    buildWorkspaceRailEntries,
+    getTrustHookEntries,
+    nextRailDirForArrowKey,
+  } from './workspacesViewHelpers';
   import WorkspacesActionCard from './WorkspacesActionCard.svelte';
-  import WorkspacesConfirmDialog from './WorkspacesConfirmDialog.svelte';
   import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
   import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';
+  import WorkspacesModalsHost from './WorkspacesModalsHost.svelte';
   import WorkspacesSitePicker, { type WorkspaceRailEntry } from './WorkspacesSitePicker.svelte';
-  import WorkspacesVaultModal from './WorkspacesVaultModal.svelte';
 
   let { ctx }: { ctx: ShellContext } = $props();
 
@@ -53,29 +56,9 @@
   );
   const hasOtherActive = $derived(Boolean(activeWorkspaceDir && !isActiveWorkspace));
 
-  const railEntries = $derived.by<WorkspaceRailEntry[]>(() => {
-    const out: WorkspaceRailEntry[] = [];
-    const seen = new Set<string>();
-    for (const s of localSites) {
-      const key = s.path.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push({ path: s.path, label: s.domain || s.name, subtitle: s.path, isSite: true });
-    }
-    for (const dir of recentDirs) {
-      const key = dir.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push({ path: dir, label: shortDirLabel(dir), subtitle: dir, isSite: false });
-    }
-    return out;
-  });
+  const railEntries = $derived<WorkspaceRailEntry[]>(buildWorkspaceRailEntries(localSites, recentDirs));
 
-  const trustHookEntries = $derived.by(() => {
-    const hooks = inspection?.manifest?.hooks;
-    if (!hooks) return [];
-    return Object.entries(hooks).filter(([, cmd]) => Boolean(cmd?.trim())) as [string, string][];
-  });
+  const trustHookEntries = $derived(getTrustHookEntries(inspection));
 
   function rememberDir(dir: string) {
     recentDirs = rememberWorkspaceDir(recentDirs, dir);
@@ -245,13 +228,10 @@
     if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (railEntries.length === 0) return;
+      const nextPath = nextRailDirForArrowKey(railEntries, projectDir, e.key);
+      if (!nextPath) return;
       e.preventDefault();
-      const idx = railEntries.findIndex((r) => r.path.toLowerCase() === projectDir.trim().toLowerCase());
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      const nextIdx =
-        idx < 0 ? (step > 0 ? 0 : railEntries.length - 1) : (idx + step + railEntries.length) % railEntries.length;
-      void inspect(railEntries[nextIdx].path);
+      void inspect(nextPath);
       return;
     }
     if (!inspection?.hasManifest || busyAction) return;
@@ -389,40 +369,30 @@
   </div>
 </div>
 
-<WorkspacesConfirmDialog
-  action={confirmAction}
+<WorkspacesModalsHost
+  {confirmAction}
   {inspection}
   {trustHookEntries}
-  onClose={() => (confirmAction = null)}
+  {bundleModalOpen}
+  {vaultModalOpen}
+  {projectDir}
+  {vaultStatus}
+  onCloseConfirm={() => (confirmAction = null)}
   onConfirm={() => void executeConfirmed()}
-/>
-
-<WorkspaceBundleDialog
-  open={bundleModalOpen}
-  projectDir={inspection?.path ?? projectDir}
-  workspaceName={inspection?.manifest?.name ?? ''}
-  onClose={() => (bundleModalOpen = false)}
+  onCloseBundle={() => (bundleModalOpen = false)}
+  onCloseVault={() => (vaultModalOpen = false)}
+  onVaultCompleted={(action, res) => {
+    ctx.pushLog(
+      'workspaces',
+      'ok',
+      action === 'seal'
+        ? `Sealed ${res.secretCount} secret(s) into .dev0.vault`
+        : `Unsealed ${res.secretCount} secret(s) into OS Keyring`,
+    );
+    if (inspection?.path) void inspect(inspection.path);
+  }}
   onLog={(src, lvl, msg) => ctx.pushLog(src, lvl, msg)}
 />
-
-{#if inspection?.path}
-  <WorkspacesVaultModal
-    open={vaultModalOpen}
-    projectDir={inspection.path}
-    {vaultStatus}
-    onClose={() => (vaultModalOpen = false)}
-    onCompleted={(action, res) => {
-      ctx.pushLog(
-        'workspaces',
-        'ok',
-        action === 'seal'
-          ? `Sealed ${res.secretCount} secret(s) into .dev0.vault`
-          : `Unsealed ${res.secretCount} secret(s) into OS Keyring`,
-      );
-      if (inspection?.path) void inspect(inspection.path);
-    }}
-  />
-{/if}
 
 <style>
   .ws-split-wrap {

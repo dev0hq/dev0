@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import TitleBar from './components/TitleBar.svelte';
   import ToastStack from './components/ToastStack.svelte';
   import ShellRail from './components/shell/ShellRail.svelte';
   import ShellSkeleton from './components/shell/ShellSkeleton.svelte';
   import ShellStatusBar from './components/shell/ShellStatusBar.svelte';
   import ShellV7Drawers from './components/shell/ShellV7Drawers.svelte';
+  import { createShellActions } from './components/shell/shellActions';
   import {
     applyShellAppearance,
     buildShellCommands,
     getPopoutBaseTitle,
     partitionStatusItems,
-    writeLastViewHint,
   } from './components/shell/shellHelpers';
   import {
     clearAllShellLogs,
@@ -37,19 +37,15 @@
   import type { ModuleSpec } from './lib/moduleTypes';
   import {
     clampLogDrawerHeight,
-    computeNextModuleToggleConfig,
     createShellComponentLoaders,
     createShellContext,
-    persistShellConfig,
-    pruneVisitedKeepAlive,
     removeModalEntry,
-    resolveAllowedView,
     type LoadedModalComp,
     type LoadedViewComp,
   } from './lib/shellHelpers';
   import { loadPref, savePref } from './lib/ui';
   import { isPopoutModule, parseWindowLocation } from './lib/window';
-  import type { BootstrapPayload, Config, Site, ThemeMode } from './lib/types';
+  import type { BootstrapPayload, Config, Site } from './lib/types';
   import './components/shell/appShell.css';
 
   const winLoc = parseWindowLocation(typeof window !== 'undefined' ? window.location.search : '');
@@ -141,64 +137,21 @@
     const next = removeModalEntry(openModals, id);
     if (next) openModals = next;
   }
-  async function selectView(id: string) {
-    const allowed = resolveAllowedView(visibleModules, id);
-    activeView = allowed;
-    writeLastViewHint(allowed);
-    await ensureViewLoaded(allowed);
-    await tick();
-    await coreApi.saveLastView(allowed);
-  }
-  async function setTheme(mode: ThemeMode) {
-    if (!cfg) return;
-    cfg = { ...cfg, theme: mode };
-    applyShellAppearance(cfg);
-    await handleSaveConfig(cfg, `Theme set to ${mode}`);
-  }
-  function syncKeptAliveModules(nextCfg: Config) {
-    const enabled = new Set(
-      getVisibleModules(allModules, nextCfg.enabledModules, nextCfg.disabledModules).map((m) => m.id),
-    );
-    visitedKeepAlive = pruneVisitedKeepAlive(visitedKeepAlive, enabled);
-    if (!enabled.has(activeView)) {
-      void selectView(allModules.find((m) => enabled.has(m.id))?.id ?? 'settings');
-    }
-  }
-  function handleSaveConfig(next: Config, note = 'Settings saved'): Promise<Config | null> {
-    const prev = cfg;
-    return persistShellConfig({
-      next,
-      saveConfig: coreApi.saveConfig,
-      isUnmounted: () => unmounted,
-      onSaving: () => (saveState = 'Saving'),
-      onSaved: (saved) => {
-        cfg = saved;
-        applyShellAppearance(saved);
-        syncKeptAliveModules(saved);
-        saveState = note;
-        pushLog('config', 'ok', note);
-        bus.emit('config:saved', { prev, next: saved });
-      },
-      onError: (msg) => {
-        saveState = msg;
-        pushLog('config', 'err', msg);
-      },
-    });
-  }
-  async function handleConfigImported(next: Config) {
-    cfg = next;
-    applyShellAppearance(next);
-    syncKeptAliveModules(next);
-    bus.emit('services:refresh');
-    bus.emit('sites:refresh');
-  }
-  function toggleModule(id: string) {
-    if (!cfg) return;
-    const nextCfg = computeNextModuleToggleConfig(allModules, visibleModules, cfg, id);
-    if (!nextCfg) return;
-    cfg = nextCfg;
-    syncKeptAliveModules(nextCfg);
-  }
+  const { selectView, setTheme, handleSaveConfig, handleConfigImported, toggleModule } = createShellActions({
+    getAllModules: () => allModules,
+    getVisibleModules: () => visibleModules,
+    getCfg: () => cfg,
+    setCfg: (next) => (cfg = next),
+    getActiveView: () => activeView,
+    setActiveView: (id) => (activeView = id),
+    getVisitedKeepAlive: () => visitedKeepAlive,
+    setVisitedKeepAlive: (next) => (visitedKeepAlive = next),
+    setSaveState: (msg) => (saveState = msg),
+    isUnmounted: () => unmounted,
+    ensureViewLoaded,
+    pushLog,
+    emit: bus.emit,
+  });
 
   const closeCurrentWindow = () => closeShellWindowByName(currentWindowName);
 

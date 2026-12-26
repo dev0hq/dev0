@@ -1,23 +1,15 @@
 <script lang="ts">
   import { UiDialog, UiEmptyState } from './ui';
+  import {
+    buildPaletteCommands,
+    buildPaletteRows,
+    filterPaletteCommands,
+    type PaletteRow,
+  } from './commandPaletteHelpers';
   import { coreApi } from '../lib/coreApi';
   import type { CommandEntry } from '../lib/moduleTypes';
   import type { GlobalSearchHit, Site } from '../lib/types';
   import { workspacesApi } from '../modules/workspaces/api';
-
-  const KIND_ORDER = ['site', 'service', 'db_conn', 'db_query', 'http_request', 'ssh_host', 'workspace'];
-  const KIND_META: Record<string, { badge: string; group: string }> = {
-    site: { badge: 'site', group: 'Search · Sites' },
-    service: { badge: 'service', group: 'Search · Services' },
-    db_conn: { badge: 'db', group: 'Search · Databases' },
-    db_query: { badge: 'query', group: 'Search · Queries' },
-    http_request: { badge: 'http', group: 'Search · HTTP' },
-    ssh_host: { badge: 'ssh', group: 'Search · SSH' },
-    workspace: { badge: 'workspace', group: 'Search · Workspaces' },
-  };
-  type PaletteRow =
-    | { key: string; group: string; kind: 'cmd'; cmd: CommandEntry }
-    | { key: string; group: string; kind: 'hit'; hit: GlobalSearchHit; badge: string };
 
   interface Props {
     open: boolean;
@@ -78,54 +70,20 @@
     }
   }
 
-  const allCommands = $derived.by<CommandEntry[]>(() => {
-    if (pickerMode === 'workspaces') {
-      return wsSites.map((site) => {
-        const isCurrent = Boolean(wsActiveDir && wsActiveDir.toLowerCase() === site.path.toLowerCase());
-        return {
-          id: `ws-switch-${site.path}`,
-          label: isCurrent ? `${site.domain || site.name} (active)` : site.domain || site.name,
-          group: 'Switch workspace',
-          shortcut: site.runtime || undefined,
-          keywords: [site.name, site.domain, site.path, site.runtime],
-          action: () => void switchWorkspaceTo(site),
-        };
-      });
-    }
-    const hasSwitch = commands.some((c) => c.id === 'switch-workspace');
-    if (hasSwitch) return commands;
-    return [
-      {
-        id: 'switch-workspace',
-        label: 'Switch workspace…',
-        group: 'Workspaces',
-        keywords: ['workspace', 'switch', 'project', 'dev0.json', 'up'],
-        action: () => void enterWorkspacePicker(),
-      },
-      ...commands,
-    ];
-  });
-
-  const filtered = $derived(
-    allCommands.filter((cmd) => {
-      const q = query.trim().toLowerCase();
-      if (!q) return true;
-      const hay = [cmd.label, cmd.group, ...(cmd.keywords ?? [])].join(' ').toLowerCase();
-      return q.split(/\s+/).every((part) => hay.includes(part));
+  const allCommands = $derived(
+    buildPaletteCommands({
+      pickerMode,
+      commands,
+      wsSites,
+      wsActiveDir,
+      onEnterWorkspacePicker: () => void enterWorkspacePicker(),
+      onSwitchWorkspace: (site) => void switchWorkspaceTo(site),
     }),
   );
 
-  const rows = $derived.by<PaletteRow[]>(() => {
-    const out: PaletteRow[] = filtered.map((cmd) => ({ key: `cmd:${cmd.id}`, group: cmd.group, kind: 'cmd', cmd }));
-    if (pickerMode !== 'commands' || query.trim().length < 2 || searchHits.length === 0) return out;
-    const rank = (k: string) => (KIND_ORDER.indexOf(k) === -1 ? KIND_ORDER.length : KIND_ORDER.indexOf(k));
-    const sorted = [...searchHits].sort((a, b) => rank(a.kind) - rank(b.kind) || b.score - a.score);
-    for (const hit of sorted) {
-      const meta = KIND_META[hit.kind] ?? { badge: hit.kind, group: 'Search · Results' };
-      out.push({ key: `hit:${hit.kind}:${hit.id}`, group: meta.group, kind: 'hit', hit, badge: meta.badge });
-    }
-    return out;
-  });
+  const filtered = $derived(filterPaletteCommands(allCommands, query));
+
+  const rows = $derived(buildPaletteRows(filtered, pickerMode, query, searchHits));
 
   $effect(() => {
     if (open) {

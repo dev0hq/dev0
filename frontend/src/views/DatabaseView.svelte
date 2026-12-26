@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
+  import DbBanners from './database/DbBanners.svelte';
   import DbConnectionsPanel from './database/DbConnectionsPanel.svelte';
   import { DbController } from './database/dbController.svelte';
   import DbDialogsHost from './database/DbDialogsHost.svelte';
@@ -11,7 +12,6 @@
   import DbWorkspaceHost from './database/DbWorkspaceHost.svelte';
   import DbWorkspaceTabs from './database/DbWorkspaceTabs.svelte';
   import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
-  import PluginDbQueryDrawer from '../modules/plugins/PluginDbQueryDrawer.svelte';
   import { PluginDbRunner } from '../modules/plugins/pluginDbRunner';
   import type { PluginInfo } from '../modules/plugins/api';
   import { coreApi } from '../lib/coreApi';
@@ -231,43 +231,16 @@
     {/snippet}
   </UiToolbar>
 
-  {#if ctrl.conn.loadErr}
-    <div class="inline-banner err">
-      <span class="truncate">Failed to load database state: {ctrl.conn.loadErr}</span>
-      <UiButton size="sm" onclick={() => ctrl.conn.refresh(true)}>Retry</UiButton>
-    </div>
-  {/if}
-
-  {#if ctrl.conn.active?.readOnly || ctrl.conn.active?.env === 'production'}
-    <div class="inline-banner {ctrl.conn.active.env === 'production' ? 'err' : 'warn'}">
-      <span>
-        {#if ctrl.conn.active.env === 'production'}
-          {ctrl.conn.active.readOnly
-            ? 'Production connection (read-only locked). Safe Mode blocks writes and DDL.'
-            : 'Production connection (writes unlocked). Safe Mode blocks unguarded writes and DDL.'}
-        {:else}
-          Read-only lock active. Safe Mode blocks writes and DDL.
-        {/if}
-      </span>
-      <span class="mono banner-tag">
-        {ctrl.conn.active.env === 'production' && ctrl.conn.active.readOnly
-          ? 'PROD RO'
-          : ctrl.conn.active.readOnly
-            ? 'RO'
-            : 'PROD'}
-      </span>
-    </div>
-  {/if}
-
-  {#if ctrl.ops.dropNotice}
-    <div class="inline-banner warn">{ctrl.ops.dropNotice}</div>
-  {/if}
-
-  {#if pluginDbOpen && dbDriverPlugins.length > 0}
-    <div class="db-plugin-drawer-wrap">
-      <PluginDbQueryDrawer plugin={null} plugins={dbDriverPlugins} onClose={() => (pluginDbOpen = false)} {onLog} />
-    </div>
-  {/if}
+  <DbBanners
+    loadErr={ctrl.conn.loadErr}
+    active={ctrl.conn.active}
+    dropNotice={ctrl.ops.dropNotice}
+    {pluginDbOpen}
+    {dbDriverPlugins}
+    onRetry={() => ctrl.conn.refresh(true)}
+    onClosePluginDb={() => (pluginDbOpen = false)}
+    {onLog}
+  />
 
   <div class="wb-body db-wb-row">
     <div class="db-split-wrap">
@@ -407,14 +380,6 @@
 />
 
 <style>
-  .db-plugin-drawer-wrap {
-    padding: 8px 12px 0;
-  }
-  .banner-tag {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    flex: none;
-  }
   .db-wb-row,
   .db-split-wrap {
     display: flex;

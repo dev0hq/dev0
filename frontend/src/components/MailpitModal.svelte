@@ -1,11 +1,21 @@
 <script lang="ts">
-  import type { Component } from 'svelte';
   import MailpitConfirmModals from './mailpit/MailpitConfirmModals.svelte';
   import MailpitMessageList from './mailpit/MailpitMessageList.svelte';
   import MailpitMessagePreview from './mailpit/MailpitMessagePreview.svelte';
   import MailpitModalHeader from './mailpit/MailpitModalHeader.svelte';
   import { buildInboxMenuItems, buildMessageMenuItems, PAGE_SIZE } from './mailpit/mailpitHelpers';
   import { startMailpitLiveRefresh } from './mailpit/mailpitLive';
+  import {
+    buildMailpitSearchQuery,
+    computeUnreadAfterToggle,
+    fetchMailpitInboxMeta,
+    fetchMailpitPage,
+    findSelectedSummary,
+    hasExternalImagesInHTML,
+    loadMailpitAuditDialog,
+    nextMailpitMessageId,
+    type MailpitAuditDialogComponent,
+  } from './mailpit/mailpitModalHelpers';
   import { UiDialog } from './ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
@@ -45,29 +55,16 @@
   let auditLoading = $state(false);
   let auditError = $state('');
   let auditReport = $state<MailpitHTMLAuditReport | null>(null);
-  let AuditDialogComp = $state.raw<Component<{
-    open: boolean;
-    subject: string;
-    report: MailpitHTMLAuditReport | null;
-    loading: boolean;
-    errorMsg: string;
-    onClose: () => void;
-  }> | null>(null);
+  let AuditDialogComp = $state.raw<MailpitAuditDialogComponent | null>(null);
 
   let listSeq = 0;
   let msgSeq = 0;
   let lastUnread: number | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const selectedSummary = $derived(selected ? (messages.find((m) => m.id === selected?.id) ?? null) : null);
-  const hasExternalImages = $derived(Boolean(selected?.html && /<img[^>]+src=["']https?:/i.test(selected.html)));
-  const activeSearchQuery = $derived(
-    selectedTag
-      ? search.trim()
-        ? `tag:"${selectedTag.replaceAll('"', '\\"')}" ${search.trim()}`
-        : `tag:"${selectedTag.replaceAll('"', '\\"')}"`
-      : search.trim(),
-  );
+  const selectedSummary = $derived(findSelectedSummary(messages, selected));
+  const hasExternalImages = $derived(hasExternalImagesInHTML(selected?.html));
+  const activeSearchQuery = $derived(buildMailpitSearchQuery(search, selectedTag));
 
   const inboxMenuItems = $derived(
     buildInboxMenuItems({
@@ -96,13 +93,10 @@
   );
 
   async function refreshMeta() {
-    const [nextTags, local] = await Promise.all([
-      servicesApi.mailpitListTags().catch(() => [] as string[]),
-      servicesApi.mailpitIsLoopback().catch(() => true),
-    ]);
+    const meta = await fetchMailpitInboxMeta();
     if (!open) return;
-    tags = nextTags;
-    isLoopback = local;
+    tags = meta.tags;
+    isLoopback = meta.isLoopback;
   }
 
   async function refresh(notify = false, start = pageStart) {
@@ -110,9 +104,7 @@
     busy = true;
     errorMsg = '';
     try {
-      const page = selectedTag
-        ? await servicesApi.mailpitSearchMessagesByTag(search.trim(), selectedTag, start, PAGE_SIZE)
-        : await servicesApi.mailpitSearchMessages(search.trim(), start, PAGE_SIZE);
+      const page = await fetchMailpitPage(search, selectedTag, start, PAGE_SIZE);
       if (seq !== listSeq || !open) return;
       messages = page.messages ?? [];
       totalCount = page.total ?? messages.length;
@@ -167,10 +159,7 @@
 
   async function openAuditDialog() {
     if (!selected?.html) return;
-    if (!AuditDialogComp) {
-      const mod = await import('./mailpit/MailpitAuditDialog.svelte');
-      AuditDialogComp = mod.default;
-    }
+    if (!AuditDialogComp) AuditDialogComp = await loadMailpitAuditDialog();
     auditOpen = true;
     auditLoading = true;
     auditError = '';
@@ -185,15 +174,13 @@
   }
 
   async function toggleRead(id: string, nextRead: boolean) {
-    const prev = messages.find((m) => m.id === id)?.read;
     try {
       await servicesApi.mailpitMarkRead(id, nextRead);
       if (!open) return;
-      messages = messages.map((m) => (m.id === id ? { ...m, read: nextRead } : m));
-      if (prev !== undefined && prev !== nextRead) {
-        unreadCount = Math.max(0, unreadCount + (nextRead ? -1 : 1));
-        lastUnread = unreadCount;
-      }
+      const updated = computeUnreadAfterToggle(messages, unreadCount, id, nextRead);
+      messages = updated.messages;
+      unreadCount = updated.unreadCount;
+      lastUnread = unreadCount;
       onChanged?.();
     } catch (err) {
       if (open) onLog('mailpit', 'err', String(err));
@@ -263,14 +250,10 @@
     if (!open || confirmClear || confirmDeleteSearch || deleteTarget || auditOpen) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (messages.length === 0) return;
-    if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const idx = messages.findIndex((m) => m.id === selected?.id);
-      const delta = e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1;
-      const nextIdx = idx < 0 ? 0 : (idx + delta + messages.length) % messages.length;
-      void openMsg(messages[nextIdx].id);
-    }
+    const nextId = nextMailpitMessageId(messages, selected?.id, e.key);
+    if (!nextId) return;
+    e.preventDefault();
+    void openMsg(nextId);
   }
 
   $effect(() => {
