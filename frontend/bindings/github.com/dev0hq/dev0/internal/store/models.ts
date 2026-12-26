@@ -345,6 +345,42 @@ export class LogFilterPreset {
 }
 
 /**
+ * LogWatchItem represents one persisted tail-watch target scoped to a workspace key.
+ */
+export class LogWatchItem {
+    "workspaceKey": string;
+    "path": string;
+    "parser": string;
+    "createdAt": string;
+
+    /** Creates a new LogWatchItem instance. */
+    constructor($$source: Partial<LogWatchItem> = {}) {
+        if (!("workspaceKey" in $$source)) {
+            this["workspaceKey"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("parser" in $$source)) {
+            this["parser"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogWatchItem instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogWatchItem {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LogWatchItem($$parsedSource as Partial<LogWatchItem>);
+    }
+}
+
+/**
  * QueryHistoryEntry records a past SQL execution (with secrets redacted).
  */
 export class QueryHistoryEntry {

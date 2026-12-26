@@ -1,9 +1,13 @@
 <script lang="ts">
+  import type { Component } from 'svelte';
   import Icon from '../../components/Icon.svelte';
-  import { UiPopover, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import { UiSelect, type UiSelectItem } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
   import type { LogFilterPreset } from '../../lib/types';
+  import { logsApi } from '../../modules/logs/api';
   import LogsFilePickerPopover from './LogsFilePickerPopover.svelte';
-  import { CAP_ITEMS, LEVEL_ITEMS } from './logsHelpers';
+  import LogsFilterPopovers from './LogsFilterPopovers.svelte';
+  import { LEVEL_ITEMS } from './logsHelpers';
 
   interface Props {
     mode: 'buffer' | 'file';
@@ -71,13 +75,47 @@
     onSavePreset,
   }: Props = $props();
 
-  let presetsOpen = $state(false);
-  let fileOptsOpen = $state(false);
-  const isMerged = $derived(selectedFiles.length > 1);
+  let alertsOpen = $state(false);
+  let AlertsDialogComp = $state.raw<Component<{
+    open: boolean;
+    selectedFiles: string[];
+    selectedParser: string;
+    onClose: () => void;
+    onRestoreWatchPaths?: (paths: string[]) => void;
+  }> | null>(null);
+
+  async function openAlertsDialog() {
+    if (!AlertsDialogComp) {
+      const mod = await import('./LogsAlertsDialog.svelte');
+      AlertsDialogComp = mod.default;
+    }
+    alertsOpen = true;
+  }
+
+  async function exportFilteredCSV() {
+    try {
+      const levelFilter = severityValue === 'warn+' || severityValue === 'info+' ? '' : severityValue;
+      const minLevel = severityValue === 'warn+' ? 'warn' : severityValue === 'info+' ? 'info' : '';
+      const csv = await logsApi.exportLogs(
+        {
+          source: mode === 'buffer' ? source : '',
+          level: levelFilter === 'all' ? '' : levelFilter,
+          minLevel,
+          query: search.trim(),
+          limit: 2000,
+        },
+        'csv',
+      );
+      if (csv) {
+        await coreApi.saveFileWithDialog('Export logs CSV', 'dev0-logs.csv', 'CSV files', '*.csv', csv);
+      }
+    } catch {
+      // Errors surface in shell toast/log dialog if canceled.
+    }
+  }
 </script>
 
 <div class="log-filter-bar">
-  <!-- 1. Source / File (multi-file merge up to 8) -->
   {#if mode === 'buffer'}
     <UiSelect
       items={sourceItems}
@@ -92,7 +130,6 @@
     <LogsFilePickerPopover {files} {selectedFiles} {onSelectSingleFile} {onToggleMergedFile} />
   {/if}
 
-  <!-- 2. Severity (integrates Warn+ / Info+ / Error) -->
   <UiSelect
     items={LEVEL_ITEMS}
     value={severityValue}
@@ -102,7 +139,6 @@
     onValueChange={onSeverityChange}
   />
 
-  <!-- 3. Search with inline .* regex toggle inside input -->
   <div class="search-wrap">
     <span class="search-ico" aria-hidden="true"><Icon name="search" size={13} /></span>
     <input
@@ -134,121 +170,25 @@
     </div>
   </div>
 
-  <!-- 4. Presets ▾ (buffer mode) or File options ▾ (file mode) -->
-  {#if mode === 'buffer'}
-    <UiPopover
-      open={presetsOpen}
-      onOpenChange={(v) => (presetsOpen = v)}
-      align="end"
-      ariaLabel="Log filter presets"
-      contentClass="log-pop-menu"
-    >
-      {#snippet trigger({ props })}
-        <button {...props} class="btn btn-sm filter-trigger" type="button">
-          <span>Presets</span>
-          <Icon name="chevron-down" size={12} />
-        </button>
-      {/snippet}
-      <div class="pop-head"><span class="pop-title">Saved presets</span></div>
-      {#if presets.length === 0}
-        <div class="pop-empty muted">No saved presets yet.</div>
-      {:else}
-        <div class="preset-list">
-          {#each presets as p (p.id)}
-            <div class="preset-row" class:selected={selectedPresetId === p.id}>
-              <button
-                class="preset-apply"
-                type="button"
-                onclick={() => {
-                  onApplyPreset(p.id);
-                  presetsOpen = false;
-                }}
-              >
-                {p.name}
-              </button>
-              <button
-                class="btn-icon sm preset-del"
-                type="button"
-                title="Delete preset {p.name}"
-                aria-label="Delete preset {p.name}"
-                onclick={() => onDeletePreset(p.id)}
-              >
-                <Icon name="trash" size={12} />
-              </button>
-            </div>
-          {/each}
-        </div>
-      {/if}
-      <div class="pop-divider"></div>
-      <button
-        class="pop-action"
-        type="button"
-        disabled={savingPreset}
-        onclick={() => {
-          onSavePreset();
-          presetsOpen = false;
-        }}
-      >
-        <Icon name="plus" size={12} />
-        <span>Save current filters</span>
-      </button>
-    </UiPopover>
-  {:else}
-    <UiPopover
-      open={fileOptsOpen}
-      onOpenChange={(v) => (fileOptsOpen = v)}
-      align="end"
-      ariaLabel="File tail options"
-      contentClass="log-pop-menu"
-    >
-      {#snippet trigger({ props })}
-        <button {...props} class="btn btn-sm filter-trigger" class:is-active={isStreaming} type="button">
-          {#if isStreaming}<UiStatusDot tone="ok" />{/if}
-          <span>File options</span>
-          <Icon name="chevron-down" size={12} />
-        </button>
-      {/snippet}
-      <div class="opt-group">
-        <span class="opt-label">Parser</span>
-        <UiSelect
-          items={parserItems}
-          value={isMerged ? 'auto' : selectedParser}
-          disabled={isMerged}
-          compact={true}
-          mono={true}
-          ariaLabel="Select log parser"
-          onValueChange={onParserChange}
-        />
-        {#if isMerged}
-          <span class="opt-hint muted">Merged view uses auto-detection per file.</span>
-        {/if}
-      </div>
-      <div class="opt-group">
-        <span class="opt-label">Line cap</span>
-        <UiSelect
-          items={CAP_ITEMS}
-          value={String(lineCap)}
-          compact={true}
-          mono={true}
-          ariaLabel="Log line limit"
-          onValueChange={(next) => onLineCapChange(Number(next))}
-        />
-      </div>
-      <div class="pop-divider"></div>
-      <button
-        class="pop-action"
-        type="button"
-        disabled={selectedFiles.length === 0 || isMerged}
-        onclick={() => {
-          onToggleStream();
-          fileOptsOpen = false;
-        }}
-      >
-        <Icon name={isStreaming ? 'stop' : 'play'} size={12} />
-        <span>{isStreaming ? 'Stop live stream' : 'Stream live into Events'}</span>
-      </button>
-    </UiPopover>
-  {/if}
+  <LogsFilterPopovers
+    {mode}
+    {selectedFiles}
+    {selectedParser}
+    {parserItems}
+    {lineCap}
+    {isStreaming}
+    {presets}
+    {selectedPresetId}
+    {savingPreset}
+    {onParserChange}
+    {onLineCapChange}
+    {onToggleStream}
+    {onApplyPreset}
+    {onDeletePreset}
+    {onSavePreset}
+    onOpenAlerts={() => void openAlertsDialog()}
+    onExportCSV={() => void exportFilteredCSV()}
+  />
 
   {#if fieldFilters.length > 0}
     <div class="active-fields" role="group" aria-label="Active field filters">
@@ -267,6 +207,19 @@
   {/if}
 </div>
 
+{#if AlertsDialogComp && alertsOpen}
+  <AlertsDialogComp
+    open={alertsOpen}
+    {selectedFiles}
+    {selectedParser}
+    onClose={() => (alertsOpen = false)}
+    onRestoreWatchPaths={(paths) => {
+      if (paths.length > 0) onSelectSingleFile(paths[0]);
+      alertsOpen = false;
+    }}
+  />
+{/if}
+
 <style>
   .log-filter-bar {
     display: flex;
@@ -277,14 +230,6 @@
     border-bottom: 1px solid var(--border);
     background: var(--bg);
     flex: none;
-  }
-  .filter-trigger {
-    gap: 6px;
-  }
-  .filter-trigger.is-active {
-    background: var(--surface-2);
-    border-color: var(--border-strong);
-    color: var(--text);
   }
   .search-wrap {
     position: relative;
@@ -354,93 +299,5 @@
   }
   .active-field-pill:hover {
     background: var(--surface-hover);
-  }
-  :global(.log-pop-menu) {
-    width: 240px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .pop-head {
-    font-size: 0.7857rem;
-    color: var(--text-2);
-    padding: 0 2px;
-  }
-  .pop-title {
-    font-weight: 600;
-  }
-  .pop-empty,
-  .opt-hint {
-    font-size: 0.7857rem;
-    padding: 2px;
-  }
-  .preset-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 200px;
-    overflow-y: auto;
-  }
-  .preset-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 3px 6px;
-    border-radius: var(--radius-xs);
-  }
-  .preset-row:hover {
-    background: var(--surface-hover);
-  }
-  .preset-row.selected {
-    background: var(--surface-2);
-  }
-  .preset-apply {
-    flex: 1;
-    min-width: 0;
-    text-align: left;
-    font-size: 0.8571rem;
-    color: var(--text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .preset-del {
-    opacity: 0.65;
-  }
-  .preset-row:hover .preset-del,
-  .preset-del:focus-visible {
-    opacity: 1;
-  }
-  .pop-divider {
-    height: 1px;
-    background: var(--border);
-    margin: 2px 0;
-  }
-  .pop-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 6px;
-    border-radius: var(--radius-xs);
-    font-size: 0.8571rem;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .pop-action:hover:not(:disabled) {
-    background: var(--surface-2);
-  }
-  .pop-action:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .opt-group {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .opt-label {
-    font-size: 0.7857rem;
-    color: var(--text-2);
   }
 </style>

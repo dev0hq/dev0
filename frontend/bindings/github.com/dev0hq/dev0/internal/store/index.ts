@@ -7,6 +7,7 @@ export {
     GitAccount,
     HTTPRealtimeTemplate,
     LogFilterPreset,
+    LogWatchItem,
     QueryHistoryEntry,
     RedisConnection,
     RegisteredSite,

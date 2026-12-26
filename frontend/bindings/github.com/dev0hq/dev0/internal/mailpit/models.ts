@@ -77,6 +77,82 @@ export class ExtractedAction {
 }
 
 /**
+ * HTMLAuditIssue reports one link or accessibility finding inside an email HTML body.
+ */
+export class HTMLAuditIssue {
+    /**
+     * err | warn | info
+     */
+    "severity": string;
+    "rule": string;
+    "message": string;
+    "snippet"?: string;
+
+    /** Creates a new HTMLAuditIssue instance. */
+    constructor($$source: Partial<HTMLAuditIssue> = {}) {
+        if (!("severity" in $$source)) {
+            this["severity"] = "";
+        }
+        if (!("rule" in $$source)) {
+            this["rule"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTMLAuditIssue instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTMLAuditIssue {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HTMLAuditIssue($$parsedSource as Partial<HTMLAuditIssue>);
+    }
+}
+
+/**
+ * HTMLAuditReport summarizes pure-Go HTML link and accessibility checks for a Mailpit message.
+ */
+export class HTMLAuditReport {
+    "linkCount": number;
+    "imageCount": number;
+    "passed": boolean;
+    "issues": HTMLAuditIssue[];
+
+    /** Creates a new HTMLAuditReport instance. */
+    constructor($$source: Partial<HTMLAuditReport> = {}) {
+        if (!("linkCount" in $$source)) {
+            this["linkCount"] = 0;
+        }
+        if (!("imageCount" in $$source)) {
+            this["imageCount"] = 0;
+        }
+        if (!("passed" in $$source)) {
+            this["passed"] = false;
+        }
+        if (!("issues" in $$source)) {
+            this["issues"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTMLAuditReport instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTMLAuditReport {
+        const $$createField3_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("issues" in $$parsedSource) {
+            $$parsedSource["issues"] = $$createField3_0($$parsedSource["issues"]);
+        }
+        return new HTMLAuditReport($$parsedSource as Partial<HTMLAuditReport>);
+    }
+}
+
+/**
  * MessageDetail contains full email body preview, headers, tags, and attachment metadata.
  */
 export class MessageDetail {
@@ -124,8 +200,8 @@ export class MessageDetail {
      * Creates a new MessageDetail instance from a string or object.
      */
     static createFrom($$source: any = {}): MessageDetail {
-        const $$createField8_0 = $$createType0;
-        const $$createField9_0 = $$createType2;
+        const $$createField8_0 = $$createType2;
+        const $$createField9_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
@@ -168,7 +244,7 @@ export class MessagePage {
      * Creates a new MessagePage instance from a string or object.
      */
     static createFrom($$source: any = {}): MessagePage {
-        const $$createField3_0 = $$createType4;
+        const $$createField3_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("messages" in $$parsedSource) {
             $$parsedSource["messages"] = $$createField3_0($$parsedSource["messages"]);
@@ -229,7 +305,7 @@ export class MessageSummary {
      * Creates a new MessageSummary instance from a string or object.
      */
     static createFrom($$source: any = {}): MessageSummary {
-        const $$createField8_0 = $$createType0;
+        const $$createField8_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
@@ -239,8 +315,10 @@ export class MessageSummary {
 }
 
 // Private type creation functions
-const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = Attachment.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = MessageSummary.createFrom;
+const $$createType0 = HTMLAuditIssue.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = Attachment.createFrom;
 const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = MessageSummary.createFrom;
+const $$createType6 = $Create.Array($$createType5);

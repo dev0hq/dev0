@@ -209,8 +209,25 @@ export function ListWatchers(): $CancellablePromise<services$0.WatcherStatus[]> 
     });
 }
 
+/**
+ * MailpitAuditMessageHTML runs pure-Go link sanity and accessibility checks on a message's HTML body.
+ */
+export function MailpitAuditMessageHTML(id: string): $CancellablePromise<mailpit$0.HTMLAuditReport> {
+    return $Call.ByID(381617063, id).then(($result: any) => {
+        return $$createType27($result);
+    });
+}
+
 export function MailpitDeleteAll(): $CancellablePromise<void> {
     return $Call.ByID(1071166218);
+}
+
+/**
+ * MailpitDeleteBySearch removes all messages matching query. Non-loopback/remote targets
+ * require confirmRemote=true before executing the bulk delete.
+ */
+export function MailpitDeleteBySearch(query: string, confirmRemote: boolean): $CancellablePromise<number> {
+    return $Call.ByID(1809628114, query, confirmRemote);
 }
 
 export function MailpitDeleteMessage(id: string): $CancellablePromise<void> {
@@ -222,7 +239,7 @@ export function MailpitDeleteMessage(id: string): $CancellablePromise<void> {
  */
 export function MailpitExtractQuickActions(id: string): $CancellablePromise<mailpit$0.ExtractedAction[]> {
     return $Call.ByID(663233463, id).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType29($result);
     });
 }
 
@@ -231,13 +248,13 @@ export function MailpitExtractQuickActions(id: string): $CancellablePromise<mail
  */
 export function MailpitGetHeaders(id: string): $CancellablePromise<{ [_ in string]?: string[] }> {
     return $Call.ByID(3209638306, id).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType31($result);
     });
 }
 
 export function MailpitGetMessage(id: string): $CancellablePromise<mailpit$0.MessageDetail> {
     return $Call.ByID(3658922535, id).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType32($result);
     });
 }
 
@@ -245,9 +262,25 @@ export function MailpitGetRawMessage(id: string): $CancellablePromise<string> {
     return $Call.ByID(2505562005, id);
 }
 
+/**
+ * MailpitIsLoopback reports whether the configured Mailpit endpoint is loopback-local.
+ */
+export function MailpitIsLoopback(): $CancellablePromise<boolean> {
+    return $Call.ByID(2851293729);
+}
+
 export function MailpitListMessages(): $CancellablePromise<mailpit$0.MessageSummary[]> {
     return $Call.ByID(3415192280).then(($result: any) => {
-        return $$createType33($result);
+        return $$createType34($result);
+    });
+}
+
+/**
+ * MailpitListTags returns all Mailpit tags configured on the inbox.
+ */
+export function MailpitListTags(): $CancellablePromise<string[]> {
+    return $Call.ByID(1571965893).then(($result: any) => {
+        return $$createType30($result);
     });
 }
 
@@ -268,8 +301,32 @@ export function MailpitSaveAttachment(msgID: string, partID: string, fileName: s
 
 export function MailpitSearchMessages(query: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
     return $Call.ByID(115707876, query, start, limit).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType35($result);
     });
+}
+
+/**
+ * MailpitSearchMessagesByTag filters Mailpit messages by optional free-text query and tag name.
+ */
+export function MailpitSearchMessagesByTag(query: string, tag: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
+    return $Call.ByID(1361844839, query, tag, start, limit).then(($result: any) => {
+        return $$createType35($result);
+    });
+}
+
+/**
+ * MailpitStartLiveRefresh subscribes to Mailpit WebSocket/SSE updates (with 4s polling fallback)
+ * and emits "mailpit:live-event" notifications on the EventBus and Wails runtime.
+ */
+export function MailpitStartLiveRefresh(): $CancellablePromise<void> {
+    return $Call.ByID(3663326545);
+}
+
+/**
+ * MailpitStopLiveRefresh cancels any active Mailpit live refresh subscription.
+ */
+export function MailpitStopLiveRefresh(): $CancellablePromise<void> {
+    return $Call.ByID(3375660285);
 }
 
 export function MailpitUnread(): $CancellablePromise<number> {
@@ -317,7 +374,7 @@ export function ScanRuntimes(): $CancellablePromise<services$0.ServiceStatus[]> 
  */
 export function SearchMeilisearchIndex(endpoint: string, indexUID: string, query: string, apiKey: string): $CancellablePromise<presetsinspect$0.MeiliSearchResult> {
     return $Call.ByID(2271609082, endpoint, indexUID, query, apiKey).then(($result: any) => {
-        return $$createType35($result);
+        return $$createType36($result);
     });
 }
 
@@ -444,12 +501,13 @@ const $$createType23 = services$0.ServiceStatus.createFrom;
 const $$createType24 = $Create.Array($$createType23);
 const $$createType25 = services$0.WatcherStatus.createFrom;
 const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = mailpit$0.ExtractedAction.createFrom;
-const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = $Create.Array($Create.Any);
-const $$createType30 = $Create.Map($Create.Any, $$createType29);
-const $$createType31 = mailpit$0.MessageDetail.createFrom;
-const $$createType32 = mailpit$0.MessageSummary.createFrom;
-const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = mailpit$0.MessagePage.createFrom;
-const $$createType35 = presetsinspect$0.MeiliSearchResult.createFrom;
+const $$createType27 = mailpit$0.HTMLAuditReport.createFrom;
+const $$createType28 = mailpit$0.ExtractedAction.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = $Create.Array($Create.Any);
+const $$createType31 = $Create.Map($Create.Any, $$createType30);
+const $$createType32 = mailpit$0.MessageDetail.createFrom;
+const $$createType33 = mailpit$0.MessageSummary.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = mailpit$0.MessagePage.createFrom;
+const $$createType36 = presetsinspect$0.MeiliSearchResult.createFrom;

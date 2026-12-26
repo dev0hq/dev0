@@ -167,8 +167,8 @@ func (api *RedisAPI) RedisStreamTrim(connID, key string, maxLen int64, approx, c
 		return 0, err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
-		return 0, fmt.Errorf("production Redis stream trim requires explicit confirmation")
+	if err := checkRedisProdConfirm(c, confirmProd, "stream trim"); err != nil {
+		return 0, err
 	}
 	return client.StreamTrim(c, pw, key, maxLen, approx, safeMode)
 }
@@ -210,8 +210,8 @@ func (api *RedisAPI) RedisStreamAck(connID, key, group string, ids []string, con
 		return 0, err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
-		return 0, fmt.Errorf("production Redis XACK requires explicit confirmation")
+	if err := checkRedisProdConfirm(c, confirmProd, "XACK"); err != nil {
+		return 0, err
 	}
 	return client.StreamAck(c, pw, key, group, ids, safeMode)
 }
@@ -227,8 +227,8 @@ func (api *RedisAPI) RedisPublish(connID, channel, payload string, confirmProd b
 		return 0, err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
-		return 0, fmt.Errorf("production Redis PUBLISH requires explicit confirmation")
+	if err := checkRedisProdConfirm(c, confirmProd, "PUBLISH"); err != nil {
+		return 0, err
 	}
 	return client.Publish(c, pw, channel, payload, safeMode)
 }
@@ -289,4 +289,89 @@ func (api *RedisAPI) ClearRedisConsoleHistory(connID string) error {
 	}
 	_, err = deps.DB.SQL().Exec(`DELETE FROM redis_console_history WHERE connection_id = ?`, cid)
 	return err
+}
+
+// RedisStreamGroupCreate creates a Redis stream consumer group via XGROUP CREATE [MKSTREAM],
+// gated by Safe Mode and unified db.IsProdEnv confirmProd.
+func (api *RedisAPI) RedisStreamGroupCreate(connID, key, group, startID string, mkStream, confirmProd bool) error {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return err
+	}
+	if err := checkRedisProdConfirm(c, confirmProd, "XGROUP CREATE"); err != nil {
+		return err
+	}
+	return client.StreamGroupCreate(c, pw, key, group, startID, mkStream, deps.Config().SafeModeDefault)
+}
+
+// RedisStreamGroupDestroy removes a Redis stream consumer group via XGROUP DESTROY,
+// gated by Safe Mode and unified db.IsProdEnv confirmProd.
+func (api *RedisAPI) RedisStreamGroupDestroy(connID, key, group string, confirmProd bool) (int64, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return 0, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return 0, err
+	}
+	if err := checkRedisProdConfirm(c, confirmProd, "XGROUP DESTROY"); err != nil {
+		return 0, err
+	}
+	return client.StreamGroupDestroy(c, pw, key, group, deps.Config().SafeModeDefault)
+}
+
+// RedisStreamClaim claims pending stream entries for consumer via XCLAIM,
+// gated by Safe Mode and unified db.IsProdEnv confirmProd.
+func (api *RedisAPI) RedisStreamClaim(connID, key, group, consumer string, minIdleMs int64, ids []string, confirmProd bool) ([]redisx.StreamEntry, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRedisProdConfirm(c, confirmProd, "XCLAIM"); err != nil {
+		return nil, err
+	}
+	return client.StreamClaim(c, pw, key, group, consumer, minIdleMs, ids, deps.Config().SafeModeDefault)
+}
+
+// RedisStreamAutoClaim reclaims idle pending entries via XAUTOCLAIM,
+// gated by Safe Mode and unified db.IsProdEnv confirmProd.
+func (api *RedisAPI) RedisStreamAutoClaim(connID, key, group, consumer string, minIdleMs int64, start string, count int64, confirmProd bool) (redisx.StreamAutoClaimResult, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return redisx.StreamAutoClaimResult{}, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return redisx.StreamAutoClaimResult{}, err
+	}
+	if err := checkRedisProdConfirm(c, confirmProd, "XAUTOCLAIM"); err != nil {
+		return redisx.StreamAutoClaimResult{}, err
+	}
+	return client.StreamAutoClaim(c, pw, key, group, consumer, minIdleMs, start, count, deps.Config().SafeModeDefault)
+}
+
+// RedisStreamLagAlerts evaluates consumer group lag/pending counts against threshold (default 100).
+func (api *RedisAPI) RedisStreamLagAlerts(connID, key string, threshold int64) ([]redisx.StreamLagAlert, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := client.StreamInfoGroups(c, pw, key)
+	if err != nil {
+		return nil, err
+	}
+	return redisx.EvaluateStreamLagAlerts(groups, threshold), nil
 }

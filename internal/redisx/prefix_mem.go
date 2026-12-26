@@ -3,6 +3,7 @@ package redisx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,22 @@ type PrefixMemNode struct {
 	Children    []PrefixMemNode `json:"children,omitempty"`
 }
 
+// PrefixMemReport wraps a filtered prefix memory tree with sampling metadata and estimated total bytes.
+type PrefixMemReport struct {
+	Pattern             string          `json:"pattern"`
+	Separator           string          `json:"separator"`
+	SampledKeys         int             `json:"sampledKeys"`
+	SampledBytes        int64           `json:"sampledBytes"`
+	AvgBytesPerKey      int64           `json:"avgBytesPerKey"`
+	TotalDBKeys         int64           `json:"totalDbKeys"`
+	EstimatedTotalBytes int64           `json:"estimatedTotalBytes"`
+	EstimatedExact      bool            `json:"estimatedExact"`
+	EstimationNote      string          `json:"estimationNote,omitempty"`
+	ScanIterations      int             `json:"scanIterations"`
+	Truncated           bool            `json:"truncated"`
+	Nodes               []PrefixMemNode `json:"nodes"`
+}
+
 func normalizePrefixMemParams(sep string, maxKeys int) (string, int) {
 	if sep == "" {
 		sep = defaultPrefixSeparator
@@ -40,6 +57,34 @@ func normalizePrefixMemParams(sep string, maxKeys int) (string, int) {
 		maxKeys = maxPrefixMemKeys
 	}
 	return sep, maxKeys
+}
+
+func normalizePrefixMemPattern(pattern string) string {
+	p := strings.TrimSpace(pattern)
+	if p == "" {
+		return "*"
+	}
+	return p
+}
+
+// computePrefixMemEstimate extrapolates total bytes cleanly when scanning "*" and truncated.
+func computePrefixMemEstimate(pattern string, sampledKeys int, sampledBytes, totalDBKeys int64, truncated bool) (estimated int64, avg int64, exact bool, note string) {
+	if sampledKeys <= 0 {
+		return 0, 0, !truncated, ""
+	}
+	avg = sampledBytes / int64(sampledKeys)
+	if !truncated {
+		return sampledBytes, avg, true, ""
+	}
+	if pattern == "*" && totalDBKeys > int64(sampledKeys) {
+		ratio := float64(totalDBKeys) / float64(sampledKeys)
+		extrap := float64(sampledBytes) * ratio
+		if extrap > float64(1<<62) {
+			return 1 << 62, avg, false, "Extrapolated from DBSIZE and sampled average (clamped)"
+		}
+		return int64(extrap), avg, false, fmt.Sprintf("Extrapolated across %d DB keys from %d sampled", totalDBKeys, sampledKeys)
+	}
+	return sampledBytes, avg, false, "Sampled subset only (pattern match total unavailable)"
 }
 
 type prefixBuilderNode struct {
@@ -119,10 +164,27 @@ func AnalyzePrefixMemory(ctx context.Context, conn store.DBConnection, pw, sep s
 
 // AnalyzePrefixMemory performs bounded cursor SCAN + MEMORY USAGE sampling using Client pooling and SSH dialing.
 func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnection, pw, sep string, maxKeys int) ([]PrefixMemNode, error) {
-	separator, limit := normalizePrefixMemParams(sep, maxKeys)
-	rc, release, err := c.acquire(conn, pw)
+	report, err := c.AnalyzePrefixMemoryFiltered(ctx, conn, pw, sep, "*", maxKeys)
 	if err != nil {
 		return nil, err
+	}
+	return report.Nodes, nil
+}
+
+// AnalyzePrefixMemoryFiltered performs bounded cursor SCAN MATCH + MEMORY USAGE sampling
+// (capped at 2,000 keys and 64 SCAN iterations) and extrapolates total DB byte usage when truncated.
+func AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBConnection, pw, sep, pattern string, maxKeys int) (PrefixMemReport, error) {
+	return NewClient(nil).AnalyzePrefixMemoryFiltered(ctx, conn, pw, sep, pattern, maxKeys)
+}
+
+// AnalyzePrefixMemoryFiltered performs bounded filtered cursor SCAN + MEMORY USAGE sampling
+// using Client pooling and SSH dialing.
+func (c *Client) AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBConnection, pw, sep, pattern string, maxKeys int) (PrefixMemReport, error) {
+	separator, limit := normalizePrefixMemParams(sep, maxKeys)
+	matchPattern := normalizePrefixMemPattern(pattern)
+	rc, release, err := c.acquire(conn, pw)
+	if err != nil {
+		return PrefixMemReport{}, err
 	}
 	defer release()
 
@@ -137,6 +199,8 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 
 	seen := make(map[string]struct{}, limit)
 	keys := make([]string, 0, limit)
+	scanIters := 0
+	truncated := false
 	scanNode := func(scanner interface {
 		Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
 	}, targetLimit int) error {
@@ -149,12 +213,14 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 			if batchCount < 10 {
 				batchCount = 10
 			}
-			batch, next, err := scanner.Scan(ctx, cursor, "*", batchCount).Result()
+			scanIters++
+			batch, next, err := scanner.Scan(ctx, cursor, matchPattern, batchCount).Result()
 			if err != nil {
 				return err
 			}
 			for _, k := range batch {
 				if len(keys) >= targetLimit {
+					truncated = true
 					break
 				}
 				if _, exists := seen[k]; exists {
@@ -164,22 +230,30 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 				keys = append(keys, k)
 			}
 			if next == 0 {
-				break
+				return nil
 			}
 			cursor = next
 		}
+		truncated = true
 		return nil
 	}
 
+	var totalDBKeys int64
 	if cc, ok := rc.(*redis.ClusterClient); ok {
 		masters, merr := collectClusterMasters(ctx, cc)
 		if merr != nil {
-			return nil, merr
+			return PrefixMemReport{}, merr
+		}
+		for _, shard := range masters {
+			if n, derr := shard.DBSize(ctx).Result(); derr == nil {
+				totalDBKeys += n
+			}
 		}
 		if len(masters) > 0 {
 			perShard := max(limit/len(masters), 1)
 			for i, shard := range masters {
 				if len(keys) >= limit {
+					truncated = true
 					break
 				}
 				target := min(len(keys)+perShard, limit)
@@ -187,7 +261,7 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 					target = limit
 				}
 				if err := scanNode(shard, target); err != nil {
-					return nil, err
+					return PrefixMemReport{}, err
 				}
 			}
 			for _, shard := range masters {
@@ -195,18 +269,29 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 					break
 				}
 				if err := scanNode(shard, limit); err != nil {
-					return nil, err
+					return PrefixMemReport{}, err
 				}
 			}
 		}
 	} else {
+		if n, derr := rc.DBSize(ctx).Result(); derr == nil {
+			totalDBKeys = n
+		}
 		if err := scanNode(rc, limit); err != nil {
-			return nil, err
+			return PrefixMemReport{}, err
 		}
 	}
 
 	if len(keys) == 0 {
-		return []PrefixMemNode{}, nil
+		return PrefixMemReport{
+			Pattern:        matchPattern,
+			Separator:      separator,
+			TotalDBKeys:    totalDBKeys,
+			ScanIterations: scanIters,
+			Truncated:      truncated,
+			EstimatedExact: !truncated,
+			Nodes:          []PrefixMemNode{},
+		}, nil
 	}
 
 	pipe := rc.Pipeline()
@@ -217,6 +302,7 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 	_, _ = pipe.Exec(ctx)
 
 	entries := make([]KeyMemoryEntry, 0, len(keys))
+	var sampledBytes int64
 	var firstErr error
 	for i, k := range keys {
 		b, memErr := memCmds[i].Result()
@@ -226,10 +312,25 @@ func (c *Client) AnalyzePrefixMemory(ctx context.Context, conn store.DBConnectio
 			}
 			continue
 		}
+		sampledBytes += b
 		entries = append(entries, KeyMemoryEntry{Key: k, Bytes: b})
 	}
 	if len(entries) == 0 && firstErr != nil {
-		return nil, firstErr
+		return PrefixMemReport{}, firstErr
 	}
-	return buildPrefixMemTree(entries, separator), nil
+	estimated, avg, exact, note := computePrefixMemEstimate(matchPattern, len(entries), sampledBytes, totalDBKeys, truncated)
+	return PrefixMemReport{
+		Pattern:             matchPattern,
+		Separator:           separator,
+		SampledKeys:         len(entries),
+		SampledBytes:        sampledBytes,
+		AvgBytesPerKey:      avg,
+		TotalDBKeys:         totalDBKeys,
+		EstimatedTotalBytes: estimated,
+		EstimatedExact:      exact,
+		EstimationNote:      note,
+		ScanIterations:      scanIters,
+		Truncated:           truncated,
+		Nodes:               buildPrefixMemTree(entries, separator),
+	}, nil
 }

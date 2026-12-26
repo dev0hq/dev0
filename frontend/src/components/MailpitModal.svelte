@@ -1,12 +1,15 @@
 <script lang="ts">
-  import ConfirmModal from './ConfirmModal.svelte';
+  import type { Component } from 'svelte';
+  import MailpitConfirmModals from './mailpit/MailpitConfirmModals.svelte';
   import MailpitMessageList from './mailpit/MailpitMessageList.svelte';
   import MailpitMessagePreview from './mailpit/MailpitMessagePreview.svelte';
+  import MailpitModalHeader from './mailpit/MailpitModalHeader.svelte';
   import { buildInboxMenuItems, buildMessageMenuItems, PAGE_SIZE } from './mailpit/mailpitHelpers';
-  import { UiButton, UiDialog, UiDropdownMenu } from './ui';
+  import { startMailpitLiveRefresh } from './mailpit/mailpitLive';
+  import { UiDialog } from './ui';
   import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
-  import { servicesApi } from '../modules/services/api';
+  import { servicesApi, type MailpitHTMLAuditReport } from '../modules/services/api';
   import type { MailpitExtractedAction, MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
 
   interface Props {
@@ -18,6 +21,9 @@
 
   let { open, onClose, onChanged, onLog }: Props = $props();
   let messages = $state<MailpitMessageSummary[]>([]);
+  let tags = $state<string[]>([]);
+  let selectedTag = $state('');
+  let isLoopback = $state(true);
   let selected = $state<MailpitMessageDetail | null>(null);
   let selectedRaw = $state('');
   let selectedHeaders = $state<Record<string, string[]> | null>(null);
@@ -32,15 +38,36 @@
   let busy = $state(false);
   let autoPoll = $state(false);
   let confirmClear = $state(false);
+  let confirmDeleteSearch = $state(false);
   let deleteTarget = $state<MailpitMessageDetail | null>(null);
+
+  let auditOpen = $state(false);
+  let auditLoading = $state(false);
+  let auditError = $state('');
+  let auditReport = $state<MailpitHTMLAuditReport | null>(null);
+  let AuditDialogComp = $state.raw<Component<{
+    open: boolean;
+    subject: string;
+    report: MailpitHTMLAuditReport | null;
+    loading: boolean;
+    errorMsg: string;
+    onClose: () => void;
+  }> | null>(null);
+
   let listSeq = 0;
   let msgSeq = 0;
   let lastUnread: number | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const filtered = $derived(messages);
   const selectedSummary = $derived(selected ? (messages.find((m) => m.id === selected?.id) ?? null) : null);
   const hasExternalImages = $derived(Boolean(selected?.html && /<img[^>]+src=["']https?:/i.test(selected.html)));
+  const activeSearchQuery = $derived(
+    selectedTag
+      ? search.trim()
+        ? `tag:"${selectedTag.replaceAll('"', '\\"')}" ${search.trim()}`
+        : `tag:"${selectedTag.replaceAll('"', '\\"')}"`
+      : search.trim(),
+  );
 
   const inboxMenuItems = $derived(
     buildInboxMenuItems({
@@ -68,20 +95,30 @@
     }),
   );
 
+  async function refreshMeta() {
+    const [nextTags, local] = await Promise.all([
+      servicesApi.mailpitListTags().catch(() => [] as string[]),
+      servicesApi.mailpitIsLoopback().catch(() => true),
+    ]);
+    if (!open) return;
+    tags = nextTags;
+    isLoopback = local;
+  }
+
   async function refresh(notify = false, start = pageStart) {
     const seq = ++listSeq;
     busy = true;
     errorMsg = '';
     try {
-      const page = await servicesApi.mailpitSearchMessages(search.trim(), start, PAGE_SIZE);
+      const page = selectedTag
+        ? await servicesApi.mailpitSearchMessagesByTag(search.trim(), selectedTag, start, PAGE_SIZE)
+        : await servicesApi.mailpitSearchMessages(search.trim(), start, PAGE_SIZE);
       if (seq !== listSeq || !open) return;
       messages = page.messages ?? [];
       totalCount = page.total ?? messages.length;
       unreadCount = page.unread ?? messages.filter((m) => !m.read).length;
       pageStart = page.start ?? start;
-      if (notify || (lastUnread !== null && unreadCount !== lastUnread)) {
-        onChanged?.();
-      }
+      if (notify || (lastUnread !== null && unreadCount !== lastUnread)) onChanged?.();
       lastUnread = unreadCount;
     } catch (err) {
       if (seq !== listSeq || !open) return;
@@ -118,15 +155,32 @@
       quickActions = actions;
       if (!detail.html && viewMode === 'html') viewMode = 'text';
       if (viewMode === 'raw' || viewMode === 'headers') viewMode = 'text';
-      const wasUnread = messages.some((m) => m.id === id && !m.read);
-      if (wasUnread) {
+      if (messages.some((m) => m.id === id && !m.read)) {
         messages = messages.map((m) => (m.id === id ? { ...m, read: true } : m));
         unreadCount = Math.max(0, unreadCount - 1);
         onChanged?.();
       }
     } catch (err) {
-      if (seq !== msgSeq || !open) return;
-      onLog('mailpit', 'err', String(err));
+      if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
+    }
+  }
+
+  async function openAuditDialog() {
+    if (!selected?.html) return;
+    if (!AuditDialogComp) {
+      const mod = await import('./mailpit/MailpitAuditDialog.svelte');
+      AuditDialogComp = mod.default;
+    }
+    auditOpen = true;
+    auditLoading = true;
+    auditError = '';
+    auditReport = null;
+    try {
+      auditReport = await servicesApi.mailpitAuditMessageHTML(selected.id);
+    } catch (err) {
+      auditError = String(err);
+    } finally {
+      auditLoading = false;
     }
   }
 
@@ -206,22 +260,23 @@
   }
 
   function handleModalKeydown(e: KeyboardEvent) {
-    if (!open || confirmClear || deleteTarget) return;
+    if (!open || confirmClear || confirmDeleteSearch || deleteTarget || auditOpen) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (filtered.length === 0) return;
+    if (messages.length === 0) return;
     if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const idx = filtered.findIndex((m) => m.id === selected?.id);
+      const idx = messages.findIndex((m) => m.id === selected?.id);
       const delta = e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1;
-      const nextIdx = idx < 0 ? 0 : (idx + delta + filtered.length) % filtered.length;
-      void openMsg(filtered[nextIdx].id);
+      const nextIdx = idx < 0 ? 0 : (idx + delta + messages.length) % messages.length;
+      void openMsg(messages[nextIdx].id);
     }
   }
 
   $effect(() => {
     if (open) {
       void refresh(false, 0);
+      void refreshMeta();
       return () => {
         if (searchTimer) {
           clearTimeout(searchTimer);
@@ -233,6 +288,8 @@
       listSeq += 1;
       msgSeq += 1;
       messages = [];
+      tags = [];
+      selectedTag = '';
       selected = null;
       selectedRaw = '';
       viewMode = 'text';
@@ -241,6 +298,8 @@
       totalCount = 0;
       unreadCount = 0;
       autoPoll = false;
+      auditOpen = false;
+      confirmDeleteSearch = false;
       errorMsg = '';
       busy = false;
       lastUnread = null;
@@ -249,12 +308,12 @@
 
   $effect(() => {
     if (!open || !autoPoll) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && !busy) {
+    return startMailpitLiveRefresh(() => {
+      if (!busy) {
         void refresh(false);
+        void refreshMeta();
       }
-    }, 4000);
-    return () => clearInterval(timer);
+    });
   });
 </script>
 
@@ -269,64 +328,48 @@
   height="min(620px, calc(100dvh - 36px))"
   padding="0"
   overflow="hidden"
-  dismissible={!confirmClear && !deleteTarget}
+  dismissible={!confirmClear && !confirmDeleteSearch && !deleteTarget && !auditOpen}
 >
   <div class="modal-inner">
-    <div class="mhead">
-      <div class="head-left">
-        <strong class="modal-title">Mailpit inbox</strong>
-        <span class="mono muted port-label">127.0.0.1:8025</span>
-        {#if totalCount > 0}
-          <span class="badge off">{unreadCount} unread / {totalCount}</span>
-        {/if}
-        {#if autoPoll}
-          <span class="mono text-ok poll-label">Auto-refresh on</span>
-        {/if}
-      </div>
-      <div class="row-gap-sm">
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="refresh"
-          disabled={busy}
-          title={busy ? 'Refreshing…' : 'Refresh inbox'}
-          ariaLabel="Refresh inbox"
-          onclick={() => void refresh()}
-        />
-        <UiDropdownMenu
-          triggerClass="btn-icon sm"
-          triggerIcon="more-horizontal"
-          triggerIconSize={14}
-          align="end"
-          ariaLabel="Inbox actions"
-          title="Inbox actions"
-          items={inboxMenuItems}
-        />
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="close"
-          title="Close"
-          ariaLabel="Close Mailpit inbox"
-          onclick={onClose}
-        />
-      </div>
-    </div>
+    <MailpitModalHeader
+      {isLoopback}
+      {totalCount}
+      {unreadCount}
+      {autoPoll}
+      {busy}
+      canAudit={Boolean(selected?.html)}
+      {inboxMenuItems}
+      onAudit={() => void openAuditDialog()}
+      onRefresh={() => {
+        void refresh();
+        void refreshMeta();
+      }}
+      {onClose}
+    />
     {#if errorMsg}
       <div class="inline-banner err" role="alert">{errorMsg} — start Mailpit in Services to capture local emails.</div>
     {/if}
     <div class="mbody">
       <MailpitMessageList
-        messages={filtered}
+        {messages}
         selectedId={selected?.id ?? null}
         {search}
+        {tags}
+        {selectedTag}
         {pageStart}
         {totalCount}
         {busy}
         {errorMsg}
         onSearchChange={scheduleSearch}
+        onTagChange={(t) => {
+          selectedTag = t;
+          pageStart = 0;
+          void refresh(false, 0);
+        }}
+        onDeleteBySearch={() => (confirmDeleteSearch = true)}
         onClearSearch={() => {
           search = '';
+          selectedTag = '';
           pageStart = 0;
           void refresh(false, 0);
         }}
@@ -351,94 +394,39 @@
   </div>
 </UiDialog>
 
-<ConfirmModal
-  open={Boolean(deleteTarget)}
-  title="Delete email?"
-  message={`Delete "${deleteTarget?.subject || '(no subject)'}" from Mailpit?`}
-  confirmLabel="Delete"
-  danger={true}
-  onCancel={() => (deleteTarget = null)}
-  onConfirm={async () => {
-    const tgt = deleteTarget;
-    deleteTarget = null;
-    if (!tgt) return;
-    try {
-      await servicesApi.mailpitDeleteMessage(tgt.id);
-      if (selected?.id === tgt.id) selected = null;
-      await refresh(true);
-    } catch (e) {
-      onLog('mailpit', 'err', String(e));
-    }
-  }}
-/>
+{#if AuditDialogComp && auditOpen}
+  <AuditDialogComp open={auditOpen} subject={selected?.subject ?? ''} report={auditReport} loading={auditLoading} errorMsg={auditError} onClose={() => (auditOpen = false)} />
+{/if}
 
-<ConfirmModal
-  open={confirmClear}
-  title="Clear Mailpit inbox?"
-  message={`Delete all ${totalCount} captured local emails from Mailpit?`}
-  confirmLabel="Clear all"
-  danger={true}
-  onCancel={() => (confirmClear = false)}
-  onConfirm={async () => {
-    confirmClear = false;
-    try {
-      await servicesApi.mailpitDeleteAll();
-      msgSeq += 1;
-      selected = null;
-      if (open) {
-        await refresh(true);
-      } else {
-        onChanged?.();
-      }
-    } catch (e) {
-      onLog('mailpit', 'err', String(e));
-    }
+<MailpitConfirmModals
+  {deleteTarget}
+  {confirmDeleteSearch}
+  {confirmClear}
+  {isLoopback}
+  {totalCount}
+  {activeSearchQuery}
+  {onLog}
+  onCancelDelete={() => (deleteTarget = null)}
+  onDeletedMessage={async (id) => {
+    if (selected?.id === id) selected = null;
+    await refresh(true);
+  }}
+  onCancelDeleteSearch={() => (confirmDeleteSearch = false)}
+  onDeletedSearch={async () => {
+    selected = null;
+    await refresh(true, 0);
+  }}
+  onCancelClear={() => (confirmClear = false)}
+  onCleared={async () => {
+    msgSeq += 1;
+    selected = null;
+    if (open) await refresh(true);
+    else onChanged?.();
   }}
 />
 
 <style>
-  .modal-inner {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .mhead {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-ctx);
-  }
-  .modal-title {
-    font-family: var(--font-display);
-    font-size: 1.0714rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-  .head-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .port-label,
-  .poll-label {
-    font-size: 0.7857rem;
-  }
-  .mbody {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 300px minmax(0, 1fr);
-    min-height: 0;
-  }
-  @media (max-width: 760px) {
-    .mbody {
-      grid-template-columns: 1fr;
-      grid-template-rows: 180px 1fr;
-    }
-  }
+  .modal-inner { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+  .mbody { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 760px) { .mbody { grid-template-columns: 1fr; grid-template-rows: 180px 1fr; } }
 </style>

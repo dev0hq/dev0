@@ -753,6 +753,102 @@ export class HTTPSavedRequest {
 }
 
 /**
+ * LogAlertMatch describes a log entry matching a saved LogAlertRule.
+ */
+export class LogAlertMatch {
+    "ruleId": string;
+    "ruleName": string;
+    "source": string;
+    "level": string;
+    "message": string;
+    "ts": string;
+
+    /** Creates a new LogAlertMatch instance. */
+    constructor($$source: Partial<LogAlertMatch> = {}) {
+        if (!("ruleId" in $$source)) {
+            this["ruleId"] = "";
+        }
+        if (!("ruleName" in $$source)) {
+            this["ruleName"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("level" in $$source)) {
+            this["level"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("ts" in $$source)) {
+            this["ts"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogAlertMatch instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogAlertMatch {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LogAlertMatch($$parsedSource as Partial<LogAlertMatch>);
+    }
+}
+
+/**
+ * LogAlertRule persists a regex log alert rule that emits shell notifications on match.
+ */
+export class LogAlertRule {
+    "id": string;
+    "name": string;
+    "source": string;
+    "minLevel": string;
+    "pattern": string;
+    "enabled": boolean;
+    "cooldownSec": number;
+    "createdAt": string;
+
+    /** Creates a new LogAlertRule instance. */
+    constructor($$source: Partial<LogAlertRule> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("minLevel" in $$source)) {
+            this["minLevel"] = "";
+        }
+        if (!("pattern" in $$source)) {
+            this["pattern"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("cooldownSec" in $$source)) {
+            this["cooldownSec"] = 0;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LogAlertRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LogAlertRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LogAlertRule($$parsedSource as Partial<LogAlertRule>);
+    }
+}
+
+/**
  * LogFilterPreset aliases store.LogFilterPreset to keep the existing Wails/JSON contract unchanged.
  */
 export const LogFilterPreset = store$0.LogFilterPreset;

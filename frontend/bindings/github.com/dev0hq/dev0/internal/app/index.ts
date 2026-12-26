@@ -49,6 +49,8 @@ export {
     HTTPHistoryItem,
     HTTPRuleEvalResult,
     HTTPSavedRequest,
+    LogAlertMatch,
+    LogAlertRule,
     LogFilterPreset,
     LogQueryResult,
     MCPAuditEntry,
