@@ -14,13 +14,18 @@ import (
 )
 
 func TestIsProdEnv(t *testing.T) {
-	prodCases := []string{"prod", "PROD", "production", "Production", " prod ", "prod-us", "prod_main", "production-eu"}
+	prodCases := []string{
+		"prod", "PROD", "production", "Production", " prod ",
+		"live", "LIVE", " live ",
+		"prod-us", "prod_main", "production-eu", "production_primary",
+		"live-eu", "live_main",
+	}
 	for _, env := range prodCases {
 		if !IsProdEnv(env) {
 			t.Errorf("expected IsProdEnv(%q) == true", env)
 		}
 	}
-	safeCases := []string{"", "local", "dev", "development", "staging", "test", "preview", "product"}
+	safeCases := []string{"", " ", "local", "dev", "development", "staging", "test", "preview", "product", "liveness"}
 	for _, env := range safeCases {
 		if IsProdEnv(env) {
 			t.Errorf("expected IsProdEnv(%q) == false", env)

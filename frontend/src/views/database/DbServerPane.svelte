@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { UiAlertDialog, UiButton, UiEmptyState, UiStatusDot, UiTabs, type UiTabItem } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { DBConnection } from '../../lib/types';
   import {
     databaseApi,
@@ -33,7 +34,7 @@
   let reqSeq = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  const isProd = $derived(active?.env === 'production');
+  const isProd = $derived(isProdEnv(active?.env));
   const readOnly = $derived(isReadOnly || Boolean(active?.readOnly) || Boolean(summary?.readOnly));
   const subTabs = $derived<UiTabItem[]>([
     { id: 'processes', label: 'Processes', icon: 'cpu', count: processes.length || undefined },

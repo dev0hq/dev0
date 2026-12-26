@@ -127,18 +127,7 @@ export function worktreeSlug(branch: string): string {
   return trimmed || 'wt';
 }
 
-export function isProdDbEnv(env?: string): boolean {
-  const low = (env ?? '').trim().toLowerCase();
-  if (!low) return false;
-  return (
-    low === 'prod' ||
-    low === 'production' ||
-    low.startsWith('prod-') ||
-    low.startsWith('prod_') ||
-    low.startsWith('production-') ||
-    low.startsWith('production_')
-  );
-}
+export { isProdEnv as isProdDbEnv } from '../../lib/prodEnv';
 
 export const SITE_RUNTIME_OPTIONS = [
   { value: 'php', label: 'php' },

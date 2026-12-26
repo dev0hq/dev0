@@ -519,7 +519,7 @@ func ExplainQueryAnalyze(ctx context.Context, handle *sql.DB, engine, sqlStr str
 // ExplainQueryAnalyze acquires a pooled handle and runs rollback-wrapped EXPLAIN ANALYZE.
 // Production connections are blocked unless confirmProd is true.
 func (m *Manager) ExplainQueryAnalyze(ctx context.Context, conn store.DBConnection, password, sqlStr string, confirmProd bool) (QueryPlan, error) {
-	if strings.EqualFold(conn.Env, "production") && !confirmProd {
+	if IsProdEnv(conn.Env) && !confirmProd {
 		return QueryPlan{}, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", conn.Label)
 	}
 	handle, release, err := m.acquire(conn, password)
@@ -580,7 +580,7 @@ func sanitizeCSVCell(cell string) string {
 			return false
 		}
 		switch s[0] {
-		case '=', '+', '@', '\t', '\r':
+		case '=', '+', '@', '\t', '\r', '\n':
 			return true
 		case '-':
 			return !plainNegNumRe.MatchString(strings.TrimSpace(s))

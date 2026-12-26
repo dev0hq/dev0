@@ -12,7 +12,7 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 )
 
-// NeutralizeCSVCell prefixes spreadsheet formula triggers (=, +, -, @, \t, \r)
+// NeutralizeCSVCell prefixes spreadsheet formula triggers (=, +, -, @, \t, \r, \n)
 // with a single quote to defend against CSV formula injection.
 func NeutralizeCSVCell(cell string) string {
 	if cell == "" {
@@ -23,7 +23,7 @@ func NeutralizeCSVCell(cell string) string {
 			return false
 		}
 		switch s[0] {
-		case '=', '+', '-', '@', '\t', '\r':
+		case '=', '+', '-', '@', '\t', '\r', '\n':
 			return true
 		default:
 			return false

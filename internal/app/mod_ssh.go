@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
 
@@ -402,7 +403,7 @@ func (api *SSHAPI) RunSSHCommandChecked(hostID, command string, confirmProd bool
 	if err != nil {
 		return ssh.CommandResult{}, err
 	}
-	if h, ok, gerr := deps.DB.GetSSHHost(hostID); gerr == nil && ok && strings.EqualFold(h.Env, "production") && !confirmProd {
+	if h, ok, gerr := deps.DB.GetSSHHost(hostID); gerr == nil && ok && db.IsProdEnv(h.Env) && !confirmProd {
 		if looksDestructiveSSHCommand(command) {
 			return ssh.CommandResult{}, fmt.Errorf("destructive command on production host %q requires explicit confirmation", h.Label)
 		}

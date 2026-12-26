@@ -108,7 +108,7 @@ func (api *DBAPI) ExplainDBQueryAnalyze(connID, sqlText string, confirmProd bool
 	if err != nil {
 		return db.QueryPlan{}, err
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return db.QueryPlan{}, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", c.Label)
 	}
 	parentCtx := deps.StopCtx
@@ -226,6 +226,12 @@ func (api *DBAPI) UpdateDBRowByKey(connID, table string, pkValues map[string]any
 	if err != nil {
 		return err
 	}
+	if c.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: row update on production connection %q requires explicit confirmation", c.Label)
+	}
 	return sqlMgr.UpdateRowByKey(c, pw, table, pkValues, targetCol, newVal)
 }
 
@@ -237,6 +243,12 @@ func (api *DBAPI) DeleteDBRowByKey(connID, table string, pkValues map[string]any
 	c, pw, err := deps.ResolveConn(connID)
 	if err != nil {
 		return err
+	}
+	if c.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: row delete on production connection %q requires explicit confirmation", c.Label)
 	}
 	return sqlMgr.DeleteRowByKey(c, pw, table, pkValues)
 }
@@ -256,7 +268,10 @@ func (api *DBAPI) ApplyDBBatchEditsConfirmed(connID, table string, edits []db.Ro
 	if err != nil {
 		return err
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if c.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return fmt.Errorf("production database batch edit requires explicit confirmation")
 	}
 	return sqlMgr.ApplyBatchEdits(c, pw, table, edits)
@@ -296,6 +311,12 @@ func (api *DBAPI) InsertDBRow(connID, table string, values map[string]any) error
 	if err != nil {
 		return err
 	}
+	if c.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: row insert on production connection %q requires explicit confirmation", c.Label)
+	}
 	return sqlMgr.InsertRow(c, pw, table, values)
 }
 
@@ -313,6 +334,12 @@ func (api *DBAPI) ImportSQLDump(connID, filePath string) (db.ImportResult, error
 	c, pw, err := deps.ResolveConn(connID)
 	if err != nil {
 		return db.ImportResult{}, err
+	}
+	if c.ReadOnly {
+		return db.ImportResult{}, fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return db.ImportResult{}, fmt.Errorf("blocked: SQL import on production connection %q requires explicit confirmation", c.Label)
 	}
 	res, err := sqlMgr.ImportSQLFile(c, pw, cleanPath)
 	if err == nil {
@@ -339,6 +366,12 @@ func (api *DBAPI) ImportSQLText(connID, fileName, sqlText string) (db.ImportResu
 	c, pw, err := deps.ResolveConn(connID)
 	if err != nil {
 		return db.ImportResult{}, err
+	}
+	if c.ReadOnly {
+		return db.ImportResult{}, fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return db.ImportResult{}, fmt.Errorf("blocked: SQL import on production connection %q requires explicit confirmation", c.Label)
 	}
 	res, err := sqlMgr.ImportSQLText(c, pw, fileName, sqlText)
 	if err == nil {
@@ -372,6 +405,12 @@ func (api *DBAPI) RestoreDB(connID, backupPath string) error {
 	c, _, err := deps.ResolveConn(connID)
 	if err != nil {
 		return err
+	}
+	if c.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: database restore on production connection %q requires explicit confirmation", c.Label)
 	}
 	db.EvictPool(connID)
 	return db.RestoreSQLiteFromDir(c, backupPath, deps.Config().BackupDir)

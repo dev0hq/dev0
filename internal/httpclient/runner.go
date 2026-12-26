@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 const (
@@ -334,7 +336,7 @@ func RunCollection(
 		out.ExecutedSteps++
 
 		if err != nil {
-			stepRes.Error = err.Error()
+			stepRes.Error = store.Redact(err.Error())
 			stepRes.Passed = false
 			out.FailedSteps++
 			out.Steps = append(out.Steps, stepRes)

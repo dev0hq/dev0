@@ -78,12 +78,100 @@ func normalizeStreamSyncCap(n int) int {
 	return n
 }
 
+func checkBalancedWhereParens(s string, mode sqlScanMode) error {
+	depth := 0
+	inSingle := false
+	inSingleEscape := false
+	inDouble := false
+	inBacktick := false
+	inBracket := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		var next byte
+		if i+1 < len(s) {
+			next = s[i+1]
+		}
+		if inSingle {
+			if inSingleEscape && ch == '\\' && next != 0 {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				if next == '\'' {
+					i++
+				} else {
+					inSingle = false
+					inSingleEscape = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '"' {
+				if next == '"' {
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		if inBacktick {
+			if ch == '`' {
+				if next == '`' {
+					i++
+				} else {
+					inBacktick = false
+				}
+			}
+			continue
+		}
+		if inBracket {
+			if ch == ']' {
+				if next == ']' {
+					i++
+				} else {
+					inBracket = false
+				}
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+			inSingleEscape = mode.backslashEscape
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '[':
+			if mode.bracketIdent {
+				inBracket = true
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return fmt.Errorf("blocked: WHERE filter has unbalanced parentheses")
+			}
+		}
+	}
+	if inSingle || inDouble || inBacktick || inBracket {
+		return fmt.Errorf("blocked: WHERE filter contains unterminated quote or identifier")
+	}
+	if depth != 0 {
+		return fmt.Errorf("blocked: WHERE filter has unbalanced parentheses")
+	}
+	return nil
+}
+
 func validateDataDiffWhere(where string) (string, error) {
 	trimmed := strings.TrimSpace(where)
 	if trimmed == "" {
 		return "", nil
 	}
-	if strings.ContainsRune(trimmed, '\x00') ||
+	if strings.ContainsAny(trimmed, "\x00\r\n#") ||
 		strings.Contains(trimmed, ";") ||
 		strings.Contains(trimmed, "--") ||
 		strings.Contains(trimmed, "/*") ||
@@ -94,6 +182,27 @@ func validateDataDiffWhere(where string) (string, error) {
 	for _, kw := range []string{"INTO OUTFILE", "INTO DUMPFILE", "LOAD_FILE"} {
 		if strings.Contains(upper, kw) {
 			return "", fmt.Errorf("blocked: WHERE filter contains forbidden keyword %s", kw)
+		}
+	}
+	modes := []sqlScanMode{
+		{backslashEscape: false, hashComment: false, bracketIdent: false},
+		{backslashEscape: true, hashComment: false, bracketIdent: false},
+		{backslashEscape: false, hashComment: false, bracketIdent: true},
+	}
+	for _, mode := range modes {
+		if err := checkBalancedWhereParens(trimmed, mode); err != nil {
+			return "", err
+		}
+		stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, mode)
+		if unclosed {
+			return "", fmt.Errorf("blocked: WHERE filter contains unterminated string literal or comment")
+		}
+		for _, st := range stmts {
+			for _, tok := range st.tokens {
+				if tok.upper == "UNION" || tok.upper == "SELECT" {
+					return "", fmt.Errorf("blocked: WHERE filter contains forbidden keyword %s", tok.upper)
+				}
+			}
 		}
 	}
 	if err := ValidateQuery("SELECT 1 FROM dev0_diff_t WHERE "+trimmed, true, true); err != nil {

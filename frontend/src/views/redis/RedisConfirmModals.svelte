@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConfirmModal from '../../components/ConfirmModal.svelte';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { RedisConnection } from '../../modules/redis/api';
   import type { PendingProdAction } from './redisOps';
 
@@ -82,11 +83,11 @@
 
 <ConfirmModal
   open={bulkCount > 0}
-  title={bulkDeleteConn?.env === 'production'
+  title={isProdEnv(bulkDeleteConn?.env)
     ? `Delete ${bulkCount} keys on production?`
     : `Delete ${bulkCount} selected key${bulkCount === 1 ? '' : 's'}?`}
-  message={bulkDeleteConn?.env === 'production'
-    ? `Confirm permanent deletion of ${bulkCount} Redis key${bulkCount === 1 ? '' : 's'} on production "${bulkDeleteConn.label}"?`
+  message={isProdEnv(bulkDeleteConn?.env)
+    ? `Confirm permanent deletion of ${bulkCount} Redis key${bulkCount === 1 ? '' : 's'} on production "${bulkDeleteConn?.label ?? 'Redis'}"?`
     : `Permanently delete ${bulkCount} selected key${bulkCount === 1 ? '' : 's'} from "${bulkDeleteConn?.label ?? 'Redis'}"?`}
   detail={bulkPreview}
   confirmLabel={`Delete ${bulkCount} key${bulkCount === 1 ? '' : 's'}`}

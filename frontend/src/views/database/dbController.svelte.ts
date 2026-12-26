@@ -1,3 +1,4 @@
+import { isProdEnv } from '../../lib/prodEnv';
 import { databaseApi, type DBCatalogHit, type DBObjectInfo } from '../../modules/database/api';
 import type { DBConnection } from '../../lib/types';
 import { DbActivityLogStore } from './dbActivityLogStore.svelte';
@@ -206,13 +207,13 @@ export class DbController {
     const target = this.dropDbTarget;
     this.dropDbTarget = null;
     if (!target) return;
-    const isProd = target.conn.env === 'production';
+    const isProd = isProdEnv(target.conn.env);
     await this.conn.dropDatabase(target.conn.id, target.dbName, isProd);
   };
 
   requestMaintainTables = (tables: string[], op: TableMaintOp) => {
     if (!this.conn.active || tables.length === 0) return;
-    if (op === 'truncate' || op === 'drop' || (op === 'optimize' && this.conn.active.env === 'production')) {
+    if (op === 'truncate' || op === 'drop' || (op === 'optimize' && isProdEnv(this.conn.active.env))) {
       this.maintTarget = { tables: [...tables], op };
       return;
     }
@@ -223,7 +224,7 @@ export class DbController {
     const target = this.maintTarget;
     this.maintTarget = null;
     if (!target || !this.conn.active) return;
-    const isProd = this.conn.active.env === 'production';
+    const isProd = isProdEnv(this.conn.active.env);
     await this.conn.maintainTables(target.tables, target.op, isProd);
   };
 

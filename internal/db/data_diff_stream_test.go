@@ -134,6 +134,14 @@ func TestDiffTableDataStreamWhereFilterAndGuards(t *testing.T) {
 		"status = 'paid' /* block */",
 		"status = 'paid'\x00",
 		"1=1 INTO OUTFILE '/tmp/x'",
+		"(status = 'paid'",
+		"status = 'paid'))",
+		"status = 'paid') OR (1=1",
+		"1=1 UNION SELECT 1",
+		"id IN (SELECT id FROM orders)",
+		"status = 'paid' # comment",
+		"status = 'paid'\nOR 1=1",
+		"status = 'paid'\rOR 1=1",
 	} {
 		if _, err := mgr.DiffTableDataStream(context.Background(), src, "", tgt, "", DataDiffStreamOptions{
 			Table: "orders",
@@ -142,6 +150,17 @@ func TestDiffTableDataStreamWhereFilterAndGuards(t *testing.T) {
 			t.Fatalf("expected blocked error for WHERE=%q", bad)
 		} else if !strings.Contains(err.Error(), "blocked") {
 			t.Fatalf("expected blocked message for WHERE=%q, got %v", bad, err)
+		}
+	}
+
+	// Literal string values containing keywords/parens remain valid.
+	for _, okWhere := range []string{
+		"(status = 'paid')",
+		"status = 'union'",
+		"status = 'a)b'",
+	} {
+		if _, err := validateDataDiffWhere(okWhere); err != nil {
+			t.Fatalf("expected WHERE=%q to be allowed, got %v", okWhere, err)
 		}
 	}
 

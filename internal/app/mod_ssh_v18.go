@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/ssh"
 )
 
@@ -23,7 +24,7 @@ func (api *SSHAPI) SFTPWriteText(hostID, remotePath, content string, expectedMod
 		return 0, err
 	}
 	if h, ok, herr := deps.DB.GetSSHHost(hostID); herr == nil && ok {
-		if strings.EqualFold(h.Env, "production") && !confirmProd {
+		if db.IsProdEnv(h.Env) && !confirmProd {
 			return 0, fmt.Errorf("editing files on production host %q requires explicit confirmation", h.Label)
 		}
 	}
@@ -68,7 +69,7 @@ func (api *SSHAPI) RunMultiHostSnippet(hostIDs []string, command string, confirm
 			continue
 		}
 		labels[hid] = h.Label
-		if strings.EqualFold(h.Env, "production") {
+		if db.IsProdEnv(h.Env) {
 			prodNames = append(prodNames, h.Label)
 		}
 	}

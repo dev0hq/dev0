@@ -250,11 +250,13 @@ func (api *DBAPI) StreamDBQueryViaPlugin(pluginID, connID, sqlText string, batch
 	if strings.ContainsRune(trimmedSQL, '\x00') {
 		return PluginDBStreamResult{}, fmt.Errorf("sql query must not contain null byte")
 	}
+	readOnly := false
 	if strings.TrimSpace(connID) != "" {
 		c, _, err := deps.ResolveConn(connID)
 		if err != nil {
 			return PluginDBStreamResult{}, err
 		}
+		readOnly = c.ReadOnly
 		if db.IsProdEnv(c.Env) && !confirmProd {
 			return PluginDBStreamResult{}, fmt.Errorf("blocked: streaming plugin query on production connection %q requires explicit confirmation", c.Label)
 		}
@@ -263,7 +265,7 @@ func (api *DBAPI) StreamDBQueryViaPlugin(pluginID, connID, sqlText string, batch
 	if deps.Config != nil {
 		safeMode = deps.Config().SafeModeDefault
 	}
-	if err := db.ValidateQuery(trimmedSQL, false, safeMode); err != nil {
+	if err := db.ValidateQuery(trimmedSQL, readOnly, safeMode); err != nil {
 		return PluginDBStreamResult{}, err
 	}
 	if err := plugins.CheckPluginDBQueryNoSQL(trimmedSQL, safeMode); err != nil {

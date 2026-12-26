@@ -1,3 +1,4 @@
+import { isProdEnv } from '../../lib/prodEnv';
 import { copyText } from '../../lib/ui';
 import {
   databaseApi,
@@ -610,7 +611,7 @@ export class DbQueryStore {
   requestExplainAnalyze = () => {
     const active = this.cb.getActive();
     if (!active || !this.sql.trim() || this.explaining) return;
-    if (active.env === 'production') {
+    if (isProdEnv(active.env)) {
       this.pendingProdAnalyzeConfirm = true;
       return;
     }

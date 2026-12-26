@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, type ComponentProps } from 'svelte';
   import { UiSplitPane, type UiMenuItem, type UiTabItem } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { DBConnection, ForeignKeyEdge, QueryResult } from '../../lib/types';
   import type { AnalyzedQueryPlan, QueryResultSet } from '../../modules/database/api';
   import DbDataGrid from './DbDataGrid.svelte';
@@ -309,7 +310,7 @@
                 database={editorRest.activeDatabase}
                 {sql}
                 engine={active?.engine ?? ''}
-                isProd={active?.env === 'production'}
+                isProd={isProdEnv(active?.env)}
                 connLabel={active?.label ?? ''}
                 triggerSeq={explainTriggerSeq}
                 {onLog}

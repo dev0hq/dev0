@@ -64,10 +64,9 @@ export interface RemoteSyncResult {
 export const DEVBOX_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export const SERVICE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$/;
 
-export function isProdEnv(env?: string): boolean {
-  const low = (env ?? '').trim().toLowerCase();
-  return low === 'prod' || low === 'production';
-}
+import { isProdEnv } from '../../lib/prodEnv';
+
+export { isProdEnv };
 
 export function shortSha(sha?: string): string {
   if (!sha) return '—';

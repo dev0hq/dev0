@@ -134,3 +134,90 @@ func TestExplainQuerySQLite(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateQueryDialectsExecCommentsAndVerbs(t *testing.T) {
+	blockedBoth := []string{
+		// MySQL executable comments
+		"/*! DROP TABLE users */",
+		"/*!50000 DROP TABLE users */",
+		"SELECT 1 /*!50000 ; DROP TABLE users */",
+		"SELECT * /*!50000 INTO OUTFILE '/tmp/x' */ FROM users",
+		"/*!50000 SELECT 1",
+		// Backslash single-quote dialect desync (MySQL vs Postgres/SQLite/MSSQL)
+		`SELECT '\'; DROP TABLE users; --'`,
+		`SELECT '\''; DROP TABLE users; --'`,
+		// Hash comment dialect desync
+		"SELECT 1 # ; DROP TABLE users",
+		"SELECT 1 # '\n; DROP TABLE users -- '",
+		"SELECT 1 WHERE 1=1 # comment\n; DELETE FROM users",
+		// MSSQL bracket identifier quoting desync
+		"SELECT ['] FROM users; DROP TABLE users; --']",
+		"SELECT ARRAY[']; DROP TABLE users; --']",
+		"SELECT [users",
+		// Newly blocked verbs
+		"SHUTDOWN",
+		"KILL 42",
+		"FLUSH PRIVILEGES",
+		"RESET MASTER",
+		"PURGE BINARY LOGS BEFORE '2026-01-01'",
+		"BACKUP DATABASE app TO DISK = 'x.bak'",
+		"RESTORE DATABASE app FROM DISK = 'x.bak'",
+		"DBCC CHECKDB(app)",
+		"BULK INSERT users FROM 'x.csv'",
+		"OPTIMIZE TABLE users",
+		"REPAIR TABLE users",
+		"CHECKPOINT",
+		"DISCARD ALL",
+		"PREPARE stmt FROM 'SELECT 1'",
+		"DEALLOCATE stmt",
+		// SELECT ... INTO
+		"SELECT * INTO #temp FROM users",
+		"SELECT * INTO new_users FROM users",
+		"SELECT * FROM users INTO OUTFILE '/tmp/x'",
+		"SELECT * FROM users INTO DUMPFILE '/tmp/x'",
+		"WITH c AS (SELECT 1) SELECT * INTO new_tbl FROM c",
+		"EXPLAIN SELECT * INTO new_tbl FROM users",
+		"SELECT * FROM (SELECT id INTO t2 FROM users) x",
+	}
+	for _, q := range blockedBoth {
+		if err := ValidateQuery(q, false, true); err == nil {
+			t.Errorf("expected Safe Mode to block %q", q)
+		}
+		if err := ValidateQuery(q, true, false); err == nil {
+			t.Errorf("expected Read-Only to block %q", q)
+		}
+	}
+
+	allowedBoth := []string{
+		"SELECT [id], [email] FROM [users] WHERE [id] = 1",
+		"SELECT 'merge into main' FROM notes",
+		"SELECT '#tag' FROM posts",
+		"SELECT 1 /* normal comment with DROP */",
+	}
+	for _, q := range allowedBoth {
+		if err := ValidateQuery(q, true, true); err != nil {
+			t.Errorf("expected Read-Only + Safe Mode to allow %q, got: %v", q, err)
+		}
+	}
+
+	// INSERT INTO is allowed in Safe Mode (writable), blocked in Read-Only.
+	if err := ValidateQuery("INSERT INTO users (name) VALUES ('alice')", false, true); err != nil {
+		t.Errorf("expected Safe Mode to allow INSERT INTO, got: %v", err)
+	}
+	if err := ValidateQuery("INSERT INTO users (name) VALUES ('alice')", true, true); err == nil {
+		t.Errorf("expected Read-Only to block INSERT INTO")
+	}
+}
+
+func TestExportCSVNeutralizesNewlineFormula(t *testing.T) {
+	csvText, err := ExportCSV(QueryResult{
+		Columns: []string{"\n=col"},
+		Rows:    [][]any{{"\n=CMD()"}, {"  \n+1+1"}, {"safe"}},
+	})
+	if err != nil {
+		t.Fatalf("ExportCSV: %v", err)
+	}
+	if !strings.Contains(csvText, "'\n=col") || !strings.Contains(csvText, "'\n=CMD()") || !strings.Contains(csvText, "'  \n+1+1") {
+		t.Fatalf("expected newline-prefixed formula cells neutralized, got %q", csvText)
+	}
+}

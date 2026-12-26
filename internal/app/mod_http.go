@@ -225,6 +225,27 @@ func (m *HTTPModule) CLICommands() []CLICommand {
 	}
 }
 
+func redactWebhookEvent(ev httpclient.WebhookEvent) httpclient.WebhookEvent {
+	out := ev
+	out.Path = store.Redact(ev.Path)
+	out.Body = store.Redact(ev.Body)
+	if len(ev.Headers) > 0 {
+		hdrs := make(map[string]string, len(ev.Headers))
+		for k, v := range ev.Headers {
+			low := strings.ToLower(strings.TrimSpace(k))
+			if low == "authorization" || low == "proxy-authorization" || low == "cookie" || low == "set-cookie" ||
+				low == "private-token" || low == "x-api-key" || low == "api-key" || low == "apikey" ||
+				strings.Contains(low, "secret") || strings.Contains(low, "token") || strings.Contains(low, "password") {
+				hdrs[k] = "[REDACTED]"
+			} else {
+				hdrs[k] = store.Redact(v)
+			}
+		}
+		out.Headers = hdrs
+	}
+	return out
+}
+
 func (m *HTTPModule) Init(deps Deps) error {
 	wh := httpclient.NewWebhookServer()
 	if deps.DB != nil && deps.DB.SQL() != nil {
@@ -251,10 +272,11 @@ func (m *HTTPModule) Init(deps Deps) error {
 	}
 	wh.SetOnEvent(func(ev httpclient.WebhookEvent) {
 		if deps.DB != nil && deps.DB.SQL() != nil {
-			if raw, err := json.Marshal(ev); err == nil {
+			redacted := redactWebhookEvent(ev)
+			if raw, err := json.Marshal(redacted); err == nil {
 				_, _ = deps.DB.SQL().Exec(
 					`INSERT OR REPLACE INTO http_webhooks (id, event_json, captured_at) VALUES (?, ?, ?)`,
-					ev.ID, string(raw), time.Now().UTC().Format(time.RFC3339),
+					redacted.ID, string(raw), time.Now().UTC().Format(time.RFC3339),
 				)
 				_, _ = deps.DB.SQL().Exec(
 					`DELETE FROM http_webhooks WHERE id NOT IN (SELECT id FROM http_webhooks ORDER BY rowid DESC LIMIT 100)`,

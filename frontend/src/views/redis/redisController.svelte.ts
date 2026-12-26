@@ -1,3 +1,4 @@
+import { isProdEnv } from '../../lib/prodEnv';
 import { invalidateCache } from '../../lib/ttlCache';
 import { copyText, loadPref, savePref } from '../../lib/ui';
 import { redisApi, type RedisConnection, type RedisKeyspaceDB, type RedisModuleInfo } from '../../modules/redis/api';
@@ -349,7 +350,7 @@ export class RedisController {
     includeReadOnly = false,
   ) => {
     if (!this.activeConn) return;
-    if (this.activeConn.env === 'production' && (includeReadOnly || !this.activeConn.readOnly)) {
+    if (isProdEnv(this.activeConn.env) && (includeReadOnly || !this.activeConn.readOnly)) {
       this.pendingProdAction = { title, message, confirmLabel, run: () => run(true) };
       return;
     }
@@ -440,7 +441,7 @@ export class RedisController {
     this.cliCmd = cmd;
     if (
       !this.activeConn.readOnly &&
-      (this.activeConn.env === 'staging' || this.activeConn.env === 'production') &&
+      (this.activeConn.env === 'staging' || isProdEnv(this.activeConn.env)) &&
       isMutatingCommand(cmd)
     ) {
       this.pendingCliConfirm = { conn: this.activeConn, cmd };
@@ -467,7 +468,7 @@ export class RedisController {
   private deleteKeysBatch(targets: string[], clearSelected: boolean) {
     if (!this.activeConn || targets.length === 0) return;
     const connId = this.activeConn.id;
-    const confirmProd = this.activeConn.env === 'production' && !this.activeConn.readOnly;
+    const confirmProd = isProdEnv(this.activeConn.env) && !this.activeConn.readOnly;
     const drop = new Set(targets);
     void this.runMutateKey(
       connId,

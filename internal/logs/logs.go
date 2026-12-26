@@ -194,11 +194,18 @@ func parsePlain(source, raw string) Entry {
 	}
 }
 
-var sensitiveJSONKeyRe = regexp.MustCompile(`(?i)^(password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|authorization|private-token|cookie)$`)
+var sensitiveJSONKeyRe = regexp.MustCompile(`(?i)(?:^|[_-])(?:password|passwd|pwd|pass|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|authorization|private-token|cookie|credential)(?:$|[_-])|(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization|private-token|cookie|credential)$`)
 
 func redactJSONValue(v any, depth int) any {
 	if depth > maxJSONPrettyDepth {
-		return v
+		switch x := v.(type) {
+		case string:
+			return store.Redact(x)
+		case map[string]any, []any:
+			return "[TRUNCATED]"
+		default:
+			return v
+		}
 	}
 	switch x := v.(type) {
 	case map[string]any:

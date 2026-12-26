@@ -11,6 +11,7 @@
     type UiMenuItem,
     type UiSelectItem,
   } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { RedisConnection, RedisKeyspaceDB } from '../../modules/redis/api';
 
   interface Props {
@@ -53,7 +54,7 @@
     activeConn?.mode === 'sentinel' || activeConn?.mode === 'cluster' ? activeConn.mode : 'standalone',
   );
   const activeEnvTone = $derived<'ok' | 'warn' | 'err'>(
-    activeConn?.env === 'production' ? 'err' : activeConn?.env === 'staging' ? 'warn' : 'ok',
+    isProdEnv(activeConn?.env) ? 'err' : activeConn?.env === 'staging' ? 'warn' : 'ok',
   );
   const dbSelectItems = $derived.by<UiSelectItem[]>(() => {
     const counts = new Map<number, number>();
@@ -119,11 +120,11 @@
   {/snippet}
 </UiToolbar>
 
-{#if activeConn?.readOnly || activeConn?.env === 'production'}
-  <div class="inline-banner {activeConn.env === 'production' ? 'err' : 'warn'}">
+{#if activeConn?.readOnly || isProdEnv(activeConn?.env)}
+  <div class="inline-banner {isProdEnv(activeConn?.env) ? 'err' : 'warn'}">
     <span>
-      {#if activeConn.env === 'production'}
-        {activeConn.readOnly
+      {#if isProdEnv(activeConn?.env)}
+        {activeConn?.readOnly
           ? 'Production Redis (read-only locked). Mutating commands are blocked.'
           : 'Production Redis (writes unlocked). Mutating commands require confirmation.'}
       {:else}
@@ -131,7 +132,7 @@
       {/if}
     </span>
     <span class="mono banner-tag">
-      {activeConn.env === 'production' && activeConn.readOnly ? 'PROD RO' : activeConn.readOnly ? 'RO' : 'PROD'}
+      {isProdEnv(activeConn?.env) && activeConn?.readOnly ? 'PROD RO' : activeConn?.readOnly ? 'RO' : 'PROD'}
     </span>
   </div>
 {/if}

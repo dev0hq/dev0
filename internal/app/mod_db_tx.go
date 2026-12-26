@@ -259,7 +259,7 @@ func (api *DBAPI) ListUnifiedDBSources() ([]DiscoveredDBSource, error) {
 						Port:       tun.LocalPort,
 						SourceName: name,
 						Env:        normEnv,
-						ReadOnly:   normEnv == "production",
+						ReadOnly:   db.IsProdEnv(normEnv),
 					})
 				}
 			}

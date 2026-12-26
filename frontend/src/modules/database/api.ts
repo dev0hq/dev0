@@ -97,18 +97,7 @@ export interface DataDiffStreamResult {
   durationMs: number;
 }
 
-/** Matches backend db.IsProdEnv (prod, production, prod-*, prod_*, production-*, production_*). */
-export function isProdEnv(env?: string): boolean {
-  const norm = (env ?? '').trim().toLowerCase();
-  return (
-    norm === 'prod' ||
-    norm === 'production' ||
-    norm.startsWith('prod-') ||
-    norm.startsWith('prod_') ||
-    norm.startsWith('production-') ||
-    norm.startsWith('production_')
-  );
-}
+export { isProdEnv } from '../../lib/prodEnv';
 
 export interface DiscoveredDBSource {
   id: string;

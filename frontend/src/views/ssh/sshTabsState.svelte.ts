@@ -1,3 +1,4 @@
+import { isProdEnv } from '../../lib/prodEnv';
 import { sshApi } from '../../modules/ssh/api';
 import type { Snippet, SSHHost } from '../../lib/types';
 import {
@@ -199,7 +200,7 @@ export function createSshTabsState(deps: SshTabsDeps) {
       }
     };
 
-    if (host.env === 'production' || (snippet?.envGuard === 'confirm-prod' && host.env === 'production')) {
+    if (isProdEnv(host.env)) {
       const guardNote =
         snippet?.envGuard === 'confirm-prod' ? ` Snippet "${snippet.name}" requires confirmation on production.` : '';
       deps.onConfirm({

@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConfirmModal from '../../components/ConfirmModal.svelte';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { DbController } from './dbController.svelte';
 
   interface Props {
@@ -8,8 +9,8 @@
 
   let { ctrl }: Props = $props();
 
-  const dropDbIsProd = $derived(ctrl.dropDbTarget?.conn.env === 'production');
-  const maintIsProd = $derived(ctrl.conn.active?.env === 'production');
+  const dropDbIsProd = $derived(isProdEnv(ctrl.dropDbTarget?.conn.env));
+  const maintIsProd = $derived(isProdEnv(ctrl.conn.active?.env));
   const maintVerb = $derived(
     ctrl.maintTarget?.op === 'drop' ? 'Drop' : ctrl.maintTarget?.op === 'optimize' ? 'Optimize' : 'Truncate',
   );
@@ -129,7 +130,7 @@
   title="Import SQL file?"
   message={ctrl.ops.importConfirmMessage}
   confirmLabel="Import SQL"
-  danger={ctrl.conn.active?.env === 'production' || ctrl.conn.active?.env === 'staging'}
+  danger={isProdEnv(ctrl.conn.active?.env) || ctrl.conn.active?.env === 'staging'}
   onCancel={() => (ctrl.ops.pendingSQLImport = null)}
   onConfirm={ctrl.ops.confirmSQLImport}
 />

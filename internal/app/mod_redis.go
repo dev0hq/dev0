@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/redisx"
 	"github.com/dev0hq/dev0/internal/store"
 
@@ -245,7 +246,7 @@ func (api *RedisAPI) RedisExecConfirmed(connID, commandLine string, confirmProd 
 		return "", err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		safeMode = true
 	}
 	out, execErr := client.Exec(c, pw, commandLine, safeMode)
@@ -262,7 +263,7 @@ func (api *RedisAPI) RedisSetKey(connID, key, value string, ttlSeconds int64, co
 	if err != nil {
 		return err
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return fmt.Errorf("production Redis write requires explicit confirmation")
 	}
 	return client.SetKey(c, pw, key, value, ttlSeconds)
@@ -277,7 +278,7 @@ func (api *RedisAPI) RedisDeleteKeys(connID string, keys []string, confirmProd b
 	if err != nil {
 		return 0, err
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return 0, fmt.Errorf("production Redis delete requires explicit confirmation")
 	}
 	return client.DeleteKeys(c, pw, keys)
@@ -292,7 +293,7 @@ func (api *RedisAPI) RedisRenameKey(connID, oldKey, newKey string, confirmProd b
 	if err != nil {
 		return err
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return fmt.Errorf("production Redis rename requires explicit confirmation")
 	}
 	return client.RenameKey(c, pw, oldKey, newKey)
@@ -307,7 +308,7 @@ func (api *RedisAPI) RedisSetTTL(connID, key string, ttlSeconds int64, confirmPr
 	if err != nil {
 		return err
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return fmt.Errorf("production Redis TTL edit requires explicit confirmation")
 	}
 	return client.SetTTL(c, pw, key, ttlSeconds)
@@ -347,7 +348,7 @@ func (api *RedisAPI) RedisStreamAdd(connID, key, id string, fields map[string]st
 		return "", err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return "", fmt.Errorf("production Redis stream write requires explicit confirmation")
 	}
 	return client.StreamAdd(c, pw, key, id, fields, safeMode)
@@ -363,7 +364,7 @@ func (api *RedisAPI) RedisStreamDel(connID, key string, ids []string, confirmPro
 		return 0, err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return 0, fmt.Errorf("production Redis stream delete requires explicit confirmation")
 	}
 	return client.StreamDel(c, pw, key, ids, safeMode)
@@ -391,7 +392,7 @@ func (api *RedisAPI) RedisPFAdd(connID, key string, elements []string, confirmPr
 		return 0, err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return 0, fmt.Errorf("production Redis PFADD requires explicit confirmation")
 	}
 	return client.PFAdd(c, pw, key, elements, safeMode)
@@ -431,7 +432,7 @@ func (api *RedisAPI) RedisSetBit(connID, key string, offset int64, value int, co
 		return 0, err
 	}
 	safeMode := deps.Config().SafeModeDefault
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return 0, fmt.Errorf("production Redis SETBIT requires explicit confirmation")
 	}
 	return client.SetBit(c, pw, key, offset, value, safeMode)

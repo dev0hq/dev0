@@ -38,10 +38,13 @@ func IsProdEnv(env string) bool {
 	}
 	return low == "prod" ||
 		low == "production" ||
+		low == "live" ||
 		strings.HasPrefix(low, "prod-") ||
 		strings.HasPrefix(low, "prod_") ||
 		strings.HasPrefix(low, "production-") ||
-		strings.HasPrefix(low, "production_")
+		strings.HasPrefix(low, "production_") ||
+		strings.HasPrefix(low, "live-") ||
+		strings.HasPrefix(low, "live_")
 }
 
 func refuseProdConn(action string, conn store.DBConnection) error {

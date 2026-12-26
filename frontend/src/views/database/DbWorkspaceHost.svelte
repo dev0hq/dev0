@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isProdEnv } from '../../lib/prodEnv';
   import DbBackupsPane from './DbBackupsPane.svelte';
   import type { DbController } from './dbController.svelte';
   import DbDataPane from './DbDataPane.svelte';
@@ -58,7 +59,7 @@
       engine={ctrl.conn.active?.engine ?? 'sqlite'}
       table={ctrl.designerTable}
       availableTables={ctrl.conn.tables}
-      isProd={ctrl.conn.active?.env === 'production'}
+      isProd={isProdEnv(ctrl.conn.active?.env)}
       isReadOnly={Boolean(ctrl.conn.active?.readOnly)}
       onApplied={ctrl.handleDesignerApplied}
       onOpenInQuery={(sql) => ctrl.openSqlInQueryTab(sql, 'alter.sql')}

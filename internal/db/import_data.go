@@ -239,7 +239,7 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 	if conn.ReadOnly {
 		return ImportDataResult{}, fmt.Errorf("connection %q is read-only", conn.Label)
 	}
-	if strings.EqualFold(conn.Env, "production") && !req.ConfirmProd {
+	if IsProdEnv(conn.Env) && !req.ConfirmProd {
 		return ImportDataResult{}, fmt.Errorf("production import requires explicit confirmation")
 	}
 	fmtName, err := normalizeDataFormat(req.FilePath, req.Format)
