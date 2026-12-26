@@ -57,6 +57,7 @@ func buildMSSQLConfig(conn store.DBConnection, password string) (msdsn.Config, e
 		DialTimeout:    10e9,
 		ReadOnlyIntent: conn.ReadOnly,
 		TLSConfig:      tlsCfg,
+		Protocols:      []string{"tcp"},
 		Parameters:     make(map[string]string),
 	}
 	mode := strings.ToLower(strings.TrimSpace(conn.TLSMode))
