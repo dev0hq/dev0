@@ -1,6 +1,6 @@
 # Modules Overview
 
-`dev0` ships with **13 backend modules** (`services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings`, `workspaces`, `remotes`, and opt-in `plugins`) registered through `ModuleHost` — `16` Wails RPC services / `532` methods / `265` models in `v6.0.0` — plus the **Doctor** diagnostics modal, **Global Search v2** (`Ctrl+K`), **Multi-Window Sync**, and **Mailpit** inbox viewer. Toggle visible modules using `enabledModules` in [`config.json`](/configuration).
+`dev0` ships with **13 backend modules** (`services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings`, `workspaces`, `remotes`, and opt-in `plugins`) registered through `ModuleHost` — `16` Wails RPC services / `569` methods / `294` models in `v7.0.0` — plus the **Doctor** diagnostics modal, **Global Search v2** (`Ctrl+K`), **Request Trace** correlation drawer, **Multi-Window Sync v2**, and **Mailpit** inbox viewer. Toggle visible modules using `enabledModules` in [`config.json`](/configuration).
 
 ## 1. Services & Stack Topology
 
@@ -9,7 +9,7 @@ Manage Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and any cu
 ![dev0 Services view in dark theme](../assets/services-dark.png)
 
 - Runs daemons inside Windows Job Objects so child processes terminate cleanly on exit.
-- **Stack Topology (`v6.0.0`):** layered SVG dependency graph (`Sites → Proxy → PHP Pools/Services → DB/Redis/Tunnels`) via `GetStackTopology` / `StackTopologyPane.svelte`.
+- **Stack Topology (`v7.0.0`):** layered SVG dependency graph (`Sites → Proxy → PHP Pools/Services → DB/Redis/Tunnels`) via `GetStackTopology` / `StackTopologyPane.svelte`, extended with **60s pure-SVG latency/error sparklines** (`GetStackTopologySparklines`) and **ephemeral worktree stack nodes**.
 - Displays port conflicts with owning PIDs and supports TCP (`tcp:<port>`) and HTTP (`http:<url>`) health probes.
 - Shows a rail badge when a port conflicts or Mailpit has unread messages.
 
@@ -22,13 +22,13 @@ Auto-discovers local projects under `wwwRoots` and maps them to `<folder>.<tld>`
 - Git branch and dirty badges powered by hardened local Git inspection.
 - Per-site PHP version switching, `.env` editor, and `.dev0.json` manifest editing.
 - Background process watchers (for example `npm run dev` or `php artisan queue:work`).
-- Local TLS certificate generation (per-user CA trust via `certutil -user`), one-shot UAC `--sync-hosts`, and share tunnels via `cloudflared` or `ngrok`.
+- **Ephemeral Branch Worktree Stacks (`v7.0.0`):** 1-click `<branch>.<site>.test` provisioning with leaf TLS, optional isolated non-prod DB clone (fail-closed refusal on `prod`), atomic `.env` rewrite (`0600` backup), worktree filter/badges, and `dev0.exe --cli worktree up|list|down`.
 
 ## 3. Logs
 
 Unified live tail across managed daemon logs and app events, backed by the `logs:live` stream.
 
-- Level filtering, regex search, JSON pretty-printing, and stack-trace folding.
+- Level filtering, regex search, JSON pretty-printing, stack-trace folding, and **saved structured log filter presets** (`v7.0.0`, `LogsPresetsBar.svelte` / `log_filter_presets`).
 - Available both as a full view and as a collapsible bottom drawer (``Ctrl+` ``).
 
 ## 4. SSH & SFTP
@@ -38,7 +38,7 @@ Multi-tab SSH client with bastion host support, TOFU `known_hosts` verification,
 - Passwords and passphrases live in Windows Credential Manager.
 - Interactive terminals stream over `pty:ssh`.
 
-## 5. Databases (`v6.0.0` HeidiSQL Workbench)
+## 5. Databases (`v7.0.0` HeidiSQL Workbench & DB Pro v2)
 
 Explore **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** databases directly or tunneled over SSH (`internal/db/`, `frontend/src/views/database/`).
 
@@ -46,31 +46,31 @@ Explore **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, a
 
 - **HeidiSQL-style split:** Connections & Server → Databases tree on the left; 8-tab right workspace (`Database | Table | Data | Query | ER | Diff | Backups | Server`) with collapsible SQL Activity Log.
 - **Folder grouping, inline SSH & pre-save test:** Nested `/`-delimited folders (`Folder | Env | Flat`), inline **SSH Tunnel** tab with TOFU approval, and draft connection testing (`testDBConnectionDraft`).
-- **Database Pro (`v6.0.0`):** MariaDB (`3306`) & MSSQL (`1433`) drivers, row-level **Data Diff & Sync**, **AES-256-GCM `.sql.gz.enc` backups**, **`Ctrl+P` Quick Jump** (`SearchDBCatalog`), and grid selection stats.
+- **Database Pro v1 + v2 (`v6.0.0` – `v7.0.0`):** MariaDB (`3306`) & MSSQL (`1433`) drivers, row-level **Data Diff & Sync**, **AES-256-GCM `.sql.gz.enc` backups**, **`Ctrl+P` Quick Jump**, grid selection stats, **inline FK lookup autocomplete & `Ctrl+Click` jump**, **visual multi-engine `EXPLAIN` viewer** (`confirmProd` on `ANALYZE`), **`.dev0/queries/*.sql` repo SQL**, **scheduled encrypted backups**, **parameterized query prompts**, **pinned result tabs**, and **`formatter:sql` plugin** action.
 - **Safe Mode** is enabled by default and blocks destructive DDL; marking a connection **Read-only** blocks writes, and **Production** targets enforce `confirmProd`.
 
-## 6. Redis (`v6.0.0` Redis v2)
+## 6. Redis (`v7.0.0` Redis v2 + Plugin Formatters)
 
 Cursor-based `SCAN` namespace browser, key/TTL editor, and safe-mode console backed by dedicated `redis_connections` (`standalone`, `sentinel`, `cluster`, opt-in RESP3).
 
-- **Redis v2 (`v6.0.0`):** Folder grouping, pre-save draft connection testing (`RedisTestConnectionDraft`), **Lua script & Pipeline batch runner**, `:` prefix memory tree (`RedisAnalyzePrefixMemory`), and bounded live **`MONITOR`** streaming (`confirmProd` required on prod, 200-line client cap, 5-min auto-stop).
+- **Redis v2 (`v6.0.0` – `v7.0.0`):** Folder grouping, pre-save draft connection testing (`RedisTestConnectionDraft`), **Lua script & Pipeline batch runner**, `:` prefix memory tree (`RedisAnalyzePrefixMemory`), bounded live **`MONITOR`** streaming (`confirmProd` required on prod, 200-line client cap, 5-min auto-stop), and **`formatter:redis` plugin** action.
 - Uses `SCAN` instead of blocking `KEYS`; Safe Mode blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT`.
 
-## 7. HTTP & Webhooks (`v6.0.0` HTTP Studio v2)
+## 7. HTTP & Webhooks (`v7.0.0` HTTP Studio v3 & Request Trace)
 
-Local API request tester, GraphQL/WS/SSE realtime client, opt-in loopback traffic inspector, and webhook catcher/replayer.
+Local API request tester, GraphQL/WS/SSE realtime client, opt-in loopback traffic inspector, webhook catcher/replayer, and local Request Trace correlation drawer.
 
 ![dev0 HTTP and Webhooks view in dark theme](../assets/http-dark.png)
 
-- **HTTP Studio v2 (`v6.0.0`):** **OpenAPI 3 / Postman v2.1** import & OpenAPI 3.0.3 export, declarative variable **extractors** (`jsonpath`/`header`/`regex`), pinned baseline **response diffing**, and 1-click **GraphQL schema introspection**.
+- **HTTP Studio v2 + v3 (`v6.0.0` – `v7.0.0`):** **OpenAPI 3 / Postman v2.1 / Insomnia v4** import & export, declarative variable **extractors** (`jsonpath`/`header`/`regex`), pinned baseline **response diffing**, 1-click **GraphQL schema introspection**, **saved WS/SSE message templates**, **Proxy Tap replay**, **webhook forwarding to local `.test` routes**, and the lazy-loaded **`RequestTraceDrawer`** correlating HTTP windows with SQL, logs, and Mailpit messages.
 - Collection Runner (`dev0.exe --cli http run`), OS keyring `SecretRef` auth secrets, and live `.test` webhook replay.
 
 ## 8. Reviews
 
-Read-only GitHub Pull Request and GitLab Merge Request inbox.
+Read-only GitHub Pull Request and GitLab Merge Request inbox, plus multi-forge support (Bitbucket, Gitea, Azure DevOps).
 
 - Personal Access Tokens are read exclusively from Windows Credential Manager.
-- Zero write mutations against remote repositories.
+- Zero write mutations against remote repositories; **1-click Launch Worktree Stack & Teardown** (`v7.0.0`) spins up an isolated `<branch>.<site>.test` + optional non-prod cloned DB locally.
 
 ## 9. Terminal
 
@@ -78,13 +78,13 @@ Local Windows ConPTY tabs rooted at any project directory, streamed over `pty:lo
 
 ## 10. Workspaces, Remotes & Plugins
 
-- **Workspaces (`.dev0.json` v5):** Declarative runtimes, services, routes, watchers, tasks, `overlays` (`local`/`staging`/`prod-tunneled` with `confirmProd` + Safe Mode auto-arming), path-free `.dev0.lock` v2, `.dev0.vault` encrypted secrets, and SHA-256 verified zero-secret **`.dev0.bundle`** team bundles. See [Declarative Workspaces](/guide/workspaces).
+- **Workspaces (`.dev0.json` v6):** Declarative runtimes, services, routes, watchers, tasks, `overlays` (`local`/`staging`/`prod-tunneled` with `confirmProd` + Safe Mode auto-arming), `queriesDir` (`.dev0/queries/*.sql`), `worktree` stack templates, path-free `.dev0.lock` v2, `.dev0.vault` encrypted secrets, and SHA-256 verified zero-secret **`.dev0.bundle`** team bundles. See [Declarative Workspaces](/guide/workspaces).
 - **Remotes (`Devbox` v4):** Canonical `SSHHostID`-linked remote SSH devboxes with `systemd`/`supervisord`/`docker-compose`/`pm2` control, bounded redacted log streaming, and loopback-only tunnel matrices. See [Remote SSH Devboxes](/guide/remotes).
-- **Plugins (opt-in, Protocol v4):** Tier A declarative `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC plugins (`v4`/`v3`/`v2` negotiation, `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`). See [Packs & Plugins](/guide/plugins).
+- **Plugins (opt-in, Protocol v5):** Tier A declarative `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC plugins (`v5`/`v4`/`v3` negotiation, legacy `v2` shim retired; live `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`, `log:parser`, and `db:driver:stream`). See [Packs & Plugins](/guide/plugins).
 
-## 11. Settings, Global Search v2, Multi-Window Sync, Doctor & Mailpit
+## 11. Settings, Global Search v2, Multi-Window Sync v2, Doctor & Mailpit
 
-- **Settings:** Configure `theme` (`system` / `dark` / `light`), `accentOverride`, `density` (`compact` / `comfortable`), `fontSize`, `wwwRoots`, `tld`, `bindAddress`, `proxy`, `daemon`, `windowSync`, `mcp`, backups, profiles, custom editors, hooks, tray behavior, global hotkey, and updater preferences.
+- **Settings:** Configure `theme` (`system` / `dark` / `light`), `accentOverride`, `density` (`compact` / `comfortable`), `fontSize`, `wwwRoots`, `tld`, `bindAddress`, `proxy`, `daemon` (incl. `ownProxy`/`ownTunnels`/`ownScheduler`), `worktrees`, `windowSync`, `mcp` (incl. session-scoped non-prod approval rules & redacted audit export), backups, profiles, custom editors, hooks, tray behavior, global hotkey, and updater preferences.
 - **Global Search v2 (`Ctrl+K`):** Server-backed `GlobalSearchV2` across sites, services, DB objects, Redis connections, HTTP collections, workspaces, and commands.
-- **Multi-Window Sync (`v6.0.0`):** Pop out modules into independent windows synchronized via `dev0d` IPC v5 `WindowSyncHub` (`ListOpenWindows`, `BroadcastWindowSync`).
-- **Doctor & Mailpit:** Titlebar diagnostics modal (or `dev0.exe --cli doctor`) and local unread Mailpit inbox viewer.
+- **Multi-Window Sync v2 (`v7.0.0`):** Pop out modules into independent windows synchronized via `dev0d` IPC v6 `WindowSyncHub` v2 (`window.state.{set,get}`, active workspace/overlay, detached panes, and connection lock presence).
+- **Doctor & Mailpit:** Titlebar diagnostics modal (or `dev0.exe --cli doctor`) and local unread Mailpit quick-jump inbox viewer in `ShellStatusBar`.

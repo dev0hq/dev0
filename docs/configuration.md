@@ -189,7 +189,7 @@ When `config.Load` reads `config.json`:
 | `proxy` | `httpPort` | `int` | `80` | Loopback HTTP listener port (`1–65535`) |
 | `proxy` | `httpsPort` | `int` | `443` | Loopback HTTPS listener port (`1–65535`) |
 | `proxy` | `trafficCapture` | `bool` | `false` | Opt-in HTTP traffic capture tap (`256 KiB` cap) |
-| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v5 (`WindowSyncHub`) |
+| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v6 (`WindowSyncHub` v2) |
 | `windowSync` | `syncActiveWorkspace` | `bool` | `true` | Syncs active workspace selection across open `dev0` windows |
 | *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v5 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |
 

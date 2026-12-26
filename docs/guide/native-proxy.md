@@ -8,9 +8,9 @@ Upgrading an existing `v2`/`v3`/`v4` `config.json` preserves your saved `"nginx"
 
 ## Selecting the Engine
 
-### Global (`config.json` `schemaVersion: 5`)
+### Global (`config.json` `schemaVersion: 6`)
 
-`config.json` v5 configures the proxy under `proxy.engine` (replacing legacy `network.webServer` on `v2`/`v3` migrations):
+`config.json` v6 configures the proxy under `proxy.engine` (replacing legacy `network.webServer` on `v3` migrations):
 
 ```json
 {
@@ -25,7 +25,7 @@ Upgrading an existing `v2`/`v3`/`v4` `config.json` preserves your saved `"nginx"
 
 Valid engines: `"native"` *(fresh default)*, `"nginx"`, `"caddy"`, `"apache"`. Port bounds: `1–65535`. If port `80`/`443` is busy, `dev0` reports the exact owning PID from `internal/ports` and lets you configure fallback ports (e.g. `8080`/`8443`).
 
-### Per-Project (`.dev0.json` `schemaVersion: 5`)
+### Per-Project (`.dev0.json` `schemaVersion: 6`)
 
 ```json
 {
