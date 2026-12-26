@@ -46,7 +46,12 @@
           {#each report.issues as issue, i (`${issue.rule}-${i}`)}
             <div class="issue-row">
               <div class="issue-top">
-                <span class="badge mono" class:red={issue.severity === 'err'} class:warn={issue.severity === 'warn'} class:off={issue.severity === 'info'}>
+                <span
+                  class="badge mono"
+                  class:red={issue.severity === 'err'}
+                  class:warn={issue.severity === 'warn'}
+                  class:off={issue.severity === 'info'}
+                >
                   {issue.severity}
                 </span>
                 <span class="mono muted rule">{issue.rule}</span>

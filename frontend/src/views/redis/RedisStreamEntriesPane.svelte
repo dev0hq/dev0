@@ -61,16 +61,8 @@
       <input type="checkbox" bind:checked={trimApprox} />
       <span class="mono">~</span>
     </label>
-    <input
-      class="ui-input mono count-in"
-      type="number"
-      min="0"
-      aria-label="Trim max length"
-      bind:value={trimMaxLen}
-    />
-    <UiButton size="sm" type="submit" disabled={!streamKey.trim() || trimming} loading={trimming}>
-      Apply trim
-    </UiButton>
+    <input class="ui-input mono count-in" type="number" min="0" aria-label="Trim max length" bind:value={trimMaxLen} />
+    <UiButton size="sm" type="submit" disabled={!streamKey.trim() || trimming} loading={trimming}>Apply trim</UiButton>
     <UiButton size="sm" variant="ghost" onclick={onTrimCancel}>Cancel</UiButton>
   </form>
 {/if}

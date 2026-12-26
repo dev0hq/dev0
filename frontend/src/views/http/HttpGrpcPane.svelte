@@ -1,10 +1,6 @@
 <script lang="ts">
-  import { UiButton, UiCodeEditor, UiEmptyState, UiMetaRow } from '../../components/ui';
-  import {
-    httpGrpcApi,
-    type GRPCServiceInfo,
-    type GRPCUnaryResponse,
-  } from './httpGrpcApi';
+  import { UiButton, UiCodeEditor, UiEmptyState, UiMetaRow, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { httpGrpcApi, type GRPCServiceInfo, type GRPCUnaryResponse } from './httpGrpcApi';
 
   interface Props {
     onLog?: (source: string, level: string, message: string) => void;
@@ -18,6 +14,11 @@
   let service = $state('');
   let method = $state('');
   let payloadFmt = $state<'json' | 'base64' | 'hex'>('json');
+  const payloadFmtItems: UiSelectItem[] = [
+    { value: 'json', label: 'JSON wire' },
+    { value: 'base64', label: 'Base64' },
+    { value: 'hex', label: 'Hex' },
+  ];
   let payload = $state('{\n  "1": "ping"\n}');
   let metadataText = $state('');
   let busy = $state(false);
@@ -58,7 +59,11 @@
         service = firstSvc.name;
         method = firstSvc.methods?.[0]?.name ?? '';
       }
-      onLog?.('grpc', 'ok', `Reflected ${services.length} gRPC service(s) (${res.protocolVersion}) in ${res.durationMs} ms`);
+      onLog?.(
+        'grpc',
+        'ok',
+        `Reflected ${services.length} gRPC service(s) (${res.protocolVersion}) in ${res.durationMs} ms`,
+      );
     } catch (err) {
       if (seq === reqSeq) errMsg = String(err);
     } finally {
@@ -83,7 +88,11 @@
       });
       if (seq !== reqSeq) return;
       resp = res;
-      onLog?.('grpc', res.grpcStatus === 0 ? 'ok' : 'warn', `${res.fullMethod} -> ${res.grpcStatusStr} (${res.durationMs} ms)`);
+      onLog?.(
+        'grpc',
+        res.grpcStatus === 0 ? 'ok' : 'warn',
+        `${res.fullMethod} -> ${res.grpcStatusStr} (${res.durationMs} ms)`,
+      );
     } catch (err) {
       if (seq === reqSeq) errMsg = String(err);
     } finally {
@@ -117,7 +126,14 @@
     <UiButton size="sm" variant="default" icon="search" disabled={busy || !target.trim()} onclick={runReflect}>
       Reflect
     </UiButton>
-    <UiButton size="sm" variant="primary" icon="play" loading={busy} disabled={busy || !service.trim() || !method.trim()} onclick={runInvoke}>
+    <UiButton
+      size="sm"
+      variant="primary"
+      icon="play"
+      loading={busy}
+      disabled={busy || !service.trim() || !method.trim()}
+      onclick={runInvoke}
+    >
       Invoke
     </UiButton>
   </div>
@@ -133,7 +149,12 @@
         {#if protoVersion}<span class="badge mono">{protoVersion}</span>{/if}
       </div>
       {#if services.length === 0}
-        <UiEmptyState centered icon="layers" title="No services" description="Run Reflect to discover gRPC services via ServerReflection v1/v1alpha." />
+        <UiEmptyState
+          centered
+          icon="layers"
+          title="No services"
+          description="Run Reflect to discover gRPC services via ServerReflection v1/v1alpha."
+        />
       {:else}
         <div class="grpc-list">
           {#each services as svc (svc.name)}
@@ -157,33 +178,59 @@
 
     <section class="grpc-main">
       <div class="grpc-row">
-        <input class="input mono" type="text" aria-label="gRPC service" placeholder="package.Service" bind:value={service} />
+        <input
+          class="input mono"
+          type="text"
+          aria-label="gRPC service"
+          placeholder="package.Service"
+          bind:value={service}
+        />
         <input class="input mono" type="text" aria-label="gRPC method" placeholder="Method" bind:value={method} />
-        <select class="input grpc-fmt" aria-label="Payload format" bind:value={payloadFmt}>
-          <option value="json">JSON wire</option>
-          <option value="base64">Base64</option>
-          <option value="hex">Hex</option>
-        </select>
+        <UiSelect
+          compact
+          ariaLabel="Payload format"
+          items={payloadFmtItems}
+          value={payloadFmt}
+          onValueChange={(v) => (payloadFmt = v as 'json' | 'base64' | 'hex')}
+          className="grpc-fmt"
+        />
       </div>
       <div class="grpc-editor">
-        <UiCodeEditor ariaLabel="gRPC request payload" bind:value={payload} lang={payloadFmt === 'json' ? 'json' : 'text'} minHeight="136px" />
+        <UiCodeEditor
+          ariaLabel="gRPC request payload"
+          bind:value={payload}
+          lang={payloadFmt === 'json' ? 'json' : 'text'}
+          minHeight="136px"
+        />
       </div>
       <textarea
         class="input mono grpc-meta"
         rows="2"
         aria-label="gRPC metadata headers"
         placeholder="Metadata (key: value per line; secrets redacted in logs)"
-        bind:value={metadataText}
-      ></textarea>
+        bind:value={metadataText}></textarea>
       <div class="grpc-resp">
         {#if !resp}
-          <UiEmptyState centered icon="terminal" title="Ready for unary call" description="Uses pure-Go HTTP/2 with netguard SSRF rules, TLS 1.2+, and 4 MiB frame cap." />
+          <UiEmptyState
+            centered
+            icon="terminal"
+            title="Ready for unary call"
+            description="Uses pure-Go HTTP/2 with netguard SSRF rules, TLS 1.2+, and 4 MiB frame cap."
+          />
         {:else}
           <div class="grpc-resp-head">
             <span class="badge mono" class:ok={resp.grpcStatus === 0} class:err={resp.grpcStatus !== 0}>
               {resp.grpcStatusStr} ({resp.grpcStatus})
             </span>
-            <UiMetaRow mono items={[`HTTP ${resp.httpStatus}`, `${resp.payloadBytes} B`, `${resp.durationMs} ms`, resp.truncated ? 'truncated' : null]} />
+            <UiMetaRow
+              mono
+              items={[
+                `HTTP ${resp.httpStatus}`,
+                `${resp.payloadBytes} B`,
+                `${resp.durationMs} ms`,
+                resp.truncated ? 'truncated' : null,
+              ]}
+            />
           </div>
           {#if resp.grpcMessage}
             <div class="inline-banner warn">{resp.grpcMessage}</div>
@@ -284,7 +331,7 @@
     grid-template-columns: 1fr 1fr 110px;
     gap: 8px;
   }
-  .grpc-fmt {
+  :global(.grpc-fmt) {
     min-width: 0;
   }
   .grpc-editor {

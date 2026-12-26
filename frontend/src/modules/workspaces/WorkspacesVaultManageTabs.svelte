@@ -56,22 +56,10 @@
 
 {#if mode === 'rotate'}
   <UiFormField label="Current passphrase (min 12 chars)" forId="ws-vault-old-pass">
-    <input
-      id="ws-vault-old-pass"
-      class="ui-input"
-      type="password"
-      autocomplete="off"
-      bind:value={oldPass}
-    />
+    <input id="ws-vault-old-pass" class="ui-input" type="password" autocomplete="off" bind:value={oldPass} />
   </UiFormField>
   <UiFormField label="New passphrase (min 12 chars)" forId="ws-vault-new-pass">
-    <input
-      id="ws-vault-new-pass"
-      class="ui-input"
-      type="password"
-      autocomplete="off"
-      bind:value={newPass}
-    />
+    <input id="ws-vault-new-pass" class="ui-input" type="password" autocomplete="off" bind:value={newPass} />
   </UiFormField>
   <div class="vault-manage-acts">
     <UiButton
@@ -86,13 +74,7 @@
   </div>
 {:else}
   <UiFormField label="Vault passphrase (min 12 chars)" forId="ws-vault-diff-pass">
-    <input
-      id="ws-vault-diff-pass"
-      class="ui-input"
-      type="password"
-      autocomplete="off"
-      bind:value={oldPass}
-    />
+    <input id="ws-vault-diff-pass" class="ui-input" type="password" autocomplete="off" bind:value={oldPass} />
   </UiFormField>
   {#if diffResult}
     <div class="vault-diff-box mono" role="status">

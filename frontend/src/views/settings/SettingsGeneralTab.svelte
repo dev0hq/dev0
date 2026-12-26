@@ -7,6 +7,7 @@
   import { loadPref, savePref } from '../../lib/ui';
   import type { Config, Paths, UpdateStatus } from '../../lib/types';
   import SettingsDaemonSection from './SettingsDaemonSection.svelte';
+  import SettingsUpdatesStatus from './SettingsUpdatesStatus.svelte';
   import { getSecretsTone, getUpdateStateLabel, getUpdateTone } from './settingsHelpers';
 
   interface Props {
@@ -55,7 +56,9 @@
   }: Props = $props();
 
   let updateStatus = $state<UpdateStatus | null>(null);
-  let updateChannel = $state<'stable' | 'prerelease'>(loadPref('updateChannel', 'stable') === 'prerelease' ? 'prerelease' : 'stable');
+  let updateChannel = $state<'stable' | 'prerelease'>(
+    loadPref('updateChannel', 'stable') === 'prerelease' ? 'prerelease' : 'stable',
+  );
   let downloadProgress = $state<UpdateProgressPayload | null>(null);
   let checkingUpdates = $state(false);
   let installingUpdate = $state(false);
@@ -71,10 +74,6 @@
 
   function patchDraft<K extends keyof Config>(key: K, value: Config[K]) {
     onDraftChange({ ...draft, [key]: value });
-  }
-
-  function formatBytesMB(bytes: number): string {
-    return `${(Math.max(0, bytes) / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   async function changeChannel(next: string) {
@@ -99,7 +98,11 @@
     try {
       updateStatus = await coreApi.checkForUpdates();
       setCached('settings:updateStatus', updateStatus, 60_000);
-      onLog('updater', updateStatus.available ? 'info' : 'ok', updateStatus.available ? `Update available: ${updateStatus.latestVersion}` : 'dev0 is up to date');
+      onLog(
+        'updater',
+        updateStatus.available ? 'info' : 'ok',
+        updateStatus.available ? `Update available: ${updateStatus.latestVersion}` : 'dev0 is up to date',
+      );
     } catch (err) {
       onLog('updater', 'warn', String(err));
       updateStatus = await coreApi.getUpdateStatus().catch(() => updateStatus);
@@ -153,11 +156,17 @@
       });
       offReady = Events.On('shell:update-ready', () => {
         downloadProgress = null;
-        void coreApi.getUpdateStatus().then((st) => (updateStatus = st)).catch(() => {});
+        void coreApi
+          .getUpdateStatus()
+          .then((st) => (updateStatus = st))
+          .catch(() => {});
       });
       offError = Events.On('shell:update-error', () => {
         downloadProgress = null;
-        void coreApi.getUpdateStatus().then((st) => (updateStatus = st)).catch(() => {});
+        void coreApi
+          .getUpdateStatus()
+          .then((st) => (updateStatus = st))
+          .catch(() => {});
       });
     }
   });
@@ -177,54 +186,107 @@
     <label class="check-row">
       <span class="check-row-meta">
         <span class="check-row-title">Minimize to system tray on close</span>
-        <span class="check-row-desc">Keeps local services running in the notification area. Right-click the tray icon to exit.</span>
+        <span class="check-row-desc">
+          Keeps local services running in the notification area. Right-click the tray icon to exit.
+        </span>
       </span>
-      <input type="checkbox" checked={draft.minimizeToTray} onchange={(e) => patchDraft('minimizeToTray', (e.currentTarget as HTMLInputElement).checked)} />
+      <input
+        type="checkbox"
+        checked={draft.minimizeToTray}
+        onchange={(e) => patchDraft('minimizeToTray', (e.currentTarget as HTMLInputElement).checked)}
+      />
     </label>
     <label class="check-row">
       <span class="check-row-meta">
         <span class="check-row-title">Start dev0 at OS sign-in</span>
-        <span class="check-row-desc">Starts automatically when you sign in.{osAutostart === null ? '' : osAutostart ? ' Currently enabled.' : ' Currently disabled.'}</span>
+        <span class="check-row-desc">
+          Starts automatically when you sign in.{osAutostart === null
+            ? ''
+            : osAutostart
+              ? ' Currently enabled.'
+              : ' Currently disabled.'}
+        </span>
       </span>
-      <input type="checkbox" checked={draft.launchAtStartup} onchange={(e) => patchDraft('launchAtStartup', (e.currentTarget as HTMLInputElement).checked)} />
+      <input
+        type="checkbox"
+        checked={draft.launchAtStartup}
+        onchange={(e) => patchDraft('launchAtStartup', (e.currentTarget as HTMLInputElement).checked)}
+      />
     </label>
     <label class="check-row">
       <span class="check-row-meta">
         <span class="check-row-title">Start minimized to tray</span>
         <span class="check-row-desc">Launch quietly into the system tray without opening the main window.</span>
       </span>
-      <input type="checkbox" checked={draft.startMinimized} onchange={(e) => patchDraft('startMinimized', (e.currentTarget as HTMLInputElement).checked)} />
+      <input
+        type="checkbox"
+        checked={draft.startMinimized}
+        onchange={(e) => patchDraft('startMinimized', (e.currentTarget as HTMLInputElement).checked)}
+      />
     </label>
     <label class="check-row">
       <span class="check-row-meta">
         <span class="check-row-title">Auto-start local services on launch</span>
-        <span class="check-row-desc">Starts enabled services with detected binaries and free ports immediately at startup.</span>
+        <span class="check-row-desc">
+          Starts enabled services with detected binaries and free ports immediately at startup.
+        </span>
       </span>
-      <input type="checkbox" checked={draft.autoStartServices} onchange={(e) => patchDraft('autoStartServices', (e.currentTarget as HTMLInputElement).checked)} />
+      <input
+        type="checkbox"
+        checked={draft.autoStartServices}
+        onchange={(e) => patchDraft('autoStartServices', (e.currentTarget as HTMLInputElement).checked)}
+      />
     </label>
     <label class="check-row">
       <span class="check-row-meta">
         <span class="check-row-title">Native OS notifications</span>
-        <span class="check-row-desc">Alerts on service errors, share tunnels, SQL imports, backups, and updates when unfocused.</span>
+        <span class="check-row-desc">
+          Alerts on service errors, share tunnels, SQL imports, backups, and updates when unfocused.
+        </span>
       </span>
-      <input type="checkbox" checked={draft.notificationsEnabled} onchange={(e) => patchDraft('notificationsEnabled', (e.currentTarget as HTMLInputElement).checked)} />
+      <input
+        type="checkbox"
+        checked={draft.notificationsEnabled}
+        onchange={(e) => patchDraft('notificationsEnabled', (e.currentTarget as HTMLInputElement).checked)}
+      />
     </label>
     <label class="check-row">
       <span class="check-row-meta">
         <span class="check-row-title">Check for updates on launch</span>
         <span class="check-row-desc">Checks GitHub Releases for new versions and verifies downloaded updates.</span>
       </span>
-      <input type="checkbox" checked={draft.autoCheckUpdates} onchange={(e) => patchDraft('autoCheckUpdates', (e.currentTarget as HTMLInputElement).checked)} />
+      <input
+        type="checkbox"
+        checked={draft.autoCheckUpdates}
+        onchange={(e) => patchDraft('autoCheckUpdates', (e.currentTarget as HTMLInputElement).checked)}
+      />
     </label>
   </div>
   <div class="field-block">
-    <UiFormField label="Global hotkey" forId="settings-global-hotkey" hint="Optional shortcut to toggle the window, e.g. Ctrl+Alt+Space.">
-      <input id="settings-global-hotkey" class="ui-input mono" type="text" placeholder="Leave blank to disable" value={draft.globalHotkey} oninput={(e) => patchDraft('globalHotkey', (e.currentTarget as HTMLInputElement).value)} />
+    <UiFormField
+      label="Global hotkey"
+      forId="settings-global-hotkey"
+      hint="Optional shortcut to toggle the window, e.g. Ctrl+Alt+Space."
+    >
+      <input
+        id="settings-global-hotkey"
+        class="ui-input mono"
+        type="text"
+        placeholder="Leave blank to disable"
+        value={draft.globalHotkey}
+        oninput={(e) => patchDraft('globalHotkey', (e.currentTarget as HTMLInputElement).value)}
+      />
     </UiFormField>
   </div>
 </section>
 
-<SettingsDaemonSection {draft} idleTimeoutDraft={daemonIdleDraft} idleTimeoutError={daemonIdleError} {onDraftChange} onIdleTimeoutInput={onDaemonIdleInput} />
+<SettingsDaemonSection
+  {draft}
+  idleTimeoutDraft={daemonIdleDraft}
+  idleTimeoutError={daemonIdleError}
+  {onDraftChange}
+  onIdleTimeoutInput={onDaemonIdleInput}
+/>
 
 <section class="settings-section">
   <div class="section-head">
@@ -254,52 +316,15 @@
         </UiButton>
       {/if}
       {#if updateStatus?.state === 'ready'}
-        <UiButton variant="primary" size="sm" onclick={() => coreApi.restartToUpdate()}>Restart to apply update</UiButton>
+        <UiButton variant="primary" size="sm" onclick={() => coreApi.restartToUpdate()}>
+          Restart to apply update
+        </UiButton>
       {/if}
       {#if coreApi.isDesktop()}
         <UiButton size="sm" onclick={sendTestToast}>Send test notification</UiButton>
       {/if}
     </div>
-    {#if downloadProgress}
-      <div class="update-progress" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
-        <div class="update-progress-track">
-          <div class="update-progress-fill" style={`width:${progressPct}%`}></div>
-        </div>
-        <div class="update-progress-meta mono muted">
-          <span>{progressPct}%</span>
-          {#if downloadProgress.total > 0}
-            <span>{formatBytesMB(downloadProgress.written)} / {formatBytesMB(downloadProgress.total)}</span>
-          {:else}
-            <span>{formatBytesMB(downloadProgress.written)}</span>
-          {/if}
-          {#if downloadProgress.rate > 0}
-            <span>{formatBytesMB(downloadProgress.rate)}/s</span>
-          {/if}
-        </div>
-      </div>
-    {/if}
-    {#if updateStatus}
-      <div class="update-trust-row">
-        {#if updateStatus.signed}
-          <span class="badge ok">Signed (Ed25519)</span>
-          <span class="form-hint">Updates require a valid Ed25519 signature and SHA-512 digest.</span>
-        {:else}
-          <span class="badge warn">Unsigned (checksum only)</span>
-          <span class="form-hint">Updates are verified by SHA-256 checksum only.</span>
-        {/if}
-      </div>
-      {#if updateStatus.signatureFailed}
-        <div class="inline-banner err section-note" role="alert">
-          <div>
-            <strong>Verification failed — do not install this unverified build.</strong>
-            <p class="update-recovery-copy">{updateStatus.recoveryHint || 'Verify the SHA-256/SHA-512 checksum against the official release page or download manually.'}</p>
-            <UiButton size="sm" variant="ghost" onclick={() => void coreApi.openURL(RELEASES_URL)}>Open official releases</UiButton>
-          </div>
-        </div>
-      {:else if updateStatus.error}
-        <p class="form-hint section-note update-err">{updateStatus.error}</p>
-      {/if}
-    {/if}
+    <SettingsUpdatesStatus {downloadProgress} {progressPct} {updateStatus} releasesUrl={RELEASES_URL} />
   </div>
 </section>
 
@@ -312,8 +337,14 @@
     <div class="kv-row"><span class="kv-key">Version</span><span class="kv-val mono">{version}</span></div>
     <div class="kv-row"><span class="kv-key">Platform</span><span class="kv-val mono">{platform}</span></div>
     <div class="kv-row"><span class="kv-key">Runtime</span><span class="kv-val mono">{goVersion}</span></div>
-    <div class="kv-row"><span class="kv-key">Config file</span><span class="kv-val mono" title={paths.configFile}>{paths.configFile}</span></div>
-    <div class="kv-row"><span class="kv-key">Secrets store</span><UiStatusDot tone={secretsTone} label={secretsStatus} /></div>
+    <div class="kv-row">
+      <span class="kv-key">Config file</span><span class="kv-val mono" title={paths.configFile}>
+        {paths.configFile}
+      </span>
+    </div>
+    <div class="kv-row">
+      <span class="kv-key">Secrets store</span><UiStatusDot tone={secretsTone} label={secretsStatus} />
+    </div>
   </div>
   <div class="row-wrap section-actions">
     <UiButton size="sm" variant="ghost" onclick={() => coreApi.windowHideToTray()}>Test hide to tray</UiButton>
@@ -332,47 +363,6 @@
   }
   .update-controls {
     max-width: 240px;
-  }
-  .section-note {
-    margin: 8px 0 0;
-  }
-  .update-progress {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-top: 10px;
-  }
-  .update-progress-track {
-    width: 100%;
-    height: 6px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-deep);
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-  .update-progress-fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width 120ms linear;
-  }
-  .update-progress-meta {
-    display: flex;
-    gap: 12px;
-    font-size: 0.7857rem;
-  }
-  .update-trust-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-  }
-  .update-recovery-copy {
-    margin: 4px 0 6px;
-    font-size: 0.8571rem;
-  }
-  .update-err {
-    color: var(--red);
   }
   .section-actions {
     padding-top: 12px;

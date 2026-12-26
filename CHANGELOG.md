@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [8.0.0] - 2026-12-26
+
+Major daemon-first release consolidating the **`v7.0.1`–`v8.0.0`** cycle: live `dev0d` ownership for Proxy, SSH Tunnels, Backup Scheduler, Persistent PTY tabs, and optional MCP Hub v3; IPC Protocol v7 (`MinProtocolVersion = 6`, retires `v5`); `config.json` / `.dev0.json` `schemaVersion: 7` (retires direct `< v4` and `LockfileVersionV1`); Plugin Protocol v6 incremental streaming (retires `v3`); Database Pro v3 (`DEV0ENC2` streaming backups, Data Diff v2, tx `SAVEPOINT`s, SQL query plan regression diff); Redis Studio v3 (consumer groups, filtered prefix scan, single-shard cluster `MONITOR`, keyspace snapshot diff); HTTP Studio v4 (HAR 1.2, keyring Cookie Jar, multipart builder, GraphQL WS, runner history, pure-Go gRPC reflection/unary tester, Trace Waterfall); Reviews CI checks/drafts, parallel topology probes, Global Search v2, Mailpit v2, MCP Hub v2.5 TTL policies, multi-OS runtime feeds, **48** sharded Go fuzz targets, and **12** Playwright E2E specs (`39` tests).
+
 ### Breaking Changes
 
 - **`dev0d` IPC Protocol v7 (`MinProtocolVersion = 6`, retires `v5`):** Rejects IPC `v5` and older clients with an explicit upgrade error. Restart `dev0d` cleanly during upgrade.

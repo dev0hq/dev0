@@ -51,12 +51,40 @@
   }
 
   let {
-    sql = $bindable(), sqlTabs, activeSqlTabId, sqlSchema, draggingSQL, activeDatabase = '', activeTable,
-    result, errorMsg, hasActive, isReadOnly, running, explaining = false, connId = '',
-    txStatus = null, txBusy = false, timeoutSec = 30, onTimeoutChange,
-    onBeginTx, onBeginTxWithOptions, onCommitTx, onRollbackTx, onTxStatusChange,
-    onRun, onExplain, onOpenDdl, onFormat, onSelectTab, onAddTab, onCloseTab,
-    onRenameTab, onClear, onOpenImport, onDismissError,
+    sql = $bindable(),
+    sqlTabs,
+    activeSqlTabId,
+    sqlSchema,
+    draggingSQL,
+    activeDatabase = '',
+    activeTable,
+    result,
+    errorMsg,
+    hasActive,
+    isReadOnly,
+    running,
+    explaining = false,
+    connId = '',
+    txStatus = null,
+    txBusy = false,
+    timeoutSec = 30,
+    onTimeoutChange,
+    onBeginTx,
+    onBeginTxWithOptions,
+    onCommitTx,
+    onRollbackTx,
+    onTxStatusChange,
+    onRun,
+    onExplain,
+    onOpenDdl,
+    onFormat,
+    onSelectTab,
+    onAddTab,
+    onCloseTab,
+    onRenameTab,
+    onClear,
+    onOpenImport,
+    onDismissError,
   }: Props = $props();
 
   let editorRef: UiCodeEditor | undefined = $state();
@@ -194,7 +222,18 @@
         ariaLabel="Insert SQL snippet"
         items={snippetItems}
       />
-      <DbTxControls {hasActive} {isReadOnly} {connId} {txStatus} {txBusy} {onBeginTx} {onBeginTxWithOptions} {onCommitTx} {onRollbackTx} {onTxStatusChange} />
+      <DbTxControls
+        {hasActive}
+        {isReadOnly}
+        {connId}
+        {txStatus}
+        {txBusy}
+        {onBeginTx}
+        {onBeginTxWithOptions}
+        {onCommitTx}
+        {onRollbackTx}
+        {onTxStatusChange}
+      />
       {#if onTimeoutChange}
         <label class="inline-kv mono muted" title="Query timeout in seconds (1–300)">
           <input

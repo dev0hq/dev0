@@ -133,12 +133,36 @@
         }}
       >
         <input class="ui-input" placeholder="Rule name" aria-label="Alert rule name" bind:value={name} />
-        <input class="ui-input mono" placeholder="Regex pattern (e.g. deadlock|FATAL)" aria-label="Alert regex" bind:value={pattern} />
+        <input
+          class="ui-input mono"
+          placeholder="Regex pattern (e.g. deadlock|FATAL)"
+          aria-label="Alert regex"
+          bind:value={pattern}
+        />
         <div class="row-gap-sm">
-          <input class="ui-input mono src-in" placeholder="source (all)" aria-label="Source filter" bind:value={source} />
-          <UiSelect compact items={LEVEL_OPTS} value={minLevel} ariaLabel="Minimum level" onValueChange={(v) => (minLevel = v)} />
-          <input class="ui-input mono cd-in" type="number" min="5" aria-label="Cooldown seconds" bind:value={cooldownSec} />
-          <UiButton size="sm" variant="primary" type="submit" disabled={busy || !name.trim() || !pattern.trim()}>Add</UiButton>
+          <input
+            class="ui-input mono src-in"
+            placeholder="source (all)"
+            aria-label="Source filter"
+            bind:value={source}
+          />
+          <UiSelect
+            compact
+            items={LEVEL_OPTS}
+            value={minLevel}
+            ariaLabel="Minimum level"
+            onValueChange={(v) => (minLevel = v)}
+          />
+          <input
+            class="ui-input mono cd-in"
+            type="number"
+            min="5"
+            aria-label="Cooldown seconds"
+            bind:value={cooldownSec}
+          />
+          <UiButton size="sm" variant="primary" type="submit" disabled={busy || !name.trim() || !pattern.trim()}>
+            Add
+          </UiButton>
         </div>
       </form>
       {#if rules.length === 0}
@@ -151,7 +175,13 @@
                 <div class="item-name">{r.name}</div>
                 <div class="mono muted small-txt">{r.source} · {r.minLevel}+ · /{r.pattern}/i · {r.cooldownSec}s</div>
               </div>
-              <UiButton variant="icon" size="sm" icon="trash" ariaLabel={`Delete ${r.name}`} onclick={() => void deleteRule(r.id)} />
+              <UiButton
+                variant="icon"
+                size="sm"
+                icon="trash"
+                ariaLabel={`Delete ${r.name}`}
+                onclick={() => void deleteRule(r.id)}
+              />
             </div>
           {/each}
         </div>
@@ -163,7 +193,12 @@
       <div class="row-gap-sm">
         <input class="ui-input mono" bind:value={workspaceKey} placeholder="Workspace key" aria-label="Workspace key" />
         <UiButton size="sm" onclick={() => void loadAll()} disabled={busy}>Load</UiButton>
-        <UiButton size="sm" variant="primary" onclick={() => void saveWatchSet()} disabled={busy || selectedFiles.length === 0}>
+        <UiButton
+          size="sm"
+          variant="primary"
+          onclick={() => void saveWatchSet()}
+          disabled={busy || selectedFiles.length === 0}
+        >
           Save selected ({selectedFiles.length})
         </UiButton>
       </div>
@@ -188,17 +223,70 @@
 </UiDialog>
 
 <style>
-  .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-ctx); }
-  .dlg-body { display: flex; flex-direction: column; gap: 14px; padding: 14px; max-height: 75vh; overflow-y: auto; }
-  .sec { display: flex; flex-direction: column; gap: 8px; }
-  .sec-title { margin: 0; font-size: 0.8571rem; font-weight: 600; color: var(--text); }
-  .rule-form { display: flex; flex-direction: column; gap: 6px; }
-  .src-in { width: 120px; }
-  .cd-in { width: 68px; }
-  .item-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-  .item-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  .item-row:last-child { border-bottom: none; }
-  .item-name { font-size: 0.8571rem; font-weight: 500; }
-  .small-txt { font-size: 0.7857rem; }
-  .status-note { font-size: 0.7857rem; color: var(--teal); }
+  .dlg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+  }
+  .dlg-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    max-height: 75vh;
+    overflow-y: auto;
+  }
+  .sec {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sec-title {
+    margin: 0;
+    font-size: 0.8571rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .rule-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .src-in {
+    width: 120px;
+  }
+  .cd-in {
+    width: 68px;
+  }
+  .item-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .item-row:last-child {
+    border-bottom: none;
+  }
+  .item-name {
+    font-size: 0.8571rem;
+    font-weight: 500;
+  }
+  .small-txt {
+    font-size: 0.7857rem;
+  }
+  .status-note {
+    font-size: 0.7857rem;
+    color: var(--teal);
+  }
 </style>

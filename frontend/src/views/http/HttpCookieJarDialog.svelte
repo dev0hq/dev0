@@ -102,7 +102,7 @@
       <input class="ui-input mono" placeholder="app.test" aria-label="Cookie domain" bind:value={domain} />
       <input class="ui-input mono ck-path" placeholder="/" aria-label="Cookie path" bind:value={path} />
       <input class="ui-input mono" placeholder="name" aria-label="Cookie name" bind:value={name} />
-      <input class="ui-input mono" type="password" placeholder="value" aria-label="Cookie value" bind:value={value} />
+      <input class="ui-input mono" type="password" placeholder="value" aria-label="Cookie value" bind:value />
       <label class="ck-chk">
         <input type="checkbox" bind:checked={httpOnly} />
         <span>HttpOnly</span>

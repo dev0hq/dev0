@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton } from '../../components/ui';
+  import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { DraftReviewComment } from '../../modules/reviews/api';
 
   interface Props {
@@ -15,6 +15,11 @@
 
   let expanded = $state(false);
   let eventType = $state<'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES'>('COMMENT');
+  const eventItems: UiSelectItem[] = [
+    { value: 'COMMENT', label: 'Comment' },
+    { value: 'APPROVE', label: 'Approve' },
+    { value: 'REQUEST_CHANGES', label: 'Request changes' },
+  ];
   let summaryBody = $state('');
 
   function submit() {
@@ -34,11 +39,14 @@
         <span class="draft-label">Pending inline review comment{comments.length === 1 ? '' : 's'}</span>
       </button>
       <div class="row-gap-sm">
-        <select class="ui-input draft-ev" aria-label="Review decision" bind:value={eventType}>
-          <option value="COMMENT">Comment</option>
-          <option value="APPROVE">Approve</option>
-          <option value="REQUEST_CHANGES">Request changes</option>
-        </select>
+        <UiSelect
+          compact
+          ariaLabel="Review decision"
+          items={eventItems}
+          value={eventType}
+          onValueChange={(v) => (eventType = v as 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES')}
+          className="draft-ev"
+        />
         <UiButton size="sm" variant="ghost" disabled={busy} onclick={onDiscard}>Discard</UiButton>
         <UiButton size="sm" variant="primary" loading={busy} disabled={busy} onclick={submit}>Submit review</UiButton>
       </div>
@@ -105,7 +113,7 @@
   .draft-label {
     font-weight: 600;
   }
-  .draft-ev {
+  :global(.draft-ev) {
     height: var(--input-h-sm);
     width: auto;
     font-size: 0.8571rem;

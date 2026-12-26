@@ -212,7 +212,9 @@
                 <UiButton
                   size="sm"
                   disabled={active.readOnly}
-                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name} via OS keyring`}
+                  title={active.readOnly
+                    ? 'Restore disabled on read-only connection'
+                    : `Restore ${b.name} via OS keyring`}
                   onclick={() => void openEnc2Dialog('restore', b.path)}
                 >
                   Keyring restore

@@ -54,12 +54,7 @@
     {#if tags.length > 0 || search.trim() || selectedTag}
       <div class="tag-filter-row">
         {#if tags.length > 0}
-          <button
-            type="button"
-            class="tag-chip mono"
-            class:active={!selectedTag}
-            onclick={() => onTagChange?.('')}
-          >
+          <button type="button" class="tag-chip mono" class:active={!selectedTag} onclick={() => onTagChange?.('')}>
             All
           </button>
           {#each tags as tag (tag)}

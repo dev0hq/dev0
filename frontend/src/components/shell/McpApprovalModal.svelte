@@ -91,7 +91,11 @@
     try {
       if (approve && allowSession) {
         const rule = await coreApi.setMCPToolSessionRuleWithTTL(item.tool, 'session', DEFAULT_SESSION_TTL_MIN);
-        onLog?.('mcp', 'ok', `Allowed non-prod session rule for ${item.tool} (${rule.ttlMinutes ?? DEFAULT_SESSION_TTL_MIN}m TTL)`);
+        onLog?.(
+          'mcp',
+          'ok',
+          `Allowed non-prod session rule for ${item.tool} (${rule.ttlMinutes ?? DEFAULT_SESSION_TTL_MIN}m TTL)`,
+        );
       }
       await mcpApi.resolveMCPWrite(item.id, approve);
       queue = queue.filter((x) => x.id !== item.id);
@@ -157,11 +161,13 @@
         </div>
         {#if currentIsProd}
           <div class="inline-banner err" role="alert">
-            Production target detected. Session approval rules are disabled for PROD requests and require explicit confirmation.
+            Production target detected. Session approval rules are disabled for PROD requests and require explicit
+            confirmation.
           </div>
         {:else}
           <p class="form-hint mcp-ap-hint">
-            Session allowance applies only to exact tool <code>{current.tool}</code> for non-prod calls and expires automatically after {DEFAULT_SESSION_TTL_MIN}m TTL.
+            Session allowance applies only to exact tool <code>{current.tool}</code> for non-prod calls and expires
+            automatically after {DEFAULT_SESSION_TTL_MIN}m TTL.
           </p>
         {/if}
         <pre class="mcp-ap-args mono">{formattedArgs}</pre>
@@ -176,12 +182,7 @@
       Reject
     </UiButton>
     {#if !currentIsProd}
-      <UiButton
-        size="sm"
-        variant="ghost"
-        disabled={busyId !== ''}
-        onclick={() => void decide(true, true)}
-      >
+      <UiButton size="sm" variant="ghost" disabled={busyId !== ''} onclick={() => void decide(true, true)}>
         Allow for session ({DEFAULT_SESSION_TTL_MIN}m)
       </UiButton>
     {/if}

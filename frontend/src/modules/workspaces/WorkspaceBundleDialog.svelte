@@ -198,7 +198,8 @@
           <div class="mono muted bd-counts">
             {exportResult.dbTemplates} DB · {exportResult.redisTemplates} Redis · {exportResult.sshTemplates} SSH ·
             {exportResult.savedQueries} queries · {exportResult.httpCollections} HTTP
-            {#if exportResult.workspaceQueries} · {exportResult.workspaceQueries} sql files{/if}
+            {#if exportResult.workspaceQueries}
+              · {exportResult.workspaceQueries} sql files{/if}
           </div>
         </div>
       {/if}

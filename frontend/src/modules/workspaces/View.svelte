@@ -14,11 +14,7 @@
   } from './api';
   import WorkspaceOverlaysPanel from './WorkspaceOverlaysPanel.svelte';
   import { loadRecentWorkspaceDirs, rememberWorkspaceDir } from './workspacesHelpers';
-  import {
-    buildWorkspaceRailEntries,
-    getTrustHookEntries,
-    nextRailDirForArrowKey,
-  } from './workspacesViewHelpers';
+  import { buildWorkspaceRailEntries, getTrustHookEntries, nextRailDirForArrowKey } from './workspacesViewHelpers';
   import WorkspacesActionCard from './WorkspacesActionCard.svelte';
   import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
   import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';

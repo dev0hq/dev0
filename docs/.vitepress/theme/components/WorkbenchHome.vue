@@ -84,17 +84,17 @@ const moduleRows = [
   {
     name: 'Sites & Workspaces',
     summary:
-      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v6 overlays & queriesDir, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
+      'Zero-config .test discovery, ephemeral branch worktree stacks (<branch>.<site>.test + cloned non-prod DB), .dev0.json v7 templates & overlays, .dev0.bundle team bundles, .dev0.vault secrets, TLS certs, and tunnels.',
   },
   {
     name: 'Databases (HeidiSQL Workbench)',
     summary:
-      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, FK autocomplete, visual multi-engine EXPLAIN, repo SQL (.dev0/queries), Data Diff & Sync, scheduled DEV0ENC1 backups, and Ctrl+P Quick Jump.',
+      'MySQL/MariaDB, PostgreSQL, MSSQL, and SQLite 8-tab workbench with folder grouping, inline SSH tunnels, FK autocomplete, visual multi-engine EXPLAIN & plan diff, repo SQL (.dev0/queries), streaming Data Diff v2, SAVEPOINT tx controls, DEV0ENC2 backups, and Ctrl+P Quick Jump.',
   },
   {
-    name: 'Redis v2',
+    name: 'Redis Studio v3',
     summary:
-      'Folder-grouped SCAN browser, draft connection testing, Lua & Pipeline runner, prefix memory tree, bounded live MONITOR, and Safe Mode blocking destructive commands by default.',
+      'Folder-grouped SCAN browser, consumer-group ops (XGROUP/XCLAIM/XAUTOCLAIM), filtered prefix memory scan, single-shard cluster MONITOR, redacted keyspace snapshot diff, and Safe Mode.',
   },
   {
     name: 'SSH & Remotes',
@@ -102,19 +102,19 @@ const moduleRows = [
       'Multi-tab SSH sessions, bastion hosts, TOFU known_hosts, SFTP editor, daemon-owned local port forwards, and canonical Devbox v4 remote control (systemd/supervisord/docker-compose/pm2).',
   },
   {
-    name: 'HTTP Studio v3',
+    name: 'HTTP Studio v4',
     summary:
-      'OpenAPI 3, Postman v2.1 & Insomnia v4 import/export, variable extractors, baseline response diffing, GraphQL introspection, saved WS/SSE templates, Proxy Tap replay, and webhook catcher/forwarding.',
+      'OpenAPI 3, Postman v2.1, Insomnia v4 & HAR 1.2 import/export, keyring-backed Cookie Jar, multipart uploads, GraphQL WS subscriptions, pure-Go gRPC reflection/unary tester, Collection Runner history, and webhook catcher.',
   },
   {
     name: 'Logs, Trace & Multi-Window Sync',
     summary:
-      'Unified live log stream (Ctrl+` drawer) with saved filter presets, correlated Request Trace drawer, detachable dev0d PTY tabs, and WindowSyncHub v2 state sync across popped-out modules.',
+      'Unified live log stream (Ctrl+` drawer) with adaptive backoff, regex alerts & redacted export, lazy Trace Waterfall drawer, persistent dev0d PTY tabs, and WindowSyncHub v3 lease-locked state sync.',
   },
   {
-    name: 'Reviews, MCP Hub v2 & Plugins v5',
+    name: 'Reviews, MCP Hub v3 & Plugins v6',
     summary:
-      '6-forge PR/MR inbox with 1-click worktree launch, opt-in MCP Hub v2 with non-prod session policies, Plugin Protocol v5 (log:parser, db:driver:stream, ui:tab, formatters, mcp:tool), Doctor diagnostics, and Mailpit quick-jump.',
+      '6-forge PR/MR inbox with CI check annotations & draft reviews, opt-in MCP Hub v3 (TTL session policies & fail-closed daemon SSE), Plugin Protocol v6 streaming (db.query.stream.chunk), Doctor diagnostics, and Mailpit v2.',
   },
 ];
 

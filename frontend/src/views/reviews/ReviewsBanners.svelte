@@ -65,9 +65,7 @@
   <div class="inline-banner err scope-banner" role="alert">
     <div class="scope-banner-body">
       <span class="scope-banner-title">
-        {accountErrors.length === 1
-          ? 'Account fetch failed'
-          : `${accountErrors.length} accounts failed to fetch`}
+        {accountErrors.length === 1 ? 'Account fetch failed' : `${accountErrors.length} accounts failed to fetch`}
       </span>
       <div class="acct-err-row">
         <span class="scope-banner-msg">
@@ -98,9 +96,7 @@
           {accountErrorsExpanded ? 'Hide details' : `+${accountErrors.length - 1} more`}
         </UiButton>
       {/if}
-      <UiButton size="sm" icon="refresh" loading={loadingPRs} disabled={loadingPRs} onclick={onRetry}>
-        Retry
-      </UiButton>
+      <UiButton size="sm" icon="refresh" loading={loadingPRs} disabled={loadingPRs} onclick={onRetry}>Retry</UiButton>
       <UiButton
         size="sm"
         variant="ghost"

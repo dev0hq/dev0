@@ -69,7 +69,12 @@
     }}
   >
     <span class="mono muted ctrl-lbl">XGROUP CREATE</span>
-    <input class="ui-input mono txt-in" placeholder="group-name" aria-label="New group name" bind:value={newGroupName} />
+    <input
+      class="ui-input mono txt-in"
+      placeholder="group-name"
+      aria-label="New group name"
+      bind:value={newGroupName}
+    />
     <input class="ui-input mono id-in" placeholder="$" aria-label="Start ID" bind:value={newGroupStart} />
     <label class="chk-lbl mono">
       <input type="checkbox" bind:checked={mkStream} />
@@ -85,12 +90,21 @@
     onsubmit={(e) => {
       e.preventDefault();
       if (claimConsumer.trim()) {
-        onAutoClaim(claimConsumer.trim(), Math.max(0, Number(claimMinIdle) || 0), Math.max(1, Number(claimCount) || 25));
+        onAutoClaim(
+          claimConsumer.trim(),
+          Math.max(0, Number(claimMinIdle) || 0),
+          Math.max(1, Number(claimCount) || 25),
+        );
       }
     }}
   >
     <span class="mono muted ctrl-lbl">XAUTOCLAIM</span>
-    <input class="ui-input mono txt-in" placeholder="consumer" aria-label="Target consumer" bind:value={claimConsumer} />
+    <input
+      class="ui-input mono txt-in"
+      placeholder="consumer"
+      aria-label="Target consumer"
+      bind:value={claimConsumer}
+    />
     <label class="chk-lbl mono muted">
       idle ms
       <input class="ui-input mono num-in" type="number" min="0" bind:value={claimMinIdle} />

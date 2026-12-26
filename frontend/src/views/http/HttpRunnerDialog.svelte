@@ -196,48 +196,48 @@
       {#if running && !result}
         <div class="muted runner-note">Executing collection steps sequentially…</div>
       {:else if result}
-      <div class="runner-summary mono">
-        <span class="badge {result.failedSteps === 0 ? 'ok' : 'err'}">
-          {result.passedSteps}/{result.executedSteps} passed
-        </span>
-        {#if result.totalAssertions > 0}
-          <span class="badge {result.failedAssertions === 0 ? 'ok' : 'err'}">
-            {result.passedAssertions}/{result.totalAssertions} assertions
+        <div class="runner-summary mono">
+          <span class="badge {result.failedSteps === 0 ? 'ok' : 'err'}">
+            {result.passedSteps}/{result.executedSteps} passed
           </span>
-        {/if}
-        <span class="muted">{result.durationMs} ms</span>
-        {#if result.aborted}<span class="badge warn">aborted</span>{/if}
-      </div>
+          {#if result.totalAssertions > 0}
+            <span class="badge {result.failedAssertions === 0 ? 'ok' : 'err'}">
+              {result.passedAssertions}/{result.totalAssertions} assertions
+            </span>
+          {/if}
+          <span class="muted">{result.durationMs} ms</span>
+          {#if result.aborted}<span class="badge warn">aborted</span>{/if}
+        </div>
 
-      <div class="runner-steps">
-        {#each result.steps as step (step.index)}
-          <div class="step-row">
-            <div class="step-head">
-              <span class="badge {step.passed ? 'ok' : 'err'}">{step.passed ? 'PASS' : 'FAIL'}</span>
-              <span class="mono m-tag tone-{methodBadgeTone(step.method)}">{step.method}</span>
-              <span class="step-name truncate">{step.name}</span>
-              {#if step.status > 0}
-                <span class="mono tone-{statusTone(step.status)}">{step.status}</span>
-              {/if}
-              <span class="mono muted">{step.durationMs}ms</span>
-            </div>
-            <div class="mono muted step-url truncate">{step.url}</div>
-            {#if step.error}
-              <div class="step-err">{step.error}</div>
-            {/if}
-            {#if step.assertions && step.assertions.length > 0}
-              <div class="step-asserts">
-                {#each step.assertions as ar (ar.ruleId)}
-                  <div class="assert-line mono" class:fail={!ar.passed}>
-                    <span>{ar.passed ? '✓' : '✗'}</span>
-                    <span>{ar.message}</span>
-                  </div>
-                {/each}
+        <div class="runner-steps">
+          {#each result.steps as step (step.index)}
+            <div class="step-row">
+              <div class="step-head">
+                <span class="badge {step.passed ? 'ok' : 'err'}">{step.passed ? 'PASS' : 'FAIL'}</span>
+                <span class="mono m-tag tone-{methodBadgeTone(step.method)}">{step.method}</span>
+                <span class="step-name truncate">{step.name}</span>
+                {#if step.status > 0}
+                  <span class="mono tone-{statusTone(step.status)}">{step.status}</span>
+                {/if}
+                <span class="mono muted">{step.durationMs}ms</span>
               </div>
-            {/if}
-          </div>
-        {/each}
-      </div>
+              <div class="mono muted step-url truncate">{step.url}</div>
+              {#if step.error}
+                <div class="step-err">{step.error}</div>
+              {/if}
+              {#if step.assertions && step.assertions.length > 0}
+                <div class="step-asserts">
+                  {#each step.assertions as ar (ar.ruleId)}
+                    <div class="assert-line mono" class:fail={!ar.passed}>
+                      <span>{ar.passed ? '✓' : '✗'}</span>
+                      <span>{ar.message}</span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/each}
+        </div>
       {/if}
     {/if}
   </div>

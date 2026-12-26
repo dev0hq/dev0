@@ -543,8 +543,7 @@ export const httpApi = {
     invoke<HTTPCookieRecord>('HTTPAPI', 'SaveHTTPCookie', () =>
       wailsHTTP.SaveHTTPCookie(scope, cookie as unknown as whttp.CookieItem),
     ),
-  deleteHTTPCookie: (id: string) =>
-    invoke<void>('HTTPAPI', 'DeleteHTTPCookie', () => wailsHTTP.DeleteHTTPCookie(id)),
+  deleteHTTPCookie: (id: string) => invoke<void>('HTTPAPI', 'DeleteHTTPCookie', () => wailsHTTP.DeleteHTTPCookie(id)),
   clearHTTPCookies: (scope = 'default') =>
     invoke<void>('HTTPAPI', 'ClearHTTPCookies', () => wailsHTTP.ClearHTTPCookies(scope)),
   sendHTTPMultipartRequest: (
@@ -592,8 +591,7 @@ export const httpApi = {
       () => wailsHTTP.ListHTTPRunHistory(collectionId, limit),
       () => [],
     ),
-  getHTTPRun: (runId: string) =>
-    invoke<HTTPRunRecord>('HTTPAPI', 'GetHTTPRun', () => wailsHTTP.GetHTTPRun(runId)),
+  getHTTPRun: (runId: string) => invoke<HTTPRunRecord>('HTTPAPI', 'GetHTTPRun', () => wailsHTTP.GetHTTPRun(runId)),
   clearHTTPRunHistory: (collectionId = '') =>
     invoke<void>('HTTPAPI', 'ClearHTTPRunHistory', () => wailsHTTP.ClearHTTPRunHistory(collectionId)),
   diffHTTPRuns: (leftId: string, rightId: string) =>

@@ -49,7 +49,11 @@ export const redisSnapshotApi = {
       Call.ByName('github.com/dev0hq/dev0/internal/app.RedisAPI.RedisCaptureKeyspaceSnapshot', connID, opts),
     );
   },
-  diffSnapshots(baselineJSONL: string, candidateJSONL: string, ignoreTTLDiff: boolean): Promise<RedisSnapshotDiffResult> {
+  diffSnapshots(
+    baselineJSONL: string,
+    candidateJSONL: string,
+    ignoreTTLDiff: boolean,
+  ): Promise<RedisSnapshotDiffResult> {
     return invoke<RedisSnapshotDiffResult>('RedisAPI', 'RedisDiffKeyspaceSnapshots', () =>
       Call.ByName(
         'github.com/dev0hq/dev0/internal/app.RedisAPI.RedisDiffKeyspaceSnapshots',
@@ -61,7 +65,12 @@ export const redisSnapshotApi = {
   },
   startShardMonitor(connID: string, shardAddr: string, confirmProd: boolean): Promise<void> {
     return invoke<void>('RedisAPI', 'RedisStartShardMonitor', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.RedisAPI.RedisStartShardMonitor', connID, shardAddr, confirmProd),
+      Call.ByName(
+        'github.com/dev0hq/dev0/internal/app.RedisAPI.RedisStartShardMonitor',
+        connID,
+        shardAddr,
+        confirmProd,
+      ),
     );
   },
 };

@@ -160,7 +160,12 @@
   <UiButton size="sm" variant="ghost" disabled={gqlBusy || !gqlUrl.trim()} onclick={introspect}>
     Introspect schema
   </UiButton>
-  <UiButton size="sm" variant="ghost" disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()} onclick={runSubscription}>
+  <UiButton
+    size="sm"
+    variant="ghost"
+    disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()}
+    onclick={runSubscription}
+  >
     Subscribe (WS)
   </UiButton>
   <UiButton variant="primary" size="sm" disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()} onclick={runGraphQL}>

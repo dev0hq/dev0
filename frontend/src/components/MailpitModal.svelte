@@ -378,7 +378,14 @@
 </UiDialog>
 
 {#if AuditDialogComp && auditOpen}
-  <AuditDialogComp open={auditOpen} subject={selected?.subject ?? ''} report={auditReport} loading={auditLoading} errorMsg={auditError} onClose={() => (auditOpen = false)} />
+  <AuditDialogComp
+    open={auditOpen}
+    subject={selected?.subject ?? ''}
+    report={auditReport}
+    loading={auditLoading}
+    errorMsg={auditError}
+    onClose={() => (auditOpen = false)}
+  />
 {/if}
 
 <MailpitConfirmModals
@@ -409,7 +416,22 @@
 />
 
 <style>
-  .modal-inner { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-  .mbody { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
-  @media (max-width: 760px) { .mbody { grid-template-columns: 1fr; grid-template-rows: 180px 1fr; } }
+  .modal-inner {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .mbody {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    min-height: 0;
+  }
+  @media (max-width: 760px) {
+    .mbody {
+      grid-template-columns: 1fr;
+      grid-template-rows: 180px 1fr;
+    }
+  }
 </style>

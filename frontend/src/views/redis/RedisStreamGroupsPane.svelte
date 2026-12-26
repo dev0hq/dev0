@@ -8,6 +8,7 @@
     type RedisStreamPendingEntry,
   } from '../../modules/redis/api';
   import RedisStreamGroupControls from './RedisStreamGroupControls.svelte';
+  import RedisStreamPendingSection from './RedisStreamPendingSection.svelte';
 
   interface Props {
     conn: RedisConnection | null;
@@ -245,7 +246,13 @@
     <span class="sec-title">Consumer Groups ({groups.length})</span>
     <div class="row-gap-sm">
       {#if canMutate}
-        <UiButton size="sm" variant="ghost" icon="plus" ariaPressed={createOpen} onclick={() => (createOpen = !createOpen)}>
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="plus"
+          ariaPressed={createOpen}
+          onclick={() => (createOpen = !createOpen)}
+        >
           New group
         </UiButton>
         {#if selectedGroup}
@@ -291,9 +298,19 @@
   {/if}
 
   {#if !conn || !streamKey.trim()}
-    <UiEmptyState centered icon="layers" title="No stream selected" description="Select a stream key to inspect consumer groups." />
+    <UiEmptyState
+      centered
+      icon="layers"
+      title="No stream selected"
+      description="Select a stream key to inspect consumer groups."
+    />
   {:else if groups.length === 0 && !loadingGroups}
-    <UiEmptyState centered icon="layers" title="No consumer groups" description={`No XINFO GROUPS found on "${streamKey}".`} />
+    <UiEmptyState
+      centered
+      icon="layers"
+      title="No consumer groups"
+      description={`No XINFO GROUPS found on "${streamKey}".`}
+    />
   {:else}
     <div class="group-list">
       {#each groups as g (g.name)}
@@ -326,66 +343,86 @@
     </div>
 
     {#if selectedGroup}
-      <div class="pending-sec">
-        <div class="groups-head">
-          <span class="sec-title">Pending in <span class="mono">{selectedGroup}</span> ({pending.length})</span>
-          {#if canMutate && pending.length > 0}
-            <UiButton
-              size="sm"
-              variant="ghost"
-              icon="check"
-              disabled={Boolean(busyOp)}
-              loading={busyOp === '*'}
-              onclick={() => requestAck(pending.map((p) => p.id))}
-            >
-              XACK all ({pending.length})
-            </UiButton>
-          {/if}
-        </div>
-
-        {#if loadingPending}
-          <div class="muted pad-msg">Loading XPENDING…</div>
-        {:else if pending.length === 0}
-          <div class="muted pad-msg">No pending unacknowledged entries.</div>
-        {:else}
-          <div class="pending-list">
-            {#each pending as p (p.id)}
-              <div class="pending-row">
-                <span class="mono pending-id">{p.id}</span>
-                <UiMetaRow mono items={[p.consumer, `${p.idleMs} ms idle`, `${p.retryCount}x`]} />
-                {#if canMutate}
-                  <div class="row-gap-sm">
-                    <UiButton size="sm" variant="ghost" disabled={Boolean(busyOp)} onclick={() => requestClaimSingle(p.id)}>
-                      XCLAIM
-                    </UiButton>
-                    <UiButton size="sm" variant="ghost" disabled={Boolean(busyOp)} loading={busyOp === p.id} onclick={() => requestAck([p.id])}>
-                      XACK
-                    </UiButton>
-                  </div>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-      </div>
+      <RedisStreamPendingSection
+        {selectedGroup}
+        {pending}
+        {loadingPending}
+        {canMutate}
+        {busyOp}
+        onAck={requestAck}
+        onClaimSingle={requestClaimSingle}
+      />
     {/if}
   {/if}
 </div>
 
 <style>
-  .groups-wrap { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; background: var(--bg); }
-  .groups-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); flex: none; }
-  .sec-title { font-size: 0.8571rem; font-weight: 600; }
-  .group-list { display: flex; flex-direction: column; padding: 6px 8px; gap: 2px; border-bottom: 1px solid var(--border); }
-  .group-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius-sm); }
-  .group-row:hover, .group-row.sel-group { background: var(--surface-2); }
-  .group-row.sel-group { border-color: var(--accent); }
-  .group-sel-btn { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border: none; background: transparent; color: var(--text); text-align: left; cursor: pointer; padding: 2px; }
-  .group-name { font-size: 0.8571rem; font-weight: 600; }
-  .pending-sec { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  .pending-list { display: flex; flex-direction: column; padding: 4px 12px 10px; }
-  .pending-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
-  .pending-id { font-size: 0.8571rem; color: var(--accent); font-weight: 600; }
-  .pad-msg { padding: 12px; font-size: 0.8571rem; }
-  .err-wrap { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .groups-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  .groups-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+  }
+  .sec-title {
+    font-size: 0.8571rem;
+    font-weight: 600;
+  }
+  .group-list {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 8px;
+    gap: 2px;
+    border-bottom: 1px solid var(--border);
+  }
+  .group-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+  }
+  .group-row:hover,
+  .group-row.sel-group {
+    background: var(--surface-2);
+  }
+  .group-row.sel-group {
+    border-color: var(--accent);
+  }
+  .group-sel-btn {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    padding: 2px;
+  }
+  .group-name {
+    font-size: 0.8571rem;
+    font-weight: 600;
+  }
+  .err-wrap {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 </style>

@@ -1,10 +1,7 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState, UiMetaRow } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiMetaRow, UiSelect, type UiSelectItem } from '../../components/ui';
   import { isProdEnv } from '../../modules/database/api';
-  import {
-    redisSnapshotApi,
-    type RedisSnapshotDiffResult,
-  } from './redisSnapshotApi';
+  import { redisSnapshotApi, type RedisSnapshotDiffResult } from './redisSnapshotApi';
 
   interface Props {
     connId: string;
@@ -26,6 +23,10 @@
   let maxKeys = $state(500);
   let shards = $state.raw<string[]>([]);
   let shardAddr = $state('');
+  const shardItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'All shards' },
+    ...shards.map((s) => ({ value: s, label: s })),
+  ]);
   let baselineJSONL = $state('');
   let candidateJSONL = $state('');
   let ignoreTTL = $state(true);
@@ -57,7 +58,11 @@
       });
       if (slot === 'baseline') baselineJSONL = res.jsonl;
       else candidateJSONL = res.jsonl;
-      onLog?.('redis', 'info', `Captured ${slot} snapshot: ${res.keyCount} key(s)${res.truncated ? ' (truncated)' : ''}`);
+      onLog?.(
+        'redis',
+        'info',
+        `Captured ${slot} snapshot: ${res.keyCount} key(s)${res.truncated ? ' (truncated)' : ''}`,
+      );
     } catch (err) {
       errMsg = String(err);
     } finally {
@@ -111,18 +116,34 @@
 
 <div class="snap-root">
   <div class="snap-bar">
-    <input class="input mono snap-pat" type="text" aria-label="Snapshot key pattern" placeholder="*" bind:value={pattern} />
-    <select class="input mono snap-shard" aria-label="Cluster shard" bind:value={shardAddr}>
-      <option value="">All shards</option>
-      {#each shards as s (s)}
-        <option value={s}>{s}</option>
-      {/each}
-    </select>
+    <input
+      class="input mono snap-pat"
+      type="text"
+      aria-label="Snapshot key pattern"
+      placeholder="*"
+      bind:value={pattern}
+    />
+    <UiSelect
+      compact
+      ariaLabel="Cluster shard"
+      items={shardItems}
+      value={shardAddr}
+      onValueChange={(v) => (shardAddr = v)}
+      className="snap-shard"
+    />
     <UiButton size="sm" variant="ghost" disabled={!connId || busy} onclick={loadShards}>Shards</UiButton>
-    <UiButton size="sm" variant="default" disabled={!connId || busy} onclick={() => capture('baseline')}>Capture A</UiButton>
-    <UiButton size="sm" variant="default" disabled={!connId || busy} onclick={() => capture('candidate')}>Capture B</UiButton>
-    <UiButton size="sm" variant="primary" disabled={busy || !baselineJSONL || !candidateJSONL} onclick={runDiff}>Diff</UiButton>
-    <UiButton size="sm" variant="ghost" disabled={!connId || !shardAddr || busy} onclick={handleShardMonitor}>Monitor Shard</UiButton>
+    <UiButton size="sm" variant="default" disabled={!connId || busy} onclick={() => capture('baseline')}>
+      Capture A
+    </UiButton>
+    <UiButton size="sm" variant="default" disabled={!connId || busy} onclick={() => capture('candidate')}>
+      Capture B
+    </UiButton>
+    <UiButton size="sm" variant="primary" disabled={busy || !baselineJSONL || !candidateJSONL} onclick={runDiff}>
+      Diff
+    </UiButton>
+    <UiButton size="sm" variant="ghost" disabled={!connId || !shardAddr || busy} onclick={handleShardMonitor}>
+      Monitor Shard
+    </UiButton>
   </div>
 
   <div class="snap-sub">
@@ -195,7 +216,7 @@
   .snap-pat {
     width: 120px;
   }
-  .snap-shard {
+  :global(.snap-shard) {
     min-width: 150px;
   }
   .snap-sub {

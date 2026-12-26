@@ -37,13 +37,7 @@
   }: Props = $props();
 </script>
 
-<WorkspacesConfirmDialog
-  action={confirmAction}
-  {inspection}
-  {trustHookEntries}
-  onClose={onCloseConfirm}
-  {onConfirm}
-/>
+<WorkspacesConfirmDialog action={confirmAction} {inspection} {trustHookEntries} onClose={onCloseConfirm} {onConfirm} />
 
 <WorkspaceBundleDialog
   open={bundleModalOpen}

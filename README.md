@@ -94,7 +94,7 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | --- | --- | --- | --- | --- |
 | **Runtime model** | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | **Desktop shell** | Go + Wails + system WebView2 *(no Chromium bundle)* | Native Windows GUI | Native control panel | Electron + daemon |
-| **Binary / stack footprint** | `43.56 MB` `dev0.exe` + `12.58 MB` `dev0d.exe` (stripped `amd64` `v7.0.0`; `60.06 MB` / `18.52 MB` unstripped); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
+| **Binary / stack footprint** | `44.79 MB` `dev0.exe` + `22.59 MB` `dev0d.exe` (stripped `amd64` `v8.0.0`; `61.53 MB` / `32.27 MB` unstripped); downloads only runtimes you need *(or reuses existing)* | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle (Apache, MariaDB, PHP, Perl) | Large installer + VM disk image + idle daemon RAM |
 | **Custom services** | Declarative `services.d/*.json` manifests | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | **Auto `.test` + local TLS** | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
@@ -106,9 +106,9 @@ Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM �
 
 | Metric | Value | Notes |
 | --- | --- | --- |
-| **`dev0.exe` binary size (`v8.0.0` target)** | `<= 48 MB` stripped (`<= 65 MB` unstripped) | *Integrator stamps final `v8.0.0` build bytes* (`v7.0.0` ref: `43.56 MB` / `60.06 MB`) |
-| **`dev0d.exe` binary size (`v8.0.0` target)** | `<= 15 MB` stripped (`<= 24 MB` unstripped) | *Integrator stamps final `v8.0.0` build bytes* (`v7.0.0` ref: `12.58 MB` / `18.52 MB`) |
-| **Eager frontend `index.js` (`v8.0.0` target)** | `<= 80 kB` raw / `<= 26 kB` gzip | Wave 3: `72.82 kB` / `24.12 kB` gz; **`48` fuzz targets**, **`79/79` unit tests**, **`12` E2E specs (`39` tests)** |
+| **`dev0.exe` binary size (`v8.0.0`)** | `44.79 MB` stripped (`61.53 MB` unstripped) | Within `<= 48 MB / <= 65 MB` budget (`v7.0.0` ref: `43.56 MB` / `60.06 MB`) |
+| **`dev0d.exe` binary size (`v8.0.0`)** | `22.59 MB` stripped (`32.27 MB` unstripped) | Grew vs `v7.0.0` (`12.58 MB` / `18.52 MB`) because `dev0d` now links live proxy, SSH tunnel & SQL backup drivers directly |
+| **Eager frontend `index.js` (`v8.0.0`)** | `72.95 kB` raw / `24.18 kB` gzip (`23.93 kB` optimal) | Budget `<= 80 kB / <= 26 kB gz`; `16` services / `649` methods / `348` models, **`48` fuzz targets**, **`79/79` unit tests**, **`12` E2E specs (`39` tests)** |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |

@@ -92,7 +92,11 @@
   );
   const inlineComments = $derived((thread?.comments ?? []).filter((c) => c.kind === 'inline'));
   const checksLabel = $derived(
-    checksSummary ? `Checks (${checksSummary.totalCount})` : checkAnnotations.length > 0 ? `Checks (${checkAnnotations.length})` : 'Checks',
+    checksSummary
+      ? `Checks (${checksSummary.totalCount})`
+      : checkAnnotations.length > 0
+        ? `Checks (${checkAnnotations.length})`
+        : 'Checks',
   );
   const paneTabs = $derived<UiTabItem[]>([
     { id: 'conversation', label: `Conversation${thread ? ` (${thread.comments.length})` : ''}` },
@@ -152,7 +156,13 @@
 
   async function toggleResolved(commentId: string, resolved: boolean) {
     try {
-      await reviewsApi.setPRThreadResolved(selectedPR.accountId, selectedPR.repo, selectedPR.number, commentId, resolved);
+      await reviewsApi.setPRThreadResolved(
+        selectedPR.accountId,
+        selectedPR.repo,
+        selectedPR.number,
+        commentId,
+        resolved,
+      );
       resolvedIds = { ...resolvedIds, [commentId]: resolved };
     } catch (err) {
       draftErr = String(err);

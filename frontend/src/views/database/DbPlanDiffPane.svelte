@@ -44,11 +44,7 @@
   <div class="pdiff-bar">
     <div class="row-gap-sm min-w-0">
       {#if diff}
-        <span
-          class="badge mono"
-          class:err={diff.verdict === 'regression'}
-          class:ok={diff.verdict === 'improved'}
-        >
+        <span class="badge mono" class:err={diff.verdict === 'regression'} class:ok={diff.verdict === 'improved'}>
           {diff.verdict}
         </span>
         <UiMetaRow
@@ -60,7 +56,9 @@
           ]}
         />
       {:else}
-        <span class="muted pdiff-meta">Compare two captured EXPLAIN plans for cost, row, seq-scan, and index regressions</span>
+        <span class="muted pdiff-meta">
+          Compare two captured EXPLAIN plans for cost, row, seq-scan, and index regressions
+        </span>
       {/if}
     </div>
     <UiButton
@@ -115,7 +113,13 @@
               <td>{nd.opCandidate || '—'}</td>
               <td>{fmtDelta(nd.costDelta)}</td>
               <td>{fmtDelta(nd.rowsDelta)}</td>
-              <td>{nd.indexRemoved ? `−${nd.indexBaseline}` : nd.indexAdded ? `+${nd.indexCandidate}` : nd.indexCandidate || '—'}</td>
+              <td>
+                {nd.indexRemoved
+                  ? `−${nd.indexBaseline}`
+                  : nd.indexAdded
+                    ? `+${nd.indexCandidate}`
+                    : nd.indexCandidate || '—'}
+              </td>
             </tr>
           {/each}
         </tbody>

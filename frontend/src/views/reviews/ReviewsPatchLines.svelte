@@ -193,11 +193,7 @@
                 <span class="badge ok">resolved</span>
               {/if}
               {#if onToggleResolved}
-                <UiButton
-                  size="sm"
-                  variant="ghost"
-                  onclick={() => onToggleResolved(c.id, !isResolved)}
-                >
+                <UiButton size="sm" variant="ghost" onclick={() => onToggleResolved(c.id, !isResolved)}>
                   {isResolved ? 'Unresolve' : 'Resolve'}
                 </UiButton>
               {/if}

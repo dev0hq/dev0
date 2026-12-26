@@ -135,11 +135,7 @@
         activeSyncStmts,
         confirmProd,
       );
-      onLog(
-        'db',
-        'ok',
-        `Applied ${activeSyncStmts.length} ${syncDirection} sync statement(s) to "${destConn.label}"`,
-      );
+      onLog('db', 'ok', `Applied ${activeSyncStmts.length} ${syncDirection} sync statement(s) to "${destConn.label}"`);
       await runDataDiff();
     } catch (err) {
       errorMsg = String(err);
@@ -235,7 +231,11 @@
           <span class="text-warn">Changed: {diffResult.summary.changed}</span>
           <span class="muted">Unchanged: {diffResult.summary.unchanged}</span>
           <span class="muted">Rows: {diffResult.totalSourceRows}/{diffResult.totalTargetRows}</span>
-          <span class:text-ok={hashesMatch} class:text-warn={!hashesMatch} title={`src=${diffResult.sourceHash}\ntgt=${diffResult.targetHash}`}>
+          <span
+            class:text-ok={hashesMatch}
+            class:text-warn={!hashesMatch}
+            title={`src=${diffResult.sourceHash}\ntgt=${diffResult.targetHash}`}
+          >
             Hash: {hashesMatch ? 'match' : `${diffResult.sourceHash.slice(0, 8)}≠${diffResult.targetHash.slice(0, 8)}`}
           </span>
         </div>
