@@ -165,3 +165,65 @@ func TestInProcessModeBypassesDaemonAndDistinguishesQuitModes(t *testing.T) {
 		t.Fatalf("expected attach CLI to reject --in-process mode cleanly, got ok=%v err=%v", ok, err)
 	}
 }
+
+func TestAttachPTYSessionStreamsOutputAndCapturesExit(t *testing.T) {
+	ep := testAttachEndpoint(t)
+	ln, err := daemon.Listen(ep)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	srv := daemon.NewServer(daemon.ServerConfig{Version: AppVersion, Endpoint: ep})
+	backend := &testPTYBackend{}
+	mux := daemon.NewPTYMux(backend, srv)
+	if err := daemon.RegisterPTYHandlers(srv, mux); err != nil {
+		t.Fatalf("RegisterPTYHandlers: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+
+	client := daemon.NewClient(ep, time.Second)
+	if _, err := client.CreatePTY(ctx, daemon.PTYCreateParams{ID: "stream-1"}); err != nil {
+		t.Fatalf("CreatePTY: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pr.Close(); _ = pw.Close() })
+	errCh := make(chan error, 1)
+	sumCh := make(chan AttachSummary, 1)
+	go func() {
+		sum, aErr := AttachPTYSession(ctx, ep, "stream-1", pr, &stdout)
+		sumCh <- sum
+		errCh <- aErr
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	_, _ = pw.Write([]byte("echo-me\n"))
+	time.Sleep(150 * time.Millisecond)
+	backend.Close("stream-1")
+
+	select {
+	case aErr := <-errCh:
+		if aErr != nil {
+			t.Fatalf("AttachPTYSession: %v", aErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for AttachPTYSession to exit on PTY close")
+	}
+	sum := <-sumCh
+	if !sum.Exited {
+		t.Fatalf("expected Exited=true on PTY close, got %+v", sum)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "banner\n") || !strings.Contains(out, "got:echo-me\n") {
+		t.Fatalf("expected scrollback and live pty.stream echo, got %q", out)
+	}
+
+	cancel()
+	<-done
+}

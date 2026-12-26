@@ -10,8 +10,10 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
+	"golang.org/x/term"
 )
 
 // AttachSummary reports the result of a `dev0 --cli attach <session>` invocation.
@@ -91,8 +93,9 @@ func (a *App) runCLIAttach(args []string) (any, error) {
 	return AttachPTYSession(ctx, endpoint, sessionID, os.Stdin, os.Stdout)
 }
 
-// AttachPTYSession attaches to a detachable dev0d PTY session over IPC v4, replays its
-// 64 KiB scrollback ring to stdout, forwards stdin until EOF or context cancellation,
+// AttachPTYSession attaches to a detachable dev0d PTY session over multiplexed IPC `pty.stream`,
+// replays its 64 KiB scrollback ring to stdout, enables raw mode and resize/SIGWINCH forwarding
+// when stdin is an interactive terminal, forwards stdin until EOF or context cancellation,
 // and cleanly detaches without terminating the underlying PTY process.
 func AttachPTYSession(ctx context.Context, endpoint, sessionID string, stdin io.Reader, stdout io.Writer) (AttachSummary, error) {
 	id := strings.TrimSpace(sessionID)
@@ -100,8 +103,17 @@ func AttachPTYSession(ctx context.Context, endpoint, sessionID string, stdin io.
 		return AttachSummary{}, errors.New("pty session id is required")
 	}
 	client := daemon.NewClient(endpoint, daemon.DefaultDialTimeout)
-	att, err := client.AttachPTY(ctx, daemon.PTYAttachParams{ID: id})
+	subCtx, subCancel := context.WithCancel(ctx)
+	defer subCancel()
+
+	muxConn, err := client.DialMux(subCtx)
 	if err != nil {
+		return AttachSummary{}, err
+	}
+	defer func() { _ = muxConn.Close() }()
+
+	var att daemon.PTYAttachResult
+	if err := muxConn.Call(subCtx, "pty.attach", daemon.PTYAttachParams{ID: id}, &att); err != nil {
 		return AttachSummary{}, err
 	}
 	summary := AttachSummary{
@@ -113,24 +125,77 @@ func AttachPTYSession(ctx context.Context, endpoint, sessionID string, stdin io.
 	defer func() {
 		dCtx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
 		defer cancel()
-		_, _ = client.DetachPTY(dCtx, daemon.PTYAttachParams{ID: id, ClientID: att.ClientID})
+		_ = muxConn.Call(dCtx, "pty.detach", daemon.PTYAttachParams{ID: id, ClientID: att.ClientID}, nil)
 	}()
 
-	if att.ScrollbackBase64 != "" && stdout != nil {
-		if raw, dErr := base64.StdEncoding.DecodeString(att.ScrollbackBase64); dErr == nil && len(raw) > 0 {
-			_, _ = stdout.Write(raw)
-		}
-	}
-
-	subCtx, subCancel := context.WithCancel(ctx)
-	defer subCancel()
-	dataTopic := daemon.EventPTYData + ":" + id
-	exitTopic := daemon.EventPTYExit + ":" + id
-	sub, err := client.Subscribe(subCtx, []string{dataTopic, exitTopic})
+	// Open pty.stream before spawning stdin forwarding so the initial scrollback snapshot
+	// is queued cleanly with zero duplicate replay and zero gap.
+	stream, err := muxConn.OpenStream(subCtx, "pty.stream", daemon.PTYAttachParams{ID: id})
 	if err != nil {
 		return summary, err
 	}
-	defer func() { _ = sub.Close() }()
+	defer stream.Close()
+
+	if f, ok := stdin.(*os.File); ok {
+		fd := int(f.Fd())
+		if term.IsTerminal(fd) {
+			if oldState, rErr := term.MakeRaw(fd); rErr == nil {
+				defer func() { _ = term.Restore(fd, oldState) }()
+			}
+			stopResize := watchTerminalResize(subCtx, fd, func(cols, rows int) {
+				rCtx, rCancel := context.WithTimeout(subCtx, daemonMutateTimeout)
+				_ = muxConn.Call(rCtx, "pty.resize", daemon.PTYResizeParams{ID: id, Cols: cols, Rows: rows}, nil)
+				rCancel()
+			})
+			defer stopResize()
+		}
+	}
+
+	writeFrame := func(f daemon.Frame) bool {
+		if len(f.Params) > 0 && stdout != nil {
+			var ev daemon.PTYDataEvent
+			if json.Unmarshal(f.Params, &ev) == nil && ev.DataBase64 != "" {
+				if raw, dErr := base64.StdEncoding.DecodeString(ev.DataBase64); dErr == nil && len(raw) > 0 {
+					_, _ = stdout.Write(raw)
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	drainAndFinish := func(ch <-chan daemon.Frame, waitFirst bool) {
+		if waitFirst && summary.ScrollbackBytes > 0 {
+			timer := time.NewTimer(250 * time.Millisecond)
+			select {
+			case f, ok := <-ch:
+				timer.Stop()
+				if ok {
+					writeFrame(f)
+					if f.EOF {
+						summary.Exited = true
+						return
+					}
+				}
+			case <-timer.C:
+			}
+		}
+		for {
+			select {
+			case f, ok := <-ch:
+				if !ok {
+					return
+				}
+				writeFrame(f)
+				if f.EOF {
+					summary.Exited = true
+					return
+				}
+			default:
+				return
+			}
+		}
+	}
 
 	stdinDone := make(chan struct{})
 	if stdin != nil {
@@ -141,7 +206,10 @@ func AttachPTYSession(ctx context.Context, endpoint, sessionID string, stdin io.
 				n, rErr := stdin.Read(buf)
 				if n > 0 {
 					wCtx, wCancel := context.WithTimeout(subCtx, daemonMutateTimeout)
-					_ = client.WritePTY(wCtx, id, buf[:n])
+					_ = muxConn.Call(wCtx, "pty.write", daemon.PTYWriteParams{
+						ID:         id,
+						DataBase64: base64.StdEncoding.EncodeToString(buf[:n]),
+					}, nil)
 					wCancel()
 				}
 				if rErr != nil {
@@ -153,33 +221,40 @@ func AttachPTYSession(ctx context.Context, endpoint, sessionID string, stdin io.
 		close(stdinDone)
 	}
 
+	gotData := false
+	chunks := stream.Chunks()
 	for {
 		select {
 		case <-ctx.Done():
 			summary.Detached = true
 			return summary, nil
 		case <-stdinDone:
-			summary.Detached = true
+			drainAndFinish(chunks, !gotData)
+			if !summary.Exited {
+				summary.Detached = true
+			}
 			return summary, nil
-		case f, ok := <-sub.Events():
+		case f, ok := <-chunks:
 			if !ok {
 				summary.Detached = true
 				return summary, nil
 			}
-			switch f.Event {
-			case dataTopic:
-				var ev daemon.PTYDataEvent
-				if json.Unmarshal(f.Params, &ev) == nil && ev.DataBase64 != "" && stdout != nil {
-					if raw, dErr := base64.StdEncoding.DecodeString(ev.DataBase64); dErr == nil && len(raw) > 0 {
-						_, _ = stdout.Write(raw)
+			if writeFrame(f) {
+				gotData = true
+			}
+			if f.EOF {
+				summary.Exited = true
+				qCtx, qCancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+				var list []daemon.PTYSessionInfo
+				if muxConn.Call(qCtx, "pty.list", nil, &list) == nil {
+					for _, s := range list {
+						if s.ID == id {
+							summary.ExitCode = s.ExitCode
+							break
+						}
 					}
 				}
-			case exitTopic:
-				var ev daemon.PTYExitEvent
-				if json.Unmarshal(f.Params, &ev) == nil {
-					summary.Exited = true
-					summary.ExitCode = ev.ExitCode
-				}
+				qCancel()
 				return summary, nil
 			}
 		}

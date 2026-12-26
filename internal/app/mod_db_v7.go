@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/plugins"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/workspace"
 )
@@ -224,4 +225,84 @@ func (api *DBAPI) RunDBBackupScheduleNow(id string) (db.ScheduledBackupRunResult
 	_ = deps.DB.RecordDBBackupScheduleRun(sched.ID, "ok", "", res.FileName, res.ExecutedAt)
 	deps.Log("backup", "ok", fmt.Sprintf("scheduled encrypted backup %s -> %s (%d rows, %d ms)", sched.Label, res.FileName, res.Rows, res.DurationMs))
 	return res, nil
+}
+
+// PluginDBStreamResult collects bounded chunks returned by a `db:driver:stream` v5 plugin query.
+type PluginDBStreamResult struct {
+	PluginID  string                       `json:"pluginId"`
+	Columns   []string                     `json:"columns,omitempty"`
+	Chunks    []plugins.DBQueryStreamChunk `json:"chunks"`
+	TotalRows int                          `json:"totalRows"`
+	Truncated bool                         `json:"truncated,omitempty"`
+}
+
+// StreamDBQueryViaPlugin streams query results through an approved running v5 `db:driver:stream`
+// plugin, strictly enforcing db.ValidateQuery Safe Mode checks and db.IsProdEnv confirmProd guards.
+func (api *DBAPI) StreamDBQueryViaPlugin(pluginID, connID, sqlText string, batchSize, maxRows int, confirmProd bool) (PluginDBStreamResult, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return PluginDBStreamResult{}, err
+	}
+	trimmedSQL := strings.TrimSpace(sqlText)
+	if trimmedSQL == "" {
+		return PluginDBStreamResult{}, fmt.Errorf("sql query is required")
+	}
+	if strings.ContainsRune(trimmedSQL, '\x00') {
+		return PluginDBStreamResult{}, fmt.Errorf("sql query must not contain null byte")
+	}
+	if strings.TrimSpace(connID) != "" {
+		c, _, err := deps.ResolveConn(connID)
+		if err != nil {
+			return PluginDBStreamResult{}, err
+		}
+		if db.IsProdEnv(c.Env) && !confirmProd {
+			return PluginDBStreamResult{}, fmt.Errorf("blocked: streaming plugin query on production connection %q requires explicit confirmation", c.Label)
+		}
+	}
+	safeMode := true
+	if deps.Config != nil {
+		safeMode = deps.Config().SafeModeDefault
+	}
+	if err := db.ValidateQuery(trimmedSQL, false, safeMode); err != nil {
+		return PluginDBStreamResult{}, err
+	}
+	if err := plugins.CheckPluginDBQueryNoSQL(trimmedSQL, safeMode); err != nil {
+		return PluginDBStreamResult{}, err
+	}
+	if deps.Host == nil {
+		return PluginDBStreamResult{}, moduleDisabledError("plugins")
+	}
+	modAny, ok := deps.Host.Get("plugins")
+	if !ok {
+		return PluginDBStreamResult{}, moduleDisabledError("plugins")
+	}
+	pm, ok := modAny.(*PluginsModule)
+	if !ok || pm == nil {
+		return PluginDBStreamResult{}, moduleDisabledError("plugins")
+	}
+
+	out := PluginDBStreamResult{
+		PluginID: strings.TrimSpace(pluginID),
+		Chunks:   make([]plugins.DBQueryStreamChunk, 0),
+	}
+	total, err := pm.streamDBQueryForHost(nonNilContext(deps.StopCtx), pluginID, plugins.DBQueryStreamRequest{
+		ConnectionID: strings.TrimSpace(connID),
+		SQL:          trimmedSQL,
+		BatchSize:    batchSize,
+		MaxRows:      maxRows,
+	}, func(chunk plugins.DBQueryStreamChunk) error {
+		if len(out.Columns) == 0 && len(chunk.Columns) > 0 {
+			out.Columns = append([]string(nil), chunk.Columns...)
+		}
+		if chunk.Truncated {
+			out.Truncated = true
+		}
+		out.Chunks = append(out.Chunks, chunk)
+		return nil
+	})
+	if err != nil {
+		return PluginDBStreamResult{}, err
+	}
+	out.TotalRows = total
+	return out, nil
 }

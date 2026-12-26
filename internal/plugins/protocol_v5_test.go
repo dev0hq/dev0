@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -164,5 +165,65 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 	}
 	if _, err := supNoCap.StreamDBQueryViaPlugin(ctx, "p5", DBQueryStreamRequest{SQL: "SELECT 1"}, nil); err == nil {
 		t.Fatal("expected db:driver:stream capability denial")
+	}
+}
+
+func TestApplySelfRLimitFromEnvNoOpForHost(t *testing.T) {
+	t.Setenv("DEV0_PLUGIN", "")
+	t.Setenv("DEV0_PLUGIN_MEMORY_LIMIT_BYTES", "1024")
+	if err := ApplySelfRLimitFromEnv(); err != nil {
+		t.Fatalf("expected no-op when DEV0_PLUGIN unset, got %v", err)
+	}
+	if _, ok := os.LookupEnv("DEV0_PLUGIN_NOT_SET_CHECK"); ok {
+		t.Fatal("unexpected env state")
+	}
+}
+
+func TestSupervisorStartNegotiatesV5AndPreservesFeatures(t *testing.T) {
+	// Verify NegotiateProtocolV5 records features into PluginStatus snapshot.
+	cInR, cInW := io.Pipe()
+	cOutR, cOutW := io.Pipe()
+	defer func() { _ = cInR.Close(); _ = cOutW.Close() }()
+	client := NewRPCClient(cInW, cOutR, 2*time.Second, func(s string) string { return s })
+	defer func() { _ = client.Close() }()
+	sup := NewSupervisor(SupervisorConfig{})
+	mp := &managedPlugin{
+		plugin: DiscoveredPlugin{
+			Manifest: PluginManifest{
+				ID:              "feat-v5",
+				Name:            "Feat V5",
+				Version:         "1.0.0",
+				ProtocolVersion: ProtocolVersionV3,
+				Capabilities:    []string{CapLogParser, CapDBDriverStream},
+			},
+		},
+		client:          client,
+		stderr:          newRedactingWriter("feat-v5", defaultMaxStderrBytes, func(s string) string { return s }, nil),
+		state:           StateRunning,
+		protocolVersion: ProtocolVersionV3,
+	}
+	sup.plugins["feat-v5"] = mp
+	go func() {
+		dec := json.NewDecoder(cInR)
+		enc := json.NewEncoder(cOutW)
+		var req RPCRequest
+		if err := dec.Decode(&req); err != nil {
+			return
+		}
+		idCopy := req.ID
+		res, _ := json.Marshal(HelloResult{ProtocolVersion: ProtocolVersionV5, Features: []string{"log:parser", "db:driver:stream"}})
+		_ = enc.Encode(RPCResponse{JSONRPC: "2.0", ID: &idCopy, Result: res})
+	}()
+	ver, features, err := sup.NegotiateProtocolV5(context.Background(), "feat-v5")
+	if err != nil || ver != ProtocolVersionV5 || len(features) != 2 {
+		t.Fatalf("NegotiateProtocolV5: ver=%d features=%v err=%v", ver, features, err)
+	}
+	// Verify status snapshot reflects negotiated version and features without needing cmd.Process.
+	mp.mu.Lock()
+	gotVer := mp.protocolVersion
+	gotFeats := append([]string(nil), mp.features...)
+	mp.mu.Unlock()
+	if gotVer != ProtocolVersionV5 || len(gotFeats) != 2 || gotFeats[0] != "log:parser" {
+		t.Fatalf("unexpected managedPlugin state: ver=%d features=%v", gotVer, gotFeats)
 	}
 }

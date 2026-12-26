@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -287,6 +289,19 @@ func (api *LogsAPI) ListLogFiles() []string {
 	return out
 }
 
+func (m *LogsModule) pluginsMod() *PluginsModule {
+	_, deps, err := m.state()
+	if err != nil || deps.Host == nil {
+		return nil
+	}
+	if modAny, ok := deps.Host.Get("plugins"); ok {
+		if pm, ok := modAny.(*PluginsModule); ok {
+			return pm
+		}
+	}
+	return nil
+}
+
 func (api *LogsAPI) TailLogFile(path, parserName string, maxLines int) ([]logs.Entry, error) {
 	_, deps, err := api.m.state()
 	if err != nil {
@@ -296,7 +311,39 @@ func (api *LogsAPI) TailLogFile(path, parserName string, maxLines int) ([]logs.E
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(parserName, "plugin:") {
+		if maxLines <= 0 || maxLines > logs.PluginLogParserMaxLines {
+			maxLines = logs.PluginLogParserMaxLines
+		}
+		rawEntries, tErr := logs.TailFile(clean, "plain", maxLines)
+		if tErr != nil {
+			return nil, tErr
+		}
+		rawLines := make([]string, 0, len(rawEntries))
+		for _, e := range rawEntries {
+			rawLines = append(rawLines, e.Raw)
+		}
+		if slices.Contains(logs.RegisteredPluginLogParsers(), parserName) {
+			return logs.ParseLinesWithPlugin(nonNilContext(deps.StopCtx), parserName, filepath.Base(clean), rawLines)
+		}
+		pluginID := strings.TrimSpace(strings.TrimPrefix(parserName, "plugin:"))
+		return api.ParseLogsWithPlugin(pluginID, filepath.Base(clean), rawLines)
+	}
 	return logs.TailFile(clean, parserName, maxLines)
+}
+
+// ParseLogsWithPlugin parses bounded raw log lines using an approved running v5 `log:parser` plugin
+// with fail-closed timeout, output caps, and secret redaction.
+func (api *LogsAPI) ParseLogsWithPlugin(pluginID, source string, lines []string) ([]logs.Entry, error) {
+	_, deps, err := api.m.state()
+	if err != nil {
+		return nil, err
+	}
+	pm := api.m.pluginsMod()
+	if pm == nil {
+		return nil, moduleDisabledError("plugins")
+	}
+	return pm.parseLogsForHost(nonNilContext(deps.StopCtx), pluginID, source, lines)
 }
 
 func normalizeLogWatchKeyForOS(goos, p string) string {
@@ -378,7 +425,35 @@ func (api *LogsAPI) ListLogParsers() []string {
 	if _, _, err := api.m.state(); err != nil {
 		return []string{}
 	}
-	return logs.RegisteredParsers()
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	add := func(name string) {
+		if name == "" {
+			return
+		}
+		if _, dup := seen[name]; dup {
+			return
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	for _, name := range logs.RegisteredParsers() {
+		add(name)
+	}
+	extras := make([]string, 0)
+	for _, name := range logs.RegisteredPluginLogParsers() {
+		extras = append(extras, name)
+	}
+	if pm := api.m.pluginsMod(); pm != nil {
+		for _, id := range pm.listRunningLogParserIDs() {
+			extras = append(extras, "plugin:"+id)
+		}
+	}
+	sort.Strings(extras)
+	for _, name := range extras {
+		add(name)
+	}
+	return out
 }
 
 // GroupLogEntries collapses matching warn/err log entries from the ring buffer into ErrorGroups.

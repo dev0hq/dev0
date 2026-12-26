@@ -91,6 +91,7 @@ func (s *Supervisor) NegotiateProtocolV5(ctx context.Context, id string) (int, [
 	case ProtocolVersionV5, ProtocolVersionV4, ProtocolVersionV3:
 		mp.mu.Lock()
 		mp.protocolVersion = res.ProtocolVersion
+		mp.features = append([]string(nil), res.Features...)
 		mp.mu.Unlock()
 		return res.ProtocolVersion, res.Features, nil
 	default:

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/plugins"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -339,4 +340,122 @@ func (api *PluginsAPI) CallPluginMCPTool(pluginID, toolName string, args map[str
 	summary := fmt.Sprintf("args=%s", store.Redact(string(argsJSON)))
 	recordPluginMCPAudit(deps, auditTool, effectiveMode, "ok", summary)
 	return res, nil
+}
+
+// PluginNegotiationResult reports the outcome of an explicit Protocol v5 negotiation handshake.
+type PluginNegotiationResult struct {
+	ID              string   `json:"id"`
+	ProtocolVersion int      `json:"protocolVersion"`
+	Features        []string `json:"features,omitempty"`
+}
+
+// NegotiatePlugin runs `plugin.hello` (Protocol v5 with v4/v3 fallback) against a running approved plugin.
+func (api *PluginsAPI) NegotiatePlugin(id string) (PluginNegotiationResult, error) {
+	deps, sup, err := api.m.state()
+	if err != nil {
+		return PluginNegotiationResult{}, err
+	}
+	plugin, err := findDiscoveredPlugin(deps.Paths.BaseDir, id)
+	if err != nil {
+		return PluginNegotiationResult{}, err
+	}
+	if err := checkPluginApproved(deps.DB, plugin); err != nil {
+		return PluginNegotiationResult{}, err
+	}
+	if sup == nil {
+		return PluginNegotiationResult{}, fmt.Errorf("plugin supervisor unavailable")
+	}
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
+	defer cancel()
+	ver, features, err := sup.NegotiateProtocolV5(ctx, plugin.Manifest.ID)
+	if err != nil {
+		return PluginNegotiationResult{}, err
+	}
+	return PluginNegotiationResult{
+		ID:              plugin.Manifest.ID,
+		ProtocolVersion: ver,
+		Features:        features,
+	}, nil
+}
+
+func (m *PluginsModule) listRunningLogParserIDs() []string {
+	deps, sup, err := m.state()
+	if err != nil || sup == nil {
+		return nil
+	}
+	discovered, err := plugins.DiscoverPlugins(deps.Paths.BaseDir)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0)
+	for _, p := range discovered {
+		if !slices.Contains(p.Manifest.Capabilities, plugins.CapLogParser) {
+			continue
+		}
+		if checkPluginApproved(deps.DB, p) != nil {
+			continue
+		}
+		if st, ok := sup.Status(p.Manifest.ID); ok && st.State == plugins.StateRunning {
+			out = append(out, p.Manifest.ID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (m *PluginsModule) parseLogsForHost(ctx context.Context, pluginID, source string, lines []string) ([]logs.Entry, error) {
+	deps, sup, err := m.state()
+	if err != nil {
+		return nil, err
+	}
+	plugin, err := requireApprovedPluginCapability(deps, pluginID, plugins.CapLogParser)
+	if err != nil {
+		return nil, err
+	}
+	if sup == nil {
+		return nil, fmt.Errorf("plugin supervisor unavailable")
+	}
+	return logs.ParseLinesWithPluginFunc(nonNilContext(ctx), source, lines, func(callCtx context.Context, src string, bounded []string) ([]logs.Entry, error) {
+		parsed, pErr := sup.ParseLogsViaPlugin(callCtx, plugin.Manifest.ID, plugins.LogParseRequest{
+			Source: src,
+			Lines:  bounded,
+		})
+		if pErr != nil {
+			return nil, pErr
+		}
+		entries := make([]logs.Entry, len(parsed))
+		for i, pl := range parsed {
+			entries[i] = logs.Entry{
+				TS:      pl.Timestamp,
+				Source:  src,
+				Level:   pl.Level,
+				Message: pl.Message,
+				Raw:     pl.Message,
+				Fields:  pl.Fields,
+			}
+		}
+		return entries, nil
+	})
+}
+
+func (m *PluginsModule) streamDBQueryForHost(
+	ctx context.Context,
+	pluginID string,
+	req plugins.DBQueryStreamRequest,
+	onChunk func(plugins.DBQueryStreamChunk) error,
+) (int, error) {
+	deps, sup, err := m.state()
+	if err != nil {
+		return 0, err
+	}
+	plugin, err := requireApprovedPluginCapability(deps, pluginID, plugins.CapDBDriverStream)
+	if err != nil {
+		return 0, err
+	}
+	if sup == nil {
+		return 0, fmt.Errorf("plugin supervisor unavailable")
+	}
+	callCtx, cancel := context.WithTimeout(nonNilContext(ctx), plugins.DefaultRPCTimeout)
+	defer cancel()
+	return sup.StreamDBQueryViaPlugin(callCtx, plugin.Manifest.ID, req, onChunk)
 }

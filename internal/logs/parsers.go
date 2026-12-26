@@ -1,14 +1,202 @@
 package logs
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
 )
+
+const (
+	// PluginLogParserTimeout caps a single external log-parser invocation (fail-closed).
+	PluginLogParserTimeout = 500 * time.Millisecond
+	// PluginLogParserMaxLines caps lines passed to or accepted from an external log parser per call.
+	PluginLogParserMaxLines = 500
+	// PluginLogParserMaxLineBytes caps each line passed to an external log parser.
+	PluginLogParserMaxLineBytes = 16 << 10
+	// PluginLogParserMaxTotalBytes caps total input bytes sent to an external log parser per call.
+	PluginLogParserMaxTotalBytes = 1 << 20
+)
+
+// PluginLogParserFunc parses bounded raw log lines via an external parser (e.g. a Tier B v5 plugin).
+type PluginLogParserFunc func(ctx context.Context, source string, lines []string) ([]Entry, error)
+
+var (
+	pluginLogParsersMu sync.RWMutex
+	pluginLogParsers   = make(map[string]PluginLogParserFunc)
+)
+
+// RegisterPluginLogParser registers or replaces a bounded external log parser by name.
+func RegisterPluginLogParser(name string, fn PluginLogParserFunc) error {
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return errors.New("plugin log parser name is required")
+	}
+	if fn == nil {
+		return errors.New("plugin log parser function is required")
+	}
+	pluginLogParsersMu.Lock()
+	pluginLogParsers[clean] = fn
+	pluginLogParsersMu.Unlock()
+	return nil
+}
+
+// UnregisterPluginLogParser removes a previously registered external log parser.
+func UnregisterPluginLogParser(name string) {
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return
+	}
+	pluginLogParsersMu.Lock()
+	delete(pluginLogParsers, clean)
+	pluginLogParsersMu.Unlock()
+}
+
+// RegisteredPluginLogParsers returns sorted names of registered external log parsers.
+func RegisteredPluginLogParsers() []string {
+	pluginLogParsersMu.RLock()
+	out := make([]string, 0, len(pluginLogParsers))
+	for k := range pluginLogParsers {
+		out = append(out, k)
+	}
+	pluginLogParsersMu.RUnlock()
+	sort.Strings(out)
+	return out
+}
+
+// ParseLinesWithPlugin invokes a registered external log parser with fail-closed timeout,
+// input/output bounds, truncation, and secret redaction.
+func ParseLinesWithPlugin(ctx context.Context, name, source string, lines []string) ([]Entry, error) {
+	clean := strings.TrimSpace(name)
+	pluginLogParsersMu.RLock()
+	fn, ok := pluginLogParsers[clean]
+	pluginLogParsersMu.RUnlock()
+	if !ok || fn == nil {
+		return nil, fmt.Errorf("plugin log parser %q is not registered", clean)
+	}
+	return ParseLinesWithPluginFunc(ctx, source, lines, fn)
+}
+
+// ParseLinesWithPluginFunc executes fn under a strict timeout and enforces input/output caps
+// and redaction so a hanging or oversized plugin parser can never block or OOM the host.
+func ParseLinesWithPluginFunc(ctx context.Context, source string, lines []string, fn PluginLogParserFunc) ([]Entry, error) {
+	if fn == nil {
+		return nil, errors.New("plugin log parser function is required")
+	}
+	if len(lines) == 0 {
+		return []Entry{}, nil
+	}
+	if len(lines) > PluginLogParserMaxLines {
+		return nil, fmt.Errorf("plugin log parser input exceeds %d line cap", PluginLogParserMaxLines)
+	}
+	bounded := make([]string, len(lines))
+	totalBytes := 0
+	for i, line := range lines {
+		if len(line) > PluginLogParserMaxLineBytes {
+			return nil, fmt.Errorf("plugin log parser line %d exceeds %d byte cap", i, PluginLogParserMaxLineBytes)
+		}
+		totalBytes += len(line)
+		if totalBytes > PluginLogParserMaxTotalBytes {
+			return nil, fmt.Errorf("plugin log parser input exceeds %d byte total cap", PluginLogParserMaxTotalBytes)
+		}
+		bounded[i] = line
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, PluginLogParserTimeout)
+	defer cancel()
+
+	type parseResult struct {
+		entries []Entry
+		err     error
+	}
+	resCh := make(chan parseResult, 1)
+	go func() {
+		entries, err := fn(callCtx, source, bounded)
+		resCh <- parseResult{entries: entries, err: err}
+	}()
+
+	var res parseResult
+	select {
+	case <-callCtx.Done():
+		return nil, fmt.Errorf("plugin log parser timed out or cancelled: %w", callCtx.Err())
+	case res = <-resCh:
+	}
+	if res.err != nil {
+		return nil, res.err
+	}
+	maxOut := min(len(bounded), PluginLogParserMaxLines)
+	if len(res.entries) > maxOut {
+		return nil, fmt.Errorf("plugin log parser returned %d entries (cap %d)", len(res.entries), maxOut)
+	}
+
+	now := time.Now()
+	out := make([]Entry, len(res.entries))
+	for i, e := range res.entries {
+		msg := store.Redact(truncateLogString(e.Message, maxLogMessageBytes))
+		raw := e.Raw
+		if raw == "" {
+			raw = msg
+		} else {
+			raw = store.Redact(truncateLogString(raw, maxLogMessageBytes))
+		}
+		details := ""
+		if e.Details != "" {
+			details = store.Redact(truncateLogString(e.Details, maxStackDetailsBytes))
+		}
+		ts := strings.TrimSpace(e.TS)
+		if ts == "" {
+			ts = now.Format("15:04:05")
+		}
+		tsMilli := e.TSUnixMilli
+		if tsMilli <= 0 {
+			tsMilli = parseTimestampUnixMilli(ts)
+		}
+		if tsMilli <= 0 {
+			tsMilli = now.UnixMilli()
+		}
+		var fields map[string]string
+		if len(e.Fields) > 0 {
+			fields = make(map[string]string, min(len(e.Fields), 32))
+			for k, v := range e.Fields {
+				if len(fields) >= 32 {
+					break
+				}
+				rk := store.Redact(k)
+				rv := store.Redact(v)
+				if sensitiveJSONKeyRe.MatchString(k) {
+					rv = "[REDACTED]"
+				}
+				if len(rv) > maxFieldValueLen {
+					rv = rv[:maxFieldValueLen] + "…"
+				}
+				fields[rk] = rv
+			}
+		}
+		out[i] = Entry{
+			ID:          int64(i + 1),
+			TS:          ts,
+			TSUnixMilli: tsMilli,
+			Source:      source,
+			Level:       normalizeLevel(e.Level),
+			Message:     msg,
+			Raw:         raw,
+			Details:     details,
+			Fields:      fields,
+		}
+	}
+	return out, nil
+}
 
 var (
 	// Matches Monolog / Symfony lines such as:
