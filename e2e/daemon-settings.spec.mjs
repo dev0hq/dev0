@@ -18,6 +18,7 @@ async function installDaemonSettingsRuntime(page) {
 
   bind(shellIds, 'GetEnv', {});
   bind(shellIds, 'GetSecretsHealth', 'Windows Credential Manager');
+  bind(shellIds, 'ReadKnownHosts', '');
   bind(shellIds, 'GetUpdateStatus', { currentVersion: '8.0.0', latestVersion: '8.0.0', available: false, state: 'idle' });
   bind(shellIds, 'SaveConfig', (args) => (args.length > 0 ? args[0] : {}));
 

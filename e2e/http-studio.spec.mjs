@@ -148,11 +148,12 @@ test.describe('HTTP Studio v4 E2E', () => {
 
     await railButtonLocator(page, 'HTTP').click();
     const methodSel = page.getByLabel('HTTP method');
-    if (await methodSel.count()) {
-      await methodSel.click();
-      await page.getByRole('option', { name: 'POST' }).click();
-    }
-    await page.getByRole('tab', { name: 'Body' }).click();
+    await expect(methodSel).toBeVisible();
+    await methodSel.click();
+    await page.getByRole('option', { name: 'POST' }).click();
+    const bodyTab = page.getByRole('tab', { name: 'Body' });
+    await expect(bodyTab).toBeEnabled();
+    await bodyTab.click();
     await page.getByRole('tab', { name: 'Multipart' }).click();
     await expect(page.getByLabel('Multipart file field name')).toBeVisible();
   });
