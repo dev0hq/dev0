@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
@@ -35,6 +36,7 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -42,23 +44,26 @@ jobs:
           if [ -z "$changed" ]; then
             echo "No changed files detected; running full CI."
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           code=false
+          docs=false
           while IFS= read -r file; do
             case "$file" in
               docs/*|*.md|.github/workflows/pages.yml)
+                docs=true
                 ;;
               *)
                 echo "Code/build path changed: $file"
                 code=true
-                break
                 ;;
             esac
           done <<< "$changed"
 
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
 
   frontend:
     needs: changes
@@ -79,6 +84,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
       - name: Check Prettier formatting
         working-directory: frontend
@@ -104,6 +113,35 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Check eager index.js bundle budget (<= 80 kB raw / <= 26 kB gz)
+        working-directory: frontend
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const zlib = require("node:zlib");
+            const assetsDir = path.join("dist", "assets");
+            const files = fs.readdirSync(assetsDir).filter((f) => /^index-.*\.js$/.test(f));
+            if (files.length === 0) {
+              console.error("No eager index-*.js bundle found in dist/assets");
+              process.exit(1);
+            }
+            const maxRaw = 80000;
+            const maxGz = 26000;
+            let failed = false;
+            for (const f of files) {
+              const buf = fs.readFileSync(path.join(assetsDir, f));
+              const raw = buf.length;
+              const gz = zlib.gzipSync(buf).length;
+              console.log(`${f}: ${(raw / 1000).toFixed(2)} kB raw / ${(gz / 1000).toFixed(2)} kB gz`);
+              if (raw > maxRaw || gz > maxGz) {
+                console.error(`FAIL: ${f} exceeds budget (limit 80.00 kB raw / 26.00 kB gz)`);
+                failed = true;
+              }
+            }
+            if (failed) process.exit(1);
+          '
+
       - name: Upload frontend dist for Go embed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -111,6 +149,34 @@ jobs:
           path: frontend/dist
           retention-days: 1
           if-no-files-found: error
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install docs dependencies
+        working-directory: docs
+        run: npm ci
+
+      - name: Audit docs dependencies
+        working-directory: docs
+        run: npm audit --audit-level=high
+
+      - name: Build VitePress docs
+        working-directory: docs
+        run: npm run docs:build
 
   verify-windows:
     needs: [changes, frontend]
@@ -160,11 +226,45 @@ jobs:
       - name: Verify dev0d daemon build (Windows)
         run: go build -o build/bin/dev0d-ci.exe ./cmd/dev0d
 
+  verify-race:
+    needs: [changes, frontend]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Go test -race (core packages)
+        env:
+          CGO_ENABLED: '1'
+        run: >-
+          go test -race -tags purego
+          ./internal/daemon/...
+          ./internal/proxy/...
+          ./internal/db/...
+          ./internal/redisx/...
+          ./internal/store/...
+          ./internal/plugins/...
+          ./internal/app/...
+
   verify-cross-platform:
     needs: [changes, frontend]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -209,7 +309,7 @@ jobs:
           GOOS=linux CGO_ENABLED=0 go build -o build/bin/dev0d-linux ./cmd/dev0d
           GOOS=darwin CGO_ENABLED=0 go build -o build/bin/dev0d-darwin ./cmd/dev0d
 
-      - name: Go test (Linux, purego portable packages)
+      - name: Go test (Linux, purego portable & core packages)
         run: >-
           go test -tags purego
           ./internal/config/...
@@ -219,6 +319,59 @@ jobs:
           ./internal/logs/...
           ./internal/httpclient/...
           ./internal/presetsinspect/...
+          ./internal/daemon/...
+          ./internal/proxy/...
+          ./internal/redisx/...
+          ./internal/remote/...
+          ./internal/ssh/...
+          ./internal/githost/...
+          ./internal/vhosts/...
+          ./internal/app/...
+
+  verify-macos:
+    needs: [changes, frontend]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Go vet (macOS, purego)
+        run: go vet -tags purego ./internal/...
+
+      - name: Verify headless server & dev0d builds (macOS)
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          go build -tags 'server,purego' -o build/bin/dev0-server-darwin .
+          go build -o build/bin/dev0d-darwin ./cmd/dev0d
+
+      - name: Go test smoke (macOS, purego)
+        run: >-
+          go test -tags purego
+          ./internal/config/...
+          ./internal/workspace/...
+          ./internal/daemon/...
+          ./internal/proxy/...
+          ./internal/redisx/...
+          ./internal/remote/...
+          ./internal/ssh/...
+          ./internal/githost/...
+          ./internal/db/...
 
   e2e-smoke:
     needs: [changes, frontend]
@@ -311,7 +464,7 @@ jobs:
   # Required status check in .github/rulesets/main-protection.json.
   # Always runs so docs/Pages-only PRs pass quickly instead of hanging on a skipped workflow.
   verify:
-    needs: [changes, frontend, verify-windows, verify-cross-platform, e2e-smoke]
+    needs: [changes, frontend, docs, verify-windows, verify-race, verify-cross-platform, verify-macos, e2e-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -320,9 +473,13 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          DOCS_CHANGED: ${{ needs.changes.outputs.docs }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
           WINDOWS_RESULT: ${{ needs.verify-windows.result }}
+          RACE_RESULT: ${{ needs.verify-race.result }}
           CROSS_RESULT: ${{ needs.verify-cross-platform.result }}
+          MACOS_RESULT: ${{ needs.verify-macos.result }}
           E2E_RESULT: ${{ needs.e2e-smoke.result }}
         run: |
           set -euo pipefail
@@ -331,15 +488,19 @@ jobs:
             exit 1
           fi
           if [ "$CODE_CHANGED" = "false" ]; then
-            echo "Docs/Pages-only change; skipped frontend and Go checks."
+            if [ "$DOCS_CHANGED" = "true" ] && [ "$DOCS_RESULT" != "success" ]; then
+              echo "Docs check failed (docs=$DOCS_RESULT)."
+              exit 1
+            fi
+            echo "Docs/Pages-only change; skipped frontend and Go checks (docs=$DOCS_RESULT)."
             exit 0
           fi
           if [ "$CODE_CHANGED" != "true" ]; then
             echo "Unexpected code change output: '$CODE_CHANGED'."
             exit 1
           fi
-          if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ] || [ "$CROSS_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
-            echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT, e2e-smoke=$E2E_RESULT, verify-cross-platform=$CROSS_RESULT)."
+          if [ "$FRONTEND_RESULT" != "success" ] || [ "$DOCS_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ] || [ "$RACE_RESULT" != "success" ] || [ "$CROSS_RESULT" != "success" ] || [ "$MACOS_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
+            echo "CI failed (frontend=$FRONTEND_RESULT, docs=$DOCS_RESULT, verify-windows=$WINDOWS_RESULT, verify-race=$RACE_RESULT, verify-cross-platform=$CROSS_RESULT, verify-macos=$MACOS_RESULT, e2e-smoke=$E2E_RESULT)."
             exit 1
           fi
-          echo "All required CI jobs succeeded (e2e-smoke=$E2E_RESULT, verify-cross-platform=$CROSS_RESULT)."
+          echo "All required CI jobs succeeded (frontend=$FRONTEND_RESULT, docs=$DOCS_RESULT, verify-windows=$WINDOWS_RESULT, verify-race=$RACE_RESULT, verify-cross-platform=$CROSS_RESULT, verify-macos=$MACOS_RESULT, e2e-smoke=$E2E_RESULT)."

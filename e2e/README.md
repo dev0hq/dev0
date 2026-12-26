@@ -63,7 +63,7 @@ $env:E2E_SCREENSHOT_DIR = 'build/bin/e2e-screenshots'
 npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 ```
 
-## Spec Files (7 files / 23 tests)
+## Spec Files (11 files / 35 tests)
 
 | Spec file | Tests | Coverage |
 | --- | --- | --- |
@@ -74,3 +74,7 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `worktrees.spec.mjs` | 3 | Worktree badges & sidebar filter, Launch Worktree Stack dialog domain/clone preview, and production DB refusal banner with disabled launch. |
 | `backups-explain.spec.mjs` | 3 | Visual `EXPLAIN` plan & sequential scan warning, named SQL parameter prompt, and `.dev0/queries` repo SQL drawer + Backup Schedules tab. |
 | `mcp-plugins.spec.mjs` | 3 | Wildcard MCP rule blocking & non-prod session rules, filtered redacted MCP audit log JSON/CSV export, and IPC v6 daemon ownership toggles + Request Trace drawer from HTTP Traffic. |
+| `updater-settings.spec.mjs` | 3 | Ed25519 trust badge & update check flow, unsigned checksum-only badge & signature error surface, and About metadata / auto-check toggle / global hotkey field. |
+| `redis-studio.spec.mjs` | 3 | Redis toolbar modes & connection selector, Stats & Slowlog / Lua & Pipeline tab sweep, and filtered prefix memory pattern controls. |
+| `http-studio.spec.mjs` | 3 | Keyring-backed persistent Cookie Jar dialog, REST/GraphQL/WS/SSE protocol switcher, and Multipart body builder. |
+| `reviews-ci.spec.mjs` | 3 | PR list & scope switcher, structured CI Checks panel with expandable run annotations, and Files/Conversation tab switching. |
