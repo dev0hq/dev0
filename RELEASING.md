@@ -8,15 +8,15 @@
 | --- | --- | --- |
 | **Docs & GitHub Pages** (`docs/**`) | Continuous | Auto-deployed on merge to `main` via `.github/workflows/pages.yml` (no tag) |
 | **Security hotfixes** (CVEs, `govulncheck`, advisories) | Immediate (`24–48h`) | Patch `vX.Y.(Z+1)` |
-| **Bug fixes** (`v8.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
-| **New features** (`v8.x.0`) | Every `2–4 weeks` once smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/daemon/TLS changes) |
-| **Breaking changes** (`v8.0.0`+) | Rare, planned | Major `(X+1).0.0` with migration & rollback guide (`docs/migration/`) |
+| **Bug fixes** (`v9.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
+| **New features** (`v9.x.0`) | Every `2–4 weeks` once smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/daemon/TLS changes) |
+| **Breaking changes** (`v9.0.0`+) | Rare, planned | Major `(X+1).0.0` with migration & rollback guide (`docs/migration/`) |
 
-Prerelease tags containing `-` (e.g., `v8.0.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop/WinGet/Homebrew auto-updates.
+Prerelease tags containing `-` (e.g., `v9.0.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop/WinGet/Homebrew auto-updates.
 
 ## Release Checklist
 
-1. **Choose the next version** (e.g., `v8.0.0` or `v8.0.1`).
+1. **Choose the next version** (e.g., `v9.0.0` or `v9.0.1`).
 2. **Bump version strings** before tagging with `node scripts/bump-version.mjs X.Y.Z`:
    - `AppVersion` in `internal/app/app.go`
    - `FALLBACK_APP_VERSION` in `frontend/src/lib/version.ts`
@@ -72,11 +72,11 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/
 Before announcing a stable release, verify on a clean Windows 10/11 profile:
 
 - Confirm `Get-FileHash -Algorithm SHA256` matches `SHA256SUMS.txt` and both `sbom.cdx.json` and `sbom-frontend.cdx.json` are attached.
-- Run the per-user installer (no admin prompt); confirm both `dev0.exe` and `dev0d.exe` install cleanly and `dev0d.exe -version` reports `ipc v7`.
+- Run the per-user installer (no admin prompt); confirm both `dev0.exe` and `dev0d.exe` install cleanly and `dev0d.exe -version` reports `ipc v8`.
 - Launch `dev0` non-elevated, run **Doctor**, verify `dev0d` reconnects cleanly (`Quit GUI only` vs `Quit & stop stack`), and verify `--in-process` fallback starts cleanly.
-- Verify `v4/v5/v6 → v7` upgrade creates `config.v{4,5,6}.*.bak.json` (`0600`), preserving prior choices (direct `< v4` is rejected with upgrade-via-`v7.x` guidance).
+- Verify `v5/v6/v7 → v8` upgrade creates `config.v{5,6,7}.*.bak.json` (`0600`), preserving prior choices (direct `< v5` is rejected with upgrade-via-`v8.x` guidance).
 
 ## Rollback / Bad Release
 
 - Never force-push or reuse a published `v*` tag.
-- If a published release has a critical issue: mark it as a prerelease (or draft) on GitHub Releases, document the rollback drill ([`docs/migration/v7-to-v8.md`](docs/migration/v7-to-v8.md)), fix on `main`, and cut a new patch tag (`vX.Y.(Z+1)`).
+- If a published release has a critical issue: mark it as a prerelease (or draft) on GitHub Releases, document the rollback drill ([`docs/migration/v8-to-v9.md`](docs/migration/v8-to-v9.md)), fix on `main`, and cut a new patch tag (`vX.Y.(Z+1)`).

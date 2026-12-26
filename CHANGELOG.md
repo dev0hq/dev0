@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [9.0.0] - 2026-12-26
+
 ### Breaking Changes
 
 - **IPC Protocol v8 (`MinProtocolVersion = 7`, retires `v6`) & `config.json`/`.dev0.json` `schemaVersion: 8` (Wave 4):** Rejects IPC `v6` and older (`upgrade via dev0 v8.x (IPC v7 or newer)`); losslessly auto-migrates config/workspace `v5`/`v6`/`v7` -> `v8` with `0600` `.bak.json` backups and rejects `< v5`; removes `schema_v4.go`, `workspace_v4.go`, and flat `Config.MCPEnabled` / `Config.WebServer` mirrors (canonical `mcp.enabled` and `proxy.engine` only).

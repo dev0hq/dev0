@@ -48,7 +48,7 @@
       <text x="42" y="194" class="d0-box-title">main.go</text>
       <text x="42" y="214" class="d0-box-sub">Wails v3 bootstrap &amp; CSP</text>
       <text x="42" y="234" class="d0-box-meta">--cli · --sync-hosts · --mcp</text>
-      <text x="42" y="250" class="d0-box-meta">dev0d (IPC v7) · --in-process</text>
+      <text x="42" y="250" class="d0-box-meta">dev0d (IPC v8) · --in-process</text>
 
       <rect x="304" y="168" width="552" height="98" rx="6" class="d0-box" />
       <text x="322" y="194" class="d0-box-title">internal/app</text>

@@ -3,10 +3,10 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "8.0.0"
+  !define APP_VERSION "9.0.0"
 !endif
 !ifndef APP_FILE_VERSION
-  !define APP_FILE_VERSION "8.0.0.0"
+  !define APP_FILE_VERSION "9.0.0.0"
 !endif
 !ifndef APP_ARCH
   !define APP_ARCH "amd64"
@@ -167,7 +167,7 @@ Section "dev0 (required)" SecMain
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 68999
+  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 70298
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop
