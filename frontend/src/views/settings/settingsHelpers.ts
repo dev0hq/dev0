@@ -101,6 +101,7 @@ export const DEFAULT_PROXY_CONFIG: NonNullable<Config['proxy']> = {
   engine: 'nginx',
   httpPort: 80,
   httpsPort: 443,
+  fastCgiKeepAlive: true,
   trafficCapture: false,
 };
 

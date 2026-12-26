@@ -74,6 +74,7 @@ export const FALLBACK_BOOT: BootstrapPayload = {
       engine: 'native',
       httpPort: 80,
       httpsPort: 443,
+      fastCgiKeepAlive: true,
       trafficCapture: false,
     },
   },
