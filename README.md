@@ -108,7 +108,7 @@ Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM �
 | --- | --- | --- |
 | **`dev0.exe` binary size (`v7.0.0`)** | `43.56 MB` stripped (`60.06 MB` unstripped) | `-trimpath -tags production -ldflags "-H windowsgui -s -w"` (`45,677,056 bytes`; unstripped `62,982,144 bytes`, `<= 65 MB` ceiling) |
 | **`dev0d.exe` binary size (`v7.0.0`)** | `12.58 MB` stripped (`18.52 MB` unstripped) | `-trimpath -ldflags "-s -w"` (`13,194,240 bytes`; unstripped `19,424,768 bytes`, `<= 24 MB` ceiling) |
-| **Eager frontend `index.js` (`v7.0.0`)** | `71.31 kB` (`23.68 kB` gzip) | Budget `<= 80 kB raw / <= 26 kB gz`; `16` services / `569` methods / `294` models, **`36` fuzz targets**, **`79/79` unit tests**, **`23/23` E2E specs** |
+| **Eager frontend `index.js` (`v7.0.0`)** | `71.31 kB` (`23.68 kB` gzip) | Budget `<= 80 kB raw / <= 26 kB gz`; `16` services / `569` methods / `297` models, **`36` fuzz targets**, **`79/79` unit tests**, **`23/23` E2E specs** |
 | **`dev0` startup (window handle)** | `887 ms` median | 3 runs: `1045 ms`, `887 ms`, `629 ms` (WebView2 first paint follows briefly after) |
 | **`dev0` backend only (idle)** | `10.9 MB` PrivWS | `41.5 MB` Total WS (`dev0.exe` × 1) |
 | **`dev0` WebView2 shell (idle)** | `98.6 MB` PrivWS | `339.6 MB` Total WS (`msedgewebview2.exe` × 6) |
