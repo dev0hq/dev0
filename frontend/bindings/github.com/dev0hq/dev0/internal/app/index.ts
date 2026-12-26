@@ -36,6 +36,8 @@ export {
 
 export {
     BootstrapPayload,
+    BundleDiffItem,
+    BundleDiffPreview,
     BundleExportResult,
     BundleImportResult,
     DBCatalogHit,
@@ -96,6 +98,7 @@ export {
     TopologyEdge,
     TopologyNode,
     TopologyNodeSparkline,
+    TopologySamplerStatus,
     TopologySparklineSample,
     TraceLogEntry,
     TraceMailSummary,
@@ -106,6 +109,7 @@ export {
     WorkspaceActionResult,
     WorkspaceOverlayInfo,
     WorkspaceOverlayResult,
+    WorkspaceVaultDiff,
     WorkspaceVaultResult,
     WorkspaceVaultStatus,
     WorktreeStackRequest

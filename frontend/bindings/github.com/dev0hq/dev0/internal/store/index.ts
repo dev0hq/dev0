@@ -9,6 +9,7 @@ export {
     HTTPRealtimeTemplate,
     HTTPRunRecord,
     LogFilterPreset,
+    LogWatchItem,
     PinnedTraceRecord,
     QueryHistoryEntry,
     RedisConnection,

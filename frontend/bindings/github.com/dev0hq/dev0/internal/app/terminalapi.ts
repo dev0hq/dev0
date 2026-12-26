@@ -30,6 +30,16 @@ export function LocalCommandHistory(): $CancellablePromise<pty$0.ExecResult[]> {
     });
 }
 
+/**
+ * LocalCommandHistoryWithPreview returns persisted runner history optionally including the
+ * capped, secret-redacted output preview for each command on demand.
+ */
+export function LocalCommandHistoryWithPreview(includeOutput: boolean): $CancellablePromise<pty$0.ExecResult[]> {
+    return $Call.ByID(2034311044, includeOutput).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
 export function ResizeLocalPTY(sessionID: string, cols: number, rows: number): $CancellablePromise<void> {
     return $Call.ByID(1393421714, sessionID, cols, rows);
 }

@@ -102,8 +102,9 @@ export function GetWindowSyncState(): $CancellablePromise<daemon$0.WindowState> 
 }
 
 /**
- * GlobalSearchV2 searches sites, services, DB connections/saved queries, HTTP saved requests,
- * SSH hosts, and workspaces, returning ranked, secret-redacted hits capped at 60.
+ * GlobalSearchV2 searches sites, services, DB & standalone Redis connections, saved SQL queries,
+ * .dev0/queries/*.sql files, HTTP saved requests, SSH hosts, remote devboxes, worktree stacks, and
+ * workspaces, returning fuzzy/recency-ranked, secret-redacted hits capped at 60.
  */
 export function GlobalSearchV2(query: string, limit: number): $CancellablePromise<$models.GlobalSearchHit[]> {
     return $Call.ByID(394052785, query, limit).then(($result: any) => {

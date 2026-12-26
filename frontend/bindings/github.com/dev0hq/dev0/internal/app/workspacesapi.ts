@@ -3,7 +3,7 @@
 
 /**
  * WorkspacesAPI exposes workspace inspection, trust approval, drift doctor, lockfile,
- * and v3-to-v4 migration RPC methods to Wails.
+ * and v3/v4/v5-to-v6 migration RPC methods to Wails.
  * @module
  */
 
@@ -27,7 +27,7 @@ export function ActiveWorkspace(): $CancellablePromise<string> {
 }
 
 /**
- * ApplyWorkspaceOverlay activates a declared overlay from .dev0.json v5.
+ * ApplyWorkspaceOverlay activates a declared overlay from .dev0.json v6.
  * Production overlays require confirmProd=true and always enforce Safe Mode ON.
  */
 export function ApplyWorkspaceOverlay(projectDir: string, name: string, confirmProd: boolean): $CancellablePromise<$models.WorkspaceOverlayResult> {
@@ -37,12 +37,31 @@ export function ApplyWorkspaceOverlay(projectDir: string, name: string, confirmP
 }
 
 /**
+ * DeleteWorkspaceVaultKey deletes a single unsealed secret key from the OS keyring without touching .dev0.vault.
+ */
+export function DeleteWorkspaceVaultKey(projectDir: string, key: string): $CancellablePromise<$models.WorkspaceVaultStatus> {
+    return $Call.ByID(2833399609, projectDir, key).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * DiffWorkspaceVault compares the encrypted .dev0.vault contents against the currently unsealed
+ * OS keyring entries, returning only key names (never secret values).
+ */
+export function DiffWorkspaceVault(projectDir: string, passphrase: string): $CancellablePromise<$models.WorkspaceVaultDiff> {
+    return $Call.ByID(3887662102, projectDir, passphrase).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
  * ExportDev0Bundle exports a sanitized, secret-free .dev0.bundle JSON file atomically
- * and returns its canonical SHA-256 digest for out-of-band team verification.
+ * (including .dev0/queries/*.sql metadata directly from disk) and returns its SHA-256 digest.
  */
 export function ExportDev0Bundle(projectDir: string, outPath: string): $CancellablePromise<$models.BundleExportResult> {
     return $Call.ByID(1177409909, projectDir, outPath).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
@@ -51,7 +70,7 @@ export function ExportDev0Bundle(projectDir: string, outPath: string): $Cancella
  */
 export function GenerateWorkspaceLock(projectDir: string): $CancellablePromise<workspace$0.Lockfile> {
     return $Call.ByID(3408586529, projectDir).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
 }
 
@@ -61,7 +80,7 @@ export function GenerateWorkspaceLock(projectDir: string): $CancellablePromise<w
  */
 export function GenerateWorkspaceLockPortable(projectDir: string): $CancellablePromise<workspace$0.Lockfile> {
     return $Call.ByID(118017846, projectDir).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
 }
 
@@ -70,7 +89,7 @@ export function GenerateWorkspaceLockPortable(projectDir: string): $CancellableP
  */
 export function GetDaemonStatus(): $CancellablePromise<$models.DaemonBridgeStatus> {
     return $Call.ByID(1827872084).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -79,17 +98,17 @@ export function GetDaemonStatus(): $CancellablePromise<$models.DaemonBridgeStatu
  */
 export function GetWorkspaceVaultStatus(projectDir: string): $CancellablePromise<$models.WorkspaceVaultStatus> {
     return $Call.ByID(995247723, projectDir).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType1($result);
     });
 }
 
 /**
  * ImportDev0Bundle enforces fail-closed SHA-256 verification and strict secret rejection
- * before importing sanitized connection templates, saved queries, and HTTP collections.
+ * before deterministically upserting sanitized connection templates, saved queries, and HTTP collections.
  */
 export function ImportDev0Bundle(inPath: string, expectedSHA256: string): $CancellablePromise<$models.BundleImportResult> {
     return $Call.ByID(1395594706, inPath, expectedSHA256).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -98,16 +117,26 @@ export function ImportDev0Bundle(inPath: string, expectedSHA256: string): $Cance
  */
 export function InspectWorkspace(projectDir: string): $CancellablePromise<workspace$0.Inspection> {
     return $Call.ByID(391588183, projectDir).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
 /**
- * ListWorkspaceOverlays returns overlays declared in the active (or specified) .dev0.json v5 manifest.
+ * ListWorkspaceOverlays returns overlays declared in the active (or specified) .dev0.json v6 manifest.
  */
 export function ListWorkspaceOverlays(projectDir: string): $CancellablePromise<$models.WorkspaceOverlayInfo[]> {
     return $Call.ByID(4188035634, projectDir).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
+    });
+}
+
+/**
+ * LockWorkspaceVault clears all unsealed vault secrets and their key index from the OS keyring,
+ * leaving the encrypted .dev0.vault file untouched on disk.
+ */
+export function LockWorkspaceVault(projectDir: string): $CancellablePromise<$models.WorkspaceVaultStatus> {
+    return $Call.ByID(3702396450, projectDir).then(($result: any) => {
+        return $$createType1($result);
     });
 }
 
@@ -119,10 +148,30 @@ export function MigrateWorkspaceManifest(projectDir: string): $CancellablePromis
 }
 
 /**
+ * PreviewDev0Bundle performs a read-only, SHA-256-verified dry-run diff showing which records
+ * would be created, updated, or left unchanged by ImportDev0Bundle.
+ */
+export function PreviewDev0Bundle(inPath: string, expectedSHA256: string): $CancellablePromise<$models.BundleDiffPreview> {
+    return $Call.ByID(3001809751, inPath, expectedSHA256).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
+/**
  * RevokeWorkspaceTrust removes any saved trust approval for projectDir.
  */
 export function RevokeWorkspaceTrust(projectDir: string): $CancellablePromise<void> {
     return $Call.ByID(2216745581, projectDir);
+}
+
+/**
+ * RotateWorkspaceVaultPassphrase decrypts .dev0.vault with oldPassphrase and re-seals it atomically
+ * using newPassphrase (scrypt + AES-256-GCM) without modifying OS keyring values or returning secrets.
+ */
+export function RotateWorkspaceVaultPassphrase(projectDir: string, oldPassphrase: string, newPassphrase: string): $CancellablePromise<$models.WorkspaceVaultResult> {
+    return $Call.ByID(114357682, projectDir, oldPassphrase, newPassphrase).then(($result: any) => {
+        return $$createType11($result);
+    });
 }
 
 /**
@@ -131,7 +180,7 @@ export function RevokeWorkspaceTrust(projectDir: string): $CancellablePromise<vo
  */
 export function SealWorkspaceVault(projectDir: string, passphrase: string, secrets: { [_ in string]?: string }): $CancellablePromise<$models.WorkspaceVaultResult> {
     return $Call.ByID(2779149104, projectDir, passphrase, secrets).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
@@ -140,7 +189,7 @@ export function SealWorkspaceVault(projectDir: string, passphrase: string, secre
  */
 export function StartDaemon(): $CancellablePromise<$models.DaemonBridgeStatus> {
     return $Call.ByID(31017902).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -149,7 +198,7 @@ export function StartDaemon(): $CancellablePromise<$models.DaemonBridgeStatus> {
  */
 export function StopDaemon(): $CancellablePromise<$models.DaemonBridgeStatus> {
     return $Call.ByID(3122199502).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -158,7 +207,7 @@ export function StopDaemon(): $CancellablePromise<$models.DaemonBridgeStatus> {
  */
 export function TrustWorkspace(projectDir: string): $CancellablePromise<workspace$0.TrustRecord> {
     return $Call.ByID(867542253, projectDir).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
@@ -168,7 +217,7 @@ export function TrustWorkspace(projectDir: string): $CancellablePromise<workspac
  */
 export function UnsealWorkspaceVault(projectDir: string, passphrase: string): $CancellablePromise<$models.WorkspaceVaultResult> {
     return $Call.ByID(3872290299, projectDir, passphrase).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType11($result);
     });
 }
 
@@ -177,7 +226,7 @@ export function UnsealWorkspaceVault(projectDir: string, passphrase: string): $C
  */
 export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspace$0.DoctorReport> {
     return $Call.ByID(984582816, projectDir).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
@@ -186,7 +235,7 @@ export function WorkspaceDoctor(projectDir: string): $CancellablePromise<workspa
  */
 export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2923498879, projectDir).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
@@ -195,7 +244,7 @@ export function WorkspaceDown(projectDir: string): $CancellablePromise<$models.W
  */
 export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspace$0.TrustStatus> {
     return $Call.ByID(3222445845, projectDir).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType15($result);
     });
 }
 
@@ -205,7 +254,7 @@ export function WorkspaceStatus(projectDir: string): $CancellablePromise<workspa
  */
 export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(2396300851, projectDir).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
@@ -216,22 +265,24 @@ export function WorkspaceSwitch(projectDir: string): $CancellablePromise<$models
  */
 export function WorkspaceUp(projectDir: string): $CancellablePromise<$models.WorkspaceActionResult> {
     return $Call.ByID(1771697686, projectDir).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = $models.WorkspaceOverlayResult.createFrom;
-const $$createType1 = $models.BundleExportResult.createFrom;
-const $$createType2 = workspace$0.Lockfile.createFrom;
-const $$createType3 = $models.DaemonBridgeStatus.createFrom;
-const $$createType4 = $models.WorkspaceVaultStatus.createFrom;
-const $$createType5 = $models.BundleImportResult.createFrom;
-const $$createType6 = workspace$0.Inspection.createFrom;
-const $$createType7 = $models.WorkspaceOverlayInfo.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $models.WorkspaceVaultResult.createFrom;
-const $$createType10 = workspace$0.TrustRecord.createFrom;
-const $$createType11 = workspace$0.DoctorReport.createFrom;
-const $$createType12 = $models.WorkspaceActionResult.createFrom;
-const $$createType13 = workspace$0.TrustStatus.createFrom;
+const $$createType1 = $models.WorkspaceVaultStatus.createFrom;
+const $$createType2 = $models.WorkspaceVaultDiff.createFrom;
+const $$createType3 = $models.BundleExportResult.createFrom;
+const $$createType4 = workspace$0.Lockfile.createFrom;
+const $$createType5 = $models.DaemonBridgeStatus.createFrom;
+const $$createType6 = $models.BundleImportResult.createFrom;
+const $$createType7 = workspace$0.Inspection.createFrom;
+const $$createType8 = $models.WorkspaceOverlayInfo.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $models.BundleDiffPreview.createFrom;
+const $$createType11 = $models.WorkspaceVaultResult.createFrom;
+const $$createType12 = workspace$0.TrustRecord.createFrom;
+const $$createType13 = workspace$0.DoctorReport.createFrom;
+const $$createType14 = $models.WorkspaceActionResult.createFrom;
+const $$createType15 = workspace$0.TrustStatus.createFrom;

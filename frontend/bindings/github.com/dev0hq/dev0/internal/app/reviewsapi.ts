@@ -51,15 +51,35 @@ export function DeleteGitAccount(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * GetPRChecks returns structured CI check-runs (or pipeline jobs) and file+line annotations
+ * for the pull/merge request head commit.
+ */
+export function GetPRChecks(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.PRChecksSummary> {
+    return $Call.ByID(1217173412, accountID, repo, $number).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * GetPRChecksLogs fetches bounded (<= 1 MiB) CI check-run or pipeline job logs for a pull/merge request.
  */
 export function GetPRChecksLogs(accountID: string, repo: string, $number: number): $CancellablePromise<string> {
     return $Call.ByID(3230810303, accountID, repo, $number);
 }
 
+/**
+ * GetPRWorktreeStack looks up an active ephemeral WorktreeStack matching siteDomain and branch
+ * (or slug) so Reviews can badge and link directly to the running preview environment.
+ */
+export function GetPRWorktreeStack(siteDomain: string, branch: string): $CancellablePromise<store$0.WorktreeStack | null> {
+    return $Call.ByID(438681288, siteDomain, branch).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
 export function GetPullRequestDiff(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.DiffFile[]> {
     return $Call.ByID(3493092414, accountID, repo, $number).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType4($result);
     });
 }
 
@@ -68,7 +88,7 @@ export function GetPullRequestDiff(accountID: string, repo: string, $number: num
  */
 export function GetPullRequestThread(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.PullRequestThread> {
     return $Call.ByID(719880741, accountID, repo, $number).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType5($result);
     });
 }
 
@@ -77,7 +97,7 @@ export function GetPullRequestThread(accountID: string, repo: string, $number: n
  */
 export function GetReviewCapabilities(accountID: string): $CancellablePromise<githost$0.ReviewCapabilities> {
     return $Call.ByID(2838243293, accountID).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType6($result);
     });
 }
 
@@ -87,13 +107,13 @@ export function GetReviewCapabilities(accountID: string): $CancellablePromise<gi
  */
 export function ListCachedPullRequests(scope: string): $CancellablePromise<$models.PullRequestCursorBatch> {
     return $Call.ByID(3506548878, scope).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType7($result);
     });
 }
 
 export function ListGitAccounts(): $CancellablePromise<store$0.GitAccount[]> {
     return $Call.ByID(652740115).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType9($result);
     });
 }
 
@@ -102,13 +122,13 @@ export function ListGitAccounts(): $CancellablePromise<store$0.GitAccount[]> {
  */
 export function ListPRCheckAnnotations(accountID: string, repo: string, $number: number): $CancellablePromise<githost$0.CheckAnnotation[]> {
     return $Call.ByID(2088958889, accountID, repo, $number).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType11($result);
     });
 }
 
 export function ListPullRequests(scope: string): $CancellablePromise<githost$0.PullRequest[]> {
     return $Call.ByID(1998591980, scope).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType13($result);
     });
 }
 
@@ -118,13 +138,13 @@ export function ListPullRequests(scope: string): $CancellablePromise<githost$0.P
  */
 export function ListPullRequestsCursor(scope: string, cursor: string, limit: number): $CancellablePromise<$models.PullRequestCursorBatch> {
     return $Call.ByID(3882841134, scope, cursor, limit).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType7($result);
     });
 }
 
 export function ListPullRequestsDetailed(scope: string, page: number): $CancellablePromise<$models.PullRequestBatch> {
     return $Call.ByID(3553649572, scope, page).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType14($result);
     });
 }
 
@@ -133,7 +153,7 @@ export function ListPullRequestsDetailed(scope: string, page: number): $Cancella
  */
 export function ListReviewWorktrees(projectDir: string): $CancellablePromise<gitlocal$0.WorktreeInfo[]> {
     return $Call.ByID(1971917201, projectDir).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType16($result);
     });
 }
 
@@ -161,7 +181,7 @@ export function PostPRComment(accountID: string, repo: string, $number: number, 
 
 export function RegisteredGitProviders(): $CancellablePromise<string[]> {
     return $Call.ByID(4148255775).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType17($result);
     });
 }
 
@@ -182,8 +202,23 @@ export function RequestChangesPR(accountID: string, repo: string, $number: numbe
 
 export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<store$0.GitAccount> {
     return $Call.ByID(2294797247, acct, pat).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType8($result);
     });
+}
+
+/**
+ * SetPRThreadResolved resolves or unresolves an inline review thread on providers supporting it.
+ */
+export function SetPRThreadResolved(accountID: string, repo: string, $number: number, threadID: string, resolved: boolean): $CancellablePromise<void> {
+    return $Call.ByID(569357293, accountID, repo, $number, threadID, resolved);
+}
+
+/**
+ * SubmitDraftReview submits a batched PR/MR review containing optional summary text, event
+ * (COMMENT, APPROVE, REQUEST_CHANGES), and queued inline comments in a single request where supported.
+ */
+export function SubmitDraftReview(accountID: string, repo: string, $number: number, req: githost$0.DraftReviewRequest): $CancellablePromise<void> {
+    return $Call.ByID(1344605400, accountID, repo, $number, req);
 }
 
 /**
@@ -191,24 +226,27 @@ export function SaveGitAccount(acct: store$0.GitAccount, pat: string): $Cancella
  */
 export function TestGitAccount(acct: store$0.GitAccount, pat: string): $CancellablePromise<$models.GitAccountTestResult> {
     return $Call.ByID(1053309846, acct, pat).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType18($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = githost$0.DiffFile.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = githost$0.PullRequestThread.createFrom;
-const $$createType3 = githost$0.ReviewCapabilities.createFrom;
-const $$createType4 = $models.PullRequestCursorBatch.createFrom;
-const $$createType5 = store$0.GitAccount.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = githost$0.CheckAnnotation.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = githost$0.PullRequest.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $models.PullRequestBatch.createFrom;
-const $$createType12 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType0 = githost$0.PRChecksSummary.createFrom;
+const $$createType1 = store$0.WorktreeStack.createFrom;
+const $$createType2 = $Create.Nullable($$createType1);
+const $$createType3 = githost$0.DiffFile.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = githost$0.PullRequestThread.createFrom;
+const $$createType6 = githost$0.ReviewCapabilities.createFrom;
+const $$createType7 = $models.PullRequestCursorBatch.createFrom;
+const $$createType8 = store$0.GitAccount.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = githost$0.CheckAnnotation.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = githost$0.PullRequest.createFrom;
 const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = $Create.Array($Create.Any);
-const $$createType15 = $models.GitAccountTestResult.createFrom;
+const $$createType14 = $models.PullRequestBatch.createFrom;
+const $$createType15 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $Create.Array($Create.Any);
+const $$createType18 = $models.GitAccountTestResult.createFrom;

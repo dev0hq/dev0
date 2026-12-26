@@ -3,7 +3,11 @@
 
 export {
     CheckAnnotation,
+    CheckRun,
     DiffFile,
+    DraftReviewComment,
+    DraftReviewRequest,
+    PRChecksSummary,
     PullRequest,
     PullRequestThread,
     ReviewCapabilities,

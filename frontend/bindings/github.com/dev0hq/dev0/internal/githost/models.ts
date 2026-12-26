@@ -53,6 +53,55 @@ export class CheckAnnotation {
 }
 
 /**
+ * CheckRun represents one structured CI check-run or pipeline job entry.
+ */
+export class CheckRun {
+    "id": string;
+    "name": string;
+
+    /**
+     * queued | in_progress | completed
+     */
+    "status": string;
+
+    /**
+     * success | failure | neutral | cancelled | skipped | timed_out | action_required
+     */
+    "conclusion"?: string;
+    "startedAt"?: string;
+    "completedAt"?: string;
+    "htmlUrl"?: string;
+    "summary"?: string;
+    "annotationsCount": number;
+
+    /** Creates a new CheckRun instance. */
+    constructor($$source: Partial<CheckRun> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("annotationsCount" in $$source)) {
+            this["annotationsCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CheckRun instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CheckRun {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CheckRun($$parsedSource as Partial<CheckRun>);
+    }
+}
+
+/**
  * DiffFile describes one changed file inside a PR/MR.
  */
 export class DiffFile {
@@ -77,6 +126,137 @@ export class DiffFile {
     static createFrom($$source: any = {}): DiffFile {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new DiffFile($$parsedSource as Partial<DiffFile>);
+    }
+}
+
+/**
+ * DraftReviewComment represents one queued inline comment in a batch/draft review submission.
+ */
+export class DraftReviewComment {
+    "path": string;
+    "line": number;
+
+    /**
+     * RIGHT | LEFT
+     */
+    "side"?: string;
+    "body": string;
+
+    /** Creates a new DraftReviewComment instance. */
+    constructor($$source: Partial<DraftReviewComment> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("line" in $$source)) {
+            this["line"] = 0;
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DraftReviewComment instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DraftReviewComment {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DraftReviewComment($$parsedSource as Partial<DraftReviewComment>);
+    }
+}
+
+/**
+ * DraftReviewRequest submits a single batched PR/MR review with optional inline comments.
+ */
+export class DraftReviewRequest {
+    /**
+     * APPROVE | REQUEST_CHANGES | COMMENT
+     */
+    "event": string;
+    "body"?: string;
+    "comments"?: DraftReviewComment[];
+
+    /** Creates a new DraftReviewRequest instance. */
+    constructor($$source: Partial<DraftReviewRequest> = {}) {
+        if (!("event" in $$source)) {
+            this["event"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DraftReviewRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DraftReviewRequest {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("comments" in $$parsedSource) {
+            $$parsedSource["comments"] = $$createField2_0($$parsedSource["comments"]);
+        }
+        return new DraftReviewRequest($$parsedSource as Partial<DraftReviewRequest>);
+    }
+}
+
+/**
+ * PRChecksSummary aggregates structured CI check-runs and file+line annotations for a PR/MR head.
+ */
+export class PRChecksSummary {
+    "headSha"?: string;
+
+    /**
+     * pending | success | failure | unknown
+     */
+    "status": string;
+    "totalCount": number;
+    "passedCount": number;
+    "failedCount": number;
+    "pendingCount": number;
+    "runs": CheckRun[];
+    "annotations": CheckAnnotation[];
+
+    /** Creates a new PRChecksSummary instance. */
+    constructor($$source: Partial<PRChecksSummary> = {}) {
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("totalCount" in $$source)) {
+            this["totalCount"] = 0;
+        }
+        if (!("passedCount" in $$source)) {
+            this["passedCount"] = 0;
+        }
+        if (!("failedCount" in $$source)) {
+            this["failedCount"] = 0;
+        }
+        if (!("pendingCount" in $$source)) {
+            this["pendingCount"] = 0;
+        }
+        if (!("runs" in $$source)) {
+            this["runs"] = [];
+        }
+        if (!("annotations" in $$source)) {
+            this["annotations"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PRChecksSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PRChecksSummary {
+        const $$createField6_0 = $$createType3;
+        const $$createField7_0 = $$createType5;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("runs" in $$parsedSource) {
+            $$parsedSource["runs"] = $$createField6_0($$parsedSource["runs"]);
+        }
+        if ("annotations" in $$parsedSource) {
+            $$parsedSource["annotations"] = $$createField7_0($$parsedSource["annotations"]);
+        }
+        return new PRChecksSummary($$parsedSource as Partial<PRChecksSummary>);
     }
 }
 
@@ -207,7 +387,7 @@ export class PullRequestThread {
      * Creates a new PullRequestThread instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestThread {
-        const $$createField5_0 = $$createType1;
+        const $$createField5_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("comments" in $$parsedSource) {
             $$parsedSource["comments"] = $$createField5_0($$parsedSource["comments"]);
@@ -310,5 +490,11 @@ export class ReviewComment {
 }
 
 // Private type creation functions
-const $$createType0 = ReviewComment.createFrom;
+const $$createType0 = DraftReviewComment.createFrom;
 const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = CheckRun.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = CheckAnnotation.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = ReviewComment.createFrom;
+const $$createType7 = $Create.Array($$createType6);
