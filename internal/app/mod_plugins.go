@@ -367,6 +367,29 @@ func (api *PluginsAPI) StopPlugin(id string) error {
 	return sup.Stop(cleanID)
 }
 
+const pluginActionMethodPrefix = "action."
+
+func isAllowedPluginActionMethod(method string) bool {
+	if !strings.HasPrefix(method, pluginActionMethodPrefix) {
+		return false
+	}
+	suffix := method[len(pluginActionMethodPrefix):]
+	if len(suffix) == 0 || len(suffix) > 64 {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		isAlnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlnum {
+			return false
+		}
+		if !isAlnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func (api *PluginsAPI) CallPluginAction(id, method string, params json.RawMessage) (json.RawMessage, error) {
 	deps, sup, err := api.m.state()
 	if err != nil {
@@ -376,10 +399,16 @@ func (api *PluginsAPI) CallPluginAction(id, method string, params json.RawMessag
 	if err := plugins.ValidateID(cleanID); err != nil {
 		return nil, err
 	}
-	if _, ok, err := getPluginApproval(deps.DB, cleanID); err != nil {
+	cleanMethod := strings.TrimSpace(method)
+	if !isAllowedPluginActionMethod(cleanMethod) {
+		return nil, fmt.Errorf("plugin action method %q must use the %q namespace", method, pluginActionMethodPrefix)
+	}
+	plugin, err := findDiscoveredPlugin(deps.Paths.BaseDir, cleanID)
+	if err != nil {
 		return nil, err
-	} else if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrPluginNotApproved, cleanID)
+	}
+	if err := checkPluginApproved(deps.DB, plugin); err != nil {
+		return nil, err
 	}
 	if sup == nil {
 		return nil, fmt.Errorf("plugin supervisor unavailable")
@@ -390,7 +419,7 @@ func (api *PluginsAPI) CallPluginAction(id, method string, params json.RawMessag
 	if len(strings.TrimSpace(string(params))) > 0 {
 		p = params
 	}
-	return sup.Call(ctx, cleanID, method, p)
+	return sup.Call(ctx, cleanID, cleanMethod, p)
 }
 
 // QueryPluginDB forwards a bounded query to an approved db:driver plugin after Safe Mode checks.

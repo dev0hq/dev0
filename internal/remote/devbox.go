@@ -267,8 +267,8 @@ func ValidateDevbox(d Devbox) error {
 }
 
 // CanonicalSpec builds the deterministic canonical string representation used for trust pinning:
-// v4:<sshHostId>:<sshHostFingerprint>:<host>:<port>:<user>:<supervisor>:<services>:<tunnels>
-// Including sshHostFingerprint ensures any SSH host key rotation immediately invalidates trust.
+// v4:<sshHostId>:<sshHostFingerprint>:<host>:<port>:<user>:<env>:<supervisor>:<services>:<tunnels>
+// Including sshHostFingerprint and env ensures host key rotation or env escalation immediately invalidates trust.
 func CanonicalSpec(d Devbox) (string, error) {
 	norm, err := NormalizeDevbox(d)
 	if err != nil {
@@ -276,9 +276,9 @@ func CanonicalSpec(d Devbox) (string, error) {
 	}
 	svcPart := strings.Join(norm.Services, ",")
 	tunPart := CanonicalTunnelsString(norm.Tunnels)
-	return fmt.Sprintf("v4:%s:%s:%s:%d:%s:%s:%s:%s",
+	return fmt.Sprintf("v4:%s:%s:%s:%d:%s:%s:%s:%s:%s",
 		norm.SSHHostID, norm.SSHHostFingerprint,
-		norm.Host, norm.Port, norm.User, norm.Supervisor, svcPart, tunPart), nil
+		norm.Host, norm.Port, norm.User, norm.Env, norm.Supervisor, svcPart, tunPart), nil
 }
 
 // MigrateDevboxV3ToV4 upgrades a legacy v3 Devbox (with inline host/port/user) to canonical v4

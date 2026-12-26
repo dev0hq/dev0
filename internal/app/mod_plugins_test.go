@@ -73,10 +73,14 @@ func main() {
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
 			continue
 		}
+		var result any = map[string]any{"ok": true, "method": req.Method}
+		if req.Method == "plugin.hello" {
+			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+		}
 		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
-			"result":  map[string]any{"ok": true, "method": req.Method},
+			"result":  result,
 		}
 		b, _ := json.Marshal(resp)
 		fmt.Println(string(b))
@@ -185,9 +189,28 @@ func TestPluginsModuleApprovalLifecycleAndGuards(t *testing.T) {
 	if err != nil || st.State != plugins.StateRunning {
 		t.Fatalf("StartPlugin approved: st=%+v err=%v", st, err)
 	}
-	res, err := mod.api.CallPluginAction("fixture-echo", "hello", json.RawMessage(`{"x":1}`))
+	for _, badMethod := range []string{"hello", "plugin.hello", "db.query", "action.", "action.bad method", "action.-bad"} {
+		if _, err := mod.api.CallPluginAction("fixture-echo", badMethod, json.RawMessage(`{}`)); err == nil {
+			t.Fatalf("expected CallPluginAction to reject non-action method %q", badMethod)
+		}
+	}
+	res, err := mod.api.CallPluginAction("fixture-echo", "action.hello", json.RawMessage(`{"x":1}`))
 	if err != nil || !strings.Contains(string(res), `"ok":true`) {
 		t.Fatalf("CallPluginAction: res=%s err=%v", string(res), err)
+	}
+	// Approval drift after Start (digest or capabilities mismatch) must be blocked by checkPluginApproved inside CallPluginAction.
+	deps, _, err := mod.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.DB.SQL().Exec(`UPDATE plugin_approvals SET sha256 = ? WHERE id = ?`, strings.Repeat("0", 64), "fixture-echo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.CallPluginAction("fixture-echo", "action.hello", json.RawMessage(`{"x":1}`)); err == nil {
+		t.Fatal("expected CallPluginAction to fail closed on approval digest mismatch")
+	}
+	if _, err := deps.DB.SQL().Exec(`UPDATE plugin_approvals SET sha256 = ? WHERE id = ?`, approval.SHA256, "fixture-echo"); err != nil {
+		t.Fatal(err)
 	}
 	if err := mod.api.StopPlugin("fixture-echo"); err != nil {
 		t.Fatalf("StopPlugin: %v", err)
@@ -284,7 +307,9 @@ func main() {
 			continue
 		}
 		var result any = map[string]any{"ok": true}
-		if req.Method == "ui.panel" {
+		if req.Method == "plugin.hello" {
+			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+		} else if req.Method == "ui.panel" {
 			result = map[string]any{
 				"title": "Fixture Panel",
 				"cards": []map[string]any{{"id": "status", "label": "Status", "value": "OK", "tone": "ok"}},

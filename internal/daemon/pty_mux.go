@@ -277,6 +277,7 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	}
 	overlay := strings.TrimSpace(p.Overlay)
 	if hasControlChars(overlay) {
+		m.mu.Unlock()
 		return PTYSessionInfo{}, errors.New("invalid pty overlay name")
 	}
 	sess := &muxPTYSession{

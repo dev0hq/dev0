@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/store"
@@ -461,6 +463,11 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
 			return
 		}
+		if err := validateMCPLoopbackHostOrigin(r); err != nil {
+			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", err.Error())
+			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -515,6 +522,57 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 		}
 		writeMCPJSON(w, status, resp)
 	})
+}
+
+func isLoopbackHostHeader(rawHost string) bool {
+	raw := strings.TrimSpace(rawHost)
+	if raw == "" {
+		return false
+	}
+	host := raw
+	if h, portStr, err := net.SplitHostPort(raw); err == nil {
+		port, pErr := strconv.Atoi(portStr)
+		if pErr != nil || port < 1 || port > 65535 {
+			return false
+		}
+		host = h
+	} else if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		host = raw[1 : len(raw)-1]
+	} else if strings.Count(raw, ":") == 1 {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.Equal(net.IPv4(127, 0, 0, 1)) || ip.Equal(net.IPv6loopback)
+}
+
+func validateMCPLoopbackHostOrigin(r *http.Request) error {
+	if !isLoopbackHostHeader(r.Host) {
+		return errors.New("rejected non-loopback Host header")
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return nil
+	}
+	if strings.EqualFold(origin, "null") {
+		return errors.New("rejected null Origin header")
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil {
+		return errors.New("rejected malformed Origin header")
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return errors.New("rejected Origin scheme")
+	}
+	if !isLoopbackHostHeader(u.Host) {
+		return errors.New("rejected non-loopback Origin header")
+	}
+	return nil
 }
 
 func isLoopbackRemoteAddr(remoteAddr string) bool {

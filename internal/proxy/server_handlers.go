@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -166,6 +167,10 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 			return
 		}
 		if err == nil {
+			if strings.EqualFold(filepath.Ext(strings.TrimRight(target, ". ")), ".php") {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 			if info, statErr := os.Stat(target); statErr == nil && info.Mode().IsRegular() {
 				serveConfinedFile(w, r, target, info)
 				return

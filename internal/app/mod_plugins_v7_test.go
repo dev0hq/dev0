@@ -53,6 +53,8 @@ func main() {
 		}
 		var result any
 		switch req.Method {
+		case "plugin.hello":
+			result = map[string]any{"protocolVersion": 4, "features": []string{"ui:tab", "formatter:sql", "formatter:redis", "mcp:tool"}}
 		case "ui.tabs.list":
 			result = map[string]any{"tabs": []map[string]any{
 				{"id": "good-tab", "title": "Good Tab", "route": "/good", "order": 1},

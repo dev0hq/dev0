@@ -274,3 +274,26 @@ func TestPTYMuxCreateAttachDetachScrollbackAndKill(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestPTYMuxCreateInvalidOverlayUnlocks(t *testing.T) {
+	mux := NewPTYMux(newFakePTYBackend(), nil)
+	t.Cleanup(mux.CloseAll)
+
+	if _, err := mux.Create(PTYCreateParams{ID: "bad-overlay", Overlay: "dev\x00evil"}); err == nil {
+		t.Fatal("expected error for overlay containing control chars")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := mux.Create(PTYCreateParams{ID: "good-overlay", Overlay: "dev"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Create after invalid overlay failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("deadlock: PTYMux.Create did not unlock mutex on invalid overlay")
+	}
+}

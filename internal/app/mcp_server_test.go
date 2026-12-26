@@ -259,8 +259,35 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 		t.Fatalf("expected 403 for 127.0.0.2, got %d", rec.Code)
 	}
 
+	// Reject non-loopback Host header (DNS rebinding)
+	for _, badHost := range []string{"evil.example.com", "127.0.0.2:54321", "localhost.evil.com:54321", "127.0.0.1:notaport"} {
+		req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(validBody))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Host = badHost
+		req.Header.Set("Authorization", "Bearer "+secretToken)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for bad Host %q, got %d", badHost, rec.Code)
+		}
+	}
+
+	// Reject non-loopback or null Origin header (CSRF)
+	for _, badOrigin := range []string{"https://evil.example.com", "null", "http://localhost.evil.com:3000", "javascript:alert(1)", "http://user@127.0.0.1:3000"} {
+		req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(validBody))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Host = "127.0.0.1:54321"
+		req.Header.Set("Origin", badOrigin)
+		req.Header.Set("Authorization", "Bearer "+secretToken)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for bad Origin %q, got %d", badOrigin, rec.Code)
+		}
+	}
+
 	// Reject GET on loopback
-	req = httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:54321/mcp", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set("Authorization", "Bearer "+secretToken)
 	rec = httptest.NewRecorder()
@@ -270,7 +297,7 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 	}
 
 	// Reject missing token
-	req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(validBody))
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:54321/mcp", strings.NewReader(validBody))
 	req.RemoteAddr = "127.0.0.1:54321"
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -279,7 +306,7 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 	}
 
 	// Reject bad token
-	req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(validBody))
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:54321/mcp", strings.NewReader(validBody))
 	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set("Authorization", "Bearer wrong-token")
 	rec = httptest.NewRecorder()
@@ -290,7 +317,7 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 
 	// Reject empty configured token even with empty Bearer header
 	emptyHandler := a.NewMCPLoopbackHandler("")
-	req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(validBody))
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:54321/mcp", strings.NewReader(validBody))
 	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set("Authorization", "Bearer ")
 	rec = httptest.NewRecorder()
@@ -301,7 +328,7 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 
 	// Reject oversized body (> 1 MiB)
 	big := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"pad":"` + strings.Repeat("a", maxMCPHTTPBodyBytes+10) + `"}}`
-	req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(big))
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:54321/mcp", strings.NewReader(big))
 	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set("Authorization", "Bearer "+secretToken)
 	rec = httptest.NewRecorder()
@@ -310,23 +337,35 @@ func TestMCPLoopbackHandlerSecurity(t *testing.T) {
 		t.Fatalf("expected 413 for >1 MiB body, got %d", rec.Code)
 	}
 
-	// Accept valid IPv4 loopback POST with Bearer token
-	for _, remote := range []string{"127.0.0.1:54321", "[::1]:54321"} {
+	// Accept valid IPv4/IPv6 loopback POST with Bearer token and optional loopback Origin
+	for _, tc := range []struct {
+		remote string
+		host   string
+		origin string
+	}{
+		{"127.0.0.1:54321", "127.0.0.1:54321", ""},
+		{"[::1]:54321", "[::1]:54321", "http://[::1]:3000"},
+		{"127.0.0.1:54321", "localhost:54321", "http://localhost:54321"},
+	} {
 		req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(validBody))
-		req.RemoteAddr = remote
+		req.RemoteAddr = tc.remote
+		req.Host = tc.host
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
 		req.Header.Set("Authorization", "Bearer "+secretToken)
 		rec = httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			body, _ := io.ReadAll(rec.Body)
-			t.Fatalf("expected 200 for %s, got %d: %s", remote, rec.Code, body)
+			t.Fatalf("expected 200 for %+v, got %d: %s", tc, rec.Code, body)
 		}
 		var resp mcpResponse
 		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-			t.Fatalf("decode response for %s: %v", remote, err)
+			t.Fatalf("decode response for %+v: %v", tc, err)
 		}
 		if resp.Error != nil {
-			t.Fatalf("unexpected JSON-RPC error for %s: %+v", remote, resp.Error)
+			t.Fatalf("unexpected JSON-RPC error for %+v: %+v", tc, resp.Error)
 		}
 	}
 

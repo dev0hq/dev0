@@ -331,6 +331,10 @@ func (m *MCPDaemonV3) rpcHandler(token string) http.Handler {
 				http.Error(w, "forbidden: loopback only", http.StatusForbidden)
 				return
 			}
+			if err := validateMCPLoopbackHostOrigin(r); err != nil {
+				http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
+				return
+			}
 			presented, ok := bearerToken(r.Header.Get("Authorization"))
 			if !ok || subtle.ConstantTimeCompare([]byte(presented), []byte(token)) != 1 {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -350,6 +354,10 @@ func (m *MCPDaemonV3) eventsHandler(token string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !isLoopbackRemoteAddr(r.RemoteAddr) {
 			http.Error(w, "forbidden: loopback only", http.StatusForbidden)
+			return
+		}
+		if err := validateMCPLoopbackHostOrigin(r); err != nil {
+			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
 			return
 		}
 		if r.Method != http.MethodGet {

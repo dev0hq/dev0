@@ -16,6 +16,7 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
 	"github.com/dev0hq/dev0/internal/winproc"
+	"github.com/dev0hq/dev0/internal/workspace"
 )
 
 func (a *App) coreCLICommands() []CLICommand {
@@ -172,6 +173,21 @@ func (a *App) runCLISiteTask(args []string) (any, error) {
 	if target == nil {
 		return nil, fmt.Errorf("site %q not found", args[0])
 	}
+	var trustBackend workspace.TrustBackend
+	if a.db != nil && a.db.SQL() != nil {
+		trustBackend = &sqliteTrustBackend{db: a.db.SQL()}
+	}
+	trustStatus, trustErr := workspace.NewTrustStore(trustBackend).Verify(target.Path)
+	if trustErr != nil || !trustStatus.Trusted {
+		reason := trustStatus.Reason
+		if reason == "" && trustErr != nil {
+			reason = trustErr.Error()
+		}
+		if reason == "" {
+			reason = "workspace is not trusted"
+		}
+		return nil, fmt.Errorf("refusing to run task in untrusted site %s: %s", target.Domain, reason)
+	}
 	tasks := vhosts.DiscoverProjectTasks(target.Path)
 	var chosen *vhosts.ProjectTask
 	for _, tk := range tasks {
@@ -184,15 +200,19 @@ func (a *App) runCLISiteTask(args []string) (any, error) {
 	if chosen == nil {
 		return nil, fmt.Errorf("task %q not discovered in %s", args[1], target.Domain)
 	}
+	argv, err := chosen.Argv()
+	if err != nil {
+		return nil, fmt.Errorf("refusing unsafe task %q: %w", chosen.ID, err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "cmd.exe", "/C", chosen.Command)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = target.Path
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	buf := winproc.NewCappedBuffer(64 << 10)
 	cmd.Stdout = buf
 	cmd.Stderr = buf
-	err := cmd.Run()
+	err = cmd.Run()
 	exitCode := 0
 	if err != nil {
 		if cmd.ProcessState != nil {

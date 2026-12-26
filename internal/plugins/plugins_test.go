@@ -295,17 +295,25 @@ func main() {
 	sc.Buffer(make([]byte, 0, 4096), 1<<20)
 	for sc.Scan() {
 		var req struct {
-			ID     int64             ` + "`json:\"id\"`" + `
-			Method string            ` + "`json:\"method\"`" + `
-			Params map[string]string ` + "`json:\"params\"`" + `
+			ID     int64           ` + "`json:\"id\"`" + `
+			Method string          ` + "`json:\"method\"`" + `
+			Params json.RawMessage ` + "`json:\"params\"`" + `
 		}
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
 			continue
 		}
+		var result any
+		if req.Method == "plugin.hello" {
+			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+		} else {
+			var p map[string]string
+			_ = json.Unmarshal(req.Params, &p)
+			result = map[string]any{"method": req.Method, "echo": p["msg"]}
+		}
 		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
-			"result":  map[string]any{"method": req.Method, "echo": req.Params["msg"]},
+			"result":  result,
 		}
 		b, _ := json.Marshal(resp)
 		fmt.Println(string(b))

@@ -237,11 +237,11 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 			Capabilities: []string{CapReadSites},
 		},
 	}
-	if _, err := sup.Start(context.Background(), v2Plugin); err != nil {
-		t.Fatalf("Start v2 plugin: %v", err)
+	if _, err := sup.Start(context.Background(), v2Plugin); !errors.Is(err, ErrPluginProtocolV3Retired) {
+		t.Fatalf("expected Supervisor.Start to fail closed with ErrPluginProtocolV3Retired, got err=%v", err)
 	}
-	if _, err := sup.NegotiateProtocol(context.Background(), v2Plugin.Manifest.ID); !errors.Is(err, ErrPluginProtocolV3Retired) {
-		t.Fatalf("expected ErrPluginProtocolV3Retired on legacy plugin missing plugin.hello, got err=%v", err)
+	if st, ok := sup.Status(v2Plugin.Manifest.ID); ok && st.State == StateRunning {
+		t.Fatalf("expected failed plugin to be stopped and removed, got status=%+v", st)
 	}
 }
 

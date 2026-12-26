@@ -164,6 +164,7 @@ func TestTrustStorePinningOrderingAndDriftInvalidation(t *testing.T) {
 		{"host", func(d *Devbox) { d.Host = "other.example.internal" }},
 		{"port", func(d *Devbox) { d.Port = 2222 }},
 		{"user", func(d *Devbox) { d.User = "root" }},
+		{"env", func(d *Devbox) { d.Env = "prod" }},
 		{"supervisor", func(d *Devbox) { d.Supervisor = SupervisorSupervisord }},
 		{"services", func(d *Devbox) { d.Services = append(d.Services, "redis.service") }},
 		{"tunnels", func(d *Devbox) { d.Tunnels = append(d.Tunnels, TunnelSpec{LocalPort: 16379, RemotePort: 6379}) }},

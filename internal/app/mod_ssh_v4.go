@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -58,12 +60,46 @@ func (m *SSHModule) HostFingerprint(host string, port int) (string, error) {
 	return mgr.HostFingerprint(host, port)
 }
 
+func validateLocalSSHKeyPath(keyPath string) (string, error) {
+	clean := strings.TrimSpace(keyPath)
+	if clean == "" {
+		return "", errors.New("SSH key path is required")
+	}
+	for i := 0; i < len(clean); i++ {
+		if clean[i] < 0x20 || clean[i] == 0x7f {
+			return "", errors.New("SSH key path contains control characters")
+		}
+	}
+	if strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) || strings.HasPrefix(clean, `\??\`) {
+		return "", errors.New("SSH key path cannot be a UNC or device path")
+	}
+	abs, err := filepath.Abs(filepath.Clean(clean))
+	if err != nil {
+		return "", fmt.Errorf("resolve SSH key path: %w", err)
+	}
+	if strings.HasPrefix(abs, `\\`) || strings.HasPrefix(abs, `//`) || strings.HasPrefix(abs, `\??\`) {
+		return "", errors.New("SSH key path cannot be a UNC or device path")
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("stat SSH key path: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("SSH key path must be a regular file")
+	}
+	return abs, nil
+}
+
 // InspectSSHKey inspects a local public or private SSH key file, recognizing FIDO2 (sk-*) security keys.
 func (api *SSHAPI) InspectSSHKey(keyPath string) (ssh.KeyInfo, error) {
 	if _, _, err := api.m.state(); err != nil {
 		return ssh.KeyInfo{}, err
 	}
-	return ssh.InspectKeyFile(keyPath)
+	validated, err := validateLocalSSHKeyPath(keyPath)
+	if err != nil {
+		return ssh.KeyInfo{}, err
+	}
+	return ssh.InspectKeyFile(validated)
 }
 
 // ValidateSSHProxyCommand validates an allowlisted ProxyCommand template and returns its canonical form and SHA-256 pin.
