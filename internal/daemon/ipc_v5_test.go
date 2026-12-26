@@ -38,17 +38,20 @@ func TestIPCv5NegotiationPoolBrokerAndWindowSync(t *testing.T) {
 	go func() { done <- srv.Serve(ctx, ln) }()
 
 	client := NewClient(ep, DefaultDialTimeout)
-	// Negotiate v6
-	h6, err := client.Hello(ctx, HelloParams{ClientProtocol: 6, RequestedCapabilities: []string{"db.pool", "window.sync"}})
-	if err != nil || h6.ProtocolVersion != 6 || h6.MinProtocolVersion != 5 {
+	// Negotiate v7
+	h7, err := client.Hello(ctx, HelloParams{ClientProtocol: 7, RequestedCapabilities: []string{"db.pool", "window.sync"}})
+	if err != nil || h7.ProtocolVersion != 7 || h7.MinProtocolVersion != 6 {
+		t.Fatalf("unexpected v7 handshake: res=%+v err=%v", h7, err)
+	}
+	// Negotiate v6 backward compat
+	h6, err := client.Hello(ctx, HelloParams{ClientProtocol: 6})
+	if err != nil || h6.ProtocolVersion != 6 || h6.ServerProtocolVersion != 7 {
 		t.Fatalf("unexpected v6 handshake: res=%+v err=%v", h6, err)
 	}
-	// Negotiate v5 backward compat
-	h5, err := client.Hello(ctx, HelloParams{ClientProtocol: 5})
-	if err != nil || h5.ProtocolVersion != 5 || h5.ServerProtocolVersion != 6 {
-		t.Fatalf("unexpected v5 handshake: res=%+v err=%v", h5, err)
+	// Reject retired v5 and v4
+	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 5}); err == nil {
+		t.Fatal("expected v5 handshake rejected")
 	}
-	// Reject retired v4
 	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 4}); err == nil {
 		t.Fatal("expected v4 handshake rejected")
 	}
@@ -98,11 +101,11 @@ func TestIPCv5NegotiationPoolBrokerAndWindowSync(t *testing.T) {
 
 func FuzzDaemonIPCv5(f *testing.F) {
 	seeds := [][]byte{
-		[]byte(`{"v":6,"type":"request","id":"1","method":"proxy.status"}`),
-		[]byte(`{"v":5,"type":"request","id":"2","method":"window.list"}`),
-		[]byte(`{"v":6,"type":"request","id":"3","method":"window.state.get"}`),
-		[]byte(`{"v":4,"type":"request","id":"4","method":"ping"}`),
-		[]byte(`{"v":7,"type":"request","id":"5","method":"ping"}`),
+		[]byte(`{"v":7,"type":"request","id":"1","method":"proxy.status"}`),
+		[]byte(`{"v":6,"type":"request","id":"2","method":"window.list"}`),
+		[]byte(`{"v":7,"type":"request","id":"3","method":"window.state.get"}`),
+		[]byte(`{"v":5,"type":"request","id":"4","method":"ping"}`),
+		[]byte(`{"v":8,"type":"request","id":"5","method":"ping"}`),
 	}
 	for _, s := range seeds {
 		var buf bytes.Buffer

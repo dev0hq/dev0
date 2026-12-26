@@ -15,7 +15,7 @@ type IPCv6Deps struct {
 	Hub       *WindowSyncHub
 }
 
-// ValidateIPCv6Version reports whether v is a supported IPC wire version (v5 or v6).
+// ValidateIPCv6Version reports whether v is a supported IPC wire version (v6 or v7; v5 retired).
 func ValidateIPCv6Version(v int) bool {
 	return v >= MinProtocolVersion && v <= ProtocolVersion
 }

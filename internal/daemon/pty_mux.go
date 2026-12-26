@@ -40,6 +40,8 @@ type PTYSessionInfo struct {
 	ID              string `json:"id"`
 	Shell           string `json:"shell"`
 	WorkDir         string `json:"workDir"`
+	Overlay         string `json:"overlay,omitempty"`
+	SafeMode        bool   `json:"safeMode,omitempty"`
 	Cols            int    `json:"cols"`
 	Rows            int    `json:"rows"`
 	CreatedAt       string `json:"createdAt"`
@@ -51,12 +53,14 @@ type PTYSessionInfo struct {
 
 // PTYCreateParams configures pty.create.
 type PTYCreateParams struct {
-	ID      string   `json:"id,omitempty"`
-	Shell   string   `json:"shell,omitempty"`
-	WorkDir string   `json:"workDir,omitempty"`
-	Cols    int      `json:"cols,omitempty"`
-	Rows    int      `json:"rows,omitempty"`
-	Env     []string `json:"env,omitempty"`
+	ID       string   `json:"id,omitempty"`
+	Shell    string   `json:"shell,omitempty"`
+	WorkDir  string   `json:"workDir,omitempty"`
+	Overlay  string   `json:"overlay,omitempty"`
+	SafeMode bool     `json:"safeMode,omitempty"`
+	Cols     int      `json:"cols,omitempty"`
+	Rows     int      `json:"rows,omitempty"`
+	Env      []string `json:"env,omitempty"`
 }
 
 // PTYAttachParams configures pty.attach and pty.detach.
@@ -163,6 +167,8 @@ type muxPTYSession struct {
 	id        string
 	shell     string
 	workDir   string
+	overlay   string
+	safeMode  bool
 	cols      int
 	rows      int
 	createdAt time.Time
@@ -179,6 +185,8 @@ func (s *muxPTYSession) info() PTYSessionInfo {
 		ID:              s.id,
 		Shell:           s.shell,
 		WorkDir:         s.workDir,
+		Overlay:         s.overlay,
+		SafeMode:        s.safeMode,
 		Cols:            s.cols,
 		Rows:            s.rows,
 		CreatedAt:       s.createdAt.Format(time.RFC3339),
@@ -215,6 +223,28 @@ func newRandomID(prefix string) string {
 	return prefix + "-" + hex.EncodeToString(b[:])
 }
 
+func sanitizePTYEnv(env []string) []string {
+	if len(env) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.ContainsAny(entry, "\x00\r\n") {
+			continue
+		}
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(k)) {
+		case "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH":
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 // Create starts a new detachable PTY session and registers its 64 KiB scrollback ring.
 func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	id := strings.TrimSpace(p.ID)
@@ -245,10 +275,16 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 		m.mu.Unlock()
 		return PTYSessionInfo{}, fmt.Errorf("maximum hosted PTY sessions (%d) reached", maxMuxPTYs)
 	}
+	overlay := strings.TrimSpace(p.Overlay)
+	if hasControlChars(overlay) {
+		return PTYSessionInfo{}, errors.New("invalid pty overlay name")
+	}
 	sess := &muxPTYSession{
 		id:        id,
 		shell:     shell,
 		workDir:   strings.TrimSpace(p.WorkDir),
+		overlay:   overlay,
+		safeMode:  p.SafeMode,
 		cols:      cols,
 		rows:      rows,
 		createdAt: time.Now().UTC(),
@@ -303,7 +339,7 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 		}
 	}
 
-	if err := m.backend.StartWithShellBytes(id, sess.workDir, shell, p.Env, cols, rows, onData, onExit); err != nil {
+	if err := m.backend.StartWithShellBytes(id, sess.workDir, shell, sanitizePTYEnv(p.Env), cols, rows, onData, onExit); err != nil {
 		m.mu.Lock()
 		delete(m.sessions, id)
 		m.mu.Unlock()
@@ -666,4 +702,19 @@ func (c *Client) ListPTYs(ctx context.Context) ([]PTYSessionInfo, error) {
 // KillPTY terminates and removes a hosted PTY session.
 func (c *Client) KillPTY(ctx context.Context, id string) error {
 	return c.Call(ctx, "pty.kill", map[string]string{"id": id}, nil)
+}
+
+// StreamPTY opens a multiplexed IPC v7 `pty.stream` for session id. Callers must close
+// both the returned MuxStream and MuxConn when detaching.
+func (c *Client) StreamPTY(ctx context.Context, p PTYAttachParams) (*MuxConn, *MuxStream, error) {
+	muxConn, err := c.DialMux(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := muxConn.OpenStream(ctx, "pty.stream", p)
+	if err != nil {
+		_ = muxConn.Close()
+		return nil, nil, err
+	}
+	return muxConn, st, nil
 }

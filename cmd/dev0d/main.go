@@ -26,7 +26,7 @@ import (
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
-var version = "7.0.0-dev"
+var version = "8.0.0-dev"
 
 type daemonRuntimeHost struct {
 	mgr    *services.Manager
@@ -420,6 +420,12 @@ func main() {
 		Hub:       winHub,
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
+	}
+	if err := daemon.RegisterIPCv7Handlers(srv, daemon.IPCv7Deps{
+		Hub:    winHub,
+		Broker: broker,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v7 handlers: %v", err)
 	}
 	ptyMux := daemon.NewPTYMux(nil, srv)
 	defer ptyMux.CloseAll()

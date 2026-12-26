@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/store"
@@ -43,7 +44,8 @@ func (s *ShellAPI) SetWindowSyncState(patch daemon.WindowStatePatch) (daemon.Win
 	return s.a.SetWindowSyncState(patch)
 }
 
-// SetWindowSyncState applies a redacted WindowSyncHub v2 state patch locally and via dev0d when active.
+// SetWindowSyncState applies a redacted WindowSyncHub v3 state patch locally and pushes it
+// strictly to dev0d IPC v7 (`window.state.push`) when daemon mode is active (zero silent drops).
 func (a *App) SetWindowSyncState(patch daemon.WindowStatePatch) (daemon.WindowState, error) {
 	clean := redactWindowStatePatch(patch)
 	hub := a.ensureWindowHub()
@@ -56,17 +58,12 @@ func (a *App) SetWindowSyncState(patch daemon.WindowStatePatch) (daemon.WindowSt
 	if a.IsDaemonModeActive() {
 		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
 		defer cancel()
-		c := daemon.NewClient("", daemon.DefaultDialTimeout)
-		var daemonState daemon.WindowState
-		if callErr := c.Call(ctx, "window.state.set", clean, &daemonState); callErr != nil {
-			var ipcErr *daemon.IPCError
-			if errors.As(callErr, &ipcErr) {
-				return daemon.WindowState{}, callErr
-			}
-			a.log("window-sync", "warn", fmt.Sprintf("dev0d window.state.set failed (using local state): %v", callErr))
-		} else {
-			return daemonState, nil
+		daemonState, _, callErr := PushDaemonWindowState(ctx, "", clean)
+		if callErr != nil {
+			a.log("window-sync", "err", fmt.Sprintf("dev0d window.state.push failed: %v", callErr))
+			return daemon.WindowState{}, callErr
 		}
+		return daemonState, nil
 	}
 	return state, nil
 }
@@ -102,7 +99,7 @@ func (s *ShellAPI) AcquireWindowConnectionLock(connID, kind, windowID string, re
 }
 
 // AcquireWindowConnectionLock coordinates a connection lock through dev0d (`window.lock.acquire`)
-// when daemon mode is active, failing closed on daemon lock conflicts.
+// when daemon mode is active, failing closed on any daemon error or conflict.
 func (a *App) AcquireWindowConnectionLock(connID, kind, windowID string, readOnly bool) error {
 	entry := daemon.ConnectionLockEntry{
 		ConnID:   connID,
@@ -115,11 +112,8 @@ func (a *App) AcquireWindowConnectionLock(connID, kind, windowID string, readOnl
 		err := AcquireDaemonWindowLock(ctx, "", entry)
 		cancel()
 		if err != nil {
-			var ipcErr *daemon.IPCError
-			if errors.As(err, &ipcErr) {
-				return err
-			}
-			a.log("window-sync", "warn", fmt.Sprintf("dev0d window.lock.acquire failed (using local hub): %v", err))
+			a.log("window-sync", "err", fmt.Sprintf("dev0d window.lock.acquire failed: %v", err))
+			return err
 		}
 	}
 	hub := a.ensureWindowHub()
@@ -140,14 +134,24 @@ func (s *ShellAPI) ReleaseWindowConnectionLock(connID, windowID string) bool {
 
 // ReleaseWindowConnectionLock releases a connection lock locally and via dev0d (`window.lock.release`) when active.
 func (a *App) ReleaseWindowConnectionLock(connID, windowID string) bool {
+	released, err := a.ReleaseWindowConnectionLockErr(connID, windowID)
+	if err != nil {
+		a.log("window-sync", "err", fmt.Sprintf("dev0d window.lock.release failed: %v", err))
+	}
+	return released
+}
+
+// ReleaseWindowConnectionLockErr releases a connection lock locally and via dev0d, propagating any IPC error explicitly.
+func (a *App) ReleaseWindowConnectionLockErr(connID, windowID string) (bool, error) {
 	hub := a.ensureWindowHub()
 	released := hub.ReleaseConnectionLock(connID, windowID)
+	var daemonErr error
 	if a.IsDaemonModeActive() {
 		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
 		daemonReleased, err := ReleaseDaemonWindowLock(ctx, "", connID, windowID)
 		cancel()
 		if err != nil {
-			a.log("window-sync", "warn", fmt.Sprintf("dev0d window.lock.release failed: %v", err))
+			daemonErr = err
 		} else if daemonReleased {
 			released = true
 		}
@@ -155,5 +159,57 @@ func (a *App) ReleaseWindowConnectionLock(connID, windowID string) bool {
 	if released {
 		a.emitEvent("shell:window-state-v2", hub.GetState())
 	}
-	return released
+	return released, daemonErr
+}
+
+// HeartbeatWindowConnectionLock extends a WindowSyncHub v3 connection lock lease locally and via dev0d.
+func (s *ShellAPI) HeartbeatWindowConnectionLock(connID, windowID string, leaseTTLSeconds int) (daemon.ConnectionLockEntry, error) {
+	if s == nil || s.a == nil {
+		return daemon.ConnectionLockEntry{}, errors.New("shell unavailable")
+	}
+	return s.a.HeartbeatWindowConnectionLock(connID, windowID, leaseTTLSeconds)
+}
+
+// HeartbeatWindowConnectionLock extends a connection lock lease locally and via dev0d IPC v7 (`window.lock.heartbeat`).
+func (a *App) HeartbeatWindowConnectionLock(connID, windowID string, leaseTTLSeconds int) (daemon.ConnectionLockEntry, error) {
+	var ttl time.Duration
+	if leaseTTLSeconds > 0 {
+		ttl = time.Duration(leaseTTLSeconds) * time.Second
+	}
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		entry, err := HeartbeatDaemonWindowLock(ctx, "", connID, windowID, leaseTTLSeconds)
+		cancel()
+		if err != nil {
+			return daemon.ConnectionLockEntry{}, err
+		}
+		_, _ = a.ensureWindowHub().HeartbeatConnectionLock(connID, windowID, ttl)
+		a.emitEvent("shell:window-state-v2", a.ensureWindowHub().GetState())
+		return entry, nil
+	}
+	hub := a.ensureWindowHub()
+	entry, err := hub.HeartbeatConnectionLock(connID, windowID, ttl)
+	if err != nil {
+		return daemon.ConnectionLockEntry{}, err
+	}
+	a.emitEvent("shell:window-state-v2", hub.GetState())
+	return entry, nil
+}
+
+// ListWindowConnectionLocks returns live non-expired connection locks from dev0d or the local hub.
+func (s *ShellAPI) ListWindowConnectionLocks() ([]daemon.ConnectionLockEntry, error) {
+	if s == nil || s.a == nil {
+		return nil, errors.New("shell unavailable")
+	}
+	return s.a.ListWindowConnectionLocks()
+}
+
+// ListWindowConnectionLocks returns live non-expired connection locks, failing explicitly on daemon error.
+func (a *App) ListWindowConnectionLocks() ([]daemon.ConnectionLockEntry, error) {
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		defer cancel()
+		return ListDaemonWindowLocks(ctx, "")
+	}
+	return a.ensureWindowHub().ListConnectionLocks(time.Now().UTC()), nil
 }
