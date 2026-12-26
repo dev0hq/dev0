@@ -79,18 +79,20 @@ type RequestTraceSummary struct {
 	CapturedAt  string `json:"capturedAt"`
 	StartedAtMs int64  `json:"startedAtMs"`
 	SQLCount    int    `json:"sqlCount"`
+	RedisCount  int    `json:"redisCount"`
 	LogCount    int    `json:"logCount"`
 	MailCount   int    `json:"mailCount"`
 }
 
 // RequestTraceDetail contains full redacted correlation details for a single request trace.
 type RequestTraceDetail struct {
-	Summary     RequestTraceSummary `json:"summary"`
-	ReqHeaders  map[string]string   `json:"reqHeaders,omitempty"`
-	RespHeaders map[string]string   `json:"respHeaders,omitempty"`
-	SQLQueries  []TraceSQLActivity  `json:"sqlQueries"`
-	Logs        []TraceLogEntry     `json:"logs"`
-	Emails      []TraceMailSummary  `json:"emails"`
+	Summary       RequestTraceSummary  `json:"summary"`
+	ReqHeaders    map[string]string    `json:"reqHeaders,omitempty"`
+	RespHeaders   map[string]string    `json:"respHeaders,omitempty"`
+	SQLQueries    []TraceSQLActivity   `json:"sqlQueries"`
+	RedisCommands []TraceRedisActivity `json:"redisCommands"`
+	Logs          []TraceLogEntry      `json:"logs"`
+	Emails        []TraceMailSummary   `json:"emails"`
 }
 
 type requestTraceRecord struct {
@@ -105,8 +107,10 @@ type requestTraceStore struct {
 	enabled        bool
 	seq            uint64
 	sqlSeq         uint64
+	redisSeq       uint64
 	traces         []requestTraceRecord
 	sqlActivity    []TraceSQLActivity
+	redisActivity  []TraceRedisActivity
 	mailpitFetcher func(baseURL, query string, start, limit int) (mailpit.MessagePage, error)
 }
 
@@ -391,24 +395,28 @@ func (m *HTTPModule) correlateTrace(deps Deps, rec requestTraceRecord, includeMa
 	})
 
 	summary := rec.summary
+	redisOut := m.correlateRedisActivity(reqID, startMs, endMs)
 	summary.SQLCount = len(sqlOut)
+	summary.RedisCount = len(redisOut)
 	summary.LogCount = len(logOut)
 	summary.MailCount = len(mailOut)
 	return RequestTraceDetail{
-		Summary:     summary,
-		ReqHeaders:  rec.reqHeaders,
-		RespHeaders: rec.respHeaders,
-		SQLQueries:  sqlOut,
-		Logs:        logOut,
-		Emails:      mailOut,
+		Summary:       summary,
+		ReqHeaders:    rec.reqHeaders,
+		RespHeaders:   rec.respHeaders,
+		SQLQueries:    sqlOut,
+		RedisCommands: redisOut,
+		Logs:          logOut,
+		Emails:        mailOut,
 	}
 }
 
 // RequestTraceStatus reports whether opt-in request trace recording is enabled and current ring counts.
 type RequestTraceStatus struct {
-	Enabled  bool `json:"enabled"`
-	Count    int  `json:"count"`
-	SQLCount int  `json:"sqlCount"`
+	Enabled    bool `json:"enabled"`
+	Count      int  `json:"count"`
+	SQLCount   int  `json:"sqlCount"`
+	RedisCount int  `json:"redisCount"`
 }
 
 // GetRequestTraceStatus returns the current request trace recording state and buffered item counts.
@@ -419,9 +427,10 @@ func (api *HTTPAPI) GetRequestTraceStatus() RequestTraceStatus {
 	ts := api.m.traceStore()
 	ts.mu.Lock()
 	st := RequestTraceStatus{
-		Enabled:  ts.enabled,
-		Count:    len(ts.traces),
-		SQLCount: len(ts.sqlActivity),
+		Enabled:    ts.enabled,
+		Count:      len(ts.traces),
+		SQLCount:   len(ts.sqlActivity),
+		RedisCount: len(ts.redisActivity),
 	}
 	ts.mu.Unlock()
 	return st
@@ -471,10 +480,27 @@ func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
 	}
 	sqlSnap := make([]TraceSQLActivity, len(ts.sqlActivity))
 	copy(sqlSnap, ts.sqlActivity)
+	redisSnap := make([]TraceRedisActivity, len(ts.redisActivity))
+	copy(redisSnap, ts.redisActivity)
 	ts.mu.Unlock()
 	if len(recs) == 0 {
 		return []RequestTraceSummary{}
 	}
+
+	// Build Redis indices once: RequestID map + timestamp-sorted slice.
+	redisByReq := make(map[string][]int)
+	redisByTime := make([]int, 0, len(redisSnap))
+	for idx, r := range redisSnap {
+		if rid := strings.ToLower(strings.TrimSpace(r.RequestID)); rid != "" {
+			redisByReq[rid] = append(redisByReq[rid], idx)
+		}
+		if r.TimestampMs > 0 {
+			redisByTime = append(redisByTime, idx)
+		}
+	}
+	sort.Slice(redisByTime, func(i, j int) bool {
+		return redisSnap[redisByTime[i]].TimestampMs < redisSnap[redisByTime[j]].TimestampMs
+	})
 
 	// Build SQL indices once: RequestID map + timestamp-sorted slice.
 	sqlByReq := make(map[string][]int)
@@ -544,6 +570,30 @@ func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
 			}
 		}
 		summary.SQLCount = len(seenSQL)
+
+		// Count correlated Redis entries (capped at maxTraceItemsPerRequest, deduplicated).
+		seenRedis := make(map[int]struct{})
+		if reqKey != "" {
+			for _, idx := range redisByReq[reqKey] {
+				seenRedis[idx] = struct{}{}
+				if len(seenRedis) >= maxTraceItemsPerRequest {
+					break
+				}
+			}
+		}
+		if len(seenRedis) < maxTraceItemsPerRequest && summary.StartedAtMs > 0 {
+			lo := sort.Search(len(redisByTime), func(i int) bool {
+				return redisSnap[redisByTime[i]].TimestampMs >= winStart
+			})
+			for i := lo; i < len(redisByTime) && len(seenRedis) < maxTraceItemsPerRequest; i++ {
+				idx := redisByTime[i]
+				if redisSnap[idx].TimestampMs > winEnd {
+					break
+				}
+				seenRedis[idx] = struct{}{}
+			}
+		}
+		summary.RedisCount = len(seenRedis)
 
 		// Count correlated log entries (capped at maxTraceItemsPerRequest, deduplicated).
 		seenLog := make(map[int]struct{})

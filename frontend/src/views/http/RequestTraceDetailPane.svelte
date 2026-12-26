@@ -14,14 +14,14 @@
 
   let { detail, isPinned = false, onPinChange, onLog }: Props = $props();
 
-  let activeTab = $state<'waterfall' | 'sql' | 'logs' | 'mail' | 'headers'>('waterfall');
-  let waterfallComp = $state.raw<typeof import('./RequestTraceWaterfall.svelte').default | null>(null);
+  let activeTab = $state<'waterfall' | 'sql' | 'redis' | 'logs' | 'mail' | 'headers'>('waterfall');
+  let timelineComp = $state.raw<typeof import('./RequestTraceTimeline.svelte').default | null>(null);
   let busyAction = $state(false);
 
   $effect(() => {
-    if (activeTab === 'waterfall' && !waterfallComp) {
-      void import('./RequestTraceWaterfall.svelte').then((mod) => {
-        waterfallComp = mod.default;
+    if (activeTab === 'waterfall' && !timelineComp) {
+      void import('./RequestTraceTimeline.svelte').then((mod) => {
+        timelineComp = mod.default;
       });
     }
   });
@@ -34,12 +34,20 @@
     return out;
   }
 
+  const redisCommands = $derived(
+    (
+      detail as unknown as {
+        redisCommands?: Array<{ id: string; timestampMs: number; command: string; durationMs: number; error?: string }>;
+      }
+    ).redisCommands ?? [],
+  );
   const reqHeaders = $derived(headerEntries(normalizeHeaders(detail.reqHeaders)));
   const respHeaders = $derived(headerEntries(normalizeHeaders(detail.respHeaders)));
 
   const tabs = $derived<UiTabItem[]>([
-    { id: 'waterfall', label: 'Waterfall' },
+    { id: 'waterfall', label: 'Timeline' },
     { id: 'sql', label: 'SQL', count: detail.sqlQueries.length },
+    { id: 'redis', label: 'Redis', count: redisCommands.length },
     { id: 'logs', label: 'Logs', count: detail.logs.length },
     { id: 'mail', label: 'Mail', count: detail.emails.length },
     { id: 'headers', label: 'Headers', count: reqHeaders.length + respHeaders.length },
@@ -130,20 +138,44 @@
       ariaLabel="Trace correlation sections"
       items={tabs}
       value={activeTab}
-      onValueChange={(v) => (activeTab = v as 'waterfall' | 'sql' | 'logs' | 'mail' | 'headers')}
+      onValueChange={(v) => (activeTab = v as 'waterfall' | 'sql' | 'redis' | 'logs' | 'mail' | 'headers')}
     />
   </div>
 
   <div class="td-body">
     {#if activeTab === 'waterfall'}
       <div class="td-list">
-        {#if waterfallComp}
-          {@const Waterfall = waterfallComp}
-          <Waterfall {detail} />
+        {#if timelineComp}
+          {@const Timeline = timelineComp}
+          <Timeline {detail} />
         {:else}
-          <div class="muted td-meta">Loading waterfall…</div>
+          <div class="muted td-meta">Loading timeline…</div>
         {/if}
       </div>
+    {:else if activeTab === 'redis'}
+      {#if redisCommands.length === 0}
+        <UiEmptyState
+          centered
+          icon="database"
+          title="No Redis commands"
+          description="No Redis commands correlated within this request window."
+        />
+      {:else}
+        <div class="td-list">
+          {#each redisCommands as cmd (cmd.id)}
+            <div class="td-card" class:has-err={Boolean(cmd.error)}>
+              <div class="td-card-head mono">
+                <span class="muted">{formatTsMs(cmd.timestampMs)}</span>
+                <span class="td-dur">{cmd.durationMs} ms</span>
+              </div>
+              <pre class="td-code mono">{cmd.command}</pre>
+              {#if cmd.error}
+                <div class="td-err mono">{cmd.error}</div>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
     {:else if activeTab === 'sql'}
       {#if detail.sqlQueries.length === 0}
         <UiEmptyState

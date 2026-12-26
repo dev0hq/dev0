@@ -2411,6 +2411,7 @@ export class RequestTraceDetail {
     "reqHeaders"?: { [_ in string]?: string };
     "respHeaders"?: { [_ in string]?: string };
     "sqlQueries": TraceSQLActivity[];
+    "redisCommands": TraceRedisActivity[];
     "logs": TraceLogEntry[];
     "emails": TraceMailSummary[];
 
@@ -2421,6 +2422,9 @@ export class RequestTraceDetail {
         }
         if (!("sqlQueries" in $$source)) {
             this["sqlQueries"] = [];
+        }
+        if (!("redisCommands" in $$source)) {
+            this["redisCommands"] = [];
         }
         if (!("logs" in $$source)) {
             this["logs"] = [];
@@ -2442,6 +2446,7 @@ export class RequestTraceDetail {
         const $$createField3_0 = $$createType53;
         const $$createField4_0 = $$createType55;
         const $$createField5_0 = $$createType57;
+        const $$createField6_0 = $$createType59;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("summary" in $$parsedSource) {
             $$parsedSource["summary"] = $$createField0_0($$parsedSource["summary"]);
@@ -2455,11 +2460,14 @@ export class RequestTraceDetail {
         if ("sqlQueries" in $$parsedSource) {
             $$parsedSource["sqlQueries"] = $$createField3_0($$parsedSource["sqlQueries"]);
         }
+        if ("redisCommands" in $$parsedSource) {
+            $$parsedSource["redisCommands"] = $$createField4_0($$parsedSource["redisCommands"]);
+        }
         if ("logs" in $$parsedSource) {
-            $$parsedSource["logs"] = $$createField4_0($$parsedSource["logs"]);
+            $$parsedSource["logs"] = $$createField5_0($$parsedSource["logs"]);
         }
         if ("emails" in $$parsedSource) {
-            $$parsedSource["emails"] = $$createField5_0($$parsedSource["emails"]);
+            $$parsedSource["emails"] = $$createField6_0($$parsedSource["emails"]);
         }
         return new RequestTraceDetail($$parsedSource as Partial<RequestTraceDetail>);
     }
@@ -2472,6 +2480,7 @@ export class RequestTraceStatus {
     "enabled": boolean;
     "count": number;
     "sqlCount": number;
+    "redisCount": number;
 
     /** Creates a new RequestTraceStatus instance. */
     constructor($$source: Partial<RequestTraceStatus> = {}) {
@@ -2483,6 +2492,9 @@ export class RequestTraceStatus {
         }
         if (!("sqlCount" in $$source)) {
             this["sqlCount"] = 0;
+        }
+        if (!("redisCount" in $$source)) {
+            this["redisCount"] = 0;
         }
 
         Object.assign(this, $$source);
@@ -2512,6 +2524,7 @@ export class RequestTraceSummary {
     "capturedAt": string;
     "startedAtMs": number;
     "sqlCount": number;
+    "redisCount": number;
     "logCount": number;
     "mailCount": number;
 
@@ -2547,6 +2560,9 @@ export class RequestTraceSummary {
         if (!("sqlCount" in $$source)) {
             this["sqlCount"] = 0;
         }
+        if (!("redisCount" in $$source)) {
+            this["redisCount"] = 0;
+        }
         if (!("logCount" in $$source)) {
             this["logCount"] = 0;
         }
@@ -2563,6 +2579,46 @@ export class RequestTraceSummary {
     static createFrom($$source: any = {}): RequestTraceSummary {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new RequestTraceSummary($$parsedSource as Partial<RequestTraceSummary>);
+    }
+}
+
+/**
+ * RequestTraceTimeline is the single correlated payload for the pure-SVG/CSS trace timeline UI.
+ */
+export class RequestTraceTimeline {
+    "summary": RequestTraceSummary;
+    "totalMs": number;
+    "spans": TraceTimelineSpan[];
+
+    /** Creates a new RequestTraceTimeline instance. */
+    constructor($$source: Partial<RequestTraceTimeline> = {}) {
+        if (!("summary" in $$source)) {
+            this["summary"] = (new RequestTraceSummary());
+        }
+        if (!("totalMs" in $$source)) {
+            this["totalMs"] = 0;
+        }
+        if (!("spans" in $$source)) {
+            this["spans"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RequestTraceTimeline instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RequestTraceTimeline {
+        const $$createField0_0 = $$createType51;
+        const $$createField2_0 = $$createType61;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("summary" in $$parsedSource) {
+            $$parsedSource["summary"] = $$createField0_0($$parsedSource["summary"]);
+        }
+        if ("spans" in $$parsedSource) {
+            $$parsedSource["spans"] = $$createField2_0($$parsedSource["spans"]);
+        }
+        return new RequestTraceTimeline($$parsedSource as Partial<RequestTraceTimeline>);
     }
 }
 
@@ -2798,9 +2854,9 @@ export class StackTopology {
      * Creates a new StackTopology instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopology {
-        const $$createField1_0 = $$createType59;
-        const $$createField2_0 = $$createType61;
-        const $$createField3_0 = $$createType63;
+        const $$createField1_0 = $$createType63;
+        const $$createField2_0 = $$createType65;
+        const $$createField3_0 = $$createType67;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -2858,10 +2914,10 @@ export class StackTopologyV7 {
      * Creates a new StackTopologyV7 instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopologyV7 {
-        const $$createField1_0 = $$createType59;
-        const $$createField2_0 = $$createType61;
-        const $$createField3_0 = $$createType63;
-        const $$createField4_0 = $$createType65;
+        const $$createField1_0 = $$createType63;
+        const $$createField2_0 = $$createType65;
+        const $$createField3_0 = $$createType67;
+        const $$createField4_0 = $$createType69;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -3052,7 +3108,7 @@ export class TopologyNodeSparkline {
      * Creates a new TopologyNodeSparkline instance from a string or object.
      */
     static createFrom($$source: any = {}): TopologyNodeSparkline {
-        const $$createField1_0 = $$createType67;
+        const $$createField1_0 = $$createType71;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("samples" in $$parsedSource) {
             $$parsedSource["samples"] = $$createField1_0($$parsedSource["samples"]);
@@ -3213,6 +3269,45 @@ export class TraceMailSummary {
 }
 
 /**
+ * TraceRedisActivity records one redacted Redis command event available for request trace correlation.
+ */
+export class TraceRedisActivity {
+    "id": string;
+    "timestampMs": number;
+    "connectionId"?: string;
+    "command": string;
+    "durationMs": number;
+    "requestId"?: string;
+    "error"?: string;
+
+    /** Creates a new TraceRedisActivity instance. */
+    constructor($$source: Partial<TraceRedisActivity> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("timestampMs" in $$source)) {
+            this["timestampMs"] = 0;
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TraceRedisActivity instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TraceRedisActivity {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TraceRedisActivity($$parsedSource as Partial<TraceRedisActivity>);
+    }
+}
+
+/**
  * TraceSQLActivity records one redacted SQL query event available for request trace correlation.
  */
 export class TraceSQLActivity {
@@ -3249,6 +3344,55 @@ export class TraceSQLActivity {
     static createFrom($$source: any = {}): TraceSQLActivity {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new TraceSQLActivity($$parsedSource as Partial<TraceSQLActivity>);
+    }
+}
+
+/**
+ * TraceTimelineSpan is one unified chronological span across HTTP, SQL, Redis, Logs, and Mailpit.
+ */
+export class TraceTimelineSpan {
+    "id": string;
+
+    /**
+     * http | sql | redis | log | mail
+     */
+    "kind": string;
+    "label": string;
+    "offsetMs": number;
+    "durationMs": number;
+    "meta": string;
+    "isError"?: boolean;
+
+    /** Creates a new TraceTimelineSpan instance. */
+    constructor($$source: Partial<TraceTimelineSpan> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("offsetMs" in $$source)) {
+            this["offsetMs"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("meta" in $$source)) {
+            this["meta"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TraceTimelineSpan instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TraceTimelineSpan {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TraceTimelineSpan($$parsedSource as Partial<TraceTimelineSpan>);
     }
 }
 
@@ -3324,7 +3468,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType69;
+        const $$createField2_0 = $$createType73;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -3882,19 +4026,23 @@ const $$createType50 = $Create.Array($$createType49);
 const $$createType51 = RequestTraceSummary.createFrom;
 const $$createType52 = TraceSQLActivity.createFrom;
 const $$createType53 = $Create.Array($$createType52);
-const $$createType54 = TraceLogEntry.createFrom;
+const $$createType54 = TraceRedisActivity.createFrom;
 const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = TraceMailSummary.createFrom;
+const $$createType56 = TraceLogEntry.createFrom;
 const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = TopologyNode.createFrom;
+const $$createType58 = TraceMailSummary.createFrom;
 const $$createType59 = $Create.Array($$createType58);
-const $$createType60 = TopologyEdge.createFrom;
+const $$createType60 = TraceTimelineSpan.createFrom;
 const $$createType61 = $Create.Array($$createType60);
-const $$createType62 = TopologyConflict.createFrom;
+const $$createType62 = TopologyNode.createFrom;
 const $$createType63 = $Create.Array($$createType62);
-const $$createType64 = TopologyNodeSparkline.createFrom;
-const $$createType65 = $Create.Map($Create.Any, $$createType64);
-const $$createType66 = TopologySparklineSample.createFrom;
+const $$createType64 = TopologyEdge.createFrom;
+const $$createType65 = $Create.Array($$createType64);
+const $$createType66 = TopologyConflict.createFrom;
 const $$createType67 = $Create.Array($$createType66);
-const $$createType68 = httpclient$0.WebhookEvent.createFrom;
-const $$createType69 = $Create.Array($$createType68);
+const $$createType68 = TopologyNodeSparkline.createFrom;
+const $$createType69 = $Create.Map($Create.Any, $$createType68);
+const $$createType70 = TopologySparklineSample.createFrom;
+const $$createType71 = $Create.Array($$createType70);
+const $$createType72 = httpclient$0.WebhookEvent.createFrom;
+const $$createType73 = $Create.Array($$createType72);

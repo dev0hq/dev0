@@ -22,7 +22,7 @@
 
   interface Props {
     tabItems: UiTabItem[];
-    activeResultTab: 'results' | 'plan' | 'messages';
+    activeResultTab: 'results' | 'plan' | 'messages' | 'analytics';
     pinnedResults: PinnedResult[];
     activePinId: string;
     activePin: PinnedResult | null;
@@ -77,6 +77,15 @@
   }
 
   let p: Props = $props();
+  let analyticsComp = $state.raw<typeof import('./DbFileAnalyticsPane.svelte').default | null>(null);
+
+  $effect(() => {
+    if (p.activeResultTab === 'analytics' && !analyticsComp) {
+      void import('./DbFileAnalyticsPane.svelte').then((mod) => {
+        analyticsComp = mod.default;
+      });
+    }
+  });
 </script>
 
 <div class="wb-pane qw-results">
@@ -145,6 +154,13 @@
         triggerSeq={p.explainTriggerSeq}
         onLog={p.onLog}
       />
+    {:else if p.activeResultTab === 'analytics'}
+      {#if analyticsComp}
+        {@const AnalyticsPane = analyticsComp}
+        <AnalyticsPane onLog={p.onLog} />
+      {:else}
+        <div class="muted" style="padding: 16px; font-size: 0.7857rem;">Loading analytics…</div>
+      {/if}
     {:else if p.activeResultTab === 'messages'}
       <DbQueryMessagesPane messages={p.messages} />
     {:else}

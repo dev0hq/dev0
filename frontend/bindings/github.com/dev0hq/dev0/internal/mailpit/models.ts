@@ -153,6 +153,40 @@ export class HTMLAuditReport {
 }
 
 /**
+ * LoopbackLinkCheck reports the result of safely probing one loopback-only URL extracted from an email.
+ */
+export class LoopbackLinkCheck {
+    "url": string;
+    "loopback": boolean;
+    "statusCode"?: number;
+    "ok": boolean;
+    "error"?: string;
+
+    /** Creates a new LoopbackLinkCheck instance. */
+    constructor($$source: Partial<LoopbackLinkCheck> = {}) {
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("loopback" in $$source)) {
+            this["loopback"] = false;
+        }
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LoopbackLinkCheck instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LoopbackLinkCheck {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LoopbackLinkCheck($$parsedSource as Partial<LoopbackLinkCheck>);
+    }
+}
+
+/**
  * MessageDetail contains full email body preview, headers, tags, and attachment metadata.
  */
 export class MessageDetail {
@@ -210,6 +244,67 @@ export class MessageDetail {
             $$parsedSource["attachments"] = $$createField9_0($$parsedSource["attachments"]);
         }
         return new MessageDetail($$parsedSource as Partial<MessageDetail>);
+    }
+}
+
+/**
+ * MessageDiagnostics summarizes offline MIME, SPF, and DKIM header checks for a captured email.
+ */
+export class MessageDiagnostics {
+    "messageId": string;
+    "mimeValid": boolean;
+    "contentType": string;
+    "hasMessageId": boolean;
+    "hasDate": boolean;
+
+    /**
+     * present | none | warn
+     */
+    "spfStatus": string;
+
+    /**
+     * present | invalid | none
+     */
+    "dkimStatus": string;
+    "warnings"?: string[];
+
+    /** Creates a new MessageDiagnostics instance. */
+    constructor($$source: Partial<MessageDiagnostics> = {}) {
+        if (!("messageId" in $$source)) {
+            this["messageId"] = "";
+        }
+        if (!("mimeValid" in $$source)) {
+            this["mimeValid"] = false;
+        }
+        if (!("contentType" in $$source)) {
+            this["contentType"] = "";
+        }
+        if (!("hasMessageId" in $$source)) {
+            this["hasMessageId"] = false;
+        }
+        if (!("hasDate" in $$source)) {
+            this["hasDate"] = false;
+        }
+        if (!("spfStatus" in $$source)) {
+            this["spfStatus"] = "";
+        }
+        if (!("dkimStatus" in $$source)) {
+            this["dkimStatus"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MessageDiagnostics instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MessageDiagnostics {
+        const $$createField7_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("warnings" in $$parsedSource) {
+            $$parsedSource["warnings"] = $$createField7_0($$parsedSource["warnings"]);
+        }
+        return new MessageDiagnostics($$parsedSource as Partial<MessageDiagnostics>);
     }
 }
 
@@ -311,6 +406,46 @@ export class MessageSummary {
             $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
         }
         return new MessageSummary($$parsedSource as Partial<MessageSummary>);
+    }
+}
+
+/**
+ * SMTPFallbackStatus reports the runtime status of the built-in pure-Go loopback SMTP capture engine.
+ */
+export class SMTPFallbackStatus {
+    "running": boolean;
+    "addr": string;
+    "port": number;
+    "messageCount": number;
+    "unreadCount": number;
+
+    /** Creates a new SMTPFallbackStatus instance. */
+    constructor($$source: Partial<SMTPFallbackStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("messageCount" in $$source)) {
+            this["messageCount"] = 0;
+        }
+        if (!("unreadCount" in $$source)) {
+            this["unreadCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SMTPFallbackStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SMTPFallbackStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SMTPFallbackStatus($$parsedSource as Partial<SMTPFallbackStatus>);
     }
 }
 

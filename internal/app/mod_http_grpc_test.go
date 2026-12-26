@@ -49,3 +49,51 @@ func TestHTTPAPIGRPCUnaryAndSSRFGuard(t *testing.T) {
 		t.Fatalf("unexpected gRPC response: %+v", resp)
 	}
 }
+
+func TestHTTPAPIGRPCv2ParseAndStream(t *testing.T) {
+	const proto = "syntax = \"proto3\"; package demo; message Msg { string text = 1; } service S { rpc Watch(Msg) returns (stream Msg); }"
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Trailer", "Grpc-Status")
+		f, _ := httpclient.EncodeGRPCFrame(false, []byte{0x0a, 0x02, 'h', 'i'})
+		_, _ = w.Write(f)
+		_, _ = w.Write(f)
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+
+	m := NewHTTPModule()
+	if err := m.Init(Deps{}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer func() { _ = m.Close() }()
+
+	sum, err := m.api.ParseGRPCProtoSchema(proto)
+	if err != nil {
+		t.Fatalf("ParseGRPCProtoSchema: %v", err)
+	}
+	if sum.Package != "demo" || len(sum.Services) != 1 || !sum.Services[0].Methods[0].ServerStreaming {
+		t.Fatalf("unexpected schema summary: %+v", sum)
+	}
+	streamRes, err := m.api.InvokeGRPCServerStream(httpclient.GRPCStreamRequest{
+		Target:      srv.URL,
+		Service:     "demo.S",
+		Method:      "Watch",
+		SkipVerify:  true,
+		ProtoSchema: proto,
+		InputType:   "Msg",
+		OutputType:  "Msg",
+		PayloadFmt:  "json",
+		Payload:     `{"text":"go"}`,
+		MaxMessages: 5,
+	})
+	if err != nil {
+		t.Fatalf("InvokeGRPCServerStream: %v", err)
+	}
+	if streamRes.FrameCount != 2 || streamRes.Frames[0].DecodedJSON["text"] != "hi" {
+		t.Fatalf("unexpected stream result: %+v", streamRes)
+	}
+}

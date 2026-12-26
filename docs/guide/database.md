@@ -32,10 +32,13 @@ Starting in **`v5.0.0`** (and expanded through **`v7.0.0`**), the **Databases** 
 | **Backups** | View, restore, delete, prune, and restore **AES-256-GCM encrypted `.sql.gz.enc`** backups (`v6.0.0`; passphrases cleared immediately after each RPC). |
 | **Server** | Server Admin console (`Processes`, `Variables`, `Status`, `Users`) with live summary metrics (`Uptime`, `Conns`, `User`, `Host`), optional auto-refresh, case-insensitive filter, and process kill action. |
 
-## Database Pro Additions (`v6.0.0` – `v8.0.0`)
+## Database Pro Additions (`v6.0.0` – `v9.0.0`)
 
+- **Pure-Go Local File SQL Analytics (`v9.0.0`):** Ad-hoc read-only SQL joins over local CSV, JSONL, and Redis keyspace JSONL snapshots inside `DbQueryWorkspace` (**Analytics** tab) powered by in-memory `modernc.org/sqlite` (`CGO_ENABLED=0`, zero DuckDB/Docker, `64 MiB` file cap, strict UNC/traversal/symlink refusal).
+- **Schema & EXPLAIN Plan Drift Snapshots (`v9.0.0`):** `internal/db/plan_drift.go` fingerprints SQLite schema objects (`table`/`index`/`view`/`trigger`) and tracked `EXPLAIN QUERY PLAN` results to detect dropped indexes and query scan regressions locally.
+- **Shared Data Plane (`v9.0.0`, opt-in `daemon.ownDataPlane`):** Warm DB/Redis pools, pinned transactions, and live streams can be hosted in `dev0d` (`DBPoolBroker` v3) so GUI windows, `--cli`, and MCP share pools across restarts.
 - **SQL Query Plan Regression Diff (`v8.0.0`):** `DbPlanDiffPane` compares baseline and candidate `ExplainPlanResult` trees (cost delta, row delta, sequential-scan regressions, added/removed index usage, verdict & summary).
-- **Streaming chunked AEAD backups (`DEV0ENC2`, `v7.2+` / `v8.0.0`):** Lifts the `128 MiB` in-memory backup cap while preserving backward-compatible `DEV0ENC1` restore and OS keyring passphrase refs only.
+- **Streaming chunked AEAD backups (`DEV0ENC2`, `v9.0.0` write-only):** All new encrypted backups write streaming `DEV0ENC2` while retaining backward-compatible `DEV0ENC1` restore and OS keyring passphrase refs only.
 
 - **MariaDB & MSSQL drivers:** Built-in engine options with default ports (`mariadb`: `3306`, `mssql`: `1433`).
 - **Inline FK lookup & jump (`v7.0.0`):** Debounced `DbFkAutocomplete` dropdown (capped at `50` parameterized rows across SQLite, MySQL/MariaDB, Postgres, and MSSQL) plus `Ctrl+Click` jump to the referenced table filtered by PK.

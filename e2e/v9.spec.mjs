@@ -97,4 +97,25 @@ test.describe('dev0 v9.0.0 readiness smoke matrix', () => {
     await railButtonLocator(page, 'Redis').click();
     await expect(page.getByRole('tab', { name: 'Snapshots' })).toBeVisible();
   });
+
+  test('renders v9 daemon shared data plane toggle and IPC v8 copy in Settings', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await installV9Runtime(page);
+    await waitForAppBoot(page);
+
+    await railButtonLocator(page, 'Settings').click();
+    await expect(page.getByText('Host shared data plane in dev0d (opt-in)')).toBeVisible();
+    await expect(page.getByText(/IPC v8/)).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'v9 daemon settings 1280x720');
+  });
+
+  test('exposes Database Analytics tab for pure-Go local file SQL joins', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await installV9Runtime(page);
+    await waitForAppBoot(page);
+
+    await railButtonLocator(page, 'Databases').click();
+    await expect(page.getByRole('tab', { name: 'Analytics' })).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'v9 databases analytics 1280x720');
+  });
 });

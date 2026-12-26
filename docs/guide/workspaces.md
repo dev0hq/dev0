@@ -4,11 +4,11 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v7.go`,
 
 ## `.dev0.json` v7 Manifest
 
-`schemaVersion: 7` is the canonical manifest format in `v8.0.0` (existing `v4`, `v5`, and `v6` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v4` including `v3`/`v2`, negative, or `> v7` are rejected — upgrade via `v7.x` first):
+`schemaVersion: 8` is the canonical manifest format in `v9.0.0` (existing `v5`, `v6`, and `v7` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v5` including `v4`/`v3`/`v2` are rejected — upgrade via `v8.4.x` first):
 
 ```json
 {
-  "schemaVersion": 7,
+  "schemaVersion": 8,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",

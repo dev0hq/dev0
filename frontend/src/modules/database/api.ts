@@ -739,4 +739,62 @@ export const databaseApi = {
         candidate as unknown as wdb.ExplainPlanResult,
       ),
     ),
+  inspectAnalyticsFile: (path: string, format = 'auto') =>
+    invoke<AnalyticsSourceSummary>('DBAPI', 'InspectAnalyticsFile', () => wailsDB.InspectAnalyticsFile(path, format)),
+  runFileAnalyticsQuery: (req: FileAnalyticsRequest) =>
+    invoke<FileAnalyticsResult>('DBAPI', 'RunFileAnalyticsQuery', () =>
+      wailsDB.RunFileAnalyticsQuery(req as unknown as wdb.FileAnalyticsRequest),
+    ),
+  captureDBPlanDriftSnapshot: (
+    connId: string,
+    label: string,
+    trackedQueries: wdb.PlanDriftQueryEntry[],
+    replaceBaseline: boolean,
+  ) =>
+    invoke<wdb.PlanDriftSnapshot>('DBAPI', 'CaptureDBPlanDriftSnapshot', () =>
+      wailsDB.CaptureDBPlanDriftSnapshot(connId, label, trackedQueries, replaceBaseline),
+    ),
+  runDBPlanDriftCheck: (connId: string, trackedQueries: wdb.PlanDriftQueryEntry[]) =>
+    invoke<wdb.PlanDriftReport>('DBAPI', 'RunDBPlanDriftCheck', () =>
+      wailsDB.RunDBPlanDriftCheck(connId, trackedQueries),
+    ),
+  listDBPlanDriftAlerts: () =>
+    invoke<wdb.PlanDriftReport[]>(
+      'DBAPI',
+      'ListDBPlanDriftAlerts',
+      () => wailsDB.ListDBPlanDriftAlerts(),
+      () => [],
+    ),
 };
+
+export interface AnalyticsSourceSpec {
+  table: string;
+  path: string;
+  format?: 'auto' | 'csv' | 'jsonl' | 'redis_jsonl';
+}
+
+export interface AnalyticsSourceSummary {
+  table: string;
+  path: string;
+  format: string;
+  sizeBytes: number;
+  rowCount: number;
+  columns: string[];
+  truncated?: boolean;
+}
+
+export interface FileAnalyticsRequest {
+  sources: AnalyticsSourceSpec[];
+  sql: string;
+  maxRows?: number;
+  timeoutSec?: number;
+}
+
+export interface FileAnalyticsResult {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated?: boolean;
+  durationMs: number;
+  sources: AnalyticsSourceSummary[];
+}

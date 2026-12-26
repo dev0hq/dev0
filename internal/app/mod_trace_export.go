@@ -18,6 +18,10 @@ func redactTraceDetail(detail RequestTraceDetail) RequestTraceDetail {
 		detail.SQLQueries[i].Query = store.Redact(detail.SQLQueries[i].Query)
 		detail.SQLQueries[i].Error = store.Redact(detail.SQLQueries[i].Error)
 	}
+	for i := range detail.RedisCommands {
+		detail.RedisCommands[i].Command = store.Redact(detail.RedisCommands[i].Command)
+		detail.RedisCommands[i].Error = store.Redact(detail.RedisCommands[i].Error)
+	}
 	for i := range detail.Logs {
 		detail.Logs[i].Message = store.Redact(detail.Logs[i].Message)
 		detail.Logs[i].Details = store.Redact(detail.Logs[i].Details)
@@ -47,9 +51,11 @@ func trimTraceDetailToCap(detail RequestTraceDetail, maxBytes int, wrap func(Req
 		d := detail
 		d.Logs = d.Logs[:min(len(d.Logs), caps[0])]
 		d.SQLQueries = d.SQLQueries[:min(len(d.SQLQueries), caps[1])]
+		d.RedisCommands = d.RedisCommands[:min(len(d.RedisCommands), caps[1])]
 		d.Emails = d.Emails[:min(len(d.Emails), caps[2])]
 		d.Summary.LogCount = len(d.Logs)
 		d.Summary.SQLCount = len(d.SQLQueries)
+		d.Summary.RedisCount = len(d.RedisCommands)
 		d.Summary.MailCount = len(d.Emails)
 		raw, err = marshal(d)
 		if err != nil {
@@ -151,7 +157,7 @@ func (api *HTTPAPI) ListPinnedRequestTraces(limit int) ([]RequestTraceSummary, e
 	return out, nil
 }
 
-// ClearRequestTraces drops all buffered request traces and correlated SQL activity entries.
+// ClearRequestTraces drops all buffered request traces and correlated SQL/Redis activity entries.
 func (api *HTTPAPI) ClearRequestTraces() {
 	if _, _, err := api.m.server(); err != nil {
 		return
@@ -160,5 +166,6 @@ func (api *HTTPAPI) ClearRequestTraces() {
 	ts.mu.Lock()
 	ts.traces = nil
 	ts.sqlActivity = nil
+	ts.redisActivity = nil
 	ts.mu.Unlock()
 }

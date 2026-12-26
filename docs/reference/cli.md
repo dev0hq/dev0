@@ -4,7 +4,7 @@
 
 ## Unified v3 JSON Envelope
 
-Every `--cli` command emits a uniform indented JSON envelope on stdout with `CLIVersion: 3` (`internal/app/cli_v2.go`):
+Every `--cli` command emits a uniform indented JSON envelope on stdout with `CLIVersion: 4` (`--legacy-json` retired in `v9.0.0`; interactive TTY commands such as `attach` and `top --watch` omit raw JSON envelopes unless `--json` is passed):
 
 ```json
 {
@@ -67,7 +67,7 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 | `profiles` | `settings` (`mod_settings.go`) | `profiles export` — export secret-free profile JSON |
 | `vault` | `settings` (`mod_settings.go`) | `vault <seal\|unseal> [dir]` — encrypt or import `.dev0.vault` secrets without plaintext on disk |
 | `workspace` | `workspaces` (`mod_workspaces.go`, `mod_workspaces_overlay.go`) | `workspace <status\|doctor\|lock\|migrate\|trust-status\|up\|down\|switch> [dir]` — declarative `.dev0.json` v7, overlays, `.dev0.lock` v2 (`LockfileVersionV1` retired) & `.dev0.bundle` workflows |
-| `remote` | `remotes` (`mod_remotes.go`) | `remote <list\|trust\|revoke\|status\|service\|tunnels [up\|down]> [...]` — manage canonical `Devbox` v4 specs, SHA-256 trust pinning, `systemd`/`supervisord`/`docker-compose`/`pm2` control, and loopback tunnels |
+| `remote` | `remotes` (`mod_remotes.go`) | `remote <list\|trust\|revoke\|status\|service\|tunnels [up\|down]> [...]` — manage canonical `Devbox` v5 specs (trust hash includes `env`), SHA-256 trust pinning, `systemd`/`supervisord`/`docker-compose`/`pm2` control, and loopback tunnels |
 | `plugins` | `plugins` (`mod_plugins.go`) | `plugins <list\|packs\|verify\|start\|stop\|approve --sha256\|revoke\|uninstall> [id]` — manage packs & Tier B plugins *(requires `plugins` module enabled)* |
 | `config` | core (`cli_v19.go`) | `config <path\|validate>` — print resolved paths or validate `config.json` v7 read-only |
 | `attach` | core (`cli_attach.go`) | `attach <session>` — attach to a running `dev0d` detachable PTY session |
@@ -79,10 +79,10 @@ Run `dev0.exe --cli` with no subcommand to list all registered commands discover
 
 ## Headless Daemon (`dev0d`) & `--in-process` Fallback
 
-In `v8.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v7** (negotiating back to v6 via `MinProtocolVersion = 6`; legacy **v5 retired**) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
+In `v9.0.0`, `dev0d` (`cmd/dev0d`) is the default per-user runtime host speaking **IPC Protocol v8** (negotiating back to v7 via `MinProtocolVersion = 7`; legacy **v6 retired**) over a Windows Named Pipe or `0600` Unix socket (zero TCP listener):
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v7)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v8)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 dev0.exe --in-process           # Emergency fallback: run GUI in-process without dev0d

@@ -6,6 +6,88 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * AnalyticsSourceSpec describes a local CSV, JSONL, or Redis keyspace JSONL snapshot mounted as a temp SQLite table.
+ */
+export class AnalyticsSourceSpec {
+    "table": string;
+    "path": string;
+
+    /**
+     * auto | csv | jsonl | redis_jsonl
+     */
+    "format"?: string;
+
+    /** Creates a new AnalyticsSourceSpec instance. */
+    constructor($$source: Partial<AnalyticsSourceSpec> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AnalyticsSourceSpec instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AnalyticsSourceSpec {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AnalyticsSourceSpec($$parsedSource as Partial<AnalyticsSourceSpec>);
+    }
+}
+
+/**
+ * AnalyticsSourceSummary reports metadata and inferred schema for a loaded or inspected analytics file.
+ */
+export class AnalyticsSourceSummary {
+    "table": string;
+    "path": string;
+    "format": string;
+    "sizeBytes": number;
+    "rowCount": number;
+    "columns": string[];
+    "truncated"?: boolean;
+
+    /** Creates a new AnalyticsSourceSummary instance. */
+    constructor($$source: Partial<AnalyticsSourceSummary> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("sizeBytes" in $$source)) {
+            this["sizeBytes"] = 0;
+        }
+        if (!("rowCount" in $$source)) {
+            this["rowCount"] = 0;
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AnalyticsSourceSummary instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AnalyticsSourceSummary {
+        const $$createField5_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField5_0($$parsedSource["columns"]);
+        }
+        return new AnalyticsSourceSummary($$parsedSource as Partial<AnalyticsSourceSummary>);
+    }
+}
+
+/**
  * BackupInfo describes a saved local database snapshot file.
  */
 export class BackupInfo {
@@ -1122,6 +1204,93 @@ export class FKLookupResult {
 }
 
 /**
+ * FileAnalyticsRequest runs a read-only SQL query over one or more local files inside an in-memory SQLite instance.
+ */
+export class FileAnalyticsRequest {
+    "sources": AnalyticsSourceSpec[];
+    "sql": string;
+    "maxRows"?: number;
+    "timeoutSec"?: number;
+
+    /** Creates a new FileAnalyticsRequest instance. */
+    constructor($$source: Partial<FileAnalyticsRequest> = {}) {
+        if (!("sources" in $$source)) {
+            this["sources"] = [];
+        }
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FileAnalyticsRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FileAnalyticsRequest {
+        const $$createField0_0 = $$createType19;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sources" in $$parsedSource) {
+            $$parsedSource["sources"] = $$createField0_0($$parsedSource["sources"]);
+        }
+        return new FileAnalyticsRequest($$parsedSource as Partial<FileAnalyticsRequest>);
+    }
+}
+
+/**
+ * FileAnalyticsResult holds tabular rows, schema summaries, and timing from an ad-hoc file analytics query.
+ */
+export class FileAnalyticsResult {
+    "columns": string[];
+    "rows": any[][];
+    "rowCount": number;
+    "truncated"?: boolean;
+    "durationMs": number;
+    "sources": AnalyticsSourceSummary[];
+
+    /** Creates a new FileAnalyticsResult instance. */
+    constructor($$source: Partial<FileAnalyticsResult> = {}) {
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = [];
+        }
+        if (!("rowCount" in $$source)) {
+            this["rowCount"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("sources" in $$source)) {
+            this["sources"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FileAnalyticsResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FileAnalyticsResult {
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType21;
+        const $$createField5_0 = $$createType23;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
+        }
+        if ("rows" in $$parsedSource) {
+            $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
+        }
+        if ("sources" in $$parsedSource) {
+            $$parsedSource["sources"] = $$createField5_0($$parsedSource["sources"]);
+        }
+        return new FileAnalyticsResult($$parsedSource as Partial<FileAnalyticsResult>);
+    }
+}
+
+/**
  * ForeignKeyEdge links a table.column to a referenced table.column for ER diagrams.
  */
 export class ForeignKeyEdge {
@@ -1202,7 +1371,7 @@ export class ImportDataRequest {
      * Creates a new ImportDataRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ImportDataRequest {
-        const $$createField5_0 = $$createType18;
+        const $$createField5_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columnMap" in $$parsedSource) {
             $$parsedSource["columnMap"] = $$createField5_0($$parsedSource["columnMap"]);
@@ -1271,7 +1440,7 @@ export class ImportPreview {
      */
     static createFrom($$source: any = {}): ImportPreview {
         const $$createField1_0 = $$createType0;
-        const $$createField2_0 = $$createType19;
+        const $$createField2_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -1347,6 +1516,209 @@ export class IndexInfo {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
         }
         return new IndexInfo($$parsedSource as Partial<IndexInfo>);
+    }
+}
+
+/**
+ * PlanDriftQueryAlert summarizes a regression or change detected for one tracked SQL query.
+ */
+export class PlanDriftQueryAlert {
+    "name": string;
+    "sql": string;
+
+    /**
+     * regression | improved | neutral
+     */
+    "verdict": string;
+    "summary": string;
+    "diff": ExplainPlanDiff;
+
+    /** Creates a new PlanDriftQueryAlert instance. */
+    constructor($$source: Partial<PlanDriftQueryAlert> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+        if (!("verdict" in $$source)) {
+            this["verdict"] = "";
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = "";
+        }
+        if (!("diff" in $$source)) {
+            this["diff"] = (new ExplainPlanDiff());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlanDriftQueryAlert instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PlanDriftQueryAlert {
+        const $$createField4_0 = $$createType26;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("diff" in $$parsedSource) {
+            $$parsedSource["diff"] = $$createField4_0($$parsedSource["diff"]);
+        }
+        return new PlanDriftQueryAlert($$parsedSource as Partial<PlanDriftQueryAlert>);
+    }
+}
+
+/**
+ * PlanDriftQueryEntry stores one tracked query's captured EXPLAIN plan inside a drift snapshot.
+ */
+export class PlanDriftQueryEntry {
+    "name": string;
+    "sql": string;
+    "plan": ExplainPlanResult;
+
+    /** Creates a new PlanDriftQueryEntry instance. */
+    constructor($$source: Partial<PlanDriftQueryEntry> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+        if (!("plan" in $$source)) {
+            this["plan"] = (new ExplainPlanResult());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlanDriftQueryEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PlanDriftQueryEntry {
+        const $$createField2_0 = $$createType27;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("plan" in $$parsedSource) {
+            $$parsedSource["plan"] = $$createField2_0($$parsedSource["plan"]);
+        }
+        return new PlanDriftQueryEntry($$parsedSource as Partial<PlanDriftQueryEntry>);
+    }
+}
+
+/**
+ * PlanDriftReport compares two PlanDriftSnapshots for schema drift and EXPLAIN plan regressions.
+ */
+export class PlanDriftReport {
+    "baselineId": string;
+    "candidateId": string;
+    "comparedAt": string;
+    "schemaChanged": boolean;
+    "addedObjects"?: SchemaObjectFingerprint[];
+    "removedObjects"?: SchemaObjectFingerprint[];
+    "modifiedObjects"?: SchemaObjectFingerprint[];
+    "queryAlerts"?: PlanDriftQueryAlert[];
+    "regressionAlerts"?: string[];
+
+    /**
+     * regression | drift | clean
+     */
+    "verdict": string;
+    "summary": string;
+
+    /** Creates a new PlanDriftReport instance. */
+    constructor($$source: Partial<PlanDriftReport> = {}) {
+        if (!("baselineId" in $$source)) {
+            this["baselineId"] = "";
+        }
+        if (!("candidateId" in $$source)) {
+            this["candidateId"] = "";
+        }
+        if (!("comparedAt" in $$source)) {
+            this["comparedAt"] = "";
+        }
+        if (!("schemaChanged" in $$source)) {
+            this["schemaChanged"] = false;
+        }
+        if (!("verdict" in $$source)) {
+            this["verdict"] = "";
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlanDriftReport instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PlanDriftReport {
+        const $$createField4_0 = $$createType29;
+        const $$createField5_0 = $$createType29;
+        const $$createField6_0 = $$createType29;
+        const $$createField7_0 = $$createType31;
+        const $$createField8_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("addedObjects" in $$parsedSource) {
+            $$parsedSource["addedObjects"] = $$createField4_0($$parsedSource["addedObjects"]);
+        }
+        if ("removedObjects" in $$parsedSource) {
+            $$parsedSource["removedObjects"] = $$createField5_0($$parsedSource["removedObjects"]);
+        }
+        if ("modifiedObjects" in $$parsedSource) {
+            $$parsedSource["modifiedObjects"] = $$createField6_0($$parsedSource["modifiedObjects"]);
+        }
+        if ("queryAlerts" in $$parsedSource) {
+            $$parsedSource["queryAlerts"] = $$createField7_0($$parsedSource["queryAlerts"]);
+        }
+        if ("regressionAlerts" in $$parsedSource) {
+            $$parsedSource["regressionAlerts"] = $$createField8_0($$parsedSource["regressionAlerts"]);
+        }
+        return new PlanDriftReport($$parsedSource as Partial<PlanDriftReport>);
+    }
+}
+
+/**
+ * PlanDriftSnapshot captures a SQLite schema fingerprint and optional tracked EXPLAIN plans.
+ */
+export class PlanDriftSnapshot {
+    "id": string;
+    "label"?: string;
+    "capturedAt": string;
+    "schemaHash": string;
+    "objects": SchemaObjectFingerprint[];
+    "queries"?: PlanDriftQueryEntry[];
+
+    /** Creates a new PlanDriftSnapshot instance. */
+    constructor($$source: Partial<PlanDriftSnapshot> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("capturedAt" in $$source)) {
+            this["capturedAt"] = "";
+        }
+        if (!("schemaHash" in $$source)) {
+            this["schemaHash"] = "";
+        }
+        if (!("objects" in $$source)) {
+            this["objects"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PlanDriftSnapshot instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PlanDriftSnapshot {
+        const $$createField4_0 = $$createType29;
+        const $$createField5_0 = $$createType33;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("objects" in $$parsedSource) {
+            $$parsedSource["objects"] = $$createField4_0($$parsedSource["objects"]);
+        }
+        if ("queries" in $$parsedSource) {
+            $$parsedSource["queries"] = $$createField5_0($$parsedSource["queries"]);
+        }
+        return new PlanDriftSnapshot($$parsedSource as Partial<PlanDriftSnapshot>);
     }
 }
 
@@ -1436,7 +1808,7 @@ export class QueryPlan {
     static createFrom($$source: any = {}): QueryPlan {
         const $$createField4_0 = $$createType0;
         const $$createField5_0 = $$createType21;
-        const $$createField6_0 = $$createType23;
+        const $$createField6_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
@@ -1496,7 +1868,7 @@ export class QueryResult {
     static createFrom($$source: any = {}): QueryResult {
         const $$createField0_0 = $$createType0;
         const $$createField1_0 = $$createType21;
-        const $$createField9_0 = $$createType25;
+        const $$createField9_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -1759,6 +2131,46 @@ export class SchemaDiff {
 }
 
 /**
+ * SchemaObjectFingerprint captures the normalized DDL signature of one SQLite schema object.
+ */
+export class SchemaObjectFingerprint {
+    /**
+     * table | index | view | trigger
+     */
+    "type": string;
+    "name": string;
+    "table"?: string;
+    "sql": string;
+    "hash": string;
+
+    /** Creates a new SchemaObjectFingerprint instance. */
+    constructor($$source: Partial<SchemaObjectFingerprint> = {}) {
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+        if (!("hash" in $$source)) {
+            this["hash"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SchemaObjectFingerprint instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SchemaObjectFingerprint {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SchemaObjectFingerprint($$parsedSource as Partial<SchemaObjectFingerprint>);
+    }
+}
+
+/**
  * ServerKV describes a server variable, runtime status metric, or SQLite PRAGMA entry.
  */
 export class ServerKV {
@@ -1963,7 +2375,7 @@ export class TableAlterOp {
      * Creates a new TableAlterOp instance from a string or object.
      */
     static createFrom($$source: any = {}): TableAlterOp {
-        const $$createField1_0 = $$createType26;
+        const $$createField1_0 = $$createType38;
         const $$createField11_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("column" in $$parsedSource) {
@@ -2007,7 +2419,7 @@ export class TableDDL {
      * Creates a new TableDDL instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDDL {
-        const $$createField3_0 = $$createType28;
+        const $$createField3_0 = $$createType40;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField3_0($$parsedSource["indexes"]);
@@ -2141,10 +2553,10 @@ export class TableFullSchema {
      * Creates a new TableFullSchema instance from a string or object.
      */
     static createFrom($$source: any = {}): TableFullSchema {
-        const $$createField8_0 = $$createType30;
-        const $$createField9_0 = $$createType28;
+        const $$createField8_0 = $$createType42;
+        const $$createField9_0 = $$createType40;
         const $$createField10_0 = $$createType9;
-        const $$createField11_0 = $$createType32;
+        const $$createField11_0 = $$createType44;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField8_0($$parsedSource["columns"]);
@@ -2190,8 +2602,8 @@ export class TablePreviewOptions {
      * Creates a new TablePreviewOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TablePreviewOptions {
-        const $$createField3_0 = $$createType34;
-        const $$createField4_0 = $$createType36;
+        const $$createField3_0 = $$createType46;
+        const $$createField4_0 = $$createType48;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sorts" in $$parsedSource) {
             $$parsedSource["sorts"] = $$createField3_0($$parsedSource["sorts"]);
@@ -2317,22 +2729,34 @@ const $$createType14 = ExplainPlanNode.createFrom;
 const $$createType15 = $Create.Array($$createType14);
 const $$createType16 = FKLookupOption.createFrom;
 const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = $Create.Map($Create.Any, $Create.Any);
-const $$createType19 = $Create.Array($$createType0);
+const $$createType18 = AnalyticsSourceSpec.createFrom;
+const $$createType19 = $Create.Array($$createType18);
 const $$createType20 = $Create.Array($Create.Any);
 const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = PlanNode.createFrom;
+const $$createType22 = AnalyticsSourceSummary.createFrom;
 const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = QueryResultSet.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = ColumnSpec.createFrom;
-const $$createType27 = IndexInfo.createFrom;
-const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = ColumnDetail.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = DBObjectInfo.createFrom;
-const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = TableSortSpec.createFrom;
-const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = TableFilter.createFrom;
-const $$createType36 = $Create.Array($$createType35);
+const $$createType24 = $Create.Map($Create.Any, $Create.Any);
+const $$createType25 = $Create.Array($$createType0);
+const $$createType26 = ExplainPlanDiff.createFrom;
+const $$createType27 = ExplainPlanResult.createFrom;
+const $$createType28 = SchemaObjectFingerprint.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = PlanDriftQueryAlert.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = PlanDriftQueryEntry.createFrom;
+const $$createType33 = $Create.Array($$createType32);
+const $$createType34 = PlanNode.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = QueryResultSet.createFrom;
+const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = ColumnSpec.createFrom;
+const $$createType39 = IndexInfo.createFrom;
+const $$createType40 = $Create.Array($$createType39);
+const $$createType41 = ColumnDetail.createFrom;
+const $$createType42 = $Create.Array($$createType41);
+const $$createType43 = DBObjectInfo.createFrom;
+const $$createType44 = $Create.Array($$createType43);
+const $$createType45 = TableSortSpec.createFrom;
+const $$createType46 = $Create.Array($$createType45);
+const $$createType47 = TableFilter.createFrom;
+const $$createType48 = $Create.Array($$createType47);

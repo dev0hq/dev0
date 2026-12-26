@@ -239,6 +239,16 @@ jobs:
       - name: Verify dev0d daemon build (Windows)
         run: go build -o build/bin/dev0d-ci.exe ./cmd/dev0d
 
+      - name: Live dev0d integration smoke test (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = & ./build/bin/dev0d-ci.exe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "dev0d version: $ver"
+          go test -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   verify-race:
     needs: [changes, frontend]
     if: needs.changes.outputs.code == 'true'
@@ -322,6 +332,12 @@ jobs:
           GOOS=linux CGO_ENABLED=0 go build -o build/bin/dev0d-linux ./cmd/dev0d
           GOOS=darwin CGO_ENABLED=0 go build -o build/bin/dev0d-darwin ./cmd/dev0d
 
+      - name: Live dev0d integration smoke test (Linux)
+        run: |
+          set -euo pipefail
+          ./build/bin/dev0d-linux -version
+          go test -tags purego -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+
       - name: Go test (Linux, purego portable & core packages)
         run: >-
           go test -tags purego
@@ -372,6 +388,12 @@ jobs:
           set -euo pipefail
           go build -tags 'server,purego' -o build/bin/dev0-server-darwin .
           go build -o build/bin/dev0d-darwin ./cmd/dev0d
+
+      - name: Live dev0d integration smoke test (macOS)
+        run: |
+          set -euo pipefail
+          ./build/bin/dev0d-darwin -version
+          go test -tags purego -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
 
       - name: Go test smoke (macOS, purego)
         run: >-

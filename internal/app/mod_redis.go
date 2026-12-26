@@ -249,8 +249,11 @@ func (api *RedisAPI) RedisExecConfirmed(connID, commandLine string, confirmProd 
 	if db.IsProdEnv(c.Env) && !confirmProd {
 		safeMode = true
 	}
+	start := time.Now()
 	out, execErr := client.Exec(c, pw, commandLine, safeMode)
+	durMs := time.Since(start).Milliseconds()
 	api.m.recordConsoleHistory(deps, connID, commandLine, execErr == nil)
+	recordRedisTraceActivity(deps, connID, commandLine, durMs, execErr)
 	return out, execErr
 }
 

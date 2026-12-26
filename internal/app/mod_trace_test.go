@@ -313,3 +313,61 @@ func TestRequestTraceChronologicalSortAndPinCap(t *testing.T) {
 		t.Fatalf("pinned DetailJSON exceeded 256 KiB cap: %d", len(pinned.DetailJSON))
 	}
 }
+
+func TestRequestTraceTimelineIncludesRedis(t *testing.T) {
+	httpMod := NewHTTPModule()
+	if err := httpMod.Init(Deps{StopCtx: context.Background(), Log: func(string, string, string) {}}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	t.Cleanup(func() {
+		stopTrafficProxyForModule(httpMod)
+		traceStores.Delete(httpMod)
+		_ = httpMod.Close()
+	})
+
+	httpMod.api.SetRequestTraceEnabled(true)
+	now := time.Now().UTC()
+	httpMod.RecordSQLActivity(TraceSQLActivity{
+		TimestampMs: now.Add(5 * time.Millisecond).UnixMilli(),
+		Query:       "SELECT * FROM sessions",
+		DurationMs:  8,
+		RequestID:   "req-tl-1",
+	})
+	httpMod.RecordRedisActivity(TraceRedisActivity{
+		TimestampMs: now.Add(12 * time.Millisecond).UnixMilli(),
+		Command:     "AUTH supersecretpass",
+		DurationMs:  3,
+		RequestID:   "req-tl-1",
+	})
+	httpMod.RecordCapturedExchange(httpclient.CapturedExchange{
+		ID:         "ex-tl-1",
+		Method:     "GET",
+		URL:        "http://app.test/me",
+		Host:       "app.test",
+		StatusCode: 200,
+		DurationMs: 30,
+		ReqHeaders: map[string]string{"X-Request-Id": "req-tl-1"},
+		CapturedAt: now.Add(30 * time.Millisecond).Format(time.RFC3339Nano),
+	})
+
+	list := httpMod.api.ListRequestTraces(10)
+	if len(list) != 1 || list[0].SQLCount != 1 || list[0].RedisCount != 1 {
+		t.Fatalf("expected sql=1 redis=1 in summary, got %+v", list)
+	}
+	tl, err := httpMod.api.GetRequestTraceTimeline(list[0].ID)
+	if err != nil {
+		t.Fatalf("GetRequestTraceTimeline: %v", err)
+	}
+	if len(tl.Spans) != 3 {
+		t.Fatalf("expected 3 timeline spans (http+sql+redis), got %+v", tl.Spans)
+	}
+	var sawRedis bool
+	for _, sp := range tl.Spans {
+		if sp.Kind == "redis" {
+			sawRedis = true
+		}
+	}
+	if !sawRedis {
+		t.Fatalf("expected redis span in timeline, got %+v", tl.Spans)
+	}
+}

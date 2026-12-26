@@ -1,8 +1,8 @@
 # Headless Daemon (`dev0d`)
 
-Starting in **`v4.0.0`** (and upgraded to **IPC Protocol v7** in **`v8.0.0`**), `dev0d` (`cmd/dev0d`) is the **default per-user runtime host** speaking **IPC Protocol v7** (with `MinProtocolVersion = 6` negotiation; legacy v5 retired) over a local OS-authenticated stream endpoint. It opens **zero TCP listeners** and never requires Administrator or root privileges.
+Starting in **`v4.0.0`** (upgraded to **IPC Protocol v7** in `v8.0.0` and **IPC Protocol v8** in **`v9.0.0`**), `dev0d` (`cmd/dev0d`) is the **default per-user runtime host** speaking **IPC Protocol v8** (with `MinProtocolVersion = 7` negotiation; legacy v6 retired) over a local OS-authenticated stream endpoint. It opens **zero TCP listeners** and never requires Administrator or root privileges.
 
-`dev0d` owns managed local services, PHP-CGI pools, site watchers, cron/backup schedules (`ownScheduler`), reverse proxy/DNS ownership (`ownProxy`), SSH port-forward tunnels (`ownTunnels`), persistent detachable PTY tabs (`ownPTY` via `pty_mux` / `pty.stream`), optional fail-closed MCP Hub v3 (`ownMCP`), rotating session log indexing (`25 MiB` cap), shared DB pool broker handles (`DBPoolBroker` v2), multi-window lease-heartbeat sync (`WindowSyncHub` v3), and event fan-out so your stack survives GUI restarts (`<= 300 ms` reconnect).
+`dev0d` owns managed local services, PHP-CGI pools, site watchers, unified cron & DB backup schedules (`ownScheduler`), reverse proxy/DNS ownership (`ownProxy`), SSH port-forward tunnels (`ownTunnels`), persistent detachable PTY tabs (`ownPTY` via `pty_mux` / `pty.stream` with auto-reap TTL), optional fail-closed MCP Hub v4 (`ownMCP`), optional shared data plane (`ownDataPlane` via `DBPoolBroker` v3), live config ownership reload (`daemon.config.reload`), rotating session log indexing (`25 MiB` cap), multi-window lease-heartbeat sync (`WindowSyncHub` v3), and event fan-out so your stack survives GUI restarts (`<= 300 ms` reconnect).
 
 ::: tip Emergency `--in-process` fallback
 Pass `dev0.exe --in-process` to bypass `dev0d` cleanly for troubleshooting or isolated sandbox runs. In the tray popover, choose **Quit GUI only** to leave `dev0d` running or **Quit & stop stack** to shut everything down cleanly.
@@ -22,13 +22,13 @@ Source: [`internal/daemon/transport_windows.go`](../../internal/daemon/transport
 - **Windows:** path must start with `\\.\pipe\dev0-`, contain no control chars, spaces, traversal (`..`), or forbidden pipe characters, and stay `<= 256` bytes.
 - **POSIX:** path must be absolute, contain no control chars or `..` segments, and stay `<= 104` bytes (`sun_path` limit).
 
-## IPC Protocol v7
+## IPC Protocol v8
 
-Every message is a **4-byte big-endian length prefix** followed by a strict JSON object (`DisallowUnknownFields`, no trailing data), hard-capped at **`1 MiB`** (`MaxFrameBytes`) before allocating the read buffer. Clients negotiate between `MinProtocolVersion = 6` and `ProtocolVersion = 7` via `NegotiateProtocolVersion` (`0` selects v7; **v5 is retired and cleanly rejected**).
+Every message is a **4-byte big-endian length prefix** followed by a strict JSON object (`DisallowUnknownFields`, no trailing data), hard-capped at **`1 MiB`** (`MaxFrameBytes`) before allocating the read buffer. Clients negotiate between `MinProtocolVersion = 7` and `ProtocolVersion = 8` via `NegotiateProtocolVersion` (`0` selects v8; **v6 and older are retired and cleanly rejected**). POSIX sockets verify peer UID via `SO_PEERCRED` / `LOCAL_PEERCRED`.
 
 ```json
 {
-  "v": 7,
+  "v": 8,
   "type": "request",
   "id": "req-1",
   "method": "hello"

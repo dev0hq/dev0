@@ -122,6 +122,7 @@ export default defineConfig({
       {
         text: 'Migration',
         items: [
+          { text: 'Upgrading v8 → v9', link: '/migration/v8-to-v9' },
           { text: 'Upgrading v7 → v8', link: '/migration/v7-to-v8' },
           { text: 'Upgrading v6 → v7', link: '/migration/v6-to-v7' },
           { text: 'Upgrading v4/v5 → v6', link: '/migration/v5-to-v6' },

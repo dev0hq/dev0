@@ -13,7 +13,7 @@
   import { formatSqlWithPlugin, listSqlFormatterPlugins, type SqlFormatterPlugin } from './sqlFormatterBridge';
   import { hasSqlParams } from './sqlParams';
 
-  export type QueryResultTabId = 'results' | 'plan' | 'messages';
+  export type QueryResultTabId = 'results' | 'plan' | 'messages' | 'analytics';
   type EditorProps = ComponentProps<typeof DbSqlEditorPane>;
 
   interface Props extends Omit<EditorProps, 'sql' | 'hasActive' | 'isReadOnly'> {
@@ -119,6 +119,7 @@
   const tabItems = $derived<UiTabItem[]>([
     { id: 'results', label: 'Results', icon: 'table', count: activeResultSet?.rowCount },
     { id: 'plan', label: 'Plan', icon: 'zap' },
+    { id: 'analytics', label: 'Analytics', icon: 'file-text' },
     { id: 'messages', label: 'Messages', icon: 'logs', count: messages.length || undefined },
   ]);
 

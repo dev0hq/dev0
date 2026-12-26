@@ -2,8 +2,8 @@
 
 `dev0` uses four JSON configuration surfaces:
 
-1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 7`)
-2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 7`) + optional path-free `.dev0.lock` (`version: 2` only; `LockfileVersionV1` retired) + optional `.dev0.bundle` team bundle
+1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 8`)
+2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 8`) + optional path-free `.dev0.lock` (`version: 2` only; `LockfileVersionV1` retired) + optional `.dev0.bundle` team bundle
 3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json` (`ServiceManifest` v2)
 4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json`
 
@@ -13,7 +13,7 @@ Editor JSON Schemas: [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.js
 
 ---
 
-## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 7`)
+## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 8`)
 
 Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v5.go`](../internal/config/schema_v5.go), [`internal/config/schema_v6.go`](../internal/config/schema_v6.go), and [`internal/config/schema_v7.go`](../internal/config/schema_v7.go). Missing files are generated automatically with safe defaults.
 
@@ -21,9 +21,9 @@ Schema source: [`internal/config/config.go`](../internal/config/config.go), [`in
 
 When `config.Load` reads `config.json`:
 
-- **Legacy `v1`, `v2`, and `v3` files (`schemaVersion < 4`) are rejected** with an upgrade-via-`v7.x` message; `v4`, `v5`, and `v6` files auto-migrate losslessly to `schemaVersion: 7`.
-- Preserves existing `proxy.engine` choice, explicit `false` booleans, and adds defaults for v7 fields: `daemon.ownPTY` (`false`) and `daemon.ownMCP` (`false`).
-- Writes a timestamped `0600` backup (`config.v{4,5,6}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 7`.
+- **Legacy files with `schemaVersion < 5` are rejected** with an upgrade-via-`v8.x` message; `v5`, `v6`, and `v7` files auto-migrate losslessly to `schemaVersion: 8`.
+- Preserves existing `proxy.engine` choice (flat `mcpEnabled`/`webServer` mirrors retired in `v9.0.0`), explicit `false` booleans, and adds defaults for v8 fields: `daemon.ownDataPlane` (`false`).
+- Writes a timestamped `0600` backup (`config.v{5,6,7}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 8`.
 - Unknown future versions (`schemaVersion > 7` or `< 0`) are rejected without modifying disk.
 - Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 

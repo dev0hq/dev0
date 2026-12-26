@@ -50,11 +50,20 @@ export function GetComposerStatus(): $CancellablePromise<nodemgr$0.ComposerStatu
 }
 
 /**
+ * GetSMTPFallbackStatus returns status of the built-in pure-Go loopback SMTP fallback engine.
+ */
+export function GetSMTPFallbackStatus(): $CancellablePromise<mailpit$0.SMTPFallbackStatus> {
+    return $Call.ByID(97687008).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * GetSiteNodeVersion returns the pinned Node.js version from sitePath's .nvmrc or .node-version.
  */
 export function GetSiteNodeVersion(sitePath: string): $CancellablePromise<nodemgr$0.SiteNodeVersion> {
     return $Call.ByID(1093905125, sitePath).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType2($result);
     });
 }
 
@@ -64,7 +73,7 @@ export function GetSiteNodeVersion(sitePath: string): $CancellablePromise<nodemg
  */
 export function GetStackTopology(): $CancellablePromise<$models.StackTopology> {
     return $Call.ByID(3081154221).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -75,7 +84,7 @@ export function GetStackTopology(): $CancellablePromise<$models.StackTopology> {
  */
 export function GetStackTopologySparklines(): $CancellablePromise<$models.StackTopologyV7> {
     return $Call.ByID(3212109897).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -84,7 +93,7 @@ export function GetStackTopologySparklines(): $CancellablePromise<$models.StackT
  */
 export function GetTopologySamplerStatus(): $CancellablePromise<$models.TopologySamplerStatus> {
     return $Call.ByID(1790966393).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -93,7 +102,7 @@ export function GetTopologySamplerStatus(): $CancellablePromise<$models.Topology
  */
 export function InspectMeilisearchIndexes(endpoint: string, apiKey: string): $CancellablePromise<presetsinspect$0.MeiliIndex[]> {
     return $Call.ByID(2063795754, endpoint, apiKey).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -102,7 +111,7 @@ export function InspectMeilisearchIndexes(endpoint: string, apiKey: string): $Ca
  */
 export function InspectMinIOBuckets(endpoint: string, accessKey: string, secretKey: string): $CancellablePromise<presetsinspect$0.S3Bucket[]> {
     return $Call.ByID(2497092639, endpoint, accessKey, secretKey).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -111,7 +120,7 @@ export function InspectMinIOBuckets(endpoint: string, accessKey: string, secretK
  */
 export function InspectMinIOObjects(endpoint: string, bucket: string, prefix: string, accessKey: string, secretKey: string): $CancellablePromise<presetsinspect$0.S3Object[]> {
     return $Call.ByID(3508086724, endpoint, bucket, prefix, accessKey, secretKey).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType11($result);
     });
 }
 
@@ -120,7 +129,7 @@ export function InspectMinIOObjects(endpoint: string, bucket: string, prefix: st
  */
 export function InspectPHPABI(phpExe: string): $CancellablePromise<phpmgr$0.PHPABI> {
     return $Call.ByID(245391246, phpExe).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType12($result);
     });
 }
 
@@ -138,7 +147,7 @@ export function InstallComposer(expectedSHA256: string): $CancellablePromise<nod
  */
 export function InstallPHPExtensionDLL(phpDir: string, sourcePath: string, enableInIni: boolean): $CancellablePromise<phpmgr$0.PHPExtensionDLL> {
     return $Call.ByID(906187554, phpDir, sourcePath, enableInIni).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType13($result);
     });
 }
 
@@ -148,7 +157,7 @@ export function InstallPHPExtensionDLL(phpDir: string, sourcePath: string, enabl
  */
 export function InstallServicePreset(id: string): $CancellablePromise<config$0.ServiceManifest> {
     return $Call.ByID(2791273433, id).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType14($result);
     });
 }
 
@@ -157,7 +166,7 @@ export function InstallServicePreset(id: string): $CancellablePromise<config$0.S
  */
 export function ListNodeVersions(): $CancellablePromise<nodemgr$0.NodeVersion[]> {
     return $Call.ByID(1741019205).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType16($result);
     });
 }
 
@@ -166,7 +175,7 @@ export function ListNodeVersions(): $CancellablePromise<nodemgr$0.NodeVersion[]>
  */
 export function ListPHPExtensionDLLs(phpDir: string): $CancellablePromise<phpmgr$0.PHPExtensionDLL[]> {
     return $Call.ByID(56168788, phpDir).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType17($result);
     });
 }
 
@@ -175,7 +184,7 @@ export function ListPHPExtensionDLLs(phpDir: string): $CancellablePromise<phpmgr
  */
 export function ListPHPPools(): $CancellablePromise<services$0.PHPPoolStatus[]> {
     return $Call.ByID(3219945075).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
@@ -184,7 +193,7 @@ export function ListPHPPools(): $CancellablePromise<services$0.PHPPoolStatus[]> 
  */
 export function ListScheduledJobRuns(jobID: string, limit: number): $CancellablePromise<services$0.ScheduledJobRun[]> {
     return $Call.ByID(1405183124, jobID, limit).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType21($result);
     });
 }
 
@@ -193,7 +202,7 @@ export function ListScheduledJobRuns(jobID: string, limit: number): $Cancellable
  */
 export function ListScheduledJobs(): $CancellablePromise<services$0.ScheduledJob[]> {
     return $Call.ByID(3149836575).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType23($result);
     });
 }
 
@@ -202,19 +211,19 @@ export function ListScheduledJobs(): $CancellablePromise<services$0.ScheduledJob
  */
 export function ListServicePresets(): $CancellablePromise<config$0.ServiceManifest[]> {
     return $Call.ByID(865262753).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType24($result);
     });
 }
 
 export function ListServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(749448996).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
 export function ListWatchers(): $CancellablePromise<services$0.WatcherStatus[]> {
     return $Call.ByID(942370981).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType28($result);
     });
 }
 
@@ -223,7 +232,16 @@ export function ListWatchers(): $CancellablePromise<services$0.WatcherStatus[]> 
  */
 export function MailpitAuditMessageHTML(id: string): $CancellablePromise<mailpit$0.HTMLAuditReport> {
     return $Call.ByID(381617063, id).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType29($result);
+    });
+}
+
+/**
+ * MailpitCheckLoopbackLinks safely checks ONLY loopback URLs inside message id (non-loopback links skipped).
+ */
+export function MailpitCheckLoopbackLinks(id: string): $CancellablePromise<mailpit$0.LoopbackLinkCheck[]> {
+    return $Call.ByID(1957398130, id).then(($result: any) => {
+        return $$createType31($result);
     });
 }
 
@@ -244,11 +262,20 @@ export function MailpitDeleteMessage(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * MailpitDiagnoseMessage runs offline MIME, SPF, and DKIM header diagnostics for message id (zero DNS).
+ */
+export function MailpitDiagnoseMessage(id: string): $CancellablePromise<mailpit$0.MessageDiagnostics> {
+    return $Call.ByID(1589463027, id).then(($result: any) => {
+        return $$createType32($result);
+    });
+}
+
+/**
  * MailpitExtractQuickActions detects OTP codes and verification/reset links in a message.
  */
 export function MailpitExtractQuickActions(id: string): $CancellablePromise<mailpit$0.ExtractedAction[]> {
     return $Call.ByID(663233463, id).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType34($result);
     });
 }
 
@@ -257,13 +284,13 @@ export function MailpitExtractQuickActions(id: string): $CancellablePromise<mail
  */
 export function MailpitGetHeaders(id: string): $CancellablePromise<{ [_ in string]?: string[] }> {
     return $Call.ByID(3209638306, id).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType36($result);
     });
 }
 
 export function MailpitGetMessage(id: string): $CancellablePromise<mailpit$0.MessageDetail> {
     return $Call.ByID(3658922535, id).then(($result: any) => {
-        return $$createType33($result);
+        return $$createType37($result);
     });
 }
 
@@ -280,7 +307,7 @@ export function MailpitIsLoopback(): $CancellablePromise<boolean> {
 
 export function MailpitListMessages(): $CancellablePromise<mailpit$0.MessageSummary[]> {
     return $Call.ByID(3415192280).then(($result: any) => {
-        return $$createType35($result);
+        return $$createType39($result);
     });
 }
 
@@ -289,7 +316,7 @@ export function MailpitListMessages(): $CancellablePromise<mailpit$0.MessageSumm
  */
 export function MailpitListTags(): $CancellablePromise<string[]> {
     return $Call.ByID(1571965893).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType35($result);
     });
 }
 
@@ -310,7 +337,7 @@ export function MailpitSaveAttachment(msgID: string, partID: string, fileName: s
 
 export function MailpitSearchMessages(query: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
     return $Call.ByID(115707876, query, start, limit).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType40($result);
     });
 }
 
@@ -319,7 +346,7 @@ export function MailpitSearchMessages(query: string, start: number, limit: numbe
  */
 export function MailpitSearchMessagesByTag(query: string, tag: string, start: number, limit: number): $CancellablePromise<mailpit$0.MessagePage> {
     return $Call.ByID(1361844839, query, tag, start, limit).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType40($result);
     });
 }
 
@@ -351,13 +378,13 @@ export function MailpitWebURL(): $CancellablePromise<string> {
 
 export function ReloadManifests(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2552955849).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
 export function RestartService(id: string): $CancellablePromise<services$0.ServiceStatus> {
     return $Call.ByID(3941378658, id).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
@@ -366,7 +393,7 @@ export function RestartService(id: string): $CancellablePromise<services$0.Servi
  */
 export function RunScheduledJobNow(id: string): $CancellablePromise<services$0.ScheduledJobRun> {
     return $Call.ByID(2654194457, id).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType20($result);
     });
 }
 
@@ -375,13 +402,13 @@ export function RunScheduledJobNow(id: string): $CancellablePromise<services$0.S
  */
 export function SaveScheduledJob(job: services$0.ScheduledJob): $CancellablePromise<services$0.ScheduledJob> {
     return $Call.ByID(2039927343, job).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
 export function ScanRuntimes(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(745753624).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -390,7 +417,7 @@ export function ScanRuntimes(): $CancellablePromise<services$0.ServiceStatus[]> 
  */
 export function SearchMeilisearchIndex(endpoint: string, indexUID: string, query: string, apiKey: string): $CancellablePromise<presetsinspect$0.MeiliSearchResult> {
     return $Call.ByID(2271609082, endpoint, indexUID, query, apiKey).then(($result: any) => {
-        return $$createType37($result);
+        return $$createType41($result);
     });
 }
 
@@ -399,19 +426,19 @@ export function SearchMeilisearchIndex(endpoint: string, indexUID: string, query
  */
 export function SetPHPPoolWorkers(version: string, workers: number): $CancellablePromise<services$0.PHPPoolStatus[]> {
     return $Call.ByID(1532316461, version, workers).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
 export function SetServiceBinary(id: string, binaryPath: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1652582258, id, binaryPath).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
 export function SetServicePort(id: string, port: number): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(1986299272, id, port).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -425,7 +452,7 @@ export function SetSiteNodeVersion(siteKey: string, version: string): $Cancellab
 
 export function StartAllServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(3606722407).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -434,7 +461,7 @@ export function StartAllServices(): $CancellablePromise<services$0.ServiceStatus
  */
 export function StartPHPPool(version: string): $CancellablePromise<services$0.PHPPoolStatus> {
     return $Call.ByID(363679310, version).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType18($result);
     });
 }
 
@@ -443,13 +470,22 @@ export function StartPHPPool(version: string): $CancellablePromise<services$0.PH
  */
 export function StartPHPPoolWithWorkers(version: string, workers: number): $CancellablePromise<services$0.PHPPoolStatus> {
     return $Call.ByID(2769211381, version, workers).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType18($result);
+    });
+}
+
+/**
+ * StartSMTPFallback starts the optional zero-binary pure-Go loopback SMTP capture engine.
+ */
+export function StartSMTPFallback(port: number): $CancellablePromise<mailpit$0.SMTPFallbackStatus> {
+    return $Call.ByID(3952227718, port).then(($result: any) => {
+        return $$createType1($result);
     });
 }
 
 export function StartService(id: string): $CancellablePromise<services$0.ServiceStatus> {
     return $Call.ByID(2692905531, id).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
@@ -458,19 +494,19 @@ export function StartService(id: string): $CancellablePromise<services$0.Service
  */
 export function StartTopologySampler(): $CancellablePromise<$models.TopologySamplerStatus> {
     return $Call.ByID(800990775).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
 export function StartWatcher(site: string, name: string, command: string, workDir: string): $CancellablePromise<services$0.WatcherStatus> {
     return $Call.ByID(260911824, site, name, command, workDir).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
 export function StopAllServices(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(569968011).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -479,6 +515,13 @@ export function StopAllServices(): $CancellablePromise<services$0.ServiceStatus[
  */
 export function StopPHPPool(version: string): $CancellablePromise<void> {
     return $Call.ByID(1633109266, version);
+}
+
+/**
+ * StopSMTPFallback stops the built-in pure-Go loopback SMTP capture engine.
+ */
+export function StopSMTPFallback(): $CancellablePromise<void> {
+    return $Call.ByID(270144002);
 }
 
 export function StopService(id: string): $CancellablePromise<void> {
@@ -490,7 +533,7 @@ export function StopService(id: string): $CancellablePromise<void> {
  */
 export function StopTopologySampler(): $CancellablePromise<$models.TopologySamplerStatus> {
     return $Call.ByID(3233790203).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -503,46 +546,50 @@ export function StopWatcher(id: string): $CancellablePromise<void> {
  */
 export function SyncSitePHPPools(): $CancellablePromise<services$0.PHPPoolStatus[]> {
     return $Call.ByID(3089770131).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
 // Private type creation functions
 const $$createType0 = nodemgr$0.ComposerStatus.createFrom;
-const $$createType1 = nodemgr$0.SiteNodeVersion.createFrom;
-const $$createType2 = $models.StackTopology.createFrom;
-const $$createType3 = $models.StackTopologyV7.createFrom;
-const $$createType4 = $models.TopologySamplerStatus.createFrom;
-const $$createType5 = presetsinspect$0.MeiliIndex.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = presetsinspect$0.S3Bucket.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = presetsinspect$0.S3Object.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = phpmgr$0.PHPABI.createFrom;
-const $$createType12 = phpmgr$0.PHPExtensionDLL.createFrom;
-const $$createType13 = config$0.ServiceManifest.createFrom;
-const $$createType14 = nodemgr$0.NodeVersion.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = $Create.Array($$createType12);
-const $$createType17 = services$0.PHPPoolStatus.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = services$0.ScheduledJobRun.createFrom;
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = services$0.ScheduledJob.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = $Create.Array($$createType13);
-const $$createType24 = services$0.ServiceStatus.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = services$0.WatcherStatus.createFrom;
-const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = mailpit$0.HTMLAuditReport.createFrom;
-const $$createType29 = mailpit$0.ExtractedAction.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = $Create.Array($Create.Any);
-const $$createType32 = $Create.Map($Create.Any, $$createType31);
-const $$createType33 = mailpit$0.MessageDetail.createFrom;
-const $$createType34 = mailpit$0.MessageSummary.createFrom;
-const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = mailpit$0.MessagePage.createFrom;
-const $$createType37 = presetsinspect$0.MeiliSearchResult.createFrom;
+const $$createType1 = mailpit$0.SMTPFallbackStatus.createFrom;
+const $$createType2 = nodemgr$0.SiteNodeVersion.createFrom;
+const $$createType3 = $models.StackTopology.createFrom;
+const $$createType4 = $models.StackTopologyV7.createFrom;
+const $$createType5 = $models.TopologySamplerStatus.createFrom;
+const $$createType6 = presetsinspect$0.MeiliIndex.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = presetsinspect$0.S3Bucket.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = presetsinspect$0.S3Object.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = phpmgr$0.PHPABI.createFrom;
+const $$createType13 = phpmgr$0.PHPExtensionDLL.createFrom;
+const $$createType14 = config$0.ServiceManifest.createFrom;
+const $$createType15 = nodemgr$0.NodeVersion.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $Create.Array($$createType13);
+const $$createType18 = services$0.PHPPoolStatus.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = services$0.ScheduledJobRun.createFrom;
+const $$createType21 = $Create.Array($$createType20);
+const $$createType22 = services$0.ScheduledJob.createFrom;
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = $Create.Array($$createType14);
+const $$createType25 = services$0.ServiceStatus.createFrom;
+const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = services$0.WatcherStatus.createFrom;
+const $$createType28 = $Create.Array($$createType27);
+const $$createType29 = mailpit$0.HTMLAuditReport.createFrom;
+const $$createType30 = mailpit$0.LoopbackLinkCheck.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = mailpit$0.MessageDiagnostics.createFrom;
+const $$createType33 = mailpit$0.ExtractedAction.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = $Create.Array($Create.Any);
+const $$createType36 = $Create.Map($Create.Any, $$createType35);
+const $$createType37 = mailpit$0.MessageDetail.createFrom;
+const $$createType38 = mailpit$0.MessageSummary.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = mailpit$0.MessagePage.createFrom;
+const $$createType41 = presetsinspect$0.MeiliSearchResult.createFrom;

@@ -503,7 +503,7 @@ export const httpApi = {
       'HTTPAPI',
       'GetRequestTraceStatus',
       () => wailsHTTP.GetRequestTraceStatus(),
-      () => ({ enabled: false, count: 0, sqlCount: 0 }),
+      () => ({ enabled: false, count: 0, sqlCount: 0, redisCount: 0 }),
     ),
   setRequestTraceEnabled: (enabled: boolean) =>
     invoke<boolean>(
@@ -641,4 +641,14 @@ export const httpApi = {
     invoke<whttp.GRPCUnaryResponse>('HTTPAPI', 'InvokeGRPCUnary', () => wailsHTTP.InvokeGRPCUnary(req)),
   cancelGRPCRequest: (requestId: string) =>
     invoke<void>('HTTPAPI', 'CancelGRPCRequest', () => wailsHTTP.CancelGRPCRequest(requestId)),
+  getRequestTraceTimeline: (traceId: string) =>
+    invoke<wapp.RequestTraceTimeline>('HTTPAPI', 'GetRequestTraceTimeline', () =>
+      wailsHTTP.GetRequestTraceTimeline(traceId),
+    ),
+  parseGRPCProtoSchema: (protoText: string) =>
+    invoke<whttp.GRPCProtoSchemaSummary>('HTTPAPI', 'ParseGRPCProtoSchema', () =>
+      wailsHTTP.ParseGRPCProtoSchema(protoText),
+    ),
+  invokeGRPCServerStream: (req: whttp.GRPCStreamRequest) =>
+    invoke<whttp.GRPCStreamResult>('HTTPAPI', 'InvokeGRPCServerStream', () => wailsHTTP.InvokeGRPCServerStream(req)),
 };

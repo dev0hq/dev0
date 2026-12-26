@@ -11,7 +11,7 @@
 
 ### Option 1: Windows Installer (Recommended)
 
-1. Download `dev0-v8.0.0-windows-amd64-installer.exe` from [GitHub Releases](https://github.com/dev0hq/dev0/releases/latest).
+1. Download the latest Windows installer (`dev0-v<version>-windows-amd64-installer.exe`) from [GitHub Releases](https://github.com/dev0hq/dev0/releases/latest). *(On `v9.0.0+`, installers include atomic `dev0.exe + dev0d.exe` co-updates on IPC v8.)*
 2. *(Optional)* Verify the SHA-256 checksum against `SHA256SUMS.txt`:
 
    ```powershell

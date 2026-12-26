@@ -113,3 +113,47 @@ func (api *HTTPAPI) InvokeGRPCUnary(req httpclient.GRPCUnaryRequest) (httpclient
 	}
 	return res, nil
 }
+
+// ParseGRPCProtoSchema parses a bounded .proto file into message/enum/service metadata for schema-aware gRPC v2 calls.
+func (api *HTTPAPI) ParseGRPCProtoSchema(protoText string) (httpclient.GRPCProtoSchemaSummary, error) {
+	if _, _, err := api.m.server(); err != nil {
+		return httpclient.GRPCProtoSchemaSummary{}, err
+	}
+	schema, err := httpclient.ParseProtoSchema(protoText)
+	if err != nil {
+		return httpclient.GRPCProtoSchemaSummary{}, err
+	}
+	return schema.Summary(), nil
+}
+
+// InvokeGRPCServerStream runs a bounded server-streaming gRPC RPC over pooled HTTP/2 with netguard SSRF rules,
+// optional .proto schema JSON mapping, {{var}} interpolation, and live "grpc:stream-frame" event emission.
+func (api *HTTPAPI) InvokeGRPCServerStream(req httpclient.GRPCStreamRequest) (httpclient.GRPCStreamResult, error) {
+	_, deps, err := api.m.server()
+	if err != nil {
+		return httpclient.GRPCStreamResult{}, err
+	}
+	if merged := api.activeMergedVars(deps); len(merged) > 0 {
+		req.Target, _, _ = httpclient.InterpolateString(req.Target, merged)
+		req.Service, _, _ = httpclient.InterpolateString(req.Service, merged)
+		req.Method, _, _ = httpclient.InterpolateString(req.Method, merged)
+		req.Payload, _, _ = httpclient.InterpolateString(req.Payload, merged)
+		req.Metadata = interpolateGRPCMetadata(req.Metadata, merged)
+	}
+	ctx, done := api.trackGRPCContext(deps, req.RequestID)
+	defer done()
+	res, err := httpclient.InvokeGRPCServerStream(ctx, req, func(frame httpclient.GRPCStreamFrame) {
+		payload := map[string]any{"requestId": req.RequestID, "frame": frame}
+		Publish(deps.Bus, "grpc:stream-frame", payload)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("grpc:stream-frame", payload)
+		}
+	}, store.Redact)
+	if err != nil {
+		return httpclient.GRPCStreamResult{}, err
+	}
+	if deps.Log != nil {
+		deps.Log("grpc", "ok", fmt.Sprintf("stream %s %s -> %d frame(s), %s (%d ms)", res.Target, res.FullMethod, res.FrameCount, res.GRPCStatusStr, res.DurationMs))
+	}
+	return res, nil
+}
