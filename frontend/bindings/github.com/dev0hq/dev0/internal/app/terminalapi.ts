@@ -12,21 +12,40 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as daemon$0 from "../daemon/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as pty$0 from "../pty/models.js";
 
 export function CloseLocalPTY(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(1010211870, sessionID);
 }
 
+/**
+ * KillLocalPTY terminates a local or daemon-hosted PTY session explicitly.
+ */
+export function KillLocalPTY(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(2197623386, sessionID);
+}
+
+/**
+ * ListDaemonPTYs returns live detachable PTY sessions hosted inside dev0d when enabled.
+ */
+export function ListDaemonPTYs(): $CancellablePromise<daemon$0.PTYSessionInfo[]> {
+    return $Call.ByID(607548072).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function ListShells(): $CancellablePromise<pty$0.ShellOption[]> {
     return $Call.ByID(3937620035).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
 export function LocalCommandHistory(): $CancellablePromise<pty$0.ExecResult[]> {
     return $Call.ByID(701403272).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -36,7 +55,7 @@ export function LocalCommandHistory(): $CancellablePromise<pty$0.ExecResult[]> {
  */
 export function LocalCommandHistoryWithPreview(includeOutput: boolean): $CancellablePromise<pty$0.ExecResult[]> {
     return $Call.ByID(2034311044, includeOutput).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -46,7 +65,7 @@ export function ResizeLocalPTY(sessionID: string, cols: number, rows: number): $
 
 export function RunLocalCommand(workDir: string, command: string): $CancellablePromise<pty$0.ExecResult> {
     return $Call.ByID(956402153, workDir, command).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
 }
 
@@ -63,7 +82,9 @@ export function WriteLocalPTY(sessionID: string, data: string): $CancellableProm
 }
 
 // Private type creation functions
-const $$createType0 = pty$0.ShellOption.createFrom;
+const $$createType0 = daemon$0.PTYSessionInfo.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = pty$0.ExecResult.createFrom;
+const $$createType2 = pty$0.ShellOption.createFrom;
 const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = pty$0.ExecResult.createFrom;
+const $$createType5 = $Create.Array($$createType4);

@@ -10,9 +10,10 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as config$0 from "../config/models.js";
 
 /**
- * DBQueryStreamChunk represents one streamed row batch returned by `db.query.stream`.
+ * DBQueryStreamChunk represents one streamed row batch delivered via `db.query.stream.chunk`.
  */
 export class DBQueryStreamChunk {
+    "streamId"?: string;
     "columns"?: string[];
     "rows"?: any[][];
     "seq": number;
@@ -32,14 +33,14 @@ export class DBQueryStreamChunk {
      * Creates a new DBQueryStreamChunk instance from a string or object.
      */
     static createFrom($$source: any = {}): DBQueryStreamChunk {
-        const $$createField0_0 = $$createType0;
-        const $$createField1_0 = $$createType2;
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
-            $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
+            $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
         }
         if ("rows" in $$parsedSource) {
-            $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
+            $$parsedSource["rows"] = $$createField2_0($$parsedSource["rows"]);
         }
         return new DBQueryStreamChunk($$parsedSource as Partial<DBQueryStreamChunk>);
     }

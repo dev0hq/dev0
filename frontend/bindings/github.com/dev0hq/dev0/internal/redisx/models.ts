@@ -648,6 +648,161 @@ export class SlowlogEntry {
 }
 
 /**
+ * SnapshotDiffEntry reports one added, removed, or modified key between two snapshots.
+ */
+export class SnapshotDiffEntry {
+    "key": string;
+
+    /**
+     * added | removed | changed
+     */
+    "change": string;
+    "typeBefore"?: string;
+    "typeAfter"?: string;
+    "ttlBefore"?: number;
+    "ttlAfter"?: number;
+    "note"?: string;
+
+    /** Creates a new SnapshotDiffEntry instance. */
+    constructor($$source: Partial<SnapshotDiffEntry> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("change" in $$source)) {
+            this["change"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SnapshotDiffEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SnapshotDiffEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SnapshotDiffEntry($$parsedSource as Partial<SnapshotDiffEntry>);
+    }
+}
+
+/**
+ * SnapshotDiffResult summarizes keyspace differences between two JSONL snapshots.
+ */
+export class SnapshotDiffResult {
+    "added": number;
+    "removed": number;
+    "changed": number;
+    "unchangedCount": number;
+    "truncated"?: boolean;
+    "summary": string;
+    "entries": SnapshotDiffEntry[];
+
+    /** Creates a new SnapshotDiffResult instance. */
+    constructor($$source: Partial<SnapshotDiffResult> = {}) {
+        if (!("added" in $$source)) {
+            this["added"] = 0;
+        }
+        if (!("removed" in $$source)) {
+            this["removed"] = 0;
+        }
+        if (!("changed" in $$source)) {
+            this["changed"] = 0;
+        }
+        if (!("unchangedCount" in $$source)) {
+            this["unchangedCount"] = 0;
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = "";
+        }
+        if (!("entries" in $$source)) {
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SnapshotDiffResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SnapshotDiffResult {
+        const $$createField6_0 = $$createType12;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField6_0($$parsedSource["entries"]);
+        }
+        return new SnapshotDiffResult($$parsedSource as Partial<SnapshotDiffResult>);
+    }
+}
+
+/**
+ * SnapshotOptions configures a bounded, cursor-SCAN Redis keyspace snapshot capture.
+ */
+export class SnapshotOptions {
+    "pattern"?: string;
+    "shardAddr"?: string;
+    "maxKeys"?: number;
+
+    /** Creates a new SnapshotOptions instance. */
+    constructor($$source: Partial<SnapshotOptions> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SnapshotOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SnapshotOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SnapshotOptions($$parsedSource as Partial<SnapshotOptions>);
+    }
+}
+
+/**
+ * SnapshotResult returns a captured redacted JSONL snapshot and summary stats.
+ */
+export class SnapshotResult {
+    "connId": string;
+    "mode": string;
+    "shardAddr"?: string;
+    "format": string;
+    "capturedAt": string;
+    "keyCount": number;
+    "truncated"?: boolean;
+    "jsonl": string;
+
+    /** Creates a new SnapshotResult instance. */
+    constructor($$source: Partial<SnapshotResult> = {}) {
+        if (!("connId" in $$source)) {
+            this["connId"] = "";
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("capturedAt" in $$source)) {
+            this["capturedAt"] = "";
+        }
+        if (!("keyCount" in $$source)) {
+            this["keyCount"] = 0;
+        }
+        if (!("jsonl" in $$source)) {
+            this["jsonl"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SnapshotResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SnapshotResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SnapshotResult($$parsedSource as Partial<SnapshotResult>);
+    }
+}
+
+/**
  * StreamAutoClaimResult holds entries reclaimed by XAUTOCLAIM plus the next cursor and deleted IDs.
  */
 export class StreamAutoClaimResult {
@@ -671,7 +826,7 @@ export class StreamAutoClaimResult {
      * Creates a new StreamAutoClaimResult instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamAutoClaimResult {
-        const $$createField1_0 = $$createType12;
+        const $$createField1_0 = $$createType14;
         const $$createField2_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
@@ -707,7 +862,7 @@ export class StreamEntry {
      * Creates a new StreamEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamEntry {
-        const $$createField1_0 = $$createType13;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
             $$parsedSource["values"] = $$createField1_0($$parsedSource["values"]);
@@ -867,7 +1022,7 @@ export class StreamRangeResult {
      * Creates a new StreamRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamRangeResult {
-        const $$createField2_0 = $$createType12;
+        const $$createField2_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
@@ -912,7 +1067,7 @@ export class TestResult {
      * Creates a new TestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): TestResult {
-        const $$createField6_0 = $$createType15;
+        const $$createField6_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("modules" in $$parsedSource) {
             $$parsedSource["modules"] = $$createField6_0($$parsedSource["modules"]);
@@ -988,7 +1143,7 @@ export class ZSetRangeResult {
      * Creates a new ZSetRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ZSetRangeResult {
-        const $$createField4_0 = $$createType17;
+        const $$createField4_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("members" in $$parsedSource) {
             $$parsedSource["members"] = $$createField4_0($$parsedSource["members"]);
@@ -1009,10 +1164,12 @@ const $$createType7 = $Create.Array($$createType6);
 const $$createType8 = KeyInfo.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = $Create.Array($Create.Any);
-const $$createType11 = StreamEntry.createFrom;
+const $$createType11 = SnapshotDiffEntry.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = $Create.Map($Create.Any, $Create.Any);
-const $$createType14 = ModuleInfo.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = ZSetMember.createFrom;
+const $$createType13 = StreamEntry.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = $Create.Map($Create.Any, $Create.Any);
+const $$createType16 = ModuleInfo.createFrom;
 const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = ZSetMember.createFrom;
+const $$createType19 = $Create.Array($$createType18);

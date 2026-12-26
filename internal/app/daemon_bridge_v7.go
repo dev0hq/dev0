@@ -12,8 +12,6 @@ import (
 )
 
 // DaemonOwnershipConfig mirrors the daemon runtime ownership toggles.
-// Integrator hookup (after merging w4-schema-plugin): populate OwnPTY from cfg.OwnPTY
-// and OwnMCP from cfg.OwnMCP in DaemonOwnershipConfigFromConfig.
 type DaemonOwnershipConfig struct {
 	OwnProxy     bool `json:"ownProxy"`
 	OwnTunnels   bool `json:"ownTunnels"`
@@ -23,21 +21,14 @@ type DaemonOwnershipConfig struct {
 }
 
 // DaemonOwnPTY reports whether daemon-owned persistent PTY tabs are enabled.
-// Integrator hookup (after merging w4-schema-plugin): return cfg.Enabled && cfg.OwnPTY.
 func DaemonOwnPTY(cfg config.DaemonConfig) bool {
-	return cfg.Enabled && daemonOwnPTYDefault
+	return cfg.Enabled && cfg.OwnPTY
 }
 
 // DaemonOwnMCP reports whether daemon-hosted loopback MCP Hub v3 is enabled.
-// Integrator hookup (after merging w4-schema-plugin): return cfg.Enabled && cfg.OwnMCP.
 func DaemonOwnMCP(cfg config.DaemonConfig) bool {
-	return cfg.Enabled && daemonOwnMCPDefault
+	return cfg.Enabled && cfg.OwnMCP
 }
-
-const (
-	daemonOwnPTYDefault = false
-	daemonOwnMCPDefault = false
-)
 
 // DaemonOwnershipConfigFromConfig extracts ownership toggles from config.DaemonConfig.
 func DaemonOwnershipConfigFromConfig(cfg config.DaemonConfig) DaemonOwnershipConfig {

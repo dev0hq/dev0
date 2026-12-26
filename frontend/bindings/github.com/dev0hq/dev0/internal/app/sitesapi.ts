@@ -82,6 +82,15 @@ export function GetSiteAliases(siteID: string): $CancellablePromise<string[]> {
     });
 }
 
+/**
+ * GetWorktreeTeardownPrompt returns PR-close teardown prompt metadata for a worktree stack.
+ */
+export function GetWorktreeTeardownPrompt(stackID: string, prClosed: boolean): $CancellablePromise<$models.WorktreeTeardownPrompt> {
+    return $Call.ByID(2169701439, stackID, prClosed).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
 export function GitBranches(dir: string): $CancellablePromise<string[]> {
     return $Call.ByID(1077193928, dir).then(($result: any) => {
         return $$createType3($result);
@@ -129,7 +138,7 @@ export function GitFetch(repoPath: string, remote: string): $CancellablePromise<
  */
 export function GitListWorktrees(repoPath: string): $CancellablePromise<gitlocal$0.WorktreeInfo[]> {
     return $Call.ByID(2791019526, repoPath).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -178,7 +187,7 @@ export function HasTunnelToken(provider: string): $CancellablePromise<boolean> {
 
 export function ListRegisteredSites(): $CancellablePromise<store$0.RegisteredSite[]> {
     return $Call.ByID(3580750036).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType8($result);
     });
 }
 
@@ -193,7 +202,7 @@ export function ListShareProviders(): $CancellablePromise<string[]> {
 
 export function ListShareTunnels(): $CancellablePromise<share$0.TunnelInfo[]> {
     return $Call.ByID(3887393990).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType10($result);
     });
 }
 
@@ -202,13 +211,13 @@ export function ListShareTunnels(): $CancellablePromise<share$0.TunnelInfo[]> {
  */
 export function ListSiteTasks(sitePath: string): $CancellablePromise<vhosts$0.ProjectTask[]> {
     return $Call.ByID(1899077279, sitePath).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType12($result);
     });
 }
 
 export function ListSites(): $CancellablePromise<vhosts$0.Site[]> {
     return $Call.ByID(3977241796).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType13($result);
     });
 }
 
@@ -217,7 +226,7 @@ export function ListSites(): $CancellablePromise<vhosts$0.Site[]> {
  */
 export function ListWorktreeStacks(siteFilter: string): $CancellablePromise<store$0.WorktreeStack[]> {
     return $Call.ByID(1529007888, siteFilter).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType15($result);
     });
 }
 
@@ -231,7 +240,7 @@ export function PreviewHostsBlock(): $CancellablePromise<string> {
  */
 export function ProvisionWorktreeStack(req: $models.WorktreeStackRequest): $CancellablePromise<store$0.WorktreeStack> {
     return $Call.ByID(39631890, req).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType14($result);
     });
 }
 
@@ -240,7 +249,7 @@ export function ProvisionWorktreeStack(req: $models.WorktreeStackRequest): $Canc
  */
 export function QuickCreateApp(req: scaffold$0.Request): $CancellablePromise<scaffold$0.Result> {
     return $Call.ByID(2617988838, req).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType16($result);
     });
 }
 
@@ -250,7 +259,7 @@ export function ReadSiteEnv(projectDir: string): $CancellablePromise<string> {
 
 export function RegisterSite(site: store$0.RegisteredSite): $CancellablePromise<store$0.RegisteredSite> {
     return $Call.ByID(2603709566, site).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -298,7 +307,7 @@ export function SetTunnelToken(provider: string, token: string): $CancellablePro
 
 export function StartShareTunnel(site: string, provider: string, localURL: string): $CancellablePromise<share$0.TunnelInfo> {
     return $Call.ByID(4158405805, site, provider, localURL).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -308,7 +317,7 @@ export function StartShareTunnel(site: string, provider: string, localURL: strin
  */
 export function StartShareWithOptions(req: $models.ShareTunnelRequest): $CancellablePromise<share$0.TunnelInfo> {
     return $Call.ByID(2065163191, req).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -322,7 +331,7 @@ export function SyncHostsElevated(): $CancellablePromise<void> {
 
 export function SyncVhostsNow(reload: boolean): $CancellablePromise<vhosts$0.VhostSyncResult> {
     return $Call.ByID(439254466, reload).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType17($result);
     });
 }
 
@@ -332,6 +341,14 @@ export function SyncVhostsNow(reload: boolean): $CancellablePromise<vhosts$0.Vho
  */
 export function TeardownWorktreeStack(stackID: string, force: boolean): $CancellablePromise<void> {
     return $Call.ByID(3336383083, stackID, force);
+}
+
+/**
+ * TeardownWorktreeStackWithOptions extends teardown with SHA-256 trusted preTeardown hooks
+ * and optional Redis prefix cleanup gated by Safe Mode and db.IsProdEnv confirmProd.
+ */
+export function TeardownWorktreeStackWithOptions(stackID: string, force: boolean, confirmProd: boolean, runHooks: boolean, redisConnID: string): $CancellablePromise<void> {
+    return $Call.ByID(3384404167, stackID, force, confirmProd, runHooks, redisConnID);
 }
 
 export function TrustLocalCA(): $CancellablePromise<void> {
@@ -347,16 +364,17 @@ const $$createType0 = vhosts$0.Site.createFrom;
 const $$createType1 = vhosts$0.DNSStatus.createFrom;
 const $$createType2 = $models.NativeProxyStatus.createFrom;
 const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = gitlocal$0.WorktreeInfo.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = store$0.RegisteredSite.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = share$0.TunnelInfo.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = vhosts$0.ProjectTask.createFrom;
-const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $Create.Array($$createType0);
-const $$createType13 = store$0.WorktreeStack.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = scaffold$0.Result.createFrom;
-const $$createType16 = vhosts$0.VhostSyncResult.createFrom;
+const $$createType4 = $models.WorktreeTeardownPrompt.createFrom;
+const $$createType5 = gitlocal$0.WorktreeInfo.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = store$0.RegisteredSite.createFrom;
+const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = share$0.TunnelInfo.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = vhosts$0.ProjectTask.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $Create.Array($$createType0);
+const $$createType14 = store$0.WorktreeStack.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = scaffold$0.Result.createFrom;
+const $$createType17 = vhosts$0.VhostSyncResult.createFrom;

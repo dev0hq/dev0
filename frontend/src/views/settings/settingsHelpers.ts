@@ -90,6 +90,8 @@ export const DEFAULT_DAEMON_CONFIG: NonNullable<Config['daemon']> = {
   ownProxy: false,
   ownTunnels: false,
   ownScheduler: false,
+  ownMCP: false,
+  ownPTY: false,
 };
 
 export const DEFAULT_REMOTES_CONFIG: NonNullable<Config['remotes']> = {

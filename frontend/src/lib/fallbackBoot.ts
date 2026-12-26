@@ -65,6 +65,8 @@ export const FALLBACK_BOOT: BootstrapPayload = {
       ownProxy: false,
       ownTunnels: false,
       ownScheduler: false,
+      ownMCP: false,
+      ownPTY: false,
     },
     remotes: {
       defaultTimeoutSec: 30,

@@ -1765,7 +1765,7 @@ export class PluginMCPToolInfo {
 }
 
 /**
- * PluginNegotiationResult reports the outcome of an explicit Protocol v5 negotiation handshake.
+ * PluginNegotiationResult reports the outcome of an explicit Protocol v6 negotiation handshake.
  */
 export class PluginNegotiationResult {
     "id": string;
@@ -3687,6 +3687,26 @@ export class WorktreeStackRequest {
      */
     "redisPrefix"?: string;
 
+    /**
+     * optional saved Redis connection ID for cleanup
+     */
+    "redisConnId"?: string;
+
+    /**
+     * explicit confirmation for prod-tagged ops
+     */
+    "confirmProd"?: boolean;
+
+    /**
+     * run SHA-256 trusted postCreate template hooks
+     */
+    "runHooks"?: boolean;
+
+    /**
+     * ignore .dev0.json worktree template defaults
+     */
+    "skipTemplate"?: boolean;
+
     /** Creates a new WorktreeStackRequest instance. */
     constructor($$source: Partial<WorktreeStackRequest> = {}) {
         if (!("site" in $$source)) {
@@ -3705,6 +3725,62 @@ export class WorktreeStackRequest {
     static createFrom($$source: any = {}): WorktreeStackRequest {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new WorktreeStackRequest($$parsedSource as Partial<WorktreeStackRequest>);
+    }
+}
+
+/**
+ * WorktreeTeardownPrompt exposes PR-close teardown metadata for a persisted worktree stack.
+ */
+export class WorktreeTeardownPrompt {
+    "stackId": string;
+    "domain": string;
+    "branch": string;
+    "promptOnPrClose": boolean;
+    "hasClonedDb": boolean;
+    "hasRedisPrefix": boolean;
+    "hasPreTeardown": boolean;
+    "requiresConfirm": boolean;
+    "message": string;
+
+    /** Creates a new WorktreeTeardownPrompt instance. */
+    constructor($$source: Partial<WorktreeTeardownPrompt> = {}) {
+        if (!("stackId" in $$source)) {
+            this["stackId"] = "";
+        }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("branch" in $$source)) {
+            this["branch"] = "";
+        }
+        if (!("promptOnPrClose" in $$source)) {
+            this["promptOnPrClose"] = false;
+        }
+        if (!("hasClonedDb" in $$source)) {
+            this["hasClonedDb"] = false;
+        }
+        if (!("hasRedisPrefix" in $$source)) {
+            this["hasRedisPrefix"] = false;
+        }
+        if (!("hasPreTeardown" in $$source)) {
+            this["hasPreTeardown"] = false;
+        }
+        if (!("requiresConfirm" in $$source)) {
+            this["requiresConfirm"] = false;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorktreeTeardownPrompt instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorktreeTeardownPrompt {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WorktreeTeardownPrompt($$parsedSource as Partial<WorktreeTeardownPrompt>);
     }
 }
 

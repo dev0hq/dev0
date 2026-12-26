@@ -112,6 +112,15 @@ export function GlobalSearchV2(query: string, limit: number): $CancellablePromis
     });
 }
 
+/**
+ * HeartbeatWindowConnectionLock extends a WindowSyncHub v3 connection lock lease locally and via dev0d.
+ */
+export function HeartbeatWindowConnectionLock(connID: string, windowID: string, leaseTTLSeconds: number): $CancellablePromise<daemon$0.ConnectionLockEntry> {
+    return $Call.ByID(593531477, connID, windowID, leaseTTLSeconds).then(($result: any) => {
+        return $$createType7($result);
+    });
+}
+
 export function InstallUpdate(): $CancellablePromise<void> {
     return $Call.ByID(3739105940);
 }
@@ -121,7 +130,7 @@ export function InstallUpdate(): $CancellablePromise<void> {
  */
 export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> {
     return $Call.ByID(3072574237).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -130,7 +139,7 @@ export function ListMCPAuditLog(): $CancellablePromise<$models.MCPAuditEntry[]> 
  */
 export function ListMCPToolSessionRules(): $CancellablePromise<$models.MCPToolSessionRule[]> {
     return $Call.ByID(1210032867).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType11($result);
     });
 }
 
@@ -139,7 +148,7 @@ export function ListMCPToolSessionRules(): $CancellablePromise<$models.MCPToolSe
  */
 export function ListOpenWindows(): $CancellablePromise<$models.OpenWindowInfo[]> {
     return $Call.ByID(3958076983).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType13($result);
     });
 }
 
@@ -148,7 +157,16 @@ export function ListOpenWindows(): $CancellablePromise<$models.OpenWindowInfo[]>
  */
 export function ListPendingMCPWrites(): $CancellablePromise<$models.MCPPendingWrite[]> {
     return $Call.ByID(1483747223).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType15($result);
+    });
+}
+
+/**
+ * ListWindowConnectionLocks returns live non-expired connection locks from dev0d or the local hub.
+ */
+export function ListWindowConnectionLocks(): $CancellablePromise<daemon$0.ConnectionLockEntry[]> {
+    return $Call.ByID(3066161562).then(($result: any) => {
+        return $$createType16($result);
     });
 }
 
@@ -185,7 +203,7 @@ export function PickFile(title: string, filterName: string, pattern: string): $C
  */
 export function QueryMCPAuditLog(q: $models.MCPAuditQuery): $CancellablePromise<$models.MCPAuditPage> {
     return $Call.ByID(8943877, q).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType17($result);
     });
 }
 
@@ -233,7 +251,7 @@ export function RestoreWindow(): $CancellablePromise<void> {
 
 export function SaveConfig(next: config$0.Config): $CancellablePromise<config$0.Config> {
     return $Call.ByID(3788116105, next).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType18($result);
     });
 }
 
@@ -258,7 +276,7 @@ export function SetClipboardText(text: string): $CancellablePromise<boolean> {
  */
 export function SetMCPToolSessionRule(tool: string, scope: string): $CancellablePromise<$models.MCPToolSessionRule> {
     return $Call.ByID(1767516838, tool, scope).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType10($result);
     });
 }
 
@@ -267,7 +285,7 @@ export function SetMCPToolSessionRule(tool: string, scope: string): $Cancellable
  */
 export function SetMCPToolSessionRuleWithTTL(tool: string, scope: string, ttlMinutes: number): $CancellablePromise<$models.MCPToolSessionRule> {
     return $Call.ByID(1411154218, tool, scope, ttlMinutes).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType10($result);
     });
 }
 
@@ -345,13 +363,15 @@ const $$createType3 = $models.MCPHubStatus.createFrom;
 const $$createType4 = daemon$0.WindowState.createFrom;
 const $$createType5 = $models.GlobalSearchHit.createFrom;
 const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $models.MCPAuditEntry.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $models.MCPToolSessionRule.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $models.OpenWindowInfo.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = $models.MCPPendingWrite.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $models.MCPAuditPage.createFrom;
-const $$createType16 = config$0.Config.createFrom;
+const $$createType7 = daemon$0.ConnectionLockEntry.createFrom;
+const $$createType8 = $models.MCPAuditEntry.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $models.MCPToolSessionRule.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = $models.OpenWindowInfo.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $models.MCPPendingWrite.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = $Create.Array($$createType7);
+const $$createType17 = $models.MCPAuditPage.createFrom;
+const $$createType18 = config$0.Config.createFrom;

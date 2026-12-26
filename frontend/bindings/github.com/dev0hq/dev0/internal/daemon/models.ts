@@ -17,6 +17,8 @@ export class ConnectionLockEntry {
     "kind": string;
     "windowId": string;
     "lockedAt"?: string;
+    "expiresAt"?: string;
+    "leaseTtlSeconds"?: number;
     "readOnly"?: boolean;
 
     /** Creates a new ConnectionLockEntry instance. */
@@ -121,6 +123,65 @@ export class JobHistoryEntry {
     static createFrom($$source: any = {}): JobHistoryEntry {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new JobHistoryEntry($$parsedSource as Partial<JobHistoryEntry>);
+    }
+}
+
+/**
+ * PTYSessionInfo describes a detachable PTY session hosted by dev0d.
+ */
+export class PTYSessionInfo {
+    "id": string;
+    "shell": string;
+    "workDir": string;
+    "overlay"?: string;
+    "safeMode"?: boolean;
+    "cols": number;
+    "rows": number;
+    "createdAt": string;
+    "attachedCount": number;
+    "running": boolean;
+    "exitCode"?: number;
+    "scrollbackBytes": number;
+
+    /** Creates a new PTYSessionInfo instance. */
+    constructor($$source: Partial<PTYSessionInfo> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("shell" in $$source)) {
+            this["shell"] = "";
+        }
+        if (!("workDir" in $$source)) {
+            this["workDir"] = "";
+        }
+        if (!("cols" in $$source)) {
+            this["cols"] = 0;
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = 0;
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+        if (!("attachedCount" in $$source)) {
+            this["attachedCount"] = 0;
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("scrollbackBytes" in $$source)) {
+            this["scrollbackBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PTYSessionInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PTYSessionInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PTYSessionInfo($$parsedSource as Partial<PTYSessionInfo>);
     }
 }
 

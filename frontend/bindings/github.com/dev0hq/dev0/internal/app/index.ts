@@ -114,5 +114,6 @@ export {
     WorkspaceVaultDiff,
     WorkspaceVaultResult,
     WorkspaceVaultStatus,
-    WorktreeStackRequest
+    WorktreeStackRequest,
+    WorktreeTeardownPrompt
 } from "./models.js";

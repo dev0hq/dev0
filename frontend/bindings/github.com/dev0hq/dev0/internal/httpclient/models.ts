@@ -429,6 +429,306 @@ export class ExtractorRule {
 }
 
 /**
+ * GRPCMethodInfo describes one method discovered from FileDescriptorProto reflection.
+ */
+export class GRPCMethodInfo {
+    "name": string;
+    "fullMethod": string;
+    "inputType"?: string;
+    "outputType"?: string;
+    "clientStreaming"?: boolean;
+    "serverStreaming"?: boolean;
+
+    /** Creates a new GRPCMethodInfo instance. */
+    constructor($$source: Partial<GRPCMethodInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("fullMethod" in $$source)) {
+            this["fullMethod"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCMethodInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCMethodInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new GRPCMethodInfo($$parsedSource as Partial<GRPCMethodInfo>);
+    }
+}
+
+/**
+ * GRPCReflectionRequest describes a pure-Go gRPC server reflection discovery request.
+ */
+export class GRPCReflectionRequest {
+    "target": string;
+    "plaintext"?: boolean;
+    "skipVerify"?: boolean;
+    "timeoutSec"?: number;
+    "metadata"?: { [_ in string]?: string };
+
+    /** Creates a new GRPCReflectionRequest instance. */
+    constructor($$source: Partial<GRPCReflectionRequest> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCReflectionRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCReflectionRequest {
+        const $$createField4_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("metadata" in $$parsedSource) {
+            $$parsedSource["metadata"] = $$createField4_0($$parsedSource["metadata"]);
+        }
+        return new GRPCReflectionRequest($$parsedSource as Partial<GRPCReflectionRequest>);
+    }
+}
+
+/**
+ * GRPCReflectionResult captures services discovered via gRPC v1/v1alpha ServerReflection.
+ */
+export class GRPCReflectionResult {
+    "target": string;
+
+    /**
+     * v1 | v1alpha
+     */
+    "protocolVersion": string;
+    "services": GRPCServiceInfo[];
+    "durationMs": number;
+    "warnings"?: string[];
+
+    /** Creates a new GRPCReflectionResult instance. */
+    constructor($$source: Partial<GRPCReflectionResult> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("protocolVersion" in $$source)) {
+            this["protocolVersion"] = "";
+        }
+        if (!("services" in $$source)) {
+            this["services"] = [];
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCReflectionResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCReflectionResult {
+        const $$createField2_0 = $$createType6;
+        const $$createField4_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("services" in $$parsedSource) {
+            $$parsedSource["services"] = $$createField2_0($$parsedSource["services"]);
+        }
+        if ("warnings" in $$parsedSource) {
+            $$parsedSource["warnings"] = $$createField4_0($$parsedSource["warnings"]);
+        }
+        return new GRPCReflectionResult($$parsedSource as Partial<GRPCReflectionResult>);
+    }
+}
+
+/**
+ * GRPCServiceInfo describes one reflected gRPC service and its discovered methods.
+ */
+export class GRPCServiceInfo {
+    "name": string;
+    "methods"?: GRPCMethodInfo[];
+
+    /** Creates a new GRPCServiceInfo instance. */
+    constructor($$source: Partial<GRPCServiceInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCServiceInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCServiceInfo {
+        const $$createField1_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("methods" in $$parsedSource) {
+            $$parsedSource["methods"] = $$createField1_0($$parsedSource["methods"]);
+        }
+        return new GRPCServiceInfo($$parsedSource as Partial<GRPCServiceInfo>);
+    }
+}
+
+/**
+ * GRPCUnaryRequest describes a pure-Go HTTP/2 gRPC unary invocation.
+ */
+export class GRPCUnaryRequest {
+    "target": string;
+    "service": string;
+    "method": string;
+    "plaintext"?: boolean;
+    "skipVerify"?: boolean;
+    "timeoutSec"?: number;
+    "metadata"?: { [_ in string]?: string };
+
+    /**
+     * empty | base64 | hex | json
+     */
+    "payloadFmt"?: string;
+    "payload"?: string;
+
+    /** Creates a new GRPCUnaryRequest instance. */
+    constructor($$source: Partial<GRPCUnaryRequest> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("service" in $$source)) {
+            this["service"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCUnaryRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCUnaryRequest {
+        const $$createField6_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("metadata" in $$parsedSource) {
+            $$parsedSource["metadata"] = $$createField6_0($$parsedSource["metadata"]);
+        }
+        return new GRPCUnaryRequest($$parsedSource as Partial<GRPCUnaryRequest>);
+    }
+}
+
+/**
+ * GRPCUnaryResponse captures gRPC status, redacted headers/trailers, raw bytes, and decoded wire fields.
+ */
+export class GRPCUnaryResponse {
+    "target": string;
+    "fullMethod": string;
+    "httpStatus": number;
+    "grpcStatus": number;
+    "grpcStatusStr": string;
+    "grpcMessage"?: string;
+    "headers": { [_ in string]?: string };
+    "trailers": { [_ in string]?: string };
+    "payloadBase64"?: string;
+    "payloadBytes": number;
+    "decodedFields"?: GRPCWireField[];
+    "durationMs": number;
+    "truncated"?: boolean;
+
+    /** Creates a new GRPCUnaryResponse instance. */
+    constructor($$source: Partial<GRPCUnaryResponse> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("fullMethod" in $$source)) {
+            this["fullMethod"] = "";
+        }
+        if (!("httpStatus" in $$source)) {
+            this["httpStatus"] = 0;
+        }
+        if (!("grpcStatus" in $$source)) {
+            this["grpcStatus"] = 0;
+        }
+        if (!("grpcStatusStr" in $$source)) {
+            this["grpcStatusStr"] = "";
+        }
+        if (!("headers" in $$source)) {
+            this["headers"] = {};
+        }
+        if (!("trailers" in $$source)) {
+            this["trailers"] = {};
+        }
+        if (!("payloadBytes" in $$source)) {
+            this["payloadBytes"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCUnaryResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCUnaryResponse {
+        const $$createField6_0 = $$createType0;
+        const $$createField7_0 = $$createType0;
+        const $$createField10_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField6_0($$parsedSource["headers"]);
+        }
+        if ("trailers" in $$parsedSource) {
+            $$parsedSource["trailers"] = $$createField7_0($$parsedSource["trailers"]);
+        }
+        if ("decodedFields" in $$parsedSource) {
+            $$parsedSource["decodedFields"] = $$createField10_0($$parsedSource["decodedFields"]);
+        }
+        return new GRPCUnaryResponse($$parsedSource as Partial<GRPCUnaryResponse>);
+    }
+}
+
+/**
+ * GRPCWireField is one decoded protobuf wire field for schema-less inspection.
+ */
+export class GRPCWireField {
+    "fieldNumber": number;
+
+    /**
+     * varint | fixed64 | bytes | fixed32
+     */
+    "wireType": string;
+    "uint64"?: number | null;
+    "string"?: string;
+    "base64"?: string;
+    "nested"?: GRPCWireField[];
+
+    /** Creates a new GRPCWireField instance. */
+    constructor($$source: Partial<GRPCWireField> = {}) {
+        if (!("fieldNumber" in $$source)) {
+            this["fieldNumber"] = 0;
+        }
+        if (!("wireType" in $$source)) {
+            this["wireType"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new GRPCWireField instance from a string or object.
+     */
+    static createFrom($$source: any = {}): GRPCWireField {
+        const $$createField5_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("nested" in $$parsedSource) {
+            $$parsedSource["nested"] = $$createField5_0($$parsedSource["nested"]);
+        }
+        return new GRPCWireField($$parsedSource as Partial<GRPCWireField>);
+    }
+}
+
+/**
  * GraphQLRequest defines a GraphQL HTTP POST request.
  */
 export class GraphQLRequest {
@@ -496,9 +796,9 @@ export class GraphQLSchemaSummary {
      * Creates a new GraphQLSchemaSummary instance from a string or object.
      */
     static createFrom($$source: any = {}): GraphQLSchemaSummary {
-        const $$createField0_0 = $$createType5;
-        const $$createField1_0 = $$createType5;
-        const $$createField2_0 = $$createType7;
+        const $$createField0_0 = $$createType7;
+        const $$createField1_0 = $$createType7;
+        const $$createField2_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("queryFields" in $$parsedSource) {
             $$parsedSource["queryFields"] = $$createField0_0($$parsedSource["queryFields"]);
@@ -537,7 +837,7 @@ export class GraphQLTypeSummary {
      * Creates a new GraphQLTypeSummary instance from a string or object.
      */
     static createFrom($$source: any = {}): GraphQLTypeSummary {
-        const $$createField2_0 = $$createType5;
+        const $$createField2_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fields" in $$parsedSource) {
             $$parsedSource["fields"] = $$createField2_0($$parsedSource["fields"]);
@@ -621,7 +921,7 @@ export class ImportedCollection {
      */
     static createFrom($$source: any = {}): ImportedCollection {
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType9;
+        const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("variables" in $$parsedSource) {
             $$parsedSource["variables"] = $$createField4_0($$parsedSource["variables"]);
@@ -657,7 +957,7 @@ export class ImportedRequest {
      * Creates a new ImportedRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ImportedRequest {
-        const $$createField2_0 = $$createType10;
+        const $$createField2_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("request" in $$parsedSource) {
             $$parsedSource["request"] = $$createField2_0($$parsedSource["request"]);
@@ -745,7 +1045,7 @@ export class Request {
     static createFrom($$source: any = {}): Request {
         const $$createField2_0 = $$createType0;
         const $$createField9_0 = $$createType0;
-        const $$createField12_0 = $$createType5;
+        const $$createField12_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField2_0($$parsedSource["headers"]);
@@ -797,7 +1097,7 @@ export class Response {
      */
     static createFrom($$source: any = {}): Response {
         const $$createField3_0 = $$createType0;
-        const $$createField5_0 = $$createType12;
+        const $$createField5_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
@@ -853,8 +1153,8 @@ export class ResponseDiffResult {
      * Creates a new ResponseDiffResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ResponseDiffResult {
-        const $$createField4_0 = $$createType14;
-        const $$createField5_0 = $$createType16;
+        const $$createField4_0 = $$createType20;
+        const $$createField5_0 = $$createType22;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headerDiffs" in $$parsedSource) {
             $$parsedSource["headerDiffs"] = $$createField4_0($$parsedSource["headerDiffs"]);
@@ -1185,15 +1485,21 @@ const $$createType1 = CollectionStepResult.createFrom;
 const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = AssertionResult.createFrom;
 const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = $Create.Array($Create.Any);
-const $$createType6 = GraphQLTypeSummary.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = ImportedRequest.createFrom;
+const $$createType5 = GRPCServiceInfo.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $Create.Array($Create.Any);
+const $$createType8 = GRPCMethodInfo.createFrom;
 const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = Request.createFrom;
-const $$createType11 = TimingBreakdown.createFrom;
-const $$createType12 = $Create.Nullable($$createType11);
-const $$createType13 = HeaderDiff.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = BodyDiffHunk.createFrom;
-const $$createType16 = $Create.Array($$createType15);
+const $$createType10 = GRPCWireField.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = GraphQLTypeSummary.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = ImportedRequest.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = Request.createFrom;
+const $$createType17 = TimingBreakdown.createFrom;
+const $$createType18 = $Create.Nullable($$createType17);
+const $$createType19 = HeaderDiff.createFrom;
+const $$createType20 = $Create.Array($$createType19);
+const $$createType21 = BodyDiffHunk.createFrom;
+const $$createType22 = $Create.Array($$createType21);

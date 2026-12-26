@@ -743,6 +743,90 @@ export class EncryptedBackupHeaderInfo {
 }
 
 /**
+ * ExplainPlanDiff summarizes performance and scan regressions between two EXPLAIN plans.
+ */
+export class ExplainPlanDiff {
+    "baselineEngine": string;
+    "candidateEngine": string;
+
+    /**
+     * regression | improved | neutral
+     */
+    "verdict": string;
+    "summary": string;
+    "totalCostDelta"?: number | null;
+    "totalCostDeltaPct"?: number | null;
+    "totalTimeDeltaMs"?: number | null;
+    "totalRowsDelta": number;
+    "baselineSeqScans": number;
+    "candidateSeqScans": number;
+    "addedSeqScans"?: string[];
+    "removedSeqScans"?: string[];
+    "addedIndexes"?: string[];
+    "removedIndexes"?: string[];
+    "nodeDiffs": ExplainPlanNodeDiff[];
+    "truncated"?: boolean;
+
+    /** Creates a new ExplainPlanDiff instance. */
+    constructor($$source: Partial<ExplainPlanDiff> = {}) {
+        if (!("baselineEngine" in $$source)) {
+            this["baselineEngine"] = "";
+        }
+        if (!("candidateEngine" in $$source)) {
+            this["candidateEngine"] = "";
+        }
+        if (!("verdict" in $$source)) {
+            this["verdict"] = "";
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = "";
+        }
+        if (!("totalRowsDelta" in $$source)) {
+            this["totalRowsDelta"] = 0;
+        }
+        if (!("baselineSeqScans" in $$source)) {
+            this["baselineSeqScans"] = 0;
+        }
+        if (!("candidateSeqScans" in $$source)) {
+            this["candidateSeqScans"] = 0;
+        }
+        if (!("nodeDiffs" in $$source)) {
+            this["nodeDiffs"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExplainPlanDiff instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExplainPlanDiff {
+        const $$createField10_0 = $$createType0;
+        const $$createField11_0 = $$createType0;
+        const $$createField12_0 = $$createType0;
+        const $$createField13_0 = $$createType0;
+        const $$createField14_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("addedSeqScans" in $$parsedSource) {
+            $$parsedSource["addedSeqScans"] = $$createField10_0($$parsedSource["addedSeqScans"]);
+        }
+        if ("removedSeqScans" in $$parsedSource) {
+            $$parsedSource["removedSeqScans"] = $$createField11_0($$parsedSource["removedSeqScans"]);
+        }
+        if ("addedIndexes" in $$parsedSource) {
+            $$parsedSource["addedIndexes"] = $$createField12_0($$parsedSource["addedIndexes"]);
+        }
+        if ("removedIndexes" in $$parsedSource) {
+            $$parsedSource["removedIndexes"] = $$createField13_0($$parsedSource["removedIndexes"]);
+        }
+        if ("nodeDiffs" in $$parsedSource) {
+            $$parsedSource["nodeDiffs"] = $$createField14_0($$parsedSource["nodeDiffs"]);
+        }
+        return new ExplainPlanDiff($$parsedSource as Partial<ExplainPlanDiff>);
+    }
+}
+
+/**
  * ExplainPlanNode represents a unified normalized query execution plan tree node
  * across Postgres, MySQL/MariaDB, SQLite, and MSSQL.
  */
@@ -778,12 +862,55 @@ export class ExplainPlanNode {
      * Creates a new ExplainPlanNode instance from a string or object.
      */
     static createFrom($$source: any = {}): ExplainPlanNode {
-        const $$createField13_0 = $$createType13;
+        const $$createField13_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("children" in $$parsedSource) {
             $$parsedSource["children"] = $$createField13_0($$parsedSource["children"]);
         }
         return new ExplainPlanNode($$parsedSource as Partial<ExplainPlanNode>);
+    }
+}
+
+/**
+ * ExplainPlanNodeDiff describes the change between matching baseline and candidate plan nodes.
+ */
+export class ExplainPlanNodeDiff {
+    "key": string;
+    "opBaseline"?: string;
+    "opCandidate"?: string;
+    "relation"?: string;
+    "indexBaseline"?: string;
+    "indexCandidate"?: string;
+    "costDelta"?: number | null;
+    "rowsDelta"?: number | null;
+    "timeDeltaMs"?: number | null;
+    "seqScanRegressed"?: boolean;
+    "indexAdded"?: boolean;
+    "indexRemoved"?: boolean;
+
+    /**
+     * added | removed | regressed | improved | unchanged
+     */
+    "change": string;
+
+    /** Creates a new ExplainPlanNodeDiff instance. */
+    constructor($$source: Partial<ExplainPlanNodeDiff> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("change" in $$source)) {
+            this["change"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExplainPlanNodeDiff instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExplainPlanNodeDiff {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ExplainPlanNodeDiff($$parsedSource as Partial<ExplainPlanNodeDiff>);
     }
 }
 
@@ -839,8 +966,8 @@ export class ExplainPlanResult {
      * Creates a new ExplainPlanResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ExplainPlanResult {
-        const $$createField4_0 = $$createType13;
-        const $$createField5_0 = $$createType13;
+        const $$createField4_0 = $$createType15;
+        const $$createField5_0 = $$createType15;
         const $$createField11_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("root" in $$parsedSource) {
@@ -985,7 +1112,7 @@ export class FKLookupResult {
      * Creates a new FKLookupResult instance from a string or object.
      */
     static createFrom($$source: any = {}): FKLookupResult {
-        const $$createField3_0 = $$createType15;
+        const $$createField3_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("options" in $$parsedSource) {
             $$parsedSource["options"] = $$createField3_0($$parsedSource["options"]);
@@ -1075,7 +1202,7 @@ export class ImportDataRequest {
      * Creates a new ImportDataRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ImportDataRequest {
-        const $$createField5_0 = $$createType16;
+        const $$createField5_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columnMap" in $$parsedSource) {
             $$parsedSource["columnMap"] = $$createField5_0($$parsedSource["columnMap"]);
@@ -1144,7 +1271,7 @@ export class ImportPreview {
      */
     static createFrom($$source: any = {}): ImportPreview {
         const $$createField1_0 = $$createType0;
-        const $$createField2_0 = $$createType17;
+        const $$createField2_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -1308,8 +1435,8 @@ export class QueryPlan {
      */
     static createFrom($$source: any = {}): QueryPlan {
         const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType19;
-        const $$createField6_0 = $$createType21;
+        const $$createField5_0 = $$createType21;
+        const $$createField6_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
@@ -1368,8 +1495,8 @@ export class QueryResult {
      */
     static createFrom($$source: any = {}): QueryResult {
         const $$createField0_0 = $$createType0;
-        const $$createField1_0 = $$createType19;
-        const $$createField9_0 = $$createType23;
+        const $$createField1_0 = $$createType21;
+        const $$createField9_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -1414,7 +1541,7 @@ export class QueryResultSet {
      */
     static createFrom($$source: any = {}): QueryResultSet {
         const $$createField0_0 = $$createType0;
-        const $$createField1_0 = $$createType19;
+        const $$createField1_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
@@ -1836,7 +1963,7 @@ export class TableAlterOp {
      * Creates a new TableAlterOp instance from a string or object.
      */
     static createFrom($$source: any = {}): TableAlterOp {
-        const $$createField1_0 = $$createType24;
+        const $$createField1_0 = $$createType26;
         const $$createField11_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("column" in $$parsedSource) {
@@ -1880,7 +2007,7 @@ export class TableDDL {
      * Creates a new TableDDL instance from a string or object.
      */
     static createFrom($$source: any = {}): TableDDL {
-        const $$createField3_0 = $$createType26;
+        const $$createField3_0 = $$createType28;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("indexes" in $$parsedSource) {
             $$parsedSource["indexes"] = $$createField3_0($$parsedSource["indexes"]);
@@ -2014,10 +2141,10 @@ export class TableFullSchema {
      * Creates a new TableFullSchema instance from a string or object.
      */
     static createFrom($$source: any = {}): TableFullSchema {
-        const $$createField8_0 = $$createType28;
-        const $$createField9_0 = $$createType26;
+        const $$createField8_0 = $$createType30;
+        const $$createField9_0 = $$createType28;
         const $$createField10_0 = $$createType9;
-        const $$createField11_0 = $$createType30;
+        const $$createField11_0 = $$createType32;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField8_0($$parsedSource["columns"]);
@@ -2063,8 +2190,8 @@ export class TablePreviewOptions {
      * Creates a new TablePreviewOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TablePreviewOptions {
-        const $$createField3_0 = $$createType32;
-        const $$createField4_0 = $$createType34;
+        const $$createField3_0 = $$createType34;
+        const $$createField4_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("sorts" in $$parsedSource) {
             $$parsedSource["sorts"] = $$createField3_0($$parsedSource["sorts"]);
@@ -2183,26 +2310,28 @@ const $$createType8 = ForeignKeyEdge.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = ColumnInfo.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = ExplainPlanNode.createFrom;
+const $$createType12 = ExplainPlanNodeDiff.createFrom;
 const $$createType13 = $Create.Array($$createType12);
-const $$createType14 = FKLookupOption.createFrom;
+const $$createType14 = ExplainPlanNode.createFrom;
 const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = $Create.Map($Create.Any, $Create.Any);
-const $$createType17 = $Create.Array($$createType0);
-const $$createType18 = $Create.Array($Create.Any);
-const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = PlanNode.createFrom;
+const $$createType16 = FKLookupOption.createFrom;
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = $Create.Map($Create.Any, $Create.Any);
+const $$createType19 = $Create.Array($$createType0);
+const $$createType20 = $Create.Array($Create.Any);
 const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = QueryResultSet.createFrom;
+const $$createType22 = PlanNode.createFrom;
 const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = ColumnSpec.createFrom;
-const $$createType25 = IndexInfo.createFrom;
-const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = ColumnDetail.createFrom;
+const $$createType24 = QueryResultSet.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = ColumnSpec.createFrom;
+const $$createType27 = IndexInfo.createFrom;
 const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = DBObjectInfo.createFrom;
+const $$createType29 = ColumnDetail.createFrom;
 const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = TableSortSpec.createFrom;
+const $$createType31 = DBObjectInfo.createFrom;
 const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = TableFilter.createFrom;
+const $$createType33 = TableSortSpec.createFrom;
 const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = TableFilter.createFrom;
+const $$createType36 = $Create.Array($$createType35);

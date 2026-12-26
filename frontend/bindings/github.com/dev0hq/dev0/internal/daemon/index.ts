@@ -5,6 +5,7 @@ export {
     ConnectionLockEntry,
     DetachedPaneState,
     JobHistoryEntry,
+    PTYSessionInfo,
     ProxyOwnerStatus,
     ScheduledJob,
     TunnelRecord,

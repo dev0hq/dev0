@@ -159,7 +159,7 @@ export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBoo
 }
 
 /**
- * NegotiatePlugin runs `plugin.hello` (Protocol v5 with v4/v3 fallback) against a running approved plugin.
+ * NegotiatePlugin runs `plugin.hello` (Protocol v6 with v5/v4 fallback, rejecting v3/v2) against a running approved plugin.
  */
 export function NegotiatePlugin(id: string): $CancellablePromise<$models.PluginNegotiationResult> {
     return $Call.ByID(4042033207, id).then(($result: any) => {

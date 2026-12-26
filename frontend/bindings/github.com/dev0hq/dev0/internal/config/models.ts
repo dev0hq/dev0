@@ -231,6 +231,8 @@ export class DaemonConfig {
     "ownProxy": boolean;
     "ownTunnels": boolean;
     "ownScheduler": boolean;
+    "ownMCP": boolean;
+    "ownPTY": boolean;
 
     /** Creates a new DaemonConfig instance. */
     constructor($$source: Partial<DaemonConfig> = {}) {
@@ -251,6 +253,12 @@ export class DaemonConfig {
         }
         if (!("ownScheduler" in $$source)) {
             this["ownScheduler"] = false;
+        }
+        if (!("ownMCP" in $$source)) {
+            this["ownMCP"] = false;
+        }
+        if (!("ownPTY" in $$source)) {
+            this["ownPTY"] = false;
         }
 
         Object.assign(this, $$source);
