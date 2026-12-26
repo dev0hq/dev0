@@ -1,5 +1,7 @@
 import * as wailsShell from '../../bindings/github.com/dev0hq/dev0/internal/app/shellapi';
 import * as wailsRuntime from '../../bindings/github.com/dev0hq/dev0/internal/app/runtimeapi';
+import type * as wapp from '../../bindings/github.com/dev0hq/dev0/internal/app/models';
+import type { MCPAuditPage, MCPAuditQuery } from '../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wconfig from '../../bindings/github.com/dev0hq/dev0/internal/config/models';
 import type * as wdaemon from '../../bindings/github.com/dev0hq/dev0/internal/daemon/models';
 import type * as wimporter from '../../bindings/github.com/dev0hq/dev0/internal/importer/models';
@@ -219,6 +221,20 @@ export const coreApi = {
       () => ({
         state: 'unconfigured',
         currentVersion: FALLBACK_APP_VERSION,
+        channel: 'stable',
+        available: false,
+        signed: false,
+      }),
+    ),
+  setUpdateChannel: (channel: 'stable' | 'prerelease') =>
+    invoke<UpdateStatus>(
+      'ShellAPI',
+      'SetUpdateChannel',
+      () => wailsShell.SetUpdateChannel(channel),
+      () => ({
+        state: 'unconfigured',
+        currentVersion: FALLBACK_APP_VERSION,
+        channel,
         available: false,
         signed: false,
       }),
@@ -231,6 +247,7 @@ export const coreApi = {
       () => ({
         state: 'unconfigured',
         currentVersion: FALLBACK_APP_VERSION,
+        channel: 'stable',
         available: false,
         signed: false,
       }),
@@ -308,6 +325,17 @@ export const coreApi = {
   setMCPToolSessionRule: (tool: string, scope: 'once' | 'session') =>
     invoke<MCPToolSessionRule>('ShellAPI', 'SetMCPToolSessionRule', () =>
       wailsShell.SetMCPToolSessionRule(tool, scope),
+    ),
+  setMCPToolSessionRuleWithTTL: (tool: string, scope: 'once' | 'session', ttlMinutes: number) =>
+    invoke<MCPToolSessionRule>('ShellAPI', 'SetMCPToolSessionRuleWithTTL', () =>
+      wailsShell.SetMCPToolSessionRuleWithTTL(tool, scope, ttlMinutes),
+    ),
+  queryMCPAuditLog: (query: MCPAuditQuery) =>
+    invoke<MCPAuditPage>(
+      'ShellAPI',
+      'QueryMCPAuditLog',
+      () => wailsShell.QueryMCPAuditLog(query as unknown as wapp.MCPAuditQuery),
+      () => ({ entries: [], total: 0, limit: query.limit ?? 100, offset: query.offset ?? 0, hasMore: false }),
     ),
   listMCPToolSessionRules: () =>
     invoke<MCPToolSessionRule[]>(

@@ -19,18 +19,63 @@ const (
 	// MCPPolicyAllowOnce permits a single non-production interactive-write call for a specific tool.
 	MCPPolicyAllowOnce = "once"
 	// MCPPolicyAllowSession permits non-production interactive-write calls for a specific tool
-	// until cleared or until the MCP hub stops. Never bypasses prod confirmation or ErrMCPNoGUIApprover.
+	// until TTL expiry, cleared, or until the MCP hub stops. Never bypasses prod confirmation or ErrMCPNoGUIApprover.
 	MCPPolicyAllowSession = "session"
+	// defaultMCPSessionRuleTTL bounds in-memory non-prod session rules when no explicit TTL is configured.
+	defaultMCPSessionRuleTTL = 30 * time.Minute
+	// maxMCPSessionRuleTTL hard-caps in-memory non-prod session rule lifetimes.
+	maxMCPSessionRuleTTL = 4 * time.Hour
 )
 
 // MCPToolSessionRule describes an in-memory, session-scoped non-prod approval rule for one MCP tool.
-// Rules are never persisted to disk and never bypass production confirmation or headless fail-closed guards.
+// Rules are never persisted to disk, expire after TTL, and never bypass production confirmation or headless fail-closed guards.
 type MCPToolSessionRule struct {
 	Tool          string `json:"tool"`
 	Scope         string `json:"scope"` // "once" | "session"
 	NonProdOnly   bool   `json:"nonProdOnly"`
 	CreatedAt     string `json:"createdAt"`
+	ExpiresAt     string `json:"expiresAt,omitempty"`
+	TTLMinutes    int    `json:"ttlMinutes,omitempty"`
 	UsesRemaining int    `json:"usesRemaining"` // 1 for "once", -1 for "session"
+}
+
+func (a *App) resolveMCPSessionRuleTTL(ttlMinutes int) time.Duration {
+	maxTTL := maxMCPSessionRuleTTL
+	defTTL := defaultMCPSessionRuleTTL
+	if a != nil {
+		if cfgMax := a.getConfig().MCP.Policy.MaxSessionRuleTTLMin; cfgMax > 0 {
+			candidate := time.Duration(cfgMax) * time.Minute
+			if candidate < maxTTL {
+				maxTTL = candidate
+			}
+			if candidate < defTTL {
+				defTTL = candidate
+			}
+		}
+	}
+	if ttlMinutes <= 0 {
+		return defTTL
+	}
+	req := time.Duration(ttlMinutes) * time.Minute
+	if req > maxTTL {
+		return maxTTL
+	}
+	return req
+}
+
+func isMCPSessionRuleExpired(rule *MCPToolSessionRule, now time.Time) bool {
+	if rule == nil {
+		return true
+	}
+	if strings.TrimSpace(rule.ExpiresAt) == "" {
+		return false
+	}
+	exp, err := time.Parse(time.RFC3339, rule.ExpiresAt)
+	if err != nil {
+		// Malformed expiry fails closed.
+		return true
+	}
+	return !now.Before(exp)
 }
 
 func normalizeMCPPolicyScope(scope string) (string, error) {
@@ -386,12 +431,19 @@ func (a *App) tryConsumeMCPSessionRule(tool string, rawArgs json.RawMessage) boo
 		h.mu.Unlock()
 		return false
 	}
+	if isMCPSessionRuleExpired(rule, time.Now().UTC()) {
+		delete(h.sessionRules, cleanTool)
+		expiredEntry := h.recordAuditLocked("mcp_policy", h.mode, "timeout", fmt.Sprintf("expired non-prod %s rule for %s", rule.Scope, cleanTool))
+		h.mu.Unlock()
+		a.persistMCPAudit(expiredEntry)
+		return false
+	}
 	scope := rule.Scope
 	switch scope {
 	case MCPPolicyAllowOnce:
 		delete(h.sessionRules, cleanTool)
 	case MCPPolicyAllowSession:
-		// keep active for the remainder of the session
+		// keep active until TTL expiry, clear, or hub stop
 	default:
 		delete(h.sessionRules, cleanTool)
 		h.mu.Unlock()
@@ -404,8 +456,14 @@ func (a *App) tryConsumeMCPSessionRule(tool string, rawArgs json.RawMessage) boo
 }
 
 // SetMCPToolSessionRule registers an in-memory non-prod allow-once or allow-for-session rule
-// for an exact MCP tool name. Never bypasses prod confirmation or ErrMCPNoGUIApprover.
+// for an exact MCP tool name using the default TTL. Never bypasses prod confirmation or ErrMCPNoGUIApprover.
 func (a *App) SetMCPToolSessionRule(tool, scope string) (MCPToolSessionRule, error) {
+	return a.SetMCPToolSessionRuleWithTTL(tool, scope, 0)
+}
+
+// SetMCPToolSessionRuleWithTTL registers an in-memory non-prod allow-once or allow-for-session rule
+// for an exact MCP tool name bounded by ttlMinutes (capped by policy/maxMCPSessionRuleTTL).
+func (a *App) SetMCPToolSessionRuleWithTTL(tool, scope string, ttlMinutes int) (MCPToolSessionRule, error) {
 	if a == nil {
 		return MCPToolSessionRule{}, errors.New("app unavailable")
 	}
@@ -417,6 +475,8 @@ func (a *App) SetMCPToolSessionRule(tool, scope string) (MCPToolSessionRule, err
 	if err != nil {
 		return MCPToolSessionRule{}, err
 	}
+	ttl := a.resolveMCPSessionRuleTTL(ttlMinutes)
+	now := time.Now().UTC()
 	uses := -1
 	if normScope == MCPPolicyAllowOnce {
 		uses = 1
@@ -425,7 +485,9 @@ func (a *App) SetMCPToolSessionRule(tool, scope string) (MCPToolSessionRule, err
 		Tool:          cleanTool,
 		Scope:         normScope,
 		NonProdOnly:   true,
-		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
+		CreatedAt:     now.Format(time.RFC3339),
+		ExpiresAt:     now.Add(ttl).Format(time.RFC3339),
+		TTLMinutes:    int(ttl / time.Minute),
 		UsesRemaining: uses,
 	}
 	h := a.mcpHub()
@@ -435,25 +497,28 @@ func (a *App) SetMCPToolSessionRule(tool, scope string) (MCPToolSessionRule, err
 	}
 	cp := rule
 	h.sessionRules[cleanTool] = &cp
-	entry := h.recordAuditLocked("mcp_policy", h.mode, "updated", fmt.Sprintf("set non-prod %s rule for %s", normScope, cleanTool))
+	entry := h.recordAuditLocked("mcp_policy", h.mode, "updated", fmt.Sprintf("set non-prod %s rule for %s (ttl %dm)", normScope, cleanTool, rule.TTLMinutes))
 	h.mu.Unlock()
 	a.persistMCPAudit(entry)
 	return rule, nil
 }
 
-// ListMCPToolSessionRules returns all active in-memory session-scoped MCP approval rules.
+// ListMCPToolSessionRules returns all active (non-expired) in-memory session-scoped MCP approval rules.
 func (a *App) ListMCPToolSessionRules() []MCPToolSessionRule {
 	h := a.existingMCPHub()
 	if h == nil {
 		return []MCPToolSessionRule{}
 	}
+	now := time.Now().UTC()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]MCPToolSessionRule, 0, len(h.sessionRules))
-	for _, r := range h.sessionRules {
-		if r != nil {
-			out = append(out, *r)
+	for k, r := range h.sessionRules {
+		if r == nil || isMCPSessionRuleExpired(r, now) {
+			delete(h.sessionRules, k)
+			continue
 		}
+		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Tool < out[j].Tool })
 	return out
@@ -552,6 +617,11 @@ func (a *App) ExportMCPAuditLog(format string) (string, error) {
 // SetMCPToolSessionRule registers a non-prod session approval rule (exposed on ShellAPI).
 func (s *ShellAPI) SetMCPToolSessionRule(tool, scope string) (MCPToolSessionRule, error) {
 	return s.a.SetMCPToolSessionRule(tool, scope)
+}
+
+// SetMCPToolSessionRuleWithTTL registers a TTL-bounded non-prod session approval rule (exposed on ShellAPI).
+func (s *ShellAPI) SetMCPToolSessionRuleWithTTL(tool, scope string, ttlMinutes int) (MCPToolSessionRule, error) {
+	return s.a.SetMCPToolSessionRuleWithTTL(tool, scope, ttlMinutes)
 }
 
 // ListMCPToolSessionRules returns active non-prod session approval rules (exposed on ShellAPI).

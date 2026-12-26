@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"strings"
 	"testing"
 )
 
@@ -144,7 +145,40 @@ func TestGetUpdateStatusSigned(t *testing.T) {
 	}
 
 	UpdaterPublicKeyBase64 = base64.StdEncoding.EncodeToString(make([]byte, 12))
-	if st := a.GetUpdateStatus(); st.Signed || st.Error == "" {
-		t.Fatalf("invalid key: expected Signed=false with non-empty Error, got %+v", st)
+	if st := a.GetUpdateStatus(); st.Signed || st.Error == "" || !st.SignatureFailed || st.RecoveryHint == "" {
+		t.Fatalf("invalid key: expected Signed=false, SignatureFailed=true, non-empty Error & RecoveryHint, got %+v", st)
+	}
+}
+
+func TestUpdateChannelAndSignatureRecovery(t *testing.T) {
+	a := &App{}
+	shell := &ShellAPI{a: a}
+
+	if _, err := shell.SetUpdateChannel("nightly"); err == nil {
+		t.Fatal("expected unsupported update channel rejected")
+	}
+
+	st, err := shell.SetUpdateChannel(UpdateChannelPrerelease)
+	if err != nil || st.Channel != UpdateChannelPrerelease {
+		t.Fatalf("expected prerelease channel set, got st=%+v err=%v", st, err)
+	}
+
+	cfg, err := buildUpdaterConfigWithChannel("1.0.0", false, "", UpdateChannelPrerelease)
+	if err != nil || cfg.Channel != UpdateChannelPrerelease {
+		t.Fatalf("expected prerelease config, got cfg=%+v err=%v", cfg, err)
+	}
+
+	sigFailed, hint := classifyUpdateError("verify: Ed25519 signature mismatch")
+	if !sigFailed || !strings.Contains(strings.ToLower(hint), "do not install") {
+		t.Fatalf("expected actionable signature recovery hint, got sigFailed=%v hint=%q", sigFailed, hint)
+	}
+	nonSig, _ := classifyUpdateError("network timeout reaching api.github.com")
+	if nonSig {
+		t.Fatal("network timeout should not be classified as signature failure")
+	}
+
+	prog := normalizeUpdateProgressEvent(map[string]any{"written": 50, "total": 200, "rate": 1024})
+	if pct, _ := prog["percent"].(float64); pct != 25 {
+		t.Fatalf("expected 25%% progress, got %+v", prog)
 	}
 }
