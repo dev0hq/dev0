@@ -190,7 +190,13 @@ func TestMuxConnBackpressureCloseNoLeakAndVersionEcho(t *testing.T) {
 	if err := mc.Call(pCtx, "ping", nil, &pong); err != nil || !pong.Pong {
 		t.Fatalf("ping blocked or failed under slow consumer: pong=%+v err=%v", pong, err)
 	}
-	// Drain slow channel until closed; expect ErrCodeSlowClient.
+	// Wait for the unread slow stream to hit backpressureTimeout and close before draining.
+	select {
+	case <-slow.entry.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for slow stream to close with SLOW_CLIENT")
+	}
+	// Drain slow channel; expect ErrCodeSlowClient.
 	for range slow.Chunks() {
 	}
 	if slow.Err() == nil || !strings.Contains(slow.Err().Error(), ErrCodeSlowClient) {
