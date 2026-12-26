@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -73,10 +75,14 @@ func main() {
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
 			continue
 		}
+		var result any = map[string]any{"ok": true, "method": req.Method}
+		if req.Method == "plugin.hello" {
+			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+		}
 		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
-			"result":  map[string]any{"ok": true, "method": req.Method},
+			"result":  result,
 		}
 		b, _ := json.Marshal(resp)
 		fmt.Println(string(b))
@@ -185,21 +191,36 @@ func TestPluginsModuleApprovalLifecycleAndGuards(t *testing.T) {
 	if err != nil || st.State != plugins.StateRunning {
 		t.Fatalf("StartPlugin approved: st=%+v err=%v", st, err)
 	}
-	res, err := mod.api.CallPluginAction("fixture-echo", "hello", json.RawMessage(`{"x":1}`))
+	for _, badMethod := range []string{"hello", "plugin.hello", "db.query", "action.", "action.bad method", "action.-bad"} {
+		if _, err := mod.api.CallPluginAction("fixture-echo", badMethod, json.RawMessage(`{}`)); err == nil {
+			t.Fatalf("expected CallPluginAction to reject non-action method %q", badMethod)
+		}
+	}
+	res, err := mod.api.CallPluginAction("fixture-echo", "action.hello", json.RawMessage(`{"x":1}`))
 	if err != nil || !strings.Contains(string(res), `"ok":true`) {
 		t.Fatalf("CallPluginAction: res=%s err=%v", string(res), err)
+	}
+	// Approval drift after Start (digest or capabilities mismatch) must be blocked by checkPluginApproved inside CallPluginAction.
+	deps, _, err := mod.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deps.DB.SQL().Exec(`UPDATE plugin_approvals SET sha256 = ? WHERE id = ?`, strings.Repeat("0", 64), "fixture-echo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.CallPluginAction("fixture-echo", "action.hello", json.RawMessage(`{"x":1}`)); err == nil {
+		t.Fatal("expected CallPluginAction to fail closed on approval digest mismatch")
+	}
+	if _, err := deps.DB.SQL().Exec(`UPDATE plugin_approvals SET sha256 = ? WHERE id = ?`, approval.SHA256, "fixture-echo"); err != nil {
+		t.Fatal(err)
 	}
 	if err := mod.api.StopPlugin("fixture-echo"); err != nil {
 		t.Fatalf("StopPlugin: %v", err)
 	}
 
-	// CLI subcommands: list, packs, verify.
-	cmds := mod.CLICommands()
-	if len(cmds) != 1 || cmds[0].Name != "plugins" {
-		t.Fatalf("unexpected CLI commands: %+v", cmds)
-	}
+	// CLI subcommands (unified under core `plugin` / `plugins` in CLI v4): list, packs, verify.
 	for _, sub := range []string{"list", "packs", "verify"} {
-		out, err := cmds[0].Run([]string{sub})
+		out, err := mod.runPluginsCLI([]string{sub})
 		if err != nil || out == nil {
 			t.Fatalf("CLI plugins %s: out=%v err=%v", sub, out, err)
 		}
@@ -284,7 +305,9 @@ func main() {
 			continue
 		}
 		var result any = map[string]any{"ok": true}
-		if req.Method == "ui.panel" {
+		if req.Method == "plugin.hello" {
+			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+		} else if req.Method == "ui.panel" {
 			result = map[string]any{
 				"title": "Fixture Panel",
 				"cards": []map[string]any{{"id": "status", "label": "Status", "value": "OK", "tone": "ok"}},
@@ -367,15 +390,20 @@ func main() {
 			_, _ = w.Write([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
 		case "/index.json":
 			packSum := sha256.Sum256([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
-			entries := []plugins.RegistryEntry{{
-				ID:          "reg-pack",
-				Name:        "Reg Pack",
-				Kind:        plugins.RegistryKindPack,
-				Version:     "1.0.0",
-				DownloadURL: "http://" + r.Host + "/pack.json",
-				SHA256:      hex.EncodeToString(packSum[:]),
-			}}
-			b, _ := json.Marshal(entries)
+			_, priv, _ := ed25519.GenerateKey(rand.Reader)
+			signed, _ := plugins.SignRegistryIndex(plugins.RegistryIndex{
+				SchemaVersion: 1,
+				Name:          "Test Registry",
+				Entries: []plugins.RegistryEntry{{
+					ID:          "reg-pack",
+					Name:        "Reg Pack",
+					Kind:        plugins.RegistryKindPack,
+					Version:     "1.0.0",
+					DownloadURL: "http://" + r.Host + "/pack.json",
+					SHA256:      hex.EncodeToString(packSum[:]),
+				}},
+			}, priv)
+			b, _ := json.Marshal(signed)
 			_, _ = w.Write(b)
 		default:
 			http.NotFound(w, r)

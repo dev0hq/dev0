@@ -117,7 +117,7 @@ func TestTOFUVerificationAndExecAndMismatchReject(t *testing.T) {
 		t.Fatalf("RunCommand failed: res=%#v err=%v", res, err)
 	}
 
-	// 3. TrustKnownHostsLine must reject wildcards, markers, and multiple hosts/lines.
+	// 3. Invalid known_hosts lines rejected by validateKnownHostsLine helper (challenge-only TOFU).
 	for _, bad := range []string{
 		"@cert-authority " + unk.Authorized,
 		"@revoked " + unk.Authorized,
@@ -125,8 +125,8 @@ func TestTOFUVerificationAndExecAndMismatchReject(t *testing.T) {
 		"a.test,b.test " + strings.Join(strings.Fields(unk.Authorized)[1:], " "),
 		unk.Authorized + "\n" + unk.Authorized,
 	} {
-		if err := mgr.TrustKnownHostsLine(bad); err == nil {
-			t.Fatalf("expected TrustKnownHostsLine to reject %q", bad)
+		if _, err := validateKnownHostsLine(bad); err == nil {
+			t.Fatalf("expected validateKnownHostsLine to reject %q", bad)
 		}
 	}
 

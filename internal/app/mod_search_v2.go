@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/workspace"
@@ -16,7 +18,87 @@ import (
 const (
 	defaultGlobalSearchLimit = 30
 	maxGlobalSearchLimit     = 60
+	wsQueryCacheTTL          = 15 * time.Second
 )
+
+type cachedWSQueries struct {
+	queriesDir string
+	loadedAt   time.Time
+	items      []workspace.WorkspaceSQLQuery
+}
+
+var (
+	wsQueryCacheMu sync.Mutex
+	wsQueryCache   = make(map[string]cachedWSQueries)
+)
+
+func loadCachedWorkspaceQueries(dir string) (queriesDir string, items []workspace.WorkspaceSQLQuery) {
+	key := strings.ToLower(filepath.Clean(dir))
+	now := time.Now()
+	wsQueryCacheMu.Lock()
+	if ent, ok := wsQueryCache[key]; ok && now.Sub(ent.loadedAt) < wsQueryCacheTTL {
+		wsQueryCacheMu.Unlock()
+		return ent.queriesDir, ent.items
+	}
+	wsQueryCacheMu.Unlock()
+
+	relDir := workspace.QueriesRelDir
+	if mf, _, err := config.LoadWorkspaceManifestV8(dir); err == nil && mf != nil && strings.TrimSpace(mf.QueriesDir) != "" {
+		relDir = strings.TrimSpace(mf.QueriesDir)
+	}
+	var list []workspace.WorkspaceSQLQuery
+	if relDir == workspace.QueriesRelDir {
+		list, _ = workspace.ListWorkspaceQueries(dir)
+	} else {
+		list = scanCustomQueriesDir(dir, relDir)
+	}
+	wsQueryCacheMu.Lock()
+	wsQueryCache[key] = cachedWSQueries{queriesDir: relDir, loadedAt: now, items: list}
+	wsQueryCacheMu.Unlock()
+	return relDir, list
+}
+
+func scanCustomQueriesDir(dir, relDir string) []workspace.WorkspaceSQLQuery {
+	meta, err := config.CollectWorkspaceQueriesForBundle(dir, relDir)
+	if err != nil {
+		return nil
+	}
+	out := make([]workspace.WorkspaceSQLQuery, 0, len(meta))
+	for _, m := range meta {
+		out = append(out, workspace.WorkspaceSQLQuery{
+			FileName:    m.FileName,
+			Name:        m.Name,
+			Description: m.Description,
+		})
+	}
+	return out
+}
+
+func syncSearchFTSIndex(db *store.DB, docs []GlobalSearchHit) {
+	if db == nil || db.SQL() == nil {
+		return
+	}
+	sqlDB := db.SQL()
+	_, err := sqlDB.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS search_v2_fts USING fts5(doc_key UNINDEXED, title, subtitle, kind, tokenize='unicode61')`)
+	if err != nil {
+		return // FTS5 unavailable in this SQLite build; caller falls back to in-memory scoring.
+	}
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return
+	}
+	_, _ = tx.Exec(`DELETE FROM search_v2_fts`)
+	stmt, err := tx.Prepare(`INSERT INTO search_v2_fts (doc_key, title, subtitle, kind) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, d := range docs {
+		_, _ = stmt.Exec(d.Kind+":"+d.ID, d.Title, d.Subtitle, d.Kind)
+	}
+	_ = tx.Commit()
+}
 
 // GlobalSearchHit represents a single ranked, redacted item from GlobalSearchV2.
 type GlobalSearchHit struct {
@@ -218,18 +300,18 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 		}
 	}
 
-	// Repo-local .dev0/queries/*.sql files (capped to first 16 workspace roots for latency).
+	// Repo-local SQL query files (honoring .dev0.json v7 queriesDir, TTL-cached to avoid per-keystroke disk scans).
 	for i, dir := range wsDirs {
 		if i >= 16 {
 			break
 		}
-		queries, err := workspace.ListWorkspaceQueries(dir)
-		if err != nil {
+		relDir, queries := loadCachedWorkspaceQueries(dir)
+		if len(queries) == 0 {
 			continue
 		}
 		baseName := filepath.Base(dir)
 		for _, wq := range queries {
-			sub := baseName + "/" + workspace.QueriesRelDir + "/" + wq.FileName
+			sub := baseName + "/" + relDir + "/" + wq.FileName
 			if wq.Description != "" {
 				sub = wq.Description + " · " + sub
 			}
@@ -278,7 +360,12 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 		}
 		// Saved SQL queries & HTTP saved requests
 		if a.db.SQL() != nil {
-			if rows, err := a.db.SQL().Query(`SELECT id, title, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC, title LIMIT 200`); err == nil {
+			func() {
+				rows, err := a.db.SQL().Query(`SELECT id, title, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC, title LIMIT 200`)
+				if err != nil {
+					return
+				}
+				defer func() { _ = rows.Close() }()
 				for rows.Next() {
 					var id, title, folder, sqlText, updatedAt string
 					if rows.Scan(&id, &title, &folder, &sqlText, &updatedAt) == nil {
@@ -292,9 +379,14 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 						addWithRecency("db_query", id, title, sub, "database", id, "query", updatedAt)
 					}
 				}
-				_ = rows.Close()
-			}
-			if rows, err := a.db.SQL().Query(`SELECT id, name, request_json, updated_at FROM http_requests ORDER BY updated_at DESC, name LIMIT 200`); err == nil {
+				_ = rows.Err()
+			}()
+			func() {
+				rows, err := a.db.SQL().Query(`SELECT id, name, request_json, updated_at FROM http_requests ORDER BY updated_at DESC, name LIMIT 200`)
+				if err != nil {
+					return
+				}
+				defer func() { _ = rows.Close() }()
 				for rows.Next() {
 					var id, name, raw, updatedAt string
 					if rows.Scan(&id, &name, &raw, &updatedAt) == nil {
@@ -310,8 +402,8 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 						addWithRecency("http_request", id, name, sub, "http", id, method, updatedAt)
 					}
 				}
-				_ = rows.Close()
-			}
+				_ = rows.Err()
+			}()
 		}
 	}
 
@@ -324,6 +416,9 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 		}
 		return hits[i].Title < hits[j].Title
 	})
+	if a.db != nil && q == "" {
+		syncSearchFTSIndex(a.db, hits)
+	}
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}

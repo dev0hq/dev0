@@ -52,7 +52,7 @@ func TestBuildTerminalEnvPerSitePathAndTrustedWorkspaceEnv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(siteDir, ".nvmrc"), []byte("20.11\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	manifestJSON := `{"schemaVersion":4,"name":"shop","domain":"shop.test","runtimes":{"php":"8.3"},"env":{"APP_MODE":"staging"}}`
+	manifestJSON := `{"schemaVersion":8,"name":"shop","domain":"shop.test","runtimes":{"php":"8.3"},"env":{"APP_MODE":"staging"}}`
 	if err := os.WriteFile(filepath.Join(siteDir, config.WorkspaceManifestFilename), []byte(manifestJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestBuildTerminalEnvPerSitePathAndTrustedWorkspaceEnv(t *testing.T) {
 	idxPHP := strings.Index(strings.ToLower(pathVal), strings.ToLower(php83Dir))
 	idxNode := strings.Index(strings.ToLower(pathVal), strings.ToLower(node20Dir))
 	idxGlobal := strings.Index(strings.ToLower(pathVal), strings.ToLower(globalDir))
-	if idxPHP < 0 || idxNode < 0 || idxGlobal < 0 || !(idxPHP < idxGlobal && idxNode < idxGlobal) {
+	if idxPHP < 0 || idxNode < 0 || idxGlobal < 0 || idxPHP >= idxGlobal || idxNode >= idxGlobal {
 		t.Fatalf("expected site php-8.3 and node-20 ahead of global dir in PATH=%q", pathVal)
 	}
 	if got, _ := envValue(envUntrusted, "DEV0_SITE"); got != "shop" {

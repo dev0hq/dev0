@@ -6,14 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
-
-// WorkspaceSchemaVersionV5 is the v6.0.0 schema version for .dev0.json manifests with overlays.
-const WorkspaceSchemaVersionV5 = 5
 
 // WorkspaceOverlay defines a declarative per-environment overlay inside .dev0.json v5.
 // Overlays contain only non-secret identifiers and references; credentials stay in the OS keyring.
@@ -84,56 +80,30 @@ type WorkspaceManifestV5 struct {
 	Overlays      map[string]WorkspaceOverlay `json:"overlays,omitempty"`
 }
 
-// ToV4 projects WorkspaceManifestV5 onto WorkspaceManifestV4 for subsystems consuming v4 structs.
-func (m WorkspaceManifestV5) ToV4() *WorkspaceManifestV4 {
-	out := &WorkspaceManifestV4{
-		SchemaVersion: WorkspaceSchemaVersionV4,
-		Name:          m.Name,
-		Domain:        m.Domain,
-		Runtime:       m.Runtime,
-		Editor:        m.Editor,
-		ProxyPort:     m.ProxyPort,
-		DocRoot:       m.DocRoot,
-		Runtimes:      m.Runtimes,
-		Services:      slices.Clone(m.Services),
-		Watchers:      slices.Clone(m.Watchers),
-		Tasks:         slices.Clone(m.Tasks),
-		Routes:        slices.Clone(m.Routes),
-		LogFiles:      slices.Clone(m.LogFiles),
-	}
-	if m.Database != nil {
-		cp := *m.Database
-		out.Database = &cp
-	}
-	if m.Env != nil {
-		out.Env = make(map[string]string, len(m.Env))
-		for k, v := range m.Env {
-			out.Env[k] = v
-		}
-	}
-	if m.Hooks != nil {
-		out.Hooks = make(map[string]string, len(m.Hooks))
-		for k, v := range m.Hooks {
-			out.Hooks[k] = v
-		}
-	}
-	if m.Remote != nil {
-		cp := *m.Remote
-		out.Remote = &cp
-	}
-	if m.Proxy != nil {
-		cp := *m.Proxy
-		out.Proxy = &cp
-	}
-	return out
-}
-
 // Validate checks WorkspaceManifestV5 base fields and all declared overlays.
 func (m WorkspaceManifestV5) Validate() error {
 	if m.SchemaVersion != WorkspaceSchemaVersionV5 {
 		return fmt.Errorf("unsupported workspace schemaVersion %d (expected %d)", m.SchemaVersion, WorkspaceSchemaVersionV5)
 	}
-	if err := m.ToV4().Validate(); err != nil {
+	if err := validateWorkspaceBase(workspaceBaseFields{
+		Name:      m.Name,
+		Domain:    m.Domain,
+		Runtime:   m.Runtime,
+		Editor:    m.Editor,
+		ProxyPort: m.ProxyPort,
+		DocRoot:   m.DocRoot,
+		Runtimes:  m.Runtimes,
+		Services:  m.Services,
+		Watchers:  m.Watchers,
+		Tasks:     m.Tasks,
+		Database:  m.Database,
+		Env:       m.Env,
+		Routes:    m.Routes,
+		Hooks:     m.Hooks,
+		LogFiles:  m.LogFiles,
+		Remote:    m.Remote,
+		Proxy:     m.Proxy,
+	}); err != nil {
 		return err
 	}
 	for name, ov := range m.Overlays {
@@ -148,53 +118,8 @@ func (m WorkspaceManifestV5) Validate() error {
 	return nil
 }
 
-// AdaptWorkspaceManifestV4 converts a v4 WorkspaceManifestV4 into WorkspaceManifestV5 losslessly.
-func AdaptWorkspaceManifestV4(v4 WorkspaceManifestV4) *WorkspaceManifestV5 {
-	out := &WorkspaceManifestV5{
-		SchemaVersion: WorkspaceSchemaVersionV5,
-		Name:          v4.Name,
-		Domain:        v4.Domain,
-		Runtime:       v4.Runtime,
-		Editor:        v4.Editor,
-		ProxyPort:     v4.ProxyPort,
-		DocRoot:       v4.DocRoot,
-		Runtimes:      v4.Runtimes,
-		Services:      slices.Clone(v4.Services),
-		Watchers:      slices.Clone(v4.Watchers),
-		Tasks:         slices.Clone(v4.Tasks),
-		Routes:        slices.Clone(v4.Routes),
-		LogFiles:      slices.Clone(v4.LogFiles),
-	}
-	if v4.Database != nil {
-		cp := *v4.Database
-		out.Database = &cp
-	}
-	if v4.Env != nil {
-		out.Env = make(map[string]string, len(v4.Env))
-		for k, v := range v4.Env {
-			out.Env[k] = v
-		}
-	}
-	if v4.Hooks != nil {
-		out.Hooks = make(map[string]string, len(v4.Hooks))
-		for k, v := range v4.Hooks {
-			out.Hooks[k] = v
-		}
-	}
-	if v4.Remote != nil {
-		cp := *v4.Remote
-		out.Remote = &cp
-	}
-	if v4.Proxy != nil {
-		cp := *v4.Proxy
-		out.Proxy = &cp
-	}
-	return out
-}
-
-// ParseWorkspaceManifestV5 decodes .dev0.json bytes into WorkspaceManifestV5, losslessly
-// auto-adapting v4 manifests (returning needsMigration=true).
-// Manifests below v4, negative, or above v5 are rejected.
+// ParseWorkspaceManifestV5 decodes .dev0.json bytes into WorkspaceManifestV5.
+// Manifests below v5, negative, or above v5 are rejected.
 func ParseWorkspaceManifestV5(data []byte) (*WorkspaceManifestV5, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -203,31 +128,20 @@ func ParseWorkspaceManifestV5(data []byte) (*WorkspaceManifestV5, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV4 {
+	if version < WorkspaceSchemaVersionV5 {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
 	if version > WorkspaceSchemaVersionV5 {
 		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV5)
 	}
-	if version == WorkspaceSchemaVersionV5 {
-		var m WorkspaceManifestV5
-		if err := json.Unmarshal(data, &m); err != nil {
-			return nil, false, fmt.Errorf("parse workspace manifest v5: %w", err)
-		}
-		if err := m.Validate(); err != nil {
-			return nil, false, fmt.Errorf("validate workspace manifest v5: %w", err)
-		}
-		return &m, false, nil
+	var m WorkspaceManifestV5
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false, fmt.Errorf("parse workspace manifest v5: %w", err)
 	}
-	v4, _, err := ParseWorkspaceManifest(data)
-	if err != nil {
-		return nil, true, err
+	if err := m.Validate(); err != nil {
+		return nil, false, fmt.Errorf("validate workspace manifest v5: %w", err)
 	}
-	adapted := AdaptWorkspaceManifestV4(*v4)
-	if err := adapted.Validate(); err != nil {
-		return nil, true, fmt.Errorf("validate adapted workspace manifest v5: %w", err)
-	}
-	return adapted, true, nil
+	return &m, false, nil
 }
 
 // LoadWorkspaceManifestV5 loads <projectDir>/.dev0.json as WorkspaceManifestV5,

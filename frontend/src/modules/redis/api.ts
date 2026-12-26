@@ -1,5 +1,6 @@
 import * as wailsPlugins from '../../../bindings/github.com/dev0hq/dev0/internal/app/pluginsapi';
 import * as wailsRedis from '../../../bindings/github.com/dev0hq/dev0/internal/app/redisapi';
+import type * as wredis from '../../../bindings/github.com/dev0hq/dev0/internal/redisx/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import { invoke } from '../../lib/invoke';
 import type {
@@ -467,4 +468,29 @@ export const redisApi = {
     ),
   formatRedisWithPlugin: (pluginId: string, value: string) =>
     invoke<string>('PluginsAPI', 'FormatRedisWithPlugin', () => wailsPlugins.FormatRedisWithPlugin(pluginId, value)),
+  redisListClusterShards: (connId: string) =>
+    invoke<string[]>(
+      'RedisAPI',
+      'RedisListClusterShards',
+      () => wailsRedis.RedisListClusterShards(connId),
+      () => [],
+    ),
+  redisCaptureKeyspaceSnapshot: (connId: string, opts: wredis.SnapshotOptions) =>
+    invoke<wredis.SnapshotResult>('RedisAPI', 'RedisCaptureKeyspaceSnapshot', () =>
+      wailsRedis.RedisCaptureKeyspaceSnapshot(connId, opts),
+    ),
+  redisDiffKeyspaceSnapshots: (baselineJSONL: string, candidateJSONL: string, ignoreTTLDiff: boolean) =>
+    invoke<wredis.SnapshotDiffResult>('RedisAPI', 'RedisDiffKeyspaceSnapshots', () =>
+      wailsRedis.RedisDiffKeyspaceSnapshots(baselineJSONL, candidateJSONL, ignoreTTLDiff),
+    ),
+  redisStartShardMonitor: (connId: string, shardAddr: string, confirmProd = false) =>
+    invoke<void>('RedisAPI', 'RedisStartShardMonitor', () =>
+      wailsRedis.RedisStartShardMonitor(connId, shardAddr, confirmProd),
+    ),
+  redisSaveKeyspaceSnapshotFile: (path: string, jsonl: string) =>
+    invoke<void>('RedisAPI', 'RedisSaveKeyspaceSnapshotFile', () =>
+      wailsRedis.RedisSaveKeyspaceSnapshotFile(path, jsonl),
+    ),
+  redisLoadKeyspaceSnapshotFile: (path: string) =>
+    invoke<string>('RedisAPI', 'RedisLoadKeyspaceSnapshotFile', () => wailsRedis.RedisLoadKeyspaceSnapshotFile(path)),
 };

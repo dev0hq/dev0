@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -13,7 +14,7 @@ type ExtractorRule struct {
 	ID         string `json:"id"`
 	RequestID  string `json:"requestId"`
 	TargetVar  string `json:"targetVar"`
-	Source     string `json:"source"` // json | header
+	Source     string `json:"source"` // json | jsonpath | header | regex
 	Expression string `json:"expression"`
 	IsSecret   bool   `json:"isSecret"`
 }
@@ -126,6 +127,10 @@ func lookupHeaderCI(headers map[string]string, name string) (string, bool) {
 // EvaluateExtractors runs all extraction rules against resp and returns matched variable values.
 func EvaluateExtractors(resp Response, rules []ExtractorRule) map[string]string {
 	out := make(map[string]string)
+	boundedBody := resp.Body
+	if len(boundedBody) > maxExtractorBodyBytes {
+		boundedBody = boundedBody[:maxExtractorBodyBytes]
+	}
 	for _, r := range rules {
 		vName := strings.TrimSpace(r.TargetVar)
 		if vName == "" {
@@ -133,10 +138,26 @@ func EvaluateExtractors(resp Response, rules []ExtractorRule) map[string]string 
 		}
 		var val string
 		var ok bool
-		if strings.EqualFold(r.Source, "header") {
+		switch strings.ToLower(strings.TrimSpace(r.Source)) {
+		case "header":
 			val, ok = lookupHeaderCI(resp.Headers, r.Expression)
-		} else {
-			val, ok = resolveJSONDotPath(resp.Body, r.Expression)
+		case "regex":
+			expr := strings.TrimSpace(r.Expression)
+			if expr != "" && len(expr) <= maxExtractorRegexLen {
+				if re, err := regexp.Compile(expr); err == nil {
+					if m := re.FindStringSubmatch(boundedBody); len(m) >= 2 {
+						val, ok = m[1], true
+					} else if len(m) == 1 {
+						val, ok = m[0], true
+					}
+				}
+			}
+		default: // json | jsonpath
+			if v, matched, err := resolveJSONBracketPath(boundedBody, r.Expression); err == nil && matched {
+				val, ok = v, true
+			} else {
+				val, ok = resolveJSONDotPath(boundedBody, r.Expression)
+			}
 		}
 		if ok {
 			out[vName] = val

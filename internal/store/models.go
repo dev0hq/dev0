@@ -86,34 +86,36 @@ func (d *DB) ensureSSHHostColumns() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	rows, err := d.sql.Query(`PRAGMA table_info(ssh_hosts)`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	have := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt any
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+	return d.sshColsInit.run(func() error {
+		rows, err := d.sql.Query(`PRAGMA table_info(ssh_hosts)`)
+		if err != nil {
 			return err
 		}
-		have[strings.ToLower(name)] = true
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if !have["forward_agent"] {
-		if _, err := d.sql.Exec(`ALTER TABLE ssh_hosts ADD COLUMN forward_agent INTEGER NOT NULL DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			return fmt.Errorf("add ssh_hosts.forward_agent: %w", err)
+		defer func() { _ = rows.Close() }()
+		have := make(map[string]bool)
+		for rows.Next() {
+			var cid int
+			var name, colType string
+			var notNull, pk int
+			var dflt any
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+				return err
+			}
+			have[strings.ToLower(name)] = true
 		}
-	}
-	return nil
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if !have["forward_agent"] {
+			if _, err := d.sql.Exec(`ALTER TABLE ssh_hosts ADD COLUMN forward_agent INTEGER NOT NULL DEFAULT 0;`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return fmt.Errorf("add ssh_hosts.forward_agent: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // SaveSSHHost inserts or updates an SSH host record.
@@ -201,47 +203,49 @@ func (d *DB) ensureDBConnRedisColumns() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	rows, err := d.sql.Query(`PRAGMA table_info(db_connections)`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	have := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt any
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+	return d.dbConnColsInit.run(func() error {
+		rows, err := d.sql.Query(`PRAGMA table_info(db_connections)`)
+		if err != nil {
 			return err
 		}
-		have[strings.ToLower(name)] = true
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	cols := []struct {
-		name string
-		ddl  string
-	}{
-		{"redis_mode", `ALTER TABLE db_connections ADD COLUMN redis_mode TEXT NOT NULL DEFAULT '';`},
-		{"redis_master_name", `ALTER TABLE db_connections ADD COLUMN redis_master_name TEXT NOT NULL DEFAULT '';`},
-		{"sentinel_addrs", `ALTER TABLE db_connections ADD COLUMN sentinel_addrs TEXT NOT NULL DEFAULT '[]';`},
-		{"cluster_addrs", `ALTER TABLE db_connections ADD COLUMN cluster_addrs TEXT NOT NULL DEFAULT '[]';`},
-		{"folder", `ALTER TABLE db_connections ADD COLUMN folder TEXT NOT NULL DEFAULT '';`},
-	}
-	for _, col := range cols {
-		if have[col.name] {
-			continue
+		defer func() { _ = rows.Close() }()
+		have := make(map[string]bool)
+		for rows.Next() {
+			var cid int
+			var name, colType string
+			var notNull, pk int
+			var dflt any
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+				return err
+			}
+			have[strings.ToLower(name)] = true
 		}
-		if _, err := d.sql.Exec(col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			return fmt.Errorf("add db_connections.%s: %w", col.name, err)
+		if err := rows.Err(); err != nil {
+			return err
 		}
-	}
-	return nil
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		cols := []struct {
+			name string
+			ddl  string
+		}{
+			{"redis_mode", `ALTER TABLE db_connections ADD COLUMN redis_mode TEXT NOT NULL DEFAULT '';`},
+			{"redis_master_name", `ALTER TABLE db_connections ADD COLUMN redis_master_name TEXT NOT NULL DEFAULT '';`},
+			{"sentinel_addrs", `ALTER TABLE db_connections ADD COLUMN sentinel_addrs TEXT NOT NULL DEFAULT '[]';`},
+			{"cluster_addrs", `ALTER TABLE db_connections ADD COLUMN cluster_addrs TEXT NOT NULL DEFAULT '[]';`},
+			{"folder", `ALTER TABLE db_connections ADD COLUMN folder TEXT NOT NULL DEFAULT '';`},
+		}
+		for _, col := range cols {
+			if have[col.name] {
+				continue
+			}
+			if _, err := d.sql.Exec(col.ddl); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return fmt.Errorf("add db_connections.%s: %w", col.name, err)
+			}
+		}
+		return nil
+	})
 }
 
 func marshalAddrList(addrs []string) string {
@@ -355,21 +359,65 @@ func (d *DB) ListDBConnections() ([]DBConnection, error) {
 	return out, rows.Err()
 }
 
-// DeleteDBConnection deletes a saved DB/Redis profile and its query history.
+// DeleteDBConnection deletes a saved DB profile, cascades query_history and db_backup_schedules,
+// and cleans up bakpass_* keyring refs if a SecretStore is attached via SetSecretStore.
 func (d *DB) DeleteDBConnection(id string) error {
+	_, err := d.DeleteDBConnectionWithSecrets(id, d.secrets)
+	return err
+}
+
+// DeleteDBConnectionWithSecrets deletes a saved DB profile, cascades query_history and
+// db_backup_schedules, removes collected bakpass_* refs from secrets (when non-nil), and
+// returns the deleted backup passphrase refs.
+func (d *DB) DeleteDBConnectionWithSecrets(id string, secrets SecretStore) ([]string, error) {
 	tx, err := d.sql.Begin()
 	if err != nil {
-		return err
+		return nil, err
+	}
+	var bakRefs []string
+	var hasSchedules int
+	_ = tx.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='db_backup_schedules'`).Scan(&hasSchedules)
+	if hasSchedules > 0 {
+		rerr := func() error {
+			rows, qerr := tx.Query(`SELECT passphrase_ref FROM db_backup_schedules WHERE connection_id = ?`, id)
+			if qerr != nil {
+				return qerr
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var ref string
+				if serr := rows.Scan(&ref); serr == nil && strings.HasPrefix(ref, "bakpass_") {
+					bakRefs = append(bakRefs, ref)
+				}
+			}
+			return rows.Err()
+		}()
+		if rerr != nil {
+			_ = tx.Rollback()
+			return nil, rerr
+		}
+		if _, err := tx.Exec(`DELETE FROM db_backup_schedules WHERE connection_id = ?`, id); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM query_history WHERE connection_id = ?`, id); err != nil {
 		_ = tx.Rollback()
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec(`DELETE FROM db_connections WHERE id = ?`, id); err != nil {
 		_ = tx.Rollback()
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if secrets != nil {
+		for _, ref := range bakRefs {
+			_ = secrets.Delete(ref)
+		}
+	}
+	return bakRefs, nil
 }
 
 // SaveSnippet inserts or updates a deploy/SSH snippet.

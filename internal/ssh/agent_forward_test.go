@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -131,8 +132,8 @@ func TestAgentForwardingOptInAndHostStateEvents(t *testing.T) {
 	})
 	defer mgr.Close()
 
-	if err := mgr.TrustKnownHostsLine(srv.hostKeyLine); err != nil {
-		t.Fatalf("trust host key: %v", err)
+	if err := os.WriteFile(knownHosts, []byte(srv.hostKeyLine+"\n"), 0o600); err != nil {
+		t.Fatalf("seed known_hosts: %v", err)
 	}
 
 	var mu sync.Mutex

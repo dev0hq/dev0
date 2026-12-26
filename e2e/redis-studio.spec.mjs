@@ -162,7 +162,8 @@ test.describe('Redis Studio v3 E2E', () => {
     const modeTabs = page.getByRole('tablist', { name: 'Redis pane mode' });
 
     await modeTabs.getByRole('tab', { name: 'Stats & Slowlog' }).click();
-    await expect(page.getByText('7.4.0').first()).toBeVisible();
+    await expect(page.getByText('Memory Sampling').first()).toBeVisible();
+    await expect(page.getByText('2 sampled').first()).toBeVisible();
 
     await modeTabs.getByRole('tab', { name: 'Lua & Pipeline' }).click();
     await expect(page.locator('.fatal')).toHaveCount(0);

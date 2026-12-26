@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/httpclient"
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 // SessionVarView represents an ephemeral in-memory HTTP session variable for UI display.
@@ -151,29 +152,93 @@ func (api *HTTPAPI) ClearSessionVars() {
 	api.m.mu.Unlock()
 }
 
-// SendHTTPRequestWithEnv interpolates {{var}} templates using envID (or the active environment
-// when envID is empty) overlaid with ephemeral sessionVars, executes the request, and records
-// only the uninterpolated, redacted original request in http_history so secret values are never
-// persisted to SQLite.
-func (api *HTTPAPI) SendHTTPRequestWithEnv(requestID, envID string, req httpclient.Request) (httpclient.Response, error) {
+func defaultHTTPCookieScope(envID string) string {
+	id := strings.TrimSpace(envID)
+	if id == "" {
+		return "default"
+	}
+	return "env:" + id
+}
+
+// executeHTTPRequestWithJar is the single unified cookie-jar-aware HTTP execution path used by
+// SendHTTPRequestWithEnv, SendHTTPMultipartRequest, and RunHTTPCollection. It hydrates OS keyring
+// secrets, interpolates {{var}} templates, attaches matching cookies, tracks cancellation via
+// requestID, persists non-expired Set-Cookie responses (RFC 6265 validated), honors per-request
+// TimeoutSec up to 120s, and optionally appends the uninterpolated redacted request to http_history.
+func (api *HTTPAPI) executeHTTPRequestWithJar(
+	parentCtx context.Context,
+	requestID, envID, cookieScope string,
+	req httpclient.Request,
+	files []httpclient.MultipartFile,
+	interpolate bool,
+	recordHistory bool,
+) (httpclient.Response, error) {
 	_, deps, err := api.m.server()
 	if err != nil {
 		return httpclient.Response{}, err
 	}
-
 	effectiveEnvID := strings.TrimSpace(envID)
 	if effectiveEnvID == "" {
 		effectiveEnvID = api.GetActiveHTTPEnvironment()
 	}
-	envVars := api.m.loadEnvironmentVars(deps, effectiveEnvID)
-	sessVars := api.m.snapshotSessionVars()
-	hydrated := hydrateHTTPRequestSecrets(deps, req)
-	interp := httpclient.InterpolateRequest(hydrated, envVars, sessVars)
+	execReq := req
+	if interpolate {
+		envVars := api.m.loadEnvironmentVars(deps, effectiveEnvID)
+		sessVars := api.m.snapshotSessionVars()
+		hydrated := hydrateHTTPRequestSecrets(deps, req)
+		execReq = httpclient.InterpolateRequest(hydrated, envVars, sessVars).Request
+	}
 
-	ctx := context.Background()
+	scope := strings.TrimSpace(cookieScope)
+	if scope == "" {
+		scope = defaultHTTPCookieScope(effectiveEnvID)
+	}
+	if scope != "" && deps.DB != nil && deps.DB.SQL() != nil {
+		hasCookieHdr := false
+		for k := range execReq.Headers {
+			if strings.EqualFold(strings.TrimSpace(k), "cookie") {
+				hasCookieHdr = true
+				break
+			}
+		}
+		if !hasCookieHdr {
+			if stored, cerr := deps.DB.ResolveHTTPCookies(deps.Secrets, scope); cerr == nil && len(stored) > 0 {
+				items := make([]httpclient.CookieItem, 0, len(stored))
+				for _, sc := range stored {
+					items = append(items, httpclient.CookieItem{
+						Name:      sc.Name,
+						Value:     sc.Value,
+						Domain:    sc.Domain,
+						Path:      sc.Path,
+						Secure:    sc.Secure,
+						HttpOnly:  sc.HttpOnly,
+						SameSite:  sc.SameSite,
+						ExpiresAt: sc.ExpiresAt,
+					})
+				}
+				matched := httpclient.MatchCookiesForURL(execReq.URL, items, time.Now().UTC())
+				if hdrVal := httpclient.FormatCookieHeader(matched); hdrVal != "" {
+					if execReq.Headers == nil {
+						execReq.Headers = make(map[string]string)
+					} else {
+						execReq.Headers = maps.Clone(execReq.Headers)
+					}
+					execReq.Headers["Cookie"] = hdrVal
+				}
+			}
+		}
+	}
+
+	if parentCtx == nil {
+		parentCtx = deps.StopCtx
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx := parentCtx
 	var cancel context.CancelFunc
 	if requestID != "" {
-		ctx, cancel = context.WithCancel(ctx)
+		ctx, cancel = context.WithCancel(parentCtx)
 		entry := &inFlightHTTP{cancel: cancel}
 		api.m.mu.Lock()
 		if prev, ok := api.m.inFlight[requestID]; ok {
@@ -191,19 +256,59 @@ func (api *HTTPAPI) SendHTTPRequestWithEnv(requestID, envID string, req httpclie
 		}()
 	}
 
-	resp, serr := httpclient.SendWithContext(ctx, interp.Request)
+	resp, setCookies, serr := httpclient.SendWithSetCookies(ctx, execReq, files)
 	if serr == nil && deps.DB != nil && deps.DB.SQL() != nil {
-		// Always persist the uninterpolated, redacted request so secret variable values
-		// substituted from environment or sessionVars NEVER land in SQLite http_history.
-		if raw, merr := json.Marshal(redactHTTPRequest(req)); merr == nil {
-			_, _ = deps.DB.SQL().Exec(
-				`INSERT INTO http_history (request_json, status, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
-				string(raw), resp.Status, resp.DurationMs, time.Now().UTC().Format(time.RFC3339),
-			)
-			_, _ = deps.DB.SQL().Exec(
-				`DELETE FROM http_history WHERE id NOT IN (SELECT id FROM http_history ORDER BY id DESC LIMIT 200)`,
-			)
+		if scope != "" && len(setCookies) > 0 {
+			now := time.Now().UTC()
+			for _, ck := range httpclient.ParseSetCookieHeaders(execReq.URL, setCookies) {
+				expired := false
+				if ck.ExpiresAt != "" {
+					if t, perr := time.Parse(time.RFC3339, ck.ExpiresAt); perr == nil && !t.After(now) {
+						expired = true
+					}
+				}
+				if expired {
+					_ = deps.DB.DeleteHTTPCookieByKey(deps.Secrets, scope, ck.Domain, ck.Path, ck.Name)
+					continue
+				}
+				sens := httpclient.IsSensitiveCookie(ck.Name, ck.HttpOnly)
+				if sens && deps.Secrets == nil {
+					continue
+				}
+				_, _ = deps.DB.UpsertHTTPCookie(deps.Secrets, store.HTTPCookieRecord{
+					Scope:       scope,
+					Domain:      ck.Domain,
+					Path:        ck.Path,
+					Name:        ck.Name,
+					Value:       ck.Value,
+					IsSensitive: sens,
+					Secure:      ck.Secure,
+					HttpOnly:    ck.HttpOnly,
+					SameSite:    ck.SameSite,
+					ExpiresAt:   ck.ExpiresAt,
+				})
+			}
+		}
+		if recordHistory {
+			// Always persist the uninterpolated, redacted request so secret variable values
+			// substituted from environment or sessionVars NEVER land in SQLite http_history.
+			if raw, merr := json.Marshal(redactHTTPRequest(req)); merr == nil {
+				_, _ = deps.DB.SQL().Exec(
+					`INSERT INTO http_history (request_json, status, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
+					string(raw), resp.Status, resp.DurationMs, time.Now().UTC().Format(time.RFC3339),
+				)
+				_, _ = deps.DB.SQL().Exec(
+					`DELETE FROM http_history WHERE id NOT IN (SELECT id FROM http_history ORDER BY id DESC LIMIT 200)`,
+				)
+			}
 		}
 	}
 	return resp, serr
+}
+
+// SendHTTPRequestWithEnv interpolates {{var}} templates using envID (or the active environment
+// when envID is empty) overlaid with ephemeral sessionVars, executes the request through the
+// unified cookie-jar executor, and records only the uninterpolated redacted request in http_history.
+func (api *HTTPAPI) SendHTTPRequestWithEnv(requestID, envID string, req httpclient.Request) (httpclient.Response, error) {
+	return api.executeHTTPRequestWithJar(context.TODO(), requestID, envID, "", req, nil, true, true)
 }

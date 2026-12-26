@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -78,18 +79,20 @@ type RequestTraceSummary struct {
 	CapturedAt  string `json:"capturedAt"`
 	StartedAtMs int64  `json:"startedAtMs"`
 	SQLCount    int    `json:"sqlCount"`
+	RedisCount  int    `json:"redisCount"`
 	LogCount    int    `json:"logCount"`
 	MailCount   int    `json:"mailCount"`
 }
 
 // RequestTraceDetail contains full redacted correlation details for a single request trace.
 type RequestTraceDetail struct {
-	Summary     RequestTraceSummary `json:"summary"`
-	ReqHeaders  map[string]string   `json:"reqHeaders,omitempty"`
-	RespHeaders map[string]string   `json:"respHeaders,omitempty"`
-	SQLQueries  []TraceSQLActivity  `json:"sqlQueries"`
-	Logs        []TraceLogEntry     `json:"logs"`
-	Emails      []TraceMailSummary  `json:"emails"`
+	Summary       RequestTraceSummary  `json:"summary"`
+	ReqHeaders    map[string]string    `json:"reqHeaders,omitempty"`
+	RespHeaders   map[string]string    `json:"respHeaders,omitempty"`
+	SQLQueries    []TraceSQLActivity   `json:"sqlQueries"`
+	RedisCommands []TraceRedisActivity `json:"redisCommands"`
+	Logs          []TraceLogEntry      `json:"logs"`
+	Emails        []TraceMailSummary   `json:"emails"`
 }
 
 type requestTraceRecord struct {
@@ -104,8 +107,10 @@ type requestTraceStore struct {
 	enabled        bool
 	seq            uint64
 	sqlSeq         uint64
+	redisSeq       uint64
 	traces         []requestTraceRecord
 	sqlActivity    []TraceSQLActivity
+	redisActivity  []TraceRedisActivity
 	mailpitFetcher func(baseURL, query string, start, limit int) (mailpit.MessagePage, error)
 }
 
@@ -369,25 +374,49 @@ func (m *HTTPModule) correlateTrace(deps Deps, rec requestTraceRecord, includeMa
 		}
 	}
 
+	sort.SliceStable(sqlOut, func(i, j int) bool {
+		if sqlOut[i].TimestampMs != sqlOut[j].TimestampMs {
+			return sqlOut[i].TimestampMs < sqlOut[j].TimestampMs
+		}
+		return sqlOut[i].ID < sqlOut[j].ID
+	})
+	sort.SliceStable(logOut, func(i, j int) bool {
+		if logOut[i].TSUnixMilli != logOut[j].TSUnixMilli {
+			return logOut[i].TSUnixMilli < logOut[j].TSUnixMilli
+		}
+		return logOut[i].ID < logOut[j].ID
+	})
+	sort.SliceStable(mailOut, func(i, j int) bool {
+		ti, tj := parseTraceTimestampMs(mailOut[i].Created), parseTraceTimestampMs(mailOut[j].Created)
+		if ti != tj {
+			return ti < tj
+		}
+		return mailOut[i].ID < mailOut[j].ID
+	})
+
 	summary := rec.summary
+	redisOut := m.correlateRedisActivity(reqID, startMs, endMs)
 	summary.SQLCount = len(sqlOut)
+	summary.RedisCount = len(redisOut)
 	summary.LogCount = len(logOut)
 	summary.MailCount = len(mailOut)
 	return RequestTraceDetail{
-		Summary:     summary,
-		ReqHeaders:  rec.reqHeaders,
-		RespHeaders: rec.respHeaders,
-		SQLQueries:  sqlOut,
-		Logs:        logOut,
-		Emails:      mailOut,
+		Summary:       summary,
+		ReqHeaders:    rec.reqHeaders,
+		RespHeaders:   rec.respHeaders,
+		SQLQueries:    sqlOut,
+		RedisCommands: redisOut,
+		Logs:          logOut,
+		Emails:        mailOut,
 	}
 }
 
 // RequestTraceStatus reports whether opt-in request trace recording is enabled and current ring counts.
 type RequestTraceStatus struct {
-	Enabled  bool `json:"enabled"`
-	Count    int  `json:"count"`
-	SQLCount int  `json:"sqlCount"`
+	Enabled    bool `json:"enabled"`
+	Count      int  `json:"count"`
+	SQLCount   int  `json:"sqlCount"`
+	RedisCount int  `json:"redisCount"`
 }
 
 // GetRequestTraceStatus returns the current request trace recording state and buffered item counts.
@@ -398,9 +427,10 @@ func (api *HTTPAPI) GetRequestTraceStatus() RequestTraceStatus {
 	ts := api.m.traceStore()
 	ts.mu.Lock()
 	st := RequestTraceStatus{
-		Enabled:  ts.enabled,
-		Count:    len(ts.traces),
-		SQLCount: len(ts.sqlActivity),
+		Enabled:    ts.enabled,
+		Count:      len(ts.traces),
+		SQLCount:   len(ts.sqlActivity),
+		RedisCount: len(ts.redisActivity),
 	}
 	ts.mu.Unlock()
 	return st
@@ -418,7 +448,21 @@ func (api *HTTPAPI) SetRequestTraceEnabled(enabled bool) bool {
 	return enabled
 }
 
-// ListRequestTraces returns up to limit most recent correlated proxy request traces (newest first).
+func logEntryRequestIDFields(e logs.Entry) []string {
+	var ids []string
+	for k, v := range e.Fields {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "request_id" || lk == "x-request-id" || lk == "correlation_id" || lk == "x-correlation-id" {
+			if clean := strings.ToLower(strings.TrimSpace(v)); clean != "" {
+				ids = append(ids, clean)
+			}
+		}
+	}
+	return ids
+}
+
+// ListRequestTraces returns up to limit most recent correlated proxy request traces (newest first)
+// using a single snapshot and indexed window/RequestID lookup (O((N+S+L) log(S+L))).
 func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
 	_, deps, err := api.m.server()
 	if err != nil {
@@ -434,12 +478,148 @@ func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
 	for i := len(ts.traces) - 1; i >= len(ts.traces)-n; i-- {
 		recs = append(recs, ts.traces[i])
 	}
+	sqlSnap := make([]TraceSQLActivity, len(ts.sqlActivity))
+	copy(sqlSnap, ts.sqlActivity)
+	redisSnap := make([]TraceRedisActivity, len(ts.redisActivity))
+	copy(redisSnap, ts.redisActivity)
 	ts.mu.Unlock()
+	if len(recs) == 0 {
+		return []RequestTraceSummary{}
+	}
+
+	// Build Redis indices once: RequestID map + timestamp-sorted slice.
+	redisByReq := make(map[string][]int)
+	redisByTime := make([]int, 0, len(redisSnap))
+	for idx, r := range redisSnap {
+		if rid := strings.ToLower(strings.TrimSpace(r.RequestID)); rid != "" {
+			redisByReq[rid] = append(redisByReq[rid], idx)
+		}
+		if r.TimestampMs > 0 {
+			redisByTime = append(redisByTime, idx)
+		}
+	}
+	sort.Slice(redisByTime, func(i, j int) bool {
+		return redisSnap[redisByTime[i]].TimestampMs < redisSnap[redisByTime[j]].TimestampMs
+	})
+
+	// Build SQL indices once: RequestID map + timestamp-sorted slice.
+	sqlByReq := make(map[string][]int)
+	sqlByTime := make([]int, 0, len(sqlSnap))
+	for idx, s := range sqlSnap {
+		if rid := strings.ToLower(strings.TrimSpace(s.RequestID)); rid != "" {
+			sqlByReq[rid] = append(sqlByReq[rid], idx)
+		}
+		if s.TimestampMs > 0 {
+			sqlByTime = append(sqlByTime, idx)
+		}
+	}
+	sort.Slice(sqlByTime, func(i, j int) bool {
+		return sqlSnap[sqlByTime[i]].TimestampMs < sqlSnap[sqlByTime[j]].TimestampMs
+	})
+
+	// Fetch logs once and build RequestID map + timestamp-sorted slice.
+	var logSnap []logs.Entry
+	if deps.Host != nil {
+		if modAny, ok := deps.Host.Get("logs"); ok {
+			if lm, ok := modAny.(*LogsModule); ok && lm.buf != nil {
+				logSnap = lm.buf.Query("all", "all", "", 500)
+			}
+		}
+	}
+	logByReq := make(map[string][]int)
+	logByTime := make([]int, 0, len(logSnap))
+	for idx, e := range logSnap {
+		for _, rid := range logEntryRequestIDFields(e) {
+			logByReq[rid] = append(logByReq[rid], idx)
+		}
+		if e.TSUnixMilli > 0 {
+			logByTime = append(logByTime, idx)
+		}
+	}
+	sort.Slice(logByTime, func(i, j int) bool {
+		return logSnap[logByTime[i]].TSUnixMilli < logSnap[logByTime[j]].TSUnixMilli
+	})
 
 	out := make([]RequestTraceSummary, 0, len(recs))
 	for _, rec := range recs {
-		detail := api.m.correlateTrace(deps, rec, false)
-		out = append(out, detail.Summary)
+		summary := rec.summary
+		reqKey := strings.ToLower(strings.TrimSpace(summary.RequestID))
+		winStart := summary.StartedAtMs - traceWindowBeforeMs
+		winEnd := rec.endedAtMs + traceWindowAfterMs
+
+		// Count correlated SQL entries (capped at maxTraceItemsPerRequest, deduplicated).
+		seenSQL := make(map[int]struct{})
+		if reqKey != "" {
+			for _, idx := range sqlByReq[reqKey] {
+				seenSQL[idx] = struct{}{}
+				if len(seenSQL) >= maxTraceItemsPerRequest {
+					break
+				}
+			}
+		}
+		if len(seenSQL) < maxTraceItemsPerRequest && summary.StartedAtMs > 0 {
+			lo := sort.Search(len(sqlByTime), func(i int) bool {
+				return sqlSnap[sqlByTime[i]].TimestampMs >= winStart
+			})
+			for i := lo; i < len(sqlByTime) && len(seenSQL) < maxTraceItemsPerRequest; i++ {
+				idx := sqlByTime[i]
+				if sqlSnap[idx].TimestampMs > winEnd {
+					break
+				}
+				seenSQL[idx] = struct{}{}
+			}
+		}
+		summary.SQLCount = len(seenSQL)
+
+		// Count correlated Redis entries (capped at maxTraceItemsPerRequest, deduplicated).
+		seenRedis := make(map[int]struct{})
+		if reqKey != "" {
+			for _, idx := range redisByReq[reqKey] {
+				seenRedis[idx] = struct{}{}
+				if len(seenRedis) >= maxTraceItemsPerRequest {
+					break
+				}
+			}
+		}
+		if len(seenRedis) < maxTraceItemsPerRequest && summary.StartedAtMs > 0 {
+			lo := sort.Search(len(redisByTime), func(i int) bool {
+				return redisSnap[redisByTime[i]].TimestampMs >= winStart
+			})
+			for i := lo; i < len(redisByTime) && len(seenRedis) < maxTraceItemsPerRequest; i++ {
+				idx := redisByTime[i]
+				if redisSnap[idx].TimestampMs > winEnd {
+					break
+				}
+				seenRedis[idx] = struct{}{}
+			}
+		}
+		summary.RedisCount = len(seenRedis)
+
+		// Count correlated log entries (capped at maxTraceItemsPerRequest, deduplicated).
+		seenLog := make(map[int]struct{})
+		if reqKey != "" {
+			for _, idx := range logByReq[reqKey] {
+				seenLog[idx] = struct{}{}
+				if len(seenLog) >= maxTraceItemsPerRequest {
+					break
+				}
+			}
+		}
+		if len(seenLog) < maxTraceItemsPerRequest && summary.StartedAtMs > 0 {
+			lo := sort.Search(len(logByTime), func(i int) bool {
+				return logSnap[logByTime[i]].TSUnixMilli >= winStart
+			})
+			for i := lo; i < len(logByTime) && len(seenLog) < maxTraceItemsPerRequest; i++ {
+				idx := logByTime[i]
+				if logSnap[idx].TSUnixMilli > winEnd {
+					break
+				}
+				seenLog[idx] = struct{}{}
+			}
+		}
+		summary.LogCount = len(seenLog)
+		summary.MailCount = 0
+		out = append(out, summary)
 	}
 	return out
 }
@@ -477,133 +657,4 @@ func (api *HTTPAPI) GetRequestTraceDetail(traceID string) (RequestTraceDetail, e
 		return RequestTraceDetail{}, fmt.Errorf("request trace %q not found", id)
 	}
 	return api.m.correlateTrace(deps, *found, true), nil
-}
-
-// ExportRequestTraceBundle serializes a redacted, size-bounded .dev0trace.json bundle for traceID.
-func (api *HTTPAPI) ExportRequestTraceBundle(traceID string) (string, error) {
-	detail, err := api.GetRequestTraceDetail(traceID)
-	if err != nil {
-		return "", err
-	}
-	detail.Summary.URL = store.Redact(detail.Summary.URL)
-	detail.Summary.Host = store.Redact(detail.Summary.Host)
-	detail.Summary.RequestID = store.Redact(detail.Summary.RequestID)
-	detail.ReqHeaders = redactTraceHeaders(detail.ReqHeaders)
-	detail.RespHeaders = redactTraceHeaders(detail.RespHeaders)
-	for i := range detail.SQLQueries {
-		detail.SQLQueries[i].Query = store.Redact(detail.SQLQueries[i].Query)
-		detail.SQLQueries[i].Error = store.Redact(detail.SQLQueries[i].Error)
-	}
-	for i := range detail.Logs {
-		detail.Logs[i].Message = store.Redact(detail.Logs[i].Message)
-		detail.Logs[i].Details = store.Redact(detail.Logs[i].Details)
-	}
-	for i := range detail.Emails {
-		detail.Emails[i].Subject = store.Redact(detail.Emails[i].Subject)
-		detail.Emails[i].Snippet = store.Redact(detail.Emails[i].Snippet)
-	}
-
-	bundle := TraceBundle{
-		Version:    "1",
-		ExportedAt: time.Now().UTC().Format(time.RFC3339),
-		Trace:      detail,
-	}
-	raw, err := json.MarshalIndent(bundle, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("marshal trace bundle: %w", err)
-	}
-	if len(raw) > maxTraceBundleBytes {
-		// Trim correlated lists proportionally until within the 256 KiB cap.
-		bundle.Trace.Logs = bundle.Trace.Logs[:min(len(bundle.Trace.Logs), 10)]
-		bundle.Trace.SQLQueries = bundle.Trace.SQLQueries[:min(len(bundle.Trace.SQLQueries), 10)]
-		bundle.Trace.Emails = bundle.Trace.Emails[:min(len(bundle.Trace.Emails), 5)]
-		raw, err = json.MarshalIndent(bundle, "", "  ")
-		if err != nil || len(raw) > maxTraceBundleBytes {
-			return "", fmt.Errorf("trace bundle exceeds %d KiB limit", maxTraceBundleBytes>>10)
-		}
-	}
-	return string(raw), nil
-}
-
-// PinRequestTrace saves a redacted, size-bounded snapshot of traceID into SQLite.
-func (api *HTTPAPI) PinRequestTrace(traceID string) (store.PinnedTraceRecord, error) {
-	deps, err := api.m.dbDeps()
-	if err != nil {
-		return store.PinnedTraceRecord{}, err
-	}
-	detail, err := api.GetRequestTraceDetail(traceID)
-	if err != nil {
-		return store.PinnedTraceRecord{}, err
-	}
-	raw, err := json.Marshal(detail)
-	if err != nil {
-		return store.PinnedTraceRecord{}, err
-	}
-	return deps.DB.SavePinnedTrace(store.PinnedTraceRecord{
-		ID:          detail.Summary.ID,
-		ExchangeID:  detail.Summary.ExchangeID,
-		RequestID:   detail.Summary.RequestID,
-		Method:      detail.Summary.Method,
-		URL:         detail.Summary.URL,
-		Host:        detail.Summary.Host,
-		StatusCode:  detail.Summary.StatusCode,
-		DurationMs:  detail.Summary.DurationMs,
-		CapturedAt:  detail.Summary.CapturedAt,
-		StartedAtMs: detail.Summary.StartedAtMs,
-		DetailJSON:  string(raw),
-	})
-}
-
-// UnpinRequestTrace removes a pinned trace snapshot from SQLite.
-func (api *HTTPAPI) UnpinRequestTrace(traceID string) error {
-	deps, err := api.m.dbDeps()
-	if err != nil {
-		return err
-	}
-	return deps.DB.DeletePinnedTrace(traceID)
-}
-
-// ListPinnedRequestTraces returns summaries of pinned request traces persisted in SQLite.
-func (api *HTTPAPI) ListPinnedRequestTraces(limit int) ([]RequestTraceSummary, error) {
-	deps, err := api.m.dbDeps()
-	if err != nil {
-		return nil, err
-	}
-	recs, err := deps.DB.ListPinnedTraces(limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]RequestTraceSummary, 0, len(recs))
-	for _, r := range recs {
-		var detail RequestTraceDetail
-		if json.Unmarshal([]byte(r.DetailJSON), &detail) == nil && detail.Summary.ID != "" {
-			out = append(out, detail.Summary)
-			continue
-		}
-		out = append(out, RequestTraceSummary{
-			ID:          r.ID,
-			ExchangeID:  r.ExchangeID,
-			RequestID:   r.RequestID,
-			Method:      r.Method,
-			URL:         r.URL,
-			Host:        r.Host,
-			StatusCode:  r.StatusCode,
-			DurationMs:  r.DurationMs,
-			CapturedAt:  r.CapturedAt,
-			StartedAtMs: r.StartedAtMs,
-		})
-	}
-	return out, nil
-}
-
-// ClearRequestTraces drops all buffered request traces and correlated SQL activity entries.
-func (api *HTTPAPI) ClearRequestTraces() {
-	if _, _, err := api.m.server(); err != nil {
-		return
-	}
-	ts := api.m.traceStore()
-	ts.mu.Lock()
-	ts.traces = nil
-	ts.sqlActivity = nil
-	ts.mu.Unlock()
 }

@@ -111,7 +111,7 @@ func TestDaemonBridgeV7IPCv6RoundTrip(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	if st, err := ReloadDaemonProxy(ctx, ep); err != nil || !st.Owned || st.ReloadCount != 1 {
 		t.Fatalf("ReloadDaemonProxy got=%+v err=%v", st, err)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/winproc"
 )
 
 // DumpOptions configures SSH tunneling, gzip compression, and table filtering for database dumps.
@@ -126,6 +127,44 @@ func escapeMySQLOptionValue(s string) (string, error) {
 	}
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	return `"` + r.Replace(s) + `"`, nil
+}
+
+func appendMySQLDumpTLSArgs(args []string, engine, tlsMode string) []string {
+	mode := strings.ToLower(strings.TrimSpace(tlsMode))
+	isMaria := strings.EqualFold(strings.TrimSpace(engine), "mariadb")
+	switch mode {
+	case "disable":
+		if isMaria {
+			return append(args, "--skip-ssl")
+		}
+		return append(args, "--ssl-mode=DISABLED")
+	case "require":
+		if isMaria {
+			return append(args, "--ssl")
+		}
+		return append(args, "--ssl-mode=REQUIRED")
+	case "verify-ca":
+		if isMaria {
+			return append(args, "--ssl")
+		}
+		return append(args, "--ssl-mode=VERIFY_CA")
+	case "verify-full":
+		if isMaria {
+			return append(args, "--ssl-verify-server-cert")
+		}
+		return append(args, "--ssl-mode=VERIFY_IDENTITY")
+	default:
+		return args
+	}
+}
+
+func pgSSLModeEnv(tlsMode string) string {
+	switch strings.ToLower(strings.TrimSpace(tlsMode)) {
+	case "disable", "require", "verify-ca", "verify-full":
+		return "PGSSLMODE=" + strings.ToLower(strings.TrimSpace(tlsMode))
+	default:
+		return ""
+	}
 }
 
 func escapePGPassField(s string) (string, error) {
@@ -288,9 +327,11 @@ func DumpDatabaseWithOptions(conn store.DBConnection, password, backupDir string
 		if conn.Username != "" {
 			args = append(args, "--user="+conn.Username)
 		}
+		args = appendMySQLDumpTLSArgs(args, conn.Engine, conn.TLSMode)
 		args = append(args, "--", conn.DatabaseName)
 		args = append(args, safeTables...)
 		cmd = exec.CommandContext(ctx, tool, args...)
+		winproc.ConfigureHiddenWindow(cmd)
 		cmd.Env = minimalDumpEnv()
 	case "postgres":
 		args := []string{
@@ -339,7 +380,11 @@ func DumpDatabaseWithOptions(conn store.DBConnection, password, backupDir string
 			}
 			extraEnv = append(extraEnv, "PGPASSFILE="+secretFile)
 		}
+		if sslEnv := pgSSLModeEnv(conn.TLSMode); sslEnv != "" {
+			extraEnv = append(extraEnv, sslEnv)
+		}
 		cmd = exec.CommandContext(ctx, tool, args...)
+		winproc.ConfigureHiddenWindow(cmd)
 		cmd.Env = minimalDumpEnv(extraEnv...)
 	default:
 		return BackupInfo{}, fmt.Errorf("unsupported dump engine %q", conn.Engine)

@@ -2,6 +2,7 @@
   import { UiButton } from '../../components/ui';
   import type { PluginInfo } from '../../modules/plugins/api';
   import PluginDbQueryDrawer from '../../modules/plugins/PluginDbQueryDrawer.svelte';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { DBConnection } from '../../lib/types';
 
   interface Props {
@@ -25,11 +26,11 @@
   </div>
 {/if}
 
-{#if active?.readOnly || active?.env === 'production'}
-  <div class="inline-banner {active.env === 'production' ? 'err' : 'warn'}">
+{#if active?.readOnly || isProdEnv(active?.env)}
+  <div class="inline-banner {isProdEnv(active?.env) ? 'err' : 'warn'}">
     <span>
-      {#if active.env === 'production'}
-        {active.readOnly
+      {#if isProdEnv(active?.env)}
+        {active?.readOnly
           ? 'Production connection (read-only locked). Safe Mode blocks writes and DDL.'
           : 'Production connection (writes unlocked). Safe Mode blocks unguarded writes and DDL.'}
       {:else}
@@ -37,7 +38,7 @@
       {/if}
     </span>
     <span class="mono banner-tag">
-      {active.env === 'production' && active.readOnly ? 'PROD RO' : active.readOnly ? 'RO' : 'PROD'}
+      {isProdEnv(active?.env) && active?.readOnly ? 'PROD RO' : active?.readOnly ? 'RO' : 'PROD'}
     </span>
   </div>
 {/if}

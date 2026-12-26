@@ -59,12 +59,19 @@ func (s *Sandbox) ConfigureCmd(cmd *exec.Cmd) {
 	winproc.ConfigureHiddenProcessGroup(cmd)
 }
 
-// Assign records cmd in the POSIX process-group tracker.
+// Assign records cmd in the POSIX process-group tracker and applies OS resource caps
+// (SYS_PRLIMIT64 on Linux via pure-Go golang.org/x/sys/unix).
 func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 	if s == nil || s.job == nil {
 		return nil
 	}
-	return s.job.Assign(cmd)
+	if err := s.job.Assign(cmd); err != nil {
+		return err
+	}
+	if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
+		applyChildPrlimit(cmd.Process.Pid, s.limits)
+	}
+	return nil
 }
 
 // Limits returns the configured resource caps for this sandbox.
@@ -83,14 +90,14 @@ func (s *Sandbox) Close() error {
 	return s.job.Close()
 }
 
-// ApplySelfRLimitBestEffort applies a best-effort POSIX RLIMIT_AS memory cap to the current process
+// ApplySelfRLimitBestEffort applies a best-effort POSIX RLIMIT_DATA memory cap to the current process
 // (usable by plugin worker shims on Linux/macOS; failures are non-fatal).
 func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 	if limits.MemoryLimitBytes == 0 {
 		limits.MemoryLimitBytes = DefaultPluginMemoryCapBytes
 	}
 	var cur syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_AS, &cur); err != nil {
+	if err := syscall.Getrlimit(syscall.RLIMIT_DATA, &cur); err != nil {
 		return err
 	}
 	next := cur
@@ -100,7 +107,7 @@ func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 	if next.Max != 0 && next.Cur > next.Max {
 		next.Cur = next.Max
 	}
-	return syscall.Setrlimit(syscall.RLIMIT_AS, &next)
+	return syscall.Setrlimit(syscall.RLIMIT_DATA, &next)
 }
 
 // ApplySelfRLimitFromEnv invokes ApplySelfRLimitBestEffort when executing inside a plugin worker

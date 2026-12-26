@@ -123,7 +123,7 @@ func TestWorkspacesBootstrapPortableLockProxyAndRemoteGuard(t *testing.T) {
 	// 1. Portable lockfile via RPC and CLI --portable.
 	wsStage := t.TempDir()
 	stageJSON := `{
-		"schemaVersion": 4,
+		"schemaVersion": 8,
 		"name": "stage-ws",
 		"runtimes": {"php": "8.3"},
 		"proxy": {"engine": "native", "httpPort": 8080, "httpsPort": 8443, "trafficCapture": true},
@@ -154,7 +154,7 @@ func TestWorkspacesBootstrapPortableLockProxyAndRemoteGuard(t *testing.T) {
 	if res.ProxyApplied != "native+capture" {
 		t.Fatalf("expected ProxyApplied=native+capture, got %+v", res)
 	}
-	if savedCfg.WebServer != "native" || savedCfg.Proxy.HTTPPort != 8080 || !savedCfg.Proxy.TrafficCapture {
+	if savedCfg.Proxy.Engine != "native" || savedCfg.Proxy.HTTPPort != 8080 || !savedCfg.Proxy.TrafficCapture {
 		t.Fatalf("expected proxy settings persisted, got %+v", savedCfg.Proxy)
 	}
 	if len(res.RemoteTunnelsStarted) != 1 || len(ctrl.started) != 1 {
@@ -176,7 +176,7 @@ func TestWorkspacesBootstrapPortableLockProxyAndRemoteGuard(t *testing.T) {
 	// 4. Production remote devbox MUST fail closed during automatic WorkspaceUp (confirmProd guard).
 	wsProd := t.TempDir()
 	prodJSON := `{
-		"schemaVersion": 4,
+		"schemaVersion": 8,
 		"name": "prod-ws",
 		"remote": {"devbox": "prod-box", "autoUse": true}
 	}`

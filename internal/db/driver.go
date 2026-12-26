@@ -202,7 +202,7 @@ type Manager struct {
 	nextCancelID  uint64
 	cancels       map[string]cancelEntry
 	txMu          sync.Mutex
-	txs           map[string]*pinnedTx
+	txs           map[txKey]*pinnedTx
 	txIdleTimeout time.Duration
 }
 
@@ -211,7 +211,7 @@ func NewManager(dial DialFunc) *Manager {
 	return &Manager{
 		dial:          dial,
 		cancels:       make(map[string]cancelEntry),
-		txs:           make(map[string]*pinnedTx),
+		txs:           make(map[txKey]*pinnedTx),
 		txIdleTimeout: defaultTxIdleTimeout,
 	}
 }
@@ -272,12 +272,44 @@ func armDBPoolReaperLocked() {
 	time.AfterFunc(30*time.Second, reapIdleDBPools)
 }
 
+// hasActiveTx reports whether (connID, database) currently holds a live pinned transaction on m.
+// Lock order: callers may hold dbPoolMu before acquiring m.txMu (never the reverse).
+func (m *Manager) hasActiveTx(connID string, database ...string) bool {
+	if m == nil {
+		return false
+	}
+	id := strings.TrimSpace(connID)
+	if id == "" {
+		return false
+	}
+	dbName := ""
+	if len(database) > 0 {
+		dbName = strings.TrimSpace(database[0])
+	}
+	m.txMu.Lock()
+	defer m.txMu.Unlock()
+	if dbName != "" {
+		entry, ok := m.txs[makeTxKey(id, dbName)]
+		return ok && entry != nil && !entry.done
+	}
+	for k, entry := range m.txs {
+		if k.connID == id && entry != nil && !entry.done {
+			return true
+		}
+	}
+	return false
+}
+
 func reapIdleDBPools() {
 	now := time.Now()
 	var stale []*sql.DB
 	dbPoolMu.Lock()
 	dbReaperArmed = false
 	for k, e := range dbPools {
+		// Never reap a pool whose manager still holds an active pinned transaction (5m idle timeout).
+		if k.mgr != nil && k.mgr.hasActiveTx(k.connID, k.database) {
+			continue
+		}
 		if now.Sub(e.lastUsed) >= dbPoolIdleTTL {
 			stale = append(stale, e.db)
 			delete(dbPools, k)
@@ -401,6 +433,9 @@ func (m *Manager) acquire(conn store.DBConnection, password string) (*sql.DB, fu
 			found     bool
 		)
 		for k, e := range dbPools {
+			if k.mgr != nil && k.mgr.hasActiveTx(k.connID, k.database) {
+				continue
+			}
 			if !found || e.lastUsed.Before(oldestAt) {
 				oldestKey = k
 				oldestAt = e.lastUsed
@@ -451,14 +486,15 @@ func trimServerVersion(engine, raw string) string {
 	if v == "" {
 		return ""
 	}
-	if engine == "postgres" {
+	switch engine {
+	case "postgres":
 		if idx := strings.Index(v, " on "); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}
 		if idx := strings.Index(v, ","); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}
-	} else if engine == "mssql" {
+	case "mssql":
 		if idx := strings.IndexAny(v, "\r\n"); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}

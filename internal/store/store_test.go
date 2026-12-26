@@ -112,6 +112,7 @@ func TestRedactFastPathAndAllPatterns(t *testing.T) {
 		{"glrt", "glrt-1234567890abcdef", "1234567890abcdef"},
 		{"gloas", "gloas-1234567890abcdef", "1234567890abcdef"},
 		{"akia", "key AKIAIOSFODNN7EXAMPLE here", "AKIAIOSFODNN7EXAMPLE"},
+		{"asia", "key ASIAIOSFODNN7EXAMPLE here", "ASIAIOSFODNN7EXAMPLE"},
 		{"slack-xoxb", "slack xoxb-1234567890-abcdef123456", "abcdef123456"},
 		{"slack-xoxa", "slack xoxa-1234567890-abcdef123456", "abcdef123456"},
 		{"slack-xoxp", "slack xoxp-1234567890-abcdef123456", "abcdef123456"},
@@ -123,12 +124,18 @@ func TestRedactFastPathAndAllPatterns(t *testing.T) {
 		{"ai-openai-proj", "key sk-proj-1234567890abcdefghij", "1234567890abcdefghij"},
 		{"ai-openai", "key sk-1234567890abcdefghij1234", "1234567890abcdefghij1234"},
 		{"url-auth", "mysql://root:myurlpass@127.0.0.1:3306/app", "myurlpass"},
+		{"redis-url-empty-user", "redis://:redispass123@127.0.0.1:6379/0", "redispass123"},
 		{"auth-bearer", "Authorization: Bearer myjwtsecret", "myjwtsecret"},
 		{"auth-basic", "authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"},
+		{"auth-token", "Authorization: Token tokhdrsecret", "tokhdrsecret"},
+		{"auth-apikey", "Authorization: ApiKey apikeyhdrsecret", "apikeyhdrsecret"},
 		{"private-token", "PRIVATE-TOKEN: glheadersecret", "glheadersecret"},
 		{"x-api-key-hdr", "X-Api-Key: xapikeyheadersecret", "xapikeyheadersecret"},
 		{"cookie", "Cookie: sid=cooksecret", "cooksecret"},
 		{"redis-password", "REDIS_PASSWORD=redissecretval", "redissecretval"},
+		{"pwd-kv", "Server=localhost;Uid=sa;Pwd=mssqlpwdsecret;", "mssqlpwdsecret"},
+		{"pass-kv", "pass=plainpasssecret", "plainpasssecret"},
+		{"requirepass-kv", "requirepass=reqpasssecret", "reqpasssecret"},
 		{"db-pass", "DB_PASS=dbpasssecretval", "dbpasssecretval"},
 		{"db-password", `DB_PASSWORD="dbpasswordsecret"`, "dbpasswordsecret"},
 		{"bare-jwt", "tok eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart123", "eyJzdWIiOiIxMjM0NTY3ODkwIn0"},
@@ -282,5 +289,89 @@ func TestDBConnectionFolderRoundTripLegacyAndSorting(t *testing.T) {
 			t.Fatalf("order[%d]: got %q (folder=%q, env=%q, engine=%q, label=%q), want %q",
 				i, list[i].ID, list[i].Folder, list[i].Env, list[i].Engine, list[i].Label, wantID)
 		}
+	}
+}
+
+type fakeSecretStore struct {
+	data map[string]string
+}
+
+func (f *fakeSecretStore) Set(k, v string) error { f.data[k] = v; return nil }
+func (f *fakeSecretStore) Get(k string) (string, error) {
+	v, ok := f.data[k]
+	if !ok {
+		return "", ErrTestNotFound
+	}
+	return v, nil
+}
+func (f *fakeSecretStore) Delete(k string) error { delete(f.data, k); return nil }
+
+var ErrTestNotFound = &testNotFoundErr{}
+
+type testNotFoundErr struct{}
+
+func (*testNotFoundErr) Error() string { return "not found" }
+
+func TestDeleteDBConnectionCascadesSchedulesAndBakpassSecrets(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(filepath.Join(dir, "cascade.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	secrets := &fakeSecretStore{data: map[string]string{"bakpass_1": "s3cr3t"}}
+	db.SetSecretStore(secrets)
+
+	if err := db.SaveDBConnection(DBConnection{ID: "db-c1", Label: "Main", Engine: "sqlite"}); err != nil {
+		t.Fatalf("SaveDBConnection: %v", err)
+	}
+	if err := db.SaveDBBackupSchedule(DBBackupSchedule{
+		ID:            "sched-1",
+		ConnectionID:  "db-c1",
+		Cron:          "0 2 * * *",
+		BackupDir:     dir,
+		PassphraseRef: "bakpass_1",
+		Enabled:       true,
+	}); err != nil {
+		t.Fatalf("SaveDBBackupSchedule: %v", err)
+	}
+	if err := db.DeleteDBConnection("db-c1"); err != nil {
+		t.Fatalf("DeleteDBConnection: %v", err)
+	}
+	scheds, err := db.ListDBBackupSchedules("db-c1")
+	if err != nil || len(scheds) != 0 {
+		t.Fatalf("expected backup schedules cascaded, got %+v err=%v", scheds, err)
+	}
+	if _, exists := secrets.data["bakpass_1"]; exists {
+		t.Fatalf("expected bakpass_1 keyring ref deleted on connection deletion")
+	}
+}
+
+func TestBackupDBBeforeMigrationPrefixAndPrune(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "dev0.db")
+	db, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	_ = db.SetKV("k", "v")
+	defer db.Close()
+
+	var last string
+	for i := 0; i < 7; i++ {
+		p, err := db.BackupBeforeMigration()
+		if err != nil {
+			t.Fatalf("BackupBeforeMigration %d: %v", i, err)
+		}
+		last = p
+	}
+	if !strings.HasPrefix(filepath.Base(last), "dev0.bak.") || !strings.HasSuffix(last, ".bak.db") {
+		t.Fatalf("unexpected backup name: %s", last)
+	}
+	// Verify pruned to defaultKeepDBBackups (5).
+	entries, err := filepath.Glob(filepath.Join(dir, "dev0.bak.*.bak.db"))
+	if err != nil || len(entries) != defaultKeepDBBackups {
+		t.Fatalf("expected %d retained backups, got %d (%v)", defaultKeepDBBackups, len(entries), entries)
 	}
 }

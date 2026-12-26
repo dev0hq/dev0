@@ -97,9 +97,100 @@ func listObjectsWithHandle(ctx context.Context, handle *sql.DB, engine, schema s
 		return listPostgresObjects(ctx, handle, schema)
 	case "sqlite":
 		return listSQLiteObjects(ctx, handle)
+	case "mssql":
+		return listMSSQLObjects(ctx, handle, schema)
 	default:
 		return nil, fmt.Errorf("unsupported database engine %q", engine)
 	}
+}
+
+func listMSSQLObjects(ctx context.Context, handle *sql.DB, schema string) ([]DBObjectInfo, error) {
+	out := make([]DBObjectInfo, 0)
+	var (
+		args  []any
+		where string
+	)
+	if schema != "" {
+		where = " AND s.name = @p1"
+		args = []any{schema}
+	}
+	tblQ := `
+		SELECT s.name, o.name, o.type,
+		       COALESCE((SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)), 0)
+		FROM sys.objects o
+		JOIN sys.schemas s ON s.schema_id = o.schema_id
+		WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0` + where + `
+		ORDER BY CASE WHEN s.name = 'dbo' THEN 0 ELSE 1 END, s.name, o.name`
+	rows, err := handle.QueryContext(ctx, tblQ, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var obj DBObjectInfo
+		var typ string
+		if err := rows.Scan(&obj.Schema, &obj.Name, &typ, &obj.RowCountEst); err != nil {
+			return nil, err
+		}
+		typ = strings.TrimSpace(typ)
+		if typ == "V" {
+			obj.Kind, obj.SubType = "view", "VIEW"
+		} else {
+			obj.Kind, obj.SubType = "table", "BASE TABLE"
+		}
+		out = append(out, obj)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+
+	trgQ := `
+		SELECT s.name, t.name, OBJECT_NAME(t.parent_id)
+		FROM sys.triggers t
+		JOIN sys.objects o ON o.object_id = t.object_id
+		JOIN sys.schemas s ON s.schema_id = o.schema_id
+		WHERE t.is_ms_shipped = 0 AND t.parent_class = 1` + where + `
+		ORDER BY s.name, t.name`
+	triggers, err := scanOptionalObjects(ctx, handle, trgQ, args, func(r *sql.Rows) (DBObjectInfo, error) {
+		var sch, name string
+		var parent sql.NullString
+		if err := r.Scan(&sch, &name, &parent); err != nil {
+			return DBObjectInfo{}, err
+		}
+		sub := ""
+		if parent.Valid && parent.String != "" {
+			sub = "ON " + parent.String
+		}
+		return DBObjectInfo{Name: name, Schema: sch, Kind: "trigger", SubType: sub}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, triggers...)
+
+	routQ := `
+		SELECT s.name, o.name, o.type
+		FROM sys.objects o
+		JOIN sys.schemas s ON s.schema_id = o.schema_id
+		WHERE o.type IN ('P', 'FN', 'IF', 'TF') AND o.is_ms_shipped = 0` + where + `
+		ORDER BY s.name, o.name`
+	routines, err := scanOptionalObjects(ctx, handle, routQ, args, func(r *sql.Rows) (DBObjectInfo, error) {
+		var sch, name, typ string
+		if err := r.Scan(&sch, &name, &typ); err != nil {
+			return DBObjectInfo{}, err
+		}
+		sub := "FUNCTION"
+		if strings.TrimSpace(typ) == "P" {
+			sub = "PROCEDURE"
+		}
+		return DBObjectInfo{Name: name, Schema: sch, Kind: "routine", SubType: sub}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(out, routines...), nil
 }
 
 func listMySQLObjects(ctx context.Context, handle *sql.DB) ([]DBObjectInfo, error) {
@@ -114,6 +205,7 @@ func listMySQLObjects(ctx context.Context, handle *sql.DB) ([]DBObjectInfo, erro
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = tblRows.Close() }()
 	for tblRows.Next() {
 		var name, tableType string
 		var obj DBObjectInfo
@@ -121,7 +213,6 @@ func listMySQLObjects(ctx context.Context, handle *sql.DB) ([]DBObjectInfo, erro
 			&name, &tableType, &obj.Engine, &obj.RowCountEst, &obj.DataBytes,
 			&obj.IndexBytes, &obj.AutoIncrement, &obj.Collation, &obj.UpdatedAt, &obj.Comment,
 		); err != nil {
-			_ = tblRows.Close()
 			return nil, err
 		}
 		obj.Name = name
@@ -214,11 +305,11 @@ func listPostgresObjects(ctx context.Context, handle *sql.DB, schema string) ([]
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = relRows.Close() }()
 	for relRows.Next() {
 		var obj DBObjectInfo
 		var relkind string
 		if err := relRows.Scan(&obj.Schema, &obj.Name, &relkind, &obj.RowCountEst, &obj.DataBytes, &obj.IndexBytes, &obj.Comment); err != nil {
-			_ = relRows.Close()
 			return nil, err
 		}
 		switch relkind {
@@ -440,8 +531,30 @@ func getObjectDDLWithHandle(ctx context.Context, handle *sql.DB, eng, schema, ki
 			}
 			return def, err
 		default:
-			return "", fmt.Errorf("Postgres does not support DDL lookup for %q", kind)
+			return "", fmt.Errorf("postgres does not support DDL lookup for %q", kind)
 		}
+	case "mssql":
+		if schema == "" {
+			schema, name = splitMSSQLTable(name)
+		}
+		if _, err := quoteIdent(eng, schema); err != nil {
+			return "", err
+		}
+		if _, err := quoteIdent(eng, name); err != nil {
+			return "", err
+		}
+		qualified := formatMSSQLQualifiedTable(schema, name)
+		qTbl := quoteMSSQLIdent(schema) + "." + quoteMSSQLIdent(name)
+		if kind == "table" {
+			ddl, _, err := getMSSQLTableDDL(ctx, handle, qualified, qTbl)
+			return ddl, err
+		}
+		var def sql.NullString
+		err := handle.QueryRowContext(ctx, `SELECT OBJECT_DEFINITION(OBJECT_ID(@p1))`, schema+"."+name).Scan(&def)
+		if errors.Is(err, sql.ErrNoRows) || !def.Valid || strings.TrimSpace(def.String) == "" {
+			return "", fmt.Errorf("%s %q not found", kind, qualified)
+		}
+		return def.String, err
 	default:
 		return "", fmt.Errorf("unsupported database engine %q", eng)
 	}

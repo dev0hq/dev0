@@ -32,10 +32,11 @@ func (d *DB) MigrateHTTPCookies() error {
 	if d == nil || d.sql == nil {
 		return fmt.Errorf("database unavailable")
 	}
-	return d.ApplyModuleMigrations("http_cookies", []Migration{
-		{
-			Version: 1,
-			DDL: `CREATE TABLE IF NOT EXISTS http_cookies (
+	return d.httpCookiesInit.run(func() error {
+		return d.ApplyModuleMigrations("http_cookies", []Migration{
+			{
+				Version: 1,
+				DDL: `CREATE TABLE IF NOT EXISTS http_cookies (
 				id TEXT PRIMARY KEY,
 				scope TEXT NOT NULL DEFAULT 'default',
 				domain TEXT NOT NULL,
@@ -52,7 +53,8 @@ func (d *DB) MigrateHTTPCookies() error {
 				UNIQUE(scope, domain, path, name)
 			);
 			CREATE INDEX IF NOT EXISTS idx_http_cookies_scope ON http_cookies(scope, domain);`,
-		},
+			},
+		})
 	})
 }
 
@@ -307,8 +309,13 @@ func (d *DB) ClearHTTPCookies(secrets SecretStore, scope string) error {
 			query = `SELECT secret_ref FROM http_cookies WHERE scope = ? AND secret_ref != ''`
 			args = []any{norm}
 		}
-		if rows, err := d.sql.Query(query, args...); err == nil {
-			var refs []string
+		var refs []string
+		func() {
+			rows, err := d.sql.Query(query, args...)
+			if err != nil {
+				return
+			}
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var r string
 				if rows.Scan(&r) == nil && r != "" {
@@ -316,10 +323,9 @@ func (d *DB) ClearHTTPCookies(secrets SecretStore, scope string) error {
 				}
 			}
 			_ = rows.Err()
-			_ = rows.Close()
-			for _, r := range refs {
-				_ = secrets.Delete(r)
-			}
+		}()
+		for _, r := range refs {
+			_ = secrets.Delete(r)
 		}
 	}
 	if all {

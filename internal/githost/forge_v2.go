@@ -413,9 +413,10 @@ func (g *githubProvider) ListPullRequestsCursor(ctx context.Context, acct store.
 	}
 	normScope := normalizeScope(scope)
 	q := "is:pr is:open involves:@me"
-	if normScope == "authored" {
+	switch normScope {
+	case "authored":
 		q = "is:pr is:open author:@me"
-	} else if normScope == "review" {
+	case "review":
 		q = "is:pr is:open review-requested:@me"
 	}
 	u := fmt.Sprintf("%s/search/issues?q=%s&per_page=%d&page=%d", base, url.QueryEscape(q), limit, page)
@@ -451,6 +452,7 @@ func (g *githubProvider) ListPullRequestsCursor(ctx context.Context, acct store.
 			Provider: "github", Scope: normScope,
 		})
 	}
+	g.enrichPullRequests(ctx, acct.ID, base, githubHeaders(token), out)
 	nextCursor, hasMore := "", false
 	if nextPage, ok := parseNextPageFromLinkHeader(respHdr.Get("Link")); ok {
 		nextCursor, hasMore = formatPageCursor(nextPage), true
@@ -559,6 +561,14 @@ func (g *githubProvider) ListCheckRuns(ctx context.Context, acct store.GitAccoun
 	return summarizeCheckRuns(sha, runs, anns), nil
 }
 
+func githubGraphQLURL(apiBase string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(apiBase), "/")
+	if strings.HasSuffix(strings.ToLower(trimmed), "/api/v3") {
+		return strings.TrimRight(trimmed[:len(trimmed)-len("/api/v3")], "/") + "/api/graphql"
+	}
+	return trimmed + "/graphql"
+}
+
 // SetThreadResolved resolves or unresolves a GitHub PR review thread via GraphQL.
 func (g *githubProvider) SetThreadResolved(ctx context.Context, acct store.GitAccount, token, repo string, number int, threadID string, resolved bool) error {
 	if err := validateGitHubRepo(repo); err != nil {
@@ -572,7 +582,7 @@ func (g *githubProvider) SetThreadResolved(ctx context.Context, acct store.GitAc
 	if resolved {
 		mut = `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}`
 	}
-	gqlURL := strings.TrimSuffix(base, "/api/v3") + "/graphql"
+	gqlURL := githubGraphQLURL(base)
 	payload := map[string]any{"query": mut, "variables": map[string]any{"id": threadID}}
 	raw, err := doJSONRequest(ctx, g.client, http.MethodPost, gqlURL, githubHeaders(token), payload, "github", "resolve_thread", token)
 	if err != nil {

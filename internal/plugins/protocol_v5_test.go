@@ -28,7 +28,12 @@ func TestPluginProtocolV5CapabilitiesAndManifestValidation(t *testing.T) {
 		t.Fatalf("expected EffectiveProtocolVersion 5, got %d", m.EffectiveProtocolVersion())
 	}
 
-	// Retired v3 and v2 manifests are rejected cleanly.
+	// Retired v4, v3 and v2 manifests are rejected cleanly.
+	v4 := m
+	v4.ProtocolVersion = 4
+	if err := ValidateManifest(v4); !errors.Is(err, ErrPluginProtocolV4Retired) {
+		t.Fatalf("expected ErrPluginProtocolV4Retired for v4 manifest, got %v", err)
+	}
 	v3 := m
 	v3.ProtocolVersion = 3
 	if err := ValidateManifest(v3); !errors.Is(err, ErrPluginProtocolV3Retired) {
@@ -36,8 +41,8 @@ func TestPluginProtocolV5CapabilitiesAndManifestValidation(t *testing.T) {
 	}
 	v2 := m
 	v2.ProtocolVersion = 2
-	if err := ValidateManifest(v2); !errors.Is(err, ErrPluginProtocolV2Retired) {
-		t.Fatalf("expected ErrPluginProtocolV2Retired for v2 manifest, got %v", err)
+	if err := ValidateManifest(v2); !errors.Is(err, ErrPluginProtocolV3Retired) {
+		t.Fatalf("expected ErrPluginProtocolV3Retired for v2 manifest, got %v", err)
 	}
 }
 
@@ -137,36 +142,43 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Negotiate v5 and v4 fallback cleanly.
-	for _, want := range []int{ProtocolVersionV5, ProtocolVersionV4} {
+	// Negotiate v7/v6/v5 cleanly.
+	for _, want := range []int{ProtocolVersionV7, ProtocolVersionV6, ProtocolVersionV5} {
 		sup, cleanup := newMock([]string{CapLogParser, CapDBDriverStream}, want, false)
-		got, _, err := sup.NegotiateProtocolV5(ctx, "p5")
+		got, _, err := sup.NegotiateProtocolV7(ctx, "p5")
 		if err != nil || got != want {
 			cleanup()
-			t.Fatalf("NegotiateProtocolV5 want %d got %d err=%v", want, got, err)
+			t.Fatalf("NegotiateProtocolV7 want %d got %d err=%v", want, got, err)
 		}
 		cleanup()
 	}
 
-	// Reject legacy v3 via protocolVersion=3 and missing plugin.hello (-32601).
+	// Reject legacy v4, v3, missing plugin.hello (-32601), and v2.
+	supV4, cleanupV4 := newMock([]string{CapReadSites}, ProtocolVersionV4, false)
+	if _, _, err := supV4.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV4Retired) {
+		cleanupV4()
+		t.Fatalf("expected ErrPluginProtocolV4Retired on protocolVersion=4, got %v", err)
+	}
+	cleanupV4()
+
 	supV3, cleanupV3 := newMock([]string{CapReadSites}, ProtocolVersionV3, false)
-	if _, _, err := supV3.NegotiateProtocolV5(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV3Retired) {
+	if _, _, err := supV3.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV3Retired) {
 		cleanupV3()
 		t.Fatalf("expected ErrPluginProtocolV3Retired on protocolVersion=3, got %v", err)
 	}
 	cleanupV3()
 
 	supMissing, cleanupMissing := newMock([]string{CapReadSites}, 2, true)
-	if _, _, err := supMissing.NegotiateProtocolV5(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV3Retired) {
+	if _, _, err := supMissing.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV4Retired) {
 		cleanupMissing()
-		t.Fatalf("expected ErrPluginProtocolV3Retired on -32601, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV4Retired on -32601, got %v", err)
 	}
 	cleanupMissing()
 
 	supV2, cleanupV2 := newMock([]string{CapReadSites}, 2, false)
-	if _, _, err := supV2.NegotiateProtocolV5(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV2Retired) {
+	if _, _, err := supV2.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV3Retired) {
 		cleanupV2()
-		t.Fatalf("expected ErrPluginProtocolV2Retired on protocolVersion=2, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV3Retired on protocolVersion=2, got %v", err)
 	}
 	cleanupV2()
 
@@ -250,9 +262,9 @@ func TestSupervisorStartNegotiatesV5AndPreservesFeatures(t *testing.T) {
 		res, _ := json.Marshal(HelloResult{ProtocolVersion: ProtocolVersionV5, Features: []string{"log:parser", "db:driver:stream"}})
 		_ = enc.Encode(RPCResponse{JSONRPC: "2.0", ID: &idCopy, Result: res})
 	}()
-	ver, features, err := sup.NegotiateProtocolV5(context.Background(), "feat-v5")
+	ver, features, err := sup.NegotiateProtocolV7(context.Background(), "feat-v5")
 	if err != nil || ver != ProtocolVersionV5 || len(features) != 2 {
-		t.Fatalf("NegotiateProtocolV5: ver=%d features=%v err=%v", ver, features, err)
+		t.Fatalf("NegotiateProtocolV7: ver=%d features=%v err=%v", ver, features, err)
 	}
 	// Verify status snapshot reflects negotiated version and features without needing cmd.Process.
 	mp.mu.Lock()

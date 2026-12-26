@@ -261,7 +261,7 @@ func (api *RuntimeAPI) InstallServiceRuntimeVersion(serviceID, version, url, exp
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
 	defer cancel()
-	sum, err := downloader.DownloadAndExtractZipContext(ctx, strings.TrimSpace(url), strings.TrimSpace(expectedSHA256), dest)
+	sum, err := downloader.DownloadAndInstallRuntimeContext(ctx, strings.TrimSpace(url), strings.TrimSpace(expectedSHA256), dest, "")
 	if err != nil {
 		deps.Log("installer", "err", fmt.Sprintf("%s install failed: %v", id, err))
 		return nil, err
@@ -381,10 +381,11 @@ func collectDoctorDaemonStatus() *doctor.DaemonProbeResult {
 		return &doctor.DaemonProbeResult{Endpoint: ep, Error: err.Error()}
 	}
 	return &doctor.DaemonProbeResult{
-		Reachable: true,
-		PID:       st.PID,
-		Version:   st.Version,
-		Endpoint:  ep,
+		Reachable:       true,
+		PID:             st.PID,
+		Version:         st.Version,
+		ProtocolVersion: st.ProtocolVersion,
+		Endpoint:        ep,
 	}
 }
 
@@ -481,6 +482,7 @@ func collectDoctorPluginApprovals(deps Deps) map[string]doctor.PluginApprovalRec
 			Capabilities: caps,
 		}
 	}
+	_ = rows.Err()
 	return out
 }
 
@@ -491,13 +493,14 @@ func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
 	sqlDB := deps.DB.SQL()
 	approvals := make(map[string]string)
 	if tRows, err := sqlDB.Query(`SELECT id, spec_sha256 FROM trusted_remotes`); err == nil {
+		defer func() { _ = tRows.Close() }()
 		for tRows.Next() {
 			var id, sha string
 			if tRows.Scan(&id, &sha) == nil {
 				approvals[id] = strings.ToLower(strings.TrimSpace(sha))
 			}
 		}
-		_ = tRows.Close()
+		_ = tRows.Err()
 	}
 
 	dRows, err := sqlDB.Query(`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json FROM remote_devboxes ORDER BY id ASC`)
@@ -540,5 +543,6 @@ func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
 		}
 		out = append(out, rec)
 	}
+	_ = dRows.Err()
 	return out
 }

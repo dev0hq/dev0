@@ -143,11 +143,12 @@ export class Inspection {
     "hasManifest": boolean;
     "needsMigration": boolean;
     "manifestSha256"?: string;
-    "manifest"?: config$0.WorkspaceManifestV4 | null;
+    "manifest"?: config$0.WorkspaceManifestV8 | null;
     "lockExists": boolean;
     "lock"?: Lockfile | null;
     "vaultExists": boolean;
     "vaultSizeBytes"?: number;
+    "deprecations"?: config$0.DeprecationNotice[];
     "trust": TrustStatus;
 
     /** Creates a new Inspection instance. */
@@ -180,7 +181,8 @@ export class Inspection {
     static createFrom($$source: any = {}): Inspection {
         const $$createField4_0 = $$createType5;
         const $$createField6_0 = $$createType7;
-        const $$createField9_0 = $$createType8;
+        const $$createField9_0 = $$createType9;
+        const $$createField10_0 = $$createType10;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
             $$parsedSource["manifest"] = $$createField4_0($$parsedSource["manifest"]);
@@ -188,8 +190,11 @@ export class Inspection {
         if ("lock" in $$parsedSource) {
             $$parsedSource["lock"] = $$createField6_0($$parsedSource["lock"]);
         }
+        if ("deprecations" in $$parsedSource) {
+            $$parsedSource["deprecations"] = $$createField9_0($$parsedSource["deprecations"]);
+        }
         if ("trust" in $$parsedSource) {
-            $$parsedSource["trust"] = $$createField9_0($$parsedSource["trust"]);
+            $$parsedSource["trust"] = $$createField10_0($$parsedSource["trust"]);
         }
         return new Inspection($$parsedSource as Partial<Inspection>);
     }
@@ -219,7 +224,7 @@ export class LockDriftReport {
      * Creates a new LockDriftReport instance from a string or object.
      */
     static createFrom($$source: any = {}): LockDriftReport {
-        const $$createField2_0 = $$createType10;
+        const $$createField2_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField2_0($$parsedSource["items"]);
@@ -260,7 +265,7 @@ export class Lockfile {
      * Creates a new Lockfile instance from a string or object.
      */
     static createFrom($$source: any = {}): Lockfile {
-        const $$createField4_0 = $$createType12;
+        const $$createField4_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
             $$parsedSource["runtimes"] = $$createField4_0($$parsedSource["runtimes"]);
@@ -401,12 +406,14 @@ const $$createType0 = DoctorCheck.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = LockDriftReport.createFrom;
 const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = config$0.WorkspaceManifestV4.createFrom;
+const $$createType4 = config$0.WorkspaceManifestV8.createFrom;
 const $$createType5 = $Create.Nullable($$createType4);
 const $$createType6 = Lockfile.createFrom;
 const $$createType7 = $Create.Nullable($$createType6);
-const $$createType8 = TrustStatus.createFrom;
-const $$createType9 = DriftItem.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = ResolvedRuntime.createFrom;
-const $$createType12 = $Create.Map($Create.Any, $$createType11);
+const $$createType8 = config$0.DeprecationNotice.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = TrustStatus.createFrom;
+const $$createType11 = DriftItem.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = ResolvedRuntime.createFrom;
+const $$createType14 = $Create.Map($Create.Any, $$createType13);

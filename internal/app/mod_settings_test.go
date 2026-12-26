@@ -8,7 +8,6 @@ import (
 
 func TestApplyStackProfileNative(t *testing.T) {
 	current := config.Defaults(config.Paths{})
-	current.WebServer = "nginx"
 	current.Proxy.Engine = "nginx"
 	current.Profiles = []config.StackProfile{
 		{
@@ -39,8 +38,8 @@ func TestApplyStackProfileNative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyStackProfile(native-go): %v", err)
 	}
-	if saved.WebServer != "native" || saved.Proxy.Engine != "native" {
-		t.Fatalf("expected native webServer and proxy.engine, got webServer=%q proxy.engine=%q", saved.WebServer, saved.Proxy.Engine)
+	if saved.Proxy.Engine != "native" {
+		t.Fatalf("expected native proxy.engine, got proxy.engine=%q", saved.Proxy.Engine)
 	}
 
 	// Unsupported web server value must not overwrite the existing valid engine.
@@ -48,7 +47,7 @@ func TestApplyStackProfileNative(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyStackProfile(unsupported-server): %v", err)
 	}
-	if saved.WebServer != "native" || saved.Proxy.Engine != "native" {
-		t.Fatalf("expected unsupported web server ignored, got webServer=%q proxy.engine=%q", saved.WebServer, saved.Proxy.Engine)
+	if saved.Proxy.Engine != "native" {
+		t.Fatalf("expected unsupported web server ignored, got proxy.engine=%q", saved.Proxy.Engine)
 	}
 }

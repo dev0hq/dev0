@@ -240,47 +240,12 @@ func nodeTargetForPlatform(osName, archName string) (fileKey, fileName string, e
 }
 
 func fetchManifestFeed(client *http.Client, feedURL, serviceID, goos, goarch, pageURL string, allowedHosts ...string) (ReleaseAsset, error) {
-	osName, archName, err := normalizeReleasePlatform(goos, goarch)
+	pubKey, err := ParseEd25519PublicKey(RuntimeFeedPublicKeyBase64)
 	if err != nil {
-		return ReleaseAsset{}, err
+		return ReleaseAsset{}, fmt.Errorf("invalid embedded runtime feed public key: %w", err)
 	}
-	if _, err := validateHTTPSURL(feedURL, false, allowedHosts...); err != nil {
-		return ReleaseAsset{}, fmt.Errorf("invalid manifest feed URL for %s: %w", serviceID, err)
-	}
-	raw, err := fetchTextCapped(client, feedURL, 1<<20, "dev0-desktop")
-	if err != nil {
-		return ReleaseAsset{}, fmt.Errorf("fetch %s manifest feed: %w", serviceID, err)
-	}
-	var manifest RuntimeFeedManifest
-	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
-		return ReleaseAsset{}, fmt.Errorf("decode %s manifest feed: %w", serviceID, err)
-	}
-	for _, rel := range manifest.Releases {
-		if !strings.EqualFold(rel.OS, osName) || !strings.EqualFold(rel.Arch, archName) {
-			continue
-		}
-		ver := strings.TrimPrefix(strings.TrimSpace(rel.Version), "v")
-		if ver == "" || strings.Contains(ver, "..") || strings.ContainsAny(ver, `/\`) {
-			return ReleaseAsset{}, fmt.Errorf("invalid %s release version %q in manifest feed", serviceID, rel.Version)
-		}
-		if _, err := validateHTTPSURL(rel.URL, false, allowedHosts...); err != nil {
-			return ReleaseAsset{}, fmt.Errorf("invalid %s asset URL in manifest feed: %w", serviceID, err)
-		}
-		sum, err := parseSHA256Hex(rel.SHA256)
-		if err != nil {
-			return ReleaseAsset{}, fmt.Errorf("missing or invalid SHA-256 checksum for %s %s (%s/%s): %w", serviceID, ver, osName, archName, err)
-		}
-		return ReleaseAsset{
-			ServiceID: serviceID,
-			Version:   ver,
-			OS:        osName,
-			Arch:      archName,
-			URL:       strings.TrimSpace(rel.URL),
-			SHA256:    sum,
-			PageURL:   pageURL,
-		}, nil
-	}
-	return ReleaseAsset{}, fmt.Errorf("no verified %s release found for %s/%s in manifest feed", serviceID, osName, archName)
+	requireSig := strings.TrimSpace(RuntimeFeedPublicKeyBase64) != ""
+	return fetchManifestFeedSigned(client, feedURL, feedURL+".sig", pubKey, requireSig, serviceID, goos, goarch, pageURL, allowedHosts...)
 }
 
 func validateGitHubAssetURL(rawURL string) error {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import Icon from '../Icon.svelte';
   import { UiDropdownMenu, type UiMenuItem } from '../ui';
   import type { Site } from '../../lib/types';
@@ -39,7 +40,7 @@
         workspacesApi.activeWorkspace().catch(() => ''),
         sites !== undefined ? Promise.resolve(sites) : workspacesApi.listLocalSites(),
       ]);
-      activeDir = active || '';
+      activeDir = typeof active === 'string' ? active : '';
       if (sites === undefined) loadedSites = Array.isArray(list) ? list : [];
     } catch (err) {
       loadErr = String(err);
@@ -123,6 +124,12 @@
 
   onMount(() => {
     void refresh();
+    const offOverlay = Events.On('workspace:overlay-changed', () => void refresh());
+    const offRefresh = Events.On('shell:refresh', () => void refresh());
+    return () => {
+      offOverlay?.();
+      offRefresh?.();
+    };
   });
 </script>
 

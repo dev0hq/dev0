@@ -17,9 +17,12 @@ import (
 	"github.com/dev0hq/dev0/internal/winproc"
 )
 
+const phpPoolConnIdleTimeout = 60 * time.Second
+
 type phpPoolRuntime struct {
 	workers     int
 	workerPorts []int
+	cmds        []*exec.Cmd
 	extraCmds   []*exec.Cmd
 	lbListener  net.Listener
 }
@@ -175,6 +178,26 @@ func servePoolRoundRobin(ln net.Listener, bindAddr string, workerPorts []int) {
 	}
 }
 
+type idleDeadlineReader struct {
+	r       io.Reader
+	c1      net.Conn
+	c2      net.Conn
+	timeout time.Duration
+}
+
+func (dr idleDeadlineReader) Read(p []byte) (int, error) {
+	deadline := time.Now().Add(dr.timeout)
+	_ = dr.c1.SetReadDeadline(deadline)
+	_ = dr.c2.SetWriteDeadline(deadline)
+	n, err := dr.r.Read(p)
+	if n > 0 {
+		deadline = time.Now().Add(dr.timeout)
+		_ = dr.c1.SetDeadline(deadline)
+		_ = dr.c2.SetDeadline(deadline)
+	}
+	return n, err
+}
+
 func forwardPoolConn(client net.Conn, bindAddr string, workerPorts []int, startIdx int) {
 	defer func() { _ = client.Close() }()
 	var backend net.Conn
@@ -189,15 +212,18 @@ func forwardPoolConn(client net.Conn, bindAddr string, workerPorts []int, startI
 		return
 	}
 	defer func() { _ = backend.Close() }()
+	initDeadline := time.Now().Add(phpPoolConnIdleTimeout)
+	_ = client.SetDeadline(initDeadline)
+	_ = backend.SetDeadline(initDeadline)
 	done := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(backend, client)
+		_, _ = io.Copy(backend, idleDeadlineReader{r: client, c1: client, c2: backend, timeout: phpPoolConnIdleTimeout})
 		if tc, ok := backend.(*net.TCPConn); ok {
 			_ = tc.CloseWrite()
 		}
 		close(done)
 	}()
-	_, _ = io.Copy(client, backend)
+	_, _ = io.Copy(client, idleDeadlineReader{r: backend, c1: backend, c2: client, timeout: phpPoolConnIdleTimeout})
 	if tc, ok := client.(*net.TCPConn); ok {
 		_ = tc.CloseWrite()
 	}
@@ -252,7 +278,65 @@ func cleanupPoolProcs(lbLn net.Listener, job *winproc.JobObject, cmds []*exec.Cm
 	}
 }
 
+func (m *Manager) replacePoolWorkerCmd(key string, idx int, cmd *exec.Cmd) {
+	phpPoolMetaMu.Lock()
+	if rt := phpPoolRuntimes[m][key]; rt != nil {
+		if idx >= 0 && idx < len(rt.cmds) {
+			rt.cmds[idx] = cmd
+		}
+		if idx >= 1 && idx-1 < len(rt.extraCmds) {
+			rt.extraCmds[idx-1] = cmd
+		}
+	}
+	phpPoolMetaMu.Unlock()
+}
+
+func (m *Manager) poolWorkerCmdsSnapshot(rt *phpPoolRuntime) []*exec.Cmd {
+	if rt == nil {
+		return nil
+	}
+	phpPoolMetaMu.Lock()
+	defer phpPoolMetaMu.Unlock()
+	out := make([]*exec.Cmd, 0, len(rt.cmds)+len(rt.extraCmds))
+	out = append(out, rt.cmds...)
+	for _, c := range rt.extraCmds {
+		if c != nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (m *Manager) startPoolWorkerCmd(key, cleanExe, bindAddr string, workerPort int, maxBytes int64, keep int, job *winproc.JobObject) (*exec.Cmd, error) {
+	var lf *os.File
+	if f, lerr := openServiceLogWithRotation(filepath.Join(m.paths.LogsDir, safePHPPoolLogName(key)), maxBytes, keep); lerr == nil {
+		lf = f
+	}
+	defer func() {
+		if lf != nil {
+			_ = lf.Close()
+		}
+	}()
+	c := exec.Command(cleanExe, "-b", net.JoinHostPort(bindAddr, strconv.Itoa(workerPort)))
+	winproc.ConfigureHiddenProcessGroup(c)
+	c.Dir = filepath.Dir(cleanExe)
+	c.Env = phpPoolEnvWithWorkers(os.Environ(), 1)
+	if lf != nil {
+		c.Stdout, c.Stderr = lf, lf
+	}
+	if err := c.Start(); err != nil {
+		return nil, err
+	}
+	if job != nil {
+		_ = job.Assign(c)
+	}
+	return c, nil
+}
+
 func waitPoolCmds(cmds []*exec.Cmd) error {
+	if len(cmds) == 0 {
+		return nil
+	}
 	if len(cmds) == 1 {
 		return cmds[0].Wait()
 	}

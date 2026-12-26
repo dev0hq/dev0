@@ -50,8 +50,16 @@ export function EvaluateLogAlerts(entries: logs$0.Entry[]): $CancellablePromise<
 }
 
 /**
- * ExportLogs filters the session log index (falling back to the ring buffer) and serializes
- * matches as redacted JSONL, formula-neutralized CSV, or plain log text.
+ * ExportFileLogs tails one or more confined log files, applies QueryV2 filtering before limiting,
+ * and serializes matches as redacted JSONL, formula-neutralized CSV, or plain log text.
+ */
+export function ExportFileLogs(paths: string[], parserName: string, maxLines: number, opts: logs$0.QueryV2Options, format: string): $CancellablePromise<string> {
+    return $Call.ByID(4016235328, paths, parserName, maxLines, opts, format);
+}
+
+/**
+ * ExportLogs filters the session log index (falling back to the ring buffer) BEFORE applying
+ * limits, enforces byte caps, and serializes matches as redacted JSONL, formula-neutralized CSV, or plain log text.
  */
 export function ExportLogs(opts: logs$0.QueryV2Options, format: string): $CancellablePromise<string> {
     return $Call.ByID(3991463798, opts, format);

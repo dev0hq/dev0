@@ -226,6 +226,7 @@ func (m *HTTPModule) CLICommands() []CLICommand {
 }
 
 func (m *HTTPModule) Init(deps Deps) error {
+	httpclient.SetHARCreatorVersion(AppVersion)
 	wh := httpclient.NewWebhookServer()
 	if deps.DB != nil && deps.DB.SQL() != nil {
 		func() {
@@ -251,10 +252,11 @@ func (m *HTTPModule) Init(deps Deps) error {
 	}
 	wh.SetOnEvent(func(ev httpclient.WebhookEvent) {
 		if deps.DB != nil && deps.DB.SQL() != nil {
-			if raw, err := json.Marshal(ev); err == nil {
+			redacted := redactWebhookEvent(ev)
+			if raw, err := json.Marshal(redacted); err == nil {
 				_, _ = deps.DB.SQL().Exec(
 					`INSERT OR REPLACE INTO http_webhooks (id, event_json, captured_at) VALUES (?, ?, ?)`,
-					ev.ID, string(raw), time.Now().UTC().Format(time.RFC3339),
+					redacted.ID, string(raw), time.Now().UTC().Format(time.RFC3339),
 				)
 				_, _ = deps.DB.SQL().Exec(
 					`DELETE FROM http_webhooks WHERE id NOT IN (SELECT id FROM http_webhooks ORDER BY rowid DESC LIMIT 100)`,
@@ -403,8 +405,13 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 		return err
 	}
 	if deps.Secrets != nil {
-		if rows, qerr := deps.DB.SQL().Query(`SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id); qerr == nil {
-			var refs []string
+		var refs []string
+		func() {
+			rows, qerr := deps.DB.SQL().Query(`SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id)
+			if qerr != nil {
+				return
+			}
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var ref string
 				if rows.Scan(&ref) == nil && strings.TrimSpace(ref) != "" {
@@ -412,23 +419,25 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 				}
 			}
 			_ = rows.Err()
-			_ = rows.Close()
-			for _, ref := range refs {
-				_ = deps.Secrets.Delete(ref)
-			}
+		}()
+		for _, ref := range refs {
+			_ = deps.Secrets.Delete(ref)
 		}
 	}
 	tx, err := deps.DB.SQL().Begin()
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM http_requests WHERE collection_id = ?`, id); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM http_collections WHERE id = ?`, id); err != nil {
-		_ = tx.Rollback()
-		return err
+	for _, stmt := range []string{
+		`DELETE FROM http_extractors WHERE request_id IN (SELECT id FROM http_requests WHERE collection_id = ?)`,
+		`DELETE FROM http_assertions WHERE request_id IN (SELECT id FROM http_requests WHERE collection_id = ?)`,
+		`DELETE FROM http_requests WHERE collection_id = ?`,
+		`DELETE FROM http_collections WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(stmt, id); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -511,8 +520,21 @@ func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
 	if deps.Secrets != nil && deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_requests WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
 		_ = deps.Secrets.Delete(existingRef)
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_requests WHERE id = ?`, id)
-	return err
+	tx, err := deps.DB.SQL().Begin()
+	if err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		`DELETE FROM http_extractors WHERE request_id = ?`,
+		`DELETE FROM http_assertions WHERE request_id = ?`,
+		`DELETE FROM http_requests WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(stmt, id); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (api *HTTPAPI) ListHTTPHistory(limit int) ([]HTTPHistoryItem, error) {
@@ -638,103 +660,4 @@ func (api *HTTPAPI) DeleteHTTPEnvironment(id string) error {
 		api.m.mu.Unlock()
 	}
 	return err
-}
-
-func (api *HTTPAPI) StartWebhookCatcher(port int) error {
-	wh, deps, err := api.m.server()
-	if err != nil {
-		return err
-	}
-	err = wh.Start(port)
-	if err == nil {
-		deps.Log("webhooks", "ok", fmt.Sprintf("listening on http://127.0.0.1:%d", port))
-	}
-	return err
-}
-
-func (api *HTTPAPI) StopWebhookCatcher() {
-	wh, deps, err := api.m.server()
-	if err != nil {
-		return
-	}
-	wh.Stop()
-	deps.Log("webhooks", "info", "stopped webhook catcher")
-}
-
-func (api *HTTPAPI) SetWebhookMock(mock httpclient.WebhookMock) error {
-	wh, _, err := api.m.server()
-	if err != nil {
-		return err
-	}
-	wh.SetMock(mock)
-	return nil
-}
-
-func (api *HTTPAPI) GetWebhookMock() httpclient.WebhookMock {
-	wh, _, err := api.m.server()
-	if err != nil {
-		return httpclient.WebhookMock{}
-	}
-	m := wh.GetMock()
-	m.HMACSecret = ""
-	return m
-}
-
-func (api *HTTPAPI) WebhookStatus() WebhookSnapshot {
-	wh, _, err := api.m.server()
-	if err != nil {
-		return WebhookSnapshot{}
-	}
-	running, port, events := wh.Status()
-	return WebhookSnapshot{Running: running, Port: port, Events: events}
-}
-
-func (api *HTTPAPI) WebhookSummaries() WebhookSnapshot {
-	wh, _, err := api.m.server()
-	if err != nil {
-		return WebhookSnapshot{}
-	}
-	running, port, _ := wh.Status()
-	return WebhookSnapshot{Running: running, Port: port, Events: wh.ListSummaries()}
-}
-
-func (api *HTTPAPI) GetWebhookEvent(eventID string) (httpclient.WebhookEvent, error) {
-	wh, _, err := api.m.server()
-	if err != nil {
-		return httpclient.WebhookEvent{}, err
-	}
-	ev, ok := wh.GetEvent(eventID)
-	if !ok {
-		return httpclient.WebhookEvent{}, fmt.Errorf("webhook event %q not found", eventID)
-	}
-	return ev, nil
-}
-
-func (api *HTTPAPI) DeleteWebhookEvent(eventID string) error {
-	wh, deps, err := api.m.server()
-	if err != nil {
-		return err
-	}
-	wh.DeleteEvent(eventID)
-	if deps.DB != nil && deps.DB.SQL() != nil {
-		_, _ = deps.DB.SQL().Exec(`DELETE FROM http_webhooks WHERE id = ?`, eventID)
-	}
-	return nil
-}
-
-func (api *HTTPAPI) ClearWebhooks() {
-	if wh, deps, err := api.m.server(); err == nil {
-		wh.Clear()
-		if deps.DB != nil && deps.DB.SQL() != nil {
-			_, _ = deps.DB.SQL().Exec(`DELETE FROM http_webhooks`)
-		}
-	}
-}
-
-func (api *HTTPAPI) ReplayWebhook(eventID, targetURL string) (httpclient.Response, error) {
-	wh, _, err := api.m.server()
-	if err != nil {
-		return httpclient.Response{}, err
-	}
-	return wh.Replay(eventID, targetURL)
 }

@@ -214,9 +214,14 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 }
 
 // StartRemoteTunnel binds a remote loopback listener (-R) forwarding to localAddr on this machine.
+// localAddr must be a loopback host:port (127.0.0.1:port or [::1]:port) to prevent exposing LAN targets.
 func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr string) (TunnelStatus, error) {
 	if remotePort < 1 || remotePort > 65535 {
 		return TunnelStatus{}, fmt.Errorf("invalid remote port %d", remotePort)
+	}
+	localAddr = strings.TrimSpace(localAddr)
+	if _, err := parseLoopbackPort(localAddr); err != nil {
+		return TunnelStatus{}, fmt.Errorf("remote tunnel localAddr %w", err)
 	}
 	client, err := m.Connect(hostID)
 	if err != nil {

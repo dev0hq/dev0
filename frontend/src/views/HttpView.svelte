@@ -5,21 +5,13 @@
   import HttpClientPane from './http/HttpClientPane.svelte';
   import HttpEnvDialog from './http/HttpEnvDialog.svelte';
   import HttpPasteCurlDialog from './http/HttpPasteCurlDialog.svelte';
-  import HttpRulesDialog from './http/HttpRulesDialog.svelte';
+  import HttpImportSpecDialog from './http/HttpImportSpecDialog.svelte';
   import HttpTrafficPanel from './http/HttpTrafficPanel.svelte';
+  import HttpViewToolbar from './http/HttpViewToolbar.svelte';
   import HttpWebhooksPane from './http/HttpWebhooksPane.svelte';
   import { HttpClientState, type HttpPrefillPayload } from './http/httpClientState.svelte';
   import { httpApi, type CapturedExchange } from '../modules/http/api';
-  import {
-    UiButton,
-    UiDropdownMenu,
-    UiSelect,
-    UiTabs,
-    UiToolbar,
-    type UiMenuItem,
-    type UiSelectItem,
-    type UiTabItem,
-  } from '../components/ui';
+  import type { UiMenuItem, UiSelectItem, UiTabItem } from '../components/ui';
   import { copyText } from '../lib/ui';
   import { isDesktop } from '../lib/invoke';
   import type { Site, WebhookEvent } from '../lib/types';
@@ -62,6 +54,7 @@
   let whRefreshSeq = 0;
   let lastPrefillSeq = 0;
   let offWebhookEvent: (() => void) | null = null;
+  let offCollectionProgress: (() => void) | null = null;
 
   const modeTabs = $derived<UiTabItem[]>([
     { id: 'client', label: 'Client' },
@@ -257,85 +250,38 @@
       offWebhookEvent = Events.On('http:webhook-event', (event) => {
         handleWebhookPushed(event.data);
       });
+      offCollectionProgress = Events.On('http:collection-progress', (event) => {
+        client.handleCollectionProgress(event.data);
+      });
     }
   });
 
   onDestroy(() => {
     offWebhookEvent?.();
     offWebhookEvent = null;
+    offCollectionProgress?.();
+    offCollectionProgress = null;
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   });
 </script>
 
 <div class="workbench">
-  <UiToolbar title="HTTP">
-    {#snippet center()}
-      <UiTabs
-        variant="segmented"
-        size="sm"
-        ariaLabel="HTTP workspace mode"
-        items={modeTabs}
-        value={activeMode}
-        onValueChange={(v) => (activeMode = v as HttpTopMode)}
-      />
-    {/snippet}
-    {#snippet actions()}
-      {#if activeMode === 'client'}
-        <UiSelect
-          compact
-          ariaLabel="Active environment"
-          items={envItems}
-          value={client.activeEnvId}
-          onValueChange={(id) => void client.setActiveEnv(id)}
-          className="env-select"
-        />
-        <UiDropdownMenu
-          triggerClass="btn-icon sm"
-          triggerIcon="more-horizontal"
-          triggerIconSize={14}
-          align="end"
-          ariaLabel="HTTP client actions"
-          items={clientMenuItems}
-        />
-      {:else if activeMode === 'webhooks'}
-        <input
-          class="ui-input mono port-in"
-          type="number"
-          min="1"
-          max="65535"
-          aria-label="Webhook listener port"
-          bind:value={whPort}
-          disabled={whRunning || whBusy}
-        />
-        <UiButton
-          size="sm"
-          variant={whRunning ? 'default' : 'primary'}
-          icon={whRunning ? 'stop' : 'play'}
-          disabled={whBusy}
-          onclick={toggleWH}
-        >
-          {whRunning ? 'Stop' : 'Listen'}
-        </UiButton>
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="refresh"
-          disabled={whBusy}
-          title="Refresh webhooks"
-          ariaLabel="Refresh webhooks"
-          onclick={() => refreshWH(false)}
-        />
-        <UiDropdownMenu
-          triggerClass="btn-icon sm"
-          triggerIcon="more-horizontal"
-          triggerIconSize={14}
-          align="end"
-          ariaLabel="Webhook actions"
-          items={whMenuItems}
-        />
-      {/if}
-    {/snippet}
-  </UiToolbar>
+  <HttpViewToolbar
+    {modeTabs}
+    {activeMode}
+    {envItems}
+    activeEnvId={client.activeEnvId}
+    {clientMenuItems}
+    {whPort}
+    {whRunning}
+    {whBusy}
+    {whMenuItems}
+    onModeChange={(mode) => (activeMode = mode)}
+    onEnvChange={(id) => void client.setActiveEnv(id)}
+    onWhPortChange={(port) => (whPort = port)}
+    onToggleWH={() => void toggleWH()}
+    onRefreshWH={() => void refreshWH(false)}
+  />
 
   <div class="wb-body">
     {#if activeMode === 'client'}
@@ -381,9 +327,10 @@
   </div>
 </div>
 
-<HttpRulesDialog
-  {importOpen}
-  onCloseImport={() => (importOpen = false)}
+<HttpImportSpecDialog
+  open={importOpen}
+  collections={client.collections}
+  onClose={() => (importOpen = false)}
   onImported={() => {
     sidebarOpen = true;
     activeMode = 'client';
@@ -414,16 +361,3 @@
   onCancel={() => (clearConfirmOpen = false)}
   onConfirm={confirmClearWH}
 />
-
-<style>
-  :global(.env-select) {
-    min-width: 110px;
-    max-width: 170px;
-  }
-  .port-in {
-    width: 74px;
-    height: var(--input-h-sm);
-    padding: 0 8px;
-    font-size: 0.8571rem;
-  }
-</style>

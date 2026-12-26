@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/vhosts"
 )
 
 type fakeSecretStore struct {
@@ -147,25 +149,25 @@ func TestDev0dGracefulShutdownViaIPC(t *testing.T) {
 	}
 	if !ready {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("dev0d did not respond to ping on %s in time", ep)
 	}
 
 	st, err := client.Status(ctx)
 	if err != nil {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("client.Status failed: %v", err)
 	}
 	if st.Version != "8.0.0-dev" {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("expected status version 8.0.0-dev, got %q", st.Version)
 	}
 
 	if err := client.Shutdown(ctx); err != nil {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("client.Shutdown RPC failed: %v", err)
 	}
 
@@ -176,7 +178,7 @@ func TestDev0dGracefulShutdownViaIPC(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatal("dev0d did not exit gracefully within 5s after daemon.shutdown RPC")
 	}
 }
@@ -292,5 +294,98 @@ func TestDev0dBackupScheduleSyncAndTrigger(t *testing.T) {
 	syncBackupScheduleJobs(owner, st)
 	if len(owner.List()) != 0 {
 		t.Fatalf("expected removed schedule pruned from SchedulerOwner, got %+v", owner.List())
+	}
+}
+
+func TestLoadDaemonProxyRoutesStaticPHPPortZero(t *testing.T) {
+	base := t.TempDir()
+	wwwRoot := filepath.Join(base, "www")
+	staticDir := filepath.Join(wwwRoot, "landing")
+	if err := os.MkdirAll(staticDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths := config.Paths{
+		BaseDir:     base,
+		RuntimesDir: filepath.Join(base, "runtimes"),
+		CertsDir:    filepath.Join(base, "certs"),
+	}
+	cfg := config.Defaults(paths)
+	cfg.WWWRoots = []string{wwwRoot}
+	cfg.TLD = "test"
+	routes := loadDaemonProxyRoutes(paths, cfg, nil)
+	if len(routes) != 1 || routes[0].Runtime != "static" || routes[0].PHPPort != 0 {
+		t.Fatalf("expected static daemon route with PHPPort=0, got %+v", routes)
+	}
+}
+
+func TestDev0dHostParityHelpers(t *testing.T) {
+	// 1. Vault env resolver prefers per-service secret, falls back to shared vault secret.
+	secrets := &fakeSecretStore{values: map[string]string{
+		"dev0/service/api/DB_PASS": "svc-secret",
+		"dev0/vault/DB_PASS":       "vault-fallback",
+		"dev0/vault/SHARED_KEY":    "shared-secret",
+	}}
+	resolver := newVaultEnvResolver(secrets)
+	resolved := resolver("api", []string{"DB_PASS", "SHARED_KEY", "MISSING"})
+	if resolved["DB_PASS"] != "svc-secret" || resolved["SHARED_KEY"] != "shared-secret" || len(resolved) != 2 {
+		t.Fatalf("unexpected vault env resolution: %+v", resolved)
+	}
+
+	// 2. SSH ProxyCommand lookup gracefully handles missing table and returns configured row.
+	st, err := store.Open(filepath.Join(t.TempDir(), "dev0.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	pcLookup := newSSHProxyCommandLookup(st)
+	if pc, err := pcLookup("h1"); err != nil || pc.Command != "" {
+		t.Fatalf("expected empty ProxyCommand on missing table, got pc=%+v err=%v", pc, err)
+	}
+	if _, err := st.SQL().Exec(`CREATE TABLE ssh_host_options (host_id TEXT PRIMARY KEY, proxy_command TEXT, proxy_command_sha256 TEXT, key_type TEXT, updated_at TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SQL().Exec(`INSERT INTO ssh_host_options VALUES ('h1', 'cloudflared access ssh', 'abc123', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	pc, err := pcLookup("h1")
+	if err != nil || pc.Command != "cloudflared access ssh" || pc.SHA256 != "abc123" {
+		t.Fatalf("unexpected ProxyCommand lookup: pc=%+v err=%v", pc, err)
+	}
+
+	// 3. loadDaemonProxyRoutes merges persisted SQLite site aliases.
+	if _, err := st.SQL().Exec(`ALTER TABLE sites ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'`); err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	wwwRoot := filepath.Join(base, "www")
+	siteDir := filepath.Join(wwwRoot, "shop")
+	if err := os.MkdirAll(siteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siteDir, "index.html"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths := config.Paths{
+		BaseDir:     base,
+		RuntimesDir: filepath.Join(base, "runtimes"),
+		CertsDir:    filepath.Join(base, "certs"),
+	}
+	cfg := config.Defaults(paths)
+	cfg.WWWRoots = []string{wwwRoot}
+	cfg.TLD = "test"
+	discovered := vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, paths.CertsDir)
+	if len(discovered) != 1 {
+		t.Fatalf("expected 1 discovered site, got %+v", discovered)
+	}
+	if _, err := st.SQL().Exec(`INSERT INTO sites (id, domain, path, runtime, proxy_port, tls_enabled, created_at, aliases_json) VALUES (?, ?, ?, ?, 0, 0, ?, ?)`,
+		discovered[0].ID, "shop.test", siteDir, "static", "2026-12-26T00:00:00Z", `["api.shop.test","admin.shop.test"]`); err != nil {
+		t.Fatal(err)
+	}
+	withAliases := loadDaemonProxyRoutes(paths, cfg, st)
+	if len(withAliases) != 1 || len(withAliases[0].Aliases) != 2 || withAliases[0].Aliases[0] != "api.shop.test" {
+		t.Fatalf("expected persisted SQLite aliases merged into route, got %+v", withAliases)
 	}
 }

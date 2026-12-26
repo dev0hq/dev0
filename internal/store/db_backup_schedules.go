@@ -41,7 +41,8 @@ func (d *DB) MigrateDBBackupSchedules() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	const ddl = `
+	return d.backupSchedInit.run(func() error {
+		const ddl = `
 	CREATE TABLE IF NOT EXISTS db_backup_schedules (
 		id TEXT PRIMARY KEY,
 		connection_id TEXT NOT NULL,
@@ -59,8 +60,9 @@ func (d *DB) MigrateDBBackupSchedules() error {
 		updated_at TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_db_backup_schedules_conn ON db_backup_schedules(connection_id);`
-	_, err := d.sql.Exec(ddl)
-	return err
+		_, err := d.sql.Exec(ddl)
+		return err
+	})
 }
 
 func validatePassphraseRef(ref string) error {

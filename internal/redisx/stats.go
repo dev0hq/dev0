@@ -244,7 +244,7 @@ func (c *Client) GetSlowlog(ctx context.Context, conn store.DBConnection, passwo
 			ID:         entry.ID,
 			Timestamp:  entry.Time.UTC().Format(time.RFC3339),
 			DurationUs: entry.Duration.Microseconds(),
-			Args:       entry.Args,
+			Args:       RedactCommandArgs(entry.Args),
 		})
 	}
 	return out, nil

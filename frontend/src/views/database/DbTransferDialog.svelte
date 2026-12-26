@@ -6,6 +6,7 @@
   import type { DBConnection } from '../../lib/types';
   import { databaseApi, type ExportProgress, type SQLExportOptions } from '../../modules/database/api';
   import { formatBytes, joinExportPath } from './dbHelpers';
+  import DbTransferTablePicker from './DbTransferTablePicker.svelte';
 
   interface Props {
     open: boolean;
@@ -176,55 +177,15 @@
       void handleSubmit();
     }}
   >
-    <UiFormField label={`Tables (${selectedTables.length} / ${tables.length} selected)`}>
-      {#snippet headerRight()}
-        <div class="row-gap-sm">
-          <UiButton
-            size="sm"
-            variant="ghost"
-            disabled={exporting || filteredTables.length === 0}
-            onclick={() => setFilteredSelection(true)}
-          >
-            Select all
-          </UiButton>
-          <UiButton
-            size="sm"
-            variant="ghost"
-            disabled={exporting || filteredTables.length === 0}
-            onclick={() => setFilteredSelection(false)}
-          >
-            Select none
-          </UiButton>
-        </div>
-      {/snippet}
-      <input
-        class="ui-input"
-        type="search"
-        placeholder="Filter tables…"
-        aria-label="Filter tables"
-        disabled={exporting}
-        bind:value={tableFilter}
-      />
-      <div class="tbl-list" role="group" aria-label="Tables to export">
-        {#if filteredTables.length === 0}
-          <span class="tbl-empty muted">
-            {tables.length === 0 ? 'No tables available.' : 'No tables match filter.'}
-          </span>
-        {:else}
-          {#each filteredTables as tbl (tbl)}
-            <label class="tbl-item">
-              <input
-                type="checkbox"
-                disabled={exporting}
-                checked={selectedSet.has(tbl)}
-                onchange={(e) => toggleTable(tbl, (e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span class="mono">{tbl}</span>
-            </label>
-          {/each}
-        {/if}
-      </div>
-    </UiFormField>
+    <DbTransferTablePicker
+      {tables}
+      {selectedTables}
+      {tableFilter}
+      {exporting}
+      onFilterChange={(v) => (tableFilter = v)}
+      onToggleTable={toggleTable}
+      onSetFilteredSelection={setFilteredSelection}
+    />
 
     <div class="opt-grid form-grid-2" role="group" aria-label="SQL export options">
       {#each SQL_TOGGLES as item (item.key)}
@@ -332,32 +293,6 @@
 </UiDialog>
 
 <style>
-  .tbl-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 152px;
-    overflow: auto;
-    background: var(--bg-deep);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 4px;
-  }
-  .tbl-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 8px;
-    border-radius: var(--radius-xs);
-    font-size: 0.8571rem;
-    cursor: pointer;
-  }
-  .tbl-item:hover {
-    background: var(--row-hover);
-  }
-  .tbl-empty {
-    padding: 10px;
-    font-size: 0.8571rem;
-  }
   .opt-grid {
     padding: 8px 10px;
     background: var(--bg);

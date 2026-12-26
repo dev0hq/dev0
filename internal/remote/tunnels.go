@@ -48,14 +48,21 @@ type TunnelValidationResult struct {
 	Normalized          []TunnelSpec `json:"normalized"`
 }
 
-// IsProdEnv reports whether env designates a production environment.
+// IsProdEnv reports whether env designates a production environment (matches db.IsProdEnv).
 func IsProdEnv(env string) bool {
-	switch strings.ToLower(strings.TrimSpace(env)) {
-	case "prod", "production":
-		return true
-	default:
+	low := strings.ToLower(strings.TrimSpace(env))
+	if low == "" {
 		return false
 	}
+	return low == "prod" ||
+		low == "production" ||
+		low == "live" ||
+		strings.HasPrefix(low, "prod-") ||
+		strings.HasPrefix(low, "prod_") ||
+		strings.HasPrefix(low, "production-") ||
+		strings.HasPrefix(low, "production_") ||
+		strings.HasPrefix(low, "live-") ||
+		strings.HasPrefix(low, "live_")
 }
 
 // IsLoopbackBind reports whether addr resolves syntactically to a loopback-only bind address.

@@ -5,6 +5,7 @@
   import {
     databaseApi,
     isProdEnv,
+    type BackupKeyringRef,
     type DBBackupSchedule,
     type EncryptedBackupHeaderInfo,
   } from '../../modules/database/api';
@@ -23,8 +24,13 @@
   let { open, mode, initialPath = '', active, onClose, onDone, onLog }: Props = $props();
 
   let schedules = $state.raw<DBBackupSchedule[]>([]);
-  let loadingScheds = $state(false);
+  let standaloneRefs = $state.raw<BackupKeyringRef[]>([]);
+  let loadingRefs = $state(false);
   let selectedRef = $state('');
+  let addingRef = $state(false);
+  let newRefLabel = $state('');
+  let newRefPass = $state('');
+  let savingRef = $state(false);
   let filePath = $state('');
   let includeDrop = $state(true);
   let headerInfo = $state.raw<EncryptedBackupHeaderInfo | null>(null);
@@ -33,12 +39,17 @@
   let prodConfirmOpen = $state(false);
   let prevOpen = false;
 
-  const refItems = $derived<UiSelectItem[]>(
-    schedules.map((s) => ({
-      value: s.passphraseRef,
-      label: `${s.label} (${s.passphraseRef.slice(0, 12)}…)`,
+  const refItems = $derived<UiSelectItem[]>([
+    ...standaloneRefs.map((r) => ({
+      value: r.passphraseRef,
+      label: `${r.label} (keyring · ${r.passphraseRef.slice(0, 12)}…)`,
     })),
-  );
+    ...schedules.map((s) => ({
+      value: s.passphraseRef,
+      label: `${s.label} (schedule · ${s.passphraseRef.slice(0, 12)}…)`,
+    })),
+  ]);
+  const selectedStandalone = $derived(standaloneRefs.find((r) => r.passphraseRef === selectedRef) ?? null);
   const activeIsProd = $derived(isProdEnv(active?.env));
 
   $effect(() => {
@@ -47,23 +58,65 @@
       errMsg = '';
       headerInfo = null;
       prodConfirmOpen = false;
-      void loadSchedules();
+      addingRef = false;
+      newRefLabel = '';
+      newRefPass = '';
+      void loadRefs();
       if (mode === 'restore' && initialPath) void inspectFile(initialPath);
     }
     prevOpen = open;
   });
 
-  async function loadSchedules() {
-    if (!active) return;
-    loadingScheds = true;
+  async function loadRefs() {
+    loadingRefs = true;
     try {
-      const list = await databaseApi.listDBBackupSchedules(active.id);
-      schedules = list.filter((s) => Boolean(s.passphraseRef));
-      selectedRef = schedules[0]?.passphraseRef ?? '';
+      const [refs, scheds] = await Promise.all([
+        databaseApi.listDBBackupKeyringRefs().catch(() => [] as BackupKeyringRef[]),
+        active ? databaseApi.listDBBackupSchedules(active.id) : Promise.resolve([] as DBBackupSchedule[]),
+      ]);
+      standaloneRefs = refs;
+      schedules = scheds.filter((s) => Boolean(s.passphraseRef));
+      const all = [...refs.map((r) => r.passphraseRef), ...schedules.map((s) => s.passphraseRef)];
+      if (!selectedRef || !all.includes(selectedRef)) selectedRef = all[0] ?? '';
     } catch (err) {
       errMsg = String(err);
     } finally {
-      loadingScheds = false;
+      loadingRefs = false;
+    }
+  }
+
+  async function saveNewRef() {
+    if (!newRefLabel.trim() || !newRefPass.trim() || savingRef) {
+      errMsg = 'Enter both a label and a passphrase to save a keyring reference.';
+      return;
+    }
+    savingRef = true;
+    errMsg = '';
+    const secret = newRefPass;
+    newRefPass = '';
+    try {
+      const saved = await databaseApi.saveDBBackupKeyringRef(newRefLabel.trim(), secret);
+      standaloneRefs = [...standaloneRefs, saved];
+      selectedRef = saved.passphraseRef;
+      newRefLabel = '';
+      addingRef = false;
+      onLog?.('backup', 'ok', `Saved OS keyring reference "${saved.label}"`);
+    } catch (err) {
+      errMsg = String(err);
+    } finally {
+      savingRef = false;
+    }
+  }
+
+  async function deleteSelectedStandaloneRef() {
+    if (!selectedStandalone || busy) return;
+    try {
+      await databaseApi.deleteDBBackupKeyringRef(selectedStandalone.id);
+      standaloneRefs = standaloneRefs.filter((r) => r.id !== selectedStandalone.id);
+      selectedRef = standaloneRefs[0]?.passphraseRef ?? schedules[0]?.passphraseRef ?? '';
+      onLog?.('backup', 'ok', `Removed OS keyring reference "${selectedStandalone.label}"`);
+    } catch (err) {
+      errMsg = String(err);
     }
   }
 
@@ -103,7 +156,7 @@
   function submit() {
     if (!active || busy) return;
     if (!selectedRef) {
-      errMsg = 'Create a backup schedule first so its passphrase lives in the OS keyring.';
+      errMsg = 'Select or create an OS keyring passphrase reference first.';
       return;
     }
     if (!filePath.trim()) {
@@ -167,7 +220,7 @@
   description={active
     ? `${mode === 'export' ? 'Chunked AEAD export from' : 'DEV0ENC1 / DEV0ENC2 streaming restore into'} "${active.label}" [${active.env}]`
     : 'OS keyring encrypted backup'}
-  width="500px"
+  width="520px"
   dismissible={!busy}
 >
   <form
@@ -181,13 +234,60 @@
       label="OS keyring passphrase reference"
       forId="enc2-ref"
       required
-      hint="Uses only an opaque OS keyring PassphraseRef from your Schedules."
+      hint="Stored exclusively in the OS keyring. Never persisted in SQLite or config."
     >
-      {#if loadingScheds}
+      {#snippet headerRight()}
+        <div class="row-gap-sm">
+          <UiButton size="sm" variant="ghost" disabled={busy} onclick={() => (addingRef = !addingRef)}>
+            {addingRef ? 'Cancel key' : '+ New key'}
+          </UiButton>
+          {#if selectedStandalone && !addingRef}
+            <UiButton
+              size="sm"
+              variant="ghost"
+              className="danger"
+              disabled={busy}
+              onclick={() => void deleteSelectedStandaloneRef()}
+            >
+              Delete key
+            </UiButton>
+          {/if}
+        </div>
+      {/snippet}
+      {#if addingRef}
+        <div class="stack-sm key-box">
+          <input
+            class="ui-input"
+            type="text"
+            placeholder="Key label (e.g. Monthly Archive)"
+            disabled={savingRef}
+            bind:value={newRefLabel}
+          />
+          <div class="row-gap-sm">
+            <input
+              class="ui-input flex-1"
+              type="password"
+              autocomplete="new-password"
+              placeholder="Passphrase…"
+              disabled={savingRef}
+              bind:value={newRefPass}
+            />
+            <UiButton
+              size="sm"
+              variant="primary"
+              loading={savingRef}
+              disabled={savingRef}
+              onclick={() => void saveNewRef()}
+            >
+              Save key
+            </UiButton>
+          </div>
+        </div>
+      {:else if loadingRefs}
         <span class="muted">Loading keyring references…</span>
       {:else if refItems.length === 0}
         <div class="inline-banner warn">
-          <span>No backup schedules found for this connection. Add one in the Schedules tab first.</span>
+          <span>No keyring keys yet. Click “+ New key” to save a passphrase in your OS keyring.</span>
         </div>
       {:else}
         <UiSelect
@@ -264,5 +364,11 @@
     font-size: 0.8571rem;
     color: var(--text-2);
     cursor: pointer;
+  }
+  .key-box {
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
   }
 </style>

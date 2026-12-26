@@ -503,7 +503,7 @@ export const httpApi = {
       'HTTPAPI',
       'GetRequestTraceStatus',
       () => wailsHTTP.GetRequestTraceStatus(),
-      () => ({ enabled: false, count: 0, sqlCount: 0 }),
+      () => ({ enabled: false, count: 0, sqlCount: 0, redisCount: 0 }),
     ),
   setRequestTraceEnabled: (enabled: boolean) =>
     invoke<boolean>(
@@ -562,6 +562,32 @@ export const httpApi = {
         files as unknown as whttp.MultipartFile[],
       ),
     ),
+  startGraphQLWSSubscription: (
+    subId: string,
+    rawURL: string,
+    headers: Record<string, string>,
+    initPayloadJSON: string,
+    query: string,
+    variablesJSON: string,
+    operationName: string,
+    maxEvents = 100,
+    timeoutSec = 60,
+  ) =>
+    invoke<void>('HTTPAPI', 'StartGraphQLWSSubscription', () =>
+      wailsHTTP.StartGraphQLWSSubscription(
+        subId,
+        rawURL,
+        headers,
+        initPayloadJSON,
+        query,
+        variablesJSON,
+        operationName,
+        maxEvents,
+        timeoutSec,
+      ),
+    ),
+  cancelGraphQLWSSubscription: (subId: string) =>
+    invoke<void>('HTTPAPI', 'CancelGraphQLWSSubscription', () => wailsHTTP.CancelGraphQLWSSubscription(subId)),
   subscribeGraphQLWS: (
     rawURL: string,
     headers: Record<string, string>,
@@ -609,4 +635,20 @@ export const httpApi = {
       () => wailsHTTP.ListPinnedRequestTraces(limit),
       () => [],
     ),
+  reflectGRPCServices: (req: whttp.GRPCReflectionRequest) =>
+    invoke<whttp.GRPCReflectionResult>('HTTPAPI', 'ReflectGRPCServices', () => wailsHTTP.ReflectGRPCServices(req)),
+  invokeGRPCUnary: (req: whttp.GRPCUnaryRequest) =>
+    invoke<whttp.GRPCUnaryResponse>('HTTPAPI', 'InvokeGRPCUnary', () => wailsHTTP.InvokeGRPCUnary(req)),
+  cancelGRPCRequest: (requestId: string) =>
+    invoke<void>('HTTPAPI', 'CancelGRPCRequest', () => wailsHTTP.CancelGRPCRequest(requestId)),
+  getRequestTraceTimeline: (traceId: string) =>
+    invoke<wapp.RequestTraceTimeline>('HTTPAPI', 'GetRequestTraceTimeline', () =>
+      wailsHTTP.GetRequestTraceTimeline(traceId),
+    ),
+  parseGRPCProtoSchema: (protoText: string) =>
+    invoke<whttp.GRPCProtoSchemaSummary>('HTTPAPI', 'ParseGRPCProtoSchema', () =>
+      wailsHTTP.ParseGRPCProtoSchema(protoText),
+    ),
+  invokeGRPCServerStream: (req: whttp.GRPCStreamRequest) =>
+    invoke<whttp.GRPCStreamResult>('HTTPAPI', 'InvokeGRPCServerStream', () => wailsHTTP.InvokeGRPCServerStream(req)),
 };

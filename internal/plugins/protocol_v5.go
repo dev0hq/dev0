@@ -3,15 +3,14 @@ package plugins
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
 const (
 	// ProtocolVersionV5 is the v7.0.0 Plugin Protocol v5 supporting log parsing and streaming DB queries.
 	ProtocolVersionV5 = 5
-	// MinPluginProtocolVersion is the lowest supported plugin protocol version in v8.0.0 (v3 retired).
-	MinPluginProtocolVersion = ProtocolVersionV4
+	// MinPluginProtocolVersion is the lowest supported plugin protocol version in v9.0.0 (v4 retired).
+	MinPluginProtocolVersion = ProtocolVersionV5
 
 	// Tier B Plugin Protocol v5 capability identifiers.
 	CapLogParser      = "log:parser"
@@ -27,9 +26,6 @@ const (
 	maxDBStreamMaxRows    = 50000
 	maxDBStreamChunks     = 500
 )
-
-// ErrPluginProtocolV2Retired is returned when a plugin only speaks retired Protocol v2.
-var ErrPluginProtocolV2Retired = errors.New("plugin protocol v2 was retired in v7.0.0; minimum supported protocolVersion is 3")
 
 // LogParseRequest asks a `log:parser` v5 plugin to parse raw bounded log lines.
 type LogParseRequest struct {
@@ -65,48 +61,7 @@ type DBQueryStreamChunk struct {
 	Truncated bool     `json:"truncated,omitempty"`
 }
 
-// NegotiateProtocolV5 negotiates Plugin Protocol v5 with a running plugin, falling back
-// cleanly to v4 while refusing retired legacy v3 and v2 plugins.
-func (s *Supervisor) NegotiateProtocolV5(ctx context.Context, id string) (int, []string, error) {
-	mp, ok := s.get(id)
-	if !ok {
-		return 0, nil, fmt.Errorf("plugin %q is not running", id)
-	}
-	raw, err := mp.client.CallRaw(ctx, MethodPluginHello, HelloParams{
-		ProtocolVersion:    ProtocolVersionV5,
-		MinProtocolVersion: MinPluginProtocolVersion,
-		Capabilities:       append([]string(nil), mp.plugin.Manifest.Capabilities...),
-	})
-	if err != nil {
-		var rpcErr *RPCError
-		if errors.As(err, &rpcErr) && rpcErr.Code == rpcErrMethodNotFound {
-			return 0, nil, ErrPluginProtocolV3Retired
-		}
-		return 0, nil, err
-	}
-	var res HelloResult
-	if uerr := json.Unmarshal(raw, &res); uerr != nil {
-		return 0, nil, fmt.Errorf("decode plugin.hello result: %w", uerr)
-	}
-	switch res.ProtocolVersion {
-	case ProtocolVersionV5, ProtocolVersionV4:
-		mp.mu.Lock()
-		mp.protocolVersion = res.ProtocolVersion
-		mp.features = append([]string(nil), res.Features...)
-		mp.mu.Unlock()
-		return res.ProtocolVersion, res.Features, nil
-	default:
-		if res.ProtocolVersion == 3 {
-			return 0, nil, ErrPluginProtocolV3Retired
-		}
-		if res.ProtocolVersion <= 2 {
-			return 0, nil, ErrPluginProtocolV2Retired
-		}
-		return 0, nil, fmt.Errorf("unsupported plugin protocolVersion %d (supported: %d..%d)", res.ProtocolVersion, MinPluginProtocolVersion, PluginProtocolVersion)
-	}
-}
-
-// ParseLogsViaPlugin invokes `log.parse` on a running v5 plugin holding `log:parser`.
+// ParseLogsViaPlugin invokes `log.parse` on a running v5+ plugin holding `log:parser`.
 func (s *Supervisor) ParseLogsViaPlugin(ctx context.Context, id string, req LogParseRequest) ([]ParsedLogLine, error) {
 	if len(req.Lines) > maxLogParseInputLines {
 		return nil, fmt.Errorf("log.parse input exceeds %d lines", maxLogParseInputLines)
@@ -143,12 +98,12 @@ func (s *Supervisor) ParseLogsViaPlugin(ctx context.Context, id string, req LogP
 }
 
 // StreamDBQueryViaPlugin invokes `db.query.stream` on a running plugin holding `db:driver:stream`
-// using v6 incremental streaming notification frames.
+// using v7 incremental streaming notification frames with flow-control credits and cancellation.
 func (s *Supervisor) StreamDBQueryViaPlugin(
 	ctx context.Context,
 	id string,
 	req DBQueryStreamRequest,
 	onChunk func(DBQueryStreamChunk) error,
 ) (int, error) {
-	return s.StreamDBQueryViaPluginV6(ctx, id, req, onChunk)
+	return s.StreamDBQueryViaPluginV7(ctx, id, req, onChunk)
 }

@@ -1,13 +1,9 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiButton, UiEmptyState } from '../../components/ui';
-  import {
-    pluginsApi,
-    type PanelAction,
-    type PanelCard,
-    type PanelTable,
-    type PluginPanelSchema,
-    type PluginTabInfo,
-  } from '../../modules/plugins/api';
+  import { pluginsApi, type PluginPanelSchema, type PluginTabInfo } from '../../modules/plugins/api';
+  import { panelButtonVariant, panelToneClass, validatePluginPanelSchema } from './pluginTabSchema';
 
   interface Props {
     tab?: PluginTabInfo | null;
@@ -30,75 +26,6 @@
   const resolvedPluginName = $derived((tab?.pluginName || pluginName || resolvedPluginId).trim());
   const resolvedTitle = $derived((schema?.title || tab?.title || title || 'Plugin Tab').trim());
 
-  function isSafeString(v: unknown): v is string {
-    return typeof v === 'string';
-  }
-
-  function validateSchema(raw: unknown): PluginPanelSchema | null {
-    if (!raw || typeof raw !== 'object') return null;
-    const obj = raw as Record<string, unknown>;
-    if (!isSafeString(obj.title) || !obj.title.trim()) return null;
-
-    const cards: PanelCard[] = [];
-    if (Array.isArray(obj.cards)) {
-      for (const c of obj.cards) {
-        if (!c || typeof c !== 'object') continue;
-        const card = c as Record<string, unknown>;
-        if (!isSafeString(card.id) || !isSafeString(card.label) || !isSafeString(card.value)) continue;
-        const tone = isSafeString(card.tone) && ['ok', 'warn', 'err', 'muted'].includes(card.tone) ? card.tone : '';
-        cards.push({
-          id: card.id,
-          label: card.label,
-          value: card.value,
-          tone: tone as PanelCard['tone'],
-          hint: isSafeString(card.hint) ? card.hint : undefined,
-        });
-      }
-    }
-
-    const tables: PanelTable[] = [];
-    if (Array.isArray(obj.tables)) {
-      for (const t of obj.tables) {
-        if (!t || typeof t !== 'object') continue;
-        const tbl = t as Record<string, unknown>;
-        if (!isSafeString(tbl.id) || !Array.isArray(tbl.columns) || !Array.isArray(tbl.rows)) continue;
-        const columns = tbl.columns.filter(isSafeString);
-        const rows = tbl.rows
-          .filter(Array.isArray)
-          .map((r) => (r as unknown[]).map((cell) => (isSafeString(cell) ? cell : String(cell ?? ''))));
-        tables.push({
-          id: tbl.id,
-          title: isSafeString(tbl.title) ? tbl.title : undefined,
-          columns,
-          rows,
-        });
-      }
-    }
-
-    const actions: PanelAction[] = [];
-    if (Array.isArray(obj.actions)) {
-      for (const a of obj.actions) {
-        if (!a || typeof a !== 'object') continue;
-        const act = a as Record<string, unknown>;
-        if (!isSafeString(act.id) || !isSafeString(act.label) || !isSafeString(act.method)) continue;
-        const tone = isSafeString(act.tone) && ['primary', 'danger'].includes(act.tone) ? act.tone : '';
-        actions.push({
-          id: act.id,
-          label: act.label,
-          method: act.method,
-          tone: tone as PanelAction['tone'],
-        });
-      }
-    }
-
-    return {
-      title: obj.title,
-      cards,
-      tables,
-      actions,
-    };
-  }
-
   $effect(() => {
     const key = `${resolvedPluginId}|${tab?.id ?? ''}`;
     if (key !== lastKey) {
@@ -111,13 +38,25 @@
     }
   });
 
+  onMount(() => {
+    const off = Events.On('plugins:tab-update', (ev: { data?: { pluginId?: string; tab?: { id?: string } } }) => {
+      const payload = ev?.data;
+      if (!payload || payload.pluginId !== resolvedPluginId) return;
+      if (tab?.id && payload.tab?.id && payload.tab.id !== tab.id) return;
+      void loadPanel();
+    });
+    return () => {
+      off?.();
+    };
+  });
+
   async function loadPanel() {
     if (!resolvedPluginId) return;
     loading = true;
     errMsg = '';
     try {
       const raw = await pluginsApi.renderPluginPanel(resolvedPluginId);
-      const valid = validateSchema(raw);
+      const valid = validatePluginPanelSchema(raw);
       if (!valid) {
         schema = null;
         errMsg = 'Plugin returned an invalid declarative panel schema.';
@@ -146,16 +85,6 @@
     } finally {
       busyAction = '';
     }
-  }
-
-  function toneClass(tone?: string): string {
-    if (tone === 'ok' || tone === 'warn' || tone === 'err' || tone === 'muted') return tone;
-    return '';
-  }
-
-  function buttonVariant(tone?: string): 'primary' | 'danger' | 'default' {
-    if (tone === 'primary' || tone === 'danger') return tone;
-    return 'default';
   }
 </script>
 
@@ -215,7 +144,7 @@
       {#if (schema.cards?.length ?? 0) > 0}
         <div class="pth-cards">
           {#each schema.cards ?? [] as card (card.id)}
-            <div class="pth-card {toneClass(card.tone)}">
+            <div class="pth-card {panelToneClass(card.tone)}">
               <div class="pth-card-label">{card.label}</div>
               <div class="pth-card-val mono">{card.value}</div>
               {#if card.hint}
@@ -261,7 +190,7 @@
           {#each schema.actions ?? [] as action (action.id)}
             <UiButton
               size="sm"
-              variant={buttonVariant(action.tone)}
+              variant={panelButtonVariant(action.tone)}
               loading={busyAction === action.id}
               disabled={busyAction !== ''}
               onclick={() => void runAction(action.method, action.id)}

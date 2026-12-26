@@ -14,7 +14,13 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 7
+const CurrentSchemaVersion = 8
+
+// Update channel values persisted under desktop.updateChannel.
+const (
+	UpdateChannelStable     = "stable"
+	UpdateChannelPrerelease = "prerelease"
+)
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
@@ -103,6 +109,7 @@ type DaemonConfig struct {
 	OwnScheduler   bool `json:"ownScheduler"`
 	OwnMCP         bool `json:"ownMCP"`
 	OwnPTY         bool `json:"ownPTY"`
+	OwnDataPlane   bool `json:"ownDataPlane"`
 }
 
 // RemotesConfig configures default behavior for remote SSH devboxes.
@@ -138,7 +145,6 @@ type Config struct {
 	WWWRoots             []string          `json:"wwwRoots"`
 	TLD                  string            `json:"tld"`
 	BindAddress          string            `json:"bindAddress"`
-	WebServer            string            `json:"webServer,omitempty"` // nginx | caddy | apache | native
 	DNSEnabled           bool              `json:"dnsEnabled,omitempty"`
 	DNSPort              int               `json:"dnsPort,omitempty"`
 	RuntimeDir           string            `json:"runtimeDir"`
@@ -158,7 +164,7 @@ type Config struct {
 	MinimizeToTray       bool              `json:"minimizeToTray"`
 	NotificationsEnabled bool              `json:"notificationsEnabled"`
 	AutoCheckUpdates     bool              `json:"autoCheckUpdates"`
-	MCPEnabled           bool              `json:"mcpEnabled,omitempty"`
+	UpdateChannel        string            `json:"updateChannel,omitempty"`
 	MCP                  MCPConfig         `json:"mcp"`
 	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
 	GlobalHotkey         string            `json:"globalHotkey,omitempty"`
@@ -237,7 +243,6 @@ func Defaults(p Paths) Config {
 		WWWRoots:             []string{defaultWWW},
 		TLD:                  "test",
 		BindAddress:          "127.0.0.1",
-		WebServer:            "native",
 		DNSEnabled:           false,
 		DNSPort:              5353,
 		RuntimeDir:           p.RuntimesDir,
@@ -252,7 +257,7 @@ func Defaults(p Paths) Config {
 		MinimizeToTray:       true,
 		NotificationsEnabled: true,
 		AutoCheckUpdates:     false,
-		MCPEnabled:           false,
+		UpdateChannel:        UpdateChannelStable,
 		MCP: MCPConfig{
 			Enabled: false,
 			Mode:    "read-only",
@@ -302,9 +307,9 @@ func Defaults(p Paths) Config {
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v7 file.
-// v4, v5, and v6 sectioned files are backed up and atomically migrated to schemaVersion 7 while preserving
-// the user's chosen proxy engine. Legacy files (< v4) are rejected with an upgrade-via-v7.x error.
+// Load reads config.json layered over defaults. Missing config.json creates a default v8 file.
+// v5, v6, and v7 sectioned files are backed up and atomically migrated to schemaVersion 8 while preserving
+// the user's chosen proxy engine. Legacy files (< v5) are rejected with an upgrade-via-v8.x error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -330,18 +335,18 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 4 {
+	if version < 5 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV7(data, p)
+		cfg, err := decodeConfigV8(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v4/v5/v6 sectioned JSON losslessly to canonical v7 format, preserving the existing engine choice.
-	cfg, err := migrateConfigToV7(data, version, p)
+	// Migrate v5/v6/v7 sectioned JSON losslessly to canonical v8 format, preserving the existing engine choice.
+	cfg, err := migrateConfigToV8(data, version, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
@@ -376,9 +381,6 @@ func Validate(cfg Config) error {
 		if _, err := ValidateLoopbackBindAddress(addr); err != nil {
 			return err
 		}
-	}
-	if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws != "" && ws != "nginx" && ws != "caddy" && ws != "apache" && ws != "native" {
-		return fmt.Errorf("invalid webServer %q (use nginx, caddy, apache, or native)", cfg.WebServer)
 	}
 	if cfg.Daemon.IdleTimeoutSec < 0 || cfg.Daemon.IdleTimeoutSec > 86400 {
 		return fmt.Errorf("daemon.idleTimeoutSec must be between 0 and 86400 (got %d)", cfg.Daemon.IdleTimeoutSec)
@@ -415,6 +417,9 @@ func Validate(cfg Config) error {
 	}
 	if cfg.LogRotateKeep < 0 || cfg.LogRotateKeep > 20 {
 		return fmt.Errorf("logRotateKeep must be between 0 and 20 (got %d)", cfg.LogRotateKeep)
+	}
+	if ch := strings.ToLower(strings.TrimSpace(cfg.UpdateChannel)); ch != "" && ch != UpdateChannelStable && ch != UpdateChannelPrerelease {
+		return fmt.Errorf("invalid updateChannel %q (use %s or %s)", cfg.UpdateChannel, UpdateChannelStable, UpdateChannelPrerelease)
 	}
 	hotkey := strings.TrimSpace(cfg.GlobalHotkey)
 	if len(hotkey) > 64 || hasControlChars(hotkey) {
@@ -465,7 +470,7 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
-	return validateConfigV7(cfg)
+	return validateConfigV8(cfg)
 }
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
@@ -505,17 +510,10 @@ func Normalize(cfg Config, p Paths) Config {
 		return v == "nginx" || v == "caddy" || v == "apache" || v == "native"
 	}
 	pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
-	ws := strings.ToLower(strings.TrimSpace(cfg.WebServer))
-	switch {
-	case isEngine(pe):
+	if isEngine(pe) {
 		cfg.Proxy.Engine = pe
-		cfg.WebServer = pe
-	case isEngine(ws):
-		cfg.Proxy.Engine = ws
-		cfg.WebServer = ws
-	default:
+	} else {
 		cfg.Proxy.Engine = "native"
-		cfg.WebServer = "native"
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.MCP.Mode)) {
 	case "read-only", "interactive-write":
@@ -525,10 +523,6 @@ func Normalize(cfg Config, p Paths) Config {
 	}
 	if cfg.MCP.Port != 0 && (cfg.MCP.Port < 1024 || cfg.MCP.Port > 65535) {
 		cfg.MCP.Port = 0
-	}
-	if cfg.MCPEnabled || cfg.MCP.Enabled {
-		cfg.MCPEnabled = true
-		cfg.MCP.Enabled = true
 	}
 	if cfg.Proxy.HTTPPort < 1 || cfg.Proxy.HTTPPort > 65535 {
 		cfg.Proxy.HTTPPort = 80
@@ -559,6 +553,12 @@ func Normalize(cfg Config, p Paths) Config {
 	}
 	if cfg.LogRotateKeep <= 0 || cfg.LogRotateKeep > 20 {
 		cfg.LogRotateKeep = 3
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.UpdateChannel)) {
+	case UpdateChannelPrerelease:
+		cfg.UpdateChannel = UpdateChannelPrerelease
+	default:
+		cfg.UpdateChannel = UpdateChannelStable
 	}
 	if cfg.DisabledModules != nil {
 		seen := make(map[string]bool, len(cfg.DisabledModules))
@@ -625,17 +625,17 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.ServiceBinaries = nil
 	}
-	normalizeConfigV7(&cfg)
+	normalizeConfigV8(&cfg)
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 7 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 8 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV7(cfg)
+	data, err := marshalConfigV8(cfg)
 	if err != nil {
 		return err
 	}

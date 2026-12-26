@@ -12,7 +12,7 @@ import (
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-func TestMigrationV7FromV4V5V6AndRejectsBelowV4(t *testing.T) {
+func TestMigrationV8FromV5V6V7AndRejectsBelowV5(t *testing.T) {
 	cases := []struct {
 		name      string
 		version   int
@@ -20,22 +20,22 @@ func TestMigrationV7FromV4V5V6AndRejectsBelowV4(t *testing.T) {
 		wantProxy string
 	}{
 		{
-			name:      "v4 to v7",
-			version:   4,
-			raw:       `{"schemaVersion":4,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":8080,"httpsPort":8443},"safety":{"safeModeDefault":false}}`,
-			wantProxy: "caddy",
-		},
-		{
-			name:      "v5 to v7",
+			name:      "v5 to v8",
 			version:   5,
 			raw:       `{"schemaVersion":5,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"nginx","httpPort":80,"httpsPort":443},"windowSync":{"enabled":false,"syncActiveWorkspace":true},"activeOverlay":"staging"}`,
 			wantProxy: "nginx",
 		},
 		{
-			name:      "v6 to v7",
+			name:      "v6 to v8",
 			version:   6,
 			raw:       `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":80,"httpsPort":443},"daemon":{"enabled":true,"autoStart":true,"ownProxy":true,"ownTunnels":false,"ownScheduler":true},"worktrees":{"maxActive":15,"autoCleanup":false},"mcp":{"policy":{"allowNonProdSessionRules":false,"maxSessionRuleTtlMin":30,"auditExportMaxRows":500}}}`,
 			wantProxy: "native",
+		},
+		{
+			name:      "v7 to v8",
+			version:   7,
+			raw:       `{"schemaVersion":7,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":8080,"httpsPort":8443},"safety":{"safeModeDefault":false}}`,
+			wantProxy: "caddy",
 		},
 	}
 
@@ -59,17 +59,17 @@ func TestMigrationV7FromV4V5V6AndRejectsBelowV4(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != 7 {
-				t.Fatalf("expected schemaVersion 7, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != 8 {
+				t.Fatalf("expected schemaVersion 8, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
 			}
-			if cfg.Daemon.OwnMCP || cfg.Daemon.OwnPTY {
-				t.Fatalf("expected ownMCP/ownPTY default false after migration, got %+v", cfg.Daemon)
+			if cfg.Daemon.OwnDataPlane {
+				t.Fatalf("expected ownDataPlane default false after migration, got %+v", cfg.Daemon)
 			}
-			if tc.version == 4 && cfg.SafeModeDefault {
-				t.Fatal("expected safeModeDefault=false preserved from v4")
+			if tc.version == 7 && cfg.SafeModeDefault {
+				t.Fatal("expected safeModeDefault=false preserved from v7")
 			}
 			if tc.version == 5 && (cfg.ActiveOverlay != "staging" || cfg.WindowSync.Enabled) {
 				t.Fatalf("expected v5 overlay/windowSync preserved: overlay=%q ws=%+v", cfg.ActiveOverlay, cfg.WindowSync)
@@ -93,7 +93,7 @@ func TestMigrationV7FromV4V5V6AndRejectsBelowV4(t *testing.T) {
 				t.Fatalf("backup content mismatch: err=%v", err)
 			}
 
-			// Verify persisted JSON has schemaVersion: 7 and explicit ownMCP/ownPTY false.
+			// Verify persisted JSON has schemaVersion: 8 and explicit ownDataPlane false.
 			disk, err := os.ReadFile(paths.ConfigFile)
 			if err != nil {
 				t.Fatal(err)
@@ -102,22 +102,23 @@ func TestMigrationV7FromV4V5V6AndRejectsBelowV4(t *testing.T) {
 			if err := json.Unmarshal(disk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(7) {
-				t.Fatalf("expected on-disk schemaVersion 7, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(8) {
+				t.Fatalf("expected on-disk schemaVersion 8, got %v", doc["schemaVersion"])
 			}
 			dm, _ := doc["daemon"].(map[string]any)
-			if dm["ownMCP"] != false || dm["ownPTY"] != false {
-				t.Fatalf("expected ownMCP/ownPTY false on disk, got %+v", dm)
+			if dm["ownDataPlane"] != false {
+				t.Fatalf("expected ownDataPlane false on disk, got %+v", dm)
 			}
 		})
 	}
 
-	// Reject < v4 configs and workspaces explicitly pointing users to v7.x.
+	// Reject < v5 configs explicitly pointing users to v8.x.
 	for _, raw := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
 		`{"schemaVersion":2,"ui":{"theme":"dark"}}`,
 		`{"schemaVersion":3,"ui":{"theme":"dark"}}`,
+		`{"schemaVersion":4,"ui":{"theme":"dark"}}`,
 	} {
 		paths, err := config.ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 		if err != nil {
@@ -129,8 +130,8 @@ func TestMigrationV7FromV4V5V6AndRejectsBelowV4(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
-			t.Fatalf("expected upgrade via v7.x error for %s, got %v", raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
+			t.Fatalf("expected upgrade via v8.x error for %s, got %v", raw, err)
 		}
 	}
 }

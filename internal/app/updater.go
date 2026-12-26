@@ -9,10 +9,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
@@ -20,11 +25,13 @@ import (
 )
 
 const (
-	updaterCheckInterval    = 6 * time.Hour
-	updaterManifestURL      = "https://github.com/dev0hq/dev0/releases/latest/download/manifest.json"
-	updaterReleasesPageURL  = "https://github.com/dev0hq/dev0/releases"
-	UpdateChannelStable     = "stable"
-	UpdateChannelPrerelease = "prerelease"
+	updaterCheckInterval      = 6 * time.Hour
+	updaterManifestURL        = "https://github.com/dev0hq/dev0/releases/latest/download/manifest.json"
+	updaterReleasesAPIURL     = "https://api.github.com/repos/dev0hq/dev0/releases?per_page=10"
+	updaterReleasesPageURL    = "https://github.com/dev0hq/dev0/releases"
+	UpdateChannelStable       = config.UpdateChannelStable
+	UpdateChannelPrerelease   = config.UpdateChannelPrerelease
+	updaterMetadataChannelKey = "dev0.channel"
 )
 
 // UpdaterPublicKeyBase64 can be injected at release build time via:
@@ -37,6 +44,7 @@ type updaterRuntimeState struct {
 	lastErr         string
 	signatureFailed bool
 	recoveryHint    string
+	provider        *dynamicUpdaterProvider
 }
 
 var (
@@ -260,49 +268,60 @@ func decodeUpdaterPublicKey(keyB64 string) ([]byte, error) {
 	return []byte(pub), nil
 }
 
+func buildSingleUpdaterProvider(channel string, signed bool) (updater.Provider, error) {
+	if signed {
+		if channel == UpdateChannelPrerelease {
+			return newPrereleaseManifestProvider(updaterReleasesAPIURL, nil), nil
+		}
+		return endpoint.New(endpoint.Config{
+			URL:     updaterManifestURL,
+			Channel: UpdateChannelStable,
+		})
+	}
+	return github.New(github.Config{
+		Repository:    "dev0hq/dev0",
+		ChecksumAsset: "SHA256SUMS.txt",
+		Prerelease:    channel == UpdateChannelPrerelease,
+	})
+}
+
 func buildUpdaterConfig(currentVersion string, autoCheck bool, keyB64 string) (updater.Config, error) {
 	return buildUpdaterConfigWithChannel(currentVersion, autoCheck, keyB64, UpdateChannelStable)
 }
 
 func buildUpdaterConfigWithChannel(currentVersion string, autoCheck bool, keyB64, channel string) (updater.Config, error) {
+	cfg, _, err := buildUpdaterConfigAndProvider(currentVersion, autoCheck, keyB64, channel)
+	return cfg, err
+}
+
+func buildUpdaterConfigAndProvider(currentVersion string, autoCheck bool, keyB64, channel string) (updater.Config, *dynamicUpdaterProvider, error) {
 	normChannel, err := normalizeUpdateChannel(channel)
 	if err != nil {
-		return updater.Config{}, err
+		return updater.Config{}, nil, err
 	}
 	pubKey, err := decodeUpdaterPublicKey(keyB64)
 	if err != nil {
-		return updater.Config{}, fmt.Errorf("invalid embedded updater public key: %w", err)
+		return updater.Config{}, nil, fmt.Errorf("invalid embedded updater public key: %w", err)
 	}
 	if len(pubKey) == 0 && strings.TrimSpace(keyB64) != "" {
-		return updater.Config{}, errors.New("embedded updater public key decoded to empty bytes")
+		return updater.Config{}, nil, errors.New("embedded updater public key decoded to empty bytes")
 	}
 
-	var provider updater.Provider
-	if len(pubKey) > 0 {
-		// Use Wails v3.1.0's Update Manifest endpoint provider when a public key
-		// is pinned: providers/github only parses SHA256SUMS.txt and never populates
-		// Verification.Signature, which fails closed when Config.PublicKey is set.
-		provider, err = endpoint.New(endpoint.Config{
-			URL:     updaterManifestURL,
-			Channel: normChannel,
-		})
-		if err != nil {
-			return updater.Config{}, fmt.Errorf("endpoint updater init failed: %w", err)
-		}
-	} else {
-		provider, err = github.New(github.Config{
-			Repository:    "dev0hq/dev0",
-			ChecksumAsset: "SHA256SUMS.txt",
-			Prerelease:    normChannel == UpdateChannelPrerelease,
-		})
-		if err != nil {
-			return updater.Config{}, fmt.Errorf("github updater init failed: %w", err)
-		}
+	signed := len(pubKey) > 0
+	providerName := "github"
+	if signed {
+		providerName = "endpoint"
+	}
+	dyn, err := newDynamicUpdaterProvider(providerName, normChannel, func(ch string) (updater.Provider, error) {
+		return buildSingleUpdaterProvider(ch, signed)
+	})
+	if err != nil {
+		return updater.Config{}, nil, fmt.Errorf("updater provider init failed: %w", err)
 	}
 
 	cfg := updater.Config{
 		CurrentVersion: strings.TrimPrefix(currentVersion, "v"),
-		Providers:      []updater.Provider{provider},
+		Providers:      []updater.Provider{dyn},
 		PublicKey:      pubKey,
 		Channel:        normChannel,
 		Window:         updater.WindowNone,
@@ -310,15 +329,24 @@ func buildUpdaterConfigWithChannel(currentVersion string, autoCheck bool, keyB64
 	if autoCheck {
 		cfg.CheckInterval = updaterCheckInterval
 	}
-	return cfg, nil
+	return cfg, dyn, nil
 }
 
 func (a *App) initUpdater(w *application.App) {
 	if w == nil || w.Updater == nil {
 		return
 	}
-	autoCheck := a.getConfig().AutoCheckUpdates
-	cfg, err := buildUpdaterConfigWithChannel(AppVersion, autoCheck, UpdaterPublicKeyBase64, a.updaterChannel())
+	appCfg := a.getConfig()
+	normCh, chErr := normalizeUpdateChannel(appCfg.UpdateChannel)
+	if chErr != nil {
+		normCh = UpdateChannelStable
+	}
+	rt := a.updaterRuntime()
+	updaterStateMu.Lock()
+	rt.channel = normCh
+	updaterStateMu.Unlock()
+
+	cfg, dyn, err := buildUpdaterConfigAndProvider(AppVersion, appCfg.AutoCheckUpdates, UpdaterPublicKeyBase64, normCh)
 	if err != nil {
 		sigFailed, hint := classifyUpdateError(err.Error())
 		a.setUpdaterError(err.Error(), sigFailed, hint)
@@ -335,6 +363,9 @@ func (a *App) initUpdater(w *application.App) {
 		}
 		return
 	}
+	updaterStateMu.Lock()
+	rt.provider = dyn
+	updaterStateMu.Unlock()
 
 	w.Event.On(updater.EventUpdateAvailable, func(e *application.CustomEvent) {
 		if rel, ok := decodeReleaseEvent(e); ok {
@@ -373,7 +404,7 @@ func (a *App) initUpdater(w *application.App) {
 		a.log("updater", "warn", fmt.Sprintf("updater error: %s", msg))
 	})
 
-	if autoCheck {
+	if appCfg.AutoCheckUpdates {
 		go func() {
 			timer := time.NewTimer(8 * time.Second)
 			defer timer.Stop()
@@ -416,7 +447,8 @@ func (a *App) GetUpdateStatus() UpdateStatus {
 	return st
 }
 
-// SetUpdateChannel switches the active update channel ("stable" or "prerelease").
+// SetUpdateChannel hot-switches the active update channel ("stable" or "prerelease")
+// and persists desktop.updateChannel in config.json.
 func (a *App) SetUpdateChannel(channel string) (UpdateStatus, error) {
 	normChannel, err := normalizeUpdateChannel(channel)
 	if err != nil {
@@ -424,22 +456,48 @@ func (a *App) SetUpdateChannel(channel string) (UpdateStatus, error) {
 	}
 	rt := a.updaterRuntime()
 	updaterStateMu.Lock()
-	rt.channel = normChannel
+	dyn := rt.provider
 	updaterStateMu.Unlock()
-	a.setCachedUpdateRelease("", "")
-	a.clearUpdaterError()
-	if w, _ := a.getWails(); w != nil && w.Updater != nil {
-		cfg, cfgErr := buildUpdaterConfigWithChannel(AppVersion, a.getConfig().AutoCheckUpdates, UpdaterPublicKeyBase64, normChannel)
+
+	if dyn != nil {
+		if err := dyn.SetChannel(normChannel); err != nil {
+			sigFailed, hint := classifyUpdateError(err.Error())
+			a.setUpdaterError(err.Error(), sigFailed, hint)
+			return a.GetUpdateStatus(), err
+		}
+	} else if w, _ := a.getWails(); w != nil && w.Updater != nil {
+		cfg, newDyn, cfgErr := buildUpdaterConfigAndProvider(AppVersion, a.getConfig().AutoCheckUpdates, UpdaterPublicKeyBase64, normChannel)
 		if cfgErr != nil {
 			sigFailed, hint := classifyUpdateError(cfgErr.Error())
 			a.setUpdaterError(cfgErr.Error(), sigFailed, hint)
 			return a.GetUpdateStatus(), cfgErr
 		}
-		if initErr := w.Updater.Init(cfg); initErr != nil && !errors.Is(initErr, updater.ErrAlreadyConfigured) {
+		if initErr := w.Updater.Init(cfg); initErr != nil {
 			sigFailed, hint := classifyUpdateError(initErr.Error())
 			a.setUpdaterError(initErr.Error(), sigFailed, hint)
 			return a.GetUpdateStatus(), initErr
 		}
+		updaterStateMu.Lock()
+		rt.provider = newDyn
+		updaterStateMu.Unlock()
+	}
+
+	updaterStateMu.Lock()
+	rt.channel = normChannel
+	updaterStateMu.Unlock()
+	a.setCachedUpdateRelease("", "")
+	a.clearUpdaterError()
+
+	if a.paths.ConfigFile != "" {
+		cfg := a.getConfig()
+		cfg.UpdateChannel = normChannel
+		if err := config.Save(a.paths, cfg); err != nil {
+			if a.logBuf != nil {
+				a.log("updater", "warn", fmt.Sprintf("failed to persist update channel: %v", err))
+			}
+			return a.GetUpdateStatus(), err
+		}
+		a.setConfig(cfg)
 	}
 	if a.logBuf != nil {
 		a.log("updater", "info", fmt.Sprintf("switched update channel to %s", normChannel))
@@ -511,11 +569,58 @@ func (a *App) InstallUpdate() error {
 	return nil
 }
 
-// RestartToUpdate swaps the staged binary into place and restarts dev0.
+// RestartToUpdate gracefully stops dev0d when active, co-updates dev0d if staged alongside dev0,
+// swaps the staged binary into place, and restarts dev0.
 func (a *App) RestartToUpdate() error {
 	w, _ := a.getWails()
 	if w == nil || w.Updater == nil {
 		return fmt.Errorf("updater unavailable")
+	}
+	if a.getConfig().Daemon.Enabled {
+		baseCtx := a.stopCtx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		if err := stopDaemonGracefully(baseCtx, "", defaultCoUpdateShutdown); err != nil && a.logBuf != nil {
+			a.log("updater", "warn", fmt.Sprintf("dev0d stop before update warning: %v", err))
+		}
+	}
+	if stagedApp := w.Updater.DownloadedPath(); stagedApp != "" {
+		daemonName := "dev0d"
+		if runtime.GOOS == "windows" {
+			daemonName = "dev0d.exe"
+		}
+		stagedDaemon := filepath.Join(filepath.Dir(stagedApp), daemonName)
+		if info, err := os.Lstat(stagedDaemon); err == nil && info.Mode().IsRegular() {
+			if selfExe, selfErr := os.Executable(); selfErr == nil {
+				targetDaemon := filepath.Join(filepath.Dir(selfExe), daemonName)
+				latestVer, _ := a.cachedUpdateRelease()
+				ops := defaultCoUpdateOps("")
+				if _, coErr := ApplyCoUpdate(context.Background(), CoUpdateSpec{
+					AppTargetPath:    selfExe,
+					DaemonTargetPath: targetDaemon,
+					AppStagedPath:    stagedApp,
+					DaemonStagedPath: stagedDaemon,
+					ExpectedVersion:  latestVer,
+					ShutdownTimeout:  defaultCoUpdateShutdown,
+					RestartTimeout:   defaultCoUpdateRestart,
+				}, ops); coErr != nil {
+					if a.logBuf != nil {
+						a.log("updater", "err", fmt.Sprintf("co-update failed: %v", coErr))
+					}
+					return coErr
+				}
+				// Both binaries are already swapped atomically; relaunch the updated dev0 binary directly.
+				relaunch := exec.Command(selfExe)
+				if err := relaunch.Start(); err != nil {
+					return fmt.Errorf("relaunch updated dev0: %w", err)
+				}
+				_ = relaunch.Process.Release()
+				a.quitting.Store(true)
+				w.Quit()
+				return nil
+			}
+		}
 	}
 	a.quitting.Store(true)
 	return w.Updater.Restart(a.stopCtx)

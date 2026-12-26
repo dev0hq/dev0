@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -76,6 +78,7 @@ func (m *ServicesModule) startScheduler(ctx context.Context, deps Deps) {
 	if deps.RuntimeBinDirs != nil {
 		sched.SetRuntimeBinDirs(deps.RuntimeBinDirs)
 	}
+	attachInProcessBackupScheduleFallback(ctx, sched, deps)
 	servicesSchedMu.Lock()
 	if prev := servicesScheds[m]; prev != nil {
 		prev.Close()
@@ -92,6 +95,92 @@ func (m *ServicesModule) stopScheduler() {
 	servicesSchedMu.Unlock()
 	if sched != nil {
 		sched.Close()
+	}
+}
+
+func attachInProcessBackupScheduleFallback(ctx context.Context, sched *services.Scheduler, deps Deps) {
+	if sched == nil || deps.DB == nil {
+		return
+	}
+	var (
+		mu      sync.Mutex
+		running = make(map[string]bool)
+	)
+	sched.SetTickHook(func(now time.Time) {
+		if deps.Config != nil {
+			cfg := deps.Config()
+			own := DaemonOwnershipConfigFromConfig(cfg.Daemon)
+			if !deps.InProcess && cfg.Daemon.Enabled && own.OwnScheduler {
+				return
+			}
+		}
+		scheds, err := deps.DB.ListDBBackupSchedules("")
+		if err != nil || len(scheds) == 0 {
+			return
+		}
+		for _, s := range scheds {
+			if !db.IsBackupScheduleDue(s, now) {
+				continue
+			}
+			mu.Lock()
+			if running[s.ID] {
+				mu.Unlock()
+				continue
+			}
+			running[s.ID] = true
+			mu.Unlock()
+			go func(bSched store.DBBackupSchedule) {
+				defer func() {
+					mu.Lock()
+					delete(running, bSched.ID)
+					mu.Unlock()
+				}()
+				runInProcessBackupSchedule(ctx, deps, bSched)
+			}(s)
+		}
+	})
+}
+
+func runInProcessBackupSchedule(ctx context.Context, deps Deps, sched store.DBBackupSchedule) {
+	if deps.DB == nil {
+		return
+	}
+	conn, ok, err := deps.DB.GetDBConnection(sched.ConnectionID)
+	if err != nil || !ok {
+		return
+	}
+	dbPassword := ""
+	if conn.SecretRef != "" {
+		if deps.Secrets == nil {
+			redacted := store.Redact(fmt.Sprintf("OS keyring unavailable for connection %q", conn.Label))
+			_ = deps.DB.RecordDBBackupScheduleRun(sched.ID, "error", redacted, "", time.Now().UTC().Format(time.RFC3339))
+			return
+		}
+		pw, sErr := deps.Secrets.Get(conn.SecretRef)
+		if sErr != nil {
+			redacted := store.Redact(sErr.Error())
+			_ = deps.DB.RecordDBBackupScheduleRun(sched.ID, "error", redacted, "", time.Now().UTC().Format(time.RFC3339))
+			return
+		}
+		dbPassword = pw
+	}
+	sqlMgr := db.NewManager(deps.DialSSH)
+	defer sqlMgr.ClosePools()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	res, runErr := db.RunScheduledEncryptedBackup(ctx, sqlMgr, conn, dbPassword, sched, deps.Secrets)
+	if runErr != nil {
+		redacted := store.Redact(runErr.Error())
+		_ = deps.DB.RecordDBBackupScheduleRun(sched.ID, "error", redacted, "", time.Now().UTC().Format(time.RFC3339))
+		if deps.Log != nil {
+			deps.Log("scheduler", "err", fmt.Sprintf("in-process encrypted backup %s failed: %s", sched.Label, redacted))
+		}
+		return
+	}
+	_ = deps.DB.RecordDBBackupScheduleRun(sched.ID, "ok", "", res.FileName, res.ExecutedAt)
+	if deps.Log != nil {
+		deps.Log("scheduler", "ok", fmt.Sprintf("in-process encrypted backup %s -> %s (%d rows, %d ms)", sched.Label, res.FileName, res.Rows, res.DurationMs))
 	}
 }
 

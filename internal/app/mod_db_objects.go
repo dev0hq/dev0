@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -13,8 +14,7 @@ import (
 )
 
 func isDBProdEnv(env string) bool {
-	low := strings.ToLower(strings.TrimSpace(env))
-	return low == "prod" || low == "production"
+	return db.IsProdEnv(env)
 }
 
 func dbCallCtx(deps Deps, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -322,6 +322,9 @@ func (api *DBAPI) InsertDBRowInDatabase(connID, database, table string, values m
 	if c.ReadOnly {
 		return fmt.Errorf("connection %q is read-only", c.Label)
 	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: row insert on production connection %q requires explicit confirmation", c.Label)
+	}
 	return sqlMgr.InsertRow(db.WithDatabase(c, database), pw, table, values)
 }
 
@@ -337,6 +340,9 @@ func (api *DBAPI) UpdateDBRowByKeyInDatabase(connID, database, table string, pkV
 	}
 	if c.ReadOnly {
 		return fmt.Errorf("connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: row update on production connection %q requires explicit confirmation", c.Label)
 	}
 	return sqlMgr.UpdateRowByKey(db.WithDatabase(c, database), pw, table, pkValues, targetCol, newVal)
 }
@@ -354,6 +360,9 @@ func (api *DBAPI) DeleteDBRowByKeyInDatabase(connID, database, table string, pkV
 	if c.ReadOnly {
 		return fmt.Errorf("connection %q is read-only", c.Label)
 	}
+	if db.IsProdEnv(c.Env) {
+		return fmt.Errorf("blocked: row delete on production connection %q requires explicit confirmation", c.Label)
+	}
 	return sqlMgr.DeleteRowByKey(db.WithDatabase(c, database), pw, table, pkValues)
 }
 
@@ -370,7 +379,7 @@ func (api *DBAPI) runTestConnectionDetailed(sqlMgr *db.Manager, deps Deps, c sto
 		mgr := db.NewManager(func(dctx context.Context, sshHostID, network, addr string) (net.Conn, error) {
 			nc, derr := deps.DialSSH(dctx, sshHostID, network, addr)
 			if derr != nil {
-				if wrapped := wrapTOFU(derr); wrapped != derr {
+				if wrapped := wrapTOFU(derr); !errors.Is(wrapped, derr) {
 					tofuMu.Lock()
 					tofuErr = wrapped
 					tofuMu.Unlock()

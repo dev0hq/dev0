@@ -1,4 +1,5 @@
 import type { UiMenuItem } from '../../components/ui';
+import { isProdEnv } from '../../lib/prodEnv';
 import type { SSHHost } from '../../lib/types';
 
 export interface SessionTab {
@@ -76,13 +77,13 @@ export function formatCmdOutput(raw: string): string {
 }
 
 export function envShort(env: string): string {
-  if (env === 'production') return 'prod';
+  if (isProdEnv(env)) return 'prod';
   if (env === 'staging') return 'stg';
   return 'loc';
 }
 
 export function envBadgeClass(env: string): string {
-  if (env === 'production') return 'red';
+  if (isProdEnv(env)) return 'red';
   if (env === 'staging') return 'warn';
   return 'ok';
 }

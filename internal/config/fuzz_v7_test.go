@@ -29,7 +29,7 @@ func FuzzConfigSchemaV6(f *testing.F) {
 			}
 		} else {
 			cfg, err := migrateConfigToV6(data, ver, p)
-			if err == nil && ver >= 4 {
+			if err == nil && ver >= 5 {
 				_ = validateConfigV6(cfg)
 			}
 		}

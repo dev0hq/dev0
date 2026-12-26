@@ -185,10 +185,49 @@ func TestStaticPathConfinement(t *testing.T) {
 		"/..\\secret.txt",
 		"/assets/app.css\x00.png",
 		"/../../etc/passwd",
+		"/index.php::$DATA",
+		"/index.php:stream",
+		"/index.php.",
+		"/index.php ",
+		"/index.php. ",
+		"/dir./index.php",
+		"/dir /app.css",
+		"/C:/Windows/win.ini",
 	}
 	for _, p := range traversals {
 		if _, err := ResolveStaticPath(dir, p); !errors.Is(err, ErrPathTraversal) {
 			t.Errorf("ResolveStaticPath(%q) err = %v, want ErrPathTraversal", p, err)
+		}
+	}
+
+	// Verify servePHP rejects Windows NTFS ADS and trailing dot/space source disclosure probes with 403.
+	writeTestFile(t, filepath.Join(dir, "secret.php"), []byte("<?php echo 'TOP_SECRET';"))
+	phpSrv, err := NewServer(ServerConfig{
+		HTTPAddr: "127.0.0.1:0",
+		Routes:   []Route{{Domain: "php-sec.test", DocRoot: dir, Runtime: "php", PHPPort: 19999}},
+	})
+	if err != nil {
+		t.Fatalf("NewServer php-sec: %v", err)
+	}
+	for _, p := range []string{"/secret.php::$DATA", "/secret.php:stream", "/secret.php.", "/secret.php ", "/secret.php. "} {
+		preq := httptest.NewRequest(http.MethodGet, "http://php-sec.test/", nil)
+		preq.URL.Path = p
+		prec := httptest.NewRecorder()
+		phpSrv.ServeHTTP(prec, preq)
+		if prec.Code != http.StatusForbidden {
+			t.Errorf("servePHP(%q) status = %d, want 403 (body=%q)", p, prec.Code, prec.Body.String())
+		}
+		if strings.Contains(prec.Body.String(), "TOP_SECRET") {
+			t.Fatalf("servePHP(%q) disclosed PHP source!", p)
+		}
+	}
+	// Symlink inside docRoot pointing to secret.php must never be served statically by servePHP.
+	if err := os.Symlink(filepath.Join(dir, "secret.php"), filepath.Join(dir, "alias.txt")); err == nil {
+		preq := httptest.NewRequest(http.MethodGet, "http://php-sec.test/alias.txt", nil)
+		prec := httptest.NewRecorder()
+		phpSrv.ServeHTTP(prec, preq)
+		if prec.Code != http.StatusForbidden || strings.Contains(prec.Body.String(), "TOP_SECRET") {
+			t.Fatalf("servePHP symlink to .php: code=%d body=%q", prec.Code, prec.Body.String())
 		}
 	}
 

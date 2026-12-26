@@ -1,7 +1,11 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiButton, UiCodeEditor, UiEmptyState, UiMetaRow } from '../../components/ui';
+  import { isDesktop } from '../../lib/invoke';
   import { httpApi, type HTTPResponseWithTimings } from '../../modules/http/api';
-  import type { GraphQLSchemaSummary } from '../../lib/types';
+  import type { GraphQLSchemaSummary, StreamFrame } from '../../lib/types';
+  import HttpGraphqlSchemaBox from './HttpGraphqlSchemaBox.svelte';
   import HttpRealtimeHeadersDrawer from './HttpRealtimeHeadersDrawer.svelte';
   import { buildAuthHeaders, kvRowsToRecord, type HttpAuthType, type KvRow } from './httpHelpers';
 
@@ -43,27 +47,88 @@
   let gqlOperation = $state('');
   let gqlQuery = $state('query Health {\n  __typename\n}');
   let gqlVars = $state('{}');
+  let gqlInitPayload = $state('{}');
   let gqlResp = $state.raw<HTTPResponseWithTimings | null>(null);
   let gqlSchema = $state.raw<GraphQLSchemaSummary | null>(null);
   let schemaOpen = $state(false);
-  let schemaFilter = $state('');
   let gqlBusy = $state(false);
   let gqlErr = $state('');
-  let gqlSubFrames = $state.raw<import('../../lib/types').StreamFrame[]>([]);
+  let gqlSubFrames = $state.raw<StreamFrame[]>([]);
+  let activeSubId = $state('');
   let gqlSeq = 0;
+  let offSubFrame: (() => void) | null = null;
+  let offSubClosed: (() => void) | null = null;
+
+  onMount(() => {
+    if (isDesktop('HTTPAPI')) {
+      offSubFrame = Events.On('http:graphql-ws-frame', (ev) => {
+        const d = ev.data as { subId?: string; frame?: StreamFrame } | null;
+        if (!d || d.subId !== activeSubId || !d.frame) return;
+        gqlSubFrames = [...gqlSubFrames.slice(-199), d.frame];
+      });
+      offSubClosed = Events.On('http:graphql-ws-closed', (ev) => {
+        const d = ev.data as { subId?: string; error?: string } | null;
+        if (!d || d.subId !== activeSubId) return;
+        if (d.error) gqlErr = d.error;
+        activeSubId = '';
+        gqlBusy = false;
+      });
+    }
+  });
+
+  onDestroy(() => {
+    offSubFrame?.();
+    offSubClosed?.();
+    if (activeSubId) void httpApi.cancelGraphQLWSSubscription(activeSubId);
+  });
+
+  async function stopSubscription() {
+    const id = activeSubId;
+    if (!id) return;
+    activeSubId = '';
+    gqlBusy = false;
+    try {
+      await httpApi.cancelGraphQLWSSubscription(id);
+      onLog('http', 'info', 'Stopped GraphQL WS subscription');
+    } catch (err) {
+      gqlErr = String(err);
+    }
+  }
 
   async function runSubscription() {
+    if (activeSubId) {
+      await stopSubscription();
+      return;
+    }
     const seq = ++gqlSeq;
+    const subId = `gqlws-${Date.now()}-${seq}`;
     gqlBusy = true;
     gqlErr = '';
+    gqlResp = null;
     gqlSubFrames = [];
+    const hdrs = buildAuthHeaders(kvRowsToRecord(headerRows), authType, authUser, authToken, authHeader);
+    const wsUrl = gqlUrl.trim().replace(/^http/i, 'ws');
     try {
-      const hdrs = buildAuthHeaders(kvRowsToRecord(headerRows), authType, authUser, authToken, authHeader);
-      const wsUrl = gqlUrl.trim().replace(/^http/i, 'ws');
+      if (isDesktop('HTTPAPI')) {
+        activeSubId = subId;
+        await httpApi.startGraphQLWSSubscription(
+          subId,
+          wsUrl,
+          hdrs,
+          gqlInitPayload.trim() || '{}',
+          gqlQuery,
+          gqlVars.trim() || '{}',
+          gqlOperation.trim(),
+          100,
+          60,
+        );
+        onLog('http', 'info', 'Started GraphQL WS subscription stream');
+        return;
+      }
       const frames = await httpApi.subscribeGraphQLWS(
         wsUrl,
         hdrs,
-        '{}',
+        gqlInitPayload.trim() || '{}',
         gqlQuery,
         gqlVars.trim() || '{}',
         gqlOperation.trim(),
@@ -73,18 +138,15 @@
       if (seq !== gqlSeq) return;
       gqlSubFrames = frames;
       onLog('http', 'ok', `GraphQL WS received ${frames.length} frame(s)`);
+      gqlBusy = false;
     } catch (err) {
-      if (seq === gqlSeq) gqlErr = String(err);
-    } finally {
-      if (seq === gqlSeq) gqlBusy = false;
+      if (seq === gqlSeq) {
+        activeSubId = '';
+        gqlErr = String(err);
+        gqlBusy = false;
+      }
     }
   }
-
-  const filteredTypes = $derived.by(() => {
-    const list = gqlSchema?.types ?? [];
-    const q = schemaFilter.trim().toLowerCase();
-    return q ? list.filter((t) => t.name.toLowerCase().includes(q) || t.kind.toLowerCase().includes(q)) : list;
-  });
 
   async function runGraphQL() {
     const seq = ++gqlSeq;
@@ -162,11 +224,11 @@
   </UiButton>
   <UiButton
     size="sm"
-    variant="ghost"
-    disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()}
-    onclick={runSubscription}
+    variant={activeSubId ? 'default' : 'ghost'}
+    disabled={(!activeSubId && gqlBusy) || !gqlUrl.trim() || !gqlQuery.trim()}
+    onclick={() => void runSubscription()}
   >
-    Subscribe (WS)
+    {activeSubId ? 'Stop WS' : 'Subscribe (WS)'}
   </UiButton>
   <UiButton variant="primary" size="sm" disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()} onclick={runGraphQL}>
     {gqlBusy ? 'Sending…' : 'Send'}
@@ -197,7 +259,14 @@
     <div class="pane-cap muted">Query</div>
     <UiCodeEditor ariaLabel="GraphQL query" lang="text" minHeight="180px" bind:value={gqlQuery} onRun={runGraphQL} />
     <div class="pane-cap muted">Variables (JSON)</div>
-    <UiCodeEditor ariaLabel="GraphQL variables" lang="json" minHeight="100px" bind:value={gqlVars} />
+    <UiCodeEditor ariaLabel="GraphQL variables" lang="json" minHeight="84px" bind:value={gqlVars} />
+    <div class="pane-cap muted">WS connection_init payload (JSON)</div>
+    <UiCodeEditor
+      ariaLabel="GraphQL WS connection_init payload"
+      lang="json"
+      minHeight="64px"
+      bind:value={gqlInitPayload}
+    />
   </div>
   <div class="gql-col">
     <div class="pane-cap muted">
@@ -225,57 +294,7 @@
       />
     {/if}
     {#if schemaOpen && gqlSchema}
-      <div class="schema-box">
-        <div class="pane-cap muted">
-          <span>Schema ({gqlSchema.types.length} types)</span>
-          <div class="row-gap-sm">
-            <input
-              class="ui-input mono schema-filter"
-              type="text"
-              aria-label="Filter GraphQL types"
-              placeholder="Filter types…"
-              bind:value={schemaFilter}
-            />
-            <UiButton
-              variant="icon"
-              size="sm"
-              icon="close"
-              ariaLabel="Close schema drawer"
-              onclick={() => (schemaOpen = false)}
-            />
-          </div>
-        </div>
-        <div class="schema-list">
-          {#if gqlSchema.queryFields.length > 0}
-            <div class="schema-sec">
-              <div class="schema-sec-title muted">Query ({gqlSchema.queryFields.length})</div>
-              <div class="chip-wrap">
-                {#each gqlSchema.queryFields as f (f)}
-                  <button type="button" class="schema-chip mono" onclick={() => insertField('query', f)}>{f}</button>
-                {/each}
-              </div>
-            </div>
-          {/if}
-          {#if gqlSchema.mutationFields.length > 0}
-            <div class="schema-sec">
-              <div class="schema-sec-title muted">Mutation ({gqlSchema.mutationFields.length})</div>
-              <div class="chip-wrap">
-                {#each gqlSchema.mutationFields as f (f)}
-                  <button type="button" class="schema-chip mono" onclick={() => insertField('mutation', f)}>
-                    {f}
-                  </button>
-                {/each}
-              </div>
-            </div>
-          {/if}
-          {#each filteredTypes.slice(0, 40) as t (`${t.kind}:${t.name}`)}
-            <div class="schema-item mono">
-              <strong>{t.name}</strong>
-              <span class="muted">{t.kind}{t.fields?.length ? ` · ${t.fields.slice(0, 6).join(', ')}` : ''}</span>
-            </div>
-          {/each}
-        </div>
-      </div>
+      <HttpGraphqlSchemaBox schema={gqlSchema} onInsertField={insertField} onClose={() => (schemaOpen = false)} />
     {/if}
   </div>
 </div>
@@ -328,55 +347,5 @@
     font-weight: 600;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
-  }
-  .schema-box {
-    border-top: 1px solid var(--border);
-  }
-  .schema-list {
-    padding: 6px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-height: 220px;
-    overflow-y: auto;
-    font-size: 0.7857rem;
-  }
-  .schema-filter {
-    width: 120px;
-    height: var(--input-h-sm);
-    font-size: 0.7857rem;
-    padding: 0 6px;
-  }
-  .schema-sec {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
-  .schema-sec-title {
-    font-weight: 600;
-  }
-  .chip-wrap {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .schema-chip {
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--text);
-    border-radius: var(--radius-xs);
-    padding: 2px 6px;
-    font-size: 0.7143rem;
-    cursor: pointer;
-  }
-  .schema-chip:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .schema-item {
-    display: flex;
-    gap: 8px;
   }
 </style>

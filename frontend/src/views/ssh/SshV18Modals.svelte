@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiCodeEditor, UiDialog, type CodeEditorLang } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import { copyText } from '../../lib/ui';
   import { sshApi } from '../../modules/ssh/api';
   import type { GeneratedKeyInfo, MultiHostResult, SSHHost } from '../../lib/types';
@@ -92,7 +93,7 @@
     return 'text';
   });
 
-  const hasSelectedProd = $derived(selectedHostIds.some((id) => hosts.find((h) => h.id === id)?.env === 'production'));
+  const hasSelectedProd = $derived(selectedHostIds.some((id) => isProdEnv(hosts.find((h) => h.id === id)?.env)));
 
   async function saveRemoteFile() {
     if (!sftpHost || !sftpPath) return;
@@ -104,7 +105,7 @@
         sftpPath,
         sftpContent,
         sftpModTime,
-        sftpHost.env === 'production' ? sftpConfirmProd : false,
+        isProdEnv(sftpHost.env) ? sftpConfirmProd : false,
       );
       sftpModTime = nextMtime;
       sftpConfirmProd = false;
@@ -178,7 +179,7 @@
       bind:value={sftpContent}
       onSave={saveRemoteFile}
     />
-    {#if sftpHost?.env === 'production'}
+    {#if sftpHost && isProdEnv(sftpHost.env)}
       <label class="check-row">
         <input type="checkbox" bind:checked={sftpConfirmProd} />
         <span>Confirm writing to production host "{sftpHost.label}"</span>
@@ -192,7 +193,7 @@
       <UiButton
         variant="primary"
         size="sm"
-        disabled={sftpBusy || (sftpHost?.env === 'production' && !sftpConfirmProd)}
+        disabled={sftpBusy || (isProdEnv(sftpHost?.env) && !sftpConfirmProd)}
         onclick={saveRemoteFile}
       >
         {sftpBusy ? 'Saving…' : 'Save (Ctrl+S)'}
@@ -259,7 +260,7 @@
         <label class="check-row">
           <input type="checkbox" checked={selectedHostIds.includes(h.id)} onchange={() => toggleHost(h.id)} />
           <span class="mono">{h.label}</span>
-          {#if h.env === 'production'}
+          {#if isProdEnv(h.env)}
             <span class="badge red">prod</span>
           {/if}
         </label>

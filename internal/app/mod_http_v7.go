@@ -354,129 +354,137 @@ func (api *HTTPAPI) ClearHTTPCookies(scope string) error {
 }
 
 // SendHTTPMultipartRequest sends an HTTP request with optional multipart file attachments
-// and persistent Cookie Jar integration (sensitive cookies stored exclusively in OS keyring).
+// through the unified cookie-jar executor (sensitive cookies stored exclusively in OS keyring).
 func (api *HTTPAPI) SendHTTPMultipartRequest(
 	requestID, envID, cookieScope string,
 	req httpclient.Request,
 	files []httpclient.MultipartFile,
 ) (httpclient.Response, error) {
+	return api.executeHTTPRequestWithJar(context.TODO(), requestID, envID, cookieScope, req, files, true, true)
+}
+
+// GraphQLWSFrameEvent carries one streamed GraphQL WS frame keyed by subscription ID.
+type GraphQLWSFrameEvent struct {
+	SubID string                 `json:"subId"`
+	Frame httpclient.StreamFrame `json:"frame"`
+}
+
+// GraphQLWSClosedEvent reports completion or termination of a streamed GraphQL WS subscription.
+type GraphQLWSClosedEvent struct {
+	SubID string `json:"subId"`
+	Error string `json:"error,omitempty"`
+}
+
+// StartGraphQLWSSubscription launches a cancellable graphql-transport-ws subscription streaming
+// frames over EventBus and Wails events (`http:graphql-ws-frame` / `http:graphql-ws-closed`).
+func (api *HTTPAPI) StartGraphQLWSSubscription(
+	subID, rawURL string,
+	headers map[string]string,
+	initPayloadJSON, query, variablesJSON, operationName string,
+	maxEvents, timeoutSec int,
+) error {
 	_, deps, err := api.m.server()
 	if err != nil {
-		return httpclient.Response{}, err
+		return err
 	}
-	effectiveEnvID := strings.TrimSpace(envID)
-	if effectiveEnvID == "" {
-		effectiveEnvID = api.GetActiveHTTPEnvironment()
+	id := strings.TrimSpace(subID)
+	if id == "" {
+		return fmt.Errorf("subscription id is required")
 	}
-	envVars := api.m.loadEnvironmentVars(deps, effectiveEnvID)
-	sessVars := api.m.snapshotSessionVars()
-	hydrated := hydrateHTTPRequestSecrets(deps, req)
-	interp := httpclient.InterpolateRequest(hydrated, envVars, sessVars)
-
-	scope := strings.TrimSpace(cookieScope)
-	if scope != "" && deps.DB != nil && deps.DB.SQL() != nil {
-		hasCookieHdr := false
-		for k := range interp.Request.Headers {
-			if strings.EqualFold(strings.TrimSpace(k), "cookie") {
-				hasCookieHdr = true
-				break
+	if strings.TrimSpace(query) == "" {
+		return fmt.Errorf("GraphQL subscription query is required")
+	}
+	if merged := api.activeMergedVars(deps); len(merged) > 0 {
+		rawURL, _, _ = httpclient.InterpolateString(rawURL, merged)
+		initPayloadJSON, _, _ = httpclient.InterpolateString(initPayloadJSON, merged)
+		if len(headers) > 0 {
+			hdrs := make(map[string]string, len(headers))
+			for k, v := range headers {
+				nv, _, _ := httpclient.InterpolateString(v, merged)
+				hdrs[k] = nv
 			}
-		}
-		if !hasCookieHdr {
-			if stored, cerr := deps.DB.ResolveHTTPCookies(deps.Secrets, scope); cerr == nil && len(stored) > 0 {
-				items := make([]httpclient.CookieItem, 0, len(stored))
-				for _, sc := range stored {
-					items = append(items, httpclient.CookieItem{
-						Name:      sc.Name,
-						Value:     sc.Value,
-						Domain:    sc.Domain,
-						Path:      sc.Path,
-						Secure:    sc.Secure,
-						HttpOnly:  sc.HttpOnly,
-						SameSite:  sc.SameSite,
-						ExpiresAt: sc.ExpiresAt,
-					})
-				}
-				matched := httpclient.MatchCookiesForURL(interp.Request.URL, items, time.Now().UTC())
-				if hdrVal := httpclient.FormatCookieHeader(matched); hdrVal != "" {
-					if interp.Request.Headers == nil {
-						interp.Request.Headers = make(map[string]string)
-					}
-					interp.Request.Headers["Cookie"] = hdrVal
-				}
-			}
+			headers = hdrs
 		}
 	}
-
+	var initPayload map[string]any
+	if s := strings.TrimSpace(initPayloadJSON); s != "" && s != "{}" {
+		if err := json.Unmarshal([]byte(s), &initPayload); err != nil {
+			return fmt.Errorf("invalid init payload JSON: %w", err)
+		}
+	}
+	var vars map[string]any
+	if s := strings.TrimSpace(variablesJSON); s != "" && s != "{}" {
+		if err := json.Unmarshal([]byte(s), &vars); err != nil {
+			return fmt.Errorf("invalid variables JSON: %w", err)
+		}
+	}
+	if maxEvents <= 0 || maxEvents > 500 {
+		maxEvents = 100
+	}
+	if timeoutSec <= 0 || timeoutSec > 300 {
+		timeoutSec = 60
+	}
 	parentCtx := deps.StopCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	ctx := parentCtx
-	var cancel context.CancelFunc
-	if requestID != "" {
-		ctx, cancel = context.WithCancel(parentCtx)
-		entry := &inFlightHTTP{cancel: cancel}
-		api.m.mu.Lock()
-		if prev, ok := api.m.inFlight[requestID]; ok {
-			prev.cancel()
+	ctx, cancel := context.WithTimeout(parentCtx, time.Duration(timeoutSec)*time.Second)
+	flightKey := "gqlws:" + id
+	entry := &inFlightHTTP{cancel: cancel}
+	api.m.mu.Lock()
+	if prev, ok := api.m.inFlight[flightKey]; ok {
+		prev.cancel()
+	}
+	api.m.inFlight[flightKey] = entry
+	api.m.mu.Unlock()
+
+	emit := func(name string, payload any) {
+		Publish(deps.Bus, name, payload)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit(name, payload)
 		}
-		api.m.inFlight[requestID] = entry
-		api.m.mu.Unlock()
+	}
+
+	go func() {
 		defer func() {
 			cancel()
 			api.m.mu.Lock()
-			if cur, ok := api.m.inFlight[requestID]; ok && cur == entry {
-				delete(api.m.inFlight, requestID)
+			if cur, ok := api.m.inFlight[flightKey]; ok && cur == entry {
+				delete(api.m.inFlight, flightKey)
 			}
 			api.m.mu.Unlock()
 		}()
-	}
-
-	resp, setCookies, serr := httpclient.SendWithSetCookies(ctx, interp.Request, files)
-	if serr == nil && deps.DB != nil && deps.DB.SQL() != nil {
-		if scope != "" && len(setCookies) > 0 {
-			now := time.Now().UTC()
-			for _, ck := range httpclient.ParseSetCookieHeaders(interp.Request.URL, setCookies) {
-				expired := false
-				if ck.ExpiresAt != "" {
-					if t, perr := time.Parse(time.RFC3339, ck.ExpiresAt); perr == nil && !t.After(now) {
-						expired = true
-					}
-				}
-				if expired {
-					_ = deps.DB.DeleteHTTPCookieByKey(deps.Secrets, scope, ck.Domain, ck.Path, ck.Name)
-					continue
-				}
-				sens := httpclient.IsSensitiveCookie(ck.Name, ck.HttpOnly)
-				if sens && deps.Secrets == nil {
-					continue
-				}
-				_, _ = deps.DB.UpsertHTTPCookie(deps.Secrets, store.HTTPCookieRecord{
-					Scope:       scope,
-					Domain:      ck.Domain,
-					Path:        ck.Path,
-					Name:        ck.Name,
-					Value:       ck.Value,
-					IsSensitive: sens,
-					Secure:      ck.Secure,
-					HttpOnly:    ck.HttpOnly,
-					SameSite:    ck.SameSite,
-					ExpiresAt:   ck.ExpiresAt,
-				})
+		count := 0
+		subErr := httpclient.SubscribeGraphQLWS(ctx, rawURL, headers, initPayload, query, vars, operationName, func(f httpclient.StreamFrame) {
+			f.Data = store.Redact(f.Data)
+			emit("http:graphql-ws-frame", GraphQLWSFrameEvent{SubID: id, Frame: f})
+			count++
+			if count >= maxEvents {
+				cancel()
 			}
+		})
+		closed := GraphQLWSClosedEvent{SubID: id}
+		if subErr != nil && ctx.Err() == nil {
+			closed.Error = store.Redact(subErr.Error())
 		}
-		if raw, merr := json.Marshal(redactHTTPRequest(req)); merr == nil {
-			_, _ = deps.DB.SQL().Exec(
-				`INSERT INTO http_history (request_json, status, duration_ms, executed_at) VALUES (?, ?, ?, ?)`,
-				string(raw), resp.Status, resp.DurationMs, time.Now().UTC().Format(time.RFC3339),
-			)
-			_, _ = deps.DB.SQL().Exec(
-				`DELETE FROM http_history WHERE id NOT IN (SELECT id FROM http_history ORDER BY id DESC LIMIT 200)`,
-			)
-		}
+		emit("http:graphql-ws-closed", closed)
+	}()
+	return nil
+}
+
+// CancelGraphQLWSSubscription stops an active streamed GraphQL WS subscription by ID.
+func (api *HTTPAPI) CancelGraphQLWSSubscription(subID string) error {
+	if _, _, err := api.m.server(); err != nil {
+		return err
 	}
-	return resp, serr
+	flightKey := "gqlws:" + strings.TrimSpace(subID)
+	api.m.mu.Lock()
+	if entry, ok := api.m.inFlight[flightKey]; ok {
+		entry.cancel()
+		delete(api.m.inFlight, flightKey)
+	}
+	api.m.mu.Unlock()
+	return nil
 }
 
 // SubscribeGraphQLWS opens a bounded graphql-transport-ws subscription and returns received frames.
@@ -492,6 +500,7 @@ func (api *HTTPAPI) SubscribeGraphQLWS(
 	}
 	if merged := api.activeMergedVars(deps); len(merged) > 0 {
 		rawURL, _, _ = httpclient.InterpolateString(rawURL, merged)
+		initPayloadJSON, _, _ = httpclient.InterpolateString(initPayloadJSON, merged)
 		if len(headers) > 0 {
 			hdrs := make(map[string]string, len(headers))
 			for k, v := range headers {

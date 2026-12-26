@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -70,7 +72,8 @@ func TestPluginsUninstallRegistryDiffAndBookmarks(t *testing.T) {
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/index.json":
-			_ = json.NewEncoder(w).Encode(plugins.RegistryIndex{
+			_, priv, _ := ed25519.GenerateKey(rand.Reader)
+			signed, _ := plugins.SignRegistryIndex(plugins.RegistryIndex{
 				SchemaVersion: 1,
 				Name:          "Test Registry",
 				Entries: []plugins.RegistryEntry{
@@ -92,7 +95,8 @@ func TestPluginsUninstallRegistryDiffAndBookmarks(t *testing.T) {
 						SHA256:      packHex,
 					},
 				},
-			})
+			}, priv)
+			_ = json.NewEncoder(w).Encode(signed)
 		case "/upd-plug.exe":
 			_, _ = w.Write(binBytes)
 		case "/starter-pack.json":

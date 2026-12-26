@@ -17,6 +17,7 @@ type RegistryBookmark struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	URL       string `json:"url"`
+	PublicKey string `json:"publicKey,omitempty"`
 	Official  bool   `json:"official,omitempty"`
 	CreatedAt string `json:"createdAt,omitempty"`
 }
@@ -91,6 +92,9 @@ func (api *PluginsAPI) UninstallPlugin(id string) error {
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("uninstalled plugin %s", cleanID))
 	}
+	if deps.OnMCPToolsChanged != nil {
+		deps.OnMCPToolsChanged()
+	}
 	return nil
 }
 
@@ -112,6 +116,9 @@ func (api *PluginsAPI) UninstallPack(id string) error {
 	}
 	if packRes, perr := plugins.LoadPacksDetailed(deps.Paths.BaseDir); perr == nil {
 		notifyPacksReloaded(deps, packRes)
+	}
+	if deps.OnMCPToolsChanged != nil {
+		deps.OnMCPToolsChanged()
 	}
 	return nil
 }
@@ -226,10 +233,11 @@ func (api *PluginsAPI) UpdateFromRegistry(entry plugins.RegistryEntry) (plugins.
 // OfficialRegistryPreset returns the built-in Official dev0 Registry preset metadata.
 func (api *PluginsAPI) OfficialRegistryPreset() RegistryBookmark {
 	return RegistryBookmark{
-		ID:       "official-dev0",
-		Name:     plugins.OfficialRegistryName,
-		URL:      plugins.OfficialRegistryURL,
-		Official: true,
+		ID:        "official-dev0",
+		Name:      plugins.OfficialRegistryName,
+		URL:       plugins.OfficialRegistryURL,
+		PublicKey: plugins.OfficialRegistryPublicKey,
+		Official:  true,
 	}
 }
 

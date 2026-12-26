@@ -1,6 +1,6 @@
 # Packs & Plugins (`packs.d/` and `plugins.d/`)
 
-`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v8.0.0`**, Tier B plugins support **Plugin Protocol v6** (`NegotiateProtocolV6` with automatic `v6` / `v5` / `v4` fallback negotiation; legacy **`v3` retired**), incremental newline-delimited DB query streaming (`db.query.stream.chunk` / `db.query.stream.end`), Ed25519-signed registries, bidirectional JSON-RPC 2.0, and OS resource caps.
+`dev0` uses a two-tier extension model (`internal/plugins`, `internal/app/mod_plugins*.go`) so community stacks and extra databases stay out of core with least-privilege isolation. In **`v9.0.0`**, Tier B plugins speak **Plugin Protocol v7** (`MinPluginProtocolVersion = 5`; legacy **`v4` retired**) with `db.query.stream.cancel` + flow-control credits, Ed25519-signed registries required by default, bidirectional JSON-RPC 2.0, and real OS sandbox caps (POSIX `SYS_PRLIMIT64` + Windows `CREATE_SUSPENDED` JobObject).
 
 ::: info Core stays lean
 Extra engines such as **MongoDB** stay out-of-core as optional presets (`services.d/mongodb.json`) or external plugins (`dev0-plugin-mongodb`) rather than bloating the core binary.

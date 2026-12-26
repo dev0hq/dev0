@@ -69,7 +69,6 @@ func TestExtendedDoctorNativeProxyChecks(t *testing.T) {
 	}
 	cfg := config.Defaults(paths)
 	cfg.Proxy.Engine = "native"
-	cfg.WebServer = "native"
 	cfg.Proxy.HTTPPort = 8080
 	cfg.Proxy.HTTPSPort = 8443
 
@@ -221,5 +220,66 @@ func TestExtendedDoctorTrustedRemotesDriftCheck(t *testing.T) {
 	chk = findCheck(t, rep, "remotes-drift")
 	if chk.Status != "err" || !strings.Contains(chk.Detail, "Prod Box") {
 		t.Fatalf("expected err for drifted remote, got %+v", chk)
+	}
+}
+
+func TestExtendedDoctorV9DeprecationsCheck(t *testing.T) {
+	baseDir := t.TempDir()
+	paths, err := config.ResolvePaths(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults(paths)
+
+	// Clean canonical v7 config + IPC v7 daemon -> ok.
+	if err := config.Save(paths, cfg); err != nil {
+		t.Fatal(err)
+	}
+	rep := RunWithOptions(cfg, paths, nil, "", Options{
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 123, ProtocolVersion: 7},
+	})
+	chk := findCheck(t, rep, "v9-deprecations")
+	if chk.Status != "ok" {
+		t.Fatalf("expected ok for canonical v7 config and IPC v7, got %+v", chk)
+	}
+
+	// Legacy v4 config + flat mcpEnabled + IPC v6 daemon + plugin v4 -> warn.
+	if err := os.WriteFile(paths.ConfigFile, []byte(`{"schemaVersion":4,"mcpEnabled":true,"proxy":{"engine":"native"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(baseDir, plugins.PluginsDirName, "legacy-v4")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exePath := filepath.Join(pluginDir, "plug.exe")
+	if err := os.WriteFile(exePath, []byte("bin"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("bin"))
+	mJSON, _ := json.Marshal(plugins.PluginManifest{
+		ID:              "legacy-v4",
+		Name:            "Legacy v4",
+		Version:         "1.0.0",
+		ProtocolVersion: plugins.ProtocolVersionV5,
+		Entry:           "plug.exe",
+		SHA256:          hex.EncodeToString(sum[:]),
+	})
+	if err := os.WriteFile(filepath.Join(pluginDir, plugins.ManifestFileName), mJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep = RunWithOptions(cfg, paths, nil, "", Options{
+		DaemonStatus: &DaemonProbeResult{Reachable: true, PID: 123, ProtocolVersion: 6},
+	})
+	chk = findCheck(t, rep, "v9-deprecations")
+	if chk.Status != "warn" {
+		t.Fatalf("expected warn for v9 deprecations, got %+v", chk)
+	}
+	for _, code := range []string{"CONFIG_SCHEMA_V4_DEPRECATED", "CONFIG_FLAT_MCP_ENABLED_DEPRECATED", "DAEMON_IPC_V6_DEPRECATED", "PLUGIN_PROTOCOL_V4_DEPRECATED"} {
+		if !strings.Contains(chk.Detail, code) {
+			t.Fatalf("expected %s in detail %q", code, chk.Detail)
+		}
 	}
 }

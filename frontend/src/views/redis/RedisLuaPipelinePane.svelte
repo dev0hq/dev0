@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiCodeEditor, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import { redisApi, type RedisConnection, type RedisPipelineCmdResult } from '../../modules/redis/api';
   import { formatLuaOutput, parsePipelineCommands, splitLuaList } from './redisV2Helpers';
 
@@ -38,7 +39,7 @@
   let pipeSeq = 0;
 
   const isRO = $derived(Boolean(conn?.readOnly));
-  const isProdRW = $derived(Boolean(conn && conn.env === 'production' && !conn.readOnly));
+  const isProdRW = $derived(Boolean(conn && isProdEnv(conn.env) && !conn.readOnly));
 
   $effect(() => {
     const id = conn?.id ?? '';

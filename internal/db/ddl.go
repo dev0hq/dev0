@@ -95,6 +95,13 @@ func getTableDDLWithHandle(ctx context.Context, handle *sql.DB, engine, table st
 		}
 		out.CreateSQL = createSQL
 		out.Indexes = idxs
+	case "mssql":
+		createSQL, idxs, err := getMSSQLTableDDL(ctx, handle, table, qTbl)
+		if err != nil {
+			return TableDDL{}, err
+		}
+		out.CreateSQL = createSQL
+		out.Indexes = idxs
 	default:
 		return TableDDL{}, fmt.Errorf("unsupported database engine %q", engine)
 	}
@@ -491,6 +498,95 @@ func loadSQLiteIndexColumns(ctx context.Context, handle *sql.DB, indexName strin
 	}
 	_ = infoRows.Err()
 	return cols
+}
+
+func getMSSQLTableDDL(ctx context.Context, handle *sql.DB, table, qTbl string) (string, []IndexInfo, error) {
+	schemaName, tblName := splitMSSQLTable(table)
+	colRows, err := handle.QueryContext(ctx, `
+		SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '')
+		FROM INFORMATION_SCHEMA.COLUMNS
+		WHERE TABLE_SCHEMA = @p1 AND TABLE_NAME = @p2
+		ORDER BY ORDINAL_POSITION`, schemaName, tblName)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = colRows.Close() }()
+	defs := make([]string, 0)
+	for colRows.Next() {
+		var name, dataType, nullable, dflt string
+		var charLen, numPrec, numScale sql.NullInt64
+		if err := colRows.Scan(&name, &dataType, &charLen, &numPrec, &numScale, &nullable, &dflt); err != nil {
+			return "", nil, err
+		}
+		colType := dataType
+		lower := strings.ToLower(dataType)
+		if (lower == "varchar" || lower == "nvarchar" || lower == "char" || lower == "nchar") && charLen.Valid {
+			if charLen.Int64 == -1 {
+				colType = dataType + "(max)"
+			} else if charLen.Int64 > 0 {
+				colType = fmt.Sprintf("%s(%d)", dataType, charLen.Int64)
+			}
+		} else if (lower == "decimal" || lower == "numeric") && numPrec.Valid && numPrec.Int64 > 0 {
+			if numScale.Valid && numScale.Int64 >= 0 {
+				colType = fmt.Sprintf("%s(%d,%d)", dataType, numPrec.Int64, numScale.Int64)
+			} else {
+				colType = fmt.Sprintf("%s(%d)", dataType, numPrec.Int64)
+			}
+		}
+		line := fmt.Sprintf("    %s %s", quoteMSSQLIdent(name), colType)
+		if dflt != "" {
+			line += " DEFAULT " + dflt
+		}
+		if strings.EqualFold(nullable, "NO") {
+			line += " NOT NULL"
+		}
+		defs = append(defs, line)
+	}
+	if err := colRows.Err(); err != nil {
+		return "", nil, err
+	}
+	if len(defs) == 0 {
+		return "", nil, fmt.Errorf("table %q not found", table)
+	}
+	createSQL := fmt.Sprintf("CREATE TABLE %s (\n%s\n);", qTbl, strings.Join(defs, ",\n"))
+
+	idxRows, err := handle.QueryContext(ctx, `
+		SELECT i.name, i.is_unique, i.is_primary_key, c.name
+		FROM sys.indexes i
+		JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+		JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+		JOIN sys.tables t ON t.object_id = i.object_id
+		JOIN sys.schemas s ON s.schema_id = t.schema_id
+		WHERE s.name = @p1 AND t.name = @p2 AND i.name IS NOT NULL AND ic.is_included_column = 0
+		ORDER BY i.is_primary_key DESC, i.name, ic.key_ordinal`, schemaName, tblName)
+	if err != nil {
+		return createSQL, nil, nil
+	}
+	defer func() { _ = idxRows.Close() }()
+	byName := make(map[string]*IndexInfo)
+	var order []string
+	for idxRows.Next() {
+		var name, col string
+		var uniq, pk bool
+		if err := idxRows.Scan(&name, &uniq, &pk, &col); err != nil {
+			return createSQL, nil, err
+		}
+		info, ok := byName[name]
+		if !ok {
+			info = &IndexInfo{Name: name, Unique: uniq, Primary: pk}
+			byName[name] = info
+			order = append(order, name)
+		}
+		info.Columns = append(info.Columns, col)
+	}
+	if err := idxRows.Err(); err != nil {
+		return createSQL, nil, err
+	}
+	idxs := make([]IndexInfo, 0, len(order))
+	for _, n := range order {
+		idxs = append(idxs, *byName[n])
+	}
+	return createSQL, idxs, nil
 }
 
 func quoteAnyIdent(engine, ident string) string {

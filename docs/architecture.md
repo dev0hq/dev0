@@ -5,11 +5,11 @@
 ```mermaid
 flowchart TD
     Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts, --in-process)"]
-    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v6, proxy/tunnel/scheduler ownership, WindowSyncHub v2, PTY mux)"]
+    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v8, shared data plane DBPoolBroker v3, MCP Hub v4, WindowSyncHub v3)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
-    Core["Core & Foundation (config v6, bundle, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v5, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
+    Core["Core & Foundation (config v7, bundle, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v6, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
     FE["frontend/src (App.svelte thin shell + lazy overlays + auto-discovered modules/* + views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC & models) + HandleStream"]
 
@@ -50,6 +50,19 @@ flowchart TD
    - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## What Changed in `v9.0.0`
+
+- **Schema v8 & Retired `v4` / Flat Mirrors:** Lossless `v5/v6/v7 → v8` `config.json` & `.dev0.json` auto-migration adding opt-in `daemon.ownDataPlane` with atomic `0600` backups (`< v5` rejected); canonical `mcp.enabled` and `proxy.engine` only; `DEV0ENC2` write-only (preserving `DEV0ENC1` restore).
+- **`dev0d` IPC Protocol v8, `DBPoolBroker` v3 & MCP Hub v4:** IPC v8 (`MinProtocolVersion = 7`, v6 retired) adds stream flow-control credits, `daemon.config.reload`, unified `SchedulerOwner` (`scheduled_jobs` + `db_backup_schedules`), POSIX `SO_PEERCRED`/`LOCAL_PEERCRED`, and PTY auto-reap TTL. Optional `DBPoolBroker` v3 hosts shared DB/Redis pools, pinned transactions, and live streams inside `dev0d`. MCP Hub v4 implements Streamable HTTP `2025-03-26` with IPC-relayed GUI approval (`ErrMCPNoGUIApprover`).
+- **Plugin Protocol v7, CLI v4 & Devbox v5:** Plugin v7 (`MinPluginProtocolVersion = 5`, v4 retired) adds `db.query.stream.cancel`, flow-control credits, Ed25519 registry verification by default, and OS sandbox caps. CLI v4 retires `--legacy-json` and unifies `plugin`/`plugins`. Devbox v5 canonicalizes `env` and retires legacy `TrustSSHHostKey`.
+- **Flagship `v9.0.0` Studio Capabilities (All Lazy-Loaded, `CGO_ENABLED=0`):** Unified Request-to-Data Trace Timeline (HTTP ↔ SQL ↔ Redis ↔ Logs ↔ Mailpit), pure-Go local file SQL analytics (`modernc.org/sqlite`), gRPC v2 (`.proto` schema JSON mapping + bounded server-streaming), built-in pure-Go loopback SMTP/MIME fallback with offline SPF/DKIM diagnostics & safe loopback link checks, and SQLite schema/`EXPLAIN` plan drift snapshots.
+
+## What Changed in `v8.0.0`
+
+- **Schema v7 & Retired `v3` Auto-Migration (`internal/config/{schema_v7,workspace_v7}.go`):** Lossless `v4/v5/v6 → v7` `config.json` auto-migration adding `daemon.ownPTY` and `daemon.ownMCP` with atomic `0600` backups (`< v4` rejected); `.dev0.json` v7 adds declarative worktree templates; `.dev0.lock` v2 only (`LockfileVersionV1` retired).
+- **`dev0d` IPC Protocol v7 & Plugin Protocol v6 (`internal/daemon/`, `internal/plugins/protocol_v6.go`):** IPC v7 (`MinProtocolVersion = 6`, v5 retired) adds `DBPoolBroker` v2 (tx-protected eviction), `WindowSyncHub` v3 (lease-heartbeat locks), persistent PTY multiplexing, and optional fail-closed MCP Hub v3 (`ErrMCPNoGUIApprover`). Tier B plugins negotiate Protocol v6 (`v6`/`v5`/`v4` fallback, v3 retired) with incremental `db.query.stream.chunk` / `db.query.stream.end` streaming.
+- **Data, API & Reliability Baseline:** Adds pure-Go gRPC (`mod_http_grpc.go`), SQL Explain Plan Regression Diff (`mod_db_plan_diff.go`), Redis Cluster single-shard `MONITOR` & redacted keyspace snapshot diff (`mod_redis_snapshot.go`), `DEV0ENC2` streaming backups, **`16` Wails services / `649` methods / `348` models**, **`48` sharded Go fuzz targets**, **`79/79` frontend unit tests**, and **`12` Playwright E2E specs (`39` tests)**.
 
 ## What Changed in `v7.0.0`
 

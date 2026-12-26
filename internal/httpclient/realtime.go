@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -63,10 +64,44 @@ func ValidateRealtimeURL(rawURL string, allowWS bool) (*url.URL, error) {
 	return u, nil
 }
 
+// newLocalAwareDialContext keeps netguard SSRF guards strict for non-local hosts,
+// permits explicit loopback hosts (localhost/127.0.0.1/::1), and allows *.test hosts
+// strictly when every resolved IP address is loopback (preventing DNS rebinding).
+func newLocalAwareDialContext(host string, timeout, keepAlive time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	h := strings.ToLower(strings.TrimSpace(host))
+	dialBase := netguard.NewDialContext(timeout, keepAlive, netguard.IsLoopbackHost(h))
+	if !strings.HasSuffix(h, ".test") || netguard.IsLoopbackHost(h) {
+		return dialBase
+	}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: keepAlive}
+	return func(dctx context.Context, network, addr string) (net.Conn, error) {
+		addrHost, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(addrHost)), ".test") {
+			return dialBase(dctx, network, addr)
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(dctx, addrHost)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no IP addresses resolved for %s", addrHost)
+		}
+		for _, ipAddr := range ips {
+			if ipAddr.IP == nil || !ipAddr.IP.IsLoopback() {
+				return nil, fmt.Errorf("refusing non-loopback IP %s for *.test host %s", ipAddr.IP, addrHost)
+			}
+		}
+		return dialer.DialContext(dctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	}
+}
+
 func newRealtimeHTTPClient(u *url.URL, timeout time.Duration) *http.Client {
 	local := isLocalURL(u)
 	tr := &http.Transport{
-		DialContext:         netguard.NewDialContext(15*time.Second, 30*time.Second, local),
+		DialContext:         newLocalAwareDialContext(u.Hostname(), 15*time.Second, 30*time.Second),
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     60 * time.Second,
 	}

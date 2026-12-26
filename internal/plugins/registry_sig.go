@@ -94,11 +94,15 @@ func SignRegistryIndex(idx RegistryIndex, priv ed25519.PrivateKey) (RegistryInde
 }
 
 // VerifyRegistrySignature verifies an Ed25519 signature on a raw RegistryIndex JSON payload.
-// Verification is strictly fail-closed:
-//   - If pinnedPubKey is non-empty, the index MUST be an object carrying a valid signature verified by pinnedPubKey.
-//   - If pinnedPubKey is empty and the index carries a Signature field, PublicKey MUST be valid and signature MUST verify.
-//   - Any tampered entry, mismatched pinned key, or malformed signature returns an error.
+// In v9.0.0 verification is strictly required by default (unsigned indexes are rejected).
 func VerifyRegistrySignature(raw []byte, pinnedPubKey []byte) error {
+	return VerifyRegistrySignatureWithOptions(raw, pinnedPubKey, false)
+}
+
+// VerifyRegistrySignatureWithOptions verifies an Ed25519 signature on raw.
+// Unless allowUnsignedDev is explicitly true, every index must be a signed JSON object with a valid
+// Ed25519 signature (matching pinnedPubKey when provided, or the embedded publicKey otherwise).
+func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUnsignedDev bool) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return fmt.Errorf("%w: empty registry payload", ErrRegistrySignatureInvalid)
@@ -108,7 +112,7 @@ func VerifyRegistrySignature(raw []byte, pinnedPubKey []byte) error {
 	}
 
 	if trimmed[0] != '{' {
-		if len(pinnedPubKey) > 0 {
+		if len(pinnedPubKey) > 0 || !allowUnsignedDev {
 			return fmt.Errorf("%w: bare entry array cannot carry an Ed25519 signature", ErrRegistrySignatureMissing)
 		}
 		return nil
@@ -125,7 +129,7 @@ func VerifyRegistrySignature(raw []byte, pinnedPubKey []byte) error {
 	}
 
 	sigStr := strings.TrimSpace(idx.Signature)
-	if len(pinnedPubKey) == 0 && sigStr == "" {
+	if len(pinnedPubKey) == 0 && sigStr == "" && allowUnsignedDev {
 		return nil
 	}
 	if sigStr == "" {

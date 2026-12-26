@@ -18,7 +18,10 @@
 
   let showAll = $state(false);
   let teardownTarget = $state<WorktreeStack | null>(null);
+  let teardownMessage = $state('');
+  let teardownHasPre = $state(false);
   let forceTeardown = $state(false);
+  let runPreHooks = $state(false);
   let busyId = $state('');
   let errMsg = $state('');
 
@@ -37,16 +40,35 @@
     void coreApi.openURL(url).catch((err) => onLog('worktree', 'err', String(err)));
   }
 
+  async function openTeardown(stack: WorktreeStack) {
+    errMsg = '';
+    forceTeardown = false;
+    runPreHooks = false;
+    teardownHasPre = false;
+    teardownMessage = `Tear down "${stack.domain}"?`;
+    teardownTarget = stack;
+    try {
+      const prompt = await sitesApi.getWorktreeTeardownPrompt(stack.id, false);
+      if (teardownTarget?.id === stack.id) {
+        teardownMessage = prompt.message || teardownMessage;
+        teardownHasPre = Boolean(prompt.hasPreTeardown);
+      }
+    } catch {
+      // Fall back to default confirmation copy.
+    }
+  }
+
   async function confirmTeardown() {
     const tgt = teardownTarget;
     if (!tgt || busyId) return;
     busyId = tgt.id;
     errMsg = '';
     try {
-      await sitesApi.teardownWorktreeStack(tgt.id, forceTeardown);
+      await sitesApi.teardownWorktreeStackWithOptions(tgt.id, forceTeardown, false, runPreHooks, '');
       onLog('worktree', 'ok', `Tore down worktree stack ${tgt.domain}`);
       teardownTarget = null;
       forceTeardown = false;
+      runPreHooks = false;
       onRefresh();
     } catch (err) {
       const msg = String(err);
@@ -147,11 +169,7 @@
               variant="danger"
               icon="trash"
               disabled={busyId === stack.id}
-              onclick={() => {
-                errMsg = '';
-                forceTeardown = false;
-                teardownTarget = stack;
-              }}
+              onclick={() => void openTeardown(stack)}
             >
               Teardown
             </UiButton>
@@ -165,11 +183,13 @@
 <UiAlertDialog
   open={teardownTarget !== null}
   title={`Teardown "${teardownTarget?.domain ?? ''}"?`}
-  description="This removes the linked Git worktree, leaf TLS certificate, registered site route, and metadata record."
+  description={teardownMessage ||
+    'This removes the linked Git worktree, leaf TLS certificate, registered site route, and metadata record.'}
   dismissible={busyId === ''}
   onClose={() => {
     teardownTarget = null;
     forceTeardown = false;
+    runPreHooks = false;
     errMsg = '';
   }}
 >
@@ -184,7 +204,16 @@
             {#if teardownTarget.dbEngine}({teardownTarget.dbEngine}){/if}
           </div>
         {/if}
+        {#if teardownTarget.redisPrefix}
+          <div><strong>Redis prefix:</strong> {teardownTarget.redisPrefix}</div>
+        {/if}
       </div>
+    {/if}
+    {#if teardownHasPre}
+      <label class="wt-check">
+        <input type="checkbox" bind:checked={runPreHooks} />
+        <span>Run trusted <code>preTeardown</code> hooks before removal</span>
+      </label>
     {/if}
     <label class="wt-check">
       <input type="checkbox" bind:checked={forceTeardown} />

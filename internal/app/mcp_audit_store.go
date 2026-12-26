@@ -1,10 +1,10 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
@@ -12,7 +12,7 @@ const maxMCPAuditRingRows = 1000
 
 // ErrMCPNoGUIApprover is returned immediately when interactive-write is invoked in headless mode
 // without a connected GUI approver (fail-closed instead of blocking until timeout).
-var ErrMCPNoGUIApprover = errors.New("mcp interactive-write blocked: no GUI approver connected (headless mode fails closed)")
+var ErrMCPNoGUIApprover = daemon.ErrMCPNoGUIApprover
 
 func mcpAuditMigrations() []store.Migration {
 	return []store.Migration{

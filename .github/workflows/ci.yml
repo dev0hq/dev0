@@ -199,6 +199,19 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
+      - name: Check Wails v3 bindings are clean
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirty = git status --porcelain -- frontend/bindings
+          if ($dirty) {
+            Write-Host "frontend/bindings has uncommitted drift:"
+            $dirty | Write-Host
+            exit 1
+          }
+          git diff --exit-code -- frontend/bindings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check gofmt
         shell: pwsh
         run: |
@@ -225,6 +238,16 @@ jobs:
 
       - name: Verify dev0d daemon build (Windows)
         run: go build -o build/bin/dev0d-ci.exe ./cmd/dev0d
+
+      - name: Live dev0d integration smoke test (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = & ./build/bin/dev0d-ci.exe -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "dev0d version: $ver"
+          go test -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   verify-race:
     needs: [changes, frontend]
@@ -309,6 +332,12 @@ jobs:
           GOOS=linux CGO_ENABLED=0 go build -o build/bin/dev0d-linux ./cmd/dev0d
           GOOS=darwin CGO_ENABLED=0 go build -o build/bin/dev0d-darwin ./cmd/dev0d
 
+      - name: Live dev0d integration smoke test (Linux)
+        run: |
+          set -euo pipefail
+          ./build/bin/dev0d-linux -version
+          go test -tags purego -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+
       - name: Go test (Linux, purego portable & core packages)
         run: >-
           go test -tags purego
@@ -360,6 +389,12 @@ jobs:
           go build -tags 'server,purego' -o build/bin/dev0-server-darwin .
           go build -o build/bin/dev0d-darwin ./cmd/dev0d
 
+      - name: Live dev0d integration smoke test (macOS)
+        run: |
+          set -euo pipefail
+          ./build/bin/dev0d-darwin -version
+          go test -tags purego -v ./cmd/dev0d -run 'TestRun|TestDaemon|TestIPC|TestSmoke'
+
       - name: Go test smoke (macOS, purego)
         run: >-
           go test -tags purego
@@ -391,6 +426,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
 
       - name: Download frontend dist
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -403,11 +440,22 @@ jobs:
           CGO_ENABLED: '0'
         run: go build -tags server -o build/bin/dev0-server .
 
+      - name: Cache Playwright Chromium browser
+        id: playwright-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+
       - name: Install Playwright and Chromium
         run: |
           set -euo pipefail
-          npm --prefix e2e install --no-save @playwright/test
-          npx --prefix e2e playwright install --with-deps chromium
+          npm --prefix e2e ci
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx --prefix e2e playwright install-deps chromium
+          else
+            npx --prefix e2e playwright install --with-deps chromium
+          fi
 
       - name: Run Playwright smoke suite against dev0-server
         env:
@@ -416,6 +464,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp_home="$(mktemp -d)"
+          export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
           export HOME="$tmp_home"
           export XDG_CONFIG_HOME="$tmp_home/.config"
           export XDG_DATA_HOME="$tmp_home/.local/share"

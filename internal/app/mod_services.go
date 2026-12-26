@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -130,30 +131,90 @@ func (m *ServicesModule) Start(ctx context.Context) {
 		return
 	}
 	cfg := deps.Config()
-	if !deps.InProcess && cfg.Daemon.Enabled {
-		go m.attachDaemonBridge(ctx, deps, cfg.Daemon)
-	}
-	if cfg.AutoStartServices {
-		m.prepareServiceStart("nginx", deps)
-		go func() { _ = m.activeBackend().StartAll() }()
+	useDaemon := !deps.InProcess && cfg.Daemon.Enabled
+	if useDaemon || cfg.AutoStartServices {
+		if cfg.AutoStartServices {
+			m.prepareServiceStart("nginx", deps)
+		}
+		go func() {
+			if useDaemon {
+				m.attachDaemonBridge(ctx, deps, cfg.Daemon)
+			}
+			if cfg.AutoStartServices {
+				if b := m.activeBackend(); b != nil {
+					_ = b.StartAll()
+				}
+			}
+		}()
 	}
 	m.startScheduler(ctx, deps)
 }
 
 func (m *ServicesModule) attachDaemonBridge(ctx context.Context, deps Deps, dcfg config.DaemonConfig) {
 	EnsureDaemonReadyWithHandoff(ctx, "", AppVersion, dcfg.AutoStart, deps.Log)
-	fo, err := StartDaemonFanOut(ctx, "",
-		func(entry logs.Entry) {
+	fo, err := StartDaemonFanOutWithHandlers(ctx, "", DaemonFanOutHandlers{
+		OnLog: func(entry logs.Entry) {
+			if deps.Host != nil {
+				if modAny, ok := deps.Host.Get("logs"); ok {
+					if lm, ok := modAny.(*LogsModule); ok && lm.buf != nil {
+						lm.buf.AppendEntry(entry)
+						return
+					}
+				}
+			}
 			if deps.Log != nil {
 				deps.Log(entry.Source, entry.Level, entry.Message)
 			}
 		},
-		func(_ daemon.ServiceStateEvent) {
+		OnState: func(_ daemon.ServiceStateEvent) {
 			if deps.OnServiceStateChanged != nil {
 				deps.OnServiceStateChanged()
 			}
 		},
-	)
+		OnProxyTap: func(raw json.RawMessage) {
+			if deps.Host == nil {
+				return
+			}
+			if modAny, ok := deps.Host.Get("http"); ok {
+				if hm, ok := modAny.(*HTTPModule); ok {
+					_ = hm.ConsumeDaemonProxyTapFrame(raw)
+				}
+			}
+		},
+		OnWindowState: func(st daemon.WindowState) {
+			Publish(deps.Bus, "shell:window-state-v2", st)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit("shell:window-state-v2", st)
+			}
+		},
+		OnWindowSync: func(msg daemon.WindowSyncMessage) {
+			Publish(deps.Bus, "shell:window-sync", msg)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit("shell:window-sync", msg)
+			}
+		},
+		OnDBPool: func(event string, payload json.RawMessage) {
+			Publish(deps.Bus, event, payload)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit(event, payload)
+			}
+		},
+		OnMCP: func(event string, payload json.RawMessage) {
+			Publish(deps.Bus, event, payload)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit(event, payload)
+			}
+			if event == daemon.EventMCPApprovalRequest {
+				var req daemon.MCPApprovalRequest
+				if json.Unmarshal(payload, &req) == nil {
+					Publish(deps.Bus, "mcp:write-pending", req)
+					if deps.EventsEmit != nil {
+						deps.EventsEmit("mcp:write-pending", req)
+					}
+				}
+			}
+		},
+	})
 	if err != nil {
 		return
 	}
@@ -171,7 +232,12 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 	if err != nil {
 		return nil
 	}
-	statuses := mgr.ListStatuses()
+	var statuses []services.ServiceStatus
+	if b := m.activeBackend(); b != nil {
+		statuses = b.ListStatuses()
+	} else {
+		statuses = []services.ServiceStatus{}
+	}
 	unread := 0
 	for _, st := range statuses {
 		if st.ID == "mailpit" && st.Status == "running" {
@@ -192,6 +258,10 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 
 func (m *ServicesModule) Close() error {
 	m.stopScheduler()
+	if m.api != nil {
+		m.api.MailpitStopLiveRefresh()
+	}
+	StopTopologySampler(m)
 	m.mu.Lock()
 	mgr := m.svcMgr
 	fo := m.daemonFanOut

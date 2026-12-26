@@ -51,7 +51,7 @@ func TestCLIVaultSealUnsealStatusZeroPlaintext(t *testing.T) {
 	}
 
 	// Formatted CLI JSON output must NEVER contain plaintext secrets or passphrase.
-	stdout, stderr, code := FormatCLIResponse("vault", sealRes, nil, false)
+	stdout, stderr, code := FormatCLIResponse("vault", sealRes, nil)
 	if code != 0 || stderr != "" {
 		t.Fatalf("FormatCLIResponse seal: code=%d stderr=%q", code, stderr)
 	}
@@ -75,7 +75,7 @@ func TestCLIVaultSealUnsealStatusZeroPlaintext(t *testing.T) {
 	if unsealRes.Action != "unseal" || unsealRes.SecretCount != 2 || !unsealRes.StoredInRing {
 		t.Fatalf("unexpected unseal result: %+v", unsealRes)
 	}
-	stdoutUnseal, _, code := FormatCLIResponse("vault", unsealRes, nil, false)
+	stdoutUnseal, _, code := FormatCLIResponse("vault", unsealRes, nil)
 	if code != 0 {
 		t.Fatalf("FormatCLIResponse unseal code=%d", code)
 	}

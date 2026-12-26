@@ -88,22 +88,40 @@ func isLoopbackHost(host string) bool {
 	return h == "127.0.0.1" || h == "::1" || h == "localhost"
 }
 
+func allLoopbackHosts(addrs []string) bool {
+	if len(addrs) == 0 {
+		return false
+	}
+	for _, addr := range addrs {
+		if !isLoopbackHost(splitHostOrRaw(addr)) {
+			return false
+		}
+	}
+	return true
+}
+
 func resolveRedisTLS(conn store.DBConnection, host string, multiHost bool) *tls.Config {
+	addrs := []string{host}
+	if multiHost {
+		addrs = append(addrs, "non-loopback.invalid")
+	}
+	return resolveRedisTLSForAddrs(conn, addrs)
+}
+
+func resolveRedisTLSForAddrs(conn store.DBConnection, addrs []string) *tls.Config {
 	mode := strings.ToLower(strings.TrimSpace(conn.TLSMode))
 	if mode == "disable" {
 		return nil
 	}
-	if mode == "" && !multiHost && (conn.SSHHostID != "" || isLoopbackHost(host)) {
-		return nil
-	}
-	if mode == "" && multiHost && conn.SSHHostID != "" {
+	multiHost := len(addrs) > 1
+	if mode == "" && (conn.SSHHostID != "" || allLoopbackHosts(addrs)) {
 		return nil
 	}
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 	}
-	if !multiHost {
-		cfg.ServerName = host
+	if !multiHost && len(addrs) == 1 {
+		cfg.ServerName = splitHostOrRaw(addrs[0])
 	}
 	switch mode {
 	case "require", "skip-verify":
@@ -215,8 +233,6 @@ func buildUniversalOptions(conn store.DBConnection, password string, dial DialFu
 		return nil, "", fmt.Errorf("unsupported Redis mode %q (expected standalone, sentinel, or cluster)", conn.Mode)
 	}
 
-	primaryHost := splitHostOrRaw(addrs[0])
-	multiHost := len(addrs) > 1
 	proto := 2
 	if conn.Protocol == 3 {
 		proto = 3
@@ -233,7 +249,7 @@ func buildUniversalOptions(conn store.DBConnection, password string, dial DialFu
 		DialTimeout:     6 * time.Second,
 		ReadTimeout:     6 * time.Second,
 		WriteTimeout:    6 * time.Second,
-		TLSConfig:       resolveRedisTLS(conn, primaryHost, multiHost),
+		TLSConfig:       resolveRedisTLSForAddrs(conn, addrs),
 	}
 	if mode == "sentinel" {
 		opts.SentinelUsername = strings.TrimSpace(conn.Username)

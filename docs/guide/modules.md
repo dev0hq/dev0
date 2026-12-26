@@ -1,6 +1,6 @@
 # Modules Overview
 
-`dev0` ships with **13 backend modules** (`services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings`, `workspaces`, `remotes`, and opt-in `plugins`) registered through `ModuleHost` — `16` Wails RPC services / `569` methods / `294` models in `v7.0.0` — plus the **Doctor** diagnostics modal, **Global Search v2** (`Ctrl+K`), **Request Trace** correlation drawer, **Multi-Window Sync v2**, and **Mailpit** inbox viewer. Toggle visible modules using `enabledModules` in [`config.json`](/configuration).
+`dev0` ships with **13 backend modules** (`services`, `sites`, `logs`, `ssh`, `database`, `redis`, `http`, `reviews`, `terminal`, `settings`, `workspaces`, `remotes`, and opt-in `plugins`) registered through `ModuleHost` — plus the **Doctor** diagnostics modal, **Global Search v2** (`Ctrl+K`), unified **Request-to-Data Trace Timeline** (HTTP ↔ SQL ↔ Redis ↔ Logs ↔ Mailpit, `v9.0.0`), **Pure-Go Local File SQL Analytics** (`v9.0.0`), **gRPC v2** (`.proto` schema JSON mapping + server-streaming, `v9.0.0`), **Multi-Window Sync v3**, and **Mailpit** inbox viewer with optional pure-Go loopback **SMTP fallback** (`v9.0.0`). Toggle visible modules using `enabledModules` in [`config.json`](/configuration).
 
 ## 1. Services & Stack Topology
 

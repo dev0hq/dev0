@@ -1,3 +1,4 @@
+import { isProdEnv } from '../../lib/prodEnv';
 import { copyText } from '../../lib/ui';
 import { databaseApi } from '../../modules/database/api';
 import type { DBConnection } from '../../lib/types';
@@ -121,7 +122,7 @@ export class DbEditStore {
     const active = this.cb.getActive();
     const activeTable = this.cb.getActiveTable();
     if (!active || !activeTable || !this.editCell) return;
-    if (active.env === 'production') {
+    if (isProdEnv(active.env)) {
       this.stageCellEdit();
       this.pendingProdBatchConfirm = true;
       return;
@@ -168,7 +169,7 @@ export class DbEditStore {
     const active = this.cb.getActive();
     const activeTable = this.cb.getActiveTable();
     if (!active || !activeTable || active.readOnly || this.selectedRowIndices.length !== 1) return false;
-    if (active.env === 'production') {
+    if (isProdEnv(active.env)) {
       this.cb.onError('Duplicate row is disabled for direct insert on production — use Insert instead.');
       return false;
     }
@@ -269,7 +270,7 @@ export class DbEditStore {
     const active = this.cb.getActive();
     const activeTable = this.cb.getActiveTable();
     if (!active || !activeTable || this.stagedEdits.length === 0 || this.batchApplying) return;
-    if (active.env === 'production') {
+    if (isProdEnv(active.env)) {
       this.pendingProdBatchConfirm = true;
       return;
     }

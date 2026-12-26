@@ -76,12 +76,29 @@ func SanitizeMonitorLine(line string) string {
 
 func isSensitiveRedisKey(name string) bool {
 	low := strings.ToLower(strings.TrimSpace(name))
-	for _, kw := range []string{"password", "passwd", "secret", "token", "api_key", "apikey", "auth", "credential", "cookie"} {
-		if low != "" && strings.Contains(low, kw) {
+	if low == "" {
+		return false
+	}
+	for _, kw := range []string{"password", "passwd", "requirepass", "masterauth", "pwd", "secret", "token", "api_key", "apikey", "auth", "credential", "cookie"} {
+		if strings.Contains(low, kw) {
 			return true
 		}
 	}
-	return false
+	return low == "pass" || strings.HasSuffix(low, "_pass") || strings.HasSuffix(low, "-pass") || strings.HasPrefix(low, "pass_") || strings.HasPrefix(low, "pass-")
+}
+
+// RedactCommandArgs returns a copy of args with sensitive Redis credentials and values scrubbed.
+func RedactCommandArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	out := redactRedisArgs(args)
+	for i, a := range out {
+		if a != "[REDACTED]" {
+			out[i] = store.Redact(a)
+		}
+	}
+	return out
 }
 
 func redactRedisArgs(args []string) []string {
@@ -131,10 +148,14 @@ func redactRedisArgs(args []string) []string {
 			}
 		}
 	case "CONFIG":
-		if len(out) >= 4 && strings.EqualFold(out[1], "SET") && isSensitiveRedisKey(out[2]) {
-			out[3] = "[REDACTED]"
+		if len(out) >= 4 && strings.EqualFold(out[1], "SET") {
+			for i := 2; i+1 < len(out); i += 2 {
+				if isSensitiveRedisKey(out[i]) {
+					out[i+1] = "[REDACTED]"
+				}
+			}
 		}
-	case "SET", "SETNX":
+	case "SET", "SETNX", "GETSET", "APPEND":
 		if len(out) >= 3 && isSensitiveRedisKey(out[1]) {
 			out[2] = "[REDACTED]"
 		}
@@ -148,7 +169,7 @@ func redactRedisArgs(args []string) []string {
 		if len(out) >= 4 && isSensitiveRedisKey(out[1]) {
 			out[3] = "[REDACTED]"
 		}
-	case "HSET", "HMSET":
+	case "HSET", "HMSET", "HSETNX":
 		for i := 2; i+1 < len(out); i += 2 {
 			if isSensitiveRedisKey(out[1]) || isSensitiveRedisKey(out[i]) {
 				out[i+1] = "[REDACTED]"
@@ -191,13 +212,23 @@ func (c *Client) StartMonitor(ctx context.Context, connID string, conn store.DBC
 		pkgMonitorMu.Unlock()
 	}
 
-	rc, err := c.open(conn, password)
+	opts, mode, err := buildUniversalOptions(conn, password, c.dial)
 	if err != nil {
 		cancel()
 		cleanupKey()
 		close(sess.done)
 		return fmt.Errorf("%s", store.Redact(err.Error()))
 	}
+	if mode == "cluster" {
+		cancel()
+		cleanupKey()
+		close(sess.done)
+		return fmt.Errorf("MONITOR is not supported in Redis Cluster mode")
+	}
+	// Disable read timeout so idle MONITOR streams do not disconnect after 6 seconds.
+	opts.ReadTimeout = -1
+	opts.PoolSize = 1
+	rc := redis.NewUniversalClient(opts)
 	single, ok := rc.(*redis.Client)
 	if !ok {
 		_ = rc.Close()

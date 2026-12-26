@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { UiButton, UiDialog, UiFormField, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { SSHHost } from '../../lib/types';
 
   interface Props {
@@ -286,7 +287,7 @@
           <p class="fwd-agent-note">
             Off by default. Lets commands on this host authenticate using keys loaded in your local SSH agent.
           </p>
-          {#if hostForm.forwardAgent && hostForm.env === 'production'}
+          {#if hostForm.forwardAgent && isProdEnv(hostForm.env)}
             <div class="inline-banner warn warn-box" role="alert">
               Production warning: root users on this production host can access your forwarded SSH agent while
               connected. Enable only if you trust this server.

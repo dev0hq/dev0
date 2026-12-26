@@ -9,19 +9,13 @@ import (
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
+func TestSchemaV5MigrationToV8(t *testing.T) {
 	cases := []struct {
 		name      string
 		version   int
 		payload   string
 		wantProxy string
 	}{
-		{
-			name:      "v4 preserves native and daemon config",
-			version:   4,
-			payload:   `{"schemaVersion":4,"ui":{"theme":"dark","density":"compact"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443},"daemon":{"enabled":false,"autoStart":false,"idleTimeoutSec":120}}`,
-			wantProxy: "native",
-		},
 		{
 			name:      "v5 preserves caddy and false flags",
 			version:   5,
@@ -50,8 +44,8 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 7 {
-				t.Fatalf("expected schemaVersion 7, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 8 {
+				t.Fatalf("expected schemaVersion 8, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -59,13 +53,9 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if !cfg.WindowSync.Enabled || !cfg.WindowSync.SyncActiveWorkspace {
 				t.Fatalf("expected v5 WindowSync defaults enabled, got %+v", cfg.WindowSync)
 			}
-			if tc.version == 5 && cfg.SafeModeDefault {
+			if cfg.SafeModeDefault {
 				t.Fatal("expected SafeModeDefault=false preserved from v5")
 			}
-			if tc.version == 4 && cfg.Daemon.Enabled {
-				t.Fatal("expected Daemon.Enabled=false preserved from v4")
-			}
-			// Backup exists with exact original bytes.
 			pattern := filepath.Join(p.BaseDir, "config.v"+string(rune('0'+tc.version))+".*.bak.json")
 			baks, err := filepath.Glob(pattern)
 			if err != nil || len(baks) != 1 {
@@ -75,7 +65,6 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if err != nil || string(rawBak) != tc.payload {
 				t.Fatalf("backup mismatch: err=%v got=%q", err, string(rawBak))
 			}
-			// Persisted file is schemaVersion 5.
 			rawDisk, err := os.ReadFile(p.ConfigFile)
 			if err != nil {
 				t.Fatal(err)

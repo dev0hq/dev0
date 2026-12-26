@@ -489,6 +489,40 @@ func (c *RPCClient) CallRaw(ctx context.Context, method string, params any) (jso
 	}
 }
 
+// Notify sends a fire-and-forget JSON-RPC 2.0 notification (no ID) over stdin.
+func (c *RPCClient) Notify(method string, params any) error {
+	if strings.TrimSpace(method) == "" || hasControlChars(method) {
+		return fmt.Errorf("%w: invalid method", ErrInvalidFrame)
+	}
+	var rawParams json.RawMessage
+	if params != nil {
+		b, err := json.Marshal(params)
+		if err != nil {
+			return fmt.Errorf("marshal plugin rpc notification params: %w", err)
+		}
+		rawParams = b
+	}
+	frame, err := EncodeRPCFrame(RPCNotification{
+		JSONRPC: JSONRPCVersion,
+		Method:  method,
+		Params:  rawParams,
+	})
+	if err != nil {
+		return err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	closed := c.closed
+	stdin := c.stdin
+	c.mu.Unlock()
+	if closed || stdin == nil {
+		return ErrClientClosed
+	}
+	_, err = stdin.Write(frame)
+	return err
+}
+
 // Close closes the underlying stdin pipe and marks the client closed.
 func (c *RPCClient) Close() error {
 	c.mu.Lock()

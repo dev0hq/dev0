@@ -94,3 +94,22 @@ func TestSendAndIntrospectGraphQL(t *testing.T) {
 		t.Fatalf("unexpected introspection result: %+v", types)
 	}
 }
+
+func TestLocalAwareDialContextKeepsSSRFStrict(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, blocked := range []string{"169.254.169.254:80", "10.0.0.1:443"} {
+		host := strings.Split(blocked, ":")[0]
+		dial := newLocalAwareDialContext(host, time.Second, time.Second)
+		if conn, err := dial(ctx, "tcp", blocked); err == nil {
+			_ = conn.Close()
+			t.Fatalf("expected SSRF block for %s", blocked)
+		}
+	}
+	// Non-.test hostname targeting loopback IP literal must also be blocked.
+	dial := newLocalAwareDialContext("example.com", time.Second, time.Second)
+	if conn, err := dial(ctx, "tcp", "127.0.0.1:80"); err == nil {
+		_ = conn.Close()
+		t.Fatal("expected non-local host blocked from dialing loopback IP")
+	}
+}

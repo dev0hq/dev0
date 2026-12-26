@@ -121,18 +121,23 @@ func (api *RedisAPI) RedisEvalLua(connID, script string, keys, args []string, co
 	if err != nil {
 		return nil, err
 	}
+	safeMode := true
+	if deps.Config != nil {
+		safeMode = deps.Config().SafeModeDefault
+	}
 	if !c.ReadOnly {
 		if err := checkRedisProdConfirm(c, confirmProd, "EVAL"); err != nil {
 			return nil, err
 		}
 	}
+	effectiveRO := c.ReadOnly || (safeMode && !confirmProd)
 	parentCtx := deps.StopCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
-	return client.EvalLua(ctx, c, pw, script, keys, args, c.ReadOnly)
+	return client.EvalLua(ctx, c, pw, script, keys, args, effectiveRO)
 }
 
 // RedisRunPipeline validates and runs up to 100 Redis commands honoring ReadOnly and production confirmation.

@@ -63,26 +63,162 @@ func LegacyWebServerFieldDeprecationNotice() DeprecationNotice {
 	}
 }
 
+// ConfigV4DeprecationNotice returns the forward v9.0.0 removal notice for config.json schemaVersion 4.
+func ConfigV4DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "CONFIG_SCHEMA_V4_DEPRECATED",
+		Subject:         "config.json (schemaVersion: 4)",
+		DeprecatedSince: "v8.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "config.json schemaVersion 4 direct auto-migration shim is scheduled for removal in v9.0.0.",
+		MigrationHint:   "Open Settings and save (or upgrade via dev0 v8.x once) to auto-migrate config.json to schemaVersion 7+ before upgrading to v9.0.0.",
+	}
+}
+
+// WorkspaceV4DeprecationNotice returns the forward v9.0.0 removal notice for .dev0.json schemaVersion 4.
+func WorkspaceV4DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "WORKSPACE_SCHEMA_V4_DEPRECATED",
+		Subject:         ".dev0.json (schemaVersion: 4)",
+		DeprecatedSince: "v8.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "Workspace manifest .dev0.json schemaVersion 4 auto-adapt shim is scheduled for removal in v9.0.0.",
+		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" in v8.x to upgrade to schemaVersion 7+ before upgrading to v9.0.0.`,
+	}
+}
+
+// LegacyMCPEnabledMirrorDeprecationNotice returns the forward v9.0.0 removal notice for flat top-level mcpEnabled.
+func LegacyMCPEnabledMirrorDeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "CONFIG_FLAT_MCP_ENABLED_DEPRECATED",
+		Subject:         "config.json mcpEnabled",
+		DeprecatedSince: "v8.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "Flat top-level mcpEnabled mirror is scheduled for removal in v9.0.0 in favor of mcp.enabled.",
+		MigrationHint:   "Use mcp.enabled in config.json (or re-save Settings -> AI & MCP) and remove the top-level mcpEnabled key.",
+	}
+}
+
+// LegacyWebServerMirrorDeprecationNotice returns the forward v9.0.0 removal notice for flat top-level webServer.
+func LegacyWebServerMirrorDeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "CONFIG_FLAT_WEBSERVER_DEPRECATED",
+		Subject:         "config.json webServer",
+		DeprecatedSince: "v8.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "Flat top-level webServer mirror is scheduled for removal in v9.0.0 in favor of proxy.engine.",
+		MigrationHint:   "Set proxy.engine in config.json (or re-save Settings -> Stack & Network) and remove the top-level webServer key.",
+	}
+}
+
+// DaemonIPCv6DeprecationNotice returns the forward v9.0.0 removal notice for dev0d IPC Protocol v6.
+func DaemonIPCv6DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "DAEMON_IPC_V6_DEPRECATED",
+		Subject:         "dev0d IPC Protocol v6",
+		DeprecatedSince: "v8.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "dev0d IPC Protocol v6 compatibility is scheduled for removal in v9.0.0 (MinProtocolVersion becomes 7).",
+		MigrationHint:   "Restart dev0d from the matching v8.x/v9.0 binary so client and daemon negotiate IPC Protocol v7+.",
+	}
+}
+
+// PluginProtocolV4DeprecationNotice returns the forward v9.0.0 removal notice for Plugin Protocol v4.
+func PluginProtocolV4DeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "PLUGIN_PROTOCOL_V4_DEPRECATED",
+		Subject:         "Plugin Protocol v4",
+		DeprecatedSince: "v8.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "Tier B Plugin Protocol v4 negotiation fallback is scheduled for removal in v9.0.0.",
+		MigrationHint:   "Upgrade or update plugins in plugins.d to declare protocolVersion 5 or 6 (v7 in v9.0.0).",
+	}
+}
+
+// CLILegacyJSONDeprecationNotice returns the forward v9.0.0 removal notice for the --legacy-json CLI flag stub.
+func CLILegacyJSONDeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "CLI_LEGACY_JSON_DEPRECATED",
+		Subject:         "--legacy-json CLI flag",
+		DeprecatedSince: "v3.0.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "The --legacy-json compatibility flag and rejection stub are scheduled for removal in v9.0.0.",
+		MigrationHint:   "Remove --legacy-json from scripts and consume the standard JSON envelope output.",
+	}
+}
+
+// TrustSSHHostKeyDeprecationNotice returns the forward v9.0.0 removal notice for legacy SSHAPI.TrustSSHHostKey.
+func TrustSSHHostKeyDeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "SSH_TRUST_HOST_KEY_DEPRECATED",
+		Subject:         "SSHAPI.TrustSSHHostKey",
+		DeprecatedSince: "v8.4.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "Legacy TrustSSHHostKey/TrustKnownHostsLine APIs are scheduled for removal in v9.0.0.",
+		MigrationHint:   "Use challenge-based TOFU host-key verification flows instead of raw authorized known_hosts line trust.",
+	}
+}
+
+// DEV0ENC1WriteDeprecationNotice returns the forward v9.0.0 removal notice for DEV0ENC1 encrypted backup writes.
+func DEV0ENC1WriteDeprecationNotice() DeprecationNotice {
+	return DeprecationNotice{
+		Code:            "DB_BACKUP_DEV0ENC1_WRITE_DEPRECATED",
+		Subject:         "DEV0ENC1 backup write paths",
+		DeprecatedSince: "v8.2.0",
+		RemoveIn:        "v9.0.0",
+		Message:         "DEV0ENC1 encrypted backup write paths are scheduled for removal in v9.0.0 (DEV0ENC1 restore remains supported).",
+		MigrationHint:   "Use streaming DEV0ENC2 encrypted backups for all new archives and schedules.",
+	}
+}
+
+// V9DeprecationNotices returns the complete catalog of forward v9.0.0 retirements.
+func V9DeprecationNotices() []DeprecationNotice {
+	return []DeprecationNotice{
+		ConfigV4DeprecationNotice(),
+		WorkspaceV4DeprecationNotice(),
+		LegacyMCPEnabledMirrorDeprecationNotice(),
+		LegacyWebServerMirrorDeprecationNotice(),
+		DaemonIPCv6DeprecationNotice(),
+		PluginProtocolV4DeprecationNotice(),
+		CLILegacyJSONDeprecationNotice(),
+		TrustSSHHostKeyDeprecationNotice(),
+		DEV0ENC1WriteDeprecationNotice(),
+	}
+}
+
 // CheckConfigDeprecations inspects raw config.json bytes without mutating disk and returns
-// structured deprecation notices for any legacy v3 schema or obsolete fields.
+// structured deprecation notices for legacy schemas or obsolete flat mirror fields.
 func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 	version, err := peekSchemaVersion(data)
 	if err != nil {
 		return nil, err
 	}
 	var notices []DeprecationNotice
-	if version == 2 || version == 3 {
+	switch version {
+	case 2, 3:
 		notices = append(notices, ConfigV3DeprecationNotice())
+	case 4:
+		notices = append(notices, ConfigV4DeprecationNotice())
 	}
 	if version >= 2 {
-		var raw struct {
-			Network struct {
-				WebServer string `json:"webServer"`
-			} `json:"network"`
-		}
+		var raw map[string]json.RawMessage
 		if json.Unmarshal(data, &raw) == nil {
-			if strings.TrimSpace(raw.Network.WebServer) != "" {
-				notices = append(notices, LegacyWebServerFieldDeprecationNotice())
+			if _, hasFlatMCP := raw["mcpEnabled"]; hasFlatMCP {
+				notices = append(notices, LegacyMCPEnabledMirrorDeprecationNotice())
+			}
+			if rawWS, hasFlatWS := raw["webServer"]; hasFlatWS {
+				var ws string
+				if json.Unmarshal(rawWS, &ws) == nil && strings.TrimSpace(ws) != "" {
+					notices = append(notices, LegacyWebServerMirrorDeprecationNotice())
+				}
+			}
+			if rawNet, hasNet := raw["network"]; hasNet {
+				var netObj struct {
+					WebServer string `json:"webServer"`
+				}
+				if json.Unmarshal(rawNet, &netObj) == nil && strings.TrimSpace(netObj.WebServer) != "" {
+					notices = append(notices, LegacyWebServerFieldDeprecationNotice())
+				}
 			}
 		}
 	}
@@ -90,16 +226,20 @@ func CheckConfigDeprecations(data []byte) ([]DeprecationNotice, error) {
 }
 
 // CheckWorkspaceDeprecations inspects raw .dev0.json bytes without mutating disk and returns
-// structured deprecation notices for legacy v3 workspace manifests.
+// structured deprecation notices for legacy v3/v4 workspace manifests.
 func CheckWorkspaceDeprecations(data []byte) ([]DeprecationNotice, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
 		return nil, err
 	}
-	if version == WorkspaceSchemaVersionV2 || version == WorkspaceSchemaVersionV3 {
+	switch version {
+	case WorkspaceSchemaVersionV2, WorkspaceSchemaVersionV3:
 		return []DeprecationNotice{WorkspaceV3DeprecationNotice()}, nil
+	case 4:
+		return []DeprecationNotice{WorkspaceV4DeprecationNotice()}, nil
+	default:
+		return nil, nil
 	}
-	return nil, nil
 }
 
 // CheckLockfileDeprecations inspects raw .dev0.lock bytes without mutating disk and returns

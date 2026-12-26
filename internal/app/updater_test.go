@@ -2,15 +2,29 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/dev0hq/dev0/internal/config"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 func TestDecodeUpdaterPublicKey(t *testing.T) {
@@ -150,8 +164,172 @@ func TestGetUpdateStatusSigned(t *testing.T) {
 	}
 }
 
-func TestUpdateChannelAndSignatureRecovery(t *testing.T) {
-	a := &App{}
+type mockUpdaterHost struct{}
+
+func (mockUpdaterHost) Emit(string, ...any) bool                              { return true }
+func (mockUpdaterHost) OnEvent(string, func(any)) func()                      { return func() {} }
+func (mockUpdaterHost) OpenWindow(updater.WindowOptions) updater.WindowHandle { return nil }
+func (mockUpdaterHost) Quit()                                                 {}
+
+type stubUpdaterProvider struct {
+	name    string
+	channel string
+	version string
+}
+
+func (s *stubUpdaterProvider) Name() string { return s.name }
+func (s *stubUpdaterProvider) Check(context.Context, updater.CheckRequest) (*updater.Release, error) {
+	return &updater.Release{
+		Version: s.version,
+		Channel: s.channel,
+		Artifact: updater.Artifact{
+			Filename: "dev0.exe",
+		},
+	}, nil
+}
+func (s *stubUpdaterProvider) Download(_ context.Context, _ *updater.Release, dst io.Writer, _ func(int64, int64)) error {
+	_, err := dst.Write([]byte("payload-" + s.channel))
+	return err
+}
+
+func TestDynamicUpdaterProviderHotSwitch(t *testing.T) {
+	dyn, err := newDynamicUpdaterProvider("endpoint", UpdateChannelStable, func(ch string) (updater.Provider, error) {
+		if ch == UpdateChannelPrerelease {
+			return &stubUpdaterProvider{name: "endpoint", channel: ch, version: "8.1.0-rc.1"}, nil
+		}
+		return &stubUpdaterProvider{name: "endpoint", channel: ch, version: "8.0.1"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	u := updater.New(mockUpdaterHost{})
+	if err := u.Init(updater.Config{CurrentVersion: "8.0.0", Providers: []updater.Provider{dyn}}); err != nil {
+		t.Fatal(err)
+	}
+	// Confirm Wails itself rejects a second Init (the original bug).
+	if err := u.Init(updater.Config{CurrentVersion: "8.0.0", Providers: []updater.Provider{dyn}}); !errors.Is(err, updater.ErrAlreadyConfigured) {
+		t.Fatalf("expected ErrAlreadyConfigured on second Init, got %v", err)
+	}
+
+	relStable, err := u.Check(context.Background())
+	if err != nil || relStable == nil || relStable.Version != "8.0.1" {
+		t.Fatalf("expected stable 8.0.1, got rel=%+v err=%v", relStable, err)
+	}
+
+	// Switch to prerelease without re-initializing u.
+	if err := dyn.SetChannel(UpdateChannelPrerelease); err != nil {
+		t.Fatal(err)
+	}
+	// Stale stable release must be refused by Download after switching channel.
+	var buf bytes.Buffer
+	if err := dyn.Download(context.Background(), relStable, &buf, nil); err == nil || !strings.Contains(err.Error(), "channel changed") {
+		t.Fatalf("expected stale-channel download rejected, got %v", err)
+	}
+
+	relPre, err := u.Check(context.Background())
+	if err != nil || relPre == nil || relPre.Version != "8.1.0-rc.1" || relPre.Channel != UpdateChannelPrerelease {
+		t.Fatalf("expected prerelease 8.1.0-rc.1, got rel=%+v err=%v", relPre, err)
+	}
+	if err := dyn.Download(context.Background(), relPre, &buf, nil); err != nil || buf.String() != "payload-prerelease" {
+		t.Fatalf("expected prerelease payload, got %q err=%v", buf.String(), err)
+	}
+}
+
+type rtRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f rtRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPrereleaseManifestProviderEd25519ph(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("signed-prerelease-dev0-binary")
+	digest512 := sha512.Sum512(payload)
+	sig, err := priv.Sign(rand.Reader, digest512[:], &ed25519.Options{Hash: crypto.SHA512})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := map[string]any{
+		"schemaVersion": 1,
+		"version":       "8.1.0-rc.1",
+		"channel":       "prerelease",
+		"artifacts": []map[string]any{
+			{
+				"url":           "https://github.com/dev0hq/dev0/releases/download/v8.1.0-rc.1/dev0.exe",
+				"filename":      "dev0.exe",
+				"platform":      "windows",
+				"arch":          "amd64",
+				"digestAlgo":    "sha512",
+				"digest":        base64.StdEncoding.EncodeToString(digest512[:]),
+				"signatureAlgo": "ed25519ph",
+				"signature":     base64.StdEncoding.EncodeToString(sig),
+			},
+		},
+	}
+	manifestJSON, _ := json.Marshal(manifest)
+
+	releasesAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = w.Write([]byte(`[{"draft":false,"prerelease":false,"assets":[{"name":"manifest.json","browser_download_url":"https://github.com/dev0hq/dev0/releases/download/v8.0.0/manifest.json"}]},{"draft":false,"prerelease":true,"assets":[{"name":"manifest.json","browser_download_url":"https://github.com/dev0hq/dev0/releases/download/v8.1.0-rc.1/manifest.json"}]}]`))
+		case "/none":
+			_, _ = w.Write([]byte(`[{"draft":false,"prerelease":false,"assets":[]}]`))
+		case "/badhost":
+			_, _ = w.Write([]byte(`[{"draft":false,"prerelease":true,"assets":[{"name":"manifest.json","browser_download_url":"https://evil.example/manifest.json"}]}]`))
+		}
+	}))
+	defer releasesAPI.Close()
+
+	baseRT := http.DefaultTransport
+	client := &http.Client{
+		Transport: rtRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "github.com" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewReader(manifestJSON)),
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+				}, nil
+			}
+			return baseRT.RoundTrip(req)
+		}),
+	}
+
+	prv := newPrereleaseManifestProvider(releasesAPI.URL+"/ok", client)
+	rel, err := prv.Check(context.Background(), updater.CheckRequest{CurrentVersion: "8.0.0", Platform: "windows", Arch: "amd64"})
+	if err != nil {
+		t.Fatalf("prerelease check failed: %v", err)
+	}
+	if rel == nil || rel.Version != "8.1.0-rc.1" || rel.Verification == nil || rel.Verification.SignatureAlgo != "ed25519ph" {
+		t.Fatalf("unexpected prerelease metadata: %+v", rel)
+	}
+	if err := ed25519.VerifyWithOptions(pub, rel.Verification.Digest, rel.Verification.Signature, &ed25519.Options{Hash: crypto.SHA512}); err != nil {
+		t.Fatalf("ed25519ph verification failed: %v", err)
+	}
+
+	// No prerelease returns nil, nil.
+	prvNone := newPrereleaseManifestProvider(releasesAPI.URL+"/none", client)
+	if rel, err := prvNone.Check(context.Background(), updater.CheckRequest{CurrentVersion: "8.0.0", Platform: "windows", Arch: "amd64"}); err != nil || rel != nil {
+		t.Fatalf("expected nil,nil when no prerelease exists, got rel=%+v err=%v", rel, err)
+	}
+
+	// Untrusted manifest host fails closed.
+	prvBad := newPrereleaseManifestProvider(releasesAPI.URL+"/badhost", client)
+	if _, err := prvBad.Check(context.Background(), updater.CheckRequest{CurrentVersion: "8.0.0", Platform: "windows", Arch: "amd64"}); err == nil {
+		t.Fatal("expected untrusted prerelease manifest host rejected")
+	}
+}
+
+func TestUpdateChannelPersistenceAndSignatureRecovery(t *testing.T) {
+	paths, err := config.ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults(paths)
+	a := &App{paths: paths}
+	a.setConfig(cfg)
 	shell := &ShellAPI{a: a}
 
 	if _, err := shell.SetUpdateChannel("nightly"); err == nil {
@@ -162,10 +340,14 @@ func TestUpdateChannelAndSignatureRecovery(t *testing.T) {
 	if err != nil || st.Channel != UpdateChannelPrerelease {
 		t.Fatalf("expected prerelease channel set, got st=%+v err=%v", st, err)
 	}
+	reloaded, err := config.Load(paths)
+	if err != nil || reloaded.UpdateChannel != UpdateChannelPrerelease {
+		t.Fatalf("expected desktop.updateChannel persisted, got %q err=%v", reloaded.UpdateChannel, err)
+	}
 
-	cfg, err := buildUpdaterConfigWithChannel("1.0.0", false, "", UpdateChannelPrerelease)
-	if err != nil || cfg.Channel != UpdateChannelPrerelease {
-		t.Fatalf("expected prerelease config, got cfg=%+v err=%v", cfg, err)
+	builtCfg, err := buildUpdaterConfigWithChannel("1.0.0", false, "", UpdateChannelPrerelease)
+	if err != nil || builtCfg.Channel != UpdateChannelPrerelease {
+		t.Fatalf("expected prerelease config, got cfg=%+v err=%v", builtCfg, err)
 	}
 
 	sigFailed, hint := classifyUpdateError("verify: Ed25519 signature mismatch")
@@ -181,4 +363,117 @@ func TestUpdateChannelAndSignatureRecovery(t *testing.T) {
 	if pct, _ := prog["percent"].(float64); pct != 25 {
 		t.Fatalf("expected 25%% progress, got %+v", prog)
 	}
+}
+
+func TestApplyCoUpdateHappyPathAndRollbacks(t *testing.T) {
+	setup := func(t *testing.T) CoUpdateSpec {
+		t.Helper()
+		dir := t.TempDir()
+		stage := t.TempDir()
+		spec := CoUpdateSpec{
+			AppTargetPath:    filepath.Join(dir, "dev0.exe"),
+			DaemonTargetPath: filepath.Join(dir, "dev0d.exe"),
+			AppStagedPath:    filepath.Join(stage, "dev0.exe"),
+			DaemonStagedPath: filepath.Join(stage, "dev0d.exe"),
+			ExpectedVersion:  "8.1.0",
+		}
+		_ = os.WriteFile(spec.AppTargetPath, []byte("old-app"), 0o755)
+		_ = os.WriteFile(spec.DaemonTargetPath, []byte("old-daemon"), 0o755)
+		_ = os.WriteFile(spec.AppStagedPath, []byte("new-app"), 0o755)
+		_ = os.WriteFile(spec.DaemonStagedPath, []byte("new-daemon"), 0o755)
+		return spec
+	}
+	readStr := func(t *testing.T, p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		return string(b)
+	}
+
+	t.Run("happy-path", func(t *testing.T) {
+		spec := setup(t)
+		var stopped, waited, started atomic.Bool
+		res, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{
+			ShutdownDaemon: func(context.Context) error { stopped.Store(true); return nil },
+			WaitDaemonStop: func(context.Context) error { waited.Store(true); return nil },
+			StartDaemon:    func(context.Context, string) error { started.Store(true); return nil },
+			DaemonVersion:  func(context.Context) (string, error) { return "v8.1.0", nil },
+		})
+		if err != nil || !res.SwappedApp || !res.SwappedDaemon || res.DaemonVersion != "8.1.0" {
+			t.Fatalf("happy path failed: res=%+v err=%v", res, err)
+		}
+		if !stopped.Load() || !waited.Load() || !started.Load() {
+			t.Fatalf("expected stop/wait/start all called")
+		}
+		if readStr(t, spec.AppTargetPath) != "new-app" || readStr(t, spec.DaemonTargetPath) != "new-daemon" {
+			t.Fatalf("targets not swapped")
+		}
+	})
+
+	t.Run("daemon-not-running-proceeds", func(t *testing.T) {
+		spec := setup(t)
+		res, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{
+			ShutdownDaemon: func(context.Context) error { return ErrDaemonNotRunning },
+			StartDaemon:    func(context.Context, string) error { return nil },
+			DaemonVersion:  func(context.Context) (string, error) { return "8.1.0", nil },
+		})
+		if err != nil || !res.SwappedDaemon {
+			t.Fatalf("expected not-running daemon to proceed, res=%+v err=%v", res, err)
+		}
+	})
+
+	t.Run("shutdown-failure-leaves-targets-untouched", func(t *testing.T) {
+		spec := setup(t)
+		_, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{
+			ShutdownDaemon: func(context.Context) error { return errors.New("ipc timeout") },
+		})
+		if err == nil || !strings.Contains(err.Error(), "shutdown") {
+			t.Fatalf("expected shutdown error, got %v", err)
+		}
+		if readStr(t, spec.AppTargetPath) != "old-app" || readStr(t, spec.DaemonTargetPath) != "old-daemon" {
+			t.Fatalf("targets should stay untouched on shutdown error")
+		}
+	})
+
+	t.Run("partial-swap-failure-rolls-back-both", func(t *testing.T) {
+		spec := setup(t)
+		var calls int
+		_, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{
+			RenameFunc: func(oldp, newp string) error {
+				calls++
+				// Fail on 4th rename (swap daemonNew -> daemonTarget) after app is already swapped.
+				if calls == 4 {
+					return errors.New("simulated sharing violation")
+				}
+				return os.Rename(oldp, newp)
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "swap daemon binary") {
+			t.Fatalf("expected swap daemon error, got %v", err)
+		}
+		if readStr(t, spec.AppTargetPath) != "old-app" || readStr(t, spec.DaemonTargetPath) != "old-daemon" {
+			t.Fatalf("expected both binaries rolled back, got app=%q daemon=%q", readStr(t, spec.AppTargetPath), readStr(t, spec.DaemonTargetPath))
+		}
+	})
+
+	t.Run("version-mismatch-rolls-back-and-restarts-old-daemon", func(t *testing.T) {
+		spec := setup(t)
+		spec.RestartTimeout = 150 * 1e6 // 150ms
+		var startCalls atomic.Int32
+		_, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{
+			StartDaemon:   func(context.Context, string) error { startCalls.Add(1); return nil },
+			DaemonVersion: func(context.Context) (string, error) { return "8.0.0", nil },
+		})
+		if err == nil || !strings.Contains(err.Error(), "version check") {
+			t.Fatalf("expected version check rollback error, got %v", err)
+		}
+		if startCalls.Load() < 2 {
+			t.Fatalf("expected old daemon restart attempted after rollback, got %d start calls", startCalls.Load())
+		}
+		if readStr(t, spec.AppTargetPath) != "old-app" || readStr(t, spec.DaemonTargetPath) != "old-daemon" {
+			t.Fatalf("expected rollback to old binaries on version mismatch")
+		}
+	})
 }

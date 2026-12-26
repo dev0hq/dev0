@@ -129,6 +129,17 @@ func TestOpenSentinelAndClusterModes(t *testing.T) {
 	if _, err := c.open(store.DBConnection{Engine: "redis", Mode: "invalid"}, ""); err == nil {
 		t.Fatal("expected error for unsupported redis mode")
 	}
+	loopCluster, _, err := buildUniversalOptions(store.DBConnection{
+		Engine:       "redis",
+		Mode:         "cluster",
+		ClusterAddrs: []string{"127.0.0.1:7000", "[::1]:7001", "localhost:7002"},
+	}, "", nil)
+	if err != nil {
+		t.Fatalf("buildUniversalOptions loopback cluster: %v", err)
+	}
+	if loopCluster.TLSConfig != nil {
+		t.Fatalf("expected nil TLSConfig for all-loopback multi-host cluster, got %+v", loopCluster.TLSConfig)
+	}
 }
 
 func TestRedisPoolReuseEvictAndConfigChange(t *testing.T) {

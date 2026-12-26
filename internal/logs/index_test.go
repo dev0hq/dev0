@@ -126,4 +126,28 @@ func TestQueryV2StructuredPredicatesAndSince(t *testing.T) {
 	if _, err := idx.QueryV2(QueryV2Options{Query: "level:>=bogus"}); err == nil {
 		t.Fatal("expected error for invalid level predicate")
 	}
+	// Negated level comparison (-level:>=warn should exclude warn/err)
+	resNegLvl, err := idx.QueryV2(QueryV2Options{Query: "-level:>=warn", Limit: 10})
+	if err != nil {
+		t.Fatalf("negated level query: %v", err)
+	}
+	for _, e := range resNegLvl {
+		if e.Level == "warn" || e.Level == "err" {
+			t.Fatalf("expected -level:>=warn to exclude warn/err, got %+v", e)
+		}
+	}
+	// Negated regex (-/fatal|timeout/)
+	resNegRe, err := idx.QueryV2(QueryV2Options{Query: "-/fatal|timeout/", Limit: 10})
+	if err != nil {
+		t.Fatalf("negated regex query: %v", err)
+	}
+	for _, e := range resNegRe {
+		if strings.Contains(strings.ToLower(e.Raw), "timeout") || strings.Contains(strings.ToLower(e.Raw), "fatal") {
+			t.Fatalf("expected negated regex to exclude entry, got %+v", e)
+		}
+	}
+	// Negated since must return an error
+	if _, err := idx.QueryV2(QueryV2Options{Query: "-since:15m", Limit: 10}); err == nil {
+		t.Fatal("expected -since:15m to return error")
+	}
 }

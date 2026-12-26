@@ -248,6 +248,8 @@
   open={client.runnerDialogOpen}
   running={client.runningCollection}
   result={client.runnerResult}
+  progressSteps={client.runnerProgressSteps}
+  historyVersion={client.runnerHistoryVersion}
   error={client.runnerErr}
   stopOnError={client.runnerStopOnError}
   onStopOnErrorChange={(v) => (client.runnerStopOnError = v)}

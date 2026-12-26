@@ -280,6 +280,12 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 	}
 }
 
+func cancelOverlapped(h windows.Handle, ov *windows.Overlapped) {
+	_ = windows.CancelIoEx(h, ov)
+	var transferred uint32
+	_ = windows.GetOverlappedResult(h, ov, &transferred, true)
+}
+
 func (l *pipeListener) waitConnect(h windows.Handle) error {
 	l.wg.Add(1)
 	defer l.wg.Done()
@@ -306,11 +312,11 @@ func (l *pipeListener) waitConnect(h windows.Handle) error {
 	handles := [2]windows.Handle{ev, l.closeEv}
 	waitRes, err := windows.WaitForMultipleObjects(handles[:], false, windows.INFINITE)
 	if err != nil {
-		_ = windows.CancelIoEx(h, &ov)
+		cancelOverlapped(h, &ov)
 		return err
 	}
 	if waitRes == windows.WAIT_OBJECT_0+1 {
-		_ = windows.CancelIoEx(h, &ov)
+		cancelOverlapped(h, &ov)
 		return net.ErrClosed
 	}
 	var transferred uint32
@@ -407,7 +413,7 @@ func (c *pipeConn) doIO(p []byte, isWrite bool, deadlineNano int64) (int, error)
 	if deadlineNano > 0 {
 		rem := time.Until(time.Unix(0, deadlineNano))
 		if rem <= 0 {
-			_ = windows.CancelIoEx(h, &ov)
+			cancelOverlapped(h, &ov)
 			return 0, errTimeout{}
 		}
 		waitMS = uint32(rem.Milliseconds())
@@ -420,25 +426,25 @@ func (c *pipeConn) doIO(p []byte, isWrite bool, deadlineNano int64) (int, error)
 		handles := [2]windows.Handle{ev, closeEv}
 		res, wErr := windows.WaitForMultipleObjects(handles[:], false, waitMS)
 		if wErr != nil {
-			_ = windows.CancelIoEx(h, &ov)
+			cancelOverlapped(h, &ov)
 			return 0, wErr
 		}
 		if res == uint32(windows.WAIT_TIMEOUT) {
-			_ = windows.CancelIoEx(h, &ov)
+			cancelOverlapped(h, &ov)
 			return 0, errTimeout{}
 		}
 		if res == windows.WAIT_OBJECT_0+1 {
-			_ = windows.CancelIoEx(h, &ov)
+			cancelOverlapped(h, &ov)
 			return 0, net.ErrClosed
 		}
 	} else {
 		res, wErr := windows.WaitForSingleObject(ev, waitMS)
 		if wErr != nil {
-			_ = windows.CancelIoEx(h, &ov)
+			cancelOverlapped(h, &ov)
 			return 0, wErr
 		}
 		if res == uint32(windows.WAIT_TIMEOUT) {
-			_ = windows.CancelIoEx(h, &ov)
+			cancelOverlapped(h, &ov)
 			return 0, errTimeout{}
 		}
 	}

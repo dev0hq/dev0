@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,6 +17,7 @@ type CookieItem struct {
 	Path      string `json:"path"`
 	Secure    bool   `json:"secure,omitempty"`
 	HttpOnly  bool   `json:"httpOnly,omitempty"`
+	HostOnly  bool   `json:"hostOnly,omitempty"`
 	SameSite  string `json:"sameSite,omitempty"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
 }
@@ -136,9 +138,14 @@ func ParseSetCookieHeaders(rawURL string, setCookieLines []string) []CookieItem 
 		if name == "" {
 			continue
 		}
-		domain := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c.Domain), "."))
-		if domain == "" {
-			domain = host
+		rawDomain := strings.ToLower(strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(c.Domain), "."), "."))
+		hostOnly := rawDomain == ""
+		domain := host
+		if !hostOnly {
+			if !isValidRFC6265CookieDomain(host, rawDomain) {
+				continue
+			}
+			domain = rawDomain
 		}
 		path := strings.TrimSpace(c.Path)
 		if path == "" || !strings.HasPrefix(path, "/") {
@@ -159,6 +166,7 @@ func ParseSetCookieHeaders(rawURL string, setCookieLines []string) []CookieItem 
 			Path:      path,
 			Secure:    c.Secure,
 			HttpOnly:  c.HttpOnly,
+			HostOnly:  hostOnly,
 			SameSite:  sameSiteString(c.SameSite),
 			ExpiresAt: expiresAt,
 		})
@@ -166,14 +174,43 @@ func ParseSetCookieHeaders(rawURL string, setCookieLines []string) []CookieItem 
 	return out
 }
 
+func normalizeCookieHost(s string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(s), "."), "."))
+}
+
+// isValidRFC6265CookieDomain verifies a Set-Cookie Domain attribute per RFC 6265 §5.1.3 & §5.3:
+// non-empty, no single-label/TLD cookie domain (unless exact host match), IP literals must match
+// exactly, and the request host must domain-match the requested Domain attribute.
+func isValidRFC6265CookieDomain(requestHost, cookieDomain string) bool {
+	d := normalizeCookieHost(cookieDomain)
+	if d == "" {
+		return false
+	}
+	h := normalizeCookieHost(requestHost)
+	if h == "" {
+		// Without a request host, still reject bare single-label domains.
+		return strings.Contains(d, ".")
+	}
+	if net.ParseIP(h) != nil || net.ParseIP(d) != nil {
+		return h == d
+	}
+	if !strings.Contains(d, ".") && d != h {
+		return false
+	}
+	return cookieDomainMatches(h, d)
+}
+
 func cookieDomainMatches(host, cookieDomain string) bool {
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	d := strings.ToLower(strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(cookieDomain), "."), "."))
+	h := normalizeCookieHost(host)
+	d := normalizeCookieHost(cookieDomain)
 	if h == "" || d == "" {
 		return false
 	}
 	if h == d {
 		return true
+	}
+	if net.ParseIP(h) != nil || net.ParseIP(d) != nil {
+		return false
 	}
 	return strings.HasSuffix(h, "."+d)
 }
@@ -219,7 +256,11 @@ func MatchCookiesForURL(rawURL string, cookies []CookieItem, now time.Time) []Co
 		if c.Secure && !isHTTPS {
 			continue
 		}
-		if !cookieDomainMatches(u.Hostname(), c.Domain) {
+		if c.HostOnly {
+			if normalizeCookieHost(u.Hostname()) != normalizeCookieHost(c.Domain) {
+				continue
+			}
+		} else if !cookieDomainMatches(u.Hostname(), c.Domain) {
 			continue
 		}
 		if !cookiePathMatches(u.Path, c.Path) {

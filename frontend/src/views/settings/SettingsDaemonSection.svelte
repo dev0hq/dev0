@@ -14,11 +14,12 @@
   let { draft, idleTimeoutDraft, idleTimeoutError, onDraftChange, onIdleTimeoutInput }: Props = $props();
 
   const daemon = $derived({ ...DEFAULT_DAEMON_CONFIG, ...(draft.daemon ?? {}) });
+  const daemonDataPlane = $derived(Boolean((daemon as Record<string, unknown>).ownDataPlane));
 
-  function patchDaemon(fields: Partial<NonNullable<Config['daemon']>>) {
+  function patchDaemon(fields: Partial<NonNullable<Config['daemon']>> & { ownDataPlane?: boolean }) {
     onDraftChange({
       ...draft,
-      daemon: { ...daemon, ...fields },
+      daemon: { ...daemon, ...fields } as Config['daemon'],
     });
   }
 </script>
@@ -59,7 +60,7 @@
       <span class="check-row-meta">
         <span class="check-row-title">Own local reverse proxy in dev0d</span>
         <span class="check-row-desc">
-          Keeps the native Go reverse proxy supervised by dev0d across GUI restarts (IPC v6 <code>proxy.*</code>).
+          Keeps the native Go reverse proxy supervised by dev0d across GUI restarts (IPC v8 <code>proxy.*</code>).
         </span>
       </span>
       <input
@@ -73,7 +74,7 @@
       <span class="check-row-meta">
         <span class="check-row-title">Own SSH &amp; devbox tunnels in dev0d</span>
         <span class="check-row-desc">
-          Keeps loopback-only port-forward tunnels active when the desktop window closes (IPC v6 <code>tunnel.*</code>).
+          Keeps loopback-only port-forward tunnels active when the desktop window closes (IPC v8 <code>tunnel.*</code>).
         </span>
       </span>
       <input
@@ -87,7 +88,7 @@
       <span class="check-row-meta">
         <span class="check-row-title">Own scheduled jobs in dev0d</span>
         <span class="check-row-desc">
-          Runs local cron jobs inside the headless daemon with bounded run history (IPC v6 <code>jobs.*</code>).
+          Runs local cron and DB backup jobs inside the headless daemon with overlap locks (IPC v8 <code>jobs.*</code>).
         </span>
       </span>
       <input
@@ -95,6 +96,51 @@
         checked={daemon.ownScheduler}
         disabled={!daemon.enabled}
         onchange={(e) => patchDaemon({ ownScheduler: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Own detachable PTY sessions in dev0d</span>
+        <span class="check-row-desc">
+          Hosts persistent terminal sessions in dev0d <code>pty_mux</code> so tabs survive GUI restarts (IPC v8
+          <code>pty.*</code>).
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={daemon.ownPTY}
+        disabled={!daemon.enabled}
+        onchange={(e) => patchDaemon({ ownPTY: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Own MCP Hub v4 in dev0d</span>
+        <span class="check-row-desc">
+          Runs the Streamable HTTP MCP Hub inside dev0d; mutating calls fail closed when no GUI approver is attached
+          (IPC v8 <code>mcp.*</code>).
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={daemon.ownMCP}
+        disabled={!daemon.enabled}
+        onchange={(e) => patchDaemon({ ownMCP: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+    <label class="check-row">
+      <span class="check-row-meta">
+        <span class="check-row-title">Host shared data plane in dev0d (opt-in)</span>
+        <span class="check-row-desc">
+          Shares warm DB/Redis pools, pinned transactions, and live streams across GUI windows, CLI, and MCP via
+          <code>DBPoolBroker</code> v3 (IPC v8 <code>db.pool.*</code>).
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        checked={daemonDataPlane}
+        disabled={!daemon.enabled}
+        onchange={(e) => patchDaemon({ ownDataPlane: (e.currentTarget as HTMLInputElement).checked })}
       />
     </label>
   </div>

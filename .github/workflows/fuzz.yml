@@ -14,7 +14,7 @@ jobs:
   fuzz-pr-smoke:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -71,7 +71,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Go fuzz shard ${{ matrix.shard }} (12 targets, 30s each)
+      - name: Run Go fuzz shard ${{ matrix.shard }} (15 targets, 30s each)
         env:
           SHARD: ${{ matrix.shard }}
         run: |
@@ -91,6 +91,9 @@ jobs:
                 "./internal/daemon:FuzzDaemonIPCFrame"
                 "./internal/proxy:FuzzProxyRouter"
                 "./internal/proxy:FuzzFastCGIRecord"
+                "./internal/httpclient:FuzzGRPCProtoWire"
+                "./internal/db:FuzzDecryptBackupStreamV2"
+                "./internal/redisx:FuzzRedisSnapshotDiff"
               )
               ;;
             1)
@@ -107,6 +110,9 @@ jobs:
                 "./internal/db:FuzzDecryptBackupBytes"
                 "./internal/httpclient:FuzzParseOpenAPIOrPostman"
                 "./internal/httpclient:FuzzEvaluateExtractors"
+                "./internal/daemon:FuzzDaemonIPCv8"
+                "./internal/plugins:FuzzPluginDBStreamV6"
+                "./internal/config:FuzzWorkspaceManifestV7"
               )
               ;;
             2)
@@ -123,6 +129,9 @@ jobs:
                 "./internal/app:FuzzMCPPolicyEval"
                 "./internal/daemon:FuzzDaemonIPCv6"
                 "./internal/config:FuzzConfigSchemaV6"
+                "./internal/httpclient:FuzzParseSetCookieHeaders"
+                "./internal/httpclient:FuzzParseGraphQLWSFrame"
+                "./internal/downloader:FuzzRuntimeFeedAndZipPath"
               )
               ;;
             3)
@@ -139,6 +148,9 @@ jobs:
                 "./internal/plugins:FuzzPluginLogParse"
                 "./internal/daemon:FuzzPTYMuxFrame"
                 "./internal/config:FuzzConfigSchemaV7"
+                "./internal/db:FuzzDiffExplainPlans"
+                "./internal/logs:FuzzLogExportSanitize"
+                "./internal/db:FuzzSQLLexerDialect"
               )
               ;;
             *)

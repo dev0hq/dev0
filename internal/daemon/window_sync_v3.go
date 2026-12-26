@@ -180,9 +180,20 @@ func (h *WindowSyncHub) HeartbeatConnectionLock(connID, windowID string, ttl tim
 	return ConnectionLockEntry{}, fmt.Errorf("%w: connId=%q windowId=%q", ErrWindowLockNotFound, cid, wid)
 }
 
+func (h *WindowSyncHub) rollbackState(prev WindowState, expectedVersion uint64) {
+	st := h.stateStore()
+	st.mu.Lock()
+	if st.state.Version == expectedVersion {
+		st.state = cloneWindowState(prev)
+	}
+	st.mu.Unlock()
+}
+
 // PushState applies patch to WindowSyncHub v3 state and publishes it strictly to all
-// IPC subscribers via Server.PublishStrict, propagating any delivery/drop error explicitly.
+// IPC subscribers via Server.PublishStrict, rolling back state on delivery/drop error
+// (if no newer concurrent update has superseded it).
 func (h *WindowSyncHub) PushState(s *Server, patch WindowStatePatch) (WindowState, int, error) {
+	prev := h.GetState()
 	state, err := h.SetState(patch)
 	if err != nil {
 		return WindowState{}, 0, err
@@ -192,7 +203,8 @@ func (h *WindowSyncHub) PushState(s *Server, patch WindowStatePatch) (WindowStat
 	}
 	delivered, pubErr := s.PublishStrict("window.state", state)
 	if pubErr != nil {
-		return state, delivered, pubErr
+		h.rollbackState(prev, state.Version)
+		return WindowState{}, delivered, pubErr
 	}
 	return state, delivered, nil
 }
@@ -219,11 +231,14 @@ func RegisterWindowSyncV3Handlers(s *Server, hub *WindowSyncHub) error {
 		if req.LeaseTTLSeconds > 0 {
 			ttl = time.Duration(req.LeaseTTLSeconds) * time.Second
 		}
+		prev := hub.GetState()
 		entry, err := hub.HeartbeatConnectionLock(req.ConnID, req.WindowID, ttl)
 		if err != nil {
 			return nil, err
 		}
-		if _, pubErr := s.PublishStrict("window.state", hub.GetState()); pubErr != nil {
+		cur := hub.GetState()
+		if _, pubErr := s.PublishStrict("window.state", cur); pubErr != nil {
+			hub.rollbackState(prev, cur.Version)
 			return nil, pubErr
 		}
 		return entry, nil

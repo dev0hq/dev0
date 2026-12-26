@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev0.sh/schemas/dev0.v7.schema.json",
+  "title": "dev0 Workspace Manifest v7",
+  "description": "Declarative per-project .dev0.json v7 manifest for dev0 workspaces, extending v6 with worktree stack templates (redisPrefix, preTeardown hooks, promptOnPrClose).",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 7,
+      "description": "Manifest schema version. Must be 7 for v7 manifests."
+    },
+    "name": {
+      "type": "string",
+      "description": "Human-readable workspace name."
+    },
+    "domain": {
+      "type": "string",
+      "description": "Local domain name (for example myapp.test)."
+    },
+    "runtime": {
+      "type": "string",
+      "description": "Primary runtime hint (for example php, node, static, proxy)."
+    },
+    "editor": {
+      "type": "string",
+      "description": "Preferred editor identifier."
+    },
+    "proxyPort": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "Optional upstream localhost port for reverse-proxy sites."
+    },
+    "docRoot": {
+      "type": "string",
+      "description": "Relative document root subdirectory (for example public)."
+    },
+    "runtimes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Desired runtime versions for this workspace.",
+      "properties": {
+        "php": { "type": "string" },
+        "node": { "type": "string" },
+        "composer": { "type": "string" }
+      }
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "description": "Local service IDs required by this workspace."
+    },
+    "watchers": {
+      "type": "array",
+      "description": "Background per-site watcher commands (executed only when workspace is trusted).",
+      "items": {
+        "type": "object",
+        "required": ["name", "command"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "workDir": { "type": "string" },
+          "autoStart": { "type": "boolean" }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "description": "Named project tasks (executed only when workspace is trusted).",
+      "items": {
+        "type": "object",
+        "required": ["name", "command"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "command": { "type": "string", "minLength": 1 },
+          "workDir": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Workspace database metadata.",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["mysql", "mariadb", "postgres", "postgresql", "sqlite", "sqlite3"]
+        },
+        "name": { "type": "string" },
+        "seedCommand": { "type": "string" }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Non-privileged environment variable overrides."
+    },
+    "routes": {
+      "type": "array",
+      "description": "Local reverse-proxy route entries.",
+      "items": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "pattern": "^/" },
+          "target": { "type": "string" },
+          "proxyPass": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Lifecycle hook commands (executed only when workspace is trusted)."
+    },
+    "logFiles": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Relative paths to project log files surfaced in the Logs view."
+    },
+    "remote": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional remote SSH devbox binding for this workspace.",
+      "properties": {
+        "devbox": {
+          "type": "string",
+          "description": "Configured remote devbox identifier."
+        },
+        "sshHostId": {
+          "type": "string",
+          "description": "Stored SSH host record identifier."
+        },
+        "host": {
+          "type": "string",
+          "description": "Remote SSH host alias or hostname (no whitespace, slashes, or parent traversal)."
+        },
+        "workDir": {
+          "type": "string",
+          "description": "Remote project directory (no network paths or parent traversal)."
+        },
+        "autoUse": {
+          "type": "boolean",
+          "description": "Whether to prefer the remote devbox automatically when opening this workspace."
+        }
+      }
+    },
+    "proxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional reverse-proxy engine overrides for this workspace.",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["nginx", "caddy", "apache", "native"],
+          "description": "Reverse-proxy engine identifier."
+        },
+        "httpPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "HTTP listening port override."
+        },
+        "httpsPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "HTTPS listening port override."
+        },
+        "trafficCapture": {
+          "type": "boolean",
+          "description": "Enable opt-in loopback HTTP traffic capture metadata tap."
+        }
+      }
+    },
+    "overlays": {
+      "type": "object",
+      "description": "Per-environment non-secret overlays (credentials stay in the OS keyring).",
+      "propertyNames": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "env": { "type": "string" },
+          "dbConnId": { "type": "string" },
+          "httpEnv": { "type": "string" },
+          "sshTunnels": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "safeMode": { "type": "boolean" }
+        }
+      }
+    },
+    "queriesDir": {
+      "type": "string",
+      "description": "Relative directory containing repo SQL query files (defaults to .dev0/queries)."
+    },
+    "worktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Declarative defaults and trusted lifecycle hooks for ephemeral branch worktree stacks.",
+      "properties": {
+        "baseDir": {
+          "type": "string",
+          "description": "Relative base directory for created worktrees."
+        },
+        "domainSuffix": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$",
+          "description": "Domain suffix appended to worktree hosts."
+        },
+        "cloneDb": {
+          "type": "boolean",
+          "description": "Clone the workspace database for each new worktree stack."
+        },
+        "redisPrefix": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_:{}.-]{1,64}$",
+          "description": "Scoped Redis key prefix template (no glob wildcards)."
+        },
+        "envOverrides": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Non-secret environment overrides applied to worktree stacks."
+        },
+        "postCreate": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "description": "Commands executed after creating a worktree (trusted workspaces only)."
+        },
+        "preTeardown": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "description": "Commands executed before tearing down a worktree (trusted workspaces only)."
+        },
+        "promptOnPrClose": {
+          "type": "boolean",
+          "description": "Prompt to tear down the worktree stack when its linked PR/MR closes or merges."
+        }
+      }
+    }
+  }
+}

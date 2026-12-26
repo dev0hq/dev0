@@ -61,7 +61,7 @@ func (a *App) runCLIVault(args []string) (any, error) {
 
 func runCLIVaultWithIO(args []string, secrets store.SecretStore, ioDeps cliVaultIO) (any, error) {
 	if len(args) == 0 {
-		return nil, errors.New("usage: dev0 --cli vault <seal|unseal|status> [--dir <path>] [--from-env <file>|--from-json <file>|--key <ENV_KEY>] [--passphrase-env <VAR>|--passphrase-file <file>|--passphrase-stdin]")
+		return nil, errors.New("usage: dev0 --cli vault <seal|unseal|status|rotate|lock|diff|delete-key> [--dir <path>] [--from-env <file>|--from-json <file>|--key <ENV_KEY>] [--passphrase-env <VAR>|--passphrase-file <file>|--passphrase-stdin]")
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
@@ -73,20 +73,30 @@ func runCLIVaultWithIO(args []string, secrets store.SecretStore, ioDeps cliVault
 		return runCLIVaultUnseal(rest, secrets, ioDeps)
 	case "status":
 		return runCLIVaultStatus(rest, secrets)
+	case "rotate":
+		return runCLIVaultRotate(rest, secrets, ioDeps)
+	case "lock":
+		return runCLIVaultLock(rest, secrets)
+	case "diff":
+		return runCLIVaultDiff(rest, secrets, ioDeps)
+	case "delete-key":
+		return runCLIVaultDeleteKey(rest, secrets)
 	default:
-		return nil, fmt.Errorf("unknown vault subcommand %q (use seal, unseal, or status)", args[0])
+		return nil, fmt.Errorf("unknown vault subcommand %q (use seal, unseal, status, rotate, lock, diff, or delete-key)", args[0])
 	}
 }
 
 type vaultCLIFlags struct {
-	dir             string
-	fromEnv         string
-	fromJSON        string
-	envKeys         []string
-	passphraseEnv   string
-	passphraseFile  string
-	passphraseStdin bool
-	syncKeyring     bool
+	dir               string
+	fromEnv           string
+	fromJSON          string
+	envKeys           []string
+	passphraseEnv     string
+	passphraseFile    string
+	passphraseStdin   bool
+	newPassphraseEnv  string
+	newPassphraseFile string
+	syncKeyring       bool
 }
 
 func parseVaultCLIFlags(args []string) (vaultCLIFlags, error) {
@@ -155,9 +165,25 @@ func parseVaultCLIFlags(args []string) (vaultCLIFlags, error) {
 			f.passphraseFile = strings.TrimPrefix(arg, "--passphrase-file=")
 		case arg == "--passphrase-stdin":
 			f.passphraseStdin = true
+		case arg == "--new-passphrase-env":
+			v, err := nextVal(arg)
+			if err != nil {
+				return f, err
+			}
+			f.newPassphraseEnv = v
+		case strings.HasPrefix(arg, "--new-passphrase-env="):
+			f.newPassphraseEnv = strings.TrimPrefix(arg, "--new-passphrase-env=")
+		case arg == "--new-passphrase-file":
+			v, err := nextVal(arg)
+			if err != nil {
+				return f, err
+			}
+			f.newPassphraseFile = v
+		case strings.HasPrefix(arg, "--new-passphrase-file="):
+			f.newPassphraseFile = strings.TrimPrefix(arg, "--new-passphrase-file=")
 		case arg == "--no-keyring":
 			f.syncKeyring = false
-		case arg == "--passphrase" || strings.HasPrefix(arg, "--passphrase="):
+		case arg == "--passphrase" || strings.HasPrefix(arg, "--passphrase=") || arg == "--new-passphrase" || strings.HasPrefix(arg, "--new-passphrase="):
 			return f, errors.New("passing plaintext passphrase directly on argv is not allowed; use DEV0_VAULT_PASSPHRASE, --passphrase-env, --passphrase-file, or --passphrase-stdin")
 		case strings.HasPrefix(arg, "-"):
 			return f, fmt.Errorf("unknown vault flag %q", arg)

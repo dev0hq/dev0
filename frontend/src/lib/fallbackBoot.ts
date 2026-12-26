@@ -52,7 +52,6 @@ export const FALLBACK_BOOT: BootstrapPayload = {
     disabledModules: [],
     keybindings: { palette: 'Ctrl+K', logs: 'Ctrl+`' },
     hooks: {},
-    webServer: 'native',
     mcp: {
       enabled: false,
       mode: 'read-only',
@@ -67,6 +66,7 @@ export const FALLBACK_BOOT: BootstrapPayload = {
       ownScheduler: false,
       ownMCP: false,
       ownPTY: false,
+      ownDataPlane: false,
     },
     remotes: {
       defaultTimeoutSec: 30,

@@ -223,7 +223,7 @@ func TestLoadRejectsLegacyV1Config(t *testing.T) {
 		if err := os.WriteFile(paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
+		if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
 			t.Fatalf("expected legacy rejection error for %s, got %v", raw, err)
 		}
 	}
@@ -375,5 +375,74 @@ func TestProxyFastCGIKeepAliveDefaultAndOverride(t *testing.T) {
 	}
 	if got.Proxy.FastCGIKeepAlive {
 		t.Fatal("expected explicit fastCgiKeepAlive=false to be preserved")
+	}
+}
+
+func TestNormalizeMCPCanonicalField(t *testing.T) {
+	paths, err := ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Defaults(paths)
+	cfg.MCP.Enabled = false
+	norm := Normalize(cfg, paths)
+	if norm.MCP.Enabled {
+		t.Fatalf("expected canonical MCP.Enabled=false preserved, got %v", norm.MCP.Enabled)
+	}
+	cfg.MCP.Enabled = true
+	norm = Normalize(cfg, paths)
+	if !norm.MCP.Enabled {
+		t.Fatalf("expected canonical MCP.Enabled=true preserved, got %v", norm.MCP.Enabled)
+	}
+}
+
+func TestConfigUpdateChannelPersistenceAndValidation(t *testing.T) {
+	paths, err := ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UpdateChannel != UpdateChannelStable {
+		t.Fatalf("expected default updateChannel=%q, got %q", UpdateChannelStable, cfg.UpdateChannel)
+	}
+	cfg.UpdateChannel = "nightly"
+	if err := Validate(cfg); err == nil {
+		t.Fatal("expected invalid updateChannel rejected")
+	}
+	cfg.UpdateChannel = UpdateChannelPrerelease
+	if err := Validate(cfg); err != nil {
+		t.Fatalf("expected prerelease valid: %v", err)
+	}
+	if err := Save(paths, cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"updateChannel": "prerelease"`) {
+		t.Fatalf("expected desktop.updateChannel persisted in config.json, got:\n%s", string(raw))
+	}
+	reloaded, err := Load(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.UpdateChannel != UpdateChannelPrerelease {
+		t.Fatalf("expected reloaded updateChannel=%q, got %q", UpdateChannelPrerelease, reloaded.UpdateChannel)
+	}
+	// Migrating v6 config without desktop.updateChannel defaults to stable.
+	v6 := `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":80,"httpsPort":443}}`
+	if err := os.WriteFile(paths.ConfigFile, []byte(v6), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := Load(paths)
+	if err != nil {
+		t.Fatalf("migrate v6: %v", err)
+	}
+	if migrated.UpdateChannel != UpdateChannelStable {
+		t.Fatalf("expected migrated updateChannel=%q, got %q", UpdateChannelStable, migrated.UpdateChannel)
 	}
 }

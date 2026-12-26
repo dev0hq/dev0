@@ -120,8 +120,8 @@ func TestDecryptBackupStreamV1BackwardCompatAndFileDetect(t *testing.T) {
 
 	// Legacy DEV0ENC1 file decrypts via DecryptBackupStream & ReadEncryptedBackupStreamFile.
 	v1Path := filepath.Join(dir, "legacy.sql.gz.enc")
-	if err := WriteEncryptedBackupFile(v1Path, plain, pass); err != nil {
-		t.Fatalf("WriteEncryptedBackupFile: %v", err)
+	if err := os.WriteFile(v1Path, encryptTestDEV0ENC1(t, plain, pass), 0o600); err != nil {
+		t.Fatalf("write legacy DEV0ENC1 fixture: %v", err)
 	}
 	info1, err := DetectEncryptedBackupFormat(v1Path)
 	if err != nil || info1.Format != encBackupMagic {

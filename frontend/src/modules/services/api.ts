@@ -222,6 +222,13 @@ export const servicesApi = {
       () => wailsServices.MailpitIsLoopback(),
       () => true,
     ),
+  mailpitWebURL: () =>
+    invoke<string>(
+      'ServicesAPI',
+      'MailpitWebURL',
+      () => wailsServices.MailpitWebURL(),
+      () => '',
+    ),
   mailpitAuditMessageHTML: (id: string) =>
     invoke<MailpitHTMLAuditReport>(
       'ServicesAPI',
@@ -311,5 +318,19 @@ export const servicesApi = {
         worktreeCount: 0,
         windowSec: 60,
       }),
+    ),
+  startTopologySampler: () =>
+    invoke(
+      'ServicesAPI',
+      'StartTopologySampler',
+      () => wailsServices.StartTopologySampler(),
+      () => ({ running: false, intervalSec: 5, samplesTaken: 0 }),
+    ),
+  stopTopologySampler: () =>
+    invoke(
+      'ServicesAPI',
+      'StopTopologySampler',
+      () => wailsServices.StopTopologySampler(),
+      () => ({ running: false, intervalSec: 5, samplesTaken: 0 }),
     ),
 };

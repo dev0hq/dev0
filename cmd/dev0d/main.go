@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -101,7 +102,7 @@ func newSSHHostLookup(storeDB *store.DB, secrets store.SecretStore) ssh.HostLook
 				}
 				return h, "", nil
 			}
-			return store.SSHHost{}, "", fmt.Errorf("%w: %v", daemon.ErrTunnelAuthLocked, serr)
+			return store.SSHHost{}, "", fmt.Errorf("%w: %w", daemon.ErrTunnelAuthLocked, serr)
 		}
 		return h, secret, nil
 	}
@@ -334,14 +335,23 @@ func main() {
 	if err := daemon.RegisterWindowLockHandlers(srv, winHub); err != nil {
 		log.Fatalf("dev0d: register window.lock handlers: %v", err)
 	}
-	var ownProxy, ownTunnels, ownScheduler bool
-	if paths, pErr := config.ResolvePaths(""); pErr == nil {
-		if cfg, cErr := config.Load(paths); cErr == nil {
+	var (
+		ownProxy, ownTunnels, ownScheduler, ownPTY, ownMCP, ownDataPlane bool
+		initCfg                                                          config.Config
+	)
+	cfgPaths, pErr := config.ResolvePaths("")
+	if pErr == nil {
+		if cfg, cErr := config.Load(cfgPaths); cErr == nil {
+			initCfg = cfg
 			ownProxy = cfg.Daemon.OwnProxy
 			ownTunnels = cfg.Daemon.OwnTunnels
 			ownScheduler = cfg.Daemon.OwnScheduler
+			ownPTY = cfg.Daemon.Enabled && cfg.Daemon.OwnPTY
+			ownMCP = cfg.Daemon.Enabled && cfg.Daemon.OwnMCP
+			ownDataPlane = cfg.Daemon.Enabled && cfg.Daemon.OwnDataPlane
 		}
 	}
+	dataPlane := daemon.NewDataPlaneBroker(broker, ownDataPlane)
 	var (
 		tunnelHook daemon.TunnelOwnerHook
 		jobTrigger daemon.JobTriggerFunc
@@ -357,12 +367,47 @@ func main() {
 			tunnelHook = &dev0TunnelHook{sshMgr: host.sshMgr}
 		}
 		if host.db != nil && host.sqlMgr != nil {
-			jobTrigger = newBackupJobTrigger(host.db, host.sqlMgr, host.secret, logFn)
+			jobTrigger = newUnifiedJobTrigger(host.db, host.sqlMgr, host.secret, logFn, func() []string {
+				return collectDaemonRuntimeBinDirs(host.paths, host.mgr)
+			})
 		}
+	}
+	var (
+		proxyOwner  *daemon.ProxyOwner
+		tunnelOwner *daemon.TunnelOwner
+		schedOwner  *daemon.SchedulerOwner
+		mcpWiring   *DaemonMCPWiring
+	)
+	applyOwnership := func(cfg config.Config) {
+		if proxyOwner != nil {
+			proxyOwner.SetOwned(cfg.Daemon.OwnProxy)
+		}
+		if tunnelOwner != nil {
+			tunnelOwner.SetOwned(cfg.Daemon.OwnTunnels)
+		}
+		if schedOwner != nil {
+			schedOwner.SetOwned(cfg.Daemon.OwnScheduler)
+		}
+		dataPlane.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnDataPlane)
+		if mcpWiring != nil && mcpWiring.Hub != nil {
+			mcpWiring.Hub.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnMCP)
+		}
+	}
+	refreshOwnership := func() (config.Config, error) {
+		if host != nil {
+			cfgPaths = host.paths
+		}
+		cfg, cErr := config.Load(cfgPaths)
+		if cErr != nil {
+			return cfg, cErr
+		}
+		applyOwnership(cfg)
+		return cfg, nil
 	}
 	var proxyHooks *daemon.LiveProxyHooks
 	if host != nil {
 		paths := host.paths
+		storeDB := host.db
 		proxyHooks = daemon.NewLiveProxyHooks(daemon.LiveProxyConfig{
 			LoadConfig: func() (config.Config, error) {
 				loaded, cErr := config.Load(paths)
@@ -371,8 +416,12 @@ func main() {
 				}
 				return loaded, nil
 			},
+			LoadPaths: func() config.Paths {
+				return paths
+			},
+			OnConfigLoad: applyOwnership,
 			LoadRoutes: func(cfg config.Config) ([]proxy.Route, error) {
-				return loadDaemonProxyRoutes(paths, cfg), nil
+				return loadDaemonProxyRoutes(paths, cfg, storeDB), nil
 			},
 			Publish: srv.Publish,
 			Log: func(level, msg string) {
@@ -392,26 +441,46 @@ func main() {
 	if proxyHooks != nil {
 		proxyHook = proxyHooks
 	}
-	proxyOwner := daemon.NewProxyOwner(ownProxy, proxyHook)
-	tunnelOwner := daemon.NewTunnelOwner(ownTunnels, tunnelHook)
-	schedOwner := daemon.NewSchedulerOwner(ownScheduler, jobTrigger)
+	proxyOwner = daemon.NewProxyOwner(ownProxy, proxyHook)
+	tunnelOwner = daemon.NewTunnelOwner(ownTunnels, tunnelHook)
+	schedOwner = daemon.NewSchedulerOwner(ownScheduler, jobTrigger)
+	if err := srv.Register("daemon.config.reload", func(rCtx context.Context, _ json.RawMessage) (any, error) {
+		cfg, rErr := refreshOwnership()
+		if rErr != nil {
+			return nil, rErr
+		}
+		if proxyHooks != nil {
+			if cfg.Daemon.OwnProxy && cfg.Daemon.Enabled {
+				_, _ = proxyHooks.Reload(rCtx)
+			} else {
+				_ = proxyHooks.Stop(rCtx)
+			}
+		}
+		res := map[string]any{
+			"ownProxy":     cfg.Daemon.OwnProxy,
+			"ownTunnels":   cfg.Daemon.OwnTunnels,
+			"ownScheduler": cfg.Daemon.OwnScheduler,
+			"ownPty":       cfg.Daemon.Enabled && cfg.Daemon.OwnPTY,
+			"ownMcp":       cfg.Daemon.Enabled && cfg.Daemon.OwnMCP,
+			"ownDataPlane": dataPlane.IsOwned(),
+		}
+		_ = srv.Publish("daemon.ownership.reloaded", res)
+		return res, nil
+	}); err != nil {
+		log.Fatalf("dev0d: register daemon.config.reload handler: %v", err)
+	}
 	if host != nil && host.db != nil {
-		syncBackupScheduleJobs(schedOwner, host.db)
-		backupSched := services.NewScheduler(nil, nil, logFn)
-		backupSched.SetTickHook(func(now time.Time) {
+		syncAllSchedulerJobs(schedOwner, host.db)
+		unifiedSched := services.NewScheduler(nil, nil, logFn)
+		unifiedSched.SetTickHook(func(now time.Time) {
+			_, _ = refreshOwnership()
 			if !schedOwner.IsOwned() {
 				return
 			}
-			for _, s := range syncBackupScheduleJobs(schedOwner, host.db) {
-				if db.IsBackupScheduleDue(s, now) {
-					_, _ = schedOwner.Trigger(ctx, s.ID, "scheduler")
-				}
-			}
+			tickUnifiedScheduler(ctx, schedOwner, host.db, now)
 		})
-		if ownScheduler {
-			backupSched.Start(ctx)
-		}
-		defer backupSched.Close()
+		unifiedSched.Start(ctx)
+		defer unifiedSched.Close()
 	}
 	if err := daemon.RegisterIPCv6Handlers(srv, daemon.IPCv6Deps{
 		Proxy:     proxyOwner,
@@ -421,13 +490,29 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
 	}
+	mcpWiring, err = wireDaemonMCPFromRuntime(srv, ownMCP, version, initCfg, host, logFn)
+	if err != nil {
+		log.Fatalf("dev0d: wire mcp v4: %v", err)
+	}
+	defer func() { _ = mcpWiring.Close() }()
 	if err := daemon.RegisterIPCv7Handlers(srv, daemon.IPCv7Deps{
 		Hub:    winHub,
 		Broker: broker,
+		MCP:    mcpWiring.Handler,
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v7 handlers: %v", err)
 	}
+	if err := daemon.RegisterIPCv8Handlers(srv, daemon.IPCv8Deps{
+		Hub:       winHub,
+		Broker:    broker,
+		DataPlane: dataPlane,
+		MCP:       mcpWiring.Handler,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v8 handlers: %v", err)
+	}
 	ptyMux := daemon.NewPTYMux(nil, srv)
+	ptyMux.StartReaper(time.Minute)
+	_ = ownPTY
 	defer ptyMux.CloseAll()
 	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {
 		log.Fatalf("dev0d: register pty handlers: %v", err)
@@ -468,6 +553,9 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 	}
 	mgr.LoadOverrides(cfg.ServicePorts, cfg.ServiceBinaries)
 	mgr.SetLogRotation(cfg.LogRotateMaxMB, cfg.LogRotateKeep)
+	mgr.SetRuntimeBinDirs(func() []string {
+		return collectDaemonRuntimeBinDirs(paths, mgr)
+	})
 	mgr.SetOnStateChange(func(id, event, detail string) {
 		if srv != nil {
 			_ = srv.Publish(daemon.EventServiceState, daemon.ServiceStateEvent{
@@ -480,14 +568,15 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 	})
 	var (
 		storeDB *store.DB
-		secrets store.SecretStore
+		secrets store.SecretStore = store.NewKeyringStore("")
 		sshMgr  *ssh.Manager
 		sqlMgr  *db.Manager
 	)
+	mgr.SetVaultEnvResolver(newVaultEnvResolver(secrets))
 	if opened, dErr := store.Open(paths.Database); dErr == nil {
 		storeDB = opened
-		secrets = store.NewKeyringStore("")
 		sshMgr = ssh.NewManager(filepath.Join(paths.BaseDir, "known_hosts"), newSSHHostLookup(storeDB, secrets))
+		sshMgr.SetProxyCommandLookup(newSSHProxyCommandLookup(storeDB))
 		sqlMgr = db.NewManager(sshMgr.Dial)
 	} else {
 		fmt.Fprintf(os.Stderr, "dev0d: metadata store unavailable (tunnels/scheduler disabled): %v\n", dErr)
@@ -504,10 +593,10 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 	}, nil
 }
 
-func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config) []proxy.Route {
+func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config, storeDB *store.DB) []proxy.Route {
 	bindAddr, _, _ := proxy.ResolveAddrs(cfg)
 	versions := phpmgr.ScanVersions(paths.RuntimesDir, nil)
-	sites := vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, paths.CertsDir)
+	sites := daemonSitesWithAliases(vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, paths.CertsDir), storeDB)
 	routes := make([]proxy.Route, 0, len(sites))
 	usedHosts := make(map[string]bool, len(sites)*2)
 
@@ -531,9 +620,13 @@ func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config) []proxy.Route 
 			aliases = append(aliases, na)
 		}
 
-		sitePHP := ""
-		if s.Manifest != nil {
-			sitePHP = s.Manifest.PHPVersion
+		phpPort := 0
+		if !strings.EqualFold(strings.TrimSpace(s.Runtime), "static") {
+			sitePHP := ""
+			if s.Manifest != nil {
+				sitePHP = s.Manifest.PHPVersion
+			}
+			phpPort = phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
 		}
 		rt := proxy.Route{
 			Domain:      normDomain,
@@ -542,7 +635,7 @@ func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config) []proxy.Route 
 			Runtime:     s.Runtime,
 			BindAddress: bindAddr,
 			ProxyPort:   s.ProxyPort,
-			PHPPort:     phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000),
+			PHPPort:     phpPort,
 		}
 		if s.TLSEnabled {
 			certFile := filepath.Join(paths.CertsDir, s.Domain+".crt")

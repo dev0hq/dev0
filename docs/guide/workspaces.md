@@ -4,11 +4,11 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v7.go`,
 
 ## `.dev0.json` v7 Manifest
 
-`schemaVersion: 7` is the canonical manifest format in `v8.0.0` (existing `v4`, `v5`, and `v6` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v4` including `v3`/`v2`, negative, or `> v7` are rejected — upgrade via `v7.x` first):
+`schemaVersion: 8` is the canonical manifest format in `v9.0.0` (existing `v5`, `v6`, and `v7` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v5` including `v4`/`v3`/`v2` are rejected — upgrade via `v8.4.x` first):
 
 ```json
 {
-  "schemaVersion": 7,
+  "schemaVersion": 8,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -80,7 +80,7 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v7.go`,
 
 ### Environment Overlays (`local`, `staging`, `prod-tunneled`)
 
-`overlays` lets a single `.dev0.json` v5 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
+`overlays` lets a single `.dev0.json` v7 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
 
 - **Production guardrail (`IsProdOverlay`):** overlays whose name or `env` is `prod`, `production`, or `live` require explicit `confirmProd = true` confirmation and auto-arm **Safe Mode** by default when applying via `ApplyWorkspaceOverlay`.
 - **Active overlay:** persisted optionally in `config.json` `activeOverlay` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`).
@@ -108,7 +108,7 @@ Relative paths are validated against traversal, and network/UNC paths are reject
 
 ## Path-Free Lockfile (`.dev0.lock` v2)
 
-In `v4.0.0`+, `workspace lock` emits **path-free `.dev0.lock` `version: 2`** by default — omitting machine-local absolute binary paths so checking `.dev0.lock` into Git produces zero cross-OS or cross-teammate diff churn (while still reading `version: 1` lockfiles cleanly):
+In `v4.0.0`+, `workspace lock` emits **path-free `.dev0.lock` `version: 2`** only (`LockfileVersionV1` retired in `v8.0.0`) — omitting machine-local absolute binary paths so checking `.dev0.lock` into Git produces zero cross-OS or cross-teammate diff churn:
 
 ```json
 {
@@ -159,13 +159,13 @@ dev0.exe --cli vault unseal [dir]
 
 | Command | Behavior |
 | --- | --- |
-| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v6, trust status, and `.dev0.lock` v2 drift |
+| `dev0.exe --cli workspace status [dir]` | Inspect `.dev0.json` v7, trust status, and `.dev0.lock` v2 drift |
 | `dev0.exe --cli workspace doctor [dir]` | Check manifest validity, runtime availability, and drift |
 | `dev0.exe --cli workspace lock [dir]` | Generate or update path-free `.dev0.lock` v2 atomically |
-| `dev0.exe --cli workspace migrate [dir]` | Back up v3/v4/v5 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v6 JSON |
+| `dev0.exe --cli workspace migrate [dir]` | Back up v4/v5/v6 `.dev0.json` to `.dev0.v{version}.<timestamp>.bak.json` (`0600`) and write canonical v7 JSON |
 | `dev0.exe --cli workspace trust-status [dir]` | Report fail-closed trust status and manifest SHA-256 comparison |
 | `dev0.exe --cli workspace up [dir]` | Start declared services, pools, watchers, hooks & tunnels (trust required) |
 | `dev0.exe --cli workspace down [dir]` | Stop active watchers for `[dir]` |
 | `dev0.exe --cli workspace switch [dir]` | Tear down prior workspace, bring up `[dir]`, and persist as active |
 
-See also [Upgrading v6 → v7](../migration/v6-to-v7.md), [Upgrading v4/v5 → v6](../migration/v5-to-v6.md), and [CLI & Helper Flags](../reference/cli.md).
+See also [Upgrading v7 → v8](../migration/v7-to-v8.md), [Upgrading v6 → v7](../migration/v6-to-v7.md), [Upgrading v4/v5 → v6](../migration/v5-to-v6.md), and [CLI & Helper Flags](../reference/cli.md).

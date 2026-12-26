@@ -103,7 +103,7 @@ func TestPluginsScopedReadContextSnapshotsAndCLI(t *testing.T) {
 	shaAllRead := writeFakePlugin(t, baseDir, "full-reader", []string{plugins.CapReadSites, plugins.CapReadServices, plugins.CapReadLogs})
 	shaNoRead := writeFakePlugin(t, baseDir, "panel-only", []string{plugins.CapUIPanel})
 
-	cliRun := pluginsMod.CLICommands()[0].Run
+	cliRun := pluginsMod.runPluginsCLI
 
 	// 1. CLI approve must fail closed without --sha256 or with wrong sha256.
 	if _, err := cliRun([]string{"approve", "sites-reader"}); err == nil {

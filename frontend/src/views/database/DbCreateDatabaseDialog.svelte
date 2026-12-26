@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiDialog, UiFormField } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { DBConnection } from '../../lib/types';
 
   interface Props {
@@ -25,7 +26,7 @@
   let formErr = $state('');
 
   const isMySQL = $derived(conn?.engine === 'mysql');
-  const isProd = $derived(conn?.env === 'production');
+  const isProd = $derived(isProdEnv(conn?.env));
 
   $effect(() => {
     if (open) {

@@ -155,9 +155,16 @@ func ScheduleMatches(expr string, t time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	dow, err := matchCronField(fields[4], int(t.Weekday()), 0, 6)
+	dowVal := int(t.Weekday())
+	dow, err := matchCronField(fields[4], dowVal, 0, 7)
 	if err != nil {
 		return false, err
+	}
+	if !dow && dowVal == 0 {
+		dow, err = matchCronField(fields[4], 7, 0, 7)
+		if err != nil {
+			return false, err
+		}
 	}
 	return m && h && dom && mon && dow, nil
 }

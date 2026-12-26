@@ -2,9 +2,11 @@ import {
   httpApi,
   type CapturedExchange,
   type CollectionRunResult,
+  type CollectionStepResult,
   type HTTPEnvironmentV4,
   type HTTPRequestSpecV4,
   type HTTPResponseWithTimings,
+  type MultipartFileSpec,
   type SessionVarView,
 } from '../../modules/http/api';
 import type {
@@ -69,6 +71,7 @@ interface HttpTabState {
   bodyMode: HttpBodyMode;
   reqBody: string;
   multipartRows: KvRow[];
+  multipartFiles: MultipartFileSpec[];
   timeoutSec: number;
   authType: HttpAuthType;
   authUser: string;
@@ -98,6 +101,7 @@ function makeDefaultHttpTab(seq: number): HttpTabState {
     bodyMode: 'raw',
     reqBody: '',
     multipartRows: [],
+    multipartFiles: [],
     timeoutSec: 30,
     authType: 'none',
     authUser: '',
@@ -141,6 +145,8 @@ export class HttpClientState {
   runnerCollectionId = $state('');
   runnerStopOnError = $state(false);
   runnerResult = $state.raw<CollectionRunResult | null>(null);
+  runnerProgressSteps = $state.raw<CollectionStepResult[]>([]);
+  runnerHistoryVersion = $state(0);
   runnerErr = $state('');
 
   selectedRequestId = $state('');
@@ -157,6 +163,7 @@ export class HttpClientState {
   bodyMode = $state<HttpBodyMode>('raw');
   reqBody = $state('');
   multipartRows = $state.raw<KvRow[]>([]);
+  multipartFiles = $state.raw<MultipartFileSpec[]>([]);
 
   extractors = $state.raw<ExtractorRule[]>([]);
   assertions = $state.raw<AssertionRule[]>([]);
@@ -212,6 +219,7 @@ export class HttpClientState {
       bodyMode: this.bodyMode,
       reqBody: this.reqBody,
       multipartRows: this.multipartRows,
+      multipartFiles: this.multipartFiles,
       timeoutSec: this.timeoutSec,
       authType: this.authType,
       authUser: this.authUser,
@@ -241,6 +249,7 @@ export class HttpClientState {
     this.bodyMode = t.bodyMode;
     this.reqBody = t.reqBody;
     this.multipartRows = t.multipartRows;
+    this.multipartFiles = t.multipartFiles;
     this.timeoutSec = t.timeoutSec;
     this.authType = t.authType;
     this.authUser = t.authUser;
@@ -291,12 +300,23 @@ export class HttpClientState {
     }
   }
 
+  handleCollectionProgress(payload: unknown) {
+    const step = payload as CollectionStepResult | null;
+    if (!step || typeof step.index !== 'number') return;
+    const next = this.runnerProgressSteps.filter((s) => s.index !== step.index);
+    next.push(step);
+    next.sort((a, b) => a.index - b.index);
+    this.runnerProgressSteps = next;
+  }
+
   async runCollection(collectionId: string, stopOnError = this.runnerStopOnError) {
     if (!collectionId || this.runningCollection) return;
     this.runnerCollectionId = collectionId;
     this.runnerStopOnError = stopOnError;
     this.runnerDialogOpen = true;
     this.runningCollection = true;
+    this.runnerResult = null;
+    this.runnerProgressSteps = [];
     this.runnerErr = '';
     try {
       const res = await httpApi.runHTTPCollection(collectionId, this.activeEnvId, stopOnError);
@@ -312,6 +332,7 @@ export class HttpClientState {
       this.onLog('http', 'err', this.runnerErr);
     } finally {
       this.runningCollection = false;
+      this.runnerHistoryVersion++;
     }
   }
 
@@ -337,6 +358,10 @@ export class HttpClientState {
 
   setMultipartRows(next: KvRow[]) {
     this.multipartRows = next;
+  }
+
+  setMultipartFiles(next: MultipartFileSpec[]) {
+    this.multipartFiles = next;
   }
 
   setMethod(next: string) {
@@ -548,7 +573,13 @@ export class HttpClientState {
     this.respFormatted = '';
     this.evalResult = null;
     try {
-      this.resp = await httpApi.sendHTTPRequestTracked(reqId, this.buildRequestSpec());
+      const spec = this.buildRequestSpec();
+      if (this.bodyMode === 'multipart' && this.multipartFiles.length > 0) {
+        const scope = this.activeEnvId ? `env:${this.activeEnvId}` : 'default';
+        this.resp = await httpApi.sendHTTPMultipartRequest(reqId, this.activeEnvId, scope, spec, this.multipartFiles);
+      } else {
+        this.resp = await httpApi.sendHTTPRequestTracked(reqId, spec);
+      }
       this.respTab = 'body';
       this.onLog(
         'http',

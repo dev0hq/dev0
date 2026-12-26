@@ -16,6 +16,8 @@ import (
 // ReviewComment represents a single conversation, review summary, or inline diff comment.
 type ReviewComment struct {
 	ID        string `json:"id"`
+	ThreadID  string `json:"threadId,omitempty"`
+	Resolved  bool   `json:"resolved,omitempty"`
 	Author    string `json:"author"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"createdAt"`
@@ -181,13 +183,17 @@ func (g *githubProvider) GetThread(ctx context.Context, acct store.GitAccount, t
 			} `json:"user"`
 		}
 		if json.Unmarshal(raw, &items) == nil {
+			threadMeta := g.fetchGitHubReviewThreadMeta(ctx, base, headers, repo, number, token)
 			for _, it := range items {
 				ln := it.Line
 				if ln <= 0 {
 					ln = it.OriginalLine
 				}
+				tm := threadMeta[it.ID]
 				thread.Comments = append(thread.Comments, ReviewComment{
 					ID:        "inline-" + strconv.FormatInt(it.ID, 10),
+					ThreadID:  tm.threadID,
+					Resolved:  tm.resolved,
 					Author:    it.User.Login,
 					Body:      it.Body,
 					CreatedAt: it.CreatedAt,
@@ -233,6 +239,65 @@ func (g *githubProvider) GetThread(ctx context.Context, acct store.GitAccount, t
 		return thread.Comments[i].CreatedAt < thread.Comments[j].CreatedAt
 	})
 	return thread, nil
+}
+
+type githubThreadMeta struct {
+	threadID string
+	resolved bool
+}
+
+func (g *githubProvider) fetchGitHubReviewThreadMeta(ctx context.Context, base string, headers map[string]string, repo string, number int, token string) map[int64]githubThreadMeta {
+	parts := strings.SplitN(repo, "/", 2)
+	if len(parts) != 2 {
+		return nil
+	}
+	query := `query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){reviewThreads(first:100){nodes{id isResolved comments(first:100){nodes{databaseId}}}}}}}`
+	payload := map[string]any{
+		"query": query,
+		"variables": map[string]any{
+			"owner": parts[0],
+			"name":  parts[1],
+			"num":   number,
+		},
+	}
+	raw, err := doJSONRequest(ctx, g.client, http.MethodPost, githubGraphQLURL(base), headers, payload, "github", "thread_meta", token)
+	if err != nil {
+		return nil
+	}
+	var resp struct {
+		Data struct {
+			Repository struct {
+				PullRequest struct {
+					ReviewThreads struct {
+						Nodes []struct {
+							ID         string `json:"id"`
+							IsResolved bool   `json:"isResolved"`
+							Comments   struct {
+								Nodes []struct {
+									DatabaseID int64 `json:"databaseId"`
+								} `json:"nodes"`
+							} `json:"comments"`
+						} `json:"nodes"`
+					} `json:"reviewThreads"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &resp) != nil {
+		return nil
+	}
+	out := make(map[int64]githubThreadMeta)
+	for _, th := range resp.Data.Repository.PullRequest.ReviewThreads.Nodes {
+		if strings.TrimSpace(th.ID) == "" {
+			continue
+		}
+		for _, c := range th.Comments.Nodes {
+			if c.DatabaseID > 0 {
+				out[c.DatabaseID] = githubThreadMeta{threadID: th.ID, resolved: th.IsResolved}
+			}
+		}
+	}
+	return out
 }
 
 func (g *githubProvider) PostInlineComment(ctx context.Context, acct store.GitAccount, token, repo string, number int, path string, line int, side, body string) error {
@@ -320,11 +385,13 @@ func (g *gitlabProvider) GetThread(ctx context.Context, acct store.GitAccount, t
 		var discussions []struct {
 			ID    string `json:"id"`
 			Notes []struct {
-				ID        int64  `json:"id"`
-				Body      string `json:"body"`
-				System    bool   `json:"system"`
-				CreatedAt string `json:"created_at"`
-				Author    struct {
+				ID         int64  `json:"id"`
+				Body       string `json:"body"`
+				System     bool   `json:"system"`
+				Resolvable bool   `json:"resolvable"`
+				Resolved   bool   `json:"resolved"`
+				CreatedAt  string `json:"created_at"`
+				Author     struct {
 					Username string `json:"username"`
 				} `json:"author"`
 				Position *struct {
@@ -337,6 +404,7 @@ func (g *gitlabProvider) GetThread(ctx context.Context, acct store.GitAccount, t
 		}
 		if json.Unmarshal(raw, &discussions) == nil {
 			for _, d := range discussions {
+				discID := strings.TrimSpace(d.ID)
 				for _, n := range d.Notes {
 					if n.System {
 						continue
@@ -347,6 +415,10 @@ func (g *gitlabProvider) GetThread(ctx context.Context, acct store.GitAccount, t
 						Body:      n.Body,
 						CreatedAt: n.CreatedAt,
 						Kind:      "comment",
+					}
+					if n.Resolvable && discID != "" {
+						rc.ThreadID = discID
+						rc.Resolved = n.Resolved
 					}
 					if n.Position != nil && (n.Position.NewPath != "" || n.Position.OldPath != "") {
 						rc.Kind = "inline"

@@ -146,6 +146,16 @@ func TestRenderCaddyAndApacheAndInjectionRejection(t *testing.T) {
 	if _, err := RenderApacheVhost(injAlias, "127.0.0.1", certsDir, 9000); err == nil {
 		t.Fatal("expected Apache alias injection rejected")
 	}
+	nginxPHP, err := RenderNginxVhost(phpSite, "127.0.0.1", certsDir, 9001)
+	if err != nil {
+		t.Fatalf("RenderNginxVhost php: %v", err)
+	}
+	if strings.Count(nginxPHP, "server_name shop.test api.shop.test;") != 2 {
+		t.Fatalf("expected Nginx HTTP+HTTPS blocks to render aliases, got:\n%s", nginxPHP)
+	}
+	if _, err := RenderNginxVhost(injAlias, "127.0.0.1", certsDir, 9000); err == nil {
+		t.Fatal("expected Nginx alias injection rejected")
+	}
 
 	// SyncVhosts dispatch
 	resCaddy, err := SyncVhosts("caddy", base, certsDir, "127.0.0.1", []Site{phpSite, proxySite}, func(Site) int { return 9000 })

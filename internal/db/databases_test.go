@@ -98,8 +98,16 @@ func TestListDatabasesSQLite(t *testing.T) {
 			if d.SizeBytes <= 0 {
 				t.Fatalf("expected positive file size for main, got %d", d.SizeBytes)
 			}
-			if d.Path != dbPath {
-				t.Fatalf("expected path %q, got %q", dbPath, d.Path)
+			wantPath, err := filepath.EvalSymlinks(dbPath)
+			if err != nil {
+				wantPath = filepath.Clean(dbPath)
+			}
+			gotPath, err := filepath.EvalSymlinks(d.Path)
+			if err != nil {
+				gotPath = filepath.Clean(d.Path)
+			}
+			if gotPath != wantPath {
+				t.Fatalf("expected path %q, got %q", wantPath, gotPath)
 			}
 			if d.IsSystem {
 				t.Fatal("expected main IsSystem=false")

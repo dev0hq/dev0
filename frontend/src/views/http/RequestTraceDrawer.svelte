@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState, UiSplitPane } from '../../components/ui';
+  import { UiButton, UiDialog, UiEmptyState, UiSplitPane } from '../../components/ui';
   import { httpApi, type RequestTraceDetail, type RequestTraceSummary } from '../../modules/http/api';
   import RequestTraceDetailPane from './RequestTraceDetailPane.svelte';
   import { methodBadgeTone, statusTone } from './httpHelpers';
@@ -123,178 +123,159 @@
       busy = false;
     }
   }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (open && e.key === 'Escape') {
-      e.stopPropagation();
-      onClose();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-{#if open}
-  <div class="tr-backdrop" role="presentation" onclick={onClose}>
-    <div
-      class="tr-drawer"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Request trace inspector"
-      tabindex="-1"
-      onclick={(e) => e.stopPropagation()}
-      onkeydown={handleKeydown}
-    >
-      <header class="tr-head">
-        <div class="tr-title-wrap">
-          <strong class="tr-title">Request Traces</strong>
-          <span class="mono muted tr-count">{traces.length}</span>
-        </div>
-        <div class="tr-actions">
-          <UiButton
-            size="sm"
-            variant={showPinned ? 'default' : 'ghost'}
-            ariaPressed={showPinned}
-            disabled={busy}
-            onclick={() => {
-              showPinned = !showPinned;
-              void refresh();
-            }}
-          >
-            Pinned ({pinnedIds.size})
-          </UiButton>
-          <UiButton
-            size="sm"
-            variant={enabled ? 'default' : 'ghost'}
-            ariaPressed={enabled}
-            disabled={busy}
-            onclick={() => void toggleEnabled()}
-          >
-            {enabled ? 'Recording' : 'Paused'}
-          </UiButton>
-          <UiButton
-            size="sm"
-            variant="icon"
-            icon="refresh"
-            title="Refresh traces"
-            ariaLabel="Refresh traces"
-            disabled={loadingList}
-            onclick={() => void refresh()}
-          />
-          <UiButton
-            size="sm"
-            variant="ghost"
-            icon="trash"
-            disabled={busy || traces.length === 0}
-            onclick={() => void clearAll()}
-          >
-            Clear
-          </UiButton>
-          <UiButton
-            size="sm"
-            variant="icon"
-            icon="close"
-            title="Close trace drawer"
-            ariaLabel="Close trace drawer"
-            onclick={onClose}
-          />
-        </div>
-      </header>
-
-      {#if errMsg}
-        <div class="inline-banner err" role="alert">
-          <span class="tr-err">{errMsg}</span>
-          <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
-        </div>
-      {/if}
-
-      <div class="tr-content">
-        <UiSplitPane
-          storageKey="requestTraceDrawerSplit"
-          defaultSize={270}
-          minFirst={200}
-          maxFirst={420}
-          minSecond={280}
-          ariaLabel="Resize request trace list"
+<UiDialog
+  {open}
+  {onClose}
+  ariaLabel="Request trace inspector"
+  width="900px"
+  height="84vh"
+  padding="0"
+  overflow="hidden"
+  level="dialog"
+>
+  <div class="tr-drawer">
+    <header class="tr-head">
+      <div class="tr-title-wrap">
+        <strong class="tr-title">Request Traces</strong>
+        <span class="mono muted tr-count">{traces.length}</span>
+      </div>
+      <div class="tr-actions">
+        <UiButton
+          size="sm"
+          variant={showPinned ? 'default' : 'ghost'}
+          ariaPressed={showPinned}
+          disabled={busy}
+          onclick={() => {
+            showPinned = !showPinned;
+            void refresh();
+          }}
         >
-          {#snippet first()}
-            <div class="tr-list">
-              {#if traces.length === 0 && !loadingList}
-                <UiEmptyState
-                  centered
-                  icon="clock"
-                  title="No traces yet"
-                  description={enabled
-                    ? 'Proxy traffic requests will correlate SQL, logs, and Mailpit messages here.'
-                    : 'Enable recording to capture correlated request traces.'}
-                />
-              {:else}
-                {#each traces as t (t.id)}
-                  <button
-                    type="button"
-                    class="list-row tr-row"
-                    class:sel-row={selectedId === t.id}
-                    onclick={() => {
-                      selectedId = t.id;
-                      void loadDetail(t.id);
-                    }}
-                  >
-                    <div class="tr-row-top">
-                      <span class="mono tr-method tone-{methodBadgeTone(t.method)}">{t.method}</span>
-                      <span class="mono tr-path truncate" title={t.url}>{shortPath(t.url)}</span>
-                      <span class="mono tr-status tone-{statusTone(t.statusCode)}">{t.statusCode || 'ERR'}</span>
-                    </div>
-                    <div class="tr-row-sub mono muted">
-                      <span>{t.durationMs} ms</span>
-                      <span>SQL {t.sqlCount}</span>
-                      <span>Log {t.logCount}</span>
-                      <span>Mail {t.mailCount}</span>
-                    </div>
-                  </button>
-                {/each}
-              {/if}
-            </div>
-          {/snippet}
+          Pinned ({pinnedIds.size})
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant={enabled ? 'default' : 'ghost'}
+          ariaPressed={enabled}
+          disabled={busy}
+          onclick={() => void toggleEnabled()}
+        >
+          {enabled ? 'Recording' : 'Paused'}
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="icon"
+          icon="refresh"
+          title="Refresh traces"
+          ariaLabel="Refresh traces"
+          disabled={loadingList}
+          onclick={() => void refresh()}
+        />
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="trash"
+          disabled={busy || traces.length === 0}
+          onclick={() => void clearAll()}
+        >
+          Clear
+        </UiButton>
+        <UiButton
+          size="sm"
+          variant="icon"
+          icon="close"
+          title="Close trace drawer"
+          ariaLabel="Close trace drawer"
+          onclick={onClose}
+        />
+      </div>
+    </header>
 
-          {#snippet second()}
-            {#if loadingDetail && !detail}
-              <div class="tr-loading muted">Loading trace details…</div>
-            {:else if detail}
-              <RequestTraceDetailPane
-                {detail}
-                isPinned={pinnedIds.has(detail.summary.id)}
-                onPinChange={() => void refresh(detail?.summary.id ?? '')}
-                {onLog}
-              />
-            {:else}
+    {#if errMsg}
+      <div class="inline-banner err" role="alert">
+        <span class="tr-err">{errMsg}</span>
+        <UiButton variant="icon" size="sm" icon="close" ariaLabel="Dismiss error" onclick={() => (errMsg = '')} />
+      </div>
+    {/if}
+
+    <div class="tr-content">
+      <UiSplitPane
+        storageKey="requestTraceDrawerSplit"
+        defaultSize={270}
+        minFirst={200}
+        maxFirst={420}
+        minSecond={280}
+        ariaLabel="Resize request trace list"
+      >
+        {#snippet first()}
+          <div class="tr-list">
+            {#if traces.length === 0 && !loadingList}
               <UiEmptyState
                 centered
-                icon="file-text"
-                title="Select a trace"
-                description="Pick a captured request on the left to inspect correlated activity."
+                icon="clock"
+                title="No traces yet"
+                description={enabled
+                  ? 'Proxy traffic requests will correlate SQL, logs, and Mailpit messages here.'
+                  : 'Enable recording to capture correlated request traces.'}
               />
+            {:else}
+              {#each traces as t (t.id)}
+                <button
+                  type="button"
+                  class="list-row tr-row"
+                  class:sel-row={selectedId === t.id}
+                  onclick={() => {
+                    selectedId = t.id;
+                    void loadDetail(t.id);
+                  }}
+                >
+                  <div class="tr-row-top">
+                    <span class="mono tr-method tone-{methodBadgeTone(t.method)}">{t.method}</span>
+                    <span class="mono tr-path truncate" title={t.url}>{shortPath(t.url)}</span>
+                    <span class="mono tr-status tone-{statusTone(t.statusCode)}">{t.statusCode || 'ERR'}</span>
+                  </div>
+                  <div class="tr-row-sub mono muted">
+                    <span>{t.durationMs} ms</span>
+                    <span>SQL {t.sqlCount}</span>
+                    <span>Log {t.logCount}</span>
+                    <span>Mail {t.mailCount}</span>
+                  </div>
+                </button>
+              {/each}
             {/if}
-          {/snippet}
-        </UiSplitPane>
-      </div>
+          </div>
+        {/snippet}
+
+        {#snippet second()}
+          {#if loadingDetail && !detail}
+            <div class="tr-loading muted">Loading trace details…</div>
+          {:else if detail}
+            <RequestTraceDetailPane
+              {detail}
+              isPinned={pinnedIds.has(detail.summary.id)}
+              onPinChange={() => void refresh(detail?.summary.id ?? '')}
+              {onLog}
+            />
+          {:else}
+            <UiEmptyState
+              centered
+              icon="file-text"
+              title="Select a trace"
+              description="Pick a captured request on the left to inspect correlated activity."
+            />
+          {/if}
+        {/snippet}
+      </UiSplitPane>
     </div>
   </div>
-{/if}
+</UiDialog>
 
 <style>
-  .tr-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    background: color-mix(in srgb, var(--bg-deep) 70%, transparent);
-    display: flex;
-    justify-content: flex-end;
-  }
   .tr-drawer {
-    width: min(860px, 92vw);
+    width: 100%;
     height: 100%;
     background: var(--bg);
-    border-left: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     overflow: hidden;

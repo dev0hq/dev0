@@ -28,6 +28,8 @@ API tokens (GitHub/GitLab PATs), SSH passwords, database passwords, and schedule
 - **Additional headers:** `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 - **Loopback only:** `config.ValidateLoopbackBindAddress` restricts `bindAddress` strictly to `127.0.0.1` or `::1`.
 - **Encrypted single-instance IPC:** A 32-byte `EncryptionKey` secures handoff messages between instances.
+- **Daemon & plugin isolation (`dev0d` IPC v8, Plugin Protocol v7):** `dev0d` listens exclusively on a per-user SDDL-protected Windows Named Pipe or `0600` Unix socket (zero TCP listener, POSIX `SO_PEERCRED`/`LOCAL_PEERCRED` peer UID verification). Out-of-process plugins require Ed25519-signed registries & SHA-256 pinning by default, run with OS sandbox caps, and reject `v4` plugins cleanly.
+- **Local analytics, SMTP fallback & gRPC v2 safety:** Local file SQL analytics refuses UNC paths, `..` traversal, symlinks, and files `> 64 MiB` and executes strictly read-only (`PRAGMA query_only = ON`). Built-in SMTP fallback binds strictly to loopback (`127.0.0.1`/`::1`) and skips non-loopback links during checks. gRPC v2 keeps `netguard` SSRF enforcement and `h2c` loopback restrictions strict.
 
 ## Privacy & Network Activity
 

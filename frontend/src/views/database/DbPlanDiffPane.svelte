@@ -16,6 +16,15 @@
   let diff = $state.raw<ExplainPlanDiff | null>(null);
   let reqSeq = 0;
 
+  $effect(() => {
+    void baselinePlan;
+    void candidatePlan;
+    reqSeq++;
+    diff = null;
+    errMsg = '';
+    busy = false;
+  });
+
   async function runDiff() {
     if (!baselinePlan || !candidatePlan) return;
     const seq = ++reqSeq;

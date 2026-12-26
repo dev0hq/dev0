@@ -71,6 +71,8 @@ async function installV8Runtime(page) {
     { id: 'v8-redis-local', label: 'Local Redis', engine: 'redis', mode: 'cluster', env: 'local', host: '127.0.0.1', port: 7000 },
   ]);
 
+  const bootstrapId = shellIds.get('Bootstrap');
+
   await page.route('**/wails/runtime', async (route) => {
     let payload = {};
     try {
@@ -79,6 +81,10 @@ async function installV8Runtime(page) {
       payload = {};
     }
     const methodId = Number(payload.args?.methodID);
+    if (payload.object === 0 && methodId === bootstrapId) {
+      await route.continue();
+      return;
+    }
     const data = payload.object === 0 && byId.has(methodId) ? byId.get(methodId) : [];
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
   });
@@ -115,7 +121,7 @@ test.describe('dev0 v8.0.0 flagship smoke matrix', () => {
     await installV8Runtime(page);
     await waitForAppBoot(page);
 
-    for (const label of ['HTTP', 'Database', 'Redis']) {
+    for (const label of ['HTTP', 'Databases', 'Redis']) {
       await railButtonLocator(page, label).click();
       await assertNoHorizontalOverflow(page, `v8 ${label} 1280x720`);
     }
@@ -145,12 +151,10 @@ test.describe('dev0 v8.0.0 flagship smoke matrix', () => {
     await assertNoHorizontalOverflow(page, 'v8 settings dark 1024x680');
 
     await page.getByRole('tab', { name: 'Appearance' }).click();
-    await page.getByRole('button', { name: 'Light' }).click().catch(async () => {
-      await page.getByRole('button', { name: 'Open command palette' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Command palette' });
-      await dialog.getByLabel('Filter commands').fill('Theme: Light');
-      await dialog.getByRole('option', { name: 'Theme: Light', exact: true }).click();
-    });
+    await page.getByRole('button', { name: 'Open command palette' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Command palette' });
+    await dialog.getByLabel('Filter commands').fill('Theme: Light');
+    await dialog.getByRole('option', { name: 'Theme: Light', exact: true }).click();
     await assertNoHorizontalOverflow(page, 'v8 settings light 1024x680');
   });
 

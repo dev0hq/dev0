@@ -1,10 +1,10 @@
 # Local MCP Bridge & Hub (`--mcp`)
 
-`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server (protocol `2024-11-05`) implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_v6.go`, `internal/app/mcp_policy_v7.go`, `internal/app/mcp_daemon_v3.go`, `internal/app/mcp_hub.go`). In **`v8.0.0`**, MCP Hub v3 can optionally run inside `dev0d` (`daemon.ownMCP: true`), emitting `notifications/tools/list_changed` and `notifications/resources/updated` while strictly failing closed with `ErrMCPNoGUIApprover` whenever no GUI approver is attached. It is **disabled by default**.
+`dev0` ships an **opt-in, strictly read-first** Model Context Protocol (MCP) server supporting **Streamable HTTP `2025-03-26`** (`Mcp-Session-Id`, `POST`/`GET`/`DELETE /mcp`, JSON or SSE streaming, `Origin`/`Host` loopback defense) alongside `2024-11-05` compatibility, implemented in pure stdlib (`internal/app/mcp_server.go`, `internal/app/mcp_v2.go`, `internal/app/mcp_db_v5.go`, `internal/app/mcp_v6.go`, `internal/app/mcp_policy_v7.go`, `internal/app/mcp_daemon_v3.go`, `internal/app/mcp_hub.go`). In **`v9.0.0`**, MCP Hub v4 can optionally run inside `dev0d` (`daemon.ownMCP: true`), emitting live `notifications/tools/list_changed` and `notifications/resources/updated` while relaying mutating-call approvals to attached GUI windows via IPC and strictly failing closed with `ErrMCPNoGUIApprover` whenever no GUI approver is attached. It is **disabled by default**.
 
 ## Enabling the Bridge
 
-1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v7 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`).
+1. **In Settings:** Open **Settings → AI & MCP Hub** (inline section, no hidden modal) and enable the MCP bridge (`config.json` v8 `"mcp": { "enabled": true, "mode": "read-only", "port": 0, "policy": { "allowNonProdSessionRules": true, "maxSessionRuleTtlMin": 60, "auditExportMaxRows": 1000 } }`; legacy flat `mcpEnabled` mirror retired).
 2. **Per-invocation stdio flag:** Pass `--allow` explicitly when launching:
    ```powershell
    dev0.exe --mcp --allow

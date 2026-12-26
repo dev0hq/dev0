@@ -7,6 +7,7 @@
   import { loadPref, savePref } from '../../lib/ui';
   import type { Config, Paths, UpdateStatus } from '../../lib/types';
   import SettingsDaemonSection from './SettingsDaemonSection.svelte';
+  import SettingsStartupSection from './SettingsStartupSection.svelte';
   import SettingsUpdatesStatus from './SettingsUpdatesStatus.svelte';
   import { getSecretsTone, getUpdateStateLabel, getUpdateTone } from './settingsHelpers';
 
@@ -83,6 +84,7 @@
     try {
       updateStatus = await coreApi.setUpdateChannel(ch);
       updateChannel = ch;
+      onDraftChange({ ...draft, updateChannel: ch });
       savePref('updateChannel', ch);
       setCached('settings:updateStatus', updateStatus, 60_000);
       onLog('updater', 'info', `Switched update channel to ${ch}`);
@@ -138,6 +140,9 @@
   }
 
   onMount(() => {
+    if (draft.updateChannel === 'prerelease' || draft.updateChannel === 'stable') {
+      updateChannel = draft.updateChannel;
+    }
     void cachedFetch('settings:updateStatus', 60_000, () => coreApi.getUpdateStatus())
       .then((st) => {
         updateStatus = st;
@@ -178,107 +183,7 @@
   });
 </script>
 
-<section class="settings-section">
-  <div class="section-head">
-    <h2 class="section-title">Startup and system tray</h2>
-  </div>
-  <div class="check-list">
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Minimize to system tray on close</span>
-        <span class="check-row-desc">
-          Keeps local services running in the notification area. Right-click the tray icon to exit.
-        </span>
-      </span>
-      <input
-        type="checkbox"
-        checked={draft.minimizeToTray}
-        onchange={(e) => patchDraft('minimizeToTray', (e.currentTarget as HTMLInputElement).checked)}
-      />
-    </label>
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Start dev0 at OS sign-in</span>
-        <span class="check-row-desc">
-          Starts automatically when you sign in.{osAutostart === null
-            ? ''
-            : osAutostart
-              ? ' Currently enabled.'
-              : ' Currently disabled.'}
-        </span>
-      </span>
-      <input
-        type="checkbox"
-        checked={draft.launchAtStartup}
-        onchange={(e) => patchDraft('launchAtStartup', (e.currentTarget as HTMLInputElement).checked)}
-      />
-    </label>
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Start minimized to tray</span>
-        <span class="check-row-desc">Launch quietly into the system tray without opening the main window.</span>
-      </span>
-      <input
-        type="checkbox"
-        checked={draft.startMinimized}
-        onchange={(e) => patchDraft('startMinimized', (e.currentTarget as HTMLInputElement).checked)}
-      />
-    </label>
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Auto-start local services on launch</span>
-        <span class="check-row-desc">
-          Starts enabled services with detected binaries and free ports immediately at startup.
-        </span>
-      </span>
-      <input
-        type="checkbox"
-        checked={draft.autoStartServices}
-        onchange={(e) => patchDraft('autoStartServices', (e.currentTarget as HTMLInputElement).checked)}
-      />
-    </label>
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Native OS notifications</span>
-        <span class="check-row-desc">
-          Alerts on service errors, share tunnels, SQL imports, backups, and updates when unfocused.
-        </span>
-      </span>
-      <input
-        type="checkbox"
-        checked={draft.notificationsEnabled}
-        onchange={(e) => patchDraft('notificationsEnabled', (e.currentTarget as HTMLInputElement).checked)}
-      />
-    </label>
-    <label class="check-row">
-      <span class="check-row-meta">
-        <span class="check-row-title">Check for updates on launch</span>
-        <span class="check-row-desc">Checks GitHub Releases for new versions and verifies downloaded updates.</span>
-      </span>
-      <input
-        type="checkbox"
-        checked={draft.autoCheckUpdates}
-        onchange={(e) => patchDraft('autoCheckUpdates', (e.currentTarget as HTMLInputElement).checked)}
-      />
-    </label>
-  </div>
-  <div class="field-block">
-    <UiFormField
-      label="Global hotkey"
-      forId="settings-global-hotkey"
-      hint="Optional shortcut to toggle the window, e.g. Ctrl+Alt+Space."
-    >
-      <input
-        id="settings-global-hotkey"
-        class="ui-input mono"
-        type="text"
-        placeholder="Leave blank to disable"
-        value={draft.globalHotkey}
-        oninput={(e) => patchDraft('globalHotkey', (e.currentTarget as HTMLInputElement).value)}
-      />
-    </UiFormField>
-  </div>
-</section>
+<SettingsStartupSection {draft} {osAutostart} onPatchDraft={patchDraft} />
 
 <SettingsDaemonSection
   {draft}
@@ -366,20 +271,6 @@
   }
   .section-actions {
     padding-top: 12px;
-  }
-  .field-block {
-    padding-top: 14px;
-  }
-  .check-list {
-    display: flex;
-    flex-direction: column;
-  }
-  .check-row {
-    cursor: pointer;
-  }
-  .check-row input[type='checkbox'] {
-    flex: none;
-    accent-color: var(--accent);
   }
   .about-ver {
     font-size: 0.8571rem;

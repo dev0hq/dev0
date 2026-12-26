@@ -1,17 +1,13 @@
 package httpclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,22 +18,26 @@ import (
 )
 
 const (
-	maxPrettyJSONBytes  = 256 << 10 // 256 KiB
-	maxPrettyJSONDepth  = 32
-	maxWebhookEvents    = 100
-	maxWebhookBodyBytes = 128 << 10 // 128 KiB per event
+	maxPrettyJSONBytes      = 256 << 10 // 256 KiB
+	maxPrettyJSONDepth      = 32
+	maxWebhookEvents        = 100
+	maxWebhookBodyBytes     = 128 << 10 // 128 KiB per event
+	defaultRequestTimeout   = 20 * time.Second
+	maxRequestTimeoutSecond = 120
 )
 
 var (
+	// Timeout is 0 on shared clients so each request's context.WithTimeout
+	// strictly enforces TimeoutSec (default 20s, up to 120s).
 	verifiedHTTPClient = &http.Client{
-		Timeout: 20 * time.Second,
+		Timeout: 0,
 		Transport: &http.Transport{
 			MaxIdleConnsPerHost: 10,
 			IdleConnTimeout:     60 * time.Second,
 		},
 	}
 	localInsecureHTTPClient = &http.Client{
-		Timeout: 20 * time.Second,
+		Timeout: 0,
 		Transport: &http.Transport{
 			MaxIdleConnsPerHost: 10,
 			IdleConnTimeout:     60 * time.Second,
@@ -217,114 +217,10 @@ func Send(req Request) (Response, error) {
 }
 
 // SendWithContext executes an HTTP request honoring ctx cancellation, per-request timeout,
-// auth helpers, and optional multipart/form-data fields.
+// auth helpers, and optional multipart/form-data fields via the unified executor.
 func SendWithContext(parentCtx context.Context, req Request) (Response, error) {
-	method := strings.ToUpper(strings.TrimSpace(req.Method))
-	if method == "" {
-		method = http.MethodGet
-	}
-	target := strings.TrimSpace(req.URL)
-	parsedURL, err := url.Parse(target)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
-		return Response{}, fmt.Errorf("URL must be a valid http:// or https:// URL")
-	}
-
-	timeout := 20 * time.Second
-	if req.TimeoutSec > 0 && req.TimeoutSec <= 120 {
-		timeout = time.Duration(req.TimeoutSec) * time.Second
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, timeout)
-	defer cancel()
-
-	var bodyReader io.Reader
-	contentTypeOverride := ""
-	if len(req.Multipart) > 0 {
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		keys := make([]string, 0, len(req.Multipart))
-		for k := range req.Multipart {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if err := mw.WriteField(k, req.Multipart[k]); err != nil {
-				return Response{}, err
-			}
-		}
-		if err := mw.Close(); err != nil {
-			return Response{}, err
-		}
-		bodyReader = &buf
-		contentTypeOverride = mw.FormDataContentType()
-	} else {
-		bodyReader = strings.NewReader(req.Body)
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, method, target, bodyReader)
-	if err != nil {
-		return Response{}, err
-	}
-	for k, v := range req.Headers {
-		if strings.TrimSpace(k) != "" {
-			httpReq.Header.Set(k, v)
-		}
-	}
-	if contentTypeOverride != "" {
-		httpReq.Header.Set("Content-Type", contentTypeOverride)
-	}
-	switch strings.ToLower(strings.TrimSpace(req.AuthType)) {
-	case "bearer":
-		if req.AuthToken != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+req.AuthToken)
-		}
-	case "basic":
-		if req.AuthUser != "" || req.AuthToken != "" {
-			token := base64.StdEncoding.EncodeToString([]byte(req.AuthUser + ":" + req.AuthToken))
-			httpReq.Header.Set("Authorization", "Basic "+token)
-		}
-	case "api-key":
-		if req.AuthToken != "" {
-			hdr := strings.TrimSpace(req.AuthHeader)
-			if hdr == "" {
-				hdr = "X-Api-Key"
-			}
-			httpReq.Header.Set(hdr, req.AuthToken)
-		}
-	}
-
-	client := verifiedHTTPClient
-	if isLocalURL(parsedURL) {
-		client = localInsecureHTTPClient
-	}
-	start := time.Now()
-	trace := newTraceRecorder(start)
-	httpReq = httpReq.WithContext(trace.withContext(ctx))
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return Response{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	doneAt := time.Now()
-	body := string(raw)
-	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "json") && len(raw) <= maxPrettyJSONBytes && jsonDepthWithin(raw, maxPrettyJSONDepth) {
-		var pretty bytes.Buffer
-		if json.Indent(&pretty, raw, "", "  ") == nil {
-			body = pretty.String()
-		}
-	}
-	hdrs := make(map[string]string, len(resp.Header))
-	for k, v := range resp.Header {
-		hdrs[k] = strings.Join(v, ", ")
-	}
-	return Response{
-		Status:     resp.StatusCode,
-		StatusText: resp.Status,
-		DurationMs: doneAt.Sub(start).Milliseconds(),
-		Headers:    hdrs,
-		Body:       body,
-		Timings:    trace.finalize(doneAt),
-	}, nil
+	resp, _, err := SendWithSetCookies(parentCtx, req, nil)
+	return resp, err
 }
 
 // WebhookMock configures custom webhook responses, optional delay, and HMAC-SHA256 verification.

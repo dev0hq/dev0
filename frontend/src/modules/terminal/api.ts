@@ -1,6 +1,9 @@
 import * as wailsTerminal from '../../../bindings/github.com/dev0hq/dev0/internal/app/terminalapi';
+import type { PTYSessionInfo } from '../../../bindings/github.com/dev0hq/dev0/internal/daemon/models';
 import { invoke } from '../../lib/invoke';
 import type { ExecResult, ShellOption } from '../../lib/types';
+
+export type { PTYSessionInfo };
 
 export const terminalApi = {
   listShells: () =>
@@ -33,5 +36,19 @@ export const terminalApi = {
       'CloseLocalPTY',
       () => wailsTerminal.CloseLocalPTY(sessionId),
       () => undefined,
+    ),
+  killLocalPTY: (sessionId: string) =>
+    invoke<void>(
+      'TerminalAPI',
+      'KillLocalPTY',
+      () => wailsTerminal.KillLocalPTY(sessionId),
+      () => undefined,
+    ),
+  listDaemonPTYs: () =>
+    invoke<PTYSessionInfo[]>(
+      'TerminalAPI',
+      'ListDaemonPTYs',
+      () => wailsTerminal.ListDaemonPTYs(),
+      () => [],
     ),
 };

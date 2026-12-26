@@ -1,19 +1,24 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import { resolveTerminalFileDir } from '../components/terminal/xtermLinks';
-  import type { UiMenuItem, UiSelectItem } from '../components/ui';
-  import { coreApi, runtimeApi } from '../lib/coreApi';
+  import type { UiSelectItem } from '../components/ui';
   import { makeWindowInstanceTag } from '../lib/window';
   import { sitesApi } from '../modules/sites/api';
   import type { ProjectTask, Site } from '../lib/types';
+  import DaemonSessionsDialog from './terminal/DaemonSessionsDialog.svelte';
   import TerminalHistoryPane from './terminal/TerminalHistoryPane.svelte';
   import TerminalRunnerPane from './terminal/TerminalRunnerPane.svelte';
   import TerminalStage from './terminal/TerminalStage.svelte';
   import TerminalTabBar from './terminal/TerminalTabBar.svelte';
   import TerminalToolbar from './terminal/TerminalToolbar.svelte';
-  import type { DispatchRequest, OpenRequest, TerminalActionRequest, TerminalTab } from './terminal/terminalHelpers';
+  import type { DispatchRequest, OpenRequest, TerminalActionRequest } from './terminal/terminalHelpers';
   import { createTerminalState } from './terminal/terminalState.svelte';
+  import {
+    buildTerminalOverflowItems,
+    buildTerminalWorkDirItems,
+    openTerminalFileLink,
+    openTerminalLinkUrl,
+  } from './terminal/terminalViewHelpers';
 
   interface Props {
     sites: Site[];
@@ -49,6 +54,7 @@
   let siteTasks = $state.raw<ProjectTask[]>([]);
   let showInteractiveHistory = $state(false);
   let runnerHistoryCollapsed = $state(false);
+  let showDaemonSessions = $state(false);
   let lastOpenSeq = 0;
   let lastDispatchSeq = 0;
   let lastActionSeq = 0;
@@ -62,29 +68,6 @@
     else findSeqByTab = { ...findSeqByTab, [id]: (findSeqByTab[id] ?? 0) + 1 };
   }
 
-  function openTerminalLinkUrl(url: string, kind: 'url' | 'test-domain') {
-    let targetUrl = url;
-    if (kind === 'test-domain') {
-      const host = url
-        .replace(/^https?:\/\//i, '')
-        .split(/[/:?#]/)[0]
-        .toLowerCase();
-      const matched = sites.find((s) => s.domain.toLowerCase() === host);
-      if (matched?.tlsEnabled) targetUrl = url.replace(/^http:\/\//i, 'https://');
-    }
-    void coreApi.openURL(targetUrl).catch((err) => onLog('terminal', 'warn', `Failed to open link: ${String(err)}`));
-  }
-
-  function openTerminalFileLink(tab: TerminalTab, filePath: string) {
-    const dir = resolveTerminalFileDir(filePath, tab.cwd || tab.workDir);
-    void runtimeApi.openInEditor(dir).catch(() => {
-      const fallback = tab.cwd || tab.workDir;
-      if (fallback && fallback !== '.') {
-        void runtimeApi.openInEditor(fallback).catch((err) => onLog('terminal', 'warn', String(err)));
-      }
-    });
-  }
-
   function launchProjectTask(cmd: string) {
     if (!cmd) return;
     if (ts.mode === 'runner') {
@@ -95,67 +78,30 @@
     }
   }
 
-  const allDirs = $derived.by(() => {
-    const seen = new Set<string>(['.', ...sites.map((s) => s.path)]);
-    return ts.customDirs.filter((d) => {
-      if (!d || seen.has(d)) return false;
-      seen.add(d);
-      return true;
-    });
-  });
-
-  const workDirItems = $derived<UiSelectItem[]>([
-    { value: '.', label: 'Current folder' },
-    ...sites.map((site) => ({ value: site.path, label: site.domain || site.name })),
-    ...allDirs.map((dir) => ({ value: dir, label: dir })),
-  ]);
+  const workDirItems = $derived(buildTerminalWorkDirItems(sites, ts.customDirs));
   const shellItems = $derived<UiSelectItem[]>(ts.shells.map((sh) => ({ value: sh.id, label: sh.label })));
-  const overflowItems = $derived.by<UiMenuItem[]>(() => [
-    { id: 'browse', label: 'Browse folder…', icon: 'folder', onSelect: () => void ts.browseWorkDir() },
-    ...(ts.mode === 'interactive'
-      ? [
-          {
-            id: 'find',
-            label: 'Find in buffer',
-            icon: 'search',
-            shortcut: 'Ctrl+F',
-            onSelect: () => triggerActiveTabAction('find'),
-          },
-          {
-            id: 'clear',
-            label: 'Clear buffer',
-            icon: 'trash',
-            shortcut: 'Ctrl+Shift+K',
-            onSelect: () => triggerActiveTabAction('clear'),
-          },
-          { id: 'restart', label: 'Restart shell', icon: 'refresh', onSelect: ts.requestRestartActive },
-          {
-            id: 'history-toggle',
-            label: showInteractiveHistory ? 'Hide recent commands' : 'Show recent commands',
-            icon: 'history',
-            onSelect: () => (showInteractiveHistory = !showInteractiveHistory),
-          },
-        ]
-      : [
-          {
-            id: 'runner-history-toggle',
-            label: runnerHistoryCollapsed ? 'Show recent commands' : 'Hide recent commands',
-            icon: 'history',
-            onSelect: () => (runnerHistoryCollapsed = !runnerHistoryCollapsed),
-          },
-        ]),
-    ...(siteTasks.length > 0
-      ? [
-          { kind: 'separator', id: 'sep-tasks' } as UiMenuItem,
-          ...siteTasks.slice(0, 8).map((task) => ({
-            id: `task-${task.source}-${task.name}`,
-            label: `${task.source}: ${task.name}`,
-            icon: 'play',
-            onSelect: () => launchProjectTask(task.command),
-          })),
-        ]
-      : []),
-  ]);
+  const overflowItems = $derived(
+    buildTerminalOverflowItems({
+      mode: ts.mode,
+      activeTabId: ts.activeTabId,
+      daemonCount: ts.daemonPTYs.length,
+      showInteractiveHistory,
+      runnerHistoryCollapsed,
+      siteTasks,
+      onBrowseWorkDir: () => void ts.browseWorkDir(),
+      onFind: () => triggerActiveTabAction('find'),
+      onClear: () => triggerActiveTabAction('clear'),
+      onRestart: ts.requestRestartActive,
+      onKillSession: (tabId) => ts.killTabSession(tabId),
+      onOpenDaemonSessions: () => {
+        showDaemonSessions = true;
+        void ts.refreshDaemonPTYs();
+      },
+      onToggleInteractiveHistory: () => (showInteractiveHistory = !showInteractiveHistory),
+      onToggleRunnerHistory: () => (runnerHistoryCollapsed = !runnerHistoryCollapsed),
+      onLaunchTask: launchProjectTask,
+    }),
+  );
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (!isActive || ts.confirmState) return;
@@ -315,8 +261,8 @@
       onTabStatus={ts.setTabStatus}
       onTabCwd={ts.setTabCwd}
       onTabCommandState={ts.setTabCommandState}
-      onOpenUrl={openTerminalLinkUrl}
-      onOpenFile={openTerminalFileLink}
+      onOpenUrl={(url, kind) => openTerminalLinkUrl(sites, url, kind, onLog)}
+      onOpenFile={(tab, filePath) => openTerminalFileLink(tab, filePath, onLog)}
     />
   </div>
 
@@ -359,6 +305,20 @@
     ts.confirmState = null;
     fn?.();
   }}
+/>
+
+<DaemonSessionsDialog
+  open={showDaemonSessions}
+  sessions={ts.daemonPTYs}
+  loading={ts.daemonPTYsLoading}
+  error={ts.daemonPTYsError}
+  onClose={() => (showDaemonSessions = false)}
+  onRefresh={() => void ts.refreshDaemonPTYs()}
+  onAttach={(session) => {
+    ts.attachDaemonPTY(session);
+    showDaemonSessions = false;
+  }}
+  onKill={(id) => void ts.killDaemonPTY(id)}
 />
 
 <style>

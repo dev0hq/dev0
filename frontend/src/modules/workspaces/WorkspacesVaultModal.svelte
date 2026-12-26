@@ -2,12 +2,14 @@
   import { UiButton, UiDialog, UiFormField, UiTabs } from '../../components/ui';
   import { workspacesApi, type WorkspaceVaultResult, type WorkspaceVaultStatus } from './api';
 
+  export type VaultModalAction = 'seal' | 'unseal' | 'rotate' | 'lock' | 'delete-key';
+
   interface Props {
     open: boolean;
     projectDir: string;
     vaultStatus: WorkspaceVaultStatus | null;
     onClose: () => void;
-    onCompleted: (action: 'seal' | 'unseal', res: WorkspaceVaultResult) => void;
+    onCompleted: (action: 'seal' | 'unseal' | 'rotate' | 'lock' | 'delete-key', res: WorkspaceVaultResult) => void;
   }
 
   let { open, projectDir, vaultStatus, onClose, onCompleted }: Props = $props();
@@ -39,7 +41,7 @@
     errMsg = '';
     try {
       await workspacesApi.lockWorkspaceVault(projectDir);
-      onCompleted('unseal', { path: projectDir, vaultPath: '', secretCount: 0, keys: [], storedInRing: false });
+      onCompleted('lock', { path: projectDir, vaultPath: '', secretCount: 0, keys: [], storedInRing: false });
       clearSecretsAndClose();
     } catch (err) {
       errMsg = String(err);
@@ -53,7 +55,7 @@
     errMsg = '';
     try {
       const next = await workspacesApi.deleteWorkspaceVaultKey(projectDir, key);
-      onCompleted('unseal', {
+      onCompleted('delete-key', {
         path: projectDir,
         vaultPath: '',
         secretCount: next.unsealedKeys.length,
@@ -188,7 +190,7 @@
           vaultExists={Boolean(vaultStatus?.vaultExists)}
           onError={(msg) => (errMsg = msg)}
           onRotated={(res) => {
-            onCompleted('seal', res);
+            onCompleted('rotate', res);
             clearSecretsAndClose();
           }}
         />

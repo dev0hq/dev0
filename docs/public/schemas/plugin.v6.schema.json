@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev0.sh/schemas/plugin.v6.schema.json",
+  "title": "dev0 Plugin Manifest v6",
+  "description": "Tier B out-of-process stdio JSON-RPC plugin manifest (plugins.d/<id>/plugin.json) supporting Plugin Protocol v4, v5, and v6.",
+  "type": "object",
+  "required": ["id", "name", "version", "entry", "sha256"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "Unique lowercase plugin identifier."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable plugin display name."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._+\\-]{0,63}$",
+      "description": "Plugin version string."
+    },
+    "protocolVersion": {
+      "type": "integer",
+      "enum": [4, 5, 6],
+      "description": "Declared Plugin Protocol version (4, 5, or 6; defaults to 4 when omitted; v3 and lower are retired)."
+    },
+    "entry": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Relative path to the plugin executable inside the plugin directory (no symlinks, drive prefixes, or parent traversal)."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "Expected lowercase or uppercase hex SHA-256 digest of the entry executable."
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "db:driver",
+          "db:driver:stream",
+          "formatter:redis",
+          "formatter:sql",
+          "http:loopback",
+          "log:parser",
+          "mcp:tool",
+          "read:logs",
+          "read:services",
+          "read:sites",
+          "ui:panel",
+          "ui:tab"
+        ]
+      },
+      "description": "Allowlisted capabilities requested by the plugin."
+    },
+    "description": {
+      "type": "string",
+      "description": "Optional summary shown in the Plugins view."
+    }
+  }
+}

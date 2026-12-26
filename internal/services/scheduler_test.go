@@ -19,6 +19,10 @@ func TestScheduleMatches(t *testing.T) {
 		{"@every 20m", false},
 		{"30 14 * * *", true},
 		{"*/15 14 * * 0", true},
+		{"*/15 14 * * 7", true},
+		{"30 14 * * 5-7", true},
+		{"30 14 * * 0,7", true},
+		{"30 14 * * 1-6", false},
 		{"0 14 * * *", false},
 	}
 	for _, tc := range cases {
@@ -32,6 +36,9 @@ func TestScheduleMatches(t *testing.T) {
 	}
 	if err := ValidateSchedule("not a cron"); err == nil {
 		t.Fatalf("expected invalid schedule error")
+	}
+	if err := ValidateSchedule("0 14 * * 8"); err == nil {
+		t.Fatalf("expected invalid cron DOW 8 error")
 	}
 }
 

@@ -8,23 +8,23 @@ import (
 	"strings"
 )
 
-// MinProtocolVersion is the lowest IPC protocol version accepted by dev0d v8 (v5 retired).
-const MinProtocolVersion = 6
+// MinProtocolVersion is the lowest IPC protocol version accepted by dev0d v9 (v6 retired).
+const MinProtocolVersion = 7
 
-// ValidateIPCv5Version reports whether v is a supported IPC wire version (v6 or v7; v5 retired).
+// ValidateIPCv5Version reports whether v is a supported IPC wire version (v7 or v8; v6 retired).
 func ValidateIPCv5Version(v int) bool {
 	return v >= MinProtocolVersion && v <= ProtocolVersion
 }
 
 // NegotiateProtocolVersion chooses the highest mutually supported IPC version between
-// a connecting client and this server (v6..v7). A value of 0 selects ProtocolVersion (v7).
-// Clients speaking retired v5 or older receive an explicit upgrade error.
+// a connecting client and this server (v7..v8). A value of 0 selects ProtocolVersion (v8).
+// Clients speaking retired v6 or older receive an explicit upgrade-via-v8.x error.
 func NegotiateProtocolVersion(clientProto int) (int, error) {
 	if clientProto == 0 {
 		return ProtocolVersion, nil
 	}
 	if clientProto < MinProtocolVersion {
-		return 0, fmt.Errorf("%w: client protocol version %d is retired (supported: %d..%d); upgrade client to dev0 IPC v%d or newer", ErrInvalidFrame, clientProto, MinProtocolVersion, ProtocolVersion, MinProtocolVersion)
+		return 0, fmt.Errorf("%w: client protocol version %d is retired (supported: %d..%d); upgrade via dev0 v8.x (IPC v%d or newer)", ErrInvalidFrame, clientProto, MinProtocolVersion, ProtocolVersion, MinProtocolVersion)
 	}
 	if clientProto > ProtocolVersion {
 		return 0, fmt.Errorf("%w: unsupported client protocol version %d (supported: %d..%d)", ErrInvalidFrame, clientProto, MinProtocolVersion, ProtocolVersion)

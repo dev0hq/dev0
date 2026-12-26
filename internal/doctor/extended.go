@@ -10,6 +10,7 @@ import (
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/plugins"
 	"github.com/dev0hq/dev0/internal/ports"
 )
@@ -18,11 +19,12 @@ const doctorDaemonProbeTimeout = 300 * time.Millisecond
 
 // DaemonProbeResult describes live connectivity to the optional dev0d per-user daemon.
 type DaemonProbeResult struct {
-	Reachable bool
-	PID       int
-	Version   string
-	Endpoint  string
-	Error     string
+	Reachable       bool
+	PID             int
+	Version         string
+	ProtocolVersion int
+	Endpoint        string
+	Error           string
 }
 
 // NativeProxyProbe describes the current runtime state of the pure-Go reverse proxy.
@@ -58,7 +60,53 @@ func runExtendedChecks(cfg config.Config, paths config.Paths, opts Options) []Ch
 		checkNativeProxyHealth(cfg, opts),
 		checkPluginsDrift(paths, opts),
 		checkTrustedRemotesDrift(opts),
+		checkV9Deprecations(paths, opts),
 	}
+}
+
+func checkV9Deprecations(paths config.Paths, opts Options) Check {
+	base := Check{
+		ID:            "v9-deprecations",
+		Title:         "v9.0 deprecation notices",
+		ActionView:    "settings",
+		ActionSection: "general",
+		ActionLabel:   "Open General & Daemon",
+	}
+	var notices []config.DeprecationNotice
+	if strings.TrimSpace(paths.ConfigFile) != "" {
+		if raw, err := fsutil.ReadFileCapped(paths.ConfigFile, maxDoctorFileBytes); err == nil {
+			if found, cerr := config.CheckConfigDeprecations(raw); cerr == nil {
+				notices = append(notices, found...)
+			}
+		}
+	}
+	if opts.DaemonStatus != nil && opts.DaemonStatus.Reachable && opts.DaemonStatus.ProtocolVersion == 6 {
+		notices = append(notices, config.DaemonIPCv6DeprecationNotice())
+	}
+	if strings.TrimSpace(paths.BaseDir) != "" {
+		if discovered, err := plugins.DiscoverPlugins(paths.BaseDir); err == nil {
+			for _, p := range discovered {
+				if p.Manifest.ProtocolVersion == 4 || p.Manifest.ProtocolVersion == plugins.ProtocolVersionV5 {
+					n := config.PluginProtocolV4DeprecationNotice()
+					n.Subject = fmt.Sprintf("plugin %q (protocolVersion: 4)", p.Manifest.ID)
+					notices = append(notices, n)
+				}
+			}
+		}
+	}
+	if len(notices) == 0 {
+		base.Status = "ok"
+		base.Summary = "No deprecated v9.0 schemas or protocols detected"
+		return base
+	}
+	details := make([]string, 0, len(notices))
+	for _, n := range notices {
+		details = append(details, fmt.Sprintf("[%s] %s (removed in %s): %s", n.Code, n.Subject, n.RemoveIn, n.MigrationHint))
+	}
+	base.Status = "warn"
+	base.Summary = fmt.Sprintf("%d item(s) deprecated for v9.0.0", len(notices))
+	base.Detail = strings.Join(details, "; ")
+	return base
 }
 
 func checkDaemonConnectivity(cfg config.Config, opts Options) Check {
@@ -118,10 +166,11 @@ func probeLocalDaemon() DaemonProbeResult {
 		return DaemonProbeResult{Endpoint: ep, Error: err.Error()}
 	}
 	return DaemonProbeResult{
-		Reachable: true,
-		PID:       st.PID,
-		Version:   st.Version,
-		Endpoint:  ep,
+		Reachable:       true,
+		PID:             st.PID,
+		Version:         st.Version,
+		ProtocolVersion: st.ProtocolVersion,
+		Endpoint:        ep,
 	}
 }
 
@@ -135,7 +184,7 @@ func checkNativeProxyHealth(cfg config.Config, opts Options) Check {
 	}
 	engine := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
 	if engine == "" {
-		engine = strings.ToLower(strings.TrimSpace(cfg.WebServer))
+		engine = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
 	}
 	if engine == "" {
 		engine = "nginx"

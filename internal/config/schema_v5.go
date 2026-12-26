@@ -16,50 +16,46 @@ type WindowSyncConfig struct {
 var overlayNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 type configFileV5 struct {
-	SchemaVersion  int                 `json:"schemaVersion"`
-	UI             configUIV4          `json:"ui"`
-	Network        configNetworkV4     `json:"network"`
-	Runtimes       configRuntimesV4    `json:"runtimes"`
-	BackupsAndLogs configBackupsLogsV4 `json:"backupsAndLogs"`
-	Desktop        configDesktopV4     `json:"desktop"`
-	Safety         configSafetyV4      `json:"safety"`
-	MCP            MCPConfig           `json:"mcp"`
-	Modules        configModulesV4     `json:"modules"`
-	Overrides      configOverridesV4   `json:"overrides"`
-	Daemon         DaemonConfig        `json:"daemon"`
-	Remotes        RemotesConfig       `json:"remotes"`
-	Proxy          ProxyConfig         `json:"proxy"`
-	WindowSync     WindowSyncConfig    `json:"windowSync"`
-	ActiveOverlay  string              `json:"activeOverlay,omitempty"`
+	SchemaVersion  int                      `json:"schemaVersion"`
+	UI             configUISection          `json:"ui"`
+	Network        configNetworkSection     `json:"network"`
+	Runtimes       configRuntimesSection    `json:"runtimes"`
+	BackupsAndLogs configBackupsLogsSection `json:"backupsAndLogs"`
+	Desktop        configDesktopSection     `json:"desktop"`
+	Safety         configSafetySection      `json:"safety"`
+	MCP            MCPConfig                `json:"mcp"`
+	Modules        configModulesSection     `json:"modules"`
+	Overrides      configOverridesSection   `json:"overrides"`
+	Daemon         DaemonConfig             `json:"daemon"`
+	Remotes        RemotesConfig            `json:"remotes"`
+	Proxy          ProxyConfig              `json:"proxy"`
+	WindowSync     WindowSyncConfig         `json:"windowSync"`
+	ActiveOverlay  string                   `json:"activeOverlay,omitempty"`
 }
 
 func toConfigFileV5(cfg Config) configFileV5 {
-	v4 := toConfigFileV4(cfg)
-	ver := v4.SchemaVersion
-	if ver <= 0 {
-		ver = CurrentSchemaVersion
-	}
+	v8 := toConfigFileV8(cfg)
 	return configFileV5{
-		SchemaVersion:  ver,
-		UI:             v4.UI,
-		Network:        v4.Network,
-		Runtimes:       v4.Runtimes,
-		BackupsAndLogs: v4.BackupsAndLogs,
-		Desktop:        v4.Desktop,
-		Safety:         v4.Safety,
-		MCP:            v4.MCP,
-		Modules:        v4.Modules,
-		Overrides:      v4.Overrides,
-		Daemon:         v4.Daemon,
-		Remotes:        v4.Remotes,
-		Proxy:          v4.Proxy,
-		WindowSync:     cfg.WindowSync,
-		ActiveOverlay:  strings.TrimSpace(cfg.ActiveOverlay),
+		SchemaVersion:  v8.SchemaVersion,
+		UI:             v8.UI,
+		Network:        v8.Network,
+		Runtimes:       v8.Runtimes,
+		BackupsAndLogs: v8.BackupsAndLogs,
+		Desktop:        v8.Desktop,
+		Safety:         v8.Safety,
+		MCP:            v8.MCP,
+		Modules:        v8.Modules,
+		Overrides:      v8.Overrides,
+		Daemon:         v8.Daemon,
+		Remotes:        v8.Remotes,
+		Proxy:          v8.Proxy,
+		WindowSync:     v8.WindowSync,
+		ActiveOverlay:  v8.ActiveOverlay,
 	}
 }
 
 func fromConfigFileV5(v5 configFileV5) Config {
-	cfg := fromConfigFileV4(configFileV4{
+	cfg := fromConfigFileV8(configFileV8{
 		SchemaVersion:  v5.SchemaVersion,
 		UI:             v5.UI,
 		Network:        v5.Network,
@@ -73,19 +69,10 @@ func fromConfigFileV5(v5 configFileV5) Config {
 		Daemon:         v5.Daemon,
 		Remotes:        v5.Remotes,
 		Proxy:          v5.Proxy,
+		WindowSync:     v5.WindowSync,
+		ActiveOverlay:  v5.ActiveOverlay,
 	})
-	cfg.WindowSync = v5.WindowSync
-	cfg.ActiveOverlay = strings.TrimSpace(v5.ActiveOverlay)
 	return cfg
-}
-
-func marshalConfigV5(cfg Config) ([]byte, error) {
-	v5 := toConfigFileV5(cfg)
-	data, err := json.MarshalIndent(v5, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal config v5: %w", err)
-	}
-	return append(data, '\n'), nil
 }
 
 func decodeConfigV5(data []byte, p Paths) (Config, error) {

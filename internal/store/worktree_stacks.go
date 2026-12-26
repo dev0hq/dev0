@@ -66,11 +66,13 @@ func (d *DB) MigrateWorktreeStacks() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	return d.ApplyModuleMigrations("worktree_stacks", []Migration{
-		{
-			Version: 1,
-			DDL:     worktreeStacksMigrationDDL,
-		},
+	return d.worktreeStacksInit.run(func() error {
+		return d.ApplyModuleMigrations("worktree_stacks", []Migration{
+			{
+				Version: 1,
+				DDL:     worktreeStacksMigrationDDL,
+			},
+		})
 	})
 }
 

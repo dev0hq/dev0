@@ -20,11 +20,12 @@ type Inspection struct {
 	HasManifest    bool                        `json:"hasManifest"`
 	NeedsMigration bool                        `json:"needsMigration"`
 	ManifestSHA256 string                      `json:"manifestSha256,omitempty"`
-	Manifest       *config.WorkspaceManifestV4 `json:"manifest,omitempty"`
+	Manifest       *config.WorkspaceManifestV8 `json:"manifest,omitempty"`
 	LockExists     bool                        `json:"lockExists"`
 	Lock           *Lockfile                   `json:"lock,omitempty"`
 	VaultExists    bool                        `json:"vaultExists"`
 	VaultSizeBytes int64                       `json:"vaultSizeBytes,omitempty"`
+	Deprecations   []config.DeprecationNotice  `json:"deprecations,omitempty"`
 	Trust          TrustStatus                 `json:"trust"`
 }
 
@@ -55,7 +56,7 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		Path:  canon,
 		Trust: TrustStatus{Path: canon, Trusted: false, Reason: "trust store unavailable"},
 	}
-	manifest, needsMigration, err := config.LoadWorkspaceManifest(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV8(canon)
 	if err != nil {
 		return res, err
 	}
@@ -63,6 +64,11 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		res.HasManifest = true
 		res.NeedsMigration = needsMigration
 		res.Manifest = manifest
+		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
+			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil && len(notices) > 0 {
+				res.Deprecations = notices
+			}
+		}
 		sha, err := config.ManifestSHA256(canon)
 		if err != nil {
 			return res, err
@@ -126,7 +132,7 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		}
 	}
 
-	manifest, needsMigration, err := config.LoadWorkspaceManifest(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV8(canon)
 	currentSHA := ""
 	switch {
 	case err != nil:
@@ -140,9 +146,16 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 			currentSHA = sha
 		}
 		if needsMigration {
-			addCheck("manifest", "warn", "manifest uses v3 format; run migrate to upgrade to schemaVersion 4")
+			addCheck("manifest", "warn", "manifest uses legacy format; run migrate to upgrade to schemaVersion 8")
 		} else {
-			addCheck("manifest", "ok", "valid schemaVersion 4 manifest")
+			addCheck("manifest", "ok", "valid schemaVersion 8 manifest")
+		}
+		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
+			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil {
+				for _, n := range notices {
+					addCheck("deprecation", "warn", fmt.Sprintf("[%s] %s (removed in %s): %s", n.Code, n.Subject, n.RemoveIn, n.MigrationHint))
+				}
+			}
 		}
 	}
 

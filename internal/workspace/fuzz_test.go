@@ -19,6 +19,6 @@ func FuzzWorkspaceManifest(f *testing.F) {
 	f.Add([]byte(`{"schemaVersion":4,"name":"bad\u0000name"}`))
 
 	f.Fuzz(func(_ *testing.T, data []byte) {
-		_, _, _ = config.ParseWorkspaceManifest(data)
+		_, _, _ = config.ParseWorkspaceManifestV7(data)
 	})
 }

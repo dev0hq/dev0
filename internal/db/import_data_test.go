@@ -72,4 +72,19 @@ func TestPreviewAndImportDataCSVAndJSON(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("expected read-only error")
 	}
+
+	// NDJSON streaming import + rollback safety on invalid row inside single transaction.
+	ndjsonBad := filepath.Join(dir, "bad.ndjson")
+	if err := os.WriteFile(ndjsonBad, []byte("{\"id\":100,\"name\":\"Good\",\"email\":\"g@x.test\"}\n{\"id\":100,\"name\":\"Dup\",\"email\":\"d@x.test\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.ImportDataFile(context.Background(), conn, "", ImportDataRequest{
+		ConnectionID: "c1", Table: "users", FilePath: ndjsonBad, Format: "json",
+	}); err == nil {
+		t.Fatal("expected PK constraint error on duplicate NDJSON row")
+	}
+	after, err := mgr.RunQuery("qcheck", conn, "", "SELECT COUNT(*) FROM users WHERE id = 100", true, 10, 0)
+	if err != nil || len(after.Rows) != 1 || after.Rows[0][0] != int64(0) {
+		t.Fatalf("expected rollback to leave 0 rows for id=100, got res=%+v err=%v", after, err)
+	}
 }

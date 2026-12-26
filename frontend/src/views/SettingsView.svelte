@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import { UiButton, UiToolbar } from '../components/ui';
+  import SettingsNavRail from './settings/SettingsNavRail.svelte';
   import SettingsProfileExportPanel from './settings/SettingsProfileExportPanel.svelte';
   import SettingsSectionRouter from './settings/SettingsSectionRouter.svelte';
+  import SettingsToolbar from './settings/SettingsToolbar.svelte';
   import { coreApi } from '../lib/coreApi';
   import { cachedFetch } from '../lib/ttlCache';
   import type { ModuleSpec } from '../lib/moduleTypes';
@@ -78,11 +79,9 @@
 
   const snapshotClone = (c: Config): Config => {
     const next = cloneConfig($state.snapshot(c) as Config);
-    next.mcpEnabled = Boolean(next.mcpEnabled);
     next.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(next.daemon ?? {}) };
     next.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(next.remotes ?? {}) };
     next.proxy = { ...DEFAULT_PROXY_CONFIG, ...(next.proxy ?? {}) };
-    if (!next.proxy.engine && next.webServer) next.proxy.engine = next.webServer;
     return next;
   };
 
@@ -267,67 +266,22 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="workbench">
-  <UiToolbar title="Settings">
-    {#snippet meta()}
-      {#if saveFailed && saveState}
-        <span class="badge err">{saveState}</span>
-      {:else if isDirty}
-        <span class="badge warn">Unsaved changes</span>
-      {:else if saveState}
-        <span class="badge ok">{saveState}</span>
-      {/if}
-    {/snippet}
-    {#snippet actions()}
-      {#if isDirty}<UiButton size="sm" variant="ghost" onclick={requestDiscardChanges}>Discard</UiButton>{/if}
-      <UiButton
-        variant="primary"
-        size="sm"
-        disabled={saving || Boolean(errs.hardError)}
-        title={errs.hardError || 'Save settings (Ctrl+S)'}
-        onclick={() => void save()}
-      >
-        {saving ? 'Saving…' : 'Save settings'}
-      </UiButton>
-    {/snippet}
-  </UiToolbar>
+  <SettingsToolbar
+    {saveFailed}
+    {saveState}
+    {isDirty}
+    {saving}
+    hardError={errs.hardError}
+    onDiscard={requestDiscardChanges}
+    onSave={() => void save()}
+  />
 
   {#if errs.hardError}
     <div class="inline-banner err" role="alert">Fix before saving: {errs.hardError}</div>
   {/if}
 
   <div class="settings-split">
-    <nav class="settings-rail" aria-label="Settings sections">
-      <div class="settings-rail-search">
-        <input
-          class="ui-input"
-          type="search"
-          aria-label="Filter settings sections"
-          placeholder="Filter sections…"
-          bind:value={railSearch}
-        />
-      </div>
-      {#if visibleTabs.length === 0}
-        <div class="settings-rail-empty">No matching section.</div>
-      {:else}
-        <div class="stab-rail" role="tablist" aria-label="Settings sections">
-          {#each visibleTabs as st, idx (st.id)}
-            <button
-              id="stab-{st.id}"
-              class="stab"
-              class:sel-row={tab === st.id}
-              type="button"
-              role="tab"
-              tabindex={tab === st.id ? 0 : -1}
-              aria-selected={tab === st.id}
-              onclick={() => setTab(st.id)}
-              onkeydown={(e) => handleTabKeydown(e, idx)}
-            >
-              {st.label}
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </nav>
+    <SettingsNavRail {tab} bind:railSearch {visibleTabs} onSelectTab={setTab} onTabKeydown={handleTabKeydown} />
 
     <div class="wb-scroll">
       <div class="settings-content">

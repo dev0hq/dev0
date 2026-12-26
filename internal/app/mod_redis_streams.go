@@ -41,20 +41,7 @@ func EnsureRedisConsoleHistoryTable(db *store.DB) error {
 	})
 }
 
-func isSensitiveRedisArgKey(name string) bool {
-	low := strings.ToLower(strings.TrimSpace(name))
-	if low == "" {
-		return false
-	}
-	for _, kw := range []string{"password", "passwd", "secret", "token", "api_key", "apikey", "auth", "credential", "cookie"} {
-		if strings.Contains(low, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-// redactRedisCommand strips credentials from AUTH, HELLO AUTH, CONFIG SET *pass*, and secret SET/HSET args.
+// redactRedisCommand strips credentials from AUTH, HELLO AUTH, ACL SETUSER, MIGRATE, CONFIG SET, and secret SET/HSET/MSET/GETSET/APPEND args.
 func redactRedisCommand(commandLine string) string {
 	trimmed := strings.TrimSpace(commandLine)
 	if trimmed == "" {
@@ -64,54 +51,13 @@ func redactRedisCommand(commandLine string) string {
 	if err != nil || len(args) == 0 {
 		return store.Redact(trimmed)
 	}
-	cmd := strings.ToUpper(args[0])
-	switch cmd {
-	case "AUTH":
-		for i := 1; i < len(args); i++ {
-			args[i] = "[REDACTED]"
-		}
-	case "HELLO":
-		for i := 1; i < len(args); i++ {
-			if strings.EqualFold(args[i], "AUTH") {
-				if i+1 < len(args) {
-					args[i+1] = "[REDACTED]"
-				}
-				if i+2 < len(args) {
-					args[i+2] = "[REDACTED]"
-				}
-				break
-			}
-		}
-	case "CONFIG":
-		if len(args) >= 4 && strings.EqualFold(args[1], "SET") && isSensitiveRedisArgKey(args[2]) {
-			args[3] = "[REDACTED]"
-		}
-	case "SET", "SETNX":
-		if len(args) >= 3 && isSensitiveRedisArgKey(args[1]) {
-			args[2] = "[REDACTED]"
-		}
-	case "SETEX", "PSETEX":
-		if len(args) >= 4 && isSensitiveRedisArgKey(args[1]) {
-			args[3] = "[REDACTED]"
-		}
-	case "HSET":
-		for i := 2; i+1 < len(args); i += 2 {
-			if isSensitiveRedisArgKey(args[1]) || isSensitiveRedisArgKey(args[i]) {
-				args[i+1] = "[REDACTED]"
-			}
-		}
-	default:
-		return store.Redact(trimmed)
-	}
-	rebuilt := make([]string, len(args))
-	for i, a := range args {
+	redacted := redisx.RedactCommandArgs(args)
+	for i, a := range redacted {
 		if strings.ContainsAny(a, " \t\r\n\"'") {
-			rebuilt[i] = fmt.Sprintf("%q", a)
-		} else {
-			rebuilt[i] = a
+			redacted[i] = fmt.Sprintf("%q", a)
 		}
 	}
-	return store.Redact(strings.Join(rebuilt, " "))
+	return store.Redact(strings.Join(redacted, " "))
 }
 
 func (m *RedisModule) recordConsoleHistory(deps Deps, connID, commandLine string, ok bool) {

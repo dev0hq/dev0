@@ -15,19 +15,19 @@ var nginxTpl = template.Must(template.New("nginx").Parse(nginxTemplate))
 const nginxTemplate = `{{- if .TLSEnabled}}
 server {
     listen {{.BindAddr}}:80;
-    server_name {{.Domain}};
+    server_name {{.ServerNames}};
     return 301 https://$host$request_uri;
 }
 server {
     listen {{.BindAddr}}:443 ssl;
     http2 on;
-    server_name {{.Domain}};
+    server_name {{.ServerNames}};
     ssl_certificate     "{{.CertFile}}";
     ssl_certificate_key "{{.KeyFile}}";
 {{- else}}
 server {
     listen {{.BindAddr}}:80;
-    server_name {{.Domain}};
+    server_name {{.ServerNames}};
 {{- end}}
     client_max_body_size 100m;
 {{- if eq .Runtime "php"}}
@@ -70,6 +70,21 @@ func RenderNginxVhost(site Site, bindAddr, certsDir string, phpPort int) (string
 	if err := ValidateDomain(site.Domain); err != nil {
 		return "", err
 	}
+	validatedAliases, err := ValidateAliases(site.Aliases)
+	if err != nil {
+		return "", err
+	}
+	serverNames := make([]string, 0, 1+len(validatedAliases))
+	serverNames = append(serverNames, site.Domain)
+	seen := map[string]struct{}{strings.ToLower(site.Domain): {}}
+	for _, a := range validatedAliases {
+		low := strings.ToLower(a)
+		if _, dup := seen[low]; dup {
+			continue
+		}
+		seen[low] = struct{}{}
+		serverNames = append(serverNames, a)
+	}
 	if strings.TrimSpace(bindAddr) == "" {
 		bindAddr = "127.0.0.1"
 	}
@@ -96,15 +111,16 @@ func RenderNginxVhost(site Site, bindAddr, certsDir string, phpPort int) (string
 		return "", err
 	}
 	data := map[string]any{
-		"BindAddr":   formatListenAddr(validatedBind),
-		"Domain":     site.Domain,
-		"TLSEnabled": site.TLSEnabled,
-		"CertFile":   certFile,
-		"KeyFile":    keyFile,
-		"DocRoot":    docRoot,
-		"Runtime":    site.Runtime,
-		"ProxyPort":  site.ProxyPort,
-		"PHPPort":    phpPort,
+		"BindAddr":    formatListenAddr(validatedBind),
+		"Domain":      site.Domain,
+		"ServerNames": strings.Join(serverNames, " "),
+		"TLSEnabled":  site.TLSEnabled,
+		"CertFile":    certFile,
+		"KeyFile":     keyFile,
+		"DocRoot":     docRoot,
+		"Runtime":     site.Runtime,
+		"ProxyPort":   site.ProxyPort,
+		"PHPPort":     phpPort,
 	}
 	var buf bytes.Buffer
 	if err := nginxTpl.Execute(&buf, data); err != nil {

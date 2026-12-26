@@ -35,7 +35,7 @@
     onDnsEnabledChange,
   }: Props = $props();
 
-  const draftWebServer = $derived((draft.proxy?.engine ?? draft.webServer ?? 'nginx').toLowerCase() || 'nginx');
+  const draftWebServer = $derived((draft.proxy?.engine ?? 'native').toLowerCase() || 'native');
   const draftTrafficCapture = $derived(Boolean(draft.proxy?.trafficCapture));
   const draftDnsEnabled = $derived(Boolean(draft.dnsEnabled));
   const webServerHint = $derived(

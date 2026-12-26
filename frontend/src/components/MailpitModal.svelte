@@ -1,9 +1,8 @@
 <script lang="ts">
-  import MailpitConfirmModals from './mailpit/MailpitConfirmModals.svelte';
-  import MailpitMessageList from './mailpit/MailpitMessageList.svelte';
-  import MailpitMessagePreview from './mailpit/MailpitMessagePreview.svelte';
-  import MailpitModalHeader from './mailpit/MailpitModalHeader.svelte';
-  import { buildInboxMenuItems, buildMessageMenuItems, PAGE_SIZE } from './mailpit/mailpitHelpers';
+  import MailpitModalContent from './MailpitModalContent.svelte';
+  import MailpitModalDialogs from './MailpitModalDialogs.svelte';
+  import { PAGE_SIZE } from './mailpit/mailpitHelpers';
+  import { fetchMailpitLazyContent, makeMailpitInboxMenu, makeMailpitMessageMenu } from './mailpitModalMenus';
   import { startMailpitLiveRefresh } from './mailpit/mailpitLive';
   import {
     buildMailpitSearchQuery,
@@ -17,7 +16,6 @@
     type MailpitAuditDialogComponent,
   } from './mailpit/mailpitModalHelpers';
   import { UiDialog } from './ui';
-  import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { servicesApi, type MailpitHTMLAuditReport } from '../modules/services/api';
   import type { MailpitExtractedAction, MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
@@ -67,19 +65,19 @@
   const activeSearchQuery = $derived(buildMailpitSearchQuery(search, selectedTag));
 
   const inboxMenuItems = $derived(
-    buildInboxMenuItems({
+    makeMailpitInboxMenu({
       autoPoll,
       unreadCount,
       totalCount,
       onToggleAutoPoll: () => (autoPoll = !autoPoll),
       onMarkAllRead: () => void markAllRead(),
-      onOpenWebUI: () => void coreApi.openURL('http://127.0.0.1:8025'),
       onClearAll: () => (confirmClear = true),
+      onLog,
     }),
   );
 
   const messageMenuItems = $derived(
-    buildMessageMenuItems({
+    makeMailpitMessageMenu({
       selected,
       selectedSummary,
       selectedRaw,
@@ -209,15 +207,10 @@
       const id = selected.id;
       const seq = msgSeq;
       try {
-        if (target === 'headers') {
-          const hdrs = await servicesApi.mailpitGetHeaders(id);
-          if (seq !== msgSeq || !open || selected?.id !== id) return;
-          selectedHeaders = hdrs;
-        } else {
-          const raw = await servicesApi.mailpitGetRawMessage(id);
-          if (seq !== msgSeq || !open || selected?.id !== id) return;
-          selectedRaw = raw;
-        }
+        const res = await fetchMailpitLazyContent(id, target);
+        if (seq !== msgSeq || !open || selected?.id !== id) return;
+        if (res.headers !== undefined) selectedHeaders = res.headers;
+        if (res.raw !== undefined) selectedRaw = res.raw;
       } catch (err) {
         if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
         return;
@@ -313,82 +306,62 @@
   overflow="hidden"
   dismissible={!confirmClear && !confirmDeleteSearch && !deleteTarget && !auditOpen}
 >
-  <div class="modal-inner">
-    <MailpitModalHeader
-      {isLoopback}
-      {totalCount}
-      {unreadCount}
-      {autoPoll}
-      {busy}
-      canAudit={Boolean(selected?.html)}
-      {inboxMenuItems}
-      onAudit={() => void openAuditDialog()}
-      onRefresh={() => {
-        void refresh();
-        void refreshMeta();
-      }}
-      {onClose}
-    />
-    {#if errorMsg}
-      <div class="inline-banner err" role="alert">{errorMsg} — start Mailpit in Services to capture local emails.</div>
-    {/if}
-    <div class="mbody">
-      <MailpitMessageList
-        {messages}
-        selectedId={selected?.id ?? null}
-        {search}
-        {tags}
-        {selectedTag}
-        {pageStart}
-        {totalCount}
-        {busy}
-        {errorMsg}
-        onSearchChange={scheduleSearch}
-        onTagChange={(t) => {
-          selectedTag = t;
-          pageStart = 0;
-          void refresh(false, 0);
-        }}
-        onDeleteBySearch={() => (confirmDeleteSearch = true)}
-        onClearSearch={() => {
-          search = '';
-          selectedTag = '';
-          pageStart = 0;
-          void refresh(false, 0);
-        }}
-        onRefresh={(start) => void refresh(false, start)}
-        onOpenMessage={(id) => void openMsg(id)}
-      />
-      <MailpitMessagePreview
-        {selected}
-        {selectedRaw}
-        {selectedHeaders}
-        {quickActions}
-        {savingAttachment}
-        {viewMode}
-        {hasExternalImages}
-        {messageMenuItems}
-        onToggleHtml={() => (viewMode = viewMode === 'html' ? 'text' : 'html')}
-        onShowHeaders={() => void showHeaders()}
-        onCopyField={(text, label) => void copyField(text, label)}
-        onSaveAttachment={(msgId, partId, fileName) => void saveAttachment(msgId, partId, fileName)}
-      />
-    </div>
-  </div>
+  <MailpitModalContent
+    {isLoopback}
+    {messages}
+    {selected}
+    {selectedRaw}
+    {selectedHeaders}
+    {quickActions}
+    {savingAttachment}
+    {viewMode}
+    {hasExternalImages}
+    {search}
+    {tags}
+    {selectedTag}
+    {pageStart}
+    {totalCount}
+    {unreadCount}
+    {autoPoll}
+    {busy}
+    {errorMsg}
+    {inboxMenuItems}
+    {messageMenuItems}
+    onAudit={() => void openAuditDialog()}
+    onRefreshHeader={() => {
+      void refresh();
+      void refreshMeta();
+    }}
+    {onClose}
+    onSearchChange={scheduleSearch}
+    onTagChange={(t) => {
+      selectedTag = t;
+      pageStart = 0;
+      void refresh(false, 0);
+    }}
+    onDeleteBySearch={() => (confirmDeleteSearch = true)}
+    onClearSearch={() => {
+      search = '';
+      selectedTag = '';
+      pageStart = 0;
+      void refresh(false, 0);
+    }}
+    onRefreshList={(start) => void refresh(false, start)}
+    onOpenMessage={(id) => void openMsg(id)}
+    onToggleHtml={() => (viewMode = viewMode === 'html' ? 'text' : 'html')}
+    onShowHeaders={() => void showHeaders()}
+    onCopyField={(text, label) => void copyField(text, label)}
+    onSaveAttachment={(msgId, partId, fileName) => void saveAttachment(msgId, partId, fileName)}
+  />
 </UiDialog>
 
-{#if AuditDialogComp && auditOpen}
-  <AuditDialogComp
-    open={auditOpen}
-    subject={selected?.subject ?? ''}
-    report={auditReport}
-    loading={auditLoading}
-    errorMsg={auditError}
-    onClose={() => (auditOpen = false)}
-  />
-{/if}
-
-<MailpitConfirmModals
+<MailpitModalDialogs
+  {AuditDialogComp}
+  {auditOpen}
+  auditSubject={selected?.subject ?? ''}
+  {auditReport}
+  {auditLoading}
+  {auditError}
   {deleteTarget}
   {confirmDeleteSearch}
   {confirmClear}
@@ -396,6 +369,7 @@
   {totalCount}
   {activeSearchQuery}
   {onLog}
+  onCloseAudit={() => (auditOpen = false)}
   onCancelDelete={() => (deleteTarget = null)}
   onDeletedMessage={async (id) => {
     if (selected?.id === id) selected = null;
@@ -414,24 +388,3 @@
     else onChanged?.();
   }}
 />
-
-<style>
-  .modal-inner {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .mbody {
-    flex: 1;
-    display: grid;
-    grid-template-columns: 300px minmax(0, 1fr);
-    min-height: 0;
-  }
-  @media (max-width: 760px) {
-    .mbody {
-      grid-template-columns: 1fr;
-      grid-template-rows: 180px 1fr;
-    }
-  }
-</style>

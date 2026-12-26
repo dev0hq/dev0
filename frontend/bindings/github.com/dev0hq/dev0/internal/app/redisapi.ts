@@ -29,7 +29,7 @@ export function ClearRedisConsoleHistory(connID: string): $CancellablePromise<vo
 }
 
 /**
- * DeleteRedisConnection removes a Redis connection, deletes its OS keyring secret, and evicts its pool.
+ * DeleteRedisConnection removes a Redis connection, stops active MONITOR/telemetry, deletes its OS keyring secret, and evicts its pool.
  */
 export function DeleteRedisConnection(id: string): $CancellablePromise<void> {
     return $Call.ByID(4127044399, id);
@@ -218,6 +218,13 @@ export function RedisListSet(connID: string, key: string, index: number, value: 
 }
 
 /**
+ * RedisLoadKeyspaceSnapshotFile loads a JSONL keyspace snapshot file with symlink refusal and size cap.
+ */
+export function RedisLoadKeyspaceSnapshotFile(path: string): $CancellablePromise<string> {
+    return $Call.ByID(496700279, path);
+}
+
+/**
  * RedisMemoryStats samples key memory usage via bounded SCAN + MEMORY USAGE.
  */
 export function RedisMemoryStats(connID: string, maxKeys: number): $CancellablePromise<redisx$0.MemoryStats> {
@@ -252,6 +259,13 @@ export function RedisRunPipeline(connID: string, commands: string[], confirmProd
     return $Call.ByID(555373485, connID, commands, confirmProd).then(($result: any) => {
         return $$createType20($result);
     });
+}
+
+/**
+ * RedisSaveKeyspaceSnapshotFile atomically saves a redacted JSONL keyspace snapshot with 0600 permissions.
+ */
+export function RedisSaveKeyspaceSnapshotFile(path: string, jsonl: string): $CancellablePromise<void> {
+    return $Call.ByID(169316818, path, jsonl);
 }
 
 export function RedisScan(connID: string, pattern: string, cursor: number, count: number): $CancellablePromise<redisx$0.ScanResult> {
@@ -329,8 +343,8 @@ export function RedisStartMonitor(connID: string, confirmProd: boolean): $Cancel
 
 /**
  * RedisStartShardMonitor starts a bounded (5-min auto-stop), redacted single-shard MONITOR stream
- * emitting "redis:monitor-line". Strictly gated by redisx.ValidateCommand (Safe Mode & ReadOnly)
- * and unified db.IsProdEnv confirmProd.
+ * emitting "redis:monitor-line". Strictly gated by ReadOnly lock and unified db.IsProdEnv confirmProd,
+ * matching RedisStartMonitor (allowed under Safe Mode because it is bounded and redacted).
  */
 export function RedisStartShardMonitor(connID: string, shardAddr: string, confirmProd: boolean): $CancellablePromise<void> {
     return $Call.ByID(492647296, connID, shardAddr, confirmProd);

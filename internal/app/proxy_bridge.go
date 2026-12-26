@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/proxy"
@@ -44,8 +45,11 @@ type nativeProxyBridge struct {
 }
 
 func isNativeProxyActive(cfg config.Config) bool {
-	return strings.EqualFold(strings.TrimSpace(cfg.WebServer), "native") ||
-		strings.EqualFold(strings.TrimSpace(cfg.Proxy.Engine), "native")
+	return strings.EqualFold(strings.TrimSpace(cfg.Proxy.Engine), "native")
+}
+
+func daemonOwnsProxy(deps Deps, cfg config.Config) bool {
+	return !deps.InProcess && cfg.Daemon.Enabled && DaemonOwnershipConfigFromConfig(cfg.Daemon).OwnProxy
 }
 
 func resolveNativeProxyAddrs(cfg config.Config) (bindAddr, httpAddr, httpsAddr string) {
@@ -58,18 +62,23 @@ func (m *SitesModule) Start(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if isNativeProxyActive(deps.Config()) {
+	cfg := deps.Config()
+	if isNativeProxyActive(cfg) && !daemonOwnsProxy(deps, cfg) {
 		_, _ = m.syncNativeProxy(ctx, true)
 	}
 }
 
-// OnConfigChanged reacts to Settings saves by starting, reloading, or stopping the native proxy.
-func (m *SitesModule) OnConfigChanged(_, next config.Config) {
+// OnConfigChanged reacts to Settings saves by refreshing daemon ownership flags and
+// starting, reloading, or stopping the native proxy.
+func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 	_, deps, err := m.state()
 	if err != nil {
 		return
 	}
-	if !isNativeProxyActive(next) {
+	if !deps.InProcess && (prev.Daemon != next.Daemon || prev.Proxy != next.Proxy || prev.BindAddress != next.BindAddress) {
+		notifyDaemonConfigReload(next.Daemon)
+	}
+	if !isNativeProxyActive(next) || daemonOwnsProxy(deps, next) {
 		m.stopNativeProxy()
 		return
 	}
@@ -78,6 +87,23 @@ func (m *SitesModule) OnConfigChanged(_, next config.Config) {
 		ctx = context.Background()
 	}
 	_, _ = m.syncNativeProxy(ctx, true)
+}
+
+func notifyDaemonConfigReload(dcfg config.DaemonConfig) {
+	if !dcfg.Enabled {
+		return
+	}
+	go func() {
+		ep, err := daemon.DefaultEndpoint()
+		if err != nil || ep == "" {
+			return
+		}
+		client := daemon.NewClient(ep, 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		var out map[string]any
+		_ = client.Call(ctx, "daemon.config.reload", nil, &out)
+	}()
 }
 
 // SetProxyTap attaches or clears a tap callback invoked for every request served by the native proxy.
@@ -262,7 +288,7 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	newSrv, sErr := proxy.NewServerFromConfig(cfg, routes, tapFn, func(format string, args ...any) {
+	newSrv, sErr := proxy.NewServerFromConfigWithPaths(cfg, deps.Paths, routes, tapFn, func(format string, args ...any) {
 		if deps.Log != nil {
 			deps.Log("proxy", "warn", fmt.Sprintf(format, args...))
 		}
@@ -346,11 +372,14 @@ func (m *SitesModule) buildProxyRoutes(deps Deps, cfg config.Config, bindAddr st
 			aliases = append(aliases, na)
 		}
 
-		sitePHP := ""
-		if s.Manifest != nil {
-			sitePHP = s.Manifest.PHPVersion
+		phpPort := 0
+		if !strings.EqualFold(strings.TrimSpace(s.Runtime), "static") {
+			sitePHP := ""
+			if s.Manifest != nil {
+				sitePHP = s.Manifest.PHPVersion
+			}
+			phpPort = phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
 		}
-		phpPort := phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
 
 		rt := proxy.Route{
 			Domain:      normDomain,

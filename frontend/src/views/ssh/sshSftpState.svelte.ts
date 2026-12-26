@@ -1,4 +1,5 @@
 import { coreApi } from '../../lib/coreApi';
+import { isProdEnv } from '../../lib/prodEnv';
 import { sshApi } from '../../modules/ssh/api';
 import type { SFTPEntry, SSHHost } from '../../lib/types';
 import type { ConfirmState } from './sshHelpers';
@@ -175,10 +176,10 @@ export function createSftpState(deps: SftpControllerDeps) {
         busy = false;
       }
     };
-    if (opts.alwaysConfirm || host.env === 'production') {
+    if (opts.alwaysConfirm || isProdEnv(host.env)) {
       deps.onConfirm({
         title: opts.title,
-        message: host.env === 'production' ? `${opts.message} This host is tagged production.` : opts.message,
+        message: isProdEnv(host.env) ? `${opts.message} This host is tagged production.` : opts.message,
         detail: opts.detail,
         confirmLabel: opts.confirmLabel,
         danger: true,

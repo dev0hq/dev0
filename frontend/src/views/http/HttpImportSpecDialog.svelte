@@ -11,7 +11,14 @@
   import { httpApi } from '../../modules/http/api';
   import type { HTTPCollection, ImportedCollection } from '../../lib/types';
   import { copyText } from '../../lib/ui';
-  import { downloadSpecFile, looksLikeInsomniaExport, saveImportedCollection } from './httpSpecHelpers';
+  import HttpExportSpecTab from './HttpExportSpecTab.svelte';
+  import {
+    downloadSpecFile,
+    looksLikeCurlCommand,
+    looksLikeHARExport,
+    looksLikeInsomniaExport,
+    saveImportedCollection,
+  } from './httpSpecHelpers';
 
   interface Props {
     open: boolean;
@@ -29,10 +36,11 @@
   ];
 
   const IMPORT_FORMATS: UiSelectItem[] = [
-    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia / HAR)' },
+    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia / HAR / cURL)' },
     { value: 'spec', label: 'OpenAPI 3.x / Postman v2.1' },
     { value: 'insomnia', label: 'Insomnia v4' },
     { value: 'har', label: 'HAR 1.2' },
+    { value: 'curl', label: 'cURL command' },
   ];
 
   const EXPORT_FORMATS: UiSelectItem[] = [
@@ -42,8 +50,9 @@
   ];
 
   let tab = $state<'import' | 'export'>('import');
-  let importFormat = $state<'auto' | 'spec' | 'insomnia' | 'har'>('auto');
+  let importFormat = $state<'auto' | 'spec' | 'insomnia' | 'har' | 'curl'>('auto');
   let exportFormat = $state<'openapi' | 'insomnia' | 'har'>('openapi');
+  let colName = $state('');
   let rawSpec = $state('');
   let preview = $state.raw<ImportedCollection | null>(null);
   let busy = $state(false);
@@ -55,18 +64,10 @@
   let prevOpen = false;
 
   const colItems = $derived<UiSelectItem[]>(collections.map((c) => ({ value: c.id, label: c.name })));
+  const isCurl = $derived(importFormat === 'curl' || (importFormat === 'auto' && looksLikeCurlCommand(rawSpec)));
   const exportLabel = $derived(
     exportFormat === 'insomnia' ? 'Insomnia v4' : exportFormat === 'har' ? 'HAR 1.2' : 'OpenAPI 3.0.3',
   );
-
-  function looksLikeHARExport(raw: string): boolean {
-    try {
-      const parsed = JSON.parse(raw) as { log?: { entries?: unknown[]; version?: string } };
-      return Boolean(parsed?.log && (Array.isArray(parsed.log.entries) || parsed.log.version?.startsWith('1.')));
-    } catch {
-      return false;
-    }
-  }
 
   $effect(() => {
     if (open && !prevOpen) {
@@ -111,13 +112,34 @@
   }
 
   async function commitImport() {
-    if (!preview || busy) return;
+    if (busy || !rawSpec.trim()) return;
+    if (isCurl) {
+      busy = true;
+      errMsg = '';
+      try {
+        const count = await httpApi.importHTTPCollection(colName.trim(), rawSpec, 'curl');
+        onLog('http', 'ok', `Imported ${count} request(s) from cURL`);
+        rawSpec = '';
+        colName = '';
+        preview = null;
+        onImported();
+        onClose();
+      } catch (err) {
+        errMsg = String(err);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    if (!preview) return;
     busy = true;
     errMsg = '';
     try {
-      const saved = await saveImportedCollection(preview);
+      const named = colName.trim() ? { ...preview, name: colName.trim() } : preview;
+      const saved = await saveImportedCollection(named);
       onLog('http', 'ok', `Imported "${saved.name}" (${saved.count} request(s), secrets scrubbed)`);
       rawSpec = '';
+      colName = '';
       preview = null;
       onImported();
       onClose();
@@ -188,11 +210,17 @@
             items={IMPORT_FORMATS}
             value={importFormat}
             onValueChange={(v) => {
-              importFormat = v as 'auto' | 'spec' | 'insomnia' | 'har';
+              importFormat = v as 'auto' | 'spec' | 'insomnia' | 'har' | 'curl';
               preview = null;
             }}
           />
-          <span class="muted spec-hint truncate">Paste JSON or choose a file</span>
+          <input
+            class="ui-input flex-1 min-w-0"
+            type="text"
+            aria-label="Collection name"
+            placeholder="Collection name (optional)"
+            bind:value={colName}
+          />
         </div>
         <input
           bind:this={fileInputEl}
@@ -204,11 +232,11 @@
         <UiButton size="sm" icon="upload" onclick={() => fileInputEl?.click()}>Pick JSON</UiButton>
       </div>
       <UiCodeEditor
-        ariaLabel="OpenAPI 3, Postman v2.1, Insomnia v4, or HAR 1.2 JSON"
-        lang="json"
+        ariaLabel="OpenAPI 3, Postman v2.1, Insomnia v4, HAR 1.2 JSON, or cURL"
+        lang={isCurl ? 'text' : 'json'}
         minHeight="180px"
         maxHeight="240px"
-        placeholder="OpenAPI 3.x, Postman v2.1, Insomnia v4, or HAR 1.2 JSON export"
+        placeholder="OpenAPI 3.x, Postman v2.1, Insomnia v4, HAR 1.2 JSON, or cURL command"
         bind:value={rawSpec}
       />
       {#if preview}
@@ -238,74 +266,44 @@
       {/if}
       <div class="spec-actions">
         <UiButton size="sm" variant="ghost" onclick={onClose}>Cancel</UiButton>
-        <UiButton size="sm" disabled={busy || !rawSpec.trim()} loading={busy && !preview} onclick={previewSpec}>
-          Preview spec
-        </UiButton>
+        {#if !isCurl}
+          <UiButton size="sm" disabled={busy || !rawSpec.trim()} loading={busy && !preview} onclick={previewSpec}>
+            Preview spec
+          </UiButton>
+        {/if}
         <UiButton
           size="sm"
           variant="primary"
-          disabled={busy || !preview || preview.requests.length === 0}
-          loading={busy && Boolean(preview)}
+          disabled={busy || (isCurl ? !rawSpec.trim() : !preview || preview.requests.length === 0)}
+          loading={busy && (isCurl || Boolean(preview))}
           onclick={commitImport}
         >
           Import collection
         </UiButton>
       </div>
     {:else}
-      <div class="spec-row">
-        <div class="flex-1 min-w-0">
-          <UiSelect
-            fullWidth
-            compact
-            ariaLabel="Collection to export"
-            placeholder={collections.length ? 'Select collection…' : 'No collections'}
-            items={colItems}
-            value={exportColId}
-            disabled={collections.length === 0}
-            onValueChange={(v) => {
-              exportColId = v;
-              exportJson = '';
-            }}
-          />
-        </div>
-        <UiSelect
-          compact
-          ariaLabel="Export format"
-          items={EXPORT_FORMATS}
-          value={exportFormat}
-          onValueChange={(v) => {
-            exportFormat = v as 'openapi' | 'insomnia' | 'har';
-            exportJson = '';
-          }}
-        />
-        <UiButton size="sm" variant="primary" disabled={busy || !exportColId} loading={busy} onclick={generateExport}>
-          Export {exportFormat === 'har' ? 'HAR 1.2' : exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3'}
-        </UiButton>
-      </div>
-      {#if exportJson}
-        <UiCodeEditor
-          ariaLabel={`Exported ${exportLabel} JSON`}
-          lang="json"
-          readOnly
-          minHeight="220px"
-          maxHeight="300px"
-          value={exportJson}
-        />
-      {:else}
-        <div class="empty-export muted">
-          Select a collection and generate a secret-redacted {exportLabel} JSON document.
-        </div>
-      {/if}
-      {#if errMsg}
-        <div class="field-error" role="alert">{errMsg}</div>
-      {/if}
-      <div class="spec-actions">
-        <UiButton size="sm" variant="ghost" onclick={onClose}>Close</UiButton>
-        {#if exportJson}
-          <UiButton size="sm" icon="copy" onclick={() => void copyExport()}>Copy JSON</UiButton>
-          <UiButton size="sm" variant="primary" icon="download" onclick={downloadExport}>Download .json</UiButton>
-        {/if}
-      </div>
+      <HttpExportSpecTab
+        {colItems}
+        {exportColId}
+        {exportFormat}
+        exportFormats={EXPORT_FORMATS}
+        {exportLabel}
+        {exportJson}
+        {busy}
+        {errMsg}
+        onColChange={(v) => {
+          exportColId = v;
+          exportJson = '';
+        }}
+        onFormatChange={(fmt) => {
+          exportFormat = fmt;
+          exportJson = '';
+        }}
+        onGenerate={() => void generateExport()}
+        onCopy={() => void copyExport()}
+        onDownload={downloadExport}
+        {onClose}
+      />
     {/if}
   </div>
 </UiDialog>
@@ -322,9 +320,11 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .spec-hint,
   .preview-note {
     font-size: 0.7857rem;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
   }
   .hidden-file {
     display: none;
@@ -346,11 +346,6 @@
   .preview-name {
     font-weight: 600;
   }
-  .preview-note {
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-deep);
-  }
   .preview-list {
     max-height: 140px;
     overflow-y: auto;
@@ -371,14 +366,6 @@
     min-width: 48px;
     color: var(--accent);
     flex: none;
-  }
-  .empty-export {
-    padding: 28px 16px;
-    text-align: center;
-    font-size: 0.8571rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
   }
   .spec-actions {
     display: flex;

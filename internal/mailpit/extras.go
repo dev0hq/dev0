@@ -174,7 +174,7 @@ func ExtractQuickActions(text, html string) []ExtractedAction {
 const maxHTMLAuditBytes = 512 << 10 // 512 KiB audit cap
 
 var (
-	auditAnchorRe   = regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
+	auditAnchorRe   = regexp.MustCompile(`(?is)<a\b((?:"[^"]*"|'[^']*'|[^>])*)>(.*?)</a>`)
 	auditHrefAttrRe = regexp.MustCompile(`(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 	auditAriaAttrRe = regexp.MustCompile(`(?is)\baria-label\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	auditImgRe      = regexp.MustCompile(`(?is)<img\b([^>]*)>`)
@@ -272,11 +272,16 @@ func AuditHTML(rawHTML string) HTMLAuditReport {
 		}
 		rawHref := strings.TrimSpace(stdhtml.UnescapeString(firstSubmatch(hm)))
 		lowHref := strings.ToLower(rawHref)
+		compactHref := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(lowHref)
 		switch {
 		case rawHref == "" || rawHref == "#":
 			addIssue("warn", "link-empty-href", "Link href is empty or placeholder '#'.", rawHref)
-		case strings.HasPrefix(lowHref, "javascript:"):
+		case strings.HasPrefix(compactHref, "javascript:"):
 			addIssue("err", "link-javascript-scheme", "Link uses unsafe javascript: URL scheme.", rawHref)
+		case strings.HasPrefix(compactHref, "vbscript:"):
+			addIssue("err", "link-vbscript-scheme", "Link uses unsafe vbscript: URL scheme.", rawHref)
+		case strings.HasPrefix(compactHref, "data:text/html"):
+			addIssue("err", "link-data-html-scheme", "Link uses unsafe data:text/html URL scheme.", rawHref)
 		case strings.HasPrefix(lowHref, "http://") || strings.HasPrefix(lowHref, "https://"):
 			parsed, err := url.Parse(rawHref)
 			if err != nil || parsed.Host == "" {

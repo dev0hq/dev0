@@ -75,14 +75,14 @@ type redactRule struct {
 
 var (
 	pemBlockRe = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:.*?-----END [A-Z0-9 ]*PRIVATE KEY-----|.*)`)
-	urlAuthRe  = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+):([^/\s@]+)@`)
-	authHdrRe  = regexp.MustCompile(`(?i)(\bAuthorization["']?\s*:\s*["']?(?:Bearer|Basic)\s+)[^\r\n"',;]+`)
+	urlAuthRe  = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]*):([^/\s@]+)@`)
+	authHdrRe  = regexp.MustCompile(`(?i)(\bAuthorization["']?\s*:\s*["']?(?:Bearer|Basic|Token|Api[-]?Key)\s+)[^\r\n"',;]+`)
 	privTokRe  = regexp.MustCompile(`(?i)(\bPRIVATE-TOKEN["']?\s*:\s*["']?)[^\r\n"',;]+`)
 	xAPIKeyRe  = regexp.MustCompile(`(?i)(\bX-Api-Key["']?\s*:\s*["']?)[^\r\n"',;]+`)
 	cookieRe   = regexp.MustCompile(`(?i)(\bCookie["']?\s*:\s*["']?)[^\r\n"']+`)
-	jsonKVRe   = regexp.MustCompile(`(?i)("(?:[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key)|db_pass|private[_-]?key|authorization|private-token|(?:set-)?cookie)"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	quotedKVRe = regexp.MustCompile(`(?i)(\b[a-z0-9_-]*(?:password|passwd|db_pass|secret|token|api[_-]?key)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
-	plainKVRe  = regexp.MustCompile(`(?i)(\b[a-z0-9_-]*(?:password|passwd|db_pass|secret|token|api[_-]?key)\s*[:=]\s*)[^\s,;'"&]+`)
+	jsonKVRe   = regexp.MustCompile(`(?i)("(?:[a-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key)|(?:[a-z0-9_-]*[_-])?pass|requirepass|masterauth|db_pass|private[_-]?key|authorization|private-token|(?:set-)?cookie)"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	quotedKVRe = regexp.MustCompile(`(?i)(\b(?:[a-z0-9_-]*(?:password|passwd|pwd|db_pass|secret|token|api[_-]?key)|(?:[a-z0-9_-]*[_-])?pass|requirepass|masterauth)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
+	plainKVRe  = regexp.MustCompile(`(?i)(\b(?:[a-z0-9_-]*(?:password|passwd|pwd|db_pass|secret|token|api[_-]?key)|(?:[a-z0-9_-]*[_-])?pass|requirepass|masterauth)\s*[:=]\s*)[^\s,;'"&]+`)
 )
 
 var secretRules = []redactRule{
@@ -92,7 +92,7 @@ var secretRules = []redactRule{
 	{re: regexp.MustCompile(`glpat-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`glrt-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`gloas-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
-	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: func(string) string { return "[REDACTED]" }},
+	{re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9\-]{10,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`\b(?:sk|rk)_live_[A-Za-z0-9]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9\-_]{10,}`), repl: func(string) string { return "[REDACTED]" }},
@@ -176,8 +176,19 @@ func hasSensitiveKeywordCI(s string, hasColon bool) bool {
 			if matchFoldAt(s, i, "db_pass") {
 				return true
 			}
+		case 'm':
+			if matchFoldAt(s, i, "masterauth") {
+				return true
+			}
+		case 'r':
+			if matchFoldAt(s, i, "requirepass") {
+				return true
+			}
 		case 'p':
-			if matchFoldAt(s, i, "passw") {
+			if matchFoldAt(s, i, "passw") || matchFoldAt(s, i, "pwd") {
+				return true
+			}
+			if matchFoldAt(s, i, "pass") && (i == 0 || s[i-1] == '_' || s[i-1] == '-' || !isWordByte(s[i-1])) {
 				return true
 			}
 			if hasColon && matchFoldAt(s, i, "private") {
@@ -249,8 +260,8 @@ func mayContainSecret(s string) bool {
 		case '_':
 			hasUnder = true
 		case 'A':
-			// \bAKIA[0-9A-Z]{16}\b (minimum length 20).
-			if i+20 <= len(s) && s[i+1] == 'K' && s[i+2] == 'I' && s[i+3] == 'A' {
+			// \b(?:AKIA|ASIA)[0-9A-Z]{16}\b (minimum length 20).
+			if i+20 <= len(s) && (s[i+1] == 'K' || s[i+1] == 'S') && s[i+2] == 'I' && s[i+3] == 'A' {
 				ok := true
 				for j := 4; j < 20; j++ {
 					c := s[i+j]

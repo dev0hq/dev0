@@ -2,17 +2,11 @@
   import type { ComponentProps } from 'svelte';
   import { coreApi } from '../../lib/coreApi';
   import { copyText } from '../../lib/ui';
-  import {
-    UiButton,
-    UiDropdownMenu,
-    UiPopover,
-    UiSelect,
-    type UiMenuItem,
-    type UiSelectItem,
-  } from '../../components/ui';
+  import type { UiMenuItem, UiSelectItem } from '../../components/ui';
   import { databaseApi } from '../../modules/database/api';
   import DbCellOverlays from './DbCellOverlays.svelte';
   import DbDataGrid from './DbDataGrid.svelte';
+  import DbDataToolbar from './DbDataToolbar.svelte';
   import DbFkAutocomplete from './DbFkAutocomplete.svelte';
   import DbSelectionStatsStrip from './DbSelectionStatsStrip.svelte';
   import { DATA_PAGE_SIZES } from './dbHelpers';
@@ -54,7 +48,6 @@
   let { editCell = $bindable(), ...p }: Props = $props();
 
   let filterBarOpen = $state(false);
-  let colVisOpen = $state(false);
   let hiddenColumns = $state<string[]>([]);
 
   $effect(() => {
@@ -147,162 +140,46 @@
 </script>
 
 <div class="data-pane">
-  <div class="data-toolbar">
-    <div class="toolbar-group">
-      {#if p.onBackFK || p.onForwardFK}
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="chevron-left"
-          disabled={!p.canBackFK}
-          title="Back FK"
-          ariaLabel="Back FK"
-          onclick={p.onBackFK}
-        />
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="chevron-right"
-          disabled={!p.canForwardFK}
-          title="Forward FK"
-          ariaLabel="Forward FK"
-          onclick={p.onForwardFK}
-        />
-      {/if}
-      {#if (p.tables?.length ?? 0) > 0 && p.onSelectTable}
-        <UiSelect
-          compact
-          mono
-          ariaLabel="Quick table switcher"
-          placeholder="Select table…"
-          items={tableItems}
-          value={p.grid.activeTable}
-          onValueChange={p.onSelectTable}
-          className="tbl-switch"
-        />
-      {/if}
-      {#if p.grid.isTableMode}
-        <UiButton
-          size="sm"
-          variant={filterBarOpen || activeFilterCount > 0 ? 'default' : 'ghost'}
-          icon="search"
-          ariaPressed={filterBarOpen}
-          onclick={() => (filterBarOpen = !filterBarOpen)}
-        >
-          Filter{#if activeFilterCount > 0}<span class="flt-badge mono">{activeFilterCount}</span>{/if}
-        </UiButton>
-      {/if}
-      {#if columns.length > 0}
-        <UiPopover
-          open={colVisOpen}
-          onOpenChange={(v) => (colVisOpen = v)}
-          align="start"
-          ariaLabel="Column visibility"
-          contentClass="col-vis-pop"
-        >
-          {#snippet trigger({ props })}
-            <button {...props} type="button" class="btn btn-sm btn-ghost">
-              Columns{hiddenColumns.length > 0 ? ` (${columns.length - hiddenColumns.length}/${columns.length})` : ''}
-            </button>
-          {/snippet}
-          <div class="col-vis-head">
-            <span class="muted col-vis-title">Visible columns</span>
-            {#if hiddenColumns.length > 0}
-              <UiButton size="sm" variant="ghost" onclick={() => (hiddenColumns = [])}>Show all</UiButton>
-            {/if}
-          </div>
-          <div class="col-vis-list">
-            {#each columns as col (col)}
-              <label class="col-vis-item mono">
-                <input type="checkbox" checked={!hiddenSet.has(col)} onchange={() => toggleColumn(col)} />
-                <span>{col}</span>
-              </label>
-            {/each}
-          </div>
-        </UiPopover>
-      {/if}
-    </div>
-
-    <div class="toolbar-group">
-      {#if editable && p.onInsertRow}
-        <UiButton size="sm" variant="ghost" icon="plus" onclick={p.onInsertRow}>Insert</UiButton>
-      {/if}
-      {#if editable && selectedIndices.length === 1 && p.onDuplicateRow}
-        <UiButton size="sm" variant="ghost" icon="copy" onclick={p.onDuplicateRow}>Duplicate row</UiButton>
-      {/if}
-      {#if p.grid.canEditRows && p.grid.pkCols.length > 0 && selectedIndices.length > 0 && p.onStageBulkDelete}
-        <UiButton size="sm" variant="ghost" icon="trash" className="danger" onclick={p.onStageBulkDelete}>
-          Delete ({selectedIndices.length})
-        </UiButton>
-      {/if}
-      {#if p.grid.result && rows.length > 0}
-        <UiDropdownMenu
-          label={selectedIndices.length > 0 ? `Copy (${selectedIndices.length}) as…` : 'Copy as…'}
-          triggerClass="btn btn-sm btn-ghost"
-          showChevron
-          align="end"
-          ariaLabel="Copy rows as format"
-          items={copyAsItems}
-        />
-      {/if}
-      {#if p.onExportAs}
-        <UiDropdownMenu
-          label="Export"
-          triggerIcon="download"
-          triggerIconSize={13}
-          triggerClass="btn btn-sm btn-ghost"
-          showChevron
-          align="end"
-          ariaLabel="Export data"
-          items={exportItems}
-        />
-      {/if}
-      {#if p.onPageSizeChange}
-        <UiSelect
-          compact
-          mono
-          ariaLabel="Rows per page"
-          items={pageSizeItems}
-          value={String(p.pageSize ?? 50)}
-          onValueChange={(v) => p.onPageSizeChange?.(Number(v) || 50)}
-          className="pg-size-sel"
-        />
-      {/if}
-      {#if p.grid.isTableMode && p.onToggleTotalCount}
-        <UiButton
-          size="sm"
-          variant={p.includeTotalCount ? 'default' : 'ghost'}
-          icon="hash"
-          ariaPressed={Boolean(p.includeTotalCount)}
-          title="Toggle exact COUNT(*) total"
-          onclick={p.onToggleTotalCount}
-        >
-          Count
-        </UiButton>
-      {/if}
-      {#if showingDisplay}<span class="mono muted pane-metrics">{showingDisplay}</span>{/if}
-      {#if p.onPageGrid}
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="chevron-left"
-          disabled={gridOffset === 0 || p.grid.running}
-          title="Previous page"
-          ariaLabel="Previous page"
-          onclick={() => p.onPageGrid?.(-1)}
-        />
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="chevron-right"
-          disabled={!p.hasMoreRows || p.grid.running}
-          title="Next page"
-          ariaLabel="Next page"
-          onclick={() => p.onPageGrid?.(1)}
-        />
-      {/if}
-    </div>
-  </div>
+  <DbDataToolbar
+    activeTable={p.grid.activeTable}
+    {tableItems}
+    isTableMode={p.grid.isTableMode}
+    {filterBarOpen}
+    {activeFilterCount}
+    {columns}
+    {hiddenColumns}
+    {hiddenSet}
+    {editable}
+    canEditRows={p.grid.canEditRows}
+    pkCount={p.grid.pkCols.length}
+    selectedCount={selectedIndices.length}
+    hasResult={Boolean(p.grid.result)}
+    rowCount={rows.length}
+    {copyAsItems}
+    {exportItems}
+    pageSize={p.pageSize ?? 50}
+    {pageSizeItems}
+    includeTotalCount={p.includeTotalCount}
+    {showingDisplay}
+    {gridOffset}
+    hasMoreRows={p.hasMoreRows}
+    running={p.grid.running}
+    canBackFK={p.canBackFK}
+    canForwardFK={p.canForwardFK}
+    onSelectTable={p.onSelectTable}
+    onBackFK={p.onBackFK}
+    onForwardFK={p.onForwardFK}
+    onToggleFilterBar={() => (filterBarOpen = !filterBarOpen)}
+    onToggleColumn={toggleColumn}
+    onShowAllColumns={() => (hiddenColumns = [])}
+    onInsertRow={p.onInsertRow}
+    onDuplicateRow={p.onDuplicateRow}
+    onStageBulkDelete={p.onStageBulkDelete}
+    onExportAs={p.onExportAs}
+    onPageSizeChange={p.onPageSizeChange}
+    onToggleTotalCount={p.onToggleTotalCount}
+    onPageGrid={p.onPageGrid}
+  />
 
   <div class="data-body">
     <DbDataGrid {...p.grid} {filterBarOpen} {hiddenColumns} selectable={Boolean(p.grid.onToggleRowSelect)} />
@@ -351,85 +228,5 @@
     background: var(--bg);
     border-top: 1px solid var(--border);
     flex: none;
-  }
-  .data-toolbar,
-  .toolbar-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-  }
-  .data-toolbar {
-    justify-content: space-between;
-    padding: 5px 10px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    flex: none;
-  }
-  .toolbar-group {
-    min-width: 0;
-  }
-  .pane-metrics {
-    font-size: 0.7857rem;
-    white-space: nowrap;
-  }
-  .flt-badge {
-    margin-left: 4px;
-    padding: 0 5px;
-    border-radius: var(--radius-xs);
-    background: var(--accent-bg);
-    color: var(--accent);
-    font-size: 0.7143rem;
-  }
-  :global(.tbl-switch) {
-    min-width: 150px;
-    max-width: 240px;
-  }
-  :global(.pg-size-sel) {
-    min-width: 78px;
-    max-width: 96px;
-  }
-  :global(.col-vis-pop) {
-    width: 220px;
-    max-height: 280px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .col-vis-head,
-  .col-vis-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .col-vis-head {
-    justify-content: space-between;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
-  .col-vis-title,
-  .col-vis-item {
-    font-size: 0.7857rem;
-  }
-  .col-vis-title {
-    font-weight: 600;
-  }
-  .col-vis-list {
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    max-height: 210px;
-  }
-  .col-vis-item {
-    padding: 3px 4px;
-    border-radius: var(--radius-xs);
-    cursor: pointer;
-  }
-  .col-vis-item:hover {
-    background: var(--surface-hover);
-  }
-  .col-vis-item input {
-    margin: 0;
   }
 </style>

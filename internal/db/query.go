@@ -80,7 +80,7 @@ func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, p
 	if err := ValidateQuery(sqlText, conn.ReadOnly, safeMode); err != nil {
 		return QueryResult{}, err
 	}
-	execSQL := InjectPagination(sqlText, limit, offset)
+	execSQL := InjectPaginationForEngine(conn.Engine, sqlText, limit, offset)
 	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return QueryResult{}, err
@@ -111,7 +111,7 @@ func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, p
 	}
 
 	start := time.Now()
-	pinned, hasTx := m.activeTx(conn.ID)
+	pinned, hasTx := m.activeTx(conn.ID, conn.DatabaseName)
 	if returnsResultRows(execSQL) {
 		var (
 			res QueryResult
@@ -519,7 +519,7 @@ func ExplainQueryAnalyze(ctx context.Context, handle *sql.DB, engine, sqlStr str
 // ExplainQueryAnalyze acquires a pooled handle and runs rollback-wrapped EXPLAIN ANALYZE.
 // Production connections are blocked unless confirmProd is true.
 func (m *Manager) ExplainQueryAnalyze(ctx context.Context, conn store.DBConnection, password, sqlStr string, confirmProd bool) (QueryPlan, error) {
-	if strings.EqualFold(conn.Env, "production") && !confirmProd {
+	if IsProdEnv(conn.Env) && !confirmProd {
 		return QueryPlan{}, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", conn.Label)
 	}
 	handle, release, err := m.acquire(conn, password)
@@ -580,7 +580,7 @@ func sanitizeCSVCell(cell string) string {
 			return false
 		}
 		switch s[0] {
-		case '=', '+', '@', '\t', '\r':
+		case '=', '+', '@', '\t', '\r', '\n':
 			return true
 		case '-':
 			return !plainNegNumRe.MatchString(strings.TrimSpace(s))

@@ -1,8 +1,9 @@
 <script lang="ts">
   import { EditorView } from '@codemirror/view';
-  import { UiButton, UiCodeEditor, UiDropdownMenu, UiMetaRow, type UiMenuItem } from '../../components/ui';
+  import { UiButton, UiCodeEditor, UiDropdownMenu, type UiMenuItem } from '../../components/ui';
   import type { QueryResult } from '../../lib/types';
   import type { DBTxOptions, DBTxStatus } from '../../modules/database/api';
+  import DbSqlTabBar from './DbSqlTabBar.svelte';
   import DbTxControls from './DbTxControls.svelte';
   import {
     extractNamedParams,
@@ -89,8 +90,6 @@
 
   let editorRef: UiCodeEditor | undefined = $state();
   let editorHostWrap: HTMLDivElement | undefined = $state();
-  let editingTabId = $state('');
-  let editingTabTitle = $state('');
   let paramValues = $state<Record<string, string>>({});
 
   const namedParams = $derived(extractNamedParams(sql));
@@ -132,11 +131,6 @@
     if (stmt) onRun(stmt);
   }
 
-  function commitRename() {
-    if (editingTabId && onRenameTab && editingTabTitle.trim()) onRenameTab(editingTabId, editingTabTitle.trim());
-    editingTabId = '';
-  }
-
   function handlePaneKeydown(e: KeyboardEvent) {
     if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
@@ -162,55 +156,18 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="wb-pane sql-pane" onkeydown={handlePaneKeydown}>
   <div class="wb-pane-head sql-head">
-    <div class="sql-strip flex-1 min-w-0" role="tablist" aria-label="SQL editor tabs">
-      {#each sqlTabs as tab (tab.id)}
-        {@const active = tab.id === activeSqlTabId}
-        <div class="sql-tab" class:active>
-          {#if editingTabId === tab.id}
-            <input
-              class="ui-input tab-rename"
-              aria-label="Rename SQL tab"
-              bind:value={editingTabTitle}
-              onblur={commitRename}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') commitRename();
-                if (e.key === 'Escape') editingTabId = '';
-              }}
-            />
-          {:else}
-            <button
-              type="button"
-              role="tab"
-              class="tab-btn"
-              aria-selected={active}
-              title={onRenameTab ? 'Double-click to rename' : tab.title}
-              onclick={() => onSelectTab(tab.id)}
-              ondblclick={() => onRenameTab && ((editingTabId = tab.id), (editingTabTitle = tab.title))}
-            >
-              <span>{tab.title}</span>{#if tab.dirty}<span class="dirty-dot" aria-label="Unsaved changes"></span>{/if}
-            </button>
-          {/if}
-          {#if sqlTabs.length > 1}
-            <button type="button" class="tab-x" aria-label={`Close ${tab.title}`} onclick={() => onCloseTab(tab.id)}>
-              ×
-            </button>
-          {/if}
-        </div>
-      {/each}
-      {#if sqlTabs.length < MAX_SQL_TABS}
-        <UiButton
-          variant="icon"
-          size="sm"
-          icon="plus"
-          title="New SQL tab (Ctrl+T)"
-          ariaLabel="New SQL tab"
-          onclick={onAddTab}
-        />
-      {/if}
-      {#if activeDatabase}<span class="badge warn mono" title="Active database context">{activeDatabase}</span>{/if}
-      {#if paneLabel}<span class="pane-lbl mono" class:muted={!draggingSQL}>{paneLabel}</span>{/if}
-      {#if !draggingSQL && result}<UiMetaRow mono items={[`${result.rowCount} rows`, `${result.durationMs} ms`]} />{/if}
-    </div>
+    <DbSqlTabBar
+      {sqlTabs}
+      {activeSqlTabId}
+      {activeDatabase}
+      {paneLabel}
+      {draggingSQL}
+      {result}
+      {onSelectTab}
+      {onAddTab}
+      {onCloseTab}
+      {onRenameTab}
+    />
     <div class="row-gap-sm sql-actions">
       <UiDropdownMenu
         label="Snippets"
@@ -321,55 +278,12 @@
     min-height: 34px;
     gap: 8px;
   }
-  .sql-strip {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    overflow-x: auto;
-  }
-  .sql-tab {
-    display: inline-flex;
-    align-items: center;
-    border-radius: var(--radius-sm);
-    border: 1px solid transparent;
-    flex: none;
-  }
-  .sql-tab.active {
-    background: var(--surface-2);
-    border-color: var(--border);
-  }
-  .tab-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    border: none;
-    background: transparent;
-    color: var(--text-2);
-    font-size: 0.7857rem;
-    font-weight: 500;
-    padding: 3px 7px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .sql-tab.active .tab-btn {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .dirty-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: var(--radius-full);
-    background: var(--accent);
-    flex: none;
-  }
-  .tab-rename,
   .param-in,
   .timeout-in {
     height: var(--input-h-sm);
     padding: 0 5px;
     font-size: 0.7857rem;
   }
-  .tab-rename,
   .param-in {
     width: 112px;
   }
@@ -377,36 +291,8 @@
     width: 48px;
     text-align: right;
   }
-  .tab-x {
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    padding: 0 5px 0 0;
-    font-size: 0.8571rem;
-    cursor: pointer;
-    line-height: 1;
-  }
-  .tab-x:hover,
-  .tab-x:focus-visible {
-    color: var(--text);
-  }
-  .tab-x:focus-visible {
-    outline: 2px solid var(--accent);
-    border-radius: var(--radius-xs);
-  }
-  .sql-actions,
-  .sql-tab,
-  .dirty-dot,
-  .params-bar {
+  .sql-actions {
     flex: none;
-  }
-  .pane-lbl {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    margin-left: 6px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .params-bar {
     display: flex;
@@ -416,6 +302,7 @@
     padding: 5px 10px;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
+    flex: none;
   }
   .inline-kv {
     display: inline-flex;

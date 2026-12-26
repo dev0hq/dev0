@@ -34,7 +34,7 @@ type IPCv7Deps struct {
 	MCP    MCPDaemonHandler
 }
 
-// ValidateIPCv7Version reports whether v is a supported IPC wire version (v6 or v7; v5 retired).
+// ValidateIPCv7Version reports whether v is a supported IPC wire version (v7 or v8; v6 retired).
 func ValidateIPCv7Version(v int) bool {
 	return v >= MinProtocolVersion && v <= ProtocolVersion
 }
@@ -113,6 +113,28 @@ func RegisterIPCv7Handlers(s *Server, deps IPCv7Deps) error {
 			return map[string]any{"method": method, "delivered": delivered}, nil
 		}); err != nil {
 			return err
+		}
+		if approvalHandler, ok := deps.MCP.(MCPApprovalHandler); ok {
+			if err := s.Register("mcp.approval.pending", func(_ context.Context, _ json.RawMessage) (any, error) {
+				return approvalHandler.ListPendingApprovals(), nil
+			}); err != nil {
+				return err
+			}
+			if err := s.Register("mcp.approval.resolve", func(_ context.Context, params json.RawMessage) (any, error) {
+				var req struct {
+					ID      string `json:"id"`
+					Approve bool   `json:"approve"`
+				}
+				if len(params) == 0 || json.Unmarshal(params, &req) != nil || strings.TrimSpace(req.ID) == "" {
+					return nil, errors.New("approval id is required")
+				}
+				if err := approvalHandler.ResolveApproval(strings.TrimSpace(req.ID), req.Approve); err != nil {
+					return nil, err
+				}
+				return map[string]any{"resolved": true, "id": strings.TrimSpace(req.ID), "approved": req.Approve}, nil
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

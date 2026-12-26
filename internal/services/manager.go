@@ -264,14 +264,3 @@ func (m *Manager) Close() {
 	case <-time.After(3 * time.Second):
 	}
 }
-
-func (m *Manager) findManifest(id string) (config.ServiceManifest, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, mf := range m.manifests {
-		if mf.ID == id {
-			return mf, true
-		}
-	}
-	return config.ServiceManifest{}, false
-}

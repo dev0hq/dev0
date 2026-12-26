@@ -24,14 +24,15 @@ type logWatchEntry struct {
 
 // LogsModule exposes the unified ring buffer, 25 MiB rotating session index, and confined file tailer.
 type LogsModule struct {
-	mu      sync.RWMutex
-	active  bool
-	deps    Deps
-	buf     *logs.RingBuffer
-	idx     *logs.SessionIndex
-	unsub   func()
-	api     *LogsAPI
-	watches map[string]*logWatchEntry
+	mu         sync.RWMutex
+	active     bool
+	deps       Deps
+	buf        *logs.RingBuffer
+	idx        *logs.SessionIndex
+	unsub      func()
+	api        *LogsAPI
+	watches    map[string]*logWatchEntry
+	alertRules []LogAlertRule
 }
 
 // LogQueryResult returns matched entries alongside any regex or predicate parse error.
@@ -45,10 +46,15 @@ func NewLogsModule(buf *logs.RingBuffer) *LogsModule {
 	idx := logs.NewSessionIndex(logs.DefaultSessionIndexMaxBytes)
 	m := &LogsModule{buf: buf, idx: idx, watches: make(map[string]*logWatchEntry)}
 	if buf != nil {
-		for _, e := range buf.Query("all", "all", "", 2000) {
-			idx.Add(e)
+		// RingBuffer.Query returns newest-first; replay reversed so SessionIndex stays oldest->newest.
+		initial := buf.Query("all", "all", "", 2000)
+		for i := len(initial) - 1; i >= 0; i-- {
+			idx.Add(initial[i])
 		}
-		m.unsub = buf.Subscribe(idx.Add)
+		m.unsub = buf.Subscribe(func(e logs.Entry) {
+			idx.Add(e)
+			m.evalLiveAlert(e)
+		})
 	}
 	m.api = &LogsAPI{m: m}
 	return m
@@ -90,7 +96,33 @@ func (m *LogsModule) Init(deps Deps) error {
 		m.watches = make(map[string]*logWatchEntry)
 	}
 	m.mu.Unlock()
+	m.reloadAlertRules(deps.DB)
 	return nil
+}
+
+// Start auto-restores persisted default workspace log watch targets on startup.
+func (m *LogsModule) Start(ctx context.Context) {
+	_, deps, err := m.state()
+	if err != nil || deps.DB == nil || deps.DB.SQL() == nil || deps.Config == nil {
+		return
+	}
+	items, err := deps.DB.ListLogWatchSets("default")
+	if err != nil || len(items) == 0 {
+		return
+	}
+	wwwRoots := deps.Config().WWWRoots
+	for _, item := range items {
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		if _, verr := validateTailLogPath(item.Path, deps.Paths.LogsDir, wwwRoots); verr != nil {
+			continue
+		}
+		if _, serr := os.Lstat(item.Path); serr != nil {
+			continue
+		}
+		_ = m.api.WatchLogFile(item.Path, item.Parser)
+	}
 }
 
 func (m *LogsModule) Close() error {
@@ -393,7 +425,20 @@ func (api *LogsAPI) WatchLogFile(path, parserName string) error {
 	api.m.mu.Unlock()
 
 	go func() {
-		werr := logs.WatchFileFrom(ctx, clean, parserName, info, func(e logs.Entry) {
+		wcfg := logs.WatchBackoffConfig{
+			MinInterval:      logs.WatchBackoffMin,
+			MaxInterval:      logs.WatchBackoffMax,
+			MaxEntriesPerSec: logs.WatchMaxEntriesPerSec,
+		}
+		if strings.HasPrefix(parserName, "plugin:") && !slices.Contains(logs.RegisteredPluginLogParsers(), parserName) {
+			pluginID := strings.TrimSpace(strings.TrimPrefix(parserName, "plugin:"))
+			if pm := api.m.pluginsMod(); pm != nil && pluginID != "" {
+				wcfg.PluginParser = func(pctx context.Context, source string, lines []string) ([]logs.Entry, error) {
+					return pm.parseLogsForHost(pctx, pluginID, source, lines)
+				}
+			}
+		}
+		werr := logs.WatchFileWithConfig(ctx, clean, parserName, info, wcfg, func(e logs.Entry) {
 			if buf != nil {
 				buf.AppendEntry(e)
 			}
@@ -441,9 +486,7 @@ func (api *LogsAPI) ListLogParsers() []string {
 		add(name)
 	}
 	extras := make([]string, 0)
-	for _, name := range logs.RegisteredPluginLogParsers() {
-		extras = append(extras, name)
-	}
+	extras = append(extras, logs.RegisteredPluginLogParsers()...)
 	if pm := api.m.pluginsMod(); pm != nil {
 		for _, id := range pm.listRunningLogParserIDs() {
 			extras = append(extras, "plugin:"+id)

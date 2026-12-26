@@ -20,272 +20,143 @@ type scannedStmt struct {
 	tokens []sqlToken
 }
 
-func isDollarTagStart(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
-}
-
-func isDollarTagCont(b byte) bool {
-	return isDollarTagStart(b) || (b >= '0' && b <= '9')
-}
-
-// matchDollarTag returns the length of a PostgreSQL dollar-quote delimiter starting at s[i] (including both '$'),
-// or 0 if s[i:] does not begin with $$ or $tag$.
-func matchDollarTag(s string, i int) int {
-	if i >= len(s) || s[i] != '$' {
-		return 0
-	}
-	if i+1 < len(s) && s[i+1] == '$' {
-		return 2
-	}
-	j := i + 1
-	if j >= len(s) || !isDollarTagStart(s[j]) {
-		return 0
-	}
-	j++
-	for j < len(s) && isDollarTagCont(s[j]) {
-		j++
-	}
-	if j < len(s) && s[j] == '$' {
-		return j - i + 1
-	}
-	return 0
-}
-
 // scanAndSplitSQL parses SQL into semicolon-delimited statements while skipping comments and quoted/dollar-quoted strings.
 // It returns unclosed=true when a string literal or block comment is not properly terminated.
 func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
-	var (
-		curTokens []sqlToken
-		depth     int
-		prevSym   byte
-	)
+	stmts, unclosed, _ = scanAndSplitSQLWithMode(sqlText, sqlScanMode{
+		backslashEscape: true,
+		hashComment:     true,
+		bracketIdent:    false,
+		dollarQuote:     true,
+		execComment:     true,
+	})
+	return stmts, unclosed
+}
+
+func scanAndSplitSQLWithMode(sqlText string, mode sqlScanMode) (stmts []scannedStmt, unclosed bool, flags sqlScanFlags) {
+	mode.dollarQuote = true
+	mode.execComment = true
+	lexTokens, uncl, lexFlags := LexSQL(sqlText, mode)
+	flags = lexFlags
+	unclosed = uncl
+
+	var curTokens []sqlToken
 	flush := func() {
 		if len(curTokens) > 0 {
 			stmts = append(stmts, scannedStmt{tokens: curTokens})
 			curTokens = nil
 		}
-		depth = 0
-		prevSym = 0
 	}
 
-	inSingle := false
-	inSingleEscape := false
-	inDouble := false
-	inBacktick := false
-	inLineComment := false
-	inBlockComment := false
-	dollarTag := ""
-
-	for i := 0; i < len(sqlText); i++ {
-		ch := sqlText[i]
-		var next byte
-		if i+1 < len(sqlText) {
-			next = sqlText[i+1]
-		}
-		if inLineComment {
-			if ch == '\n' {
-				inLineComment = false
-			}
-			continue
-		}
-		if inBlockComment {
-			if ch == '*' && next == '/' {
-				inBlockComment = false
-				i++
-			}
-			continue
-		}
-		if dollarTag != "" {
-			if ch == '$' && strings.HasPrefix(sqlText[i:], dollarTag) {
-				i += len(dollarTag) - 1
-				dollarTag = ""
-				prevSym = '$'
-			}
-			continue
-		}
-		if inSingle {
-			if inSingleEscape && ch == '\\' && next != 0 {
-				i++
-				continue
-			}
-			if ch == '\'' {
-				if next == '\'' {
-					i++
-				} else {
-					inSingle = false
-					inSingleEscape = false
-					prevSym = '\''
-				}
-			}
-			continue
-		}
-		if inDouble {
-			if ch == '"' {
-				if next == '"' {
-					i++
-				} else {
-					inDouble = false
-					prevSym = '"'
-				}
-			}
-			continue
-		}
-		if inBacktick {
-			if ch == '`' {
-				if next == '`' {
-					i++
-				} else {
-					inBacktick = false
-					prevSym = '`'
-				}
-			}
-			continue
-		}
-
-		// Outside strings and comments.
-		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
-			continue
-		}
-		if ch == '-' && next == '-' {
-			inLineComment = true
-			i++
-			continue
-		}
-		if ch == '#' {
-			inLineComment = true
-			continue
-		}
-		if ch == '/' && next == '*' {
-			inBlockComment = true
-			i++
-			continue
-		}
-		if (ch == 'E' || ch == 'e') && next == '\'' && prevSym != 'A' {
-			inSingle = true
-			inSingleEscape = true
-			i++
-			continue
-		}
-		if ch == '\'' {
-			inSingle = true
-			// Fail closed: MySQL treats backslash as an escape inside single-quoted strings by default.
-			inSingleEscape = true
-			continue
-		}
-		if ch == '"' {
-			inDouble = true
-			continue
-		}
-		if ch == '`' {
-			inBacktick = true
-			continue
-		}
-		if ch == '$' {
-			if tagLen := matchDollarTag(sqlText, i); tagLen > 0 {
-				dollarTag = sqlText[i : i+tagLen]
-				i += tagLen - 1
-				continue
-			}
-		}
-		if ch == ';' {
+	for _, tok := range lexTokens {
+		switch tok.Kind {
+		case SQLTokSemicolon:
 			flush()
-			continue
-		}
-		if ch == '(' {
-			depth++
-			prevSym = '('
-			continue
-		}
-		if ch == ')' {
-			if depth > 0 {
-				depth--
-			}
-			prevSym = ')'
-			continue
-		}
-		if ch == '=' {
-			curTokens = append(curTokens, sqlToken{upper: "=", depth: depth, prevSym: prevSym})
-			prevSym = '='
-			continue
-		}
-		if isIdentByte(ch) {
-			start := i
-			for i+1 < len(sqlText) && isIdentByte(sqlText[i+1]) {
-				i++
-			}
+		case SQLTokWord:
 			curTokens = append(curTokens, sqlToken{
-				upper:   strings.ToUpper(sqlText[start : i+1]),
-				depth:   depth,
-				prevSym: prevSym,
+				upper:   tok.Upper,
+				depth:   tok.Depth,
+				prevSym: tok.PrevSym,
 			})
-			prevSym = 'A'
-			continue
+		case SQLTokSymbol:
+			if tok.Raw == "=" {
+				curTokens = append(curTokens, sqlToken{
+					upper:   "=",
+					depth:   tok.Depth,
+					prevSym: tok.PrevSym,
+				})
+			}
 		}
-		prevSym = ch
-	}
-
-	if inSingle || inDouble || inBacktick || inBlockComment || dollarTag != "" {
-		unclosed = true
 	}
 	flush()
-	return stmts, unclosed
+	return stmts, unclosed, flags
 }
 
 var readOnlyBlockedVerbs = map[string]bool{
-	"INSERT":    true,
-	"UPDATE":    true,
-	"DELETE":    true,
-	"REPLACE":   true,
-	"DROP":      true,
-	"TRUNCATE":  true,
-	"ALTER":     true,
-	"CREATE":    true,
-	"MERGE":     true,
-	"GRANT":     true,
-	"REVOKE":    true,
-	"CALL":      true,
-	"EXEC":      true,
-	"EXECUTE":   true,
-	"COPY":      true,
-	"LOAD":      true,
-	"VACUUM":    true,
-	"ATTACH":    true,
-	"DETACH":    true,
-	"SET":       true,
-	"BEGIN":     true,
-	"START":     true,
-	"COMMIT":    true,
-	"ROLLBACK":  true,
-	"DO":        true,
-	"SAVEPOINT": true,
-	"RELEASE":   true,
-	"LOCK":      true,
-	"UNLOCK":    true,
-	"REINDEX":   true,
-	"ANALYZE":   true,
-	"CLUSTER":   true,
-	"COMMENT":   true,
-	"RENAME":    true,
-	"IMPORT":    true,
-	"REFRESH":   true,
+	"INSERT":     true,
+	"UPDATE":     true,
+	"DELETE":     true,
+	"REPLACE":    true,
+	"DROP":       true,
+	"TRUNCATE":   true,
+	"ALTER":      true,
+	"CREATE":     true,
+	"MERGE":      true,
+	"GRANT":      true,
+	"REVOKE":     true,
+	"CALL":       true,
+	"EXEC":       true,
+	"EXECUTE":    true,
+	"COPY":       true,
+	"LOAD":       true,
+	"VACUUM":     true,
+	"ATTACH":     true,
+	"DETACH":     true,
+	"SET":        true,
+	"BEGIN":      true,
+	"START":      true,
+	"COMMIT":     true,
+	"ROLLBACK":   true,
+	"DO":         true,
+	"SAVEPOINT":  true,
+	"RELEASE":    true,
+	"LOCK":       true,
+	"UNLOCK":     true,
+	"REINDEX":    true,
+	"ANALYZE":    true,
+	"CLUSTER":    true,
+	"COMMENT":    true,
+	"RENAME":     true,
+	"IMPORT":     true,
+	"REFRESH":    true,
+	"SHUTDOWN":   true,
+	"KILL":       true,
+	"FLUSH":      true,
+	"RESET":      true,
+	"PURGE":      true,
+	"BACKUP":     true,
+	"RESTORE":    true,
+	"DBCC":       true,
+	"BULK":       true,
+	"OPTIMIZE":   true,
+	"REPAIR":     true,
+	"CHECKPOINT": true,
+	"DISCARD":    true,
+	"PREPARE":    true,
+	"DEALLOCATE": true,
 }
 
 var safeModeBlockedVerbs = map[string]bool{
-	"DROP":     true,
-	"TRUNCATE": true,
-	"ALTER":    true,
-	"GRANT":    true,
-	"REVOKE":   true,
-	"CALL":     true,
-	"EXEC":     true,
-	"EXECUTE":  true,
-	"COPY":     true,
-	"LOAD":     true,
-	"VACUUM":   true,
-	"ATTACH":   true,
-	"DETACH":   true,
-	"DO":       true,
-	"REINDEX":  true,
+	"DROP":       true,
+	"TRUNCATE":   true,
+	"ALTER":      true,
+	"GRANT":      true,
+	"REVOKE":     true,
+	"CALL":       true,
+	"EXEC":       true,
+	"EXECUTE":    true,
+	"COPY":       true,
+	"LOAD":       true,
+	"VACUUM":     true,
+	"ATTACH":     true,
+	"DETACH":     true,
+	"DO":         true,
+	"REINDEX":    true,
+	"SHUTDOWN":   true,
+	"KILL":       true,
+	"FLUSH":      true,
+	"RESET":      true,
+	"PURGE":      true,
+	"BACKUP":     true,
+	"RESTORE":    true,
+	"DBCC":       true,
+	"BULK":       true,
+	"OPTIMIZE":   true,
+	"REPAIR":     true,
+	"CHECKPOINT": true,
+	"DISCARD":    true,
+	"PREPARE":    true,
+	"DEALLOCATE": true,
 }
 
 var actionWritePragmas = map[string]bool{
@@ -367,6 +238,28 @@ func hasWhereAtDepth(tokens []sqlToken, startIdx, targetDepth int) bool {
 		}
 		if tokens[i].depth == targetDepth && tokens[i].upper == "WHERE" {
 			return true
+		}
+	}
+	return false
+}
+
+func hasSelectInto(tokens []sqlToken) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	inSelect := make(map[int]bool)
+	for _, tok := range tokens {
+		switch tok.upper {
+		case "SELECT":
+			inSelect[tok.depth] = true
+		case "INSERT", "REPLACE", "MERGE", "DELETE", "UPDATE", "CREATE", "ALTER", "DROP":
+			if tok.prevSym == '(' || tok.depth == tokens[0].depth {
+				inSelect[tok.depth] = false
+			}
+		case "INTO":
+			if inSelect[tok.depth] {
+				return true
+			}
 		}
 	}
 	return false
@@ -460,6 +353,13 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 		}
 	}
 
+	if (readOnly || safeMode) && (first == "SELECT" || first == "WITH") && hasSelectInto(tokens) {
+		if readOnly {
+			return fmt.Errorf("blocked by read-only lock: SELECT ... INTO is not allowed")
+		}
+		return fmt.Errorf("blocked by Safe Mode: SELECT ... INTO requires disabling Safe Mode")
+	}
+
 	if first == "WITH" {
 		// Inspect every CTE subquery (immediately after '(') and the top-level main statement.
 		for i := 1; i < len(tokens); i++ {
@@ -512,6 +412,9 @@ func stripLeadingSQLComments(s string) string {
 			continue
 		}
 		if ch == '/' && i+1 < len(s) && s[i+1] == '*' {
+			if i+2 < len(s) && s[i+2] == '!' {
+				break
+			}
 			end := strings.Index(s[i+2:], "*/")
 			if end < 0 {
 				return ""
@@ -538,10 +441,6 @@ func firstSQLVerb(s string) string {
 	return strings.ToUpper(body[:end])
 }
 
-func isIdentByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
-}
-
 func eqFoldLimit(s string) bool {
 	if len(s) != 5 {
 		return false
@@ -562,8 +461,22 @@ func hasTopLevelLimit(sql string) bool {
 	return false
 }
 
+func validateQueryWithMode(trimmed string, mode sqlScanMode, readOnly, safeMode bool) (sqlScanFlags, error) {
+	stmts, unclosed, flags := scanAndSplitSQLWithMode(trimmed, mode)
+	if unclosed {
+		return flags, fmt.Errorf("blocked: SQL contains unterminated string literal or comment")
+	}
+	for _, st := range stmts {
+		if err := validateStatement(st.tokens, readOnly, safeMode); err != nil {
+			return flags, err
+		}
+	}
+	return flags, nil
+}
+
 // ValidateQuery fails closed on unclosed quotes/comments and validates every statement
-// (including CTEs, multi-statement SQL, PRAGMA writes, and EXPLAIN ANALYZE).
+// across dialect quoting modes (MySQL backslash/'#'//*!...*/, ANSI/Postgres/SQLite, and MSSQL [ident]),
+// including CTEs, multi-statement SQL, SELECT ... INTO, PRAGMA writes, and EXPLAIN ANALYZE.
 func ValidateQuery(sqlText string, readOnly, safeMode bool) error {
 	trimmed := strings.TrimSpace(sqlText)
 	if trimmed == "" {
@@ -572,20 +485,75 @@ func ValidateQuery(sqlText string, readOnly, safeMode bool) error {
 	if !readOnly && !safeMode {
 		return nil
 	}
-	stmts, unclosed := scanAndSplitSQL(trimmed)
-	if unclosed {
-		return fmt.Errorf("blocked: SQL contains unterminated string literal or comment")
+	baseMode := sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: false}
+	flags, err := validateQueryWithMode(trimmed, baseMode, readOnly, safeMode)
+	if err != nil {
+		return err
 	}
-	for _, st := range stmts {
-		if err := validateStatement(st.tokens, readOnly, safeMode); err != nil {
+	if !flags.sawBackslashInSingle && !flags.sawHash && !flags.sawBracket {
+		return nil
+	}
+	var extraModes []sqlScanMode
+	if flags.sawBackslashInSingle || flags.sawHash {
+		extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: true, bracketIdent: false})
+		if flags.sawBackslashInSingle && flags.sawHash {
+			extraModes = append(extraModes,
+				sqlScanMode{backslashEscape: true, hashComment: false, bracketIdent: false},
+				sqlScanMode{backslashEscape: false, hashComment: true, bracketIdent: false},
+			)
+		}
+	}
+	if flags.sawBracket {
+		extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: true})
+		if flags.sawBackslashInSingle {
+			extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: false, bracketIdent: true})
+		}
+		if flags.sawHash {
+			extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: true, bracketIdent: true})
+		}
+	}
+	for _, m := range extraModes {
+		if _, err := validateQueryWithMode(trimmed, m, readOnly, safeMode); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// hasTopLevelMSSQLBound reports whether sql already contains TOP, OFFSET, or FETCH at top level.
+func hasTopLevelMSSQLBound(sql string) bool {
+	stmts, _, _ := scanAndSplitSQLWithMode(sql, sqlScanModeForDialect(DialectMSSQL))
+	for _, st := range stmts {
+		for _, tok := range st.tokens {
+			if tok.depth == 0 && (tok.upper == "TOP" || tok.upper == "OFFSET" || tok.upper == "FETCH") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasTopLevelOrderBy reports whether sql contains an ORDER BY clause at parenthesis depth 0.
+func hasTopLevelOrderBy(sql string, mode sqlScanMode) bool {
+	stmts, _, _ := scanAndSplitSQLWithMode(sql, mode)
+	for _, st := range stmts {
+		for i := 0; i+1 < len(st.tokens); i++ {
+			if st.tokens[i].depth == 0 && st.tokens[i].upper == "ORDER" && st.tokens[i+1].upper == "BY" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // InjectPagination wraps simple SELECT statements lacking LIMIT with a safe page bound.
 func InjectPagination(sqlText string, limit, offset int) string {
+	return InjectPaginationForEngine("", sqlText, limit, offset)
+}
+
+// InjectPaginationForEngine applies dialect-aware pagination:
+// T-SQL OFFSET/FETCH for MSSQL, LIMIT/OFFSET for SQLite, MySQL, MariaDB, and PostgreSQL.
+func InjectPaginationForEngine(engine, sqlText string, limit, offset int) string {
 	if limit <= 0 {
 		limit = defaultQueryLimit
 	} else if limit > maxQueryLimit {
@@ -602,6 +570,19 @@ func InjectPagination(sqlText string, limit, offset int) string {
 	case "SELECT", "WITH":
 	default:
 		return sqlText
+	}
+	dialect := NormalizeSQLDialect(engine)
+	if dialect == DialectMSSQL {
+		if hasTopLevelMSSQLBound(trimmed) {
+			return trimmed
+		}
+		if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, sqlScanModeForDialect(DialectMSSQL)); unclosed || len(stmts) > 1 {
+			return sqlText
+		}
+		if !hasTopLevelOrderBy(trimmed, sqlScanModeForDialect(DialectMSSQL)) {
+			return fmt.Sprintf("%s ORDER BY (SELECT NULL) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
+		}
+		return fmt.Sprintf("%s OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
 	}
 	if hasTopLevelLimit(trimmed) {
 		return trimmed

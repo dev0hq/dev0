@@ -47,26 +47,26 @@ func (f *fakeMCPDaemonHandler) Notify(method string, _ json.RawMessage) (int, er
 }
 
 func TestIPCv7NegotiationRetiresV5(t *testing.T) {
-	if ProtocolVersion != 7 || MinProtocolVersion != 6 {
+	if ProtocolVersion != 8 || MinProtocolVersion != 7 {
 		t.Fatalf("unexpected protocol constants: ProtocolVersion=%d MinProtocolVersion=%d", ProtocolVersion, MinProtocolVersion)
 	}
-	if v, err := NegotiateProtocolVersion(0); err != nil || v != 7 {
-		t.Fatalf("expected 0->7, got v=%d err=%v", v, err)
+	if v, err := NegotiateProtocolVersion(0); err != nil || v != 8 {
+		t.Fatalf("expected 0->8, got v=%d err=%v", v, err)
+	}
+	if v, err := NegotiateProtocolVersion(8); err != nil || v != 8 {
+		t.Fatalf("expected 8->8, got v=%d err=%v", v, err)
 	}
 	if v, err := NegotiateProtocolVersion(7); err != nil || v != 7 {
 		t.Fatalf("expected 7->7, got v=%d err=%v", v, err)
 	}
-	if v, err := NegotiateProtocolVersion(6); err != nil || v != 6 {
-		t.Fatalf("expected 6->6, got v=%d err=%v", v, err)
-	}
-	for _, old := range []int{5, 4, 3} {
+	for _, old := range []int{6, 5, 4, 3} {
 		_, err := NegotiateProtocolVersion(old)
-		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade") {
-			t.Fatalf("expected explicit upgrade error for v%d, got %v", old, err)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "upgrade via dev0 v8.x") {
+			t.Fatalf("expected explicit upgrade-via-v8.x error for v%d, got %v", old, err)
 		}
 	}
-	if _, err := NegotiateProtocolVersion(8); err == nil {
-		t.Fatal("expected error for future protocol version 8")
+	if _, err := NegotiateProtocolVersion(9); err == nil {
+		t.Fatal("expected error for future protocol version 9")
 	}
 }
 
@@ -222,7 +222,7 @@ func TestIPCv7HandlersPTYOverlayEnvAndStream(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	client := NewClient(ep, DefaultDialTimeout)
 	hello, err := client.Hello(ctx, HelloParams{

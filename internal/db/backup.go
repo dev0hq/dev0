@@ -194,7 +194,7 @@ func RestoreSQLiteFromDir(conn store.DBConnection, backupPath, backupsDir string
 
 func isBackupExt(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".bak", ".sql", ".gz", ".dump", ".sqlite", ".db":
+	case ".bak", ".sql", ".gz", ".dump", ".sqlite", ".db", ".enc":
 		return true
 	default:
 		return false

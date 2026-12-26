@@ -121,7 +121,8 @@ func startFakeStreamsV2RESPServer(t *testing.T) (store.DBConnection, *[]string, 
 						_, _ = fmt.Fprint(w, "*2\r\n")
 						writeBulk(w, "job")
 						writeBulk(w, "auto")
-						_, _ = fmt.Fprint(w, "*0\r\n")
+						_, _ = fmt.Fprint(w, "*1\r\n")
+						writeBulk(w, "1700000000-0")
 					default:
 						_, _ = fmt.Fprint(w, "+OK\r\n")
 					}
@@ -247,7 +248,7 @@ func TestStreamsV2OperationsAndGuards(t *testing.T) {
 		t.Fatalf("StreamClaim failed: claimed=%+v err=%v", claimed, err)
 	}
 	autoRes, err := c.StreamAutoClaim(conn, "", "orders", "workers", "worker-2", 5000, "0-0", 10, true)
-	if err != nil || autoRes.NextStart != "0-0" || len(autoRes.Entries) != 1 || autoRes.Entries[0].Values["job"] != "auto" {
+	if err != nil || autoRes.NextStart != "0-0" || len(autoRes.Entries) != 1 || autoRes.Entries[0].Values["job"] != "auto" || len(autoRes.DeletedIDs) != 1 || autoRes.DeletedIDs[0] != "1700000000-0" {
 		t.Fatalf("StreamAutoClaim failed: res=%+v err=%v", autoRes, err)
 	}
 

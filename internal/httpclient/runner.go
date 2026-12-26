@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 const (
@@ -137,9 +139,13 @@ func SendWithSetCookies(parentCtx context.Context, req Request, files []Multipar
 		bodyReader = strings.NewReader(req.Body)
 	}
 
-	timeout := 20 * time.Second
-	if req.TimeoutSec > 0 && req.TimeoutSec <= 120 {
-		timeout = time.Duration(req.TimeoutSec) * time.Second
+	timeout := defaultRequestTimeout
+	if req.TimeoutSec > 0 {
+		if req.TimeoutSec > maxRequestTimeoutSecond {
+			timeout = maxRequestTimeoutSecond * time.Second
+		} else {
+			timeout = time.Duration(req.TimeoutSec) * time.Second
+		}
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
@@ -334,7 +340,7 @@ func RunCollection(
 		out.ExecutedSteps++
 
 		if err != nil {
-			stepRes.Error = err.Error()
+			stepRes.Error = store.Redact(err.Error())
 			stepRes.Passed = false
 			out.FailedSteps++
 			out.Steps = append(out.Steps, stepRes)

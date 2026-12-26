@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev0.sh/schemas/config.v8.schema.json",
+  "title": "dev0 Global Configuration v8",
+  "description": "Sectioned global configuration persisted at %AppData%\\dev0\\config.json (schemaVersion 8).",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 8,
+      "description": "Global config schema version. Must be 8 for v8 configs."
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Appearance and typography settings.",
+      "properties": {
+        "theme": {
+          "type": "string",
+          "enum": ["system", "dark", "light"],
+          "description": "UI appearance mode."
+        },
+        "accentOverride": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Optional #RRGGBB accent color override."
+        },
+        "density": {
+          "type": "string",
+          "enum": ["compact", "comfortable"],
+          "description": "Vertical spacing density."
+        },
+        "fontSize": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 18,
+          "description": "Base UI font size in pixels."
+        },
+        "translucentBackdrop": {
+          "type": "boolean",
+          "description": "Enable translucent window backdrop where supported."
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Local domain discovery and loopback networking settings.",
+      "properties": {
+        "wwwRoots": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Local directories scanned for sites."
+        },
+        "tld": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+          "description": "Local domain TLD without leading dot (for example test)."
+        },
+        "bindAddress": {
+          "type": "string",
+          "enum": ["127.0.0.1", "::1"],
+          "description": "Strict loopback bind address."
+        },
+        "dnsEnabled": {
+          "type": "boolean",
+          "description": "Enable built-in loopback DNS responder."
+        },
+        "dnsPort": {
+          "type": "integer",
+          "anyOf": [
+            { "const": 0 },
+            { "const": 53 },
+            { "minimum": 1024, "maximum": 65535 }
+          ],
+          "description": "Loopback DNS port (53 or 1024..65535)."
+        }
+      }
+    },
+    "runtimes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Managed runtimes, editors, and stack profiles.",
+      "properties": {
+        "runtimeDir": { "type": "string" },
+        "activePhp": { "type": "string" },
+        "defaultEditor": { "type": "string" },
+        "customEditors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "path"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string" },
+              "path": { "type": "string", "minLength": 1 },
+              "args": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "activePhp": { "type": "string" },
+              "defaultEditor": { "type": "string" },
+              "webServer": {
+                "type": "string",
+                "enum": ["nginx", "caddy", "apache", "native"]
+              },
+              "nodeVersion": { "type": "string" },
+              "servicePorts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "enabledServices": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "backupsAndLogs": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Database backup retention and log rotation settings.",
+      "properties": {
+        "backupDir": { "type": "string" },
+        "backupRetention": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "backupSchedule": {
+          "type": "string",
+          "enum": ["off", "hourly", "daily"]
+        },
+        "logRotateMaxMb": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "logRotateKeep": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        }
+      }
+    },
+    "desktop": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Desktop shell, tray, hotkey, and updater preferences.",
+      "properties": {
+        "launchAtStartup": { "type": "boolean" },
+        "startMinimized": { "type": "boolean" },
+        "autoStartServices": { "type": "boolean" },
+        "autoStartTray": { "type": "boolean" },
+        "minimizeToTray": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "autoCheckUpdates": { "type": "boolean" },
+        "updateChannel": {
+          "type": "string",
+          "enum": ["stable", "prerelease"],
+          "description": "Release feed channel used by the updater."
+        },
+        "globalHotkey": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Default safety guardrail settings.",
+      "properties": {
+        "safeModeDefault": {
+          "type": "boolean",
+          "description": "Default Safe Mode state for SQL and Redis connections."
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Opt-in local MCP server and HTTP hub configuration.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": {
+          "type": "string",
+          "enum": ["read-only", "interactive-write"]
+        },
+        "port": {
+          "type": "integer",
+          "anyOf": [
+            { "const": 0 },
+            { "minimum": 1024, "maximum": 65535 }
+          ]
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowNonProdSessionRules": { "type": "boolean" },
+            "maxSessionRuleTtlMin": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1440
+            },
+            "auditExportMaxRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50000
+            }
+          }
+        }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Enabled and disabled workbench module IDs.",
+      "properties": {
+        "enabledModules": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "disabledModules": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "overrides": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "User overrides for keybindings, hooks, service ports/binaries, and per-site Node versions.",
+      "properties": {
+        "keybindings": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "hooks": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "servicePorts": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "serviceBinaries": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "siteNodeVersions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.*_/\\-]{0,63}$"
+          }
+        }
+      }
+    },
+    "daemon": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Headless per-user dev0d runtime daemon settings and subsystem ownership flags.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "autoStart": { "type": "boolean" },
+        "idleTimeoutSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "ownProxy": { "type": "boolean" },
+        "ownTunnels": { "type": "boolean" },
+        "ownScheduler": { "type": "boolean" },
+        "ownMCP": { "type": "boolean" },
+        "ownPTY": { "type": "boolean" },
+        "ownDataPlane": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in flag to host shared DB/Redis pools and pinned transactions inside dev0d."
+        }
+      }
+    },
+    "remotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Default settings for remote SSH devboxes.",
+      "properties": {
+        "defaultTimeoutSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "allowAutoTunnel": { "type": "boolean" }
+      }
+    },
+    "proxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Local reverse-proxy engine and FastCGI pool configuration.",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["native", "nginx", "caddy", "apache"]
+        },
+        "httpPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "httpsPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "trafficCapture": { "type": "boolean" },
+        "fastCgiKeepAlive": { "type": "boolean" }
+      }
+    },
+    "windowSync": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Multi-window live state synchronization settings.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "syncActiveWorkspace": { "type": "boolean" }
+      }
+    },
+    "activeOverlay": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+      "description": "Active workspace environment overlay identifier."
+    },
+    "worktrees": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Global defaults for ephemeral branch worktree stacks.",
+      "properties": {
+        "baseDir": { "type": "string" },
+        "domainSuffix": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$"
+        },
+        "autoCloneDb": { "type": "boolean" },
+        "autoCleanup": { "type": "boolean" },
+        "maxActive": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    }
+  }
+}

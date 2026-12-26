@@ -80,6 +80,13 @@
       });
     }
 
+    const kindRank: Record<SpanRow['kind'], number> = { http: 0, sql: 1, log: 2, mail: 3 };
+    rows.sort((a, b) => {
+      if (a.offsetMs !== b.offsetMs) return a.offsetMs - b.offsetMs;
+      if (kindRank[a.kind] !== kindRank[b.kind]) return kindRank[a.kind] - kindRank[b.kind];
+      return a.id.localeCompare(b.id);
+    });
+
     const totalMs = Math.max(1, maxEnd);
     return { totalMs, rows };
   });

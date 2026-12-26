@@ -40,20 +40,20 @@ func TestBookmarksLosslessMigrationAndPreMigrationBackup(t *testing.T) {
 		t.Fatalf("apply v3 migration: %v", err)
 	}
 
-	// Verify dev0.v3.*.bak.db pre-migration snapshot was created cleanly.
+	// Verify dev0.bak.*.bak.db pre-migration snapshot was created cleanly.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)
 	}
 	foundBackup := false
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "dev0.v3.") && strings.HasSuffix(e.Name(), ".bak.db") {
+		if strings.HasPrefix(e.Name(), "dev0.bak.") && strings.HasSuffix(e.Name(), ".bak.db") {
 			foundBackup = true
 			break
 		}
 	}
 	if !foundBackup {
-		t.Fatalf("expected dev0.v3.*.bak.db pre-migration backup in %s", dir)
+		t.Fatalf("expected dev0.bak.*.bak.db pre-migration backup in %s", dir)
 	}
 
 	// Verify legacy table is gone.

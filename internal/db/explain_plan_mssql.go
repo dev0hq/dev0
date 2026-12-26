@@ -35,6 +35,14 @@ func buildMSSQLPlanResult(stmt, rawXML string, started time.Time, analyze bool) 
 	return res, nil
 }
 
+const mssqlCleanupTimeout = 5 * time.Second
+
+func cleanupMSSQLOption(execFn func(context.Context, string) (sql.Result, error), stmt string) {
+	ctx, cancel := context.WithTimeout(context.Background(), mssqlCleanupTimeout)
+	defer cancel()
+	_, _ = execFn(ctx, stmt)
+}
+
 func explainMSSQLPlan(ctx context.Context, handle *sql.DB, stmt string, analyze bool) (ExplainPlanResult, error) {
 	start := time.Now()
 	sqlConn, err := handle.Conn(ctx)
@@ -47,7 +55,9 @@ func explainMSSQLPlan(ctx context.Context, handle *sql.DB, stmt string, analyze 
 		if _, err := sqlConn.ExecContext(ctx, "SET SHOWPLAN_XML ON"); err != nil {
 			return ExplainPlanResult{}, fmt.Errorf("enable SHOWPLAN_XML: %w", err)
 		}
-		defer func() { _, _ = sqlConn.ExecContext(context.Background(), "SET SHOWPLAN_XML OFF") }()
+		defer cleanupMSSQLOption(func(c context.Context, q string) (sql.Result, error) {
+			return sqlConn.ExecContext(c, q)
+		}, "SET SHOWPLAN_XML OFF")
 
 		rows, err := sqlConn.QueryContext(ctx, stmt)
 		if err != nil {
@@ -72,7 +82,9 @@ func explainMSSQLPlan(ctx context.Context, handle *sql.DB, stmt string, analyze 
 	if _, err := tx.ExecContext(ctx, "SET STATISTICS XML ON"); err != nil {
 		return ExplainPlanResult{}, fmt.Errorf("enable STATISTICS XML: %w", err)
 	}
-	defer func() { _, _ = tx.ExecContext(context.Background(), "SET STATISTICS XML OFF") }()
+	defer cleanupMSSQLOption(func(c context.Context, q string) (sql.Result, error) {
+		return tx.ExecContext(c, q)
+	}, "SET STATISTICS XML OFF")
 
 	rows, err := tx.QueryContext(ctx, stmt)
 	if err != nil {

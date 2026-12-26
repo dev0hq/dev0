@@ -48,7 +48,7 @@ func TestCreatePHPAndUpsertEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected .dev0.json: %v", err)
 	}
-	if !strings.Contains(string(manifestBytes), `"schemaVersion": 4`) ||
+	if !strings.Contains(string(manifestBytes), `"schemaVersion": 8`) ||
 		!strings.Contains(string(manifestBytes), `"php": "8.3"`) ||
 		!strings.Contains(string(manifestBytes), `"editor": "phpstorm"`) {
 		t.Fatalf("unexpected manifest: %s", string(manifestBytes))
@@ -57,7 +57,7 @@ func TestCreatePHPAndUpsertEnv(t *testing.T) {
 	if err != nil || parsed == nil || migrated {
 		t.Fatalf("LoadWorkspaceManifest failed: parsed=%+v migrated=%v err=%v", parsed, migrated, err)
 	}
-	if parsed.SchemaVersion != config.WorkspaceSchemaVersionV4 || parsed.Runtimes.PHP != "8.3" {
+	if parsed.SchemaVersion != config.WorkspaceSchemaVersionV8 || parsed.Runtimes.PHP != "8.3" {
 		t.Fatalf("unexpected parsed v4 manifest: %+v", parsed)
 	}
 	insp, err := workspace.Inspect(res.Dir, nil)
@@ -294,8 +294,8 @@ func TestCreateNewFrameworkScaffolds(t *testing.T) {
 			if !strings.Contains(string(manifest), tc.wantRuntime) {
 				t.Errorf("manifest missing %s:\n%s", tc.wantRuntime, string(manifest))
 			}
-			if !strings.Contains(string(manifest), `"schemaVersion": 4`) {
-				t.Errorf("manifest missing schemaVersion 4:\n%s", string(manifest))
+			if !strings.Contains(string(manifest), `"schemaVersion": 8`) {
+				t.Errorf("manifest missing schemaVersion 8:\n%s", string(manifest))
 			}
 			if insp, err := workspace.Inspect(res.Dir, nil); err != nil || !insp.HasManifest || insp.NeedsMigration {
 				t.Errorf("workspace.Inspect(%s) failed: insp=%+v err=%v", tc.template, insp, err)

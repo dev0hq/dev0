@@ -18,7 +18,7 @@ func (api *ReviewsAPI) GetPRChecks(accountID, repo string, number int) (githost.
 	if err != nil {
 		return githost.PRChecksSummary{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 25*time.Second)
 	defer cancel()
 	summary, err := githost.ListPRCheckRuns(ctx, acct, tok, strings.TrimSpace(repo), number)
 	if err != nil {
@@ -40,7 +40,7 @@ func (api *ReviewsAPI) SetPRThreadResolved(accountID, repo string, number int, t
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := githost.SetReviewThreadResolved(ctx, acct, tok, strings.TrimSpace(repo), number, cleanThread, resolved); err != nil {
 		return err
@@ -62,7 +62,7 @@ func (api *ReviewsAPI) SubmitDraftReview(accountID, repo string, number int, req
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 25*time.Second)
 	defer cancel()
 	if err := githost.SubmitBatchReview(ctx, acct, tok, strings.TrimSpace(repo), number, req); err != nil {
 		return err

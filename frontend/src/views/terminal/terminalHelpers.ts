@@ -32,6 +32,7 @@ export interface TerminalTab {
   status: 'connecting' | 'connected' | 'closed' | 'error';
   commandState?: Osc133CommandState;
   lastExitCode?: number | null;
+  daemonSessionId?: string;
   seq: number;
 }
 
@@ -54,7 +55,7 @@ export const MODE_ITEMS: UiTabItem[] = [
 ];
 
 export function ptySessionId(tab: TerminalTab): string {
-  return `${tab.id}-${tab.seq}`;
+  return tab.daemonSessionId || `${tab.id}-${tab.seq}`;
 }
 
 export function formatOutputPreview(raw: string): string {

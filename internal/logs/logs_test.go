@@ -66,6 +66,28 @@ func TestJSONParserRedactsEscapedUnicodeKeysAndValues(t *testing.T) {
 	}
 }
 
+func TestJSONParserRedactsCompoundKeysAndDeepNesting(t *testing.T) {
+	e := parseJSON("api", `{"level":"info","msg":"cfg","db_password":"pw1","auth_token":"tk2","x-api-key":"ak3","pwd":"pw4","pass":"pw5","bypass":"ok"}`)
+	for _, secret := range []string{"pw1", "tk2", "ak3", "pw4", "pw5"} {
+		if strings.Contains(e.Raw, secret) || strings.Contains(e.Details, secret) {
+			t.Fatalf("expected compound secret %q redacted, got raw=%q", secret, e.Raw)
+		}
+	}
+	if !strings.Contains(e.Raw, `"bypass":"ok"`) {
+		t.Fatalf("expected non-secret bypass field preserved, got raw=%q", e.Raw)
+	}
+
+	// Build JSON nested deeper than maxJSONPrettyDepth (32).
+	deep := `{"password":"deepsecret"}`
+	for i := 0; i < maxJSONPrettyDepth+4; i++ {
+		deep = `{"n":` + deep + `}`
+	}
+	de := parseJSON("api", deep)
+	if strings.Contains(de.Raw, "deepsecret") {
+		t.Fatalf("expected deeply nested secret redacted/truncated, got raw=%q", de.Raw)
+	}
+}
+
 func TestRingBufferQueryLongSearchFallsBackSafely(t *testing.T) {
 	rb := NewRingBuffer(5)
 	longNeedle := strings.Repeat("a", maxSearchRegexBytes+20) + "[unclosed"

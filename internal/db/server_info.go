@@ -146,6 +146,8 @@ func (m *Manager) GetServerSummary(ctx context.Context, conn store.DBConnection,
 			return getPostgresServerSummary(ctx, h, &summary)
 		case "sqlite":
 			return getSQLiteServerSummary(ctx, h, conn, &summary)
+		case "mssql":
+			return getMSSQLServerSummary(ctx, h, &summary)
 		default:
 			return fmt.Errorf("unsupported database engine %q", conn.Engine)
 		}
@@ -213,6 +215,24 @@ func getSQLiteServerSummary(ctx context.Context, h *sql.DB, conn store.DBConnect
 	return nil
 }
 
+func getMSSQLServerSummary(ctx context.Context, h *sql.DB, s *ServerSummary) error {
+	var ver, user, dbName, host sql.NullString
+	if err := h.QueryRowContext(ctx, `SELECT @@VERSION, SUSER_SNAME(), COALESCE(DB_NAME(), ''), COALESCE(@@SERVERNAME, '')`).Scan(&ver, &user, &dbName, &host); err != nil {
+		return err
+	}
+	s.Version = trimServerVersion("mssql", ver.String)
+	s.CurrentUser, s.CurrentDatabase, s.Hostname = user.String, dbName.String, host.String
+	var uptime sql.NullInt64
+	if h.QueryRowContext(ctx, `SELECT DATEDIFF_BIG(SECOND, sqlserver_start_time, SYSDATETIME()) FROM sys.dm_os_sys_info`).Scan(&uptime) == nil {
+		s.UptimeSec = uptime.Int64
+	}
+	var active sql.NullInt64
+	if h.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1`).Scan(&active) == nil {
+		s.ActiveConns = int(active.Int64)
+	}
+	return nil
+}
+
 // ListServerProcesses returns active server sessions/queries (empty slice for SQLite).
 func (m *Manager) ListServerProcesses(ctx context.Context, conn store.DBConnection, password string) ([]ServerProcess, error) {
 	if strings.EqualFold(strings.TrimSpace(conn.Engine), "sqlite") {
@@ -226,6 +246,8 @@ func (m *Manager) ListServerProcesses(ctx context.Context, conn store.DBConnecti
 			procs, qerr = listMySQLProcesses(ctx, h)
 		case "postgres":
 			procs, qerr = listPostgresProcesses(ctx, h)
+		case "mssql":
+			procs, qerr = listMSSQLProcesses(ctx, h)
 		default:
 			return fmt.Errorf("unsupported database engine %q", conn.Engine)
 		}
@@ -287,6 +309,36 @@ func listPostgresProcesses(ctx context.Context, h *sql.DB) ([]ServerProcess, err
 	return out, rows.Err()
 }
 
+func listMSSQLProcesses(ctx context.Context, h *sql.DB) ([]ServerProcess, error) {
+	rows, err := h.QueryContext(ctx, `
+		SELECT CAST(s.session_id AS VARCHAR(20)),
+		       COALESCE(s.login_name, ''),
+		       COALESCE(s.host_name, ''),
+		       COALESCE(DB_NAME(s.database_id), ''),
+		       COALESCE(r.command, s.status, ''),
+		       COALESCE(r.total_elapsed_time / 1000, 0),
+		       COALESCE(r.status, s.status, ''),
+		       COALESCE(t.text, '')
+		FROM sys.dm_exec_sessions s
+		LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
+		OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t
+		WHERE s.is_user_process = 1
+		ORDER BY s.session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]ServerProcess, 0)
+	for rows.Next() {
+		var p ServerProcess
+		if err := rows.Scan(&p.ID, &p.User, &p.Host, &p.Database, &p.Command, &p.TimeSec, &p.State, &p.Query); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // KillServerProcess cancels an active query/process by positive integer ID.
 // Refuses execution when conn.ReadOnly is true.
 func (m *Manager) KillServerProcess(ctx context.Context, conn store.DBConnection, password, processID string) error {
@@ -315,6 +367,9 @@ func (m *Manager) KillServerProcess(ctx context.Context, conn store.DBConnection
 				return fmt.Errorf("process %d could not be cancelled (already exited or not permitted)", pid)
 			}
 			return nil
+		case "mssql":
+			_, qerr := h.ExecContext(ctx, fmt.Sprintf("KILL %d", pid))
+			return qerr
 		default:
 			return fmt.Errorf("unsupported database engine %q", conn.Engine)
 		}
@@ -344,6 +399,8 @@ func (m *Manager) ListServerVariables(ctx context.Context, conn store.DBConnecti
 			items, qerr = listPostgresVariables(ctx, h, lf)
 		case "sqlite":
 			items = listSQLiteVariables(ctx, h, lf)
+		case "mssql":
+			items, qerr = listMSSQLVariables(ctx, h, lf)
 		default:
 			return fmt.Errorf("unsupported database engine %q", conn.Engine)
 		}
@@ -402,6 +459,25 @@ func listSQLiteVariables(ctx context.Context, h *sql.DB, lf string) []ServerKV {
 	return out
 }
 
+func listMSSQLVariables(ctx context.Context, h *sql.DB, lf string) ([]ServerKV, error) {
+	rows, err := h.QueryContext(ctx, `SELECT name, CAST(value_in_use AS NVARCHAR(256)), COALESCE(description, 'config') FROM sys.configurations ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]ServerKV, 0)
+	for rows.Next() {
+		var kv ServerKV
+		if err := rows.Scan(&kv.Name, &kv.Value, &kv.Category); err != nil {
+			return nil, err
+		}
+		if matchServerKVFilter(kv, lf) {
+			out = append(out, kv)
+		}
+	}
+	return out, rows.Err()
+}
+
 // ListServerStatus returns runtime server metrics (or PRAGMA/storage stats on SQLite), filtered case-insensitively.
 func (m *Manager) ListServerStatus(ctx context.Context, conn store.DBConnection, password, filter string) ([]ServerKV, error) {
 	lf := strings.ToLower(strings.TrimSpace(filter))
@@ -415,6 +491,8 @@ func (m *Manager) ListServerStatus(ctx context.Context, conn store.DBConnection,
 			items, qerr = listPostgresStatus(ctx, h, lf)
 		case "sqlite":
 			items = listSQLiteStatus(ctx, h, lf)
+		case "mssql":
+			items, qerr = listMSSQLStatus(ctx, h, lf)
 		default:
 			return fmt.Errorf("unsupported database engine %q", conn.Engine)
 		}
@@ -467,6 +545,28 @@ func listSQLiteStatus(ctx context.Context, h *sql.DB, lf string) []ServerKV {
 	return out
 }
 
+func listMSSQLStatus(ctx context.Context, h *sql.DB, lf string) ([]ServerKV, error) {
+	rows, err := h.QueryContext(ctx, `SELECT TOP 100 RTRIM(counter_name), CAST(cntr_value AS VARCHAR(32)), RTRIM(object_name) FROM sys.dm_os_performance_counters WHERE instance_name = '' OR instance_name = '_Total' ORDER BY object_name, counter_name`)
+	if err != nil {
+		if isPermissionDeniedError(err) {
+			return []ServerKV{}, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]ServerKV, 0)
+	for rows.Next() {
+		var kv ServerKV
+		if err := rows.Scan(&kv.Name, &kv.Value, &kv.Category); err != nil {
+			return nil, err
+		}
+		if matchServerKVFilter(kv, lf) {
+			out = append(out, kv)
+		}
+	}
+	return out, rows.Err()
+}
+
 // ListServerUsers returns database accounts/roles (empty slice on SQLite or MySQL permission errors).
 func (m *Manager) ListServerUsers(ctx context.Context, conn store.DBConnection, password string) ([]ServerUser, error) {
 	if strings.EqualFold(strings.TrimSpace(conn.Engine), "sqlite") {
@@ -480,6 +580,8 @@ func (m *Manager) ListServerUsers(ctx context.Context, conn store.DBConnection, 
 			users, qerr = listMySQLUsers(ctx, h)
 		case "postgres":
 			users, qerr = listPostgresUsers(ctx, h)
+		case "mssql":
+			users, qerr = listMSSQLUsers(ctx, h)
 		default:
 			return fmt.Errorf("unsupported database engine %q", conn.Engine)
 		}
@@ -504,6 +606,35 @@ func listMySQLUsers(ctx context.Context, h *sql.DB) ([]ServerUser, error) {
 			return nil, err
 		}
 		out = append(out, ServerUser{Name: user.String, Host: host.String, CanLogin: true})
+	}
+	return out, rows.Err()
+}
+
+func listMSSQLUsers(ctx context.Context, h *sql.DB) ([]ServerUser, error) {
+	rows, err := h.QueryContext(ctx, `
+		SELECT name, type_desc,
+		       CASE WHEN IS_SRVROLEMEMBER('sysadmin', name) = 1 THEN 1 ELSE 0 END,
+		       CASE WHEN authentication_type <> 0 THEN 1 ELSE 0 END
+		FROM sys.database_principals
+		WHERE type IN ('S', 'U', 'G') AND name NOT LIKE '##%'
+		ORDER BY name`)
+	if err != nil {
+		if isPermissionDeniedError(err) {
+			return []ServerUser{}, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]ServerUser, 0)
+	for rows.Next() {
+		var u ServerUser
+		var su, login int
+		if err := rows.Scan(&u.Name, &u.Grants, &su, &login); err != nil {
+			return nil, err
+		}
+		u.Superuser = su == 1
+		u.CanLogin = login == 1
+		out = append(out, u)
 	}
 	return out, rows.Err()
 }

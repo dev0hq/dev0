@@ -3,6 +3,7 @@
   import { Events } from '@wailsio/runtime';
   import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
+  import { isProdEnv } from '../../lib/prodEnv';
   import { redisApi, type RedisConnection } from '../../modules/redis/api';
 
   interface Props {
@@ -122,7 +123,7 @@
       void stopMonitor();
       return;
     }
-    if (conn.env === 'production') {
+    if (isProdEnv(conn.env)) {
       onGuardMutation(
         'Start MONITOR on production?',
         `MONITOR adds server overhead on "${conn.label}". Stream is redacted and auto-stops after 5 minutes.`,

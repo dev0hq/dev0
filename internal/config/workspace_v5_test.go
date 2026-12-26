@@ -14,9 +14,9 @@ func TestWorkspaceManifestV5ParseAndMigrate(t *testing.T) {
 		wantErr     bool
 	}{
 		{
-			name:        "v4 auto-adapts",
-			raw:         `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
-			wantMigrate: true,
+			name:    "v4 rejected",
+			raw:     `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
+			wantErr: true,
 		},
 		{
 			name:        "v5 valid overlays",
@@ -86,21 +86,13 @@ func TestWorkspaceManifestV5ParseAndMigrate(t *testing.T) {
 		t.Fatal("did not expect staging classified as prod")
 	}
 
-	// File migration creates backup and upgrades to v5.
+	// File migration rejects v4 manifests.
 	dir := t.TempDir()
 	wsPath := filepath.Join(dir, WorkspaceManifestFilename)
 	if err := os.WriteFile(wsPath, []byte(`{"schemaVersion":4,"name":"mig-app","domain":"mig.test"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateWorkspaceFileV5(dir); err != nil {
-		t.Fatalf("MigrateWorkspaceFileV5: %v", err)
-	}
-	baks, err := filepath.Glob(filepath.Join(dir, ".dev0.v4.*.bak.json"))
-	if err != nil || len(baks) != 1 {
-		t.Fatalf("expected 1 v4 backup, got %v err=%v", baks, err)
-	}
-	loaded, needMig, err := LoadWorkspaceManifestV5(dir)
-	if err != nil || needMig || loaded == nil || loaded.SchemaVersion != 5 || loaded.Name != "mig-app" {
-		t.Fatalf("unexpected loaded v5 manifest: mf=%+v needMig=%v err=%v", loaded, needMig, err)
+	if err := MigrateWorkspaceFileV5(dir); err == nil {
+		t.Fatal("expected MigrateWorkspaceFileV5 to reject v4")
 	}
 }

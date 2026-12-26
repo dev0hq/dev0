@@ -53,8 +53,8 @@ func TestDiffTableDataStreamBeyondLegacyCapAndBidirectional(t *testing.T) {
 	}
 	// Extra row in target -> removed.
 	_, _ = stmtT.Exec(5501, "extra", "only-target")
-	_ = stmtS.Close()
-	_ = stmtT.Close()
+	defer func() { _ = stmtS.Close() }()
+	defer func() { _ = stmtT.Close() }()
 	_ = txS.Commit()
 	_ = txT.Commit()
 	_ = srcH.Close()
@@ -134,6 +134,14 @@ func TestDiffTableDataStreamWhereFilterAndGuards(t *testing.T) {
 		"status = 'paid' /* block */",
 		"status = 'paid'\x00",
 		"1=1 INTO OUTFILE '/tmp/x'",
+		"(status = 'paid'",
+		"status = 'paid'))",
+		"status = 'paid') OR (1=1",
+		"1=1 UNION SELECT 1",
+		"id IN (SELECT id FROM orders)",
+		"status = 'paid' # comment",
+		"status = 'paid'\nOR 1=1",
+		"status = 'paid'\rOR 1=1",
 	} {
 		if _, err := mgr.DiffTableDataStream(context.Background(), src, "", tgt, "", DataDiffStreamOptions{
 			Table: "orders",
@@ -145,8 +153,43 @@ func TestDiffTableDataStreamWhereFilterAndGuards(t *testing.T) {
 		}
 	}
 
+	// Literal string values containing keywords/parens remain valid.
+	for _, okWhere := range []string{
+		"(status = 'paid')",
+		"status = 'union'",
+		"status = 'a)b'",
+	} {
+		if _, err := validateDataDiffWhere(okWhere); err != nil {
+			t.Fatalf("expected WHERE=%q to be allowed, got %v", okWhere, err)
+		}
+	}
+
 	// Empty table name rejected.
 	if _, err := mgr.DiffTableDataStream(context.Background(), store.DBConnection{Engine: "sqlite"}, "", tgt, "", DataDiffStreamOptions{}); err == nil {
 		t.Fatal("expected error for empty table name")
+	}
+}
+
+func TestDiffTableDataStreamCollationSafeOrder(t *testing.T) {
+	dir := t.TempDir()
+	src := seedDiffSQLite(t, filepath.Join(dir, "ci_src.sqlite"), `
+		CREATE TABLE tags (code TEXT PRIMARY KEY COLLATE NOCASE, label TEXT);
+		INSERT INTO tags VALUES ('alpha', 'A'), ('Beta', 'B'), ('gamma', 'G');
+	`)
+	tgt := seedDiffSQLite(t, filepath.Join(dir, "ci_tgt.sqlite"), `
+		CREATE TABLE tags (code TEXT PRIMARY KEY COLLATE NOCASE, label TEXT);
+		INSERT INTO tags VALUES ('alpha', 'A'), ('Beta', 'B2'), ('gamma', 'G');
+	`)
+	mgr := NewManager(nil)
+	defer mgr.ClosePools()
+
+	res, err := mgr.DiffTableDataStream(context.Background(), src, "", tgt, "", DataDiffStreamOptions{
+		Table: "tags",
+	})
+	if err != nil {
+		t.Fatalf("DiffTableDataStream with NOCASE text PK failed: %v", err)
+	}
+	if res.Summary.Changed != 1 || res.Summary.Unchanged != 2 || res.Summary.Added != 0 || res.Summary.Removed != 0 {
+		t.Fatalf("unexpected summary for NOCASE diff: %+v", res.Summary)
 	}
 }

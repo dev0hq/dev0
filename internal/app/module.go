@@ -152,6 +152,8 @@ type Deps struct {
 	EventsEmit            func(event string, data ...any)
 	Notify                func(category, title, body string)
 	OnServiceStateChanged func()
+	OnMCPToolsChanged     func()
+	OnMCPResourceUpdated  func(uri string)
 	ResolveConn           func(id string) (store.DBConnection, string, error)
 	DialSSH               func(ctx context.Context, hostID, network, addr string) (net.Conn, error)
 	ListSites             func() []vhosts.Site

@@ -164,7 +164,7 @@ test.describe('Reviews CI Checks & Annotations E2E', () => {
     await installReviewsRuntime(page);
 
     await railButtonLocator(page, 'Reviews').click();
-    await page.getByText('ci: shard fuzz matrix to 4 workers').click();
+    await page.getByRole('button', { name: 'Diff', exact: true }).click();
     const viewTabs = page.getByRole('tablist', { name: 'Pull request view mode' });
     await expect(viewTabs).toBeVisible();
     await viewTabs.getByRole('tab', { name: /Checks/i }).click();
@@ -180,7 +180,7 @@ test.describe('Reviews CI Checks & Annotations E2E', () => {
     await installReviewsRuntime(page);
 
     await railButtonLocator(page, 'Reviews').click();
-    await page.getByText('ci: shard fuzz matrix to 4 workers').click();
+    await page.getByRole('button', { name: 'Diff', exact: true }).click();
     const viewTabs = page.getByRole('tablist', { name: 'Pull request view mode' });
 
     await viewTabs.getByRole('tab', { name: /Files \(1\)/i }).click();

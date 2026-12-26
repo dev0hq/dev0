@@ -24,7 +24,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-var AppVersion = "8.0.0"
+var AppVersion = "9.0.0"
 
 // BootstrapPayload is returned once on app boot to hydrate the Svelte shell.
 type BootstrapPayload struct {
@@ -218,7 +218,13 @@ func (a *App) buildDeps() Deps {
 		EventsEmit:            a.emitEvent,
 		Notify:                a.Notify,
 		OnServiceStateChanged: a.UpdateTrayStatus,
-		ResolveConn:           a.resolveConn,
+		OnMCPToolsChanged: func() {
+			a.NotifyMCPToolsListChanged()
+		},
+		OnMCPResourceUpdated: func(uri string) {
+			a.NotifyMCPResourcesUpdated(uri)
+		},
+		ResolveConn: a.resolveConn,
 		DialSSH: func(ctx context.Context, hostID, network, addr string) (net.Conn, error) {
 			if sm := sshMod(); sm != nil {
 				return sm.Dial(ctx, hostID, network, addr)
@@ -358,6 +364,7 @@ func NewWithOptions(opts AppOptions) (*App, error) {
 		return nil, err
 	}
 	secrets := store.NewKeyringStore("dev0")
+	metaDB.SetSecretStore(secrets)
 	a, err := newAppWithDepsOptions(paths, cfg, metaDB, secrets, nil, opts)
 	if err != nil {
 		_ = metaDB.Close()
@@ -412,7 +419,7 @@ func (a *App) RunCLI(name string, args []string) (any, bool, error) {
 // IsMCPEnabled reports whether the opt-in local MCP bridge is enabled in config.json.
 func (a *App) IsMCPEnabled() bool {
 	cfg := a.getConfig()
-	return cfg.MCP.Enabled || cfg.MCPEnabled
+	return cfg.MCP.Enabled
 }
 
 // PrepareTray creates the native system tray before wailsApp.Run() so Wails v3 sees custom

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { UiButton, UiEmptyState, UiSelect, UiSplitPane, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import { UiButton, UiSplitPane, UiStatusDot, type UiSelectItem } from '../../components/ui';
   import HttpTrafficDetailPane from './HttpTrafficDetailPane.svelte';
+  import HttpTrafficListPane from './HttpTrafficListPane.svelte';
   import { httpApi, type CapturedExchange } from '../../modules/http/api';
   import { isDesktop } from '../../lib/invoke';
   import type { Site } from '../../lib/types';
-  import { methodBadgeTone, sanitizeURLsInText, statusTone } from './httpHelpers';
+  import { sanitizeURLsInText } from './httpHelpers';
 
   interface Props {
     sites: Site[];
@@ -102,15 +103,6 @@
       return;
     }
     if (running && !busy) void refresh(true);
-  }
-
-  function shortPath(raw: string): string {
-    try {
-      const u = new URL(raw);
-      return `${u.pathname}${u.search}`;
-    } catch {
-      return raw;
-    }
   }
 
   async function refresh(silent = false, preserveErr = false) {
@@ -261,67 +253,22 @@
   ariaLabel="Resize captured traffic list"
 >
   {#snippet first()}
-    <aside class="wb-sidebar traffic-pane">
-      <div class="wb-sidebar-head">
-        <span class="sidebar-title">Captured</span>
-        <span class="mono muted sidebar-count">{filteredExchanges.length}/{exchanges.length}</span>
-      </div>
-      <div class="traffic-filters">
-        <input
-          class="ui-input sm-in flex-1"
-          type="text"
-          aria-label="Search captured traffic"
-          placeholder="Filter URL or host…"
-          bind:value={searchQuery}
-        />
-        <UiSelect
-          compact
-          ariaLabel="Filter method"
-          items={METHOD_FILTERS}
-          value={methodFilter}
-          onValueChange={(v) => (methodFilter = v)}
-        />
-        <UiSelect
-          compact
-          ariaLabel="Filter status"
-          items={STATUS_FILTERS}
-          value={statusFilter}
-          onValueChange={(v) => (statusFilter = v)}
-        />
-      </div>
-      <div class="wb-sidebar-list">
-        {#if filteredExchanges.length === 0}
-          <UiEmptyState
-            centered
-            icon="activity"
-            title={exchanges.length > 0
-              ? 'No matching requests'
-              : running
-                ? 'Waiting for traffic'
-                : 'Traffic proxy stopped'}
-            description={exchanges.length > 0
-              ? 'Clear or adjust the search, method, or status filters above.'
-              : running
-                ? `Send requests to http://${listenAddr}/ to inspect them.`
-                : 'Start the opt-in loopback proxy to inspect local requests.'}
-          />
-        {:else}
-          {#each filteredExchanges as ex (ex.id)}
-            <button
-              type="button"
-              class="list-row tx-row"
-              class:sel-row={selectedId === ex.id}
-              onclick={() => (selectedId = ex.id)}
-            >
-              <span class="mono method-tag tone-{methodBadgeTone(ex.method)}">{ex.method}</span>
-              <span class="mono tx-path" title={ex.url}>{shortPath(ex.url)}</span>
-              <span class="mono status-pill tone-{statusTone(ex.statusCode)}">{ex.statusCode || 'ERR'}</span>
-              <span class="mono muted tx-ms">{ex.durationMs} ms</span>
-            </button>
-          {/each}
-        {/if}
-      </div>
-    </aside>
+    <HttpTrafficListPane
+      totalCount={exchanges.length}
+      {filteredExchanges}
+      {selectedId}
+      {running}
+      {listenAddr}
+      {searchQuery}
+      {methodFilter}
+      {statusFilter}
+      methodFilters={METHOD_FILTERS}
+      statusFilters={STATUS_FILTERS}
+      onSearchChange={(v) => (searchQuery = v)}
+      onMethodFilterChange={(v) => (methodFilter = v)}
+      onStatusFilterChange={(v) => (statusFilter = v)}
+      onSelect={(id) => (selectedId = id)}
+    />
   {/snippet}
 
   {#snippet second()}
@@ -352,78 +299,6 @@
   }
   .proxy-url-chip:hover {
     border-color: var(--accent-border);
-  }
-  .traffic-filters {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
-    flex: none;
-  }
-  .sm-in {
-    height: var(--input-h-sm);
-    font-size: 0.8571rem;
-    padding: 0 8px;
-    min-width: 0;
-  }
-  .traffic-pane {
-    height: 100%;
-  }
-  .sidebar-title,
-  .sidebar-count {
-    font-size: 0.7857rem;
-  }
-  .sidebar-title {
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .tx-row {
-    width: 100%;
-    text-align: left;
-    gap: 8px;
-    padding: 7px 10px;
-    cursor: pointer;
-  }
-  .method-tag {
-    font-size: 0.7857rem;
-    font-weight: 700;
-    min-width: 44px;
-    flex: none;
-  }
-  .status-pill {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    flex: none;
-  }
-  .method-tag.tone-ok,
-  .status-pill.tone-ok {
-    color: var(--teal);
-  }
-  .method-tag.tone-warn,
-  .status-pill.tone-warn {
-    color: var(--accent);
-  }
-  .method-tag.tone-red,
-  .status-pill.tone-red {
-    color: var(--red);
-  }
-  .method-tag.tone-off {
-    color: var(--text-2);
-  }
-  .tx-path {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 0.8571rem;
-  }
-  .tx-ms {
-    flex: none;
-    white-space: nowrap;
-    font-size: 0.7857rem;
   }
   .err-text {
     overflow-wrap: anywhere;

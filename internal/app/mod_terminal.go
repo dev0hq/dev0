@@ -246,7 +246,7 @@ func buildTerminalEnvForDeps(deps Deps, workDir string) []string {
 		wsDir = site.Path
 	}
 
-	var wsManifest *config.WorkspaceManifestV4
+	var wsManifest *config.WorkspaceManifestV8
 	if wsDir != "" {
 		if mf, _, mErr := config.LoadWorkspaceManifest(wsDir); mErr == nil {
 			wsManifest = mf
@@ -358,7 +358,7 @@ func matchSiteForDir(sites []vhosts.Site, dir string) (vhosts.Site, bool) {
 	return best, bestLen >= 0
 }
 
-func resolveSiteNodeSpec(cfg config.Config, site vhosts.Site, hasSite bool, workDir, wsDir string, mf *config.WorkspaceManifestV4) string {
+func resolveSiteNodeSpec(cfg config.Config, site vhosts.Site, hasSite bool, workDir, wsDir string, mf *config.WorkspaceManifestV8) string {
 	if len(cfg.SiteNodeVersions) > 0 {
 		keys := make([]string, 0, 4)
 		if hasSite {

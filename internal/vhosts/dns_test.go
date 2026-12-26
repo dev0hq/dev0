@@ -176,3 +176,19 @@ func TestValidateDNSPort(t *testing.T) {
 		}
 	}
 }
+
+func TestNewDNSServerWithBindLoopbackValidation(t *testing.T) {
+	if _, err := NewDNSServerWithBind("0.0.0.0", DefaultDNSPort, "test", nil); err == nil {
+		t.Fatal("expected non-loopback bind address rejected")
+	}
+	srv, err := NewDNSServerWithBind("::1", DefaultDNSPort, "test", nil)
+	if err != nil {
+		t.Fatalf("expected ::1 accepted, got %v", err)
+	}
+	if err := srv.SetBindAddress("127.0.0.1"); err != nil {
+		t.Fatalf("SetBindAddress(127.0.0.1): %v", err)
+	}
+	if err := srv.SetBindAddress("192.168.1.1"); err == nil {
+		t.Fatal("expected private LAN IP rejected")
+	}
+}

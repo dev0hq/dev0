@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiDialog, UiSelect } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import { databaseApi } from '../../modules/database/api';
   import type { DBConnection, ImportPreview } from '../../lib/types';
 
@@ -62,7 +63,7 @@
         filePath: importPath.trim(),
         format: importFormat,
         hasHeader: importHasHeader,
-        confirmProd: active.env === 'production' ? importConfirmProd : false,
+        confirmProd: isProdEnv(active.env) ? importConfirmProd : false,
       });
       onLog('db', 'ok', `Imported ${res.rowsInserted} row(s) into ${table} (${res.durationMs} ms)`);
       onClose();
@@ -109,7 +110,7 @@
         <span>First row contains column headers</span>
       </label>
     {/if}
-    {#if active?.env === 'production'}
+    {#if active && isProdEnv(active.env)}
       <label class="check-row">
         <input type="checkbox" bind:checked={importConfirmProd} />
         <span>I confirm importing into production connection "{active.label}"</span>
@@ -144,10 +145,7 @@
       <UiButton
         variant="primary"
         size="sm"
-        disabled={importBusy ||
-          !importPath.trim() ||
-          !importTable ||
-          (active?.env === 'production' && !importConfirmProd)}
+        disabled={importBusy || !importPath.trim() || !importTable || (isProdEnv(active?.env) && !importConfirmProd)}
         onclick={runDataImport}
       >
         {importBusy ? 'Importing…' : 'Import rows'}

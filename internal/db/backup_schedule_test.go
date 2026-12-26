@@ -145,7 +145,13 @@ func TestRunScheduledEncryptedBackupAndPrune(t *testing.T) {
 		t.Fatalf("expected retention to keep 2 encrypted backups, got %d (%v)", len(matches), matches)
 	}
 
-	// Decrypt and decompress latest file to confirm valid DEV0ENC1 payload.
+	// Verify scheduled backup writes streaming DEV0ENC2 archive.
+	hdr, err := DetectEncryptedBackupFormat(last.OutPath)
+	if err != nil || hdr.Format != encStreamMagic {
+		t.Fatalf("expected DEV0ENC2 header for scheduled backup, got hdr=%+v err=%v", hdr, err)
+	}
+
+	// Decrypt and decompress latest file to confirm valid payload.
 	gzBytes, err := ReadEncryptedBackupFile(last.OutPath, secrets["bakpass_1"])
 	if err != nil {
 		t.Fatalf("ReadEncryptedBackupFile: %v", err)

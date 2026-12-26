@@ -115,9 +115,9 @@ func (api *RedisAPI) SaveRedisConnection(c store.RedisConnection, password strin
 	return c, nil
 }
 
-// DeleteRedisConnection removes a Redis connection, deletes its OS keyring secret, and evicts its pool.
+// DeleteRedisConnection removes a Redis connection, stops active MONITOR/telemetry, deletes its OS keyring secret, and evicts its pool.
 func (api *RedisAPI) DeleteRedisConnection(id string) error {
-	_, deps, err := api.m.state()
+	client, deps, err := api.m.state()
 	if err != nil {
 		return err
 	}
@@ -126,6 +126,9 @@ func (api *RedisAPI) DeleteRedisConnection(id string) error {
 	api.m.mu.RUnlock()
 	if activeTelConn == id {
 		api.m.stopTelemetry()
+	}
+	if client != nil {
+		client.StopMonitor(id)
 	}
 	if c, ok, err := deps.DB.GetRedisConnection(id); err == nil && ok && c.SecretRef != "" {
 		_ = deps.Secrets.Delete(c.SecretRef)

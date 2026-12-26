@@ -50,17 +50,17 @@ func TestRedisConnectionsLosslessMigrationAndCRUD(t *testing.T) {
 	}
 	defer func() { _ = rm.Close() }()
 
-	// Verify dev0.v3.*.bak.db snapshot exists.
+	// Verify dev0.bak.*.bak.db snapshot exists.
 	entries, _ := os.ReadDir(dir)
 	foundBak := false
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "dev0.v3.") && strings.HasSuffix(e.Name(), ".bak.db") {
+		if strings.HasPrefix(e.Name(), "dev0.bak.") && strings.HasSuffix(e.Name(), ".bak.db") {
 			foundBak = true
 			break
 		}
 	}
 	if !foundBak {
-		t.Fatalf("expected dev0.v3.*.bak.db backup before redis_connections migration")
+		t.Fatalf("expected dev0.bak.*.bak.db backup before redis_connections migration")
 	}
 
 	// Verify legacy Redis row moved out of db_connections into redis_connections.

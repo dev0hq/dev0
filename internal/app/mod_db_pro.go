@@ -131,35 +131,16 @@ func (api *DBAPI) ExportEncryptedDBBackupV2(connID string, opts db.SQLExportOpti
 	return res, nil
 }
 
-// RestoreEncryptedDBBackupV2 decrypts a DEV0ENC1 or DEV0ENC2 archive using ONLY an OS keyring
-// passphraseRef, streams gunzip directly to a 0600 temp file (no 64/128 MiB RAM cap), and imports it.
-func (api *DBAPI) RestoreEncryptedDBBackupV2(connID, encPath, passphraseRef string, confirmProd bool) (db.ImportResult, error) {
-	done := BeginCriticalOp()
-	defer done()
-	sqlMgr, deps, err := api.m.state()
-	if err != nil {
-		return db.ImportResult{}, err
-	}
-	passphrase, err := resolveBackupPassphraseFromKeyring(deps, passphraseRef)
-	if err != nil {
-		return db.ImportResult{}, err
-	}
-	cleanPath, err := validateRegularFilePath("encrypted backup file", encPath)
-	if err != nil {
-		return db.ImportResult{}, err
-	}
-	c, pw, err := deps.ResolveConn(connID)
-	if err != nil {
-		return db.ImportResult{}, err
-	}
-	if c.ReadOnly {
-		return db.ImportResult{}, fmt.Errorf("blocked by read-only lock: connection %q is read-only", c.Label)
-	}
-	if db.IsProdEnv(c.Env) && !confirmProd {
-		return db.ImportResult{}, fmt.Errorf("blocked: restoring encrypted backup to production connection %q requires explicit confirmation", c.Label)
-	}
+// defaultMaxRestoredSQLV2Bytes bounds decompressed SQL staged to os.TempDir() during encrypted backup restore.
+const defaultMaxRestoredSQLV2Bytes int64 = 512 << 20 // 512 MiB
 
-	tmpSQL, err := os.CreateTemp(filepath.Dir(cleanPath), ".dev0-enc2restore-*.sql")
+// restoreEncryptedBackupWithCap decrypts encPath, decompresses gzip with a strict byte cap
+// into an os.TempDir() 0600 staging file, and imports it via streaming ImportSQLReader.
+func restoreEncryptedBackupWithCap(sqlMgr *db.Manager, c store.DBConnection, pw, cleanPath, passphrase string, maxBytes int64) (db.ImportResult, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxRestoredSQLV2Bytes
+	}
+	tmpSQL, err := os.CreateTemp("", ".dev0-enc2restore-*.sql")
 	if err != nil {
 		return db.ImportResult{}, fmt.Errorf("create temp restore file: %w", err)
 	}
@@ -189,7 +170,7 @@ func (api *DBAPI) RestoreEncryptedDBBackupV2(connID, encPath, passphraseRef stri
 		}
 		return db.ImportResult{}, fmt.Errorf("open decrypted gzip stream: %w", gzErr)
 	}
-	_, copyErr := io.Copy(tmpSQL, gzr)
+	written, copyErr := io.Copy(tmpSQL, io.LimitReader(gzr, maxBytes+1))
 	_ = gzr.Close()
 	_ = pr.Close()
 	closeErr := tmpSQL.Close()
@@ -200,15 +181,59 @@ func (api *DBAPI) RestoreEncryptedDBBackupV2(connID, encPath, passphraseRef stri
 	if copyErr != nil {
 		return db.ImportResult{}, fmt.Errorf("decompress backup stream: %w", copyErr)
 	}
+	if written > maxBytes {
+		return db.ImportResult{}, fmt.Errorf("decompressed backup exceeds %d MiB safety limit", maxBytes>>20)
+	}
 	if closeErr != nil {
 		return db.ImportResult{}, fmt.Errorf("finalize temp restore file: %w", closeErr)
 	}
 
-	res, err := sqlMgr.ImportSQLFile(c, pw, tmpSQLPath)
+	inSQL, err := os.Open(tmpSQLPath)
+	if err != nil {
+		return db.ImportResult{}, fmt.Errorf("reopen staged restore file: %w", err)
+	}
+	defer func() { _ = inSQL.Close() }()
+	res, err := sqlMgr.ImportSQLReader(c, pw, filepath.Base(cleanPath), inSQL)
 	if err != nil {
 		return db.ImportResult{}, err
 	}
 	res.FilePath = cleanPath
+	return res, nil
+}
+
+// RestoreEncryptedDBBackupV2 decrypts a DEV0ENC1 or DEV0ENC2 archive using ONLY an OS keyring
+// passphraseRef, streams gunzip into an os.TempDir() 0600 staging file with a 512 MiB decompression
+// safety cap, and imports it via streaming ImportSQLReader.
+func (api *DBAPI) RestoreEncryptedDBBackupV2(connID, encPath, passphraseRef string, confirmProd bool) (db.ImportResult, error) {
+	done := BeginCriticalOp()
+	defer done()
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	passphrase, err := resolveBackupPassphraseFromKeyring(deps, passphraseRef)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	cleanPath, err := validateRegularFilePath("encrypted backup file", encPath)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	c, pw, err := deps.ResolveConn(connID)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
+	if c.ReadOnly {
+		return db.ImportResult{}, fmt.Errorf("blocked by read-only lock: connection %q is read-only", c.Label)
+	}
+	if db.IsProdEnv(c.Env) && !confirmProd {
+		return db.ImportResult{}, fmt.Errorf("blocked: restoring encrypted backup to production connection %q requires explicit confirmation", c.Label)
+	}
+
+	res, err := restoreEncryptedBackupWithCap(sqlMgr, c, pw, cleanPath, passphrase, defaultMaxRestoredSQLV2Bytes)
+	if err != nil {
+		return db.ImportResult{}, err
+	}
 	if deps.Log != nil {
 		deps.Log("backup", "ok", fmt.Sprintf("restored encrypted backup %s (%d statements, %d ms)", filepath.Base(cleanPath), res.Statements, res.DurationMs))
 	}

@@ -210,7 +210,7 @@ func ParseWorkspaceManifestV6(data []byte) (*WorkspaceManifestV6, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV4 {
+	if version < WorkspaceSchemaVersionV5 {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
 	if version > WorkspaceSchemaVersionV6 {

@@ -83,7 +83,7 @@ func TestMCPAuditLogSQLitePersistenceRedactionRingAndHydration(t *testing.T) {
 func TestMCPInteractiveWriteFailsClosedWhenHeadlessNoGUIApprover(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
-	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = true
 	a.setConfig(cfg)
 
 	// No Wails window attached AND no mcp:write-pending subscriber -> headless mode.

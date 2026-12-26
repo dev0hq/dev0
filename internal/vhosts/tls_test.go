@@ -197,3 +197,69 @@ func TestEnsureSiteCertRenewsOnSANChangeAndRenewExpiringBatch(t *testing.T) {
 		t.Fatal("expected EnsureSiteCert to reject disallowed TLD")
 	}
 }
+
+func TestEnsureLocalCAValidatesExpiryAndTLDMatch(t *testing.T) {
+	certsDir := t.TempDir()
+	caCertPath, caKeyPath, err := EnsureLocalCA(certsDir, "test")
+	if err != nil {
+		t.Fatalf("initial EnsureLocalCA: %v", err)
+	}
+	ca1 := parseLeafCert(t, caCertPath)
+
+	// Re-calling with same TLD keeps existing CA.
+	if _, _, err := EnsureLocalCA(certsDir, "test"); err != nil {
+		t.Fatalf("second EnsureLocalCA: %v", err)
+	}
+	ca2 := parseLeafCert(t, caCertPath)
+	if ca2.SerialNumber.Cmp(ca1.SerialNumber) != 0 {
+		t.Fatal("expected valid matching CA to be preserved")
+	}
+
+	// Requesting a new TLD missing from PermittedDNSDomains regenerates CA.
+	if _, _, err := EnsureLocalCA(certsDir, "test", "local"); err != nil {
+		t.Fatalf("EnsureLocalCA new TLD: %v", err)
+	}
+	ca3 := parseLeafCert(t, caCertPath)
+	if ca3.SerialNumber.Cmp(ca1.SerialNumber) == 0 {
+		t.Fatal("expected CA regenerated when permitted TLD changed")
+	}
+
+	// Overwrite CA with an expired cert -> EnsureLocalCA must regenerate it.
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:                big.NewInt(999),
+		Subject:                     pkix.Name{CommonName: "Expired dev0 CA"},
+		NotBefore:                   time.Now().Add(-48 * time.Hour),
+		NotAfter:                    time.Now().Add(-time.Hour),
+		KeyUsage:                    x509.KeyUsageCertSign,
+		BasicConstraintsValid:       true,
+		IsCA:                        true,
+		PermittedDNSDomainsCritical: true,
+		PermittedDNSDomains:         []string{".test", ".local"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePEM(caCertPath, "CERTIFICATE", der, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePEM(caKeyPath, "EC PRIVATE KEY", keyDER, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := EnsureLocalCA(certsDir, "test", "local"); err != nil {
+		t.Fatalf("EnsureLocalCA expired: %v", err)
+	}
+	ca4 := parseLeafCert(t, caCertPath)
+	if ca4.SerialNumber.Cmp(big.NewInt(999)) == 0 || !ca4.NotAfter.After(time.Now()) {
+		t.Fatalf("expected expired CA regenerated, got serial=%s notAfter=%v", ca4.SerialNumber, ca4.NotAfter)
+	}
+}

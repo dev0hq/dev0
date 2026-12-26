@@ -1,6 +1,4 @@
-import { Call } from '@wailsio/runtime';
-import { invoke } from '../../lib/invoke';
-import type { ExplainPlanResult } from '../../modules/database/api';
+import { databaseApi, type ExplainPlanResult } from '../../modules/database/api';
 
 export interface ExplainPlanNodeDiff {
   key: string;
@@ -39,8 +37,6 @@ export interface ExplainPlanDiff {
 
 export const dbPlanDiffApi = {
   diffExplainPlans(baseline: ExplainPlanResult, candidate: ExplainPlanResult): Promise<ExplainPlanDiff> {
-    return invoke<ExplainPlanDiff>('DBAPI', 'DiffDBExplainPlans', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.DBAPI.DiffDBExplainPlans', baseline, candidate),
-    );
+    return databaseApi.diffDBExplainPlans(baseline, candidate) as unknown as Promise<ExplainPlanDiff>;
   },
 };

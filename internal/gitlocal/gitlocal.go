@@ -480,9 +480,9 @@ func FetchAndCheckout(dir, branch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fetchArgs := make([]string, 0, len(safeGitConfigArgs)+5)
+	fetchArgs := make([]string, 0, len(safeGitConfigArgs)+6)
 	fetchArgs = append(fetchArgs, safeGitConfigArgs...)
-	fetchArgs = append(fetchArgs, "-C", cleanDir, "fetch", "origin", cleanBranch)
+	fetchArgs = append(fetchArgs, "-C", cleanDir, "fetch", "origin", "--", cleanBranch)
 	out, trunc, err := runGit(gitPullTimeout, maxGitMetaBytes, fetchArgs...)
 	if err != nil {
 		return formatOutput(out, trunc, "[output truncated]"), err

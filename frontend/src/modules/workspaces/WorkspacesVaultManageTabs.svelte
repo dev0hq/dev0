@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { UiButton, UiFormField } from '../../components/ui';
   import { workspacesApi, type WorkspaceVaultDiff, type WorkspaceVaultResult } from './api';
 
@@ -16,6 +17,22 @@
   let newPass = $state('');
   let diffResult = $state.raw<WorkspaceVaultDiff | null>(null);
   let busy = $state(false);
+  let lastMode = '';
+
+  $effect(() => {
+    if (mode !== lastMode) {
+      lastMode = mode;
+      oldPass = '';
+      newPass = '';
+      diffResult = null;
+    }
+  });
+
+  onDestroy(() => {
+    oldPass = '';
+    newPass = '';
+    diffResult = null;
+  });
 
   async function handleRotate() {
     if (oldPass.length < 12 || newPass.length < 12) {
@@ -46,6 +63,7 @@
     diffResult = null;
     try {
       diffResult = await workspacesApi.diffWorkspaceVault(projectDir, oldPass);
+      oldPass = '';
     } catch (err) {
       onError(String(err));
     } finally {

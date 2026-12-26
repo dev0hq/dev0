@@ -50,25 +50,25 @@ func TestIPCv6NegotiationAndOwnershipRPCs(t *testing.T) {
 	go func() { done <- srv.Serve(ctx, ln) }()
 	defer func() {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 	}()
 
 	client := NewClient(ep, DefaultDialTimeout)
 
-	// Handshake: v7 & v6 accepted, v5 & v4 retired.
-	h7, err := client.Hello(ctx, HelloParams{ClientProtocol: 7, RequestedCapabilities: []string{"proxy.owner", "tunnel.owner", "jobs.owner", "window.state.v2", "db.pool", "window.sync"}})
-	if err != nil || h7.ProtocolVersion != 7 || h7.MinProtocolVersion != 6 || len(h7.MatchedCapabilities) != 6 {
+	// Handshake: v8 & v7 accepted, v6 & v5 retired.
+	h8, err := client.Hello(ctx, HelloParams{ClientProtocol: 8, RequestedCapabilities: []string{"proxy.owner", "tunnel.owner", "jobs.owner", "window.state.v2", "db.pool", "window.sync"}})
+	if err != nil || h8.ProtocolVersion != 8 || h8.MinProtocolVersion != 7 || len(h8.MatchedCapabilities) != 6 {
+		t.Fatalf("unexpected v8 handshake: res=%+v err=%v", h8, err)
+	}
+	h7, err := client.Hello(ctx, HelloParams{ClientProtocol: 7})
+	if err != nil || h7.ProtocolVersion != 7 || h7.ServerProtocolVersion != 8 {
 		t.Fatalf("unexpected v7 handshake: res=%+v err=%v", h7, err)
 	}
-	h6, err := client.Hello(ctx, HelloParams{ClientProtocol: 6})
-	if err != nil || h6.ProtocolVersion != 6 || h6.ServerProtocolVersion != 7 {
-		t.Fatalf("unexpected v6 handshake: res=%+v err=%v", h6, err)
+	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 6}); err == nil {
+		t.Fatal("expected v6 handshake retired/rejected")
 	}
 	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 5}); err == nil {
 		t.Fatal("expected v5 handshake retired/rejected")
-	}
-	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 4}); err == nil {
-		t.Fatal("expected v4 handshake retired/rejected")
 	}
 
 	// proxy.{status,reload} respects ownership toggle.
@@ -215,7 +215,7 @@ func TestTunnelKindsAuthLockedPoolUpsertAndWindowLocks(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	client := NewClient(ep, DefaultDialTimeout)
 

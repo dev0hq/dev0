@@ -3,6 +3,8 @@ package app
 import (
 	"errors"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -246,6 +248,7 @@ type fakeRemoteTunnelCtrl struct {
 	failPort int
 	startLog []string
 	stopLog  []string
+	metaLog  []RemoteTunnelMeta
 }
 
 func newFakeRemoteTunnelCtrl() *fakeRemoteTunnelCtrl {
@@ -253,15 +256,24 @@ func newFakeRemoteTunnelCtrl() *fakeRemoteTunnelCtrl {
 }
 
 func (f *fakeRemoteTunnelCtrl) StartTunnel(id, hostID string, localPort int, remoteAddr string) (ssh.TunnelStatus, error) {
+	return f.StartTunnelWithMeta(id, hostID, localPort, remoteAddr, RemoteTunnelMeta{Kind: "local"})
+}
+
+func (f *fakeRemoteTunnelCtrl) StartTunnelWithMeta(id, hostID string, localPort int, remoteAddr string, meta RemoteTunnelMeta) (ssh.TunnelStatus, error) {
 	f.startLog = append(f.startLog, id)
+	f.metaLog = append(f.metaLog, meta)
 	if f.failPort > 0 && localPort == f.failPort {
 		return ssh.TunnelStatus{}, errors.New("bind failed")
+	}
+	kind := meta.Kind
+	if kind == "" {
+		kind = "local"
 	}
 	st := ssh.TunnelStatus{
 		ID:         id,
 		HostID:     hostID,
-		Kind:       "local",
-		LocalAddr:  "127.0.0.1:" + strings.TrimPrefix(id, id[:strings.LastIndex(id, ":")+1]),
+		Kind:       kind,
+		LocalAddr:  "127.0.0.1:" + strconv.Itoa(localPort),
 		RemoteAddr: remoteAddr,
 		Active:     true,
 	}
@@ -362,5 +374,48 @@ func TestRemotesTunnelsLifecycleTrustAndRollback(t *testing.T) {
 	}
 	if len(ctrl.ListTunnels()) != 0 {
 		t.Fatalf("expected 0 active tunnels after down, got %+v", ctrl.ListTunnels())
+	}
+}
+
+func TestRemoteTunnelIDDotFormatAndMetaForwarding(t *testing.T) {
+	validRe := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+	tid := remoteTunnelID("prod-box", 15432)
+	if tid != "remote.prod-box.15432" || !validRe.MatchString(tid) {
+		t.Fatalf("expected dot-separated daemon-valid tunnel ID, got %q", tid)
+	}
+	if remoteTunnelPrefix("prod-box") != "remote.prod-box." {
+		t.Fatalf("unexpected prefix %q", remoteTunnelPrefix("prod-box"))
+	}
+
+	mod, _ := newTestRemotesModule(t, nil)
+	ctrl := newFakeRemoteTunnelCtrl()
+	mod.tunnelCtrl = ctrl
+	box := remote.Devbox{
+		ID:         "meta-box",
+		Name:       "Meta Box",
+		Host:       "meta.internal",
+		Port:       22,
+		User:       "deploy",
+		Env:        "production",
+		Supervisor: remote.SupervisorSystemd,
+		SSHHostID:  "ssh_meta",
+		Tunnels: []remote.TunnelSpec{
+			{Name: "socks", Kind: "socks", BindAddr: "127.0.0.1", LocalPort: 1080, RemoteHost: "127.0.0.1", RemotePort: 1080},
+		},
+	}
+	if _, err := mod.api.SaveRemote(box); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.TrustRemote(box.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.api.StartRemoteTunnels(box.ID, true); err != nil {
+		t.Fatalf("StartRemoteTunnels: %v", err)
+	}
+	if len(ctrl.startLog) != 1 || ctrl.startLog[0] != "remote.meta-box.1080" {
+		t.Fatalf("unexpected startLog: %v", ctrl.startLog)
+	}
+	if len(ctrl.metaLog) != 1 || ctrl.metaLog[0].Kind != "socks" || ctrl.metaLog[0].Env != "production" || !ctrl.metaLog[0].ConfirmProd {
+		t.Fatalf("expected forwarded kind/env/confirmProd, got %+v", ctrl.metaLog)
 	}
 }

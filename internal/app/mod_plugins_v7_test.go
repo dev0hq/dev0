@@ -53,6 +53,8 @@ func main() {
 		}
 		var result any
 		switch req.Method {
+		case "plugin.hello":
+			result = map[string]any{"protocolVersion": 5, "features": []string{"ui:tab", "formatter:sql", "formatter:redis", "mcp:tool"}}
 		case "ui.tabs.list":
 			result = map[string]any{"tabs": []map[string]any{
 				{"id": "good-tab", "title": "Good Tab", "route": "/good", "order": 1},
@@ -103,7 +105,7 @@ func main() {
 		ID:              id,
 		Name:            "V4 Test Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: plugins.ProtocolVersionV4,
+		ProtocolVersion: plugins.ProtocolVersionV5,
 		Entry:           entryName,
 		SHA256:          hex.EncodeToString(sum[:]),
 		Capabilities:    caps,
@@ -423,23 +425,35 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 	_ = srv.Register("jobs.history", func(context.Context, json.RawMessage) (any, error) {
 		return []daemon.JobHistoryEntry{}, nil
 	})
+	_ = srv.Register("mcp.status", func(context.Context, json.RawMessage) (any, error) {
+		return map[string]any{"running": false}, nil
+	})
+	_ = srv.Register("db.pool.list", func(context.Context, json.RawMessage) (any, error) {
+		return []any{}, nil
+	})
+	_ = srv.Register("window.list", func(context.Context, json.RawMessage) (any, error) {
+		return []any{}, nil
+	})
+	_ = srv.Register("pty.list", func(context.Context, json.RawMessage) (any, error) {
+		return []any{}, nil
+	})
 	srvCtx, srvCancel := context.WithCancel(context.Background())
 	defer srvCancel()
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- srv.Serve(srvCtx, ln) }()
 
-	for _, sub := range []string{"status", "proxy", "tunnels", "jobs"} {
+	for _, sub := range []string{"status", "proxy", "tunnels", "jobs", "mcp", "pools", "windows", "pty"} {
 		res, ok, err := a.RunCLI("daemon", []string{sub, "--socket", ep})
 		if !ok || err != nil {
 			t.Fatalf("CLI daemon %s: ok=%v err=%v", sub, ok, err)
 		}
-		stdout, stderr, code := FormatCLIResponse("daemon", res, err, false)
+		stdout, stderr, code := FormatCLIResponse("daemon", res, err)
 		if code != 0 || stderr != "" {
 			t.Fatalf("FormatCLIResponse daemon %s: code=%d stderr=%q", sub, code, stderr)
 		}
 		var env CLIEnvelope
 		if jErr := json.Unmarshal(stdout, &env); jErr != nil || !env.OK || env.Version != CLIVersion {
-			t.Fatalf("invalid CLI v3 envelope for daemon %s: %s (err=%v)", sub, string(stdout), jErr)
+			t.Fatalf("invalid CLI v4 envelope for daemon %s: %s (err=%v)", sub, string(stdout), jErr)
 		}
 	}
 	if _, ok, err := a.RunCLI("daemon", []string{"bogus"}); !ok || err == nil {
@@ -462,5 +476,5 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 	}
 
 	srvCancel()
-	<-srvDone
+	<-srvDone //nolint:errcheck
 }

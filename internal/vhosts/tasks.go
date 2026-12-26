@@ -2,6 +2,7 @@ package vhosts
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,9 +18,47 @@ const (
 )
 
 var (
-	makeTargetRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.-]{0,48})\s*:`)
-	taskKeyRe    = regexp.MustCompile(`^  ([A-Za-z][A-Za-z0-9_:.-]{0,48})\s*:`)
+	makeTargetRe  = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.-]{0,48})\s*:`)
+	taskKeyRe     = regexp.MustCompile(`^  ([A-Za-z][A-Za-z0-9_:.-]{0,48})\s*:`)
+	safeTaskKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$`)
 )
+
+// IsSafeTaskKey reports whether key is safe to pass as a single argument without shell interpretation.
+func IsSafeTaskKey(key string) bool {
+	return safeTaskKeyRe.MatchString(key)
+}
+
+var allowedArtisanTasks = map[string]struct{}{
+	"migrate:status": {},
+	"route:list":     {},
+	"test":           {},
+	"optimize:clear": {},
+}
+
+// Argv returns the direct executable and argument slice for running t without invoking a shell.
+func (t ProjectTask) Argv() ([]string, error) {
+	name := strings.TrimSpace(t.Name)
+	if !IsSafeTaskKey(name) {
+		return nil, fmt.Errorf("unsafe task key %q", t.Name)
+	}
+	switch t.Source {
+	case "npm":
+		return []string{"npm", "run", name}, nil
+	case "composer":
+		return []string{"composer", "run", name}, nil
+	case "make":
+		return []string{"make", name}, nil
+	case "taskfile":
+		return []string{"task", name}, nil
+	case "artisan":
+		if _, ok := allowedArtisanTasks[name]; !ok {
+			return nil, fmt.Errorf("unsupported artisan task %q", name)
+		}
+		return []string{"php", "artisan", name}, nil
+	default:
+		return nil, fmt.Errorf("unsupported task source %q", t.Source)
+	}
+}
 
 // ProjectTask describes an auto-discovered runnable script or shortcut inside a local project.
 type ProjectTask struct {
@@ -55,6 +94,9 @@ func DiscoverProjectTasks(sitePath string) []ProjectTask {
 		if json.Unmarshal(raw, &pkg) == nil {
 			keys := sortedKeys(pkg.Scripts)
 			for _, k := range keys {
+				if !IsSafeTaskKey(k) {
+					continue
+				}
 				add(ProjectTask{
 					Source:      "npm",
 					Name:        k,
@@ -79,6 +121,9 @@ func DiscoverProjectTasks(sitePath string) []ProjectTask {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
+				if !IsSafeTaskKey(k) {
+					continue
+				}
 				add(ProjectTask{
 					Source:  "composer",
 					Name:    k,

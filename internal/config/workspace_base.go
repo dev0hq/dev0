@@ -19,8 +19,8 @@ const (
 	WorkspaceSchemaVersionV2 = 2
 	// WorkspaceSchemaVersionV3 is retained solely for deprecation checks.
 	WorkspaceSchemaVersionV3 = 3
-	// WorkspaceSchemaVersionV4 is the minimum supported schema version for .dev0.json manifests in v8.0.x.
-	WorkspaceSchemaVersionV4 = 4
+	// WorkspaceSchemaVersionV5 is the minimum supported schema version for .dev0.json manifests in v9.0.x.
+	WorkspaceSchemaVersionV5 = 5
 	// WorkspaceManifestFilename is the per-project manifest filename checked into repositories.
 	WorkspaceManifestFilename = ".dev0.json"
 	maxWorkspaceManifestBytes = 512 << 10 // 512 KiB
@@ -41,7 +41,7 @@ func errWorkspaceLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("workspace manifest v%d is no longer supported in v8.0.x; upgrade via v7.x first", displayVer)
+	return fmt.Errorf("workspace manifest v%d is no longer supported in v9.0.x; upgrade via v8.x first", displayVer)
 }
 
 // WorkspaceRuntimes declares desired local runtime versions for a workspace.
@@ -58,7 +58,7 @@ type WorkspaceDatabase struct {
 	SeedCommand string `json:"seedCommand,omitempty"`
 }
 
-// WorkspaceTask defines a named project task command inside .dev0.json v4.
+// WorkspaceTask defines a named project task command inside .dev0.json.
 type WorkspaceTask struct {
 	Name        string `json:"name"`
 	Command     string `json:"command"`
@@ -66,7 +66,7 @@ type WorkspaceTask struct {
 	Description string `json:"description,omitempty"`
 }
 
-// WorkspaceRoute defines a local reverse-proxy route rule inside .dev0.json v4.
+// WorkspaceRoute defines a local reverse-proxy route rule inside .dev0.json.
 type WorkspaceRoute struct {
 	Path        string `json:"path"`
 	Target      string `json:"target,omitempty"`
@@ -74,7 +74,7 @@ type WorkspaceRoute struct {
 	Description string `json:"description,omitempty"`
 }
 
-// WorkspaceRemote declares an optional remote devbox binding inside .dev0.json v4.
+// WorkspaceRemote declares an optional remote devbox binding inside .dev0.json.
 type WorkspaceRemote struct {
 	Devbox    string `json:"devbox,omitempty"`
 	SSHHostID string `json:"sshHostId,omitempty"`
@@ -83,7 +83,7 @@ type WorkspaceRemote struct {
 	AutoUse   bool   `json:"autoUse,omitempty"`
 }
 
-// WorkspaceProxy declares optional reverse-proxy settings inside .dev0.json v4.
+// WorkspaceProxy declares optional reverse-proxy settings inside .dev0.json.
 type WorkspaceProxy struct {
 	Engine         string `json:"engine,omitempty"` // native | nginx | caddy | apache
 	HTTPPort       int    `json:"httpPort,omitempty"`
@@ -91,55 +91,49 @@ type WorkspaceProxy struct {
 	TrafficCapture bool   `json:"trafficCapture,omitempty"`
 }
 
-// WorkspaceManifestV4 is the declarative .dev0.json v4 workspace schema.
-type WorkspaceManifestV4 struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	Name          string             `json:"name,omitempty"`
-	Domain        string             `json:"domain,omitempty"`
-	Runtime       string             `json:"runtime,omitempty"`
-	Editor        string             `json:"editor,omitempty"`
-	ProxyPort     int                `json:"proxyPort,omitempty"`
-	DocRoot       string             `json:"docRoot,omitempty"`
-	Runtimes      WorkspaceRuntimes  `json:"runtimes,omitempty"`
-	Services      []string           `json:"services,omitempty"`
-	Watchers      []WatcherSpec      `json:"watchers,omitempty"`
-	Tasks         []WorkspaceTask    `json:"tasks,omitempty"`
-	Database      *WorkspaceDatabase `json:"database,omitempty"`
-	Env           map[string]string  `json:"env,omitempty"`
-	Routes        []WorkspaceRoute   `json:"routes,omitempty"`
-	Hooks         map[string]string  `json:"hooks,omitempty"`
-	LogFiles      []string           `json:"logFiles,omitempty"`
-	Remote        *WorkspaceRemote   `json:"remote,omitempty"`
-	Proxy         *WorkspaceProxy    `json:"proxy,omitempty"`
+type workspaceBaseFields struct {
+	Name      string
+	Domain    string
+	Runtime   string
+	Editor    string
+	ProxyPort int
+	DocRoot   string
+	Runtimes  WorkspaceRuntimes
+	Services  []string
+	Watchers  []WatcherSpec
+	Tasks     []WorkspaceTask
+	Database  *WorkspaceDatabase
+	Env       map[string]string
+	Routes    []WorkspaceRoute
+	Hooks     map[string]string
+	LogFiles  []string
+	Remote    *WorkspaceRemote
+	Proxy     *WorkspaceProxy
 }
 
-// Validate checks WorkspaceManifestV4 fields for schema compliance and path/env safety.
-func (m WorkspaceManifestV4) Validate() error {
-	if m.SchemaVersion != WorkspaceSchemaVersionV4 {
-		return fmt.Errorf("unsupported workspace schemaVersion %d (expected %d)", m.SchemaVersion, WorkspaceSchemaVersionV4)
-	}
-	if hasControlChars(m.Name) || hasControlChars(m.Runtime) || hasControlChars(m.Editor) {
+func validateWorkspaceBase(b workspaceBaseFields) error {
+	if hasControlChars(b.Name) || hasControlChars(b.Runtime) || hasControlChars(b.Editor) {
 		return errors.New("workspace manifest contains control characters")
 	}
-	if err := validateWorkspaceDomain(m.Domain); err != nil {
+	if err := validateWorkspaceDomain(b.Domain); err != nil {
 		return err
 	}
-	if m.ProxyPort != 0 && (m.ProxyPort < 1 || m.ProxyPort > 65535) {
-		return fmt.Errorf("invalid workspace proxyPort %d", m.ProxyPort)
+	if b.ProxyPort != 0 && (b.ProxyPort < 1 || b.ProxyPort > 65535) {
+		return fmt.Errorf("invalid workspace proxyPort %d", b.ProxyPort)
 	}
-	if err := validateRelativeWorkspacePath("docRoot", m.DocRoot); err != nil {
+	if err := validateRelativeWorkspacePath("docRoot", b.DocRoot); err != nil {
 		return err
 	}
-	if err := validateWorkspaceRuntimes(m.Runtimes); err != nil {
+	if err := validateWorkspaceRuntimes(b.Runtimes); err != nil {
 		return err
 	}
-	for _, svc := range m.Services {
+	for _, svc := range b.Services {
 		trimmed := strings.TrimSpace(svc)
 		if !serviceIDPattern.MatchString(strings.ToLower(trimmed)) {
 			return fmt.Errorf("invalid workspace service id %q", svc)
 		}
 	}
-	for i, w := range m.Watchers {
+	for i, w := range b.Watchers {
 		if strings.TrimSpace(w.Name) == "" || strings.TrimSpace(w.Command) == "" {
 			return fmt.Errorf("watcher %d missing name or command", i)
 		}
@@ -150,7 +144,7 @@ func (m WorkspaceManifestV4) Validate() error {
 			return err
 		}
 	}
-	for i, task := range m.Tasks {
+	for i, task := range b.Tasks {
 		if strings.TrimSpace(task.Name) == "" || strings.TrimSpace(task.Command) == "" {
 			return fmt.Errorf("task %d missing name or command", i)
 		}
@@ -161,24 +155,24 @@ func (m WorkspaceManifestV4) Validate() error {
 			return err
 		}
 	}
-	if err := validateWorkspaceDatabase(m.Database); err != nil {
+	if err := validateWorkspaceDatabase(b.Database); err != nil {
 		return err
 	}
-	if err := validateWorkspaceEnv(m.Env); err != nil {
+	if err := validateWorkspaceEnv(b.Env); err != nil {
 		return err
 	}
-	for i, r := range m.Routes {
+	for i, r := range b.Routes {
 		p := strings.TrimSpace(r.Path)
 		if p == "" || !strings.HasPrefix(p, "/") || hasControlChars(p) || hasControlChars(r.Target) || hasControlChars(r.ProxyPass) || hasControlChars(r.Description) {
 			return fmt.Errorf("invalid workspace route at index %d", i)
 		}
 	}
-	for k, v := range m.Hooks {
+	for k, v := range b.Hooks {
 		if strings.TrimSpace(k) == "" || hasControlChars(k) || hasControlChars(v) {
 			return fmt.Errorf("invalid workspace hook %q", k)
 		}
 	}
-	for _, lf := range m.LogFiles {
+	for _, lf := range b.LogFiles {
 		if strings.TrimSpace(lf) == "" {
 			return errors.New("workspace logFiles entry cannot be empty")
 		}
@@ -186,13 +180,10 @@ func (m WorkspaceManifestV4) Validate() error {
 			return err
 		}
 	}
-	if err := validateWorkspaceRemote(m.Remote); err != nil {
+	if err := validateWorkspaceRemote(b.Remote); err != nil {
 		return err
 	}
-	if err := validateWorkspaceProxy(m.Proxy); err != nil {
-		return err
-	}
-	return nil
+	return validateWorkspaceProxy(b.Proxy)
 }
 
 func validateWorkspaceDomain(domain string) error {
@@ -348,32 +339,6 @@ func peekWorkspaceSchemaVersion(data []byte) (int, error) {
 	return version, nil
 }
 
-// ParseWorkspaceManifest decodes raw .dev0.json bytes as v4, rejecting legacy manifests below v4
-// and rejecting schemaVersion > 4 or < 0.
-func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV4, bool, error) {
-	version, err := peekWorkspaceSchemaVersion(data)
-	if err != nil {
-		return nil, false, err
-	}
-	if version < 0 {
-		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
-	}
-	if version < WorkspaceSchemaVersionV4 {
-		return nil, false, errWorkspaceLegacyUnsupported(version)
-	}
-	if version > WorkspaceSchemaVersionV4 {
-		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV4)
-	}
-	var m WorkspaceManifestV4
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, false, fmt.Errorf("parse workspace manifest v4: %w", err)
-	}
-	if err := m.Validate(); err != nil {
-		return nil, false, fmt.Errorf("validate workspace manifest v4: %w", err)
-	}
-	return &m, false, nil
-}
-
 func readWorkspaceManifestBytes(projectDir string) ([]byte, error) {
 	path := filepath.Join(projectDir, WorkspaceManifestFilename)
 	info, err := os.Lstat(path)
@@ -389,31 +354,6 @@ func readWorkspaceManifestBytes(projectDir string) ([]byte, error) {
 	return fsutil.ReadFileCapped(path, maxWorkspaceManifestBytes)
 }
 
-// LoadWorkspaceManifest loads <projectDir>/.dev0.json if present, projecting v5/v6/v7 manifests
-// onto WorkspaceManifestV4 for subsystems still consuming the v4 struct.
-// Legacy manifests below v4 are rejected. Missing files return (nil, false, nil).
-func LoadWorkspaceManifest(projectDir string) (*WorkspaceManifestV4, bool, error) {
-	data, err := readWorkspaceManifestBytes(projectDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf("read workspace manifest: %w", err)
-	}
-	version, err := peekWorkspaceSchemaVersion(data)
-	if err != nil {
-		return nil, false, err
-	}
-	if version > WorkspaceSchemaVersionV4 && version <= WorkspaceSchemaVersionV7 {
-		m7, _, err := ParseWorkspaceManifestV7(data)
-		if err != nil {
-			return nil, false, err
-		}
-		return m7.ToV6().ToV5().ToV4(), false, nil
-	}
-	return ParseWorkspaceManifest(data)
-}
-
 // ManifestSHA256 returns the lowercase hex SHA-256 digest of <projectDir>/.dev0.json.
 func ManifestSHA256(projectDir string) (string, error) {
 	data, err := readWorkspaceManifestBytes(projectDir)
@@ -422,42 +362,6 @@ func ManifestSHA256(projectDir string) (string, error) {
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
-}
-
-// MigrateWorkspaceFile upgrades a v2/v3 <projectDir>/.dev0.json to canonical v4 JSON atomically,
-// writing a timestamped legacy backup first. Already-v4 manifests are left untouched.
-func MigrateWorkspaceFile(projectDir string) error {
-	raw, err := readWorkspaceManifestBytes(projectDir)
-	if err != nil {
-		return fmt.Errorf("read workspace manifest: %w", err)
-	}
-	version, err := peekWorkspaceSchemaVersion(raw)
-	if err != nil {
-		return err
-	}
-	manifest, needsMigration, err := ParseWorkspaceManifest(raw)
-	if err != nil {
-		return err
-	}
-	if !needsMigration {
-		return nil
-	}
-	out, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal workspace manifest v4: %w", err)
-	}
-	out = append(out, '\n')
-
-	backupPath := workspaceLegacyBackupPath(projectDir, version)
-	if err := fsutil.WriteAtomicTemp(projectDir, fmt.Sprintf(".dev0-v%d-bak-*.tmp", version), backupPath, raw, 0o600); err != nil {
-		return fmt.Errorf("backup v%d workspace manifest: %w", version, err)
-	}
-	target := filepath.Join(projectDir, WorkspaceManifestFilename)
-	if err := fsutil.WriteAtomicTemp(projectDir, ".dev0-v4-*.tmp", target, out, 0o644); err != nil {
-		_ = os.Remove(backupPath)
-		return fmt.Errorf("write migrated workspace manifest: %w", err)
-	}
-	return nil
 }
 
 func workspaceLegacyBackupPath(projectDir string, version int) string {

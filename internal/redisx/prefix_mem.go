@@ -203,11 +203,11 @@ func (c *Client) AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBC
 	truncated := false
 	scanNode := func(scanner interface {
 		Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
-	}, targetLimit int) error {
-		var cursor uint64
+	}, startCursor uint64, targetLimit int) (uint64, bool, error) {
+		cursor := startCursor
 		for iter := 0; iter < maxPrefixMemScanIters && len(keys) < targetLimit; iter++ {
 			if err := ctx.Err(); err != nil {
-				return err
+				return cursor, false, err
 			}
 			batchCount := int64(min(targetLimit-len(keys), 200))
 			if batchCount < 10 {
@@ -216,7 +216,7 @@ func (c *Client) AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBC
 			scanIters++
 			batch, next, err := scanner.Scan(ctx, cursor, matchPattern, batchCount).Result()
 			if err != nil {
-				return err
+				return cursor, false, err
 			}
 			for _, k := range batch {
 				if len(keys) >= targetLimit {
@@ -229,13 +229,15 @@ func (c *Client) AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBC
 				seen[k] = struct{}{}
 				keys = append(keys, k)
 			}
-			if next == 0 {
-				return nil
-			}
 			cursor = next
+			if next == 0 {
+				return 0, true, nil
+			}
 		}
-		truncated = true
-		return nil
+		if cursor != 0 {
+			truncated = true
+		}
+		return cursor, cursor == 0, nil
 	}
 
 	var totalDBKeys int64
@@ -250,6 +252,8 @@ func (c *Client) AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBC
 			}
 		}
 		if len(masters) > 0 {
+			cursors := make([]uint64, len(masters))
+			exhausted := make([]bool, len(masters))
 			perShard := max(limit/len(masters), 1)
 			for i, shard := range masters {
 				if len(keys) >= limit {
@@ -260,24 +264,33 @@ func (c *Client) AnalyzePrefixMemoryFiltered(ctx context.Context, conn store.DBC
 				if i == len(masters)-1 {
 					target = limit
 				}
-				if err := scanNode(shard, target); err != nil {
+				nextCur, done, err := scanNode(shard, cursors[i], target)
+				if err != nil {
 					return PrefixMemReport{}, err
 				}
+				cursors[i] = nextCur
+				exhausted[i] = done
 			}
-			for _, shard := range masters {
+			for i, shard := range masters {
 				if len(keys) >= limit {
 					break
 				}
-				if err := scanNode(shard, limit); err != nil {
+				if exhausted[i] {
+					continue
+				}
+				nextCur, done, err := scanNode(shard, cursors[i], limit)
+				if err != nil {
 					return PrefixMemReport{}, err
 				}
+				cursors[i] = nextCur
+				exhausted[i] = done
 			}
 		}
 	} else {
 		if n, derr := rc.DBSize(ctx).Result(); derr == nil {
 			totalDBKeys = n
 		}
-		if err := scanNode(rc, limit); err != nil {
+		if _, _, err := scanNode(rc, 0, limit); err != nil {
 			return PrefixMemReport{}, err
 		}
 	}

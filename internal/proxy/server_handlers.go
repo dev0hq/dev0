@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -58,6 +59,10 @@ func (s *Server) effectiveBindAddr(routeBind string) string {
 func (s *Server) httpsRedirectURL(r *http.Request) (string, bool) {
 	httpsAddr := s.HTTPSAddr()
 	if httpsAddr == "" {
+		// Never redirect to a dead HTTPS port while running in HTTP-only fallback mode.
+		if s.Running() {
+			return "", false
+		}
 		httpsAddr = s.cfg.HTTPSAddr
 	}
 	if httpsAddr == "" {
@@ -166,6 +171,10 @@ func (s *Server) servePHP(w http.ResponseWriter, r *http.Request, route Route) {
 			return
 		}
 		if err == nil {
+			if strings.EqualFold(filepath.Ext(strings.TrimRight(target, ". ")), ".php") {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 			if info, statErr := os.Stat(target); statErr == nil && info.Mode().IsRegular() {
 				serveConfinedFile(w, r, target, info)
 				return

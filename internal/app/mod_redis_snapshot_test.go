@@ -31,9 +31,10 @@ func TestRedisAPIStartShardMonitorGuards(t *testing.T) {
 	}
 	defer func() { _ = m.Close() }()
 
-	// Safe mode must strictly block MONITOR.
-	if err := m.api.RedisStartShardMonitor(conn.ID, "127.0.0.1:7000", true); err == nil || !strings.Contains(strings.ToLower(err.Error()), "safe mode") {
-		t.Fatalf("expected safe mode block for MONITOR, got %v", err)
+	// Safe mode allows dedicated bounded/redacted MONITOR (aligned with RedisStartMonitor),
+	// so with SafeModeDefault=true and confirmProd=true it proceeds past guards to shard discovery.
+	if err := m.api.RedisStartShardMonitor(conn.ID, "127.0.0.1:1", true); err == nil || strings.Contains(strings.ToLower(err.Error()), "safe mode") {
+		t.Fatalf("expected Safe Mode aligned with RedisStartMonitor (no safe mode block), got %v", err)
 	}
 
 	// Read-only connection must strictly block MONITOR even with safeMode=false.

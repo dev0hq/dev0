@@ -107,66 +107,71 @@ func (g *githubProvider) ListPRsPage(ctx context.Context, acct store.GitAccount,
 		})
 	}
 	// Enrich head/base branches and combined commit CI status in a bounded worker pool.
-	if len(out) > 0 {
-		workers := min(len(out), 4)
-		jobs := make(chan int, len(out))
-		for i := range out {
-			jobs <- i
-		}
-		close(jobs)
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for w := 0; w < workers; w++ {
-			go func() {
-				defer wg.Done()
-				for i := range jobs {
-					pr := &out[i]
-					if !githubRepoRe.MatchString(pr.Repo) {
-						continue
-					}
-					detailURL := fmt.Sprintf("%s/repos/%s/pulls/%d", base, pr.Repo, pr.Number)
-					raw, derr := doCachedGET(ctx, g.client, acct.ID, detailURL, headers)
-					if derr != nil {
-						continue
-					}
-					var detail struct {
-						Head struct {
-							Ref string `json:"ref"`
-							SHA string `json:"sha"`
-						} `json:"head"`
-						Base struct {
-							Ref string `json:"ref"`
-						} `json:"base"`
-					}
-					if json.Unmarshal(raw, &detail) != nil {
-						continue
-					}
-					pr.HeadBranch = detail.Head.Ref
-					pr.BaseBranch = detail.Base.Ref
-					if detail.Head.SHA != "" {
-						statusURL := fmt.Sprintf("%s/repos/%s/commits/%s/status", base, pr.Repo, url.PathEscape(detail.Head.SHA))
-						if sraw, serr := doCachedGET(ctx, g.client, acct.ID, statusURL, headers); serr == nil {
-							var status struct {
-								State string `json:"state"`
-							}
-							if json.Unmarshal(sraw, &status) == nil {
-								switch status.State {
-								case "success":
-									pr.CIStatus = "success"
-								case "failure", "error":
-									pr.CIStatus = "failed"
-								case "pending":
-									pr.CIStatus = "pending"
-								}
+	g.enrichPullRequests(ctx, acct.ID, base, headers, out)
+	return out, nil
+}
+
+func (g *githubProvider) enrichPullRequests(ctx context.Context, acctID, base string, headers map[string]string, out []PullRequest) {
+	if len(out) == 0 {
+		return
+	}
+	workers := min(len(out), 4)
+	jobs := make(chan int, len(out))
+	for i := range out {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				pr := &out[i]
+				if !githubRepoRe.MatchString(pr.Repo) {
+					continue
+				}
+				detailURL := fmt.Sprintf("%s/repos/%s/pulls/%d", base, pr.Repo, pr.Number)
+				raw, derr := doCachedGET(ctx, g.client, acctID, detailURL, headers)
+				if derr != nil {
+					continue
+				}
+				var detail struct {
+					Head struct {
+						Ref string `json:"ref"`
+						SHA string `json:"sha"`
+					} `json:"head"`
+					Base struct {
+						Ref string `json:"ref"`
+					} `json:"base"`
+				}
+				if json.Unmarshal(raw, &detail) != nil {
+					continue
+				}
+				pr.HeadBranch = detail.Head.Ref
+				pr.BaseBranch = detail.Base.Ref
+				if detail.Head.SHA != "" {
+					statusURL := fmt.Sprintf("%s/repos/%s/commits/%s/status", base, pr.Repo, url.PathEscape(detail.Head.SHA))
+					if sraw, serr := doCachedGET(ctx, g.client, acctID, statusURL, headers); serr == nil {
+						var status struct {
+							State string `json:"state"`
+						}
+						if json.Unmarshal(sraw, &status) == nil {
+							switch status.State {
+							case "success":
+								pr.CIStatus = "success"
+							case "failure", "error":
+								pr.CIStatus = "failed"
+							case "pending":
+								pr.CIStatus = "pending"
 							}
 						}
 					}
 				}
-			}()
-		}
-		wg.Wait()
+			}
+		}()
 	}
-	return out, nil
+	wg.Wait()
 }
 
 func (g *githubProvider) GetDiff(ctx context.Context, acct store.GitAccount, token, repo string, number int) ([]DiffFile, error) {

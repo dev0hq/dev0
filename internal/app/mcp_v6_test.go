@@ -209,7 +209,7 @@ func TestMCPV6ToolsResourcesAndPrompts(t *testing.T) {
 func TestMCPV6PluginToolFederation(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
-	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = true
 	a.setConfig(cfg)
 
 	pm := testMod[*PluginsModule](t, a, "plugins")

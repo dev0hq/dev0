@@ -6,7 +6,10 @@ export {
     ExtractedAction,
     HTMLAuditIssue,
     HTMLAuditReport,
+    LoopbackLinkCheck,
     MessageDetail,
+    MessageDiagnostics,
     MessagePage,
-    MessageSummary
+    MessageSummary,
+    SMTPFallbackStatus
 } from "./models.js";

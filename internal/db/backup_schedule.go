@@ -18,7 +18,7 @@ const (
 	maxSchedRetention     = 365
 )
 
-// ScheduledBackupRunResult reports the outcome of one encrypted DEV0ENC1 scheduled backup.
+// ScheduledBackupRunResult reports the outcome of one encrypted DEV0ENC2 scheduled backup.
 // It never contains plaintext passphrases or DB credentials.
 type ScheduledBackupRunResult struct {
 	ScheduleID string `json:"scheduleId"`
@@ -203,7 +203,7 @@ func uniqueEncryptedBackupPath(dir, prefix string, now time.Time) string {
 	return filepath.Join(dir, fmt.Sprintf("%s%s-%d.sql.gz.enc", prefix, stamp, now.UnixNano()))
 }
 
-// RunScheduledEncryptedBackup exports a gzipped SQL dump, encrypts it as a DEV0ENC1
+// RunScheduledEncryptedBackup exports a gzipped SQL dump, encrypts it as a streaming DEV0ENC2
 // .sql.gz.enc file using the passphrase fetched from the OS keyring reference in sched,
 // writes it atomically with 0600 permissions, and prunes older backups for the connection.
 func RunScheduledEncryptedBackup(
@@ -276,15 +276,16 @@ func RunScheduledEncryptedBackup(
 		return ScheduledBackupRunResult{}, scrubErrSecret(scrubErrSecret(err, dbPassword), passphrase)
 	}
 
-	gzBytes, err := fsutil.ReadFileCapped(tmpPath, encBackupMaxFile)
+	inFile, err := os.Open(tmpPath)
 	if err != nil {
-		return ScheduledBackupRunResult{}, fmt.Errorf("read staged gzip dump: %w", err)
+		return ScheduledBackupRunResult{}, fmt.Errorf("open staged gzip dump: %w", err)
 	}
+	defer func() { _ = inFile.Close() }()
 
 	prefix := EncryptedBackupPrefix(conn.Label)
 	now := time.Now().UTC()
 	outPath := uniqueEncryptedBackupPath(backupDir, prefix, now)
-	if err := WriteEncryptedBackupFile(outPath, gzBytes, passphrase); err != nil {
+	if _, err := WriteEncryptedBackupStreamFile(outPath, inFile, passphrase); err != nil {
 		return ScheduledBackupRunResult{}, scrubErrSecret(err, passphrase)
 	}
 
@@ -296,7 +297,7 @@ func RunScheduledEncryptedBackup(
 	}
 	fsutil.PruneBackups(backupDir, prefix, retention)
 
-	encBytes := int64(len(gzBytes))
+	var encBytes int64
 	if st, serr := os.Stat(outPath); serr == nil {
 		encBytes = st.Size()
 	}

@@ -161,3 +161,66 @@ func TestMultipartFileUploadAndSetCookies(t *testing.T) {
 		t.Fatalf("expected 2 Set-Cookie headers, got %v", setCookies)
 	}
 }
+
+func TestHARCreatorVersionAndMultipartPathSanitization(t *testing.T) {
+	origVer := getHARCreatorVersion()
+	t.Cleanup(func() { SetHARCreatorVersion(origVer) })
+	if origVer == "7" || origVer == "" {
+		t.Fatalf("expected updated HAR creator version, got %q", origVer)
+	}
+	SetHARCreatorVersion("8.3.0")
+
+	rawHAR := `{
+		"log": {
+			"version": "1.2",
+			"entries": [{
+				"request": {
+					"method": "POST",
+					"url": "https://app.test/upload",
+					"headers": [],
+					"postData": {
+						"mimeType": "multipart/form-data",
+						"params": [
+							{"name": "key", "fileName": "/home/alice/.ssh/id_rsa"},
+							{"name": "winfile", "fileName": "C:\\Users\\alice\\secret.pem"},
+							{"name": "atval", "value": "@/etc/passwd"}
+						]
+					}
+				}
+			}]
+		}
+	}`
+	col, err := ParseHAR(rawHAR, nil)
+	if err != nil {
+		t.Fatalf("ParseHAR: %v", err)
+	}
+	mp := col.Requests[0].Request.Multipart
+	if mp["key"] != "@id_rsa" || mp["winfile"] != "@secret.pem" || mp["atval"] != "@passwd" {
+		t.Fatalf("expected sanitized basenames in parsed HAR multipart, got %+v", mp)
+	}
+
+	exported, err := ExportHAR("Test", []ImportedRequest{{
+		Name: "Upload",
+		Request: Request{
+			Method:    "POST",
+			URL:       "https://app.test/upload",
+			Multipart: map[string]string{"doc": "@/Users/bob/private/report.pdf"},
+		},
+	}}, nil)
+	if err != nil {
+		t.Fatalf("ExportHAR: %v", err)
+	}
+	if strings.Contains(exported, "/Users/bob") {
+		t.Fatalf("ExportHAR leaked local path: %s", exported)
+	}
+	if !strings.Contains(exported, `"@report.pdf"`) {
+		t.Fatalf("expected sanitized @report.pdf in HAR export: %s", exported)
+	}
+	var archive HARArchive
+	if err := json.Unmarshal([]byte(exported), &archive); err != nil {
+		t.Fatalf("unmarshal HAR: %v", err)
+	}
+	if archive.Log.Creator.Version != "8.3.0" {
+		t.Fatalf("expected creator.version=8.3.0, got %q", archive.Log.Creator.Version)
+	}
+}

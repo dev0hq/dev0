@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,9 +30,16 @@ func encodeProtoBytesField(fieldNum uint64, data []byte) []byte {
 }
 
 func encodeProtoVarintField(fieldNum, val uint64) []byte {
-	tag := encodeProtoVarint((fieldNum << 3) | 0)
+	tag := encodeProtoVarint(fieldNum << 3)
 	v := encodeProtoVarint(val)
 	return append(tag, v...)
+}
+
+func encodeProtoFixed64Field(fieldNum, bits uint64) []byte {
+	tag := encodeProtoVarint((fieldNum << 3) | 1)
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], bits)
+	return append(tag, b[:]...)
 }
 
 func encodeJSONWireObject(obj map[string]any, depth int) ([]byte, error) {
@@ -78,6 +86,9 @@ func encodeJSONWireValue(fnum uint64, v any, depth int) ([]byte, error) {
 		}
 		return encodeProtoVarintField(fnum, 0), nil
 	case float64:
+		if math.IsNaN(tv) || math.IsInf(tv, 0) || math.Trunc(tv) != tv {
+			return encodeProtoFixed64Field(fnum, math.Float64bits(tv)), nil
+		}
 		return encodeProtoVarintField(fnum, uint64(int64(tv))), nil
 	case string:
 		return encodeProtoBytesField(fnum, []byte(tv)), nil
@@ -163,7 +174,11 @@ func DecodeProtoWireFields(data []byte, depth int) ([]GRPCWireField, error) {
 			}
 			v := binary.LittleEndian.Uint64(data[:8])
 			data = data[8:]
-			fields = append(fields, GRPCWireField{FieldNumber: fnum, WireType: "fixed64", Uint64: &v})
+			wf := GRPCWireField{FieldNumber: fnum, WireType: "fixed64", Uint64: &v}
+			if fv := math.Float64frombits(v); !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+				wf.Float64 = &fv
+			}
+			fields = append(fields, wf)
 		case 2:
 			ln, lnN := binary.Uvarint(data)
 			if lnN <= 0 {
@@ -178,17 +193,25 @@ func DecodeProtoWireFields(data []byte, depth int) ([]GRPCWireField, error) {
 			f := GRPCWireField{FieldNumber: fnum, WireType: "bytes", Base64: base64.StdEncoding.EncodeToString(chunk)}
 			if utf8.Valid(chunk) && isPrintableUTF8(chunk) {
 				f.String = string(chunk)
-			} else if nested, nerr := DecodeProtoWireFields(chunk, depth+1); nerr == nil && len(nested) > 0 {
-				f.Nested = nested
+			}
+			if len(chunk) > 0 && depth+1 <= maxGRPCWireDepth {
+				if nested, nerr := DecodeProtoWireFields(chunk, depth+1); nerr == nil && len(nested) > 0 {
+					f.Nested = nested
+				}
 			}
 			fields = append(fields, f)
 		case 5:
 			if len(data) < 4 {
 				return nil, fmt.Errorf("truncated fixed32 field")
 			}
-			v := uint64(binary.LittleEndian.Uint32(data[:4]))
+			v32 := binary.LittleEndian.Uint32(data[:4])
+			v := uint64(v32)
 			data = data[4:]
-			fields = append(fields, GRPCWireField{FieldNumber: fnum, WireType: "fixed32", Uint64: &v})
+			wf := GRPCWireField{FieldNumber: fnum, WireType: "fixed32", Uint64: &v}
+			if fv := math.Float32frombits(v32); !math.IsNaN(float64(fv)) && !math.IsInf(float64(fv), 0) {
+				wf.Float32 = &fv
+			}
+			fields = append(fields, wf)
 		default:
 			return nil, fmt.Errorf("unsupported protobuf wire type %d", wtype)
 		}

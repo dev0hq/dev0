@@ -330,3 +330,43 @@ func TestPHPPoolWorkersClampEnvAndRoundRobin(t *testing.T) {
 		t.Fatalf("expected listed pool workers=4, got %+v", listed)
 	}
 }
+
+func TestStopPHPPoolAwaitsDoneChannel(t *testing.T) {
+	dir := t.TempDir()
+	mgr, err := NewManager(config.Paths{
+		BaseDir:     dir,
+		LogsDir:     filepath.Join(dir, "logs"),
+		RuntimesDir: filepath.Join(dir, "runtimes"),
+	}, "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	done := make(chan struct{})
+	mgr.mu.Lock()
+	mgr.phpPools = map[string]*procEntry{
+		"8.3": {done: done, port: 9083},
+	}
+	mgr.mu.Unlock()
+
+	returned := make(chan error, 1)
+	go func() {
+		returned <- mgr.StopPHPPool("8.3")
+	}()
+
+	select {
+	case err := <-returned:
+		t.Fatalf("StopPHPPool returned before entry.done closed: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+	close(done)
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Fatalf("StopPHPPool returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("StopPHPPool did not return after entry.done closed")
+	}
+}

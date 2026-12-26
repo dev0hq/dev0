@@ -362,7 +362,8 @@ func NormalizeHost(raw string) (string, error) {
 var ErrPathTraversal = errors.New("path escapes document root")
 
 // ResolveStaticPath safely maps a request URL path to a filesystem path confined inside docRoot.
-// It rejects null bytes, backslashes, ".." traversal segments, and symlinks resolving outside docRoot.
+// It rejects null bytes, backslashes, colons (Windows NTFS ADS), trailing dots/spaces, ".." traversal
+// segments, and symlinks resolving outside docRoot.
 func ResolveStaticPath(docRoot, urlPath string) (string, error) {
 	if docRoot == "" {
 		return "", errors.New("empty document root")
@@ -372,16 +373,19 @@ func ResolveStaticPath(docRoot, urlPath string) (string, error) {
 	}
 	for i := 0; i < len(urlPath); i++ {
 		c := urlPath[i]
-		if c < 0x20 || c == 0x7f || c == '\\' {
+		if c < 0x20 || c == 0x7f || c == '\\' || c == ':' {
 			return "", ErrPathTraversal
 		}
 	}
 	if urlPath == "" {
 		urlPath = "/"
 	}
-	// Reject explicit ".." segments before cleaning so traversal attempts fail closed.
+	// Reject explicit ".." segments and Windows-normalized trailing dots/spaces before cleaning.
 	for _, seg := range strings.Split(urlPath, "/") {
 		if seg == ".." {
+			return "", ErrPathTraversal
+		}
+		if seg != "" && seg != "." && (strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ")) {
 			return "", ErrPathTraversal
 		}
 	}

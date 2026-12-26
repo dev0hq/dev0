@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
   import { UiButton, UiDialog, UiDropdownMenu, UiFormField, type UiMenuItem } from '../../components/ui';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { SFTPEntry, SSHHost } from '../../lib/types';
   import { fileIconKind, formatSftpSize } from './sshDrawerHelpers';
   import { formatEntryOctalMode } from './sshSftpState.svelte';
@@ -155,7 +156,7 @@
     <UiButton size="sm" variant="ghost" icon="folder" disabled={!activeHost || sftpBusy} onclick={openMkdirPrompt}>
       New folder
     </UiButton>
-    {#if activeHost?.env === 'production'}
+    {#if isProdEnv(activeHost?.env)}
       <span class="badge err sftp-prod-tag">PROD</span>
     {/if}
   </div>

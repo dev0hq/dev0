@@ -55,6 +55,12 @@ func (a *App) registerOpenWindow(rec daemon.WindowRecord) {
 	}
 	hub := a.ensureWindowHub()
 	_ = hub.Register(rec)
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		defer cancel()
+		c := daemon.NewClient("", daemon.DefaultDialTimeout)
+		_ = c.Call(ctx, "window.register", rec, nil)
+	}
 }
 
 // ListOpenWindows returns all open windows tracked in the local hub (and dev0d when active).
@@ -67,8 +73,20 @@ func (s *ShellAPI) ListOpenWindows() []OpenWindowInfo {
 
 // ListOpenWindows returns a redacted snapshot of open dev0 windows.
 func (a *App) ListOpenWindows() []OpenWindowInfo {
-	hub := a.ensureWindowHub()
-	recs := hub.List()
+	var recs []daemon.WindowRecord
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		c := daemon.NewClient("", daemon.DefaultDialTimeout)
+		var daemonRecs []daemon.WindowRecord
+		err := c.Call(ctx, "window.list", nil, &daemonRecs)
+		cancel()
+		if err == nil && len(daemonRecs) > 0 {
+			recs = daemonRecs
+		}
+	}
+	if len(recs) == 0 {
+		recs = a.ensureWindowHub().List()
+	}
 	out := make([]OpenWindowInfo, 0, len(recs))
 	for _, r := range recs {
 		out = append(out, OpenWindowInfo{

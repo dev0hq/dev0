@@ -17,11 +17,12 @@
     inlineComments: ReviewComment[];
     annotations?: CheckAnnotation[];
     canInlineComment: boolean;
+    canResolveThreads?: boolean;
     inlineBusy: boolean;
     resolvedIds?: Record<string, boolean>;
     onSubmitInlineComment: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => Promise<boolean>;
     onQueueDraftComment?: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => void;
-    onToggleResolved?: (commentId: string, resolved: boolean) => void;
+    onToggleResolved?: (threadId: string, resolved: boolean) => void;
   }
 
   let {
@@ -30,6 +31,7 @@
     inlineComments,
     annotations = [],
     canInlineComment,
+    canResolveThreads = false,
     inlineBusy,
     resolvedIds = {},
     onSubmitInlineComment,
@@ -184,7 +186,8 @@
     {#if lineComments.length > 0}
       <div class="pl-thread">
         {#each lineComments as c (c.id)}
-          {@const isResolved = Boolean(resolvedIds[c.id])}
+          {@const tid = c.threadId || ''}
+          {@const isResolved = Boolean(tid && tid in resolvedIds ? resolvedIds[tid] : c.resolved)}
           <div class="pl-comment">
             <div class="pl-comment-head">
               <strong>@{c.author || 'reviewer'}</strong>
@@ -192,8 +195,8 @@
               {#if isResolved}
                 <span class="badge ok">resolved</span>
               {/if}
-              {#if onToggleResolved}
-                <UiButton size="sm" variant="ghost" onclick={() => onToggleResolved(c.id, !isResolved)}>
+              {#if onToggleResolved && canResolveThreads && tid}
+                <UiButton size="sm" variant="ghost" onclick={() => onToggleResolved(tid, !isResolved)}>
                   {isResolved ? 'Unresolve' : 'Resolve'}
                 </UiButton>
               {/if}

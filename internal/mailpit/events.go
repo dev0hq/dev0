@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,7 +22,13 @@ type LiveEvent struct {
 	Timestamp string `json:"timestamp"`
 }
 
-const defaultEventPollInterval = 4 * time.Second
+const (
+	defaultEventPollInterval = 4 * time.Second
+	wsReconnectMinBackoff    = 250 * time.Millisecond
+	wsReconnectMaxBackoff    = 4 * time.Second
+	wsMaxReconnectAttempts   = 5
+	sseHeaderTimeout         = 5 * time.Second
+)
 
 func makeWSURL(base string) (string, error) {
 	u, err := url.Parse(base)
@@ -41,9 +46,9 @@ func makeWSURL(base string) (string, error) {
 	return u.String(), nil
 }
 
-// StreamEvents listens for live Mailpit updates via WebSocket (/api/events),
-// falling back to SSE (/api/events with Accept: text/event-stream) and then
-// bounded polling (4s) until ctx is cancelled.
+// StreamEvents listens for live Mailpit updates via WebSocket (/api/events) with bounded
+// backoff reconnect on drops, falling back to SSE (/api/events with Accept: text/event-stream)
+// and then bounded polling (4s) until ctx is cancelled.
 func StreamEvents(ctx context.Context, baseURL string, pollInterval time.Duration, onEvent func(LiveEvent)) error {
 	base, err := validateBaseURL(baseURL)
 	if err != nil {
@@ -56,8 +61,8 @@ func StreamEvents(ctx context.Context, baseURL string, pollInterval time.Duratio
 		pollInterval = defaultEventPollInterval
 	}
 
-	// 1. Try Mailpit's native WebSocket endpoint (/api/events).
-	if wsErr := streamWebSocket(ctx, base, onEvent); wsErr == nil || ctx.Err() != nil {
+	// 1. Try Mailpit's native WebSocket endpoint (/api/events) with reconnect backoff after a drop.
+	if wsErr := streamWebSocketWithReconnect(ctx, base, onEvent); wsErr == nil || ctx.Err() != nil {
 		return nil
 	}
 
@@ -70,10 +75,50 @@ func StreamEvents(ctx context.Context, baseURL string, pollInterval time.Duratio
 	return pollEvents(ctx, base, pollInterval, onEvent)
 }
 
-func streamWebSocket(ctx context.Context, base string, onEvent func(LiveEvent)) error {
+func streamWebSocketWithReconnect(ctx context.Context, base string, onEvent func(LiveEvent)) error {
+	backoff := wsReconnectMinBackoff
+	connectedOnce := false
+	failures := 0
+	for {
+		gotEvent, err := streamWebSocket(ctx, base, onEvent)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err == nil {
+			return nil
+		}
+		if !connectedOnce && !gotEvent {
+			// Initial dial/upgrade failed (e.g. server lacks WS): fall back to SSE immediately.
+			return err
+		}
+		connectedOnce = true
+		if gotEvent {
+			backoff = wsReconnectMinBackoff
+			failures = 0
+		} else {
+			failures++
+			if failures >= wsMaxReconnectAttempts {
+				return err
+			}
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > wsReconnectMaxBackoff {
+			backoff = wsReconnectMaxBackoff
+		}
+	}
+}
+
+func streamWebSocket(ctx context.Context, base string, onEvent func(LiveEvent)) (bool, error) {
 	wsURL, err := makeWSURL(base)
 	if err != nil {
-		return err
+		return false, err
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	conn, resp, err := websocket.Dial(dialCtx, wsURL, nil)
@@ -82,19 +127,21 @@ func streamWebSocket(ctx context.Context, base string, onEvent func(LiveEvent)) 
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "closing") }()
 	conn.SetReadLimit(256 << 10)
 
+	gotEvent := false
 	for {
 		_, data, rerr := conn.Read(ctx)
 		if rerr != nil {
 			if ctx.Err() != nil {
-				return nil
+				return gotEvent, nil
 			}
-			return rerr
+			return gotEvent, rerr
 		}
+		gotEvent = true
 		var ev struct {
 			Type string `json:"Type"`
 		}
@@ -121,6 +168,9 @@ func streamSSE(ctx context.Context, base string, onEvent func(LiveEvent)) error 
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	sseClient := &http.Client{
+		Transport: &http.Transport{
+			ResponseHeaderTimeout: sseHeaderTimeout,
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -134,7 +184,8 @@ func streamSSE(ctx context.Context, base string, onEvent func(LiveEvent)) error 
 	if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
 		return fmt.Errorf("SSE unavailable (HTTP %d, content-type %q)", resp.StatusCode, ct)
 	}
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 4<<20))
+	// Stream SSE uncapped (bounded per-line buffer so long-lived streams never silently stop at 4 MiB).
+	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 4096), 64<<10)
 	var eventName string
 	for scanner.Scan() {

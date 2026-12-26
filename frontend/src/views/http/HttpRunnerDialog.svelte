@@ -3,6 +3,7 @@
   import {
     httpApi,
     type CollectionRunResult,
+    type CollectionStepResult,
     type HTTPRunDiffResult,
     type HTTPRunRecord,
   } from '../../modules/http/api';
@@ -12,6 +13,8 @@
     open: boolean;
     running: boolean;
     result: CollectionRunResult | null;
+    progressSteps?: CollectionStepResult[];
+    historyVersion?: number;
     error: string;
     stopOnError: boolean;
     onStopOnErrorChange: (val: boolean) => void;
@@ -19,7 +22,18 @@
     onClose: () => void;
   }
 
-  let { open, running, result, error, stopOnError, onStopOnErrorChange, onRerun, onClose }: Props = $props();
+  let {
+    open,
+    running,
+    result,
+    progressSteps = [],
+    historyVersion = 0,
+    error,
+    stopOnError,
+    onStopOnErrorChange,
+    onRerun,
+    onClose,
+  }: Props = $props();
 
   const TABS: UiTabItem[] = [
     { id: 'latest', label: 'Latest Run' },
@@ -40,6 +54,15 @@
       label: `${r.executedAt.slice(0, 19).replace('T', ' ')} (${r.passedSteps}/${r.executedSteps})`,
     })),
   );
+
+  let lastHistVersion = -1;
+  $effect(() => {
+    const v = historyVersion;
+    if (open && tab === 'history' && v !== lastHistVersion) {
+      lastHistVersion = v;
+      void loadHistory();
+    }
+  });
 
   async function loadHistory() {
     loadingHist = true;
@@ -194,7 +217,27 @@
       {/if}
 
       {#if running && !result}
-        <div class="muted runner-note">Executing collection steps sequentially…</div>
+        <div class="muted runner-note">
+          Executing collection steps sequentially…{#if progressSteps.length > 0}
+            ({progressSteps.length} done){/if}
+        </div>
+        {#if progressSteps.length > 0}
+          <div class="runner-steps">
+            {#each progressSteps as step (step.index)}
+              <div class="step-row">
+                <div class="step-head">
+                  <span class="badge {step.passed ? 'ok' : 'err'}">{step.passed ? 'PASS' : 'FAIL'}</span>
+                  <span class="mono m-tag tone-{methodBadgeTone(step.method)}">{step.method}</span>
+                  <span class="step-name truncate">{step.name}</span>
+                  {#if step.status > 0}
+                    <span class="mono tone-{statusTone(step.status)}">{step.status}</span>
+                  {/if}
+                  <span class="mono muted">{step.durationMs}ms</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
       {:else if result}
         <div class="runner-summary mono">
           <span class="badge {result.failedSteps === 0 ? 'ok' : 'err'}">

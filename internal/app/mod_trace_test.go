@@ -234,3 +234,140 @@ func TestDBQueryExecutionRecordsSQLTraceActivity(t *testing.T) {
 		t.Fatalf("unexpected recorded SQL activity: %+v", ts.sqlActivity)
 	}
 }
+
+func TestRequestTraceChronologicalSortAndPinCap(t *testing.T) {
+	metaDB, err := store.Open(filepath.Join(t.TempDir(), "trace_pin.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = metaDB.Close() })
+
+	logBuf := logs.NewRingBuffer(200)
+	logsMod := NewLogsModule(logBuf)
+	httpMod := NewHTTPModule()
+	host := NewModuleHost(Deps{})
+	_ = host.Register(logsMod)
+	_ = host.Register(httpMod)
+	deps := Deps{Host: host, DB: metaDB, StopCtx: context.Background(), Log: func(string, string, string) {}}
+	host.SetDeps(deps)
+	_ = logsMod.Init(deps)
+	_ = httpMod.Init(deps)
+	t.Cleanup(func() {
+		stopTrafficProxyForModule(httpMod)
+		traceStores.Delete(httpMod)
+		_ = httpMod.Close()
+		_ = logsMod.Close()
+	})
+
+	httpMod.api.SetRequestTraceEnabled(true)
+	base := time.Now().UTC()
+	// Record SQL out of chronological order and with large payloads so PinRequestTrace must trim.
+	for _, off := range []int{300, 50, 150} {
+		httpMod.RecordSQLActivity(TraceSQLActivity{
+			TimestampMs: base.Add(time.Duration(off) * time.Millisecond).UnixMilli(),
+			Query:       "SELECT " + strings.Repeat("x", 1800),
+			DurationMs:  1,
+			RequestID:   "req-sort",
+		})
+	}
+	for i := 0; i < 40; i++ {
+		logBuf.AppendEntry(logs.Entry{
+			TS:          base.Add(time.Duration(i*10) * time.Millisecond).Format(time.RFC3339Nano),
+			TSUnixMilli: base.Add(time.Duration(i*10) * time.Millisecond).UnixMilli(),
+			Source:      "app",
+			Level:       "info",
+			Message:     strings.Repeat("L", 1024),
+			Details:     strings.Repeat("D", 6000),
+			Fields:      map[string]string{"request_id": "req-sort"},
+		})
+	}
+	httpMod.RecordCapturedExchange(httpclient.CapturedExchange{
+		ID:         "ex-sort",
+		Method:     "GET",
+		URL:        "http://app.test/sort",
+		Host:       "app.test",
+		StatusCode: 200,
+		DurationMs: 400,
+		ReqHeaders: map[string]string{"X-Request-Id": "req-sort"},
+		CapturedAt: base.Add(400 * time.Millisecond).Format(time.RFC3339Nano),
+	})
+
+	list := httpMod.api.ListRequestTraces(10)
+	if len(list) != 1 || list[0].SQLCount != 3 || list[0].LogCount != 40 {
+		t.Fatalf("unexpected O(N) summary counts: %+v", list)
+	}
+	detail, err := httpMod.api.GetRequestTraceDetail(list[0].ID)
+	if err != nil {
+		t.Fatalf("GetRequestTraceDetail: %v", err)
+	}
+	for i := 1; i < len(detail.SQLQueries); i++ {
+		if detail.SQLQueries[i].TimestampMs < detail.SQLQueries[i-1].TimestampMs {
+			t.Fatalf("SQLQueries not sorted chronologically: %+v", detail.SQLQueries)
+		}
+	}
+	pinned, err := httpMod.api.PinRequestTrace(list[0].ID)
+	if err != nil {
+		t.Fatalf("PinRequestTrace should trim oversized trace within 256 KiB cap, got err: %v", err)
+	}
+	if len(pinned.DetailJSON) > maxTraceBundleBytes {
+		t.Fatalf("pinned DetailJSON exceeded 256 KiB cap: %d", len(pinned.DetailJSON))
+	}
+}
+
+func TestRequestTraceTimelineIncludesRedis(t *testing.T) {
+	httpMod := NewHTTPModule()
+	if err := httpMod.Init(Deps{StopCtx: context.Background(), Log: func(string, string, string) {}}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	t.Cleanup(func() {
+		stopTrafficProxyForModule(httpMod)
+		traceStores.Delete(httpMod)
+		_ = httpMod.Close()
+	})
+
+	httpMod.api.SetRequestTraceEnabled(true)
+	now := time.Now().UTC()
+	httpMod.RecordSQLActivity(TraceSQLActivity{
+		TimestampMs: now.Add(5 * time.Millisecond).UnixMilli(),
+		Query:       "SELECT * FROM sessions",
+		DurationMs:  8,
+		RequestID:   "req-tl-1",
+	})
+	httpMod.RecordRedisActivity(TraceRedisActivity{
+		TimestampMs: now.Add(12 * time.Millisecond).UnixMilli(),
+		Command:     "AUTH supersecretpass",
+		DurationMs:  3,
+		RequestID:   "req-tl-1",
+	})
+	httpMod.RecordCapturedExchange(httpclient.CapturedExchange{
+		ID:         "ex-tl-1",
+		Method:     "GET",
+		URL:        "http://app.test/me",
+		Host:       "app.test",
+		StatusCode: 200,
+		DurationMs: 30,
+		ReqHeaders: map[string]string{"X-Request-Id": "req-tl-1"},
+		CapturedAt: now.Add(30 * time.Millisecond).Format(time.RFC3339Nano),
+	})
+
+	list := httpMod.api.ListRequestTraces(10)
+	if len(list) != 1 || list[0].SQLCount != 1 || list[0].RedisCount != 1 {
+		t.Fatalf("expected sql=1 redis=1 in summary, got %+v", list)
+	}
+	tl, err := httpMod.api.GetRequestTraceTimeline(list[0].ID)
+	if err != nil {
+		t.Fatalf("GetRequestTraceTimeline: %v", err)
+	}
+	if len(tl.Spans) != 3 {
+		t.Fatalf("expected 3 timeline spans (http+sql+redis), got %+v", tl.Spans)
+	}
+	var sawRedis bool
+	for _, sp := range tl.Spans {
+		if sp.Kind == "redis" {
+			sawRedis = true
+		}
+	}
+	if !sawRedis {
+		t.Fatalf("expected redis span in timeline, got %+v", tl.Spans)
+	}
+}

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/dev0hq/dev0/internal/config"
 )
 
 const (
@@ -58,9 +61,10 @@ func ValidateDNSPort(port int) error {
 	return fmt.Errorf("invalid DNS port %d (use 53 or 1024-65535; default is %d)", port, DefaultDNSPort)
 }
 
-// DNSServer is a lightweight, non-elevated RFC 1035 UDP DNS responder bound strictly to 127.0.0.1.
+// DNSServer is a lightweight, non-elevated RFC 1035 UDP DNS responder bound strictly to a loopback IP.
 type DNSServer struct {
 	mu         sync.RWMutex
+	bindAddr   string
 	port       int
 	tld        string
 	domains    map[string]struct{}
@@ -72,21 +76,47 @@ type DNSServer struct {
 	queries    atomic.Uint64
 }
 
-// NewDNSServer creates a loopback DNS responder configured for tld and optional registered domains/aliases.
+// NewDNSServer creates a loopback DNS responder bound to 127.0.0.1 for tld and optional domains/aliases.
 func NewDNSServer(port int, tld string, domains []string) (*DNSServer, error) {
+	return NewDNSServerWithBind("127.0.0.1", port, tld, domains)
+}
+
+// NewDNSServerWithBind creates a loopback DNS responder bound strictly to bindAddr (127.0.0.1 or ::1).
+func NewDNSServerWithBind(bindAddr string, port int, tld string, domains []string) (*DNSServer, error) {
 	if port == 0 {
 		port = DefaultDNSPort
 	}
 	if err := ValidateDNSPort(port); err != nil {
 		return nil, err
 	}
+	validBind := "127.0.0.1"
+	if strings.TrimSpace(bindAddr) != "" {
+		vb, err := config.ValidateLoopbackBindAddress(bindAddr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid DNS bind address: %w", err)
+		}
+		validBind = vb
+	}
 	cleanTLD := normalizeTLD(tld)
 	s := &DNSServer{
-		port:    port,
-		tld:     cleanTLD,
-		domains: buildDomainSet(domains),
+		bindAddr: validBind,
+		port:     port,
+		tld:      cleanTLD,
+		domains:  buildDomainSet(domains),
 	}
 	return s, nil
+}
+
+// SetBindAddress updates the validated loopback bind address used on subsequent Start calls.
+func (s *DNSServer) SetBindAddress(bindAddr string) error {
+	validBind, err := config.ValidateLoopbackBindAddress(bindAddr)
+	if err != nil {
+		return fmt.Errorf("invalid DNS bind address: %w", err)
+	}
+	s.mu.Lock()
+	s.bindAddr = validBind
+	s.mu.Unlock()
+	return nil
 }
 
 func normalizeTLD(raw string) string {
@@ -125,7 +155,7 @@ func (s *DNSServer) SetTLD(tld string) {
 	s.mu.Unlock()
 }
 
-// Start binds UDP 127.0.0.1:<port> and serves DNS queries until ctx is cancelled or Stop is called.
+// Start binds UDP <bindAddr>:<port> (strictly loopback) and serves DNS queries until ctx is cancelled or Stop is called.
 func (s *DNSServer) Start(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -135,8 +165,21 @@ func (s *DNSServer) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", s.port)
-	conn, err := net.ListenPacket("udp4", addr)
+	bindAddr := s.bindAddr
+	if bindAddr == "" {
+		bindAddr = "127.0.0.1"
+	}
+	validBind, bErr := config.ValidateLoopbackBindAddress(bindAddr)
+	if bErr != nil {
+		s.mu.Unlock()
+		return fmt.Errorf("invalid DNS bind address: %w", bErr)
+	}
+	network := "udp4"
+	if strings.Contains(validBind, ":") {
+		network = "udp6"
+	}
+	addr := net.JoinHostPort(validBind, strconv.Itoa(s.port))
+	conn, err := net.ListenPacket(network, addr)
 	if err != nil {
 		s.mu.Unlock()
 		return fmt.Errorf("listen loopback DNS on %s: %w", addr, err)

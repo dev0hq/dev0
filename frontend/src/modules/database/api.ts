@@ -64,6 +64,13 @@ export interface EncryptedBackupHeaderInfo {
   chunkSize?: number;
 }
 
+export interface BackupKeyringRef {
+  id: string;
+  label: string;
+  passphraseRef: string;
+  createdAt: string;
+}
+
 export interface DataDiffStreamOptions {
   sourceDatabase?: string;
   targetDatabase?: string;
@@ -97,18 +104,7 @@ export interface DataDiffStreamResult {
   durationMs: number;
 }
 
-/** Matches backend db.IsProdEnv (prod, production, prod-*, prod_*, production-*, production_*). */
-export function isProdEnv(env?: string): boolean {
-  const norm = (env ?? '').trim().toLowerCase();
-  return (
-    norm === 'prod' ||
-    norm === 'production' ||
-    norm.startsWith('prod-') ||
-    norm.startsWith('prod_') ||
-    norm.startsWith('production-') ||
-    norm.startsWith('production_')
-  );
-}
+export { isProdEnv } from '../../lib/prodEnv';
 
 export interface DiscoveredDBSource {
   id: string;
@@ -708,6 +704,19 @@ export const databaseApi = {
     ),
   deleteWorkspaceSQLQuery: (projectDir: string, fileName: string) =>
     invoke<void>('DBAPI', 'DeleteWorkspaceSQLQuery', () => wailsDB.DeleteWorkspaceSQLQuery(projectDir, fileName)),
+  listDBBackupKeyringRefs: () =>
+    invoke<BackupKeyringRef[]>(
+      'DBAPI',
+      'ListDBBackupKeyringRefs',
+      () => wailsDB.ListDBBackupKeyringRefs(),
+      () => [],
+    ),
+  saveDBBackupKeyringRef: (label: string, passphrase: string) =>
+    invoke<BackupKeyringRef>('DBAPI', 'SaveDBBackupKeyringRef', () =>
+      wailsDB.SaveDBBackupKeyringRef(label, passphrase),
+    ),
+  deleteDBBackupKeyringRef: (id: string) =>
+    invoke<void>('DBAPI', 'DeleteDBBackupKeyringRef', () => wailsDB.DeleteDBBackupKeyringRef(id)),
   listDBBackupSchedules: (connId: string) =>
     invoke<DBBackupSchedule[]>(
       'DBAPI',
@@ -723,4 +732,69 @@ export const databaseApi = {
     invoke<void>('DBAPI', 'DeleteDBBackupSchedule', () => wailsDB.DeleteDBBackupSchedule(id)),
   runDBBackupScheduleNow: (id: string) =>
     invoke<ScheduledBackupRunResult>('DBAPI', 'RunDBBackupScheduleNow', () => wailsDB.RunDBBackupScheduleNow(id)),
+  diffDBExplainPlans: (baseline: ExplainPlanResult, candidate: ExplainPlanResult) =>
+    invoke<wdb.ExplainPlanDiff>('DBAPI', 'DiffDBExplainPlans', () =>
+      wailsDB.DiffDBExplainPlans(
+        baseline as unknown as wdb.ExplainPlanResult,
+        candidate as unknown as wdb.ExplainPlanResult,
+      ),
+    ),
+  inspectAnalyticsFile: (path: string, format = 'auto') =>
+    invoke<AnalyticsSourceSummary>('DBAPI', 'InspectAnalyticsFile', () => wailsDB.InspectAnalyticsFile(path, format)),
+  runFileAnalyticsQuery: (req: FileAnalyticsRequest) =>
+    invoke<FileAnalyticsResult>('DBAPI', 'RunFileAnalyticsQuery', () =>
+      wailsDB.RunFileAnalyticsQuery(req as unknown as wdb.FileAnalyticsRequest),
+    ),
+  captureDBPlanDriftSnapshot: (
+    connId: string,
+    label: string,
+    trackedQueries: wdb.PlanDriftQueryEntry[],
+    replaceBaseline: boolean,
+  ) =>
+    invoke<wdb.PlanDriftSnapshot>('DBAPI', 'CaptureDBPlanDriftSnapshot', () =>
+      wailsDB.CaptureDBPlanDriftSnapshot(connId, label, trackedQueries, replaceBaseline),
+    ),
+  runDBPlanDriftCheck: (connId: string, trackedQueries: wdb.PlanDriftQueryEntry[]) =>
+    invoke<wdb.PlanDriftReport>('DBAPI', 'RunDBPlanDriftCheck', () =>
+      wailsDB.RunDBPlanDriftCheck(connId, trackedQueries),
+    ),
+  listDBPlanDriftAlerts: () =>
+    invoke<wdb.PlanDriftReport[]>(
+      'DBAPI',
+      'ListDBPlanDriftAlerts',
+      () => wailsDB.ListDBPlanDriftAlerts(),
+      () => [],
+    ),
 };
+
+export interface AnalyticsSourceSpec {
+  table: string;
+  path: string;
+  format?: 'auto' | 'csv' | 'jsonl' | 'redis_jsonl';
+}
+
+export interface AnalyticsSourceSummary {
+  table: string;
+  path: string;
+  format: string;
+  sizeBytes: number;
+  rowCount: number;
+  columns: string[];
+  truncated?: boolean;
+}
+
+export interface FileAnalyticsRequest {
+  sources: AnalyticsSourceSpec[];
+  sql: string;
+  maxRows?: number;
+  timeoutSec?: number;
+}
+
+export interface FileAnalyticsResult {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated?: boolean;
+  durationMs: number;
+  sources: AnalyticsSourceSummary[];
+}

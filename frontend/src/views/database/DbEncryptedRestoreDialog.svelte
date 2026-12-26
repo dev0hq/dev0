@@ -1,6 +1,7 @@
 <script lang="ts">
   import { UiAlertDialog, UiButton, UiDialog, UiFormField } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
+  import { isProdEnv } from '../../lib/prodEnv';
   import type { DBConnection } from '../../lib/types';
   import { databaseApi } from '../../modules/database/api';
 
@@ -57,7 +58,7 @@
     if (!encPath.trim()) return void (encErr = 'Select an encrypted .sql.gz.enc backup file.');
     if (!encPassphrase.trim()) return void (encErr = 'Enter the decryption passphrase.');
     encErr = '';
-    if (active.env === 'production') {
+    if (isProdEnv(active.env)) {
       encProdConfirmOpen = true;
       return;
     }
@@ -136,7 +137,7 @@
     <div class="form-actions">
       <UiButton disabled={encRestoring} onclick={closeDialog}>Cancel</UiButton>
       <UiButton
-        variant={active?.env === 'production' ? 'danger' : 'primary'}
+        variant={isProdEnv(active?.env) ? 'danger' : 'primary'}
         type="submit"
         disabled={encRestoring || !active || active.readOnly}
         loading={encRestoring}

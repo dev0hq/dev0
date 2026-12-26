@@ -164,12 +164,30 @@ export class ReviewsActionsState {
   };
 
   private promptPostMergeWorktreeCleanup = async (pr: PullRequest) => {
+    const match = this.host.getMatchedSite(pr.id);
+    if (match && pr.headBranch) {
+      await this.loadWorktreeStacks();
+      const stack = this.findStackForPR(pr, match);
+      if (stack) {
+        try {
+          const prompt = await sitesApi.getWorktreeTeardownPrompt(stack.id, true);
+          if (prompt.promptOnPrClose || prompt.hasClonedDb || prompt.hasRedisPrefix || prompt.hasPreTeardown) {
+            this.requestTeardownStack(stack);
+            return;
+          }
+        } catch {
+          this.requestTeardownStack(stack);
+          return;
+        }
+        this.requestTeardownStack(stack);
+        return;
+      }
+    }
     const tracked = this.createdWorktrees.get(pr.id);
     if (tracked) {
       this.worktreeCleanupTarget = tracked;
       return;
     }
-    const match = this.host.getMatchedSite(pr.id);
     if (!match || !pr.headBranch) return;
     try {
       const wts = await reviewsApi.listReviewWorktrees(match.path);
@@ -371,7 +389,7 @@ export class ReviewsActionsState {
     this.stackTeardownErr = '';
     this.host.setErrMsg('');
     try {
-      await sitesApi.teardownWorktreeStack(tgt.id, force);
+      await sitesApi.teardownWorktreeStackWithOptions(tgt.id, force, false, false, '');
       this.stackTeardownTarget = null;
       const msg = `Tore down worktree stack ${tgt.domain}.`;
       this.host.setOkMsg(msg);

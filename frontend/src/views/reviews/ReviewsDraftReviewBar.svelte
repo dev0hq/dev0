@@ -8,7 +8,7 @@
     error: string;
     onRemove: (idx: number) => void;
     onDiscard: () => void;
-    onSubmit: (event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', body: string) => void;
+    onSubmit: (event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', body: string) => Promise<boolean>;
   }
 
   let { comments, busy, error, onRemove, onDiscard, onSubmit }: Props = $props();
@@ -22,9 +22,9 @@
   ];
   let summaryBody = $state('');
 
-  function submit() {
-    onSubmit(eventType, summaryBody.trim());
-    if (!error) {
+  async function submit() {
+    const ok = await onSubmit(eventType, summaryBody.trim());
+    if (ok) {
       summaryBody = '';
       expanded = false;
     }
@@ -48,7 +48,9 @@
           className="draft-ev"
         />
         <UiButton size="sm" variant="ghost" disabled={busy} onclick={onDiscard}>Discard</UiButton>
-        <UiButton size="sm" variant="primary" loading={busy} disabled={busy} onclick={submit}>Submit review</UiButton>
+        <UiButton size="sm" variant="primary" loading={busy} disabled={busy} onclick={() => void submit()}>
+          Submit review
+        </UiButton>
       </div>
     </div>
 

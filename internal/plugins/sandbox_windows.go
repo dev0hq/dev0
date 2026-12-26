@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"github.com/dev0hq/dev0/internal/winproc"
@@ -34,6 +35,7 @@ func DefaultSandboxLimits() SandboxLimits {
 }
 
 // Sandbox applies Windows Job Object memory, active-process, and kill-on-close caps to a plugin.
+// Child processes are launched with CREATE_SUSPENDED so they join the Job Object before running.
 type Sandbox struct {
 	mu     sync.Mutex
 	handle windows.Handle
@@ -74,12 +76,21 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 	return &Sandbox{handle: h, limits: limits}, nil
 }
 
-// ConfigureCmd hides the child console window on Windows before cmd.Start().
+// ConfigureCmd hides the child console window and spawns suspended so Assign attaches the
+// Job Object before any plugin instructions execute.
 func (s *Sandbox) ConfigureCmd(cmd *exec.Cmd) {
 	winproc.ConfigureHiddenWindow(cmd)
+	if cmd == nil {
+		return
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 }
 
-// Assign attaches an already-started plugin process to the resource-capped Windows Job Object.
+// Assign attaches the suspended plugin process to the resource-capped Windows Job Object
+// and resumes its primary thread.
 func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 	if s == nil || cmd == nil || cmd.Process == nil {
 		return nil
@@ -89,13 +100,51 @@ func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 	if s.handle == 0 {
 		return nil
 	}
-	procHandle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	pid := uint32(cmd.Process.Pid)
+	procHandle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err != nil {
-		return fmt.Errorf("open plugin process %d: %w", cmd.Process.Pid, err)
+		return fmt.Errorf("open plugin process %d: %w", pid, err)
 	}
 	defer func() { _ = windows.CloseHandle(procHandle) }()
 	if err := windows.AssignProcessToJobObject(s.handle, procHandle); err != nil {
-		return fmt.Errorf("assign plugin process %d to sandbox job: %w", cmd.Process.Pid, err)
+		return fmt.Errorf("assign plugin process %d to sandbox job: %w", pid, err)
+	}
+	if err := resumeProcessThreads(pid); err != nil {
+		return fmt.Errorf("resume suspended plugin process %d: %w", pid, err)
+	}
+	return nil
+}
+
+func resumeProcessThreads(pid uint32) error {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return fmt.Errorf("snapshot threads: %w", err)
+	}
+	defer func() { _ = windows.CloseHandle(snap) }()
+
+	var entry windows.ThreadEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Thread32First(snap, &entry); err != nil {
+		return fmt.Errorf("enumerate first thread: %w", err)
+	}
+	resumed := 0
+	for {
+		if entry.OwnerProcessID == pid {
+			th, oerr := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+			if oerr == nil {
+				_, rerr := windows.ResumeThread(th)
+				_ = windows.CloseHandle(th)
+				if rerr == nil {
+					resumed++
+				}
+			}
+		}
+		if err := windows.Thread32Next(snap, &entry); err != nil {
+			break
+		}
+	}
+	if resumed == 0 {
+		return fmt.Errorf("no threads resumed for pid %d", pid)
 	}
 	return nil
 }

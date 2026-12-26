@@ -30,6 +30,7 @@
     onSourceChange: (next: string) => void;
     onSelectSingleFile: (path: string) => void;
     onToggleMergedFile: (path: string) => void;
+    onRestoreWatchPaths?: (paths: string[]) => void;
     onParserChange: (next: string) => void;
     onLineCapChange: (next: number) => void;
     onToggleStream: () => void;
@@ -63,6 +64,7 @@
     onSourceChange,
     onSelectSingleFile,
     onToggleMergedFile,
+    onRestoreWatchPaths,
     onParserChange,
     onLineCapChange,
     onToggleStream,
@@ -96,16 +98,17 @@
     try {
       const levelFilter = severityValue === 'warn+' || severityValue === 'info+' ? '' : severityValue;
       const minLevel = severityValue === 'warn+' ? 'warn' : severityValue === 'info+' ? 'info' : '';
-      const csv = await logsApi.exportLogs(
-        {
-          source: mode === 'buffer' ? source : '',
-          level: levelFilter === 'all' ? '' : levelFilter,
-          minLevel,
-          query: search.trim(),
-          limit: 2000,
-        },
-        'csv',
-      );
+      const opts = {
+        source: mode === 'buffer' ? source : '',
+        level: levelFilter === 'all' ? '' : levelFilter,
+        minLevel,
+        query: search.trim(),
+        limit: 2000,
+      };
+      const csv =
+        mode === 'file'
+          ? await logsApi.exportFileLogs(selectedFiles, selectedParser, lineCap, opts, 'csv')
+          : await logsApi.exportLogs(opts, 'csv');
       if (csv) {
         await coreApi.saveFileWithDialog('Export logs CSV', 'dev0-logs.csv', 'CSV files', '*.csv', csv);
       }
@@ -214,7 +217,10 @@
     {selectedParser}
     onClose={() => (alertsOpen = false)}
     onRestoreWatchPaths={(paths) => {
-      if (paths.length > 0) onSelectSingleFile(paths[0]);
+      if (paths.length > 0) {
+        if (onRestoreWatchPaths) onRestoreWatchPaths(paths);
+        else onSelectSingleFile(paths[0]);
+      }
       alertsOpen = false;
     }}
   />

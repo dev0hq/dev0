@@ -1,17 +1,13 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import ConfirmModal from '../components/ConfirmModal.svelte';
-  import Icon from '../components/Icon.svelte';
-  import { UiDropdownMenu, UiSplitPane, UiStatusDot, UiToolbar, type UiMenuItem } from '../components/ui';
+  import { UiSplitPane, type UiMenuItem } from '../components/ui';
   import { coreApi } from '../lib/coreApi';
   import { sitesApi } from '../modules/sites/api';
   import type { ShareTunnelInfo, Site, WatcherStatus } from '../lib/types';
-  import QuickAppModal from './sites/QuickAppModal.svelte';
-  import RegisterSiteModal from './sites/RegisterSiteModal.svelte';
   import SiteInspectorPane from './sites/SiteInspectorPane.svelte';
+  import SitesModals from './sites/SitesModals.svelte';
   import SitesSidebar from './sites/SitesSidebar.svelte';
-  import SiteWorktreeDialog from './sites/SiteWorktreeDialog.svelte';
-  import TunnelAuthModal from './sites/TunnelAuthModal.svelte';
+  import SitesToolbar from './sites/SitesToolbar.svelte';
   import { createSitesState } from './sites/sitesState.svelte';
   import {
     buildInspectorTabs,
@@ -215,38 +211,14 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div class="workbench">
-  <UiToolbar title="Sites">
-    {#snippet meta()}
-      <span class="meta-item mono">{sites.length} site{sites.length === 1 ? '' : 's'}</span>
-      <span class="meta-item mono">.{tld}</span>
-      <span class="meta-item">
-        <UiStatusDot
-          tone={st.dnsStatus.running ? 'ok' : 'idle'}
-          label={st.dnsStatus.running ? `DNS :${st.dnsStatus.port}` : 'DNS off'}
-          title={st.dnsStatus.running
-            ? `Loopback DNS active on ${st.dnsStatus.listenAddr} (*.${st.dnsStatus.tld})`
-            : 'Loopback DNS inactive (configure in Settings)'}
-          mono={true}
-        />
-      </span>
-    {/snippet}
-
-    {#snippet actions()}
-      <button class="btn btn-sm" type="button" onclick={() => void st.syncAllVhosts()}>Sync vhosts</button>
-      <button class="btn btn-sm btn-primary" type="button" onclick={openQuickApp}>
-        <Icon name="plus" size={13} />
-        <span>Quick App</span>
-      </button>
-      <UiDropdownMenu
-        triggerClass="btn-icon"
-        triggerIcon="more-horizontal"
-        triggerIconSize={15}
-        align="end"
-        ariaLabel="More site actions"
-        items={toolbarMenuItems}
-      />
-    {/snippet}
-  </UiToolbar>
+  <SitesToolbar
+    sitesCount={sites.length}
+    {tld}
+    dnsStatus={st.dnsStatus}
+    {toolbarMenuItems}
+    onSyncAllVhosts={() => void st.syncAllVhosts()}
+    onOpenQuickApp={openQuickApp}
+  />
 
   <UiSplitPane storageKey="sitesSplit" defaultSize={270} minFirst={200} maxFirst={420} ariaLabel="Resize sites list">
     {#snippet first()}
@@ -342,10 +314,14 @@
   </UiSplitPane>
 </div>
 
-<RegisterSiteModal open={regOpen} {tld} {wwwRoot} onClose={() => (regOpen = false)} {onRefresh} {onLog} />
-
-<QuickAppModal
-  open={quickOpen}
+<SitesModals
+  {regOpen}
+  {quickOpen}
+  worktreeDialogOpen={st.worktreeDialogOpen}
+  tunnelAuthOpen={st.tunnelAuthOpen}
+  selected={st.selected}
+  {tld}
+  {wwwRoot}
   {qaName}
   {qaTemplate}
   {qaPHP}
@@ -354,83 +330,42 @@
   {qaCreateDB}
   {qaDBEngine}
   {qaBusy}
-  {tld}
-  {wwwRoot}
   phpVersions={st.phpVersions}
   foundEditors={st.foundEditors}
-  onClose={() => {
+  gitBranches={st.gitBranches}
+  shareProviders={st.shareProviders}
+  shareProvider={st.shareProvider}
+  {confirmMigrateSite}
+  pendingDiscard={st.pendingDiscard}
+  onCloseReg={() => (regOpen = false)}
+  onCloseQuick={() => {
     if (!qaBusy) quickOpen = false;
   }}
-  onSubmit={submitQuickApp}
-  onNameChange={(v) => (qaName = v)}
-  onTemplateChange={(v) => (qaTemplate = v)}
-  onPHPChange={(v) => (qaPHP = v)}
-  onEditorChange={(v) => (qaEditor = v)}
-  onTLSChange={(v) => (qaTLS = v)}
-  onCreateDBChange={(v) => (qaCreateDB = v)}
-  onDBEngineChange={(v) => (qaDBEngine = v)}
-/>
-
-<SiteWorktreeDialog
-  open={st.worktreeDialogOpen}
-  site={st.selected}
-  gitBranches={st.gitBranches}
-  onClose={() => (st.worktreeDialogOpen = false)}
-  onProvisioned={() => {
+  onSubmitQuick={submitQuickApp}
+  onQaNameChange={(v) => (qaName = v)}
+  onQaTemplateChange={(v) => (qaTemplate = v)}
+  onQaPHPChange={(v) => (qaPHP = v)}
+  onQaEditorChange={(v) => (qaEditor = v)}
+  onQaTLSChange={(v) => (qaTLS = v)}
+  onQaCreateDBChange={(v) => (qaCreateDB = v)}
+  onQaDBEngineChange={(v) => (qaDBEngine = v)}
+  onCloseWorktree={() => (st.worktreeDialogOpen = false)}
+  onWorktreeProvisioned={() => {
     void st.loadWorktreeStacks();
     onRefresh();
   }}
-  {onLog}
-/>
-
-<TunnelAuthModal
-  open={st.tunnelAuthOpen}
-  providers={st.shareProviders}
-  initialProvider={st.shareProvider}
-  siteDomain={st.selected?.domain ?? ''}
-  onClose={() => (st.tunnelAuthOpen = false)}
-  onHasToken={(provider) => sitesApi.hasTunnelToken(provider)}
-  onSaveToken={(provider, token) => sitesApi.setTunnelToken(provider, token)}
-  onDeleteToken={(provider) => sitesApi.deleteTunnelToken(provider)}
+  onCloseTunnelAuth={() => (st.tunnelAuthOpen = false)}
   onStartTunnel={st.selected ? st.startShareWithOpts : undefined}
+  onCancelMigrate={() => (confirmMigrateSite = null)}
+  onConfirmMigrate={(tgt) => {
+    confirmMigrateSite = null;
+    void st.runQuickTask('artisan migrate', 'php artisan migrate', tgt);
+  }}
+  onCancelDiscard={() => (st.pendingDiscard = null)}
+  onConfirmDiscard={(next) => {
+    st.pendingDiscard = null;
+    next.run();
+  }}
+  {onRefresh}
   {onLog}
 />
-
-<ConfirmModal
-  open={confirmMigrateSite !== null}
-  title="Run database migrations?"
-  message={`Run "php artisan migrate" in "${confirmMigrateSite?.domain ?? ''}"?`}
-  detail={confirmMigrateSite?.path ?? ''}
-  confirmLabel="Run migrate"
-  danger={true}
-  onCancel={() => (confirmMigrateSite = null)}
-  onConfirm={() => {
-    const tgt = confirmMigrateSite;
-    confirmMigrateSite = null;
-    if (tgt) void st.runQuickTask('artisan migrate', 'php artisan migrate', tgt);
-  }}
-/>
-
-<ConfirmModal
-  open={st.pendingDiscard !== null}
-  title={st.pendingDiscard?.title ?? 'Discard unsaved changes?'}
-  message={st.pendingDiscard?.message ?? ''}
-  confirmLabel={st.pendingDiscard?.confirmLabel ?? 'Discard'}
-  danger={true}
-  onCancel={() => (st.pendingDiscard = null)}
-  onConfirm={() => {
-    const next = st.pendingDiscard;
-    st.pendingDiscard = null;
-    next?.run();
-  }}
-/>
-
-<style>
-  .meta-item {
-    display: inline-flex;
-    align-items: center;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    white-space: nowrap;
-  }
-</style>

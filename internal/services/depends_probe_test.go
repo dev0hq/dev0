@@ -32,6 +32,12 @@ func TestValidateAndRunAllowlistedCmdProbe(t *testing.T) {
 		"redis-cli ping && id",
 		"../redis-cli ping",
 		"unknown-bin --check",
+		"curl http://127.0.0.1:8080/health",
+		"php -r 'echo 1;'",
+		"php-cgi -v",
+		"mongosh --eval 'db.stats()'",
+		"psql -c 'SELECT 1'",
+		"mc ls local",
 	}
 	for _, raw := range badCmds {
 		if _, _, err := ValidateProbeCommand(raw); err == nil {

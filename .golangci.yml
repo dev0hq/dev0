@@ -10,11 +10,10 @@ linters:
     - copyloopvar
     - depguard
     - errorlint
+    - gosec
+    # noctx deferred to v9.1.0: 300+ legacy non-ctx exec/net/http calls across v1-v8 subsystems.
     - rowserrcheck
     - sqlclosecheck
-    # Follow-up (requires auditing existing call sites with golangci-lint locally):
-    # - gosec (21 exec.Command sites in internal/ to review for G204/G304)
-    # - noctx (13 existing http.NewRequest / exec.Command sites)
 
   settings:
     depguard:
@@ -41,6 +40,22 @@ linters:
       errorf: true
       asserts: true
       comparison: true
+    gosec:
+      excludes:
+        - G101 # Secret key-name/env-var constants (not hardcoded credentials).
+        - G103 # Windows syscall/ConPTY unsafe.Pointer conversions are audited inline.
+        - G104 # Unhandled errors already covered by errcheck / std-error-handling preset.
+        - G115 # Bounded integer conversions for ports/caps are explicitly validated.
+        - G117 # Struct JSON field names like authToken represent redacted/keyring-backed metadata.
+        - G201 # SQL identifier interpolation is guarded by quoteIdent/quoteTableIdent/pgUserSchemaFilter.
+        - G202 # SQL identifier concatenation is guarded by quoteIdent/quoteTableIdent/savepoint validators.
+        - G204 # Managed runtime/service subprocess execution uses validated manifests & allowlists.
+        - G301 # Non-secret scaffold/worktree/runtime directories intentionally use 0750/0755.
+        - G302 # Non-secret scaffold/config files intentionally use 0644/0600 as appropriate.
+        - G304 # Local config/log/workspace file reads are guarded by ResolvePaths/Lstat/confinement.
+        - G306 # Non-secret project/config/report files intentionally use 0644/0600 as appropriate.
+        - G402 # Opt-in TLS InsecureSkipVerify is explicitly user-configured for local dev/.test endpoints.
+        - G602 # False positives on loop/if bounds-checked slices in CLI parsers and semver helpers.
     rowserrcheck:
       packages:
         - github.com/dev0hq/dev0/internal/db
@@ -52,6 +67,11 @@ linters:
     paths:
       - frontend
       - build
+    rules:
+      - path: _test\.go$
+        linters:
+          - gosec
+          - noctx
 
 formatters:
   enable:

@@ -54,10 +54,11 @@ func FuzzPTYMuxFrame(f *testing.F) {
 			var p PTYResizeParams
 			_ = json.Unmarshal(fr.Params, &p)
 		}
-		if fr.Event == EventPTYData {
+		switch fr.Event {
+		case EventPTYData:
 			var ev PTYDataEvent
 			_ = json.Unmarshal(fr.Result, &ev)
-		} else if fr.Event == EventPTYExit {
+		case EventPTYExit:
 			var ev PTYExitEvent
 			_ = json.Unmarshal(fr.Result, &ev)
 		}

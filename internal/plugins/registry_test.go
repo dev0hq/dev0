@@ -95,9 +95,12 @@ func TestFetchAndParseRegistryIndex(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	entries, err := FetchRegistryIndex(context.Background(), srv.URL+"/index.json")
+	entries, err := FetchRegistryIndexWithOptions(context.Background(), srv.URL+"/index.json", true)
 	if err != nil || len(entries) != 1 || entries[0].ID != "demo-pack" {
-		t.Fatalf("FetchRegistryIndex valid: entries=%+v err=%v", entries, err)
+		t.Fatalf("FetchRegistryIndexWithOptions valid: entries=%+v err=%v", entries, err)
+	}
+	if _, err := FetchRegistryIndex(context.Background(), srv.URL+"/index.json"); !errors.Is(err, ErrRegistrySignatureMissing) {
+		t.Fatalf("expected unsigned registry rejected by default FetchRegistryIndex, got %v", err)
 	}
 
 	if _, err := FetchRegistryIndex(context.Background(), srv.URL+"/big.json"); err == nil {
@@ -117,16 +120,16 @@ func TestFetchAndParseRegistryIndex(t *testing.T) {
 	if err := os.WriteFile(tmpFile, arrBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fileEntries, err := FetchRegistryIndex(context.Background(), toFileURL(tmpFile))
+	fileEntries, err := FetchRegistryIndexWithOptions(context.Background(), toFileURL(tmpFile), true)
 	if err != nil || len(fileEntries) != 1 {
-		t.Fatalf("FetchRegistryIndex file://: entries=%+v err=%v", fileEntries, err)
+		t.Fatalf("FetchRegistryIndexWithOptions file://: entries=%+v err=%v", fileEntries, err)
 	}
 
 	// Reject unknown fields and pack requesting capabilities.
-	if _, err := ParseRegistryIndexJSON([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","downloadUrl":"https://example.com/p.json","sha256":"` + strings.Repeat("a", 64) + `","extra":true}]`)); err == nil {
+	if _, err := ParseRegistryIndexJSONWithOptions([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","downloadUrl":"https://example.com/p.json","sha256":"`+strings.Repeat("a", 64)+`","extra":true}]`), true); err == nil {
 		t.Fatal("expected unknown field in registry entry to be rejected")
 	}
-	if _, err := ParseRegistryIndexJSON([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","capabilities":["db:driver"],"downloadUrl":"https://example.com/p.json","sha256":"` + strings.Repeat("a", 64) + `"}]`)); err == nil {
+	if _, err := ParseRegistryIndexJSONWithOptions([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","capabilities":["db:driver"],"downloadUrl":"https://example.com/p.json","sha256":"`+strings.Repeat("a", 64)+`"}]`), true); err == nil {
 		t.Fatal("expected pack with capabilities to be rejected")
 	}
 }

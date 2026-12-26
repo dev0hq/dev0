@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+	"golang.org/x/term"
 )
 
 const (
@@ -132,7 +133,7 @@ func main() {
 		return
 	}
 	if len(cliArgs) > 0 && cliArgs[0] == "--cli" {
-		sub, subArgs, legacyJSON := app.ParseCLIArgs(cliArgs[1:])
+		sub, subArgs, jsonFlag := app.ParseCLIArgs(cliArgs[1:])
 		writeCLI := func(stdout []byte, stderr string) {
 			if len(stdout) > 0 {
 				_, _ = os.Stdout.Write(stdout)
@@ -141,36 +142,41 @@ func main() {
 				fmt.Fprint(os.Stderr, stderr)
 			}
 		}
+		isTTY := term.IsTerminal(int(os.Stdout.Fd()))
+		suppressEnvelope := app.ShouldSuppressCLIEnvelope(sub, subArgs, jsonFlag, isTTY)
 		appCLI, err := app.NewWithOptions(app.AppOptions{InProcess: inProcess})
 		if err != nil {
-			stdout, stderr, code := app.FormatCLIResponse(sub, nil, fmt.Errorf("init error: %w", err), legacyJSON)
+			stdout, stderr, code := app.FormatCLIResponse(sub, nil, fmt.Errorf("init error: %w", err))
 			writeCLI(stdout, stderr)
 			os.Exit(code)
 		}
 		exitCode := 0
 		if res, ok, err := appCLI.RunCLI(sub, subArgs); ok {
-			var stdout []byte
-			var stderr string
-			stdout, stderr, exitCode = app.FormatCLIResponse(sub, res, err, legacyJSON)
-			writeCLI(stdout, stderr)
+			if suppressEnvelope {
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "%v\n", err)
+					exitCode = 1
+				}
+			} else {
+				var stdout []byte
+				var stderr string
+				stdout, stderr, exitCode = app.FormatCLIResponse(sub, res, err)
+				writeCLI(stdout, stderr)
+			}
 		} else {
 			names := make([]string, 0)
 			for _, cmd := range appCLI.CLICommands() {
 				names = append(names, cmd.Name)
 			}
-			usage := fmt.Sprintf("Usage: dev0.exe --cli [--legacy-json] [%s]", strings.Join(names, "|"))
-			if legacyJSON {
-				fmt.Println(usage)
-			} else {
-				msg := usage
-				if sub != "" {
-					msg = fmt.Sprintf("unknown command %q; %s", sub, usage)
-				}
-				var stdout []byte
-				var stderr string
-				stdout, stderr, exitCode = app.FormatCLIResponse(sub, map[string]any{"commands": names}, fmt.Errorf("%s", msg), false)
-				writeCLI(stdout, stderr)
+			usage := fmt.Sprintf("Usage: dev0.exe --cli [--json] [%s]", strings.Join(names, "|"))
+			msg := usage
+			if sub != "" {
+				msg = fmt.Sprintf("unknown command %q; %s", sub, usage)
 			}
+			var stdout []byte
+			var stderr string
+			stdout, stderr, exitCode = app.FormatCLIResponse(sub, map[string]any{"commands": names}, fmt.Errorf("%s", msg))
+			writeCLI(stdout, stderr)
 		}
 		appCLI.Shutdown()
 		if exitCode != 0 {
@@ -192,7 +198,7 @@ func main() {
 		}
 		defer appMCP.Shutdown()
 		if !appMCP.IsMCPEnabled() && !allowFlag {
-			fmt.Fprintln(os.Stderr, "MCP bridge is disabled by default (opt-in). Enable \"mcpEnabled\": true in Settings or pass --allow: dev0.exe --mcp --allow")
+			fmt.Fprintln(os.Stderr, "MCP bridge is disabled by default (opt-in). Enable \"mcp\": { \"enabled\": true } in Settings or pass --allow: dev0.exe --mcp --allow")
 			os.Exit(2)
 		}
 		if err := appMCP.ServeMCP(os.Stdin, os.Stdout); err != nil {

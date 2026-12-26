@@ -28,7 +28,7 @@ func TestRemotesSyncWorkspaceManifestAndProfileSection(t *testing.T) {
 
 	projDir := t.TempDir()
 	manifest := `{
-		"schemaVersion": 4,
+		"schemaVersion": 8,
 		"name": "billing-api",
 		"remote": {
 			"devbox": "staging-box",
@@ -66,7 +66,7 @@ func TestRemotesSyncWorkspaceManifestAndProfileSection(t *testing.T) {
 		t.Fatalf("expected devbox trusted after approval: %v", err)
 	}
 	updatedManifest := `{
-		"schemaVersion": 4,
+		"schemaVersion": 8,
 		"name": "billing-api",
 		"remote": {
 			"devbox": "staging-box",

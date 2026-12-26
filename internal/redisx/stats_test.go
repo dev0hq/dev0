@@ -272,3 +272,92 @@ func TestSampleMemoryUsageSurfacesCommandErrors(t *testing.T) {
 		t.Fatalf("expected MEMORY error message, got %v", err)
 	}
 }
+
+func TestGetSlowlogRedactsSecrets(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	writeStr := func(w *bufio.Writer, s string) {
+		fmt.Fprintf(w, "$%d\r\n%s\r\n", len(s), s)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				w := bufio.NewWriter(conn)
+				for {
+					args, err := readRESPCommand(r)
+					if err != nil || len(args) == 0 {
+						return
+					}
+					switch strings.ToUpper(args[0]) {
+					case "HELLO":
+						fmt.Fprint(w, "-ERR unknown command 'HELLO'\r\n")
+					case "CLIENT":
+						fmt.Fprint(w, "+OK\r\n")
+					case "SLOWLOG":
+						ts := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC).Unix()
+						fmt.Fprintf(w, "*4\r\n")
+						fmt.Fprintf(w, "*4\r\n:4\r\n:%d\r\n:100\r\n*2\r\n", ts)
+						writeStr(w, "AUTH")
+						writeStr(w, "superauthsecret")
+						fmt.Fprintf(w, "*4\r\n:3\r\n:%d\r\n:100\r\n*4\r\n", ts)
+						writeStr(w, "CONFIG")
+						writeStr(w, "SET")
+						writeStr(w, "requirepass")
+						writeStr(w, "reqpasssecret")
+						fmt.Fprintf(w, "*4\r\n:2\r\n:%d\r\n:100\r\n*4\r\n", ts)
+						writeStr(w, "ACL")
+						writeStr(w, "SETUSER")
+						writeStr(w, "alice")
+						writeStr(w, ">aclsecret")
+						fmt.Fprintf(w, "*4\r\n:1\r\n:%d\r\n:100\r\n*3\r\n", ts)
+						writeStr(w, "SET")
+						writeStr(w, "db_pass")
+						writeStr(w, "dbpasssecret")
+					default:
+						fmt.Fprint(w, "+OK\r\n")
+					}
+					if err := w.Flush(); err != nil {
+						return
+					}
+				}
+			}(nc)
+		}
+	}()
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	conn := store.DBConnection{
+		ID:       "r-slowlog-redact",
+		Label:    "Slowlog Redact",
+		Engine:   "redis",
+		Host:     "127.0.0.1",
+		Port:     port,
+		ReadOnly: true,
+		TLSMode:  "disable",
+	}
+	defer func() {
+		EvictPool(conn.ID)
+		_ = ln.Close()
+		<-done
+	}()
+
+	entries, err := GetSlowlog(context.Background(), conn, "", 10)
+	if err != nil {
+		t.Fatalf("GetSlowlog: %v", err)
+	}
+	joined := fmt.Sprintf("%+v", entries)
+	for _, secret := range []string{"superauthsecret", "reqpasssecret", "aclsecret", "dbpasssecret"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("expected slowlog secret %q redacted, got %s", secret, joined)
+		}
+	}
+}

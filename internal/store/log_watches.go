@@ -40,11 +40,13 @@ func (d *DB) MigrateLogWatchSets() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	return d.ApplyModuleMigrations("logs_watches", []Migration{
-		{
-			Version: 1,
-			DDL:     logWatchSetsDDL,
-		},
+	return d.logWatchesInit.run(func() error {
+		return d.ApplyModuleMigrations("logs_watches", []Migration{
+			{
+				Version: 1,
+				DDL:     logWatchSetsDDL,
+			},
+		})
 	})
 }
 

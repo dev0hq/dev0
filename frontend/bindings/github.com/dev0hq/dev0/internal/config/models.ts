@@ -17,11 +17,6 @@ export class Config {
     "wwwRoots": string[];
     "tld": string;
     "bindAddress": string;
-
-    /**
-     * nginx | caddy | apache | native
-     */
-    "webServer"?: string;
     "dnsEnabled"?: boolean;
     "dnsPort"?: number;
     "runtimeDir": string;
@@ -45,7 +40,7 @@ export class Config {
     "minimizeToTray": boolean;
     "notificationsEnabled": boolean;
     "autoCheckUpdates": boolean;
-    "mcpEnabled"?: boolean;
+    "updateChannel"?: string;
     "mcp": MCPConfig;
     "translucentBackdrop": boolean;
     "globalHotkey"?: string;
@@ -153,69 +148,69 @@ export class Config {
      */
     static createFrom($$source: any = {}): Config {
         const $$createField5_0 = $$createType0;
-        const $$createField19_0 = $$createType2;
-        const $$createField20_0 = $$createType4;
-        const $$createField29_0 = $$createType5;
+        const $$createField18_0 = $$createType2;
+        const $$createField19_0 = $$createType4;
+        const $$createField28_0 = $$createType5;
+        const $$createField32_0 = $$createType0;
         const $$createField33_0 = $$createType0;
-        const $$createField34_0 = $$createType0;
+        const $$createField34_0 = $$createType6;
         const $$createField35_0 = $$createType6;
-        const $$createField36_0 = $$createType6;
-        const $$createField37_0 = $$createType7;
+        const $$createField36_0 = $$createType7;
+        const $$createField37_0 = $$createType6;
         const $$createField38_0 = $$createType6;
-        const $$createField39_0 = $$createType6;
-        const $$createField40_0 = $$createType8;
-        const $$createField41_0 = $$createType9;
-        const $$createField42_0 = $$createType10;
-        const $$createField43_0 = $$createType11;
-        const $$createField45_0 = $$createType12;
+        const $$createField39_0 = $$createType8;
+        const $$createField40_0 = $$createType9;
+        const $$createField41_0 = $$createType10;
+        const $$createField42_0 = $$createType11;
+        const $$createField44_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wwwRoots" in $$parsedSource) {
             $$parsedSource["wwwRoots"] = $$createField5_0($$parsedSource["wwwRoots"]);
         }
         if ("customEditors" in $$parsedSource) {
-            $$parsedSource["customEditors"] = $$createField19_0($$parsedSource["customEditors"]);
+            $$parsedSource["customEditors"] = $$createField18_0($$parsedSource["customEditors"]);
         }
         if ("profiles" in $$parsedSource) {
-            $$parsedSource["profiles"] = $$createField20_0($$parsedSource["profiles"]);
+            $$parsedSource["profiles"] = $$createField19_0($$parsedSource["profiles"]);
         }
         if ("mcp" in $$parsedSource) {
-            $$parsedSource["mcp"] = $$createField29_0($$parsedSource["mcp"]);
+            $$parsedSource["mcp"] = $$createField28_0($$parsedSource["mcp"]);
         }
         if ("enabledModules" in $$parsedSource) {
-            $$parsedSource["enabledModules"] = $$createField33_0($$parsedSource["enabledModules"]);
+            $$parsedSource["enabledModules"] = $$createField32_0($$parsedSource["enabledModules"]);
         }
         if ("disabledModules" in $$parsedSource) {
-            $$parsedSource["disabledModules"] = $$createField34_0($$parsedSource["disabledModules"]);
+            $$parsedSource["disabledModules"] = $$createField33_0($$parsedSource["disabledModules"]);
         }
         if ("keybindings" in $$parsedSource) {
-            $$parsedSource["keybindings"] = $$createField35_0($$parsedSource["keybindings"]);
+            $$parsedSource["keybindings"] = $$createField34_0($$parsedSource["keybindings"]);
         }
         if ("hooks" in $$parsedSource) {
-            $$parsedSource["hooks"] = $$createField36_0($$parsedSource["hooks"]);
+            $$parsedSource["hooks"] = $$createField35_0($$parsedSource["hooks"]);
         }
         if ("servicePorts" in $$parsedSource) {
-            $$parsedSource["servicePorts"] = $$createField37_0($$parsedSource["servicePorts"]);
+            $$parsedSource["servicePorts"] = $$createField36_0($$parsedSource["servicePorts"]);
         }
         if ("serviceBinaries" in $$parsedSource) {
-            $$parsedSource["serviceBinaries"] = $$createField38_0($$parsedSource["serviceBinaries"]);
+            $$parsedSource["serviceBinaries"] = $$createField37_0($$parsedSource["serviceBinaries"]);
         }
         if ("siteNodeVersions" in $$parsedSource) {
-            $$parsedSource["siteNodeVersions"] = $$createField39_0($$parsedSource["siteNodeVersions"]);
+            $$parsedSource["siteNodeVersions"] = $$createField38_0($$parsedSource["siteNodeVersions"]);
         }
         if ("daemon" in $$parsedSource) {
-            $$parsedSource["daemon"] = $$createField40_0($$parsedSource["daemon"]);
+            $$parsedSource["daemon"] = $$createField39_0($$parsedSource["daemon"]);
         }
         if ("remotes" in $$parsedSource) {
-            $$parsedSource["remotes"] = $$createField41_0($$parsedSource["remotes"]);
+            $$parsedSource["remotes"] = $$createField40_0($$parsedSource["remotes"]);
         }
         if ("proxy" in $$parsedSource) {
-            $$parsedSource["proxy"] = $$createField42_0($$parsedSource["proxy"]);
+            $$parsedSource["proxy"] = $$createField41_0($$parsedSource["proxy"]);
         }
         if ("windowSync" in $$parsedSource) {
-            $$parsedSource["windowSync"] = $$createField43_0($$parsedSource["windowSync"]);
+            $$parsedSource["windowSync"] = $$createField42_0($$parsedSource["windowSync"]);
         }
         if ("worktrees" in $$parsedSource) {
-            $$parsedSource["worktrees"] = $$createField45_0($$parsedSource["worktrees"]);
+            $$parsedSource["worktrees"] = $$createField44_0($$parsedSource["worktrees"]);
         }
         return new Config($$parsedSource as Partial<Config>);
     }
@@ -233,6 +228,7 @@ export class DaemonConfig {
     "ownScheduler": boolean;
     "ownMCP": boolean;
     "ownPTY": boolean;
+    "ownDataPlane": boolean;
 
     /** Creates a new DaemonConfig instance. */
     constructor($$source: Partial<DaemonConfig> = {}) {
@@ -260,6 +256,9 @@ export class DaemonConfig {
         if (!("ownPTY" in $$source)) {
             this["ownPTY"] = false;
         }
+        if (!("ownDataPlane" in $$source)) {
+            this["ownDataPlane"] = false;
+        }
 
         Object.assign(this, $$source);
     }
@@ -285,6 +284,50 @@ export enum Density {
     DensityCompact = "compact",
     DensityComfortable = "comfortable",
 };
+
+/**
+ * DeprecationNotice describes a legacy schema or compatibility shim scheduled for future removal.
+ */
+export class DeprecationNotice {
+    "code": string;
+    "subject": string;
+    "deprecatedSince": string;
+    "removeIn": string;
+    "message": string;
+    "migrationHint": string;
+
+    /** Creates a new DeprecationNotice instance. */
+    constructor($$source: Partial<DeprecationNotice> = {}) {
+        if (!("code" in $$source)) {
+            this["code"] = "";
+        }
+        if (!("subject" in $$source)) {
+            this["subject"] = "";
+        }
+        if (!("deprecatedSince" in $$source)) {
+            this["deprecatedSince"] = "";
+        }
+        if (!("removeIn" in $$source)) {
+            this["removeIn"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("migrationHint" in $$source)) {
+            this["migrationHint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DeprecationNotice instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DeprecationNotice {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DeprecationNotice($$parsedSource as Partial<DeprecationNotice>);
+    }
+}
 
 /**
  * EditorConfig defines a user-configured IDE or text editor entry in config.json.
@@ -871,9 +914,9 @@ export class WorkspaceDatabase {
 }
 
 /**
- * WorkspaceManifestV4 is the declarative .dev0.json v4 workspace schema.
+ * WorkspaceManifestV8 is the declarative .dev0.json v8 workspace schema.
  */
-export class WorkspaceManifestV4 {
+export class WorkspaceManifestV8 {
     "schemaVersion": number;
     "name"?: string;
     "domain"?: string;
@@ -892,9 +935,12 @@ export class WorkspaceManifestV4 {
     "logFiles"?: string[];
     "remote"?: WorkspaceRemote | null;
     "proxy"?: WorkspaceProxy | null;
+    "overlays"?: { [_ in string]?: WorkspaceOverlay };
+    "queriesDir"?: string;
+    "worktree"?: WorkspaceWorktreeTemplateV7 | null;
 
-    /** Creates a new WorkspaceManifestV4 instance. */
-    constructor($$source: Partial<WorkspaceManifestV4> = {}) {
+    /** Creates a new WorkspaceManifestV8 instance. */
+    constructor($$source: Partial<WorkspaceManifestV8> = {}) {
         if (!("schemaVersion" in $$source)) {
             this["schemaVersion"] = 0;
         }
@@ -903,9 +949,9 @@ export class WorkspaceManifestV4 {
     }
 
     /**
-     * Creates a new WorkspaceManifestV4 instance from a string or object.
+     * Creates a new WorkspaceManifestV8 instance from a string or object.
      */
-    static createFrom($$source: any = {}): WorkspaceManifestV4 {
+    static createFrom($$source: any = {}): WorkspaceManifestV8 {
         const $$createField7_0 = $$createType19;
         const $$createField8_0 = $$createType0;
         const $$createField9_0 = $$createType15;
@@ -917,6 +963,8 @@ export class WorkspaceManifestV4 {
         const $$createField15_0 = $$createType0;
         const $$createField16_0 = $$createType27;
         const $$createField17_0 = $$createType29;
+        const $$createField18_0 = $$createType31;
+        const $$createField20_0 = $$createType33;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runtimes" in $$parsedSource) {
             $$parsedSource["runtimes"] = $$createField7_0($$parsedSource["runtimes"]);
@@ -951,12 +999,48 @@ export class WorkspaceManifestV4 {
         if ("proxy" in $$parsedSource) {
             $$parsedSource["proxy"] = $$createField17_0($$parsedSource["proxy"]);
         }
-        return new WorkspaceManifestV4($$parsedSource as Partial<WorkspaceManifestV4>);
+        if ("overlays" in $$parsedSource) {
+            $$parsedSource["overlays"] = $$createField18_0($$parsedSource["overlays"]);
+        }
+        if ("worktree" in $$parsedSource) {
+            $$parsedSource["worktree"] = $$createField20_0($$parsedSource["worktree"]);
+        }
+        return new WorkspaceManifestV8($$parsedSource as Partial<WorkspaceManifestV8>);
     }
 }
 
 /**
- * WorkspaceProxy declares optional reverse-proxy settings inside .dev0.json v4.
+ * WorkspaceOverlay defines a declarative per-environment overlay inside .dev0.json v5.
+ * Overlays contain only non-secret identifiers and references; credentials stay in the OS keyring.
+ */
+export class WorkspaceOverlay {
+    "env"?: string;
+    "dbConnId"?: string;
+    "httpEnv"?: string;
+    "sshTunnels"?: string[];
+    "safeMode"?: boolean;
+
+    /** Creates a new WorkspaceOverlay instance. */
+    constructor($$source: Partial<WorkspaceOverlay> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceOverlay instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceOverlay {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sshTunnels" in $$parsedSource) {
+            $$parsedSource["sshTunnels"] = $$createField3_0($$parsedSource["sshTunnels"]);
+        }
+        return new WorkspaceOverlay($$parsedSource as Partial<WorkspaceOverlay>);
+    }
+}
+
+/**
+ * WorkspaceProxy declares optional reverse-proxy settings inside .dev0.json.
  */
 export class WorkspaceProxy {
     /**
@@ -983,7 +1067,7 @@ export class WorkspaceProxy {
 }
 
 /**
- * WorkspaceRemote declares an optional remote devbox binding inside .dev0.json v4.
+ * WorkspaceRemote declares an optional remote devbox binding inside .dev0.json.
  */
 export class WorkspaceRemote {
     "devbox"?: string;
@@ -1008,7 +1092,7 @@ export class WorkspaceRemote {
 }
 
 /**
- * WorkspaceRoute defines a local reverse-proxy route rule inside .dev0.json v4.
+ * WorkspaceRoute defines a local reverse-proxy route rule inside .dev0.json.
  */
 export class WorkspaceRoute {
     "path": string;
@@ -1058,7 +1142,7 @@ export class WorkspaceRuntimes {
 }
 
 /**
- * WorkspaceTask defines a named project task command inside .dev0.json v4.
+ * WorkspaceTask defines a named project task command inside .dev0.json.
  */
 export class WorkspaceTask {
     "name": string;
@@ -1084,6 +1168,49 @@ export class WorkspaceTask {
     static createFrom($$source: any = {}): WorkspaceTask {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new WorkspaceTask($$parsedSource as Partial<WorkspaceTask>);
+    }
+}
+
+/**
+ * WorkspaceWorktreeTemplateV7 declares reusable defaults and trusted lifecycle hooks for
+ * ephemeral branch worktree stacks in .dev0.json schemaVersion 7.
+ * postCreate and preTeardown hooks execute ONLY when the workspace passes fail-closed SHA-256
+ * trust store verification.
+ */
+export class WorkspaceWorktreeTemplateV7 {
+    "baseDir"?: string;
+    "domainSuffix"?: string;
+    "cloneDb"?: boolean;
+    "redisPrefix"?: string;
+    "envOverrides"?: { [_ in string]?: string };
+    "postCreate"?: string[];
+    "preTeardown"?: string[];
+    "promptOnPrClose"?: boolean;
+
+    /** Creates a new WorkspaceWorktreeTemplateV7 instance. */
+    constructor($$source: Partial<WorkspaceWorktreeTemplateV7> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WorkspaceWorktreeTemplateV7 instance from a string or object.
+     */
+    static createFrom($$source: any = {}): WorkspaceWorktreeTemplateV7 {
+        const $$createField4_0 = $$createType6;
+        const $$createField5_0 = $$createType0;
+        const $$createField6_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("envOverrides" in $$parsedSource) {
+            $$parsedSource["envOverrides"] = $$createField4_0($$parsedSource["envOverrides"]);
+        }
+        if ("postCreate" in $$parsedSource) {
+            $$parsedSource["postCreate"] = $$createField5_0($$parsedSource["postCreate"]);
+        }
+        if ("preTeardown" in $$parsedSource) {
+            $$parsedSource["preTeardown"] = $$createField6_0($$parsedSource["preTeardown"]);
+        }
+        return new WorkspaceWorktreeTemplateV7($$parsedSource as Partial<WorkspaceWorktreeTemplateV7>);
     }
 }
 
@@ -1149,3 +1276,7 @@ const $$createType26 = WorkspaceRemote.createFrom;
 const $$createType27 = $Create.Nullable($$createType26);
 const $$createType28 = WorkspaceProxy.createFrom;
 const $$createType29 = $Create.Nullable($$createType28);
+const $$createType30 = WorkspaceOverlay.createFrom;
+const $$createType31 = $Create.Map($Create.Any, $$createType30);
+const $$createType32 = WorkspaceWorktreeTemplateV7.createFrom;
+const $$createType33 = $Create.Nullable($$createType32);

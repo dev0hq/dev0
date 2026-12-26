@@ -52,6 +52,9 @@
 
   const targetConn = $derived(diffTargetConns.find((c) => c.id === targetConnId) ?? null);
   const destConn = $derived(syncDirection === 'reverse' ? active : targetConn);
+  const destDatabase = $derived(
+    syncDirection === 'reverse' ? sourceDatabase || active?.databaseName || '' : targetConn?.databaseName || '',
+  );
   const activeSyncStmts = $derived(
     syncDirection === 'reverse' ? (diffResult?.reverseSyncSql ?? []) : (diffResult?.syncSql ?? []),
   );
@@ -131,7 +134,7 @@
         active.id,
         targetConn.id,
         syncDirection,
-        destConn.databaseName || '',
+        destDatabase,
         activeSyncStmts,
         confirmProd,
       );

@@ -493,17 +493,25 @@ func CollectWorkspaceQueriesForBundle(projectDir, queriesRelDir string) ([]TeamB
 	if err := validateRelativeWorkspacePath("queriesDir", rel); err != nil {
 		return nil, err
 	}
-	targetDir := filepath.Join(projectDir, filepath.FromSlash(rel))
-	info, err := os.Lstat(targetDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+	// Reject symlinks on every intermediate segment between projectDir and targetDir.
+	cur := projectDir
+	for _, seg := range strings.Split(strings.ReplaceAll(rel, `\`, "/"), "/") {
+		if seg == "" || seg == "." {
+			continue
 		}
-		return nil, fmt.Errorf("stat queries dir: %w", err)
+		cur = filepath.Join(cur, seg)
+		segInfo, serr := os.Lstat(cur)
+		if serr != nil {
+			if errors.Is(serr, os.ErrNotExist) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("stat queries path segment %q: %w", seg, serr)
+		}
+		if segInfo.Mode()&os.ModeSymlink != 0 || !segInfo.IsDir() {
+			return nil, errors.New("queries directory path must not traverse symlinks or non-directories")
+		}
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, errors.New("queries directory must be a non-symlink directory")
-	}
+	targetDir := cur
 	entries, err := fsutil.ReadDirCapped(targetDir, maxBundleItems+1)
 	if err != nil {
 		return nil, fmt.Errorf("read queries dir: %w", err)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -224,13 +225,16 @@ func TestSupervisorStartCallStopAndRedact(t *testing.T) {
 		},
 	}
 
+	var loggedMu sync.Mutex
 	var logged []string
 	sup := NewSupervisor(SupervisorConfig{
 		Redact: func(s string) string {
 			return strings.ReplaceAll(s, "SUPER_SECRET_VALUE", "[REDACTED]")
 		},
 		OnLog: func(_, _, msg string) {
+			loggedMu.Lock()
 			logged = append(logged, msg)
+			loggedMu.Unlock()
 		},
 		RPCTimeout:  5 * time.Second,
 		StopTimeout: 2 * time.Second,
@@ -274,8 +278,11 @@ func TestSupervisorStartCallStopAndRedact(t *testing.T) {
 	if strings.Contains(after.LastStderr, "SUPER_SECRET_VALUE") || !strings.Contains(after.LastStderr, "[REDACTED]") {
 		t.Fatalf("expected redacted stderr, got %q", after.LastStderr)
 	}
-	if len(logged) == 0 || strings.Contains(strings.Join(logged, "\n"), "SUPER_SECRET_VALUE") {
-		t.Fatalf("expected redacted log callback entries, got %+v", logged)
+	loggedMu.Lock()
+	loggedCopy := append([]string(nil), logged...)
+	loggedMu.Unlock()
+	if len(loggedCopy) == 0 || strings.Contains(strings.Join(loggedCopy, "\n"), "SUPER_SECRET_VALUE") {
+		t.Fatalf("expected redacted log callback entries, got %+v", loggedCopy)
 	}
 }
 
@@ -295,17 +302,25 @@ func main() {
 	sc.Buffer(make([]byte, 0, 4096), 1<<20)
 	for sc.Scan() {
 		var req struct {
-			ID     int64             ` + "`json:\"id\"`" + `
-			Method string            ` + "`json:\"method\"`" + `
-			Params map[string]string ` + "`json:\"params\"`" + `
+			ID     int64           ` + "`json:\"id\"`" + `
+			Method string          ` + "`json:\"method\"`" + `
+			Params json.RawMessage ` + "`json:\"params\"`" + `
 		}
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
 			continue
 		}
+		var result any
+		if req.Method == "plugin.hello" {
+			result = map[string]any{"protocolVersion": 6, "features": []string{}}
+		} else {
+			var p map[string]string
+			_ = json.Unmarshal(req.Params, &p)
+			result = map[string]any{"method": req.Method, "echo": p["msg"]}
+		}
 		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
-			"result":  map[string]any{"method": req.Method, "echo": req.Params["msg"]},
+			"result":  result,
 		}
 		b, _ := json.Marshal(resp)
 		fmt.Println(string(b))

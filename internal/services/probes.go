@@ -34,23 +34,17 @@ var (
 	argTemplatesMu sync.RWMutex
 	argTemplates   = make(map[string]*template.Template)
 
-	// allowedProbeCmds strictly limits cmd: health probes to safe, non-shell diagnostic binaries.
+	// allowedProbeCmds strictly limits cmd: health probes to safe, non-shell, read-only diagnostic binaries.
 	allowedProbeCmds = map[string]bool{
 		"redis-cli":   true,
 		"mysqladmin":  true,
 		"pg_isready":  true,
-		"php":         true,
-		"php-cgi":     true,
 		"nginx":       true,
 		"caddy":       true,
 		"httpd":       true,
 		"mailpit":     true,
 		"meilisearch": true,
 		"minio":       true,
-		"mc":          true,
-		"mongosh":     true,
-		"psql":        true,
-		"curl":        true,
 	}
 
 	probeCmdRunner = runProbeCommand

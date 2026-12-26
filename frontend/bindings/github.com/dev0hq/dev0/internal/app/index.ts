@@ -35,6 +35,7 @@ export {
 };
 
 export {
+    BackupKeyringRef,
     BootstrapPayload,
     BundleDiffItem,
     BundleDiffPreview,
@@ -89,6 +90,7 @@ export {
     RequestTraceDetail,
     RequestTraceStatus,
     RequestTraceSummary,
+    RequestTraceTimeline,
     SSHHostOptions,
     SavedQuery,
     SavedTunnel,
@@ -104,7 +106,9 @@ export {
     TopologySparklineSample,
     TraceLogEntry,
     TraceMailSummary,
+    TraceRedisActivity,
     TraceSQLActivity,
+    TraceTimelineSpan,
     UpdateStatus,
     WebhookSnapshot,
     WindowSyncBroadcastResult,

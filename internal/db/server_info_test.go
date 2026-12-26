@@ -174,7 +174,7 @@ func TestServerAdminUnsupportedEngineAndSecretScrub(t *testing.T) {
 	mgr := NewManager(nil)
 	t.Cleanup(mgr.ClosePools)
 
-	conn := store.DBConnection{ID: "unsup-1", Engine: "mssql"}
+	conn := store.DBConnection{ID: "unsup-1", Engine: "oracle"}
 	if _, err := mgr.GetServerSummary(context.Background(), conn, "s3cr3t"); err == nil || !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("expected unsupported error from GetServerSummary, got %v", err)
 	}
@@ -199,6 +199,17 @@ func TestServerAdminUnsupportedEngineAndSecretScrub(t *testing.T) {
 	}
 	if isPermissionDeniedError(errString("connection refused")) {
 		t.Fatalf("did not expect connection refused to be permission denied")
+	}
+
+	// Verify MSSQL config sets Protocols:["tcp"] so unreachable/empty-host dials return an error instead of panicking in go-mssqldb.
+	mssqlCfg, err := buildMSSQLConfig(store.DBConnection{Engine: "mssql"}, "")
+	if err != nil || len(mssqlCfg.Protocols) != 1 || mssqlCfg.Protocols[0] != "tcp" {
+		t.Fatalf("expected mssql tcp protocol configured, got cfg=%+v err=%v", mssqlCfg, err)
+	}
+	if _, err := mgr.GetServerSummary(context.Background(), store.DBConnection{ID: "mssql-closed", Engine: "mssql", Host: "127.0.0.1", Port: 1}, "s3cr3t"); err == nil {
+		t.Fatalf("expected clean dial error from unreachable MSSQL server")
+	} else if strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("expected secret scrubbed from MSSQL error, got %v", err)
 	}
 }
 

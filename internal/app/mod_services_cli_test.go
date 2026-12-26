@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,5 +141,75 @@ func TestServicesCLICommandsParity(t *testing.T) {
 	}
 	if _, err := run([]string{"jobs", "bogus"}); err == nil {
 		t.Fatal("expected error for unknown jobs action")
+	}
+}
+
+type fakeServiceBackend struct {
+	statuses []services.ServiceStatus
+}
+
+func (f *fakeServiceBackend) IsRemoteDaemon() bool { return true }
+func (f *fakeServiceBackend) ListStatuses() []services.ServiceStatus {
+	return append([]services.ServiceStatus(nil), f.statuses...)
+}
+func (f *fakeServiceBackend) Start(string) (services.ServiceStatus, error) {
+	return services.ServiceStatus{}, nil
+}
+func (f *fakeServiceBackend) Stop(string) (services.ServiceStatus, error) {
+	return services.ServiceStatus{}, nil
+}
+func (f *fakeServiceBackend) Restart(string) (services.ServiceStatus, error) {
+	return services.ServiceStatus{}, nil
+}
+func (f *fakeServiceBackend) StartAll() []services.ServiceStatus { return f.ListStatuses() }
+func (f *fakeServiceBackend) StopAll() []services.ServiceStatus  { return f.ListStatuses() }
+
+func TestServicesBootstrapMailpitStatusUseActiveBackendAndDeleteGuard(t *testing.T) {
+	base := t.TempDir()
+	paths := config.Paths{
+		BaseDir:     base,
+		ServicesDir: filepath.Join(base, "services.d"),
+		LogsDir:     filepath.Join(base, "logs"),
+		RuntimesDir: filepath.Join(base, "runtimes"),
+		CertsDir:    filepath.Join(base, "certs"),
+	}
+	for _, d := range []string{paths.ServicesDir, paths.LogsDir, paths.RuntimesDir, paths.CertsDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Defaults(paths)
+	mod := NewServicesModule()
+	if err := mod.Init(Deps{
+		Paths:  paths,
+		Config: func() config.Config { return cfg },
+		Log:    func(_, _, _ string) {},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	fake := &fakeServiceBackend{statuses: []services.ServiceStatus{{ID: "mailpit", Status: "running", ActivePort: 18025}}}
+	mod.mu.Lock()
+	mod.backend = fake
+	mod.mu.Unlock()
+
+	boot, ok := mod.Bootstrap(context.Background()).(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected Bootstrap payload: %T", mod.Bootstrap(context.Background()))
+	}
+	svcs, ok := boot["services"].([]services.ServiceStatus)
+	if !ok || len(svcs) != 1 || svcs[0].ID != "mailpit" || svcs[0].ActivePort != 18025 {
+		t.Fatalf("expected Bootstrap to use activeBackend statuses, got %+v", boot["services"])
+	}
+	running, port := mod.mailpitStatus()
+	if !running || port != 18025 {
+		t.Fatalf("expected mailpitStatus to use activeBackend (running=true, port=18025), got running=%v port=%d", running, port)
+	}
+
+	// MailpitDeleteAll must fail closed when active overlay targets production.
+	cfg.ActiveOverlay = "production"
+	if err := mod.api.MailpitDeleteAll(); err == nil {
+		t.Fatal("expected MailpitDeleteAll blocked when production overlay is active")
 	}
 }

@@ -164,6 +164,9 @@ func TestDBV6EncryptedBackupExportRestoreAndCatalogSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportEncryptedDBBackup: %v", err)
 	}
+	if hdr, herr := api.InspectEncryptedDBBackup(encPath); herr != nil || hdr.Format != "DEV0ENC2" {
+		t.Fatalf("expected DEV0ENC2 archive from ExportEncryptedDBBackup, got hdr=%+v err=%v", hdr, herr)
+	}
 	if exp.Format != "sql.gz.enc" || exp.Rows != 2 || exp.Bytes == 0 {
 		t.Fatalf("unexpected encrypted export result: %+v", exp)
 	}

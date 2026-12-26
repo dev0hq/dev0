@@ -7,6 +7,7 @@ import { formatBytes, MAX_SQL_DROP_BYTES, type PendingSQLImport } from './dbHelp
 
 export interface DbBackupDiffCallbacks {
   getActive: () => DBConnection | null;
+  getActiveDatabase?: () => string;
   getActiveTable: () => string;
   getResult: () => QueryResult | null;
   onLog: (source: string, level: string, message: string) => void;
@@ -79,7 +80,10 @@ export class DbBackupDiffStore {
     this.loadingER = true;
     this.cb.onError('');
     try {
-      const next = await databaseApi.getDBERDiagram(connId);
+      const dbName = this.cb.getActiveDatabase?.()?.trim() ?? '';
+      const next = dbName
+        ? await databaseApi.getDBERDiagramInDatabase(connId, dbName)
+        : await databaseApi.getDBERDiagram(connId);
       if (seq === this.erSeq) this.erDiagram = next;
     } catch (err) {
       if (seq === this.erSeq) this.cb.onError(String(err));
@@ -132,6 +136,15 @@ export class DbBackupDiffStore {
       if (seq === this.diffSeq) this.cb.onError(String(err));
     } finally {
       if (seq === this.diffSeq) this.diffing = false;
+    }
+  };
+
+  refreshBackups = async () => {
+    invalidateCache('db:backups');
+    try {
+      this.backups = await cachedFetch('db:backups', 30_000, () => databaseApi.listDBBackups(), true);
+    } catch (err) {
+      this.cb.onError(String(err));
     }
   };
 

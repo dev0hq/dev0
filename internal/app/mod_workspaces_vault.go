@@ -196,9 +196,17 @@ func (api *WorkspacesAPI) UnsealWorkspaceVault(projectDir, passphrase string) (W
 }
 
 func storeWorkspaceVaultInKeyring(deps Deps, canon string, keys []string, secrets map[string]string) error {
+	prev := readVaultKeyIndex(deps, canon)
+	keep := make(map[string]bool, len(keys))
 	for _, k := range keys {
+		keep[k] = true
 		if err := deps.Secrets.Set(workspaceVaultSecretRef(canon, k), secrets[k]); err != nil {
 			return err
+		}
+	}
+	for _, oldKey := range prev {
+		if !keep[oldKey] {
+			_ = deps.Secrets.Delete(workspaceVaultSecretRef(canon, oldKey))
 		}
 	}
 	encodedKeys, err := json.Marshal(keys)
@@ -427,7 +435,7 @@ func defaultRunWorkspaceHook(deps Deps, canon, command string) (pty.ExecResult, 
 	return sh.Run(canon, command)
 }
 
-func (m *WorkspacesModule) runTrustedHook(deps Deps, canon, hookName string, manifest *config.WorkspaceManifestV4) (ran bool, err error) {
+func (m *WorkspacesModule) runTrustedHook(deps Deps, canon, hookName string, manifest *config.WorkspaceManifestV8) (ran bool, err error) {
 	if manifest == nil || len(manifest.Hooks) == 0 {
 		return false, nil
 	}

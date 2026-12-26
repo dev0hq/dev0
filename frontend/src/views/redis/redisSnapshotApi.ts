@@ -1,5 +1,5 @@
-import { Call } from '@wailsio/runtime';
-import { invoke } from '../../lib/invoke';
+import type * as wredis from '../../../bindings/github.com/dev0hq/dev0/internal/redisx/models';
+import { redisApi } from '../../modules/redis/api';
 
 export interface RedisSnapshotOptions {
   pattern?: string;
@@ -40,37 +40,35 @@ export interface RedisSnapshotDiffResult {
 
 export const redisSnapshotApi = {
   listClusterShards(connID: string): Promise<string[]> {
-    return invoke<string[]>('RedisAPI', 'RedisListClusterShards', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.RedisAPI.RedisListClusterShards', connID),
-    );
+    return redisApi.redisListClusterShards(connID);
   },
   captureSnapshot(connID: string, opts: RedisSnapshotOptions): Promise<RedisSnapshotResult> {
-    return invoke<RedisSnapshotResult>('RedisAPI', 'RedisCaptureKeyspaceSnapshot', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.RedisAPI.RedisCaptureKeyspaceSnapshot', connID, opts),
-    );
+    return redisApi.redisCaptureKeyspaceSnapshot(
+      connID,
+      opts as unknown as wredis.SnapshotOptions,
+    ) as unknown as Promise<RedisSnapshotResult>;
   },
   diffSnapshots(
     baselineJSONL: string,
     candidateJSONL: string,
     ignoreTTLDiff: boolean,
   ): Promise<RedisSnapshotDiffResult> {
-    return invoke<RedisSnapshotDiffResult>('RedisAPI', 'RedisDiffKeyspaceSnapshots', () =>
-      Call.ByName(
-        'github.com/dev0hq/dev0/internal/app.RedisAPI.RedisDiffKeyspaceSnapshots',
-        baselineJSONL,
-        candidateJSONL,
-        ignoreTTLDiff,
-      ),
-    );
+    return redisApi.redisDiffKeyspaceSnapshots(
+      baselineJSONL,
+      candidateJSONL,
+      ignoreTTLDiff,
+    ) as unknown as Promise<RedisSnapshotDiffResult>;
   },
   startShardMonitor(connID: string, shardAddr: string, confirmProd: boolean): Promise<void> {
-    return invoke<void>('RedisAPI', 'RedisStartShardMonitor', () =>
-      Call.ByName(
-        'github.com/dev0hq/dev0/internal/app.RedisAPI.RedisStartShardMonitor',
-        connID,
-        shardAddr,
-        confirmProd,
-      ),
-    );
+    return redisApi.redisStartShardMonitor(connID, shardAddr, confirmProd);
+  },
+  stopMonitor(connID: string): Promise<void> {
+    return redisApi.redisStopMonitor(connID);
+  },
+  saveSnapshotFile(path: string, jsonl: string): Promise<void> {
+    return redisApi.redisSaveKeyspaceSnapshotFile(path, jsonl);
+  },
+  loadSnapshotFile(path: string): Promise<string> {
+    return redisApi.redisLoadKeyspaceSnapshotFile(path);
   },
 };

@@ -103,7 +103,25 @@ func Listen(endpoint string) (net.Listener, error) {
 		_ = os.Remove(clean)
 		return nil, fmt.Errorf("chmod socket 0600: %w", err)
 	}
-	return ln, nil
+	return &peerVerifyListener{Listener: ln}, nil
+}
+
+type peerVerifyListener struct {
+	net.Listener
+}
+
+func (l *peerVerifyListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if pErr := verifyUnixPeerUID(conn); pErr != nil {
+			_ = conn.Close()
+			continue
+		}
+		return conn, nil
+	}
 }
 
 // Dial connects to a per-user Unix domain socket after verifying directory and socket ownership.
@@ -134,7 +152,15 @@ func Dial(ctx context.Context, endpoint string) (net.Conn, error) {
 		return nil, err
 	}
 	var d net.Dialer
-	return d.DialContext(ctx, "unix", clean)
+	conn, err := d.DialContext(ctx, "unix", clean)
+	if err != nil {
+		return nil, err
+	}
+	if pErr := verifyUnixPeerUID(conn); pErr != nil {
+		_ = conn.Close()
+		return nil, pErr
+	}
+	return conn, nil
 }
 
 func ensurePrivateDir(dir string) error {

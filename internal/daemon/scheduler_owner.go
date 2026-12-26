@@ -47,12 +47,16 @@ type JobHistoryEntry struct {
 // JobTriggerFunc executes a job when triggered manually or by a schedule tick.
 type JobTriggerFunc func(ctx context.Context, job ScheduledJob) (summary string, err error)
 
+// ErrJobAlreadyRunning is returned when a scheduled job trigger overlaps an active execution of the same job.
+var ErrJobAlreadyRunning = errors.New("scheduled job is already running")
+
 // SchedulerOwner manages daemon ownership state, job definitions, manual triggers, and bounded run history.
 type SchedulerOwner struct {
 	mu      sync.RWMutex
 	owned   bool
 	trigger JobTriggerFunc
 	jobs    map[string]ScheduledJob
+	running map[string]bool
 	history []JobHistoryEntry
 	runSeq  atomic.Uint64
 }
@@ -63,6 +67,7 @@ func NewSchedulerOwner(owned bool, trigger JobTriggerFunc) *SchedulerOwner {
 		owned:   owned,
 		trigger: trigger,
 		jobs:    make(map[string]ScheduledJob),
+		running: make(map[string]bool),
 		history: make([]JobHistoryEntry, 0, 32),
 	}
 }
@@ -137,12 +142,21 @@ func (s *SchedulerOwner) List() []ScheduledJob {
 }
 
 // Trigger runs the named job if dev0d owns the scheduler and appends the result to bounded history.
+// Overlapping triggers for the same job ID fail fast with ErrJobAlreadyRunning and record a skipped entry.
 func (s *SchedulerOwner) Trigger(ctx context.Context, jobID, triggeredBy string) (JobHistoryEntry, error) {
-	s.mu.RLock()
+	id := strings.TrimSpace(jobID)
+	s.mu.Lock()
 	owned := s.owned
 	fn := s.trigger
-	job, ok := s.jobs[strings.TrimSpace(jobID)]
-	s.mu.RUnlock()
+	job, ok := s.jobs[id]
+	alreadyRunning := s.running[id]
+	if owned && ok && !alreadyRunning {
+		if s.running == nil {
+			s.running = make(map[string]bool)
+		}
+		s.running[id] = true
+	}
+	s.mu.Unlock()
 
 	if !owned {
 		return JobHistoryEntry{}, errors.New("scheduler is not owned by dev0d (enable daemon.ownScheduler)")
@@ -150,6 +164,32 @@ func (s *SchedulerOwner) Trigger(ctx context.Context, jobID, triggeredBy string)
 	if !ok {
 		return JobHistoryEntry{}, fmt.Errorf("scheduled job %q not found", jobID)
 	}
+	if alreadyRunning {
+		now := time.Now().UTC()
+		entry := JobHistoryEntry{
+			RunID:       fmt.Sprintf("run-%d", s.runSeq.Add(1)),
+			JobID:       job.ID,
+			TriggeredBy: strings.TrimSpace(triggeredBy),
+			StartedAt:   now.Format(time.RFC3339Nano),
+			FinishedAt:  now.Format(time.RFC3339Nano),
+			DurationMs:  0,
+			Status:      "skipped",
+			Summary:     ErrJobAlreadyRunning.Error(),
+		}
+		s.mu.Lock()
+		s.history = append(s.history, entry)
+		if len(s.history) > maxJobHistory {
+			s.history = append([]JobHistoryEntry(nil), s.history[len(s.history)-maxJobHistory:]...)
+		}
+		s.mu.Unlock()
+		return entry, fmt.Errorf("%w: %s", ErrJobAlreadyRunning, id)
+	}
+	defer func() {
+		s.mu.Lock()
+		delete(s.running, id)
+		s.mu.Unlock()
+	}()
+
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -180,9 +220,11 @@ func (s *SchedulerOwner) Trigger(ctx context.Context, jobID, triggeredBy string)
 	}
 
 	s.mu.Lock()
-	job.LastRunAt = finish.Format(time.RFC3339)
-	job.LastStatus = status
-	s.jobs[job.ID] = job
+	if cur, exists := s.jobs[id]; exists {
+		cur.LastRunAt = finish.Format(time.RFC3339)
+		cur.LastStatus = status
+		s.jobs[id] = cur
+	}
 	s.history = append(s.history, entry)
 	if len(s.history) > maxJobHistory {
 		s.history = append([]JobHistoryEntry(nil), s.history[len(s.history)-maxJobHistory:]...)

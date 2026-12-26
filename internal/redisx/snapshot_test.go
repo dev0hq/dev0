@@ -63,6 +63,10 @@ func TestWriteKeyspaceSnapshotFileAtomicAndNoSymlink(t *testing.T) {
 	if err != nil || string(got) != content {
 		t.Fatalf("unexpected snapshot contents: %q err=%v", string(got), err)
 	}
+	loaded, err := ReadKeyspaceSnapshotFile(path)
+	if err != nil || loaded != content {
+		t.Fatalf("ReadKeyspaceSnapshotFile: got=%q err=%v", loaded, err)
+	}
 }
 
 func TestStartClusterShardMonitorRequiresShardAddr(t *testing.T) {

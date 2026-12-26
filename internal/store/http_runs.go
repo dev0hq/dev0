@@ -36,10 +36,11 @@ func (d *DB) MigrateHTTPRuns() error {
 	if d == nil || d.sql == nil {
 		return fmt.Errorf("database unavailable")
 	}
-	return d.ApplyModuleMigrations("http_runs", []Migration{
-		{
-			Version: 1,
-			DDL: `CREATE TABLE IF NOT EXISTS http_collection_runs (
+	return d.httpRunsInit.run(func() error {
+		return d.ApplyModuleMigrations("http_runs", []Migration{
+			{
+				Version: 1,
+				DDL: `CREATE TABLE IF NOT EXISTS http_collection_runs (
 				id TEXT PRIMARY KEY,
 				collection_id TEXT NOT NULL,
 				collection_name TEXT NOT NULL,
@@ -57,7 +58,8 @@ func (d *DB) MigrateHTTPRuns() error {
 				steps_json TEXT NOT NULL DEFAULT '[]'
 			);
 			CREATE INDEX IF NOT EXISTS idx_http_collection_runs_col ON http_collection_runs(collection_id, executed_at DESC);`,
-		},
+			},
+		})
 	})
 }
 

@@ -1,11 +1,9 @@
 package daemon
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -22,8 +20,9 @@ const (
 	// EventPTYData is published when a detachable PTY session emits stdout/stderr bytes.
 	EventPTYData = "pty:data"
 	// EventPTYExit is published when a detachable PTY session exits.
-	EventPTYExit = "pty:exit"
-	maxMuxPTYs   = 32
+	EventPTYExit        = "pty:exit"
+	maxMuxPTYs          = 32
+	defaultPTYExitedTTL = 5 * time.Minute
 )
 
 // PTYBackend abstracts the OS PTY session manager so PTYMux is testable cross-platform.
@@ -172,6 +171,7 @@ type muxPTYSession struct {
 	cols      int
 	rows      int
 	createdAt time.Time
+	exitedAt  time.Time
 	running   bool
 	exitCode  uint32
 	ring      *scrollbackRing
@@ -199,10 +199,13 @@ func (s *muxPTYSession) info() PTYSessionInfo {
 
 // PTYMux owns detachable PTY sessions inside dev0d with a 64 KiB scrollback ring per session.
 type PTYMux struct {
-	mu       sync.Mutex
-	backend  PTYBackend
-	srv      *Server
-	sessions map[string]*muxPTYSession
+	mu         sync.Mutex
+	backend    PTYBackend
+	srv        *Server
+	exitedTTL  time.Duration
+	sessions   map[string]*muxPTYSession
+	reaperStop chan struct{}
+	reaperDone chan struct{}
 }
 
 // NewPTYMux constructs a detachable PTY registry backed by backend (defaults to pty.NewStreamManager).
@@ -211,10 +214,89 @@ func NewPTYMux(backend PTYBackend, srv *Server) *PTYMux {
 		backend = pty.NewStreamManager()
 	}
 	return &PTYMux{
-		backend:  backend,
-		srv:      srv,
-		sessions: make(map[string]*muxPTYSession),
+		backend:   backend,
+		srv:       srv,
+		exitedTTL: defaultPTYExitedTTL,
+		sessions:  make(map[string]*muxPTYSession),
 	}
+}
+
+// SetExitedTTL configures how long an exited session with attached clients/subscribers is retained.
+// Exited sessions with zero clients and zero subscribers are pruned immediately.
+func (m *PTYMux) SetExitedTTL(d time.Duration) {
+	m.mu.Lock()
+	if d <= 0 {
+		m.exitedTTL = defaultPTYExitedTTL
+	} else {
+		m.exitedTTL = d
+	}
+	m.mu.Unlock()
+}
+
+func (m *PTYMux) pruneExitedLocked(now time.Time) int {
+	ttl := m.exitedTTL
+	if ttl <= 0 {
+		ttl = defaultPTYExitedTTL
+	}
+	reaped := 0
+	for id, sess := range m.sessions {
+		if sess.running {
+			continue
+		}
+		if len(sess.clients) == 0 && len(sess.subs) == 0 {
+			delete(m.sessions, id)
+			reaped++
+			continue
+		}
+		if !sess.exitedAt.IsZero() && now.Sub(sess.exitedAt) >= ttl {
+			for sid, ch := range sess.subs {
+				close(ch)
+				delete(sess.subs, sid)
+			}
+			delete(m.sessions, id)
+			reaped++
+		}
+	}
+	return reaped
+}
+
+// PruneExited enforces the exited-session TTL immediately and returns the number of reaped sessions.
+func (m *PTYMux) PruneExited() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pruneExitedLocked(time.Now().UTC())
+}
+
+// StartReaper starts a background TTL reaper that cleans up exited PTY sessions even when no RPCs arrive.
+// Safe to call once; exits cleanly when CloseAll is called.
+func (m *PTYMux) StartReaper(interval time.Duration) {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	m.mu.Lock()
+	if m.reaperStop != nil {
+		m.mu.Unlock()
+		return
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	m.reaperStop = stop
+	m.reaperDone = done
+	m.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		tk := time.NewTicker(interval)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+				m.PruneExited()
+			}
+		}
+	}()
 }
 
 func newRandomID(prefix string) string {
@@ -267,6 +349,7 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	}
 
 	m.mu.Lock()
+	m.pruneExitedLocked(time.Now().UTC())
 	if _, dup := m.sessions[id]; dup {
 		m.mu.Unlock()
 		return PTYSessionInfo{}, fmt.Errorf("pty session %q already exists", id)
@@ -277,6 +360,7 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	}
 	overlay := strings.TrimSpace(p.Overlay)
 	if hasControlChars(overlay) {
+		m.mu.Unlock()
 		return PTYSessionInfo{}, errors.New("invalid pty overlay name")
 	}
 	sess := &muxPTYSession{
@@ -320,15 +404,21 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 		}
 	}
 	onExit := func(code uint32, err error) {
+		now := time.Now().UTC()
 		m.mu.Lock()
 		if cur := m.sessions[id]; cur == sess {
 			cur.running = false
 			cur.exitCode = code
+			cur.exitedAt = now
 			for sid, ch := range cur.subs {
 				close(ch)
 				delete(cur.subs, sid)
 			}
+			if len(cur.clients) == 0 {
+				delete(m.sessions, id)
+			}
 		}
+		m.pruneExitedLocked(now)
 		m.mu.Unlock()
 		if m.srv != nil {
 			ev := PTYExitEvent{ID: id, ExitCode: code}
@@ -404,7 +494,11 @@ func (m *PTYMux) Detach(p PTYAttachParams) (PTYSessionInfo, error) {
 	} else {
 		clear(sess.clients)
 	}
-	return sess.info(), nil
+	info := sess.info()
+	if !sess.running && len(sess.clients) == 0 && len(sess.subs) == 0 {
+		delete(m.sessions, id)
+	}
+	return info, nil
 }
 
 // Write forwards input bytes into the hosted PTY session.
@@ -453,6 +547,7 @@ func (m *PTYMux) Resize(p PTYResizeParams) error {
 func (m *PTYMux) List() []PTYSessionInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneExitedLocked(time.Now().UTC())
 	out := make([]PTYSessionInfo, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		out = append(out, s.info())
@@ -489,9 +584,13 @@ func (m *PTYMux) Kill(id string) error {
 	return nil
 }
 
-// CloseAll terminates every hosted PTY session on daemon shutdown.
+// CloseAll terminates every hosted PTY session and stops the background TTL reaper on daemon shutdown.
 func (m *PTYMux) CloseAll() {
 	m.mu.Lock()
+	stop := m.reaperStop
+	done := m.reaperDone
+	m.reaperStop = nil
+	m.reaperDone = nil
 	for id, sess := range m.sessions {
 		for sid, ch := range sess.subs {
 			close(ch)
@@ -500,6 +599,10 @@ func (m *PTYMux) CloseAll() {
 		delete(m.sessions, id)
 	}
 	m.mu.Unlock()
+	if stop != nil {
+		close(stop)
+		<-done
+	}
 	if m.backend != nil {
 		m.backend.CloseAll()
 	}
@@ -527,194 +630,9 @@ func (m *PTYMux) unsubscribeOutput(id string, subID uint64) {
 	m.mu.Lock()
 	if sess, ok := m.sessions[id]; ok {
 		delete(sess.subs, subID)
+		if !sess.running && len(sess.clients) == 0 && len(sess.subs) == 0 {
+			delete(m.sessions, id)
+		}
 	}
 	m.mu.Unlock()
-}
-
-// RegisterPTYHandlers registers pty.create/attach/detach/write/resize/list/kill RPCs
-// and multiplexed pty.stream on srv.
-func RegisterPTYHandlers(srv *Server, mux *PTYMux) error {
-	if srv == nil || mux == nil {
-		return errors.New("server and pty mux are required")
-	}
-	regs := []struct {
-		method string
-		fn     HandlerFunc
-	}{
-		{
-			method: "pty.create",
-			fn: func(_ context.Context, raw json.RawMessage) (any, error) {
-				var p PTYCreateParams
-				if len(raw) > 0 {
-					if err := json.Unmarshal(raw, &p); err != nil {
-						return nil, fmt.Errorf("invalid pty.create params: %w", err)
-					}
-				}
-				return mux.Create(p)
-			},
-		},
-		{
-			method: "pty.attach",
-			fn: func(_ context.Context, raw json.RawMessage) (any, error) {
-				var p PTYAttachParams
-				if err := json.Unmarshal(raw, &p); err != nil {
-					return nil, fmt.Errorf("invalid pty.attach params: %w", err)
-				}
-				return mux.Attach(p)
-			},
-		},
-		{
-			method: "pty.detach",
-			fn: func(_ context.Context, raw json.RawMessage) (any, error) {
-				var p PTYAttachParams
-				if err := json.Unmarshal(raw, &p); err != nil {
-					return nil, fmt.Errorf("invalid pty.detach params: %w", err)
-				}
-				return mux.Detach(p)
-			},
-		},
-		{
-			method: "pty.write",
-			fn: func(_ context.Context, raw json.RawMessage) (any, error) {
-				var p PTYWriteParams
-				if err := json.Unmarshal(raw, &p); err != nil {
-					return nil, fmt.Errorf("invalid pty.write params: %w", err)
-				}
-				if err := mux.Write(p); err != nil {
-					return nil, err
-				}
-				return map[string]bool{"ok": true}, nil
-			},
-		},
-		{
-			method: "pty.resize",
-			fn: func(_ context.Context, raw json.RawMessage) (any, error) {
-				var p PTYResizeParams
-				if err := json.Unmarshal(raw, &p); err != nil {
-					return nil, fmt.Errorf("invalid pty.resize params: %w", err)
-				}
-				if err := mux.Resize(p); err != nil {
-					return nil, err
-				}
-				return map[string]bool{"ok": true}, nil
-			},
-		},
-		{
-			method: "pty.list",
-			fn: func(_ context.Context, _ json.RawMessage) (any, error) {
-				return mux.List(), nil
-			},
-		},
-		{
-			method: "pty.kill",
-			fn: func(_ context.Context, raw json.RawMessage) (any, error) {
-				var p struct {
-					ID string `json:"id"`
-				}
-				if err := json.Unmarshal(raw, &p); err != nil {
-					return nil, fmt.Errorf("invalid pty.kill params: %w", err)
-				}
-				if err := mux.Kill(p.ID); err != nil {
-					return nil, err
-				}
-				return map[string]any{"killed": true, "id": p.ID}, nil
-			},
-		},
-	}
-	for _, reg := range regs {
-		if err := srv.Register(reg.method, reg.fn); err != nil {
-			return err
-		}
-	}
-	return srv.RegisterStream("pty.stream", func(ctx context.Context, raw json.RawMessage, send func(payload any, eof bool) error) error {
-		var p PTYAttachParams
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("invalid pty.stream params: %w", err)
-		}
-		id := strings.TrimSpace(p.ID)
-		subID, snap, ch, err := mux.subscribeOutput(id)
-		if err != nil {
-			return err
-		}
-		defer mux.unsubscribeOutput(id, subID)
-		if len(snap) > 0 {
-			if err := send(PTYDataEvent{ID: id, DataBase64: base64.StdEncoding.EncodeToString(snap)}, false); err != nil {
-				return err
-			}
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case chunk, ok := <-ch:
-				if !ok {
-					return send(nil, true)
-				}
-				if err := send(PTYDataEvent{ID: id, DataBase64: base64.StdEncoding.EncodeToString(chunk)}, false); err != nil {
-					return err
-				}
-			}
-		}
-	})
-}
-
-// CreatePTY starts a detachable PTY session inside dev0d.
-func (c *Client) CreatePTY(ctx context.Context, p PTYCreateParams) (PTYSessionInfo, error) {
-	var out PTYSessionInfo
-	err := c.Call(ctx, "pty.create", p, &out)
-	return out, err
-}
-
-// AttachPTY attaches to a detachable PTY session inside dev0d and fetches scrollback.
-func (c *Client) AttachPTY(ctx context.Context, p PTYAttachParams) (PTYAttachResult, error) {
-	var out PTYAttachResult
-	err := c.Call(ctx, "pty.attach", p, &out)
-	return out, err
-}
-
-// DetachPTY detaches from a hosted PTY session without killing it.
-func (c *Client) DetachPTY(ctx context.Context, p PTYAttachParams) (PTYSessionInfo, error) {
-	var out PTYSessionInfo
-	err := c.Call(ctx, "pty.detach", p, &out)
-	return out, err
-}
-
-// WritePTY sends raw terminal input to a hosted PTY session.
-func (c *Client) WritePTY(ctx context.Context, id string, data []byte) error {
-	return c.Call(ctx, "pty.write", PTYWriteParams{
-		ID:         id,
-		DataBase64: base64.StdEncoding.EncodeToString(data),
-	}, nil)
-}
-
-// ResizePTY updates dimensions for a hosted PTY session.
-func (c *Client) ResizePTY(ctx context.Context, id string, cols, rows int) error {
-	return c.Call(ctx, "pty.resize", PTYResizeParams{ID: id, Cols: cols, Rows: rows}, nil)
-}
-
-// ListPTYs returns all active detachable PTY sessions hosted by dev0d.
-func (c *Client) ListPTYs(ctx context.Context) ([]PTYSessionInfo, error) {
-	var out []PTYSessionInfo
-	err := c.Call(ctx, "pty.list", nil, &out)
-	return out, err
-}
-
-// KillPTY terminates and removes a hosted PTY session.
-func (c *Client) KillPTY(ctx context.Context, id string) error {
-	return c.Call(ctx, "pty.kill", map[string]string{"id": id}, nil)
-}
-
-// StreamPTY opens a multiplexed IPC v7 `pty.stream` for session id. Callers must close
-// both the returned MuxStream and MuxConn when detaching.
-func (c *Client) StreamPTY(ctx context.Context, p PTYAttachParams) (*MuxConn, *MuxStream, error) {
-	muxConn, err := c.DialMux(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	st, err := muxConn.OpenStream(ctx, "pty.stream", p)
-	if err != nil {
-		_ = muxConn.Close()
-		return nil, nil, err
-	}
-	return muxConn, st, nil
 }
