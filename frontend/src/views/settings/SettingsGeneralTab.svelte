@@ -83,6 +83,7 @@
     try {
       updateStatus = await coreApi.setUpdateChannel(ch);
       updateChannel = ch;
+      onDraftChange({ ...draft, updateChannel: ch });
       savePref('updateChannel', ch);
       setCached('settings:updateStatus', updateStatus, 60_000);
       onLog('updater', 'info', `Switched update channel to ${ch}`);
@@ -138,6 +139,9 @@
   }
 
   onMount(() => {
+    if (draft.updateChannel === 'prerelease' || draft.updateChannel === 'stable') {
+      updateChannel = draft.updateChannel;
+    }
     void cachedFetch('settings:updateStatus', 60_000, () => coreApi.getUpdateStatus())
       .then((st) => {
         updateStatus = st;

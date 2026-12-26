@@ -16,6 +16,12 @@ import (
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
 const CurrentSchemaVersion = 7
 
+// Update channel values persisted under desktop.updateChannel.
+const (
+	UpdateChannelStable     = "stable"
+	UpdateChannelPrerelease = "prerelease"
+)
+
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
 var (
@@ -158,6 +164,7 @@ type Config struct {
 	MinimizeToTray       bool              `json:"minimizeToTray"`
 	NotificationsEnabled bool              `json:"notificationsEnabled"`
 	AutoCheckUpdates     bool              `json:"autoCheckUpdates"`
+	UpdateChannel        string            `json:"updateChannel,omitempty"`
 	MCPEnabled           bool              `json:"mcpEnabled,omitempty"`
 	MCP                  MCPConfig         `json:"mcp"`
 	TranslucentBackdrop  bool              `json:"translucentBackdrop"`
@@ -252,6 +259,7 @@ func Defaults(p Paths) Config {
 		MinimizeToTray:       true,
 		NotificationsEnabled: true,
 		AutoCheckUpdates:     false,
+		UpdateChannel:        UpdateChannelStable,
 		MCPEnabled:           false,
 		MCP: MCPConfig{
 			Enabled: false,
@@ -416,6 +424,9 @@ func Validate(cfg Config) error {
 	if cfg.LogRotateKeep < 0 || cfg.LogRotateKeep > 20 {
 		return fmt.Errorf("logRotateKeep must be between 0 and 20 (got %d)", cfg.LogRotateKeep)
 	}
+	if ch := strings.ToLower(strings.TrimSpace(cfg.UpdateChannel)); ch != "" && ch != UpdateChannelStable && ch != UpdateChannelPrerelease {
+		return fmt.Errorf("invalid updateChannel %q (use %s or %s)", cfg.UpdateChannel, UpdateChannelStable, UpdateChannelPrerelease)
+	}
 	hotkey := strings.TrimSpace(cfg.GlobalHotkey)
 	if len(hotkey) > 64 || hasControlChars(hotkey) {
 		return fmt.Errorf("invalid globalHotkey")
@@ -557,6 +568,12 @@ func Normalize(cfg Config, p Paths) Config {
 	}
 	if cfg.LogRotateKeep <= 0 || cfg.LogRotateKeep > 20 {
 		cfg.LogRotateKeep = 3
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.UpdateChannel)) {
+	case UpdateChannelPrerelease:
+		cfg.UpdateChannel = UpdateChannelPrerelease
+	default:
+		cfg.UpdateChannel = UpdateChannelStable
 	}
 	if cfg.DisabledModules != nil {
 		seen := make(map[string]bool, len(cfg.DisabledModules))

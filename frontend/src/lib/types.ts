@@ -286,6 +286,7 @@ export interface Config {
   minimizeToTray: boolean;
   notificationsEnabled?: boolean;
   autoCheckUpdates?: boolean;
+  updateChannel?: 'stable' | 'prerelease' | string;
   mcpEnabled?: boolean;
   mcp?: MCPConfig;
   translucentBackdrop?: boolean;

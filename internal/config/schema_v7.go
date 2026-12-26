@@ -5,13 +5,25 @@ import (
 	"fmt"
 )
 
+type configDesktopV7 struct {
+	LaunchAtStartup      bool   `json:"launchAtStartup"`
+	StartMinimized       bool   `json:"startMinimized"`
+	AutoStartServices    bool   `json:"autoStartServices"`
+	AutoStartTray        bool   `json:"autoStartTray"`
+	MinimizeToTray       bool   `json:"minimizeToTray"`
+	NotificationsEnabled bool   `json:"notificationsEnabled"`
+	AutoCheckUpdates     bool   `json:"autoCheckUpdates"`
+	UpdateChannel        string `json:"updateChannel,omitempty"`
+	GlobalHotkey         string `json:"globalHotkey,omitempty"`
+}
+
 type configFileV7 struct {
 	SchemaVersion  int                 `json:"schemaVersion"`
 	UI             configUIV4          `json:"ui"`
 	Network        configNetworkV4     `json:"network"`
 	Runtimes       configRuntimesV4    `json:"runtimes"`
 	BackupsAndLogs configBackupsLogsV4 `json:"backupsAndLogs"`
-	Desktop        configDesktopV4     `json:"desktop"`
+	Desktop        configDesktopV7     `json:"desktop"`
 	Safety         configSafetyV4      `json:"safety"`
 	MCP            MCPConfig           `json:"mcp"`
 	Modules        configModulesV4     `json:"modules"`
@@ -30,45 +42,70 @@ func toConfigFileV7(cfg Config) configFileV7 {
 	if ver <= 0 {
 		ver = CurrentSchemaVersion
 	}
+	ch := cfg.UpdateChannel
+	if ch == "" {
+		ch = UpdateChannelStable
+	}
 	return configFileV7{
 		SchemaVersion:  ver,
 		UI:             v6.UI,
 		Network:        v6.Network,
 		Runtimes:       v6.Runtimes,
 		BackupsAndLogs: v6.BackupsAndLogs,
-		Desktop:        v6.Desktop,
-		Safety:         v6.Safety,
-		MCP:            v6.MCP,
-		Modules:        v6.Modules,
-		Overrides:      v6.Overrides,
-		Daemon:         v6.Daemon,
-		Remotes:        v6.Remotes,
-		Proxy:          v6.Proxy,
-		WindowSync:     v6.WindowSync,
-		ActiveOverlay:  v6.ActiveOverlay,
-		Worktrees:      v6.Worktrees,
+		Desktop: configDesktopV7{
+			LaunchAtStartup:      v6.Desktop.LaunchAtStartup,
+			StartMinimized:       v6.Desktop.StartMinimized,
+			AutoStartServices:    v6.Desktop.AutoStartServices,
+			AutoStartTray:        v6.Desktop.AutoStartTray,
+			MinimizeToTray:       v6.Desktop.MinimizeToTray,
+			NotificationsEnabled: v6.Desktop.NotificationsEnabled,
+			AutoCheckUpdates:     v6.Desktop.AutoCheckUpdates,
+			UpdateChannel:        ch,
+			GlobalHotkey:         v6.Desktop.GlobalHotkey,
+		},
+		Safety:        v6.Safety,
+		MCP:           v6.MCP,
+		Modules:       v6.Modules,
+		Overrides:     v6.Overrides,
+		Daemon:        v6.Daemon,
+		Remotes:       v6.Remotes,
+		Proxy:         v6.Proxy,
+		WindowSync:    v6.WindowSync,
+		ActiveOverlay: v6.ActiveOverlay,
+		Worktrees:     v6.Worktrees,
 	}
 }
 
 func fromConfigFileV7(v7 configFileV7) Config {
-	return fromConfigFileV6(configFileV6{
+	cfg := fromConfigFileV6(configFileV6{
 		SchemaVersion:  v7.SchemaVersion,
 		UI:             v7.UI,
 		Network:        v7.Network,
 		Runtimes:       v7.Runtimes,
 		BackupsAndLogs: v7.BackupsAndLogs,
-		Desktop:        v7.Desktop,
-		Safety:         v7.Safety,
-		MCP:            v7.MCP,
-		Modules:        v7.Modules,
-		Overrides:      v7.Overrides,
-		Daemon:         v7.Daemon,
-		Remotes:        v7.Remotes,
-		Proxy:          v7.Proxy,
-		WindowSync:     v7.WindowSync,
-		ActiveOverlay:  v7.ActiveOverlay,
-		Worktrees:      v7.Worktrees,
+		Desktop: configDesktopV4{
+			LaunchAtStartup:      v7.Desktop.LaunchAtStartup,
+			StartMinimized:       v7.Desktop.StartMinimized,
+			AutoStartServices:    v7.Desktop.AutoStartServices,
+			AutoStartTray:        v7.Desktop.AutoStartTray,
+			MinimizeToTray:       v7.Desktop.MinimizeToTray,
+			NotificationsEnabled: v7.Desktop.NotificationsEnabled,
+			AutoCheckUpdates:     v7.Desktop.AutoCheckUpdates,
+			GlobalHotkey:         v7.Desktop.GlobalHotkey,
+		},
+		Safety:        v7.Safety,
+		MCP:           v7.MCP,
+		Modules:       v7.Modules,
+		Overrides:     v7.Overrides,
+		Daemon:        v7.Daemon,
+		Remotes:       v7.Remotes,
+		Proxy:         v7.Proxy,
+		WindowSync:    v7.WindowSync,
+		ActiveOverlay: v7.ActiveOverlay,
+		Worktrees:     v7.Worktrees,
 	})
+	cfg.UpdateChannel = v7.Desktop.UpdateChannel
+	return cfg
 }
 
 func marshalConfigV7(cfg Config) ([]byte, error) {
@@ -148,6 +185,9 @@ func migrateConfigToV7(data []byte, version int, p Paths) (Config, error) {
 		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
 	}
 	cfg.SchemaVersion = CurrentSchemaVersion
+	if cfg.UpdateChannel == "" {
+		cfg.UpdateChannel = def.UpdateChannel
+	}
 	return Normalize(cfg, p), nil
 }
 

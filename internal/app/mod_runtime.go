@@ -261,7 +261,7 @@ func (api *RuntimeAPI) InstallServiceRuntimeVersion(serviceID, version, url, exp
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 5*time.Minute)
 	defer cancel()
-	sum, err := downloader.DownloadAndExtractZipContext(ctx, strings.TrimSpace(url), strings.TrimSpace(expectedSHA256), dest)
+	sum, err := downloader.DownloadAndInstallRuntimeContext(ctx, strings.TrimSpace(url), strings.TrimSpace(expectedSHA256), dest, "")
 	if err != nil {
 		deps.Log("installer", "err", fmt.Sprintf("%s install failed: %v", id, err))
 		return nil, err
