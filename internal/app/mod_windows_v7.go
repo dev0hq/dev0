@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/daemon"
@@ -57,7 +58,13 @@ func (a *App) SetWindowSyncState(patch daemon.WindowStatePatch) (daemon.WindowSt
 		defer cancel()
 		c := daemon.NewClient("", daemon.DefaultDialTimeout)
 		var daemonState daemon.WindowState
-		if callErr := c.Call(ctx, "window.state.set", clean, &daemonState); callErr == nil {
+		if callErr := c.Call(ctx, "window.state.set", clean, &daemonState); callErr != nil {
+			var ipcErr *daemon.IPCError
+			if errors.As(callErr, &ipcErr) {
+				return daemon.WindowState{}, callErr
+			}
+			a.log("window-sync", "warn", fmt.Sprintf("dev0d window.state.set failed (using local state): %v", callErr))
+		} else {
 			return daemonState, nil
 		}
 	}
@@ -91,12 +98,36 @@ func (s *ShellAPI) AcquireWindowConnectionLock(connID, kind, windowID string, re
 	if s == nil || s.a == nil {
 		return errors.New("shell unavailable")
 	}
-	return s.a.ensureWindowHub().AcquireConnectionLock(daemon.ConnectionLockEntry{
+	return s.a.AcquireWindowConnectionLock(connID, kind, windowID, readOnly)
+}
+
+// AcquireWindowConnectionLock coordinates a connection lock through dev0d (`window.lock.acquire`)
+// when daemon mode is active, failing closed on daemon lock conflicts.
+func (a *App) AcquireWindowConnectionLock(connID, kind, windowID string, readOnly bool) error {
+	entry := daemon.ConnectionLockEntry{
 		ConnID:   connID,
 		Kind:     kind,
 		WindowID: windowID,
 		ReadOnly: readOnly,
-	})
+	}
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		err := AcquireDaemonWindowLock(ctx, "", entry)
+		cancel()
+		if err != nil {
+			var ipcErr *daemon.IPCError
+			if errors.As(err, &ipcErr) {
+				return err
+			}
+			a.log("window-sync", "warn", fmt.Sprintf("dev0d window.lock.acquire failed (using local hub): %v", err))
+		}
+	}
+	hub := a.ensureWindowHub()
+	if err := hub.AcquireConnectionLock(entry); err != nil {
+		return err
+	}
+	a.emitEvent("shell:window-state-v2", hub.GetState())
+	return nil
 }
 
 // ReleaseWindowConnectionLock releases window presence/ownership for connID.
@@ -104,5 +135,25 @@ func (s *ShellAPI) ReleaseWindowConnectionLock(connID, windowID string) bool {
 	if s == nil || s.a == nil {
 		return false
 	}
-	return s.a.ensureWindowHub().ReleaseConnectionLock(connID, windowID)
+	return s.a.ReleaseWindowConnectionLock(connID, windowID)
+}
+
+// ReleaseWindowConnectionLock releases a connection lock locally and via dev0d (`window.lock.release`) when active.
+func (a *App) ReleaseWindowConnectionLock(connID, windowID string) bool {
+	hub := a.ensureWindowHub()
+	released := hub.ReleaseConnectionLock(connID, windowID)
+	if a.IsDaemonModeActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		daemonReleased, err := ReleaseDaemonWindowLock(ctx, "", connID, windowID)
+		cancel()
+		if err != nil {
+			a.log("window-sync", "warn", fmt.Sprintf("dev0d window.lock.release failed: %v", err))
+		} else if daemonReleased {
+			released = true
+		}
+	}
+	if released {
+		a.emitEvent("shell:window-state-v2", hub.GetState())
+	}
+	return released
 }

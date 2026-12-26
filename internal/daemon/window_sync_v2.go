@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -256,4 +258,50 @@ func (h *WindowSyncHub) ReleaseConnectionLock(connID, windowID string) bool {
 		}
 	}
 	return false
+}
+
+// RegisterWindowLockHandlers registers window.lock.acquire and window.lock.release on s so
+// cross-window DB/Redis/SSH connection presence locks are coordinated by dev0d.
+func RegisterWindowLockHandlers(s *Server, hub *WindowSyncHub) error {
+	if s == nil {
+		return errors.New("daemon server cannot be nil")
+	}
+	if hub == nil {
+		return nil
+	}
+	if err := s.Register("window.lock.acquire", func(_ context.Context, params json.RawMessage) (any, error) {
+		var entry ConnectionLockEntry
+		if len(params) == 0 || json.Unmarshal(params, &entry) != nil {
+			return nil, errors.New("invalid window.lock.acquire params")
+		}
+		if err := hub.AcquireConnectionLock(entry); err != nil {
+			return nil, err
+		}
+		_ = s.Publish("window.state", hub.GetState())
+		return map[string]any{
+			"locked":   true,
+			"connId":   strings.TrimSpace(entry.ConnID),
+			"windowId": strings.TrimSpace(entry.WindowID),
+		}, nil
+	}); err != nil {
+		return err
+	}
+	return s.Register("window.lock.release", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			ConnID   string `json:"connId"`
+			WindowID string `json:"windowId"`
+		}
+		if len(params) == 0 || json.Unmarshal(params, &req) != nil || strings.TrimSpace(req.ConnID) == "" || strings.TrimSpace(req.WindowID) == "" {
+			return nil, errors.New("connId and windowId are required")
+		}
+		released := hub.ReleaseConnectionLock(req.ConnID, req.WindowID)
+		if released {
+			_ = s.Publish("window.state", hub.GetState())
+		}
+		return map[string]any{
+			"released": released,
+			"connId":   strings.TrimSpace(req.ConnID),
+			"windowId": strings.TrimSpace(req.WindowID),
+		}, nil
+	})
 }

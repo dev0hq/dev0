@@ -119,10 +119,12 @@ func ScheduleMatches(expr string, t time.Time) (bool, error) {
 		return false, fmt.Errorf("schedule expression is required")
 	}
 	switch s {
-	case "@hourly":
+	case "@hourly", "hourly":
 		return t.Minute() == 0, nil
-	case "@daily", "@midnight":
+	case "@daily", "daily", "@midnight":
 		return t.Hour() == 0 && t.Minute() == 0, nil
+	case "@weekly", "weekly":
+		return t.Weekday() == time.Sunday && t.Hour() == 0 && t.Minute() == 0, nil
 	}
 	if strings.HasPrefix(s, "@every ") {
 		raw := strings.TrimSpace(strings.TrimPrefix(s, "@every "))
@@ -168,10 +170,19 @@ type Scheduler struct {
 	onRun          func(ScheduledJobRun, string)
 	onLog          LogSink
 	runtimeBinDirs func() []string
+	tickHook       func(time.Time)
 	stopCh         chan struct{}
 	wg             sync.WaitGroup
 	started        bool
 	closed         bool
+}
+
+// SetTickHook registers an optional pure-Go callback invoked on every minute tick
+// (e.g., dev0d's SchedulerOwner polling encrypted db_backup_schedules).
+func (s *Scheduler) SetTickHook(fn func(time.Time)) {
+	s.mu.Lock()
+	s.tickHook = fn
+	s.mu.Unlock()
 }
 
 // SetRuntimeBinDirs registers a callback supplying managed runtime binary directories for job PATH.
@@ -253,6 +264,16 @@ func (s *Scheduler) Close() {
 
 // Tick evaluates all enabled jobs against now and launches matching jobs without overlap.
 func (s *Scheduler) Tick(now time.Time) {
+	s.mu.Lock()
+	hook := s.tickHook
+	s.mu.Unlock()
+	if hook != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			hook(now)
+		}()
+	}
 	if s.load == nil {
 		return
 	}

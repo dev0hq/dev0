@@ -112,6 +112,18 @@ func (s *SchedulerOwner) UpsertJob(job ScheduledJob) error {
 	return nil
 }
 
+// RemoveJob removes a scheduled job descriptor from the registry if present.
+func (s *SchedulerOwner) RemoveJob(jobID string) bool {
+	id := strings.TrimSpace(jobID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.jobs[id]; !exists {
+		return false
+	}
+	delete(s.jobs, id)
+	return true
+}
+
 // List returns a sorted snapshot of registered scheduled jobs.
 func (s *SchedulerOwner) List() []ScheduledJob {
 	s.mu.RLock()

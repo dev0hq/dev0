@@ -93,7 +93,18 @@ func TestDaemonBridgeV7IPCv6RoundTrip(t *testing.T) {
 		return "ok:" + j.ID, nil
 	})
 	_ = so.UpsertJob(daemon.ScheduledJob{ID: "j1", Name: "Job 1", Enabled: true})
-	if err := daemon.RegisterIPCv6Handlers(srv, daemon.IPCv6Deps{Proxy: po, Tunnels: to, Scheduler: so, Hub: daemon.NewWindowSyncHub()}); err != nil {
+	broker := daemon.NewDBPoolBroker()
+	hub := daemon.NewWindowSyncHub()
+	if err := daemon.RegisterIPCv5Handlers(srv, broker, hub); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.RegisterPoolBrokerUpsertHandler(srv, broker); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.RegisterWindowLockHandlers(srv, hub); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.RegisterIPCv6Handlers(srv, daemon.IPCv6Deps{Proxy: po, Tunnels: to, Scheduler: so, Hub: hub}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -126,5 +137,26 @@ func TestDaemonBridgeV7IPCv6RoundTrip(t *testing.T) {
 	snap := GetDaemonOwnershipSnapshot(ctx, ep)
 	if !snap.Reachable || snap.ProtocolVersion != daemon.ProtocolVersion || !snap.Proxy.Owned {
 		t.Fatalf("unexpected GetDaemonOwnershipSnapshot: %+v", snap)
+	}
+	if err := UpsertDaemonDBPool(ctx, ep, daemon.PoolEntry{ID: "p-test", ConnID: "c-test", Driver: "sqlite", Label: "Test", ActiveConns: 1, TotalQueries: 2}); err != nil {
+		t.Fatalf("UpsertDaemonDBPool: %v", err)
+	}
+	if broker.Stats().TotalPools != 1 {
+		t.Fatalf("expected 1 tracked pool, got %+v", broker.Stats())
+	}
+	if err := EvictDaemonDBPool(ctx, ep, "p-test"); err != nil {
+		t.Fatalf("EvictDaemonDBPool: %v", err)
+	}
+	if broker.Stats().TotalPools != 0 {
+		t.Fatalf("expected 0 tracked pools after evict, got %+v", broker.Stats())
+	}
+	if err := AcquireDaemonWindowLock(ctx, ep, daemon.ConnectionLockEntry{ConnID: "c1", Kind: "db", WindowID: "w1"}); err != nil {
+		t.Fatalf("AcquireDaemonWindowLock: %v", err)
+	}
+	if err := AcquireDaemonWindowLock(ctx, ep, daemon.ConnectionLockEntry{ConnID: "c1", Kind: "db", WindowID: "w2"}); err == nil {
+		t.Fatal("expected lock conflict via AcquireDaemonWindowLock")
+	}
+	if released, err := ReleaseDaemonWindowLock(ctx, ep, "c1", "w1"); err != nil || !released {
+		t.Fatalf("ReleaseDaemonWindowLock got=%v err=%v", released, err)
 	}
 }

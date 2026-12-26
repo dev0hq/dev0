@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -11,7 +13,38 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/db"
+	"github.com/dev0hq/dev0/internal/store"
 )
+
+type fakeSecretStore struct {
+	values map[string]string
+	getErr error
+}
+
+func (f *fakeSecretStore) Set(k, v string) error {
+	if f.values == nil {
+		f.values = make(map[string]string)
+	}
+	f.values[k] = v
+	return nil
+}
+
+func (f *fakeSecretStore) Get(k string) (string, error) {
+	if f.getErr != nil {
+		return "", f.getErr
+	}
+	v, ok := f.values[k]
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	return v, nil
+}
+
+func (f *fakeSecretStore) Delete(k string) error {
+	delete(f.values, k)
+	return nil
+}
 
 func buildDev0dBinary(t *testing.T) string {
 	t.Helper()
@@ -145,5 +178,119 @@ func TestDev0dGracefulShutdownViaIPC(t *testing.T) {
 		cancel()
 		<-done
 		t.Fatal("dev0d did not exit gracefully within 5s after daemon.shutdown RPC")
+	}
+}
+
+func TestDev0dSSHHostLookupAuthLockedAndNoLeak(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "dev0.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	host := store.SSHHost{
+		ID:        "ssh-lock-1",
+		Label:     "Locked Host",
+		Host:      "127.0.0.1",
+		Port:      22,
+		Username:  "dev",
+		AuthType:  "password",
+		SecretRef: "sec_ssh_lock",
+		Env:       "local",
+	}
+	if err := st.SaveSSHHost(host); err != nil {
+		t.Fatalf("SaveSSHHost: %v", err)
+	}
+
+	locked := &fakeSecretStore{getErr: errors.New("keyring locked")}
+	lookup := newSSHHostLookup(st, locked)
+	if _, _, err := lookup(host.ID); !errors.Is(err, daemon.ErrTunnelAuthLocked) {
+		t.Fatalf("expected ErrTunnelAuthLocked on locked keyring, got %v", err)
+	}
+
+	missing := &fakeSecretStore{}
+	lookupMissing := newSSHHostLookup(st, missing)
+	if _, _, err := lookupMissing(host.ID); !errors.Is(err, daemon.ErrTunnelAuthLocked) {
+		t.Fatalf("expected ErrTunnelAuthLocked on missing password credential, got %v", err)
+	}
+
+	unlocked := &fakeSecretStore{values: map[string]string{"sec_ssh_lock": "super-secret-pw"}}
+	lookupOK := newSSHHostLookup(st, unlocked)
+	gotHost, gotSecret, err := lookupOK(host.ID)
+	if err != nil || gotHost.ID != host.ID || gotSecret != "super-secret-pw" {
+		t.Fatalf("expected unlocked lookup success, got host=%+v secret=%q err=%v", gotHost, gotSecret, err)
+	}
+}
+
+func TestDev0dBackupScheduleSyncAndTrigger(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	targetSQLite := filepath.Join(tmp, "app.sqlite")
+	if err := os.WriteFile(targetSQLite, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn := store.DBConnection{
+		ID:       "conn-1",
+		Label:    "App SQLite",
+		Engine:   "sqlite",
+		FilePath: targetSQLite,
+		Env:      "local",
+	}
+	if err := st.SaveDBConnection(conn); err != nil {
+		t.Fatalf("SaveDBConnection: %v", err)
+	}
+	backupDir := filepath.Join(tmp, "backups")
+	sched := store.DBBackupSchedule{
+		ID:            "bsched-1",
+		ConnectionID:  conn.ID,
+		Label:         "Nightly",
+		Cron:          "@daily",
+		BackupDir:     backupDir,
+		Retention:     3,
+		PassphraseRef: "bakpass_1",
+		Enabled:       true,
+	}
+	if err := st.SaveDBBackupSchedule(sched); err != nil {
+		t.Fatalf("SaveDBBackupSchedule: %v", err)
+	}
+
+	secrets := &fakeSecretStore{values: map[string]string{"bakpass_1": "correct-horse-battery"}}
+	sqlMgr := db.NewManager(nil)
+	t.Cleanup(sqlMgr.ClosePools)
+
+	owner := daemon.NewSchedulerOwner(true, newBackupJobTrigger(st, sqlMgr, secrets, nil))
+	synced := syncBackupScheduleJobs(owner, st)
+	if len(synced) != 1 {
+		t.Fatalf("expected 1 synced schedule, got %d", len(synced))
+	}
+	jobs := owner.List()
+	if len(jobs) != 1 || jobs[0].ID != "bsched-1" || jobs[0].Kind != "backup" {
+		t.Fatalf("unexpected jobs in SchedulerOwner: %+v", jobs)
+	}
+
+	entry, err := owner.Trigger(context.Background(), "bsched-1", "test")
+	if err != nil || entry.Status != "ok" {
+		t.Fatalf("owner.Trigger failed: entry=%+v err=%v", entry, err)
+	}
+	updated, ok, err := st.GetDBBackupSchedule("bsched-1")
+	if err != nil || !ok || updated.LastStatus != "ok" || updated.LastBackup == "" {
+		t.Fatalf("expected persisted schedule run status ok, got %+v ok=%v err=%v", updated, ok, err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, updated.LastBackup)); err != nil {
+		t.Fatalf("expected encrypted backup file written: %v", err)
+	}
+
+	if err := st.DeleteDBBackupSchedule("bsched-1"); err != nil {
+		t.Fatalf("DeleteDBBackupSchedule: %v", err)
+	}
+	syncBackupScheduleJobs(owner, st)
+	if len(owner.List()) != 0 {
+		t.Fatalf("expected removed schedule pruned from SchedulerOwner, got %+v", owner.List())
 	}
 }

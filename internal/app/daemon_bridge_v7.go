@@ -161,3 +161,48 @@ func ListDaemonJobHistory(ctx context.Context, endpoint, jobID string, limit int
 	err = client.Call(ctx, "jobs.history", map[string]any{"jobId": strings.TrimSpace(jobID), "limit": limit}, &out)
 	return out, err
 }
+
+// UpsertDaemonDBPool reports non-secret DB pool metadata into dev0d's DBPoolBroker via `db.pool.upsert`.
+func UpsertDaemonDBPool(ctx context.Context, endpoint string, entry daemon.PoolEntry) error {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return err
+	}
+	return client.Call(ctx, "db.pool.upsert", entry, nil)
+}
+
+// EvictDaemonDBPool evicts a DB connection pool entry from dev0d's DBPoolBroker via `db.pool.evict`.
+func EvictDaemonDBPool(ctx context.Context, endpoint, poolID string) error {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return err
+	}
+	return client.Call(ctx, "db.pool.evict", map[string]string{"poolId": strings.TrimSpace(poolID)}, nil)
+}
+
+// AcquireDaemonWindowLock registers a DB/Redis/SSH window connection lock in dev0d via `window.lock.acquire`.
+func AcquireDaemonWindowLock(ctx context.Context, endpoint string, entry daemon.ConnectionLockEntry) error {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return err
+	}
+	return client.Call(ctx, "window.lock.acquire", entry, nil)
+}
+
+// ReleaseDaemonWindowLock releases a DB/Redis/SSH window connection lock in dev0d via `window.lock.release`.
+func ReleaseDaemonWindowLock(ctx context.Context, endpoint, connID, windowID string) (bool, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return false, err
+	}
+	var ack struct {
+		Released bool `json:"released"`
+	}
+	if err := client.Call(ctx, "window.lock.release", map[string]string{
+		"connId":   strings.TrimSpace(connID),
+		"windowId": strings.TrimSpace(windowID),
+	}, &ack); err != nil {
+		return false, err
+	}
+	return ack.Released, nil
+}
