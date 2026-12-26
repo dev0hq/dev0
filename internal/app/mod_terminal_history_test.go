@@ -93,3 +93,33 @@ func TestTerminalRunnerHistoryPersistsRedactedAndCapsAt100(t *testing.T) {
 		t.Fatalf("expected oldest retained command echo cmd-016, got %q", capped[len(capped)-1].Command)
 	}
 }
+
+func TestTerminalRunnerHistoryPreviewOnDemandAndRedacted(t *testing.T) {
+	a, _ := newTestApp(t)
+	tm := testMod[*TerminalModule](t, a, "terminal")
+	_, _, deps, err := tm.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tm.persistRunnerHistory(deps, pty.ExecResult{
+		Command:    "echo hello",
+		WorkDir:    t.TempDir(),
+		Output:     "ok token=supersecret_tok_98765",
+		ExitCode:   0,
+		DurationMs: 12,
+	})
+
+	light := tm.api.LocalCommandHistory()
+	if len(light) != 1 || light[0].Output != "" {
+		t.Fatalf("expected default history without output preview, got %+v", light)
+	}
+
+	withPrev := tm.api.LocalCommandHistoryWithPreview(true)
+	if len(withPrev) != 1 || withPrev[0].Output == "" {
+		t.Fatalf("expected redacted output preview when requested, got %+v", withPrev)
+	}
+	if strings.Contains(withPrev[0].Output, "supersecret_tok_98765") {
+		t.Fatalf("expected secret redacted from output preview, got %q", withPrev[0].Output)
+	}
+}

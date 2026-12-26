@@ -12,7 +12,7 @@
 
   let { open, projectDir, vaultStatus, onClose, onCompleted }: Props = $props();
 
-  let tab = $state<'unseal' | 'seal'>('unseal');
+  let tab = $state<'unseal' | 'seal' | 'rotate' | 'diff'>('unseal');
   let passphrase = $state('');
   let rows = $state<{ key: string; value: string }[]>([{ key: '', value: '' }]);
   let busy = $state(false);
@@ -21,6 +21,8 @@
   const modeTabs = [
     { id: 'unseal', label: 'Unseal' },
     { id: 'seal', label: 'Seal' },
+    { id: 'rotate', label: 'Rotate' },
+    { id: 'diff', label: 'Diff' },
   ];
 
   $effect(() => {
@@ -31,6 +33,39 @@
       errMsg = '';
     }
   });
+
+  async function handleLock() {
+    busy = true;
+    errMsg = '';
+    try {
+      await workspacesApi.lockWorkspaceVault(projectDir);
+      onCompleted('unseal', { path: projectDir, vaultPath: '', secretCount: 0, keys: [], storedInRing: false });
+      clearSecretsAndClose();
+    } catch (err) {
+      errMsg = String(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleDeleteKey(key: string) {
+    busy = true;
+    errMsg = '';
+    try {
+      const next = await workspacesApi.deleteWorkspaceVaultKey(projectDir, key);
+      onCompleted('unseal', {
+        path: projectDir,
+        vaultPath: '',
+        secretCount: next.unsealedKeys.length,
+        keys: next.unsealedKeys,
+        storedInRing: next.unsealedKeys.length > 0,
+      });
+    } catch (err) {
+      errMsg = String(err);
+    } finally {
+      busy = false;
+    }
+  }
 
   function clearSecretsAndClose() {
     passphrase = '';
@@ -110,7 +145,7 @@
       items={modeTabs}
       value={tab}
       onValueChange={(next) => {
-        tab = next as 'unseal' | 'seal';
+        tab = next as 'unseal' | 'seal' | 'rotate' | 'diff';
         errMsg = '';
       }}
     />
@@ -121,20 +156,55 @@
 
     {#if vaultStatus?.unsealedKeys?.length}
       <div class="vault-ring-info mono">
-        OS Keyring keys ({vaultStatus.unsealedKeys.length}): {vaultStatus.unsealedKeys.join(', ')}
+        <div class="row-between">
+          <span>OS Keyring keys ({vaultStatus.unsealedKeys.length})</span>
+          <UiButton size="sm" variant="ghost" icon="lock" disabled={busy} onclick={() => void handleLock()}>
+            Lock
+          </UiButton>
+        </div>
+        <div class="vault-key-chips">
+          {#each vaultStatus.unsealedKeys as keyName (keyName)}
+            <span class="vault-key-chip">
+              <span>{keyName}</span>
+              <UiButton
+                size="sm"
+                variant="icon"
+                icon="trash"
+                ariaLabel="Delete key {keyName} from OS Keyring"
+                disabled={busy}
+                onclick={() => void handleDeleteKey(keyName)}
+              />
+            </span>
+          {/each}
+        </div>
       </div>
     {/if}
 
-    <UiFormField label="Vault passphrase (min 12 chars)" forId="ws-vault-pass">
-      <input
-        id="ws-vault-pass"
-        class="ui-input"
-        type="password"
-        autocomplete="off"
-        placeholder="Enter team vault passphrase…"
-        bind:value={passphrase}
-      />
-    </UiFormField>
+    {#if tab === 'rotate' || tab === 'diff'}
+      {#await import('./WorkspacesVaultManageTabs.svelte') then mod}
+        <mod.default
+          mode={tab}
+          {projectDir}
+          vaultExists={Boolean(vaultStatus?.vaultExists)}
+          onError={(msg) => (errMsg = msg)}
+          onRotated={(res) => {
+            onCompleted('seal', res);
+            clearSecretsAndClose();
+          }}
+        />
+      {/await}
+    {:else}
+      <UiFormField label="Vault passphrase (min 12 chars)" forId="ws-vault-pass">
+        <input
+          id="ws-vault-pass"
+          class="ui-input"
+          type="password"
+          autocomplete="off"
+          placeholder="Enter team vault passphrase…"
+          bind:value={passphrase}
+        />
+      </UiFormField>
+    {/if}
 
     {#if tab === 'seal'}
       <div class="vault-rows">
@@ -169,7 +239,7 @@
           </div>
         {/each}
       </div>
-    {:else if !vaultStatus?.vaultExists}
+    {:else if tab === 'unseal' && !vaultStatus?.vaultExists}
       <p class="muted vault-hint">No .dev0.vault file exists in this workspace yet. Switch to Seal to create one.</p>
     {/if}
 
@@ -185,7 +255,7 @@
         >
           Unseal into Keyring
         </UiButton>
-      {:else}
+      {:else if tab === 'seal'}
         <UiButton
           variant="primary"
           icon="lock"
@@ -207,6 +277,9 @@
     gap: 12px;
   }
   .vault-ring-info {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     font-size: 0.7857rem;
     padding: 6px 8px;
     border: 1px solid var(--border);
@@ -214,6 +287,20 @@
     background: var(--bg-deep);
     color: var(--text-2);
     overflow-wrap: anywhere;
+  }
+  .vault-key-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .vault-key-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 4px 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xs);
+    background: var(--surface);
   }
   .vault-rows {
     display: flex;

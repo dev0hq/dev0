@@ -153,6 +153,41 @@ func TestWorkspaceVaultSealUnsealAndKeyringIsolation(t *testing.T) {
 	if kvVal, ok, _ := db.GetKV("STRIPE_SECRET"); ok || strings.Contains(kvVal, secretVal) {
 		t.Fatal("plaintext secret must never be written to SQLite")
 	}
+
+	// Diff against matching keyring reports unchanged keys and zero secret values.
+	d1, err := mod.api.DiffWorkspaceVault(dir, passphrase)
+	if err != nil || len(d1.Unchanged) != 2 || len(d1.Added) != 0 || len(d1.Removed) != 0 || len(d1.Changed) != 0 {
+		t.Fatalf("unexpected unchanged diff: %+v err=%v", d1, err)
+	}
+
+	// Delete a single key from keyring -> vault diff flags it as Added (missing in keyring).
+	afterDel, err := mod.api.DeleteWorkspaceVaultKey(dir, "DB_PASS")
+	if err != nil || len(afterDel.UnsealedKeys) != 1 || afterDel.UnsealedKeys[0] != "STRIPE_SECRET" {
+		t.Fatalf("unexpected status after DeleteWorkspaceVaultKey: %+v err=%v", afterDel, err)
+	}
+	d2, err := mod.api.DiffWorkspaceVault(dir, passphrase)
+	if err != nil || len(d2.Added) != 1 || d2.Added[0] != "DB_PASS" || len(d2.Unchanged) != 1 {
+		t.Fatalf("unexpected diff after key delete: %+v err=%v", d2, err)
+	}
+
+	// Rotate passphrase -> old passphrase fails, new passphrase decrypts cleanly.
+	const newPass = "new-rotated-passphrase-2026"
+	rotRes, err := mod.api.RotateWorkspaceVaultPassphrase(dir, passphrase, newPass)
+	if err != nil || rotRes.SecretCount != 2 {
+		t.Fatalf("RotateWorkspaceVaultPassphrase: %+v err=%v", rotRes, err)
+	}
+	if _, err := mod.api.DiffWorkspaceVault(dir, passphrase); err == nil {
+		t.Fatal("expected old passphrase rejected after rotation")
+	}
+	if _, err := mod.api.DiffWorkspaceVault(dir, newPass); err != nil {
+		t.Fatalf("expected new passphrase accepted after rotation: %v", err)
+	}
+
+	// Lock clears all unsealed keys from OS keyring while keeping .dev0.vault intact.
+	locked, err := mod.api.LockWorkspaceVault(dir)
+	if err != nil || !locked.VaultExists || len(locked.UnsealedKeys) != 0 {
+		t.Fatalf("unexpected status after LockWorkspaceVault: %+v err=%v", locked, err)
+	}
 }
 
 func TestWorkspaceHooksTrustGatedFailClosed(t *testing.T) {

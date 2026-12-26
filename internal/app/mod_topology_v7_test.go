@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -81,5 +82,69 @@ func TestTopologySparklinesRingBoundAndWorktreeNodes(t *testing.T) {
 	}
 	if _, ok := v7.Sparklines["worktree:wt-feat-1"]; !ok {
 		t.Fatalf("expected sparkline entry for worktree node, got keys=%v", v7.Sparklines)
+	}
+	// Cloned-DB edge must exist.
+	var sawClonedDBEdge bool
+	for _, e := range v7.Edges {
+		if e.From == "worktree:wt-feat-1" && e.Kind == "cloned_db" {
+			sawClonedDBEdge = true
+		}
+	}
+	if !sawClonedDBEdge {
+		t.Fatalf("expected cloned_db edge from worktree:wt-feat-1, got %+v", v7.Edges)
+	}
+
+	// Missing worktree directory must flag status=missing_dir and conflict.
+	missingPath := filepath.Join(t.TempDir(), "does-not-exist")
+	if err := a.db.SaveWorktreeStack(store.WorktreeStack{
+		ID:           "wt-missing-1",
+		SiteID:       "site-app",
+		SiteDomain:   "app.test",
+		RepoPath:     t.TempDir(),
+		Branch:       "feat/deleted",
+		Slug:         "feat-deleted",
+		WorktreePath: missingPath,
+		Domain:       "feat-deleted.app.test",
+		Status:       "active",
+	}); err != nil {
+		t.Fatalf("SaveWorktreeStack missing: %v", err)
+	}
+	v7Missing := sm.api.GetStackTopologySparklines()
+	var sawMissingNode, sawMissingConflict bool
+	for _, n := range v7Missing.Nodes {
+		if n.ID == "worktree:wt-missing-1" && n.Status == "missing_dir" && n.Meta["dirMissing"] == "true" {
+			sawMissingNode = true
+		}
+	}
+	for _, c := range v7Missing.Conflicts {
+		if c.Kind == "missing_worktree_dir" && c.Resource == "feat-deleted.app.test" {
+			sawMissingConflict = true
+		}
+	}
+	if !sawMissingNode || !sawMissingConflict {
+		t.Fatalf("expected missing_dir node & conflict, node=%v conflict=%v", sawMissingNode, sawMissingConflict)
+	}
+
+	// Sampler starts cleanly and stops cleanly without leaking goroutines.
+	st := sm.api.StartTopologySampler()
+	if !st.Running || st.IntervalSec != 5 {
+		t.Fatalf("expected running 5s sampler, got %+v", st)
+	}
+	stopped := sm.api.StopTopologySampler()
+	if stopped.Running {
+		t.Fatalf("expected sampler stopped, got %+v", stopped)
+	}
+}
+
+func TestProbeLoopbackPortsParallelBoundedAndDeduplicated(t *testing.T) {
+	targets := []topologyProbeTarget{
+		{host: "127.0.0.1", port: 1},
+		{host: "127.0.0.1", port: 1},
+		{host: "127.0.0.1", port: 2},
+		{host: "127.0.0.1", port: 3},
+	}
+	res := probeLoopbackPortsParallel(targets, 2)
+	if len(res) != 3 {
+		t.Fatalf("expected 3 deduplicated probe entries, got %d (%+v)", len(res), res)
 	}
 }

@@ -180,3 +180,69 @@ func TestForgeV2GitLabCheckAnnotations(t *testing.T) {
 		t.Fatalf("unexpected gitlab annotations: %+v", anns)
 	}
 }
+
+func TestForgeV2CheckRunsResolveAndBatchReview(t *testing.T) {
+	var resolvedCalled, reviewCalled bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/pulls/12":
+			_ = json.NewEncoder(w).Encode(map[string]any{"head": map[string]any{"sha": "deadbeef1234"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/commits/deadbeef1234/check-runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"check_runs": []map[string]any{
+					{"id": 1, "name": "test", "status": "completed", "conclusion": "success", "output": map[string]any{"summary": "all green"}},
+					{"id": 2, "name": "lint", "status": "completed", "conclusion": "failure", "output": map[string]any{"summary": "1 issue", "annotations_count": 1}},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/check-runs/2/annotations":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"path": "a.go", "start_line": 7, "end_line": 7, "annotation_level": "failure", "message": "boom token=ghp_supersecret123456"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			resolvedCalled = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"resolveReviewThread": map[string]any{"thread": map[string]any{"isResolved": true}}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/web/pulls/12/reviews":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode review payload: %v", err)
+			}
+			if body["event"] != "COMMENT" || body["commit_id"] != "deadbeef1234" {
+				t.Errorf("unexpected batch review payload: %+v", body)
+			}
+			reviewCalled = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 99})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	acct := store.GitAccount{ID: "acct-gh-batch", Provider: "github", Label: "GH", BaseURL: srv.URL, Enabled: true}
+	defer EvictAccount(acct.ID)
+
+	sum, err := ListPRCheckRuns(context.Background(), acct, "gh_tok", "acme/web", 12)
+	if err != nil {
+		t.Fatalf("ListPRCheckRuns: %v", err)
+	}
+	if sum.Status != "failure" || sum.TotalCount != 2 || sum.PassedCount != 1 || sum.FailedCount != 1 || len(sum.Annotations) != 1 {
+		t.Fatalf("unexpected checks summary: %+v", sum)
+	}
+	if err := SetReviewThreadResolved(context.Background(), acct, "gh_tok", "acme/web", 12, "PRRT_123", true); err != nil {
+		t.Fatalf("SetReviewThreadResolved: %v", err)
+	}
+	if !resolvedCalled {
+		t.Fatal("expected GraphQL resolve endpoint called")
+	}
+	err = SubmitBatchReview(context.Background(), acct, "gh_tok", "acme/web", 12, DraftReviewRequest{
+		Event:    "COMMENT",
+		Body:     "Batch review",
+		Comments: []DraftReviewComment{{Path: "a.go", Line: 7, Side: "RIGHT", Body: "Fix this"}},
+	})
+	if err != nil {
+		t.Fatalf("SubmitBatchReview: %v", err)
+	}
+	if !reviewCalled {
+		t.Fatal("expected batch review POST called")
+	}
+}

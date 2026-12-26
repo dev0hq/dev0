@@ -3,14 +3,24 @@ import * as wailsWorkspaces from '../../../bindings/github.com/dev0hq/dev0/inter
 import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
 import { invoke } from '../../lib/invoke';
 import type {
-  BundleExportResult,
-  BundleImportResult,
+  BundleExportResult as BaseBundleExportResult,
+  BundleImportResult as BaseBundleImportResult,
   Site,
   WorkspaceOverlayInfo,
   WorkspaceOverlayResult,
 } from '../../lib/types';
 
-export type { BundleExportResult, BundleImportResult, WorkspaceOverlayInfo, WorkspaceOverlayResult };
+export type BundleExportResult = BaseBundleExportResult & {
+  workspaceQueries?: number;
+};
+
+export type BundleImportResult = BaseBundleImportResult & {
+  created?: number;
+  updated?: number;
+  unchanged?: number;
+};
+
+export type { WorkspaceOverlayInfo, WorkspaceOverlayResult };
 
 export type WorkspaceInspection = wws.Inspection & {
   vaultExists?: boolean;
@@ -52,6 +62,31 @@ export interface WorkspaceVaultResult {
   secretCount: number;
   keys: string[];
   storedInRing: boolean;
+}
+
+export interface WorkspaceVaultDiff {
+  path: string;
+  added: string[];
+  removed: string[];
+  changed: string[];
+  unchanged: string[];
+}
+
+export interface BundleDiffItem {
+  section: string;
+  id: string;
+  label: string;
+  action: 'create' | 'update' | 'unchanged' | string;
+}
+
+export interface BundleDiffPreview {
+  name: string;
+  digestSha256: string;
+  created: number;
+  updated: number;
+  unchanged: number;
+  workspaceQueries: number;
+  items: BundleDiffItem[];
 }
 
 export interface DaemonBridgeStatus {
@@ -133,6 +168,38 @@ export const workspacesApi = {
     invoke<WorkspaceVaultResult>('WorkspacesAPI', 'UnsealWorkspaceVault', () =>
       wailsWorkspaces.UnsealWorkspaceVault(projectDir, passphrase),
     ),
+  deleteWorkspaceVaultKey: (projectDir: string, key: string) =>
+    invoke<WorkspaceVaultStatus>('WorkspacesAPI', 'DeleteWorkspaceVaultKey', () =>
+      (
+        wailsWorkspaces as unknown as {
+          DeleteWorkspaceVaultKey: (d: string, k: string) => Promise<WorkspaceVaultStatus>;
+        }
+      ).DeleteWorkspaceVaultKey(projectDir, key),
+    ),
+  lockWorkspaceVault: (projectDir: string) =>
+    invoke<WorkspaceVaultStatus>('WorkspacesAPI', 'LockWorkspaceVault', () =>
+      (
+        wailsWorkspaces as unknown as {
+          LockWorkspaceVault: (d: string) => Promise<WorkspaceVaultStatus>;
+        }
+      ).LockWorkspaceVault(projectDir),
+    ),
+  rotateWorkspaceVaultPassphrase: (projectDir: string, oldPassphrase: string, newPassphrase: string) =>
+    invoke<WorkspaceVaultResult>('WorkspacesAPI', 'RotateWorkspaceVaultPassphrase', () =>
+      (
+        wailsWorkspaces as unknown as {
+          RotateWorkspaceVaultPassphrase: (d: string, o: string, n: string) => Promise<WorkspaceVaultResult>;
+        }
+      ).RotateWorkspaceVaultPassphrase(projectDir, oldPassphrase, newPassphrase),
+    ),
+  diffWorkspaceVault: (projectDir: string, passphrase: string) =>
+    invoke<WorkspaceVaultDiff>('WorkspacesAPI', 'DiffWorkspaceVault', () =>
+      (
+        wailsWorkspaces as unknown as {
+          DiffWorkspaceVault: (d: string, p: string) => Promise<WorkspaceVaultDiff>;
+        }
+      ).DiffWorkspaceVault(projectDir, passphrase),
+    ),
   getDaemonStatus: () =>
     invoke<DaemonBridgeStatus>(
       'WorkspacesAPI',
@@ -156,6 +223,14 @@ export const workspacesApi = {
   exportDev0Bundle: (projectDir: string, outPath: string) =>
     invoke<BundleExportResult>('WorkspacesAPI', 'ExportDev0Bundle', () =>
       wailsWorkspaces.ExportDev0Bundle(projectDir, outPath),
+    ),
+  previewDev0Bundle: (inPath: string, expectedSHA256: string) =>
+    invoke<BundleDiffPreview>('WorkspacesAPI', 'PreviewDev0Bundle', () =>
+      (
+        wailsWorkspaces as unknown as {
+          PreviewDev0Bundle: (p: string, s: string) => Promise<BundleDiffPreview>;
+        }
+      ).PreviewDev0Bundle(inPath, expectedSHA256),
     ),
   importDev0Bundle: (inPath: string, expectedSHA256: string) =>
     invoke<BundleImportResult>('WorkspacesAPI', 'ImportDev0Bundle', () =>

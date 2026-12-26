@@ -186,7 +186,7 @@
         ctx.pushLog('workspaces', 'ok', `Revoked trust for ${dir}`);
       } else {
         await workspacesApi.migrateWorkspaceManifest(dir);
-        ctx.pushLog('workspaces', 'ok', `Migrated .dev0.json to v4 in ${dir}`);
+        ctx.pushLog('workspaces', 'ok', `Migrated .dev0.json to v6 in ${dir}`);
       }
       await inspect(dir);
     } catch (err) {
@@ -289,7 +289,7 @@
       {#if inspection}
         <span class="mono muted truncate">{inspection.manifest?.name || inspection.path}</span>
       {:else}
-        <span class="muted">.dev0.json v4</span>
+        <span class="muted">.dev0.json v6</span>
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -347,7 +347,7 @@
               title={errMsg ? 'Could not inspect workspace' : 'Select a workspace'}
               description={errMsg
                 ? 'Check the directory path and permissions, then retry.'
-                : 'Pick a local site from the rail or browse to a folder containing .dev0.json v4.'}
+                : 'Pick a local site from the rail or browse to a folder containing .dev0.json v6.'}
               centered={true}
             />
           {:else}
