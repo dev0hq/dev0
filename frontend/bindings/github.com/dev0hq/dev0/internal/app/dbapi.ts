@@ -747,6 +747,16 @@ export function SnapshotDB(connID: string): $CancellablePromise<db$0.BackupInfo>
     });
 }
 
+/**
+ * StreamDBQueryViaPlugin streams query results through an approved running v5 `db:driver:stream`
+ * plugin, strictly enforcing db.ValidateQuery Safe Mode checks and db.IsProdEnv confirmProd guards.
+ */
+export function StreamDBQueryViaPlugin(pluginID: string, connID: string, sqlText: string, batchSize: number, maxRows: number, confirmProd: boolean): $CancellablePromise<$models.PluginDBStreamResult> {
+    return $Call.ByID(275646527, pluginID, connID, sqlText, batchSize, maxRows, confirmProd).then(($result: any) => {
+        return $$createType49($result);
+    });
+}
+
 export function TestDBConnection(id: string): $CancellablePromise<void> {
     return $Call.ByID(2854916040, id);
 }
@@ -756,7 +766,7 @@ export function TestDBConnection(id: string): $CancellablePromise<void> {
  */
 export function TestDBConnectionDetailed(id: string): $CancellablePromise<db$0.ConnectionTestResult> {
     return $Call.ByID(996721152, id).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType50($result);
     });
 }
 
@@ -766,7 +776,7 @@ export function TestDBConnectionDetailed(id: string): $CancellablePromise<db$0.C
  */
 export function TestDBConnectionDraft(c: store$0.DBConnection, password: string): $CancellablePromise<db$0.ConnectionTestResult> {
     return $Call.ByID(2515658939, c, password).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType50($result);
     });
 }
 
@@ -831,4 +841,5 @@ const $$createType45 = db$0.QueryResult.createFrom;
 const $$createType46 = db$0.ScheduledBackupRunResult.createFrom;
 const $$createType47 = $models.DBCatalogHit.createFrom;
 const $$createType48 = $Create.Array($$createType47);
-const $$createType49 = db$0.ConnectionTestResult.createFrom;
+const $$createType49 = $models.PluginDBStreamResult.createFrom;
+const $$createType50 = db$0.ConnectionTestResult.createFrom;

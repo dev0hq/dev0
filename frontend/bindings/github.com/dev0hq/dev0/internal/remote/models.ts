@@ -172,10 +172,15 @@ export class TrustStatus {
 }
 
 /**
- * TunnelSpec declares one local-to-remote SSH port forward bound strictly to loopback.
+ * TunnelSpec declares one loopback-scoped SSH port forward (local, remote, or socks).
  */
 export class TunnelSpec {
     "name"?: string;
+
+    /**
+     * local | remote | socks
+     */
+    "kind"?: string;
     "bindAddr"?: string;
     "localPort": number;
     "remoteHost"?: string;

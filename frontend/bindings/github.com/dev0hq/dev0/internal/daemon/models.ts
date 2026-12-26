@@ -75,6 +75,201 @@ export class DetachedPaneState {
 }
 
 /**
+ * JobHistoryEntry records one bounded execution outcome for a daemon-scheduled job.
+ */
+export class JobHistoryEntry {
+    "runId": string;
+    "jobId": string;
+    "triggeredBy"?: string;
+    "startedAt": string;
+    "finishedAt": string;
+    "durationMs": number;
+
+    /**
+     * ok | failed | skipped
+     */
+    "status": string;
+    "summary"?: string;
+
+    /** Creates a new JobHistoryEntry instance. */
+    constructor($$source: Partial<JobHistoryEntry> = {}) {
+        if (!("runId" in $$source)) {
+            this["runId"] = "";
+        }
+        if (!("jobId" in $$source)) {
+            this["jobId"] = "";
+        }
+        if (!("startedAt" in $$source)) {
+            this["startedAt"] = "";
+        }
+        if (!("finishedAt" in $$source)) {
+            this["finishedAt"] = "";
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new JobHistoryEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): JobHistoryEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new JobHistoryEntry($$parsedSource as Partial<JobHistoryEntry>);
+    }
+}
+
+/**
+ * ProxyOwnerStatus describes live reverse-proxy ownership state reported by dev0d IPC v6.
+ */
+export class ProxyOwnerStatus {
+    "owned": boolean;
+    "running": boolean;
+    "engine"?: string;
+    "httpPort"?: number;
+    "httpsPort"?: number;
+    "routes": number;
+    "reloadCount": number;
+    "droppedTapEvents": number;
+    "fastCgiKeepAlive": boolean;
+    "httpOnlyFallback"?: boolean;
+    "lastReloadAt"?: string;
+    "lastError"?: string;
+
+    /** Creates a new ProxyOwnerStatus instance. */
+    constructor($$source: Partial<ProxyOwnerStatus> = {}) {
+        if (!("owned" in $$source)) {
+            this["owned"] = false;
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("routes" in $$source)) {
+            this["routes"] = 0;
+        }
+        if (!("reloadCount" in $$source)) {
+            this["reloadCount"] = 0;
+        }
+        if (!("droppedTapEvents" in $$source)) {
+            this["droppedTapEvents"] = 0;
+        }
+        if (!("fastCgiKeepAlive" in $$source)) {
+            this["fastCgiKeepAlive"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProxyOwnerStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProxyOwnerStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ProxyOwnerStatus($$parsedSource as Partial<ProxyOwnerStatus>);
+    }
+}
+
+/**
+ * ScheduledJob describes a periodic job coordinated by dev0d's SchedulerOwner.
+ */
+export class ScheduledJob {
+    "id": string;
+    "name": string;
+    "schedule"?: string;
+
+    /**
+     * backup | task | health | custom
+     */
+    "kind"?: string;
+    "targetId"?: string;
+    "enabled": boolean;
+    "lastRunAt"?: string;
+    "lastStatus"?: string;
+    "nextRunAt"?: string;
+
+    /** Creates a new ScheduledJob instance. */
+    constructor($$source: Partial<ScheduledJob> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ScheduledJob instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ScheduledJob {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ScheduledJob($$parsedSource as Partial<ScheduledJob>);
+    }
+}
+
+/**
+ * TunnelRecord describes a tunnel tracked by dev0d's TunnelOwner.
+ */
+export class TunnelRecord {
+    "id": string;
+    "name"?: string;
+    "hostId"?: string;
+
+    /**
+     * local | remote | socks
+     */
+    "kind"?: string;
+    "localAddr": string;
+    "remoteAddr": string;
+    "env"?: string;
+
+    /**
+     * up | down | auth_locked
+     */
+    "state": string;
+    "authLocked"?: boolean;
+    "retryable"?: boolean;
+    "lastError"?: string;
+    "startedAt"?: string;
+    "updatedAt"?: string;
+
+    /** Creates a new TunnelRecord instance. */
+    constructor($$source: Partial<TunnelRecord> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("localAddr" in $$source)) {
+            this["localAddr"] = "";
+        }
+        if (!("remoteAddr" in $$source)) {
+            this["remoteAddr"] = "";
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TunnelRecord instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TunnelRecord {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TunnelRecord($$parsedSource as Partial<TunnelRecord>);
+    }
+}
+
+/**
  * WindowState is the synchronized multi-window presence snapshot held by WindowSyncHub v2.
  */
 export class WindowState {

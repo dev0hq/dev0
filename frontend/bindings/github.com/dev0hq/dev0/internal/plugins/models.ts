@@ -10,6 +10,42 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as config$0 from "../config/models.js";
 
 /**
+ * DBQueryStreamChunk represents one streamed row batch returned by `db.query.stream`.
+ */
+export class DBQueryStreamChunk {
+    "columns"?: string[];
+    "rows"?: any[][];
+    "seq": number;
+    "done"?: boolean;
+    "truncated"?: boolean;
+
+    /** Creates a new DBQueryStreamChunk instance. */
+    constructor($$source: Partial<DBQueryStreamChunk> = {}) {
+        if (!("seq" in $$source)) {
+            this["seq"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DBQueryStreamChunk instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DBQueryStreamChunk {
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType2;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField0_0($$parsedSource["columns"]);
+        }
+        if ("rows" in $$parsedSource) {
+            $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
+        }
+        return new DBQueryStreamChunk($$parsedSource as Partial<DBQueryStreamChunk>);
+    }
+}
+
+/**
  * HTTPTemplate declares a reusable HTTP client request template.
  */
 export class HTTPTemplate {
@@ -43,7 +79,7 @@ export class HTTPTemplate {
      * Creates a new HTTPTemplate instance from a string or object.
      */
     static createFrom($$source: any = {}): HTTPTemplate {
-        const $$createField5_0 = $$createType0;
+        const $$createField5_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField5_0($$parsedSource["headers"]);
@@ -112,7 +148,7 @@ export class LoopbackHTTPResponse {
      * Creates a new LoopbackHTTPResponse instance from a string or object.
      */
     static createFrom($$source: any = {}): LoopbackHTTPResponse {
-        const $$createField1_0 = $$createType0;
+        const $$createField1_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField1_0($$parsedSource["headers"]);
@@ -151,10 +187,10 @@ export class Pack {
      * Creates a new Pack instance from a string or object.
      */
     static createFrom($$source: any = {}): Pack {
-        const $$createField5_0 = $$createType2;
-        const $$createField6_0 = $$createType4;
-        const $$createField7_0 = $$createType6;
-        const $$createField8_0 = $$createType8;
+        const $$createField5_0 = $$createType5;
+        const $$createField6_0 = $$createType7;
+        const $$createField7_0 = $$createType9;
+        const $$createField8_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("serviceManifests" in $$parsedSource) {
             $$parsedSource["serviceManifests"] = $$createField5_0($$parsedSource["serviceManifests"]);
@@ -220,8 +256,8 @@ export class PacksLoadResult {
      * Creates a new PacksLoadResult instance from a string or object.
      */
     static createFrom($$source: any = {}): PacksLoadResult {
-        const $$createField0_0 = $$createType10;
-        const $$createField1_0 = $$createType12;
+        const $$createField0_0 = $$createType13;
+        const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("packs" in $$parsedSource) {
             $$parsedSource["packs"] = $$createField0_0($$parsedSource["packs"]);
@@ -328,8 +364,8 @@ export class PanelTable {
      * Creates a new PanelTable instance from a string or object.
      */
     static createFrom($$source: any = {}): PanelTable {
-        const $$createField2_0 = $$createType13;
-        const $$createField3_0 = $$createType14;
+        const $$createField2_0 = $$createType0;
+        const $$createField3_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField2_0($$parsedSource["columns"]);
@@ -382,7 +418,7 @@ export class PluginManifest {
      * Creates a new PluginManifest instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginManifest {
-        const $$createField6_0 = $$createType13;
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("capabilities" in $$parsedSource) {
             $$parsedSource["capabilities"] = $$createField6_0($$parsedSource["capabilities"]);
@@ -413,9 +449,9 @@ export class PluginPanelSchema {
      * Creates a new PluginPanelSchema instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginPanelSchema {
-        const $$createField1_0 = $$createType16;
-        const $$createField2_0 = $$createType18;
-        const $$createField3_0 = $$createType20;
+        const $$createField1_0 = $$createType18;
+        const $$createField2_0 = $$createType20;
+        const $$createField3_0 = $$createType22;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("cards" in $$parsedSource) {
             $$parsedSource["cards"] = $$createField1_0($$parsedSource["cards"]);
@@ -452,6 +488,7 @@ export class PluginStatus {
     "name": string;
     "version": string;
     "protocolVersion"?: number;
+    "features"?: string[];
     "state": PluginState;
     "pid"?: number;
     "startedAt"?: string;
@@ -481,10 +518,14 @@ export class PluginStatus {
      * Creates a new PluginStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginStatus {
-        const $$createField7_0 = $$createType13;
+        const $$createField4_0 = $$createType0;
+        const $$createField8_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("features" in $$parsedSource) {
+            $$parsedSource["features"] = $$createField4_0($$parsedSource["features"]);
+        }
         if ("capabilities" in $$parsedSource) {
-            $$parsedSource["capabilities"] = $$createField7_0($$parsedSource["capabilities"]);
+            $$parsedSource["capabilities"] = $$createField8_0($$parsedSource["capabilities"]);
         }
         return new PluginStatus($$parsedSource as Partial<PluginStatus>);
     }
@@ -532,7 +573,7 @@ export class RegistryEntry {
      * Creates a new RegistryEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): RegistryEntry {
-        const $$createField5_0 = $$createType13;
+        const $$createField5_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("capabilities" in $$parsedSource) {
             $$parsedSource["capabilities"] = $$createField5_0($$parsedSource["capabilities"]);
@@ -576,9 +617,9 @@ export class RegistryEntryStatus {
      * Creates a new RegistryEntryStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): RegistryEntryStatus {
-        const $$createField0_0 = $$createType21;
-        const $$createField6_0 = $$createType13;
-        const $$createField7_0 = $$createType13;
+        const $$createField0_0 = $$createType23;
+        const $$createField6_0 = $$createType0;
+        const $$createField7_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entry" in $$parsedSource) {
             $$parsedSource["entry"] = $$createField0_0($$parsedSource["entry"]);
@@ -666,7 +707,7 @@ export class ScaffoldTemplate {
      * Creates a new ScaffoldTemplate instance from a string or object.
      */
     static createFrom($$source: any = {}): ScaffoldTemplate {
-        const $$createField4_0 = $$createType0;
+        const $$createField4_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField4_0($$parsedSource["files"]);
@@ -676,25 +717,27 @@ export class ScaffoldTemplate {
 }
 
 // Private type creation functions
-const $$createType0 = $Create.Map($Create.Any, $Create.Any);
-const $$createType1 = config$0.ServiceManifest.createFrom;
+const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = $Create.Array($Create.Any);
 const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = LogParser.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = HTTPTemplate.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = ScaffoldTemplate.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = Pack.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = PackLoadError.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = $Create.Array($Create.Any);
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = PanelCard.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = PanelTable.createFrom;
+const $$createType3 = $Create.Map($Create.Any, $Create.Any);
+const $$createType4 = config$0.ServiceManifest.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = LogParser.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = HTTPTemplate.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = ScaffoldTemplate.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = Pack.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = PackLoadError.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = $Create.Array($$createType0);
+const $$createType17 = PanelCard.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = PanelAction.createFrom;
+const $$createType19 = PanelTable.createFrom;
 const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = RegistryEntry.createFrom;
+const $$createType21 = PanelAction.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = RegistryEntry.createFrom;

@@ -63,11 +63,21 @@ export function ListLogParsers(): $CancellablePromise<string[]> {
 }
 
 /**
+ * ParseLogsWithPlugin parses bounded raw log lines using an approved running v5 `log:parser` plugin
+ * with fail-closed timeout, output caps, and secret redaction.
+ */
+export function ParseLogsWithPlugin(pluginID: string, source: string, lines: string[]): $CancellablePromise<logs$0.Entry[]> {
+    return $Call.ByID(2415067026, pluginID, source, lines).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+/**
  * QueryLogsChecked supports minimum-level filtering and surfaces invalid regex errors.
  */
 export function QueryLogsChecked(source: string, level: string, minLevel: string, search: string, limit: number): $CancellablePromise<$models.LogQueryResult> {
     return $Call.ByID(3766833023, source, level, minLevel, search, limit).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
@@ -77,7 +87,7 @@ export function QueryLogsChecked(source: string, level: string, minLevel: string
  */
 export function QueryLogsV2(opts: logs$0.QueryV2Options): $CancellablePromise<$models.LogQueryResult> {
     return $Call.ByID(1020008750, opts).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType7($result);
     });
 }
 
@@ -99,7 +109,7 @@ export function StopLogFileWatch(path: string): $CancellablePromise<void> {
 
 export function TailLogFile(path: string, parserName: string, maxLines: number): $CancellablePromise<logs$0.Entry[]> {
     return $Call.ByID(3852682047, path, parserName, maxLines).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType6($result);
     });
 }
 
@@ -108,7 +118,7 @@ export function TailLogFile(path: string, parserName: string, maxLines: number):
  */
 export function TailMergedLogFiles(paths: string[], limit: number): $CancellablePromise<logs$0.Entry[]> {
     return $Call.ByID(1682770360, paths, limit).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType6($result);
     });
 }
 
@@ -125,6 +135,6 @@ const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = $Create.Array($Create.Any);
 const $$createType3 = store$0.LogFilterPreset.createFrom;
 const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = $models.LogQueryResult.createFrom;
-const $$createType6 = logs$0.Entry.createFrom;
-const $$createType7 = $Create.Array($$createType6);
+const $$createType5 = logs$0.Entry.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $models.LogQueryResult.createFrom;

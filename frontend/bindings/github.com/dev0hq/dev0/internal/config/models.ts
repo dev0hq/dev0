@@ -498,6 +498,7 @@ export class ProxyConfig {
     "httpPort": number;
     "httpsPort": number;
     "trafficCapture": boolean;
+    "fastCgiKeepAlive": boolean;
 
     /** Creates a new ProxyConfig instance. */
     constructor($$source: Partial<ProxyConfig> = {}) {
@@ -512,6 +513,9 @@ export class ProxyConfig {
         }
         if (!("trafficCapture" in $$source)) {
             this["trafficCapture"] = false;
+        }
+        if (!("fastCgiKeepAlive" in $$source)) {
+            this["fastCgiKeepAlive"] = false;
         }
 
         Object.assign(this, $$source);

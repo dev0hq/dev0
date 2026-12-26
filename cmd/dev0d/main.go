@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,9 +17,12 @@ import (
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/logs"
+	"github.com/dev0hq/dev0/internal/phpmgr"
+	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/vhosts"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
@@ -355,8 +360,39 @@ func main() {
 			jobTrigger = newBackupJobTrigger(host.db, host.sqlMgr, host.secret, logFn)
 		}
 	}
-	// INTEGRATOR NOTE (w1-proxy merge): wire live ProxyOwner hook here in place of nil.
-	proxyOwner := daemon.NewProxyOwner(ownProxy, nil)
+	var proxyHooks *daemon.LiveProxyHooks
+	if host != nil {
+		paths := host.paths
+		proxyHooks = daemon.NewLiveProxyHooks(daemon.LiveProxyConfig{
+			LoadConfig: func() (config.Config, error) {
+				loaded, cErr := config.Load(paths)
+				if cErr != nil {
+					return config.Defaults(paths), nil
+				}
+				return loaded, nil
+			},
+			LoadRoutes: func(cfg config.Config) ([]proxy.Route, error) {
+				return loadDaemonProxyRoutes(paths, cfg), nil
+			},
+			Publish: srv.Publish,
+			Log: func(level, msg string) {
+				if logFn != nil {
+					logFn("proxy", level, msg)
+				}
+			},
+		})
+		defer func() { _ = proxyHooks.Close() }()
+		if ownProxy {
+			if _, pErr := proxyHooks.Start(ctx); pErr != nil && logFn != nil {
+				logFn("proxy", "warn", fmt.Sprintf("daemon proxy autostart failed: %v", pErr))
+			}
+		}
+	}
+	var proxyHook daemon.ProxyOwnerHook
+	if proxyHooks != nil {
+		proxyHook = proxyHooks
+	}
+	proxyOwner := daemon.NewProxyOwner(ownProxy, proxyHook)
 	tunnelOwner := daemon.NewTunnelOwner(ownTunnels, tunnelHook)
 	schedOwner := daemon.NewSchedulerOwner(ownScheduler, jobTrigger)
 	if host != nil && host.db != nil {
@@ -460,4 +496,97 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 		sshMgr: sshMgr,
 		sqlMgr: sqlMgr,
 	}, nil
+}
+
+func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config) []proxy.Route {
+	bindAddr, _, _ := proxy.ResolveAddrs(cfg)
+	versions := phpmgr.ScanVersions(paths.RuntimesDir, nil)
+	sites := vhosts.DiscoverSites(cfg.WWWRoots, cfg.TLD, paths.CertsDir)
+	routes := make([]proxy.Route, 0, len(sites))
+	usedHosts := make(map[string]bool, len(sites)*2)
+
+	for _, s := range sites {
+		if vhosts.ValidateDomain(s.Domain) != nil {
+			continue
+		}
+		normDomain, err := proxy.NormalizeHost(s.Domain)
+		if err != nil || usedHosts[normDomain] {
+			continue
+		}
+		usedHosts[normDomain] = true
+
+		var aliases []string
+		for _, a := range s.Aliases {
+			na, aErr := proxy.NormalizeHost(a)
+			if aErr != nil || usedHosts[na] {
+				continue
+			}
+			usedHosts[na] = true
+			aliases = append(aliases, na)
+		}
+
+		sitePHP := ""
+		if s.Manifest != nil {
+			sitePHP = s.Manifest.PHPVersion
+		}
+		rt := proxy.Route{
+			Domain:      normDomain,
+			Aliases:     aliases,
+			DocRoot:     s.DocRoot,
+			Runtime:     s.Runtime,
+			BindAddress: bindAddr,
+			ProxyPort:   s.ProxyPort,
+			PHPPort:     phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000),
+		}
+		if s.TLSEnabled {
+			certFile := filepath.Join(paths.CertsDir, s.Domain+".crt")
+			keyFile := filepath.Join(paths.CertsDir, s.Domain+".key")
+			if _, cErr := os.Stat(certFile); cErr == nil {
+				if _, kErr := os.Stat(keyFile); kErr == nil {
+					rt.TLSEnabled = true
+					rt.CertFile = certFile
+					rt.KeyFile = keyFile
+				}
+			}
+		}
+		if wsManifest, _, mErr := config.LoadWorkspaceManifest(s.Path); mErr == nil && wsManifest != nil && len(wsManifest.Routes) > 0 {
+			rt.PathRoutes = daemonWorkspaceRoutesToProxy(wsManifest.Routes, bindAddr)
+		}
+		routes = append(routes, rt)
+	}
+	return routes
+}
+
+func daemonWorkspaceRoutesToProxy(in []config.WorkspaceRouteV2, bindAddr string) []proxy.PathRoute {
+	out := make([]proxy.PathRoute, 0, len(in))
+	for _, r := range in {
+		prefix := strings.TrimSpace(r.Path)
+		if prefix == "" || !strings.HasPrefix(prefix, "/") {
+			continue
+		}
+		target := strings.TrimSpace(r.ProxyPass)
+		if target == "" {
+			target = strings.TrimSpace(r.Target)
+		}
+		if target == "" {
+			continue
+		}
+		var cand proxy.PathRoute
+		if port, err := strconv.Atoi(strings.TrimPrefix(target, ":")); err == nil && port > 0 && port <= 65535 {
+			cand = proxy.PathRoute{
+				Prefix:      prefix,
+				BindAddress: bindAddr,
+				ProxyPort:   port,
+			}
+		} else {
+			cand = proxy.PathRoute{
+				Prefix: prefix,
+				Target: target,
+			}
+		}
+		if _, err := proxy.NewRouteTable(proxy.Route{Domain: "validate.test", PathRoutes: []proxy.PathRoute{cand}}); err == nil {
+			out = append(out, cand)
+		}
+	}
+	return out
 }

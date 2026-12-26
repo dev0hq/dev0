@@ -159,6 +159,15 @@ export function ListRegistryBookmarks(): $CancellablePromise<$models.RegistryBoo
 }
 
 /**
+ * NegotiatePlugin runs `plugin.hello` (Protocol v5 with v4/v3 fallback) against a running approved plugin.
+ */
+export function NegotiatePlugin(id: string): $CancellablePromise<$models.PluginNegotiationResult> {
+    return $Call.ByID(4042033207, id).then(($result: any) => {
+        return $$createType18($result);
+    });
+}
+
+/**
  * OfficialRegistryPreset returns the built-in Official dev0 Registry preset metadata.
  */
 export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBookmark> {
@@ -172,7 +181,7 @@ export function OfficialRegistryPreset(): $CancellablePromise<$models.RegistryBo
  */
 export function ProxyPluginLoopbackHTTP(pluginID: string, method: string, rawURL: string, body: string): $CancellablePromise<plugins$0.LoopbackHTTPResponse> {
     return $Call.ByID(2509780686, pluginID, method, rawURL, body).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
@@ -208,7 +217,7 @@ export function ReloadPacks(): $CancellablePromise<plugins$0.PacksLoadResult> {
  */
 export function RenderPluginPanel(pluginID: string): $CancellablePromise<plugins$0.PluginPanelSchema> {
     return $Call.ByID(4292097171, pluginID).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType20($result);
     });
 }
 
@@ -234,7 +243,7 @@ export function SetPluginAutoStart(id: string, enabled: boolean): $CancellablePr
 
 export function StartPlugin(id: string): $CancellablePromise<plugins$0.PluginStatus> {
     return $Call.ByID(1879926343, id).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType21($result);
     });
 }
 
@@ -286,6 +295,7 @@ const $$createType14 = $models.PluginInfo.createFrom;
 const $$createType15 = $Create.Array($$createType14);
 const $$createType16 = $models.RegistryBookmark.createFrom;
 const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = plugins$0.LoopbackHTTPResponse.createFrom;
-const $$createType19 = plugins$0.PluginPanelSchema.createFrom;
-const $$createType20 = plugins$0.PluginStatus.createFrom;
+const $$createType18 = $models.PluginNegotiationResult.createFrom;
+const $$createType19 = plugins$0.LoopbackHTTPResponse.createFrom;
+const $$createType20 = plugins$0.PluginPanelSchema.createFrom;
+const $$createType21 = plugins$0.PluginStatus.createFrom;

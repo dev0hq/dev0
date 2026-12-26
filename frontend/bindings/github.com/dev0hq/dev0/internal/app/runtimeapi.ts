@@ -35,6 +35,10 @@ import * as ports$0 from "../ports/models.js";
 // @ts-ignore: Unused imports
 import * as services$0 from "../services/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 export function ApplyStackImport(stack: importer$0.DetectedStack, addWWW: boolean, installApache: boolean, apachePort: number): $CancellablePromise<config$0.Config> {
     return $Call.ByID(3144804313, stack, addWWW, installApache, apachePort).then(($result: any) => {
         return $$createType0($result);
@@ -45,21 +49,30 @@ export function AssignFreeServicePort(id: string, preferred: number): $Cancellab
     return $Call.ByID(931789221, id, preferred);
 }
 
+/**
+ * GetDaemonOwnershipStatus queries dev0d IPC v6 ownership state across proxy, tunnels, and jobs.
+ */
+export function GetDaemonOwnershipStatus(): $CancellablePromise<$models.DaemonOwnershipSnapshot> {
+    return $Call.ByID(1315220767).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 export function InspectServicePorts(): $CancellablePromise<{ [_ in `${number}`]?: ports$0.PortOwner }> {
     return $Call.ByID(310476129).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
 export function InstallApachePreset(port: number): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2832711190, port).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
 export function InstallServiceRuntime(serviceID: string, url: string, expectedSHA256: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2278164838, serviceID, url, expectedSHA256).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -69,7 +82,7 @@ export function InstallServiceRuntime(serviceID: string, url: string, expectedSH
  */
 export function InstallServiceRuntimeVersion(serviceID: string, version: string, url: string, expectedSHA256: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(3001838154, serviceID, version, url, expectedSHA256).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -83,7 +96,7 @@ export function KillPortProcess(pid: number): $CancellablePromise<void> {
 
 export function ListEditors(): $CancellablePromise<editors$0.EditorInfo[]> {
     return $Call.ByID(757837870).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -92,13 +105,13 @@ export function ListEditors(): $CancellablePromise<editors$0.EditorInfo[]> {
  */
 export function ListPHPVersions(): $CancellablePromise<phpmgr$0.PHPVersion[]> {
     return $Call.ByID(652134997).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
 export function OfficialDownloadPages(): $CancellablePromise<{ [_ in string]?: string }> {
     return $Call.ByID(485301639).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType10($result);
     });
 }
 
@@ -110,15 +123,24 @@ export function OpenStackShell(folderPath: string): $CancellablePromise<void> {
     return $Call.ByID(3361564474, folderPath);
 }
 
+/**
+ * ProbeDaemonStatus reports live dev0d reachability, protocol version, and capabilities.
+ */
+export function ProbeDaemonStatus(): $CancellablePromise<$models.DaemonBridgeStatus> {
+    return $Call.ByID(1633291416).then(($result: any) => {
+        return $$createType11($result);
+    });
+}
+
 export function ReadPHPIni(iniPath: string): $CancellablePromise<phpmgr$0.PHPIniSettings> {
     return $Call.ByID(702370318, iniPath).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType12($result);
     });
 }
 
 export function ResolveLatestRuntime(serviceID: string): $CancellablePromise<downloader$0.ReleaseAsset> {
     return $Call.ByID(3906639265, serviceID).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType13($result);
     });
 }
 
@@ -127,19 +149,19 @@ export function ResolveLatestRuntime(serviceID: string): $CancellablePromise<dow
  */
 export function RunDoctor(): $CancellablePromise<doctor$0.Report> {
     return $Call.ByID(1726635274).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType14($result);
     });
 }
 
 export function ScanExternalStacks(extraDir: string): $CancellablePromise<importer$0.DetectedStack[]> {
     return $Call.ByID(3949961799, extraDir).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType16($result);
     });
 }
 
 export function SetActivePHP(version: string): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2501488702, version).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -149,17 +171,19 @@ export function WritePHPIni(iniPath: string, patch: phpmgr$0.PHPIniPatch): $Canc
 
 // Private type creation functions
 const $$createType0 = config$0.Config.createFrom;
-const $$createType1 = ports$0.PortOwner.createFrom;
-const $$createType2 = $Create.Map($Create.Any, $$createType1);
-const $$createType3 = services$0.ServiceStatus.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = editors$0.EditorInfo.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = phpmgr$0.PHPVersion.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $Create.Map($Create.Any, $Create.Any);
-const $$createType10 = phpmgr$0.PHPIniSettings.createFrom;
-const $$createType11 = downloader$0.ReleaseAsset.createFrom;
-const $$createType12 = doctor$0.Report.createFrom;
-const $$createType13 = importer$0.DetectedStack.createFrom;
-const $$createType14 = $Create.Array($$createType13);
+const $$createType1 = $models.DaemonOwnershipSnapshot.createFrom;
+const $$createType2 = ports$0.PortOwner.createFrom;
+const $$createType3 = $Create.Map($Create.Any, $$createType2);
+const $$createType4 = services$0.ServiceStatus.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = editors$0.EditorInfo.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = phpmgr$0.PHPVersion.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $Create.Map($Create.Any, $Create.Any);
+const $$createType11 = $models.DaemonBridgeStatus.createFrom;
+const $$createType12 = phpmgr$0.PHPIniSettings.createFrom;
+const $$createType13 = downloader$0.ReleaseAsset.createFrom;
+const $$createType14 = doctor$0.Report.createFrom;
+const $$createType15 = importer$0.DetectedStack.createFrom;
+const $$createType16 = $Create.Array($$createType15);

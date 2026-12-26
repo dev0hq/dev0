@@ -4,6 +4,10 @@
 export {
     ConnectionLockEntry,
     DetachedPaneState,
+    JobHistoryEntry,
+    ProxyOwnerStatus,
+    ScheduledJob,
+    TunnelRecord,
     WindowState,
     WindowStatePatch
 } from "./models.js";

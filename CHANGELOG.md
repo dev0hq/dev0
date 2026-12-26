@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Daemon-owned runtime (`dev0d`):** Added `LiveProxyHooks` and bounded non-blocking `ProxyTapRing` (`proxy:tap` fan-out with drop counter) wired into `cmd/dev0d`, shared `proxy.NewServerFromConfig` factory, `FastCGIKeepAlive: true` default in `ProxyConfig`, and HTTP-only fallback on HTTPS bind failure; wired live `TunnelOwner` (OS keyring credentials inside `dev0d`, zero SSH secrets over IPC, retryable `ErrTunnelAuthLocked`, aligned `local|remote|socks` kinds) and `SchedulerOwner` polling `db_backup_schedules` for `DEV0ENC1` backups; populated `DBPoolBroker` (`db.pool.upsert`/`db.pool.evicted`); wired all `daemon_bridge_v7` helpers across Sites, Remotes, DB, Doctor, and `ShellStatusBar` (`RuntimeAPI.ProbeDaemonStatus`, `RuntimeAPI.GetDaemonOwnershipStatus`); and routed window connection locks through `window.lock.{acquire,release}`.
+- **PTY streaming, Plugin v5 & CLI v3:** Switched `cli_attach` to multiplexed `pty.stream` with raw mode and resize forwarding (`SIGWINCH` on POSIX, 500ms poll on Windows); activated `NegotiateProtocolV5` on `Supervisor.Start` with v4/v3 fallback; wired bounded fail-closed `log:parser` (`LogsAPI.ParseLogsWithPlugin`), guarded `db:driver:stream` (`DBAPI.StreamDBQueryViaPlugin`), and POSIX `DEV0_PLUGIN=1` rlimit enforcement; added CLI v3 subcommands `daemon {status,proxy,tunnels,jobs}` and `plugin {list,negotiate}` (`PluginsAPI.NegotiatePlugin`).
+
 ### Fixed
 
 - **Security & prod guards:** Unified `db.IsProdEnv` across DB explain/v7, Redis collections/pipeline, and MCP prod checks; expanded `isMCPArgsTargetingProd` to cover `service_restart`, `workspace_up`, `worktree_provision`, and recursive `plugin:<id>:<tool>` arguments; added formula-injection neutralization to `formatRowsTSV`; extended `redactRedisArgs` (`MSET`, `MSETNX`, `HMSET`, `ACL SETUSER`, `MIGRATE ... AUTH/AUTH2`) and `store.Redact` (Slack, Stripe, AI token prefixes); fixed NTFS junction detection in `rejectSymlink` (`os.ModeIrregular`), step-syntax cron matching in `backup_schedule.go`, and WAL-safe `VACUUM INTO` snapshots in `CloneSQLiteFile`.
@@ -14,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **CI, arch tests & docs parity:** Switched `release.yml` to full `npm audit --audit-level=high`, pinned `govulncheck@v1.11.0`, added macOS/Linux `DEV0_UPDATER_PUBKEY` format validation, and enforced SLSA provenance attestation on stable tags; promoted `ci.yml` `verify-cross-platform` to blocking; updated `dev0.nsi` `EstimatedSize` to `57492` KB; added `TestArchFuzzTargetsRegistered`, `TestArchFrontendTestsListed`, and `TestArchVersionParity`; synced `AGENTS.md`, `README.md`, `docs/reference/benchmarks.md`, `packaging/README.md`, and `e2e/README.md`.
+
+### Removed
+
+- Retired legacy 1-hour unencrypted `DumpDatabaseNow` loop in `internal/app/mod_db.go` in favor of daemon-owned `SchedulerOwner` `DEV0ENC1` backup schedules.
 
 ## [7.0.0] - 2026-12-25
 
