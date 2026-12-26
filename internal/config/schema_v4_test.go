@@ -1,17 +1,12 @@
 package config
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 )
-
-var v3BackupNamePattern = regexp.MustCompile(`^config\.v3\.\d{8}-\d{6}(?:-\d+)?\.bak\.json$`)
 
 func fullTestConfigV4(p Paths) Config {
 	return Config{
@@ -120,8 +115,8 @@ func TestV4DefaultsAndNormalize(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := Defaults(paths)
-	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 6 {
-		t.Fatalf("expected Defaults SchemaVersion 6, got %d", def.SchemaVersion)
+	if def.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 7 {
+		t.Fatalf("expected Defaults SchemaVersion 7, got %d", def.SchemaVersion)
 	}
 	if !def.Daemon.Enabled || !def.Daemon.AutoStart {
 		t.Fatalf("expected v4 daemon enabled & autoStart defaults true, got %+v", def.Daemon)
@@ -142,149 +137,23 @@ func TestV4DefaultsAndNormalize(t *testing.T) {
 	}
 }
 
-func TestV3ToV4MigrationPreservesEngineChoiceAndWritesBackup(t *testing.T) {
-	for _, engine := range []string{"nginx", "caddy", "apache"} {
-		t.Run("preserve_"+engine, func(t *testing.T) {
-			paths, err := ResolvePaths(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := paths.EnsureDirs(); err != nil {
-				t.Fatal(err)
-			}
-
-			v3 := `{
-  "schemaVersion": 3,
-  "ui": {
-    "theme": "dark",
-    "accentOverride": "#ff5500",
-    "density": "compact",
-    "fontSize": 15,
-    "translucentBackdrop": true
-  },
-  "network": {
-    "wwwRoots": ["D:\\projects"],
-    "tld": "localdev",
-    "bindAddress": "::1",
-    "webServer": "` + engine + `",
-    "dnsEnabled": true,
-    "dnsPort": 5354
-  },
-  "runtimes": {
-    "runtimeDir": "D:\\runtimes",
-    "activePhp": "8.3",
-    "defaultEditor": "vscode"
-  },
-  "backupsAndLogs": {
-    "backupDir": "D:\\backups",
-    "backupRetention": 25,
-    "backupSchedule": "daily",
-    "logRotateMaxMb": 64,
-    "logRotateKeep": 7
-  },
-  "desktop": {
-    "minimizeToTray": false,
-    "notificationsEnabled": false
-  },
-  "safety": {
-    "safeModeDefault": false
-  },
-  "mcp": {
-    "enabled": true
-  },
-  "modules": {
-    "enabledModules": ["services", "sites", "settings"],
-    "disabledModules": ["redis"]
-  },
-  "overrides": {
-    "keybindings": {"palette": "Ctrl+P"}
-  },
-  "daemon": {
-    "enabled": false,
-    "autoStart": false,
-    "idleTimeoutSec": 300
-  },
-  "remotes": {
-    "defaultTimeoutSec": 45,
-    "allowAutoTunnel": true
-  },
-  "proxy": {
-    "engine": "` + engine + `",
-    "httpPort": 8080,
-    "httpsPort": 8443,
-    "trafficCapture": true
-  }
-}`
-			if err := os.WriteFile(paths.ConfigFile, []byte(v3), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			cfg, err := Load(paths)
-			if err != nil {
-				t.Fatalf("Load v3 config: %v", err)
-			}
-			if cfg.SchemaVersion != CurrentSchemaVersion {
-				t.Fatalf("expected schemaVersion %d, got %d", CurrentSchemaVersion, cfg.SchemaVersion)
-			}
-			if cfg.Proxy.Engine != engine || cfg.WebServer != engine {
-				t.Fatalf("expected preserved engine %q, got proxy.engine=%q webServer=%q", engine, cfg.Proxy.Engine, cfg.WebServer)
-			}
-			if cfg.MinimizeToTray || cfg.NotificationsEnabled || cfg.SafeModeDefault {
-				t.Fatalf("expected explicit false values preserved")
-			}
-			if !cfg.MCP.Enabled || cfg.MCP.Mode != "read-only" || !cfg.MCPEnabled {
-				t.Fatalf("expected migrated mcp config, got mcp=%+v mcpEnabled=%v", cfg.MCP, cfg.MCPEnabled)
-			}
-
-			backups := listV3Backups(t, paths.BaseDir)
-			if len(backups) != 1 || !v3BackupNamePattern.MatchString(backups[0]) {
-				t.Fatalf("expected 1 timestamped v3 backup, got %v", backups)
-			}
-			bakPath := filepath.Join(paths.BaseDir, backups[0])
-			if runtime.GOOS != "windows" {
-				info, err := os.Stat(bakPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if perm := info.Mode().Perm(); perm != 0o600 {
-					t.Fatalf("expected 0600 backup perm, got %o", perm)
-				}
-			}
-			bakBytes, err := os.ReadFile(bakPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(bakBytes) != v3 {
-				t.Fatalf("backup bytes do not match original v3 config")
-			}
-
-			// Verify consolidated v4 JSON has NO network.webServer and has structured mcp section.
-			diskData, err := os.ReadFile(paths.ConfigFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var rawDoc map[string]map[string]any
-			if err := json.Unmarshal(diskData, &rawDoc); err == nil {
-				if _, hasLegacyWS := rawDoc["network"]["webServer"]; hasLegacyWS {
-					t.Fatal("v4 config.json must not emit consolidated network.webServer field")
-				}
-				if _, hasMode := rawDoc["mcp"]["mode"]; !hasMode {
-					t.Fatalf("expected structured mcp.mode in v4 config.json, got %+v", rawDoc["mcp"])
-				}
-			}
-
-			// Reloading must be lossless and create no second backup.
-			reloaded, err := Load(paths)
-			if err != nil {
-				t.Fatalf("reload v4: %v", err)
-			}
-			if !reflect.DeepEqual(cfg, reloaded) {
-				t.Fatalf("reload mismatch:\n got: %+v\nwant: %+v", reloaded, cfg)
-			}
-			if after := listV3Backups(t, paths.BaseDir); len(after) != 1 {
-				t.Fatalf("expected still 1 backup after reload, got %v", after)
-			}
-		})
+func TestV3RejectedInV8(t *testing.T) {
+	paths, err := ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	v3 := `{"schemaVersion":3,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"caddy"}}`
+	if err := os.WriteFile(paths.ConfigFile, []byte(v3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
+		t.Fatalf("expected upgrade via v7.x error for v3, got %v", err)
+	}
+	if backups := listV3Backups(t, paths.BaseDir); len(backups) != 0 {
+		t.Fatalf("expected no backup written on rejected v3 config, got %v", backups)
 	}
 }
 
@@ -318,9 +187,10 @@ func TestV4RejectsLegacyAndMalformedSchemas(t *testing.T) {
 		content string
 		wantMsg string
 	}{
-		{"unversioned v1", `{"theme":"dark"}`, "upgrade via v6.x"},
-		{"explicit v1", `{"schemaVersion": 1, "theme":"dark"}`, "upgrade via v6.x"},
-		{"explicit v2", `{"schemaVersion": 2, "ui":{"theme":"dark"}}`, "upgrade via v6.x"},
+		{"unversioned v1", `{"theme":"dark"}`, "upgrade via v7.x"},
+		{"explicit v1", `{"schemaVersion": 1, "theme":"dark"}`, "upgrade via v7.x"},
+		{"explicit v2", `{"schemaVersion": 2, "ui":{"theme":"dark"}}`, "upgrade via v7.x"},
+		{"explicit v3", `{"schemaVersion": 3, "ui":{"theme":"dark"}}`, "upgrade via v7.x"},
 		{"future version 99", `{"schemaVersion": 99}`, "unsupported config schemaVersion"},
 		{"negative version", `{"schemaVersion": -1}`, "invalid config schemaVersion"},
 		{"string version", `{"schemaVersion": "4"}`, "invalid schemaVersion"},
@@ -362,13 +232,13 @@ func TestValidateFileV4ReadOnly(t *testing.T) {
 	if err := paths.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
-	v3 := `{"schemaVersion": 3, "ui": {"theme": "dark", "fontSize": 14}, "network": {"bindAddress": "127.0.0.1", "webServer": "caddy"}}`
-	if err := os.WriteFile(paths.ConfigFile, []byte(v3), 0o600); err != nil {
+	v4 := `{"schemaVersion": 4, "ui": {"theme": "dark", "fontSize": 14}, "network": {"bindAddress": "127.0.0.1"}, "proxy": {"engine": "caddy"}}`
+	if err := os.WriteFile(paths.ConfigFile, []byte(v4), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := ValidateFile(paths)
-	if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != 3 {
-		t.Fatalf("unexpected v3 ValidateFile result: rep=%+v err=%v", rep, err)
+	if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != 4 {
+		t.Fatalf("unexpected v4 ValidateFile result: rep=%+v err=%v", rep, err)
 	}
 	if backups := listV3Backups(t, paths.BaseDir); len(backups) != 0 {
 		t.Fatalf("ValidateFile must not write backups, found %v", backups)

@@ -276,6 +276,12 @@ func (c *RPCClient) readLoop() {
 				if notifFn != nil {
 					paramsCopy := append(json.RawMessage(nil), probe.Params...)
 					methodCopy := probe.Method
+					// Ordered synchronous dispatch for v6 incremental DB query stream notifications
+					// guarantees FIFO chunk order and prevents drops under high throughput.
+					if methodCopy == MethodDBQueryStreamChunk || methodCopy == MethodDBQueryStreamEnd {
+						notifFn(methodCopy, paramsCopy)
+						continue
+					}
 					select {
 					case c.inboundSem <- struct{}{}:
 						go func() {

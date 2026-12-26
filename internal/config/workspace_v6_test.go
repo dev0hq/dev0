@@ -18,11 +18,6 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 		errContains string
 	}{
 		{
-			name:        "v3 auto-adapts",
-			raw:         `{"schemaVersion":3,"name":"v3-app","services":["mysql"]}`,
-			wantMigrate: true,
-		},
-		{
 			name:        "v4 auto-adapts",
 			raw:         `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
 			wantMigrate: true,
@@ -38,10 +33,16 @@ func TestWorkspaceManifestV6ParseMigrateAndValidation(t *testing.T) {
 			wantMigrate: false,
 		},
 		{
+			name:        "v3 rejected",
+			raw:         `{"schemaVersion":3,"name":"old"}`,
+			wantErr:     true,
+			errContains: "upgrade via v7.x",
+		},
+		{
 			name:        "v2 rejected",
 			raw:         `{"schemaVersion":2,"name":"old"}`,
 			wantErr:     true,
-			errContains: "upgrade via v6.x",
+			errContains: "upgrade via v7.x",
 		},
 		{
 			name:        "v7 rejected",

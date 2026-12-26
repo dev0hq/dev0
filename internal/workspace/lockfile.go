@@ -20,9 +20,7 @@ import (
 const (
 	// LockfileName is the deterministic lockfile written alongside .dev0.json.
 	LockfileName = ".dev0.lock"
-	// LockfileVersionV1 is the legacy .dev0.lock format version supported for read compatibility.
-	LockfileVersionV1 = 1
-	// LockfileVersion is the current path-free cross-OS .dev0.lock format version.
+	// LockfileVersion is the current path-free cross-OS .dev0.lock format version (v1 retired in v8.0.0).
 	LockfileVersion = 2
 	maxLockBytes    = 512 << 10 // 512 KiB
 )
@@ -91,16 +89,14 @@ func ReadLockfile(projectDir string) (*Lockfile, error) {
 	if err := json.Unmarshal(data, &lf); err != nil {
 		return nil, fmt.Errorf("parse lockfile: %w", err)
 	}
-	if lf.Version != LockfileVersion && lf.Version != LockfileVersionV1 {
-		return nil, fmt.Errorf("unsupported lockfile version %d (supported: %d, %d)", lf.Version, LockfileVersionV1, LockfileVersion)
+	if lf.Version != LockfileVersion {
+		return nil, fmt.Errorf("unsupported lockfile version %d (supported: %d; regenerate with \"dev0 --cli workspace lock <dir>\")", lf.Version, LockfileVersion)
 	}
-	if lf.Version == LockfileVersion {
-		// v2 lockfiles are path-free by specification; ensure any stray path is cleared.
-		for k, rt := range lf.Runtimes {
-			if rt.Path != "" {
-				rt.Path = ""
-				lf.Runtimes[k] = rt
-			}
+	// v2 lockfiles are path-free by specification; ensure any stray path is cleared.
+	for k, rt := range lf.Runtimes {
+		if rt.Path != "" {
+			rt.Path = ""
+			lf.Runtimes[k] = rt
 		}
 	}
 	if strings.TrimSpace(lf.ManifestSHA256) == "" {
@@ -128,17 +124,15 @@ func WriteLockfile(projectDir string, lf Lockfile) error {
 	if lf.Version == 0 {
 		lf.Version = LockfileVersion
 	}
-	if lf.Version != LockfileVersion && lf.Version != LockfileVersionV1 {
+	if lf.Version != LockfileVersion {
 		return fmt.Errorf("unsupported lockfile version %d (expected %d)", lf.Version, LockfileVersion)
 	}
-	if lf.Version == LockfileVersion {
-		cleaned := make(map[string]ResolvedRuntime, len(lf.Runtimes))
-		for k, rt := range lf.Runtimes {
-			rt.Path = ""
-			cleaned[k] = rt
-		}
-		lf.Runtimes = cleaned
+	cleaned := make(map[string]ResolvedRuntime, len(lf.Runtimes))
+	for k, rt := range lf.Runtimes {
+		rt.Path = ""
+		cleaned[k] = rt
 	}
+	lf.Runtimes = cleaned
 	if strings.TrimSpace(lf.ManifestSHA256) == "" {
 		return errors.New("lockfile missing manifestSha256")
 	}

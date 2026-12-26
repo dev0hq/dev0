@@ -246,7 +246,7 @@ func main() {
 		var result any
 		switch req.Method {
 		case "plugin.hello":
-			result = map[string]any{"protocolVersion": 5, "features": []string{"log:parser", "db:driver:stream"}}
+			result = map[string]any{"protocolVersion": 6, "features": []string{"log:parser", "db:driver:stream"}}
 		case "log.parse":
 			var p struct {
 				Source string   ` + "`json:\"source\"`" + `
@@ -264,10 +264,19 @@ func main() {
 			}
 			result = map[string]any{"entries": entries}
 		case "db.query.stream":
-			result = map[string]any{"chunks": []map[string]any{
-				{"columns": []string{"id", "name"}, "rows": [][]any{{1, "alice"}, {2, "bob"}}, "seq": 1},
-				{"columns": []string{"id", "name"}, "rows": [][]any{{3, "carol"}}, "seq": 2, "done": true},
-			}}
+			var p struct {
+				StreamID string ` + "`json:\"streamId\"`" + `
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			for _, notif := range []map[string]any{
+				{"jsonrpc": "2.0", "method": "db.query.stream.chunk", "params": map[string]any{"streamId": p.StreamID, "columns": []string{"id", "name"}, "rows": [][]any{{1, "alice"}, {2, "bob"}}, "seq": 1}},
+				{"jsonrpc": "2.0", "method": "db.query.stream.chunk", "params": map[string]any{"streamId": p.StreamID, "columns": []string{"id", "name"}, "rows": [][]any{{3, "carol"}}, "seq": 2, "done": true}},
+				{"jsonrpc": "2.0", "method": "db.query.stream.end", "params": map[string]any{"streamId": p.StreamID, "totalRows": 3}},
+			} {
+				nb, _ := json.Marshal(notif)
+				fmt.Println(string(nb))
+			}
+			result = map[string]any{"streamId": p.StreamID, "accepted": true}
 		default:
 			result = map[string]any{"ok": true}
 		}
@@ -293,7 +302,7 @@ func main() {
 		ID:              id,
 		Name:            "V5 Test Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: plugins.ProtocolVersionV5,
+		ProtocolVersion: plugins.ProtocolVersionV6,
 		Entry:           entryName,
 		SHA256:          hex.EncodeToString(sum[:]),
 		Capabilities:    caps,
@@ -327,8 +336,8 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 		t.Fatalf("StartPlugin: %v", err)
 	}
 	t.Cleanup(func() { _ = pm.api.StopPlugin("v5-demo") })
-	if st.ProtocolVersion != plugins.ProtocolVersionV5 || !slices.Contains(st.Features, "log:parser") {
-		t.Fatalf("expected Start to negotiate v5 and features, got %+v", st)
+	if st.ProtocolVersion != plugins.ProtocolVersionV6 || !slices.Contains(st.Features, "log:parser") {
+		t.Fatalf("expected Start to negotiate v6 and features, got %+v", st)
 	}
 
 	// Logs integration: ListLogParsers + TailLogFile via plugin:v5-demo.
@@ -388,7 +397,7 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatalf("CLI plugin negotiate: ok=%v err=%v", ok, err)
 	}
-	if neg, isNeg := negRes.(PluginNegotiationResult); !isNeg || neg.ProtocolVersion != 5 || !slices.Contains(neg.Features, "db:driver:stream") {
+	if neg, isNeg := negRes.(PluginNegotiationResult); !isNeg || neg.ProtocolVersion != 6 || !slices.Contains(neg.Features, "db:driver:stream") {
 		t.Fatalf("unexpected CLI plugin negotiate result: %#v", negRes)
 	}
 	if _, ok, err := a.RunCLI("plugin", []string{"negotiate"}); !ok || err == nil {

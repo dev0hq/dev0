@@ -38,14 +38,12 @@ func FuzzParseLockfile(f *testing.F) {
 		if rerr != nil || lf == nil {
 			return
 		}
-		if lf.Version != LockfileVersion && lf.Version != LockfileVersionV1 {
+		if lf.Version != LockfileVersion {
 			t.Fatalf("ReadLockfile accepted unsupported version %d", lf.Version)
 		}
-		if lf.Version == LockfileVersion {
-			for k, rt := range lf.Runtimes {
-				if rt.Path != "" {
-					t.Fatalf("v2 lockfile retained non-empty path for runtime %q: %q", k, rt.Path)
-				}
+		for k, rt := range lf.Runtimes {
+			if rt.Path != "" {
+				t.Fatalf("v2 lockfile retained non-empty path for runtime %q: %q", k, rt.Path)
 			}
 		}
 		_ = CheckLockDrift(lf, lf.ManifestSHA256, lf.Runtimes)

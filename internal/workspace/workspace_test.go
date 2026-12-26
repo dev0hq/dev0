@@ -71,23 +71,18 @@ func TestLockfileRoundTripAndDrift(t *testing.T) {
 		t.Fatalf("expected 2 drift items (manifestSha256 + php version), got %+v", drifted)
 	}
 
-	// Verify v1 lockfile read compatibility & SHA drift detection.
+	// Verify v1 lockfile is cleanly rejected in v8.0.0.
 	v1Raw := `{"version":1,"manifestSha256":"` + lf.ManifestSHA256 + `","generatedAt":"2026-01-01T00:00:00Z","runtimes":{"php":{"version":"8.3.10","sha256":"aaaa","path":"C:\\php.exe"}}}`
 	writeFile(t, filepath.Join(dir, LockfileName), v1Raw)
-	v1Read, err := ReadLockfile(dir)
-	if err != nil || v1Read == nil || v1Read.Version != 1 {
-		t.Fatalf("expected v1 lockfile read compatibility, got %+v err=%v", v1Read, err)
-	}
-	v1Drift := CheckLockDrift(v1Read, lf.ManifestSHA256, map[string]ResolvedRuntime{"php": {Version: "8.3.10", SHA256: "zzzz"}})
-	if v1Drift.InSync || len(v1Drift.Items) != 1 || v1Drift.Items[0].Field != "runtime.php.sha256" {
-		t.Fatalf("expected v1 sha256 drift item, got %+v", v1Drift)
+	if _, err := ReadLockfile(dir); err == nil || !strings.Contains(err.Error(), "unsupported lockfile version 1") {
+		t.Fatalf("expected v1 lockfile rejection, got err=%v", err)
 	}
 }
 
 func TestTrustStoreFailClosed(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
-	writeFile(t, manifestPath, `{"schemaVersion":3,"name":"trust-demo"}`)
+	writeFile(t, manifestPath, `{"schemaVersion":4,"name":"trust-demo"}`)
 
 	// Nil backend must fail closed.
 	nilStore := NewTrustStore(nil)
@@ -115,7 +110,7 @@ func TestTrustStoreFailClosed(t *testing.T) {
 	}
 
 	// ANY single-byte modification invalidates trust!
-	writeFile(t, manifestPath, `{"schemaVersion":3,"name":"trust-demo"} `)
+	writeFile(t, manifestPath, `{"schemaVersion":4,"name":"trust-demo"} `)
 	ts, err = store.Verify(dir)
 	if err != nil || ts.Trusted {
 		t.Fatalf("expected trust invalidated after 1-byte change, got status=%+v err=%v", ts, err)
@@ -136,10 +131,10 @@ func TestTrustStoreFailClosed(t *testing.T) {
 
 func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	dir := t.TempDir()
-	// v3 manifest with a malicious command that Doctor must NEVER execute.
+	// v4 manifest with a malicious command that Doctor must NEVER execute.
 	marker := filepath.Join(dir, "pwned.txt")
 	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename),
-		`{"schemaVersion":3,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
+		`{"schemaVersion":4,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
 	writeFile(t, filepath.Join(dir, ".env.example"), "# comment\nAPP_KEY=\nexport DB_HOST=127.0.0.1\nSECRET_TOKEN=example\n")
 	writeFile(t, filepath.Join(dir, ".env"), "DB_HOST=127.0.0.1\nEXTRA_VAR=super-secret-value\n")
 
@@ -148,7 +143,7 @@ func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
-	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
+	if !insp.HasManifest || insp.NeedsMigration || insp.Trust.Trusted {
 		t.Fatalf("unexpected inspection: %+v", insp)
 	}
 

@@ -141,7 +141,7 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 			ID:              "v3-demo",
 			Name:            "V3 Demo",
 			Version:         "2.0.0",
-			ProtocolVersion: ProtocolVersion,
+			ProtocolVersion: ProtocolVersionV4,
 			Entry:           entryName,
 			SHA256:          hex.EncodeToString(sum[:]),
 			Capabilities:    []string{CapReadSites, CapUIPanel},
@@ -170,16 +170,16 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 
 	st, err := sup.Start(context.Background(), plugin)
 	if err != nil {
-		t.Fatalf("Supervisor.Start v3: %v", err)
+		t.Fatalf("Supervisor.Start v4: %v", err)
 	}
-	if st.ProtocolVersion != ProtocolVersion {
-		t.Fatalf("expected protocolVersion=%d, got %d", ProtocolVersion, st.ProtocolVersion)
+	if st.ProtocolVersion != ProtocolVersionV4 {
+		t.Fatalf("expected protocolVersion=%d, got %d", ProtocolVersionV4, st.ProtocolVersion)
 	}
 
-	// Negotiate Protocol v3 via plugin.hello.
+	// Negotiate Protocol v4 via plugin.hello.
 	ver, err := sup.NegotiateProtocol(context.Background(), plugin.Manifest.ID)
-	if err != nil || ver != ProtocolVersion {
-		t.Fatalf("NegotiateProtocol v3: ver=%d err=%v", ver, err)
+	if err != nil || ver != ProtocolVersionV4 {
+		t.Fatalf("NegotiateProtocol v4: ver=%d err=%v", ver, err)
 	}
 
 	// Trigger bidirectional host.query (allowed read:sites + denied read:logs) and streaming ui.panel.update.
@@ -240,8 +240,8 @@ func TestPluginProtocolV3BidirectionalHostQueryPanelStreamAndV2Shim(t *testing.T
 	if _, err := sup.Start(context.Background(), v2Plugin); err != nil {
 		t.Fatalf("Start v2 plugin: %v", err)
 	}
-	if _, err := sup.NegotiateProtocol(context.Background(), v2Plugin.Manifest.ID); !errors.Is(err, ErrPluginProtocolV2Retired) {
-		t.Fatalf("expected ErrPluginProtocolV2Retired on legacy v2 plugin, got err=%v", err)
+	if _, err := sup.NegotiateProtocol(context.Background(), v2Plugin.Manifest.ID); !errors.Is(err, ErrPluginProtocolV3Retired) {
+		t.Fatalf("expected ErrPluginProtocolV3Retired on legacy plugin missing plugin.hello, got err=%v", err)
 	}
 }
 
@@ -294,7 +294,7 @@ func main() {
 		}
 		switch req.Method {
 		case "plugin.hello":
-			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 3}})
+			write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": 4}})
 		case "run.bidirectional":
 			// 1. Call host.query for granted scope "sites"
 			write(map[string]any{"jsonrpc": "2.0", "id": 100, "method": "host.query", "params": map[string]any{"scope": "sites"}})

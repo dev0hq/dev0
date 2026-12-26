@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/gitlocal"
 	"github.com/dev0hq/dev0/internal/phpmgr"
@@ -18,12 +19,16 @@ import (
 
 // WorktreeStackRequest configures ProvisionWorktreeStack.
 type WorktreeStackRequest struct {
-	Site        string `json:"site"`                  // site ID, domain, or name
-	Branch      string `json:"branch"`                // git branch name
-	CloneDB     bool   `json:"cloneDb,omitempty"`     // opt-in isolated database clone
-	DBConnID    string `json:"dbConnId,omitempty"`    // optional saved DB connection ID
-	EnableTLS   bool   `json:"enableTls,omitempty"`   // generate leaf TLS cert (inherits parent site TLS if enabled)
-	RedisPrefix string `json:"redisPrefix,omitempty"` // optional REDIS_PREFIX override
+	Site         string `json:"site"`                   // site ID, domain, or name
+	Branch       string `json:"branch"`                 // git branch name
+	CloneDB      bool   `json:"cloneDb,omitempty"`      // opt-in isolated database clone
+	DBConnID     string `json:"dbConnId,omitempty"`     // optional saved DB connection ID
+	EnableTLS    bool   `json:"enableTls,omitempty"`    // generate leaf TLS cert (inherits parent site TLS if enabled)
+	RedisPrefix  string `json:"redisPrefix,omitempty"`  // optional REDIS_PREFIX override
+	RedisConnID  string `json:"redisConnId,omitempty"`  // optional saved Redis connection ID for cleanup
+	ConfirmProd  bool   `json:"confirmProd,omitempty"`  // explicit confirmation for prod-tagged ops
+	RunHooks     bool   `json:"runHooks,omitempty"`     // run SHA-256 trusted postCreate template hooks
+	SkipTemplate bool   `json:"skipTemplate,omitempty"` // ignore .dev0.json worktree template defaults
 }
 
 const (
@@ -56,6 +61,11 @@ func (m *SitesModule) runWorktreeCLI(args []string) (any, error) {
 			siteFilter = strings.TrimSpace(rest[0])
 		}
 		return m.api.ListWorktreeStacks(siteFilter)
+	case "prompt":
+		if len(rest) == 0 || strings.TrimSpace(rest[0]) == "" {
+			return nil, fmt.Errorf("usage: worktree prompt <stackId>")
+		}
+		return m.api.GetWorktreeTeardownPrompt(strings.TrimSpace(rest[0]), true)
 	case "up":
 		req, err := parseWorktreeUpArgs(rest)
 		if err != nil {
@@ -63,7 +73,7 @@ func (m *SitesModule) runWorktreeCLI(args []string) (any, error) {
 		}
 		return m.api.ProvisionWorktreeStack(req)
 	case "down":
-		target, branch, force, err := parseWorktreeDownArgs(rest)
+		target, branch, opts, err := parseWorktreeDownArgs(rest)
 		if err != nil {
 			return nil, err
 		}
@@ -81,7 +91,6 @@ func (m *SitesModule) runWorktreeCLI(args []string) (any, error) {
 				return nil, gerr
 			}
 			if !ok {
-				// Also allow matching by site name resolved via ListSites.
 				if parent, perr := m.resolveWorktreeParentSite(target); perr == nil {
 					st, ok, gerr = deps.DB.GetWorktreeStackBySiteAndBranch(parent.Domain, branch)
 					if gerr != nil {
@@ -94,7 +103,7 @@ func (m *SitesModule) runWorktreeCLI(args []string) (any, error) {
 			}
 			stackID = st.ID
 		}
-		if err := m.api.TeardownWorktreeStack(stackID, force); err != nil {
+		if err := m.api.TeardownWorktreeStackWithOptions(stackID, opts.force, opts.confirmProd, opts.runHooks, opts.redisConnID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"removed": true, "id": stackID}, nil
@@ -115,6 +124,8 @@ func parseWorktreeUpArgs(args []string) (WorktreeStackRequest, error) {
 			req.CloneDB = true
 		case arg == "--tls":
 			req.EnableTLS = true
+		case arg == "--run-hooks":
+			req.RunHooks = true
 		case arg == "--db-conn":
 			if i+1 >= len(args) {
 				return req, fmt.Errorf("--db-conn requires a connection ID")
@@ -133,44 +144,15 @@ func parseWorktreeUpArgs(args []string) (WorktreeStackRequest, error) {
 			req.RedisPrefix = strings.TrimSpace(strings.TrimPrefix(arg, "--redis-prefix="))
 		case strings.HasPrefix(arg, "--"):
 			return req, fmt.Errorf("unknown flag %q", arg)
-		default:
-			if arg != "" {
-				positional = append(positional, arg)
-			}
+		case arg != "":
+			positional = append(positional, arg)
 		}
 	}
 	if len(positional) < 2 {
-		return req, fmt.Errorf("usage: worktree up <site> <branch> [--clone-db] [--db-conn <id>] [--tls]")
+		return req, fmt.Errorf("usage: worktree up <site> <branch> [--clone-db] [--db-conn <id>] [--tls] [--run-hooks]")
 	}
-	req.Site = positional[0]
-	req.Branch = positional[1]
+	req.Site, req.Branch = positional[0], positional[1]
 	return req, nil
-}
-
-func parseWorktreeDownArgs(args []string) (target, branch string, force bool, err error) {
-	var positional []string
-	for _, raw := range args {
-		arg := strings.TrimSpace(raw)
-		if arg == "" {
-			continue
-		}
-		if arg == "--force" {
-			force = true
-			continue
-		}
-		if strings.HasPrefix(arg, "--") {
-			return "", "", false, fmt.Errorf("unknown flag %q", arg)
-		}
-		positional = append(positional, arg)
-	}
-	if len(positional) == 0 {
-		return "", "", false, fmt.Errorf("usage: worktree down <site|stackId> [branch] [--force]")
-	}
-	target = positional[0]
-	if len(positional) > 1 {
-		branch = positional[1]
-	}
-	return target, branch, force, nil
 }
 
 func worktreeSlug(branch string) string {
@@ -434,6 +416,18 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 	}
 
 	slug := worktreeSlug(branch)
+	var tpl *config.WorkspaceWorktreeTemplateV7
+	if !req.SkipTemplate {
+		tpl = loadWorktreeTemplate(parent.Path)
+		if tpl != nil {
+			if !req.CloneDB && tpl.CloneDB {
+				req.CloneDB = true
+			}
+			if strings.TrimSpace(req.RedisPrefix) == "" && strings.TrimSpace(tpl.RedisPrefix) != "" {
+				req.RedisPrefix = expandWorktreeRedisPrefix(tpl.RedisPrefix, slug)
+			}
+		}
+	}
 	stackDomain := strings.ToLower(slug + "." + parent.Domain)
 	if err := vhosts.ValidateLocalDomain(stackDomain, cfg.TLD); err != nil {
 		return store.WorktreeStack{}, fmt.Errorf("derived worktree domain invalid: %w", err)
@@ -573,6 +567,14 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		rollbackClone()
 		return store.WorktreeStack{}, fmt.Errorf("rewrite worktree .env: %w", err)
 	}
+	if tpl != nil && len(tpl.EnvOverrides) > 0 {
+		if curEnv, rerr := vhosts.ReadEnv(wtPath); rerr == nil {
+			if _, werr := vhosts.WriteEnv(wtPath, applyWorktreeEnvOverrides(curEnv, tpl.EnvOverrides)); werr != nil {
+				rollbackClone()
+				return store.WorktreeStack{}, fmt.Errorf("apply worktree template envOverrides: %w", werr)
+			}
+		}
+	}
 
 	stack := store.WorktreeStack{
 		ID:           stackID,
@@ -618,6 +620,11 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		rollbackClone()
 		return store.WorktreeStack{}, fmt.Errorf("save worktree stack: %w", err)
 	}
+	if req.RunHooks && tpl != nil && len(tpl.PostCreate) > 0 {
+		if herr := runTrustedWorktreeHooks(deps, parent.Path, wtPath, "postCreate", tpl.PostCreate); herr != nil {
+			return stack, herr
+		}
+	}
 
 	vhosts.InvalidateSitesCache()
 	api.m.refreshRunningDNSDomains(deps)
@@ -641,6 +648,12 @@ func (api *SitesAPI) ListWorktreeStacks(siteFilter string) ([]store.WorktreeStac
 // TeardownWorktreeStack removes a worktree stack's cloned DB (with fail-closed prod guard),
 // linked Git worktree, leaf TLS cert, registered site entry, and metadata record.
 func (api *SitesAPI) TeardownWorktreeStack(stackID string, force bool) error {
+	return api.TeardownWorktreeStackWithOptions(stackID, force, false, false, "")
+}
+
+// TeardownWorktreeStackWithOptions extends teardown with SHA-256 trusted preTeardown hooks
+// and optional Redis prefix cleanup gated by Safe Mode and db.IsProdEnv confirmProd.
+func (api *SitesAPI) TeardownWorktreeStackWithOptions(stackID string, force, confirmProd, runHooks bool, redisConnID string) error {
 	_, deps, err := api.m.state()
 	if err != nil {
 		return err
@@ -695,6 +708,15 @@ func (api *SitesAPI) TeardownWorktreeStack(stackID string, force bool) error {
 		}
 	}
 
+	// Run SHA-256 trusted preTeardown hooks before removing the worktree directory.
+	if runHooks {
+		if tpl := loadWorktreeTemplate(stack.RepoPath); tpl != nil && len(tpl.PreTeardown) > 0 {
+			if herr := runTrustedWorktreeHooks(deps, stack.RepoPath, stack.WorktreePath, "preTeardown", tpl.PreTeardown); herr != nil {
+				return herr
+			}
+		}
+	}
+
 	// Remove the linked git worktree BEFORE dropping the cloned DB so a dirty-worktree
 	// refusal (when force=false) never leaves the stack pointing at a deleted database.
 	if stack.WorktreePath != "" {
@@ -707,6 +729,9 @@ func (api *SitesAPI) TeardownWorktreeStack(stackID string, force bool) error {
 
 	if hasDBToDrop {
 		if dbResolved {
+			if db.IsProdEnv(dropConn.Env) && !confirmProd {
+				return fmt.Errorf("refusing to drop cloned database on production connection %q (env=%q)", dropConn.Label, dropConn.Env)
+			}
 			if derr := db.NewManager(deps.DialSSH).DropClonedDatabase(ctx, dropConn, dropPass, dropTarget); derr != nil && !force {
 				return fmt.Errorf("drop cloned database: %w", derr)
 			} else if derr != nil {
@@ -716,6 +741,14 @@ func (api *SitesAPI) TeardownWorktreeStack(stackID string, force bool) error {
 			if derr := db.DropSQLiteClone(stack.ClonedDBPath, stack.SourceDB); derr != nil && !force {
 				return fmt.Errorf("drop cloned SQLite DB: %w", derr)
 			}
+		}
+	}
+
+	if strings.TrimSpace(stack.RedisPrefix) != "" && strings.TrimSpace(redisConnID) != "" {
+		if deleted, rerr := cleanupWorktreeRedisPrefix(deps, redisConnID, stack.RedisPrefix, confirmProd); rerr != nil {
+			return fmt.Errorf("cleanup redis prefix %q: %w", stack.RedisPrefix, rerr)
+		} else if deleted > 0 {
+			deps.Log("worktree", "ok", fmt.Sprintf("cleaned %d Redis key(s) with prefix %q", deleted, stack.RedisPrefix))
 		}
 	}
 

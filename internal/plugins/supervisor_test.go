@@ -10,7 +10,8 @@ import (
 )
 
 func TestSupervisorDoesNotDowngradeV4OrV5OnInboundEvents(t *testing.T) {
-	for _, proto := range []int{ProtocolVersionV4, ProtocolVersionV5} {
+	// Verify v5 & v6 negotiation and no downgrade.
+	for _, proto := range []int{ProtocolVersionV4, ProtocolVersionV5, ProtocolVersionV6} {
 		t.Run("proto", func(t *testing.T) {
 			var (
 				mu    sync.Mutex

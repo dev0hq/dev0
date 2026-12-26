@@ -14,16 +14,6 @@ func TestWorkspaceManifestV5ParseAndMigrate(t *testing.T) {
 		wantErr     bool
 	}{
 		{
-			name:        "v2 auto-adapts",
-			raw:         `{"schemaVersion":2,"name":"v2-app","runtimes":{"php":"8.3"}}`,
-			wantMigrate: true,
-		},
-		{
-			name:        "v3 auto-adapts",
-			raw:         `{"schemaVersion":3,"name":"v3-app","services":["mysql"]}`,
-			wantMigrate: true,
-		},
-		{
 			name:        "v4 auto-adapts",
 			raw:         `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
 			wantMigrate: true,
@@ -32,6 +22,16 @@ func TestWorkspaceManifestV5ParseAndMigrate(t *testing.T) {
 			name:        "v5 valid overlays",
 			raw:         `{"schemaVersion":5,"name":"v5-app","overlays":{"local":{"env":"local","dbConnId":"db-local"},"prod":{"env":"production","dbConnId":"db-prod","safeMode":true,"sshTunnels":["bastion"]}}}`,
 			wantMigrate: false,
+		},
+		{
+			name:    "v3 rejected",
+			raw:     `{"schemaVersion":3,"name":"old"}`,
+			wantErr: true,
+		},
+		{
+			name:    "v2 rejected",
+			raw:     `{"schemaVersion":2,"name":"old"}`,
+			wantErr: true,
 		},
 		{
 			name:    "v1 rejected",

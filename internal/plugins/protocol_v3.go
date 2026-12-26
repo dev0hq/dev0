@@ -3,7 +3,6 @@ package plugins
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -103,32 +102,10 @@ func AuthorizeHostQuery(grantedCaps []string, rawParams json.RawMessage) (HostQu
 }
 
 // NegotiateProtocol performs a `plugin.hello` handshake with a running plugin.
-// Legacy Protocol v2 plugins (returning -32601 or protocolVersion < 3) are rejected in v7.0.0.
+// Legacy Protocol v3 and v2 plugins are rejected in v8.0.0.
 func (s *Supervisor) NegotiateProtocol(ctx context.Context, id string) (int, error) {
-	mp, ok := s.get(id)
-	if !ok {
-		return 0, fmt.Errorf("plugin %q is not running", id)
-	}
-	raw, err := mp.client.CallRaw(ctx, MethodPluginHello, HelloParams{
-		ProtocolVersion:    ProtocolVersion,
-		MinProtocolVersion: MinPluginProtocolVersion,
-		Capabilities:       append([]string(nil), mp.plugin.Manifest.Capabilities...),
-	})
-	if err != nil {
-		var rpcErr *RPCError
-		if errors.As(err, &rpcErr) && rpcErr.Code == rpcErrMethodNotFound {
-			return 0, ErrPluginProtocolV2Retired
-		}
-		return 0, err
-	}
-	var res HelloResult
-	if uerr := json.Unmarshal(raw, &res); uerr == nil && res.ProtocolVersion >= MinPluginProtocolVersion && res.ProtocolVersion <= ProtocolVersionV5 {
-		mp.mu.Lock()
-		mp.protocolVersion = res.ProtocolVersion
-		mp.mu.Unlock()
-		return res.ProtocolVersion, nil
-	}
-	return 0, ErrPluginProtocolV2Retired
+	ver, _, err := s.NegotiateProtocolV6(ctx, id)
+	return ver, err
 }
 
 // LatestPanelSchema returns the most recent validated `ui.panel.update` schema streamed by a running v3 plugin.

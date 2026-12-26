@@ -22,12 +22,14 @@ func TestMigrationV4RejectsLegacyBelowV2ConfigAndWorkspace(t *testing.T) {
 	for _, raw := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
+		`{"schemaVersion":2,"ui":{"theme":"dark"}}`,
+		`{"schemaVersion":3,"ui":{"theme":"dark"}}`,
 	} {
 		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "legacy-*.tmp", paths.ConfigFile, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
-			t.Fatalf("expected upgrade via v6.x error for %s, got %v", raw, err)
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
+			t.Fatalf("expected upgrade via v7.x error for %s, got %v", raw, err)
 		}
 	}
 
@@ -36,12 +38,14 @@ func TestMigrationV4RejectsLegacyBelowV2ConfigAndWorkspace(t *testing.T) {
 	for _, raw := range []string{
 		`{"name":"old-app","phpVersion":"8.2"}`,
 		`{"schemaVersion":1,"name":"old-app"}`,
+		`{"schemaVersion":2,"name":"old-app"}`,
+		`{"schemaVersion":3,"name":"old-app"}`,
 	} {
 		if err := fsutil.WriteAtomicTemp(wsDir, "ws-legacy-*.tmp", wsPath, []byte(raw), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
-			t.Fatalf("expected upgrade via v6.x workspace error for %s, got %v", raw, err)
+		if _, _, err := config.LoadWorkspaceManifest(wsDir); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
+			t.Fatalf("expected upgrade via v7.x workspace error for %s, got %v", raw, err)
 		}
 	}
 }

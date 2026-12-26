@@ -15,15 +15,25 @@ import (
 )
 
 const (
-	// WorkspaceSchemaVersionV2 is the legacy v2 schema version auto-adapted by v4.0.x.
+	// WorkspaceSchemaVersionV2 is retained solely for deprecation checks.
 	WorkspaceSchemaVersionV2 = 2
-	// WorkspaceSchemaVersionV3 is the legacy v3 schema version auto-adapted by v4.0.x.
+	// WorkspaceSchemaVersionV3 is retained solely for deprecation checks.
 	WorkspaceSchemaVersionV3 = 3
-	// WorkspaceSchemaVersionV4 is the current schema version for declarative .dev0.json manifests.
+	// WorkspaceSchemaVersionV4 is the minimum supported schema version for .dev0.json manifests in v8.0.x.
 	WorkspaceSchemaVersionV4 = 4
 	// WorkspaceManifestFilename is the per-project manifest filename checked into repositories.
 	WorkspaceManifestFilename = ".dev0.json"
 	maxWorkspaceManifestBytes = 512 << 10 // 512 KiB
+)
+
+// Compatibility type aliases retained so untouched subsystems compile cleanly.
+type (
+	WorkspaceRuntimesV2 = WorkspaceRuntimes
+	WorkspaceDatabaseV2 = WorkspaceDatabase
+	WorkspaceTaskV2     = WorkspaceTask
+	WorkspaceRouteV2    = WorkspaceRoute
+	WorkspaceRemoteV3   = WorkspaceRemote
+	WorkspaceProxyV3    = WorkspaceProxy
 )
 
 func errWorkspaceLegacyUnsupported(version int) error {
@@ -31,7 +41,7 @@ func errWorkspaceLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("workspace manifest v%d is no longer supported in v7.0.x; upgrade via v6.x first", displayVer)
+	return fmt.Errorf("workspace manifest v%d is no longer supported in v8.0.x; upgrade via v7.x first", displayVer)
 }
 
 // WorkspaceRuntimes declares desired local runtime versions for a workspace.
@@ -338,8 +348,8 @@ func peekWorkspaceSchemaVersion(data []byte) (int, error) {
 	return version, nil
 }
 
-// ParseWorkspaceManifest decodes raw .dev0.json bytes, adapting v2/v3 manifests into v4
-// (returning needsMigration=true), rejecting v1 manifests, and rejecting schemaVersion > 4 or < 0.
+// ParseWorkspaceManifest decodes raw .dev0.json bytes as v4, rejecting legacy manifests below v4
+// and rejecting schemaVersion > 4 or < 0.
 func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV4, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -348,31 +358,20 @@ func ParseWorkspaceManifest(data []byte) (*WorkspaceManifestV4, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV2 {
+	if version < WorkspaceSchemaVersionV4 {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
 	if version > WorkspaceSchemaVersionV4 {
 		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV4)
 	}
-	if version == WorkspaceSchemaVersionV4 {
-		var m WorkspaceManifestV4
-		if err := json.Unmarshal(data, &m); err != nil {
-			return nil, false, fmt.Errorf("parse workspace manifest v4: %w", err)
-		}
-		if err := m.Validate(); err != nil {
-			return nil, false, fmt.Errorf("validate workspace manifest v4: %w", err)
-		}
-		return &m, false, nil
+	var m WorkspaceManifestV4
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false, fmt.Errorf("parse workspace manifest v4: %w", err)
 	}
-	var legacy WorkspaceManifestV3
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return nil, false, fmt.Errorf("parse workspace manifest v%d: %w", version, err)
+	if err := m.Validate(); err != nil {
+		return nil, false, fmt.Errorf("validate workspace manifest v4: %w", err)
 	}
-	adapted := AdaptWorkspaceManifestV3(legacy)
-	if err := adapted.Validate(); err != nil {
-		return nil, true, fmt.Errorf("validate adapted workspace manifest: %w", err)
-	}
-	return adapted, true, nil
+	return &m, false, nil
 }
 
 func readWorkspaceManifestBytes(projectDir string) ([]byte, error) {
@@ -390,9 +389,9 @@ func readWorkspaceManifestBytes(projectDir string) ([]byte, error) {
 	return fsutil.ReadFileCapped(path, maxWorkspaceManifestBytes)
 }
 
-// LoadWorkspaceManifest loads <projectDir>/.dev0.json if present, auto-adapting v3 manifests
-// into WorkspaceManifestV4 (needsMigration=true), rejecting v1/v2 manifests, and rejecting schemaVersion > 4.
-// Missing files return (nil, false, nil).
+// LoadWorkspaceManifest loads <projectDir>/.dev0.json if present, projecting v5/v6/v7 manifests
+// onto WorkspaceManifestV4 for subsystems still consuming the v4 struct.
+// Legacy manifests below v4 are rejected. Missing files return (nil, false, nil).
 func LoadWorkspaceManifest(projectDir string) (*WorkspaceManifestV4, bool, error) {
 	data, err := readWorkspaceManifestBytes(projectDir)
 	if err != nil {
@@ -400,6 +399,17 @@ func LoadWorkspaceManifest(projectDir string) (*WorkspaceManifestV4, bool, error
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("read workspace manifest: %w", err)
+	}
+	version, err := peekWorkspaceSchemaVersion(data)
+	if err != nil {
+		return nil, false, err
+	}
+	if version > WorkspaceSchemaVersionV4 && version <= WorkspaceSchemaVersionV7 {
+		m7, _, err := ParseWorkspaceManifestV7(data)
+		if err != nil {
+			return nil, false, err
+		}
+		return m7.ToV6().ToV5().ToV4(), false, nil
 	}
 	return ParseWorkspaceManifest(data)
 }

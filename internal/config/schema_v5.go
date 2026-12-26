@@ -111,46 +111,6 @@ func decodeConfigV5(data []byte, p Paths) (Config, error) {
 	return fromConfigFileV5(v5), nil
 }
 
-// migrateConfigToV5 losslessly upgrades schemaVersion 2, 3, or 4 config JSON bytes to v5
-// while preserving the user's proxy engine choice, explicit false booleans, and defaults
-// for newly introduced v5 fields.
-func migrateConfigToV5(data []byte, version int, p Paths) (Config, error) {
-	var (
-		cfg Config
-		err error
-	)
-	switch version {
-	case 4:
-		cfg, err = decodeConfigV4(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		// Seed new v5 defaults when migrating from v4.
-		def := Defaults(p)
-		cfg.WindowSync = def.WindowSync
-	case 2, 3:
-		cfg, err = decodeConfigV3(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		def := Defaults(p)
-		cfg.WindowSync = def.WindowSync
-		pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
-		if pe != "nginx" && pe != "caddy" && pe != "apache" && pe != "native" {
-			if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
-				cfg.Proxy.Engine = ws
-			} else {
-				cfg.Proxy.Engine = "nginx"
-			}
-		}
-		cfg.WebServer = cfg.Proxy.Engine
-	default:
-		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
-	}
-	cfg.SchemaVersion = CurrentSchemaVersion
-	return Normalize(cfg, p), nil
-}
-
 func validateConfigV5(cfg Config) error {
 	ov := strings.TrimSpace(cfg.ActiveOverlay)
 	if ov != "" {
