@@ -10,15 +10,18 @@ import (
 
 // ProxyOwnerStatus describes live reverse-proxy ownership state reported by dev0d IPC v6.
 type ProxyOwnerStatus struct {
-	Owned        bool   `json:"owned"`
-	Running      bool   `json:"running"`
-	Engine       string `json:"engine,omitempty"`
-	HTTPPort     int    `json:"httpPort,omitempty"`
-	HTTPSPort    int    `json:"httpsPort,omitempty"`
-	Routes       int    `json:"routes"`
-	ReloadCount  uint64 `json:"reloadCount"`
-	LastReloadAt string `json:"lastReloadAt,omitempty"`
-	LastError    string `json:"lastError,omitempty"`
+	Owned            bool   `json:"owned"`
+	Running          bool   `json:"running"`
+	Engine           string `json:"engine,omitempty"`
+	HTTPPort         int    `json:"httpPort,omitempty"`
+	HTTPSPort        int    `json:"httpsPort,omitempty"`
+	Routes           int    `json:"routes"`
+	ReloadCount      uint64 `json:"reloadCount"`
+	DroppedTapEvents uint64 `json:"droppedTapEvents"`
+	FastCGIKeepAlive bool   `json:"fastCgiKeepAlive"`
+	HTTPOnlyFallback bool   `json:"httpOnlyFallback,omitempty"`
+	LastReloadAt     string `json:"lastReloadAt,omitempty"`
+	LastError        string `json:"lastError,omitempty"`
 }
 
 // ProxyOwnerHook delegates proxy status queries and reloads to a hosting engine when wired.

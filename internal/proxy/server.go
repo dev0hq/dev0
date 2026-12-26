@@ -190,27 +190,34 @@ func (s *Server) Reload(routes []Route) error {
 	return s.routes.Replace(routes)
 }
 
+// ErrHTTPSBindFailed is wrapped when the HTTPS listener fails to bind.
+var ErrHTTPSBindFailed = errors.New("listen https failed")
+
 // Start binds the configured loopback listener(s) and begins serving HTTP/1.1 + HTTP/2 traffic.
 func (s *Server) Start(ctx context.Context) error {
+	_, _, err := s.start(ctx, false)
+	return err
+}
+
+func (s *Server) start(ctx context.Context, allowHTTPFallback bool) (httpOnly bool, fallbackErr error, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.running {
-		return errors.New("proxy server is already running")
+		return false, nil, errors.New("proxy server is already running")
 	}
 
 	var lc net.ListenConfig
 	var httpLn, httpsLn net.Listener
-	var err error
 
 	if s.cfg.HTTPAddr != "" {
 		validAddr, vErr := ValidateLoopbackListenAddr(s.cfg.HTTPAddr)
 		if vErr != nil {
-			return vErr
+			return false, nil, vErr
 		}
 		httpLn, err = lc.Listen(ctx, "tcp", validAddr)
 		if err != nil {
-			return fmt.Errorf("listen http %s: %w", validAddr, err)
+			return false, nil, fmt.Errorf("listen http %s: %w", validAddr, err)
 		}
 	}
 	if s.cfg.HTTPSAddr != "" {
@@ -219,20 +226,28 @@ func (s *Server) Start(ctx context.Context) error {
 			if httpLn != nil {
 				_ = httpLn.Close()
 			}
-			return vErr
+			return false, nil, vErr
 		}
 		rawLn, lErr := lc.Listen(ctx, "tcp", validAddr)
 		if lErr != nil {
-			if httpLn != nil {
-				_ = httpLn.Close()
+			if allowHTTPFallback && httpLn != nil {
+				httpOnly = true
+				fallbackErr = fmt.Errorf("%w (%s): %w", ErrHTTPSBindFailed, validAddr, lErr)
+			} else {
+				if httpLn != nil {
+					_ = httpLn.Close()
+				}
+				return false, nil, fmt.Errorf("%w (%s): %w", ErrHTTPSBindFailed, validAddr, lErr)
 			}
-			return fmt.Errorf("listen https %s: %w", validAddr, lErr)
+		} else {
+			httpsLn = rawLn
 		}
-		httpsLn = rawLn
 	}
 
 	s.httpLn = httpLn
 	s.httpsLn = httpsLn
+	s.boundHTTP = ""
+	s.boundHTTPS = ""
 	if httpLn != nil {
 		s.boundHTTP = httpLn.Addr().String()
 		s.httpSrv = &http.Server{
@@ -265,7 +280,10 @@ func (s *Server) Start(ctx context.Context) error {
 		}(s.httpsSrv, httpsLn)
 	}
 	s.running = true
-	return nil
+	if httpOnly {
+		s.logf("https bind failed (%v); continuing in HTTP-only mode on %s", fallbackErr, s.boundHTTP)
+	}
+	return httpOnly, fallbackErr, nil
 }
 
 // Stop gracefully shuts down all active listeners and waits for serving goroutines to exit.
@@ -308,6 +326,13 @@ func (s *Server) Running() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
+}
+
+// FastCGIKeepAlive reports whether FastCGI connection keep-alive pooling is enabled.
+func (s *Server) FastCGIKeepAlive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.FastCGIKeepAlive
 }
 
 // HTTPAddr returns the bound HTTP listen address (empty when not running or disabled).

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,22 +21,26 @@ import (
 
 // NativeProxyStatus describes the live state of the in-process pure-Go reverse proxy.
 type NativeProxyStatus struct {
-	Running    bool   `json:"running"`
-	HTTPAddr   string `json:"httpAddr,omitempty"`
-	HTTPSAddr  string `json:"httpsAddr,omitempty"`
-	RouteCount int    `json:"routeCount"`
-	LastError  string `json:"lastError,omitempty"`
+	Running          bool   `json:"running"`
+	HTTPAddr         string `json:"httpAddr,omitempty"`
+	HTTPSAddr        string `json:"httpsAddr,omitempty"`
+	RouteCount       int    `json:"routeCount"`
+	FastCGIKeepAlive bool   `json:"fastCgiKeepAlive"`
+	HTTPOnlyFallback bool   `json:"httpOnlyFallback,omitempty"`
+	LastError        string `json:"lastError,omitempty"`
 }
 
 type nativeProxyBridge struct {
-	mu         sync.Mutex
-	srv        *proxy.Server
-	httpAddr   string
-	httpsAddr  string
-	bindAddr   string
-	routeCount int
-	lastErr    string
-	tap        proxy.TapFunc
+	mu               sync.Mutex
+	srv              *proxy.Server
+	httpAddr         string
+	httpsAddr        string
+	bindAddr         string
+	fcgiKeepAlive    bool
+	httpOnlyFallback bool
+	routeCount       int
+	lastErr          string
+	tap              proxy.TapFunc
 }
 
 func isNativeProxyActive(cfg config.Config) bool {
@@ -46,26 +49,7 @@ func isNativeProxyActive(cfg config.Config) bool {
 }
 
 func resolveNativeProxyAddrs(cfg config.Config) (bindAddr, httpAddr, httpsAddr string) {
-	bindAddr = strings.TrimSpace(cfg.BindAddress)
-	if bindAddr == "" {
-		bindAddr = "127.0.0.1"
-	}
-	if valid, err := config.ValidateLoopbackBindAddress(bindAddr); err == nil {
-		bindAddr = valid
-	} else {
-		bindAddr = "127.0.0.1"
-	}
-	httpPort := cfg.Proxy.HTTPPort
-	if httpPort <= 0 {
-		httpPort = 80
-	}
-	httpsPort := cfg.Proxy.HTTPSPort
-	if httpsPort <= 0 {
-		httpsPort = 443
-	}
-	httpAddr = net.JoinHostPort(bindAddr, strconv.Itoa(httpPort))
-	httpsAddr = net.JoinHostPort(bindAddr, strconv.Itoa(httpsPort))
-	return bindAddr, httpAddr, httpsAddr
+	return proxy.ResolveAddrs(cfg)
 }
 
 // Start launches the native pure-Go proxy on boot when configured as the active engine.
@@ -164,6 +148,7 @@ func (m *SitesModule) stopNativeProxy() {
 	b.httpAddr = ""
 	b.httpsAddr = ""
 	b.bindAddr = ""
+	b.httpOnlyFallback = false
 	b.routeCount = 0
 	b.lastErr = ""
 	b.mu.Unlock()
@@ -180,17 +165,20 @@ func (m *SitesModule) nativeProxyStatus() NativeProxyStatus {
 	defer b.mu.Unlock()
 	if b.srv == nil || !b.srv.Running() {
 		return NativeProxyStatus{
-			Running:    false,
-			RouteCount: b.routeCount,
-			LastError:  b.lastErr,
+			Running:          false,
+			RouteCount:       b.routeCount,
+			FastCGIKeepAlive: b.fcgiKeepAlive,
+			LastError:        b.lastErr,
 		}
 	}
 	return NativeProxyStatus{
-		Running:    true,
-		HTTPAddr:   b.srv.HTTPAddr(),
-		HTTPSAddr:  b.srv.HTTPSAddr(),
-		RouteCount: b.routeCount,
-		LastError:  b.lastErr,
+		Running:          true,
+		HTTPAddr:         b.srv.HTTPAddr(),
+		HTTPSAddr:        b.srv.HTTPSAddr(),
+		RouteCount:       b.routeCount,
+		FastCGIKeepAlive: b.srv.FastCGIKeepAlive(),
+		HTTPOnlyFallback: b.httpOnlyFallback,
+		LastError:        b.lastErr,
 	}
 }
 
@@ -230,7 +218,11 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 	b := m.ensureProxyBridge()
 	b.mu.Lock()
 	srv := b.srv
-	sameAddrs := srv != nil && srv.Running() && b.httpAddr == httpAddr && b.httpsAddr == httpsAddr && b.bindAddr == bindAddr
+	sameAddrs := srv != nil && srv.Running() &&
+		b.httpAddr == httpAddr &&
+		b.httpsAddr == httpsAddr &&
+		b.bindAddr == bindAddr &&
+		b.fcgiKeepAlive == cfg.Proxy.FastCGIKeepAlive
 	tapFn := b.tap
 	b.mu.Unlock()
 
@@ -246,7 +238,9 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 		}
 		b.mu.Lock()
 		b.routeCount = len(routes)
-		b.lastErr = ""
+		if !b.httpOnlyFallback {
+			b.lastErr = ""
+		}
 		b.mu.Unlock()
 		if deps.Log != nil {
 			deps.Log("proxy", "ok", fmt.Sprintf("native proxy reloaded %d route(s)", len(routes)))
@@ -257,6 +251,7 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 	if !startIfStopped {
 		b.mu.Lock()
 		b.routeCount = len(routes)
+		b.fcgiKeepAlive = cfg.Proxy.FastCGIKeepAlive
 		b.mu.Unlock()
 		return m.nativeProxyStatus(), nil
 	}
@@ -267,22 +262,16 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	newSrv, sErr := proxy.NewServer(proxy.ServerConfig{
-		HTTPAddr:    httpAddr,
-		HTTPSAddr:   httpsAddr,
-		BindAddress: bindAddr,
-		Routes:      routes,
-		Tap:         tapFn,
-		ErrorLog: func(format string, args ...any) {
-			if deps.Log != nil {
-				deps.Log("proxy", "warn", fmt.Sprintf(format, args...))
-			}
-		},
+	newSrv, sErr := proxy.NewServerFromConfig(cfg, routes, tapFn, func(format string, args ...any) {
+		if deps.Log != nil {
+			deps.Log("proxy", "warn", fmt.Sprintf(format, args...))
+		}
 	})
 	if sErr != nil {
 		b.mu.Lock()
 		b.lastErr = sErr.Error()
 		b.routeCount = len(routes)
+		b.fcgiKeepAlive = cfg.Proxy.FastCGIKeepAlive
 		b.mu.Unlock()
 		if deps.Log != nil {
 			deps.Log("proxy", "err", fmt.Sprintf("native proxy init failed: %v", sErr))
@@ -290,29 +279,40 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 		return m.nativeProxyStatus(), sErr
 	}
 
-	if err := newSrv.Start(ctx); err != nil {
-		// Fall back to HTTP-only if HTTPS port binding failed while HTTP port may succeed,
-		// otherwise record and return the exact bind error.
+	httpOnly, fallbackErr, startErr := newSrv.StartWithHTTPFallback(ctx)
+	if startErr != nil {
 		b.mu.Lock()
-		b.lastErr = err.Error()
+		b.lastErr = startErr.Error()
 		b.routeCount = len(routes)
+		b.fcgiKeepAlive = cfg.Proxy.FastCGIKeepAlive
+		b.httpOnlyFallback = false
 		b.mu.Unlock()
 		if deps.Log != nil {
-			deps.Log("proxy", "err", fmt.Sprintf("native proxy start failed (%s / %s): %v", httpAddr, httpsAddr, err))
+			deps.Log("proxy", "err", fmt.Sprintf("native proxy start failed (%s / %s): %v", httpAddr, httpsAddr, startErr))
 		}
-		return m.nativeProxyStatus(), err
+		return m.nativeProxyStatus(), startErr
 	}
 
+	lastErr := ""
+	if httpOnly && fallbackErr != nil {
+		lastErr = fallbackErr.Error()
+	}
 	b.mu.Lock()
 	b.srv = newSrv
 	b.httpAddr = httpAddr
 	b.httpsAddr = httpsAddr
 	b.bindAddr = bindAddr
+	b.fcgiKeepAlive = cfg.Proxy.FastCGIKeepAlive
+	b.httpOnlyFallback = httpOnly
 	b.routeCount = len(routes)
-	b.lastErr = ""
+	b.lastErr = lastErr
 	b.mu.Unlock()
 	if deps.Log != nil {
-		deps.Log("proxy", "ok", fmt.Sprintf("native proxy listening on %s (https %s) with %d route(s)", newSrv.HTTPAddr(), newSrv.HTTPSAddr(), len(routes)))
+		if httpOnly {
+			deps.Log("proxy", "warn", fmt.Sprintf("native proxy listening on %s (HTTP-only fallback; https bind failed: %v) with %d route(s)", newSrv.HTTPAddr(), fallbackErr, len(routes)))
+		} else {
+			deps.Log("proxy", "ok", fmt.Sprintf("native proxy listening on %s (https %s) with %d route(s)", newSrv.HTTPAddr(), newSrv.HTTPSAddr(), len(routes)))
+		}
 	}
 	return m.nativeProxyStatus(), nil
 }
