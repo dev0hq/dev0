@@ -27,7 +27,7 @@ Measured on the `v7.0.0` build (Windows `amd64` `-trimpath -s -w` release builds
 | Eager `index.js` chunk | `71.31 kB` raw / `23.68 kB` gzip | Stays under `80 kB` raw / `26 kB` gzip ceiling via lazy `ShellV7Drawers` & CodeMirror 6 |
 | Weekly Go fuzz targets | `36` | Expanded from `26` (`+10` v7 fuzzers across DB, worktrees, Insomnia, tap, MCP, IPC v6, schema v6) |
 | Frontend & E2E suites | `79/79` unit tests · `23/23` E2E specs | `16` Node test files; Playwright across `smoke`, `database`, `v6`, `worktrees`, `backups-explain`, `mcp-plugins`, `v7` |
-| Generated Wails v3 surface | `16` services / `569` methods / `294` models | Zero hand-maintained RPC shims (`frontend/bindings/`) |
+| Generated Wails v3 surface | `16` services / `569` methods / `297` models | Zero hand-maintained RPC shims (`frontend/bindings/`) |
 | Modularity ceilings (`arch_test.go`) | `0` Go files `> 800 LOC`, `0` `.svelte` files `> 450 LOC` | Zero grandfathered exceptions |
 
 ## Historical Process Memory Baseline (`v1.x` Local Snapshot)

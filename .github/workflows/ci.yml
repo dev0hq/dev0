@@ -338,11 +338,8 @@ jobs:
             echo "Unexpected code change output: '$CODE_CHANGED'."
             exit 1
           fi
-          if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
+          if [ "$FRONTEND_RESULT" != "success" ] || [ "$WINDOWS_RESULT" != "success" ] || [ "$CROSS_RESULT" != "success" ] || [ "$E2E_RESULT" != "success" ]; then
             echo "CI failed (frontend=$FRONTEND_RESULT, verify-windows=$WINDOWS_RESULT, e2e-smoke=$E2E_RESULT, verify-cross-platform=$CROSS_RESULT)."
             exit 1
-          fi
-          if [ "$CROSS_RESULT" != "success" ]; then
-            echo "::warning::Informational cross-platform check finished with status '$CROSS_RESULT' (non-blocking in beta.2)."
           fi
           echo "All required CI jobs succeeded (e2e-smoke=$E2E_RESULT, verify-cross-platform=$CROSS_RESULT)."

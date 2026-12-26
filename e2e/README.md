@@ -63,9 +63,14 @@ $env:E2E_SCREENSHOT_DIR = 'build/bin/e2e-screenshots'
 npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 ```
 
-## What `smoke.spec.mjs` checks
+## Spec Files (7 files / 23 tests)
 
-1. App boots cleanly with zero `console.error` or uncaught `pageerror` events and no `.fatal` startup banner.
-2. Primary module rail navigates cleanly across Services, Sites, Logs, SSH, Databases, Redis, HTTP, Reviews, Terminal, Settings, and Workspaces (verifying `aria-current="page"` and visible view content).
-3. `Ctrl+K` opens the Command Palette dialog, focuses the filter input, and `Escape` closes it.
-4. Command Palette toggles `data-resolved-theme` between `light` and `dark`, then restores the initial theme.
+| Spec file | Tests | Coverage |
+| --- | --- | --- |
+| `smoke.spec.mjs` | 6 | Clean boot & 64px Quiet Graphite frame, 4-cluster `LeftRail` navigation, Remotes landmark check, lazy `Ctrl+K` Command Palette (`Escape` close), dark/light themes + compact/comfortable densities, and `768x640` / 200% zoom overflow guard. |
+| `database.spec.mjs` | 3 | Connections-only sidebar & 8 workspace tabs, full 8-tab sweep with dark/light screenshots, and nested folder grouping, inline SSH creation, & pre-save connection test. |
+| `v6.spec.mjs` | 2 | Services Stack Topology & Global Search v2 palette; Redis v2 tabs, HTTP v2 spec dialog & response sub-tabs, DB Data Diff/`Ctrl+P`, and Workspaces overlays/bundle. |
+| `v7.spec.mjs` | 3 | Stack Topology v7 worktree nodes/filter/sparklines, Logs saved filter presets save/delete cycle, and StatusBar Mailpit quick-jump with dark/light + compact overflow guard. |
+| `worktrees.spec.mjs` | 3 | Worktree badges & sidebar filter, Launch Worktree Stack dialog domain/clone preview, and production DB refusal banner with disabled launch. |
+| `backups-explain.spec.mjs` | 3 | Visual `EXPLAIN` plan & sequential scan warning, named SQL parameter prompt, and `.dev0/queries` repo SQL drawer + Backup Schedules tab. |
+| `mcp-plugins.spec.mjs` | 3 | Wildcard MCP rule blocking & non-prod session rules, filtered redacted MCP audit log JSON/CSV export, and IPC v6 daemon ownership toggles + Request Trace drawer from HTTP Traffic. |

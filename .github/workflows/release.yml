@@ -34,7 +34,7 @@ jobs:
 
       - name: Audit frontend dependencies
         working-directory: frontend
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
 
       - name: Check Svelte and TypeScript
         working-directory: frontend
@@ -51,7 +51,7 @@ jobs:
         run: go test ./...
 
       - name: Go vulnerability scan
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   windows-release:
     needs: verify
@@ -234,6 +234,7 @@ jobs:
           ldflags="-s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=${version}"
           if [[ -n "${DEV0_UPDATER_PUBKEY:-}" ]]; then
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
+            python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
           fi
           mkdir -p build/bin dist-release
@@ -405,6 +406,7 @@ jobs:
           ldflags="-s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=${version}"
           if [[ -n "${DEV0_UPDATER_PUBKEY:-}" ]]; then
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
+            python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
           fi
           mkdir -p build/bin dist-release
@@ -652,7 +654,7 @@ jobs:
 
       - name: Attest build provenance (SLSA)
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        continue-on-error: true
+        continue-on-error: ${{ contains(github.ref_name, '-') }}
         with:
           subject-path: |
             dist-release/dev0-*

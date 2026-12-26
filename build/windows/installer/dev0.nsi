@@ -167,7 +167,7 @@ Section "dev0 (required)" SecMain
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$\"$INSTDIR\uninstall.exe$\" /S"
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 43008
+  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 57492
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop
