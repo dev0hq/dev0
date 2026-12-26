@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Security & prod guards:** Unified `db.IsProdEnv` across DB explain/v7, Redis collections/pipeline, and MCP prod checks; expanded `isMCPArgsTargetingProd` to cover `service_restart`, `workspace_up`, `worktree_provision`, and recursive `plugin:<id>:<tool>` arguments; added formula-injection neutralization to `formatRowsTSV`; extended `redactRedisArgs` (`MSET`, `MSETNX`, `HMSET`, `ACL SETUSER`, `MIGRATE ... AUTH/AUTH2`) and `store.Redact` (Slack, Stripe, AI token prefixes); fixed NTFS junction detection in `rejectSymlink` (`os.ModeIrregular`), step-syntax cron matching in `backup_schedule.go`, and WAL-safe `VACUUM INTO` snapshots in `CloneSQLiteFile`.
+- **Runtime, trace & shell UI:** Fixed v4/v5 plugin protocol downgrade on `host.query`/`ui.panel.update` and added `MethodUITabUpdate` handling; wired `HTTPModule.RecordSQLActivity` from DB execution paths and added `HTTPAPI.GetRequestTraceStatus` so `RequestTraceDrawer.svelte` syncs with backend state; updated `cmd/dev0d` version to `7.0.0-dev` with `main_test.go`; adopted `UiDialog` in `ShellV7Drawers.svelte`; subscribed `ShellStatusBar.svelte` to `shell:window-state-v2`; tracked live PHP pool state on topology edges; and added worktree rollback on `CloneDatabase` failure.
+
+### Changed
+
+- **CI, arch tests & docs parity:** Switched `release.yml` to full `npm audit --audit-level=high`, pinned `govulncheck@v1.11.0`, added macOS/Linux `DEV0_UPDATER_PUBKEY` format validation, and enforced SLSA provenance attestation on stable tags; promoted `ci.yml` `verify-cross-platform` to blocking; updated `dev0.nsi` `EstimatedSize` to `57492` KB; added `TestArchFuzzTargetsRegistered`, `TestArchFrontendTestsListed`, and `TestArchVersionParity`; synced `AGENTS.md`, `README.md`, `docs/reference/benchmarks.md`, `packaging/README.md`, and `e2e/README.md`.
+
 ## [7.0.0] - 2026-12-25
 
 Major daemon-first release consolidating the **`v6.1`–`v7.0`** cycle: Database Pro v2 (FK lookup, multi-engine visual `EXPLAIN`, `.dev0/queries/*.sql`, scheduled `DEV0ENC1` backups, parameterized prompts, pinned tabs), ephemeral branch worktree stacks (`<branch>.<site>.test` + cloned non-prod DB), HTTP Studio v3 (Insomnia v4, WS/SSE templates, Proxy Tap replay, local request trace correlation), live Plugin Protocol v4 runtime wiring, MCP Hub v2 (9 new tools, 3 resources, 3 prompts, non-prod session policies, audit export), 60s pure-SVG topology sparklines, saved log filter presets, native cross-OS packaging (`.dmg`, `.AppImage`, `.deb`, Homebrew cask), SHA-pinned supply-chain CI with frontend CycloneDX SBOM and `0` npm high/critical vulns, **36** weekly Go fuzz targets, **23** Playwright E2E specs, **`config.json` / `.dev0.json` `schemaVersion: 6`**, **`dev0d` IPC Protocol v6**, and **Plugin Protocol v5**.
