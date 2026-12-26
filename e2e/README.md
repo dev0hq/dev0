@@ -63,7 +63,7 @@ $env:E2E_SCREENSHOT_DIR = 'build/bin/e2e-screenshots'
 npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 ```
 
-## Spec Files (12 files / 39 tests)
+## Spec Files (18 files / 63 tests)
 
 | Spec file | Tests | Coverage |
 | --- | --- | --- |
@@ -79,3 +79,9 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `redis-studio.spec.mjs` | 3 | Redis toolbar modes & connection selector, Stats & Slowlog / Lua & Pipeline tab sweep, and filtered prefix memory pattern controls. |
 | `http-studio.spec.mjs` | 3 | Keyring-backed persistent Cookie Jar dialog, REST/GraphQL/WS/SSE protocol switcher, and Multipart body builder. |
 | `reviews-ci.spec.mjs` | 3 | PR list & scope switcher, structured CI Checks panel with expandable run annotations, and Files/Conversation tab switching. |
+| `daemon-settings.spec.mjs` | 4 | Daemon ownership toggles (`ownProxy`, `ownTunnels`, `ownScheduler`, `ownPTY`, `ownMCP`), IPC v7 status copy, update channel selector, and MCP settings guards. |
+| `grpc-graphql.spec.mjs` | 4 | Pure-Go gRPC tester pane (`Fields`/`Headers`/`Trailers`/`Raw`, cancel/timeout), GraphQL WS subscription pane, and unified HTTP tab controls. |
+| `logs-alerts-plugins.spec.mjs` | 4 | Logs alert rules dialog, saved watch sets & export controls, and Plugin Tab host lifecycle. |
+| `plan-diff-tx.spec.mjs` | 4 | SQL Plan Diff pane reset/comparison controls, DB pinned transaction controls (`SAVEPOINT`/isolation), and Data Diff v2 / backup keyring dialogs. |
+| `redis-snapshots.spec.mjs` | 4 | Redis keyspace snapshot capture/diff table, cluster shard monitor controls, and prefix memory tree navigation. |
+| `v9.spec.mjs` | 4 | Integrated `v9`-track smoke sweep across studios, settings, deprecation surfacing, and compact/dark layout guards. |
