@@ -417,6 +417,156 @@ export class DataDiffRowChange {
 }
 
 /**
+ * DataDiffStreamOptions configures a streaming cursor/hash row diff beyond the legacy 5,000-row cap.
+ */
+export class DataDiffStreamOptions {
+    "sourceDatabase"?: string;
+    "targetDatabase"?: string;
+    "table": string;
+    "keyColumns"?: string[];
+    "where"?: string;
+
+    /**
+     * 0 = stream all rows (no 5,000 cap)
+     */
+    "maxRows"?: number;
+    "maxPreviewRows"?: number;
+    "maxSyncStatements"?: number;
+    "bidirectional"?: boolean;
+
+    /** Creates a new DataDiffStreamOptions instance. */
+    constructor($$source: Partial<DataDiffStreamOptions> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DataDiffStreamOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DataDiffStreamOptions {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("keyColumns" in $$parsedSource) {
+            $$parsedSource["keyColumns"] = $$createField3_0($$parsedSource["keyColumns"]);
+        }
+        return new DataDiffStreamOptions($$parsedSource as Partial<DataDiffStreamOptions>);
+    }
+}
+
+/**
+ * DataDiffStreamResult holds exact streaming counts, rolling SHA-256 dataset hashes,
+ * bounded preview slices, and optional bidirectional sync SQL statements.
+ */
+export class DataDiffStreamResult {
+    "table": string;
+    "keyColumns": string[];
+    "columns": string[];
+    "where"?: string;
+    "addedRows": { [_ in string]?: any }[];
+    "removedRows": { [_ in string]?: any }[];
+    "changedRows": DataDiffRowChange[];
+    "summary": DataDiffSummary;
+    "totalSourceRows": number;
+    "totalTargetRows": number;
+    "sourceHash": string;
+    "targetHash": string;
+    "syncSql": string[];
+    "reverseSyncSql"?: string[];
+    "previewCapped"?: boolean;
+    "syncTruncated"?: boolean;
+    "truncated"?: boolean;
+    "durationMs": number;
+
+    /** Creates a new DataDiffStreamResult instance. */
+    constructor($$source: Partial<DataDiffStreamResult> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("keyColumns" in $$source)) {
+            this["keyColumns"] = [];
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("addedRows" in $$source)) {
+            this["addedRows"] = [];
+        }
+        if (!("removedRows" in $$source)) {
+            this["removedRows"] = [];
+        }
+        if (!("changedRows" in $$source)) {
+            this["changedRows"] = [];
+        }
+        if (!("summary" in $$source)) {
+            this["summary"] = (new DataDiffSummary());
+        }
+        if (!("totalSourceRows" in $$source)) {
+            this["totalSourceRows"] = 0;
+        }
+        if (!("totalTargetRows" in $$source)) {
+            this["totalTargetRows"] = 0;
+        }
+        if (!("sourceHash" in $$source)) {
+            this["sourceHash"] = "";
+        }
+        if (!("targetHash" in $$source)) {
+            this["targetHash"] = "";
+        }
+        if (!("syncSql" in $$source)) {
+            this["syncSql"] = [];
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DataDiffStreamResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DataDiffStreamResult {
+        const $$createField1_0 = $$createType0;
+        const $$createField2_0 = $$createType0;
+        const $$createField4_0 = $$createType2;
+        const $$createField5_0 = $$createType2;
+        const $$createField6_0 = $$createType4;
+        const $$createField7_0 = $$createType5;
+        const $$createField12_0 = $$createType0;
+        const $$createField13_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("keyColumns" in $$parsedSource) {
+            $$parsedSource["keyColumns"] = $$createField1_0($$parsedSource["keyColumns"]);
+        }
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField2_0($$parsedSource["columns"]);
+        }
+        if ("addedRows" in $$parsedSource) {
+            $$parsedSource["addedRows"] = $$createField4_0($$parsedSource["addedRows"]);
+        }
+        if ("removedRows" in $$parsedSource) {
+            $$parsedSource["removedRows"] = $$createField5_0($$parsedSource["removedRows"]);
+        }
+        if ("changedRows" in $$parsedSource) {
+            $$parsedSource["changedRows"] = $$createField6_0($$parsedSource["changedRows"]);
+        }
+        if ("summary" in $$parsedSource) {
+            $$parsedSource["summary"] = $$createField7_0($$parsedSource["summary"]);
+        }
+        if ("syncSql" in $$parsedSource) {
+            $$parsedSource["syncSql"] = $$createField12_0($$parsedSource["syncSql"]);
+        }
+        if ("reverseSyncSql" in $$parsedSource) {
+            $$parsedSource["reverseSyncSql"] = $$createField13_0($$parsedSource["reverseSyncSql"]);
+        }
+        return new DataDiffStreamResult($$parsedSource as Partial<DataDiffStreamResult>);
+    }
+}
+
+/**
  * DataDiffSummary counts added, removed, changed, and unchanged rows in a diff.
  */
 export class DataDiffSummary {
@@ -557,6 +707,38 @@ export class ERTable {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
         }
         return new ERTable($$parsedSource as Partial<ERTable>);
+    }
+}
+
+/**
+ * EncryptedBackupHeaderInfo describes an encrypted backup archive without requiring its passphrase.
+ */
+export class EncryptedBackupHeaderInfo {
+    /**
+     * DEV0ENC1 | DEV0ENC2
+     */
+    "format": string;
+    "sizeBytes": number;
+    "chunkSize"?: number;
+
+    /** Creates a new EncryptedBackupHeaderInfo instance. */
+    constructor($$source: Partial<EncryptedBackupHeaderInfo> = {}) {
+        if (!("format" in $$source)) {
+            this["format"] = "";
+        }
+        if (!("sizeBytes" in $$source)) {
+            this["sizeBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new EncryptedBackupHeaderInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): EncryptedBackupHeaderInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new EncryptedBackupHeaderInfo($$parsedSource as Partial<EncryptedBackupHeaderInfo>);
     }
 }
 
@@ -1924,6 +2106,31 @@ export class TableSortSpec {
 }
 
 /**
+ * TxOptions configures isolation level and read-only mode for a pinned session transaction.
+ */
+export class TxOptions {
+    /**
+     * default | read_uncommitted | read_committed | repeatable_read | serializable
+     */
+    "isolation"?: string;
+    "readOnly"?: boolean;
+
+    /** Creates a new TxOptions instance. */
+    constructor($$source: Partial<TxOptions> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new TxOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): TxOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new TxOptions($$parsedSource as Partial<TxOptions>);
+    }
+}
+
+/**
  * TxStatus summarizes the state of an opt-in pinned session transaction on a connection.
  */
 export class TxStatus {
@@ -1934,6 +2141,9 @@ export class TxStatus {
     "lastActivityAt"?: string;
     "idleTimeoutSec"?: number;
     "statementCount"?: number;
+    "isolation"?: string;
+    "readOnly"?: boolean;
+    "savepoints"?: string[];
 
     /** Creates a new TxStatus instance. */
     constructor($$source: Partial<TxStatus> = {}) {
@@ -1951,7 +2161,11 @@ export class TxStatus {
      * Creates a new TxStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): TxStatus {
+        const $$createField9_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("savepoints" in $$parsedSource) {
+            $$parsedSource["savepoints"] = $$createField9_0($$parsedSource["savepoints"]);
+        }
         return new TxStatus($$parsedSource as Partial<TxStatus>);
     }
 }

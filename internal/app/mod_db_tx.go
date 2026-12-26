@@ -29,6 +29,11 @@ type DiscoveredDBSource struct {
 
 // BeginDBTx starts an opt-in pinned session transaction on connID (5-minute idle auto-rollback).
 func (api *DBAPI) BeginDBTx(connID string) (db.TxStatus, error) {
+	return api.BeginDBTxWithOptions(connID, db.TxOptions{})
+}
+
+// BeginDBTxWithOptions starts a pinned session transaction with configurable isolation level and read-only toggle.
+func (api *DBAPI) BeginDBTxWithOptions(connID string, opts db.TxOptions) (db.TxStatus, error) {
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
 		return db.TxStatus{}, err
@@ -43,12 +48,64 @@ func (api *DBAPI) BeginDBTx(connID string) (db.TxStatus, error) {
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
-	st, err := sqlMgr.BeginTx(ctx, c, pw)
+	st, err := sqlMgr.BeginTxWithOptions(ctx, c, pw, opts)
 	if err != nil {
 		return db.TxStatus{}, err
 	}
 	if deps.Log != nil {
-		deps.Log("db", "info", fmt.Sprintf("started pinned transaction %s on %s (idle auto-rollback %ds)", st.TxID, c.Label, st.IdleTimeoutSec))
+		mode := "rw"
+		if st.ReadOnly {
+			mode = "ro"
+		}
+		deps.Log("db", "info", fmt.Sprintf("started pinned transaction %s on %s (%s/%s, idle auto-rollback %ds)", st.TxID, c.Label, st.Isolation, mode, st.IdleTimeoutSec))
+	}
+	return st, nil
+}
+
+// SavepointDBTx creates a named SAVEPOINT inside the active pinned transaction for connID.
+func (api *DBAPI) SavepointDBTx(connID, name string) (db.TxStatus, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.TxStatus{}, err
+	}
+	st, err := sqlMgr.Savepoint(connID, name)
+	if err != nil {
+		return db.TxStatus{}, err
+	}
+	if deps.Log != nil {
+		deps.Log("db", "info", fmt.Sprintf("created savepoint %q on %s", strings.TrimSpace(name), connID))
+	}
+	return st, nil
+}
+
+// ReleaseDBSavepoint releases the named savepoint (or top of stack when name is empty).
+func (api *DBAPI) ReleaseDBSavepoint(connID, name string) (db.TxStatus, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.TxStatus{}, err
+	}
+	st, err := sqlMgr.ReleaseSavepoint(connID, name)
+	if err != nil {
+		return db.TxStatus{}, err
+	}
+	if deps.Log != nil {
+		deps.Log("db", "ok", fmt.Sprintf("released savepoint on %s", connID))
+	}
+	return st, nil
+}
+
+// RollbackDBToSavepoint rolls back work after the named savepoint (or top of stack when name is empty).
+func (api *DBAPI) RollbackDBToSavepoint(connID, name string) (db.TxStatus, error) {
+	sqlMgr, deps, err := api.m.state()
+	if err != nil {
+		return db.TxStatus{}, err
+	}
+	st, err := sqlMgr.RollbackToSavepoint(connID, name)
+	if err != nil {
+		return db.TxStatus{}, err
+	}
+	if deps.Log != nil {
+		deps.Log("db", "warn", fmt.Sprintf("rolled back to savepoint on %s", connID))
 	}
 	return st, nil
 }

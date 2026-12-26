@@ -40,6 +40,11 @@ import type {
   TableSortSpec,
 } from '../../lib/types';
 
+export interface DBTxOptions {
+  isolation?: 'default' | 'read_uncommitted' | 'read_committed' | 'repeatable_read' | 'serializable' | string;
+  readOnly?: boolean;
+}
+
 export interface DBTxStatus {
   active: boolean;
   connId: string;
@@ -48,6 +53,61 @@ export interface DBTxStatus {
   lastActivityAt?: string;
   idleTimeoutSec?: number;
   statementCount?: number;
+  isolation?: string;
+  readOnly?: boolean;
+  savepoints?: string[];
+}
+
+export interface EncryptedBackupHeaderInfo {
+  format: 'DEV0ENC1' | 'DEV0ENC2' | string;
+  sizeBytes: number;
+  chunkSize?: number;
+}
+
+export interface DataDiffStreamOptions {
+  sourceDatabase?: string;
+  targetDatabase?: string;
+  table: string;
+  keyColumns?: string[];
+  where?: string;
+  maxRows?: number;
+  maxPreviewRows?: number;
+  maxSyncStatements?: number;
+  bidirectional?: boolean;
+}
+
+export interface DataDiffStreamResult {
+  table: string;
+  keyColumns: string[];
+  columns: string[];
+  where?: string;
+  addedRows: Record<string, unknown>[];
+  removedRows: Record<string, unknown>[];
+  changedRows: DataDiffResult['changedRows'];
+  summary: DataDiffResult['summary'];
+  totalSourceRows: number;
+  totalTargetRows: number;
+  sourceHash: string;
+  targetHash: string;
+  syncSql: string[];
+  reverseSyncSql?: string[];
+  previewCapped?: boolean;
+  syncTruncated?: boolean;
+  truncated?: boolean;
+  durationMs: number;
+}
+
+/** Matches backend db.IsProdEnv (prod, production, prod-*, prod_*, production-*, production_*). */
+export function isProdEnv(env?: string): boolean {
+  const norm = (env ?? '').trim().toLowerCase();
+  return (
+    norm === 'prod' ||
+    norm === 'production' ||
+    norm.startsWith('prod-') ||
+    norm.startsWith('prod_') ||
+    norm.startsWith('production-') ||
+    norm.startsWith('production_')
+  );
 }
 
 export interface DiscoveredDBSource {
@@ -305,6 +365,16 @@ export const databaseApi = {
   clearQueryHistory: (connId: string) =>
     invoke<void>('DBAPI', 'ClearQueryHistory', () => wailsDB.ClearQueryHistory(connId)),
   beginDBTx: (connId: string) => invoke<DBTxStatus>('DBAPI', 'BeginDBTx', () => wailsDB.BeginDBTx(connId)),
+  beginDBTxWithOptions: (connId: string, opts: DBTxOptions) =>
+    invoke<DBTxStatus>('DBAPI', 'BeginDBTxWithOptions', () =>
+      wailsDB.BeginDBTxWithOptions(connId, opts as unknown as wdb.TxOptions),
+    ),
+  savepointDBTx: (connId: string, name: string) =>
+    invoke<DBTxStatus>('DBAPI', 'SavepointDBTx', () => wailsDB.SavepointDBTx(connId, name)),
+  releaseDBSavepoint: (connId: string, name: string) =>
+    invoke<DBTxStatus>('DBAPI', 'ReleaseDBSavepoint', () => wailsDB.ReleaseDBSavepoint(connId, name)),
+  rollbackDBToSavepoint: (connId: string, name: string) =>
+    invoke<DBTxStatus>('DBAPI', 'RollbackDBToSavepoint', () => wailsDB.RollbackDBToSavepoint(connId, name)),
   commitDBTx: (connId: string) => invoke<void>('DBAPI', 'CommitDBTx', () => wailsDB.CommitDBTx(connId)),
   rollbackDBTx: (connId: string) => invoke<void>('DBAPI', 'RollbackDBTx', () => wailsDB.RollbackDBTx(connId)),
   getDBTxStatus: (connId: string) =>
@@ -568,9 +638,24 @@ export const databaseApi = {
     invoke<DataDiffResult>('DBAPI', 'DiffDBTableData', () =>
       wailsDB.DiffDBTableData(srcConnId, tgtConnId, opts as unknown as wdb.DataDiffOptions),
     ),
+  diffDBTableDataStream: (srcConnId: string, tgtConnId: string, opts: DataDiffStreamOptions) =>
+    invoke<DataDiffStreamResult>('DBAPI', 'DiffDBTableDataStream', () =>
+      wailsDB.DiffDBTableDataStream(srcConnId, tgtConnId, opts as unknown as wdb.DataDiffStreamOptions),
+    ),
   applyDBDataSync: (tgtConnId: string, database: string, statements: string[], confirmProd = false) =>
     invoke<void>('DBAPI', 'ApplyDBDataSync', () =>
       wailsDB.ApplyDBDataSync(tgtConnId, database, statements, confirmProd),
+    ),
+  applyDBDataSyncDirection: (
+    srcConnId: string,
+    tgtConnId: string,
+    direction: 'forward' | 'reverse',
+    database: string,
+    statements: string[],
+    confirmProd = false,
+  ) =>
+    invoke<void>('DBAPI', 'ApplyDBDataSyncDirection', () =>
+      wailsDB.ApplyDBDataSyncDirection(srcConnId, tgtConnId, direction, database, statements, confirmProd),
     ),
   exportEncryptedDBBackup: (connId: string, opts: SQLExportOptions, passphrase: string) =>
     invoke<ExportResult>('DBAPI', 'ExportEncryptedDBBackup', () =>
@@ -579,6 +664,18 @@ export const databaseApi = {
   restoreEncryptedDBBackup: (connId: string, encPath: string, passphrase: string, confirmProd = false) =>
     invoke<ImportResult>('DBAPI', 'RestoreEncryptedDBBackup', () =>
       wailsDB.RestoreEncryptedDBBackup(connId, encPath, passphrase, confirmProd),
+    ),
+  inspectEncryptedDBBackup: (encPath: string) =>
+    invoke<EncryptedBackupHeaderInfo>('DBAPI', 'InspectEncryptedDBBackup', () =>
+      wailsDB.InspectEncryptedDBBackup(encPath),
+    ),
+  exportEncryptedDBBackupV2: (connId: string, opts: SQLExportOptions, passphraseRef: string) =>
+    invoke<ExportResult>('DBAPI', 'ExportEncryptedDBBackupV2', () =>
+      wailsDB.ExportEncryptedDBBackupV2(connId, opts as unknown as wdb.SQLExportOptions, passphraseRef),
+    ),
+  restoreEncryptedDBBackupV2: (connId: string, encPath: string, passphraseRef: string, confirmProd = false) =>
+    invoke<ImportResult>('DBAPI', 'RestoreEncryptedDBBackupV2', () =>
+      wailsDB.RestoreEncryptedDBBackupV2(connId, encPath, passphraseRef, confirmProd),
     ),
   searchDBCatalog: (query: string, limit = 20) =>
     invoke<DBCatalogHit[]>(

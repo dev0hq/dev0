@@ -2,7 +2,8 @@
   import { EditorView } from '@codemirror/view';
   import { UiButton, UiCodeEditor, UiDropdownMenu, UiMetaRow, type UiMenuItem } from '../../components/ui';
   import type { QueryResult } from '../../lib/types';
-  import type { DBTxStatus } from '../../modules/database/api';
+  import type { DBTxOptions, DBTxStatus } from '../../modules/database/api';
+  import DbTxControls from './DbTxControls.svelte';
   import {
     extractNamedParams,
     extractStatementAtCursor,
@@ -26,13 +27,16 @@
     isReadOnly: boolean;
     running: boolean;
     explaining?: boolean;
+    connId?: string;
     txStatus?: DBTxStatus | null;
     txBusy?: boolean;
     timeoutSec?: number;
     onTimeoutChange?: (sec: number) => void;
     onBeginTx?: () => void;
+    onBeginTxWithOptions?: (opts: DBTxOptions) => void;
     onCommitTx?: () => void;
     onRollbackTx?: () => void;
+    onTxStatusChange?: (st: DBTxStatus | null) => void;
     onRun: (explicitSql?: string) => void;
     onExplain?: () => void;
     onOpenDdl?: () => void;
@@ -47,37 +51,12 @@
   }
 
   let {
-    sql = $bindable(),
-    sqlTabs,
-    activeSqlTabId,
-    sqlSchema,
-    draggingSQL,
-    activeDatabase = '',
-    activeTable,
-    result,
-    errorMsg,
-    hasActive,
-    isReadOnly,
-    running,
-    explaining = false,
-    txStatus = null,
-    txBusy = false,
-    timeoutSec = 30,
-    onTimeoutChange,
-    onBeginTx,
-    onCommitTx,
-    onRollbackTx,
-    onRun,
-    onExplain,
-    onOpenDdl,
-    onFormat,
-    onSelectTab,
-    onAddTab,
-    onCloseTab,
-    onRenameTab,
-    onClear,
-    onOpenImport,
-    onDismissError,
+    sql = $bindable(), sqlTabs, activeSqlTabId, sqlSchema, draggingSQL, activeDatabase = '', activeTable,
+    result, errorMsg, hasActive, isReadOnly, running, explaining = false, connId = '',
+    txStatus = null, txBusy = false, timeoutSec = 30, onTimeoutChange,
+    onBeginTx, onBeginTxWithOptions, onCommitTx, onRollbackTx, onTxStatusChange,
+    onRun, onExplain, onOpenDdl, onFormat, onSelectTab, onAddTab, onCloseTab,
+    onRenameTab, onClear, onOpenImport, onDismissError,
   }: Props = $props();
 
   let editorRef: UiCodeEditor | undefined = $state();
@@ -215,15 +194,7 @@
         ariaLabel="Insert SQL snippet"
         items={snippetItems}
       />
-      {#if hasActive && !isReadOnly && onBeginTx && onCommitTx && onRollbackTx}
-        {#if txStatus?.active}
-          <span class="badge warn mono">TX ({txStatus.statementCount ?? 0})</span>
-          <UiButton size="sm" variant="ghost" disabled={txBusy} onclick={onCommitTx}>Commit</UiButton>
-          <UiButton size="sm" variant="ghost" disabled={txBusy} onclick={onRollbackTx}>Rollback</UiButton>
-        {:else}
-          <UiButton size="sm" variant="ghost" disabled={txBusy} onclick={onBeginTx}>Begin Tx</UiButton>
-        {/if}
-      {/if}
+      <DbTxControls {hasActive} {isReadOnly} {connId} {txStatus} {txBusy} {onBeginTx} {onBeginTxWithOptions} {onCommitTx} {onRollbackTx} {onTxStatusChange} />
       {#if onTimeoutChange}
         <label class="inline-kv mono muted" title="Query timeout in seconds (1–300)">
           <input

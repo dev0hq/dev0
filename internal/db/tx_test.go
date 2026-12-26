@@ -118,3 +118,68 @@ func TestPinnedTxShutdownRollback(t *testing.T) {
 		t.Fatalf("expected 0 rows after shutdown rollback, got res=%+v err=%v", res, err)
 	}
 }
+
+func TestPinnedTxSavepointStackAndOptions(t *testing.T) {
+	mgr, conn := setupTxSQLite(t)
+
+	// Invalid isolation rejected.
+	if _, err := mgr.BeginTxWithOptions(context.Background(), conn, "", TxOptions{Isolation: "bogus"}); err == nil {
+		t.Fatal("expected error for unsupported isolation level")
+	}
+
+	// Read-only connection allows read-only tx but rejects write tx.
+	ro := conn
+	ro.ReadOnly = true
+	if st, err := mgr.BeginTxWithOptions(context.Background(), ro, "", TxOptions{ReadOnly: true, Isolation: "serializable"}); err != nil || !st.ReadOnly || st.Isolation != "serializable" {
+		t.Fatalf("expected read-only serializable tx, got st=%+v err=%v", st, err)
+	}
+	if err := mgr.RollbackTx(ro.ID); err != nil {
+		t.Fatalf("rollback ro tx: %v", err)
+	}
+
+	// Savepoint stack: insert 1 -> sp1 -> insert 2 -> sp2 -> insert 3 -> rollback to sp2 -> insert 4 -> release sp2 -> rollback to sp1 -> commit.
+	st, err := mgr.BeginTxWithOptions(context.Background(), conn, "", TxOptions{Isolation: "serializable"})
+	if err != nil || !st.Active || st.Isolation != "serializable" {
+		t.Fatalf("BeginTxWithOptions: st=%+v err=%v", st, err)
+	}
+	if _, err := mgr.RunQuery("q1", conn, "", `INSERT INTO items (id, name) VALUES (1, 'keep-outer')`, false, 0, 0); err != nil {
+		t.Fatalf("insert 1: %v", err)
+	}
+	// Unsafe savepoint name rejected.
+	if _, err := mgr.Savepoint(conn.ID, "sp; DROP TABLE items"); err == nil {
+		t.Fatal("expected invalid savepoint name rejection")
+	}
+	st, err = mgr.Savepoint(conn.ID, "sp1")
+	if err != nil || len(st.Savepoints) != 1 || st.Savepoints[0] != "sp1" {
+		t.Fatalf("Savepoint sp1: st=%+v err=%v", st, err)
+	}
+	if _, err := mgr.RunQuery("q2", conn, "", `INSERT INTO items (id, name) VALUES (2, 'after-sp1')`, false, 0, 0); err != nil {
+		t.Fatalf("insert 2: %v", err)
+	}
+	st, err = mgr.Savepoint(conn.ID, "sp2")
+	if err != nil || len(st.Savepoints) != 2 {
+		t.Fatalf("Savepoint sp2: st=%+v err=%v", st, err)
+	}
+	if _, err := mgr.RunQuery("q3", conn, "", `INSERT INTO items (id, name) VALUES (3, 'undo-sp2')`, false, 0, 0); err != nil {
+		t.Fatalf("insert 3: %v", err)
+	}
+	st, err = mgr.RollbackToSavepoint(conn.ID, "")
+	if err != nil || len(st.Savepoints) != 2 {
+		t.Fatalf("RollbackToSavepoint top (keeps sp2): st=%+v err=%v", st, err)
+	}
+	st, err = mgr.ReleaseSavepoint(conn.ID, "sp2")
+	if err != nil || len(st.Savepoints) != 1 {
+		t.Fatalf("ReleaseSavepoint sp2: st=%+v err=%v", st, err)
+	}
+	st, err = mgr.RollbackToSavepoint(conn.ID, "sp1")
+	if err != nil || len(st.Savepoints) != 1 {
+		t.Fatalf("RollbackToSavepoint sp1: st=%+v err=%v", st, err)
+	}
+	if err := mgr.CommitTx(conn.ID); err != nil {
+		t.Fatalf("CommitTx: %v", err)
+	}
+	res, err := mgr.RunQuery("qv", conn, "", `SELECT id, name FROM items ORDER BY id`, true, 0, 0)
+	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != int64(1) {
+		t.Fatalf("expected only row 1 committed after savepoint rollbacks, got res=%+v err=%v", res, err)
+	}
+}
