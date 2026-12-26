@@ -413,6 +413,75 @@ export class PrefixMemNode {
 }
 
 /**
+ * PrefixMemReport wraps a filtered prefix memory tree with sampling metadata and estimated total bytes.
+ */
+export class PrefixMemReport {
+    "pattern": string;
+    "separator": string;
+    "sampledKeys": number;
+    "sampledBytes": number;
+    "avgBytesPerKey": number;
+    "totalDbKeys": number;
+    "estimatedTotalBytes": number;
+    "estimatedExact": boolean;
+    "estimationNote"?: string;
+    "scanIterations": number;
+    "truncated": boolean;
+    "nodes": PrefixMemNode[];
+
+    /** Creates a new PrefixMemReport instance. */
+    constructor($$source: Partial<PrefixMemReport> = {}) {
+        if (!("pattern" in $$source)) {
+            this["pattern"] = "";
+        }
+        if (!("separator" in $$source)) {
+            this["separator"] = "";
+        }
+        if (!("sampledKeys" in $$source)) {
+            this["sampledKeys"] = 0;
+        }
+        if (!("sampledBytes" in $$source)) {
+            this["sampledBytes"] = 0;
+        }
+        if (!("avgBytesPerKey" in $$source)) {
+            this["avgBytesPerKey"] = 0;
+        }
+        if (!("totalDbKeys" in $$source)) {
+            this["totalDbKeys"] = 0;
+        }
+        if (!("estimatedTotalBytes" in $$source)) {
+            this["estimatedTotalBytes"] = 0;
+        }
+        if (!("estimatedExact" in $$source)) {
+            this["estimatedExact"] = false;
+        }
+        if (!("scanIterations" in $$source)) {
+            this["scanIterations"] = 0;
+        }
+        if (!("truncated" in $$source)) {
+            this["truncated"] = false;
+        }
+        if (!("nodes" in $$source)) {
+            this["nodes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PrefixMemReport instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PrefixMemReport {
+        const $$createField11_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("nodes" in $$parsedSource) {
+            $$parsedSource["nodes"] = $$createField11_0($$parsedSource["nodes"]);
+        }
+        return new PrefixMemReport($$parsedSource as Partial<PrefixMemReport>);
+    }
+}
+
+/**
  * RedisTestResult summarizes a detailed Redis connectivity test including
  * latency, server version, topology mode, DB size, SSH tunnel, and TLS status.
  */
@@ -579,6 +648,43 @@ export class SlowlogEntry {
 }
 
 /**
+ * StreamAutoClaimResult holds entries reclaimed by XAUTOCLAIM plus the next cursor and deleted IDs.
+ */
+export class StreamAutoClaimResult {
+    "nextStart": string;
+    "entries": StreamEntry[];
+    "deletedIds"?: string[];
+
+    /** Creates a new StreamAutoClaimResult instance. */
+    constructor($$source: Partial<StreamAutoClaimResult> = {}) {
+        if (!("nextStart" in $$source)) {
+            this["nextStart"] = "";
+        }
+        if (!("entries" in $$source)) {
+            this["entries"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamAutoClaimResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamAutoClaimResult {
+        const $$createField1_0 = $$createType12;
+        const $$createField2_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("entries" in $$parsedSource) {
+            $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
+        }
+        if ("deletedIds" in $$parsedSource) {
+            $$parsedSource["deletedIds"] = $$createField2_0($$parsedSource["deletedIds"]);
+        }
+        return new StreamAutoClaimResult($$parsedSource as Partial<StreamAutoClaimResult>);
+    }
+}
+
+/**
  * StreamEntry represents one entry inside a Redis stream.
  */
 export class StreamEntry {
@@ -601,7 +707,7 @@ export class StreamEntry {
      * Creates a new StreamEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamEntry {
-        const $$createField1_0 = $$createType11;
+        const $$createField1_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
             $$parsedSource["values"] = $$createField1_0($$parsedSource["values"]);
@@ -651,6 +757,50 @@ export class StreamGroupInfo {
     static createFrom($$source: any = {}): StreamGroupInfo {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new StreamGroupInfo($$parsedSource as Partial<StreamGroupInfo>);
+    }
+}
+
+/**
+ * StreamLagAlert reports a consumer group whose lag exceeds a configured threshold.
+ */
+export class StreamLagAlert {
+    "group": string;
+    "lag": number;
+    "pending": number;
+
+    /**
+     * warn | err
+     */
+    "severity": string;
+    "message": string;
+
+    /** Creates a new StreamLagAlert instance. */
+    constructor($$source: Partial<StreamLagAlert> = {}) {
+        if (!("group" in $$source)) {
+            this["group"] = "";
+        }
+        if (!("lag" in $$source)) {
+            this["lag"] = 0;
+        }
+        if (!("pending" in $$source)) {
+            this["pending"] = 0;
+        }
+        if (!("severity" in $$source)) {
+            this["severity"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamLagAlert instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamLagAlert {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamLagAlert($$parsedSource as Partial<StreamLagAlert>);
     }
 }
 
@@ -717,7 +867,7 @@ export class StreamRangeResult {
      * Creates a new StreamRangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamRangeResult {
-        const $$createField2_0 = $$createType13;
+        const $$createField2_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
@@ -859,9 +1009,9 @@ const $$createType7 = $Create.Array($$createType6);
 const $$createType8 = KeyInfo.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = $Create.Array($Create.Any);
-const $$createType11 = $Create.Map($Create.Any, $Create.Any);
-const $$createType12 = StreamEntry.createFrom;
-const $$createType13 = $Create.Array($$createType12);
+const $$createType11 = StreamEntry.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $Create.Map($Create.Any, $Create.Any);
 const $$createType14 = ModuleInfo.createFrom;
 const $$createType15 = $Create.Array($$createType14);
 const $$createType16 = ZSetMember.createFrom;

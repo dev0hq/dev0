@@ -138,6 +138,35 @@ export interface RedisStreamPendingEntry {
   retryCount: number;
 }
 
+export interface RedisStreamAutoClaimResult {
+  nextStart: string;
+  entries: RedisStreamEntry[];
+  deletedIds?: string[];
+}
+
+export interface RedisStreamLagAlert {
+  group: string;
+  lag: number;
+  pending: number;
+  severity: 'warn' | 'err' | string;
+  message: string;
+}
+
+export interface RedisPrefixMemReport {
+  pattern: string;
+  separator: string;
+  sampledKeys: number;
+  sampledBytes: number;
+  avgBytesPerKey: number;
+  totalDbKeys: number;
+  estimatedTotalBytes: number;
+  estimatedExact: boolean;
+  estimationNote?: string;
+  scanIterations: number;
+  truncated: boolean;
+  nodes: RedisPrefixMemNode[];
+}
+
 export interface RedisConsoleHistoryEntry {
   id: number;
   connectionId: string;
@@ -312,6 +341,53 @@ export const redisApi = {
     ),
   redisStreamAck: (connId: string, key: string, group: string, ids: string[], confirmProd: boolean) =>
     invoke<number>('RedisAPI', 'RedisStreamAck', () => wailsRedis.RedisStreamAck(connId, key, group, ids, confirmProd)),
+  redisStreamGroupCreate: (
+    connId: string,
+    key: string,
+    group: string,
+    startId: string,
+    mkStream: boolean,
+    confirmProd: boolean,
+  ) =>
+    invoke<void>('RedisAPI', 'RedisStreamGroupCreate', () =>
+      wailsRedis.RedisStreamGroupCreate(connId, key, group, startId, mkStream, confirmProd),
+    ),
+  redisStreamGroupDestroy: (connId: string, key: string, group: string, confirmProd: boolean) =>
+    invoke<number>('RedisAPI', 'RedisStreamGroupDestroy', () =>
+      wailsRedis.RedisStreamGroupDestroy(connId, key, group, confirmProd),
+    ),
+  redisStreamClaim: (
+    connId: string,
+    key: string,
+    group: string,
+    consumer: string,
+    minIdleMs: number,
+    ids: string[],
+    confirmProd: boolean,
+  ) =>
+    invoke<RedisStreamEntry[]>('RedisAPI', 'RedisStreamClaim', () =>
+      wailsRedis.RedisStreamClaim(connId, key, group, consumer, minIdleMs, ids, confirmProd),
+    ),
+  redisStreamAutoClaim: (
+    connId: string,
+    key: string,
+    group: string,
+    consumer: string,
+    minIdleMs: number,
+    start: string,
+    count: number,
+    confirmProd: boolean,
+  ) =>
+    invoke<RedisStreamAutoClaimResult>('RedisAPI', 'RedisStreamAutoClaim', () =>
+      wailsRedis.RedisStreamAutoClaim(connId, key, group, consumer, minIdleMs, start, count, confirmProd),
+    ),
+  redisStreamLagAlerts: (connId: string, key: string, threshold = 100) =>
+    invoke<RedisStreamLagAlert[]>(
+      'RedisAPI',
+      'RedisStreamLagAlerts',
+      () => wailsRedis.RedisStreamLagAlerts(connId, key, threshold),
+      () => [],
+    ),
   redisPublish: (connId: string, channel: string, payload: string, confirmProd: boolean) =>
     invoke<number>('RedisAPI', 'RedisPublish', () => wailsRedis.RedisPublish(connId, channel, payload, confirmProd)),
   redisConsoleHistory: (connId: string, limit = 200) =>
@@ -360,6 +436,25 @@ export const redisApi = {
       'RedisAnalyzePrefixMemory',
       () => wailsRedis.RedisAnalyzePrefixMemory(connId, sep, maxKeys),
       () => [],
+    ),
+  redisAnalyzePrefixMemoryFiltered: (connId: string, sep = ':', pattern = '*', maxKeys = 2000) =>
+    invoke<RedisPrefixMemReport>(
+      'RedisAPI',
+      'RedisAnalyzePrefixMemoryFiltered',
+      () => wailsRedis.RedisAnalyzePrefixMemoryFiltered(connId, sep, pattern, maxKeys),
+      () => ({
+        pattern,
+        separator: sep,
+        sampledKeys: 0,
+        sampledBytes: 0,
+        avgBytesPerKey: 0,
+        totalDbKeys: 0,
+        estimatedTotalBytes: 0,
+        estimatedExact: true,
+        scanIterations: 0,
+        truncated: false,
+        nodes: [],
+      }),
     ),
   redisStartMonitor: (connId: string, confirmProd = false) =>
     invoke<void>('RedisAPI', 'RedisStartMonitor', () => wailsRedis.RedisStartMonitor(connId, confirmProd)),

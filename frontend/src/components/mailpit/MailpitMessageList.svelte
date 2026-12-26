@@ -7,11 +7,15 @@
     messages: MailpitMessageSummary[];
     selectedId: string | null;
     search: string;
+    tags?: string[];
+    selectedTag?: string;
     pageStart: number;
     totalCount: number;
     busy: boolean;
     errorMsg: string;
     onSearchChange: (val: string) => void;
+    onTagChange?: (tag: string) => void;
+    onDeleteBySearch?: () => void;
     onClearSearch: () => void;
     onRefresh: (start?: number) => void;
     onOpenMessage: (id: string) => void;
@@ -21,11 +25,15 @@
     messages,
     selectedId,
     search,
+    tags = [],
+    selectedTag = '',
     pageStart,
     totalCount,
     busy,
     errorMsg,
     onSearchChange,
+    onTagChange,
+    onDeleteBySearch,
     onClearSearch,
     onRefresh,
     onOpenMessage,
@@ -43,6 +51,41 @@
       aria-label="Search emails"
       spellcheck="false"
     />
+    {#if tags.length > 0 || search.trim() || selectedTag}
+      <div class="tag-filter-row">
+        {#if tags.length > 0}
+          <button
+            type="button"
+            class="tag-chip mono"
+            class:active={!selectedTag}
+            onclick={() => onTagChange?.('')}
+          >
+            All
+          </button>
+          {#each tags as tag (tag)}
+            <button
+              type="button"
+              class="tag-chip mono"
+              class:active={selectedTag === tag}
+              onclick={() => onTagChange?.(selectedTag === tag ? '' : tag)}
+            >
+              {tag}
+            </button>
+          {/each}
+        {/if}
+        {#if (search.trim() || selectedTag) && onDeleteBySearch && totalCount > 0}
+          <button
+            type="button"
+            class="del-match-btn mono"
+            disabled={busy}
+            title="Delete all messages matching the current filter"
+            onclick={() => onDeleteBySearch?.()}
+          >
+            Delete matches ({totalCount})
+          </button>
+        {/if}
+      </div>
+    {/if}
   </div>
   {#if errorMsg && messages.length === 0}
     <div class="wb-empty">
@@ -126,6 +169,35 @@
     width: 100%;
     height: var(--input-h-sm);
     font-size: 0.8571rem;
+  }
+  .tag-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .tag-chip,
+  .del-match-btn {
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 0.7857rem;
+    cursor: pointer;
+  }
+  .tag-chip.active {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .del-match-btn {
+    margin-left: auto;
+    color: var(--red);
+    border-color: var(--red-bg);
+  }
+  .del-match-btn:hover:not(:disabled) {
+    background: var(--red-bg);
   }
   .mrow {
     position: relative;

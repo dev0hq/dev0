@@ -2,6 +2,33 @@ import * as wailsLogs from '../../../bindings/github.com/dev0hq/dev0/internal/ap
 import { invoke } from '../../lib/invoke';
 import type { ErrorGroup, LogEntry, LogFilterPreset, LogQueryResult, LogQueryV2Options } from '../../lib/types';
 
+export interface LogAlertRule {
+  id: string;
+  name: string;
+  source: string;
+  minLevel: string;
+  pattern: string;
+  enabled: boolean;
+  cooldownSec: number;
+  createdAt?: string;
+}
+
+export interface LogAlertMatch {
+  ruleId: string;
+  ruleName: string;
+  source: string;
+  level: string;
+  message: string;
+  ts: string;
+}
+
+export interface LogWatchItem {
+  workspaceKey: string;
+  path: string;
+  parser: string;
+  createdAt?: string;
+}
+
 export const logsApi = {
   queryLogsV2: (opts: LogQueryV2Options) =>
     invoke<LogQueryResult>(
@@ -75,5 +102,43 @@ export const logsApi = {
       'TailMergedLogFiles',
       () => wailsLogs.TailMergedLogFiles(paths, limit),
       () => [],
+    ),
+  listLogAlertRules: () =>
+    invoke<LogAlertRule[]>(
+      'LogsAPI',
+      'ListLogAlertRules',
+      () => wailsLogs.ListLogAlertRules(),
+      () => [],
+    ),
+  saveLogAlertRule: (rule: LogAlertRule) =>
+    invoke<LogAlertRule>('LogsAPI', 'SaveLogAlertRule', () =>
+      wailsLogs.SaveLogAlertRule(rule as unknown as Parameters<typeof wailsLogs.SaveLogAlertRule>[0]),
+    ),
+  deleteLogAlertRule: (id: string) =>
+    invoke<void>('LogsAPI', 'DeleteLogAlertRule', () => wailsLogs.DeleteLogAlertRule(id)),
+  evaluateLogAlerts: (entries: LogEntry[]) =>
+    invoke<LogAlertMatch[]>(
+      'LogsAPI',
+      'EvaluateLogAlerts',
+      () => wailsLogs.EvaluateLogAlerts(entries as unknown as Parameters<typeof wailsLogs.EvaluateLogAlerts>[0]),
+      () => [],
+    ),
+  exportLogs: (opts: LogQueryV2Options, format: 'jsonl' | 'csv' | 'log') =>
+    invoke<string>(
+      'LogsAPI',
+      'ExportLogs',
+      () => wailsLogs.ExportLogs(opts as unknown as Parameters<typeof wailsLogs.ExportLogs>[0], format),
+      () => '',
+    ),
+  listLogWatchSet: (workspaceKey: string) =>
+    invoke<LogWatchItem[]>(
+      'LogsAPI',
+      'ListLogWatchSet',
+      () => wailsLogs.ListLogWatchSet(workspaceKey),
+      () => [],
+    ),
+  saveLogWatchSet: (workspaceKey: string, items: LogWatchItem[]) =>
+    invoke<void>('LogsAPI', 'SaveLogWatchSet', () =>
+      wailsLogs.SaveLogWatchSet(workspaceKey, items as unknown as Parameters<typeof wailsLogs.SaveLogWatchSet>[1]),
     ),
 };

@@ -97,3 +97,23 @@ func (api *RedisAPI) RedisSelectDB(connID string, dbIndex int) error {
 	api.m.mu.Unlock()
 	return nil
 }
+
+// RedisAnalyzePrefixMemoryFiltered samples up to 2,000 keys matching pattern (capped at 64 SCAN iterations)
+// and returns a prefix memory tree with total DB byte extrapolation metadata.
+func (api *RedisAPI) RedisAnalyzePrefixMemoryFiltered(connID, sep, pattern string, maxKeys int) (redisx.PrefixMemReport, error) {
+	client, deps, err := api.m.state()
+	if err != nil {
+		return redisx.PrefixMemReport{}, err
+	}
+	c, pw, err := api.m.resolveConn(deps, connID)
+	if err != nil {
+		return redisx.PrefixMemReport{}, err
+	}
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
+	defer cancel()
+	return client.AnalyzePrefixMemoryFiltered(ctx, c, pw, sep, pattern, maxKeys)
+}

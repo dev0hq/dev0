@@ -88,6 +88,11 @@ type MessageDetail struct {
 	HTML        string       `json:"html"`
 }
 
+// validateBaseURL enforces http/https schemes, a non-empty host, and no embedded userinfo.
+// Loopback guard policy:
+//   - dev0's ServicesModule.mailpitBaseURL() resolves exclusively to config.BindAddress (default 127.0.0.1).
+//   - Custom/remote URLs remain allowed for configured or test instances, but destructive bulk operations
+//     such as DeleteBySearch MUST check IsLoopbackBaseURL and require explicit confirmRemote confirmation.
 func validateBaseURL(baseURL string) (string, error) {
 	b := strings.TrimSpace(baseURL)
 	if b == "" {
@@ -100,7 +105,29 @@ func validateBaseURL(baseURL string) (string, error) {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("mailpit URL must use http:// or https:// with a valid host")
 	}
+	if u.User != nil {
+		return "", fmt.Errorf("mailpit URL must not contain userinfo credentials")
+	}
 	return strings.TrimRight(b, "/"), nil
+}
+
+// IsLoopbackBaseURL reports whether baseURL resolves syntactically to a loopback host
+// (localhost, 127.0.0.0/8, or ::1). Non-loopback URLs are treated as remote.
+func IsLoopbackBaseURL(baseURL string) bool {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func joinAddrs(addrs []Address) string {
@@ -428,6 +455,115 @@ func UnreadCountForAddr(bindAddr string, port int) int {
 		return 0
 	}
 	return payload.Unread
+}
+
+// ListTags fetches all available message tags from Mailpit's /api/v1/tags endpoint.
+func ListTags(baseURL string) ([]string, error) {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := mailpitClient.Get(base + "/api/v1/tags")
+	if err != nil {
+		return nil, fmt.Errorf("mailpit unreachable: %w", err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("mailpit tags HTTP %d", resp.StatusCode)
+	}
+	var tags []string
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMailpitBodyBytes)).Decode(&tags); err != nil {
+		return nil, err
+	}
+	if tags == nil {
+		tags = []string{}
+	}
+	return tags, nil
+}
+
+// BuildTagSearchQuery combines an optional free-text Mailpit search query with a tag filter.
+func BuildTagSearchQuery(query, tag string) string {
+	q := strings.TrimSpace(query)
+	t := strings.TrimSpace(tag)
+	if t == "" {
+		return q
+	}
+	escaped := strings.ReplaceAll(t, `"`, `\"`)
+	tagClause := fmt.Sprintf(`tag:"%s"`, escaped)
+	if q == "" {
+		return tagClause
+	}
+	return tagClause + " " + q
+}
+
+// SearchMessagesByTag searches Mailpit messages filtered by an optional tag and query string.
+func SearchMessagesByTag(baseURL, query, tag string, start, limit int) (MessagePage, error) {
+	return SearchMessages(baseURL, BuildTagSearchQuery(query, tag), start, limit)
+}
+
+// DeleteBySearch deletes all messages matching query. Remote (non-loopback) targets
+// require confirmRemote to be true before executing the bulk delete.
+func DeleteBySearch(baseURL, query string, confirmRemote bool) (int, error) {
+	base, err := validateBaseURL(baseURL)
+	if err != nil {
+		return 0, err
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return 0, fmt.Errorf("search query is required for bulk delete")
+	}
+	if !IsLoopbackBaseURL(base) && !confirmRemote {
+		return 0, fmt.Errorf("bulk delete on remote Mailpit %q requires explicit confirmation", base)
+	}
+	page, err := SearchMessages(base, q, 0, 200)
+	if err != nil {
+		return 0, err
+	}
+	if page.Total == 0 || len(page.Messages) == 0 {
+		return 0, nil
+	}
+	// Prefer Mailpit's native DELETE /api/v1/search; fall back to bounded DELETE /api/v1/messages with IDs.
+	req, err := http.NewRequest(http.MethodDelete, base+"/api/v1/search?query="+url.QueryEscape(q), nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := mailpitClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMailpitDrainBytes))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return page.Total, nil
+	}
+	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+		return 0, fmt.Errorf("mailpit delete-by-search HTTP %d", resp.StatusCode)
+	}
+	ids := make([]string, 0, len(page.Messages))
+	for _, m := range page.Messages {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	payload, _ := json.Marshal(map[string]any{"ids": ids})
+	fallbackReq, err := http.NewRequest(http.MethodDelete, base+"/api/v1/messages", strings.NewReader(string(payload)))
+	if err != nil {
+		return 0, err
+	}
+	fallbackReq.Header.Set("Content-Type", "application/json")
+	fResp, err := mailpitClient.Do(fallbackReq)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(fResp.Body, maxMailpitDrainBytes))
+	_ = fResp.Body.Close()
+	if fResp.StatusCode >= 300 {
+		return 0, fmt.Errorf("mailpit delete-by-ids HTTP %d", fResp.StatusCode)
+	}
+	return len(ids), nil
 }
 
 func formatAddr(a Address) string {

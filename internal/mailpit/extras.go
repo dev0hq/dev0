@@ -3,6 +3,7 @@ package mailpit
 import (
 	"encoding/json"
 	"fmt"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"net/url"
@@ -148,8 +149,8 @@ func ExtractQuickActions(text, html string) []ExtractedAction {
 			add("otp", "OTP "+m[1], m[1])
 		}
 	}
-	for _, u := range actionURLRe.FindAllString(combined, 12) {
-		u = strings.TrimRight(u, `.,;:)'"`)
+	for _, rawURL := range actionURLRe.FindAllString(combined, 12) {
+		u := strings.TrimRight(stdhtml.UnescapeString(rawURL), `.,;:)'"`)
 		if !actionPathRe.MatchString(u) {
 			continue
 		}
@@ -168,4 +169,149 @@ func ExtractQuickActions(text, html string) []ExtractedAction {
 		add("link", label, u)
 	}
 	return out
+}
+
+const maxHTMLAuditBytes = 512 << 10 // 512 KiB audit cap
+
+var (
+	auditAnchorRe   = regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
+	auditHrefAttrRe = regexp.MustCompile(`(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	auditAriaAttrRe = regexp.MustCompile(`(?is)\baria-label\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	auditImgRe      = regexp.MustCompile(`(?is)<img\b([^>]*)>`)
+	auditAltAttrRe  = regexp.MustCompile(`(?is)\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	auditSrcAttrRe  = regexp.MustCompile(`(?is)\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	auditHTMLTagRe  = regexp.MustCompile(`(?is)<html\b([^>]*)>`)
+	auditLangAttrRe = regexp.MustCompile(`(?is)\blang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	auditTitleRe    = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
+)
+
+// HTMLAuditIssue reports one link or accessibility finding inside an email HTML body.
+type HTMLAuditIssue struct {
+	Severity string `json:"severity"` // err | warn | info
+	Rule     string `json:"rule"`
+	Message  string `json:"message"`
+	Snippet  string `json:"snippet,omitempty"`
+}
+
+// HTMLAuditReport summarizes pure-Go HTML link and accessibility checks for a Mailpit message.
+type HTMLAuditReport struct {
+	LinkCount  int              `json:"linkCount"`
+	ImageCount int              `json:"imageCount"`
+	Passed     bool             `json:"passed"`
+	Issues     []HTMLAuditIssue `json:"issues"`
+}
+
+func firstSubmatch(matches []string) string {
+	for i := 1; i < len(matches); i++ {
+		if matches[i] != "" {
+			return matches[i]
+		}
+	}
+	return ""
+}
+
+func trimAuditSnippet(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 120 {
+		return s[:120] + "…"
+	}
+	return s
+}
+
+// AuditHTML performs bounded, pure-Go link sanity and basic accessibility checks on email HTML.
+func AuditHTML(rawHTML string) HTMLAuditReport {
+	report := HTMLAuditReport{Passed: true, Issues: []HTMLAuditIssue{}}
+	src := rawHTML
+	if len(src) > maxHTMLAuditBytes {
+		src = src[:maxHTMLAuditBytes]
+		report.Issues = append(report.Issues, HTMLAuditIssue{
+			Severity: "info",
+			Rule:     "size-cap",
+			Message:  fmt.Sprintf("HTML truncated to %d KiB for audit.", maxHTMLAuditBytes>>10),
+		})
+	}
+	if strings.TrimSpace(src) == "" {
+		return report
+	}
+
+	addIssue := func(severity, rule, msg, snippet string) {
+		if len(report.Issues) >= 50 {
+			return
+		}
+		if severity == "err" || severity == "warn" {
+			report.Passed = false
+		}
+		report.Issues = append(report.Issues, HTMLAuditIssue{
+			Severity: severity,
+			Rule:     rule,
+			Message:  msg,
+			Snippet:  trimAuditSnippet(snippet),
+		})
+	}
+
+	if hm := auditHTMLTagRe.FindStringSubmatch(src); len(hm) > 1 {
+		if !auditLangAttrRe.MatchString(hm[1]) {
+			addIssue("info", "html-lang", "Missing lang attribute on <html>.", hm[0])
+		}
+	}
+	if tm := auditTitleRe.FindStringSubmatch(src); len(tm) > 1 {
+		if strings.TrimSpace(htmlTagStripRe.ReplaceAllString(tm[1], "")) == "" {
+			addIssue("info", "title-empty", "Email <title> is empty.", tm[0])
+		}
+	} else if strings.Contains(strings.ToLower(src), "<html") {
+		addIssue("info", "title-missing", "Missing <title> in HTML email document.", "")
+	}
+
+	for _, am := range auditAnchorRe.FindAllStringSubmatch(src, 200) {
+		report.LinkCount++
+		attrs, inner := am[1], am[2]
+		hm := auditHrefAttrRe.FindStringSubmatch(attrs)
+		if len(hm) == 0 {
+			addIssue("warn", "link-missing-href", "Anchor element is missing an href attribute.", am[0])
+			continue
+		}
+		rawHref := strings.TrimSpace(stdhtml.UnescapeString(firstSubmatch(hm)))
+		lowHref := strings.ToLower(rawHref)
+		switch {
+		case rawHref == "" || rawHref == "#":
+			addIssue("warn", "link-empty-href", "Link href is empty or placeholder '#'.", rawHref)
+		case strings.HasPrefix(lowHref, "javascript:"):
+			addIssue("err", "link-javascript-scheme", "Link uses unsafe javascript: URL scheme.", rawHref)
+		case strings.HasPrefix(lowHref, "http://") || strings.HasPrefix(lowHref, "https://"):
+			parsed, err := url.Parse(rawHref)
+			if err != nil || parsed.Host == "" {
+				addIssue("err", "link-invalid-url", "Link URL could not be parsed cleanly.", rawHref)
+			} else if strings.HasPrefix(lowHref, "http://") && !IsLoopbackBaseURL(rawHref) {
+				addIssue("info", "link-insecure-http", "External link uses plain http:// instead of https://.", rawHref)
+			}
+		}
+
+		label := strings.TrimSpace(stdhtml.UnescapeString(htmlTagStripRe.ReplaceAllString(inner, " ")))
+		hasAria := auditAriaAttrRe.MatchString(attrs)
+		hasImgAlt := false
+		if im := auditImgRe.FindStringSubmatch(inner); len(im) > 1 {
+			if altM := auditAltAttrRe.FindStringSubmatch(im[1]); len(altM) > 0 && strings.TrimSpace(firstSubmatch(altM)) != "" {
+				hasImgAlt = true
+			}
+		}
+		if label == "" && !hasAria && !hasImgAlt {
+			addIssue("warn", "link-empty-label", "Link has no visible text, aria-label, or image alt text.", am[0])
+		}
+	}
+
+	for _, im := range auditImgRe.FindAllStringSubmatch(src, 200) {
+		report.ImageCount++
+		attrs := im[1]
+		if !auditAltAttrRe.MatchString(attrs) {
+			addIssue("warn", "img-missing-alt", "Image is missing an alt attribute.", im[0])
+		}
+		if sm := auditSrcAttrRe.FindStringSubmatch(attrs); len(sm) > 0 {
+			rawSrc := strings.TrimSpace(stdhtml.UnescapeString(firstSubmatch(sm)))
+			if strings.HasPrefix(strings.ToLower(rawSrc), "http://") && !IsLoopbackBaseURL(rawSrc) {
+				addIssue("info", "img-insecure-http", "External image uses plain http:// (blocked in sandbox preview).", rawSrc)
+			}
+		}
+	}
+
+	return report
 }

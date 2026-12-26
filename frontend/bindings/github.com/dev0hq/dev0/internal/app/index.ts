@@ -51,6 +51,8 @@ export {
     HTTPRunDiffResult,
     HTTPRunStepDiff,
     HTTPSavedRequest,
+    LogAlertMatch,
+    LogAlertRule,
     LogFilterPreset,
     LogQueryResult,
     MCPAuditEntry,

@@ -4,6 +4,8 @@
 export {
     Attachment,
     ExtractedAction,
+    HTMLAuditIssue,
+    HTMLAuditReport,
     MessageDetail,
     MessagePage,
     MessageSummary

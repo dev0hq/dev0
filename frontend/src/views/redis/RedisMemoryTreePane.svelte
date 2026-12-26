@@ -1,6 +1,6 @@
 <script lang="ts">
   import { UiButton, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
-  import { redisApi, type RedisConnection, type RedisPrefixMemNode } from '../../modules/redis/api';
+  import { redisApi, type RedisConnection, type RedisPrefixMemReport } from '../../modules/redis/api';
   import { formatRedisBytes } from './redisHelpers';
   import { flattenPrefixTree } from './redisV2Helpers';
   import RedisMonitorStream from './RedisMonitorStream.svelte';
@@ -25,17 +25,19 @@
 
   let { conn, onGuardMutation, onLog }: Props = $props();
 
+  let pattern = $state('*');
   let sep = $state(':');
   let maxKeys = $state('2000');
-  let tree = $state.raw<RedisPrefixMemNode[]>([]);
+  let report = $state.raw<RedisPrefixMemReport | null>(null);
   let expanded = $state<Set<string>>(new Set());
   let analyzing = $state(false);
   let memErr = $state('');
   let memSeq = 0;
   let lastConnId = '';
 
-  const totalBytes = $derived(tree.reduce((sum, n) => sum + n.memoryBytes, 0));
-  const totalKeys = $derived(tree.reduce((sum, n) => sum + n.keyCount, 0));
+  const tree = $derived(report?.nodes ?? []);
+  const totalBytes = $derived(report?.sampledBytes ?? 0);
+  const totalKeys = $derived(report?.sampledKeys ?? 0);
   const maxRootBytes = $derived(tree.reduce((m, n) => Math.max(m, n.memoryBytes), 0) || 1);
   const flatRows = $derived(flattenPrefixTree(tree, expanded));
 
@@ -44,7 +46,7 @@
     if (id !== lastConnId) {
       lastConnId = id;
       memSeq++;
-      tree = [];
+      report = null;
       expanded = new Set();
       memErr = '';
       analyzing = false;
@@ -58,11 +60,20 @@
     analyzing = true;
     memErr = '';
     try {
-      const nodes = await redisApi.redisAnalyzePrefixMemory(connId, sep || ':', Number(maxKeys) || 2000);
+      const res = await redisApi.redisAnalyzePrefixMemoryFiltered(
+        connId,
+        sep || ':',
+        pattern.trim() || '*',
+        Number(maxKeys) || 2000,
+      );
       if (seq !== memSeq || conn?.id !== connId) return;
-      tree = nodes;
+      report = res;
       expanded = new Set();
-      onLog('redis', 'ok', `Analyzed ${nodes.length} top-level prefix bucket(s)`);
+      onLog(
+        'redis',
+        'ok',
+        `Analyzed ${res.sampledKeys} key(s) matching ${res.pattern} (${res.scanIterations} SCAN iters)`,
+      );
     } catch (err) {
       if (seq !== memSeq || conn?.id !== connId) return;
       memErr = String(err);
@@ -94,11 +105,17 @@
         <div class="wb-pane-head mm-head">
           <div class="row-gap-sm">
             <span class="pane-title">Prefix memory</span>
-            {#if tree.length > 0}
+            {#if report}
               <span class="mono muted meta-sm">{totalKeys} keys · {formatRedisBytes(totalBytes)}</span>
             {/if}
           </div>
           <div class="row-gap-sm">
+            <input
+              class="ui-input mono pat-in"
+              aria-label="Key pattern filter"
+              placeholder="Pattern *"
+              bind:value={pattern}
+            />
             <input class="ui-input mono sep-in" aria-label="Prefix separator" placeholder=":" bind:value={sep} />
             <UiSelect
               compact
@@ -112,6 +129,18 @@
             </UiButton>
           </div>
         </div>
+        {#if report && (report.truncated || report.totalDbKeys > 0)}
+          <div class="est-strip mono muted">
+            <span>
+              Est. total: <strong>{formatRedisBytes(report.estimatedTotalBytes)}</strong>
+              {#if report.estimatedExact}(exact){:else}(est){/if}
+            </span>
+            <span>DBSIZE {report.totalDbKeys} · {report.scanIterations}/64 SCAN</span>
+            {#if report.estimationNote}
+              <span class="est-note">{report.estimationNote}</span>
+            {/if}
+          </div>
+        {/if}
         {#if memErr}
           <div class="inline-banner err" role="alert">{memErr}</div>
         {/if}
@@ -120,7 +149,7 @@
             centered
             icon="layers"
             title="No prefix data yet"
-            description="Samples keys via SCAN + MEMORY USAGE grouped by prefix separator."
+            description="Samples keys via SCAN MATCH + MEMORY USAGE grouped by prefix separator."
           />
         {:else}
           <div class="tree-list">
@@ -178,10 +207,22 @@
     background: var(--bg);
   }
   .mm-head {
-    padding: 0 10px;
+    padding: 4px 10px;
     gap: 8px;
     min-height: 36px;
     flex-wrap: wrap;
+  }
+  .est-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 4px 10px;
+    font-size: 0.7857rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+  }
+  .est-note {
+    color: var(--warn);
   }
   .pane-title {
     font-size: 0.8571rem;
@@ -190,8 +231,14 @@
   .meta-sm {
     font-size: 0.7857rem;
   }
+  .pat-in {
+    width: 96px;
+    height: var(--input-h-sm);
+    padding: 0 6px;
+    font-size: 0.8571rem;
+  }
   .sep-in {
-    width: 36px;
+    width: 32px;
     height: var(--input-h-sm);
     text-align: center;
     padding: 0 4px;

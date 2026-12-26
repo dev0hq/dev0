@@ -101,6 +101,27 @@ func startFakeStreamsV2RESPServer(t *testing.T) (store.DBConnection, *[]string, 
 						_, _ = fmt.Fprint(w, ":1\r\n")
 					case "PUBLISH":
 						_, _ = fmt.Fprint(w, ":4\r\n")
+					case "XGROUP":
+						if len(args) >= 2 && strings.EqualFold(args[1], "DESTROY") {
+							_, _ = fmt.Fprint(w, ":1\r\n")
+						} else {
+							_, _ = fmt.Fprint(w, "+OK\r\n")
+						}
+					case "XCLAIM":
+						_, _ = fmt.Fprint(w, "*1\r\n*2\r\n")
+						writeBulk(w, "1700000002-0")
+						_, _ = fmt.Fprint(w, "*2\r\n")
+						writeBulk(w, "job")
+						writeBulk(w, "claimed")
+					case "XAUTOCLAIM":
+						_, _ = fmt.Fprint(w, "*3\r\n")
+						writeBulk(w, "0-0")
+						_, _ = fmt.Fprint(w, "*1\r\n*2\r\n")
+						writeBulk(w, "1700000003-0")
+						_, _ = fmt.Fprint(w, "*2\r\n")
+						writeBulk(w, "job")
+						writeBulk(w, "auto")
+						_, _ = fmt.Fprint(w, "*0\r\n")
 					default:
 						_, _ = fmt.Fprint(w, "+OK\r\n")
 					}
@@ -211,5 +232,46 @@ func TestStreamsV2OperationsAndGuards(t *testing.T) {
 	}
 	if _, err := c.StreamPending(roConn, "", "orders", "workers", 10); err != nil {
 		t.Fatalf("expected StreamPending allowed on read-only connection, got %v", err)
+	}
+
+	// Wave 2 consumer group mutations: XGROUP CREATE/DESTROY, XCLAIM, XAUTOCLAIM
+	if err := c.StreamGroupCreate(conn, "", "orders", "g-new", "0-0", true, true); err != nil {
+		t.Fatalf("StreamGroupCreate failed: %v", err)
+	}
+	destroyed, err := c.StreamGroupDestroy(conn, "", "orders", "g-new", true)
+	if err != nil || destroyed != 1 {
+		t.Fatalf("StreamGroupDestroy failed: destroyed=%d err=%v", destroyed, err)
+	}
+	claimed, err := c.StreamClaim(conn, "", "orders", "workers", "worker-2", 1000, []string{"1700000002-0"}, true)
+	if err != nil || len(claimed) != 1 || claimed[0].Values["job"] != "claimed" {
+		t.Fatalf("StreamClaim failed: claimed=%+v err=%v", claimed, err)
+	}
+	autoRes, err := c.StreamAutoClaim(conn, "", "orders", "workers", "worker-2", 5000, "0-0", 10, true)
+	if err != nil || autoRes.NextStart != "0-0" || len(autoRes.Entries) != 1 || autoRes.Entries[0].Values["job"] != "auto" {
+		t.Fatalf("StreamAutoClaim failed: res=%+v err=%v", autoRes, err)
+	}
+
+	// Read-only guards on new consumer group mutating ops
+	if err := c.StreamGroupCreate(roConn, "", "orders", "g-new", "$", false, true); err == nil {
+		t.Fatal("expected StreamGroupCreate blocked on read-only connection")
+	}
+	if _, err := c.StreamGroupDestroy(roConn, "", "orders", "g-new", true); err == nil {
+		t.Fatal("expected StreamGroupDestroy blocked on read-only connection")
+	}
+	if _, err := c.StreamClaim(roConn, "", "orders", "workers", "w2", 0, []string{"1-0"}, true); err == nil {
+		t.Fatal("expected StreamClaim blocked on read-only connection")
+	}
+	if _, err := c.StreamAutoClaim(roConn, "", "orders", "workers", "w2", 0, "0-0", 10, true); err == nil {
+		t.Fatal("expected StreamAutoClaim blocked on read-only connection")
+	}
+
+	// Lag alerts evaluation
+	alerts := EvaluateStreamLagAlerts([]StreamGroupInfo{
+		{Name: "ok", Lag: 5, Pending: 1},
+		{Name: "slow", Lag: 150, Pending: 10},
+		{Name: "stuck", Lag: 600, Pending: 50},
+	}, 100)
+	if len(alerts) != 2 || alerts[0].Group != "slow" || alerts[0].Severity != "warn" || alerts[1].Group != "stuck" || alerts[1].Severity != "err" {
+		t.Fatalf("unexpected lag alerts: %+v", alerts)
 	}
 }

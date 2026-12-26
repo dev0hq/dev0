@@ -1,5 +1,19 @@
 import * as wailsServices from '../../../bindings/github.com/dev0hq/dev0/internal/app/servicesapi';
 import { invoke } from '../../lib/invoke';
+
+export interface MailpitHTMLAuditIssue {
+  severity: 'err' | 'warn' | 'info' | string;
+  rule: string;
+  message: string;
+  snippet?: string;
+}
+
+export interface MailpitHTMLAuditReport {
+  linkCount: number;
+  imageCount: number;
+  passed: boolean;
+  issues: MailpitHTMLAuditIssue[];
+}
 import type {
   ComposerStatus,
   MailpitExtractedAction,
@@ -182,6 +196,52 @@ export const servicesApi = {
   mailpitSaveAttachment: (msgID: string, partID: string, fileName: string) =>
     invoke<string>('ServicesAPI', 'MailpitSaveAttachment', () =>
       wailsServices.MailpitSaveAttachment(msgID, partID, fileName),
+    ),
+  mailpitListTags: () =>
+    invoke<string[]>(
+      'ServicesAPI',
+      'MailpitListTags',
+      () => wailsServices.MailpitListTags(),
+      () => [],
+    ),
+  mailpitSearchMessagesByTag: (query: string, tag: string, start: number, limit: number) =>
+    invoke<MailpitMessagePage>(
+      'ServicesAPI',
+      'MailpitSearchMessagesByTag',
+      () => wailsServices.MailpitSearchMessagesByTag(query, tag, start, limit),
+      () => ({ total: 0, unread: 0, start, messages: [] }),
+    ),
+  mailpitDeleteBySearch: (query: string, confirmRemote = false) =>
+    invoke<number>('ServicesAPI', 'MailpitDeleteBySearch', () =>
+      wailsServices.MailpitDeleteBySearch(query, confirmRemote),
+    ),
+  mailpitIsLoopback: () =>
+    invoke<boolean>(
+      'ServicesAPI',
+      'MailpitIsLoopback',
+      () => wailsServices.MailpitIsLoopback(),
+      () => true,
+    ),
+  mailpitAuditMessageHTML: (id: string) =>
+    invoke<MailpitHTMLAuditReport>(
+      'ServicesAPI',
+      'MailpitAuditMessageHTML',
+      () => wailsServices.MailpitAuditMessageHTML(id),
+      () => ({ linkCount: 0, imageCount: 0, passed: true, issues: [] }),
+    ),
+  mailpitStartLiveRefresh: () =>
+    invoke<void>(
+      'ServicesAPI',
+      'MailpitStartLiveRefresh',
+      () => wailsServices.MailpitStartLiveRefresh(),
+      () => undefined,
+    ),
+  mailpitStopLiveRefresh: () =>
+    invoke<void>(
+      'ServicesAPI',
+      'MailpitStopLiveRefresh',
+      () => wailsServices.MailpitStopLiveRefresh(),
+      () => undefined,
     ),
   listScheduledJobs: () =>
     invoke<ScheduledJob[]>(
