@@ -95,6 +95,37 @@ func (m *MCPDaemonV3) Status() daemon.MCPDaemonStatus {
 	}
 }
 
+// SetOwned toggles daemon MCP ownership live without restarting dev0d.
+// Turning ownership off while running stops the server and denies pending approvals.
+func (m *MCPDaemonV3) SetOwned(own bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.owned = own
+	running := m.running
+	m.mu.Unlock()
+	if !own && running {
+		_ = m.Stop()
+	}
+}
+
+// StatusV4 returns MCPHubV4Status including Streamable HTTP 2025-03-26 session count.
+func (m *MCPDaemonV3) StatusV4() daemon.MCPHubV4Status {
+	st := m.Status()
+	sessions := 0
+	if m != nil && m.app != nil {
+		if h := m.app.existingMCPHub(); h != nil && h.sessions != nil {
+			sessions = h.sessions.count()
+		}
+	}
+	return daemon.MCPHubV4Status{
+		MCPDaemonStatus: st,
+		ProtocolVersion: MCPProtocolVersionV4,
+		ActiveSessions:  sessions,
+	}
+}
+
 // RegisterApprover registers a live GUI window capable of approving interactive-write calls.
 func (m *MCPDaemonV3) RegisterApprover(windowID string) (int, error) {
 	if m == nil || m.relay == nil {

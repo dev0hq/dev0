@@ -110,7 +110,7 @@ jobs:
                 "./internal/db:FuzzDecryptBackupBytes"
                 "./internal/httpclient:FuzzParseOpenAPIOrPostman"
                 "./internal/httpclient:FuzzEvaluateExtractors"
-                "./internal/daemon:FuzzDaemonIPCv7"
+                "./internal/daemon:FuzzDaemonIPCv8"
                 "./internal/plugins:FuzzPluginDBStreamV6"
                 "./internal/config:FuzzWorkspaceManifestV7"
               )

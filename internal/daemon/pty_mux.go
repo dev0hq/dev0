@@ -199,11 +199,13 @@ func (s *muxPTYSession) info() PTYSessionInfo {
 
 // PTYMux owns detachable PTY sessions inside dev0d with a 64 KiB scrollback ring per session.
 type PTYMux struct {
-	mu        sync.Mutex
-	backend   PTYBackend
-	srv       *Server
-	exitedTTL time.Duration
-	sessions  map[string]*muxPTYSession
+	mu         sync.Mutex
+	backend    PTYBackend
+	srv        *Server
+	exitedTTL  time.Duration
+	sessions   map[string]*muxPTYSession
+	reaperStop chan struct{}
+	reaperDone chan struct{}
 }
 
 // NewPTYMux constructs a detachable PTY registry backed by backend (defaults to pty.NewStreamManager).
@@ -231,17 +233,19 @@ func (m *PTYMux) SetExitedTTL(d time.Duration) {
 	m.mu.Unlock()
 }
 
-func (m *PTYMux) pruneExitedLocked(now time.Time) {
+func (m *PTYMux) pruneExitedLocked(now time.Time) int {
 	ttl := m.exitedTTL
 	if ttl <= 0 {
 		ttl = defaultPTYExitedTTL
 	}
+	reaped := 0
 	for id, sess := range m.sessions {
 		if sess.running {
 			continue
 		}
 		if len(sess.clients) == 0 && len(sess.subs) == 0 {
 			delete(m.sessions, id)
+			reaped++
 			continue
 		}
 		if !sess.exitedAt.IsZero() && now.Sub(sess.exitedAt) >= ttl {
@@ -250,8 +254,49 @@ func (m *PTYMux) pruneExitedLocked(now time.Time) {
 				delete(sess.subs, sid)
 			}
 			delete(m.sessions, id)
+			reaped++
 		}
 	}
+	return reaped
+}
+
+// PruneExited enforces the exited-session TTL immediately and returns the number of reaped sessions.
+func (m *PTYMux) PruneExited() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pruneExitedLocked(time.Now().UTC())
+}
+
+// StartReaper starts a background TTL reaper that cleans up exited PTY sessions even when no RPCs arrive.
+// Safe to call once; exits cleanly when CloseAll is called.
+func (m *PTYMux) StartReaper(interval time.Duration) {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	m.mu.Lock()
+	if m.reaperStop != nil {
+		m.mu.Unlock()
+		return
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	m.reaperStop = stop
+	m.reaperDone = done
+	m.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		tk := time.NewTicker(interval)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+				m.PruneExited()
+			}
+		}
+	}()
 }
 
 func newRandomID(prefix string) string {
@@ -539,9 +584,13 @@ func (m *PTYMux) Kill(id string) error {
 	return nil
 }
 
-// CloseAll terminates every hosted PTY session on daemon shutdown.
+// CloseAll terminates every hosted PTY session and stops the background TTL reaper on daemon shutdown.
 func (m *PTYMux) CloseAll() {
 	m.mu.Lock()
+	stop := m.reaperStop
+	done := m.reaperDone
+	m.reaperStop = nil
+	m.reaperDone = nil
 	for id, sess := range m.sessions {
 		for sid, ch := range sess.subs {
 			close(ch)
@@ -550,6 +599,10 @@ func (m *PTYMux) CloseAll() {
 		delete(m.sessions, id)
 	}
 	m.mu.Unlock()
+	if stop != nil {
+		close(stop)
+		<-done
+	}
 	if m.backend != nil {
 		m.backend.CloseAll()
 	}

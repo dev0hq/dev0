@@ -173,13 +173,22 @@ func (e *muxStreamEntry) getErr() error {
 	return e.err
 }
 
-// MuxStream receives chunks for a single multiplexed IPC v4 stream until EOF or close.
+// MuxStream receives chunks for a single multiplexed IPC v8 stream until EOF or close.
 type MuxStream struct {
-	ID     string
-	entry  *muxStreamEntry
-	chunks chan Frame
-	cancel func()
-	once   sync.Once
+	ID      string
+	entry   *muxStreamEntry
+	chunks  chan Frame
+	cancel  func()
+	credits func(ctx context.Context, n int) (int, error)
+	once    sync.Once
+}
+
+// GrantCredits replenishes per-stream IPC v8 flow-control credits for this stream.
+func (s *MuxStream) GrantCredits(ctx context.Context, n int) (int, error) {
+	if s == nil || s.credits == nil {
+		return 0, ErrStreamClosed
+	}
+	return s.credits(ctx, n)
 }
 
 // Chunks returns the channel of FrameTypeStream frames for this stream.
@@ -241,7 +250,7 @@ func (c *Client) DialMux(ctx context.Context) (*MuxConn, error) {
 // FrameVersion returns the wire protocol version used for outbound frames on m.
 func (m *MuxConn) FrameVersion() int {
 	v := int(m.frameVersion.Load())
-	if !ValidateIPCv7Version(v) {
+	if !ValidateIPCv8Version(v) {
 		return ProtocolVersion
 	}
 	return v
@@ -249,8 +258,8 @@ func (m *MuxConn) FrameVersion() int {
 
 // SetFrameVersion overrides the outbound wire protocol version if v is supported.
 func (m *MuxConn) SetFrameVersion(v int) error {
-	if !ValidateIPCv7Version(v) {
-		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d)", ErrInvalidFrame, v, MinProtocolVersion, ProtocolVersion)
+	if !ValidateIPCv8Version(v) {
+		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d); upgrade via dev0 v8.x", ErrInvalidFrame, v, MinProtocolVersion, ProtocolVersion)
 	}
 	m.frameVersion.Store(int64(v))
 	return nil
@@ -384,7 +393,7 @@ func (m *MuxConn) readLoop() {
 			m.errMu.Unlock()
 			return
 		}
-		if ValidateIPCv7Version(f.Version) && int64(f.Version) < m.frameVersion.Load() {
+		if ValidateIPCv8Version(f.Version) && int64(f.Version) < m.frameVersion.Load() {
 			m.frameVersion.Store(int64(f.Version))
 		}
 		switch f.Type {
@@ -472,8 +481,13 @@ func (m *MuxConn) Call(ctx context.Context, method string, params any, out any) 
 	}
 }
 
-// OpenStream opens a multiplexed IPC v4 stream over m concurrently with other streams/calls.
+// OpenStream opens a multiplexed IPC v8 stream over m concurrently with other streams/calls.
 func (m *MuxConn) OpenStream(ctx context.Context, method string, params any) (*MuxStream, error) {
+	return m.OpenStreamWithCredits(ctx, method, params, 0)
+}
+
+// OpenStreamWithCredits opens a multiplexed IPC v8 stream with explicit credit-based flow control.
+func (m *MuxConn) OpenStreamWithCredits(ctx context.Context, method string, params any, initialCredits int) (*MuxStream, error) {
 	streamID := fmt.Sprintf("st-%d", m.seq.Add(1))
 	entry := &muxStreamEntry{
 		ch:   make(chan Frame, defaultSubscriberBuffer),
@@ -498,14 +512,18 @@ func (m *MuxConn) OpenStream(ctx context.Context, method string, params any) (*M
 		}
 		rawParams = b
 	}
-	var ack struct {
-		StreamID string `json:"streamId"`
-	}
-	if err := m.Call(ctx, "stream.open", map[string]any{
+	openReq := map[string]any{
 		"streamId": streamID,
 		"method":   method,
 		"params":   rawParams,
-	}, &ack); err != nil {
+	}
+	if initialCredits > 0 {
+		openReq["initialCredits"] = initialCredits
+	}
+	var ack struct {
+		StreamID string `json:"streamId"`
+	}
+	if err := m.Call(ctx, "stream.open", openReq, &ack); err != nil {
 		m.mu.Lock()
 		m.closeStreamLocked(streamID, err)
 		m.mu.Unlock()
@@ -523,7 +541,24 @@ func (m *MuxConn) OpenStream(ctx context.Context, method string, params any) (*M
 				m.sendStreamClose(streamID)
 			}
 		},
+		credits: func(cCtx context.Context, n int) (int, error) {
+			return m.GrantStreamCredits(cCtx, streamID, n)
+		},
 	}, nil
+}
+
+// GrantStreamCredits sends an IPC v8 `stream.credit` replenishment RPC for streamID.
+func (m *MuxConn) GrantStreamCredits(ctx context.Context, streamID string, credits int) (int, error) {
+	var ack struct {
+		Available int `json:"available"`
+	}
+	if err := m.Call(ctx, "stream.credit", map[string]any{
+		"streamId": streamID,
+		"credits":  credits,
+	}, &ack); err != nil {
+		return 0, err
+	}
+	return ack.Available, nil
 }
 
 // Subscription represents an active streaming event subscription from dev0d.

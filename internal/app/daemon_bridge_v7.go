@@ -12,12 +12,16 @@ import (
 )
 
 // DaemonOwnershipConfig mirrors the daemon runtime ownership toggles.
+//
+// INTEGRATOR SEAM (config.v8): populate OwnDataPlane from cfg.Daemon.OwnDataPlane
+// once internal/config adds OwnDataPlane bool to DaemonConfig.
 type DaemonOwnershipConfig struct {
 	OwnProxy     bool `json:"ownProxy"`
 	OwnTunnels   bool `json:"ownTunnels"`
 	OwnScheduler bool `json:"ownScheduler"`
 	OwnPTY       bool `json:"ownPty"`
 	OwnMCP       bool `json:"ownMcp"`
+	OwnDataPlane bool `json:"ownDataPlane"`
 }
 
 // DaemonOwnPTY reports whether daemon-owned persistent PTY tabs are enabled.
@@ -25,9 +29,17 @@ func DaemonOwnPTY(cfg config.DaemonConfig) bool {
 	return cfg.Enabled && cfg.OwnPTY
 }
 
-// DaemonOwnMCP reports whether daemon-hosted loopback MCP Hub v3 is enabled.
+// DaemonOwnMCP reports whether daemon-hosted loopback MCP Hub v4 is enabled.
 func DaemonOwnMCP(cfg config.DaemonConfig) bool {
 	return cfg.Enabled && cfg.OwnMCP
+}
+
+// DaemonOwnDataPlane reports whether the opt-in dev0d-hosted shared data plane is enabled.
+//
+// INTEGRATOR SEAM (config.v8): return cfg.Enabled && cfg.OwnDataPlane once internal/config
+// adds OwnDataPlane bool to DaemonConfig.
+func DaemonOwnDataPlane(cfg config.DaemonConfig, ownDataPlane bool) bool {
+	return cfg.Enabled && ownDataPlane
 }
 
 // DaemonOwnershipConfigFromConfig extracts ownership toggles from config.DaemonConfig.
@@ -326,6 +338,95 @@ func ReportDaemonDBPoolTelemetry(ctx context.Context, endpoint, poolID string, d
 		"activeConns":  activeConns,
 		"idleConns":    idleConns,
 		"memoryBytes":  memoryBytes,
+	}, &out)
+	return out, err
+}
+
+// ReloadDaemonConfig calls dev0d IPC v8 `daemon.config.reload` to toggle ownership live without restarting dev0d.
+func ReloadDaemonConfig(ctx context.Context, endpoint string) (map[string]bool, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]bool
+	err = client.Call(ctx, "daemon.config.reload", nil, &out)
+	return out, err
+}
+
+// QueryDaemonDataPlaneStatus calls dev0d IPC v8 `dataplane.status`.
+func QueryDaemonDataPlaneStatus(ctx context.Context, endpoint string) (daemon.DataPlaneStatus, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.DataPlaneStatus{}, err
+	}
+	var out daemon.DataPlaneStatus
+	err = client.Call(ctx, "dataplane.status", nil, &out)
+	return out, err
+}
+
+// AttachDaemonDataPlanePool calls dev0d IPC v8 `dataplane.pool.attach`.
+func AttachDaemonDataPlanePool(ctx context.Context, endpoint, poolID, consumerID string) (daemon.DataPlanePoolView, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.DataPlanePoolView{}, err
+	}
+	var out daemon.DataPlanePoolView
+	err = client.Call(ctx, "dataplane.pool.attach", map[string]string{
+		"poolId":     strings.TrimSpace(poolID),
+		"consumerId": strings.TrimSpace(consumerID),
+	}, &out)
+	return out, err
+}
+
+// DetachDaemonDataPlanePool calls dev0d IPC v8 `dataplane.pool.detach`.
+func DetachDaemonDataPlanePool(ctx context.Context, endpoint, poolID, consumerID string) error {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return err
+	}
+	return client.Call(ctx, "dataplane.pool.detach", map[string]string{
+		"poolId":     strings.TrimSpace(poolID),
+		"consumerId": strings.TrimSpace(consumerID),
+	}, nil)
+}
+
+// RegisterDaemonDataPlaneStream calls dev0d IPC v8 `dataplane.stream.register`.
+func RegisterDaemonDataPlaneStream(ctx context.Context, endpoint string, entry daemon.DataPlaneStreamEntry) (daemon.DataPlaneStreamEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.DataPlaneStreamEntry{}, err
+	}
+	var out daemon.DataPlaneStreamEntry
+	err = client.Call(ctx, "dataplane.stream.register", entry, &out)
+	return out, err
+}
+
+// UnregisterDaemonDataPlaneStream calls dev0d IPC v8 `dataplane.stream.unregister`.
+func UnregisterDaemonDataPlaneStream(ctx context.Context, endpoint, streamID string) (bool, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return false, err
+	}
+	var ack struct {
+		Removed bool `json:"removed"`
+	}
+	if err := client.Call(ctx, "dataplane.stream.unregister", map[string]string{
+		"streamId": strings.TrimSpace(streamID),
+	}, &ack); err != nil {
+		return false, err
+	}
+	return ack.Removed, nil
+}
+
+// ListDaemonDataPlaneStreams calls dev0d IPC v8 `dataplane.stream.list`.
+func ListDaemonDataPlaneStreams(ctx context.Context, endpoint, kindFilter string) ([]daemon.DataPlaneStreamEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var out []daemon.DataPlaneStreamEntry
+	err = client.Call(ctx, "dataplane.stream.list", map[string]string{
+		"kind": strings.TrimSpace(kindFilter),
 	}, &out)
 	return out, err
 }

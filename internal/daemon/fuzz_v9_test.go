@@ -7,17 +7,18 @@ import (
 	"testing"
 )
 
-func FuzzDaemonIPCv7(f *testing.F) {
+func FuzzDaemonIPCv8(f *testing.F) {
 	seeds := [][]byte{
-		[]byte(`{"v":7,"type":"request","id":"1","method":"mcp.status"}`),
-		[]byte(`{"v":7,"type":"request","id":"2","method":"mcp.approver.register","params":{"windowId":"win-1"}}`),
-		[]byte(`{"v":7,"type":"request","id":"3","method":"mcp.approver.unregister","params":{"windowId":"win-1"}}`),
-		[]byte(`{"v":7,"type":"request","id":"4","method":"mcp.notify","params":{"method":"notifications/tools/list_changed","params":{}}}`),
-		[]byte(`{"v":7,"type":"request","id":"5","method":"mcp.approval.pending"}`),
-		[]byte(`{"v":7,"type":"request","id":"6","method":"mcp.approval.resolve","params":{"id":"apr-1","approve":true}}`),
-		[]byte(`{"v":6,"type":"request","id":"7","method":"window.list"}`),
-		[]byte(`{"v":5,"type":"request","id":"8","method":"ping"}`),
-		[]byte(`{"v":8,"type":"request","id":"9","method":"ping"}`),
+		[]byte(`{"v":8,"type":"request","id":"1","method":"dataplane.status"}`),
+		[]byte(`{"v":8,"type":"request","id":"2","method":"dataplane.pool.attach","params":{"poolId":"p1","consumerId":"win-1"}}`),
+		[]byte(`{"v":8,"type":"request","id":"3","method":"dataplane.stream.register","params":{"id":"s1","poolId":"p1","connId":"c1","kind":"monitor","consumerId":"win-1"}}`),
+		[]byte(`{"v":8,"type":"request","id":"4","method":"stream.credit","params":{"streamId":"st-1","credits":16}}`),
+		[]byte(`{"v":8,"type":"request","id":"5","method":"daemon.config.reload"}`),
+		[]byte(`{"v":8,"type":"request","id":"6","method":"mcp.hub.v4.status"}`),
+		[]byte(`{"v":8,"type":"request","id":"7","method":"mcp.approval.resolve","params":{"id":"apr-1","approve":true}}`),
+		[]byte(`{"v":7,"type":"request","id":"8","method":"window.list"}`),
+		[]byte(`{"v":6,"type":"request","id":"9","method":"ping"}`),
+		[]byte(`{"v":9,"type":"request","id":"10","method":"ping"}`),
 		[]byte(`not-json`),
 		[]byte(``),
 	}
@@ -35,8 +36,8 @@ func FuzzDaemonIPCv7(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if !ValidateIPCv7Version(fr.Version) {
-			t.Fatalf("DecodeFrame accepted unsupported IPC v7 version %d", fr.Version)
+		if !ValidateIPCv8Version(fr.Version) {
+			t.Fatalf("DecodeFrame accepted unsupported IPC v8 version %d", fr.Version)
 		}
 		if err := fr.Validate(); err != nil {
 			t.Fatalf("DecodeFrame returned invalid frame: %v", err)
@@ -47,15 +48,19 @@ func FuzzDaemonIPCv7(f *testing.F) {
 		}
 		if len(fr.Params) > 0 {
 			switch fr.Method {
-			case "mcp.approver.register", "mcp.approver.unregister":
+			case "dataplane.pool.attach", "dataplane.pool.detach":
 				var req struct {
-					WindowID string `json:"windowId"`
+					PoolID     string `json:"poolId"`
+					ConsumerID string `json:"consumerId"`
 				}
 				_ = json.Unmarshal(fr.Params, &req)
-			case "mcp.notify":
+			case "dataplane.stream.register":
+				var req DataPlaneStreamEntry
+				_ = json.Unmarshal(fr.Params, &req)
+			case "stream.credit":
 				var req struct {
-					Method string          `json:"method"`
-					Params json.RawMessage `json:"params,omitempty"`
+					StreamID string `json:"streamId"`
+					Credits  int    `json:"credits"`
 				}
 				_ = json.Unmarshal(fr.Params, &req)
 			case "mcp.approval.resolve":

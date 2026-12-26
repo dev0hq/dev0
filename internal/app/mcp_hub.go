@@ -82,8 +82,9 @@ type mcpHubState struct {
 	pendingOrder     []string
 	sessionRules     map[string]*MCPToolSessionRule
 	seq              uint64
-	notifySubs       map[uint64]chan mcpNotification
+	notifySubs       map[uint64]*mcpNotifySub
 	notifySeq        uint64
+	sessions         *mcpHTTPSessionStore
 }
 
 var (

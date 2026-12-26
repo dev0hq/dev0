@@ -90,11 +90,12 @@ type MCPHubV3 struct {
 	relay    *MCPApprovalRelay
 	redactFn func(string) string
 	timeout  time.Duration
-	subs     map[uint64]chan mcpHubNotification
+	subs     map[uint64]*mcpSessionSub
 	subSeq   uint64
+	sessions *mcpSessionStore
 }
 
-// NewMCPHubV3 constructs a Wails-free daemon-hosted MCP Hub v3 controller.
+// NewMCPHubV3 constructs a Wails-free daemon-hosted MCP Hub v3/v4 controller.
 func NewMCPHubV3(cfg MCPHubV3Config) *MCPHubV3 {
 	mode := strings.TrimSpace(cfg.Mode)
 	if mode == "" {
@@ -112,7 +113,8 @@ func NewMCPHubV3(cfg MCPHubV3Config) *MCPHubV3 {
 		relay:    NewMCPApprovalRelay(cfg.IPCServer, cfg.Redact),
 		redactFn: cfg.Redact,
 		timeout:  timeout,
-		subs:     make(map[uint64]chan mcpHubNotification),
+		subs:     make(map[uint64]*mcpSessionSub),
+		sessions: newMCPSessionStore(defaultSessionTTL),
 	}
 }
 
@@ -187,7 +189,7 @@ func (m *MCPHubV3) ResolveApproval(id string, approve bool) error {
 	return m.relay.Resolve(id, approve)
 }
 
-// Notify broadcasts an MCP v3 JSON-RPC notification to all connected SSE subscribers.
+// Notify broadcasts an MCP v3/v4 JSON-RPC notification to all connected SSE subscribers.
 func (m *MCPHubV3) Notify(method string, params json.RawMessage) (int, error) {
 	if m == nil {
 		return 0, errors.New("mcp daemon controller unavailable")
@@ -212,11 +214,9 @@ func (m *MCPHubV3) Notify(method string, params json.RawMessage) (int, error) {
 	}
 	delivered := 0
 	m.mu.Lock()
-	for _, ch := range m.subs {
-		select {
-		case ch <- note:
+	for _, sub := range m.subs {
+		if sub.send(note) {
 			delivered++
-		default:
 		}
 	}
 	m.mu.Unlock()
@@ -325,11 +325,15 @@ func (m *MCPHubV3) Stop() error {
 	m.url = ""
 	m.port = 0
 	m.token = ""
-	for id, ch := range m.subs {
-		close(ch)
+	for id, sub := range m.subs {
 		delete(m.subs, id)
+		sub.close()
 	}
+	sessions := m.sessions
 	m.mu.Unlock()
+	if sessions != nil {
+		sessions.clear()
+	}
 	if m.relay != nil {
 		m.relay.DenyAll("daemon mcp hub stopped")
 	}

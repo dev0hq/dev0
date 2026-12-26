@@ -172,10 +172,12 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.token = ""
 	h.stopCh = nil
 	h.sessionRules = nil
-	for id, ch := range h.notifySubs {
-		close(ch)
+	for id, sub := range h.notifySubs {
 		delete(h.notifySubs, id)
+		sub.close()
 	}
+	sessions := h.sessions
+	h.sessions = nil
 	var stopEntries []MCPAuditEntry
 	for _, id := range append([]string(nil), h.pendingOrder...) {
 		if item, removed := h.removePendingLocked(id); removed {
@@ -194,6 +196,9 @@ func (a *App) StopMCPLoopbackServer() error {
 	}
 	stAfterStop := h.statusLocked(a.hasMCPApproverLocked(h))
 	h.mu.Unlock()
+	if sessions != nil {
+		sessions.clear()
+	}
 	for _, entry := range stopEntries {
 		a.persistMCPAudit(entry)
 	}
@@ -369,11 +374,9 @@ func (a *App) broadcastMCPNotification(method string, params json.RawMessage) in
 	delivered := 0
 	if h := a.existingMCPHub(); h != nil {
 		h.mu.Lock()
-		for _, ch := range h.notifySubs {
-			select {
-			case ch <- note:
+		for _, sub := range h.notifySubs {
+			if sub.send(note) {
 				delivered++
-			default:
 			}
 		}
 		h.mu.Unlock()

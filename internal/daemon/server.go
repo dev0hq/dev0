@@ -80,12 +80,14 @@ type ServerConfig struct {
 }
 
 type clientConn struct {
-	conn         net.Conn
-	writeMu      sync.Mutex
-	writeTimeout time.Duration
-	cancel       context.CancelFunc
-	streamsMu    sync.Mutex
-	streams      map[string]context.CancelFunc
+	conn              net.Conn
+	writeMu           sync.Mutex
+	writeTimeout      time.Duration
+	cancel            context.CancelFunc
+	negotiatedVersion atomic.Int64
+	streamsMu         sync.Mutex
+	streams           map[string]context.CancelFunc
+	streamCredits     map[string]*StreamFlowController
 }
 
 func (c *clientConn) closeAllStreams() {
@@ -95,7 +97,15 @@ func (c *clientConn) closeAllStreams() {
 		cancels = append(cancels, cancel)
 		delete(c.streams, id)
 	}
+	fcs := make([]*StreamFlowController, 0, len(c.streamCredits))
+	for id, fc := range c.streamCredits {
+		fcs = append(fcs, fc)
+		delete(c.streamCredits, id)
+	}
 	c.streamsMu.Unlock()
+	for _, fc := range fcs {
+		fc.Close()
+	}
 	for _, cancel := range cancels {
 		cancel()
 	}
@@ -119,7 +129,7 @@ type subscriber struct {
 }
 
 func withFrameVersion(f Frame, version int) Frame {
-	if ValidateIPCv7Version(version) {
+	if ValidateIPCv8Version(version) {
 		f.Version = version
 	}
 	return f
@@ -191,7 +201,7 @@ func (s *Server) Register(method string, fn HandlerFunc) error {
 		return fmt.Errorf("invalid rpc method %q", method)
 	}
 	switch method {
-	case "ping", "version", "hello", "status", "subscribe", "stream.open", "stream.close":
+	case "ping", "version", "hello", "status", "subscribe", "stream.open", "stream.close", "stream.credit":
 		return fmt.Errorf("cannot override reserved method %q", method)
 	}
 	s.mu.Lock()
@@ -214,11 +224,13 @@ func (s *Server) RegisterStream(method string, fn StreamHandlerFunc) error {
 	return nil
 }
 
-// Capabilities returns the sorted list of IPC v4 capabilities advertised by this server.
+// Capabilities returns the sorted list of IPC v8 capabilities advertised by this server.
 func (s *Server) Capabilities() []string {
 	set := map[string]struct{}{
 		"events":          {},
+		"ipc.v8":          {},
 		"streams":         {},
+		"streams.credits": {},
 		"upgrade-handoff": {},
 	}
 	for _, c := range s.cfg.Capabilities {
@@ -265,6 +277,12 @@ func (s *Server) Capabilities() []string {
 	}
 	if _, ok := s.handlers["mcp.status"]; ok {
 		set["mcp.hub.v3"] = struct{}{}
+	}
+	if _, ok := s.handlers["mcp.hub.v4.status"]; ok {
+		set["mcp.hub.v4"] = struct{}{}
+	}
+	if _, ok := s.handlers["dataplane.status"]; ok {
+		set["dataplane.v3"] = struct{}{}
 	}
 	s.mu.RUnlock()
 	out := make([]string, 0, len(set))
@@ -382,10 +400,11 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		}
 		cCtx, cCancel := context.WithCancel(ctx)
 		cc := &clientConn{
-			conn:         conn,
-			writeTimeout: s.cfg.WriteTimeout,
-			cancel:       cCancel,
-			streams:      make(map[string]context.CancelFunc),
+			conn:          conn,
+			writeTimeout:  s.cfg.WriteTimeout,
+			cancel:        cCancel,
+			streams:       make(map[string]context.CancelFunc),
+			streamCredits: make(map[string]*StreamFlowController),
 		}
 		s.mu.Lock()
 		s.clients[cc] = struct{}{}
@@ -440,6 +459,8 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 			code := ErrCodeInvalidFrame
 			if errors.Is(err, ErrFrameTooLarge) {
 				code = ErrCodeFrameTooLarge
+			} else if isRetiredVersionError(err) {
+				code = ErrCodeBadVersion
 			}
 			_ = cc.send(NewErrorResponse("error", code, err.Error()))
 			return
@@ -451,6 +472,43 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 		if s.shuttingDown.Load() {
 			_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeShutdown, "daemon is shutting down"), frame.Version))
 			return
+		}
+		if locked := int(cc.negotiatedVersion.Load()); locked > 0 && frame.Version != locked {
+			_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeBadVersion, fmt.Sprintf("connection version mismatch (negotiated v%d, got v%d)", locked, frame.Version)), locked))
+			continue
+		}
+		if frame.Method == "hello" {
+			res, hErr := s.handleHello(frame.Params)
+			if hErr != nil {
+				code := ErrCodeInternal
+				if isRetiredVersionError(hErr) {
+					code = ErrCodeBadVersion
+				}
+				_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, code, hErr.Error()), frame.Version))
+				continue
+			}
+			if cur := int(cc.negotiatedVersion.Load()); cur != 0 && cur != res.ProtocolVersion {
+				_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeBadVersion, fmt.Sprintf("connection version mismatch (negotiated v%d, got v%d)", cur, res.ProtocolVersion)), cur))
+				continue
+			}
+			cc.negotiatedVersion.Store(int64(res.ProtocolVersion))
+			resp, rErr := NewResponse(frame.ID, res)
+			if rErr != nil {
+				_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()), res.ProtocolVersion))
+				continue
+			}
+			if err := cc.send(withFrameVersion(resp, res.ProtocolVersion)); err != nil {
+				return
+			}
+			continue
+		}
+		if cc.negotiatedVersion.Load() == 0 {
+			if nv, nErr := NegotiateConnVersion(0, frame.Version); nErr == nil {
+				cc.negotiatedVersion.Store(int64(nv))
+			} else {
+				_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeBadVersion, nErr.Error()), ProtocolVersion))
+				return
+			}
 		}
 		if frame.Method == "subscribe" {
 			var params struct {
@@ -487,6 +545,12 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 		}
 		if frame.Method == "stream.close" {
 			if err := s.handleStreamClose(cc, frame); err != nil {
+				return
+			}
+			continue
+		}
+		if frame.Method == "stream.credit" {
+			if err := s.handleStreamCredit(cc, frame); err != nil {
 				return
 			}
 			continue

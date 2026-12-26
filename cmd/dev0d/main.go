@@ -336,9 +336,12 @@ func main() {
 		log.Fatalf("dev0d: register window.lock handlers: %v", err)
 	}
 	var (
-		ownProxy, ownTunnels, ownScheduler, ownMCP bool
-		initCfg                                    config.Config
+		ownProxy, ownTunnels, ownScheduler, ownPTY, ownMCP bool
+		initCfg                                            config.Config
 	)
+	// INTEGRATOR SEAM (config.v8): replace false below with cfg.Daemon.OwnDataPlane
+	// once internal/config adds OwnDataPlane bool to DaemonConfig.
+	ownDataPlane := false
 	cfgPaths, pErr := config.ResolvePaths("")
 	if pErr == nil {
 		if cfg, cErr := config.Load(cfgPaths); cErr == nil {
@@ -346,9 +349,11 @@ func main() {
 			ownProxy = cfg.Daemon.OwnProxy
 			ownTunnels = cfg.Daemon.OwnTunnels
 			ownScheduler = cfg.Daemon.OwnScheduler
+			ownPTY = cfg.Daemon.Enabled && cfg.Daemon.OwnPTY
 			ownMCP = cfg.Daemon.Enabled && cfg.Daemon.OwnMCP
 		}
 	}
+	dataPlane := daemon.NewDataPlaneBroker(broker, ownDataPlane)
 	var (
 		tunnelHook daemon.TunnelOwnerHook
 		jobTrigger daemon.JobTriggerFunc
@@ -364,13 +369,16 @@ func main() {
 			tunnelHook = &dev0TunnelHook{sshMgr: host.sshMgr}
 		}
 		if host.db != nil && host.sqlMgr != nil {
-			jobTrigger = newBackupJobTrigger(host.db, host.sqlMgr, host.secret, logFn)
+			jobTrigger = newUnifiedJobTrigger(host.db, host.sqlMgr, host.secret, logFn, func() []string {
+				return collectDaemonRuntimeBinDirs(host.paths, host.mgr)
+			})
 		}
 	}
 	var (
 		proxyOwner  *daemon.ProxyOwner
 		tunnelOwner *daemon.TunnelOwner
 		schedOwner  *daemon.SchedulerOwner
+		mcpWiring   *DaemonMCPWiring
 	)
 	applyOwnership := func(cfg config.Config) {
 		if proxyOwner != nil {
@@ -381,6 +389,10 @@ func main() {
 		}
 		if schedOwner != nil {
 			schedOwner.SetOwned(cfg.Daemon.OwnScheduler)
+		}
+		dataPlane.SetOwned(ownDataPlane)
+		if mcpWiring != nil && mcpWiring.Hub != nil {
+			mcpWiring.Hub.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnMCP)
 		}
 	}
 	refreshOwnership := func() (config.Config, error) {
@@ -446,30 +458,31 @@ func main() {
 				_ = proxyHooks.Stop(rCtx)
 			}
 		}
-		return map[string]any{
+		res := map[string]any{
 			"ownProxy":     cfg.Daemon.OwnProxy,
 			"ownTunnels":   cfg.Daemon.OwnTunnels,
 			"ownScheduler": cfg.Daemon.OwnScheduler,
-		}, nil
+			"ownPty":       cfg.Daemon.Enabled && cfg.Daemon.OwnPTY,
+			"ownMcp":       cfg.Daemon.Enabled && cfg.Daemon.OwnMCP,
+			"ownDataPlane": dataPlane.IsOwned(),
+		}
+		_ = srv.Publish("daemon.ownership.reloaded", res)
+		return res, nil
 	}); err != nil {
 		log.Fatalf("dev0d: register daemon.config.reload handler: %v", err)
 	}
 	if host != nil && host.db != nil {
-		syncBackupScheduleJobs(schedOwner, host.db)
-		backupSched := services.NewScheduler(nil, nil, logFn)
-		backupSched.SetTickHook(func(now time.Time) {
+		syncAllSchedulerJobs(schedOwner, host.db)
+		unifiedSched := services.NewScheduler(nil, nil, logFn)
+		unifiedSched.SetTickHook(func(now time.Time) {
 			_, _ = refreshOwnership()
 			if !schedOwner.IsOwned() {
 				return
 			}
-			for _, s := range syncBackupScheduleJobs(schedOwner, host.db) {
-				if db.IsBackupScheduleDue(s, now) {
-					_, _ = schedOwner.Trigger(ctx, s.ID, "scheduler")
-				}
-			}
+			tickUnifiedScheduler(ctx, schedOwner, host.db, now)
 		})
-		backupSched.Start(ctx)
-		defer backupSched.Close()
+		unifiedSched.Start(ctx)
+		defer unifiedSched.Close()
 	}
 	if err := daemon.RegisterIPCv6Handlers(srv, daemon.IPCv6Deps{
 		Proxy:     proxyOwner,
@@ -479,9 +492,9 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
 	}
-	mcpWiring, err := wireDaemonMCPFromRuntime(srv, ownMCP, version, initCfg, host, logFn)
+	mcpWiring, err = wireDaemonMCPFromRuntime(srv, ownMCP, version, initCfg, host, logFn)
 	if err != nil {
-		log.Fatalf("dev0d: wire mcp v3: %v", err)
+		log.Fatalf("dev0d: wire mcp v4: %v", err)
 	}
 	defer func() { _ = mcpWiring.Close() }()
 	if err := daemon.RegisterIPCv7Handlers(srv, daemon.IPCv7Deps{
@@ -491,7 +504,17 @@ func main() {
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v7 handlers: %v", err)
 	}
+	if err := daemon.RegisterIPCv8Handlers(srv, daemon.IPCv8Deps{
+		Hub:       winHub,
+		Broker:    broker,
+		DataPlane: dataPlane,
+		MCP:       mcpWiring.Handler,
+	}); err != nil {
+		log.Fatalf("dev0d: register ipc v8 handlers: %v", err)
+	}
 	ptyMux := daemon.NewPTYMux(nil, srv)
+	ptyMux.StartReaper(time.Minute)
+	_ = ownPTY
 	defer ptyMux.CloseAll()
 	if err := daemon.RegisterPTYHandlers(srv, ptyMux); err != nil {
 		log.Fatalf("dev0d: register pty handlers: %v", err)

@@ -236,6 +236,7 @@ func (r *MCPApprovalRelay) DenyAll(reason string) {
 }
 
 // Resolve approves or denies a pending relayed approval request.
+// Server-side ExpiresAt is strictly enforced so a late resolve racing the timer fails closed.
 func (r *MCPApprovalRelay) Resolve(id string, approve bool) error {
 	cleanID := strings.TrimSpace(id)
 	if cleanID == "" {
@@ -247,6 +248,27 @@ func (r *MCPApprovalRelay) Resolve(id string, approve bool) error {
 	r.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("pending mcp approval %q not found or already resolved", cleanID)
+	}
+	expired := false
+	if exp, err := time.Parse(time.RFC3339Nano, item.req.ExpiresAt); err == nil && time.Now().UTC().After(exp) {
+		expired = true
+	} else if exp, err := time.Parse(time.RFC3339, item.req.ExpiresAt); err == nil && time.Now().UTC().After(exp) {
+		expired = true
+	}
+	if approve && expired {
+		select {
+		case item.decision <- false:
+		default:
+		}
+		if srv != nil {
+			_ = srv.Publish(EventMCPApprovalResolved, map[string]any{
+				"id":     item.req.ID,
+				"tool":   item.req.Tool,
+				"status": "timeout",
+				"reason": "approval expired before resolve (denied)",
+			})
+		}
+		return fmt.Errorf("pending mcp approval %q expired (denied)", cleanID)
 	}
 	select {
 	case item.decision <- approve:

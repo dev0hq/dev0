@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 func (m *MCPHubV3) rpcHandler(token string) http.Handler {
@@ -29,17 +28,31 @@ func (m *MCPHubV3) rpcHandler(token string) http.Handler {
 			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
 			return
 		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		presented, ok := parseBearerToken(r.Header.Get("Authorization"))
 		if !ok || subtle.ConstantTimeCompare([]byte(presented), expected) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		switch r.Method {
+		case http.MethodGet:
+			if !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+				w.Header().Set("Allow", "GET, POST, DELETE")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			m.serveSSEStream(w, r)
+			return
+		case http.MethodDelete:
+			m.handleDeleteSession(w, r)
+			return
+		case http.MethodPost:
+		default:
+			w.Header().Set("Allow", "GET, POST, DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
 		r.Body = http.MaxBytesReader(w, r.Body, maxMCPHubHTTPBodyBytes)
 		defer func() { _ = r.Body.Close() }()
 		body, err := io.ReadAll(r.Body)
@@ -61,13 +74,87 @@ func (m *MCPHubV3) rpcHandler(token string) http.Handler {
 			})
 			return
 		}
+		var peek struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params,omitempty"`
+		}
+		_ = json.Unmarshal(body, &peek)
+		if peek.Method == "initialize" {
+			proto := negotiateMCPProtocolVersion(peek.Params)
+			newID, sErr := m.ensureSessions().create(proto)
+			if sErr == nil {
+				w.Header().Set(MCPSessionHeader, newID)
+			}
+		} else if sessID != "" {
+			if !m.ensureSessions().touch(sessID) {
+				http.Error(w, "session not found", http.StatusNotFound)
+				return
+			}
+			w.Header().Set(MCPSessionHeader, sessID)
+		}
 		resp, notify := m.processRequest(r.Context(), body, token)
 		if notify {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
+		if wantsSSEResponse(r.Header.Get("Accept")) {
+			if err := writeHubSSEMessage(w, resp); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
 		writeHubJSON(w, http.StatusOK, resp)
 	})
+}
+
+func (m *MCPHubV3) serveSSEStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
+	if sessID != "" {
+		if !m.ensureSessions().touch(sessID) {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+	}
+	ch, cancel, err := m.subscribeNotifyForSession(sessID)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	defer cancel()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Connection", "keep-alive")
+	if sessID != "" {
+		w.Header().Set(MCPSessionHeader, sessID)
+	}
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case note, ok := <-ch:
+			if !ok {
+				return
+			}
+			raw, err := json.Marshal(note)
+			if err != nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", raw); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
 }
 
 func (m *MCPHubV3) eventsHandler(token string) http.Handler {
@@ -131,27 +218,7 @@ func (m *MCPHubV3) eventsHandler(token string) http.Handler {
 }
 
 func (m *MCPHubV3) subscribeNotify() (<-chan mcpHubNotification, func(), error) {
-	m.mu.Lock()
-	if len(m.subs) >= maxMCPHubNotifySubs {
-		m.mu.Unlock()
-		return nil, nil, errors.New("too many mcp event subscribers")
-	}
-	m.subSeq++
-	id := m.subSeq
-	ch := make(chan mcpHubNotification, mcpHubNotifyQueueSize)
-	m.subs[id] = ch
-	m.mu.Unlock()
-	var once sync.Once
-	return ch, func() {
-		once.Do(func() {
-			m.mu.Lock()
-			if cur, ok := m.subs[id]; ok {
-				delete(m.subs, id)
-				close(cur)
-			}
-			m.mu.Unlock()
-		})
-	}, nil
+	return m.subscribeNotifyForSession("")
 }
 
 func (m *MCPHubV3) processRequest(ctx context.Context, frame []byte, token string) (map[string]any, bool) {
@@ -196,11 +263,12 @@ func (m *MCPHubV3) processRequest(ctx context.Context, frame []byte, token strin
 
 	switch req.Method {
 	case "initialize":
+		proto := negotiateMCPProtocolVersion(req.Params)
 		return map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
 			"result": map[string]any{
-				"protocolVersion": "2024-11-05",
+				"protocolVersion": proto,
 				"capabilities": map[string]any{
 					"tools":     map[string]any{"listChanged": true},
 					"resources": map[string]any{"subscribe": true},

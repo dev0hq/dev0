@@ -7,15 +7,17 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Frame) error {
 	var params struct {
-		StreamID string          `json:"streamId,omitempty"`
-		Method   string          `json:"method"`
-		Params   json.RawMessage `json:"params,omitempty"`
+		StreamID       string          `json:"streamId,omitempty"`
+		Method         string          `json:"method"`
+		Params         json.RawMessage `json:"params,omitempty"`
+		InitialCredits int             `json:"initialCredits,omitempty"`
 	}
 	frameVer := frame.Version
 	if len(frame.Params) == 0 || json.Unmarshal(frame.Params, &params) != nil {
@@ -35,25 +37,48 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 	if err := validateID(streamID); err != nil {
 		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()), frameVer))
 	}
+	var fc *StreamFlowController
+	if params.InitialCredits > 0 {
+		fc = NewStreamFlowController(params.InitialCredits)
+	}
 	sCtx, sCancel := context.WithCancel(ctx)
 	cc.streamsMu.Lock()
 	if prev, exists := cc.streams[streamID]; exists {
 		prev()
 	}
+	if prevFC, exists := cc.streamCredits[streamID]; exists {
+		prevFC.Close()
+	}
 	cc.streams[streamID] = sCancel
+	if cc.streamCredits == nil {
+		cc.streamCredits = make(map[string]*StreamFlowController)
+	}
+	if fc != nil {
+		cc.streamCredits[streamID] = fc
+	} else {
+		delete(cc.streamCredits, streamID)
+	}
 	cc.streamsMu.Unlock()
 
 	cleanupStream := func() {
+		if fc != nil {
+			fc.Close()
+		}
 		sCancel()
 		cc.streamsMu.Lock()
 		delete(cc.streams, streamID)
+		delete(cc.streamCredits, streamID)
 		cc.streamsMu.Unlock()
 	}
 
-	resp, rErr := NewResponse(frame.ID, map[string]any{
+	ackPayload := map[string]any{
 		"streamId": streamID,
 		"method":   method,
-	})
+	}
+	if fc != nil {
+		ackPayload["credits"] = fc.Available()
+	}
+	resp, rErr := NewResponse(frame.ID, ackPayload)
 	if rErr != nil {
 		cleanupStream()
 		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()), frameVer))
@@ -67,11 +92,25 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 	go func() {
 		defer s.wg.Done()
 		defer cleanupStream()
-		var seq atomic.Uint64
-		var eofSent atomic.Bool
+		var (
+			seq     atomic.Uint64
+			eofSent atomic.Bool
+			sendMu  sync.Mutex
+		)
 		send := func(payload any, eof bool) error {
+			if !eof && fc != nil {
+				if err := fc.Acquire(sCtx); err != nil {
+					return err
+				}
+			}
+			sendMu.Lock()
+			defer sendMu.Unlock()
 			if eof {
-				eofSent.Store(true)
+				if eofSent.Swap(true) {
+					return nil
+				}
+			} else if eofSent.Load() {
+				return ErrStreamClosed
 			}
 			chunk, err := NewStreamChunk(streamID, seq.Add(1), payload, eof)
 			if err != nil {
@@ -80,13 +119,20 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 			return cc.send(withFrameVersion(chunk, frameVer))
 		}
 		err := handler(sCtx, params.Params, send)
-		if !eofSent.Load() && sCtx.Err() == nil {
-			var payload any
-			if err != nil {
-				payload = map[string]string{"error": err.Error()}
-			}
-			if chunk, cErr := NewStreamChunk(streamID, seq.Add(1), payload, true); cErr == nil {
-				_ = cc.send(withFrameVersion(chunk, frameVer))
+		// Guarantee EOF on normal return, handler error, OR explicit stream.close
+		// (unless the parent connection/server context itself is closing).
+		if ctx.Err() == nil && !s.shuttingDown.Load() {
+			sendMu.Lock()
+			alreadySent := eofSent.Swap(true)
+			sendMu.Unlock()
+			if !alreadySent {
+				var payload any
+				if err != nil && sCtx.Err() == nil {
+					payload = map[string]string{"error": err.Error()}
+				}
+				if chunk, cErr := NewStreamChunk(streamID, seq.Add(1), payload, true); cErr == nil {
+					_ = cc.send(withFrameVersion(chunk, frameVer))
+				}
 			}
 		}
 	}()
@@ -102,14 +148,41 @@ func (s *Server) handleStreamClose(cc *clientConn, frame Frame) error {
 	}
 	cc.streamsMu.Lock()
 	cancel, ok := cc.streams[params.StreamID]
+	fc := cc.streamCredits[params.StreamID]
 	if ok {
 		delete(cc.streams, params.StreamID)
 	}
+	delete(cc.streamCredits, params.StreamID)
 	cc.streamsMu.Unlock()
+	if fc != nil {
+		fc.Close()
+	}
 	if cancel != nil {
 		cancel()
 	}
 	resp, _ := NewResponse(frame.ID, map[string]any{"closed": ok, "streamId": params.StreamID})
+	return cc.send(withFrameVersion(resp, frame.Version))
+}
+
+func (s *Server) handleStreamCredit(cc *clientConn, frame Frame) error {
+	var params struct {
+		StreamID string `json:"streamId"`
+		Credits  int    `json:"credits"`
+	}
+	if len(frame.Params) == 0 || json.Unmarshal(frame.Params, &params) != nil || strings.TrimSpace(params.StreamID) == "" {
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "streamId and positive credits are required"), frame.Version))
+	}
+	cc.streamsMu.Lock()
+	fc := cc.streamCredits[params.StreamID]
+	cc.streamsMu.Unlock()
+	if fc == nil {
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, fmt.Sprintf("credit flow control not active for stream %q", params.StreamID)), frame.Version))
+	}
+	avail, err := fc.Grant(params.Credits)
+	if err != nil {
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()), frame.Version))
+	}
+	resp, _ := NewResponse(frame.ID, map[string]any{"streamId": params.StreamID, "available": avail})
 	return cc.send(withFrameVersion(resp, frame.Version))
 }
 

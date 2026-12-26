@@ -197,11 +197,12 @@ func (a *App) processMCPFrame(frame []byte, policy MCPPolicy) (mcpResponse, bool
 func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpResponse {
 	switch req.Method {
 	case "initialize":
+		proto := negotiateAppMCPProtocolVersion(req.Params)
 		return mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"protocolVersion": "2024-11-05",
+				"protocolVersion": proto,
 				"capabilities": map[string]any{
 					"tools":     map[string]any{"listChanged": true},
 					"resources": map[string]any{"subscribe": true},
@@ -474,11 +475,6 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
 			return
 		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		if !tokenValid {
 			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "missing server bearer token")
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -490,6 +486,33 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 			a.recordMCPAudit("mcp_http", policy.normalizedMode(), "denied", "unauthorized bearer token")
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			if !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+				w.Header().Set("Allow", "GET, POST, DELETE")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			a.serveInProcessMCPSSE(w, r)
+			return
+		case http.MethodDelete:
+			sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
+			if sessID == "" {
+				http.Error(w, "missing "+MCPSessionHeader+" header", http.StatusBadRequest)
+				return
+			}
+			if !a.mcpHub().ensureSessions().delete(sessID) {
+				http.Error(w, "session not found", http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case http.MethodPost:
+		default:
+			w.Header().Set("Allow", "GET, POST, DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
@@ -517,9 +540,34 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 			return
 		}
 
+		sessID := strings.TrimSpace(r.Header.Get(MCPSessionHeader))
+		var peek struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params,omitempty"`
+		}
+		_ = json.Unmarshal(body, &peek)
+		if peek.Method == "initialize" {
+			proto := negotiateAppMCPProtocolVersion(peek.Params)
+			if newID, sErr := a.mcpHub().ensureSessions().create(proto); sErr == nil {
+				w.Header().Set(MCPSessionHeader, newID)
+			}
+		} else if sessID != "" {
+			if !a.mcpHub().ensureSessions().touch(sessID) {
+				http.Error(w, "session not found", http.StatusNotFound)
+				return
+			}
+			w.Header().Set(MCPSessionHeader, sessID)
+		}
+
 		resp, notify := a.processMCPFrame(body, policy)
 		if notify {
 			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if mcpWantsSSEResponse(r.Header.Get("Accept")) {
+			if err := writeMCPSSEMessage(w, resp); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 			return
 		}
 		status := http.StatusOK
