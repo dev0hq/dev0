@@ -203,12 +203,18 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 			Result: map[string]any{
 				"protocolVersion": "2024-11-05",
 				"capabilities": map[string]any{
-					"tools":     map[string]any{},
-					"resources": map[string]any{},
+					"tools":     map[string]any{"listChanged": true},
+					"resources": map[string]any{"subscribe": true},
 					"prompts":   map[string]any{},
 				},
 				"serverInfo": map[string]any{"name": "dev0-mcp", "version": AppVersion},
 			},
+		}
+	case "resources/subscribe", "resources/unsubscribe":
+		return mcpResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{},
 		}
 	case "tools/list":
 		return mcpResponse{

@@ -297,6 +297,9 @@ func (api *PluginsAPI) ApprovePlugin(id string) (PluginApproval, error) {
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("approved plugin %s (sha256 %s...)", approval.ID, approval.SHA256[:min(12, len(approval.SHA256))]))
 	}
+	if deps.OnMCPToolsChanged != nil {
+		deps.OnMCPToolsChanged()
+	}
 	return approval, nil
 }
 
@@ -322,6 +325,9 @@ func (api *PluginsAPI) RevokePlugin(id string) error {
 	}
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("revoked plugin %s", cleanID))
+	}
+	if deps.OnMCPToolsChanged != nil {
+		deps.OnMCPToolsChanged()
 	}
 	return nil
 }
@@ -349,11 +355,14 @@ func (api *PluginsAPI) StartPlugin(id string) (plugins.PluginStatus, error) {
 		deps.Log("plugins", "ok", fmt.Sprintf("started plugin %s (pid %d)", st.ID, st.PID))
 	}
 	api.m.pushContextAsync(deps, sup, plugin)
+	if deps.OnMCPToolsChanged != nil {
+		deps.OnMCPToolsChanged()
+	}
 	return st, nil
 }
 
 func (api *PluginsAPI) StopPlugin(id string) error {
-	_, sup, err := api.m.state()
+	deps, sup, err := api.m.state()
 	if err != nil {
 		return err
 	}
@@ -364,7 +373,13 @@ func (api *PluginsAPI) StopPlugin(id string) error {
 	if sup == nil {
 		return nil
 	}
-	return sup.Stop(cleanID)
+	if err := sup.Stop(cleanID); err != nil {
+		return err
+	}
+	if deps.OnMCPToolsChanged != nil {
+		deps.OnMCPToolsChanged()
+	}
+	return nil
 }
 
 const pluginActionMethodPrefix = "action."

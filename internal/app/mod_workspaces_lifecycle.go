@@ -171,6 +171,10 @@ func (api *WorkspacesAPI) WorkspaceUp(projectDir string) (WorkspaceActionResult,
 	api.m.mu.RLock()
 	res.Active = api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
 	api.m.mu.RUnlock()
+	if deps.OnMCPResourceUpdated != nil {
+		deps.OnMCPResourceUpdated("dev0://workspace/active")
+		deps.OnMCPResourceUpdated("dev0://topology")
+	}
 	return res, nil
 }
 
@@ -223,6 +227,10 @@ func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResul
 		}
 	}
 	res.Active = false
+	if deps.OnMCPResourceUpdated != nil {
+		deps.OnMCPResourceUpdated("dev0://workspace/active")
+		deps.OnMCPResourceUpdated("dev0://topology")
+	}
 	return res, nil
 }
 
@@ -298,6 +306,10 @@ func (api *WorkspacesAPI) WorkspaceSwitch(projectDir string) (WorkspaceActionRes
 		res.Errors = append(res.Errors, fmt.Sprintf("persist active workspace: %v", serr))
 	}
 	res.Active = true
+	if deps.OnMCPResourceUpdated != nil {
+		deps.OnMCPResourceUpdated("dev0://workspace/active")
+		deps.OnMCPResourceUpdated("dev0://topology")
+	}
 	return res, nil
 }
 

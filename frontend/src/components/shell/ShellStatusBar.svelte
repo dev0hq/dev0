@@ -6,7 +6,7 @@
   import { coreApi, getDaemonOwnershipStatus, runtimeApi } from '../../lib/coreApi';
   import { logStore } from '../../lib/logStore.svelte';
   import type { ShellContext, StatusItemSpec } from '../../lib/moduleTypes';
-  import type { WindowState } from '../../lib/types';
+  import type { ConnectionLockEntry, WindowState } from '../../lib/types';
 
   interface Props {
     left: StatusItemSpec[];
@@ -30,7 +30,12 @@
 
   let windowCount = $state(1);
   let syncState = $state.raw<WindowState | null>(null);
+  let activeLocks = $state.raw<ConnectionLockEntry[]>([]);
+  let locksLoaded = $state(false);
   let liveDaemon = $state.raw<DaemonBridgeStatus | null>(null);
+
+  const WINDOW_LOCK_HEARTBEAT_MS = 10_000;
+  const WINDOW_LOCK_LEASE_SEC = 30;
 
   onMount(() => {
     if (!coreApi.isDesktop()) return;
@@ -46,25 +51,54 @@
           if (!disposed) liveDaemon = null;
         });
     };
+    const refreshLocks = () => {
+      void coreApi
+        .listWindowConnectionLocks()
+        .then((locks) => {
+          if (!disposed && Array.isArray(locks)) {
+            activeLocks = locks;
+            locksLoaded = true;
+          }
+        })
+        .catch(() => {
+          // Retain last known lock list on transient IPC errors.
+        });
+    };
+    const heartbeatOwnedLocks = () => {
+      const ownLocks = activeLocks.filter((l) => l.windowId === 'main');
+      for (const lock of ownLocks) {
+        void coreApi.heartbeatWindowConnectionLock(lock.connId, lock.windowId, WINDOW_LOCK_LEASE_SEC).catch(() => {
+          // Expired/released lock will be pruned on the next list refresh.
+        });
+      }
+      refreshLocks();
+    };
     const refresh = () => {
       void Promise.all([
         coreApi.listOpenWindows().catch(() => null),
         coreApi.getWindowSyncState().catch(() => null),
-      ]).then(([list, state]) => {
+        coreApi.listWindowConnectionLocks().catch(() => null),
+      ]).then(([list, state, locks]) => {
         if (disposed) return;
         if (Array.isArray(list)) windowCount = list.length;
         if (state) syncState = state;
+        if (Array.isArray(locks)) {
+          activeLocks = locks;
+          locksLoaded = true;
+        }
       });
       probeDaemon();
     };
     refresh();
     const timer = setInterval(probeDaemon, 15_000);
+    const lockTimer = setInterval(heartbeatOwnedLocks, WINDOW_LOCK_HEARTBEAT_MS);
     const off = Events.On('shell:window-sync', refresh);
     const offV2 = Events.On('shell:window-state-v2', (event) => {
       if (disposed) return;
       const next = event?.data as WindowState | undefined;
       if (next && typeof next === 'object') {
         syncState = next;
+        refreshLocks();
       } else {
         refresh();
       }
@@ -72,6 +106,7 @@
     return () => {
       disposed = true;
       clearInterval(timer);
+      clearInterval(lockTimer);
       off();
       offV2();
     };
@@ -109,7 +144,7 @@
       ? `dev0d owns: ${daemonStatus.ownedLabels.join(', ')} (click to configure)`
       : 'dev0d daemon enabled (click to configure ownership)';
   });
-  const lockCount = $derived(syncState?.connectionLocks?.length ?? 0);
+  const lockCount = $derived(locksLoaded ? activeLocks.length : (syncState?.connectionLocks?.length ?? 0));
   const detachedCount = $derived(syncState?.detachedPanes?.length ?? 0);
   const showWindowBadge = $derived(windowCount > 1 || lockCount > 0 || detachedCount > 0);
   const windowBadgeText = $derived.by(() => {

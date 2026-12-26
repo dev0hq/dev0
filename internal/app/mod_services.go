@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -151,18 +152,61 @@ func (m *ServicesModule) Start(ctx context.Context) {
 
 func (m *ServicesModule) attachDaemonBridge(ctx context.Context, deps Deps, dcfg config.DaemonConfig) {
 	EnsureDaemonReadyWithHandoff(ctx, "", AppVersion, dcfg.AutoStart, deps.Log)
-	fo, err := StartDaemonFanOut(ctx, "",
-		func(entry logs.Entry) {
+	fo, err := StartDaemonFanOutWithHandlers(ctx, "", DaemonFanOutHandlers{
+		OnLog: func(entry logs.Entry) {
 			if deps.Log != nil {
 				deps.Log(entry.Source, entry.Level, entry.Message)
 			}
 		},
-		func(_ daemon.ServiceStateEvent) {
+		OnState: func(_ daemon.ServiceStateEvent) {
 			if deps.OnServiceStateChanged != nil {
 				deps.OnServiceStateChanged()
 			}
 		},
-	)
+		OnProxyTap: func(raw json.RawMessage) {
+			if deps.Host == nil {
+				return
+			}
+			if modAny, ok := deps.Host.Get("http"); ok {
+				if hm, ok := modAny.(*HTTPModule); ok {
+					_ = hm.ConsumeDaemonProxyTapFrame(raw)
+				}
+			}
+		},
+		OnWindowState: func(st daemon.WindowState) {
+			Publish(deps.Bus, "shell:window-state-v2", st)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit("shell:window-state-v2", st)
+			}
+		},
+		OnWindowSync: func(msg daemon.WindowSyncMessage) {
+			Publish(deps.Bus, "shell:window-sync", msg)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit("shell:window-sync", msg)
+			}
+		},
+		OnDBPool: func(event string, payload json.RawMessage) {
+			Publish(deps.Bus, event, payload)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit(event, payload)
+			}
+		},
+		OnMCP: func(event string, payload json.RawMessage) {
+			Publish(deps.Bus, event, payload)
+			if deps.EventsEmit != nil {
+				deps.EventsEmit(event, payload)
+			}
+			if event == daemon.EventMCPApprovalRequest {
+				var req daemon.MCPApprovalRequest
+				if json.Unmarshal(payload, &req) == nil {
+					Publish(deps.Bus, "mcp:write-pending", req)
+					if deps.EventsEmit != nil {
+						deps.EventsEmit("mcp:write-pending", req)
+					}
+				}
+			}
+		},
+	})
 	if err != nil {
 		return
 	}

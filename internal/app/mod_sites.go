@@ -221,6 +221,10 @@ func (api *SitesAPI) RegisterSite(site store.RegisteredSite) (store.RegisteredSi
 	}
 	vhosts.InvalidateSitesCache()
 	deps.Log("sites", "ok", fmt.Sprintf("registered site %s -> %s", site.Domain, site.Path))
+	if deps.OnMCPResourceUpdated != nil {
+		deps.OnMCPResourceUpdated("dev0://sites")
+		deps.OnMCPResourceUpdated("dev0://topology")
+	}
 	return site, nil
 }
 
@@ -234,6 +238,10 @@ func (api *SitesAPI) RemoveRegisteredSite(id string) error {
 	}
 	vhosts.InvalidateSitesCache()
 	deps.Log("sites", "info", "removed manually registered site")
+	if deps.OnMCPResourceUpdated != nil {
+		deps.OnMCPResourceUpdated("dev0://sites")
+		deps.OnMCPResourceUpdated("dev0://topology")
+	}
 	return nil
 }
 
@@ -500,6 +508,9 @@ func (api *SitesAPI) GitCheckout(dir, branch string) (string, error) {
 	}
 	out, err := gitlocal.Checkout(clean, branch)
 	vhosts.InvalidateSitesCache()
+	if err == nil && deps.OnMCPResourceUpdated != nil {
+		deps.OnMCPResourceUpdated("dev0://sites")
+	}
 	return out, err
 }
 
@@ -548,6 +559,10 @@ func (api *SitesAPI) GitCreateWorktree(repoDir, branch string) (string, error) {
 	if err == nil {
 		vhosts.InvalidateSitesCache()
 		deps.Log("git", "ok", fmt.Sprintf("created worktree %s", target))
+		if deps.OnMCPResourceUpdated != nil {
+			deps.OnMCPResourceUpdated("dev0://sites")
+			deps.OnMCPResourceUpdated("dev0://topology")
+		}
 	}
 	return target, err
 }

@@ -218,7 +218,13 @@ func (a *App) buildDeps() Deps {
 		EventsEmit:            a.emitEvent,
 		Notify:                a.Notify,
 		OnServiceStateChanged: a.UpdateTrayStatus,
-		ResolveConn:           a.resolveConn,
+		OnMCPToolsChanged: func() {
+			a.NotifyMCPToolsListChanged()
+		},
+		OnMCPResourceUpdated: func(uri string) {
+			a.NotifyMCPResourcesUpdated(uri)
+		},
+		ResolveConn: a.resolveConn,
 		DialSSH: func(ctx context.Context, hostID, network, addr string) (net.Conn, error) {
 			if sm := sshMod(); sm != nil {
 				return sm.Dial(ctx, hostID, network, addr)

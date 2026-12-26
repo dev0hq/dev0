@@ -330,6 +330,20 @@ export const coreApi = {
       () => wailsShell.ReleaseWindowConnectionLock(connId, windowId),
       () => false,
     ),
+  heartbeatWindowConnectionLock: (connId: string, windowId: string, leaseTTLSeconds = 30) =>
+    invoke<wdaemon.ConnectionLockEntry>(
+      'ShellAPI',
+      'HeartbeatWindowConnectionLock',
+      () => wailsShell.HeartbeatWindowConnectionLock(connId, windowId, leaseTTLSeconds),
+      () => ({ connId, kind: 'db', windowId, leaseTtlSeconds: leaseTTLSeconds, readOnly: false }),
+    ),
+  listWindowConnectionLocks: () =>
+    invoke<wdaemon.ConnectionLockEntry[]>(
+      'ShellAPI',
+      'ListWindowConnectionLocks',
+      () => wailsShell.ListWindowConnectionLocks(),
+      () => [],
+    ),
   setMCPToolSessionRule: (tool: string, scope: 'once' | 'session') =>
     invoke<MCPToolSessionRule>('ShellAPI', 'SetMCPToolSessionRule', () =>
       wailsShell.SetMCPToolSessionRule(tool, scope),

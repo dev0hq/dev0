@@ -431,12 +431,36 @@ type DaemonFanOut struct {
 	done   chan struct{}
 }
 
+// DaemonFanOutHandlers bundles callbacks for all dev0d IPC v7 event streams.
+type DaemonFanOutHandlers struct {
+	OnLog         func(logs.Entry)
+	OnState       func(daemon.ServiceStateEvent)
+	OnProxyTap    func(json.RawMessage)
+	OnWindowState func(daemon.WindowState)
+	OnWindowSync  func(daemon.WindowSyncMessage)
+	OnDBPool      func(event string, payload json.RawMessage)
+	OnMCP         func(event string, payload json.RawMessage)
+}
+
 // StartDaemonFanOut opens a subscription on endpoint and invokes onLog / onState asynchronously.
 func StartDaemonFanOut(
 	parent context.Context,
 	endpoint string,
 	onLog func(logs.Entry),
 	onState func(daemon.ServiceStateEvent),
+) (*DaemonFanOut, error) {
+	return StartDaemonFanOutWithHandlers(parent, endpoint, DaemonFanOutHandlers{
+		OnLog:   onLog,
+		OnState: onState,
+	})
+}
+
+// StartDaemonFanOutWithHandlers opens a full dev0d IPC v7 event subscription covering
+// logs:live, services:state, proxy:tap, window.state, window.sync, db.pool.*, and mcp.*.
+func StartDaemonFanOutWithHandlers(
+	parent context.Context,
+	endpoint string,
+	handlers DaemonFanOutHandlers,
 ) (*DaemonFanOut, error) {
 	ep := strings.TrimSpace(endpoint)
 	if ep == "" {
@@ -450,6 +474,11 @@ func StartDaemonFanOut(
 	sub, err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Subscribe(ctx, []string{
 		daemon.EventLogLive,
 		daemon.EventServiceState,
+		daemon.EventProxyTap,
+		"window.state",
+		"window.sync",
+		"db.pool.*",
+		"mcp.*",
 	})
 	if err != nil {
 		cancel()
@@ -470,20 +499,46 @@ func StartDaemonFanOut(
 				if !ok {
 					return
 				}
-				switch f.Event {
-				case daemon.EventLogLive:
-					if onLog != nil && len(f.Params) > 0 {
+				switch {
+				case f.Event == daemon.EventLogLive:
+					if handlers.OnLog != nil && len(f.Params) > 0 {
 						var entry logs.Entry
 						if json.Unmarshal(f.Params, &entry) == nil {
-							onLog(entry)
+							handlers.OnLog(entry)
 						}
 					}
-				case daemon.EventServiceState:
-					if onState != nil && len(f.Params) > 0 {
+				case f.Event == daemon.EventServiceState:
+					if handlers.OnState != nil && len(f.Params) > 0 {
 						var ev daemon.ServiceStateEvent
 						if json.Unmarshal(f.Params, &ev) == nil {
-							onState(ev)
+							handlers.OnState(ev)
 						}
+					}
+				case f.Event == daemon.EventProxyTap:
+					if handlers.OnProxyTap != nil && len(f.Params) > 0 {
+						handlers.OnProxyTap(f.Params)
+					}
+				case f.Event == "window.state":
+					if handlers.OnWindowState != nil && len(f.Params) > 0 {
+						var st daemon.WindowState
+						if json.Unmarshal(f.Params, &st) == nil {
+							handlers.OnWindowState(st)
+						}
+					}
+				case f.Event == "window.sync":
+					if handlers.OnWindowSync != nil && len(f.Params) > 0 {
+						var msg daemon.WindowSyncMessage
+						if json.Unmarshal(f.Params, &msg) == nil {
+							handlers.OnWindowSync(msg)
+						}
+					}
+				case strings.HasPrefix(f.Event, "db.pool."):
+					if handlers.OnDBPool != nil {
+						handlers.OnDBPool(f.Event, f.Params)
+					}
+				case strings.HasPrefix(f.Event, "mcp."):
+					if handlers.OnMCP != nil {
+						handlers.OnMCP(f.Event, f.Params)
 					}
 				}
 			}

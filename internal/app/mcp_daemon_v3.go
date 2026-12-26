@@ -51,13 +51,14 @@ type MCPDaemonV3 struct {
 	listener  net.Listener
 	app       *App
 	ipcServer *daemon.Server
+	relay     *daemon.MCPApprovalRelay
 	auditFn   func(entry MCPAuditEntry)
-	approvers map[string]struct{}
 	subs      map[uint64]chan mcpNotification
 	subSeq    uint64
 }
 
-// NewMCPDaemonV3 constructs a daemon-hosted MCP Hub v3 controller implementing daemon.MCPDaemonHandler.
+// NewMCPDaemonV3 constructs a daemon-hosted MCP Hub v3 controller implementing daemon.MCPDaemonHandler
+// and daemon.MCPApprovalHandler.
 func NewMCPDaemonV3(cfg MCPDaemonV3Config) *MCPDaemonV3 {
 	mode := strings.TrimSpace(cfg.Mode)
 	if mode == "" {
@@ -69,8 +70,8 @@ func NewMCPDaemonV3(cfg MCPDaemonV3Config) *MCPDaemonV3 {
 		port:      cfg.Port,
 		app:       cfg.App,
 		ipcServer: cfg.IPCServer,
+		relay:     daemon.NewMCPApprovalRelay(cfg.IPCServer, store.Redact),
 		auditFn:   cfg.AuditLogFn,
-		approvers: make(map[string]struct{}),
 		subs:      make(map[uint64]chan mcpNotification),
 	}
 }
@@ -82,52 +83,54 @@ func (m *MCPDaemonV3) Status() daemon.MCPDaemonStatus {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	count := m.relay.ApproverCount()
 	return daemon.MCPDaemonStatus{
 		Owned:             m.owned,
 		Running:           m.running,
 		URL:               m.url,
 		Mode:              m.mode,
-		ApproverConnected: len(m.approvers) > 0,
-		ApproverCount:     len(m.approvers),
+		ApproverConnected: count > 0,
+		ApproverCount:     count,
 		Error:             m.lastErr,
 	}
 }
 
 // RegisterApprover registers a live GUI window capable of approving interactive-write calls.
 func (m *MCPDaemonV3) RegisterApprover(windowID string) (int, error) {
-	id := strings.TrimSpace(windowID)
-	if id == "" || strings.ContainsAny(id, "\x00\r\n") {
-		return 0, errors.New("valid windowId is required")
+	if m == nil || m.relay == nil {
+		return 0, errors.New("mcp approval relay unavailable")
 	}
-	m.mu.Lock()
-	if m.approvers == nil {
-		m.approvers = make(map[string]struct{})
-	}
-	m.approvers[id] = struct{}{}
-	n := len(m.approvers)
-	m.mu.Unlock()
-	return n, nil
+	return m.relay.RegisterApprover(windowID)
 }
 
-// UnregisterApprover removes a GUI approver window. When the count hits 0, interactive-write fails closed.
+// UnregisterApprover removes a GUI approver window. When the count hits 0, interactive-write fails closed
+// and any pending relayed approvals are denied immediately.
 func (m *MCPDaemonV3) UnregisterApprover(windowID string) int {
-	id := strings.TrimSpace(windowID)
-	m.mu.Lock()
-	delete(m.approvers, id)
-	n := len(m.approvers)
-	m.mu.Unlock()
-	return n
+	if m == nil || m.relay == nil {
+		return 0
+	}
+	return m.relay.UnregisterApprover(windowID)
 }
 
 // HasApprover reports whether at least one GUI approver window is currently attached.
 func (m *MCPDaemonV3) HasApprover() bool {
-	if m == nil {
-		return false
+	return m != nil && m.relay != nil && m.relay.HasApprover()
+}
+
+// ListPendingApprovals returns currently pending IPC-relayed MCP approval requests.
+func (m *MCPDaemonV3) ListPendingApprovals() []daemon.MCPApprovalRequest {
+	if m == nil || m.relay == nil {
+		return []daemon.MCPApprovalRequest{}
 	}
-	m.mu.Lock()
-	ok := len(m.approvers) > 0
-	m.mu.Unlock()
-	return ok
+	return m.relay.ListPending()
+}
+
+// ResolveApproval approves or denies a pending IPC-relayed MCP approval request.
+func (m *MCPDaemonV3) ResolveApproval(id string, approve bool) error {
+	if m == nil || m.relay == nil {
+		return errors.New("mcp approval relay unavailable")
+	}
+	return m.relay.Resolve(id, approve)
 }
 
 // RequireGUIApprover enforces the fail-closed headless guard for daemon-hosted MCP interactive-write calls.
@@ -199,6 +202,10 @@ func (m *MCPDaemonV3) BuildPolicy() MCPPolicy {
 		ConfirmWriteErr: func(tool string, args json.RawMessage) error {
 			if err := m.RequireGUIApprover(tool); err != nil {
 				return err
+			}
+			if m.ipcServer != nil && m.relay != nil {
+				isProd := app != nil && app.isMCPArgsTargetingProd(tool, args)
+				return m.relay.RequestApproval(context.Background(), tool, args, isProd, defaultMCPWriteTimeout)
 			}
 			if app == nil {
 				return ErrMCPNoGUIApprover
@@ -310,6 +317,9 @@ func (m *MCPDaemonV3) Stop() error {
 		delete(m.subs, id)
 	}
 	m.mu.Unlock()
+	if m.relay != nil {
+		m.relay.DenyAll("daemon mcp hub stopped")
+	}
 	if srv == nil {
 		return nil
 	}

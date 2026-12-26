@@ -114,6 +114,28 @@ func RegisterIPCv7Handlers(s *Server, deps IPCv7Deps) error {
 		}); err != nil {
 			return err
 		}
+		if approvalHandler, ok := deps.MCP.(MCPApprovalHandler); ok {
+			if err := s.Register("mcp.approval.pending", func(_ context.Context, _ json.RawMessage) (any, error) {
+				return approvalHandler.ListPendingApprovals(), nil
+			}); err != nil {
+				return err
+			}
+			if err := s.Register("mcp.approval.resolve", func(_ context.Context, params json.RawMessage) (any, error) {
+				var req struct {
+					ID      string `json:"id"`
+					Approve bool   `json:"approve"`
+				}
+				if len(params) == 0 || json.Unmarshal(params, &req) != nil || strings.TrimSpace(req.ID) == "" {
+					return nil, errors.New("approval id is required")
+				}
+				if err := approvalHandler.ResolveApproval(strings.TrimSpace(req.ID), req.Approve); err != nil {
+					return nil, err
+				}
+				return map[string]any{"resolved": true, "id": strings.TrimSpace(req.ID), "approved": req.Approve}, nil
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

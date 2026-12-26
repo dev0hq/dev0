@@ -462,6 +462,7 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", a.NewMCPLoopbackHandlerWithPolicy(token, policy))
+	mux.Handle("/mcp/events", a.newMCPEventsHandler(token))
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -559,6 +560,10 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.token = ""
 	h.stopCh = nil
 	h.sessionRules = nil
+	for id, ch := range h.notifySubs {
+		close(ch)
+		delete(h.notifySubs, id)
+	}
 	var stopEntries []MCPAuditEntry
 	for _, id := range append([]string(nil), h.pendingOrder...) {
 		if item, removed := h.removePendingLocked(id); removed {
