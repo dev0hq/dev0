@@ -1,16 +1,30 @@
 <script lang="ts">
-  import { UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
-  import type { RequestTraceDetail } from '../../modules/http/api';
+  import { UiButton, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
+  import { httpApi, type RequestTraceDetail } from '../../modules/http/api';
   import HttpHeadersList from './HttpHeadersList.svelte';
+  import { downloadSpecFile } from './httpSpecHelpers';
   import { headerEntries, methodBadgeTone, statusTone } from './httpHelpers';
 
   interface Props {
     detail: RequestTraceDetail;
+    isPinned?: boolean;
+    onPinChange?: () => void;
+    onLog?: (source: string, level: string, message: string) => void;
   }
 
-  let { detail }: Props = $props();
+  let { detail, isPinned = false, onPinChange, onLog }: Props = $props();
 
-  let activeTab = $state<'sql' | 'logs' | 'mail' | 'headers'>('sql');
+  let activeTab = $state<'waterfall' | 'sql' | 'logs' | 'mail' | 'headers'>('waterfall');
+  let waterfallComp = $state.raw<typeof import('./RequestTraceWaterfall.svelte').default | null>(null);
+  let busyAction = $state(false);
+
+  $effect(() => {
+    if (activeTab === 'waterfall' && !waterfallComp) {
+      void import('./RequestTraceWaterfall.svelte').then((mod) => {
+        waterfallComp = mod.default;
+      });
+    }
+  });
 
   function normalizeHeaders(src?: Record<string, string | undefined>): Record<string, string> {
     const out: Record<string, string> = {};
@@ -24,11 +38,45 @@
   const respHeaders = $derived(headerEntries(normalizeHeaders(detail.respHeaders)));
 
   const tabs = $derived<UiTabItem[]>([
+    { id: 'waterfall', label: 'Waterfall' },
     { id: 'sql', label: 'SQL', count: detail.sqlQueries.length },
     { id: 'logs', label: 'Logs', count: detail.logs.length },
     { id: 'mail', label: 'Mail', count: detail.emails.length },
     { id: 'headers', label: 'Headers', count: reqHeaders.length + respHeaders.length },
   ]);
+
+  async function togglePin() {
+    if (busyAction) return;
+    busyAction = true;
+    try {
+      if (isPinned) {
+        await httpApi.unpinRequestTrace(detail.summary.id);
+        onLog?.('trace', 'info', 'Unpinned request trace');
+      } else {
+        await httpApi.pinRequestTrace(detail.summary.id);
+        onLog?.('trace', 'ok', 'Pinned request trace to SQLite');
+      }
+      onPinChange?.();
+    } catch (err) {
+      onLog?.('trace', 'err', String(err));
+    } finally {
+      busyAction = false;
+    }
+  }
+
+  async function exportBundle() {
+    if (busyAction) return;
+    busyAction = true;
+    try {
+      const json = await httpApi.exportRequestTraceBundle(detail.summary.id);
+      downloadSpecFile(detail.summary.id, json, '.dev0trace.json');
+      onLog?.('trace', 'ok', `Exported ${detail.summary.id}.dev0trace.json`);
+    } catch (err) {
+      onLog?.('trace', 'err', String(err));
+    } finally {
+      busyAction = false;
+    }
+  }
 
   function levelTone(level: string): string {
     const low = level.toLowerCase();
@@ -64,6 +112,14 @@
       {#if detail.summary.requestId}
         <span class="td-chip mono">req:{detail.summary.requestId}</span>
       {/if}
+      <span class="td-summary-actions">
+        <UiButton size="sm" variant="ghost" disabled={busyAction} onclick={() => void togglePin()}>
+          {isPinned ? 'Unpin' : 'Pin'}
+        </UiButton>
+        <UiButton size="sm" variant="ghost" icon="download" disabled={busyAction} onclick={() => void exportBundle()}>
+          .dev0trace.json
+        </UiButton>
+      </span>
     </div>
   </div>
 
@@ -74,12 +130,21 @@
       ariaLabel="Trace correlation sections"
       items={tabs}
       value={activeTab}
-      onValueChange={(v) => (activeTab = v as 'sql' | 'logs' | 'mail' | 'headers')}
+      onValueChange={(v) => (activeTab = v as 'waterfall' | 'sql' | 'logs' | 'mail' | 'headers')}
     />
   </div>
 
   <div class="td-body">
-    {#if activeTab === 'sql'}
+    {#if activeTab === 'waterfall'}
+      <div class="td-list">
+        {#if waterfallComp}
+          {@const Waterfall = waterfallComp}
+          <Waterfall {detail} />
+        {:else}
+          <div class="muted td-meta">Loading waterfall…</div>
+        {/if}
+      </div>
+    {:else if activeTab === 'sql'}
       {#if detail.sqlQueries.length === 0}
         <UiEmptyState
           centered
@@ -216,8 +281,15 @@
   }
   .td-badges {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .td-summary-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
   .td-chip {
     font-size: 0.7143rem;

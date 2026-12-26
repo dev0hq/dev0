@@ -29,19 +29,21 @@
   ];
 
   const IMPORT_FORMATS: UiSelectItem[] = [
-    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia)' },
+    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia / HAR)' },
     { value: 'spec', label: 'OpenAPI 3.x / Postman v2.1' },
     { value: 'insomnia', label: 'Insomnia v4' },
+    { value: 'har', label: 'HAR 1.2' },
   ];
 
   const EXPORT_FORMATS: UiSelectItem[] = [
     { value: 'openapi', label: 'OpenAPI 3.0.3' },
     { value: 'insomnia', label: 'Insomnia v4' },
+    { value: 'har', label: 'HAR 1.2' },
   ];
 
   let tab = $state<'import' | 'export'>('import');
-  let importFormat = $state<'auto' | 'spec' | 'insomnia'>('auto');
-  let exportFormat = $state<'openapi' | 'insomnia'>('openapi');
+  let importFormat = $state<'auto' | 'spec' | 'insomnia' | 'har'>('auto');
+  let exportFormat = $state<'openapi' | 'insomnia' | 'har'>('openapi');
   let rawSpec = $state('');
   let preview = $state.raw<ImportedCollection | null>(null);
   let busy = $state(false);
@@ -53,7 +55,18 @@
   let prevOpen = false;
 
   const colItems = $derived<UiSelectItem[]>(collections.map((c) => ({ value: c.id, label: c.name })));
-  const exportLabel = $derived(exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3.0.3');
+  const exportLabel = $derived(
+    exportFormat === 'insomnia' ? 'Insomnia v4' : exportFormat === 'har' ? 'HAR 1.2' : 'OpenAPI 3.0.3',
+  );
+
+  function looksLikeHARExport(raw: string): boolean {
+    try {
+      const parsed = JSON.parse(raw) as { log?: { entries?: unknown[]; version?: string } };
+      return Boolean(parsed?.log && (Array.isArray(parsed.log.entries) || parsed.log.version?.startsWith('1.')));
+    } catch {
+      return false;
+    }
+  }
 
   $effect(() => {
     if (open && !prevOpen) {
@@ -81,10 +94,14 @@
     busy = true;
     errMsg = '';
     try {
-      const useInsomnia = importFormat === 'insomnia' || (importFormat === 'auto' && looksLikeInsomniaExport(rawSpec));
-      preview = useInsomnia
-        ? await httpApi.importInsomniaCollection(rawSpec)
-        : await httpApi.importHTTPCollectionSpec(rawSpec);
+      const useHAR = importFormat === 'har' || (importFormat === 'auto' && looksLikeHARExport(rawSpec));
+      const useInsomnia =
+        !useHAR && (importFormat === 'insomnia' || (importFormat === 'auto' && looksLikeInsomniaExport(rawSpec)));
+      preview = useHAR
+        ? await httpApi.importHARCollection(rawSpec)
+        : useInsomnia
+          ? await httpApi.importInsomniaCollection(rawSpec)
+          : await httpApi.importHTTPCollectionSpec(rawSpec);
     } catch (err) {
       preview = null;
       errMsg = String(err);
@@ -117,9 +134,11 @@
     errMsg = '';
     try {
       exportJson =
-        exportFormat === 'insomnia'
-          ? await httpApi.exportInsomniaCollection(exportColId)
-          : await httpApi.exportHTTPCollectionOpenAPI(exportColId);
+        exportFormat === 'har'
+          ? await httpApi.exportHARCollection(exportColId)
+          : exportFormat === 'insomnia'
+            ? await httpApi.exportInsomniaCollection(exportColId)
+            : await httpApi.exportHTTPCollectionOpenAPI(exportColId);
       onLog('http', 'ok', `Generated ${exportLabel} JSON export`);
     } catch (err) {
       exportJson = '';
@@ -141,7 +160,7 @@
     downloadSpecFile(
       col?.name || 'collection',
       exportJson,
-      exportFormat === 'insomnia' ? '.insomnia.json' : '.openapi.json',
+      exportFormat === 'har' ? '.har.json' : exportFormat === 'insomnia' ? '.insomnia.json' : '.openapi.json',
     );
   }
 </script>
@@ -169,7 +188,7 @@
             items={IMPORT_FORMATS}
             value={importFormat}
             onValueChange={(v) => {
-              importFormat = v as 'auto' | 'spec' | 'insomnia';
+              importFormat = v as 'auto' | 'spec' | 'insomnia' | 'har';
               preview = null;
             }}
           />
@@ -178,18 +197,18 @@
         <input
           bind:this={fileInputEl}
           type="file"
-          accept=".json,application/json"
+          accept=".json,.har,application/json"
           class="hidden-file"
           onchange={onFilePicked}
         />
         <UiButton size="sm" icon="upload" onclick={() => fileInputEl?.click()}>Pick JSON</UiButton>
       </div>
       <UiCodeEditor
-        ariaLabel="OpenAPI 3, Postman v2.1, or Insomnia v4 JSON"
+        ariaLabel="OpenAPI 3, Postman v2.1, Insomnia v4, or HAR 1.2 JSON"
         lang="json"
         minHeight="180px"
         maxHeight="240px"
-        placeholder="OpenAPI 3.x, Postman v2.1, or Insomnia v4 JSON export"
+        placeholder="OpenAPI 3.x, Postman v2.1, Insomnia v4, or HAR 1.2 JSON export"
         bind:value={rawSpec}
       />
       {#if preview}
@@ -255,12 +274,12 @@
           items={EXPORT_FORMATS}
           value={exportFormat}
           onValueChange={(v) => {
-            exportFormat = v as 'openapi' | 'insomnia';
+            exportFormat = v as 'openapi' | 'insomnia' | 'har';
             exportJson = '';
           }}
         />
         <UiButton size="sm" variant="primary" disabled={busy || !exportColId} loading={busy} onclick={generateExport}>
-          Export {exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3'}
+          Export {exportFormat === 'har' ? 'HAR 1.2' : exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3'}
         </UiButton>
       </div>
       {#if exportJson}

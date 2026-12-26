@@ -709,6 +709,126 @@ export class HTTPRuleEvalResult {
 }
 
 /**
+ * HTTPRunDiffResult summarizes step-by-step differences between two persisted collection runs.
+ */
+export class HTTPRunDiffResult {
+    "leftId": string;
+    "rightId": string;
+    "collectionName": string;
+    "durationDeltaMs": number;
+    "passedDelta": number;
+    "failedDelta": number;
+    "steps": HTTPRunStepDiff[];
+
+    /** Creates a new HTTPRunDiffResult instance. */
+    constructor($$source: Partial<HTTPRunDiffResult> = {}) {
+        if (!("leftId" in $$source)) {
+            this["leftId"] = "";
+        }
+        if (!("rightId" in $$source)) {
+            this["rightId"] = "";
+        }
+        if (!("collectionName" in $$source)) {
+            this["collectionName"] = "";
+        }
+        if (!("durationDeltaMs" in $$source)) {
+            this["durationDeltaMs"] = 0;
+        }
+        if (!("passedDelta" in $$source)) {
+            this["passedDelta"] = 0;
+        }
+        if (!("failedDelta" in $$source)) {
+            this["failedDelta"] = 0;
+        }
+        if (!("steps" in $$source)) {
+            this["steps"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPRunDiffResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPRunDiffResult {
+        const $$createField6_0 = $$createType28;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("steps" in $$parsedSource) {
+            $$parsedSource["steps"] = $$createField6_0($$parsedSource["steps"]);
+        }
+        return new HTTPRunDiffResult($$parsedSource as Partial<HTTPRunDiffResult>);
+    }
+}
+
+/**
+ * HTTPRunStepDiff compares one collection runner step across two persisted executions.
+ */
+export class HTTPRunStepDiff {
+    "key": string;
+    "name": string;
+    "method": string;
+    "leftStatus": number;
+    "rightStatus": number;
+    "leftDurationMs": number;
+    "rightDurationMs": number;
+    "durationDeltaMs": number;
+    "leftPassed": boolean;
+    "rightPassed": boolean;
+
+    /**
+     * unchanged | regressed | fixed | changed | added | removed
+     */
+    "change": string;
+
+    /** Creates a new HTTPRunStepDiff instance. */
+    constructor($$source: Partial<HTTPRunStepDiff> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+        if (!("leftStatus" in $$source)) {
+            this["leftStatus"] = 0;
+        }
+        if (!("rightStatus" in $$source)) {
+            this["rightStatus"] = 0;
+        }
+        if (!("leftDurationMs" in $$source)) {
+            this["leftDurationMs"] = 0;
+        }
+        if (!("rightDurationMs" in $$source)) {
+            this["rightDurationMs"] = 0;
+        }
+        if (!("durationDeltaMs" in $$source)) {
+            this["durationDeltaMs"] = 0;
+        }
+        if (!("leftPassed" in $$source)) {
+            this["leftPassed"] = false;
+        }
+        if (!("rightPassed" in $$source)) {
+            this["rightPassed"] = false;
+        }
+        if (!("change" in $$source)) {
+            this["change"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPRunStepDiff instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPRunStepDiff {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HTTPRunStepDiff($$parsedSource as Partial<HTTPRunStepDiff>);
+    }
+}
+
+/**
  * HTTPSavedRequest persists a reusable request definition inside a collection.
  */
 export class HTTPSavedRequest {
@@ -1157,7 +1277,7 @@ export class PluginDBStreamResult {
      */
     static createFrom($$source: any = {}): PluginDBStreamResult {
         const $$createField1_0 = $$createType15;
-        const $$createField2_0 = $$createType28;
+        const $$createField2_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
@@ -1201,9 +1321,9 @@ export class PluginHostContextSnapshot {
      */
     static createFrom($$source: any = {}): PluginHostContextSnapshot {
         const $$createField1_0 = $$createType15;
-        const $$createField2_0 = $$createType30;
-        const $$createField3_0 = $$createType32;
-        const $$createField4_0 = $$createType34;
+        const $$createField2_0 = $$createType32;
+        const $$createField3_0 = $$createType34;
+        const $$createField4_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("granted" in $$parsedSource) {
             $$parsedSource["granted"] = $$createField1_0($$parsedSource["granted"]);
@@ -1272,7 +1392,7 @@ export class PluginInfo {
      * Creates a new PluginInfo instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginInfo {
-        const $$createField0_0 = $$createType35;
+        const $$createField0_0 = $$createType37;
         const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("manifest" in $$parsedSource) {
@@ -1530,7 +1650,7 @@ export class PullRequestBatch {
      * Creates a new PullRequestBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestBatch {
-        const $$createField0_0 = $$createType37;
+        const $$createField0_0 = $$createType39;
         const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
@@ -1570,7 +1690,7 @@ export class PullRequestCursorBatch {
      * Creates a new PullRequestCursorBatch instance from a string or object.
      */
     static createFrom($$source: any = {}): PullRequestCursorBatch {
-        const $$createField0_0 = $$createType37;
+        const $$createField0_0 = $$createType39;
         const $$createField1_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
@@ -1858,8 +1978,8 @@ export class RemoteStatusReport {
      * Creates a new RemoteStatusReport instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteStatusReport {
-        const $$createField7_0 = $$createType38;
-        const $$createField8_0 = $$createType40;
+        const $$createField7_0 = $$createType40;
+        const $$createField8_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("trust" in $$parsedSource) {
             $$parsedSource["trust"] = $$createField7_0($$parsedSource["trust"]);
@@ -1899,7 +2019,7 @@ export class RemoteSyncResult {
      * Creates a new RemoteSyncResult instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteSyncResult {
-        const $$createField0_0 = $$createType42;
+        const $$createField0_0 = $$createType44;
         const $$createField1_0 = $$createType15;
         const $$createField2_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -1944,9 +2064,9 @@ export class RemoteWithTrust {
      * Creates a new RemoteWithTrust instance from a string or object.
      */
     static createFrom($$source: any = {}): RemoteWithTrust {
-        const $$createField0_0 = $$createType41;
-        const $$createField1_0 = $$createType38;
-        const $$createField2_0 = $$createType44;
+        const $$createField0_0 = $$createType43;
+        const $$createField1_0 = $$createType40;
+        const $$createField2_0 = $$createType46;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("devbox" in $$parsedSource) {
             $$parsedSource["devbox"] = $$createField0_0($$parsedSource["devbox"]);
@@ -1994,12 +2114,12 @@ export class RequestTraceDetail {
      * Creates a new RequestTraceDetail instance from a string or object.
      */
     static createFrom($$source: any = {}): RequestTraceDetail {
-        const $$createField0_0 = $$createType45;
+        const $$createField0_0 = $$createType47;
         const $$createField1_0 = $$createType23;
         const $$createField2_0 = $$createType23;
-        const $$createField3_0 = $$createType47;
-        const $$createField4_0 = $$createType49;
-        const $$createField5_0 = $$createType51;
+        const $$createField3_0 = $$createType49;
+        const $$createField4_0 = $$createType51;
+        const $$createField5_0 = $$createType53;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("summary" in $$parsedSource) {
             $$parsedSource["summary"] = $$createField0_0($$parsedSource["summary"]);
@@ -2356,9 +2476,9 @@ export class StackTopology {
      * Creates a new StackTopology instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopology {
-        const $$createField1_0 = $$createType53;
-        const $$createField2_0 = $$createType55;
-        const $$createField3_0 = $$createType57;
+        const $$createField1_0 = $$createType55;
+        const $$createField2_0 = $$createType57;
+        const $$createField3_0 = $$createType59;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -2416,10 +2536,10 @@ export class StackTopologyV7 {
      * Creates a new StackTopologyV7 instance from a string or object.
      */
     static createFrom($$source: any = {}): StackTopologyV7 {
-        const $$createField1_0 = $$createType53;
-        const $$createField2_0 = $$createType55;
-        const $$createField3_0 = $$createType57;
-        const $$createField4_0 = $$createType59;
+        const $$createField1_0 = $$createType55;
+        const $$createField2_0 = $$createType57;
+        const $$createField3_0 = $$createType59;
+        const $$createField4_0 = $$createType61;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nodes" in $$parsedSource) {
             $$parsedSource["nodes"] = $$createField1_0($$parsedSource["nodes"]);
@@ -2610,7 +2730,7 @@ export class TopologyNodeSparkline {
      * Creates a new TopologyNodeSparkline instance from a string or object.
      */
     static createFrom($$source: any = {}): TopologyNodeSparkline {
-        const $$createField1_0 = $$createType61;
+        const $$createField1_0 = $$createType63;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("samples" in $$parsedSource) {
             $$parsedSource["samples"] = $$createField1_0($$parsedSource["samples"]);
@@ -2843,7 +2963,7 @@ export class WebhookSnapshot {
      * Creates a new WebhookSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): WebhookSnapshot {
-        const $$createField2_0 = $$createType63;
+        const $$createField2_0 = $$createType65;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField2_0($$parsedSource["events"]);
@@ -3221,40 +3341,42 @@ const $$createType23 = $Create.Map($Create.Any, $Create.Any);
 const $$createType24 = httpclient$0.Request.createFrom;
 const $$createType25 = httpclient$0.AssertionResult.createFrom;
 const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = plugins$0.DBQueryStreamChunk.createFrom;
+const $$createType27 = HTTPRunStepDiff.createFrom;
 const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = PluginSiteSnapshot.createFrom;
+const $$createType29 = plugins$0.DBQueryStreamChunk.createFrom;
 const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = PluginServiceSnapshot.createFrom;
+const $$createType31 = PluginSiteSnapshot.createFrom;
 const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = PluginLogSnapshot.createFrom;
+const $$createType33 = PluginServiceSnapshot.createFrom;
 const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = plugins$0.PluginManifest.createFrom;
-const $$createType36 = githost$0.PullRequest.createFrom;
-const $$createType37 = $Create.Array($$createType36);
-const $$createType38 = remote$0.TrustStatus.createFrom;
-const $$createType39 = remote$0.RemoteService.createFrom;
-const $$createType40 = $Create.Array($$createType39);
-const $$createType41 = remote$0.Devbox.createFrom;
+const $$createType35 = PluginLogSnapshot.createFrom;
+const $$createType36 = $Create.Array($$createType35);
+const $$createType37 = plugins$0.PluginManifest.createFrom;
+const $$createType38 = githost$0.PullRequest.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = remote$0.TrustStatus.createFrom;
+const $$createType41 = remote$0.RemoteService.createFrom;
 const $$createType42 = $Create.Array($$createType41);
-const $$createType43 = ssh$0.TunnelStatus.createFrom;
+const $$createType43 = remote$0.Devbox.createFrom;
 const $$createType44 = $Create.Array($$createType43);
-const $$createType45 = RequestTraceSummary.createFrom;
-const $$createType46 = TraceSQLActivity.createFrom;
-const $$createType47 = $Create.Array($$createType46);
-const $$createType48 = TraceLogEntry.createFrom;
+const $$createType45 = ssh$0.TunnelStatus.createFrom;
+const $$createType46 = $Create.Array($$createType45);
+const $$createType47 = RequestTraceSummary.createFrom;
+const $$createType48 = TraceSQLActivity.createFrom;
 const $$createType49 = $Create.Array($$createType48);
-const $$createType50 = TraceMailSummary.createFrom;
+const $$createType50 = TraceLogEntry.createFrom;
 const $$createType51 = $Create.Array($$createType50);
-const $$createType52 = TopologyNode.createFrom;
+const $$createType52 = TraceMailSummary.createFrom;
 const $$createType53 = $Create.Array($$createType52);
-const $$createType54 = TopologyEdge.createFrom;
+const $$createType54 = TopologyNode.createFrom;
 const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = TopologyConflict.createFrom;
+const $$createType56 = TopologyEdge.createFrom;
 const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = TopologyNodeSparkline.createFrom;
-const $$createType59 = $Create.Map($Create.Any, $$createType58);
-const $$createType60 = TopologySparklineSample.createFrom;
-const $$createType61 = $Create.Array($$createType60);
-const $$createType62 = httpclient$0.WebhookEvent.createFrom;
+const $$createType58 = TopologyConflict.createFrom;
+const $$createType59 = $Create.Array($$createType58);
+const $$createType60 = TopologyNodeSparkline.createFrom;
+const $$createType61 = $Create.Map($Create.Any, $$createType60);
+const $$createType62 = TopologySparklineSample.createFrom;
 const $$createType63 = $Create.Array($$createType62);
+const $$createType64 = httpclient$0.WebhookEvent.createFrom;
+const $$createType65 = $Create.Array($$createType64);

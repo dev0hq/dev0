@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +22,8 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/fsutil"
+	"github.com/dev0hq/dev0/internal/netguard"
 )
 
 const (
@@ -64,6 +68,9 @@ type ServerConfig struct {
 	FastCGITimeout    time.Duration
 	FastCGIKeepAlive  bool
 	FastCGIMaxIdle    int
+	ForceAttemptHTTP2 bool
+	UpstreamCAFile    string
+	UpstreamCAPEM     []byte
 	MaxTapBodyBytes   int
 	ErrorLog          func(format string, args ...any)
 }
@@ -151,18 +158,21 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, err
 	}
 
+	upstreamTLS, err := buildUpstreamTLSConfig(cfg.UpstreamCAFile, cfg.UpstreamCAPEM)
+	if err != nil {
+		return nil, err
+	}
+
 	s := &Server{
 		cfg:    cfg,
 		routes: rt,
 		sni:    NewSNIStore(rt, cfg.MaxTLSCache),
 		fcgi:   &FCGIClient{Timeout: cfg.FastCGITimeout, KeepAlive: cfg.FastCGIKeepAlive, MaxIdleConns: cfg.FastCGIMaxIdle},
 		tr: &http.Transport{
-			Proxy: nil,
-			DialContext: (&net.Dialer{
-				Timeout:   10 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			ForceAttemptHTTP2:     false,
+			Proxy:                 nil,
+			DialContext:           netguard.NewDialContext(10*time.Second, 30*time.Second, true),
+			TLSClientConfig:       upstreamTLS,
+			ForceAttemptHTTP2:     cfg.ForceAttemptHTTP2,
 			MaxIdleConns:          128,
 			MaxIdleConnsPerHost:   32,
 			IdleConnTimeout:       90 * time.Second,
@@ -174,6 +184,37 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		s.tap.Store(&fn)
 	}
 	return s, nil
+}
+
+const maxUpstreamCABytes = 1 << 20 // 1 MiB
+
+func buildUpstreamTLSConfig(caFile string, caPEM []byte) (*tls.Config, error) {
+	filePath := strings.TrimSpace(caFile)
+	if filePath == "" && len(caPEM) == 0 {
+		return nil, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if filePath != "" {
+		raw, rerr := fsutil.ReadFileCapped(filePath, maxUpstreamCABytes)
+		if rerr != nil {
+			return nil, fmt.Errorf("read UpstreamCAFile %q: %w", filePath, rerr)
+		}
+		if !pool.AppendCertsFromPEM(raw) {
+			return nil, fmt.Errorf("UpstreamCAFile %q contains no valid PEM certificates", filePath)
+		}
+	}
+	if len(caPEM) > 0 {
+		if len(caPEM) > maxUpstreamCABytes {
+			return nil, fmt.Errorf("UpstreamCAPEM exceeds %d MiB limit", maxUpstreamCABytes>>20)
+		}
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, errors.New("UpstreamCAPEM contains no valid PEM certificates")
+		}
+	}
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
 }
 
 // SetTap atomically installs or clears the optional HTTP traffic inspector callback.

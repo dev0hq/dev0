@@ -2,11 +2,69 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/httpclient"
+	"github.com/dev0hq/dev0/internal/store"
 )
+
+// HTTPRunStepDiff compares one collection runner step across two persisted executions.
+type HTTPRunStepDiff struct {
+	Key             string `json:"key"`
+	Name            string `json:"name"`
+	Method          string `json:"method"`
+	LeftStatus      int    `json:"leftStatus"`
+	RightStatus     int    `json:"rightStatus"`
+	LeftDurationMs  int64  `json:"leftDurationMs"`
+	RightDurationMs int64  `json:"rightDurationMs"`
+	DurationDeltaMs int64  `json:"durationDeltaMs"`
+	LeftPassed      bool   `json:"leftPassed"`
+	RightPassed     bool   `json:"rightPassed"`
+	Change          string `json:"change"` // unchanged | regressed | fixed | changed | added | removed
+}
+
+// HTTPRunDiffResult summarizes step-by-step differences between two persisted collection runs.
+type HTTPRunDiffResult struct {
+	LeftID          string            `json:"leftId"`
+	RightID         string            `json:"rightId"`
+	CollectionName  string            `json:"collectionName"`
+	DurationDeltaMs int64             `json:"durationDeltaMs"`
+	PassedDelta     int               `json:"passedDelta"`
+	FailedDelta     int               `json:"failedDelta"`
+	Steps           []HTTPRunStepDiff `json:"steps"`
+}
+
+func redactRunSteps(steps []httpclient.CollectionStepResult) []httpclient.CollectionStepResult {
+	out := make([]httpclient.CollectionStepResult, 0, len(steps))
+	for _, s := range steps {
+		cp := s
+		cp.URL = store.Redact(s.URL)
+		cp.Error = store.Redact(s.Error)
+		if len(s.PublicExtracted) > 0 {
+			cp.PublicExtracted = make(map[string]string, len(s.PublicExtracted))
+			for k, v := range s.PublicExtracted {
+				if isSensitiveHTTPKey(k) {
+					cp.PublicExtracted[k] = "[REDACTED]"
+				} else {
+					cp.PublicExtracted[k] = store.Redact(v)
+				}
+			}
+		}
+		if len(s.Assertions) > 0 {
+			cp.Assertions = make([]httpclient.AssertionResult, len(s.Assertions))
+			for i, a := range s.Assertions {
+				a.Actual = store.Redact(a.Actual)
+				a.Message = store.Redact(a.Message)
+				cp.Assertions[i] = a
+			}
+		}
+		out = append(out, cp)
+	}
+	return out
+}
 
 // RunHTTPCollection executes all saved requests in collectionID sequentially against envID
 // (or the active environment when envID is empty), hydrating keyring secrets, chaining
@@ -92,7 +150,157 @@ func (api *HTTPAPI) RunHTTPCollection(collectionID, envID string, stopOnError bo
 		}
 		deps.Log("http", level, fmt.Sprintf("collection %q: %d/%d steps passed (%d ms)", colName, res.PassedSteps, res.ExecutedSteps, res.DurationMs))
 	}
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		if rawSteps, merr := json.Marshal(redactRunSteps(res.Steps)); merr == nil {
+			_, _ = deps.DB.SaveHTTPRun(store.HTTPRunRecord{
+				CollectionID:     res.CollectionID,
+				CollectionName:   res.CollectionName,
+				EnvironmentID:    res.EnvironmentID,
+				TotalSteps:       res.TotalSteps,
+				ExecutedSteps:    res.ExecutedSteps,
+				PassedSteps:      res.PassedSteps,
+				FailedSteps:      res.FailedSteps,
+				TotalAssertions:  res.TotalAssertions,
+				PassedAssertions: res.PassedAssertions,
+				FailedAssertions: res.FailedAssertions,
+				DurationMs:       res.DurationMs,
+				Aborted:          res.Aborted,
+				ExecutedAt:       time.Now().UTC().Format(time.RFC3339Nano),
+				StepsJSON:        string(rawSteps),
+			})
+		}
+	}
 	return res, nil
+}
+
+// ListHTTPRunHistory returns redacted collection runner history records (newest first).
+func (api *HTTPAPI) ListHTTPRunHistory(collectionID string, limit int) ([]store.HTTPRunRecord, error) {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return nil, err
+	}
+	return deps.DB.ListHTTPRuns(collectionID, limit)
+}
+
+// GetHTTPRun returns a single persisted collection runner execution by ID.
+func (api *HTTPAPI) GetHTTPRun(runID string) (store.HTTPRunRecord, error) {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return store.HTTPRunRecord{}, err
+	}
+	return deps.DB.GetHTTPRun(runID)
+}
+
+// ClearHTTPRunHistory removes persisted runner history for collectionID (or all collections when empty).
+func (api *HTTPAPI) ClearHTTPRunHistory(collectionID string) error {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return err
+	}
+	return deps.DB.ClearHTTPRuns(collectionID)
+}
+
+// DiffHTTPRuns compares two persisted collection runner executions step by step.
+func (api *HTTPAPI) DiffHTTPRuns(leftID, rightID string) (HTTPRunDiffResult, error) {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return HTTPRunDiffResult{}, err
+	}
+	leftRec, err := deps.DB.GetHTTPRun(leftID)
+	if err != nil {
+		return HTTPRunDiffResult{}, err
+	}
+	rightRec, err := deps.DB.GetHTTPRun(rightID)
+	if err != nil {
+		return HTTPRunDiffResult{}, err
+	}
+	var leftSteps, rightSteps []httpclient.CollectionStepResult
+	_ = json.Unmarshal([]byte(leftRec.StepsJSON), &leftSteps)
+	_ = json.Unmarshal([]byte(rightRec.StepsJSON), &rightSteps)
+
+	stepKey := func(s httpclient.CollectionStepResult) string {
+		if strings.TrimSpace(s.RequestID) != "" {
+			return s.RequestID
+		}
+		return fmt.Sprintf("#%d:%s", s.Index, s.Name)
+	}
+	leftByKey := make(map[string]httpclient.CollectionStepResult, len(leftSteps))
+	order := make([]string, 0, len(leftSteps)+len(rightSteps))
+	seen := make(map[string]bool)
+	for _, s := range leftSteps {
+		k := stepKey(s)
+		leftByKey[k] = s
+		if !seen[k] {
+			seen[k] = true
+			order = append(order, k)
+		}
+	}
+	rightByKey := make(map[string]httpclient.CollectionStepResult, len(rightSteps))
+	for _, s := range rightSteps {
+		k := stepKey(s)
+		rightByKey[k] = s
+		if !seen[k] {
+			seen[k] = true
+			order = append(order, k)
+		}
+	}
+
+	diffs := make([]HTTPRunStepDiff, 0, len(order))
+	for _, k := range order {
+		ls, hasL := leftByKey[k]
+		rs, hasR := rightByKey[k]
+		d := HTTPRunStepDiff{Key: k}
+		switch {
+		case hasL && hasR:
+			d.Name = rs.Name
+			d.Method = rs.Method
+			d.LeftStatus = ls.Status
+			d.RightStatus = rs.Status
+			d.LeftDurationMs = ls.DurationMs
+			d.RightDurationMs = rs.DurationMs
+			d.DurationDeltaMs = rs.DurationMs - ls.DurationMs
+			d.LeftPassed = ls.Passed
+			d.RightPassed = rs.Passed
+			switch {
+			case ls.Passed && !rs.Passed:
+				d.Change = "regressed"
+			case !ls.Passed && rs.Passed:
+				d.Change = "fixed"
+			case ls.Status != rs.Status:
+				d.Change = "changed"
+			default:
+				d.Change = "unchanged"
+			}
+		case hasL:
+			d.Name = ls.Name
+			d.Method = ls.Method
+			d.LeftStatus = ls.Status
+			d.LeftDurationMs = ls.DurationMs
+			d.LeftPassed = ls.Passed
+			d.Change = "removed"
+		default:
+			d.Name = rs.Name
+			d.Method = rs.Method
+			d.RightStatus = rs.Status
+			d.RightDurationMs = rs.DurationMs
+			d.RightPassed = rs.Passed
+			d.Change = "added"
+		}
+		diffs = append(diffs, d)
+	}
+	colName := rightRec.CollectionName
+	if colName == "" {
+		colName = leftRec.CollectionName
+	}
+	return HTTPRunDiffResult{
+		LeftID:          leftRec.ID,
+		RightID:         rightRec.ID,
+		CollectionName:  colName,
+		DurationDeltaMs: rightRec.DurationMs - leftRec.DurationMs,
+		PassedDelta:     rightRec.PassedSteps - leftRec.PassedSteps,
+		FailedDelta:     rightRec.FailedSteps - leftRec.FailedSteps,
+		Steps:           diffs,
+	}, nil
 }
 
 func (m *HTTPModule) resolveCollection(deps Deps, idOrName string) (string, string, error) {

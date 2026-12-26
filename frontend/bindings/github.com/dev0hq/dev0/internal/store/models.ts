@@ -245,6 +245,65 @@ export class GitAccount {
 }
 
 /**
+ * HTTPCookieRecord persists metadata for an HTTP cookie scoped to a workspace/env.
+ * Sensitive/auth cookies (session/auth/token/jwt/csrf/sid/HttpOnly) NEVER store Value
+ * plaintext in SQLite — their value lives exclusively in SecretStore under SecretRef.
+ */
+export class HTTPCookieRecord {
+    "id": string;
+    "scope": string;
+    "domain": string;
+    "path": string;
+    "name": string;
+    "value": string;
+    "secretRef"?: string;
+    "isSensitive": boolean;
+    "secure"?: boolean;
+    "httpOnly"?: boolean;
+    "sameSite"?: string;
+    "expiresAt"?: string;
+    "updatedAt": string;
+
+    /** Creates a new HTTPCookieRecord instance. */
+    constructor($$source: Partial<HTTPCookieRecord> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("scope" in $$source)) {
+            this["scope"] = "";
+        }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+        if (!("isSensitive" in $$source)) {
+            this["isSensitive"] = false;
+        }
+        if (!("updatedAt" in $$source)) {
+            this["updatedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPCookieRecord instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPCookieRecord {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HTTPCookieRecord($$parsedSource as Partial<HTTPCookieRecord>);
+    }
+}
+
+/**
  * HTTPRealtimeTemplate persists a reusable WebSocket or SSE message template in SQLite.
  */
 export class HTTPRealtimeTemplate {
@@ -297,6 +356,80 @@ export class HTTPRealtimeTemplate {
 }
 
 /**
+ * HTTPRunRecord persists a redacted summary and step breakdown of one Collection Runner execution.
+ */
+export class HTTPRunRecord {
+    "id": string;
+    "collectionId": string;
+    "collectionName": string;
+    "environmentId"?: string;
+    "totalSteps": number;
+    "executedSteps": number;
+    "passedSteps": number;
+    "failedSteps": number;
+    "totalAssertions": number;
+    "passedAssertions": number;
+    "failedAssertions": number;
+    "durationMs": number;
+    "aborted"?: boolean;
+    "executedAt": string;
+    "stepsJson": string;
+
+    /** Creates a new HTTPRunRecord instance. */
+    constructor($$source: Partial<HTTPRunRecord> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("collectionId" in $$source)) {
+            this["collectionId"] = "";
+        }
+        if (!("collectionName" in $$source)) {
+            this["collectionName"] = "";
+        }
+        if (!("totalSteps" in $$source)) {
+            this["totalSteps"] = 0;
+        }
+        if (!("executedSteps" in $$source)) {
+            this["executedSteps"] = 0;
+        }
+        if (!("passedSteps" in $$source)) {
+            this["passedSteps"] = 0;
+        }
+        if (!("failedSteps" in $$source)) {
+            this["failedSteps"] = 0;
+        }
+        if (!("totalAssertions" in $$source)) {
+            this["totalAssertions"] = 0;
+        }
+        if (!("passedAssertions" in $$source)) {
+            this["passedAssertions"] = 0;
+        }
+        if (!("failedAssertions" in $$source)) {
+            this["failedAssertions"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("executedAt" in $$source)) {
+            this["executedAt"] = "";
+        }
+        if (!("stepsJson" in $$source)) {
+            this["stepsJson"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HTTPRunRecord instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HTTPRunRecord {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HTTPRunRecord($$parsedSource as Partial<HTTPRunRecord>);
+    }
+}
+
+/**
  * LogFilterPreset persists a reusable log filter configuration in SQLite.
  */
 export class LogFilterPreset {
@@ -341,6 +474,71 @@ export class LogFilterPreset {
     static createFrom($$source: any = {}): LogFilterPreset {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new LogFilterPreset($$parsedSource as Partial<LogFilterPreset>);
+    }
+}
+
+/**
+ * PinnedTraceRecord persists a redacted, size-bounded request trace snapshot in SQLite.
+ */
+export class PinnedTraceRecord {
+    "id": string;
+    "exchangeId": string;
+    "requestId"?: string;
+    "method": string;
+    "url": string;
+    "host": string;
+    "statusCode": number;
+    "durationMs": number;
+    "capturedAt": string;
+    "startedAtMs": number;
+    "detailJson": string;
+    "pinnedAt": string;
+
+    /** Creates a new PinnedTraceRecord instance. */
+    constructor($$source: Partial<PinnedTraceRecord> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("exchangeId" in $$source)) {
+            this["exchangeId"] = "";
+        }
+        if (!("method" in $$source)) {
+            this["method"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("statusCode" in $$source)) {
+            this["statusCode"] = 0;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("capturedAt" in $$source)) {
+            this["capturedAt"] = "";
+        }
+        if (!("startedAtMs" in $$source)) {
+            this["startedAtMs"] = 0;
+        }
+        if (!("detailJson" in $$source)) {
+            this["detailJson"] = "";
+        }
+        if (!("pinnedAt" in $$source)) {
+            this["pinnedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PinnedTraceRecord instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PinnedTraceRecord {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PinnedTraceRecord($$parsedSource as Partial<PinnedTraceRecord>);
     }
 }
 
