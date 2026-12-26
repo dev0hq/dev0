@@ -129,7 +129,7 @@ func WriteEncryptedBackupFile(path string, plain []byte, passphrase string) erro
 	return fsutil.WriteAtomicTemp(dir, ".dev0-encbak-*.tmp", clean, blob, 0o600)
 }
 
-// ReadEncryptedBackupFile reads a capped encrypted backup file from disk and decrypts it.
+// ReadEncryptedBackupFile reads a capped encrypted backup file (DEV0ENC1 or DEV0ENC2) from disk and decrypts it.
 func ReadEncryptedBackupFile(path, passphrase string) ([]byte, error) {
 	clean := strings.TrimSpace(path)
 	if clean == "" || strings.ContainsAny(clean, "\x00\r\n") {
@@ -138,6 +138,13 @@ func ReadEncryptedBackupFile(path, passphrase string) ([]byte, error) {
 	blob, err := fsutil.ReadFileCapped(clean, encBackupMaxFile)
 	if err != nil {
 		return nil, fmt.Errorf("read encrypted backup: %w", err)
+	}
+	if isStreamV2Bytes(blob) {
+		var out bytes.Buffer
+		if _, err := DecryptBackupStream(bytes.NewReader(blob), &out, passphrase); err != nil {
+			return nil, err
+		}
+		return out.Bytes(), nil
 	}
 	return DecryptBackupBytes(blob, passphrase)
 }

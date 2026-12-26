@@ -32,7 +32,21 @@
   let matchActiveOnly = $state(false);
   let encDialogOpen = $state(false);
   let encInitialPath = $state('');
+  let enc2DialogOpen = $state(false);
+  let enc2Mode = $state<'export' | 'restore'>('export');
+  let enc2InitialPath = $state('');
+  let Enc2DialogComp = $state.raw<typeof import('./DbEncryptedBackupV2Dialog.svelte').default | null>(null);
   let viewTab = $state<'backups' | 'schedules'>('backups');
+
+  async function openEnc2Dialog(mode: 'export' | 'restore', path = '') {
+    enc2Mode = mode;
+    enc2InitialPath = path;
+    if (!Enc2DialogComp) {
+      const mod = await import('./DbEncryptedBackupV2Dialog.svelte');
+      Enc2DialogComp = mod.default;
+    }
+    enc2DialogOpen = true;
+  }
 
   const backupTabs = $derived<UiTabItem[]>([
     { id: 'backups', label: 'Backups', icon: 'archive', count: backups.length || undefined },
@@ -122,10 +136,17 @@
         {#if active}
           <UiButton
             size="sm"
+            title="Stream-export encrypted DEV0ENC2 backup using an OS keyring passphrase reference"
+            onclick={() => void openEnc2Dialog('export')}
+          >
+            Stream enc v2…
+          </UiButton>
+          <UiButton
+            size="sm"
             disabled={active.readOnly}
             title={active.readOnly
               ? 'Restore disabled on read-only connection'
-              : 'Restore encrypted .sql.gz.enc backup'}
+              : 'Restore encrypted .sql.gz.enc backup (DEV0ENC1 / DEV0ENC2)'}
             onclick={() => openEncryptedRestore('')}
           >
             Restore encrypted…
@@ -191,6 +212,14 @@
                 <UiButton
                   size="sm"
                   disabled={active.readOnly}
+                  title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore ${b.name} via OS keyring`}
+                  onclick={() => void openEnc2Dialog('restore', b.path)}
+                >
+                  Keyring restore
+                </UiButton>
+                <UiButton
+                  size="sm"
+                  disabled={active.readOnly}
                   title={active.readOnly ? 'Restore disabled on read-only connection' : `Restore encrypted ${b.name}`}
                   onclick={() => openEncryptedRestore(b.path)}
                 >
@@ -244,6 +273,18 @@
   onRestored={onEncryptedRestored}
   {onLog}
 />
+
+{#if Enc2DialogComp && enc2DialogOpen}
+  <Enc2DialogComp
+    open={enc2DialogOpen}
+    mode={enc2Mode}
+    initialPath={enc2InitialPath}
+    {active}
+    onClose={() => (enc2DialogOpen = false)}
+    onDone={onEncryptedRestored}
+    {onLog}
+  />
+{/if}
 
 <style>
   .backups-pane {

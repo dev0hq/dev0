@@ -11,10 +11,13 @@ export {
     DataDiffOptions,
     DataDiffResult,
     DataDiffRowChange,
+    DataDiffStreamOptions,
+    DataDiffStreamResult,
     DataDiffSummary,
     DatabaseInfo,
     ERDiagram,
     ERTable,
+    EncryptedBackupHeaderInfo,
     ExplainPlanNode,
     ExplainPlanResult,
     ExportResult,
@@ -46,5 +49,6 @@ export {
     TableFullSchema,
     TablePreviewOptions,
     TableSortSpec,
+    TxOptions,
     TxStatus
 } from "./models.js";

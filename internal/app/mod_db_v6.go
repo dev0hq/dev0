@@ -73,7 +73,7 @@ func (api *DBAPI) ApplyDBDataSync(tgtConnID, database string, statements []strin
 	if c.ReadOnly {
 		return fmt.Errorf("blocked by read-only lock: connection %q is read-only", c.Label)
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return fmt.Errorf("blocked: data sync on production connection %q requires explicit confirmation", c.Label)
 	}
 	if len(statements) == 0 {
@@ -182,8 +182,8 @@ func (api *DBAPI) ExportEncryptedDBBackup(connID string, opts db.SQLExportOption
 	return res, nil
 }
 
-// RestoreEncryptedDBBackup decrypts a .sql.gz.enc archive, safely decompresses it with a 64 MiB cap,
-// and imports the SQL statements into connID.
+// RestoreEncryptedDBBackup decrypts a DEV0ENC1 or DEV0ENC2 .sql.gz.enc archive, safely decompresses
+// it with a 64 MiB cap, and imports the SQL statements into connID.
 func (api *DBAPI) RestoreEncryptedDBBackup(connID, encPath, passphrase string, confirmProd bool) (db.ImportResult, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return db.ImportResult{}, fmt.Errorf("backup decryption passphrase is required")
@@ -205,15 +205,15 @@ func (api *DBAPI) RestoreEncryptedDBBackup(connID, encPath, passphrase string, c
 	if c.ReadOnly {
 		return db.ImportResult{}, fmt.Errorf("blocked by read-only lock: connection %q is read-only", c.Label)
 	}
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return db.ImportResult{}, fmt.Errorf("blocked: restoring encrypted backup to production connection %q requires explicit confirmation", c.Label)
 	}
 
-	gzBytes, err := db.ReadEncryptedBackupFile(cleanPath, passphrase)
-	if err != nil {
+	var gzBuf bytes.Buffer
+	if _, err := db.ReadEncryptedBackupStreamFile(cleanPath, &gzBuf, passphrase); err != nil {
 		return db.ImportResult{}, err
 	}
-	gzr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	gzr, err := gzip.NewReader(bytes.NewReader(gzBuf.Bytes()))
 	if err != nil {
 		return db.ImportResult{}, fmt.Errorf("open decrypted gzip stream: %w", err)
 	}
