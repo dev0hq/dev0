@@ -746,7 +746,7 @@ jobs:
 
   publish-winget:
     needs: [stage-release, publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && !contains(github.ref_name, '-') && vars.ENABLE_WINGET_PUBLISH == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:

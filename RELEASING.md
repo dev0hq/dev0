@@ -64,7 +64,7 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/
 2. Builds Windows (`amd64`/`arm64`) `dev0.exe`, `dev0d.exe`, and per-user NSIS `3.13.0` installers (`dev0.nsi` bundling both binaries).
 3. Builds macOS (`arm64`/`amd64`) `.app` + `.dmg` + `.tar.gz` and Linux (`amd64`/`arm64`) `.AppImage` + `.deb` + `.tar.gz` bundling both `dev0` and `dev0d`.
 4. Generates CycloneDX 1.5 SBOMs for both Go (`sbom.cdx.json`) and frontend npm (`sbom-frontend.cdx.json`), Ed25519ph updater `manifest.json` (when `DEV0_UPDATER_PRIVKEY`/`PUBKEY` secrets are set), and `SHA256SUMS.txt`.
-5. Attests SLSA build provenance (`actions/attest-build-provenance`), publishes the GitHub Release, and updates Scoop (`dev0hq/scoop-bucket`), WinGet (`microsoft/winget-pkgs`), and Homebrew (`dev0hq/homebrew-tap` when `HOMEBREW_TAP_TOKEN` is set) on stable tags.
+5. Attests SLSA build provenance (`actions/attest-build-provenance`), publishes the GitHub Release, and updates Scoop (`dev0hq/scoop-bucket`), WinGet (`microsoft/winget-pkgs`, opt-in via repo variable `ENABLE_WINGET_PUBLISH=true` plus `WINGET_TOKEN` once the initial package PR is accepted), and Homebrew (`dev0hq/homebrew-tap` when `HOMEBREW_TAP_TOKEN` is set) on stable tags.
 
 ## Post-Build Smoke Test Checklist
 
