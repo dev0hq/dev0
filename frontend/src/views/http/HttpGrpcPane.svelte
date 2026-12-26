@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { UiButton, UiCodeEditor, UiEmptyState, UiMetaRow, UiSelect, type UiSelectItem } from '../../components/ui';
-  import { httpGrpcApi, type GRPCServiceInfo, type GRPCUnaryResponse } from './httpGrpcApi';
+  import { UiButton, UiCodeEditor, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import HttpGrpcResponsePane from './HttpGrpcResponsePane.svelte';
+  import { httpGrpcApi, type GRPCMethodInfo, type GRPCServiceInfo, type GRPCUnaryResponse } from './httpGrpcApi';
 
   interface Props {
     onLog?: (source: string, level: string, message: string) => void;
@@ -11,6 +12,7 @@
   let target = $state('http://127.0.0.1:50051');
   let plaintext = $state(true);
   let skipVerify = $state(false);
+  let timeoutSec = $state(15);
   let service = $state('');
   let method = $state('');
   let payloadFmt = $state<'json' | 'base64' | 'hex'>('json');
@@ -22,11 +24,34 @@
   let payload = $state('{\n  "1": "ping"\n}');
   let metadataText = $state('');
   let busy = $state(false);
+  let activeReqId = $state('');
   let errMsg = $state('');
+  let reflectWarnings = $state.raw<string[]>([]);
   let protoVersion = $state('');
   let services = $state.raw<GRPCServiceInfo[]>([]);
   let resp = $state.raw<GRPCUnaryResponse | null>(null);
   let reqSeq = 0;
+
+  function streamBadge(m: GRPCMethodInfo): string {
+    if (m.clientStreaming && m.serverStreaming) return 'BIDI';
+    if (m.clientStreaming) return 'CS';
+    if (m.serverStreaming) return 'SS';
+    return '';
+  }
+
+  async function cancelActive() {
+    if (!activeReqId) return;
+    const id = activeReqId;
+    reqSeq++;
+    busy = false;
+    activeReqId = '';
+    try {
+      await httpGrpcApi.cancelRequest(id);
+      onLog?.('grpc', 'info', 'Cancelled gRPC request');
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
 
   function parseMetadata(raw: string): Record<string, string> {
     const out: Record<string, string> = {};
@@ -42,18 +67,24 @@
 
   async function runReflect() {
     const seq = ++reqSeq;
+    const reqId = `grpc-ref-${Date.now()}-${seq}`;
+    activeReqId = reqId;
     busy = true;
     errMsg = '';
+    reflectWarnings = [];
     try {
       const res = await httpGrpcApi.reflectServices({
+        requestId: reqId,
         target: target.trim(),
         plaintext,
         skipVerify,
+        timeoutSec: Math.min(60, Math.max(1, Number(timeoutSec) || 15)),
         metadata: parseMetadata(metadataText),
       });
       if (seq !== reqSeq) return;
       services = res.services ?? [];
       protoVersion = res.protocolVersion;
+      reflectWarnings = res.warnings ?? [];
       const firstSvc = services[0];
       if (firstSvc && !service) {
         service = firstSvc.name;
@@ -67,21 +98,28 @@
     } catch (err) {
       if (seq === reqSeq) errMsg = String(err);
     } finally {
-      if (seq === reqSeq) busy = false;
+      if (seq === reqSeq) {
+        busy = false;
+        activeReqId = '';
+      }
     }
   }
 
   async function runInvoke() {
     const seq = ++reqSeq;
+    const reqId = `grpc-call-${Date.now()}-${seq}`;
+    activeReqId = reqId;
     busy = true;
     errMsg = '';
     try {
       const res = await httpGrpcApi.invokeUnary({
+        requestId: reqId,
         target: target.trim(),
         service: service.trim(),
         method: method.trim(),
         plaintext,
         skipVerify,
+        timeoutSec: Math.min(60, Math.max(1, Number(timeoutSec) || 15)),
         metadata: parseMetadata(metadataText),
         payloadFmt,
         payload,
@@ -96,7 +134,10 @@
     } catch (err) {
       if (seq === reqSeq) errMsg = String(err);
     } finally {
-      if (seq === reqSeq) busy = false;
+      if (seq === reqSeq) {
+        busy = false;
+        activeReqId = '';
+      }
     }
   }
 
@@ -112,7 +153,7 @@
       class="ui-input mono grpc-target"
       type="text"
       aria-label="gRPC target URL"
-      placeholder="grpc://127.0.0.1:50051 or grpcs://host:443"
+      placeholder={'grpc://127.0.0.1:50051 or {{grpcHost}}'}
       bind:value={target}
     />
     <label class="grpc-opt">
@@ -123,19 +164,31 @@
       <input type="checkbox" bind:checked={skipVerify} />
       <span>Local TLS</span>
     </label>
+    <input
+      class="ui-input mono grpc-timeout"
+      type="number"
+      min="1"
+      max="60"
+      title="Timeout (seconds)"
+      aria-label="gRPC timeout seconds"
+      bind:value={timeoutSec}
+    />
     <UiButton size="sm" variant="default" icon="search" disabled={busy || !target.trim()} onclick={runReflect}>
       Reflect
     </UiButton>
-    <UiButton
-      size="sm"
-      variant="primary"
-      icon="play"
-      loading={busy}
-      disabled={busy || !service.trim() || !method.trim()}
-      onclick={runInvoke}
-    >
-      Invoke
-    </UiButton>
+    {#if busy}
+      <UiButton size="sm" variant="default" icon="stop" onclick={() => void cancelActive()}>Cancel</UiButton>
+    {:else}
+      <UiButton
+        size="sm"
+        variant="primary"
+        icon="play"
+        disabled={!service.trim() || !method.trim()}
+        onclick={runInvoke}
+      >
+        Invoke
+      </UiButton>
+    {/if}
   </div>
 
   {#if errMsg}
@@ -161,13 +214,15 @@
             <div class="grpc-svc">
               <div class="grpc-svc-name mono truncate">{svc.name}</div>
               {#each svc.methods ?? [] as m (m.fullMethod)}
+                {@const sb = streamBadge(m)}
                 <button
                   type="button"
                   class="grpc-method mono"
                   class:active={service === svc.name && method === m.name}
                   onclick={() => pickMethod(svc.name, m.name)}
                 >
-                  {m.name}
+                  <span class="truncate">{m.name}</span>
+                  {#if sb}<span class="badge grpc-sflag">{sb}</span>{/if}
                 </button>
               {/each}
             </div>
@@ -207,37 +262,9 @@
         class="ui-input mono grpc-meta"
         rows="2"
         aria-label="gRPC metadata headers"
-        placeholder="Metadata (key: value per line; secrets redacted in logs)"
+        placeholder={'Metadata (key: value per line; supports {{var}}; secrets redacted in logs)'}
         bind:value={metadataText}></textarea>
-      <div class="grpc-resp">
-        {#if !resp}
-          <UiEmptyState
-            centered
-            icon="terminal"
-            title="Ready for unary call"
-            description="Uses pure-Go HTTP/2 with netguard SSRF rules, TLS 1.2+, and 4 MiB frame cap."
-          />
-        {:else}
-          <div class="grpc-resp-head">
-            <span class="badge mono" class:ok={resp.grpcStatus === 0} class:err={resp.grpcStatus !== 0}>
-              {resp.grpcStatusStr} ({resp.grpcStatus})
-            </span>
-            <UiMetaRow
-              mono
-              items={[
-                `HTTP ${resp.httpStatus}`,
-                `${resp.payloadBytes} B`,
-                `${resp.durationMs} ms`,
-                resp.truncated ? 'truncated' : null,
-              ]}
-            />
-          </div>
-          {#if resp.grpcMessage}
-            <div class="inline-banner warn">{resp.grpcMessage}</div>
-          {/if}
-          <pre class="grpc-pre mono">{JSON.stringify(resp.decodedFields ?? [], null, 2)}</pre>
-        {/if}
-      </div>
+      <HttpGrpcResponsePane {resp} {reflectWarnings} />
     </section>
   </div>
 </div>
@@ -302,8 +329,17 @@
     color: var(--text-2);
     padding: 4px 6px;
   }
+  .grpc-timeout {
+    width: 58px;
+    flex: none;
+    height: var(--input-h-sm);
+    padding: 0 6px;
+  }
   .grpc-method {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
     width: 100%;
     text-align: left;
     background: transparent;
@@ -313,6 +349,11 @@
     padding: 4px 10px;
     font-size: 0.7857rem;
     cursor: pointer;
+  }
+  .grpc-sflag {
+    font-size: 0.6429rem;
+    padding: 0 4px;
+    flex: none;
   }
   .grpc-method:hover,
   .grpc-method.active {
@@ -344,31 +385,5 @@
   .grpc-meta {
     flex: none;
     resize: none;
-  }
-  .grpc-resp {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-  }
-  .grpc-resp-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-deep);
-  }
-  .grpc-pre {
-    flex: 1;
-    margin: 0;
-    padding: 10px;
-    overflow: auto;
-    background: var(--bg-deep);
-    color: var(--term-text);
-    font-size: 0.7857rem;
   }
 </style>

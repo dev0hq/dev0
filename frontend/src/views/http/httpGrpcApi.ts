@@ -2,6 +2,7 @@ import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/h
 import { httpApi } from '../../modules/http/api';
 
 export interface GRPCReflectionRequest {
+  requestId?: string;
   target: string;
   plaintext?: boolean;
   skipVerify?: boolean;
@@ -32,6 +33,7 @@ export interface GRPCReflectionResult {
 }
 
 export interface GRPCUnaryRequest {
+  requestId?: string;
   target: string;
   service: string;
   method: string;
@@ -47,6 +49,8 @@ export interface GRPCWireField {
   fieldNumber: number;
   wireType: string;
   uint64?: number;
+  float64?: number;
+  float32?: number;
   string?: string;
   base64?: string;
   nested?: GRPCWireField[];
@@ -66,6 +70,7 @@ export interface GRPCUnaryResponse {
   decodedFields?: GRPCWireField[];
   durationMs: number;
   truncated?: boolean;
+  warnings?: string[];
 }
 
 export const httpGrpcApi = {
@@ -76,5 +81,8 @@ export const httpGrpcApi = {
   },
   invokeUnary(req: GRPCUnaryRequest): Promise<GRPCUnaryResponse> {
     return httpApi.invokeGRPCUnary(req as unknown as whttp.GRPCUnaryRequest) as unknown as Promise<GRPCUnaryResponse>;
+  },
+  cancelRequest(requestId: string): Promise<void> {
+    return httpApi.cancelGRPCRequest(requestId);
   },
 };

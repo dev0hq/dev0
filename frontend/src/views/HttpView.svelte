@@ -5,7 +5,7 @@
   import HttpClientPane from './http/HttpClientPane.svelte';
   import HttpEnvDialog from './http/HttpEnvDialog.svelte';
   import HttpPasteCurlDialog from './http/HttpPasteCurlDialog.svelte';
-  import HttpRulesDialog from './http/HttpRulesDialog.svelte';
+  import HttpImportSpecDialog from './http/HttpImportSpecDialog.svelte';
   import HttpTrafficPanel from './http/HttpTrafficPanel.svelte';
   import HttpWebhooksPane from './http/HttpWebhooksPane.svelte';
   import { HttpClientState, type HttpPrefillPayload } from './http/httpClientState.svelte';
@@ -62,6 +62,7 @@
   let whRefreshSeq = 0;
   let lastPrefillSeq = 0;
   let offWebhookEvent: (() => void) | null = null;
+  let offCollectionProgress: (() => void) | null = null;
 
   const modeTabs = $derived<UiTabItem[]>([
     { id: 'client', label: 'Client' },
@@ -257,12 +258,17 @@
       offWebhookEvent = Events.On('http:webhook-event', (event) => {
         handleWebhookPushed(event.data);
       });
+      offCollectionProgress = Events.On('http:collection-progress', (event) => {
+        client.handleCollectionProgress(event.data);
+      });
     }
   });
 
   onDestroy(() => {
     offWebhookEvent?.();
     offWebhookEvent = null;
+    offCollectionProgress?.();
+    offCollectionProgress = null;
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   });
 </script>
@@ -381,9 +387,10 @@
   </div>
 </div>
 
-<HttpRulesDialog
-  {importOpen}
-  onCloseImport={() => (importOpen = false)}
+<HttpImportSpecDialog
+  open={importOpen}
+  collections={client.collections}
+  onClose={() => (importOpen = false)}
   onImported={() => {
     sidebarOpen = true;
     activeMode = 'client';

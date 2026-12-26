@@ -562,6 +562,32 @@ export const httpApi = {
         files as unknown as whttp.MultipartFile[],
       ),
     ),
+  startGraphQLWSSubscription: (
+    subId: string,
+    rawURL: string,
+    headers: Record<string, string>,
+    initPayloadJSON: string,
+    query: string,
+    variablesJSON: string,
+    operationName: string,
+    maxEvents = 100,
+    timeoutSec = 60,
+  ) =>
+    invoke<void>('HTTPAPI', 'StartGraphQLWSSubscription', () =>
+      wailsHTTP.StartGraphQLWSSubscription(
+        subId,
+        rawURL,
+        headers,
+        initPayloadJSON,
+        query,
+        variablesJSON,
+        operationName,
+        maxEvents,
+        timeoutSec,
+      ),
+    ),
+  cancelGraphQLWSSubscription: (subId: string) =>
+    invoke<void>('HTTPAPI', 'CancelGraphQLWSSubscription', () => wailsHTTP.CancelGraphQLWSSubscription(subId)),
   subscribeGraphQLWS: (
     rawURL: string,
     headers: Record<string, string>,
@@ -613,4 +639,6 @@ export const httpApi = {
     invoke<whttp.GRPCReflectionResult>('HTTPAPI', 'ReflectGRPCServices', () => wailsHTTP.ReflectGRPCServices(req)),
   invokeGRPCUnary: (req: whttp.GRPCUnaryRequest) =>
     invoke<whttp.GRPCUnaryResponse>('HTTPAPI', 'InvokeGRPCUnary', () => wailsHTTP.InvokeGRPCUnary(req)),
+  cancelGRPCRequest: (requestId: string) =>
+    invoke<void>('HTTPAPI', 'CancelGRPCRequest', () => wailsHTTP.CancelGRPCRequest(requestId)),
 };

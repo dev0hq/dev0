@@ -21,6 +21,20 @@ import * as store$0 from "../store/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+/**
+ * CancelGRPCRequest cancels an in-flight gRPC reflection or unary request by requestID.
+ */
+export function CancelGRPCRequest(requestID: string): $CancellablePromise<void> {
+    return $Call.ByID(2233610911, requestID);
+}
+
+/**
+ * CancelGraphQLWSSubscription stops an active streamed GraphQL WS subscription by ID.
+ */
+export function CancelGraphQLWSSubscription(subID: string): $CancellablePromise<void> {
+    return $Call.ByID(3595169576, subID);
+}
+
 export function CancelHTTPRequest(requestID: string): $CancellablePromise<void> {
     return $Call.ByID(1231327015, requestID);
 }
@@ -316,7 +330,7 @@ export function IntrospectGraphQLSchema(rawURL: string, headers: { [_ in string]
 
 /**
  * InvokeGRPCUnary sends a pure-Go HTTP/2 gRPC unary RPC with netguard SSRF protection,
- * bounded payload/response caps (4 MiB), TLS 1.2+, and metadata secret redaction.
+ * bounded payload/response caps (4 MiB), TLS 1.2+, {{var}} interpolation, and metadata secret redaction.
  */
 export function InvokeGRPCUnary(req: httpclient$0.GRPCUnaryRequest): $CancellablePromise<httpclient$0.GRPCUnaryResponse> {
     return $Call.ByID(801949523, req).then(($result: any) => {
@@ -412,7 +426,8 @@ export function ListPinnedRequestTraces(limit: number): $CancellablePromise<$mod
 }
 
 /**
- * ListRequestTraces returns up to limit most recent correlated proxy request traces (newest first).
+ * ListRequestTraces returns up to limit most recent correlated proxy request traces (newest first)
+ * using a single snapshot and indexed window/RequestID lookup (O((N+S+L) log(S+L))).
  */
 export function ListRequestTraces(limit: number): $CancellablePromise<$models.RequestTraceSummary[]> {
     return $Call.ByID(2357895523, limit).then(($result: any) => {
@@ -430,7 +445,7 @@ export function ListWebhookForwardRules(): $CancellablePromise<httpclient$0.Webh
 }
 
 /**
- * PinRequestTrace saves a redacted, size-bounded snapshot of traceID into SQLite.
+ * PinRequestTrace saves a redacted, 256 KiB-capped snapshot of traceID into SQLite.
  */
 export function PinRequestTrace(traceID: string): $CancellablePromise<store$0.PinnedTraceRecord> {
     return $Call.ByID(1823624561, traceID).then(($result: any) => {
@@ -440,7 +455,8 @@ export function PinRequestTrace(traceID: string): $CancellablePromise<store$0.Pi
 
 /**
  * ReflectGRPCServices discovers gRPC services and methods over HTTP/2 using ServerReflection
- * (v1 with v1alpha fallback), enforcing netguard SSRF rules, TLS 1.2+, and metadata redaction.
+ * (v1 with v1alpha fallback), enforcing netguard SSRF rules, TLS 1.2+, {{var}} interpolation,
+ * and metadata redaction.
  */
 export function ReflectGRPCServices(req: httpclient$0.GRPCReflectionRequest): $CancellablePromise<httpclient$0.GRPCReflectionResult> {
     return $Call.ByID(2947471741, req).then(($result: any) => {
@@ -550,7 +566,7 @@ export function SendGraphQL(req: httpclient$0.GraphQLRequest): $CancellablePromi
 
 /**
  * SendHTTPMultipartRequest sends an HTTP request with optional multipart file attachments
- * and persistent Cookie Jar integration (sensitive cookies stored exclusively in OS keyring).
+ * through the unified cookie-jar executor (sensitive cookies stored exclusively in OS keyring).
  */
 export function SendHTTPMultipartRequest(requestID: string, envID: string, cookieScope: string, req: httpclient$0.Request, files: httpclient$0.MultipartFile[]): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(1564167783, requestID, envID, cookieScope, req, files).then(($result: any) => {
@@ -572,9 +588,8 @@ export function SendHTTPRequestTracked(requestID: string, req: httpclient$0.Requ
 
 /**
  * SendHTTPRequestWithEnv interpolates {{var}} templates using envID (or the active environment
- * when envID is empty) overlaid with ephemeral sessionVars, executes the request, and records
- * only the uninterpolated, redacted original request in http_history so secret values are never
- * persisted to SQLite.
+ * when envID is empty) overlaid with ephemeral sessionVars, executes the request through the
+ * unified cookie-jar executor, and records only the uninterpolated redacted request in http_history.
  */
 export function SendHTTPRequestWithEnv(requestID: string, envID: string, req: httpclient$0.Request): $CancellablePromise<httpclient$0.Response> {
     return $Call.ByID(4086175662, requestID, envID, req).then(($result: any) => {
@@ -606,6 +621,14 @@ export function SetSessionVar(key: string, value: string): $CancellablePromise<v
 
 export function SetWebhookMock(mock: httpclient$0.WebhookMock): $CancellablePromise<void> {
     return $Call.ByID(3593718751, mock);
+}
+
+/**
+ * StartGraphQLWSSubscription launches a cancellable graphql-transport-ws subscription streaming
+ * frames over EventBus and Wails events (`http:graphql-ws-frame` / `http:graphql-ws-closed`).
+ */
+export function StartGraphQLWSSubscription(subID: string, rawURL: string, headers: { [_ in string]?: string }, initPayloadJSON: string, query: string, variablesJSON: string, operationName: string, maxEvents: number, timeoutSec: number): $CancellablePromise<void> {
+    return $Call.ByID(1045045426, subID, rawURL, headers, initPayloadJSON, query, variablesJSON, operationName, maxEvents, timeoutSec);
 }
 
 /**

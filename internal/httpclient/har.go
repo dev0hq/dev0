@@ -6,14 +6,50 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	harVersion     = "1.2"
 	harCreatorName = "dev0"
-	harCreatorVer  = "7"
 )
+
+var (
+	harCreatorMu  sync.RWMutex
+	harCreatorVer = "8.0.0"
+)
+
+// SetHARCreatorVersion updates the creator.version written into exported HAR 1.2 archives.
+func SetHARCreatorVersion(ver string) {
+	v := strings.TrimSpace(ver)
+	if v == "" {
+		return
+	}
+	harCreatorMu.Lock()
+	harCreatorVer = v
+	harCreatorMu.Unlock()
+}
+
+func getHARCreatorVersion() string {
+	harCreatorMu.RLock()
+	defer harCreatorMu.RUnlock()
+	return harCreatorVer
+}
+
+// sanitizeHARFileName strips directory components (POSIX and Windows) and control/quote
+// characters so local filesystem paths never leak into imported or exported HAR records.
+func sanitizeHARFileName(name string) string {
+	s := strings.TrimSpace(name)
+	if idx := strings.LastIndexAny(s, `/\`); idx >= 0 {
+		s = s[idx+1:]
+	}
+	s = strings.NewReplacer("\r", "", "\n", "", `"`, "", "\x00", "").Replace(strings.TrimSpace(s))
+	if s == "" || s == "." || s == ".." {
+		return ""
+	}
+	return s
+}
 
 // HARArchive models a subset of HTTP Archive (HAR) 1.2.
 type HARArchive struct {
@@ -252,9 +288,22 @@ func ParseHAR(rawJSON string, redact func(string) string) (ImportedCollection, e
 					if IsSecretVarName(name) {
 						req.Multipart[name] = ""
 					} else if p.FileName != "" {
-						req.Multipart[name] = "@" + p.FileName
+						base := sanitizeHARFileName(p.FileName)
+						if base != "" {
+							req.Multipart[name] = "@" + applyRedact(redact, base)
+						} else {
+							req.Multipart[name] = "@file"
+						}
 					} else {
-						req.Multipart[name] = applyRedact(redact, p.Value)
+						val := applyRedact(redact, p.Value)
+						if strings.HasPrefix(val, "@") {
+							if base := sanitizeHARFileName(strings.TrimPrefix(val, "@")); base != "" {
+								val = "@" + base
+							} else {
+								val = "@file"
+							}
+						}
+						req.Multipart[name] = val
 					}
 				}
 			} else if pd.Text != "" {
@@ -364,6 +413,13 @@ func ExportHAR(colName string, reqs []ImportedRequest, redact func(string) strin
 				v := req.Multipart[k]
 				if IsSecretVarName(k) {
 					v = "[REDACTED]"
+				} else if strings.HasPrefix(strings.TrimSpace(v), "@") {
+					base := sanitizeHARFileName(strings.TrimPrefix(strings.TrimSpace(v), "@"))
+					if base != "" {
+						v = "@" + applyRedact(redact, base)
+					} else {
+						v = "@file"
+					}
 				} else {
 					v = applyRedact(redact, v)
 				}
@@ -428,7 +484,7 @@ func ExportHAR(colName string, reqs []ImportedRequest, redact func(string) strin
 			Version: harVersion,
 			Creator: HARCreator{
 				Name:    harCreatorName,
-				Version: harCreatorVer,
+				Version: getHARCreatorVersion(),
 			},
 			Entries: entries,
 		},

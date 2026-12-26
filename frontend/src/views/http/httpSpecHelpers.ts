@@ -108,3 +108,17 @@ export function looksLikeInsomniaExport(rawJSON: string): boolean {
     return false;
   }
 }
+
+export function looksLikeHARExport(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as { log?: { entries?: unknown[]; version?: string } };
+    return Boolean(parsed?.log && (Array.isArray(parsed.log.entries) || parsed.log.version?.startsWith('1.')));
+  } catch {
+    return false;
+  }
+}
+
+export function looksLikeCurlCommand(raw: string): boolean {
+  const t = raw.trim();
+  return /^curl(\s|$)/i.test(t);
+}

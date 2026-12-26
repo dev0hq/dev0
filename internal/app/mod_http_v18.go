@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -195,10 +196,21 @@ func (api *HTTPAPI) SaveHTTPExtractor(r httpclient.ExtractorRule) (httpclient.Ex
 	if strings.TrimSpace(r.ID) == "" {
 		r.ID = randomHexID()
 	}
-	if !strings.EqualFold(r.Source, "header") {
-		r.Source = "json"
-	} else {
+	switch strings.ToLower(strings.TrimSpace(r.Source)) {
+	case "header":
 		r.Source = "header"
+	case "jsonpath":
+		r.Source = "jsonpath"
+	case "regex":
+		if len(r.Expression) > 512 {
+			return httpclient.ExtractorRule{}, fmt.Errorf("extractor regex exceeds 512 byte limit")
+		}
+		if _, err := regexp.Compile(r.Expression); err != nil {
+			return httpclient.ExtractorRule{}, fmt.Errorf("invalid extractor regex: %w", err)
+		}
+		r.Source = "regex"
+	default:
+		r.Source = "json"
 	}
 	sec := 0
 	if r.IsSecret || isSensitiveHTTPKey(r.TargetVar) {

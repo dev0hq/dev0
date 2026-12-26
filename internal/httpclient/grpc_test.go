@@ -165,3 +165,67 @@ func TestInvokeGRPCUnaryBlocksPrivateIP(t *testing.T) {
 		t.Fatal("expected metadata IP blocked by netguard SSRF rules")
 	}
 }
+
+func TestGRPCTransportReuseFloatWireAndFrameWarnings(t *testing.T) {
+	u := mustParseURL(t, "https://127.0.0.1:50051")
+	tr1, err := getPooledGRPCTransport(u, true, true)
+	if err != nil {
+		t.Fatalf("getPooledGRPCTransport 1: %v", err)
+	}
+	tr2, err := getPooledGRPCTransport(u, true, true)
+	if err != nil {
+		t.Fatalf("getPooledGRPCTransport 2: %v", err)
+	}
+	if tr1 != tr2 {
+		t.Fatal("expected pooled H2 transport reused for identical key")
+	}
+
+	// Float values must survive JSON->wire->decode without truncating to varint.
+	payload, err := encodeGRPCPayload("json", `{"1":3.14,"2":42}`)
+	if err != nil {
+		t.Fatalf("encodeGRPCPayload float: %v", err)
+	}
+	fields, err := DecodeProtoWireFields(payload, 0)
+	if err != nil || len(fields) != 2 {
+		t.Fatalf("DecodeProtoWireFields float: len=%d err=%v", len(fields), err)
+	}
+	if fields[0].WireType != "fixed64" || fields[0].Float64 == nil || *fields[0].Float64 != 3.14 {
+		t.Fatalf("expected fixed64 float 3.14, got %+v", fields[0])
+	}
+	if fields[1].WireType != "varint" || fields[1].Uint64 == nil || *fields[1].Uint64 != 42 {
+		t.Fatalf("expected varint 42, got %+v", fields[1])
+	}
+
+	// Printable ASCII nested sub-message (tag 0x22 = field 4 bytes, len 0x20 = 32 'a's).
+	inner := encodeProtoBytesField(4, []byte(strings.Repeat("a", 32)))
+	outer := encodeProtoBytesField(1, inner)
+	outerFields, err := DecodeProtoWireFields(outer, 0)
+	if err != nil || len(outerFields) != 1 || len(outerFields[0].Nested) != 1 {
+		t.Fatalf("expected printable nested message decoded, got %+v err=%v", outerFields, err)
+	}
+
+	// Compressed frame must surface a warning rather than being silently swallowed.
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Trailer", "Grpc-Status")
+		_, _ = w.Write([]byte{1, 0, 0, 0, 2, 0xaa, 0xbb})
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+
+	resp, err := InvokeGRPCUnary(context.Background(), GRPCUnaryRequest{
+		Target:     srv.URL,
+		Service:    "acme.Bad",
+		Method:     "Frame",
+		SkipVerify: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("InvokeGRPCUnary: %v", err)
+	}
+	if len(resp.Warnings) == 0 || !strings.Contains(resp.Warnings[0], "frame decode") {
+		t.Fatalf("expected frame decode warning surfaced, got warnings=%v", resp.Warnings)
+	}
+}

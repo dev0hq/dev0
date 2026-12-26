@@ -9,7 +9,6 @@
     type CodeEditorLang,
     type UiTabItem,
   } from '../../components/ui';
-  import { httpApi, type MultipartFileSpec } from '../../modules/http/api';
   import HttpKvTable from './HttpKvTable.svelte';
   import HttpRulesPane from './HttpRulesPane.svelte';
   import type { HttpClientState, HttpReqTab } from './httpClientState.svelte';
@@ -35,7 +34,6 @@
 
   let suggestJsonContentType = $state(false);
   let jsonSuggestTimer: ReturnType<typeof setTimeout> | undefined;
-  let multipartFiles = $state.raw<MultipartFileSpec[]>([]);
   let mpBuilderComp = $state.raw<typeof import('./HttpMultipartBuilder.svelte').default | null>(null);
   let cookieJarOpen = $state(false);
   let cookieJarComp = $state.raw<typeof import('./HttpCookieJarDialog.svelte').default | null>(null);
@@ -52,28 +50,6 @@
       cookieJarComp = mod.default;
     }
     cookieJarOpen = true;
-  }
-
-  async function sendWithAttachments() {
-    if (client.sending) return;
-    client.sending = true;
-    client.errMsg = '';
-    try {
-      const scope = client.activeEnvId ? `env:${client.activeEnvId}` : 'default';
-      const resp = await httpApi.sendHTTPMultipartRequest(
-        client.activeTabId,
-        client.activeEnvId,
-        scope,
-        client.buildRequestSpec(),
-        multipartFiles,
-      );
-      client.resp = resp;
-      onLog('http', 'ok', `${client.method} multipart (${multipartFiles.length} file(s)) -> ${resp.status}`);
-    } catch (err) {
-      client.errMsg = String(err);
-    } finally {
-      client.sending = false;
-    }
   }
 
   const BODY_MODE_TABS: UiTabItem[] = [
@@ -253,21 +229,21 @@
       {#if mpBuilderComp}
         {@const MpBuilder = mpBuilderComp}
         <MpBuilder
-          files={multipartFiles}
-          onChange={(next) => (multipartFiles = next)}
+          files={client.multipartFiles}
+          onChange={(next) => client.setMultipartFiles(next)}
           onError={(msg) => (client.errMsg = msg)}
         />
       {/if}
-      {#if multipartFiles.length > 0}
+      {#if client.multipartFiles.length > 0}
         <div class="body-mode-bar">
           <UiButton
             size="sm"
             variant="primary"
             icon="send"
             disabled={client.sending}
-            onclick={() => void sendWithAttachments()}
+            onclick={() => void client.sendReq()}
           >
-            Send with {multipartFiles.length} file(s)
+            Send with {client.multipartFiles.length} file(s)
           </UiButton>
         </div>
       {/if}

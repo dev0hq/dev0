@@ -247,6 +247,7 @@ func redactWebhookEvent(ev httpclient.WebhookEvent) httpclient.WebhookEvent {
 }
 
 func (m *HTTPModule) Init(deps Deps) error {
+	httpclient.SetHARCreatorVersion(AppVersion)
 	wh := httpclient.NewWebhookServer()
 	if deps.DB != nil && deps.DB.SQL() != nil {
 		func() {
@@ -444,13 +445,16 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM http_requests WHERE collection_id = ?`, id); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM http_collections WHERE id = ?`, id); err != nil {
-		_ = tx.Rollback()
-		return err
+	for _, stmt := range []string{
+		`DELETE FROM http_extractors WHERE request_id IN (SELECT id FROM http_requests WHERE collection_id = ?)`,
+		`DELETE FROM http_assertions WHERE request_id IN (SELECT id FROM http_requests WHERE collection_id = ?)`,
+		`DELETE FROM http_requests WHERE collection_id = ?`,
+		`DELETE FROM http_collections WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(stmt, id); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -533,8 +537,21 @@ func (api *HTTPAPI) DeleteHTTPRequest(id string) error {
 	if deps.Secrets != nil && deps.DB.SQL().QueryRow(`SELECT secret_ref FROM http_requests WHERE id = ?`, id).Scan(&existingRef) == nil && existingRef != "" {
 		_ = deps.Secrets.Delete(existingRef)
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM http_requests WHERE id = ?`, id)
-	return err
+	tx, err := deps.DB.SQL().Begin()
+	if err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		`DELETE FROM http_extractors WHERE request_id = ?`,
+		`DELETE FROM http_assertions WHERE request_id = ?`,
+		`DELETE FROM http_requests WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(stmt, id); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (api *HTTPAPI) ListHTTPHistory(limit int) ([]HTTPHistoryItem, error) {

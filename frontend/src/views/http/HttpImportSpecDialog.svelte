@@ -11,7 +11,13 @@
   import { httpApi } from '../../modules/http/api';
   import type { HTTPCollection, ImportedCollection } from '../../lib/types';
   import { copyText } from '../../lib/ui';
-  import { downloadSpecFile, looksLikeInsomniaExport, saveImportedCollection } from './httpSpecHelpers';
+  import {
+    downloadSpecFile,
+    looksLikeCurlCommand,
+    looksLikeHARExport,
+    looksLikeInsomniaExport,
+    saveImportedCollection,
+  } from './httpSpecHelpers';
 
   interface Props {
     open: boolean;
@@ -29,10 +35,11 @@
   ];
 
   const IMPORT_FORMATS: UiSelectItem[] = [
-    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia / HAR)' },
+    { value: 'auto', label: 'Auto (OpenAPI / Postman / Insomnia / HAR / cURL)' },
     { value: 'spec', label: 'OpenAPI 3.x / Postman v2.1' },
     { value: 'insomnia', label: 'Insomnia v4' },
     { value: 'har', label: 'HAR 1.2' },
+    { value: 'curl', label: 'cURL command' },
   ];
 
   const EXPORT_FORMATS: UiSelectItem[] = [
@@ -42,8 +49,9 @@
   ];
 
   let tab = $state<'import' | 'export'>('import');
-  let importFormat = $state<'auto' | 'spec' | 'insomnia' | 'har'>('auto');
+  let importFormat = $state<'auto' | 'spec' | 'insomnia' | 'har' | 'curl'>('auto');
   let exportFormat = $state<'openapi' | 'insomnia' | 'har'>('openapi');
+  let colName = $state('');
   let rawSpec = $state('');
   let preview = $state.raw<ImportedCollection | null>(null);
   let busy = $state(false);
@@ -55,18 +63,10 @@
   let prevOpen = false;
 
   const colItems = $derived<UiSelectItem[]>(collections.map((c) => ({ value: c.id, label: c.name })));
+  const isCurl = $derived(importFormat === 'curl' || (importFormat === 'auto' && looksLikeCurlCommand(rawSpec)));
   const exportLabel = $derived(
     exportFormat === 'insomnia' ? 'Insomnia v4' : exportFormat === 'har' ? 'HAR 1.2' : 'OpenAPI 3.0.3',
   );
-
-  function looksLikeHARExport(raw: string): boolean {
-    try {
-      const parsed = JSON.parse(raw) as { log?: { entries?: unknown[]; version?: string } };
-      return Boolean(parsed?.log && (Array.isArray(parsed.log.entries) || parsed.log.version?.startsWith('1.')));
-    } catch {
-      return false;
-    }
-  }
 
   $effect(() => {
     if (open && !prevOpen) {
@@ -111,13 +111,34 @@
   }
 
   async function commitImport() {
-    if (!preview || busy) return;
+    if (busy || !rawSpec.trim()) return;
+    if (isCurl) {
+      busy = true;
+      errMsg = '';
+      try {
+        const count = await httpApi.importHTTPCollection(colName.trim(), rawSpec, 'curl');
+        onLog('http', 'ok', `Imported ${count} request(s) from cURL`);
+        rawSpec = '';
+        colName = '';
+        preview = null;
+        onImported();
+        onClose();
+      } catch (err) {
+        errMsg = String(err);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    if (!preview) return;
     busy = true;
     errMsg = '';
     try {
-      const saved = await saveImportedCollection(preview);
+      const named = colName.trim() ? { ...preview, name: colName.trim() } : preview;
+      const saved = await saveImportedCollection(named);
       onLog('http', 'ok', `Imported "${saved.name}" (${saved.count} request(s), secrets scrubbed)`);
       rawSpec = '';
+      colName = '';
       preview = null;
       onImported();
       onClose();
@@ -188,11 +209,17 @@
             items={IMPORT_FORMATS}
             value={importFormat}
             onValueChange={(v) => {
-              importFormat = v as 'auto' | 'spec' | 'insomnia' | 'har';
+              importFormat = v as 'auto' | 'spec' | 'insomnia' | 'har' | 'curl';
               preview = null;
             }}
           />
-          <span class="muted spec-hint truncate">Paste JSON or choose a file</span>
+          <input
+            class="ui-input flex-1 min-w-0"
+            type="text"
+            aria-label="Collection name"
+            placeholder="Collection name (optional)"
+            bind:value={colName}
+          />
         </div>
         <input
           bind:this={fileInputEl}
@@ -204,11 +231,11 @@
         <UiButton size="sm" icon="upload" onclick={() => fileInputEl?.click()}>Pick JSON</UiButton>
       </div>
       <UiCodeEditor
-        ariaLabel="OpenAPI 3, Postman v2.1, Insomnia v4, or HAR 1.2 JSON"
-        lang="json"
+        ariaLabel="OpenAPI 3, Postman v2.1, Insomnia v4, HAR 1.2 JSON, or cURL"
+        lang={isCurl ? 'text' : 'json'}
         minHeight="180px"
         maxHeight="240px"
-        placeholder="OpenAPI 3.x, Postman v2.1, Insomnia v4, or HAR 1.2 JSON export"
+        placeholder="OpenAPI 3.x, Postman v2.1, Insomnia v4, HAR 1.2 JSON, or cURL command"
         bind:value={rawSpec}
       />
       {#if preview}
@@ -238,14 +265,16 @@
       {/if}
       <div class="spec-actions">
         <UiButton size="sm" variant="ghost" onclick={onClose}>Cancel</UiButton>
-        <UiButton size="sm" disabled={busy || !rawSpec.trim()} loading={busy && !preview} onclick={previewSpec}>
-          Preview spec
-        </UiButton>
+        {#if !isCurl}
+          <UiButton size="sm" disabled={busy || !rawSpec.trim()} loading={busy && !preview} onclick={previewSpec}>
+            Preview spec
+          </UiButton>
+        {/if}
         <UiButton
           size="sm"
           variant="primary"
-          disabled={busy || !preview || preview.requests.length === 0}
-          loading={busy && Boolean(preview)}
+          disabled={busy || (isCurl ? !rawSpec.trim() : !preview || preview.requests.length === 0)}
+          loading={busy && (isCurl || Boolean(preview))}
           onclick={commitImport}
         >
           Import collection
@@ -322,7 +351,6 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .spec-hint,
   .preview-note {
     font-size: 0.7857rem;
   }

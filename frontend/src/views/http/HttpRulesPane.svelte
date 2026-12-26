@@ -12,7 +12,9 @@
 
   const EXTRACT_SOURCES: UiSelectItem[] = [
     { value: 'json', label: 'JSON path' },
+    { value: 'jsonpath', label: 'JSONPath ($[0])' },
     { value: 'header', label: 'Header' },
+    { value: 'regex', label: 'Regex' },
   ];
   const ASSERT_KINDS: UiSelectItem[] = [
     { value: 'status', label: 'Status' },
@@ -221,7 +223,13 @@
       <input
         class="ui-input mono sm-in flex-1"
         aria-label="Extractor expression"
-        placeholder={extSource === 'header' ? 'X-Request-Id' : 'data.access_token'}
+        placeholder={extSource === 'header'
+          ? 'X-Request-Id'
+          : extSource === 'regex'
+            ? '"token":"([^"]+)"'
+            : extSource === 'jsonpath'
+              ? '$.data.items[0].id'
+              : 'data.access_token'}
         bind:value={extExpr}
       />
       <label class="sec-check">

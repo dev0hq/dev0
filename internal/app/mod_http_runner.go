@@ -119,6 +119,10 @@ func (api *HTTPAPI) RunHTTPCollection(collectionID, envID string, stopOnError bo
 		parentCtx = context.Background()
 	}
 
+	cookieScope := defaultHTTPCookieScope(effectiveEnvID)
+	execFn := func(ctx context.Context, req httpclient.Request) (httpclient.Response, error) {
+		return api.executeHTTPRequestWithJar(ctx, "", effectiveEnvID, cookieScope, req, nil, false, false)
+	}
 	res, nextSession := httpclient.RunCollection(parentCtx, steps, httpclient.CollectionRunOptions{
 		CollectionID:   colID,
 		CollectionName: colName,
@@ -132,7 +136,7 @@ func (api *HTTPAPI) RunHTTPCollection(collectionID, envID string, stopOnError bo
 				deps.EventsEmit("http:collection-progress", step)
 			}
 		},
-	}, nil)
+	}, execFn)
 
 	api.m.mu.Lock()
 	if api.m.sessionVars == nil {

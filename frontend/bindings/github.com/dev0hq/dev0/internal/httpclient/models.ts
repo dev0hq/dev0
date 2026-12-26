@@ -350,6 +350,7 @@ export class CookieItem {
     "path": string;
     "secure"?: boolean;
     "httpOnly"?: boolean;
+    "hostOnly"?: boolean;
     "sameSite"?: string;
     "expiresAt"?: string;
 
@@ -389,7 +390,7 @@ export class ExtractorRule {
     "targetVar": string;
 
     /**
-     * json | header
+     * json | jsonpath | header | regex
      */
     "source": string;
     "expression": string;
@@ -464,6 +465,7 @@ export class GRPCMethodInfo {
  * GRPCReflectionRequest describes a pure-Go gRPC server reflection discovery request.
  */
 export class GRPCReflectionRequest {
+    "requestId"?: string;
     "target": string;
     "plaintext"?: boolean;
     "skipVerify"?: boolean;
@@ -483,10 +485,10 @@ export class GRPCReflectionRequest {
      * Creates a new GRPCReflectionRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): GRPCReflectionRequest {
-        const $$createField4_0 = $$createType0;
+        const $$createField5_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("metadata" in $$parsedSource) {
-            $$parsedSource["metadata"] = $$createField4_0($$parsedSource["metadata"]);
+            $$parsedSource["metadata"] = $$createField5_0($$parsedSource["metadata"]);
         }
         return new GRPCReflectionRequest($$parsedSource as Partial<GRPCReflectionRequest>);
     }
@@ -574,6 +576,7 @@ export class GRPCServiceInfo {
  * GRPCUnaryRequest describes a pure-Go HTTP/2 gRPC unary invocation.
  */
 export class GRPCUnaryRequest {
+    "requestId"?: string;
     "target": string;
     "service": string;
     "method": string;
@@ -607,10 +610,10 @@ export class GRPCUnaryRequest {
      * Creates a new GRPCUnaryRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): GRPCUnaryRequest {
-        const $$createField6_0 = $$createType0;
+        const $$createField7_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("metadata" in $$parsedSource) {
-            $$parsedSource["metadata"] = $$createField6_0($$parsedSource["metadata"]);
+            $$parsedSource["metadata"] = $$createField7_0($$parsedSource["metadata"]);
         }
         return new GRPCUnaryRequest($$parsedSource as Partial<GRPCUnaryRequest>);
     }
@@ -633,6 +636,7 @@ export class GRPCUnaryResponse {
     "decodedFields"?: GRPCWireField[];
     "durationMs": number;
     "truncated"?: boolean;
+    "warnings"?: string[];
 
     /** Creates a new GRPCUnaryResponse instance. */
     constructor($$source: Partial<GRPCUnaryResponse> = {}) {
@@ -674,6 +678,7 @@ export class GRPCUnaryResponse {
         const $$createField6_0 = $$createType0;
         const $$createField7_0 = $$createType0;
         const $$createField10_0 = $$createType11;
+        const $$createField13_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField6_0($$parsedSource["headers"]);
@@ -683,6 +688,9 @@ export class GRPCUnaryResponse {
         }
         if ("decodedFields" in $$parsedSource) {
             $$parsedSource["decodedFields"] = $$createField10_0($$parsedSource["decodedFields"]);
+        }
+        if ("warnings" in $$parsedSource) {
+            $$parsedSource["warnings"] = $$createField13_0($$parsedSource["warnings"]);
         }
         return new GRPCUnaryResponse($$parsedSource as Partial<GRPCUnaryResponse>);
     }
@@ -699,6 +707,8 @@ export class GRPCWireField {
      */
     "wireType": string;
     "uint64"?: number | null;
+    "float64"?: number | null;
+    "float32"?: number | null;
     "string"?: string;
     "base64"?: string;
     "nested"?: GRPCWireField[];
@@ -719,10 +729,10 @@ export class GRPCWireField {
      * Creates a new GRPCWireField instance from a string or object.
      */
     static createFrom($$source: any = {}): GRPCWireField {
-        const $$createField5_0 = $$createType11;
+        const $$createField7_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("nested" in $$parsedSource) {
-            $$parsedSource["nested"] = $$createField5_0($$parsedSource["nested"]);
+            $$parsedSource["nested"] = $$createField7_0($$parsedSource["nested"]);
         }
         return new GRPCWireField($$parsedSource as Partial<GRPCWireField>);
     }

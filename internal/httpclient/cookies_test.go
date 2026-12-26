@@ -60,3 +60,35 @@ func TestParseSetCookieAndMatchURL(t *testing.T) {
 		t.Fatalf("expected no cookies for unrelated host, got %+v", otherHost)
 	}
 }
+
+func TestRFC6265DomainAndHostOnlyValidation(t *testing.T) {
+	now := time.Now().UTC()
+	lines := []string{
+		"host_only=1; Path=/",
+		"domain_ok=2; Domain=app.test; Path=/",
+		"bad_other=3; Domain=evil.test; Path=/",
+		"bad_tld=4; Domain=test; Path=/",
+	}
+	parsed := ParseSetCookieHeaders("https://app.test/login", lines)
+	if len(parsed) != 2 {
+		t.Fatalf("expected only 2 valid RFC 6265 cookies (got %d): %+v", len(parsed), parsed)
+	}
+	if !parsed[0].HostOnly || parsed[1].HostOnly {
+		t.Fatalf("unexpected HostOnly flags: %+v", parsed)
+	}
+
+	subMatches := MatchCookiesForURL("https://sub.app.test/", parsed, now)
+	if got := FormatCookieHeader(subMatches); got != "domain_ok=2" {
+		t.Fatalf("expected host-only cookie excluded from subdomain, got %q", got)
+	}
+
+	// IP literal must never accept non-exact Domain attribute.
+	ipParsed := ParseSetCookieHeaders("http://127.0.0.1:8080/", []string{
+		"bad_ip=1; Domain=0.1; Path=/",
+		"bad_ip2=2; Domain=127.0.0.2; Path=/",
+		"good_ip=3; Path=/",
+	})
+	if len(ipParsed) != 1 || ipParsed[0].Name != "good_ip" {
+		t.Fatalf("expected only exact host-only IP cookie, got %+v", ipParsed)
+	}
+}

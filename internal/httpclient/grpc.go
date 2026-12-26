@@ -8,12 +8,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/netguard"
@@ -26,14 +26,28 @@ const (
 	maxGRPCMethodsPerSvc  = 128
 	maxGRPCReflectionDocs = 64
 	maxGRPCWireDepth      = 16
+	maxGRPCTransportPool  = 16
 	defaultGRPCTimeoutSec = 15
 	maxGRPCTimeoutSec     = 60
 	grpcReflectionV1Path  = "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"
 	grpcReflectionV1aPath = "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo"
 )
 
+type grpcTransportKey struct {
+	scheme     string
+	host       string
+	skipVerify bool
+}
+
+var (
+	grpcTransportMu    sync.Mutex
+	grpcTransportPool  = make(map[grpcTransportKey]*http.Transport)
+	grpcTransportOrder []grpcTransportKey
+)
+
 // GRPCReflectionRequest describes a pure-Go gRPC server reflection discovery request.
 type GRPCReflectionRequest struct {
+	RequestID  string            `json:"requestId,omitempty"`
 	Target     string            `json:"target"`
 	Plaintext  bool              `json:"plaintext,omitempty"`
 	SkipVerify bool              `json:"skipVerify,omitempty"`
@@ -68,6 +82,7 @@ type GRPCReflectionResult struct {
 
 // GRPCUnaryRequest describes a pure-Go HTTP/2 gRPC unary invocation.
 type GRPCUnaryRequest struct {
+	RequestID  string            `json:"requestId,omitempty"`
 	Target     string            `json:"target"`
 	Service    string            `json:"service"`
 	Method     string            `json:"method"`
@@ -84,6 +99,8 @@ type GRPCWireField struct {
 	FieldNumber uint64          `json:"fieldNumber"`
 	WireType    string          `json:"wireType"` // varint | fixed64 | bytes | fixed32
 	Uint64      *uint64         `json:"uint64,omitempty"`
+	Float64     *float64        `json:"float64,omitempty"`
+	Float32     *float32        `json:"float32,omitempty"`
 	String      string          `json:"string,omitempty"`
 	Base64      string          `json:"base64,omitempty"`
 	Nested      []GRPCWireField `json:"nested,omitempty"`
@@ -104,6 +121,7 @@ type GRPCUnaryResponse struct {
 	DecodedFields []GRPCWireField   `json:"decodedFields,omitempty"`
 	DurationMs    int64             `json:"durationMs"`
 	Truncated     bool              `json:"truncated,omitempty"`
+	Warnings      []string          `json:"warnings,omitempty"`
 }
 
 // RedactGRPCMetadata scrubs secret header/metadata values using sensitive key checks and redact.
@@ -174,35 +192,24 @@ func NormalizeGRPCTarget(raw string, plaintext bool) (*url.URL, bool, error) {
 	return u, local, nil
 }
 
-func newGRPCClient(ctx context.Context, u *url.URL, local, skipVerify bool, timeout time.Duration) (*http.Client, error) {
+func getPooledGRPCTransport(u *url.URL, local, skipVerify bool) (*http.Transport, error) {
+	if skipVerify && !local {
+		return nil, fmt.Errorf("skipVerify is only allowed for loopback and *.test gRPC targets")
+	}
 	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	dialBase := netguard.NewDialContext(10*time.Second, 30*time.Second, netguard.IsLoopbackHost(host))
-	dialCtx := dialBase
-	if strings.HasSuffix(host, ".test") && !netguard.IsLoopbackHost(host) {
-		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-		dialCtx = func(dctx context.Context, network, addr string) (net.Conn, error) {
-			h, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupIPAddr(dctx, h)
-			if err != nil {
-				return nil, err
-			}
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("no IP addresses resolved for %s", h)
-			}
-			for _, ipAddr := range ips {
-				if ipAddr.IP == nil || !ipAddr.IP.IsLoopback() {
-					return nil, fmt.Errorf("refusing non-loopback IP %s for *.test host %s", ipAddr.IP, h)
-				}
-			}
-			return dialer.DialContext(dctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-		}
+	key := grpcTransportKey{
+		scheme:     strings.ToLower(u.Scheme),
+		host:       host,
+		skipVerify: skipVerify,
+	}
+	grpcTransportMu.Lock()
+	defer grpcTransportMu.Unlock()
+	if tr, ok := grpcTransportPool[key]; ok {
+		return tr, nil
 	}
 
 	var protos http.Protocols
-	if u.Scheme == "http" {
+	if key.scheme == "http" {
 		protos.SetUnencryptedHTTP2(true)
 	} else {
 		protos.SetHTTP2(true)
@@ -212,19 +219,34 @@ func newGRPCClient(ctx context.Context, u *url.URL, local, skipVerify bool, time
 		NextProtos: []string{"h2"},
 	}
 	if skipVerify {
-		if !local {
-			return nil, fmt.Errorf("skipVerify is only allowed for loopback and *.test gRPC targets")
-		}
 		tlsCfg.InsecureSkipVerify = true
 	}
 	tr := &http.Transport{
-		DialContext:         dialCtx,
+		DialContext:         newLocalAwareDialContext(host, 10*time.Second, 30*time.Second),
 		TLSClientConfig:     tlsCfg,
 		Protocols:           &protos,
-		MaxIdleConnsPerHost: 2,
-		IdleConnTimeout:     30 * time.Second,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     60 * time.Second,
 	}
+	if len(grpcTransportPool) >= maxGRPCTransportPool && len(grpcTransportOrder) > 0 {
+		evict := grpcTransportOrder[0]
+		grpcTransportOrder = grpcTransportOrder[1:]
+		if old := grpcTransportPool[evict]; old != nil {
+			old.CloseIdleConnections()
+		}
+		delete(grpcTransportPool, evict)
+	}
+	grpcTransportPool[key] = tr
+	grpcTransportOrder = append(grpcTransportOrder, key)
+	return tr, nil
+}
+
+func newGRPCClient(ctx context.Context, u *url.URL, local, skipVerify bool, timeout time.Duration) (*http.Client, error) {
 	_ = ctx
+	tr, err := getPooledGRPCTransport(u, local, skipVerify)
+	if err != nil {
+		return nil, err
+	}
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: tr,
@@ -437,32 +459,32 @@ func doGRPCExchange(
 	fullURL string,
 	metadata map[string]string,
 	reqPayload []byte,
-) (respPayload []byte, respHeaders, respTrailers http.Header, httpStatus int, truncated bool, err error) {
+) (respPayload []byte, respHeaders, respTrailers http.Header, httpStatus int, truncated bool, frameErr error, err error) {
 	frame, err := EncodeGRPCFrame(false, reqPayload)
 	if err != nil {
-		return nil, nil, nil, 0, false, err
+		return nil, nil, nil, 0, false, nil, err
 	}
 	hdrs, err := validateGRPCMetadata(metadata)
 	if err != nil {
-		return nil, nil, nil, 0, false, err
+		return nil, nil, nil, 0, false, nil, err
 	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(frame))
 	if err != nil {
-		return nil, nil, nil, 0, false, err
+		return nil, nil, nil, 0, false, nil, err
 	}
 	hreq.Header = hdrs
 	hreq.ContentLength = int64(len(frame))
 
 	resp, err := client.Do(hreq)
 	if err != nil {
-		return nil, nil, nil, 0, false, err
+		return nil, nil, nil, 0, false, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	capBytes := int64(MaxGRPCMessageBytes + 6)
 	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, capBytes))
 	if rerr != nil {
-		return nil, resp.Header, resp.Trailer, resp.StatusCode, false, rerr
+		return nil, resp.Header, resp.Trailer, resp.StatusCode, false, nil, rerr
 	}
 	if int64(len(raw)) >= capBytes {
 		truncated = true
@@ -470,11 +492,15 @@ func doGRPCExchange(
 	}
 	if len(raw) >= 5 {
 		_, payload, _, ferr := DecodeGRPCFrame(raw)
-		if ferr == nil {
+		if ferr != nil {
+			frameErr = ferr
+		} else {
 			respPayload = payload
 		}
+	} else if len(raw) > 0 {
+		frameErr = fmt.Errorf("incomplete gRPC frame header (%d bytes)", len(raw))
 	}
-	return respPayload, resp.Header, resp.Trailer, resp.StatusCode, truncated, nil
+	return respPayload, resp.Header, resp.Trailer, resp.StatusCode, truncated, frameErr, nil
 }
 
 // InvokeGRPCUnary sends a single pure-Go HTTP/2 gRPC unary RPC with netguard SSRF enforcement.
@@ -505,7 +531,7 @@ func InvokeGRPCUnary(parentCtx context.Context, req GRPCUnaryRequest, redact fun
 	}
 	fullMethod := "/" + svc + "/" + method
 	start := time.Now()
-	respBytes, hdrs, trailers, statusCode, truncated, err := doGRPCExchange(ctx, client, u.String()+fullMethod, req.Metadata, payload)
+	respBytes, hdrs, trailers, statusCode, truncated, frameErr, err := doGRPCExchange(ctx, client, u.String()+fullMethod, req.Metadata, payload)
 	if err != nil {
 		msg := err.Error()
 		if redact != nil {
@@ -517,7 +543,22 @@ func InvokeGRPCUnary(parentCtx context.Context, req GRPCUnaryRequest, redact fun
 	if redact != nil {
 		gMsg = redact(gMsg)
 	}
-	decoded, _ := DecodeProtoWireFields(respBytes, 0)
+	var warnings []string
+	if frameErr != nil {
+		msg := frameErr.Error()
+		if redact != nil {
+			msg = redact(msg)
+		}
+		warnings = append(warnings, "frame decode: "+msg)
+	}
+	decoded, wireErr := DecodeProtoWireFields(respBytes, 0)
+	if wireErr != nil && len(respBytes) > 0 {
+		msg := wireErr.Error()
+		if redact != nil {
+			msg = redact(msg)
+		}
+		warnings = append(warnings, "wire decode: "+msg)
+	}
 	return GRPCUnaryResponse{
 		Target:        u.String(),
 		FullMethod:    fullMethod,
@@ -532,6 +573,7 @@ func InvokeGRPCUnary(parentCtx context.Context, req GRPCUnaryRequest, redact fun
 		DecodedFields: decoded,
 		DurationMs:    time.Since(start).Milliseconds(),
 		Truncated:     truncated,
+		Warnings:      warnings,
 	}, nil
 }
 
@@ -564,7 +606,7 @@ func ReflectGRPCServices(parentCtx context.Context, req GRPCReflectionRequest, r
 		{"v1", grpcReflectionV1Path},
 		{"v1alpha", grpcReflectionV1aPath},
 	} {
-		payload, hdrs, trailers, _, _, derr := doGRPCExchange(ctx, client, u.String()+cand.path, req.Metadata, listReq)
+		payload, hdrs, trailers, _, _, frameErr, derr := doGRPCExchange(ctx, client, u.String()+cand.path, req.Metadata, listReq)
 		if derr != nil {
 			msg := derr.Error()
 			if redact != nil {
@@ -585,6 +627,10 @@ func ReflectGRPCServices(parentCtx context.Context, req GRPCReflectionRequest, r
 			warnings = append(warnings, fmt.Sprintf("reflection %s status %s: %s", cand.ver, grpcStatusName(gCode), gMsg))
 			continue
 		}
+		if frameErr != nil {
+			warnings = append(warnings, fmt.Sprintf("reflection %s frame decode: %s", cand.ver, frameErr.Error()))
+			continue
+		}
 		protoVer, refPath, respBody = cand.ver, cand.path, payload
 		break
 	}
@@ -600,8 +646,13 @@ func ReflectGRPCServices(parentCtx context.Context, req GRPCReflectionRequest, r
 			break
 		}
 		fdReq := encodeProtoBytesField(4, []byte(name))
-		fdResp, _, _, _, _, derr := doGRPCExchange(ctx, client, u.String()+refPath, req.Metadata, fdReq)
+		fdResp, _, _, _, _, frameErr, derr := doGRPCExchange(ctx, client, u.String()+refPath, req.Metadata, fdReq)
 		if derr != nil {
+			warnings = append(warnings, fmt.Sprintf("descriptor %s failed: %s", name, derr.Error()))
+			continue
+		}
+		if frameErr != nil {
+			warnings = append(warnings, fmt.Sprintf("descriptor %s frame decode: %s", name, frameErr.Error()))
 			continue
 		}
 		rfields, rerr := DecodeProtoWireFields(fdResp, 0)
