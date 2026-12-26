@@ -27,7 +27,7 @@ export function ActiveWorkspace(): $CancellablePromise<string> {
 }
 
 /**
- * ApplyWorkspaceOverlay activates a declared overlay from .dev0.json v6.
+ * ApplyWorkspaceOverlay activates a declared overlay from .dev0.json v7.
  * Production overlays require confirmProd=true and always enforce Safe Mode ON.
  */
 export function ApplyWorkspaceOverlay(projectDir: string, name: string, confirmProd: boolean): $CancellablePromise<$models.WorkspaceOverlayResult> {
@@ -122,7 +122,7 @@ export function InspectWorkspace(projectDir: string): $CancellablePromise<worksp
 }
 
 /**
- * ListWorkspaceOverlays returns overlays declared in the active (or specified) .dev0.json v6 manifest.
+ * ListWorkspaceOverlays returns overlays declared in the active (or specified) .dev0.json v7 manifest.
  */
 export function ListWorkspaceOverlays(projectDir: string): $CancellablePromise<$models.WorkspaceOverlayInfo[]> {
     return $Call.ByID(4188035634, projectDir).then(($result: any) => {
@@ -141,7 +141,7 @@ export function LockWorkspaceVault(projectDir: string): $CancellablePromise<$mod
 }
 
 /**
- * MigrateWorkspaceManifest atomically upgrades a v3 .dev0.json to schemaVersion 4 with backup.
+ * MigrateWorkspaceManifest atomically upgrades a v4/v5/v6 .dev0.json to schemaVersion 7 with backup.
  */
 export function MigrateWorkspaceManifest(projectDir: string): $CancellablePromise<void> {
     return $Call.ByID(978132813, projectDir);
