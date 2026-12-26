@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -144,5 +146,94 @@ func TestNativeProxyBridgeLifecycleReloadAndTap(t *testing.T) {
 
 	if stopped := mod.api.GetNativeProxyStatus(); stopped.Running {
 		t.Fatalf("expected native proxy to stop after config switch, got %+v", stopped)
+	}
+}
+
+func TestNativeProxyBridgeFastCGIKeepAliveAndHTTPOnlyFallback(t *testing.T) {
+	baseDir := t.TempDir()
+	wwwRoot := filepath.Join(baseDir, "www")
+	siteA := filepath.Join(wwwRoot, "alpha")
+	if err := os.MkdirAll(siteA, 0o755); err != nil {
+		t.Fatalf("mkdir alpha: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(siteA, "index.html"), []byte("fallback-alpha"), 0o644); err != nil {
+		t.Fatalf("write alpha index: %v", err)
+	}
+
+	httpPort := reserveFreeLoopbackPort(t)
+	busyHTTPS, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("occupy https port: %v", err)
+	}
+	defer func() { _ = busyHTTPS.Close() }()
+	httpsPort := busyHTTPS.Addr().(*net.TCPAddr).Port
+
+	cfg := config.Defaults(config.Paths{BaseDir: baseDir, CertsDir: filepath.Join(baseDir, "certs")})
+	if !cfg.Proxy.FastCGIKeepAlive {
+		t.Fatal("expected default Proxy.FastCGIKeepAlive=true")
+	}
+	cfg.WWWRoots = []string{wwwRoot}
+	cfg.TLD = "test"
+	cfg.BindAddress = "127.0.0.1"
+	cfg.WebServer = "native"
+	cfg.Proxy.Engine = "native"
+	cfg.Proxy.HTTPPort = httpPort
+	cfg.Proxy.HTTPSPort = httpsPort
+
+	var curCfg atomic.Pointer[config.Config]
+	curCfg.Store(&cfg)
+
+	var logMu sync.Mutex
+	var logMsgs []string
+	mod := NewSitesModule()
+	if err := mod.Init(Deps{
+		Paths:  config.Paths{BaseDir: baseDir, CertsDir: filepath.Join(baseDir, "certs")},
+		Config: func() config.Config { return *curCfg.Load() },
+		Log: func(_, level, msg string) {
+			logMu.Lock()
+			logMsgs = append(logMsgs, level+":"+msg)
+			logMu.Unlock()
+		},
+	}); err != nil {
+		t.Fatalf("SitesModule.Init: %v", err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	mod.Start(ctx)
+
+	st := mod.api.GetNativeProxyStatus()
+	if !st.Running || !st.HTTPOnlyFallback || st.HTTPSAddr != "" || !st.FastCGIKeepAlive {
+		t.Fatalf("expected HTTP-only fallback running with FastCGIKeepAlive=true, got %+v", st)
+	}
+
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+st.HTTPAddr+"/", nil)
+	req.Host = "alpha.test"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET alpha.test over HTTP-only fallback: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "fallback-alpha" {
+		t.Fatalf("unexpected fallback resp: code=%d body=%q", resp.StatusCode, string(body))
+	}
+
+	logMu.Lock()
+	joined := strings.Join(logMsgs, "\n")
+	logMu.Unlock()
+	if !strings.Contains(strings.ToLower(joined), "http-only") {
+		t.Fatalf("expected HTTP-only fallback warning log, got %q", joined)
+	}
+
+	// Disabling FastCGIKeepAlive triggers restart with FastCGIKeepAlive=false.
+	nextCfg := cfg.Clone()
+	nextCfg.Proxy.FastCGIKeepAlive = false
+	curCfg.Store(&nextCfg)
+	mod.OnConfigChanged(cfg, nextCfg)
+	st2 := mod.api.GetNativeProxyStatus()
+	if !st2.Running || st2.FastCGIKeepAlive || !st2.HTTPOnlyFallback {
+		t.Fatalf("expected restarted HTTP-only proxy with FastCGIKeepAlive=false, got %+v", st2)
 	}
 }

@@ -1,12 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/proxy"
 	"github.com/dev0hq/dev0/internal/store"
@@ -104,6 +106,62 @@ func (m *HTTPModule) RecordProxyTap(ev proxy.TapEvent) {
 		CapturedAt:  capturedAt,
 		Truncated:   ev.Truncated,
 	})
+}
+
+// ConsumeDaemonProxyTap ingests a daemon.ProxyTapEvent received over dev0d IPC v6
+// (`proxy:tap`) into TrafficProxy so HttpCapturePane and RequestTraceDrawer observe
+// daemon-owned proxy traffic using the exact same redaction and EventBus pipeline.
+func (m *HTTPModule) ConsumeDaemonProxyTap(ev daemon.ProxyTapEvent) {
+	if m == nil {
+		return
+	}
+	if _, _, err := m.server(); err != nil {
+		return
+	}
+	host := strings.TrimSpace(ev.Host)
+	if host == "" {
+		host = strings.TrimSpace(ev.RouteDomain)
+	}
+	displayURL := ev.URL
+	if host != "" && !strings.HasPrefix(strings.ToLower(displayURL), "http://") && !strings.HasPrefix(strings.ToLower(displayURL), "https://") {
+		scheme := "http"
+		for k, v := range ev.ReqHeaders {
+			if strings.EqualFold(k, "X-Forwarded-Proto") && strings.EqualFold(v, "https") {
+				scheme = "https"
+				break
+			}
+		}
+		if displayURL == "" || displayURL[0] != '/' {
+			displayURL = "/" + displayURL
+		}
+		displayURL = scheme + "://" + host + displayURL
+	}
+	m.trafficProxy().Record(httpclient.CapturedExchange{
+		Method:      ev.Method,
+		URL:         displayURL,
+		Host:        host,
+		StatusCode:  ev.StatusCode,
+		DurationMs:  ev.DurationMs,
+		ReqHeaders:  ev.ReqHeaders,
+		ReqBody:     ev.ReqBody,
+		RespHeaders: ev.RespHeaders,
+		RespBody:    ev.RespBody,
+		CapturedAt:  ev.CapturedAt,
+		Truncated:   ev.Truncated,
+	})
+}
+
+// ConsumeDaemonProxyTapFrame decodes a raw IPC proxy:tap event payload and records it.
+func (m *HTTPModule) ConsumeDaemonProxyTapFrame(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return fmt.Errorf("empty proxy tap payload")
+	}
+	var ev daemon.ProxyTapEvent
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return fmt.Errorf("decode proxy tap event: %w", err)
+	}
+	m.ConsumeDaemonProxyTap(ev)
+	return nil
 }
 
 // StartTrafficProxy starts the opt-in loopback HTTP traffic inspector targeting targetURL.

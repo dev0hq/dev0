@@ -337,3 +337,43 @@ func TestBuiltInServicesAndLifecycleValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyFastCGIKeepAliveDefaultAndOverride(t *testing.T) {
+	paths, err := ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := Defaults(paths)
+	if !def.Proxy.FastCGIKeepAlive {
+		t.Fatal("expected Defaults().Proxy.FastCGIKeepAlive to be true")
+	}
+
+	if err := paths.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	// Existing v6 config omitting fastCgiKeepAlive should inherit true.
+	omitted := `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443}}`
+	if err := os.WriteFile(paths.ConfigFile, []byte(omitted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(paths)
+	if err != nil {
+		t.Fatalf("Load omitted fastCgiKeepAlive: %v", err)
+	}
+	if !got.Proxy.FastCGIKeepAlive {
+		t.Fatal("expected omitted fastCgiKeepAlive to default to true")
+	}
+
+	// Explicit false must be preserved across save/load.
+	explicitFalse := `{"schemaVersion":6,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443,"fastCgiKeepAlive":false}}`
+	if err := os.WriteFile(paths.ConfigFile, []byte(explicitFalse), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Load(paths)
+	if err != nil {
+		t.Fatalf("Load explicit false fastCgiKeepAlive: %v", err)
+	}
+	if got.Proxy.FastCGIKeepAlive {
+		t.Fatal("expected explicit fastCgiKeepAlive=false to be preserved")
+	}
+}

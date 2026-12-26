@@ -112,10 +112,11 @@ type RemotesConfig struct {
 
 // ProxyConfig configures the local reverse-proxy engine and ports.
 type ProxyConfig struct {
-	Engine         string `json:"engine"` // native | nginx | caddy | apache
-	HTTPPort       int    `json:"httpPort"`
-	HTTPSPort      int    `json:"httpsPort"`
-	TrafficCapture bool   `json:"trafficCapture"`
+	Engine           string `json:"engine"` // native | nginx | caddy | apache
+	HTTPPort         int    `json:"httpPort"`
+	HTTPSPort        int    `json:"httpsPort"`
+	TrafficCapture   bool   `json:"trafficCapture"`
+	FastCGIKeepAlive bool   `json:"fastCgiKeepAlive"`
 }
 
 // MCPConfig configures the opt-in local MCP server and HTTP hub.
@@ -282,10 +283,11 @@ func Defaults(p Paths) Config {
 			AllowAutoTunnel:   false,
 		},
 		Proxy: ProxyConfig{
-			Engine:         "native",
-			HTTPPort:       80,
-			HTTPSPort:      443,
-			TrafficCapture: false,
+			Engine:           "native",
+			HTTPPort:         80,
+			HTTPSPort:        443,
+			TrafficCapture:   false,
+			FastCGIKeepAlive: true,
 		},
 		WindowSync: WindowSyncConfig{
 			Enabled:             true,
