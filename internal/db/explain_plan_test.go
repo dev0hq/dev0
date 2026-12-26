@@ -192,9 +192,13 @@ func TestExplainQueryPlanSQLiteAndProdGuard(t *testing.T) {
 		t.Fatalf("expected idx_items_sku, got %+v", plan.Flat[0])
 	}
 
-	// Analyze on production strictly requires confirmProd=true.
-	if _, err := mgr.ExplainQueryPlan(context.Background(), prodConn, "", "SELECT * FROM items", true, false); err == nil {
-		t.Fatal("expected prod guard error when analyze=true and confirmProd=false")
+	// Analyze on production (including prod-* / prod_* variants) strictly requires confirmProd=true.
+	for _, env := range []string{"prod", "production", "prod-us", "prod_main", "production-eu"} {
+		p := prodConn
+		p.Env = env
+		if _, err := mgr.ExplainQueryPlan(context.Background(), p, "", "SELECT * FROM items", true, false); err == nil {
+			t.Fatalf("expected prod guard error for env=%q when analyze=true and confirmProd=false", env)
+		}
 	}
 
 	// Analyze with confirmProd=true runs rollback-wrapped and records actual rows/time.

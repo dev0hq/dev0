@@ -165,8 +165,7 @@ func (a *App) handleMCPRequest(req mcpRequest) mcpResponse {
 }
 
 func isMCPProdEnv(env string) bool {
-	low := strings.ToLower(strings.TrimSpace(env))
-	return low == "prod" || low == "production"
+	return db.IsProdEnv(env)
 }
 
 func (a *App) checkMCPConnWriteGuard(connID string, confirmProd bool) error {

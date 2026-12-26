@@ -27,14 +27,41 @@ func (m memSecretStore) Get(k string) (string, error) {
 func (m memSecretStore) Delete(k string) error { delete(m, k); return nil }
 
 func TestValidateAndDueBackupScheduleCron(t *testing.T) {
-	for _, expr := range []string{"@hourly", "hourly", "@daily", "@weekly", "0 2 * * *", "*/15 0-6 * * 1-5"} {
+	for _, expr := range []string{"@hourly", "hourly", "@daily", "@weekly", "0 2 * * *", "*/15 0-6 * * 1-5", "5/10 * * * *", "5-25/10 * * * *"} {
 		if err := ValidateBackupScheduleCron(expr); err != nil {
 			t.Fatalf("expected valid cron %q, got %v", expr, err)
 		}
 	}
-	for _, bad := range []string{"", "0 2 * *", "61 2 * * *", "0 25 * * *", "invalid"} {
+	for _, bad := range []string{"", "0 2 * *", "61 2 * * *", "0 25 * * *", "invalid", "5/0 * * * *", "5/-2 * * * *", "5/abc * * * *", "5/99 * * * *", "/10 * * * *", "*/61 * * * *", "5-25/99 * * * *"} {
 		if err := ValidateBackupScheduleCron(bad); err == nil {
 			t.Fatalf("expected error for invalid cron %q", bad)
+		}
+	}
+
+	// Verify 5/10 step syntax matches 5, 15, 25, 35, 45, 55 and NOT 0, 4, 10, 20.
+	base := time.Date(2026, 5, 1, 2, 0, 0, 0, time.UTC)
+	stepSched := store.DBBackupSchedule{Enabled: true, Cron: "5/10 * * * *"}
+	for _, min := range []int{5, 15, 25, 35, 45, 55} {
+		if !IsBackupScheduleDue(stepSched, base.Add(time.Duration(min)*time.Minute)) {
+			t.Fatalf("expected 5/10 cron due at minute %d", min)
+		}
+	}
+	for _, min := range []int{0, 4, 6, 10, 14, 20, 50} {
+		if IsBackupScheduleDue(stepSched, base.Add(time.Duration(min)*time.Minute)) {
+			t.Fatalf("expected 5/10 cron NOT due at minute %d", min)
+		}
+	}
+
+	// Verify bounded range with step: 5-25/10 matches only 5, 15, 25.
+	rangeSched := store.DBBackupSchedule{Enabled: true, Cron: "5-25/10 * * * *"}
+	for _, min := range []int{5, 15, 25} {
+		if !IsBackupScheduleDue(rangeSched, base.Add(time.Duration(min)*time.Minute)) {
+			t.Fatalf("expected 5-25/10 cron due at minute %d", min)
+		}
+	}
+	for _, min := range []int{0, 10, 35, 45} {
+		if IsBackupScheduleDue(rangeSched, base.Add(time.Duration(min)*time.Minute)) {
+			t.Fatalf("expected 5-25/10 cron NOT due at minute %d", min)
 		}
 	}
 

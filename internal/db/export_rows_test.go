@@ -95,6 +95,36 @@ func TestFormatRowsAllFormats(t *testing.T) {
 	}
 }
 
+func TestFormatRowsTSVFormulaNeutralization(t *testing.T) {
+	cols := []string{"=hdr", "val"}
+	rows := [][]any{
+		{"=SUM(A1)", "+CMD('calc')"},
+		{"-1+1", "@evil"},
+		{"\t=TAB", "\r=CR"},
+		{"-42", "plain"},
+	}
+	tsv, err := FormatRows("sqlite", "items", cols, rows, nil, "tsv")
+	if err != nil {
+		t.Fatalf("tsv: %v", err)
+	}
+	lines := strings.Split(tsv, "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 TSV lines, got %d:\n%s", len(lines), tsv)
+	}
+	expected := []string{
+		"'=hdr\tval",
+		"'=SUM(A1)\t'+CMD('calc')",
+		"'-1+1\t'@evil",
+		`'\t=TAB` + "\t" + `'\r=CR`,
+		"-42\tplain",
+	}
+	for i, w := range expected {
+		if lines[i] != w {
+			t.Errorf("line %d: got %q, want %q", i, lines[i], w)
+		}
+	}
+}
+
 func TestFormatRowsErrors(t *testing.T) {
 	if _, err := FormatRows("sqlite", "users", nil, nil, nil, "json"); err == nil {
 		t.Fatal("expected error for empty columns")

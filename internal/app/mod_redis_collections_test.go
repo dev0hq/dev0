@@ -213,4 +213,19 @@ func TestRedisAPICollectionsConfirmProdAndReadOnly(t *testing.T) {
 	if _, err := api.RedisZSetRange("prod-ro", "z", 0, 24); err != nil {
 		t.Fatalf("RedisZSetRange prod-ro: %v", err)
 	}
+
+	// checkRedisProdConfirm must cover unified db.IsProdEnv variants (prod, prod-*, prod_*, production-*).
+	for _, env := range []string{"prod", "PROD", "prod-us", "prod_main", "production-eu"} {
+		if err := checkRedisProdConfirm(store.DBConnection{Env: env}, false, "HSET"); err == nil {
+			t.Errorf("expected checkRedisProdConfirm to reject env=%q without confirmProd", env)
+		}
+		if err := checkRedisProdConfirm(store.DBConnection{Env: env}, true, "HSET"); err != nil {
+			t.Errorf("expected checkRedisProdConfirm to allow env=%q with confirmProd=true: %v", env, err)
+		}
+	}
+	for _, env := range []string{"", "local", "staging", "product"} {
+		if err := checkRedisProdConfirm(store.DBConnection{Env: env}, false, "HSET"); err != nil {
+			t.Errorf("expected checkRedisProdConfirm to allow non-prod env=%q: %v", env, err)
+		}
+	}
 }

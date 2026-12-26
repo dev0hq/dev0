@@ -3,8 +3,10 @@ package app
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -467,5 +469,29 @@ func TestRemoveKnownHostViaSSHModule(t *testing.T) {
 	}
 	if strings.Contains(out, "host1") || !strings.Contains(out, "host2") {
 		t.Fatalf("unexpected known_hosts after removal: %q", out)
+	}
+}
+
+func TestRejectSymlinkWindowsJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("NTFS junction test applies only to Windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	junction := filepath.Join(dir, "junction")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, target).CombinedOutput()
+	if err != nil {
+		t.Fatalf("mklink /J failed: %v (%s)", err, string(out))
+	}
+	t.Cleanup(func() { _ = os.Remove(junction) })
+
+	if err := rejectSymlink(target); err != nil {
+		t.Fatalf("expected regular directory %q allowed by rejectSymlink, got %v", target, err)
+	}
+	if err := rejectSymlink(junction); err == nil {
+		t.Fatalf("expected rejectSymlink to reject Windows NTFS junction/reparse point %q", junction)
 	}
 }

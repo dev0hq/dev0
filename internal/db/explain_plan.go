@@ -57,11 +57,6 @@ type ExplainPlanResult struct {
 	Warnings    []string          `json:"warnings,omitempty"`
 }
 
-func isProdEnv(env string) bool {
-	e := strings.ToLower(strings.TrimSpace(env))
-	return e == "production" || e == "prod"
-}
-
 func parseFlexibleFloat(v any) (float64, bool) {
 	switch val := v.(type) {
 	case float64:
@@ -570,7 +565,7 @@ func ParseMSSQLShowPlanXML(rawXML string) ([]ExplainPlanNode, error) {
 // ExplainQueryPlan executes a safe EXPLAIN (or rollback-wrapped EXPLAIN ANALYZE when analyze=true)
 // and normalizes output into ExplainPlanResult across Postgres, MySQL/MariaDB, SQLite, and MSSQL.
 func (m *Manager) ExplainQueryPlan(ctx context.Context, conn store.DBConnection, password, sqlStr string, analyze, confirmProd bool) (ExplainPlanResult, error) {
-	if analyze && isProdEnv(conn.Env) && !confirmProd {
+	if analyze && IsProdEnv(conn.Env) && !confirmProd {
 		return ExplainPlanResult{}, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", conn.Label)
 	}
 	if ctx == nil {

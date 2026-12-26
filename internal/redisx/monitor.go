@@ -85,6 +85,9 @@ func isSensitiveRedisKey(name string) bool {
 }
 
 func redactRedisArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
 	out := append([]string(nil), args...)
 	switch strings.ToUpper(out[0]) {
 	case "AUTH":
@@ -100,6 +103,33 @@ func redactRedisArgs(args []string) []string {
 				break
 			}
 		}
+	case "ACL":
+		if len(out) >= 3 && strings.EqualFold(out[1], "SETUSER") {
+			for i := 3; i < len(out); i++ {
+				if len(out[i]) == 0 {
+					continue
+				}
+				switch out[i][0] {
+				case '>', '<', '#', '!':
+					out[i] = "[REDACTED]"
+				}
+			}
+		}
+	case "MIGRATE":
+		for i := 1; i < len(out); i++ {
+			if strings.EqualFold(out[i], "KEYS") {
+				break
+			}
+			if strings.EqualFold(out[i], "AUTH") && i+1 < len(out) {
+				out[i+1] = "[REDACTED]"
+				i++
+			} else if strings.EqualFold(out[i], "AUTH2") {
+				for j := i + 1; j < len(out) && j <= i+2; j++ {
+					out[j] = "[REDACTED]"
+				}
+				i += 2
+			}
+		}
 	case "CONFIG":
 		if len(out) >= 4 && strings.EqualFold(out[1], "SET") && isSensitiveRedisKey(out[2]) {
 			out[3] = "[REDACTED]"
@@ -108,11 +138,17 @@ func redactRedisArgs(args []string) []string {
 		if len(out) >= 3 && isSensitiveRedisKey(out[1]) {
 			out[2] = "[REDACTED]"
 		}
+	case "MSET", "MSETNX":
+		for i := 1; i+1 < len(out); i += 2 {
+			if isSensitiveRedisKey(out[i]) {
+				out[i+1] = "[REDACTED]"
+			}
+		}
 	case "SETEX", "PSETEX":
 		if len(out) >= 4 && isSensitiveRedisKey(out[1]) {
 			out[3] = "[REDACTED]"
 		}
-	case "HSET":
+	case "HSET", "HMSET":
 		for i := 2; i+1 < len(out); i += 2 {
 			if isSensitiveRedisKey(out[1]) || isSensitiveRedisKey(out[i]) {
 				out[i+1] = "[REDACTED]"
