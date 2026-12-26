@@ -28,6 +28,7 @@ API tokens (GitHub/GitLab PATs), SSH passwords, database passwords, and schedule
 - **Additional headers:** `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 - **Loopback only:** `config.ValidateLoopbackBindAddress` restricts `bindAddress` strictly to `127.0.0.1` or `::1`.
 - **Encrypted single-instance IPC:** A 32-byte `EncryptionKey` secures handoff messages between instances.
+- **Daemon & plugin isolation (`dev0d` IPC v7, Plugin Protocol v6):** `dev0d` listens exclusively on a per-user SDDL-protected Windows Named Pipe or `0600` Unix socket (zero TCP listener). Out-of-process plugins require SHA-256 pinning and fail-closed approval; `v3` plugins are rejected cleanly.
 
 ## Privacy & Network Activity
 

@@ -104,12 +104,12 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Generate Wails v3 bindings
+        run: wails3 generate bindings -ts -d frontend/bindings
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
-
-      - name: Generate Wails v3 bindings
-        run: wails3 generate bindings -ts -d frontend/bindings
 
       - name: Build Windows binary and NSIS installer (${{ matrix.arch }})
         shell: pwsh
@@ -123,10 +123,14 @@ jobs:
           if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Invalid release tag format: $env:TAG"
           }
+          $isPrerelease = $env:TAG -match '-'
           $hasPub = [bool]$env:DEV0_UPDATER_PUBKEY
           $hasPriv = [bool]$env:DEV0_UPDATER_PRIVKEY
           if ($hasPub -ne $hasPriv) {
             throw 'DEV0_UPDATER_PUBKEY and DEV0_UPDATER_PRIVKEY must either both be set or both be unset.'
+          }
+          if (-not $isPrerelease -and -not $hasPub) {
+            throw 'DEV0_UPDATER_PUBKEY and DEV0_UPDATER_PRIVKEY are required on stable non-prerelease tags.'
           }
           $arch = $env:TARGET_ARCH
           $version = $env:TAG.TrimStart('v')
@@ -134,10 +138,20 @@ jobs:
           $fileVersion = "$baseVer.0"
           $ldflags = "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion=$version"
           if ($hasPub) {
-            $pubB64 = $env:DEV0_UPDATER_PUBKEY.Trim()
+            $pubB64 = $env:DEV0_UPDATER_PUBKEY.Trim() -replace '\s+', ''
+            try {
+              $pubBytes = [Convert]::FromBase64String($pubB64)
+            } catch {
+              throw 'DEV0_UPDATER_PUBKEY is not valid base64.'
+            }
+            $pubText = [System.Text.Encoding]::ASCII.GetString($pubBytes)
+            $isPem = $pubText -match '-----BEGIN PUBLIC KEY-----'
+            if ($pubBytes.Length -notin @(32, 44) -and -not $isPem) {
+              throw "Invalid DEV0_UPDATER_PUBKEY length: $($pubBytes.Length) bytes"
+            }
             $ldflags += " -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=$pubB64"
           } else {
-            Write-Output '::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) updater binary.'
+            Write-Output '::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) prerelease binary.'
           }
           New-Item -ItemType Directory -Force -Path build\bin | Out-Null
           wails3 generate syso -arch $arch -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out "dev0_windows_$arch.syso"
@@ -211,12 +225,12 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Generate Wails v3 bindings
+        run: wails3 generate bindings -ts -d frontend/bindings
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
-
-      - name: Generate Wails v3 bindings
-        run: wails3 generate bindings -ts -d frontend/bindings
 
       - name: Build macOS binary, .app bundle, .dmg, and archive (${{ matrix.arch }})
         env:
@@ -384,12 +398,12 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Generate Wails v3 bindings
+        run: wails3 generate bindings -ts -d frontend/bindings
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
-
-      - name: Generate Wails v3 bindings
-        run: wails3 generate bindings -ts -d frontend/bindings
 
       - name: Build Linux binary, .deb, .AppImage, and archive (${{ matrix.arch }})
         env:
@@ -525,7 +539,11 @@ jobs:
             exit 1
           fi
           if [[ "$has_priv" -eq 0 ]]; then
-            echo "::notice::DEV0_UPDATER_PRIVKEY and DEV0_UPDATER_PUBKEY are not configured; skipping Ed25519 update manifest signing."
+            if [[ "$TAG" != *-* ]]; then
+              echo "::error::DEV0_UPDATER_PRIVKEY and DEV0_UPDATER_PUBKEY are required on stable non-prerelease tags ($TAG)."
+              exit 1
+            fi
+            echo "::notice::DEV0_UPDATER_PRIVKEY and DEV0_UPDATER_PUBKEY are not configured; skipping Ed25519 update manifest signing on prerelease tag ($TAG)."
             exit 0
           fi
           version="${TAG#v}"
@@ -659,6 +677,7 @@ jobs:
           subject-path: |
             dist-release/dev0-*
             dist-release/dev0d-*
+            dist-release/manifest.json
             dist-release/sbom.cdx.json
             dist-release/sbom-frontend.cdx.json
             dist-release/SHA256SUMS.txt

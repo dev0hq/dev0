@@ -80,6 +80,6 @@ Both new daemon ownership flags default to `false` (safe opt-in):
 5. Note on backups: `DEV0ENC1` backups remain readable on both `v7.0.0` and `v8.0.0`. Any new **`DEV0ENC2`** streaming backups written on `v8.0.0` require `v8.0.0+` (or `v7.2.0+` compatibility builds) to restore; keep your pre-upgrade `DEV0ENC1` archive until rollback window closes.
 6. Additive SQLite tables remain safely ignored by `v7.0.0`, and OS keyring secrets remain intact.
 
-> **Release build stamps:** Final `v8.0.0` binary footprints and Wails RPC/model counts are stamped by the release integrator in `docs/reference/benchmarks.md`, `README.md`, and `WorkbenchHome.vue` after the final `v8.0.0` Wave 4 build.
+> **Verified `v8.0.0` baseline (`7871345`):** `dev0.exe` `44.79 MB` stripped (`61.53 MB` unstripped), `dev0d.exe` `22.59 MB` stripped (`32.27 MB` unstripped), eager `index.js` `72.95 kB` raw / `24.18 kB` gz, **`16` services / `649` Wails methods / `348` models**, **`48` fuzz targets**, **`79/79` frontend unit tests**, and **`12` E2E specs (`39` tests)**.
 
 See [Configuration Reference](../configuration.md), [Headless Daemon (`dev0d`)](../guide/daemon.md), [Plugin Authoring Guide](../guide/plugin-authoring.md), [MCP Server Guide](../guide/mcp.md), and [CLI & Helper Flags](../reference/cli.md).

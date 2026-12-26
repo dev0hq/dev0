@@ -100,7 +100,7 @@ Manage a native pure-Go proxy (or Nginx/Caddy/Apache), PHP, MySQL/MariaDB, Postg
 | **Built-in DB, Redis, SSH & PR tools** | Yes (SQL, Redis, SSH/SFTP, ConPTY, PR/MR inbox) | Relies on external tools (e.g., HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | **Least-privilege GUI** | Never runs GUI as Admin | Often needs Admin for hosts/services | Often needs Admin for services/ports | Privileged backend service |
 
-### Measured Footprint (v1.0.0 Local Baseline)
+### Measured Footprint (v8.0.0 Binary / v1.0.0 Idle RAM Baseline)
 
 Measured on Windows 11 Pro (`10.0.26300`), Intel Core i5-1235U, `31.7 GB` RAM — using **Private Working Set** (`WorkingSetPrivate`, closest to Windows Task Manager) and **Total Working Set** across each app's full process tree:
 
@@ -150,10 +150,10 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 1: Windows Installer *(Recommended)*
 
-1. Download `dev0-v7.0.0-windows-amd64-installer.exe` (or `dev0-v7.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
+1. Download `dev0-v8.0.0-windows-amd64-installer.exe` (or `dev0-v8.0.0-windows-arm64-installer.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest).
 2. *(Optional)* Verify the checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\dev0-v7.0.0-windows-amd64-installer.exe -Algorithm SHA256
+   Get-FileHash .\dev0-v8.0.0-windows-amd64-installer.exe -Algorithm SHA256
    ```
 3. Run the installer. It adds Start Menu and optional Desktop shortcuts.
 
@@ -161,7 +161,7 @@ $all | Where-Object { $ids.Contains([int]$_.ProcessId) } |
 
 ### Option 2: Portable Executable & macOS / Linux Artifacts
 
-- **Windows:** Download `dev0-v7.0.0-windows-amd64.exe` (or `dev0-v7.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
+- **Windows:** Download `dev0-v8.0.0-windows-amd64.exe` (or `dev0-v8.0.0-windows-arm64.exe`) from [**GitHub Releases**](https://github.com/dev0hq/dev0/releases/latest), place it in any folder (for example `C:\Tools\dev0\`), and run it directly. All state is stored in `%AppData%\dev0\`.
 - **macOS & Linux:** Release workflows publish macOS `.dmg` & `.tar.gz` (`arm64`/`amd64`), automated Homebrew cask (`dev0hq/homebrew-tap`), and Linux `.AppImage`, `.deb` & `.tar.gz` (`amd64`/`arm64`) bundling both `dev0` and `dev0d` (verified against `SHA256SUMS.txt`, with real POSIX controlling PTY via pure-Go `github.com/creack/pty`).
 
 ### Option 3: Scoop / WinGet
@@ -271,11 +271,11 @@ Local Root CA trust (**Trust CA** in **Sites**) runs non-elevated via `certutil.
 
 ## Per-Project Config (`.dev0.json`)
 
-Check an optional `.dev0.json` v2 manifest into any project root (schema: [`docs/public/schemas/dev0.v2.schema.json`](docs/public/schemas/dev0.v2.schema.json)):
+Check an optional `.dev0.json` v7 manifest into any project root (see [docs/guide/workspaces.md](docs/guide/workspaces.md); legacy reference schema: [`docs/public/schemas/dev0.v3.schema.json`](docs/public/schemas/dev0.v3.schema.json)):
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 7,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",

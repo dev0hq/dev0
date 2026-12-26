@@ -279,7 +279,7 @@ rl.on('line', (line) => {
 
 ## 8. Tier B `db:driver` DuckDB / Analytics Reference Template
 
-Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such as **DuckDB** or **ClickHouse** in an isolated out-of-process Tier B plugin speaking Plugin Protocol v5 (`db:driver`, `db:driver:stream`, and optional `ui:tab`).
+Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such as **DuckDB** or **ClickHouse** in an isolated out-of-process Tier B plugin speaking Plugin Protocol v6 (`db:driver`, `db:driver:stream`, and optional `ui:tab`).
 
 ### Manifest (`plugin.json`)
 
@@ -288,7 +288,7 @@ Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such
   "id": "dev0-plugin-duckdb",
   "name": "DuckDB Analytics",
   "version": "1.0.0",
-  "protocolVersion": 5,
+  "protocolVersion": 6,
   "entry": "dev0-plugin-duckdb.exe",
   "sha256": "<64-char-lowercase-hex-sha256>",
   "capabilities": ["db:driver", "db:driver:stream", "ui:tab"],
@@ -301,7 +301,7 @@ Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such
 ```go
 case "plugin.hello":
     reply(req.ID, map[string]any{
-        "protocolVersion": 5,
+        "protocolVersion": 6,
         "features": []string{"db.query", "db.query.stream", "ui.tab"},
     }, "")
 case "db.query":

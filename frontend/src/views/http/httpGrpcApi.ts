@@ -1,5 +1,5 @@
-import { Call } from '@wailsio/runtime';
-import { invoke } from '../../lib/invoke';
+import type * as whttp from '../../../bindings/github.com/dev0hq/dev0/internal/httpclient/models';
+import { httpApi } from '../../modules/http/api';
 
 export interface GRPCReflectionRequest {
   target: string;
@@ -70,13 +70,11 @@ export interface GRPCUnaryResponse {
 
 export const httpGrpcApi = {
   reflectServices(req: GRPCReflectionRequest): Promise<GRPCReflectionResult> {
-    return invoke<GRPCReflectionResult>('HTTPAPI', 'ReflectGRPCServices', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.ReflectGRPCServices', req),
-    );
+    return httpApi.reflectGRPCServices(
+      req as unknown as whttp.GRPCReflectionRequest,
+    ) as unknown as Promise<GRPCReflectionResult>;
   },
   invokeUnary(req: GRPCUnaryRequest): Promise<GRPCUnaryResponse> {
-    return invoke<GRPCUnaryResponse>('HTTPAPI', 'InvokeGRPCUnary', () =>
-      Call.ByName('github.com/dev0hq/dev0/internal/app.HTTPAPI.InvokeGRPCUnary', req),
-    );
+    return httpApi.invokeGRPCUnary(req as unknown as whttp.GRPCUnaryRequest) as unknown as Promise<GRPCUnaryResponse>;
   },
 };

@@ -282,7 +282,7 @@ func Create(req Request, phpExe string) (Result, error) {
 		manifest.Runtime = "go"
 		manifest.ProxyPort = 8080
 		manifest.Watchers = []config.WatcherSpec{{Name: "api", Command: "go run ."}}
-		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+strings.ToLower(name)+"\n\ngo 1.25\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+strings.ToLower(name)+"\n\ngo 1.26\n"), 0o644)
 		_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n)\n\nfunc main() {\n\thttp.HandleFunc(\"/\", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, \""+name+"\") })\n\t_ = http.ListenAndServe(\"127.0.0.1:8080\", nil)\n}\n"), 0o644)
 		notes = "Created Go HTTP starter on 127.0.0.1:8080"
 	case "static":

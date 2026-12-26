@@ -712,4 +712,11 @@ export const databaseApi = {
     invoke<void>('DBAPI', 'DeleteDBBackupSchedule', () => wailsDB.DeleteDBBackupSchedule(id)),
   runDBBackupScheduleNow: (id: string) =>
     invoke<ScheduledBackupRunResult>('DBAPI', 'RunDBBackupScheduleNow', () => wailsDB.RunDBBackupScheduleNow(id)),
+  diffDBExplainPlans: (baseline: ExplainPlanResult, candidate: ExplainPlanResult) =>
+    invoke<wdb.ExplainPlanDiff>('DBAPI', 'DiffDBExplainPlans', () =>
+      wailsDB.DiffDBExplainPlans(
+        baseline as unknown as wdb.ExplainPlanResult,
+        candidate as unknown as wdb.ExplainPlanResult,
+      ),
+    ),
 };

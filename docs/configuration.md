@@ -137,7 +137,7 @@ When `config.Load` reads `config.json`:
 
 | Section | Key | Type | Fresh Default | Notes |
 | --- | --- | --- | --- | --- |
-| *(root)* | `schemaVersion` | `int` | `6` | Must be `6` on disk (`3`/`4`/`5` auto-migrate losslessly; `< 3` rejected) |
+| *(root)* | `schemaVersion` | `int` | `7` | Must be `7` on disk (`4`/`5`/`6` auto-migrate losslessly; `< 4` rejected) |
 | `ui` | `theme` | `"system" \| "dark" \| "light"` | `"system"` | UI appearance mode |
 | `ui` | `accentOverride` | `string` | `""` | Optional 6-digit hex accent override (live WCAG AA 4.5:1 guard in Settings) |
 | `ui` | `density` | `"compact" \| "comfortable"` | `"comfortable"` | Table and row vertical spacing |
@@ -183,6 +183,8 @@ When `config.Load` reads `config.json`:
 | `daemon` | `ownProxy` | `bool` | `false` | Transfer reverse proxy listener ownership to `dev0d` (`proxy.{status,reload}`) |
 | `daemon` | `ownTunnels` | `bool` | `false` | Keep loopback SSH port-forward tunnels alive inside `dev0d` (`tunnel.{up,down,list}`) |
 | `daemon` | `ownScheduler` | `bool` | `false` | Run cron and scheduled encrypted backups inside `dev0d` (`jobs.{list,trigger,history}`) |
+| `daemon` | `ownPTY` | `bool` | `false` | Host persistent detachable PTY sessions in `dev0d` `pty_mux` (`pty.stream`) |
+| `daemon` | `ownMCP` | `bool` | `false` | Host loopback MCP Hub v3 in `dev0d` (mutating calls fail closed without GUI approver) |
 | `mcp` | `policy` | `object` | `allowNonProdSessionRules: true`, `60`, `1000` | Bounds in-memory non-prod session rules and audit export rows (`maxSessionRuleTtlMin: 0–1440`, `auditExportMaxRows: 0–50000`) |
 | `worktrees` | `autoCloneDb` / `autoCleanup` / `maxActive` | `bool` / `bool` / `int` | `false` / `true` / `10` | Ephemeral worktree stack defaults (`baseDir`, `domainSuffix`, `maxActive: 0–100`) |
 | `remotes` | `defaultTimeoutSec` | `int` | `30` | Default SSH command timeout for remote devboxes (`0–3600`) |
@@ -191,21 +193,21 @@ When `config.Load` reads `config.json`:
 | `proxy` | `httpPort` | `int` | `80` | Loopback HTTP listener port (`1–65535`) |
 | `proxy` | `httpsPort` | `int` | `443` | Loopback HTTPS listener port (`1–65535`) |
 | `proxy` | `trafficCapture` | `bool` | `false` | Opt-in HTTP traffic capture tap (`256 KiB` cap) |
-| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v6 (`WindowSyncHub` v2) |
+| `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v7 (`WindowSyncHub` v3) |
 | `windowSync` | `syncActiveWorkspace` | `bool` | `true` | Syncs active workspace selection across open `dev0` windows |
-| *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v5 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |
+| *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v7 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |
 
 ---
 
-## 2. Per-Project Manifest (`.dev0.json` v6), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
+## 2. Per-Project Manifest (`.dev0.json` v7), Lockfile (`.dev0.lock` v2) & `.dev0.bundle`
 
-Schema source: [`internal/config/workspace_v6.go`](../internal/config/workspace_v6.go), [`internal/config/workspace_v5.go`](../internal/config/workspace_v5.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
+Schema source: [`internal/config/workspace_v7.go`](../internal/config/workspace_v7.go), [`internal/config/workspace_v6.go`](../internal/config/workspace_v6.go), [`internal/config/bundle.go`](../internal/config/bundle.go), and [`internal/workspace/lockfile.go`](../internal/workspace/lockfile.go).
 
-- **`schemaVersion: 6`** extends v5 with `queriesDir` (`.dev0/queries/*.sql`) and `worktree` stack templates (`baseDir`, `domainSuffix`, `cloneDb`, `envOverrides`, `postCreate`). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default; DB cloning is refused fail-closed on `prod`.
+- **`schemaVersion: 7`** extends v6 with declarative worktree templates (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, and PR-close teardown metadata). Production overlays (`prod` / `production` / `live`) enforce `confirmProd = true` and `safeMode = true` by default; DB cloning is refused fail-closed on `prod`.
 - Supports `runtimes`, `services`, `database`, `routes`, `watchers`, `tasks`, `env`, `hooks`, `logFiles`, `remote`, `proxy`, `overlays`, `queriesDir`, and `worktree`.
-- Existing `v3`, `v4`, and `v5` manifests auto-adapt losslessly in memory (`needsMigration: true`); `MigrateWorkspaceFileV6` / `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v6 JSON. Manifests `< v3` (incl. `v2`), negative, or `> v6` are rejected.
+- Existing `v4`, `v5`, and `v6` manifests auto-adapt losslessly in memory (`needsMigration: true`); `MigrateWorkspaceFileV7` / `workspace migrate` writes an atomic `0600` backup (`.dev0.v{version}.<YYYYMMDD-HHMMSS>.bak.json`) before upgrading to canonical v7 JSON. Manifests `< v4` (incl. `v3`/`v2`), negative, or `> v7` are rejected.
 - **`.dev0.bundle` (`TeamBundleSchemaVersion = 1`)** exports sanitized, secret-free team bundles (`DisallowUnknownFields`, recursive forbidden-key & inline credential/PEM rejection, constant-time 64-hex SHA-256 verification on import; zero `SecretRef` entries imported).
-- `workspace lock` emits **path-free `.dev0.lock` `version: 2`** by default (omitting machine-local absolute binary paths to prevent Git churn across teammates while remaining backward-compatible with `version: 1` lockfiles on read).
+- `workspace lock` emits **path-free `.dev0.lock` `version: 2`** only (`LockfileVersionV1` retired in `v8.0.0`, omitting machine-local absolute binary paths to prevent Git churn across teammates).
 
 See [Declarative Workspaces](./guide/workspaces.md), [Remote SSH Devboxes](./guide/remotes.md), and [Native Go Proxy & FastCGI](./guide/native-proxy.md).
 
@@ -217,7 +219,7 @@ Schema source: `ServiceManifest` in [`internal/config/services.go`](../internal/
 
 - 6 built-in defaults: `nginx`, `php`, `mysql`, `postgres`, `redis`, `mailpit`.
 - 5 opt-in presets: `caddy`, `meilisearch`, `minio`, `mongodb`, `apache` (installed via **Services → Add Preset**).
-- `ServiceManifest` v2 optional fields: `readiness`, `gracefulStopSignal`, `envFromVault`, `memoryLimitMB`, and `cpuLimitPct` (enforced via Windows Job Objects / POSIX rlimits where supported).
+- `ServiceManifest` v2 optional fields: `readiness`, `gracefulStopSignal`, `envFromVault`, `memoryLimitMb`, and `cpuLimitPct` (enforced via Windows Job Objects / POSIX rlimits where supported).
 - Max manifest size: `512 KiB` per file (`200` files max).
 - Blocked `env` keys: `PATH`, `COMSPEC`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `APPDATA`, `USERPROFILE`, `HOME`, `PHPRC`, `PHP_INI_SCAN_DIR`.
 

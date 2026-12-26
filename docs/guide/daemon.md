@@ -15,7 +15,7 @@ Pass `dev0.exe --in-process` to bypass `dev0d` cleanly for troubleshooting or is
 | **Windows** | `\\.\pipe\dev0-<sha256(userSID)[:16 hex]>` | Protected SDDL DACL `D:P(A;;GA;;;<userSID>)` (plus token owner SID if distinct), `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`; client verifies pipe owner SID via `GetSecurityInfo` on dial |
 | **macOS / Linux** | `$XDG_RUNTIME_DIR/dev0/dev0d.sock` *(if owned by UID, non-symlink, no group/other perms, `<= 104` bytes)*; otherwise `<tempdir>/dev0-<uid>/dev0d.sock` | Parent directory forced `0700`, socket forced `0600`, symlink refusal (`os.Lstat`), UID ownership check on both listen and dial; stale sockets removed only after a `100 ms` liveness probe fails |
 
-Source: [`internal/daemon/transport_windows.go`](../../internal/daemon/transport_windows.go), [`internal/daemon/transport_other.go`](../../internal/daemon/transport_other.go), [`internal/daemon/ipc.go`](../../internal/daemon/ipc.go), [`internal/daemon/ipc_v5.go`](../../internal/daemon/ipc_v5.go), [`internal/daemon/ipc_v6.go`](../../internal/daemon/ipc_v6.go), [`internal/daemon/db_pool_broker.go`](../../internal/daemon/db_pool_broker.go), [`internal/daemon/window_sync.go`](../../internal/daemon/window_sync.go), and [`internal/daemon/window_sync_v2.go`](../../internal/daemon/window_sync_v2.go).
+Source: [`internal/daemon/transport_windows.go`](../../internal/daemon/transport_windows.go), [`internal/daemon/transport_other.go`](../../internal/daemon/transport_other.go), [`internal/daemon/ipc.go`](../../internal/daemon/ipc.go), [`internal/daemon/ipc_v5.go`](../../internal/daemon/ipc_v5.go), [`internal/daemon/ipc_v6.go`](../../internal/daemon/ipc_v6.go), [`internal/daemon/ipc_v7.go`](../../internal/daemon/ipc_v7.go), [`internal/daemon/db_pool_broker.go`](../../internal/daemon/db_pool_broker.go), [`internal/daemon/db_pool_broker_v2.go`](../../internal/daemon/db_pool_broker_v2.go), [`internal/daemon/window_sync.go`](../../internal/daemon/window_sync.go), [`internal/daemon/window_sync_v2.go`](../../internal/daemon/window_sync_v2.go), and [`internal/daemon/window_sync_v3.go`](../../internal/daemon/window_sync_v3.go).
 
 ### Endpoint Validation
 
@@ -38,8 +38,8 @@ Every message is a **4-byte big-endian length prefix** followed by a strict JSON
 - **Frame types:** `"request"`, `"response"`, `"event"`, `"stream"`.
 - **Reserved RPC methods:** `ping`, `version`, `hello` (capability negotiation & graceful upgrade handoff check), `status`, `subscribe` (multiplexed topic streaming).
 - **Runtime Ownership RPCs (`internal/daemon/{ipc_v6,proxy_owner,tunnel_owner,scheduler_owner}.go`):** `proxy.{status,reload}`, `tunnel.{up,down,list}`, and `jobs.{list,trigger,history}` keep proxies, loopback SSH tunnels, and scheduled jobs/backups alive across GUI restarts.
-- **Window Sync Hub v2 RPCs (`internal/daemon/window_sync_v2.go`):** `window.state.{set,get}` alongside v5 `window.{register,list,broadcast}` synchronizes `activeWorkspace`, `activeOverlay`, `detachedPanes` (max `64`), and `connectionLocks` (max `64`) across open windows.
-- **DB Pool Broker RPCs (`internal/daemon/db_pool_broker.go`):** `db.pool.list`, `db.pool.evict`, and `db.pool.stats` — tracks up to `256` LRU shared DB pool metadata entries (strictly non-secret IDs/telemetry, never passwords or DSNs) across windows and CLI.
+- **Window Sync Hub v3 RPCs (`internal/daemon/window_sync_v3.go`):** lease-heartbeat locks alongside `window.state.{set,get}` and v5 `window.{register,list,broadcast}` synchronizes `activeWorkspace`, `activeOverlay`, `detachedPanes` (max `64`), and `connectionLocks` (max `64`) across open windows.
+- **DB Pool Broker v2 RPCs (`internal/daemon/db_pool_broker_v2.go`):** tx-protected eviction alongside `db.pool.list`, `db.pool.evict`, and `db.pool.stats` — tracks up to `256` LRU shared DB pool metadata entries (strictly non-secret IDs/telemetry, never passwords or DSNs) across windows and CLI.
 - **Detachable PTY RPCs (`internal/daemon/pty_mux.go`):** `pty.create`, `pty.attach`, `pty.detach`, `pty.list`, and `pty.kill` with a bounded `64 KiB/session` scrollback ring, accessible from both GUI Terminal tabs and `dev0.exe --cli attach <session>`.
 - **Event fan-out:** `subscribe` accepts `{ "topics": ["service.*", "logs.*", "window.sync", ...] }` (empty subscribes to all topics). Slow subscribers never block the publisher: each subscriber has a bounded queue (`defaultSubscriberBuffer = 64`) and dropped events increment `droppedEvents` in `status`.
 - **Error codes:** `INVALID_FRAME`, `FRAME_TOO_LARGE`, `BAD_VERSION`, `METHOD_NOT_FOUND`, `INVALID_PARAMS`, `INTERNAL_ERROR`, `SHUTTING_DOWN`, `SLOW_CLIENT`.
@@ -107,7 +107,7 @@ In `%AppData%\dev0\config.json` (`schemaVersion: 7`), fresh installs enable `dev
 
 ## Fuzzing & Verification
 
-`FuzzDaemonIPCFrame`, `FuzzDaemonIPCv5`, and `FuzzDaemonIPCv6` (`internal/daemon/fuzz*.go`) fuzz frame decoding and v5/v6 handlers. Run package tests locally with:
+`FuzzDaemonIPCFrame`, `FuzzDaemonIPCv5`, `FuzzDaemonIPCv6`, and `FuzzPTYMuxFrame` (`internal/daemon/fuzz*.go`) fuzz frame decoding, v5/v6 handlers, and PTY mux frames. Run package tests locally with:
 
 ```powershell
 go test ./internal/daemon/... ./cmd/dev0d/...

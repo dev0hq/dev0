@@ -609,4 +609,8 @@ export const httpApi = {
       () => wailsHTTP.ListPinnedRequestTraces(limit),
       () => [],
     ),
+  reflectGRPCServices: (req: whttp.GRPCReflectionRequest) =>
+    invoke<whttp.GRPCReflectionResult>('HTTPAPI', 'ReflectGRPCServices', () => wailsHTTP.ReflectGRPCServices(req)),
+  invokeGRPCUnary: (req: whttp.GRPCUnaryRequest) =>
+    invoke<whttp.GRPCUnaryResponse>('HTTPAPI', 'InvokeGRPCUnary', () => wailsHTTP.InvokeGRPCUnary(req)),
 };

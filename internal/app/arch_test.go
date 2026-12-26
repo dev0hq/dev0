@@ -674,8 +674,8 @@ func TestArchVersionParity(t *testing.T) {
 	if err := json.Unmarshal(infoData, &info); err != nil {
 		t.Fatalf("parse build/windows/info.json: %v", err)
 	}
-	if info.Fixed.FileVersion != appVer {
-		t.Errorf("build/windows/info.json fixed.file_version = %q, want %q", info.Fixed.FileVersion, appVer)
+	if info.Fixed.FileVersion != baseVer {
+		t.Errorf("build/windows/info.json fixed.file_version = %q, want %q", info.Fixed.FileVersion, baseVer)
 	}
 	if info.Info["0000"].ProductVersion != appVer {
 		t.Errorf("build/windows/info.json info.0000.ProductVersion = %q, want %q", info.Info["0000"].ProductVersion, appVer)

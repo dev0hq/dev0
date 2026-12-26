@@ -4,7 +4,9 @@ vars:
   APP_NAME: dev0
   BIN_DIR: build/bin
   VERSION:
-    sh: git describe --tags --always --dirty 2>/dev/null || echo "1.0.0"
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "8.0.0"
+  CLEAN_VERSION: '{{trimPrefix "v" .VERSION}}'
+  BASE_VERSION: '{{(splitList "-" .CLEAN_VERSION) | first}}'
 
 tasks:
   generate:syso:
@@ -15,10 +17,11 @@ tasks:
       - wails3 generate syso -arch arm64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out dev0_windows_arm64.syso
 
   build:
-    summary: Build production Windows GUI binary (no console window)
+    summary: Build production Windows GUI and dev0d daemon binaries (no console window)
     deps: [generate:syso]
     cmds:
-      - go build -tags production -ldflags "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion={{.VERSION}}" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+      - go build -tags production -ldflags "-H windowsgui -s -w -X github.com/dev0hq/dev0/internal/app.AppVersion={{.CLEAN_VERSION}}" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe .
+      - go build -trimpath -ldflags "-s -w -X main.version={{.CLEAN_VERSION}}" -o {{.BIN_DIR}}/dev0d.exe ./cmd/dev0d
 
   build:mcp:
     summary: Build development Windows binary with Wails v3 MCP server enabled (-tags mcp)
@@ -31,4 +34,4 @@ tasks:
     deps: [build]
     dir: build/windows/installer
     cmds:
-      - makensis -DAPP_VERSION={{.VERSION}} dev0.nsi
+      - makensis -DAPP_VERSION={{.CLEAN_VERSION}} -DAPP_FILE_VERSION={{.BASE_VERSION}}.0 -DDAEMON_EXE_PATH=..\..\bin\dev0d.exe dev0.nsi

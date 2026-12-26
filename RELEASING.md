@@ -49,6 +49,7 @@ Prerelease tags containing `-` (e.g., `v8.0.0-rc.1`) are automatically marked as
 
    # Docs build & Playwright matrix
    Push-Location docs; npm audit --audit-level=high; npm run docs:build; Pop-Location
+   # Requires dev0-server.exe running on http://127.0.0.1:18080 (see .github/workflows/ci.yml)
    npx --prefix e2e playwright test
    ```
 6. **Commit (GPG-signed), tag, and push:**

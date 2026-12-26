@@ -118,7 +118,7 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | `dev0.v3.*.bak.db` | Pre-migration SQLite snapshot created before v4 breaking table migrations |
 | `services.d/` | Custom or overridden `ServiceManifest` v2 JSON files |
 | `packs.d/` | Tier A declarative JSON extension packs (zero executable code) |
-| `plugins.d/` | Tier B out-of-process stdio JSON-RPC v5 plugins (`plugin.json` + SHA-256 verified binary; v4/v3 fallback, v2 retired) |
+| `plugins.d/` | Tier B out-of-process stdio JSON-RPC v6 plugins (`plugin.json` + SHA-256 verified binary; v5/v4 fallback, v3 retired) |
 | `runtimes/` | Downloaded portable runtime binaries (SHA-256 verified) |
 | `logs/` | Managed daemon logs |
 | `backups/` | Scheduled and manual database backups |
@@ -129,7 +129,7 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | Command | Mode | Notes |
 | --- | --- | --- |
 | `go build -trimpath -tags production -ldflags "-H windowsgui -s -w" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
-| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v6`) |
+| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v7`) |
 | `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |
 | `GOOS=linux go vet -tags purego ./internal/...` | Cross-OS check | Non-Windows compilation/vet verification |

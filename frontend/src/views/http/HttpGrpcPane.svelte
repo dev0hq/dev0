@@ -109,7 +109,7 @@
 <div class="grpc-root">
   <div class="grpc-bar">
     <input
-      class="input mono grpc-target"
+      class="ui-input mono grpc-target"
       type="text"
       aria-label="gRPC target URL"
       placeholder="grpc://127.0.0.1:50051 or grpcs://host:443"
@@ -179,13 +179,13 @@
     <section class="grpc-main">
       <div class="grpc-row">
         <input
-          class="input mono"
+          class="ui-input mono"
           type="text"
           aria-label="gRPC service"
           placeholder="package.Service"
           bind:value={service}
         />
-        <input class="input mono" type="text" aria-label="gRPC method" placeholder="Method" bind:value={method} />
+        <input class="ui-input mono" type="text" aria-label="gRPC method" placeholder="Method" bind:value={method} />
         <UiSelect
           compact
           ariaLabel="Payload format"
@@ -204,7 +204,7 @@
         />
       </div>
       <textarea
-        class="input mono grpc-meta"
+        class="ui-input mono grpc-meta"
         rows="2"
         aria-label="gRPC metadata headers"
         placeholder="Metadata (key: value per line; secrets redacted in logs)"

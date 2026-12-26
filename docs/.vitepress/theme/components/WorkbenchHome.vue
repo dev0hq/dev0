@@ -129,7 +129,7 @@ const configSnippets: Record<
     path: '<project>/.dev0.json',
     note: 'Commit alongside your app to define runtimes, domain, watchers, environment overlays, and extra log files.',
     code: `{
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -166,13 +166,13 @@ const configSnippets: Record<
   global: {
     label: 'config.json',
     path: '%AppData%\\dev0\\config.json',
-    note: 'Generated automatically on first launch with schemaVersion 6, native proxy, dev0d IPC v6, ownership toggles, windowSync, and Safe Mode enabled.',
+    note: 'Generated automatically on first launch with schemaVersion 7, native proxy, dev0d IPC v7, ownership toggles, windowSync, and Safe Mode enabled.',
     code: `{
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "ui": { "theme": "system", "density": "comfortable", "fontSize": 14 },
   "network": { "wwwRoots": ["%UserProfile%\\\\www"], "tld": "test", "bindAddress": "127.0.0.1" },
   "safety": { "safeModeDefault": true },
-  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300, "ownProxy": false, "ownTunnels": false, "ownScheduler": false },
+  "daemon": { "enabled": true, "autoStart": true, "idleTimeoutSec": 300, "ownProxy": false, "ownTunnels": false, "ownScheduler": false, "ownPTY": false, "ownMCP": false },
   "proxy": { "engine": "native", "httpPort": 80, "httpsPort": 443 },
   "windowSync": { "enabled": true, "syncActiveWorkspace": true },
   "worktrees": { "autoCloneDb": false, "autoCleanup": true, "maxActive": 10 }
@@ -199,9 +199,9 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'dev0.exe (v8.0.0 target)', value: '≤ 48 MB', note: 'v7.0.0 ref: 43.56 MB stripped / 60.06 MB unstripped' },
-  { label: 'dev0d.exe (v8.0.0 target)', value: '≤ 15 MB', note: 'IPC Protocol v7 · v7.0.0 ref: 12.58 MB stripped' },
-  { label: 'Eager index.js', value: '≤ 26 kB gz', note: 'Wave 3: 72.82 kB raw / 24.12 kB gz (lazy v8 panes)' },
+  { label: 'dev0.exe (v8.0.0)', value: '44.79 MB', note: 'stripped (61.53 MB unstripped) · budget ≤ 48 MB' },
+  { label: 'dev0d.exe (v8.0.0)', value: '22.59 MB', note: 'stripped (32.27 MB unstripped) · IPC v7 · budget ≤ 25 MB' },
+  { label: 'Eager index.js', value: '24.18 kB gz', note: '72.95 kB raw · budget ≤ 80 kB / ≤ 26 kB gz' },
   { label: 'Fuzz targets & E2E', value: '48 / 12', note: '4-shard fuzz · 39 E2E tests · 0 Go > 800 / .svelte > 450 LOC' },
   { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },
 ];

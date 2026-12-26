@@ -36,6 +36,8 @@ export interface DaemonOwnershipStatus {
   ownProxy: boolean;
   ownTunnels: boolean;
   ownScheduler: boolean;
+  ownPTY: boolean;
+  ownMCP: boolean;
   ownedLabels: string[];
   activeCount: number;
 }
@@ -47,16 +49,22 @@ export function getDaemonOwnershipStatus(cfg?: Pick<Config, 'daemon'> | null): D
   const ownProxy = enabled && Boolean(d?.ownProxy);
   const ownTunnels = enabled && Boolean(d?.ownTunnels);
   const ownScheduler = enabled && Boolean(d?.ownScheduler);
+  const ownPTY = enabled && Boolean(d?.ownPTY);
+  const ownMCP = enabled && Boolean(d?.ownMCP);
   const ownedLabels: string[] = [];
   if (ownProxy) ownedLabels.push('proxy');
   if (ownTunnels) ownedLabels.push('tunnels');
   if (ownScheduler) ownedLabels.push('scheduler');
+  if (ownPTY) ownedLabels.push('pty');
+  if (ownMCP) ownedLabels.push('mcp');
   return {
     enabled,
     autoStart,
     ownProxy,
     ownTunnels,
     ownScheduler,
+    ownPTY,
+    ownMCP,
     ownedLabels,
     activeCount: ownedLabels.length,
   };
@@ -476,4 +484,6 @@ export const runtimeApi = {
       () => wailsRuntime.RunDoctor(),
       () => ({ checks: [], logsBytes: 0, backupsBytes: 0, runtimesBytes: 0 }),
     ),
+  probeDaemonStatus: () =>
+    invoke<wapp.DaemonBridgeStatus>('RuntimeAPI', 'ProbeDaemonStatus', () => wailsRuntime.ProbeDaemonStatus()),
 };
