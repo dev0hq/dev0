@@ -255,3 +255,66 @@ func TestWorktreeStackCLIArgValidation(t *testing.T) {
 		t.Errorf("sanitizeCloneDBName exceeded %d chars: %q (%d)", maxDBIdentLen, got, len(got))
 	}
 }
+
+func TestWorktreeStackRollsBackWorktreeWhenCloneDatabaseFails(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available in PATH")
+	}
+	vhosts.InvalidateSitesCache()
+	t.Cleanup(vhosts.InvalidateSitesCache)
+
+	baseDir := t.TempDir()
+	wwwRoot := filepath.Join(baseDir, "www")
+	certsDir := filepath.Join(baseDir, "certs")
+	if err := os.MkdirAll(wwwRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(certsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoDir := filepath.Join(wwwRoot, "rollbackapp")
+	initTestGitRepoForWorktree(t, repoDir)
+
+	missingSQLite := filepath.Join(baseDir, "does-not-exist.sqlite")
+	metaDB, err := store.Open(filepath.Join(baseDir, "dev0.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = metaDB.Close() }()
+
+	mod := NewSitesModule()
+	if err := mod.Init(Deps{
+		Paths:   config.Paths{BaseDir: baseDir, CertsDir: certsDir},
+		Config:  func() config.Config { return config.Config{TLD: "test", WWWRoots: []string{wwwRoot}} },
+		DB:      metaDB,
+		Secrets: newMemSecrets(),
+		Log:     func(string, string, string) {},
+		ResolveConn: func(id string) (store.DBConnection, string, error) {
+			return store.DBConnection{
+				ID:       id,
+				Label:    "missing-sqlite",
+				Engine:   "sqlite",
+				FilePath: missingSQLite,
+				Env:      "local",
+			}, "", nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	_, err = mod.api.ProvisionWorktreeStack(WorktreeStackRequest{
+		Site:     "rollbackapp.test",
+		Branch:   "feat/clone-fail",
+		CloneDB:  true,
+		DBConnID: "conn-missing",
+	})
+	if err == nil {
+		t.Fatal("expected ProvisionWorktreeStack to fail when CloneDatabase fails")
+	}
+
+	expectedWT := filepath.Join(wwwRoot, "rollbackapp-feat-clone-fail")
+	if _, serr := os.Stat(expectedWT); !os.IsNotExist(serr) {
+		t.Fatalf("expected worktree %s to be rolled back on CloneDatabase failure, stat err=%v", expectedWT, serr)
+	}
+}

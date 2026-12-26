@@ -1892,6 +1892,38 @@ export class RequestTraceDetail {
 }
 
 /**
+ * RequestTraceStatus reports whether opt-in request trace recording is enabled and current ring counts.
+ */
+export class RequestTraceStatus {
+    "enabled": boolean;
+    "count": number;
+    "sqlCount": number;
+
+    /** Creates a new RequestTraceStatus instance. */
+    constructor($$source: Partial<RequestTraceStatus> = {}) {
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("count" in $$source)) {
+            this["count"] = 0;
+        }
+        if (!("sqlCount" in $$source)) {
+            this["sqlCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RequestTraceStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RequestTraceStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RequestTraceStatus($$parsedSource as Partial<RequestTraceStatus>);
+    }
+}
+
+/**
  * RequestTraceSummary summarizes one correlated .test proxy request trace.
  */
 export class RequestTraceSummary {

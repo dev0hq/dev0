@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { ShellEventHandler } from '../../lib/moduleTypes';
   import type { PluginTabInfo } from '../../modules/plugins/api';
+  import { UiDialog } from '../ui';
 
   interface PluginTabOpenPayload {
     tab?: PluginTabInfo | null;
@@ -78,48 +79,22 @@
 
 {#if pluginOpen && pluginComp && pluginPayload}
   {@const PluginTab = pluginComp}
-  <div
-    class="v7-plugin-backdrop"
-    role="presentation"
-    onclick={(e) => e.target === e.currentTarget && (pluginOpen = false)}
+  <UiDialog
+    open={pluginOpen}
+    onClose={() => (pluginOpen = false)}
+    level="modal"
+    width="920px"
+    height="min(82vh, 720px)"
+    padding="0"
+    ariaLabel={pluginPayload.title || pluginPayload.tab?.title || 'Plugin Tab'}
   >
-    <div
-      class="v7-plugin-sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-label={pluginPayload.title || pluginPayload.tab?.title || 'Plugin Tab'}
-    >
-      <PluginTab
-        tab={pluginPayload.tab ?? null}
-        pluginId={pluginPayload.pluginId ?? ''}
-        pluginName={pluginPayload.pluginName ?? ''}
-        title={pluginPayload.title ?? ''}
-        {onLog}
-        onClose={() => (pluginOpen = false)}
-      />
-    </div>
-  </div>
+    <PluginTab
+      tab={pluginPayload.tab ?? null}
+      pluginId={pluginPayload.pluginId ?? ''}
+      pluginName={pluginPayload.pluginName ?? ''}
+      title={pluginPayload.title ?? ''}
+      {onLog}
+      onClose={() => (pluginOpen = false)}
+    />
+  </UiDialog>
 {/if}
-
-<style>
-  .v7-plugin-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--overlay);
-    padding: 24px;
-  }
-
-  .v7-plugin-sheet {
-    width: min(920px, 100%);
-    max-height: min(82vh, 720px);
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg-panel);
-    box-shadow: var(--shadow-lg);
-  }
-</style>

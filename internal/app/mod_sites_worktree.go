@@ -483,6 +483,12 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		return store.WorktreeStack{}, err
 	}
 
+	rollbackWorktree := func() {
+		if rerr := gitlocal.RemoveWorktree(context.Background(), parent.Path, wtPath, false); rerr != nil {
+			deps.Log("worktree", "warn", fmt.Sprintf("rollback worktree %s: %v", filepath.Base(wtPath), rerr))
+		}
+	}
+
 	rollbackClone := func() {
 		if !didCloneDB {
 			return
@@ -502,6 +508,7 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 			targetArg = clonedPath
 		}
 		if _, err := mgr.CloneDatabase(ctx, cloneConn, clonePass, sourceDB, targetArg); err != nil {
+			rollbackWorktree()
 			return store.WorktreeStack{}, err
 		}
 		didCloneDB = true

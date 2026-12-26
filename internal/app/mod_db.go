@@ -410,6 +410,31 @@ func (api *DBAPI) DescribeDBTable(id, table string) ([]db.ColumnInfo, error) {
 	return sqlMgr.DescribeTable(c, pw, table)
 }
 
+func recordSQLTraceActivity(deps Deps, conn store.DBConnection, query string, durationMs int64, err error) {
+	if deps.Host == nil {
+		return
+	}
+	modAny, ok := deps.Host.Get("http")
+	if !ok {
+		return
+	}
+	hm, ok := modAny.(*HTTPModule)
+	if !ok || hm == nil {
+		return
+	}
+	entry := TraceSQLActivity{
+		TimestampMs:  time.Now().UnixMilli(),
+		ConnectionID: conn.ID,
+		Database:     conn.DatabaseName,
+		Query:        query,
+		DurationMs:   durationMs,
+	}
+	if err != nil {
+		entry.Error = err.Error()
+	}
+	hm.RecordSQLActivity(entry)
+}
+
 func (api *DBAPI) PreviewDBTable(connID, table string, limit, offset int) (db.QueryResult, error) {
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
@@ -419,7 +444,14 @@ func (api *DBAPI) PreviewDBTable(connID, table string, limit, offset int) (db.Qu
 	if err != nil {
 		return db.QueryResult{}, err
 	}
-	return sqlMgr.PreviewTable(c, pw, table, limit, offset)
+	start := time.Now()
+	res, err := sqlMgr.PreviewTable(c, pw, table, limit, offset)
+	dur := res.DurationMs
+	if err != nil || dur <= 0 {
+		dur = time.Since(start).Milliseconds()
+	}
+	recordSQLTraceActivity(deps, c, "PREVIEW "+table, dur, err)
+	return res, err
 }
 
 func (api *DBAPI) RunDBQuery(queryID, connID, sqlText string, limit, offset int) (db.QueryResult, error) {
@@ -431,7 +463,13 @@ func (api *DBAPI) RunDBQuery(queryID, connID, sqlText string, limit, offset int)
 	if err != nil {
 		return db.QueryResult{}, err
 	}
+	start := time.Now()
 	res, err := sqlMgr.RunQuery(queryID, c, pw, sqlText, deps.Config().SafeModeDefault, limit, offset)
+	dur := res.DurationMs
+	if err != nil || dur <= 0 {
+		dur = time.Since(start).Milliseconds()
+	}
+	recordSQLTraceActivity(deps, c, sqlText, dur, err)
 	if err == nil {
 		_ = deps.DB.RecordQueryHistory(connID, sqlText, res.DurationMs)
 	}

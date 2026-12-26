@@ -45,12 +45,16 @@ type PluginStatus struct {
 	LastError       string      `json:"lastError,omitempty"`
 }
 
-// SupervisorConfig configures out-of-process plugin supervision, Protocol v3 hooks, and OS resource caps.
+// TabUpdateHandler receives validated streaming `ui.tab.update` notifications from a v4+ plugin.
+type TabUpdateHandler func(pluginID string, tab PluginTabSpec)
+
+// SupervisorConfig configures out-of-process plugin supervision, Protocol v3+ hooks, and OS resource caps.
 type SupervisorConfig struct {
 	Redact         func(string) string
 	OnLog          func(pluginID, level, message string)
 	OnHostQuery    HostQueryHandler
 	OnPanelUpdate  PanelUpdateHandler
+	OnTabUpdate    TabUpdateHandler
 	SandboxLimits  SandboxLimits
 	RPCTimeout     time.Duration
 	StopTimeout    time.Duration
@@ -70,6 +74,7 @@ type managedPlugin struct {
 	state           PluginState
 	protocolVersion int
 	latestPanel     *PluginPanelSchema
+	latestTab       *PluginTabSpec
 	lastError       string
 }
 
@@ -212,7 +217,9 @@ func (s *Supervisor) handleInboundRequest(ctx context.Context, mp *managedPlugin
 			return nil, &RPCError{Code: rpcErrInternal, Message: "host.query handler is not configured"}
 		}
 		mp.mu.Lock()
-		mp.protocolVersion = ProtocolVersion
+		if mp.protocolVersion < ProtocolVersion {
+			mp.protocolVersion = ProtocolVersion
+		}
 		mp.mu.Unlock()
 		res, err := s.cfg.OnHostQuery(ctx, mp.plugin.Manifest.ID, queryReq)
 		if err != nil {
@@ -225,30 +232,76 @@ func (s *Supervisor) handleInboundRequest(ctx context.Context, mp *managedPlugin
 }
 
 func (s *Supervisor) handleInboundNotification(mp *managedPlugin, method string, params json.RawMessage) {
-	if method != MethodUIPanelUpdate {
-		return
-	}
-	if !slices.Contains(mp.plugin.Manifest.Capabilities, CapUIPanel) {
-		if s.cfg.OnLog != nil {
-			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", "rejected ui.panel.update notification: ui:panel capability not granted")
+	switch method {
+	case MethodUIPanelUpdate:
+		if !slices.Contains(mp.plugin.Manifest.Capabilities, CapUIPanel) {
+			if s.cfg.OnLog != nil {
+				s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", "rejected ui.panel.update notification: ui:panel capability not granted")
+			}
+			return
 		}
-		return
-	}
-	schema, err := ParseAndValidatePanelSchema(params)
-	if err != nil {
-		if s.cfg.OnLog != nil {
-			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("rejected invalid ui.panel.update schema: %v", err))
+		schema, err := ParseAndValidatePanelSchema(params)
+		if err != nil {
+			if s.cfg.OnLog != nil {
+				s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("rejected invalid ui.panel.update schema: %v", err))
+			}
+			return
 		}
-		return
+		mp.mu.Lock()
+		if mp.protocolVersion < ProtocolVersion {
+			mp.protocolVersion = ProtocolVersion
+		}
+		schemaCopy := schema
+		mp.latestPanel = &schemaCopy
+		mp.mu.Unlock()
+		if s.cfg.OnPanelUpdate != nil {
+			s.cfg.OnPanelUpdate(mp.plugin.Manifest.ID, schema)
+		}
+	case MethodUITabUpdate:
+		if !slices.Contains(mp.plugin.Manifest.Capabilities, CapUITab) {
+			if s.cfg.OnLog != nil {
+				s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", "rejected ui.tab.update notification: ui:tab capability not granted")
+			}
+			return
+		}
+		var spec PluginTabSpec
+		if err := json.Unmarshal(params, &spec); err != nil {
+			if s.cfg.OnLog != nil {
+				s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("rejected invalid ui.tab.update params: %v", err))
+			}
+			return
+		}
+		if err := spec.Validate(); err != nil {
+			if s.cfg.OnLog != nil {
+				s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("rejected invalid ui.tab.update spec: %v", err))
+			}
+			return
+		}
+		mp.mu.Lock()
+		if mp.protocolVersion < ProtocolVersionV4 {
+			mp.protocolVersion = ProtocolVersionV4
+		}
+		tabCopy := spec
+		mp.latestTab = &tabCopy
+		mp.mu.Unlock()
+		if s.cfg.OnTabUpdate != nil {
+			s.cfg.OnTabUpdate(mp.plugin.Manifest.ID, spec)
+		}
+	}
+}
+
+// LatestTabSpec returns the most recent validated `ui.tab.update` spec streamed by a running v4+ plugin.
+func (s *Supervisor) LatestTabSpec(id string) (PluginTabSpec, bool) {
+	mp, ok := s.get(id)
+	if !ok {
+		return PluginTabSpec{}, false
 	}
 	mp.mu.Lock()
-	mp.protocolVersion = ProtocolVersion
-	schemaCopy := schema
-	mp.latestPanel = &schemaCopy
-	mp.mu.Unlock()
-	if s.cfg.OnPanelUpdate != nil {
-		s.cfg.OnPanelUpdate(mp.plugin.Manifest.ID, schema)
+	defer mp.mu.Unlock()
+	if mp.latestTab == nil {
+		return PluginTabSpec{}, false
 	}
+	return *mp.latestTab, true
 }
 
 func (s *Supervisor) waitProcess(mp *managedPlugin) {

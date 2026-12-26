@@ -5,6 +5,7 @@ import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/
 import { invoke } from '../../lib/invoke';
 
 export type HTTPRealtimeTemplate = wstore.HTTPRealtimeTemplate;
+export type RequestTraceStatus = wapp.RequestTraceStatus;
 export type RequestTraceSummary = wapp.RequestTraceSummary;
 export type RequestTraceDetail = wapp.RequestTraceDetail;
 export type TraceSQLActivity = wapp.TraceSQLActivity;
@@ -420,6 +421,13 @@ export const httpApi = {
   forwardWebhookToLocalSite: (eventId: string, targetUrl: string) =>
     invoke<HTTPResponseWithTimings>('HTTPAPI', 'ForwardWebhookToLocalSite', () =>
       wailsHTTP.ForwardWebhookToLocalSite(eventId, targetUrl),
+    ),
+  getRequestTraceStatus: () =>
+    invoke<RequestTraceStatus>(
+      'HTTPAPI',
+      'GetRequestTraceStatus',
+      () => wailsHTTP.GetRequestTraceStatus(),
+      () => ({ enabled: false, count: 0, sqlCount: 0 }),
     ),
   setRequestTraceEnabled: (enabled: boolean) =>
     invoke<boolean>(

@@ -167,10 +167,13 @@ func (api *ServicesAPI) GetStackTopology() StackTopology {
 
 	// PHP Pools
 	poolNodeByVer := make(map[string]string)
+	poolRunningByVer := make(map[string]bool)
 	for _, pool := range api.ListPHPPools() {
 		nodeID := "php:" + pool.Version
+		isRunning := strings.EqualFold(pool.Status, "running")
+		poolRunningByVer[pool.Version] = isRunning
 		var lat int64
-		if strings.EqualFold(pool.Status, "running") && pool.Port > 0 {
+		if isRunning && pool.Port > 0 {
 			lat = probeLoopbackLatencyMs(bindAddr, pool.Port)
 			recordPort(pool.Port, nodeID)
 		}
@@ -191,7 +194,7 @@ func (api *ServicesAPI) GetStackTopology() StackTopology {
 			Label:     "fastcgi",
 			Kind:      "fastcgi",
 			LatencyMs: lat,
-			Active:    strings.EqualFold(pool.Status, "running"),
+			Active:    isRunning,
 		})
 	}
 
@@ -336,7 +339,7 @@ func (api *ServicesAPI) GetStackTopology() StackTopology {
 							To:     poolID,
 							Label:  "php " + ver,
 							Kind:   "fastcgi",
-							Active: true,
+							Active: poolRunningByVer[ver],
 						})
 						break
 					}

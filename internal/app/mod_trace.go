@@ -373,6 +373,29 @@ func (m *HTTPModule) correlateTrace(deps Deps, rec requestTraceRecord, includeMa
 	}
 }
 
+// RequestTraceStatus reports whether opt-in request trace recording is enabled and current ring counts.
+type RequestTraceStatus struct {
+	Enabled  bool `json:"enabled"`
+	Count    int  `json:"count"`
+	SQLCount int  `json:"sqlCount"`
+}
+
+// GetRequestTraceStatus returns the current request trace recording state and buffered item counts.
+func (api *HTTPAPI) GetRequestTraceStatus() RequestTraceStatus {
+	if _, _, err := api.m.server(); err != nil {
+		return RequestTraceStatus{}
+	}
+	ts := api.m.traceStore()
+	ts.mu.Lock()
+	st := RequestTraceStatus{
+		Enabled:  ts.enabled,
+		Count:    len(ts.traces),
+		SQLCount: len(ts.sqlActivity),
+	}
+	ts.mu.Unlock()
+	return st
+}
+
 // SetRequestTraceEnabled enables or disables opt-in request trace correlation recording.
 func (api *HTTPAPI) SetRequestTraceEnabled(enabled bool) bool {
 	if _, _, err := api.m.server(); err != nil {

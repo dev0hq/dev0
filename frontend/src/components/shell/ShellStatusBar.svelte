@@ -45,9 +45,19 @@
     };
     refresh();
     const off = Events.On('shell:window-sync', refresh);
+    const offV2 = Events.On('shell:window-state-v2', (event) => {
+      if (disposed) return;
+      const next = event?.data as WindowState | undefined;
+      if (next && typeof next === 'object') {
+        syncState = next;
+      } else {
+        refresh();
+      }
+    });
     return () => {
       disposed = true;
       off();
+      offV2();
     };
   });
 

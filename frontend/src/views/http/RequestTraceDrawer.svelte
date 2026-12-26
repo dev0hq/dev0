@@ -13,7 +13,7 @@
 
   let { open, initialTraceId = '', onClose, onLog }: Props = $props();
 
-  let enabled = $state(true);
+  let enabled = $state(false);
   let loadingList = $state(false);
   let loadingDetail = $state(false);
   let busy = $state(false);
@@ -46,7 +46,8 @@
     loadingList = true;
     errMsg = '';
     try {
-      const list = await httpApi.listRequestTraces(50);
+      const [status, list] = await Promise.all([httpApi.getRequestTraceStatus(), httpApi.listRequestTraces(50)]);
+      enabled = status.enabled;
       traces = list;
       const target =
         preferredId && list.some((t) => t.id === preferredId || t.exchangeId === preferredId)

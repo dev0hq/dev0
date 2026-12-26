@@ -76,6 +76,7 @@ export {
     RemoteSyncResult,
     RemoteWithTrust,
     RequestTraceDetail,
+    RequestTraceStatus,
     RequestTraceSummary,
     SSHHostOptions,
     SavedQuery,
