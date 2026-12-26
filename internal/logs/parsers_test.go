@@ -1,11 +1,13 @@
 package logs
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRegisteredParsersIncludeCaddyAndSymfony(t *testing.T) {
@@ -140,5 +142,67 @@ func TestTailMergedFilesEightFilesMixedFormats(t *testing.T) {
 		if !strings.Contains(entries[i].Message, s.want) {
 			t.Fatalf("entry[%d] = %q, want substring %q", i, entries[i].Message, s.want)
 		}
+	}
+}
+
+func TestPluginLogParserBoundsTimeoutAndRedaction(t *testing.T) {
+	const name = "plugin:test-v5-parser"
+	t.Cleanup(func() { UnregisterPluginLogParser(name) })
+
+	if err := RegisterPluginLogParser(name, func(_ context.Context, src string, lines []string) ([]Entry, error) {
+		out := make([]Entry, len(lines))
+		for i, line := range lines {
+			out[i] = Entry{
+				TS:      "2026-12-26T00:00:00Z",
+				Source:  src,
+				Level:   "ERROR",
+				Message: "parsed: " + line,
+				Fields:  map[string]string{"password": "pw-secret-value", "ok": "yes"},
+			}
+		}
+		return out, nil
+	}); err != nil {
+		t.Fatalf("RegisterPluginLogParser: %v", err)
+	}
+	if !slices.Contains(RegisteredPluginLogParsers(), name) {
+		t.Fatalf("expected %q in RegisteredPluginLogParsers()", name)
+	}
+
+	got, err := ParseLinesWithPlugin(context.Background(), name, "app.log", []string{"boom token=ghp_1234567890abcdef1234567890abcdef1234"})
+	if err != nil {
+		t.Fatalf("ParseLinesWithPlugin: %v", err)
+	}
+	if len(got) != 1 || got[0].Level != "err" || got[0].Source != "app.log" {
+		t.Fatalf("unexpected entry: %+v", got)
+	}
+	if strings.Contains(got[0].Message, "ghp_1234567890abcdef1234567890abcdef1234") || got[0].Fields["password"] != "[REDACTED]" {
+		t.Fatalf("expected secrets redacted, got %+v", got[0])
+	}
+
+	// Oversized input rejected fail-closed.
+	tooMany := make([]string, PluginLogParserMaxLines+1)
+	if _, err := ParseLinesWithPlugin(context.Background(), name, "app.log", tooMany); err == nil {
+		t.Fatal("expected error for input exceeding PluginLogParserMaxLines")
+	}
+
+	// Oversized output rejected fail-closed.
+	if _, err := ParseLinesWithPluginFunc(context.Background(), "app.log", []string{"one"}, func(_ context.Context, _ string, _ []string) ([]Entry, error) {
+		return []Entry{{Message: "a"}, {Message: "b"}}, nil
+	}); err == nil {
+		t.Fatal("expected error when plugin returns more entries than input lines")
+	}
+
+	// Hanging plugin ignoring ctx times out without blocking caller past PluginLogParserTimeout.
+	start := time.Now()
+	_, err = ParseLinesWithPluginFunc(context.Background(), "app.log", []string{"hang"}, func(_ context.Context, _ string, _ []string) ([]Entry, error) {
+		time.Sleep(5 * time.Second)
+		return nil, nil
+	})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error from hanging plugin parser")
+	}
+	if elapsed > PluginLogParserTimeout+500*time.Millisecond {
+		t.Fatalf("hanging plugin parser blocked for %v (limit ~%v)", elapsed, PluginLogParserTimeout)
 	}
 }

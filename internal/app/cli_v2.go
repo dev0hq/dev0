@@ -39,6 +39,12 @@ func ParseCLIArgs(args []string) (sub string, subArgs []string, legacyJSON bool)
 // CLIVaultCommandName is the top-level `--cli vault` subcommand name.
 const CLIVaultCommandName = "vault"
 
+// CLIDaemonCommandName is the top-level `--cli daemon` subcommand name.
+const CLIDaemonCommandName = "daemon"
+
+// CLIPluginCommandName is the top-level `--cli plugin` subcommand name.
+const CLIPluginCommandName = "plugin"
+
 // DispatchVaultCLI runs `dev0 --cli vault <seal|unseal|status>` against App's secret store.
 func (a *App) DispatchVaultCLI(args []string) (any, error) {
 	return a.runCLIVault(args)

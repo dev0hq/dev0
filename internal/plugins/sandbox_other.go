@@ -3,7 +3,10 @@
 package plugins
 
 import (
+	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/dev0hq/dev0/internal/winproc"
@@ -98,4 +101,24 @@ func ApplySelfRLimitBestEffort(limits SandboxLimits) error {
 		next.Cur = next.Max
 	}
 	return syscall.Setrlimit(syscall.RLIMIT_AS, &next)
+}
+
+// ApplySelfRLimitFromEnv invokes ApplySelfRLimitBestEffort when executing inside a plugin worker
+// process (DEV0_PLUGIN=1), reading caps injected by Supervisor.Start. It is a safe no-op for hosts.
+func ApplySelfRLimitFromEnv() error {
+	if strings.TrimSpace(os.Getenv("DEV0_PLUGIN")) != "1" {
+		return nil
+	}
+	limits := DefaultSandboxLimits()
+	if raw := strings.TrimSpace(os.Getenv("DEV0_PLUGIN_MEMORY_LIMIT_BYTES")); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil && parsed > 0 {
+			limits.MemoryLimitBytes = parsed
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("DEV0_PLUGIN_MAX_PROCESSES")); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 10, 32); err == nil && parsed > 0 {
+			limits.MaxProcesses = uint32(parsed)
+		}
+	}
+	return ApplySelfRLimitBestEffort(limits)
 }

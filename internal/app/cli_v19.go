@@ -28,6 +28,8 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
 		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
 		{Name: CLIVaultCommandName, Summary: "Seal, unseal, or inspect .dev0.vault workspace secrets: vault <seal|unseal|status> [flags]"},
+		{Name: CLIDaemonCommandName, Summary: "Inspect dev0d runtime ownership: daemon <status|proxy|tunnels|jobs> [--socket <endpoint>]"},
+		{Name: CLIPluginCommandName, Summary: "Inspect or negotiate plugins: plugin <list|negotiate <id>>"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
 	}
 }
@@ -100,6 +102,12 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 		return res, true, err
 	case CLIVaultCommandName:
 		res, err := a.DispatchVaultCLI(args)
+		return res, true, err
+	case CLIDaemonCommandName:
+		res, err := a.runCLIDaemon(args)
+		return res, true, err
+	case CLIPluginCommandName:
+		res, err := a.runCLIPlugin(args)
 		return res, true, err
 	case "diag":
 		outPath := ""
@@ -236,6 +244,82 @@ func (a *App) validateCLIConfig() (CLIConfigValidationReport, error) {
 		Deprecations:  vr.Deprecations,
 		Error:         vr.Error,
 	}, err
+}
+
+func (a *App) runCLIDaemon(args []string) (any, error) {
+	var (
+		endpoint string
+		pos      []string
+	)
+	for i := 0; i < len(args); i++ {
+		arg := strings.TrimSpace(args[i])
+		if arg == "--socket" && i+1 < len(args) {
+			i++
+			endpoint = strings.TrimSpace(args[i])
+			continue
+		}
+		if strings.HasPrefix(arg, "--socket=") {
+			endpoint = strings.TrimSpace(strings.TrimPrefix(arg, "--socket="))
+			continue
+		}
+		if arg != "" {
+			pos = append(pos, arg)
+		}
+	}
+	sub := "status"
+	if len(pos) > 0 {
+		sub = strings.ToLower(pos[0])
+	}
+	if a.IsInProcessMode() {
+		err := fmt.Errorf("daemon %s requires dev0d daemon mode (cannot run with --in-process)", sub)
+		if sub == "status" {
+			return DaemonOwnershipSnapshot{Reachable: false, Error: err.Error()}, nil
+		}
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+	defer cancel()
+	switch sub {
+	case "status":
+		return GetDaemonOwnershipSnapshot(ctx, endpoint), nil
+	case "proxy":
+		return QueryDaemonProxyStatus(ctx, endpoint)
+	case "tunnels":
+		return ListDaemonTunnels(ctx, endpoint)
+	case "jobs":
+		return ListDaemonJobs(ctx, endpoint)
+	default:
+		return nil, fmt.Errorf("unknown daemon subcommand %q (use status, proxy, tunnels, or jobs)", sub)
+	}
+}
+
+func (a *App) runCLIPlugin(args []string) (any, error) {
+	if a.host == nil {
+		return nil, moduleDisabledError("plugins")
+	}
+	modAny, ok := a.host.Get("plugins")
+	if !ok {
+		return nil, moduleDisabledError("plugins")
+	}
+	pm, ok := modAny.(*PluginsModule)
+	if !ok || pm == nil {
+		return nil, moduleDisabledError("plugins")
+	}
+	sub := "list"
+	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+		sub = strings.ToLower(strings.TrimSpace(args[0]))
+	}
+	switch sub {
+	case "list":
+		return pm.api.ListPlugins()
+	case "negotiate":
+		if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+			return nil, fmt.Errorf("usage: dev0 --cli plugin negotiate <id>")
+		}
+		return pm.api.NegotiatePlugin(args[1])
+	default:
+		return nil, fmt.Errorf("unknown plugin subcommand %q (use list or negotiate)", sub)
+	}
 }
 
 // CreateDiagnosticBundle writes a secret-redacted .zip containing doctor, redacted config, services, and recent logs.

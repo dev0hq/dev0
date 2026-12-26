@@ -37,6 +37,7 @@ type PluginStatus struct {
 	Name            string      `json:"name"`
 	Version         string      `json:"version"`
 	ProtocolVersion int         `json:"protocolVersion,omitempty"`
+	Features        []string    `json:"features,omitempty"`
 	State           PluginState `json:"state"`
 	PID             int         `json:"pid,omitempty"`
 	StartedAt       string      `json:"startedAt,omitempty"`
@@ -73,6 +74,7 @@ type managedPlugin struct {
 	mu              sync.Mutex
 	state           PluginState
 	protocolVersion int
+	features        []string
 	latestPanel     *PluginPanelSchema
 	latestTab       *PluginTabSpec
 	lastError       string
@@ -143,6 +145,10 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	if err != nil {
 		return PluginStatus{}, fmt.Errorf("plugin %q sandbox: %w", plugin.Manifest.ID, err)
 	}
+	cmd.Env = append(cmd.Env,
+		fmt.Sprintf("DEV0_PLUGIN_MEMORY_LIMIT_BYTES=%d", sandbox.Limits().MemoryLimitBytes),
+		fmt.Sprintf("DEV0_PLUGIN_MAX_PROCESSES=%d", sandbox.Limits().MaxProcesses),
+	)
 	sandbox.ConfigureCmd(cmd)
 
 	stdin, err := cmd.StdinPipe()
@@ -202,6 +208,21 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 	s.mu.Unlock()
 
 	go s.waitProcess(mp)
+
+	negTimeout := min(s.cfg.RPCTimeout, 2*time.Second)
+	if negTimeout <= 0 {
+		negTimeout = 2 * time.Second
+	}
+	negCtx, negCancel := context.WithTimeout(ctx, negTimeout)
+	protoVer, features, negErr := s.NegotiateProtocolV5(negCtx, mp.plugin.Manifest.ID)
+	negCancel()
+	if negErr == nil {
+		if s.cfg.OnLog != nil {
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "info", fmt.Sprintf("negotiated plugin protocol v%d (features=%v)", protoVer, features))
+		}
+	} else if s.cfg.OnLog != nil {
+		s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v5 negotiation fallback (using v%d): %s", mp.plugin.Manifest.EffectiveProtocolVersion(), s.cfg.Redact(negErr.Error())))
+	}
 
 	return s.snapshot(mp), nil
 }
@@ -416,6 +437,7 @@ func (s *Supervisor) snapshot(mp *managedPlugin) PluginStatus {
 	state := mp.state
 	lastErr := mp.lastError
 	protoVer := mp.protocolVersion
+	features := append([]string(nil), mp.features...)
 	mp.mu.Unlock()
 	pid := 0
 	if state == StateRunning && mp.cmd.Process != nil {
@@ -427,6 +449,7 @@ func (s *Supervisor) snapshot(mp *managedPlugin) PluginStatus {
 		Name:            mp.plugin.Manifest.Name,
 		Version:         mp.plugin.Manifest.Version,
 		ProtocolVersion: protoVer,
+		Features:        features,
 		State:           state,
 		PID:             pid,
 		StartedAt:       mp.startedAt,

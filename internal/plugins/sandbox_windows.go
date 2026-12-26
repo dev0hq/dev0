@@ -122,3 +122,9 @@ func (s *Sandbox) Close() error {
 	}
 	return windows.CloseHandle(h)
 }
+
+// ApplySelfRLimitBestEffort is a no-op on Windows where Job Object memory limits are enforced instead.
+func ApplySelfRLimitBestEffort(_ SandboxLimits) error { return nil }
+
+// ApplySelfRLimitFromEnv is a no-op on Windows where Job Object memory limits are enforced instead.
+func ApplySelfRLimitFromEnv() error { return nil }
