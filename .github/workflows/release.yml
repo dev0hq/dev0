@@ -167,6 +167,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -trimpath -ldflags $daemonLdflags -o $daemonOut ./cmd/dev0d
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $maxDev0Bytes = 48 * 1024 * 1024
+          $maxDev0dBytes = 25 * 1024 * 1024
+          $dev0Bytes = (Get-Item $exeOut).Length
+          $dev0dBytes = (Get-Item $daemonOut).Length
+          $dev0MB = [Math]::Round($dev0Bytes / 1MB, 2)
+          $dev0dMB = [Math]::Round($dev0dBytes / 1MB, 2)
+          Write-Host "Stripped binary sizes ($arch): dev0.exe=$dev0MB MB (limit 48 MB), dev0d.exe=$dev0dMB MB (limit 25 MB)"
+          if ($dev0Bytes -gt $maxDev0Bytes) {
+            throw "dev0.exe exceeds stripped size budget: $dev0MB MB > 48 MB"
+          }
+          if ($dev0dBytes -gt $maxDev0dBytes) {
+            throw "dev0d.exe exceeds stripped size budget: $dev0dMB MB > 25 MB"
+          }
           Push-Location build\windows\installer
           try {
             makensis `

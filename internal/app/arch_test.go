@@ -10,8 +10,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/dev0hq/dev0/internal/plugins"
 )
 
 const internalImportPrefix = "github.com/dev0hq/dev0/internal/"
@@ -204,37 +207,30 @@ func TestArchModuleIDsMatchFrontend(t *testing.T) {
 	}
 }
 
-// TestArchNoRawWriteFileOutsideScaffolding ensures config/state writes use fsutil.WriteAtomicTemp.
+// TestArchNoRawWriteFileOutsideScaffolding ensures config/state writes use fsutil.WriteAtomicTemp
+// across internal/, cmd/, and main.go, and fails if an allowlisted entry becomes stale.
 func TestArchNoRawWriteFileOutsideScaffolding(t *testing.T) {
 	root := repoRoot(t)
-	internalDir := filepath.Join(root, "internal")
 	fset := token.NewFileSet()
 
 	allowlisted := map[string]string{
-		"internal/app/mod_sites.go":     "creates brand-new user project files during site scaffolding",
 		"internal/scaffold/scaffold.go": "creates brand-new user project files during app scaffolding",
 	}
+	seenAllowlisted := make(map[string]bool, len(allowlisted))
 
-	err := filepath.WalkDir(internalDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
-			return nil
-		}
+	checkFile := func(path string) error {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
 		relSlash := filepath.ToSlash(rel)
-		if _, ok := allowlisted[relSlash]; ok {
-			return nil
-		}
+		_, isAllowed := allowlisted[relSlash]
 
 		file, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			return err
 		}
+		foundRaw := false
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -246,15 +242,42 @@ func TestArchNoRawWriteFileOutsideScaffolding(t *testing.T) {
 			}
 			ident, ok := sel.X.(*ast.Ident)
 			if ok && ident.Name == "os" && sel.Sel.Name == "WriteFile" {
-				pos := fset.Position(call.Pos())
-				t.Errorf("%s:%d uses os.WriteFile; use fsutil.WriteAtomicTemp for config/state writes", relSlash, pos.Line)
+				foundRaw = true
+				if !isAllowed {
+					pos := fset.Position(call.Pos())
+					t.Errorf("%s:%d uses os.WriteFile; use fsutil.WriteAtomicTemp for config/state writes", relSlash, pos.Line)
+				}
 			}
 			return true
 		})
+		if isAllowed && foundRaw {
+			seenAllowlisted[relSlash] = true
+		}
 		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk internal/: %v", err)
+	}
+
+	for _, dir := range []string{"internal", "cmd"} {
+		targetDir := filepath.Join(root, dir)
+		err := filepath.WalkDir(targetDir, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			return checkFile(path)
+		})
+		if err != nil {
+			t.Fatalf("walk %s/: %v", dir, err)
+		}
+	}
+	if err := checkFile(filepath.Join(root, "main.go")); err != nil {
+		t.Fatalf("check main.go: %v", err)
+	}
+	for rel := range allowlisted {
+		if !seenAllowlisted[rel] {
+			t.Errorf("stale allowlist entry %q in TestArchNoRawWriteFileOutsideScaffolding (no raw os.WriteFile found); remove it", rel)
+		}
 	}
 }
 
@@ -351,8 +374,12 @@ func TestArchFileNaming(t *testing.T) {
 
 // TestArchMaxGoFileLOC prevents new > 800 LOC non-test Go source files outside
 // an explicit grandfathered list of legacy files so future modules stay cohesive.
+// Files >= 90% of the limit (720 LOC) emit a soft warning via t.Logf.
 func TestArchMaxGoFileLOC(t *testing.T) {
-	const maxGoFileLOC = 800
+	const (
+		maxGoFileLOC  = 800
+		softGoFileLOC = 720 // 90% warning threshold
+	)
 	root := repoRoot(t)
 
 	// Explicit legacy allowlist. Keep empty once monoliths are split; remove entries as files shrink.
@@ -395,8 +422,11 @@ func TestArchMaxGoFileLOC(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if lines := countLines(data); lines > maxGoFileLOC {
+		lines := countLines(data)
+		if lines > maxGoFileLOC {
 			t.Errorf("%s has %d LOC (limit %d); split into smaller cohesive files", relSlash, lines, maxGoFileLOC)
+		} else if lines >= softGoFileLOC {
+			t.Logf("WARN: %s has %d LOC (>= 90%% soft threshold %d / hard limit %d)", relSlash, lines, softGoFileLOC, maxGoFileLOC)
 		}
 		return nil
 	})
@@ -407,8 +437,12 @@ func TestArchMaxGoFileLOC(t *testing.T) {
 
 // TestArchMaxSvelteFileLOC enforces a <= 450 LOC ceiling across every frontend/src/**/*.svelte
 // component so views stay decomposed and reviewable.
+// Components >= 90% of the limit (405 LOC) emit a soft warning via t.Logf.
 func TestArchMaxSvelteFileLOC(t *testing.T) {
-	const maxSvelteFileLOC = 450
+	const (
+		maxSvelteFileLOC  = 450
+		softSvelteFileLOC = 405 // 90% warning threshold
+	)
 	root := repoRoot(t)
 	feSrcDir := filepath.Join(root, "frontend", "src")
 
@@ -451,6 +485,8 @@ func TestArchMaxSvelteFileLOC(t *testing.T) {
 		}
 		if lines > maxSvelteFileLOC {
 			t.Errorf("%s has %d LOC (limit %d); split into smaller cohesive components or helpers", relSlash, lines, maxSvelteFileLOC)
+		} else if lines >= softSvelteFileLOC {
+			t.Logf("WARN: %s has %d LOC (>= 90%% soft threshold %d / hard limit %d)", relSlash, lines, softSvelteFileLOC, maxSvelteFileLOC)
 		}
 		return nil
 	})
@@ -687,4 +723,356 @@ func TestArchVersionParity(t *testing.T) {
 		fileVer,
 		"assemblyIdentity version",
 	)
+}
+
+func extractStructJSONTags(t *testing.T, path string, structName string) map[string]bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	tags := make(map[string]bool)
+	found := false
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok || ts.Name.Name != structName {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				t.Fatalf("%s: %s is not a struct", path, structName)
+			}
+			found = true
+			for _, field := range st.Fields.List {
+				if field.Tag == nil {
+					continue
+				}
+				raw, unqErr := strconv.Unquote(field.Tag.Value)
+				if unqErr != nil {
+					continue
+				}
+				reTag := regexp.MustCompile(`json:"([^"]+)"`)
+				m := reTag.FindStringSubmatch(raw)
+				if len(m) < 2 {
+					continue
+				}
+				name := strings.Split(m[1], ",")[0]
+				if name == "" || name == "-" {
+					continue
+				}
+				tags[name] = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("struct %s not found in %s", structName, path)
+	}
+	return tags
+}
+
+// TestArchJSONSchemaParity ensures published JSON schemas exist, parse as valid JSON Schema,
+// and match the Go struct json tags for config v7, workspace v7, service v2, and plugin v6.
+func TestArchJSONSchemaParity(t *testing.T) {
+	root := repoRoot(t)
+
+	type schemaSpec struct {
+		relPath   string
+		goFile    string
+		goStruct  string
+		nested    map[string][2]string // property -> {goFile, goStruct}
+		schemaVer int
+	}
+
+	specs := []schemaSpec{
+		{
+			relPath:   "docs/public/schemas/config.v7.schema.json",
+			goFile:    "internal/config/schema_v7.go",
+			goStruct:  "configFileV7",
+			schemaVer: 7,
+			nested: map[string][2]string{
+				"desktop": {"internal/config/schema_v7.go", "configDesktopV7"},
+			},
+		},
+		{
+			relPath:   "docs/public/schemas/dev0.v7.schema.json",
+			goFile:    "internal/config/workspace_v7.go",
+			goStruct:  "WorkspaceManifestV7",
+			schemaVer: 7,
+			nested: map[string][2]string{
+				"worktree": {"internal/config/workspace_v7.go", "WorkspaceWorktreeTemplateV7"},
+			},
+		},
+		{
+			relPath:  "docs/public/schemas/service.v2.schema.json",
+			goFile:   "internal/config/services.go",
+			goStruct: "ServiceManifest",
+			nested: map[string][2]string{
+				"readiness": {"internal/config/services.go", "ServiceReadiness"},
+			},
+		},
+		{
+			relPath:  "docs/public/schemas/plugin.v6.schema.json",
+			goFile:   "internal/plugins/manifest.go",
+			goStruct: "PluginManifest",
+		},
+	}
+
+	compareKeys := func(label string, schemaProps map[string]json.RawMessage, goTags map[string]bool) {
+		for k := range goTags {
+			if _, ok := schemaProps[k]; !ok {
+				t.Errorf("%s: Go json tag %q is missing from JSON schema properties", label, k)
+			}
+		}
+		for k := range schemaProps {
+			if !goTags[k] {
+				t.Errorf("%s: JSON schema property %q does not exist in Go struct json tags", label, k)
+			}
+		}
+	}
+
+	for _, spec := range specs {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(spec.relPath)))
+		if err != nil {
+			t.Fatalf("read %s: %v", spec.relPath, err)
+		}
+		var doc struct {
+			Schema     string                     `json:"$schema"`
+			ID         string                     `json:"$id"`
+			Type       string                     `json:"type"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("parse %s: %v", spec.relPath, err)
+		}
+		if doc.Schema == "" || doc.ID == "" || doc.Type != "object" || len(doc.Properties) == 0 {
+			t.Fatalf("%s is missing required JSON Schema fields ($schema, $id, type=object, properties)", spec.relPath)
+		}
+		if spec.schemaVer > 0 {
+			var sv struct {
+				Const int `json:"const"`
+			}
+			rawSV, ok := doc.Properties["schemaVersion"]
+			if !ok {
+				t.Fatalf("%s is missing properties.schemaVersion", spec.relPath)
+			}
+			if err := json.Unmarshal(rawSV, &sv); err != nil || sv.Const != spec.schemaVer {
+				t.Errorf("%s properties.schemaVersion.const = %d, want %d", spec.relPath, sv.Const, spec.schemaVer)
+			}
+		}
+
+		goTags := extractStructJSONTags(t, filepath.Join(root, filepath.FromSlash(spec.goFile)), spec.goStruct)
+		compareKeys(spec.relPath, doc.Properties, goTags)
+
+		for prop, target := range spec.nested {
+			rawProp, ok := doc.Properties[prop]
+			if !ok {
+				t.Errorf("%s missing nested property %q", spec.relPath, prop)
+				continue
+			}
+			var sub struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			}
+			if err := json.Unmarshal(rawProp, &sub); err != nil {
+				t.Errorf("%s.%s decode error: %v", spec.relPath, prop, err)
+				continue
+			}
+			subTags := extractStructJSONTags(t, filepath.Join(root, filepath.FromSlash(target[0])), target[1])
+			compareKeys(spec.relPath+"."+prop, sub.Properties, subTags)
+		}
+
+		if spec.relPath == "docs/public/schemas/plugin.v6.schema.json" {
+			var caps struct {
+				Items struct {
+					Enum []string `json:"enum"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(doc.Properties["capabilities"], &caps); err != nil {
+				t.Fatalf("parse plugin.v6.schema.json capabilities: %v", err)
+			}
+			want := plugins.AllowedCapabilities()
+			got := append([]string(nil), caps.Items.Enum...)
+			sort.Strings(got)
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("plugin.v6.schema.json capabilities enum = %v, want %v", got, want)
+			}
+		}
+	}
+}
+
+// TestArchNoRawWailsCallByName ensures frontend/src uses generated Wails v3 bindings instead of raw Call.ByName.
+func TestArchNoRawWailsCallByName(t *testing.T) {
+	root := repoRoot(t)
+	feSrcDir := filepath.Join(root, "frontend", "src")
+	err := filepath.WalkDir(feSrcDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !strings.HasSuffix(d.Name(), ".ts") && !strings.HasSuffix(d.Name(), ".svelte") && !strings.HasSuffix(d.Name(), ".js") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		if bytes.Contains(data, []byte("Call.ByName(")) {
+			rel, _ := filepath.Rel(root, path)
+			t.Errorf("%s uses raw Call.ByName(); use generated frontend/bindings/ wrappers instead", filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk frontend/src: %v", err)
+	}
+}
+
+// TestArchBindingsSurfaceParity ensures generated Wails v3 service bindings match the
+// imports and method calls used by frontend/src/modules/*/api.ts and frontend/src/lib/coreApi.ts.
+func TestArchBindingsSurfaceParity(t *testing.T) {
+	root := repoRoot(t)
+	bindingsDir := filepath.Join(root, "frontend", "bindings", "github.com", "dev0hq", "dev0", "internal", "app")
+
+	entries, err := os.ReadDir(bindingsDir)
+	if err != nil {
+		t.Fatalf("read generated bindings dir: %v", err)
+	}
+	serviceExports := make(map[string]map[string]bool)
+	reExportFn := regexp.MustCompile(`(?m)^export\s+function\s+([A-Za-z0-9_]+)\s*\(`)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "api.ts") {
+			continue
+		}
+		svcName := strings.TrimSuffix(entry.Name(), ".ts")
+		data, readErr := os.ReadFile(filepath.Join(bindingsDir, entry.Name()))
+		if readErr != nil {
+			t.Fatalf("read binding %s: %v", entry.Name(), readErr)
+		}
+		exports := make(map[string]bool)
+		for _, m := range reExportFn.FindAllStringSubmatch(string(data), -1) {
+			exports[m[1]] = true
+		}
+		serviceExports[svcName] = exports
+	}
+	if len(serviceExports) == 0 {
+		t.Fatal("no *api.ts generated service bindings found")
+	}
+
+	reNsImport := regexp.MustCompile(`import\s+\*\s+as\s+([A-Za-z0-9_]+)\s+from\s+['"][^'"]*bindings/github\.com/dev0hq/dev0/internal/app/([a-z0-9_]+)['"]`)
+	reDynImport := regexp.MustCompile(`import\(['"][^'"]*bindings/github\.com/dev0hq/dev0/internal/app/([a-z0-9_]+)['"]\)`)
+	usedServices := make(map[string]bool)
+
+	checkFile := func(path string) {
+		rel, _ := filepath.Rel(root, path)
+		relSlash := filepath.ToSlash(rel)
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", relSlash, readErr)
+		}
+		text := string(data)
+		for _, m := range reNsImport.FindAllStringSubmatch(text, -1) {
+			alias, svc := m[1], m[2]
+			usedServices[svc] = true
+			exports, ok := serviceExports[svc]
+			if !ok {
+				t.Errorf("%s imports missing binding service %q", relSlash, svc)
+				continue
+			}
+			reCall := regexp.MustCompile(`\b` + regexp.QuoteMeta(alias) + `\.([A-Za-z0-9_]+)\s*\(`)
+			for _, cm := range reCall.FindAllStringSubmatch(text, -1) {
+				method := cm[1]
+				if !exports[method] {
+					t.Errorf("%s calls %s.%s(), which is not exported by %s.ts", relSlash, alias, method, svc)
+				}
+			}
+		}
+		for _, m := range reDynImport.FindAllStringSubmatch(text, -1) {
+			svc := m[1]
+			usedServices[svc] = true
+			if _, ok := serviceExports[svc]; !ok {
+				t.Errorf("%s dynamically imports missing binding service %q", relSlash, svc)
+			}
+		}
+	}
+
+	modulesDir := filepath.Join(root, "frontend", "src", "modules")
+	modEntries, err := os.ReadDir(modulesDir)
+	if err != nil {
+		t.Fatalf("read frontend/src/modules: %v", err)
+	}
+	for _, entry := range modEntries {
+		if entry.IsDir() {
+			checkFile(filepath.Join(modulesDir, entry.Name(), "api.ts"))
+		}
+	}
+	checkFile(filepath.Join(root, "frontend", "src", "lib", "coreApi.ts"))
+
+	for svc := range serviceExports {
+		if !usedServices[svc] {
+			t.Errorf("generated service binding %s.ts is not imported by any module api.ts or coreApi.ts", svc)
+		}
+	}
+}
+
+// TestArchWorkflowHygiene ensures GitHub Actions workflows stay SHA-pinned, tab-free,
+// and free of known PowerShell backtick-chaining bugs.
+func TestArchWorkflowHygiene(t *testing.T) {
+	root := repoRoot(t)
+	wfDir := filepath.Join(root, ".github", "workflows")
+	entries, err := os.ReadDir(wfDir)
+	if err != nil {
+		t.Fatalf("read .github/workflows: %v", err)
+	}
+
+	reUses := regexp.MustCompile(`^\s*(?:-\s*)?uses:\s*['"]?([^\s'"#]+)`)
+	rePinned := regexp.MustCompile(`@[0-9a-f]{40}$`)
+	reBadBacktick := regexp.MustCompile("`\\s*\\r?\\n\\s*\\.[A-Za-z]")
+
+	for _, entry := range entries {
+		if entry.IsDir() || (!strings.HasSuffix(entry.Name(), ".yml") && !strings.HasSuffix(entry.Name(), ".yaml")) {
+			continue
+		}
+		relPath := filepath.ToSlash(filepath.Join(".github", "workflows", entry.Name()))
+		data, readErr := os.ReadFile(filepath.Join(wfDir, entry.Name()))
+		if readErr != nil {
+			t.Fatalf("read %s: %v", relPath, readErr)
+		}
+		text := string(data)
+		if !strings.Contains(text, "\nname:") && !strings.HasPrefix(text, "name:") {
+			t.Errorf("%s is missing top-level name:", relPath)
+		}
+		if !strings.Contains(text, "\non:") && !strings.HasPrefix(text, "on:") {
+			t.Errorf("%s is missing top-level on:", relPath)
+		}
+		if !strings.Contains(text, "\njobs:") && !strings.HasPrefix(text, "jobs:") {
+			t.Errorf("%s is missing top-level jobs:", relPath)
+		}
+		if reBadBacktick.MatchString(text) {
+			t.Errorf("%s contains a PowerShell backtick line-continuation before .Method() (breaks pwsh parser)", relPath)
+		}
+
+		for i, line := range strings.Split(text, "\n") {
+			lineNo := i + 1
+			if strings.HasPrefix(line, "\t") || strings.Contains(strings.TrimRight(line, " \r"), "\t") {
+				if strings.TrimLeft(line, " ") != strings.TrimLeft(line, " \t") {
+					t.Errorf("%s:%d uses tab indentation in YAML", relPath, lineNo)
+				}
+			}
+			m := reUses.FindStringSubmatch(line)
+			if len(m) < 2 {
+				continue
+			}
+			ref := m[1]
+			if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "docker://") {
+				continue
+			}
+			if !rePinned.MatchString(ref) {
+				t.Errorf("%s:%d action %q is not pinned to a 40-char lowercase commit SHA", relPath, lineNo, ref)
+			}
+		}
+	}
 }

@@ -55,7 +55,7 @@
     },
     "healthProbe": {
       "type": "string",
-      "description": "Health check probe: tcp:<port> or loopback http:<url>."
+      "description": "Health check probe: tcp:<port>, loopback http:<url>, or allowlisted cmd:<command>."
     },
     "downloadUrl": {
       "type": "string",
@@ -110,6 +110,63 @@
       "minimum": 0,
       "maximum": 30,
       "description": "Graceful stop timeout in seconds."
+    },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Structured readiness probe configuration.",
+      "properties": {
+        "probe": {
+          "type": "string",
+          "description": "Readiness probe: tcp:<port>, loopback http:<url>, or allowlisted cmd:<command>."
+        },
+        "intervalMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 30000,
+          "description": "Polling interval in milliseconds."
+        },
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "Maximum time to wait for readiness in seconds."
+        },
+        "initialDelayMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30000,
+          "description": "Initial delay before the first probe attempt in milliseconds."
+        }
+      }
+    },
+    "gracefulStopSignal": {
+      "type": "string",
+      "enum": ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"],
+      "description": "Signal sent during graceful shutdown on POSIX hosts."
+    },
+    "envFromVault": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "description": "Secret environment variable keys resolved at launch from the workspace vault."
+    },
+    "memoryLimitMb": {
+      "type": "integer",
+      "anyOf": [
+        { "const": 0 },
+        { "minimum": 16, "maximum": 65536 }
+      ],
+      "description": "Optional process memory limit in MiB (0 means unlimited)."
+    },
+    "cpuLimitPct": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Optional process CPU cap percentage (0 means unlimited)."
     }
   }
 }

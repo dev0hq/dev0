@@ -199,6 +199,19 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
+      - name: Check Wails v3 bindings are clean
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirty = git status --porcelain -- frontend/bindings
+          if ($dirty) {
+            Write-Host "frontend/bindings has uncommitted drift:"
+            $dirty | Write-Host
+            exit 1
+          }
+          git diff --exit-code -- frontend/bindings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check gofmt
         shell: pwsh
         run: |
@@ -391,6 +404,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
 
       - name: Download frontend dist
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -403,11 +418,22 @@ jobs:
           CGO_ENABLED: '0'
         run: go build -tags server -o build/bin/dev0-server .
 
+      - name: Cache Playwright Chromium browser
+        id: playwright-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+
       - name: Install Playwright and Chromium
         run: |
           set -euo pipefail
-          npm --prefix e2e install --no-save @playwright/test
-          npx --prefix e2e playwright install --with-deps chromium
+          npm --prefix e2e ci
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            npx --prefix e2e playwright install-deps chromium
+          else
+            npx --prefix e2e playwright install --with-deps chromium
+          fi
 
       - name: Run Playwright smoke suite against dev0-server
         env:
