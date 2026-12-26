@@ -51,6 +51,7 @@ func fullTestConfigV4(p Paths) Config {
 		MinimizeToTray:       false,
 		NotificationsEnabled: false,
 		AutoCheckUpdates:     true,
+		UpdateChannel:        UpdateChannelStable,
 		GlobalHotkey:         "Ctrl+Shift+D",
 		SafeModeDefault:      false,
 		MCPEnabled:           true,
