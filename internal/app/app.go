@@ -364,6 +364,7 @@ func NewWithOptions(opts AppOptions) (*App, error) {
 		return nil, err
 	}
 	secrets := store.NewKeyringStore("dev0")
+	metaDB.SetSecretStore(secrets)
 	a, err := newAppWithDepsOptions(paths, cfg, metaDB, secrets, nil, opts)
 	if err != nil {
 		_ = metaDB.Close()

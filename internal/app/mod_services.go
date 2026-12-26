@@ -261,7 +261,7 @@ func (m *ServicesModule) Close() error {
 	if m.api != nil {
 		m.api.MailpitStopLiveRefresh()
 	}
-	// Integrator seam: invoke m.stopTopologySampler() from w2-reviews-ws-plugins here.
+	StopTopologySampler(m)
 	m.mu.Lock()
 	mgr := m.svcMgr
 	fo := m.daemonFanOut
