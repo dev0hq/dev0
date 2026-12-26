@@ -29,6 +29,13 @@ type mcpError struct {
 	Message string `json:"message"`
 }
 
+// mcpNotification is a JSON-RPC 2.0 server-to-client notification emitted by MCP Hub v3.
+type mcpNotification struct {
+	JSONRPC string          `json:"jsonrpc"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
 type mcpToolSpec struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`

@@ -28,11 +28,13 @@ type DetachedPaneState struct {
 
 // ConnectionLockEntry records active presence/ownership of a DB, Redis, or SSH connection by a window.
 type ConnectionLockEntry struct {
-	ConnID   string `json:"connId"`
-	Kind     string `json:"kind"` // db | redis | ssh
-	WindowID string `json:"windowId"`
-	LockedAt string `json:"lockedAt,omitempty"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
+	ConnID          string `json:"connId"`
+	Kind            string `json:"kind"` // db | redis | ssh
+	WindowID        string `json:"windowId"`
+	LockedAt        string `json:"lockedAt,omitempty"`
+	ExpiresAt       string `json:"expiresAt,omitempty"`
+	LeaseTTLSeconds int    `json:"leaseTtlSeconds,omitempty"`
+	ReadOnly        bool   `json:"readOnly,omitempty"`
 }
 
 // WindowState is the synchronized multi-window presence snapshot held by WindowSyncHub v2.
@@ -116,11 +118,13 @@ func validateConnectionLocks(locks []ConnectionLockEntry) ([]ConnectionLockEntry
 			ts = now
 		}
 		out = append(out, ConnectionLockEntry{
-			ConnID:   cid,
-			Kind:     kind,
-			WindowID: wid,
-			LockedAt: ts,
-			ReadOnly: l.ReadOnly,
+			ConnID:          cid,
+			Kind:            kind,
+			WindowID:        wid,
+			LockedAt:        ts,
+			ExpiresAt:       strings.TrimSpace(l.ExpiresAt),
+			LeaseTTLSeconds: l.LeaseTTLSeconds,
+			ReadOnly:        l.ReadOnly,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -198,46 +202,11 @@ func (h *WindowSyncHub) SetState(patch WindowStatePatch) (WindowState, error) {
 	return out, nil
 }
 
-// AcquireConnectionLock records connection presence for windowID, returning an error if another
-// window already holds an exclusive (non-read-only) lock on the same connID.
+// AcquireConnectionLock records connection presence for windowID with a default lease TTL,
+// pruning expired locks first and returning an error if another window holds an exclusive live lock.
 func (h *WindowSyncHub) AcquireConnectionLock(entry ConnectionLockEntry) error {
-	validated, err := validateConnectionLocks([]ConnectionLockEntry{entry})
-	if err != nil {
-		return err
-	}
-	rec := validated[0]
-	st := h.stateStore()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-
-	for i, existing := range st.state.ConnectionLocks {
-		if existing.ConnID == rec.ConnID {
-			if existing.WindowID == rec.WindowID {
-				st.state.ConnectionLocks[i] = rec
-				st.state.Version++
-				st.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-				st.state.UpdatedBy = rec.WindowID
-				return nil
-			}
-			if !existing.ReadOnly && !rec.ReadOnly {
-				return fmt.Errorf("connection %q is already locked by window %q", rec.ConnID, existing.WindowID)
-			}
-		}
-	}
-	if len(st.state.ConnectionLocks) >= maxConnectionLocks {
-		return fmt.Errorf("too many connection locks (max %d)", maxConnectionLocks)
-	}
-	st.state.ConnectionLocks = append(st.state.ConnectionLocks, rec)
-	sort.Slice(st.state.ConnectionLocks, func(i, j int) bool {
-		if st.state.ConnectionLocks[i].ConnID != st.state.ConnectionLocks[j].ConnID {
-			return st.state.ConnectionLocks[i].ConnID < st.state.ConnectionLocks[j].ConnID
-		}
-		return st.state.ConnectionLocks[i].WindowID < st.state.ConnectionLocks[j].WindowID
-	})
-	st.state.Version++
-	st.state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	st.state.UpdatedBy = rec.WindowID
-	return nil
+	_, err := h.AcquireConnectionLockWithLease(entry, 0)
+	return err
 }
 
 // ReleaseConnectionLock removes a window's lock entry for connID.
@@ -274,14 +243,23 @@ func RegisterWindowLockHandlers(s *Server, hub *WindowSyncHub) error {
 		if len(params) == 0 || json.Unmarshal(params, &entry) != nil {
 			return nil, errors.New("invalid window.lock.acquire params")
 		}
-		if err := hub.AcquireConnectionLock(entry); err != nil {
+		var ttl time.Duration
+		if entry.LeaseTTLSeconds > 0 {
+			ttl = time.Duration(entry.LeaseTTLSeconds) * time.Second
+		}
+		acquired, err := hub.AcquireConnectionLockWithLease(entry, ttl)
+		if err != nil {
 			return nil, err
 		}
-		_ = s.Publish("window.state", hub.GetState())
+		if _, pubErr := s.PublishStrict("window.state", hub.GetState()); pubErr != nil {
+			return nil, pubErr
+		}
 		return map[string]any{
-			"locked":   true,
-			"connId":   strings.TrimSpace(entry.ConnID),
-			"windowId": strings.TrimSpace(entry.WindowID),
+			"locked":          true,
+			"connId":          acquired.ConnID,
+			"windowId":        acquired.WindowID,
+			"expiresAt":       acquired.ExpiresAt,
+			"leaseTtlSeconds": acquired.LeaseTTLSeconds,
 		}, nil
 	}); err != nil {
 		return err
@@ -296,7 +274,9 @@ func RegisterWindowLockHandlers(s *Server, hub *WindowSyncHub) error {
 		}
 		released := hub.ReleaseConnectionLock(req.ConnID, req.WindowID)
 		if released {
-			_ = s.Publish("window.state", hub.GetState())
+			if _, pubErr := s.PublishStrict("window.state", hub.GetState()); pubErr != nil {
+				return nil, pubErr
+			}
 		}
 		return map[string]any{
 			"released": released,

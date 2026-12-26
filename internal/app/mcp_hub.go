@@ -84,6 +84,8 @@ type mcpHubState struct {
 	pendingOrder     []string
 	sessionRules     map[string]*MCPToolSessionRule
 	seq              uint64
+	notifySubs       map[uint64]chan mcpNotification
+	notifySeq        uint64
 }
 
 var (
@@ -718,4 +720,48 @@ func (s *ShellAPI) ListPendingMCPWrites() []MCPPendingWrite {
 // ResolveMCPWrite resolves a pending MCP write call as approved or rejected.
 func (s *ShellAPI) ResolveMCPWrite(id string, approve bool) error {
 	return s.a.ResolveMCPWrite(id, approve)
+}
+
+// NotifyMCPToolsListChanged broadcasts `notifications/tools/list_changed` to MCP v3 subscribers and the event bus.
+func (a *App) NotifyMCPToolsListChanged() int {
+	return a.broadcastMCPNotification(MCPNotifyToolsListChanged, nil)
+}
+
+// NotifyMCPResourcesUpdated broadcasts `notifications/resources/updated` for uri to MCP v3 subscribers and the event bus.
+func (a *App) NotifyMCPResourcesUpdated(uri string) int {
+	cleanURI := strings.TrimSpace(uri)
+	if cleanURI == "" {
+		return 0
+	}
+	raw, err := json.Marshal(map[string]string{"uri": store.Redact(cleanURI)})
+	if err != nil {
+		return 0
+	}
+	return a.broadcastMCPNotification(MCPNotifyResourcesUpdated, raw)
+}
+
+func (a *App) broadcastMCPNotification(method string, params json.RawMessage) int {
+	if a == nil {
+		return 0
+	}
+	note := mcpNotification{
+		JSONRPC: "2.0",
+		Method:  method,
+		Params:  params,
+	}
+	delivered := 0
+	if h := a.existingMCPHub(); h != nil {
+		h.mu.Lock()
+		for _, ch := range h.notifySubs {
+			select {
+			case ch <- note:
+				delivered++
+			default:
+			}
+		}
+		h.mu.Unlock()
+	}
+	Publish(a.MCPBus(), "mcp:notification", note)
+	a.emitEvent("mcp:notification", note)
+	return delivered
 }

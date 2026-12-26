@@ -62,15 +62,17 @@ func TestIPCFrameRoundTripAndValidation(t *testing.T) {
 	badPayloads := []string{
 		`{not json}`,
 		`{"v":4,"type":"request","id":"1","method":"ping"}`,
-		`{"v":6,"type":"request","id":"1","method":"ping","unknown":true}`,
-		`{"v":6,"type":"request","id":"1","method":"ping"} {}`,
-		`{"v":6,"type":"request","id":"bad id","method":"ping"}`,
-		`{"v":6,"type":"request","id":"1","method":"BAD"}`,
-		`{"v":6,"type":"response","id":"1","result":{},"error":{"code":"X","message":"y"}}`,
-		`{"v":6,"type":"unknown","id":"1"}`,
-		`{"v":6,"type":"event","event":"svc.up","method":"ping"}`,
-		`{"v":6,"type":"stream","params":{}}`,
-		`{"v":6,"type":"stream","streamId":"s1","method":"ping"}`,
+		`{"v":5,"type":"request","id":"1","method":"ping"}`,
+		`{"v":8,"type":"request","id":"1","method":"ping"}`,
+		`{"v":7,"type":"request","id":"1","method":"ping","unknown":true}`,
+		`{"v":7,"type":"request","id":"1","method":"ping"} {}`,
+		`{"v":7,"type":"request","id":"bad id","method":"ping"}`,
+		`{"v":7,"type":"request","id":"1","method":"BAD"}`,
+		`{"v":7,"type":"response","id":"1","result":{},"error":{"code":"X","message":"y"}}`,
+		`{"v":7,"type":"unknown","id":"1"}`,
+		`{"v":7,"type":"event","event":"svc.up","method":"ping"}`,
+		`{"v":7,"type":"stream","params":{}}`,
+		`{"v":7,"type":"stream","streamId":"s1","method":"ping"}`,
 	}
 	for _, p := range badPayloads {
 		if _, err := DecodeFramePayload([]byte(p)); !errors.Is(err, ErrInvalidFrame) {

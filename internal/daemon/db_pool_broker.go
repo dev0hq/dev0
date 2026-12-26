@@ -12,23 +12,31 @@ import (
 
 const maxTrackedPools = 256
 
+// ErrPoolPinned is returned when attempting to silently evict a pool with active pinned transactions.
+var ErrPoolPinned = errors.New("db pool has active pinned transactions; pass force=true to evict")
+
 // PoolEntry describes metadata for a shared database connection pool coordinated by dev0d.
 // It contains strictly non-secret identifiers and telemetry (never passwords or DSNs).
 type PoolEntry struct {
-	ID           string    `json:"id"`
-	ConnID       string    `json:"connId"`
-	Driver       string    `json:"driver"`
-	Label        string    `json:"label"`
-	ActiveConns  int       `json:"activeConns"`
-	IdleConns    int       `json:"idleConns"`
-	TotalQueries uint64    `json:"totalQueries"`
-	MemoryBytes  int64     `json:"memoryBytes,omitempty"`
-	LastUsedAt   time.Time `json:"lastUsedAt"`
+	ID            string    `json:"id"`
+	ConnID        string    `json:"connId"`
+	Driver        string    `json:"driver"`
+	Label         string    `json:"label"`
+	HandleID      string    `json:"handleId,omitempty"`
+	State         string    `json:"state,omitempty"`
+	ActiveConns   int       `json:"activeConns"`
+	IdleConns     int       `json:"idleConns"`
+	PinnedTxCount int       `json:"pinnedTxCount,omitempty"`
+	TotalQueries  uint64    `json:"totalQueries"`
+	MemoryBytes   int64     `json:"memoryBytes,omitempty"`
+	LastUsedAt    time.Time `json:"lastUsedAt"`
 }
 
 // PoolStats summarizes aggregate pool broker counts across tracked connections.
 type PoolStats struct {
 	TotalPools       int    `json:"totalPools"`
+	PinnedPools      int    `json:"pinnedPools,omitempty"`
+	TotalPinnedTx    int    `json:"totalPinnedTx,omitempty"`
 	TotalActiveConns int    `json:"totalActiveConns"`
 	TotalIdleConns   int    `json:"totalIdleConns"`
 	TotalQueries     uint64 `json:"totalQueries"`
@@ -36,10 +44,11 @@ type PoolStats struct {
 	EvictedCount     uint64 `json:"evictedCount"`
 }
 
-// DBPoolBroker coordinates shared DB connection pool metadata and eviction across dev0 windows and CLI.
+// DBPoolBroker coordinates shared DB connection pool metadata, pinned transactions, and eviction across dev0 windows and CLI.
 type DBPoolBroker struct {
 	mu      sync.RWMutex
 	pools   map[string]PoolEntry
+	pins    map[string]map[string]struct{}
 	evicted uint64
 	onEvict func(poolID string)
 }
@@ -48,6 +57,7 @@ type DBPoolBroker struct {
 func NewDBPoolBroker() *DBPoolBroker {
 	return &DBPoolBroker{
 		pools: make(map[string]PoolEntry),
+		pins:  make(map[string]map[string]struct{}),
 	}
 }
 
@@ -83,21 +93,37 @@ func (b *DBPoolBroker) Upsert(entry PoolEntry) error {
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, exists := b.pools[id]; !exists && len(b.pools) >= maxTrackedPools {
-		// Evict least-recently-used pool entry to keep broker memory bounded.
+	if existing, exists := b.pools[id]; exists {
+		// Preserve broker-managed pinned transaction state on metadata refreshes.
+		if len(b.pins[id]) > 0 {
+			entry.PinnedTxCount = len(b.pins[id])
+		} else if existing.PinnedTxCount > entry.PinnedTxCount {
+			entry.PinnedTxCount = existing.PinnedTxCount
+		}
+		if entry.HandleID == "" {
+			entry.HandleID = existing.HandleID
+		}
+	} else if len(b.pools) >= maxTrackedPools {
+		// Evict least-recently-used unpinned pool entry to protect active transactions.
 		var oldestID string
 		var oldestAt time.Time
 		for k, v := range b.pools {
+			if v.PinnedTxCount > 0 || len(b.pins[k]) > 0 {
+				continue
+			}
 			if oldestID == "" || v.LastUsedAt.Before(oldestAt) {
 				oldestID = k
 				oldestAt = v.LastUsedAt
 			}
 		}
-		if oldestID != "" {
-			delete(b.pools, oldestID)
-			b.evicted++
+		if oldestID == "" {
+			return ErrPoolPinned
 		}
+		delete(b.pools, oldestID)
+		delete(b.pins, oldestID)
+		b.evicted++
 	}
+	entry.State = derivePoolState(entry)
 	b.pools[id] = entry
 	return nil
 }
@@ -114,24 +140,11 @@ func (b *DBPoolBroker) List() []PoolEntry {
 	return out
 }
 
-// Evict removes a pool entry from the broker and fires the optional eviction callback.
+// Evict removes an unpinned pool entry from the broker and fires the optional eviction callback.
+// Pools with active pinned transactions are protected from silent eviction (use EvictV2 with force=true).
 func (b *DBPoolBroker) Evict(poolID string) bool {
-	id := strings.TrimSpace(poolID)
-	if id == "" {
-		return false
-	}
-	b.mu.Lock()
-	_, ok := b.pools[id]
-	if ok {
-		delete(b.pools, id)
-		b.evicted++
-	}
-	cb := b.onEvict
-	b.mu.Unlock()
-	if ok && cb != nil {
-		cb(id)
-	}
-	return ok
+	evicted, err := b.EvictV2(poolID, false)
+	return err == nil && evicted
 }
 
 // Stats returns aggregate statistics across all tracked pools.
@@ -142,7 +155,15 @@ func (b *DBPoolBroker) Stats() PoolStats {
 		TotalPools:   len(b.pools),
 		EvictedCount: b.evicted,
 	}
-	for _, p := range b.pools {
+	for id, p := range b.pools {
+		pinCount := p.PinnedTxCount
+		if n := len(b.pins[id]); n > pinCount {
+			pinCount = n
+		}
+		if pinCount > 0 {
+			stats.PinnedPools++
+			stats.TotalPinnedTx += pinCount
+		}
 		stats.TotalActiveConns += p.ActiveConns
 		stats.TotalIdleConns += p.IdleConns
 		stats.TotalQueries += p.TotalQueries

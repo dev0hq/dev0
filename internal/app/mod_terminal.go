@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/editors"
 	"github.com/dev0hq/dev0/internal/nodemgr"
 	"github.com/dev0hq/dev0/internal/pty"
@@ -120,13 +121,16 @@ func errString(err error) string {
 	return err.Error()
 }
 
-// TerminalModule owns local Windows ConPTY sessions and one-shot local command history.
+// TerminalModule owns local Windows ConPTY sessions, optional daemon-attached persistent PTYs, and command history.
 type TerminalModule struct {
-	mu     sync.RWMutex
-	deps   Deps
-	shell  *pty.LocalShell
-	stream *pty.StreamManager
-	api    *TerminalAPI
+	mu             sync.RWMutex
+	deps           Deps
+	shell          *pty.LocalShell
+	stream         *pty.StreamManager
+	api            *TerminalAPI
+	daemonEndpoint string
+	daemonPTYForce *bool
+	remotePTYs     map[string]*daemonPTYAttach
 }
 
 // NewTerminalModule constructs the local terminal module.
@@ -177,6 +181,7 @@ func (m *TerminalModule) Init(deps Deps) error {
 		return m.buildEnv(workDir)
 	})
 	m.stream = pty.NewStreamManager()
+	m.remotePTYs = make(map[string]*daemonPTYAttach)
 	m.mu.Unlock()
 	return nil
 }
@@ -184,9 +189,14 @@ func (m *TerminalModule) Init(deps Deps) error {
 func (m *TerminalModule) Close() error {
 	m.mu.Lock()
 	stream := m.stream
+	remotes := m.remotePTYs
 	m.stream = nil
 	m.shell = nil
+	m.remotePTYs = nil
 	m.mu.Unlock()
+	for id, r := range remotes {
+		detachDaemonPTYHandle(id, r)
+	}
 	if stream != nil {
 		stream.CloseAll()
 	}
@@ -298,6 +308,23 @@ func buildTerminalEnvForDeps(deps Deps, workDir string) []string {
 		for k, v := range wsManifest.Env {
 			if isSafeInjectedEnvKey(k) {
 				extra[k] = v
+			}
+		}
+	}
+
+	// 4. Inject active workspace overlay metadata (non-secret, redacted, safe-mode aware).
+	if activeOv := strings.TrimSpace(cfg.ActiveOverlay); activeOv != "" && isSafeInjectedEnvKey("DEV0_OVERLAY") {
+		extra["DEV0_OVERLAY"] = store.Redact(activeOv)
+		if wsDir != "" {
+			if mf6, _, err := config.LoadWorkspaceManifestV6(wsDir); err == nil && mf6 != nil {
+				if ov, ok := mf6.Overlays[activeOv]; ok {
+					if envVal := strings.TrimSpace(ov.Env); envVal != "" {
+						extra["DEV0_OVERLAY_ENV"] = store.Redact(envVal)
+					}
+					if ov.SafeMode || config.IsProdOverlay(activeOv, ov) {
+						extra["DEV0_SAFE_MODE"] = "1"
+					}
+				}
 			}
 		}
 	}
@@ -606,6 +633,12 @@ func (api *TerminalAPI) StartLocalPTYWithShell(sessionID, workDir, shell string,
 			deps.EventsEmit("pty:data:"+sessionID, chunk)
 		}
 	})
+	// Prefer persistent daemon-hosted PTY tabs over pty.stream when daemon PTY ownership is enabled.
+	if client, ok := api.m.resolveDaemonPTYClient(deps); ok {
+		if attachDaemonPTY(api.m, client, deps, sessionID, workDir, shell, env, cols, rows, batch) == nil {
+			return nil
+		}
+	}
 	err = stream.StartWithShellBytes(
 		sessionID,
 		workDir,
@@ -632,7 +665,7 @@ func (api *TerminalAPI) WriteLocalPTY(sessionID, data string) error {
 	if err != nil {
 		return err
 	}
-	return stream.Write(sessionID, data)
+	return writeLocalOrDaemonPTY(api.m, stream, sessionID, data)
 }
 
 func (api *TerminalAPI) ResizeLocalPTY(sessionID string, cols, rows int) error {
@@ -640,11 +673,19 @@ func (api *TerminalAPI) ResizeLocalPTY(sessionID string, cols, rows int) error {
 	if err != nil {
 		return err
 	}
-	return stream.Resize(sessionID, cols, rows)
+	return resizeLocalOrDaemonPTY(api.m, stream, sessionID, cols, rows)
 }
 
 func (api *TerminalAPI) CloseLocalPTY(sessionID string) {
-	if _, stream, _, err := api.m.state(); err == nil {
-		stream.Close(sessionID)
-	}
+	closeLocalOrDetachDaemonPTY(api.m, sessionID)
+}
+
+// KillLocalPTY terminates a local or daemon-hosted PTY session explicitly.
+func (api *TerminalAPI) KillLocalPTY(sessionID string) error {
+	return killLocalOrDaemonPTY(api.m, sessionID)
+}
+
+// ListDaemonPTYs returns live detachable PTY sessions hosted inside dev0d when enabled.
+func (api *TerminalAPI) ListDaemonPTYs() ([]daemon.PTYSessionInfo, error) {
+	return listDaemonPTYsForModule(api.m)
 }

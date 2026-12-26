@@ -2,18 +2,42 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/pty"
 )
 
-// DaemonOwnershipConfig mirrors the v7 daemon runtime ownership toggles from schemaVersion 6.
+// DaemonOwnershipConfig mirrors the daemon runtime ownership toggles.
+// Integrator hookup (after merging w4-schema-plugin): populate OwnPTY from cfg.OwnPTY
+// and OwnMCP from cfg.OwnMCP in DaemonOwnershipConfigFromConfig.
 type DaemonOwnershipConfig struct {
 	OwnProxy     bool `json:"ownProxy"`
 	OwnTunnels   bool `json:"ownTunnels"`
 	OwnScheduler bool `json:"ownScheduler"`
+	OwnPTY       bool `json:"ownPty"`
+	OwnMCP       bool `json:"ownMcp"`
 }
+
+// DaemonOwnPTY reports whether daemon-owned persistent PTY tabs are enabled.
+// Integrator hookup (after merging w4-schema-plugin): return cfg.Enabled && cfg.OwnPTY.
+func DaemonOwnPTY(cfg config.DaemonConfig) bool {
+	return cfg.Enabled && daemonOwnPTYDefault
+}
+
+// DaemonOwnMCP reports whether daemon-hosted loopback MCP Hub v3 is enabled.
+// Integrator hookup (after merging w4-schema-plugin): return cfg.Enabled && cfg.OwnMCP.
+func DaemonOwnMCP(cfg config.DaemonConfig) bool {
+	return cfg.Enabled && daemonOwnMCPDefault
+}
+
+const (
+	daemonOwnPTYDefault = false
+	daemonOwnMCPDefault = false
+)
 
 // DaemonOwnershipConfigFromConfig extracts ownership toggles from config.DaemonConfig.
 func DaemonOwnershipConfigFromConfig(cfg config.DaemonConfig) DaemonOwnershipConfig {
@@ -21,6 +45,8 @@ func DaemonOwnershipConfigFromConfig(cfg config.DaemonConfig) DaemonOwnershipCon
 		OwnProxy:     cfg.OwnProxy,
 		OwnTunnels:   cfg.OwnTunnels,
 		OwnScheduler: cfg.OwnScheduler,
+		OwnPTY:       DaemonOwnPTY(cfg),
+		OwnMCP:       DaemonOwnMCP(cfg),
 	}
 }
 
@@ -205,4 +231,298 @@ func ReleaseDaemonWindowLock(ctx context.Context, endpoint, connID, windowID str
 		return false, err
 	}
 	return ack.Released, nil
+}
+
+// HeartbeatDaemonWindowLock renews a WindowSyncHub v3 connection lock lease via `window.lock.heartbeat`.
+func HeartbeatDaemonWindowLock(ctx context.Context, endpoint, connID, windowID string, leaseTTLSeconds int) (daemon.ConnectionLockEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.ConnectionLockEntry{}, err
+	}
+	var out daemon.ConnectionLockEntry
+	err = client.Call(ctx, "window.lock.heartbeat", map[string]any{
+		"connId":          strings.TrimSpace(connID),
+		"windowId":        strings.TrimSpace(windowID),
+		"leaseTtlSeconds": leaseTTLSeconds,
+	}, &out)
+	return out, err
+}
+
+// ListDaemonWindowLocks returns live non-expired WindowSyncHub v3 connection locks via `window.lock.list`.
+func ListDaemonWindowLocks(ctx context.Context, endpoint string) ([]daemon.ConnectionLockEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var out []daemon.ConnectionLockEntry
+	err = client.Call(ctx, "window.lock.list", nil, &out)
+	return out, err
+}
+
+// PushDaemonWindowState pushes a WindowSyncHub v3 state patch strictly via `window.state.push`.
+func PushDaemonWindowState(ctx context.Context, endpoint string, patch daemon.WindowStatePatch) (daemon.WindowState, int, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.WindowState{}, 0, err
+	}
+	var ack struct {
+		State     daemon.WindowState `json:"state"`
+		Delivered int                `json:"delivered"`
+	}
+	if err := client.Call(ctx, "window.state.push", patch, &ack); err != nil {
+		return daemon.WindowState{}, 0, err
+	}
+	return ack.State, ack.Delivered, nil
+}
+
+// PinDaemonDBPoolTx pins an active transaction handle on poolID inside dev0d's DBPoolBroker v2.
+func PinDaemonDBPoolTx(ctx context.Context, endpoint, poolID, txID string) (daemon.PoolEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.PoolEntry{}, err
+	}
+	var out daemon.PoolEntry
+	err = client.Call(ctx, "db.pool.pin", map[string]string{
+		"poolId": strings.TrimSpace(poolID),
+		"txId":   strings.TrimSpace(txID),
+	}, &out)
+	return out, err
+}
+
+// UnpinDaemonDBPoolTx releases a pinned transaction handle from poolID inside dev0d's DBPoolBroker v2.
+func UnpinDaemonDBPoolTx(ctx context.Context, endpoint, poolID, txID string) (daemon.PoolEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.PoolEntry{}, err
+	}
+	var out daemon.PoolEntry
+	err = client.Call(ctx, "db.pool.unpin", map[string]string{
+		"poolId": strings.TrimSpace(poolID),
+		"txId":   strings.TrimSpace(txID),
+	}, &out)
+	return out, err
+}
+
+// EvictDaemonDBPoolForce evicts a pool via DBPoolBroker v2 `db.pool.evict_v2`, protecting
+// pinned transactions unless force is true.
+func EvictDaemonDBPoolForce(ctx context.Context, endpoint, poolID string, force bool) (bool, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return false, err
+	}
+	var ack struct {
+		Evicted bool `json:"evicted"`
+	}
+	if err := client.Call(ctx, "db.pool.evict_v2", map[string]any{
+		"poolId": strings.TrimSpace(poolID),
+		"force":  force,
+	}, &ack); err != nil {
+		return false, err
+	}
+	return ack.Evicted, nil
+}
+
+// ReportDaemonDBPoolTelemetry reports live pool counters into DBPoolBroker v2 `db.pool.telemetry`.
+func ReportDaemonDBPoolTelemetry(ctx context.Context, endpoint, poolID string, deltaQueries uint64, activeConns, idleConns int, memoryBytes int64) (daemon.PoolEntry, error) {
+	client, err := daemonIPCClient(endpoint)
+	if err != nil {
+		return daemon.PoolEntry{}, err
+	}
+	var out daemon.PoolEntry
+	err = client.Call(ctx, "db.pool.telemetry", map[string]any{
+		"poolId":       strings.TrimSpace(poolID),
+		"deltaQueries": deltaQueries,
+		"activeConns":  activeConns,
+		"idleConns":    idleConns,
+		"memoryBytes":  memoryBytes,
+	}, &out)
+	return out, err
+}
+
+type daemonPTYAttach struct {
+	client *daemon.Client
+	conn   *daemon.MuxConn
+	stream *daemon.MuxStream
+	cancel context.CancelFunc
+	batch  *ptyBatchEmitter
+}
+
+func (m *TerminalModule) resolveDaemonPTYClient(deps Deps) (*daemon.Client, bool) {
+	m.mu.RLock()
+	ep := strings.TrimSpace(m.daemonEndpoint)
+	force := m.daemonPTYForce
+	m.mu.RUnlock()
+	enabled := DaemonOwnPTY(deps.GetConfig().Daemon)
+	if force != nil {
+		enabled = *force
+	}
+	if !enabled {
+		return nil, false
+	}
+	if ep == "" {
+		resolved, err := daemon.DefaultEndpoint()
+		if err != nil {
+			return nil, false
+		}
+		ep = resolved
+	}
+	return daemon.NewClient(ep, daemon.DefaultDialTimeout), true
+}
+
+func (m *TerminalModule) getRemotePTY(id string) *daemonPTYAttach {
+	m.mu.RLock()
+	r := m.remotePTYs[id]
+	m.mu.RUnlock()
+	return r
+}
+
+func detachDaemonPTYHandle(id string, r *daemonPTYAttach) {
+	if r == nil {
+		return
+	}
+	if r.cancel != nil {
+		r.cancel()
+	}
+	if r.stream != nil {
+		r.stream.Close()
+	}
+	if r.conn != nil {
+		_ = r.conn.Close()
+	}
+	if r.batch != nil {
+		r.batch.Close()
+	}
+	if r.client != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		_, _ = r.client.DetachPTY(ctx, daemon.PTYAttachParams{ID: id})
+		cancel()
+	}
+}
+
+func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessionID, workDir, shell string, env []string, cols, rows int, batch *ptyBatchEmitter) error {
+	ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+	defer cancel()
+	if _, err := client.AttachPTY(ctx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows}); err != nil {
+		cfg := deps.GetConfig()
+		_, cErr := client.CreatePTY(ctx, daemon.PTYCreateParams{
+			ID:       sessionID,
+			Shell:    shell,
+			WorkDir:  workDir,
+			Overlay:  strings.TrimSpace(cfg.ActiveOverlay),
+			SafeMode: cfg.SafeModeDefault,
+			Cols:     cols,
+			Rows:     rows,
+			Env:      env,
+		})
+		if cErr != nil {
+			return cErr
+		}
+	}
+	sCtx, sCancel := context.WithCancel(context.Background())
+	muxConn, muxStream, err := client.StreamPTY(sCtx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows})
+	if err != nil {
+		sCancel()
+		return err
+	}
+	m.mu.Lock()
+	prev := m.remotePTYs[sessionID]
+	if m.remotePTYs == nil {
+		m.remotePTYs = make(map[string]*daemonPTYAttach)
+	}
+	m.remotePTYs[sessionID] = &daemonPTYAttach{client: client, conn: muxConn, stream: muxStream, cancel: sCancel, batch: batch}
+	m.mu.Unlock()
+	if prev != nil {
+		detachDaemonPTYHandle(sessionID, prev)
+	}
+	go func() {
+		defer batch.Close()
+		for fr := range muxStream.Chunks() {
+			if len(fr.Params) > 0 {
+				var ev daemon.PTYDataEvent
+				if json.Unmarshal(fr.Params, &ev) == nil && ev.DataBase64 != "" {
+					if raw, dErr := base64.StdEncoding.DecodeString(ev.DataBase64); dErr == nil {
+						batch.PushBytes(raw)
+					}
+				}
+			}
+			if fr.EOF && deps.EventsEmit != nil {
+				deps.EventsEmit("pty:exit:"+sessionID, map[string]any{"code": 0, "err": ""})
+			}
+		}
+	}()
+	return nil
+}
+
+func writeLocalOrDaemonPTY(m *TerminalModule, stream *pty.StreamManager, sessionID, data string) error {
+	if r := m.getRemotePTY(sessionID); r != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		return r.client.WritePTY(ctx, sessionID, []byte(data))
+	}
+	return stream.Write(sessionID, data)
+}
+
+func resizeLocalOrDaemonPTY(m *TerminalModule, stream *pty.StreamManager, sessionID string, cols, rows int) error {
+	if r := m.getRemotePTY(sessionID); r != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		return r.client.ResizePTY(ctx, sessionID, cols, rows)
+	}
+	return stream.Resize(sessionID, cols, rows)
+}
+
+func closeLocalOrDetachDaemonPTY(m *TerminalModule, sessionID string) {
+	m.mu.Lock()
+	r := m.remotePTYs[sessionID]
+	delete(m.remotePTYs, sessionID)
+	m.mu.Unlock()
+	if r != nil {
+		// Detach only so daemon-owned PTY tabs survive GUI close/reload/window swaps.
+		detachDaemonPTYHandle(sessionID, r)
+		return
+	}
+	if _, stream, _, err := m.state(); err == nil {
+		stream.Close(sessionID)
+	}
+}
+
+func killLocalOrDaemonPTY(m *TerminalModule, sessionID string) error {
+	_, stream, deps, err := m.state()
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	r := m.remotePTYs[sessionID]
+	delete(m.remotePTYs, sessionID)
+	m.mu.Unlock()
+	if r != nil {
+		detachDaemonPTYHandle(sessionID, r)
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		return r.client.KillPTY(ctx, sessionID)
+	}
+	if client, ok := m.resolveDaemonPTYClient(deps); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		kErr := client.KillPTY(ctx, sessionID)
+		cancel()
+		if kErr == nil {
+			return nil
+		}
+	}
+	stream.Close(sessionID)
+	return nil
+}
+
+func listDaemonPTYsForModule(m *TerminalModule) ([]daemon.PTYSessionInfo, error) {
+	_, _, deps, err := m.state()
+	if err != nil {
+		return nil, err
+	}
+	client, ok := m.resolveDaemonPTYClient(deps)
+	if !ok {
+		return []daemon.PTYSessionInfo{}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+	defer cancel()
+	return client.ListPTYs(ctx)
 }

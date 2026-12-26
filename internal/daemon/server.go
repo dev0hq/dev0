@@ -163,7 +163,7 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.WriteTimeout = defaultWriteTimeout
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "4.0.0-dev"
+		cfg.Version = "8.0.0-dev"
 	}
 	return &Server{
 		cfg:            cfg,
@@ -250,6 +250,15 @@ func (s *Server) Capabilities() []string {
 	if _, ok := s.handlers["window.state.get"]; ok {
 		set["window.state.v2"] = struct{}{}
 	}
+	if _, ok := s.handlers["window.lock.heartbeat"]; ok {
+		set["window.sync.v3"] = struct{}{}
+	}
+	if _, ok := s.handlers["db.pool.pin"]; ok {
+		set["db.pool.v2"] = struct{}{}
+	}
+	if _, ok := s.handlers["mcp.status"]; ok {
+		set["mcp.hub.v3"] = struct{}{}
+	}
 	s.mu.RUnlock()
 	out := make([]string, 0, len(set))
 	for k := range set {
@@ -287,24 +296,42 @@ func (s *Server) SnapshotStatus() StatusInfo {
 // Publish fans out an event frame to all matching subscribers without blocking on slow clients.
 // If a subscriber's bounded queue is full, the event is dropped for that subscriber.
 func (s *Server) Publish(event string, payload any) error {
+	_, err := s.publishInternal(event, payload, false)
+	return err
+}
+
+// PublishStrict fans out an event frame to all matching subscribers and returns an explicit
+// error if frame construction fails or any matching subscriber queue drops the event.
+func (s *Server) PublishStrict(event string, payload any) (int, error) {
+	return s.publishInternal(event, payload, true)
+}
+
+func (s *Server) publishInternal(event string, payload any, strict bool) (int, error) {
 	seq := s.eventSeq.Add(1)
 	f, err := NewEvent(event, seq, payload)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	delivered := 0
+	dropped := 0
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	for sub := range s.subs {
 		if !sub.matches(event) {
 			continue
 		}
 		select {
 		case sub.ch <- f:
+			delivered++
 		default:
+			dropped++
 			s.droppedEvents.Add(1)
 		}
 	}
-	return nil
+	s.mu.RUnlock()
+	if strict && dropped > 0 {
+		return delivered, fmt.Errorf("%s: event %q dropped for %d subscriber(s) (buffer full)", ErrCodeSlowClient, event, dropped)
+	}
+	return delivered, nil
 }
 
 // Serve accepts IPC connections on ln until ctx is cancelled, then gracefully closes
