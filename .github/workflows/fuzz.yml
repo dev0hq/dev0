@@ -1,6 +1,8 @@
 name: Fuzz
 
 on:
+  pull_request:
+    branches: [main]
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:
@@ -9,9 +11,56 @@ permissions:
   contents: read
 
 jobs:
-  fuzz:
+  fuzz-pr-smoke:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run 5s fuzz smoke on touched packages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          if [ -z "$changed" ]; then
+            echo "No changed files detected; skipping PR fuzz smoke."
+            exit 0
+          fi
+
+          mapfile -t all_targets < <(grep -oE '"\./[^"]*:Fuzz[A-Za-z0-9_]+"' .github/workflows/fuzz.yml | tr -d '"')
+          ran=0
+          for entry in "${all_targets[@]}"; do
+            pkg="${entry%%:*}"
+            fn="${entry##*:}"
+            dir="${pkg#./}"
+            if printf '%s\n' "$changed" | grep -qE "^${dir}/"; then
+              echo "::group::PR fuzz smoke (5s) ${pkg} ${fn}"
+              go test -tags purego -fuzz="^${fn}$" -fuzztime=5s "${pkg}"
+              echo "::endgroup::"
+              ran=$((ran + 1))
+            fi
+          done
+          echo "PR fuzz smoke executed ${ran} target(s)."
+
+  fuzz:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -22,51 +71,85 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Go fuzz targets (30s each)
+      - name: Run Go fuzz shard ${{ matrix.shard }} (12 targets, 30s each)
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          targets=(
-            "./internal/db:FuzzValidateQuery"
-            "./internal/vhosts:FuzzDNSHandleQuery"
-            "./internal/logs:FuzzLogParsers"
-            "./internal/config:FuzzServiceManifestValidate"
-            "./internal/config:FuzzVaultEnvelope"
-            "./internal/workspace:FuzzWorkspaceManifest"
-            "./internal/plugins:FuzzPluginJSONRPC"
-            "./internal/httpclient:FuzzImportParsers"
-            "./internal/app:FuzzMCPFrame"
-            "./internal/daemon:FuzzDaemonIPCFrame"
-            "./internal/proxy:FuzzProxyRouter"
-            "./internal/proxy:FuzzFastCGIRecord"
-            "./internal/db:FuzzPreviewFilterSQL"
-            "./internal/httpclient:FuzzHTTPVarInterpolate"
-            "./internal/remote:FuzzRemoteSupervisors"
-            "./internal/plugins:FuzzPluginPanelSchema"
-            "./internal/redisx:FuzzRedisClusterCursor"
-            "./internal/httpclient:FuzzCollectionRunner"
-            "./internal/db:FuzzValidateWhereClause"
-            "./internal/db:FuzzBuildTableAlterBatchSQL"
-            "./internal/db:FuzzBuildDataSyncSQL"
-            "./internal/db:FuzzDecryptBackupBytes"
-            "./internal/httpclient:FuzzParseOpenAPIOrPostman"
-            "./internal/httpclient:FuzzEvaluateExtractors"
-            "./internal/config:FuzzParseTeamBundle"
-            "./internal/daemon:FuzzDaemonIPCv5"
-            "./internal/db:FuzzExplainPlanParser"
-            "./internal/workspace:FuzzRepoSQLFrontmatter"
-            "./internal/app:FuzzWorktreeProvisionSpec"
-            "./internal/vhosts:FuzzEnvRewrite"
-            "./internal/httpclient:FuzzParseInsomniaExport"
-            "./internal/app:FuzzProxyTapRedaction"
-            "./internal/plugins:FuzzPluginMCPToolArgs"
-            "./internal/app:FuzzMCPPolicyEval"
-            "./internal/daemon:FuzzDaemonIPCv6"
-            "./internal/config:FuzzConfigSchemaV6"
-          )
+          case "$SHARD" in
+            0)
+              targets=(
+                "./internal/db:FuzzValidateQuery"
+                "./internal/vhosts:FuzzDNSHandleQuery"
+                "./internal/logs:FuzzLogParsers"
+                "./internal/config:FuzzServiceManifestValidate"
+                "./internal/config:FuzzVaultEnvelope"
+                "./internal/workspace:FuzzWorkspaceManifest"
+                "./internal/plugins:FuzzPluginJSONRPC"
+                "./internal/httpclient:FuzzImportParsers"
+                "./internal/app:FuzzMCPFrame"
+                "./internal/daemon:FuzzDaemonIPCFrame"
+                "./internal/proxy:FuzzProxyRouter"
+                "./internal/proxy:FuzzFastCGIRecord"
+              )
+              ;;
+            1)
+              targets=(
+                "./internal/db:FuzzPreviewFilterSQL"
+                "./internal/httpclient:FuzzHTTPVarInterpolate"
+                "./internal/remote:FuzzRemoteSupervisors"
+                "./internal/plugins:FuzzPluginPanelSchema"
+                "./internal/redisx:FuzzRedisClusterCursor"
+                "./internal/httpclient:FuzzCollectionRunner"
+                "./internal/db:FuzzValidateWhereClause"
+                "./internal/db:FuzzBuildTableAlterBatchSQL"
+                "./internal/db:FuzzBuildDataSyncSQL"
+                "./internal/db:FuzzDecryptBackupBytes"
+                "./internal/httpclient:FuzzParseOpenAPIOrPostman"
+                "./internal/httpclient:FuzzEvaluateExtractors"
+              )
+              ;;
+            2)
+              targets=(
+                "./internal/config:FuzzParseTeamBundle"
+                "./internal/daemon:FuzzDaemonIPCv5"
+                "./internal/db:FuzzExplainPlanParser"
+                "./internal/workspace:FuzzRepoSQLFrontmatter"
+                "./internal/app:FuzzWorktreeProvisionSpec"
+                "./internal/vhosts:FuzzEnvRewrite"
+                "./internal/httpclient:FuzzParseInsomniaExport"
+                "./internal/app:FuzzProxyTapRedaction"
+                "./internal/plugins:FuzzPluginMCPToolArgs"
+                "./internal/app:FuzzMCPPolicyEval"
+                "./internal/daemon:FuzzDaemonIPCv6"
+                "./internal/config:FuzzConfigSchemaV6"
+              )
+              ;;
+            3)
+              targets=(
+                "./internal/store:FuzzRedact"
+                "./internal/db:FuzzCronScheduleField"
+                "./internal/db:FuzzExportRowsSanitize"
+                "./internal/redisx:FuzzRedactRedisArgs"
+                "./internal/ssh:FuzzParseSSHConfig"
+                "./internal/ssh:FuzzKnownHostsLine"
+                "./internal/githost:FuzzParseForgeWebhookOrURL"
+                "./internal/httpclient:FuzzParseHAR"
+                "./internal/workspace:FuzzParseLockfile"
+                "./internal/plugins:FuzzPluginLogParse"
+                "./internal/daemon:FuzzPTYMuxFrame"
+                "./internal/config:FuzzMigrateV5ToV6"
+              )
+              ;;
+            *)
+              echo "Unexpected shard index: $SHARD"
+              exit 1
+              ;;
+          esac
           for entry in "${targets[@]}"; do
             pkg="${entry%%:*}"
             fn="${entry##*:}"
-            echo "::group::Fuzz ${pkg} ${fn}"
+            echo "::group::Fuzz shard ${SHARD}: ${pkg} ${fn}"
             go test -tags purego -fuzz="^${fn}$" -fuzztime=30s "${pkg}"
             echo "::endgroup::"
           done
