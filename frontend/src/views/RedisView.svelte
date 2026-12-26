@@ -103,6 +103,16 @@
             <RedisLuaPipelinePane conn={ctrl.activeConn} onGuardMutation={ctrl.guardProdMutation} {onLog} />
           {:else if ctrl.mainPaneMode === 'memory'}
             <RedisMemoryTreePane conn={ctrl.activeConn} onGuardMutation={ctrl.guardProdMutation} {onLog} />
+          {:else if ctrl.mainPaneMode === 'snapshots'}
+            {#await import('./redis/RedisSnapshotPane.svelte') then mod}
+              <mod.default
+                connId={ctrl.selectedId}
+                connEnv={ctrl.activeConn?.env ?? ''}
+                connLabel={ctrl.activeConn?.label ?? ''}
+                onGuardMutation={ctrl.guardProdMutation}
+                {onLog}
+              />
+            {/await}
           {:else}
             <RedisInspectorPane
               inspectorTab={ctrl.inspectorTab}

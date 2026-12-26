@@ -6,7 +6,7 @@ export const MAX_JSON_DETECT_BYTES = 64 * 1024;
 export const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 export const BLOCKED_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-export type HttpTopMode = 'client' | 'webhooks' | 'traffic';
+export type HttpTopMode = 'client' | 'grpc' | 'webhooks' | 'traffic';
 export type HttpClientProtocol = 'rest' | 'graphql' | 'ws' | 'sse';
 export type HttpWorkspaceMode = 'client' | 'graphql' | 'ws' | 'sse' | 'webhooks';
 export type HttpAuthType = 'none' | 'bearer' | 'basic' | 'api-key';

@@ -53,7 +53,7 @@ export class RedisController {
   formOpen = $state(false);
   editingConn = $state<RedisConnection | null>(null);
   inspectorTab = $state<RedisInspectorTab>('value');
-  mainPaneMode = $state<'explorer' | 'stats' | 'lua' | 'memory'>('explorer');
+  mainPaneMode = $state<'explorer' | 'stats' | 'lua' | 'memory' | 'snapshots'>('explorer');
   loadingConns = $state(false);
   testingId = $state('');
   scanning = $state(false);

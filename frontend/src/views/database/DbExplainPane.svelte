@@ -29,10 +29,11 @@
   }: Props = $props();
 
   let plan = $state.raw<ExplainPlanResult | null>(null);
+  let baselinePlan = $state.raw<ExplainPlanResult | null>(null);
   let loading = $state(false);
   let errMsg = $state('');
   let analyzeMode = $state(false);
-  let viewMode = $state<'tree' | 'raw'>('tree');
+  let viewMode = $state<'tree' | 'raw' | 'diff'>('tree');
   let prodConfirmOpen = $state(false);
   let reqSeq = 0;
   let lastTrigger = 0;
@@ -40,6 +41,7 @@
   const modeTabs: UiTabItem[] = [
     { id: 'tree', label: 'Tree' },
     { id: 'raw', label: 'Raw' },
+    { id: 'diff', label: 'Diff' },
   ];
 
   const rows = $derived(flattenExplainPlan(plan));
@@ -136,13 +138,25 @@
         <span>ANALYZE{isProd ? ' (prod)' : ''}</span>
       </label>
       {#if plan}
+        <UiButton
+          size="sm"
+          variant="ghost"
+          icon="bookmark"
+          title="Save current plan as baseline for regression diff"
+          onclick={() => {
+            baselinePlan = plan;
+            onLog?.('db', 'info', 'Pinned current EXPLAIN plan as regression diff baseline');
+          }}
+        >
+          {baselinePlan === plan ? 'Pinned' : 'Pin baseline'}
+        </UiButton>
         <UiTabs
           variant="segmented"
           size="sm"
           ariaLabel="Explain plan view mode"
           items={modeTabs}
           value={viewMode}
-          onValueChange={(v) => (viewMode = v === 'raw' ? 'raw' : 'tree')}
+          onValueChange={(v) => (viewMode = v === 'raw' ? 'raw' : v === 'diff' ? 'diff' : 'tree')}
         />
       {/if}
       <UiButton
@@ -185,6 +199,10 @@
         title="No explain plan yet"
         description="Run Explain (or toggle ANALYZE for actual rows & timing) to visualize query cost, row estimates, and scan warnings."
       />
+    {:else if viewMode === 'diff'}
+      {#await import('./DbPlanDiffPane.svelte') then mod}
+        <mod.default {baselinePlan} candidatePlan={plan} {onLog} />
+      {/await}
     {:else if viewMode === 'raw'}
       {#if rawFormatted}
         <pre class="exp-raw mono">{rawFormatted}</pre>

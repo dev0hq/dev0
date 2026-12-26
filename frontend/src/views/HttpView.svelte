@@ -65,6 +65,7 @@
 
   const modeTabs = $derived<UiTabItem[]>([
     { id: 'client', label: 'Client' },
+    { id: 'grpc', label: 'gRPC' },
     { id: 'webhooks', label: 'Webhooks', count: whEvents.length || undefined },
     { id: 'traffic', label: 'Traffic' },
   ]);
@@ -349,6 +350,10 @@
         onSafeCopy={(text, msg) => void safeCopy(text, msg)}
         {onLog}
       />
+    {:else if activeMode === 'grpc'}
+      {#await import('./http/HttpGrpcPane.svelte') then mod}
+        <mod.default {onLog} />
+      {/await}
     {:else if activeMode === 'traffic'}
       <HttpTrafficPanel
         {sites}
