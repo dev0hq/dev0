@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -37,6 +40,9 @@ func setupDBProFixture(t *testing.T) (*DBAPI, *fakeSecretStore, string, store.DB
 	cfg.SafeModeDefault = true
 
 	mod := NewDBModule()
+	if err := st.ApplyModuleMigrations("database", mod.Migrations()); err != nil {
+		t.Fatalf("ApplyModuleMigrations: %v", err)
+	}
 	deps := Deps{
 		StopCtx: context.Background(),
 		DB:      st,
@@ -112,14 +118,17 @@ func TestDBProEncryptedBackupV2KeyringOnlyAndV1Compat(t *testing.T) {
 	}
 
 	// Legacy DEV0ENC1 archive restores cleanly via RestoreEncryptedDBBackupV2.
+	var legacyGZ bytes.Buffer
+	gzw := gzip.NewWriter(&legacyGZ)
+	if _, err := gzw.Write([]byte("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT);\n")); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := gzw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
 	v1Path := filepath.Join(dir, "legacy.sql.gz.enc")
-	if _, err := api.ExportEncryptedDBBackup(srcConn.ID, db.SQLExportOptions{
-		OutPath:            v1Path,
-		IncludeDropTable:   true,
-		IncludeCreateTable: true,
-		IncludeData:        true,
-	}, secrets.data[ref]); err != nil {
-		t.Fatalf("ExportEncryptedDBBackup v1: %v", err)
+	if err := db.WriteEncryptedBackupFile(v1Path, legacyGZ.Bytes(), secrets.data[ref]); err != nil {
+		t.Fatalf("WriteEncryptedBackupFile v1: %v", err)
 	}
 	hdr1, err := api.InspectEncryptedDBBackup(v1Path)
 	if err != nil || hdr1.Format != "DEV0ENC1" {
@@ -175,5 +184,58 @@ func TestDBProDataDiffStreamAndSavepointRPCs(t *testing.T) {
 	}
 	if err := api.RollbackDBTx(srcConn.ID); err != nil {
 		t.Fatalf("RollbackDBTx: %v", err)
+	}
+}
+
+func TestDBProBackupKeyringRefsCRUDAndDecompCap(t *testing.T) {
+	api, secrets, dir, srcConn, tgtConn, _, _ := setupDBProFixture(t)
+
+	// Standalone keyring ref CRUD (no schedule required).
+	if _, err := api.SaveDBBackupKeyringRef("", "pw"); err == nil {
+		t.Fatal("expected empty label rejected")
+	}
+	ref, err := api.SaveDBBackupKeyringRef("Archive Key", "super-secret-standalone")
+	if err != nil {
+		t.Fatalf("SaveDBBackupKeyringRef: %v", err)
+	}
+	if ref.ID == "" || !strings.HasPrefix(ref.PassphraseRef, "bakpass") {
+		t.Fatalf("unexpected ref: %+v", ref)
+	}
+	list, err := api.ListDBBackupKeyringRefs()
+	if err != nil || len(list) != 1 || list[0].ID != ref.ID {
+		t.Fatalf("ListDBBackupKeyringRefs: list=%+v err=%v", list, err)
+	}
+	if _, ok := secrets.data[ref.PassphraseRef]; !ok {
+		t.Fatal("expected secret stored in OS keyring")
+	}
+
+	// Verify decompression cap rejects oversized payload.
+	var gz bytes.Buffer
+	gzw := gzip.NewWriter(&gz)
+	_, _ = gzw.Write([]byte(strings.Repeat("SELECT 1;\n", 100)))
+	_ = gzw.Close()
+	bombPath := filepath.Join(dir, "bomb.sql.gz.enc")
+	if err := db.WriteEncryptedBackupFile(bombPath, gz.Bytes(), "super-secret-standalone"); err != nil {
+		t.Fatalf("write bomb fixture: %v", err)
+	}
+	sqlMgr, _, err := api.m.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restoreEncryptedBackupWithCap(sqlMgr, tgtConn, "", bombPath, "super-secret-standalone", 128); err == nil || !strings.Contains(err.Error(), "safety limit") {
+		t.Fatalf("expected decompression cap error, got %v", err)
+	}
+
+	// Delete removes both SQLite row and OS keyring entry.
+	_ = srcConn
+	if err := api.DeleteDBBackupKeyringRef(ref.ID); err != nil {
+		t.Fatalf("DeleteDBBackupKeyringRef: %v", err)
+	}
+	list, err = api.ListDBBackupKeyringRefs()
+	if err != nil || len(list) != 0 {
+		t.Fatalf("expected empty keyring refs after delete, got %+v err=%v", list, err)
+	}
+	if _, ok := secrets.data[ref.PassphraseRef]; ok {
+		t.Fatal("expected secret deleted from OS keyring")
 	}
 }

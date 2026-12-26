@@ -66,6 +66,7 @@ func (m *DBModule) Migrations() []store.Migration {
 			SELECT id, 'Migrated', name, connection_id, statement, created_at FROM db_query_bookmarks;
 			DROP TABLE IF EXISTS db_query_bookmarks;`,
 		},
+		backupKeyringRefsMigration(),
 	}
 }
 

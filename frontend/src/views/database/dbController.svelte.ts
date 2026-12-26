@@ -82,6 +82,7 @@ export class DbController {
 
     this.ops = new DbBackupDiffStore({
       getActive: () => this.conn.active,
+      getActiveDatabase: () => this.conn.activeDatabase,
       getActiveTable: () => this.conn.activeTable,
       getResult: () => this.query.result,
       onLog: opts.onLog,

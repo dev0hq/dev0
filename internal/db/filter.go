@@ -350,6 +350,13 @@ func BuildPreviewTableSQL(engine, table string, opts TablePreviewOptions) (strin
 	if offset < 0 {
 		offset = 0
 	}
+	if eng == "mssql" {
+		if len(orderParts) == 0 {
+			b.WriteString(" ORDER BY (SELECT NULL)")
+		}
+		fmt.Fprintf(&b, " OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", offset, limit)
+		return b.String(), args, nil
+	}
 	fmt.Fprintf(&b, " LIMIT %d OFFSET %d", limit, offset)
 	return b.String(), args, nil
 }

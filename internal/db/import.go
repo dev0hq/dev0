@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -83,186 +82,28 @@ func writeStmtByte(cur *strings.Builder, b byte) error {
 
 // splitSQLStream streams SQL statements from r into emit, keeping memory O(single statement).
 func splitSQLStream(r *bufio.Reader, emit func(stmt string) error) error {
-	delimiter := ";"
-	var cur strings.Builder
-
-	inSingle := false
-	inDouble := false
-	inBacktick := false
-	inLineComment := false
-	inBlockComment := false
-	atLineStart := true
-
-	for {
-		ch, err := readByteNorm(r)
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				return err
-			}
-			break
-		}
-
-		if inLineComment {
-			if ch == '\n' {
-				inLineComment = false
-				if err := writeStmtByte(&cur, '\n'); err != nil {
-					return err
-				}
-				atLineStart = true
-			}
-			continue
-		}
-		if inBlockComment {
-			if ch == '*' {
-				if next, perr := r.Peek(1); perr == nil && len(next) == 1 && next[0] == '/' {
-					_, _ = r.ReadByte()
-					inBlockComment = false
-					atLineStart = false
-				}
-			}
-			continue
-		}
-
-		if !inSingle && !inDouble && !inBacktick {
-			if atLineStart {
-				if ch == ' ' || ch == '\t' {
-					if err := writeStmtByte(&cur, ch); err != nil {
-						return err
-					}
-					continue
-				}
-				if eqFoldASCII(ch, 'd') {
-					peek, _ := r.Peek(9)
-					if isDelimiterPrefix(ch, peek) {
-						_, _ = r.Discard(9)
-						var lineBuf strings.Builder
-						for {
-							lb, lerr := readByteNorm(r)
-							if lerr != nil {
-								if !errors.Is(lerr, io.EOF) {
-									return lerr
-								}
-								break
-							}
-							if lb == '\n' {
-								break
-							}
-							if lineBuf.Len() < 1024 {
-								lineBuf.WriteByte(lb)
-							}
-						}
-						parts := strings.Fields(lineBuf.String())
-						if len(parts) >= 1 {
-							delimiter = parts[0]
-						}
-						atLineStart = true
-						continue
-					}
-				}
-			}
-
-			if ch == '-' {
-				if next, perr := r.Peek(1); perr == nil && len(next) == 1 && next[0] == '-' {
-					_, _ = r.ReadByte()
-					inLineComment = true
-					atLineStart = false
-					continue
-				}
-			}
-			if ch == '#' {
-				inLineComment = true
-				atLineStart = false
-				continue
-			}
-			if ch == '/' {
-				if next, perr := r.Peek(1); perr == nil && len(next) == 1 && next[0] == '*' {
-					_, _ = r.ReadByte()
-					inBlockComment = true
-					atLineStart = false
-					continue
-				}
-			}
-			if delimiter != "" && ch == delimiter[0] {
-				matched := len(delimiter) == 1
-				if !matched {
-					peek, _ := r.Peek(len(delimiter) - 1)
-					if len(peek) == len(delimiter)-1 && string(peek) == delimiter[1:] {
-						_, _ = r.Discard(len(delimiter) - 1)
-						matched = true
-					}
-				}
-				if matched {
-					if s := strings.TrimSpace(cur.String()); s != "" {
-						if err := emit(s); err != nil {
-							return err
-						}
-					}
-					cur.Reset()
-					atLineStart = false
-					continue
-				}
-			}
-		}
-
-		if ch == '\\' && (inSingle || inDouble) {
-			next, nerr := readByteNorm(r)
-			if nerr == nil {
-				if cur.Len()+2 > maxSQLStatementBytes {
-					return fmt.Errorf("SQL statement exceeds %d MiB limit", maxSQLStatementBytes>>20)
-				}
-				cur.WriteByte(ch)
-				cur.WriteByte(next)
-				atLineStart = next == '\n'
-				continue
-			}
-			if !errors.Is(nerr, io.EOF) {
-				return nerr
-			}
-		}
-
-		if ch == '\'' && !inDouble && !inBacktick {
-			if inSingle {
-				if next, perr := r.Peek(1); perr == nil && len(next) == 1 && next[0] == '\'' {
-					_, _ = r.ReadByte()
-					if cur.Len()+2 > maxSQLStatementBytes {
-						return fmt.Errorf("SQL statement exceeds %d MiB limit", maxSQLStatementBytes>>20)
-					}
-					cur.WriteString("''")
-					atLineStart = false
-					continue
-				}
-			}
-			inSingle = !inSingle
-		} else if ch == '"' && !inSingle && !inBacktick {
-			inDouble = !inDouble
-		} else if ch == '`' && !inSingle && !inDouble {
-			inBacktick = !inBacktick
-		}
-
-		if err := writeStmtByte(&cur, ch); err != nil {
-			return err
-		}
-		atLineStart = ch == '\n'
-	}
-
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		return emit(s)
-	}
-	return nil
+	return splitSQLStreamForDialect(r, DialectMySQL, emit)
 }
 
 // SplitSQLStatements splits a SQL dump safely respecting quotes, escapes, comments, and DELIMITER.
 func SplitSQLStatements(sqlText string) []string {
+	return SplitSQLStatementsForDialect(sqlText, string(DialectMySQL))
+}
+
+// SplitSQLStatementsForDialect splits a SQL dump using dialect-aware quoting, comment,
+// PostgreSQL dollar-quoting ($$ / $tag$), and standard-conforming string rules.
+func SplitSQLStatementsForDialect(sqlText, engine string) []string {
 	var stmts []string
 	r := bufio.NewReaderSize(strings.NewReader(sqlText), 64*1024)
-	_ = splitSQLStream(r, func(stmt string) error {
+	_ = splitSQLStreamForDialect(r, NormalizeSQLDialect(engine), func(stmt string) error {
 		stmts = append(stmts, stmt)
 		return nil
 	})
 	return stmts
 }
 
-// ImportSQLFile streams and executes every statement from a local .sql dump against conn.
+// ImportSQLFile streams and executes every statement from a local .sql dump against conn
+// without a 64 MiB total-file cap (each individual statement remains capped at 16 MiB).
 func (m *Manager) ImportSQLFile(conn store.DBConnection, password, filePath string) (ImportResult, error) {
 	if conn.ReadOnly {
 		return ImportResult{}, fmt.Errorf("connection %q is read-only", conn.Label)
@@ -277,15 +118,21 @@ func (m *Manager) ImportSQLFile(conn store.DBConnection, password, filePath stri
 	if !info.Mode().IsRegular() {
 		return ImportResult{}, fmt.Errorf("SQL import path %q is not a regular file", filePath)
 	}
-	if info.Size() > maxImportFileBytes {
-		return ImportResult{}, fmt.Errorf("SQL file exceeds %d MiB limit", maxImportFileBytes>>20)
-	}
 	f, err := os.Open(filePath)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("open SQL file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	return m.importSQLReader(conn, password, filePath, io.LimitReader(f, maxImportFileBytes+1))
+	return m.ImportSQLReader(conn, password, filePath, f)
+}
+
+// ImportSQLReader streams and executes SQL statements from src using dialect-aware splitting
+// with O(single statement) memory and no 64 MiB total-stream cap.
+func (m *Manager) ImportSQLReader(conn store.DBConnection, password, sourceLabel string, src io.Reader) (ImportResult, error) {
+	if src == nil {
+		return ImportResult{}, fmt.Errorf("SQL reader is required")
+	}
+	return m.importSQLReader(conn, password, sourceLabel, src)
 }
 
 // ImportSQLText executes raw SQL dump content (used by both file picker and drag-and-drop).
@@ -296,7 +143,7 @@ func (m *Manager) ImportSQLText(conn store.DBConnection, password, sourceLabel, 
 	if int64(len(sqlText)) > maxImportFileBytes {
 		return ImportResult{}, fmt.Errorf("SQL text exceeds %d MiB limit", maxImportFileBytes>>20)
 	}
-	return m.importSQLReader(conn, password, sourceLabel, strings.NewReader(sqlText))
+	return m.ImportSQLReader(conn, password, sourceLabel, strings.NewReader(sqlText))
 }
 
 func (m *Manager) importSQLReader(conn store.DBConnection, password, sourceLabel string, src io.Reader) (ImportResult, error) {
@@ -337,7 +184,7 @@ func (m *Manager) importSQLReader(conn store.DBConnection, password, sourceLabel
 	}()
 
 	reader := bufio.NewReaderSize(src, 64*1024)
-	err := splitSQLStream(reader, func(stmt string) error {
+	err := splitSQLStreamForDialect(reader, NormalizeSQLDialect(engine), func(stmt string) error {
 		if dbHandle == nil {
 			h, err := m.open(conn, password)
 			if err != nil {

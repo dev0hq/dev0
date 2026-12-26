@@ -99,7 +99,7 @@ var safeDefaultKeywords = map[string]bool{
 func normalizeDDLEngine(engine string) (string, error) {
 	eng := strings.ToLower(strings.TrimSpace(engine))
 	switch eng {
-	case "mysql", "mariadb", "postgres", "sqlite":
+	case "mysql", "mariadb", "postgres", "sqlite", "mssql":
 		return eng, nil
 	default:
 		return "", fmt.Errorf("unsupported database engine %q", engine)
@@ -245,6 +245,9 @@ func BuildAlterTableSQL(engine, table string, op TableAlterOp) (string, error) {
 		if derr != nil {
 			return "", derr
 		}
+		if eng == "mssql" {
+			return fmt.Sprintf("ALTER TABLE %s ADD %s;", qTbl, def), nil
+		}
 		return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", qTbl, def), nil
 
 	case "dropcolumn":
@@ -272,6 +275,13 @@ func BuildAlterTableSQL(engine, table string, op TableAlterOp) (string, error) {
 		if nerr != nil {
 			return "", nerr
 		}
+		if eng == "mssql" {
+			rawTbl := strings.TrimSpace(table)
+			if !strings.Contains(rawTbl, ".") {
+				rawTbl = "dbo." + rawTbl
+			}
+			return fmt.Sprintf("EXEC sp_rename N%s, N%s, 'COLUMN';", quoteSQLString("mssql", rawTbl+"."+oldName), quoteSQLString("mssql", newName)), nil
+		}
 		return fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s;", qTbl, qOld, qNew), nil
 
 	case "altercolumntype":
@@ -296,6 +306,8 @@ func BuildAlterTableSQL(engine, table string, op TableAlterOp) (string, error) {
 			return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s;", qTbl, qCol, colType), nil
 		case "mysql", "mariadb":
 			return fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s %s;", qTbl, qCol, colType), nil
+		case "mssql":
+			return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s;", qTbl, qCol, colType), nil
 		default:
 			return fmt.Sprintf(
 				"-- SQLite does not support ALTER COLUMN TYPE directly.\n-- Recreate %s with %s %s and copy rows inside a transaction.",
@@ -386,7 +398,7 @@ func BuildAlterTableSQL(engine, table string, op TableAlterOp) (string, error) {
 		if qerr != nil {
 			return "", qerr
 		}
-		if isMySQLFamily(eng) {
+		if isMySQLFamily(eng) || eng == "mssql" {
 			return fmt.Sprintf("DROP INDEX %s ON %s;", qIdx, qTbl), nil
 		}
 		return fmt.Sprintf("DROP INDEX %s;", qIdx), nil

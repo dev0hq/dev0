@@ -43,6 +43,43 @@ import * as store$0 from "../store/models.js";
 import * as vhosts$0 from "../vhosts/models.js";
 
 /**
+ * BackupKeyringRef stores metadata for a standalone backup encryption passphrase
+ * whose secret lives exclusively in the OS keyring under PassphraseRef.
+ */
+export class BackupKeyringRef {
+    "id": string;
+    "label": string;
+    "passphraseRef": string;
+    "createdAt": string;
+
+    /** Creates a new BackupKeyringRef instance. */
+    constructor($$source: Partial<BackupKeyringRef> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("passphraseRef" in $$source)) {
+            this["passphraseRef"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BackupKeyringRef instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BackupKeyringRef {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BackupKeyringRef($$parsedSource as Partial<BackupKeyringRef>);
+    }
+}
+
+/**
  * BootstrapPayload is returned once on app boot to hydrate the Svelte shell.
  */
 export class BootstrapPayload {

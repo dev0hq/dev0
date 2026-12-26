@@ -20,49 +20,6 @@ type scannedStmt struct {
 	tokens []sqlToken
 }
 
-func isDollarTagStart(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
-}
-
-func isDollarTagCont(b byte) bool {
-	return isDollarTagStart(b) || (b >= '0' && b <= '9')
-}
-
-// matchDollarTag returns the length of a PostgreSQL dollar-quote delimiter starting at s[i] (including both '$'),
-// or 0 if s[i:] does not begin with $$ or $tag$.
-func matchDollarTag(s string, i int) int {
-	if i >= len(s) || s[i] != '$' {
-		return 0
-	}
-	if i+1 < len(s) && s[i+1] == '$' {
-		return 2
-	}
-	j := i + 1
-	if j >= len(s) || !isDollarTagStart(s[j]) {
-		return 0
-	}
-	j++
-	for j < len(s) && isDollarTagCont(s[j]) {
-		j++
-	}
-	if j < len(s) && s[j] == '$' {
-		return j - i + 1
-	}
-	return 0
-}
-
-type sqlScanMode struct {
-	backslashEscape bool
-	hashComment     bool
-	bracketIdent    bool
-}
-
-type sqlScanFlags struct {
-	sawBackslashInSingle bool
-	sawHash              bool
-	sawBracket           bool
-}
-
 // scanAndSplitSQL parses SQL into semicolon-delimited statements while skipping comments and quoted/dollar-quoted strings.
 // It returns unclosed=true when a string literal or block comment is not properly terminated.
 func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
@@ -70,226 +27,46 @@ func scanAndSplitSQL(sqlText string) (stmts []scannedStmt, unclosed bool) {
 		backslashEscape: true,
 		hashComment:     true,
 		bracketIdent:    false,
+		dollarQuote:     true,
+		execComment:     true,
 	})
 	return stmts, unclosed
 }
 
 func scanAndSplitSQLWithMode(sqlText string, mode sqlScanMode) (stmts []scannedStmt, unclosed bool, flags sqlScanFlags) {
-	var (
-		curTokens []sqlToken
-		depth     int
-		prevSym   byte
-	)
+	mode.dollarQuote = true
+	mode.execComment = true
+	lexTokens, uncl, lexFlags := LexSQL(sqlText, mode)
+	flags = lexFlags
+	unclosed = uncl
+
+	var curTokens []sqlToken
 	flush := func() {
 		if len(curTokens) > 0 {
 			stmts = append(stmts, scannedStmt{tokens: curTokens})
 			curTokens = nil
 		}
-		depth = 0
-		prevSym = 0
 	}
 
-	inSingle := false
-	inSingleEscape := false
-	inDouble := false
-	inBacktick := false
-	inBracket := false
-	inLineComment := false
-	inBlockComment := false
-	execCommentDepth := 0
-	dollarTag := ""
-
-	for i := 0; i < len(sqlText); i++ {
-		ch := sqlText[i]
-		var next byte
-		if i+1 < len(sqlText) {
-			next = sqlText[i+1]
-		}
-		if inLineComment {
-			if ch == '\n' {
-				inLineComment = false
-			}
-			continue
-		}
-		if inBlockComment {
-			if ch == '*' && next == '/' {
-				inBlockComment = false
-				i++
-			}
-			continue
-		}
-		if dollarTag != "" {
-			if ch == '$' && strings.HasPrefix(sqlText[i:], dollarTag) {
-				i += len(dollarTag) - 1
-				dollarTag = ""
-				prevSym = '$'
-			}
-			continue
-		}
-		if inSingle {
-			if ch == '\\' {
-				flags.sawBackslashInSingle = true
-			}
-			if inSingleEscape && ch == '\\' && next != 0 {
-				i++
-				continue
-			}
-			if ch == '\'' {
-				if next == '\'' {
-					i++
-				} else {
-					inSingle = false
-					inSingleEscape = false
-					prevSym = '\''
-				}
-			}
-			continue
-		}
-		if inDouble {
-			if ch == '"' {
-				if next == '"' {
-					i++
-				} else {
-					inDouble = false
-					prevSym = '"'
-				}
-			}
-			continue
-		}
-		if inBacktick {
-			if ch == '`' {
-				if next == '`' {
-					i++
-				} else {
-					inBacktick = false
-					prevSym = '`'
-				}
-			}
-			continue
-		}
-		if inBracket {
-			if ch == ']' {
-				if next == ']' {
-					i++
-				} else {
-					inBracket = false
-					prevSym = ']'
-				}
-			}
-			continue
-		}
-
-		// Outside strings and comments.
-		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
-			continue
-		}
-		if execCommentDepth > 0 && ch == '*' && next == '/' {
-			execCommentDepth--
-			i++
-			continue
-		}
-		if ch == '-' && next == '-' {
-			inLineComment = true
-			i++
-			continue
-		}
-		if ch == '#' {
-			flags.sawHash = true
-			if mode.hashComment {
-				inLineComment = true
-				continue
-			}
-			prevSym = ch
-			continue
-		}
-		if ch == '/' && next == '*' {
-			// MySQL conditional/executable comments (/*! ... */ and /*!50000 ... */) execute their body.
-			if i+2 < len(sqlText) && sqlText[i+2] == '!' {
-				execCommentDepth++
-				i += 2
-				for i+1 < len(sqlText) && sqlText[i+1] >= '0' && sqlText[i+1] <= '9' {
-					i++
-				}
-				continue
-			}
-			inBlockComment = true
-			i++
-			continue
-		}
-		if (ch == 'E' || ch == 'e') && next == '\'' && prevSym != 'A' {
-			inSingle = true
-			inSingleEscape = true
-			i++
-			continue
-		}
-		if ch == '\'' {
-			inSingle = true
-			inSingleEscape = mode.backslashEscape
-			continue
-		}
-		if ch == '"' {
-			inDouble = true
-			continue
-		}
-		if ch == '`' {
-			inBacktick = true
-			continue
-		}
-		if ch == '[' {
-			flags.sawBracket = true
-			if mode.bracketIdent {
-				inBracket = true
-				continue
-			}
-			prevSym = ch
-			continue
-		}
-		if ch == '$' {
-			if tagLen := matchDollarTag(sqlText, i); tagLen > 0 {
-				dollarTag = sqlText[i : i+tagLen]
-				i += tagLen - 1
-				continue
-			}
-		}
-		if ch == ';' {
+	for _, tok := range lexTokens {
+		switch tok.Kind {
+		case SQLTokSemicolon:
 			flush()
-			continue
-		}
-		if ch == '(' {
-			depth++
-			prevSym = '('
-			continue
-		}
-		if ch == ')' {
-			if depth > 0 {
-				depth--
-			}
-			prevSym = ')'
-			continue
-		}
-		if ch == '=' {
-			curTokens = append(curTokens, sqlToken{upper: "=", depth: depth, prevSym: prevSym})
-			prevSym = '='
-			continue
-		}
-		if isIdentByte(ch) {
-			start := i
-			for i+1 < len(sqlText) && isIdentByte(sqlText[i+1]) {
-				i++
-			}
+		case SQLTokWord:
 			curTokens = append(curTokens, sqlToken{
-				upper:   strings.ToUpper(sqlText[start : i+1]),
-				depth:   depth,
-				prevSym: prevSym,
+				upper:   tok.Upper,
+				depth:   tok.Depth,
+				prevSym: tok.PrevSym,
 			})
-			prevSym = 'A'
-			continue
+		case SQLTokSymbol:
+			if tok.Raw == "=" {
+				curTokens = append(curTokens, sqlToken{
+					upper:   "=",
+					depth:   tok.Depth,
+					prevSym: tok.PrevSym,
+				})
+			}
 		}
-		prevSym = ch
-	}
-
-	if inSingle || inDouble || inBacktick || inBracket || inBlockComment || execCommentDepth > 0 || dollarTag != "" {
-		unclosed = true
 	}
 	flush()
 	return stmts, unclosed, flags
@@ -664,10 +441,6 @@ func firstSQLVerb(s string) string {
 	return strings.ToUpper(body[:end])
 }
 
-func isIdentByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
-}
-
 func eqFoldLimit(s string) bool {
 	if len(s) != 5 {
 		return false
@@ -747,8 +520,40 @@ func ValidateQuery(sqlText string, readOnly, safeMode bool) error {
 	return nil
 }
 
+// hasTopLevelMSSQLBound reports whether sql already contains TOP, OFFSET, or FETCH at top level.
+func hasTopLevelMSSQLBound(sql string) bool {
+	stmts, _, _ := scanAndSplitSQLWithMode(sql, sqlScanModeForDialect(DialectMSSQL))
+	for _, st := range stmts {
+		for _, tok := range st.tokens {
+			if tok.depth == 0 && (tok.upper == "TOP" || tok.upper == "OFFSET" || tok.upper == "FETCH") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasTopLevelOrderBy reports whether sql contains an ORDER BY clause at parenthesis depth 0.
+func hasTopLevelOrderBy(sql string, mode sqlScanMode) bool {
+	stmts, _, _ := scanAndSplitSQLWithMode(sql, mode)
+	for _, st := range stmts {
+		for i := 0; i+1 < len(st.tokens); i++ {
+			if st.tokens[i].depth == 0 && st.tokens[i].upper == "ORDER" && st.tokens[i+1].upper == "BY" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // InjectPagination wraps simple SELECT statements lacking LIMIT with a safe page bound.
 func InjectPagination(sqlText string, limit, offset int) string {
+	return InjectPaginationForEngine("", sqlText, limit, offset)
+}
+
+// InjectPaginationForEngine applies dialect-aware pagination:
+// T-SQL OFFSET/FETCH for MSSQL, LIMIT/OFFSET for SQLite, MySQL, MariaDB, and PostgreSQL.
+func InjectPaginationForEngine(engine, sqlText string, limit, offset int) string {
 	if limit <= 0 {
 		limit = defaultQueryLimit
 	} else if limit > maxQueryLimit {
@@ -765,6 +570,19 @@ func InjectPagination(sqlText string, limit, offset int) string {
 	case "SELECT", "WITH":
 	default:
 		return sqlText
+	}
+	dialect := NormalizeSQLDialect(engine)
+	if dialect == DialectMSSQL {
+		if hasTopLevelMSSQLBound(trimmed) {
+			return trimmed
+		}
+		if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, sqlScanModeForDialect(DialectMSSQL)); unclosed || len(stmts) > 1 {
+			return sqlText
+		}
+		if !hasTopLevelOrderBy(trimmed, sqlScanModeForDialect(DialectMSSQL)) {
+			return fmt.Sprintf("%s ORDER BY (SELECT NULL) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
+		}
+		return fmt.Sprintf("%s OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
 	}
 	if hasTopLevelLimit(trimmed) {
 		return trimmed

@@ -79,91 +79,7 @@ func normalizeStreamSyncCap(n int) int {
 }
 
 func checkBalancedWhereParens(s string, mode sqlScanMode) error {
-	depth := 0
-	inSingle := false
-	inSingleEscape := false
-	inDouble := false
-	inBacktick := false
-	inBracket := false
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		var next byte
-		if i+1 < len(s) {
-			next = s[i+1]
-		}
-		if inSingle {
-			if inSingleEscape && ch == '\\' && next != 0 {
-				i++
-				continue
-			}
-			if ch == '\'' {
-				if next == '\'' {
-					i++
-				} else {
-					inSingle = false
-					inSingleEscape = false
-				}
-			}
-			continue
-		}
-		if inDouble {
-			if ch == '"' {
-				if next == '"' {
-					i++
-				} else {
-					inDouble = false
-				}
-			}
-			continue
-		}
-		if inBacktick {
-			if ch == '`' {
-				if next == '`' {
-					i++
-				} else {
-					inBacktick = false
-				}
-			}
-			continue
-		}
-		if inBracket {
-			if ch == ']' {
-				if next == ']' {
-					i++
-				} else {
-					inBracket = false
-				}
-			}
-			continue
-		}
-		switch ch {
-		case '\'':
-			inSingle = true
-			inSingleEscape = mode.backslashEscape
-		case '"':
-			inDouble = true
-		case '`':
-			inBacktick = true
-		case '[':
-			if mode.bracketIdent {
-				inBracket = true
-			}
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return fmt.Errorf("blocked: WHERE filter has unbalanced parentheses")
-			}
-		}
-	}
-	if inSingle || inDouble || inBacktick || inBracket {
-		return fmt.Errorf("blocked: WHERE filter contains unterminated quote or identifier")
-	}
-	if depth != 0 {
-		return fmt.Errorf("blocked: WHERE filter has unbalanced parentheses")
-	}
-	return nil
+	return checkBalancedParensWithLexer(s, mode)
 }
 
 func validateDataDiffWhere(where string) (string, error) {
@@ -224,7 +140,49 @@ type diffCursor struct {
 	hasher  hash.Hash
 }
 
-func openDiffCursor(ctx context.Context, handle *sql.DB, engine, table string, keyCols []string, where string, maxRows int) (*diffCursor, error) {
+func isTextKeyType(typ string) bool {
+	t := strings.ToLower(strings.TrimSpace(typ))
+	for _, needle := range []string{"char", "text", "clob", "varchar", "nvarchar", "nchar", "citext", "uuid", "guid"} {
+		if strings.Contains(t, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveKeyTextMap(ctx context.Context, handle *sql.DB, engine, table string, keyCols []string) map[string]bool {
+	out := make(map[string]bool, len(keyCols))
+	cols, err := describeTableWithHandle(ctx, handle, engine, table)
+	if err != nil {
+		return out
+	}
+	for _, c := range cols {
+		if isTextKeyType(c.Type) {
+			out[strings.ToLower(c.Name)] = true
+		}
+	}
+	return out
+}
+
+func formatDiffOrderExpr(engine, quotedCol string, isText bool) string {
+	if !isText {
+		return quotedCol
+	}
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case "sqlite":
+		return quotedCol + " COLLATE BINARY"
+	case "mysql", "mariadb":
+		return "BINARY " + quotedCol
+	case "postgres":
+		return quotedCol + ` COLLATE "C"`
+	case "mssql":
+		return quotedCol + " COLLATE Latin1_General_BIN2"
+	default:
+		return quotedCol
+	}
+}
+
+func openDiffCursor(ctx context.Context, handle *sql.DB, engine, table string, keyCols []string, textKeys map[string]bool, where string, maxRows int) (*diffCursor, error) {
 	qTbl, err := quoteTableIdent(engine, table)
 	if err != nil {
 		return nil, err
@@ -235,7 +193,7 @@ func openDiffCursor(ctx context.Context, handle *sql.DB, engine, table string, k
 		if qerr != nil {
 			return nil, qerr
 		}
-		orderCols = append(orderCols, qk)
+		orderCols = append(orderCols, formatDiffOrderExpr(engine, qk, textKeys[strings.ToLower(k)]))
 	}
 	var qb strings.Builder
 	qb.WriteString("SELECT * FROM ")
@@ -490,13 +448,15 @@ func (m *Manager) DiffTableDataStream(
 	if maxRows < 0 {
 		maxRows = 0
 	}
-	srcCur, err := openDiffCursor(ctx, srcHandle, srcEng, table, keyCols, cleanWhere, maxRows)
+	srcTextKeys := resolveKeyTextMap(ctx, srcHandle, srcEng, table, keyCols)
+	tgtTextKeys := resolveKeyTextMap(ctx, tgtHandle, tgtEng, table, keyCols)
+	srcCur, err := openDiffCursor(ctx, srcHandle, srcEng, table, keyCols, srcTextKeys, cleanWhere, maxRows)
 	if err != nil {
 		return DataDiffStreamResult{}, scrubErrSecret(err, srcPw)
 	}
 	defer srcCur.Close()
 
-	tgtCur, err := openDiffCursor(ctx, tgtHandle, tgtEng, table, keyCols, cleanWhere, maxRows)
+	tgtCur, err := openDiffCursor(ctx, tgtHandle, tgtEng, table, keyCols, tgtTextKeys, cleanWhere, maxRows)
 	if err != nil {
 		return DataDiffStreamResult{}, scrubErrSecret(err, tgtPw)
 	}

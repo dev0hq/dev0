@@ -183,3 +183,40 @@ func TestPinnedTxSavepointStackAndOptions(t *testing.T) {
 		t.Fatalf("expected only row 1 committed after savepoint rollbacks, got res=%+v err=%v", res, err)
 	}
 }
+
+func TestPinnedTxKeyedByConnAndDBAndConcurrentOps(t *testing.T) {
+	mgr, _ := setupTxSQLite(t)
+	connA := store.DBConnection{ID: "shared-id", Label: "A", Engine: "postgres", DatabaseName: "db_alpha"}
+	connB := store.DBConnection{ID: "shared-id", Label: "B", Engine: "postgres", DatabaseName: "db_beta"}
+
+	kA := makeTxKey(connA.ID, connA.DatabaseName)
+	kB := makeTxKey(connB.ID, connB.DatabaseName)
+	if kA == kB {
+		t.Fatalf("expected distinct tx keys for different databases: %+v vs %+v", kA, kB)
+	}
+
+	// Verify two entries keyed by (connID, dbName) stay isolated in m.txs.
+	mgr.txMu.Lock()
+	mgr.txs[kA] = &pinnedTx{id: "tx_a", connID: connA.ID, database: connA.DatabaseName, engine: "postgres", startedAt: time.Now(), lastActivityAt: time.Now()}
+	mgr.txs[kB] = &pinnedTx{id: "tx_b", connID: connB.ID, database: connB.DatabaseName, engine: "postgres", startedAt: time.Now(), lastActivityAt: time.Now()}
+	mgr.txMu.Unlock()
+
+	if stA := mgr.GetTxStatusInDB(connA.ID, "db_alpha"); !stA.Active || stA.TxID != "tx_a" {
+		t.Fatalf("expected tx_a active on db_alpha, got %+v", stA)
+	}
+	if stB := mgr.GetTxStatusInDB(connB.ID, "db_beta"); !stB.Active || stB.TxID != "tx_b" {
+		t.Fatalf("expected tx_b active on db_beta, got %+v", stB)
+	}
+	if err := mgr.RollbackTxInDB(connA.ID, "db_alpha"); err != nil {
+		t.Fatalf("RollbackTxInDB alpha: %v", err)
+	}
+	if mgr.GetTxStatusInDB(connA.ID, "db_alpha").Active {
+		t.Fatal("expected db_alpha inactive after rollback")
+	}
+	if !mgr.GetTxStatusInDB(connB.ID, "db_beta").Active {
+		t.Fatal("expected db_beta still active after db_alpha rollback")
+	}
+	if err := mgr.RollbackTxInDB(connB.ID, "db_beta"); err != nil {
+		t.Fatalf("RollbackTxInDB beta: %v", err)
+	}
+}

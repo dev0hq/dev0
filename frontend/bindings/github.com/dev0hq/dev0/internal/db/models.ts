@@ -1651,7 +1651,7 @@ export class SQLExportOptions {
 }
 
 /**
- * ScheduledBackupRunResult reports the outcome of one encrypted DEV0ENC1 scheduled backup.
+ * ScheduledBackupRunResult reports the outcome of one encrypted DEV0ENC2 scheduled backup.
  * It never contains plaintext passphrases or DB credentials.
  */
 export class ScheduledBackupRunResult {
@@ -2258,11 +2258,12 @@ export class TxOptions {
 }
 
 /**
- * TxStatus summarizes the state of an opt-in pinned session transaction on a connection.
+ * TxStatus summarizes the state of an opt-in pinned session transaction on a connection/database.
  */
 export class TxStatus {
     "active": boolean;
     "connId": string;
+    "database"?: string;
     "txId"?: string;
     "startedAt"?: string;
     "lastActivityAt"?: string;
@@ -2288,10 +2289,10 @@ export class TxStatus {
      * Creates a new TxStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): TxStatus {
-        const $$createField9_0 = $$createType0;
+        const $$createField10_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("savepoints" in $$parsedSource) {
-            $$parsedSource["savepoints"] = $$createField9_0($$parsedSource["savepoints"]);
+            $$parsedSource["savepoints"] = $$createField10_0($$parsedSource["savepoints"]);
         }
         return new TxStatus($$parsedSource as Partial<TxStatus>);
     }

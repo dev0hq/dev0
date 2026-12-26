@@ -350,6 +350,11 @@ func (m *Manager) PreviewTable(conn store.DBConnection, password, table string, 
 	if offset < 0 {
 		offset = 0
 	}
-	stmt := fmt.Sprintf("SELECT * FROM %s LIMIT %d OFFSET %d", qTbl, limit, offset)
+	var stmt string
+	if isMSSQL(conn.Engine) {
+		stmt = fmt.Sprintf("SELECT * FROM %s ORDER BY (SELECT NULL) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", qTbl, offset, limit)
+	} else {
+		stmt = fmt.Sprintf("SELECT * FROM %s LIMIT %d OFFSET %d", qTbl, limit, offset)
+	}
 	return m.RunQuery("", conn, password, stmt, true, limit, offset)
 }

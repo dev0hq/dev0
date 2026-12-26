@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
@@ -17,16 +18,30 @@ const defaultTxIdleTimeout = 5 * time.Minute
 
 var savepointIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
+// txKey scopes a pinned session transaction to a (connection, database) pair.
+type txKey struct {
+	connID   string
+	database string
+}
+
+func makeTxKey(connID, database string) txKey {
+	return txKey{
+		connID:   strings.TrimSpace(connID),
+		database: strings.TrimSpace(database),
+	}
+}
+
 // TxOptions configures isolation level and read-only mode for a pinned session transaction.
 type TxOptions struct {
 	Isolation string `json:"isolation,omitempty"` // default | read_uncommitted | read_committed | repeatable_read | serializable
 	ReadOnly  bool   `json:"readOnly,omitempty"`
 }
 
-// TxStatus summarizes the state of an opt-in pinned session transaction on a connection.
+// TxStatus summarizes the state of an opt-in pinned session transaction on a connection/database.
 type TxStatus struct {
 	Active         bool     `json:"active"`
 	ConnID         string   `json:"connId"`
+	Database       string   `json:"database,omitempty"`
 	TxID           string   `json:"txId,omitempty"`
 	StartedAt      string   `json:"startedAt,omitempty"`
 	LastActivityAt string   `json:"lastActivityAt,omitempty"`
@@ -38,8 +53,10 @@ type TxStatus struct {
 }
 
 type pinnedTx struct {
+	opMu           sync.Mutex // serializes savepoint ops against commit/rollback/auto-rollback
 	id             string
 	connID         string
+	database       string
 	engine         string
 	tx             *sql.Tx
 	isolation      string
@@ -62,6 +79,7 @@ func (p *pinnedTx) statusLocked() TxStatus {
 	return TxStatus{
 		Active:         !p.done,
 		ConnID:         p.connID,
+		Database:       p.database,
 		TxID:           p.id,
 		StartedAt:      p.startedAt.UTC().Format(time.RFC3339),
 		LastActivityAt: p.lastActivityAt.UTC().Format(time.RFC3339),
@@ -126,7 +144,8 @@ func (m *Manager) BeginTx(ctx context.Context, conn store.DBConnection, password
 	return m.BeginTxWithOptions(ctx, conn, password, TxOptions{})
 }
 
-// BeginTxWithOptions opens a pinned session transaction with configurable isolation level and read-only mode.
+// BeginTxWithOptions opens a pinned session transaction keyed by (conn.ID, conn.DatabaseName)
+// with configurable isolation level and read-only mode.
 func (m *Manager) BeginTxWithOptions(ctx context.Context, conn store.DBConnection, password string, opts TxOptions) (TxStatus, error) {
 	if conn.ReadOnly && !opts.ReadOnly {
 		return TxStatus{}, fmt.Errorf("cannot begin write transaction on read-only connection %q", conn.Label)
@@ -139,12 +158,17 @@ func (m *Manager) BeginTxWithOptions(ctx context.Context, conn store.DBConnectio
 	if connID == "" {
 		return TxStatus{}, fmt.Errorf("connection id is required to begin a session transaction")
 	}
+	dbName := strings.TrimSpace(conn.DatabaseName)
+	if strings.EqualFold(conn.Engine, "sqlite") {
+		dbName = ""
+	}
+	key := makeTxKey(connID, dbName)
 
 	m.txMu.Lock()
 	if m.txs == nil {
-		m.txs = make(map[string]*pinnedTx)
+		m.txs = make(map[txKey]*pinnedTx)
 	}
-	if existing, ok := m.txs[connID]; ok && !existing.done {
+	if existing, ok := m.txs[key]; ok && !existing.done {
 		m.txMu.Unlock()
 		return TxStatus{}, fmt.Errorf("a transaction is already active for connection %q", conn.Label)
 	}
@@ -156,8 +180,6 @@ func (m *Manager) BeginTxWithOptions(ctx context.Context, conn store.DBConnectio
 		return TxStatus{}, err
 	}
 
-	// Keep the transaction bound to a background context so it outlives the BeginTx RPC call,
-	// while still honoring caller cancellation before BEGIN finishes.
 	if ctx != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return TxStatus{}, cerr
@@ -174,6 +196,7 @@ func (m *Manager) BeginTxWithOptions(ctx context.Context, conn store.DBConnectio
 	entry := &pinnedTx{
 		id:             id,
 		connID:         connID,
+		database:       dbName,
 		engine:         strings.ToLower(strings.TrimSpace(conn.Engine)),
 		tx:             tx,
 		isolation:      isoName,
@@ -184,24 +207,63 @@ func (m *Manager) BeginTxWithOptions(ctx context.Context, conn store.DBConnectio
 	}
 
 	m.txMu.Lock()
-	if existing, ok := m.txs[connID]; ok && !existing.done {
+	if existing, ok := m.txs[key]; ok && !existing.done {
 		m.txMu.Unlock()
 		_ = tx.Rollback()
 		return TxStatus{}, fmt.Errorf("a transaction is already active for connection %q", conn.Label)
 	}
 	entry.timer = time.AfterFunc(timeout, func() {
-		m.autoRollbackTx(connID, id)
+		m.autoRollbackTx(key, id)
 	})
-	m.txs[connID] = entry
+	m.txs[key] = entry
 	st := entry.statusLocked()
 	m.txMu.Unlock()
 	return st, nil
 }
 
-func (m *Manager) autoRollbackTx(connID, txID string) {
+// resolveTxLocked returns the active tx matching (connID, dbName). When dbName is empty and no
+// exact match exists, it falls back if exactly one transaction is active on connID.
+func (m *Manager) resolveTxLocked(connID, dbName string) (txKey, *pinnedTx, bool) {
+	key := makeTxKey(connID, dbName)
+	if entry, ok := m.txs[key]; ok && entry != nil && !entry.done {
+		return key, entry, true
+	}
+	if key.database != "" {
+		return txKey{}, nil, false
+	}
+	var (
+		foundKey   txKey
+		foundEntry *pinnedTx
+		matches    int
+	)
+	for k, e := range m.txs {
+		if k.connID == key.connID && e != nil && !e.done {
+			foundKey = k
+			foundEntry = e
+			matches++
+		}
+	}
+	if matches == 1 {
+		return foundKey, foundEntry, true
+	}
+	return txKey{}, nil, false
+}
+
+func (m *Manager) autoRollbackTx(key txKey, txID string) {
 	m.txMu.Lock()
-	entry, ok := m.txs[connID]
+	entry, ok := m.txs[key]
 	if !ok || entry.done || entry.id != txID {
+		m.txMu.Unlock()
+		return
+	}
+	m.txMu.Unlock()
+
+	entry.opMu.Lock()
+	defer entry.opMu.Unlock()
+
+	m.txMu.Lock()
+	cur, ok := m.txs[key]
+	if !ok || cur != entry || entry.done || entry.id != txID {
 		m.txMu.Unlock()
 		return
 	}
@@ -209,7 +271,7 @@ func (m *Manager) autoRollbackTx(connID, txID string) {
 	if entry.timer != nil {
 		entry.timer.Stop()
 	}
-	delete(m.txs, connID)
+	delete(m.txs, key)
 	tx := entry.tx
 	m.txMu.Unlock()
 
@@ -218,13 +280,12 @@ func (m *Manager) autoRollbackTx(connID, txID string) {
 	}
 }
 
-func (m *Manager) lookupActiveTxForSavepoint(connID string) (*pinnedTx, error) {
-	id := strings.TrimSpace(connID)
+func (m *Manager) lookupActiveTxForSavepoint(connID, dbName string) (*pinnedTx, error) {
 	m.txMu.Lock()
 	defer m.txMu.Unlock()
-	entry, ok := m.txs[id]
-	if !ok || entry.done || entry.tx == nil {
-		return nil, fmt.Errorf("no active transaction for connection %q", id)
+	_, entry, ok := m.resolveTxLocked(connID, dbName)
+	if !ok || entry.tx == nil {
+		return nil, fmt.Errorf("no active transaction for connection %q", strings.TrimSpace(connID))
 	}
 	return entry, nil
 }
@@ -238,16 +299,32 @@ func (m *Manager) savepointIdxLocked(entry *pinnedTx, name string) int {
 	return -1
 }
 
-// Savepoint creates a named SAVEPOINT inside the active pinned transaction and pushes it onto the stack.
+// Savepoint creates a named SAVEPOINT inside the active pinned transaction for connID.
 func (m *Manager) Savepoint(connID, name string) (TxStatus, error) {
+	return m.SavepointInDB(connID, "", name)
+}
+
+// SavepointInDB creates a named SAVEPOINT inside the active pinned transaction for (connID, dbName),
+// serialized against commit/rollback via entry.opMu.
+func (m *Manager) SavepointInDB(connID, dbName, name string) (TxStatus, error) {
 	clean, err := validateSavepointName(name)
 	if err != nil {
 		return TxStatus{}, err
 	}
-	entry, err := m.lookupActiveTxForSavepoint(connID)
+	entry, err := m.lookupActiveTxForSavepoint(connID, dbName)
 	if err != nil {
 		return TxStatus{}, err
 	}
+	entry.opMu.Lock()
+	defer entry.opMu.Unlock()
+
+	m.txMu.Lock()
+	if entry.done || entry.tx == nil {
+		m.txMu.Unlock()
+		return TxStatus{}, fmt.Errorf("no active transaction for connection %q", strings.TrimSpace(connID))
+	}
+	m.txMu.Unlock()
+
 	stmt := "SAVEPOINT " + clean
 	if isMSSQL(entry.engine) {
 		stmt = "SAVE TRANSACTION " + clean
@@ -270,16 +347,28 @@ func (m *Manager) Savepoint(connID, name string) (TxStatus, error) {
 	return entry.statusLocked(), nil
 }
 
-// ReleaseSavepoint releases the named savepoint (or top of stack when name is empty) and pops any nested savepoints.
+// ReleaseSavepoint releases the named savepoint (or top of stack when name is empty).
 func (m *Manager) ReleaseSavepoint(connID, name string) (TxStatus, error) {
-	entry, err := m.lookupActiveTxForSavepoint(connID)
+	return m.ReleaseSavepointInDB(connID, "", name)
+}
+
+// ReleaseSavepointInDB releases the named savepoint for (connID, dbName), serialized against commit/rollback.
+func (m *Manager) ReleaseSavepointInDB(connID, dbName, name string) (TxStatus, error) {
+	entry, err := m.lookupActiveTxForSavepoint(connID, dbName)
 	if err != nil {
 		return TxStatus{}, err
 	}
 	if isMSSQL(entry.engine) {
 		return TxStatus{}, fmt.Errorf("RELEASE SAVEPOINT is not supported on MSSQL")
 	}
+	entry.opMu.Lock()
+	defer entry.opMu.Unlock()
+
 	m.txMu.Lock()
+	if entry.done || entry.tx == nil {
+		m.txMu.Unlock()
+		return TxStatus{}, fmt.Errorf("no active transaction for connection %q", strings.TrimSpace(connID))
+	}
 	if len(entry.savepoints) == 0 {
 		m.txMu.Unlock()
 		return TxStatus{}, fmt.Errorf("no active savepoints on transaction")
@@ -323,14 +412,25 @@ func (m *Manager) ReleaseSavepoint(connID, name string) (TxStatus, error) {
 	return entry.statusLocked(), nil
 }
 
-// RollbackToSavepoint rolls back work performed after the named savepoint (or top of stack when name is empty),
-// keeping the target savepoint active and popping any nested savepoints created after it.
+// RollbackToSavepoint rolls back work performed after the named savepoint (or top of stack when name is empty).
 func (m *Manager) RollbackToSavepoint(connID, name string) (TxStatus, error) {
-	entry, err := m.lookupActiveTxForSavepoint(connID)
+	return m.RollbackToSavepointInDB(connID, "", name)
+}
+
+// RollbackToSavepointInDB rolls back to a savepoint for (connID, dbName), serialized against commit/rollback.
+func (m *Manager) RollbackToSavepointInDB(connID, dbName, name string) (TxStatus, error) {
+	entry, err := m.lookupActiveTxForSavepoint(connID, dbName)
 	if err != nil {
 		return TxStatus{}, err
 	}
+	entry.opMu.Lock()
+	defer entry.opMu.Unlock()
+
 	m.txMu.Lock()
+	if entry.done || entry.tx == nil {
+		m.txMu.Unlock()
+		return TxStatus{}, fmt.Errorf("no active transaction for connection %q", strings.TrimSpace(connID))
+	}
 	if len(entry.savepoints) == 0 {
 		m.txMu.Unlock()
 		return TxStatus{}, fmt.Errorf("no active savepoints on transaction")
@@ -380,10 +480,26 @@ func (m *Manager) RollbackToSavepoint(connID, name string) (TxStatus, error) {
 
 // CommitTx commits and clears the active pinned session transaction for connID.
 func (m *Manager) CommitTx(connID string) error {
+	return m.CommitTxInDB(connID, "")
+}
+
+// CommitTxInDB commits and clears the active pinned session transaction for (connID, dbName).
+func (m *Manager) CommitTxInDB(connID, dbName string) error {
 	id := strings.TrimSpace(connID)
 	m.txMu.Lock()
-	entry, ok := m.txs[id]
-	if !ok || entry.done {
+	key, entry, ok := m.resolveTxLocked(id, dbName)
+	if !ok {
+		m.txMu.Unlock()
+		return fmt.Errorf("no active transaction for connection %q", id)
+	}
+	m.txMu.Unlock()
+
+	entry.opMu.Lock()
+	defer entry.opMu.Unlock()
+
+	m.txMu.Lock()
+	cur, ok := m.txs[key]
+	if !ok || cur != entry || entry.done {
 		m.txMu.Unlock()
 		return fmt.Errorf("no active transaction for connection %q", id)
 	}
@@ -391,7 +507,7 @@ func (m *Manager) CommitTx(connID string) error {
 	if entry.timer != nil {
 		entry.timer.Stop()
 	}
-	delete(m.txs, id)
+	delete(m.txs, key)
 	tx := entry.tx
 	m.txMu.Unlock()
 
@@ -403,10 +519,26 @@ func (m *Manager) CommitTx(connID string) error {
 
 // RollbackTx rolls back and clears the active pinned session transaction for connID.
 func (m *Manager) RollbackTx(connID string) error {
+	return m.RollbackTxInDB(connID, "")
+}
+
+// RollbackTxInDB rolls back and clears the active pinned session transaction for (connID, dbName).
+func (m *Manager) RollbackTxInDB(connID, dbName string) error {
 	id := strings.TrimSpace(connID)
 	m.txMu.Lock()
-	entry, ok := m.txs[id]
-	if !ok || entry.done {
+	key, entry, ok := m.resolveTxLocked(id, dbName)
+	if !ok {
+		m.txMu.Unlock()
+		return fmt.Errorf("no active transaction for connection %q", id)
+	}
+	m.txMu.Unlock()
+
+	entry.opMu.Lock()
+	defer entry.opMu.Unlock()
+
+	m.txMu.Lock()
+	cur, ok := m.txs[key]
+	if !ok || cur != entry || entry.done {
 		m.txMu.Unlock()
 		return fmt.Errorf("no active transaction for connection %q", id)
 	}
@@ -414,7 +546,7 @@ func (m *Manager) RollbackTx(connID string) error {
 	if entry.timer != nil {
 		entry.timer.Stop()
 	}
-	delete(m.txs, id)
+	delete(m.txs, key)
 	tx := entry.tx
 	m.txMu.Unlock()
 
@@ -426,47 +558,63 @@ func (m *Manager) RollbackTx(connID string) error {
 
 // GetTxStatus returns the current pinned transaction status for connID (Active: false if none).
 func (m *Manager) GetTxStatus(connID string) TxStatus {
+	return m.GetTxStatusInDB(connID, "")
+}
+
+// GetTxStatusInDB returns the current pinned transaction status for (connID, dbName).
+func (m *Manager) GetTxStatusInDB(connID, dbName string) TxStatus {
 	id := strings.TrimSpace(connID)
+	db := strings.TrimSpace(dbName)
 	m.txMu.Lock()
 	defer m.txMu.Unlock()
-	if entry, ok := m.txs[id]; ok && !entry.done {
+	if _, entry, ok := m.resolveTxLocked(id, db); ok {
 		return entry.statusLocked()
 	}
-	return TxStatus{Active: false, ConnID: id}
+	return TxStatus{Active: false, ConnID: id, Database: db}
 }
 
 // RollbackAllTxs safely rolls back every active pinned transaction (used during shutdown).
 func (m *Manager) RollbackAllTxs() {
 	m.txMu.Lock()
-	var pending []*sql.Tx
-	for connID, entry := range m.txs {
-		if !entry.done {
-			entry.done = true
-			if entry.timer != nil {
-				entry.timer.Stop()
-			}
-			if entry.tx != nil {
-				pending = append(pending, entry.tx)
-			}
+	entries := make([]*pinnedTx, 0, len(m.txs))
+	for key, entry := range m.txs {
+		if entry != nil && !entry.done {
+			entries = append(entries, entry)
 		}
-		delete(m.txs, connID)
+		delete(m.txs, key)
 	}
 	m.txMu.Unlock()
 
-	for _, tx := range pending {
-		_ = tx.Rollback()
+	for _, entry := range entries {
+		entry.opMu.Lock()
+		m.txMu.Lock()
+		alreadyDone := entry.done
+		entry.done = true
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
+		tx := entry.tx
+		m.txMu.Unlock()
+		if !alreadyDone && tx != nil {
+			_ = tx.Rollback()
+		}
+		entry.opMu.Unlock()
 	}
 }
 
-func (m *Manager) activeTx(connID string) (*sql.Tx, bool) {
+func (m *Manager) activeTx(connID string, database ...string) (*sql.Tx, bool) {
 	id := strings.TrimSpace(connID)
 	if id == "" {
 		return nil, false
 	}
+	dbName := ""
+	if len(database) > 0 {
+		dbName = strings.TrimSpace(database[0])
+	}
 	m.txMu.Lock()
 	defer m.txMu.Unlock()
-	entry, ok := m.txs[id]
-	if !ok || entry.done || entry.tx == nil {
+	_, entry, ok := m.resolveTxLocked(id, dbName)
+	if !ok || entry.tx == nil {
 		return nil, false
 	}
 	entry.lastActivityAt = time.Now().UTC()

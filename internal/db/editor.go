@@ -215,6 +215,32 @@ func listForeignKeysWithHandle(ctx context.Context, handle *sql.DB, engine strin
 				edges = nil
 			}
 		}
+	case "mssql":
+		rows, err := handle.QueryContext(ctx, `
+			SELECT ps.name, pt.name, pc.name, rs.name, rt.name, rc.name
+			FROM sys.foreign_key_columns fkc
+			JOIN sys.tables pt ON pt.object_id = fkc.parent_object_id
+			JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
+			JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+			JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
+			JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+			JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+			ORDER BY ps.name, pt.name, fkc.constraint_column_id`)
+		if err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var fs, ft, ts, tt string
+				var e ForeignKeyEdge
+				if err := rows.Scan(&fs, &ft, &e.FromColumn, &ts, &tt, &e.ToColumn); err == nil {
+					e.FromTable = formatMSSQLQualifiedTable(fs, ft)
+					e.ToTable = formatMSSQLQualifiedTable(ts, tt)
+					edges = append(edges, e)
+				}
+			}
+			if rows.Err() != nil {
+				edges = nil
+			}
+		}
 	}
 	return edges, nil
 }

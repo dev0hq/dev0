@@ -64,6 +64,13 @@ export interface EncryptedBackupHeaderInfo {
   chunkSize?: number;
 }
 
+export interface BackupKeyringRef {
+  id: string;
+  label: string;
+  passphraseRef: string;
+  createdAt: string;
+}
+
 export interface DataDiffStreamOptions {
   sourceDatabase?: string;
   targetDatabase?: string;
@@ -697,6 +704,19 @@ export const databaseApi = {
     ),
   deleteWorkspaceSQLQuery: (projectDir: string, fileName: string) =>
     invoke<void>('DBAPI', 'DeleteWorkspaceSQLQuery', () => wailsDB.DeleteWorkspaceSQLQuery(projectDir, fileName)),
+  listDBBackupKeyringRefs: () =>
+    invoke<BackupKeyringRef[]>(
+      'DBAPI',
+      'ListDBBackupKeyringRefs',
+      () => wailsDB.ListDBBackupKeyringRefs(),
+      () => [],
+    ),
+  saveDBBackupKeyringRef: (label: string, passphrase: string) =>
+    invoke<BackupKeyringRef>('DBAPI', 'SaveDBBackupKeyringRef', () =>
+      wailsDB.SaveDBBackupKeyringRef(label, passphrase),
+    ),
+  deleteDBBackupKeyringRef: (id: string) =>
+    invoke<void>('DBAPI', 'DeleteDBBackupKeyringRef', () => wailsDB.DeleteDBBackupKeyringRef(id)),
   listDBBackupSchedules: (connId: string) =>
     invoke<DBBackupSchedule[]>(
       'DBAPI',

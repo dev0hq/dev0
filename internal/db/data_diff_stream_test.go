@@ -169,3 +169,27 @@ func TestDiffTableDataStreamWhereFilterAndGuards(t *testing.T) {
 		t.Fatal("expected error for empty table name")
 	}
 }
+
+func TestDiffTableDataStreamCollationSafeOrder(t *testing.T) {
+	dir := t.TempDir()
+	src := seedDiffSQLite(t, filepath.Join(dir, "ci_src.sqlite"), `
+		CREATE TABLE tags (code TEXT PRIMARY KEY COLLATE NOCASE, label TEXT);
+		INSERT INTO tags VALUES ('alpha', 'A'), ('Beta', 'B'), ('gamma', 'G');
+	`)
+	tgt := seedDiffSQLite(t, filepath.Join(dir, "ci_tgt.sqlite"), `
+		CREATE TABLE tags (code TEXT PRIMARY KEY COLLATE NOCASE, label TEXT);
+		INSERT INTO tags VALUES ('alpha', 'A'), ('Beta', 'B2'), ('gamma', 'G');
+	`)
+	mgr := NewManager(nil)
+	defer mgr.ClosePools()
+
+	res, err := mgr.DiffTableDataStream(context.Background(), src, "", tgt, "", DataDiffStreamOptions{
+		Table: "tags",
+	})
+	if err != nil {
+		t.Fatalf("DiffTableDataStream with NOCASE text PK failed: %v", err)
+	}
+	if res.Summary.Changed != 1 || res.Summary.Unchanged != 2 || res.Summary.Added != 0 || res.Summary.Removed != 0 {
+		t.Fatalf("unexpected summary for NOCASE diff: %+v", res.Summary)
+	}
+}

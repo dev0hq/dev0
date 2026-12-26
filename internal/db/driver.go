@@ -202,7 +202,7 @@ type Manager struct {
 	nextCancelID  uint64
 	cancels       map[string]cancelEntry
 	txMu          sync.Mutex
-	txs           map[string]*pinnedTx
+	txs           map[txKey]*pinnedTx
 	txIdleTimeout time.Duration
 }
 
@@ -211,7 +211,7 @@ func NewManager(dial DialFunc) *Manager {
 	return &Manager{
 		dial:          dial,
 		cancels:       make(map[string]cancelEntry),
-		txs:           make(map[string]*pinnedTx),
+		txs:           make(map[txKey]*pinnedTx),
 		txIdleTimeout: defaultTxIdleTimeout,
 	}
 }
@@ -272,9 +272,9 @@ func armDBPoolReaperLocked() {
 	time.AfterFunc(30*time.Second, reapIdleDBPools)
 }
 
-// hasActiveTx reports whether connID currently holds a live pinned transaction on m.
+// hasActiveTx reports whether (connID, database) currently holds a live pinned transaction on m.
 // Lock order: callers may hold dbPoolMu before acquiring m.txMu (never the reverse).
-func (m *Manager) hasActiveTx(connID string) bool {
+func (m *Manager) hasActiveTx(connID string, database ...string) bool {
 	if m == nil {
 		return false
 	}
@@ -282,11 +282,22 @@ func (m *Manager) hasActiveTx(connID string) bool {
 	if id == "" {
 		return false
 	}
+	dbName := ""
+	if len(database) > 0 {
+		dbName = strings.TrimSpace(database[0])
+	}
 	m.txMu.Lock()
-	entry, ok := m.txs[id]
-	active := ok && entry != nil && !entry.done
-	m.txMu.Unlock()
-	return active
+	defer m.txMu.Unlock()
+	if dbName != "" {
+		entry, ok := m.txs[makeTxKey(id, dbName)]
+		return ok && entry != nil && !entry.done
+	}
+	for k, entry := range m.txs {
+		if k.connID == id && entry != nil && !entry.done {
+			return true
+		}
+	}
+	return false
 }
 
 func reapIdleDBPools() {
@@ -296,7 +307,7 @@ func reapIdleDBPools() {
 	dbReaperArmed = false
 	for k, e := range dbPools {
 		// Never reap a pool whose manager still holds an active pinned transaction (5m idle timeout).
-		if k.mgr != nil && k.mgr.hasActiveTx(k.connID) {
+		if k.mgr != nil && k.mgr.hasActiveTx(k.connID, k.database) {
 			continue
 		}
 		if now.Sub(e.lastUsed) >= dbPoolIdleTTL {
@@ -422,7 +433,7 @@ func (m *Manager) acquire(conn store.DBConnection, password string) (*sql.DB, fu
 			found     bool
 		)
 		for k, e := range dbPools {
-			if k.mgr != nil && k.mgr.hasActiveTx(k.connID) {
+			if k.mgr != nil && k.mgr.hasActiveTx(k.connID, k.database) {
 				continue
 			}
 			if !found || e.lastUsed.Before(oldestAt) {

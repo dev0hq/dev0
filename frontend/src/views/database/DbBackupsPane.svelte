@@ -14,6 +14,7 @@
     onDeleteBackup?: (b: BackupInfo) => void;
     onPruneBackups: () => void;
     onEncryptedRestored?: (connId: string) => void;
+    onBackupExported?: () => void;
     onLog?: (source: string, level: string, message: string) => void;
   }
 
@@ -26,6 +27,7 @@
     onDeleteBackup,
     onPruneBackups,
     onEncryptedRestored,
+    onBackupExported,
     onLog,
   }: Props = $props();
 
@@ -283,7 +285,7 @@
     initialPath={enc2InitialPath}
     {active}
     onClose={() => (enc2DialogOpen = false)}
-    onDone={onEncryptedRestored}
+    onDone={enc2Mode === 'export' ? () => onBackupExported?.() : onEncryptedRestored}
     {onLog}
   />
 {/if}

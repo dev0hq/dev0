@@ -3,6 +3,7 @@ import { copyText } from '../../lib/ui';
 import {
   databaseApi,
   type AnalyzedQueryPlan,
+  type DBTxOptions,
   type DBTxStatus,
   type QueryResultSet,
   type TableFilterInput,
@@ -234,16 +235,23 @@ export class DbQueryStore {
     }
   };
 
-  beginTx = async () => {
+  beginTx = () => this.beginTxWithOptions({});
+
+  setTxStatus = (st: DBTxStatus | null) => {
+    this.txStatus = st?.active ? st : null;
+  };
+
+  beginTxWithOptions = async (opts: DBTxOptions) => {
     const active = this.cb.getActive();
-    if (!active || active.readOnly || this.txBusy) return;
+    if (!active || (active.readOnly && !opts.readOnly) || this.txBusy) return;
     this.txBusy = true;
     this.errorMsg = '';
     try {
-      const st = await databaseApi.beginDBTx(active.id);
+      const st = await databaseApi.beginDBTxWithOptions(active.id, opts);
       if (this.cb.getActive()?.id === active.id) this.txStatus = st;
-      this.cb.onLog('db', 'info', `Started transaction on "${active.label}" (5m idle auto-rollback)`);
-      this.pushMessage('info', `Started transaction on "${active.label}"`);
+      const mode = st.readOnly ? 'RO' : 'RW';
+      this.cb.onLog('db', 'info', `Started ${mode} transaction on "${active.label}" (5m idle auto-rollback)`);
+      this.pushMessage('info', `Started ${mode} transaction on "${active.label}"`);
     } catch (err) {
       this.errorMsg = String(err);
       this.pushMessage('err', String(err));

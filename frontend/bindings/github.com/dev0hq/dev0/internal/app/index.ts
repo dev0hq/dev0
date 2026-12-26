@@ -35,6 +35,7 @@ export {
 };
 
 export {
+    BackupKeyringRef,
     BootstrapPayload,
     BundleDiffItem,
     BundleDiffPreview,

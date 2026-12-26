@@ -1,25 +1,21 @@
 package app
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/db"
-	"github.com/dev0hq/dev0/internal/fsutil"
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 const (
-	maxEncryptedBackupRawBytes = 128 << 20 // 128 MiB gzipped blob cap
-	maxRestoredSQLBytes        = 64 << 20  // 64 MiB decompressed SQL cap
-	defaultCatalogLimit        = 20
-	maxCatalogLimit            = 50
+	maxRestoredSQLBytes = 64 << 20 // 64 MiB default decompressed SQL cap for legacy v1 restore
+	defaultCatalogLimit = 20
+	maxCatalogLimit     = 50
 )
 
 // DBCatalogHit represents a connection, database, or table returned by catalog search.
@@ -98,8 +94,8 @@ func (api *DBAPI) ApplyDBDataSync(tgtConnID, database string, statements []strin
 	return nil
 }
 
-// ExportEncryptedDBBackup exports a gzipped SQL dump and atomically encrypts it to opts.OutPath
-// using the caller-supplied passphrase (never persisted or logged).
+// ExportEncryptedDBBackup exports a gzipped SQL dump and atomically stream-encrypts it as DEV0ENC2
+// to opts.OutPath using the caller-supplied passphrase (never persisted or logged).
 func (api *DBAPI) ExportEncryptedDBBackup(connID string, opts db.SQLExportOptions, passphrase string) (db.ExportResult, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return db.ExportResult{}, fmt.Errorf("backup encryption passphrase is required")
@@ -151,14 +147,16 @@ func (api *DBAPI) ExportEncryptedDBBackup(connID string, opts db.SQLExportOption
 		return db.ExportResult{}, err
 	}
 
-	gzBytes, err := fsutil.ReadFileCapped(tmpPath, maxEncryptedBackupRawBytes)
+	inFile, err := os.Open(tmpPath)
 	if err != nil {
-		return db.ExportResult{}, fmt.Errorf("read staged backup: %w", err)
+		return db.ExportResult{}, fmt.Errorf("open staged backup: %w", err)
 	}
-	if err := db.WriteEncryptedBackupFile(cleanOut, gzBytes, passphrase); err != nil {
-		return db.ExportResult{}, err
+	defer func() { _ = inFile.Close() }()
+
+	if _, err := db.WriteEncryptedBackupStreamFile(cleanOut, inFile, passphrase); err != nil {
+		return db.ExportResult{}, fmt.Errorf("encrypt streaming backup: %s", store.Redact(strings.ReplaceAll(err.Error(), passphrase, "[REDACTED]")))
 	}
-	encBytes := int64(len(gzBytes))
+	var encBytes int64
 	if st, serr := os.Stat(cleanOut); serr == nil {
 		encBytes = st.Size()
 	}
@@ -182,8 +180,8 @@ func (api *DBAPI) ExportEncryptedDBBackup(connID string, opts db.SQLExportOption
 	return res, nil
 }
 
-// RestoreEncryptedDBBackup decrypts a DEV0ENC1 or DEV0ENC2 .sql.gz.enc archive, safely decompresses
-// it with a 64 MiB cap, and imports the SQL statements into connID.
+// RestoreEncryptedDBBackup decrypts a DEV0ENC1 or DEV0ENC2 .sql.gz.enc archive via streaming
+// os.TempDir() staging with a 64 MiB decompression cap, then imports the SQL statements into connID.
 func (api *DBAPI) RestoreEncryptedDBBackup(connID, encPath, passphrase string, confirmProd bool) (db.ImportResult, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return db.ImportResult{}, fmt.Errorf("backup decryption passphrase is required")
@@ -209,28 +207,10 @@ func (api *DBAPI) RestoreEncryptedDBBackup(connID, encPath, passphrase string, c
 		return db.ImportResult{}, fmt.Errorf("blocked: restoring encrypted backup to production connection %q requires explicit confirmation", c.Label)
 	}
 
-	var gzBuf bytes.Buffer
-	if _, err := db.ReadEncryptedBackupStreamFile(cleanPath, &gzBuf, passphrase); err != nil {
-		return db.ImportResult{}, err
-	}
-	gzr, err := gzip.NewReader(bytes.NewReader(gzBuf.Bytes()))
-	if err != nil {
-		return db.ImportResult{}, fmt.Errorf("open decrypted gzip stream: %w", err)
-	}
-	defer func() { _ = gzr.Close() }()
-
-	sqlBytes, err := io.ReadAll(io.LimitReader(gzr, maxRestoredSQLBytes+1))
-	if err != nil {
-		return db.ImportResult{}, fmt.Errorf("decompress backup stream: %w", err)
-	}
-	if int64(len(sqlBytes)) > maxRestoredSQLBytes {
-		return db.ImportResult{}, fmt.Errorf("decompressed backup exceeds 64 MiB safety limit")
-	}
-	res, err := sqlMgr.ImportSQLText(c, pw, filepath.Base(cleanPath), string(sqlBytes))
+	res, err := restoreEncryptedBackupWithCap(sqlMgr, c, pw, cleanPath, passphrase, maxRestoredSQLBytes)
 	if err != nil {
 		return db.ImportResult{}, err
 	}
-	res.FilePath = cleanPath
 	deps.Log("backup", "ok", fmt.Sprintf("restored encrypted backup %s (%d statements, %d ms)", filepath.Base(cleanPath), res.Statements, res.DurationMs))
 	return res, nil
 }

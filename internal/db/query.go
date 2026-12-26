@@ -80,7 +80,7 @@ func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, p
 	if err := ValidateQuery(sqlText, conn.ReadOnly, safeMode); err != nil {
 		return QueryResult{}, err
 	}
-	execSQL := InjectPagination(sqlText, limit, offset)
+	execSQL := InjectPaginationForEngine(conn.Engine, sqlText, limit, offset)
 	handle, release, err := m.acquire(conn, password)
 	if err != nil {
 		return QueryResult{}, err
@@ -111,7 +111,7 @@ func (m *Manager) RunQueryWithTimeout(queryID string, conn store.DBConnection, p
 	}
 
 	start := time.Now()
-	pinned, hasTx := m.activeTx(conn.ID)
+	pinned, hasTx := m.activeTx(conn.ID, conn.DatabaseName)
 	if returnsResultRows(execSQL) {
 		var (
 			res QueryResult

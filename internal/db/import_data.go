@@ -3,6 +3,7 @@ package db
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -234,7 +235,8 @@ func readJSONObjectsSample(br *bufio.Reader, limit int) ([]map[string]any, error
 	return nil, fmt.Errorf("expected JSON array or object stream")
 }
 
-// ImportDataFile streams CSV or JSON/NDJSON rows into a database table using chunked parameterized transactions.
+// ImportDataFile streams CSV or JSON/NDJSON rows into a database table inside a single
+// rollback-safe transaction using parameterized batched inserts.
 func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, password string, req ImportDataRequest) (ImportDataResult, error) {
 	if conn.ReadOnly {
 		return ImportDataResult{}, fmt.Errorf("connection %q is read-only", conn.Label)
@@ -246,7 +248,8 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 	if err != nil {
 		return ImportDataResult{}, err
 	}
-	quotedTable, err := quoteIdent(conn.Engine, strings.TrimSpace(req.Table))
+	conn = WithDatabase(conn, req.Database)
+	quotedTable, err := quoteTableIdent(conn.Engine, strings.TrimSpace(req.Table))
 	if err != nil {
 		return ImportDataResult{}, err
 	}
@@ -264,6 +267,27 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 
 	start := time.Now()
 	inserted := 0
+
+	tx, err := handle.BeginTx(ctx, nil)
+	if err != nil {
+		return ImportDataResult{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var (
+		cachedSQL  string
+		cachedStmt *sql.Stmt
+	)
+	defer func() {
+		if cachedStmt != nil {
+			_ = cachedStmt.Close()
+		}
+	}()
 
 	flushBatch := func(cols []string, rows [][]any) error {
 		if len(rows) == 0 || len(cols) == 0 {
@@ -284,29 +308,22 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 		stmtSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
 			quotedTable, strings.Join(quotedCols, ", "), strings.Join(phs, ", "))
 
-		tx, err := handle.BeginTx(ctx, nil)
-		if err != nil {
-			return err
+		if cachedStmt == nil || cachedSQL != stmtSQL {
+			if cachedStmt != nil {
+				_ = cachedStmt.Close()
+				cachedStmt = nil
+			}
+			stmt, serr := tx.PrepareContext(ctx, stmtSQL)
+			if serr != nil {
+				return serr
+			}
+			cachedStmt = stmt
+			cachedSQL = stmtSQL
 		}
-		execErr := func() error {
-			stmt, err := tx.PrepareContext(ctx, stmtSQL)
-			if err != nil {
+		for _, row := range rows {
+			if _, err := cachedStmt.ExecContext(ctx, row...); err != nil {
 				return err
 			}
-			defer func() { _ = stmt.Close() }()
-			for _, row := range rows {
-				if _, err := stmt.ExecContext(ctx, row...); err != nil {
-					return err
-				}
-			}
-			return nil
-		}()
-		if execErr != nil {
-			_ = tx.Rollback()
-			return execErr
-		}
-		if err := tx.Commit(); err != nil {
-			return err
 		}
 		inserted += len(rows)
 		return nil
@@ -377,49 +394,65 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 		if err := flushBatch(targetCols, batch); err != nil {
 			return ImportDataResult{}, err
 		}
+		if cachedStmt != nil {
+			_ = cachedStmt.Close()
+			cachedStmt = nil
+		}
+		if err := tx.Commit(); err != nil {
+			return ImportDataResult{}, err
+		}
+		committed = true
 		return ImportDataResult{RowsInserted: inserted, DurationMs: time.Since(start).Milliseconds()}, nil
 	}
 
-	objs, err := readJSONObjectsAll(io.LimitReader(fh, maxImportFileBytes))
-	if err != nil {
-		return ImportDataResult{}, err
-	}
-	if len(objs) == 0 {
-		return ImportDataResult{RowsInserted: 0, DurationMs: time.Since(start).Milliseconds()}, nil
-	}
-	colSet := make(map[string]bool)
-	for _, o := range objs {
-		for k := range o {
-			colSet[k] = true
-		}
-	}
-	srcCols := make([]string, 0, len(colSet))
-	for k := range colSet {
-		srcCols = append(srcCols, k)
-	}
-	sort.Strings(srcCols)
-	targetCols := make([]string, 0, len(srcCols))
-	mappedSrc := make([]string, 0, len(srcCols))
-	for _, sc := range srcCols {
-		tc := sc
+	// Stream JSON array or NDJSON objects incrementally inside the single rollback-safe tx.
+	var (
+		targetCols []string
+		mappedSrc  []string
+		batch      = make([][]any, 0, maxImportDataBatch)
+	)
+	resolveCols := func(first map[string]any) error {
+		colSet := make([]string, 0, len(first))
 		if len(req.ColumnMap) > 0 {
-			mapped, ok := req.ColumnMap[sc]
-			if !ok || strings.TrimSpace(mapped) == "" {
-				continue
+			for sc := range req.ColumnMap {
+				colSet = append(colSet, sc)
 			}
-			tc = strings.TrimSpace(mapped)
+		} else {
+			for k := range first {
+				colSet = append(colSet, k)
+			}
 		}
-		if _, err := quoteIdent(conn.Engine, tc); err != nil {
-			return ImportDataResult{}, err
+		sort.Strings(colSet)
+		if len(colSet) > maxImportColumns {
+			colSet = colSet[:maxImportColumns]
 		}
-		targetCols = append(targetCols, tc)
-		mappedSrc = append(mappedSrc, sc)
+		for _, sc := range colSet {
+			tc := sc
+			if len(req.ColumnMap) > 0 {
+				mapped, ok := req.ColumnMap[sc]
+				if !ok || strings.TrimSpace(mapped) == "" {
+					continue
+				}
+				tc = strings.TrimSpace(mapped)
+			}
+			if _, err := quoteIdent(conn.Engine, tc); err != nil {
+				return err
+			}
+			targetCols = append(targetCols, tc)
+			mappedSrc = append(mappedSrc, sc)
+		}
+		if len(targetCols) == 0 {
+			return fmt.Errorf("no columns mapped for import")
+		}
+		return nil
 	}
-	if len(targetCols) == 0 {
-		return ImportDataResult{}, fmt.Errorf("no columns mapped for import")
-	}
-	batch := make([][]any, 0, maxImportDataBatch)
-	for _, o := range objs {
+
+	err = streamJSONObjects(bufio.NewReaderSize(io.LimitReader(fh, maxImportFileBytes), 64*1024), func(o map[string]any) error {
+		if len(targetCols) == 0 {
+			if cerr := resolveCols(o); cerr != nil {
+				return cerr
+			}
+		}
 		row := make([]any, len(mappedSrc))
 		for i, sc := range mappedSrc {
 			if val, ok := o[sc]; ok {
@@ -431,51 +464,101 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 		}
 		batch = append(batch, row)
 		if len(batch) >= maxImportDataBatch {
-			if err := flushBatch(targetCols, batch); err != nil {
-				return ImportDataResult{}, err
+			if ferr := flushBatch(targetCols, batch); ferr != nil {
+				return ferr
 			}
 			batch = batch[:0]
 		}
+		return nil
+	})
+	if err != nil {
+		return ImportDataResult{}, err
 	}
 	if err := flushBatch(targetCols, batch); err != nil {
 		return ImportDataResult{}, err
 	}
+	if cachedStmt != nil {
+		_ = cachedStmt.Close()
+		cachedStmt = nil
+	}
+	if err := tx.Commit(); err != nil {
+		return ImportDataResult{}, err
+	}
+	committed = true
 	return ImportDataResult{RowsInserted: inserted, DurationMs: time.Since(start).Milliseconds()}, nil
 }
 
-func readJSONObjectsAll(r io.Reader) ([]map[string]any, error) {
-	raw, err := io.ReadAll(io.LimitReader(r, maxImportFileBytes+1))
+func streamJSONObjects(r io.Reader, emit func(map[string]any) error) error {
+	dec := json.NewDecoder(r)
+	tok, err := dec.Token()
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("parse json: %w", err)
 	}
-	if len(raw) > maxImportFileBytes {
-		return nil, fmt.Errorf("json import exceeds %d MiB limit", maxImportFileBytes>>20)
-	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return nil, nil
-	}
-	if strings.HasPrefix(trimmed, "[") {
-		var out []map[string]any
-		if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
-			return nil, fmt.Errorf("parse json array: %w", err)
+	if d, ok := tok.(json.Delim); ok && d == '[' {
+		for dec.More() {
+			var obj map[string]any
+			if err := dec.Decode(&obj); err != nil {
+				return fmt.Errorf("parse json array element: %w", err)
+			}
+			if err := emit(obj); err != nil {
+				return err
+			}
 		}
-		return out, nil
-	}
-	dec := json.NewDecoder(strings.NewReader(trimmed))
-	var out []map[string]any
-	for {
-		var obj map[string]any
-		err := dec.Decode(&obj)
-		if errors.Is(err, io.EOF) {
-			break
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("parse json array end: %w", err)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("parse ndjson: %w", err)
-		}
-		out = append(out, obj)
+		return nil
 	}
-	return out, nil
+	if d, ok := tok.(json.Delim); ok && d == '{' {
+		// Decode the first object from '{' onward, then stream remaining NDJSON objects.
+		readFirst := func() (map[string]any, error) {
+			obj := make(map[string]any)
+			for dec.More() {
+				kt, kerr := dec.Token()
+				if kerr != nil {
+					return nil, fmt.Errorf("parse ndjson key: %w", kerr)
+				}
+				key, ok := kt.(string)
+				if !ok {
+					return nil, fmt.Errorf("expected string key in json object")
+				}
+				var val any
+				if verr := dec.Decode(&val); verr != nil {
+					return nil, fmt.Errorf("parse ndjson value for %q: %w", key, verr)
+				}
+				obj[key] = val
+			}
+			if _, eerr := dec.Token(); eerr != nil {
+				return nil, fmt.Errorf("parse ndjson object end: %w", eerr)
+			}
+			return obj, nil
+		}
+		first, ferr := readFirst()
+		if ferr != nil {
+			return ferr
+		}
+		if err := emit(first); err != nil {
+			return err
+		}
+		for {
+			var obj map[string]any
+			err := dec.Decode(&obj)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("parse ndjson: %w", err)
+			}
+			if err := emit(obj); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("expected JSON array or object stream")
 }
 
 // GetSchemaCompletion returns a tableName -> []columnName map for SQL editor autocomplete.

@@ -187,14 +187,17 @@
       txStatus={ctrl.query.txStatus}
       txBusy={ctrl.query.txBusy}
       timeoutSec={ctrl.query.queryTimeoutSec}
+      connId={ctrl.conn.active?.id ?? ''}
       showingRange={ctrl.query.showingRange}
       gridOffset={ctrl.query.gridOffset}
       hasMoreRows={ctrl.query.hasMoreRows}
       pageSize={ctrl.query.pageSize}
       onTimeoutChange={(sec) => (ctrl.query.queryTimeoutSec = sec)}
       onBeginTx={() => void ctrl.query.beginTx()}
+      onBeginTxWithOptions={(opts) => void ctrl.query.beginTxWithOptions(opts)}
       onCommitTx={() => void ctrl.query.commitTx()}
       onRollbackTx={() => void ctrl.query.rollbackTx()}
+      onTxStatusChange={(st) => ctrl.query.setTxStatus(st)}
       onRun={(explicit) => void ctrl.query.runQuery(0, explicit)}
       onCancel={ctrl.query.cancelInFlightQuery}
       onExplain={() => {
@@ -264,6 +267,7 @@
       onDeleteBackup={(b) => (ctrl.ops.deleteBackupTarget = b)}
       onPruneBackups={() => (ctrl.ops.pruneConfirmOpen = true)}
       onEncryptedRestored={(connId) => void ctrl.conn.pickConn(connId, ctrl.conn.activeDatabase || undefined)}
+      onBackupExported={() => void ctrl.ops.refreshBackups()}
       {onLog}
     />
   {:else if ctrl.workspaceTab === 'server'}

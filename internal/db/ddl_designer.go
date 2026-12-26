@@ -88,6 +88,8 @@ func getTableFullSchemaWithHandle(ctx context.Context, handle *sql.DB, eng, data
 		err = populateMySQLFullSchema(ctx, handle, table, &out)
 	case "postgres":
 		err = populatePostgresFullSchema(ctx, handle, table, &out)
+	case "mssql":
+		err = populateMSSQLFullSchema(ctx, handle, table, &out)
 	}
 	if err != nil {
 		return TableFullSchema{}, err
@@ -301,6 +303,40 @@ func populatePostgresFullSchema(ctx context.Context, handle *sql.DB, table strin
 		})
 }
 
+func populateMSSQLFullSchema(ctx context.Context, handle *sql.DB, table string, out *TableFullSchema) error {
+	schemaName, tblName := splitMSSQLTable(table)
+	uniqueCols := singleColUniqueSet(out.Indexes)
+	cols, err := describeMSSQLTable(ctx, handle, table)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		out.Columns = append(out.Columns, ColumnDetail{
+			Name: c.Name, Type: c.Type, Nullable: c.Nullable, PrimaryKey: c.PrimaryKey,
+			Unique: uniqueCols[strings.ToLower(c.Name)], Default: c.Default,
+		})
+	}
+	fks, _ := listForeignKeysWithHandle(ctx, handle, "mssql", []string{table})
+	for _, fk := range fks {
+		if strings.EqualFold(fk.FromTable, formatMSSQLQualifiedTable(schemaName, tblName)) || strings.EqualFold(fk.FromTable, table) {
+			out.ForeignKeys = append(out.ForeignKeys, fk)
+		}
+	}
+	return scanRows(ctx, handle, `
+		SELECT t.name FROM sys.triggers t
+		JOIN sys.tables tbl ON tbl.object_id = t.parent_id
+		JOIN sys.schemas s ON s.schema_id = tbl.schema_id
+		WHERE s.name = @p1 AND tbl.name = @p2 AND t.is_ms_shipped = 0 ORDER BY t.name`,
+		[]any{schemaName, tblName}, true, func(r *sql.Rows) error {
+			var name string
+			if err := r.Scan(&name); err != nil {
+				return err
+			}
+			out.Triggers = append(out.Triggers, DBObjectInfo{Name: name, Schema: schemaName, Kind: "trigger", SubType: "ON " + tblName})
+			return nil
+		})
+}
+
 func resolveAlterColName(op TableAlterOp) string {
 	if n := strings.TrimSpace(op.ColumnName); n != "" {
 		return n
@@ -347,7 +383,21 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 
 		case "renametable":
 			newName := strings.TrimSpace(op.NewTableName)
-			if eng == "postgres" || eng == "sqlite" {
+			if eng == "mssql" {
+				if _, nerr := quoteIdent(eng, newName); nerr != nil {
+					return nil, nerr
+				}
+				rawCur := curTable
+				if !strings.Contains(rawCur, ".") {
+					rawCur = "dbo." + rawCur
+				}
+				stmts = append(stmts, fmt.Sprintf("EXEC sp_rename N%s, N%s;", quoteSQLString("mssql", rawCur), quoteSQLString("mssql", newName)))
+				if sch, _, hasSchema := strings.Cut(curTable, "."); hasSchema {
+					curTable = sch + "." + newName
+				} else {
+					curTable = newName
+				}
+			} else if eng == "postgres" || eng == "sqlite" {
 				qNew, nerr := quoteIdent(eng, newName)
 				if nerr != nil {
 					return nil, nerr
@@ -375,7 +425,7 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 			switch eng {
 			case "mysql", "mariadb":
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s DROP FOREIGN KEY %s;", qTbl, qCon))
-			case "postgres":
+			case "postgres", "mssql":
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", qTbl, qCon))
 			default:
 				stmts = append(stmts, fmt.Sprintf("-- SQLite cannot drop foreign keys via ALTER TABLE.\n-- Recreate %s without constraint %s inside a transaction.", qTbl, qCon))
@@ -480,7 +530,7 @@ func (m *Manager) ApplyTableDDL(ctx context.Context, conn store.DBConnection, pa
 	ctx, cancel := ensureDBCtx(ctx, 30*time.Second)
 	defer cancel()
 
-	if eng == "postgres" || eng == "sqlite" {
+	if eng == "postgres" || eng == "sqlite" || eng == "mssql" {
 		tx, err := handle.BeginTx(ctx, nil)
 		if err != nil {
 			return scrubErrSecret(err, password)
@@ -531,6 +581,8 @@ func (m *Manager) MaintainTables(ctx context.Context, conn store.DBConnection, p
 		case "analyze":
 			if isMySQLFamily(eng) {
 				stmts = append(stmts, "ANALYZE TABLE "+qTbl+";")
+			} else if eng == "mssql" {
+				stmts = append(stmts, "UPDATE STATISTICS "+qTbl+";")
 			} else {
 				stmts = append(stmts, "ANALYZE "+qTbl+";")
 			}
@@ -539,12 +591,16 @@ func (m *Manager) MaintainTables(ctx context.Context, conn store.DBConnection, p
 				stmts = append(stmts, "OPTIMIZE TABLE "+qTbl+";")
 			} else if eng == "postgres" {
 				stmts = append(stmts, "VACUUM ANALYZE "+qTbl+";")
+			} else if eng == "mssql" {
+				stmts = append(stmts, "ALTER INDEX ALL ON "+qTbl+" REORGANIZE;")
 			} else {
 				return nil, fmt.Errorf("SQLite does not support per-table optimize; use VACUUM on the database")
 			}
 		case "check":
 			if isMySQLFamily(eng) {
 				stmts = append(stmts, "CHECK TABLE "+qTbl+";")
+			} else if eng == "mssql" {
+				stmts = append(stmts, fmt.Sprintf("DBCC CHECKTABLE (N%s);", quoteSQLString("mssql", strings.TrimSpace(t))))
 			} else if eng == "sqlite" {
 				stmts = append(stmts, "PRAGMA integrity_check;")
 			} else {
