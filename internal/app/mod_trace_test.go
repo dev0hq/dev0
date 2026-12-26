@@ -2,13 +2,16 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/mailpit"
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 func TestRequestTraceCorrelationAndRedaction(t *testing.T) {
@@ -63,6 +66,9 @@ func TestRequestTraceCorrelationAndRedaction(t *testing.T) {
 	}
 
 	// Disabled by default (opt-in).
+	if st := httpMod.api.GetRequestTraceStatus(); st.Enabled || st.Count != 0 || st.SQLCount != 0 {
+		t.Fatalf("expected disabled empty trace status by default, got %+v", st)
+	}
 	httpMod.RecordCapturedExchange(httpclient.CapturedExchange{
 		ID:         "ignored-ex",
 		Method:     "GET",
@@ -79,6 +85,9 @@ func TestRequestTraceCorrelationAndRedaction(t *testing.T) {
 	// Enable tracing and record correlated SQL, log, and mail.
 	if !httpMod.api.SetRequestTraceEnabled(true) {
 		t.Fatal("expected tracing enabled")
+	}
+	if st := httpMod.api.GetRequestTraceStatus(); !st.Enabled {
+		t.Fatalf("expected enabled trace status, got %+v", st)
 	}
 	httpMod.RecordSQLActivity(TraceSQLActivity{
 		TimestampMs: now.UnixMilli(),
@@ -152,5 +161,76 @@ func TestRequestTraceCorrelationAndRedaction(t *testing.T) {
 	httpMod.api.ClearRequestTraces()
 	if got := httpMod.api.ListRequestTraces(10); len(got) != 0 {
 		t.Fatalf("expected empty traces after clear, got %d", len(got))
+	}
+	if st := httpMod.api.GetRequestTraceStatus(); !st.Enabled || st.Count != 0 || st.SQLCount != 0 {
+		t.Fatalf("expected cleared counts while staying enabled, got %+v", st)
+	}
+}
+
+func TestDBQueryExecutionRecordsSQLTraceActivity(t *testing.T) {
+	baseDir := t.TempDir()
+	metaDB, err := store.Open(filepath.Join(baseDir, "dev0.sqlite"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = metaDB.Close() })
+
+	conn := store.DBConnection{
+		ID:       "sqlite-trace",
+		Label:    "Trace SQLite",
+		Engine:   "sqlite",
+		FilePath: filepath.Join(baseDir, "app.sqlite"),
+		Env:      "local",
+	}
+	if err := metaDB.SaveDBConnection(conn); err != nil {
+		t.Fatalf("SaveDBConnection: %v", err)
+	}
+
+	httpMod := NewHTTPModule()
+	dbMod := NewDBModule()
+	host := NewModuleHost(Deps{})
+	if err := host.Register(httpMod); err != nil {
+		t.Fatalf("register http: %v", err)
+	}
+	if err := host.Register(dbMod); err != nil {
+		t.Fatalf("register db: %v", err)
+	}
+	deps := Deps{
+		Host:    host,
+		DB:      metaDB,
+		Secrets: newMemSecrets(),
+		Config:  func() config.Config { return config.Config{SafeModeDefault: true} },
+		StopCtx: context.Background(),
+		Log:     func(string, string, string) {},
+		ResolveConn: func(id string) (store.DBConnection, string, error) {
+			return conn, "", nil
+		},
+	}
+	host.SetDeps(deps)
+	if err := httpMod.Init(deps); err != nil {
+		t.Fatalf("init http: %v", err)
+	}
+	if err := dbMod.Init(deps); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	t.Cleanup(func() {
+		stopTrafficProxyForModule(httpMod)
+		traceStores.Delete(httpMod)
+		_ = httpMod.Close()
+		_ = dbMod.Close()
+	})
+
+	httpMod.api.SetRequestTraceEnabled(true)
+	if _, err := dbMod.api.RunDBQuery("q-trace-1", conn.ID, "SELECT 42 AS answer", 10, 0); err != nil {
+		t.Fatalf("RunDBQuery: %v", err)
+	}
+	if st := httpMod.api.GetRequestTraceStatus(); st.SQLCount != 1 {
+		t.Fatalf("expected SQLCount=1 after RunDBQuery, got %+v", st)
+	}
+	ts := httpMod.traceStore()
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if len(ts.sqlActivity) != 1 || ts.sqlActivity[0].Query != "SELECT 42 AS answer" || ts.sqlActivity[0].ConnectionID != conn.ID {
+		t.Fatalf("unexpected recorded SQL activity: %+v", ts.sqlActivity)
 	}
 }

@@ -91,7 +91,10 @@ func (api *DBAPI) ExplainDBQuery(connID, sqlText string) (db.QueryPlan, error) {
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 	defer cancel()
-	return sqlMgr.ExplainQuery(ctx, c, pw, sqlText)
+	start := time.Now()
+	plan, err := sqlMgr.ExplainQuery(ctx, c, pw, sqlText)
+	recordSQLTraceActivity(deps, c, "EXPLAIN "+sqlText, time.Since(start).Milliseconds(), err)
+	return plan, err
 }
 
 // ExplainDBQueryAnalyze executes a rollback-wrapped EXPLAIN ANALYZE for a single read-only query.
@@ -114,7 +117,10 @@ func (api *DBAPI) ExplainDBQueryAnalyze(connID, sqlText string, confirmProd bool
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 	defer cancel()
-	return sqlMgr.ExplainQueryAnalyze(ctx, c, pw, sqlText, confirmProd)
+	start := time.Now()
+	plan, err := sqlMgr.ExplainQueryAnalyze(ctx, c, pw, sqlText, confirmProd)
+	recordSQLTraceActivity(deps, c, "EXPLAIN ANALYZE "+sqlText, time.Since(start).Milliseconds(), err)
+	return plan, err
 }
 
 // PreviewDBTableWithOptions selects rows from table with validated sort and parameterized filters.
@@ -127,7 +133,14 @@ func (api *DBAPI) PreviewDBTableWithOptions(connID, table string, opts db.TableP
 	if err != nil {
 		return db.QueryResult{}, err
 	}
-	return sqlMgr.PreviewTableWithOptions(c, pw, table, opts)
+	start := time.Now()
+	res, err := sqlMgr.PreviewTableWithOptions(c, pw, table, opts)
+	dur := res.DurationMs
+	if err != nil || dur <= 0 {
+		dur = time.Since(start).Milliseconds()
+	}
+	recordSQLTraceActivity(deps, c, "PREVIEW "+table, dur, err)
+	return res, err
 }
 
 // ExportQueryToFile streams a read-only query result directly to outPath in csv, json, or sql format.
