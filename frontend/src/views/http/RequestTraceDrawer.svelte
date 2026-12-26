@@ -19,6 +19,8 @@
   let busy = $state(false);
   let errMsg = $state('');
   let traces = $state.raw<RequestTraceSummary[]>([]);
+  let pinnedIds = $state.raw<Set<string>>(new Set());
+  let showPinned = $state(false);
   let selectedId = $state('');
   let detail = $state.raw<RequestTraceDetail | null>(null);
   let prevOpen = false;
@@ -46,8 +48,13 @@
     loadingList = true;
     errMsg = '';
     try {
-      const [status, list] = await Promise.all([httpApi.getRequestTraceStatus(), httpApi.listRequestTraces(50)]);
+      const [status, list, pinned] = await Promise.all([
+        httpApi.getRequestTraceStatus(),
+        showPinned ? httpApi.listPinnedRequestTraces(50) : httpApi.listRequestTraces(50),
+        httpApi.listPinnedRequestTraces(50),
+      ]);
       enabled = status.enabled;
+      pinnedIds = new Set(pinned.map((p) => p.id));
       traces = list;
       const target =
         preferredId && list.some((t) => t.id === preferredId || t.exchangeId === preferredId)
@@ -146,6 +153,18 @@
         <div class="tr-actions">
           <UiButton
             size="sm"
+            variant={showPinned ? 'default' : 'ghost'}
+            ariaPressed={showPinned}
+            disabled={busy}
+            onclick={() => {
+              showPinned = !showPinned;
+              void refresh();
+            }}
+          >
+            Pinned ({pinnedIds.size})
+          </UiButton>
+          <UiButton
+            size="sm"
             variant={enabled ? 'default' : 'ghost'}
             ariaPressed={enabled}
             disabled={busy}
@@ -241,7 +260,12 @@
             {#if loadingDetail && !detail}
               <div class="tr-loading muted">Loading trace details…</div>
             {:else if detail}
-              <RequestTraceDetailPane {detail} />
+              <RequestTraceDetailPane
+                {detail}
+                isPinned={pinnedIds.has(detail.summary.id)}
+                onPinChange={() => void refresh(detail?.summary.id ?? '')}
+                {onLog}
+              />
             {:else}
               <UiEmptyState
                 centered

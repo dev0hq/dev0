@@ -48,6 +48,8 @@ export {
     HTTPEnvironment,
     HTTPHistoryItem,
     HTTPRuleEvalResult,
+    HTTPRunDiffResult,
+    HTTPRunStepDiff,
     HTTPSavedRequest,
     LogFilterPreset,
     LogQueryResult,

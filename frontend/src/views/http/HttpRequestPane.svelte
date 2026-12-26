@@ -9,6 +9,7 @@
     type CodeEditorLang,
     type UiTabItem,
   } from '../../components/ui';
+  import { httpApi, type MultipartFileSpec } from '../../modules/http/api';
   import HttpKvTable from './HttpKvTable.svelte';
   import HttpRulesPane from './HttpRulesPane.svelte';
   import type { HttpClientState, HttpReqTab } from './httpClientState.svelte';
@@ -34,6 +35,46 @@
 
   let suggestJsonContentType = $state(false);
   let jsonSuggestTimer: ReturnType<typeof setTimeout> | undefined;
+  let multipartFiles = $state.raw<MultipartFileSpec[]>([]);
+  let mpBuilderComp = $state.raw<typeof import('./HttpMultipartBuilder.svelte').default | null>(null);
+  let cookieJarOpen = $state(false);
+  let cookieJarComp = $state.raw<typeof import('./HttpCookieJarDialog.svelte').default | null>(null);
+
+  $effect(() => {
+    if (client.bodyMode === 'multipart' && !mpBuilderComp) {
+      void import('./HttpMultipartBuilder.svelte').then((mod) => (mpBuilderComp = mod.default));
+    }
+  });
+
+  async function openCookieJar() {
+    if (!cookieJarComp) {
+      const mod = await import('./HttpCookieJarDialog.svelte');
+      cookieJarComp = mod.default;
+    }
+    cookieJarOpen = true;
+  }
+
+  async function sendWithAttachments() {
+    if (client.sending) return;
+    client.sending = true;
+    client.errMsg = '';
+    try {
+      const scope = client.activeEnvId ? `env:${client.activeEnvId}` : 'default';
+      const resp = await httpApi.sendHTTPMultipartRequest(
+        client.activeTabId,
+        client.activeEnvId,
+        scope,
+        client.buildRequestSpec(),
+        multipartFiles,
+      );
+      client.resp = resp;
+      onLog('http', 'ok', `${client.method} multipart (${multipartFiles.length} file(s)) -> ${resp.status}`);
+    } catch (err) {
+      client.errMsg = String(err);
+    } finally {
+      client.sending = false;
+    }
+  }
 
   const BODY_MODE_TABS: UiTabItem[] = [
     { id: 'none', label: 'None' },
@@ -131,6 +172,7 @@
       onValueChange={(v) => (client.reqTab = v as HttpReqTab)}
     />
     <div class="row-gap-sm">
+      <UiButton size="sm" variant="ghost" onclick={() => void openCookieJar()}>Cookies</UiButton>
       {#if client.reqTab === 'headers'}
         <UiButton
           size="sm"
@@ -208,6 +250,27 @@
         onChange={(next) => client.setMultipartRows(next)}
         onSendShortcut={handleSendShortcut}
       />
+      {#if mpBuilderComp}
+        {@const MpBuilder = mpBuilderComp}
+        <MpBuilder
+          files={multipartFiles}
+          onChange={(next) => (multipartFiles = next)}
+          onError={(msg) => (client.errMsg = msg)}
+        />
+      {/if}
+      {#if multipartFiles.length > 0}
+        <div class="body-mode-bar">
+          <UiButton
+            size="sm"
+            variant="primary"
+            icon="send"
+            disabled={client.sending}
+            onclick={() => void sendWithAttachments()}
+          >
+            Send with {multipartFiles.length} file(s)
+          </UiButton>
+        </div>
+      {/if}
     {:else}
       <UiCodeEditor
         ariaLabel="Request body"
@@ -282,6 +345,16 @@
     </div>
   {/if}
 </section>
+
+{#if cookieJarComp}
+  {@const CookieJar = cookieJarComp}
+  <CookieJar
+    open={cookieJarOpen}
+    scope={client.activeEnvId ? `env:${client.activeEnvId}` : 'default'}
+    onClose={() => (cookieJarOpen = false)}
+    {onLog}
+  />
+{/if}
 
 <style>
   .http-pane {

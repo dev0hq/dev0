@@ -12,6 +12,82 @@ export type TraceSQLActivity = wapp.TraceSQLActivity;
 export type TraceLogEntry = wapp.TraceLogEntry;
 export type TraceMailSummary = wapp.TraceMailSummary;
 
+export interface MultipartFileSpec {
+  field: string;
+  filename: string;
+  contentType?: string;
+  contentBase64: string;
+}
+
+export interface CookieItemSpec {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure?: boolean;
+  httpOnly?: boolean;
+  sameSite?: string;
+  expiresAt?: string;
+}
+
+export interface HTTPCookieRecord {
+  id: string;
+  scope: string;
+  domain: string;
+  path: string;
+  name: string;
+  value: string;
+  secretRef?: string;
+  isSensitive: boolean;
+  secure?: boolean;
+  httpOnly?: boolean;
+  sameSite?: string;
+  expiresAt?: string;
+  updatedAt: string;
+}
+
+export interface HTTPRunRecord {
+  id: string;
+  collectionId: string;
+  collectionName: string;
+  environmentId?: string;
+  totalSteps: number;
+  executedSteps: number;
+  passedSteps: number;
+  failedSteps: number;
+  totalAssertions: number;
+  passedAssertions: number;
+  failedAssertions: number;
+  durationMs: number;
+  aborted?: boolean;
+  executedAt: string;
+  stepsJson: string;
+}
+
+export interface HTTPRunStepDiff {
+  key: string;
+  name: string;
+  method: string;
+  leftStatus: number;
+  rightStatus: number;
+  leftDurationMs: number;
+  rightDurationMs: number;
+  durationDeltaMs: number;
+  leftPassed: boolean;
+  rightPassed: boolean;
+  change: string;
+}
+
+export interface HTTPRunDiffResult {
+  leftId: string;
+  rightId: string;
+  collectionName: string;
+  durationDeltaMs: number;
+  passedDelta: number;
+  failedDelta: number;
+  steps: HTTPRunStepDiff[];
+}
+
 export interface CapturedExchange {
   id: string;
   method: string;
@@ -451,5 +527,88 @@ export const httpApi = {
       'ClearRequestTraces',
       () => wailsHTTP.ClearRequestTraces(),
       () => undefined,
+    ),
+  importHARCollection: (rawJSON: string) =>
+    invoke<ImportedCollection>('HTTPAPI', 'ImportHARCollection', () => wailsHTTP.ImportHARCollection(rawJSON)),
+  exportHARCollection: (collectionId: string) =>
+    invoke<string>('HTTPAPI', 'ExportHARCollection', () => wailsHTTP.ExportHARCollection(collectionId)),
+  listHTTPCookies: (scope = 'default') =>
+    invoke<HTTPCookieRecord[]>(
+      'HTTPAPI',
+      'ListHTTPCookies',
+      () => wailsHTTP.ListHTTPCookies(scope),
+      () => [],
+    ),
+  saveHTTPCookie: (scope: string, cookie: CookieItemSpec) =>
+    invoke<HTTPCookieRecord>('HTTPAPI', 'SaveHTTPCookie', () =>
+      wailsHTTP.SaveHTTPCookie(scope, cookie as unknown as whttp.CookieItem),
+    ),
+  deleteHTTPCookie: (id: string) =>
+    invoke<void>('HTTPAPI', 'DeleteHTTPCookie', () => wailsHTTP.DeleteHTTPCookie(id)),
+  clearHTTPCookies: (scope = 'default') =>
+    invoke<void>('HTTPAPI', 'ClearHTTPCookies', () => wailsHTTP.ClearHTTPCookies(scope)),
+  sendHTTPMultipartRequest: (
+    requestId: string,
+    envId: string,
+    cookieScope: string,
+    req: HTTPRequestSpecV4,
+    files: MultipartFileSpec[],
+  ) =>
+    invoke<HTTPResponseWithTimings>('HTTPAPI', 'SendHTTPMultipartRequest', () =>
+      wailsHTTP.SendHTTPMultipartRequest(
+        requestId,
+        envId,
+        cookieScope,
+        req as unknown as whttp.Request,
+        files as unknown as whttp.MultipartFile[],
+      ),
+    ),
+  subscribeGraphQLWS: (
+    rawURL: string,
+    headers: Record<string, string>,
+    initPayloadJSON: string,
+    query: string,
+    variablesJSON: string,
+    operationName: string,
+    maxEvents = 20,
+    timeoutSec = 10,
+  ) =>
+    invoke<import('../../lib/types').StreamFrame[]>('HTTPAPI', 'SubscribeGraphQLWS', () =>
+      wailsHTTP.SubscribeGraphQLWS(
+        rawURL,
+        headers,
+        initPayloadJSON,
+        query,
+        variablesJSON,
+        operationName,
+        maxEvents,
+        timeoutSec,
+      ),
+    ),
+  listHTTPRunHistory: (collectionId = '', limit = 30) =>
+    invoke<HTTPRunRecord[]>(
+      'HTTPAPI',
+      'ListHTTPRunHistory',
+      () => wailsHTTP.ListHTTPRunHistory(collectionId, limit),
+      () => [],
+    ),
+  getHTTPRun: (runId: string) =>
+    invoke<HTTPRunRecord>('HTTPAPI', 'GetHTTPRun', () => wailsHTTP.GetHTTPRun(runId)),
+  clearHTTPRunHistory: (collectionId = '') =>
+    invoke<void>('HTTPAPI', 'ClearHTTPRunHistory', () => wailsHTTP.ClearHTTPRunHistory(collectionId)),
+  diffHTTPRuns: (leftId: string, rightId: string) =>
+    invoke<HTTPRunDiffResult>('HTTPAPI', 'DiffHTTPRuns', () => wailsHTTP.DiffHTTPRuns(leftId, rightId)),
+  exportRequestTraceBundle: (traceId: string) =>
+    invoke<string>('HTTPAPI', 'ExportRequestTraceBundle', () => wailsHTTP.ExportRequestTraceBundle(traceId)),
+  pinRequestTrace: (traceId: string) =>
+    invoke<unknown>('HTTPAPI', 'PinRequestTrace', () => wailsHTTP.PinRequestTrace(traceId)),
+  unpinRequestTrace: (traceId: string) =>
+    invoke<void>('HTTPAPI', 'UnpinRequestTrace', () => wailsHTTP.UnpinRequestTrace(traceId)),
+  listPinnedRequestTraces: (limit = 50) =>
+    invoke<RequestTraceSummary[]>(
+      'HTTPAPI',
+      'ListPinnedRequestTraces',
+      () => wailsHTTP.ListPinnedRequestTraces(limit),
+      () => [],
     ),
 };

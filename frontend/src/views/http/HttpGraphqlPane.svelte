@@ -49,7 +49,36 @@
   let schemaFilter = $state('');
   let gqlBusy = $state(false);
   let gqlErr = $state('');
+  let gqlSubFrames = $state.raw<import('../../lib/types').StreamFrame[]>([]);
   let gqlSeq = 0;
+
+  async function runSubscription() {
+    const seq = ++gqlSeq;
+    gqlBusy = true;
+    gqlErr = '';
+    gqlSubFrames = [];
+    try {
+      const hdrs = buildAuthHeaders(kvRowsToRecord(headerRows), authType, authUser, authToken, authHeader);
+      const wsUrl = gqlUrl.trim().replace(/^http/i, 'ws');
+      const frames = await httpApi.subscribeGraphQLWS(
+        wsUrl,
+        hdrs,
+        '{}',
+        gqlQuery,
+        gqlVars.trim() || '{}',
+        gqlOperation.trim(),
+        20,
+        10,
+      );
+      if (seq !== gqlSeq) return;
+      gqlSubFrames = frames;
+      onLog('http', 'ok', `GraphQL WS received ${frames.length} frame(s)`);
+    } catch (err) {
+      if (seq === gqlSeq) gqlErr = String(err);
+    } finally {
+      if (seq === gqlSeq) gqlBusy = false;
+    }
+  }
 
   const filteredTypes = $derived.by(() => {
     const list = gqlSchema?.types ?? [];
@@ -131,6 +160,9 @@
   <UiButton size="sm" variant="ghost" disabled={gqlBusy || !gqlUrl.trim()} onclick={introspect}>
     Introspect schema
   </UiButton>
+  <UiButton size="sm" variant="ghost" disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()} onclick={runSubscription}>
+    Subscribe (WS)
+  </UiButton>
   <UiButton variant="primary" size="sm" disabled={gqlBusy || !gqlUrl.trim() || !gqlQuery.trim()} onclick={runGraphQL}>
     {gqlBusy ? 'Sending…' : 'Send'}
   </UiButton>
@@ -171,6 +203,14 @@
     </div>
     {#if gqlResp}
       <UiCodeEditor ariaLabel="GraphQL response" lang="json" readOnly={true} minHeight="220px" value={gqlResp.body} />
+    {:else if gqlSubFrames.length > 0}
+      <UiCodeEditor
+        ariaLabel="GraphQL subscription frames"
+        lang="json"
+        readOnly={true}
+        minHeight="220px"
+        value={JSON.stringify(gqlSubFrames, null, 2)}
+      />
     {:else}
       <UiEmptyState
         icon="code"

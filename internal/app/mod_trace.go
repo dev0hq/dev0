@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,6 +12,15 @@ import (
 	"github.com/dev0hq/dev0/internal/mailpit"
 	"github.com/dev0hq/dev0/internal/store"
 )
+
+const maxTraceBundleBytes = 256 << 10 // 256 KiB
+
+// TraceBundle is the redacted, size-bounded .dev0trace.json export envelope.
+type TraceBundle struct {
+	Version    string             `json:"version"`
+	ExportedAt string             `json:"exportedAt"`
+	Trace      RequestTraceDetail `json:"trace"`
+}
 
 const (
 	maxRequestTraces         = 200
@@ -456,9 +466,134 @@ func (api *HTTPAPI) GetRequestTraceDetail(traceID string) (RequestTraceDetail, e
 	}
 	ts.mu.Unlock()
 	if found == nil {
+		if deps.DB != nil && deps.DB.SQL() != nil {
+			if rec, perr := deps.DB.GetPinnedTrace(id); perr == nil {
+				var detail RequestTraceDetail
+				if json.Unmarshal([]byte(rec.DetailJSON), &detail) == nil {
+					return detail, nil
+				}
+			}
+		}
 		return RequestTraceDetail{}, fmt.Errorf("request trace %q not found", id)
 	}
 	return api.m.correlateTrace(deps, *found, true), nil
+}
+
+// ExportRequestTraceBundle serializes a redacted, size-bounded .dev0trace.json bundle for traceID.
+func (api *HTTPAPI) ExportRequestTraceBundle(traceID string) (string, error) {
+	detail, err := api.GetRequestTraceDetail(traceID)
+	if err != nil {
+		return "", err
+	}
+	detail.Summary.URL = store.Redact(detail.Summary.URL)
+	detail.Summary.Host = store.Redact(detail.Summary.Host)
+	detail.Summary.RequestID = store.Redact(detail.Summary.RequestID)
+	detail.ReqHeaders = redactTraceHeaders(detail.ReqHeaders)
+	detail.RespHeaders = redactTraceHeaders(detail.RespHeaders)
+	for i := range detail.SQLQueries {
+		detail.SQLQueries[i].Query = store.Redact(detail.SQLQueries[i].Query)
+		detail.SQLQueries[i].Error = store.Redact(detail.SQLQueries[i].Error)
+	}
+	for i := range detail.Logs {
+		detail.Logs[i].Message = store.Redact(detail.Logs[i].Message)
+		detail.Logs[i].Details = store.Redact(detail.Logs[i].Details)
+	}
+	for i := range detail.Emails {
+		detail.Emails[i].Subject = store.Redact(detail.Emails[i].Subject)
+		detail.Emails[i].Snippet = store.Redact(detail.Emails[i].Snippet)
+	}
+
+	bundle := TraceBundle{
+		Version:    "1",
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+		Trace:      detail,
+	}
+	raw, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal trace bundle: %w", err)
+	}
+	if len(raw) > maxTraceBundleBytes {
+		// Trim correlated lists proportionally until within the 256 KiB cap.
+		bundle.Trace.Logs = bundle.Trace.Logs[:min(len(bundle.Trace.Logs), 10)]
+		bundle.Trace.SQLQueries = bundle.Trace.SQLQueries[:min(len(bundle.Trace.SQLQueries), 10)]
+		bundle.Trace.Emails = bundle.Trace.Emails[:min(len(bundle.Trace.Emails), 5)]
+		raw, err = json.MarshalIndent(bundle, "", "  ")
+		if err != nil || len(raw) > maxTraceBundleBytes {
+			return "", fmt.Errorf("trace bundle exceeds %d KiB limit", maxTraceBundleBytes>>10)
+		}
+	}
+	return string(raw), nil
+}
+
+// PinRequestTrace saves a redacted, size-bounded snapshot of traceID into SQLite.
+func (api *HTTPAPI) PinRequestTrace(traceID string) (store.PinnedTraceRecord, error) {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return store.PinnedTraceRecord{}, err
+	}
+	detail, err := api.GetRequestTraceDetail(traceID)
+	if err != nil {
+		return store.PinnedTraceRecord{}, err
+	}
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return store.PinnedTraceRecord{}, err
+	}
+	return deps.DB.SavePinnedTrace(store.PinnedTraceRecord{
+		ID:          detail.Summary.ID,
+		ExchangeID:  detail.Summary.ExchangeID,
+		RequestID:   detail.Summary.RequestID,
+		Method:      detail.Summary.Method,
+		URL:         detail.Summary.URL,
+		Host:        detail.Summary.Host,
+		StatusCode:  detail.Summary.StatusCode,
+		DurationMs:  detail.Summary.DurationMs,
+		CapturedAt:  detail.Summary.CapturedAt,
+		StartedAtMs: detail.Summary.StartedAtMs,
+		DetailJSON:  string(raw),
+	})
+}
+
+// UnpinRequestTrace removes a pinned trace snapshot from SQLite.
+func (api *HTTPAPI) UnpinRequestTrace(traceID string) error {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return err
+	}
+	return deps.DB.DeletePinnedTrace(traceID)
+}
+
+// ListPinnedRequestTraces returns summaries of pinned request traces persisted in SQLite.
+func (api *HTTPAPI) ListPinnedRequestTraces(limit int) ([]RequestTraceSummary, error) {
+	deps, err := api.m.dbDeps()
+	if err != nil {
+		return nil, err
+	}
+	recs, err := deps.DB.ListPinnedTraces(limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RequestTraceSummary, 0, len(recs))
+	for _, r := range recs {
+		var detail RequestTraceDetail
+		if json.Unmarshal([]byte(r.DetailJSON), &detail) == nil && detail.Summary.ID != "" {
+			out = append(out, detail.Summary)
+			continue
+		}
+		out = append(out, RequestTraceSummary{
+			ID:          r.ID,
+			ExchangeID:  r.ExchangeID,
+			RequestID:   r.RequestID,
+			Method:      r.Method,
+			URL:         r.URL,
+			Host:        r.Host,
+			StatusCode:  r.StatusCode,
+			DurationMs:  r.DurationMs,
+			CapturedAt:  r.CapturedAt,
+			StartedAtMs: r.StartedAtMs,
+		})
+	}
+	return out, nil
 }
 
 // ClearRequestTraces drops all buffered request traces and correlated SQL activity entries.

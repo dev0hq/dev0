@@ -341,6 +341,46 @@ export class CollectionStepResult {
 }
 
 /**
+ * CookieItem represents a parsed HTTP cookie scoped to a domain and path.
+ */
+export class CookieItem {
+    "name": string;
+    "value": string;
+    "domain": string;
+    "path": string;
+    "secure"?: boolean;
+    "httpOnly"?: boolean;
+    "sameSite"?: string;
+    "expiresAt"?: string;
+
+    /** Creates a new CookieItem instance. */
+    constructor($$source: Partial<CookieItem> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CookieItem instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CookieItem {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CookieItem($$parsedSource as Partial<CookieItem>);
+    }
+}
+
+/**
  * ExtractorRule extracts a value from an HTTP response into a named variable.
  */
 export class ExtractorRule {
@@ -627,6 +667,39 @@ export class ImportedRequest {
 }
 
 /**
+ * MultipartFile represents a single file attachment for multipart/form-data requests.
+ */
+export class MultipartFile {
+    "field": string;
+    "filename": string;
+    "contentType"?: string;
+    "contentBase64": string;
+
+    /** Creates a new MultipartFile instance. */
+    constructor($$source: Partial<MultipartFile> = {}) {
+        if (!("field" in $$source)) {
+            this["field"] = "";
+        }
+        if (!("filename" in $$source)) {
+            this["filename"] = "";
+        }
+        if (!("contentBase64" in $$source)) {
+            this["contentBase64"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MultipartFile instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MultipartFile {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MultipartFile($$parsedSource as Partial<MultipartFile>);
+    }
+}
+
+/**
  * Request describes a manual HTTP request executed from the dev0 API tester.
  */
 export class Request {
@@ -868,6 +941,40 @@ export class ResponseSnapshot {
             $$parsedSource["headers"] = $$createField3_0($$parsedSource["headers"]);
         }
         return new ResponseSnapshot($$parsedSource as Partial<ResponseSnapshot>);
+    }
+}
+
+/**
+ * StreamFrame represents one event emitted over WebSocket or SSE.
+ */
+export class StreamFrame {
+    /**
+     * open | message | sent | event | error | closed
+     */
+    "kind": string;
+    "event"?: string;
+    "id"?: string;
+    "data"?: string;
+    "timestamp": string;
+
+    /** Creates a new StreamFrame instance. */
+    constructor($$source: Partial<StreamFrame> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("timestamp" in $$source)) {
+            this["timestamp"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamFrame instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamFrame {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamFrame($$parsedSource as Partial<StreamFrame>);
     }
 }
 
