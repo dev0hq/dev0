@@ -200,8 +200,8 @@ func AdaptWorkspaceManifestV5(v5 WorkspaceManifestV5) *WorkspaceManifestV6 {
 }
 
 // ParseWorkspaceManifestV6 decodes .dev0.json bytes into WorkspaceManifestV6, losslessly
-// auto-adapting v3, v4, and v5 manifests (returning needsMigration=true).
-// Manifests below v3 (including v2), negative, or above v6 are rejected.
+// auto-adapting v4 and v5 manifests (returning needsMigration=true).
+// Manifests below v4, negative, or above v6 are rejected.
 func ParseWorkspaceManifestV6(data []byte) (*WorkspaceManifestV6, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -210,7 +210,7 @@ func ParseWorkspaceManifestV6(data []byte) (*WorkspaceManifestV6, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV3 {
+	if version < WorkspaceSchemaVersionV4 {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
 	if version > WorkspaceSchemaVersionV6 {

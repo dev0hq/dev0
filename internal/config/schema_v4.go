@@ -17,7 +17,7 @@ func errConfigLegacyUnsupported(version int) error {
 	if displayVer <= 0 {
 		displayVer = 1
 	}
-	return fmt.Errorf("config schemaVersion %d is no longer supported in v7.0.x; upgrade via v6.x first", displayVer)
+	return fmt.Errorf("config schemaVersion %d is no longer supported in v8.0.x; upgrade via v7.x first", displayVer)
 }
 
 type configUIV4 struct {
@@ -331,7 +331,7 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 		report.Error = err.Error()
 		return report, err
 	}
-	if version < 3 {
+	if version < 4 {
 		err = errConfigLegacyUnsupported(version)
 		report.Error = err.Error()
 		return report, err
@@ -342,16 +342,16 @@ func ValidateFile(p Paths) (ValidationReport, error) {
 	var cfg Config
 	switch version {
 	case CurrentSchemaVersion:
+		cfg, err = decodeConfigV7(data, p)
+	case 6:
+		report.NeedsMigrate = true
 		cfg, err = decodeConfigV6(data, p)
 	case 5:
 		report.NeedsMigrate = true
 		cfg, err = decodeConfigV5(data, p)
-	case 4:
-		report.NeedsMigrate = true
-		cfg, err = decodeConfigV4(data, p)
 	default:
 		report.NeedsMigrate = true
-		cfg, err = decodeConfigV3(data, p)
+		cfg, err = decodeConfigV4(data, p)
 	}
 	if err != nil {
 		report.Error = err.Error()

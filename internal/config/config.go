@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 6
+const CurrentSchemaVersion = 7
 
 const maxConfigFileBytes = 4 << 20 // 4 MiB
 
@@ -101,6 +101,8 @@ type DaemonConfig struct {
 	OwnProxy       bool `json:"ownProxy"`
 	OwnTunnels     bool `json:"ownTunnels"`
 	OwnScheduler   bool `json:"ownScheduler"`
+	OwnMCP         bool `json:"ownMCP"`
+	OwnPTY         bool `json:"ownPTY"`
 }
 
 // RemotesConfig configures default behavior for remote SSH devboxes.
@@ -300,9 +302,9 @@ func Defaults(p Paths) Config {
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v6 file.
-// v3, v4, and v5 sectioned files are backed up and atomically migrated to schemaVersion 6 while preserving
-// the user's chosen proxy engine. Legacy files (< v3, including v2) are rejected with an upgrade error.
+// Load reads config.json layered over defaults. Missing config.json creates a default v7 file.
+// v4, v5, and v6 sectioned files are backed up and atomically migrated to schemaVersion 7 while preserving
+// the user's chosen proxy engine. Legacy files (< v4) are rejected with an upgrade-via-v7.x error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -328,18 +330,18 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 3 {
+	if version < 4 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV6(data, p)
+		cfg, err := decodeConfigV7(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v3/v4/v5 sectioned JSON losslessly to canonical v6 format, preserving the existing engine choice.
-	cfg, err := migrateConfigToV6(data, version, p)
+	// Migrate v4/v5/v6 sectioned JSON losslessly to canonical v7 format, preserving the existing engine choice.
+	cfg, err := migrateConfigToV7(data, version, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
@@ -463,7 +465,7 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
-	return validateConfigV6(cfg)
+	return validateConfigV7(cfg)
 }
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
@@ -623,17 +625,17 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.ServiceBinaries = nil
 	}
-	normalizeConfigV6(&cfg)
+	normalizeConfigV7(&cfg)
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 6 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 7 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV6(cfg)
+	data, err := marshalConfigV7(cfg)
 	if err != nil {
 		return err
 	}

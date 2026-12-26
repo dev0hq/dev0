@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/pty"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
+	"github.com/dev0hq/dev0/internal/workspace"
 )
 
 func initTestGitRepoForWorktree(t *testing.T, dir string) {
@@ -208,6 +210,10 @@ func TestWorktreeStackRefusesProdDBClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = metaDB.Close() }()
+	wsMod := NewWorkspacesModule()
+	if err := metaDB.ApplyModuleMigrations(wsMod.Manifest().ID, wsMod.Migrations()); err != nil {
+		t.Fatal(err)
+	}
 
 	mod := NewSitesModule()
 	if err := mod.Init(Deps{
@@ -256,6 +262,143 @@ func TestWorktreeStackCLIArgValidation(t *testing.T) {
 	}
 }
 
+func TestWorktreeTemplateDefaultsTrustedHooksAndPrompt(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available in PATH")
+	}
+	vhosts.InvalidateSitesCache()
+	t.Cleanup(vhosts.InvalidateSitesCache)
+
+	baseDir := t.TempDir()
+	wwwRoot := filepath.Join(baseDir, "www")
+	certsDir := filepath.Join(baseDir, "certs")
+	if err := os.MkdirAll(wwwRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(certsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoDir := filepath.Join(wwwRoot, "tplapp")
+	initTestGitRepoForWorktree(t, repoDir)
+
+	manifest := `{
+  "schemaVersion": 7,
+  "name": "tplapp",
+  "worktree": {
+    "cloneDb": false,
+    "redisPrefix": "tpl_{{slug}}_",
+    "envOverrides": {"APP_MODE": "worktree"},
+    "postCreate": ["echo post-create"],
+    "preTeardown": ["echo pre-teardown"],
+    "promptOnPrClose": true
+  }
+}`
+	if err := os.WriteFile(filepath.Join(repoDir, config.WorkspaceManifestFilename), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vhosts.WriteEnv(repoDir, "APP_URL=http://tplapp.test\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	metaDB, err := store.Open(filepath.Join(baseDir, "dev0.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = metaDB.Close() }()
+	wsMod := NewWorkspacesModule()
+	if err := metaDB.ApplyModuleMigrations(wsMod.Manifest().ID, wsMod.Migrations()); err != nil {
+		t.Fatal(err)
+	}
+
+	var ran []string
+	origRunner := workspaceHookRunner
+	workspaceHookRunner = func(_ Deps, _, cmd string) (pty.ExecResult, error) {
+		ran = append(ran, cmd)
+		return pty.ExecResult{ExitCode: 0, Output: "ok"}, nil
+	}
+	t.Cleanup(func() { workspaceHookRunner = origRunner })
+
+	safeMode := true
+	mod := NewSitesModule()
+	if err := mod.Init(Deps{
+		Paths: config.Paths{BaseDir: baseDir, CertsDir: certsDir},
+		Config: func() config.Config {
+			return config.Config{TLD: "test", WWWRoots: []string{wwwRoot}, BindAddress: "127.0.0.1", SafeModeDefault: safeMode}
+		},
+		DB:      metaDB,
+		Secrets: newMemSecrets(),
+		Log:     func(string, string, string) {},
+		ResolveConn: func(id string) (store.DBConnection, string, error) {
+			if id == "redis-ro" {
+				return store.DBConnection{ID: id, Label: "redis-readonly", Engine: "redis", Host: "127.0.0.1", Port: 6379, Env: "local", ReadOnly: true}, "", nil
+			}
+			return store.DBConnection{ID: id, Label: "redis-prod", Engine: "redis", Host: "127.0.0.1", Port: 6379, Env: "prod-eu"}, "", nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	// 1. Untrusted workspace MUST block postCreate hooks (fail closed).
+	_, err = mod.api.ProvisionWorktreeStack(WorktreeStackRequest{
+		Site:     "tplapp.test",
+		Branch:   "feat/tpl",
+		RunHooks: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "not trusted") {
+		t.Fatalf("expected untrusted hook blocked, got err=%v", err)
+	}
+	if len(ran) != 0 {
+		t.Fatalf("expected zero hooks executed when untrusted, ran=%v", ran)
+	}
+
+	// 2. Approve manifest SHA-256 in trust store -> postCreate executes and defaults apply.
+	if _, err := workspace.NewTrustStore(&sqliteTrustBackend{db: metaDB.SQL()}).Trust(repoDir); err != nil {
+		t.Fatalf("Trust repoDir: %v", err)
+	}
+	stack, err := mod.api.ProvisionWorktreeStack(WorktreeStackRequest{
+		Site:     "tplapp.test",
+		Branch:   "feat/tpl",
+		RunHooks: true,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionWorktreeStack trusted: %v", err)
+	}
+	if stack.RedisPrefix != "tpl_feat_tpl_" {
+		t.Fatalf("expected expanded redisPrefix tpl_feat_tpl_, got %q", stack.RedisPrefix)
+	}
+	if len(ran) != 1 || ran[0] != "echo post-create" {
+		t.Fatalf("expected postCreate hook executed, got %v", ran)
+	}
+	envRaw, err := os.ReadFile(filepath.Join(stack.WorktreePath, ".env"))
+	if err != nil || !strings.Contains(string(envRaw), "APP_MODE=worktree") {
+		t.Fatalf("expected envOverrides applied, err=%v env=%s", err, string(envRaw))
+	}
+
+	// 3. PR-close teardown prompt metadata.
+	prompt, err := mod.api.GetWorktreeTeardownPrompt(stack.ID, true)
+	if err != nil || !prompt.PromptOnPRClose || !prompt.HasRedisPrefix || !prompt.HasPreTeardown || !prompt.RequiresConfirm {
+		t.Fatalf("unexpected teardown prompt: %+v err=%v", prompt, err)
+	}
+
+	// 4. Prod Redis cleanup blocked without confirmProd; read-only Redis blocked by ValidateCommand.
+	_, deps, _ := mod.state()
+	if _, err := cleanupWorktreeRedisPrefix(deps, "redis-prod", stack.RedisPrefix, false); err == nil || !strings.Contains(err.Error(), "confirmProd") {
+		t.Fatalf("expected prod Redis cleanup confirmProd guard, got %v", err)
+	}
+	if _, err := cleanupWorktreeRedisPrefix(deps, "redis-ro", stack.RedisPrefix, true); err == nil || !strings.Contains(strings.ToLower(err.Error()), "read-only") {
+		t.Fatalf("expected read-only Redis guard on cleanup DEL, got %v", err)
+	}
+
+	// 5. Trusted preTeardown executes on teardown.
+	if err := mod.api.TeardownWorktreeStackWithOptions(stack.ID, true, false, true, ""); err != nil {
+		t.Fatalf("TeardownWorktreeStackWithOptions: %v", err)
+	}
+	if len(ran) != 2 || ran[1] != "echo pre-teardown" {
+		t.Fatalf("expected preTeardown hook executed, got %v", ran)
+	}
+}
+
 func TestWorktreeStackRollsBackWorktreeWhenCloneDatabaseFails(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available in PATH")
@@ -281,6 +424,10 @@ func TestWorktreeStackRollsBackWorktreeWhenCloneDatabaseFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = metaDB.Close() }()
+	wsMod := NewWorkspacesModule()
+	if err := metaDB.ApplyModuleMigrations(wsMod.Manifest().ID, wsMod.Migrations()); err != nil {
+		t.Fatal(err)
+	}
 
 	mod := NewSitesModule()
 	if err := mod.Init(Deps{

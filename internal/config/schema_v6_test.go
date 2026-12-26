@@ -19,12 +19,6 @@ func TestSchemaV6MigrationFromV3V4V5AndRejectsBelowV3(t *testing.T) {
 		wantProxy string
 	}{
 		{
-			name:      "v3 preserves apache and false flags",
-			version:   3,
-			payload:   `{"schemaVersion":3,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1","webServer":"apache"},"safety":{"safeModeDefault":false},"desktop":{"minimizeToTray":false}}`,
-			wantProxy: "apache",
-		},
-		{
 			name:      "v4 preserves native and daemon config",
 			version:   4,
 			payload:   `{"schemaVersion":4,"ui":{"theme":"dark","density":"compact"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443},"daemon":{"enabled":false,"autoStart":false,"idleTimeoutSec":120}}`,
@@ -35,6 +29,12 @@ func TestSchemaV6MigrationFromV3V4V5AndRejectsBelowV3(t *testing.T) {
 			version:   5,
 			payload:   `{"schemaVersion":5,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":80,"httpsPort":443},"windowSync":{"enabled":false,"syncActiveWorkspace":false},"activeOverlay":"staging"}`,
 			wantProxy: "caddy",
+		},
+		{
+			name:      "v6 preserves apache and defaults ownMCP/ownPTY false",
+			version:   6,
+			payload:   `{"schemaVersion":6,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"apache","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false}}`,
+			wantProxy: "apache",
 		},
 	}
 
@@ -58,13 +58,13 @@ func TestSchemaV6MigrationFromV3V4V5AndRejectsBelowV3(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 6 {
-				t.Fatalf("expected schemaVersion 6, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 7 {
+				t.Fatalf("expected schemaVersion 7, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
 			}
-			if cfg.Daemon.OwnProxy || cfg.Daemon.OwnTunnels || cfg.Daemon.OwnScheduler {
+			if cfg.Daemon.OwnProxy || cfg.Daemon.OwnTunnels || cfg.Daemon.OwnScheduler || cfg.Daemon.OwnMCP || cfg.Daemon.OwnPTY {
 				t.Fatalf("expected daemon ownership toggles default false, got %+v", cfg.Daemon)
 			}
 			if cfg.Worktrees.MaxActive != 10 || !cfg.Worktrees.AutoCleanup {
@@ -73,8 +73,8 @@ func TestSchemaV6MigrationFromV3V4V5AndRejectsBelowV3(t *testing.T) {
 			if !cfg.MCP.Policy.AllowNonProdSessionRules || cfg.MCP.Policy.MaxSessionRuleTTLMin != 60 || cfg.MCP.Policy.AuditExportMaxRows != 1000 {
 				t.Fatalf("unexpected v6 mcp.policy defaults: %+v", cfg.MCP.Policy)
 			}
-			if tc.version == 3 && cfg.SafeModeDefault {
-				t.Fatal("expected SafeModeDefault=false preserved from v3")
+			if tc.version == 6 && cfg.SafeModeDefault {
+				t.Fatal("expected SafeModeDefault=false preserved from v6")
 			}
 			if tc.version == 4 && cfg.Daemon.Enabled {
 				t.Fatal("expected Daemon.Enabled=false preserved from v4")
@@ -104,17 +104,18 @@ func TestSchemaV6MigrationFromV3V4V5AndRejectsBelowV3(t *testing.T) {
 			if err := json.Unmarshal(rawDisk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(6) {
-				t.Fatalf("expected on-disk schemaVersion 6, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(7) {
+				t.Fatalf("expected on-disk schemaVersion 7, got %v", doc["schemaVersion"])
 			}
 		})
 	}
 
-	// Reject < v3 including v2 with clear upgrade-via-v6.x error.
+	// Reject < v4 including v3 and v2 with clear upgrade-via-v7.x error.
 	for _, legacy := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
 		`{"schemaVersion":2,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"caddy"}}`,
+		`{"schemaVersion":3,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"apache"}}`,
 	} {
 		p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 		if err != nil {
@@ -126,11 +127,11 @@ func TestSchemaV6MigrationFromV3V4V5AndRejectsBelowV3(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(p.BaseDir, "legacy-*.tmp", p.ConfigFile, []byte(legacy), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v6.x") {
-			t.Fatalf("expected upgrade via v6.x error for %s, got %v", legacy, err)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
+			t.Fatalf("expected upgrade via v7.x error for %s, got %v", legacy, err)
 		}
-		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v6.x") {
-			t.Fatalf("expected ValidateFile upgrade via v6.x error for %s, got rep=%+v err=%v", legacy, rep, err)
+		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v7.x") {
+			t.Fatalf("expected ValidateFile upgrade via v7.x error for %s, got rep=%+v err=%v", legacy, rep, err)
 		}
 	}
 }

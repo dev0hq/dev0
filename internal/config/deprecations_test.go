@@ -20,8 +20,8 @@ func TestCheckConfigDeprecations(t *testing.T) {
 		if n.Code != "CONFIG_SCHEMA_V3_DEPRECATED" || n.DeprecatedSince != "v4.0.0" || n.RemoveIn != "v8.0.0" {
 			t.Fatalf("unexpected notice: %+v", n)
 		}
-		if !strings.Contains(n.MigrationHint, "schemaVersion 6") {
-			t.Fatalf("expected migration hint mentioning schemaVersion 6, got %q", n.MigrationHint)
+		if !strings.Contains(n.MigrationHint, "schemaVersion 6+") {
+			t.Fatalf("expected migration hint mentioning schemaVersion 6+, got %q", n.MigrationHint)
 		}
 	})
 
@@ -84,7 +84,7 @@ func TestCheckLockfileDeprecations(t *testing.T) {
 	}
 }
 
-func TestValidateFileSurfacesV3DeprecationNotice(t *testing.T) {
+func TestValidateFileRejectsV3InV8(t *testing.T) {
 	paths, err := ResolvePaths(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -96,10 +96,7 @@ func TestValidateFileSurfacesV3DeprecationNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := ValidateFile(paths)
-	if err != nil || !rep.Valid || !rep.NeedsMigrate {
-		t.Fatalf("unexpected report: rep=%+v err=%v", rep, err)
-	}
-	if len(rep.Deprecations) != 1 || rep.Deprecations[0].Code != "CONFIG_SCHEMA_V3_DEPRECATED" {
-		t.Fatalf("expected v3 deprecation notice on ValidateFile, got %+v", rep.Deprecations)
+	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v7.x") {
+		t.Fatalf("expected v3 rejected with upgrade via v7.x, got rep=%+v err=%v", rep, err)
 	}
 }

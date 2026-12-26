@@ -15,50 +15,50 @@ type DeprecationNotice struct {
 	MigrationHint   string `json:"migrationHint"`
 }
 
-// ConfigV3DeprecationNotice returns the structured removal warning for config.json schemaVersion 3.
+// ConfigV3DeprecationNotice returns the structured removal notice for config.json schemaVersion 3 (removed in v8.0.0).
 func ConfigV3DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "CONFIG_SCHEMA_V3_DEPRECATED",
 		Subject:         "config.json (schemaVersion: 3)",
 		DeprecatedSince: "v4.0.0",
 		RemoveIn:        "v8.0.0",
-		Message:         "config.json schemaVersion 3 direct auto-migration shim is deprecated and will be removed in v8.0.0.",
-		MigrationHint:   "Launch dev0 v7.x once (or save settings) to auto-migrate config.json to schemaVersion 6 before upgrading to v8.0.0.",
+		Message:         "config.json schemaVersion 3 direct auto-migration shim was removed in v8.0.0.",
+		MigrationHint:   "Upgrade via dev0 v7.x once (or save settings) to auto-migrate config.json to schemaVersion 6+ before upgrading to v8.0.0.",
 	}
 }
 
-// WorkspaceV3DeprecationNotice returns the structured removal warning for .dev0.json schemaVersion 3.
+// WorkspaceV3DeprecationNotice returns the structured removal notice for .dev0.json schemaVersion 3 (removed in v8.0.0).
 func WorkspaceV3DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "WORKSPACE_SCHEMA_V3_DEPRECATED",
 		Subject:         ".dev0.json (schemaVersion: 3)",
 		DeprecatedSince: "v4.0.0",
 		RemoveIn:        "v8.0.0",
-		Message:         "Workspace manifest .dev0.json schemaVersion 3 auto-adapt shim is deprecated and will be removed in v8.0.0.",
-		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" or click Migrate in Workspaces to upgrade to schemaVersion 6.`,
+		Message:         "Workspace manifest .dev0.json schemaVersion 3 auto-adapt shim was removed in v8.0.0.",
+		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" in v7.x to upgrade to schemaVersion 6+ before upgrading to v8.0.0.`,
 	}
 }
 
-// LockfileV1DeprecationNotice returns the structured removal warning for legacy .dev0.lock version 1.
+// LockfileV1DeprecationNotice returns the structured removal notice for legacy .dev0.lock version 1 (removed in v8.0.0).
 func LockfileV1DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "LOCKFILE_V1_DEPRECATED",
 		Subject:         ".dev0.lock (version: 1)",
 		DeprecatedSince: "v5.0.0",
 		RemoveIn:        "v8.0.0",
-		Message:         "Legacy .dev0.lock format version 1 read compatibility shim will be removed in v8.0.0.",
+		Message:         "Legacy .dev0.lock format version 1 read compatibility shim was removed in v8.0.0.",
 		MigrationHint:   `Run "dev0 --cli workspace lock <dir>" to regenerate a path-free cross-OS .dev0.lock version 2.`,
 	}
 }
 
-// LegacyWebServerFieldDeprecationNotice returns the consolidation notice for network.webServer.
+// LegacyWebServerFieldDeprecationNotice returns the consolidation notice for network.webServer (removed in v8.0.0).
 func LegacyWebServerFieldDeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "CONFIG_NETWORK_WEBSERVER_DEPRECATED",
 		Subject:         "config.json network.webServer",
 		DeprecatedSince: "v3.4.0",
 		RemoveIn:        "v8.0.0",
-		Message:         "network.webServer was consolidated into proxy.engine and its legacy read-promotion shim will be removed in v8.0.0.",
+		Message:         "network.webServer was consolidated into proxy.engine and its legacy read-promotion shim was removed in v8.0.0.",
 		MigrationHint:   "Set proxy.engine in config.json (or save Settings -> Stack & Network) and remove network.webServer.",
 	}
 }

@@ -17,16 +17,16 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 		wantProxy string
 	}{
 		{
-			name:      "v3 preserves apache and false flags",
-			version:   3,
-			payload:   `{"schemaVersion":3,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1","webServer":"apache"},"safety":{"safeModeDefault":false},"desktop":{"minimizeToTray":false}}`,
-			wantProxy: "apache",
-		},
-		{
 			name:      "v4 preserves native and daemon config",
 			version:   4,
 			payload:   `{"schemaVersion":4,"ui":{"theme":"dark","density":"compact"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native","httpPort":8080,"httpsPort":8443},"daemon":{"enabled":false,"autoStart":false,"idleTimeoutSec":120}}`,
 			wantProxy: "native",
+		},
+		{
+			name:      "v5 preserves caddy and false flags",
+			version:   5,
+			payload:   `{"schemaVersion":5,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false},"desktop":{"minimizeToTray":false}}`,
+			wantProxy: "caddy",
 		},
 	}
 
@@ -50,8 +50,8 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 6 {
-				t.Fatalf("expected schemaVersion 6, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 7 {
+				t.Fatalf("expected schemaVersion 7, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -59,8 +59,8 @@ func TestSchemaV5MigrationFromV2V3V4(t *testing.T) {
 			if !cfg.WindowSync.Enabled || !cfg.WindowSync.SyncActiveWorkspace {
 				t.Fatalf("expected v5 WindowSync defaults enabled, got %+v", cfg.WindowSync)
 			}
-			if tc.version == 3 && cfg.SafeModeDefault {
-				t.Fatal("expected SafeModeDefault=false preserved from v3")
+			if tc.version == 5 && cfg.SafeModeDefault {
+				t.Fatal("expected SafeModeDefault=false preserved from v5")
 			}
 			if tc.version == 4 && cfg.Daemon.Enabled {
 				t.Fatal("expected Daemon.Enabled=false preserved from v4")

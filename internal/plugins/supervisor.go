@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/winproc"
@@ -78,6 +79,10 @@ type managedPlugin struct {
 	latestPanel     *PluginPanelSchema
 	latestTab       *PluginTabSpec
 	lastError       string
+
+	streamSeq atomic.Int64
+	streamMu  sync.Mutex
+	streams   map[string]*activeDBStream
 }
 
 // Supervisor launches, isolates, queries, and stops Tier B stdio JSON-RPC plugins.
@@ -214,14 +219,14 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		negTimeout = 2 * time.Second
 	}
 	negCtx, negCancel := context.WithTimeout(ctx, negTimeout)
-	protoVer, features, negErr := s.NegotiateProtocolV5(negCtx, mp.plugin.Manifest.ID)
+	protoVer, features, negErr := s.NegotiateProtocolV6(negCtx, mp.plugin.Manifest.ID)
 	negCancel()
 	if negErr == nil {
 		if s.cfg.OnLog != nil {
 			s.cfg.OnLog(mp.plugin.Manifest.ID, "info", fmt.Sprintf("negotiated plugin protocol v%d (features=%v)", protoVer, features))
 		}
 	} else if s.cfg.OnLog != nil {
-		s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v5 negotiation fallback (using v%d): %s", mp.plugin.Manifest.EffectiveProtocolVersion(), s.cfg.Redact(negErr.Error())))
+		s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v6 negotiation fallback (using v%d): %s", mp.plugin.Manifest.EffectiveProtocolVersion(), s.cfg.Redact(negErr.Error())))
 	}
 
 	return s.snapshot(mp), nil
@@ -308,6 +313,8 @@ func (s *Supervisor) handleInboundNotification(mp *managedPlugin, method string,
 		if s.cfg.OnTabUpdate != nil {
 			s.cfg.OnTabUpdate(mp.plugin.Manifest.ID, spec)
 		}
+	case MethodDBQueryStreamChunk, MethodDBQueryStreamEnd:
+		s.handleDBStreamNotification(mp, method, params)
 	}
 }
 
@@ -330,6 +337,12 @@ func (s *Supervisor) waitProcess(mp *managedPlugin) {
 	mp.stderr.Flush()
 	_ = mp.client.Close()
 	_ = mp.sandbox.Close()
+	mp.streamMu.Lock()
+	for id, st := range mp.streams {
+		st.cancel()
+		delete(mp.streams, id)
+	}
+	mp.streamMu.Unlock()
 
 	mp.mu.Lock()
 	if err != nil {

@@ -105,43 +105,48 @@ func TestPluginProtocolV4NegotiationAndRPCs(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	for _, want := range []int{ProtocolVersionV4, ProtocolVersionV3} {
-		sup, cleanup := newMockSupervisor([]string{CapFormatterSQL, CapFormatterRedis, CapMCPTool}, want)
-		got, _, err := sup.NegotiateProtocolV4(ctx, "p1")
-		if err != nil || got != want {
-			cleanup()
-			t.Fatalf("negotiate want %d got %d err=%v", want, got, err)
-		}
-		if want == ProtocolVersionV4 {
-			sqlOut, err := sup.FormatSQLViaPlugin(ctx, "p1", "select 1")
-			if err != nil || sqlOut != "SELECT 1;" {
-				cleanup()
-				t.Fatalf("FormatSQLViaPlugin got=%q err=%v", sqlOut, err)
-			}
-			redOut, err := sup.FormatRedisViaPlugin(ctx, "p1", `{"ok":true}`)
-			if err != nil || redOut != `{"ok": true}` {
-				cleanup()
-				t.Fatalf("FormatRedisViaPlugin got=%q err=%v", redOut, err)
-			}
-			tools, err := sup.ListMCPToolsViaPlugin(ctx, "p1")
-			if err != nil || len(tools) != 1 || tools[0].Name != "demo.tool" {
-				cleanup()
-				t.Fatalf("ListMCPToolsViaPlugin got=%+v err=%v", tools, err)
-			}
-			res, err := sup.CallMCPToolViaPlugin(ctx, "p1", "demo.tool", map[string]any{"x": 1})
-			if err != nil || !strings.Contains(string(res), `"ok"`) {
-				cleanup()
-				t.Fatalf("CallMCPToolViaPlugin got=%s err=%v", string(res), err)
-			}
-		}
+	// Negotiate v4 succeeds cleanly.
+	sup, cleanup := newMockSupervisor([]string{CapFormatterSQL, CapFormatterRedis, CapMCPTool}, ProtocolVersionV4)
+	got, _, err := sup.NegotiateProtocolV4(ctx, "p1")
+	if err != nil || got != ProtocolVersionV4 {
 		cleanup()
+		t.Fatalf("negotiate want %d got %d err=%v", ProtocolVersionV4, got, err)
 	}
+	sqlOut, err := sup.FormatSQLViaPlugin(ctx, "p1", "select 1")
+	if err != nil || sqlOut != "SELECT 1;" {
+		cleanup()
+		t.Fatalf("FormatSQLViaPlugin got=%q err=%v", sqlOut, err)
+	}
+	redOut, err := sup.FormatRedisViaPlugin(ctx, "p1", `{"ok":true}`)
+	if err != nil || redOut != `{"ok": true}` {
+		cleanup()
+		t.Fatalf("FormatRedisViaPlugin got=%q err=%v", redOut, err)
+	}
+	tools, err := sup.ListMCPToolsViaPlugin(ctx, "p1")
+	if err != nil || len(tools) != 1 || tools[0].Name != "demo.tool" {
+		cleanup()
+		t.Fatalf("ListMCPToolsViaPlugin got=%+v err=%v", tools, err)
+	}
+	res, err := sup.CallMCPToolViaPlugin(ctx, "p1", "demo.tool", map[string]any{"x": 1})
+	if err != nil || !strings.Contains(string(res), `"ok"`) {
+		cleanup()
+		t.Fatalf("CallMCPToolViaPlugin got=%s err=%v", string(res), err)
+	}
+	cleanup()
+
+	// Retired v3 plugin rejected cleanly.
+	supV3, cleanupV3 := newMockSupervisor([]string{CapReadSites}, ProtocolVersionV3)
+	if _, _, err := supV3.NegotiateProtocolV4(ctx, "p1"); !errors.Is(err, ErrPluginProtocolV3Retired) {
+		cleanupV3()
+		t.Fatalf("expected ErrPluginProtocolV3Retired, got %v", err)
+	}
+	cleanupV3()
 
 	// Retired v2 plugin rejected cleanly.
 	supV2, cleanupV2 := newMockSupervisor([]string{CapReadSites}, 2)
-	if _, _, err := supV2.NegotiateProtocolV4(ctx, "p1"); !errors.Is(err, ErrPluginProtocolV2Retired) {
+	if _, _, err := supV2.NegotiateProtocolV4(ctx, "p1"); !errors.Is(err, ErrPluginProtocolV3Retired) {
 		cleanupV2()
-		t.Fatalf("expected ErrPluginProtocolV2Retired, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV3Retired, got %v", err)
 	}
 	cleanupV2()
 

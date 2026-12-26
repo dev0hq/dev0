@@ -138,7 +138,7 @@ jobs:
                 "./internal/workspace:FuzzParseLockfile"
                 "./internal/plugins:FuzzPluginLogParse"
                 "./internal/daemon:FuzzPTYMuxFrame"
-                "./internal/config:FuzzMigrateV5ToV6"
+                "./internal/config:FuzzConfigSchemaV7"
               )
               ;;
             *)

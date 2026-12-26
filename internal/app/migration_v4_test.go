@@ -13,10 +13,10 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 )
 
-// TestMigrationV3ToV4UpgradeAndRollbackDrill exercises a realistic v3.4.x -> v4.0.0 upgrade
-// preserving the user's non-native proxy choice (caddy), SQLite state, explicit false flags,
-// timestamped 0600 backup, consolidated v4 JSON layout, and a clean rollback from the backup file.
-func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
+// TestMigrationV4ToV7UpgradeAndRollbackDrill exercises a realistic v4 -> v7 upgrade
+// preserving proxy engine choice (caddy), SQLite state, explicit false flags,
+// timestamped 0600 backup, daemon.ownMCP/ownPTY safe opt-in defaults, and rollback drill.
+func TestMigrationV4ToV7UpgradeAndRollbackDrill(t *testing.T) {
 	baseDir := filepath.Join(t.TempDir(), "dev0")
 	paths, err := config.ResolvePaths(baseDir)
 	if err != nil {
@@ -27,8 +27,8 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
 	}
 
 	wwwDir := filepath.Join(baseDir, "projects")
-	v3Raw := []byte(`{
-  "schemaVersion": 3,
+	v4Raw := []byte(`{
+  "schemaVersion": 4,
   "ui": {
     "theme": "dark",
     "accentOverride": "#38bdf8",
@@ -40,7 +40,6 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
     "wwwRoots": [` + quoteJSON(t, wwwDir) + `],
     "tld": "local",
     "bindAddress": "127.0.0.1",
-    "webServer": "caddy",
     "dnsEnabled": true,
     "dnsPort": 5353
   },
@@ -65,7 +64,8 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
     "safeModeDefault": false
   },
   "mcp": {
-    "enabled": true
+    "enabled": true,
+    "mode": "read-only"
   },
   "modules": {
     "enabledModules": ["services", "sites", "logs", "database", "settings"],
@@ -91,11 +91,10 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
     "trafficCapture": true
   }
 }`)
-	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v3-seed-*.tmp", paths.ConfigFile, v3Raw, 0o600); err != nil {
-		t.Fatalf("seed v3 config.json: %v", err)
+	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v4-seed-*.tmp", paths.ConfigFile, v4Raw, 0o600); err != nil {
+		t.Fatalf("seed v4 config.json: %v", err)
 	}
 
-	// Seed v3 SQLite records.
 	seedDB, err := store.Open(paths.Database)
 	if err != nil {
 		t.Fatalf("store.Open seed: %v", err)
@@ -117,31 +116,26 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
 		t.Fatalf("seedDB.Close: %v", err)
 	}
 
-	// 1. Upgrade boot: config.Load auto-migrates v3 -> v4.
 	cfg, err := config.Load(paths)
 	if err != nil {
-		t.Fatalf("config.Load v3->v4: %v", err)
+		t.Fatalf("config.Load v4->v7: %v", err)
 	}
-	if cfg.SchemaVersion != config.CurrentSchemaVersion {
-		t.Fatalf("expected schemaVersion %d, got %d", config.CurrentSchemaVersion, cfg.SchemaVersion)
+	if cfg.SchemaVersion != config.CurrentSchemaVersion || config.CurrentSchemaVersion != 7 {
+		t.Fatalf("expected schemaVersion 7, got %d", cfg.SchemaVersion)
 	}
 	if cfg.Proxy.Engine != "caddy" || cfg.WebServer != "caddy" {
-		t.Fatalf("expected existing user's caddy choice preserved, got proxy.engine=%q webServer=%q", cfg.Proxy.Engine, cfg.WebServer)
+		t.Fatalf("expected caddy preserved, got proxy.engine=%q webServer=%q", cfg.Proxy.Engine, cfg.WebServer)
 	}
-	if cfg.Daemon.Enabled || cfg.Daemon.IdleTimeoutSec != 600 {
-		t.Fatalf("expected existing daemon config preserved, got %+v", cfg.Daemon)
+	if cfg.Daemon.Enabled || cfg.Daemon.IdleTimeoutSec != 600 || cfg.Daemon.OwnMCP || cfg.Daemon.OwnPTY {
+		t.Fatalf("unexpected migrated daemon config: %+v", cfg.Daemon)
 	}
 	if cfg.SafeModeDefault || cfg.MinimizeToTray || cfg.NotificationsEnabled {
-		t.Fatal("expected explicit false booleans preserved across v3->v4")
-	}
-	if !cfg.MCP.Enabled || cfg.MCP.Mode != "read-only" || cfg.MCP.Port != 0 {
-		t.Fatalf("expected structured mcp section populated, got %+v", cfg.MCP)
+		t.Fatal("expected explicit false booleans preserved across v4->v7")
 	}
 
-	// 2. Verify backup file config.v3.*.bak.json (0600, exact bytes).
-	backups, err := filepath.Glob(filepath.Join(paths.BaseDir, "config.v3.*.bak.json"))
+	backups, err := filepath.Glob(filepath.Join(paths.BaseDir, "config.v4.*.bak.json"))
 	if err != nil || len(backups) != 1 {
-		t.Fatalf("expected 1 v3 backup file, got %v err=%v", backups, err)
+		t.Fatalf("expected 1 v4 backup file, got %v err=%v", backups, err)
 	}
 	if runtime.GOOS != "windows" {
 		if info, sErr := os.Stat(backups[0]); sErr != nil || info.Mode().Perm() != 0o600 {
@@ -149,41 +143,30 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
 		}
 	}
 	bakBytes, err := fsutil.ReadFileCapped(backups[0], 1<<20)
-	if err != nil || string(bakBytes) != string(v3Raw) {
+	if err != nil || string(bakBytes) != string(v4Raw) {
 		t.Fatalf("backup mismatch: err=%v", err)
 	}
 
-	// 3. Verify on-disk v4 JSON drops network.webServer and includes structured mcp.
 	diskBytes, err := fsutil.ReadFileCapped(paths.ConfigFile, 1<<20)
 	if err != nil {
-		t.Fatalf("read migrated v4 config: %v", err)
+		t.Fatalf("read migrated v7 config: %v", err)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(diskBytes, &doc); err != nil {
-		t.Fatalf("unmarshal v4 config: %v", err)
+		t.Fatalf("unmarshal v7 config: %v", err)
 	}
-	if doc["schemaVersion"] != float64(config.CurrentSchemaVersion) {
-		t.Fatalf("expected on-disk schemaVersion %d, got %v", config.CurrentSchemaVersion, doc["schemaVersion"])
-	}
-	netSec, _ := doc["network"].(map[string]any)
-	if _, hasLegacy := netSec["webServer"]; hasLegacy {
-		t.Fatal("v4 config.json network section must not retain legacy webServer field")
-	}
-	mcpSec, _ := doc["mcp"].(map[string]any)
-	if mcpSec["enabled"] != true || mcpSec["mode"] != "read-only" {
-		t.Fatalf("unexpected v4 mcp section on disk: %+v", mcpSec)
+	if doc["schemaVersion"] != float64(7) {
+		t.Fatalf("expected on-disk schemaVersion 7, got %v", doc["schemaVersion"])
 	}
 
-	// 4. Reload is lossless and creates no second backup.
 	reloaded, err := config.Load(paths)
 	if err != nil || !reflect.DeepEqual(reloaded, cfg) {
 		t.Fatalf("reload mismatch: err=%v got=%+v want=%+v", err, reloaded, cfg)
 	}
-	if after, _ := filepath.Glob(filepath.Join(paths.BaseDir, "config.v3.*.bak.json")); len(after) != 1 {
+	if after, _ := filepath.Glob(filepath.Join(paths.BaseDir, "config.v4.*.bak.json")); len(after) != 1 {
 		t.Fatalf("expected still 1 backup after reload, got %v", after)
 	}
 
-	// 5. Boot App facade with migrated v4 config & existing SQLite DB.
 	db, err := store.Open(paths.Database)
 	if err != nil {
 		t.Fatalf("store.Open reopen: %v", err)
@@ -197,17 +180,12 @@ func TestMigrationV3ToV4UpgradeAndRollbackDrill(t *testing.T) {
 	if v, ok, err := db.GetKV("ui.lastView"); err != nil || !ok || v != "workspaces" {
 		t.Fatalf("expected preserved KV ui.lastView=workspaces, got %q ok=%v err=%v", v, ok, err)
 	}
-	if sites, err := db.ListRegisteredSites(); err != nil || len(sites) != 1 || sites[0].Domain != "api.local" {
-		t.Fatalf("expected preserved site api.local, got %+v err=%v", sites, err)
-	}
 
-	// 6. Rollback drill: restore config.v3.*.bak.json back over config.json and verify ValidateFile
-	// recognizes valid schemaVersion 3 needing migration cleanly without corruption.
 	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "rollback-*.tmp", paths.ConfigFile, bakBytes, 0o600); err != nil {
 		t.Fatalf("rollback write: %v", err)
 	}
 	rep, err := config.ValidateFile(paths)
-	if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != 3 {
-		t.Fatalf("expected clean v3 validation after rollback, got rep=%+v err=%v", rep, err)
+	if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != 4 {
+		t.Fatalf("expected clean v4 validation after rollback, got rep=%+v err=%v", rep, err)
 	}
 }

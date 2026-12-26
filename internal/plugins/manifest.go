@@ -82,15 +82,17 @@ type PluginManifest struct {
 	Description     string   `json:"description,omitempty"`
 }
 
-// EffectiveProtocolVersion returns the declared protocol version (3, 4, or 5), defaulting to v3 when omitted.
+// EffectiveProtocolVersion returns the declared protocol version (4, 5, or 6), defaulting to v4 when omitted.
 func (m PluginManifest) EffectiveProtocolVersion() int {
 	switch m.ProtocolVersion {
+	case ProtocolVersionV6:
+		return ProtocolVersionV6
 	case ProtocolVersionV5:
 		return ProtocolVersionV5
-	case ProtocolVersionV4:
+	case ProtocolVersionV4, 0:
 		return ProtocolVersionV4
 	default:
-		return ProtocolVersion
+		return m.ProtocolVersion
 	}
 }
 
@@ -120,11 +122,14 @@ func ValidateManifest(m PluginManifest) error {
 	if !isSafeVersion(m.Version) {
 		return fmt.Errorf("plugin %q has invalid version %q", m.ID, m.Version)
 	}
-	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersion && m.ProtocolVersion != ProtocolVersionV4 && m.ProtocolVersion != ProtocolVersionV5 {
+	if m.ProtocolVersion != 0 && m.ProtocolVersion != ProtocolVersionV4 && m.ProtocolVersion != ProtocolVersionV5 && m.ProtocolVersion != ProtocolVersionV6 {
+		if m.ProtocolVersion == 3 {
+			return fmt.Errorf("plugin %q: %w", m.ID, ErrPluginProtocolV3Retired)
+		}
 		if m.ProtocolVersion == 2 {
 			return fmt.Errorf("plugin %q: %w", m.ID, ErrPluginProtocolV2Retired)
 		}
-		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersion, ProtocolVersionV4, ProtocolVersionV5)
+		return fmt.Errorf("plugin %q has unsupported protocolVersion %d (supported: %d, %d, or %d)", m.ID, m.ProtocolVersion, ProtocolVersionV4, ProtocolVersionV5, ProtocolVersionV6)
 	}
 	if err := validateRelativeEntry(m.Entry); err != nil {
 		return fmt.Errorf("plugin %q entry: %w", m.ID, err)

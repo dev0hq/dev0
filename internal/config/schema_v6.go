@@ -124,10 +124,14 @@ func decodeConfigV6(data []byte, p Paths) (Config, error) {
 	return fromConfigFileV6(v6), nil
 }
 
-// migrateConfigToV6 losslessly upgrades schemaVersion 3, 4, or 5 config JSON bytes to v6
+// migrateConfigToV6 losslessly upgrades schemaVersion 4 or 5 config JSON bytes to v6
 // while preserving the user's proxy engine choice, explicit false booleans, and safe
 // defaults for newly introduced v6 fields (daemon ownership toggles, worktrees, mcp.policy).
+// Legacy v3 migration was retired in v8.0.0.
 func migrateConfigToV6(data []byte, version int, p Paths) (Config, error) {
+	if version < 4 {
+		return Config{}, errConfigLegacyUnsupported(version)
+	}
 	def := Defaults(p)
 	var (
 		cfg Config
@@ -149,23 +153,6 @@ func migrateConfigToV6(data []byte, version int, p Paths) (Config, error) {
 		cfg.WindowSync = def.WindowSync
 		cfg.Worktrees = def.Worktrees
 		cfg.MCP.Policy = def.MCP.Policy
-	case 3:
-		cfg, err = decodeConfigV3(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.WindowSync = def.WindowSync
-		cfg.Worktrees = def.Worktrees
-		cfg.MCP.Policy = def.MCP.Policy
-		pe := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
-		if pe != "nginx" && pe != "caddy" && pe != "apache" && pe != "native" {
-			if ws := strings.ToLower(strings.TrimSpace(cfg.WebServer)); ws == "nginx" || ws == "caddy" || ws == "apache" || ws == "native" {
-				cfg.Proxy.Engine = ws
-			} else {
-				cfg.Proxy.Engine = "nginx"
-			}
-		}
-		cfg.WebServer = cfg.Proxy.Engine
 	default:
 		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
 	}
