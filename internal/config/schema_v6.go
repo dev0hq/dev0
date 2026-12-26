@@ -26,22 +26,22 @@ type WorktreesConfig struct {
 var worktreeSuffixPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$`)
 
 type configFileV6 struct {
-	SchemaVersion  int                 `json:"schemaVersion"`
-	UI             configUIV4          `json:"ui"`
-	Network        configNetworkV4     `json:"network"`
-	Runtimes       configRuntimesV4    `json:"runtimes"`
-	BackupsAndLogs configBackupsLogsV4 `json:"backupsAndLogs"`
-	Desktop        configDesktopV4     `json:"desktop"`
-	Safety         configSafetyV4      `json:"safety"`
-	MCP            MCPConfig           `json:"mcp"`
-	Modules        configModulesV4     `json:"modules"`
-	Overrides      configOverridesV4   `json:"overrides"`
-	Daemon         DaemonConfig        `json:"daemon"`
-	Remotes        RemotesConfig       `json:"remotes"`
-	Proxy          ProxyConfig         `json:"proxy"`
-	WindowSync     WindowSyncConfig    `json:"windowSync"`
-	ActiveOverlay  string              `json:"activeOverlay,omitempty"`
-	Worktrees      WorktreesConfig     `json:"worktrees"`
+	SchemaVersion  int                      `json:"schemaVersion"`
+	UI             configUISection          `json:"ui"`
+	Network        configNetworkSection     `json:"network"`
+	Runtimes       configRuntimesSection    `json:"runtimes"`
+	BackupsAndLogs configBackupsLogsSection `json:"backupsAndLogs"`
+	Desktop        configDesktopSection     `json:"desktop"`
+	Safety         configSafetySection      `json:"safety"`
+	MCP            MCPConfig                `json:"mcp"`
+	Modules        configModulesSection     `json:"modules"`
+	Overrides      configOverridesSection   `json:"overrides"`
+	Daemon         DaemonConfig             `json:"daemon"`
+	Remotes        RemotesConfig            `json:"remotes"`
+	Proxy          ProxyConfig              `json:"proxy"`
+	WindowSync     WindowSyncConfig         `json:"windowSync"`
+	ActiveOverlay  string                   `json:"activeOverlay,omitempty"`
+	Worktrees      WorktreesConfig          `json:"worktrees"`
 }
 
 func toConfigFileV6(cfg Config) configFileV6 {
@@ -124,38 +124,22 @@ func decodeConfigV6(data []byte, p Paths) (Config, error) {
 	return fromConfigFileV6(v6), nil
 }
 
-// migrateConfigToV6 losslessly upgrades schemaVersion 4 or 5 config JSON bytes to v6
-// while preserving the user's proxy engine choice, explicit false booleans, and safe
-// defaults for newly introduced v6 fields (daemon ownership toggles, worktrees, mcp.policy).
-// Legacy v3 migration was retired in v8.0.0.
+// migrateConfigToV6 losslessly upgrades schemaVersion 5 config JSON bytes to v6.
+// Legacy v4 and below migration was retired in v9.0.0.
 func migrateConfigToV6(data []byte, version int, p Paths) (Config, error) {
-	if version < 4 {
+	if version < 5 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	def := Defaults(p)
-	var (
-		cfg Config
-		err error
-	)
-	switch version {
-	case 5:
-		cfg, err = decodeConfigV5(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Worktrees = def.Worktrees
-		cfg.MCP.Policy = def.MCP.Policy
-	case 4:
-		cfg, err = decodeConfigV4(data, p)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.WindowSync = def.WindowSync
-		cfg.Worktrees = def.Worktrees
-		cfg.MCP.Policy = def.MCP.Policy
-	default:
+	if version != 5 {
 		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
 	}
+	cfg, err := decodeConfigV5(data, p)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Worktrees = def.Worktrees
+	cfg.MCP.Policy = def.MCP.Policy
 	cfg.SchemaVersion = CurrentSchemaVersion
 	return Normalize(cfg, p), nil
 }

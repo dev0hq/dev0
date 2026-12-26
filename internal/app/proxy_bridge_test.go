@@ -47,7 +47,7 @@ func TestNativeProxyBridgeLifecycleReloadAndTap(t *testing.T) {
 	cfg.WWWRoots = []string{wwwRoot}
 	cfg.TLD = "test"
 	cfg.BindAddress = "127.0.0.1"
-	cfg.WebServer = "native"
+	cfg.Proxy.Engine = "native"
 	cfg.Proxy = config.ProxyConfig{
 		Engine:         "native",
 		HTTPPort:       httpPort,
@@ -139,7 +139,7 @@ func TestNativeProxyBridgeLifecycleReloadAndTap(t *testing.T) {
 
 	// Switching engine away from native stops the server cleanly.
 	nextCfg := cfg.Clone()
-	nextCfg.WebServer = "nginx"
+	nextCfg.Proxy.Engine = "nginx"
 	nextCfg.Proxy.Engine = "nginx"
 	curCfg.Store(&nextCfg)
 	mod.OnConfigChanged(cfg, nextCfg)
@@ -175,7 +175,7 @@ func TestNativeProxyBridgeFastCGIKeepAliveAndHTTPOnlyFallback(t *testing.T) {
 	cfg.WWWRoots = []string{wwwRoot}
 	cfg.TLD = "test"
 	cfg.BindAddress = "127.0.0.1"
-	cfg.WebServer = "native"
+	cfg.Proxy.Engine = "native"
 	cfg.Proxy.Engine = "native"
 	cfg.Proxy.HTTPPort = httpPort
 	cfg.Proxy.HTTPSPort = httpsPort
@@ -254,7 +254,7 @@ func TestNativeProxyBridgeSkipsWhenDaemonOwnsProxyAndStaticPHPPortZero(t *testin
 	cfg.WWWRoots = []string{wwwRoot}
 	cfg.TLD = "test"
 	cfg.BindAddress = "127.0.0.1"
-	cfg.WebServer = "native"
+	cfg.Proxy.Engine = "native"
 	cfg.Proxy.Engine = "native"
 	cfg.Proxy.HTTPPort = reserveFreeLoopbackPort(t)
 	cfg.Proxy.HTTPSPort = reserveFreeLoopbackPort(t)

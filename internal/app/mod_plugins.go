@@ -202,13 +202,8 @@ func (m *PluginsModule) Close() error {
 func (m *PluginsModule) Service() application.Service { return application.NewService(m.api) }
 
 func (m *PluginsModule) CLICommands() []CLICommand {
-	return []CLICommand{
-		{
-			Name:    "plugins",
-			Summary: "Manage extension packs and plugins: plugins <list|packs|verify|start|stop|approve|revoke|uninstall> [...]",
-			Run:     m.runPluginsCLI,
-		},
-	}
+	// Unified under core `--cli plugin` (alias: `plugins`) in CLI v4.
+	return nil
 }
 
 func (m *PluginsModule) state() (Deps, *plugins.Supervisor, error) {

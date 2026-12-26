@@ -55,12 +55,20 @@ func newV6MockSupervisor(t *testing.T, caps []string, replyProto int, handler fu
 	go func() {
 		dec := json.NewDecoder(cInR)
 		enc := json.NewEncoder(cOutW)
+		var frame struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      *int64          `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
 		for {
-			var req RPCRequest
-			if err := dec.Decode(&req); err != nil {
+			if err := dec.Decode(&frame); err != nil {
 				return
 			}
-			handler(enc, req)
+			if frame.ID == nil {
+				continue
+			}
+			handler(enc, RPCRequest{JSONRPC: frame.JSONRPC, ID: *frame.ID, Method: frame.Method, Params: frame.Params})
 		}
 	}()
 	return sup, func() {
@@ -71,12 +79,12 @@ func newV6MockSupervisor(t *testing.T, caps []string, replyProto int, handler fu
 }
 
 func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
-	if PluginProtocolVersion != 6 || MinPluginProtocolVersion != 4 {
+	if PluginProtocolVersion != 7 || MinPluginProtocolVersion != 5 {
 		t.Fatalf("unexpected protocol constants: current=%d min=%d", PluginProtocolVersion, MinPluginProtocolVersion)
 	}
 	ctx := context.Background()
 
-	// v6 manifest accepted and EffectiveProtocolVersion == 6; omitted defaults to 4.
+	// v7 manifest accepted and EffectiveProtocolVersion == 7; omitted defaults to 5.
 	m := PluginManifest{
 		ID:              "v6-ok",
 		Name:            "V6 Stream",
@@ -87,25 +95,25 @@ func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
 		Capabilities:    []string{CapDBDriverStream},
 	}
 	if err := ValidateManifest(m); err != nil {
-		t.Fatalf("ValidateManifest v6: %v", err)
+		t.Fatalf("ValidateManifest v7: %v", err)
 	}
-	if m.EffectiveProtocolVersion() != 6 {
-		t.Fatalf("expected EffectiveProtocolVersion 6, got %d", m.EffectiveProtocolVersion())
+	if m.EffectiveProtocolVersion() != 7 {
+		t.Fatalf("expected EffectiveProtocolVersion 7, got %d", m.EffectiveProtocolVersion())
 	}
 	omitted := m
 	omitted.ProtocolVersion = 0
-	if omitted.EffectiveProtocolVersion() != 4 {
-		t.Fatalf("expected omitted protocolVersion to default to 4, got %d", omitted.EffectiveProtocolVersion())
+	if omitted.EffectiveProtocolVersion() != 5 {
+		t.Fatalf("expected omitted protocolVersion to default to 5, got %d", omitted.EffectiveProtocolVersion())
 	}
 
-	// Negotiate v6, v5, v4 cleanly.
-	for _, want := range []int{ProtocolVersionV6, ProtocolVersionV5, ProtocolVersionV4} {
+	// Negotiate v7, v6, v5 cleanly.
+	for _, want := range []int{ProtocolVersionV7, ProtocolVersionV6, ProtocolVersionV5} {
 		sup, cleanup := newV6MockSupervisor(t, []string{CapDBDriverStream}, want, func(enc *json.Encoder, req RPCRequest) {
 			id := req.ID
 			_ = enc.Encode(RPCResponse{
 				JSONRPC: "2.0",
 				ID:      &id,
-				Result:  mustMarshalJSON(HelloResult{ProtocolVersion: want, Features: []string{"stream:v6"}}),
+				Result:  mustMarshalJSON(HelloResult{ProtocolVersion: want, Features: []string{"stream:v7"}}),
 			})
 		})
 		got, feats, err := sup.NegotiateProtocolV6(ctx, "p6")
@@ -114,6 +122,21 @@ func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
 			t.Fatalf("NegotiateProtocolV6 want=%d got=%d feats=%v err=%v", want, got, feats, err)
 		}
 	}
+
+	// Reject retired v4 cleanly.
+	supV4, cleanupV4 := newV6MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV4, func(enc *json.Encoder, req RPCRequest) {
+		id := req.ID
+		_ = enc.Encode(RPCResponse{
+			JSONRPC: "2.0",
+			ID:      &id,
+			Result:  mustMarshalJSON(HelloResult{ProtocolVersion: ProtocolVersionV4}),
+		})
+	})
+	if _, _, err := supV4.NegotiateProtocolV6(ctx, "p6"); !errors.Is(err, ErrPluginProtocolV4Retired) {
+		cleanupV4()
+		t.Fatalf("expected ErrPluginProtocolV4Retired, got %v", err)
+	}
+	cleanupV4()
 
 	// Reject retired v3 cleanly.
 	supV3, cleanupV3 := newV6MockSupervisor(t, []string{CapReadSites}, ProtocolVersionV3, func(enc *json.Encoder, req RPCRequest) {
@@ -139,9 +162,9 @@ func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
 			Result:  mustMarshalJSON(HelloResult{ProtocolVersion: 2}),
 		})
 	})
-	if _, _, err := supV2.NegotiateProtocolV6(ctx, "p6"); !errors.Is(err, ErrPluginProtocolV2Retired) {
+	if _, _, err := supV2.NegotiateProtocolV6(ctx, "p6"); !errors.Is(err, ErrPluginProtocolV3Retired) {
 		cleanupV2()
-		t.Fatalf("expected ErrPluginProtocolV2Retired, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV3Retired, got %v", err)
 	}
 	cleanupV2()
 }

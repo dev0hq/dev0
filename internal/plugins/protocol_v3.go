@@ -101,13 +101,6 @@ func AuthorizeHostQuery(grantedCaps []string, rawParams json.RawMessage) (HostQu
 	return req, needCap, nil
 }
 
-// NegotiateProtocol performs a `plugin.hello` handshake with a running plugin.
-// Legacy Protocol v3 and v2 plugins are rejected in v8.0.0.
-func (s *Supervisor) NegotiateProtocol(ctx context.Context, id string) (int, error) {
-	ver, _, err := s.NegotiateProtocolV6(ctx, id)
-	return ver, err
-}
-
 // LatestPanelSchema returns the most recent validated `ui.panel.update` schema streamed by a running v3 plugin.
 func (s *Supervisor) LatestPanelSchema(id string) (PluginPanelSchema, bool) {
 	mp, ok := s.get(id)

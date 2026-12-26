@@ -313,7 +313,7 @@ func (api *WorkspacesAPI) MigrateWorkspaceManifest(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	return config.MigrateWorkspaceFileV7(clean)
+	return config.MigrateWorkspaceFileV8(clean)
 }
 
 // WorkspaceStatus returns fail-closed trust status for projectDir.

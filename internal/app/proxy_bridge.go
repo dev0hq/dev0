@@ -45,8 +45,7 @@ type nativeProxyBridge struct {
 }
 
 func isNativeProxyActive(cfg config.Config) bool {
-	return strings.EqualFold(strings.TrimSpace(cfg.WebServer), "native") ||
-		strings.EqualFold(strings.TrimSpace(cfg.Proxy.Engine), "native")
+	return strings.EqualFold(strings.TrimSpace(cfg.Proxy.Engine), "native")
 }
 
 func daemonOwnsProxy(deps Deps, cfg config.Config) bool {

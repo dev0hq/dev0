@@ -86,7 +86,7 @@ func checkV9Deprecations(paths config.Paths, opts Options) Check {
 	if strings.TrimSpace(paths.BaseDir) != "" {
 		if discovered, err := plugins.DiscoverPlugins(paths.BaseDir); err == nil {
 			for _, p := range discovered {
-				if p.Manifest.ProtocolVersion == plugins.ProtocolVersionV4 {
+				if p.Manifest.ProtocolVersion == 4 || p.Manifest.ProtocolVersion == plugins.ProtocolVersionV5 {
 					n := config.PluginProtocolV4DeprecationNotice()
 					n.Subject = fmt.Sprintf("plugin %q (protocolVersion: 4)", p.Manifest.ID)
 					notices = append(notices, n)
@@ -184,7 +184,7 @@ func checkNativeProxyHealth(cfg config.Config, opts Options) Check {
 	}
 	engine := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
 	if engine == "" {
-		engine = strings.ToLower(strings.TrimSpace(cfg.WebServer))
+		engine = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
 	}
 	if engine == "" {
 		engine = "nginx"

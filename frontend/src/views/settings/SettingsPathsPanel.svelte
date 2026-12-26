@@ -218,7 +218,7 @@
       'profiles',
       async () => {
         const next = await applyStackProfileEntry(name);
-        onMergeServerFields(next, ['activePhp', 'defaultEditor', 'webServer', 'proxy', 'servicePorts', 'profiles']);
+        onMergeServerFields(next, ['activePhp', 'defaultEditor', 'proxy', 'servicePorts', 'profiles']);
         await onImported(next);
       },
       `Applied profile "${name}".`,
@@ -250,7 +250,6 @@
   onWebServerChange={(v) =>
     onDraftChange({
       ...draft,
-      webServer: v,
       proxy: { ...DEFAULT_PROXY_CONFIG, ...(draft.proxy ?? {}), engine: v },
     })}
   {onProxyHttpPortInput}

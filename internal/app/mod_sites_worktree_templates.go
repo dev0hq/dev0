@@ -74,7 +74,7 @@ func parseWorktreeDownArgs(args []string) (target, branch string, opts worktreeD
 }
 
 func loadWorktreeTemplate(repoPath string) *config.WorkspaceWorktreeTemplateV7 {
-	mf, _, err := config.LoadWorkspaceManifestV7(repoPath)
+	mf, _, err := config.LoadWorkspaceManifestV8(repoPath)
 	if err != nil || mf == nil {
 		return nil
 	}

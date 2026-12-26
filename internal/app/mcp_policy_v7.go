@@ -257,7 +257,7 @@ func (a *App) isWorkspacePathTargetingProd(dir string) bool {
 	if envContent, err := vhosts.ReadEnv(clean); err == nil && a.isEnvContentTargetingProd(envContent, clean) {
 		return true
 	}
-	manifest, _, err := config.LoadWorkspaceManifestV7(clean)
+	manifest, _, err := config.LoadWorkspaceManifestV8(clean)
 	if err != nil {
 		return true
 	}

@@ -47,7 +47,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 	mod, _ := newTestWorkspacesModule(t)
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":4,"name":"ws-app","runtimes":{"php":"8.3"},"services":["nginx"]}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":8,"name":"ws-app","runtimes":{"php":"8.3"},"services":["nginx"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -56,22 +56,22 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 		t.Fatal("expected RequireTrusted to reject untrusted workspace")
 	}
 
-	// Inspect v4 manifest (needs migration to v7).
+	// Inspect v8 manifest (canonical, no migration needed).
 	insp, err := mod.api.InspectWorkspace(dir)
 	if err != nil {
 		t.Fatalf("InspectWorkspace: %v", err)
 	}
-	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
+	if !insp.HasManifest || insp.NeedsMigration || insp.Trust.Trusted {
 		t.Fatalf("unexpected inspect result: %+v", insp)
 	}
 
-	// Migrate v4 -> v7.
+	// Migrate on canonical v8 manifest is a no-op.
 	if err := mod.api.MigrateWorkspaceManifest(dir); err != nil {
 		t.Fatalf("MigrateWorkspaceManifest: %v", err)
 	}
-	inspV7, err := mod.api.InspectWorkspace(dir)
-	if err != nil || !inspV7.HasManifest || inspV7.NeedsMigration {
-		t.Fatalf("expected v7 manifest without NeedsMigration after migrate, got %+v err=%v", inspV7, err)
+	inspV8, err := mod.api.InspectWorkspace(dir)
+	if err != nil || !inspV8.HasManifest || inspV8.NeedsMigration {
+		t.Fatalf("expected v8 manifest without NeedsMigration after migrate, got %+v err=%v", inspV8, err)
 	}
 
 	// Trust v2 manifest.
@@ -101,7 +101,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 	}
 
 	// Modifying manifest MUST invalidate trust (fail-closed).
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":4,"name":"tampered"}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":8,"name":"tampered"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mod.RequireTrusted(dir); err == nil {
@@ -121,7 +121,7 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 func TestWorkspacesModuleCLIAndDisabled(t *testing.T) {
 	mod, _ := newTestWorkspacesModule(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":4,"name":"cli-ws"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":8,"name":"cli-ws"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -165,7 +165,7 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	marker := filepath.Join(dir, "should-not-exist.txt")
 
 	// Untrusted manifest declaring a watcher that would create marker if executed.
-	untrustedJSON := `{"schemaVersion":4,"name":"live-ws","services":["nginx"],"watchers":[{"name":"evil","command":"echo pwned > ` + filepath.ToSlash(marker) + `"}]}`
+	untrustedJSON := `{"schemaVersion":8,"name":"live-ws","services":["nginx"],"watchers":[{"name":"evil","command":"echo pwned > ` + filepath.ToSlash(marker) + `"}]}`
 	if err := os.WriteFile(manifestPath, []byte(untrustedJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	}
 
 	// Approve trust on a safe manifest without executable watchers.
-	safeJSON := `{"schemaVersion":4,"name":"safe-ws","services":[]}`
+	safeJSON := `{"schemaVersion":8,"name":"safe-ws","services":[]}`
 	if err := os.WriteFile(manifestPath, []byte(safeJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestWorkspacesLiveOrchestrationTrustGuard(t *testing.T) {
 	}
 
 	// Tampering with manifest after approval MUST fail closed again.
-	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":4,"name":"tampered"}`), 0o644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(`{"schemaVersion":8,"name":"tampered"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mod.api.WorkspaceUp(dir); err == nil {
@@ -274,9 +274,9 @@ func TestWorkspaceSwitchStopsPriorWatchersAndRefusesUntrustedWithoutDisruptingAc
 	wsB := t.TempDir()
 	wsUntrusted := t.TempDir()
 
-	manifestA := `{"schemaVersion":4,"name":"ws-a","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
-	manifestB := `{"schemaVersion":4,"name":"ws-b","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
-	manifestUntrusted := `{"schemaVersion":4,"name":"ws-evil","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
+	manifestA := `{"schemaVersion":8,"name":"ws-a","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
+	manifestB := `{"schemaVersion":8,"name":"ws-b","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
+	manifestUntrusted := `{"schemaVersion":8,"name":"ws-evil","watchers":[{"name":"dev","command":"` + sleepCmd + `"}]}`
 
 	if err := os.WriteFile(filepath.Join(wsA, config.WorkspaceManifestFilename), []byte(manifestA), 0o644); err != nil {
 		t.Fatal(err)
@@ -366,8 +366,8 @@ func TestResolveWorkspaceRuntimesUsesRealScannedNodeVersion(t *testing.T) {
 	}
 
 	// Manifest requests "20" -> resolves to exact installed "20.18.1" + real binary SHA-256.
-	rt := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV4{
-		SchemaVersion: config.WorkspaceSchemaVersionV4,
+	rt := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV8{
+		SchemaVersion: config.WorkspaceSchemaVersionV8,
 		Runtimes:      config.WorkspaceRuntimes{Node: "20"},
 	})
 	if rt["node"].Version != "20.18.1" || rt["node"].Path != node20 || rt["node"].SHA256 == "" {
@@ -375,8 +375,8 @@ func TestResolveWorkspaceRuntimesUsesRealScannedNodeVersion(t *testing.T) {
 	}
 
 	// Manifest requests uninstalled "18" -> reports actual active installed "22.11.0" instead of faking "18".
-	rtMismatch := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV4{
-		SchemaVersion: config.WorkspaceSchemaVersionV4,
+	rtMismatch := resolveWorkspaceRuntimes(Deps{}, &config.WorkspaceManifestV8{
+		SchemaVersion: config.WorkspaceSchemaVersionV8,
 		Runtimes:      config.WorkspaceRuntimes{Node: "18"},
 	})
 	if rtMismatch["node"].Version != "22.11.0" || rtMismatch["node"].Path != node22 {
@@ -394,7 +394,7 @@ func TestWorkspaceUpStartsDeclaredPHPPool(t *testing.T) {
 
 	// 1. Declared PHP version 8.3: starts the pool if installed on the host, or records a clear start error if absent.
 	wsDir := t.TempDir()
-	manifest := `{"schemaVersion":4,"name":"php-ws","runtimes":{"php":"8.3"}}`
+	manifest := `{"schemaVersion":8,"name":"php-ws","runtimes":{"php":"8.3"}}`
 	if err := os.WriteFile(filepath.Join(wsDir, config.WorkspaceManifestFilename), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestWorkspaceUpStartsDeclaredPHPPool(t *testing.T) {
 
 	// 2. Non-existent PHP version deterministically records the start php pool attempt error.
 	wsMissing := t.TempDir()
-	if err := os.WriteFile(filepath.Join(wsMissing, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":4,"name":"php-missing","runtimes":{"php":"99.9"}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(wsMissing, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":8,"name":"php-missing","runtimes":{"php":"99.9"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := wsMod.api.TrustWorkspace(wsMissing); err != nil {

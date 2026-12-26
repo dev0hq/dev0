@@ -20,11 +20,13 @@ export {
     WatcherSpec,
     WindowSyncConfig,
     WorkspaceDatabase,
-    WorkspaceManifestV4,
+    WorkspaceManifestV8,
+    WorkspaceOverlay,
     WorkspaceProxy,
     WorkspaceRemote,
     WorkspaceRoute,
     WorkspaceRuntimes,
     WorkspaceTask,
+    WorkspaceWorktreeTemplateV7,
     WorktreesConfig
 } from "./models.js";

@@ -235,7 +235,7 @@ func CheckWorkspaceDeprecations(data []byte) ([]DeprecationNotice, error) {
 	switch version {
 	case WorkspaceSchemaVersionV2, WorkspaceSchemaVersionV3:
 		return []DeprecationNotice{WorkspaceV3DeprecationNotice()}, nil
-	case WorkspaceSchemaVersionV4:
+	case 4:
 		return []DeprecationNotice{WorkspaceV4DeprecationNotice()}, nil
 	default:
 		return nil, nil

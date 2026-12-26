@@ -381,7 +381,7 @@ func TestMCPLoopbackHubLifecycleAndAuth(t *testing.T) {
 	buf := logs.NewRingBuffer(50)
 	a := &App{
 		logBuf: buf,
-		cfg:    config.Config{MCPEnabled: false},
+		cfg:    config.Config{MCP: config.MCPConfig{Enabled: false}},
 	}
 	t.Cleanup(func() {
 		_ = a.StopMCPLoopbackServer()
@@ -399,7 +399,7 @@ func TestMCPLoopbackHubLifecycleAndAuth(t *testing.T) {
 	}
 
 	// Enable MCP and reject invalid mode.
-	a.setConfig(config.Config{MCPEnabled: true})
+	a.setConfig(config.Config{MCP: config.MCPConfig{Enabled: true}})
 	if _, _, err := a.StartMCPLoopbackServer("unsafe-mode"); err == nil {
 		t.Fatal("expected unsupported mode to be rejected")
 	}

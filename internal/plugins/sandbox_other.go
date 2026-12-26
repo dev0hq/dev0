@@ -59,12 +59,19 @@ func (s *Sandbox) ConfigureCmd(cmd *exec.Cmd) {
 	winproc.ConfigureHiddenProcessGroup(cmd)
 }
 
-// Assign records cmd in the POSIX process-group tracker.
+// Assign records cmd in the POSIX process-group tracker and applies OS resource caps
+// (SYS_PRLIMIT64 on Linux via pure-Go golang.org/x/sys/unix).
 func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 	if s == nil || s.job == nil {
 		return nil
 	}
-	return s.job.Assign(cmd)
+	if err := s.job.Assign(cmd); err != nil {
+		return err
+	}
+	if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
+		applyChildPrlimit(cmd.Process.Pid, s.limits)
+	}
+	return nil
 }
 
 // Limits returns the configured resource caps for this sandbox.

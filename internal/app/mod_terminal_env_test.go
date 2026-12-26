@@ -52,7 +52,7 @@ func TestBuildTerminalEnvPerSitePathAndTrustedWorkspaceEnv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(siteDir, ".nvmrc"), []byte("20.11\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	manifestJSON := `{"schemaVersion":4,"name":"shop","domain":"shop.test","runtimes":{"php":"8.3"},"env":{"APP_MODE":"staging"}}`
+	manifestJSON := `{"schemaVersion":8,"name":"shop","domain":"shop.test","runtimes":{"php":"8.3"},"env":{"APP_MODE":"staging"}}`
 	if err := os.WriteFile(filepath.Join(siteDir, config.WorkspaceManifestFilename), []byte(manifestJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}

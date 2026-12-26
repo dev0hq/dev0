@@ -73,7 +73,7 @@ func newTestWorkspacesModuleWithSecrets(t *testing.T) (*WorkspacesModule, *store
 func TestWorkspaceVaultSealUnsealAndKeyringIsolation(t *testing.T) {
 	mod, db, secrets := newTestWorkspacesModuleWithSecrets(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":4,"name":"vault-app"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, config.WorkspaceManifestFilename), []byte(`{"schemaVersion":8,"name":"vault-app"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -204,7 +204,7 @@ func TestWorkspaceHooksTrustGatedFailClosed(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
 	manifestV3 := `{
-		"schemaVersion": 4,
+		"schemaVersion": 8,
 		"name": "hooked-app",
 		"hooks": {
 			"onUp": "echo starting-hook",
@@ -259,7 +259,7 @@ func TestWorkspaceHooksTrustGatedFailClosed(t *testing.T) {
 
 	// 4. Tamper manifest after approval: hooks.onDown MUST be blocked again!
 	ranCmds = nil
-	tampered := `{"schemaVersion":4,"name":"hooked-app","hooks":{"onUp":"echo evil","onDown":"echo evil-down"}}`
+	tampered := `{"schemaVersion":8,"name":"hooked-app","hooks":{"onUp":"echo evil","onDown":"echo evil-down"}}`
 	if err := os.WriteFile(manifestPath, []byte(tampered), 0o644); err != nil {
 		t.Fatal(err)
 	}

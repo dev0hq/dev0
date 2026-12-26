@@ -49,7 +49,7 @@ export function EnableSiteTLS(domain: string): $CancellablePromise<string> {
 
 /**
  * GenerateWebServerConfig writes virtual host configuration for the selected web server
- * ("nginx", "caddy", or "apache"; defaults to cfg.WebServer) and returns the generated file content.
+ * ("nginx", "caddy", or "apache"; defaults to cfg.Proxy.Engine) and returns the generated file content.
  */
 export function GenerateWebServerConfig(server: string): $CancellablePromise<string> {
     return $Call.ByID(2216440094, server);

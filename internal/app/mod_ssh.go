@@ -357,14 +357,6 @@ func (api *SSHAPI) DeleteSSHHost(id string) error {
 	return deps.DB.DeleteSSHHost(id)
 }
 
-func (api *SSHAPI) TrustSSHHostKey(authorizedLine string) error {
-	mgr, _, err := api.m.state()
-	if err != nil {
-		return err
-	}
-	return mgr.TrustKnownHostsLine(authorizedLine)
-}
-
 func (api *SSHAPI) TrustSSHHostChallenge(challengeID string) error {
 	mgr, _, err := api.m.state()
 	if err != nil {

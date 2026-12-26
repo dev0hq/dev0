@@ -206,7 +206,7 @@
   $effect(() => {
     if (paletteOpen) ensureOverlay('palette', () => import('./components/CommandPalette.svelte'));
     if (drawerVisible) ensureOverlay('logDrawer', () => import('./components/LogDrawer.svelte'));
-    if ((mcpActive || cfg?.mcpEnabled) && coreApi.isDesktop()) {
+    if ((mcpActive || cfg?.mcp?.enabled) && coreApi.isDesktop()) {
       ensureOverlay('mcpModal', () => import('./components/shell/McpApprovalModal.svelte'));
     }
   });

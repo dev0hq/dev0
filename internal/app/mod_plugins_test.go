@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -216,13 +218,9 @@ func TestPluginsModuleApprovalLifecycleAndGuards(t *testing.T) {
 		t.Fatalf("StopPlugin: %v", err)
 	}
 
-	// CLI subcommands: list, packs, verify.
-	cmds := mod.CLICommands()
-	if len(cmds) != 1 || cmds[0].Name != "plugins" {
-		t.Fatalf("unexpected CLI commands: %+v", cmds)
-	}
+	// CLI subcommands (unified under core `plugin` / `plugins` in CLI v4): list, packs, verify.
 	for _, sub := range []string{"list", "packs", "verify"} {
-		out, err := cmds[0].Run([]string{sub})
+		out, err := mod.runPluginsCLI([]string{sub})
 		if err != nil || out == nil {
 			t.Fatalf("CLI plugins %s: out=%v err=%v", sub, out, err)
 		}
@@ -392,15 +390,20 @@ func main() {
 			_, _ = w.Write([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
 		case "/index.json":
 			packSum := sha256.Sum256([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
-			entries := []plugins.RegistryEntry{{
-				ID:          "reg-pack",
-				Name:        "Reg Pack",
-				Kind:        plugins.RegistryKindPack,
-				Version:     "1.0.0",
-				DownloadURL: "http://" + r.Host + "/pack.json",
-				SHA256:      hex.EncodeToString(packSum[:]),
-			}}
-			b, _ := json.Marshal(entries)
+			_, priv, _ := ed25519.GenerateKey(rand.Reader)
+			signed, _ := plugins.SignRegistryIndex(plugins.RegistryIndex{
+				SchemaVersion: 1,
+				Name:          "Test Registry",
+				Entries: []plugins.RegistryEntry{{
+					ID:          "reg-pack",
+					Name:        "Reg Pack",
+					Kind:        plugins.RegistryKindPack,
+					Version:     "1.0.0",
+					DownloadURL: "http://" + r.Host + "/pack.json",
+					SHA256:      hex.EncodeToString(packSum[:]),
+				}},
+			}, priv)
+			b, _ := json.Marshal(signed)
 			_, _ = w.Write(b)
 		default:
 			http.NotFound(w, r)

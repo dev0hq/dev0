@@ -43,7 +43,7 @@ func loadCachedWorkspaceQueries(dir string) (queriesDir string, items []workspac
 	wsQueryCacheMu.Unlock()
 
 	relDir := workspace.QueriesRelDir
-	if mf, _, err := config.LoadWorkspaceManifestV7(dir); err == nil && mf != nil && strings.TrimSpace(mf.QueriesDir) != "" {
+	if mf, _, err := config.LoadWorkspaceManifestV8(dir); err == nil && mf != nil && strings.TrimSpace(mf.QueriesDir) != "" {
 		relDir = strings.TrimSpace(mf.QueriesDir)
 	}
 	var list []workspace.WorkspaceSQLQuery

@@ -31,12 +31,12 @@ func TestLegacyV2ConfigRejectedInV7(t *testing.T) {
 	}
 
 	rep, err := config.ValidateFile(paths)
-	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v7.x") {
-		t.Fatalf("expected ValidateFile reject v2 with upgrade via v7.x, got rep=%+v err=%v", rep, err)
+	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v8.x") {
+		t.Fatalf("expected ValidateFile reject v2 with upgrade via v8.x, got rep=%+v err=%v", rep, err)
 	}
 
-	if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v7.x") {
-		t.Fatalf("expected Load reject v2 with upgrade via v7.x, got %v", err)
+	if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
+		t.Fatalf("expected Load reject v2 with upgrade via v8.x, got %v", err)
 	}
 	entries, err := os.ReadDir(paths.BaseDir)
 	if err != nil {

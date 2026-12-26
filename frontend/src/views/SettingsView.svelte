@@ -79,11 +79,9 @@
 
   const snapshotClone = (c: Config): Config => {
     const next = cloneConfig($state.snapshot(c) as Config);
-    next.mcpEnabled = Boolean(next.mcpEnabled);
     next.daemon = { ...DEFAULT_DAEMON_CONFIG, ...(next.daemon ?? {}) };
     next.remotes = { ...DEFAULT_REMOTES_CONFIG, ...(next.remotes ?? {}) };
     next.proxy = { ...DEFAULT_PROXY_CONFIG, ...(next.proxy ?? {}) };
-    if (!next.proxy.engine && next.webServer) next.proxy.engine = next.webServer;
     return next;
   };
 

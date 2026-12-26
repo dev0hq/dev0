@@ -19,7 +19,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func TestLockfileRoundTripAndDrift(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"demo","runtimes":{"php":"8.3","node":"22"}}`)
+	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":8,"name":"demo","runtimes":{"php":"8.3","node":"22"}}`)
 
 	// Missing lockfile reports drift.
 	missingReport := CheckLockDrift(nil, "abc", nil)
@@ -82,7 +82,7 @@ func TestLockfileRoundTripAndDrift(t *testing.T) {
 func TestTrustStoreFailClosed(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, config.WorkspaceManifestFilename)
-	writeFile(t, manifestPath, `{"schemaVersion":4,"name":"trust-demo"}`)
+	writeFile(t, manifestPath, `{"schemaVersion":8,"name":"trust-demo"}`)
 
 	// Nil backend must fail closed.
 	nilStore := NewTrustStore(nil)
@@ -110,7 +110,7 @@ func TestTrustStoreFailClosed(t *testing.T) {
 	}
 
 	// ANY single-byte modification invalidates trust!
-	writeFile(t, manifestPath, `{"schemaVersion":4,"name":"trust-demo"} `)
+	writeFile(t, manifestPath, `{"schemaVersion":8,"name":"trust-demo"} `)
 	ts, err = store.Verify(dir)
 	if err != nil || ts.Trusted {
 		t.Fatalf("expected trust invalidated after 1-byte change, got status=%+v err=%v", ts, err)
@@ -131,10 +131,10 @@ func TestTrustStoreFailClosed(t *testing.T) {
 
 func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	dir := t.TempDir()
-	// v4 manifest with a malicious command that Doctor must NEVER execute.
+	// v5 manifest with a malicious command that Doctor must NEVER execute.
 	marker := filepath.Join(dir, "pwned.txt")
 	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename),
-		`{"schemaVersion":4,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
+		`{"schemaVersion":5,"name":"doc-demo","runtimes":{"php":"8.3"},"watchers":[{"name":"bad","command":"cmd /c echo pwn > `+strings.ReplaceAll(marker, `\`, `\\`)+`"}],"hooks":{"preStart":"echo evil"}}`)
 	writeFile(t, filepath.Join(dir, ".env.example"), "# comment\nAPP_KEY=\nexport DB_HOST=127.0.0.1\nSECRET_TOKEN=example\n")
 	writeFile(t, filepath.Join(dir, ".env"), "DB_HOST=127.0.0.1\nEXTRA_VAR=super-secret-value\n")
 
@@ -144,7 +144,7 @@ func TestInspectDoctorAndEnvDiff(t *testing.T) {
 		t.Fatalf("Inspect: %v", err)
 	}
 	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
-		t.Fatalf("unexpected inspection (expected NeedsMigration=true for v4 manifest): %+v", insp)
+		t.Fatalf("unexpected inspection (expected NeedsMigration=true for v5 manifest): %+v", insp)
 	}
 
 	report, err := Doctor(dir, map[string]ResolvedRuntime{"php": {Version: "8.3"}}, trust)
@@ -187,7 +187,7 @@ func TestHashFileSHA256(t *testing.T) {
 
 func TestPortableLockfileAndPathIndependentDrift(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"team-app","runtimes":{"php":"8.3","node":"22"}}`)
+	writeFile(t, filepath.Join(dir, config.WorkspaceManifestFilename), `{"schemaVersion":8,"name":"team-app","runtimes":{"php":"8.3","node":"22"}}`)
 
 	machineA := map[string]ResolvedRuntime{
 		"php":  {Version: "8.3.12", SHA256: "aaaa", Path: `C:\Users\alice\runtimes\php\php.exe`},
@@ -250,43 +250,26 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 	writeFile(t, filepath.Join(v4Dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"legacy-v4"}`)
 	store := NewTrustStore(NewMemoryTrustBackend())
 
-	insp, err := Inspect(v4Dir, store)
-	if err != nil {
-		t.Fatalf("Inspect v4: %v", err)
-	}
-	if len(insp.Deprecations) != 1 || insp.Deprecations[0].Code != "WORKSPACE_SCHEMA_V4_DEPRECATED" {
-		t.Fatalf("expected WORKSPACE_SCHEMA_V4_DEPRECATED in Inspect, got %+v", insp.Deprecations)
-	}
-	doc, err := Doctor(v4Dir, nil, store)
-	if err != nil {
-		t.Fatalf("Doctor v4: %v", err)
-	}
-	foundWarn := false
-	for _, c := range doc.Checks {
-		if c.ID == "deprecation" && c.Status == "warn" && strings.Contains(c.Message, "WORKSPACE_SCHEMA_V4_DEPRECATED") {
-			foundWarn = true
-		}
-	}
-	if !foundWarn {
-		t.Fatalf("expected deprecation warn check in Doctor, got %+v", doc.Checks)
+	if _, err := Inspect(v4Dir, store); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
+		t.Fatalf("expected Inspect to reject legacy v4 manifest with upgrade-via-v8.x error, got %v", err)
 	}
 
-	v7Dir := t.TempDir()
-	writeFile(t, filepath.Join(v7Dir, config.WorkspaceManifestFilename), `{"schemaVersion":7,"name":"modern-v7"}`)
-	insp7, err := Inspect(v7Dir, store)
+	v8Dir := t.TempDir()
+	writeFile(t, filepath.Join(v8Dir, config.WorkspaceManifestFilename), `{"schemaVersion":8,"name":"modern-v8"}`)
+	insp8, err := Inspect(v8Dir, store)
 	if err != nil {
-		t.Fatalf("Inspect v7: %v", err)
+		t.Fatalf("Inspect v8: %v", err)
 	}
-	if len(insp7.Deprecations) != 0 {
-		t.Fatalf("expected 0 deprecations for v7 manifest, got %+v", insp7.Deprecations)
+	if len(insp8.Deprecations) != 0 {
+		t.Fatalf("expected 0 deprecations for v8 manifest, got %+v", insp8.Deprecations)
 	}
-	doc7, err := Doctor(v7Dir, nil, store)
+	doc8, err := Doctor(v8Dir, nil, store)
 	if err != nil {
-		t.Fatalf("Doctor v7: %v", err)
+		t.Fatalf("Doctor v8: %v", err)
 	}
-	for _, c := range doc7.Checks {
+	for _, c := range doc8.Checks {
 		if c.ID == "deprecation" {
-			t.Fatalf("expected no deprecation check for v7 manifest, got %+v", c)
+			t.Fatalf("expected no deprecation check for v8 manifest, got %+v", c)
 		}
 	}
 }

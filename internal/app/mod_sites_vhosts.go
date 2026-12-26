@@ -351,7 +351,7 @@ func (api *SitesAPI) SetLoopbackDNS(enabled bool, port int) (vhosts.DNSStatus, e
 }
 
 // GenerateWebServerConfig writes virtual host configuration for the selected web server
-// ("nginx", "caddy", or "apache"; defaults to cfg.WebServer) and returns the generated file content.
+// ("nginx", "caddy", or "apache"; defaults to cfg.Proxy.Engine) and returns the generated file content.
 func (api *SitesAPI) GenerateWebServerConfig(server string) (string, error) {
 	_, deps, err := api.m.state()
 	if err != nil {
@@ -360,7 +360,7 @@ func (api *SitesAPI) GenerateWebServerConfig(server string) (string, error) {
 	cfg := deps.Config()
 	target := strings.ToLower(strings.TrimSpace(server))
 	if target == "" {
-		target = strings.ToLower(strings.TrimSpace(cfg.WebServer))
+		target = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
 	}
 	if target == "" {
 		target = "nginx"

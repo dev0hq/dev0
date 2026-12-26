@@ -40,7 +40,7 @@ func postMCPJSON(t *testing.T, url, token string, payload any) mcpResponse {
 func TestMCPMutatingToolsBlockedInDefaultReadOnlyMode(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
-	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = true
 	a.setConfig(cfg)
 
 	status, token, err := a.StartMCPLoopbackServer(MCPModeReadOnly)
@@ -80,7 +80,7 @@ func TestMCPMutatingToolsBlockedInDefaultReadOnlyMode(t *testing.T) {
 func TestMCPInteractiveWriteApproveRejectTimeoutAndGuards(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
-	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = true
 	a.setConfig(cfg)
 
 	// Prepare real SQLite target DB for db_write_query tests.
@@ -250,7 +250,7 @@ func TestMCPInteractiveWriteApproveRejectTimeoutAndGuards(t *testing.T) {
 func TestStartMCPLoopbackServerPinnedPort(t *testing.T) {
 	a, _ := newTestApp(t)
 	cfg := a.getConfig()
-	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = true
 	a.setConfig(cfg)
 
 	if _, _, err := a.StartMCPLoopbackServerOnPort(MCPModeReadOnly, -1); err == nil {

@@ -243,11 +243,6 @@ func (a *App) GetConfig() config.Config { return a.getConfig() }
 // SaveConfig validates, persists, reconciles enabled modules, and notifies active modules.
 func (a *App) SaveConfig(next config.Config) (config.Config, error) {
 	prev := a.getConfig()
-	if next.MCPEnabled != prev.MCPEnabled && next.MCP.Enabled == prev.MCP.Enabled {
-		next.MCP.Enabled = next.MCPEnabled
-	} else if next.MCP.Enabled != prev.MCP.Enabled && next.MCPEnabled == prev.MCPEnabled {
-		next.MCPEnabled = next.MCP.Enabled
-	}
 	if err := config.Validate(next); err != nil {
 		return config.Config{}, err
 	}

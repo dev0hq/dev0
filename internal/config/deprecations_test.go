@@ -172,7 +172,7 @@ func TestValidateFileRejectsV3InV8(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := ValidateFile(paths)
-	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v7.x") {
-		t.Fatalf("expected v3 rejected with upgrade via v7.x, got rep=%+v err=%v", rep, err)
+	if err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v8.x") {
+		t.Fatalf("expected v3 rejected with upgrade via v8.x, got rep=%+v err=%v", rep, err)
 	}
 }

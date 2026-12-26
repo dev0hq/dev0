@@ -406,10 +406,7 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 	} else if len(renewed) > 0 {
 		deps.Log("tls", "ok", fmt.Sprintf("auto-renewed %d expiring TLS cert(s): %s", len(renewed), strings.Join(renewed, ", ")))
 	}
-	webServer := strings.ToLower(strings.TrimSpace(cfg.WebServer))
-	if webServer == "" {
-		webServer = strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
-	}
+	webServer := strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine))
 	if webServer == "" {
 		webServer = "nginx"
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/services"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
@@ -29,8 +30,8 @@ func (a *App) coreCLICommands() []CLICommand {
 		{Name: "run", Summary: "Run a discovered site task: run <site> <task>"},
 		{Name: "config", Summary: "Inspect or validate configuration: config <path|validate>"},
 		{Name: CLIVaultCommandName, Summary: "Seal, unseal, or inspect .dev0.vault workspace secrets: vault <seal|unseal|status> [flags]"},
-		{Name: CLIDaemonCommandName, Summary: "Inspect dev0d runtime ownership: daemon <status|proxy|tunnels|jobs> [--socket <endpoint>]"},
-		{Name: CLIPluginCommandName, Summary: "Inspect or negotiate plugins: plugin <list|negotiate <id>>"},
+		{Name: CLIDaemonCommandName, Summary: "Inspect or reload dev0d runtime ownership: daemon <status|proxy|tunnels|jobs|mcp|pools|windows|pty|reload> [--socket <endpoint>]"},
+		{Name: CLIPluginCommandName, Summary: "Manage, inspect, or negotiate plugins (alias: plugins): plugin <list|packs|verify|start|stop|approve|revoke|uninstall|negotiate> [...]"},
 		{Name: "diag", Summary: "Write a secret-redacted diagnostic .zip bundle: diag [outPath]"},
 	}
 }
@@ -107,7 +108,7 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 	case CLIDaemonCommandName:
 		res, err := a.runCLIDaemon(args)
 		return res, true, err
-	case CLIPluginCommandName:
+	case CLIPluginCommandName, "plugins":
 		res, err := a.runCLIPlugin(args)
 		return res, true, err
 	case "diag":
@@ -308,8 +309,34 @@ func (a *App) runCLIDaemon(args []string) (any, error) {
 		return ListDaemonTunnels(ctx, endpoint)
 	case "jobs":
 		return ListDaemonJobs(ctx, endpoint)
+	case "mcp":
+		var out any
+		if err := daemon.NewClient(endpoint, daemon.DefaultDialTimeout).Call(ctx, "mcp.status", nil, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	case "pools":
+		var out any
+		if err := daemon.NewClient(endpoint, daemon.DefaultDialTimeout).Call(ctx, "db.pool.list", nil, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	case "windows":
+		var out any
+		if err := daemon.NewClient(endpoint, daemon.DefaultDialTimeout).Call(ctx, "window.list", nil, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	case "pty":
+		return daemon.NewClient(endpoint, daemon.DefaultDialTimeout).ListPTYs(ctx)
+	case "reload":
+		var out any
+		if err := daemon.NewClient(endpoint, daemon.DefaultDialTimeout).Call(ctx, "daemon.config.reload", nil, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
 	default:
-		return nil, fmt.Errorf("unknown daemon subcommand %q (use status, proxy, tunnels, or jobs)", sub)
+		return nil, fmt.Errorf("unknown daemon subcommand %q (use status, proxy, tunnels, jobs, mcp, pools, windows, pty, or reload)", sub)
 	}
 }
 
@@ -329,17 +356,13 @@ func (a *App) runCLIPlugin(args []string) (any, error) {
 	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
 		sub = strings.ToLower(strings.TrimSpace(args[0]))
 	}
-	switch sub {
-	case "list":
-		return pm.api.ListPlugins()
-	case "negotiate":
+	if sub == "negotiate" {
 		if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
 			return nil, fmt.Errorf("usage: dev0 --cli plugin negotiate <id>")
 		}
 		return pm.api.NegotiatePlugin(args[1])
-	default:
-		return nil, fmt.Errorf("unknown plugin subcommand %q (use list or negotiate)", sub)
 	}
+	return pm.runPluginsCLI(args)
 }
 
 // CreateDiagnosticBundle writes a secret-redacted .zip containing doctor, redacted config, services, and recent logs.

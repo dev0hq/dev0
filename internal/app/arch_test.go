@@ -791,19 +791,20 @@ func TestArchJSONSchemaParity(t *testing.T) {
 
 	specs := []schemaSpec{
 		{
-			relPath:   "docs/public/schemas/config.v7.schema.json",
-			goFile:    "internal/config/schema_v7.go",
-			goStruct:  "configFileV7",
-			schemaVer: 7,
+			relPath:   "docs/public/schemas/config.v8.schema.json",
+			goFile:    "internal/config/schema_v8.go",
+			goStruct:  "configFileV8",
+			schemaVer: 8,
 			nested: map[string][2]string{
-				"desktop": {"internal/config/schema_v7.go", "configDesktopV7"},
+				"desktop": {"internal/config/schema_v8.go", "configDesktopSection"},
+				"daemon":  {"internal/config/config.go", "DaemonConfig"},
 			},
 		},
 		{
-			relPath:   "docs/public/schemas/dev0.v7.schema.json",
-			goFile:    "internal/config/workspace_v7.go",
-			goStruct:  "WorkspaceManifestV7",
-			schemaVer: 7,
+			relPath:   "docs/public/schemas/dev0.v8.schema.json",
+			goFile:    "internal/config/workspace_v8.go",
+			goStruct:  "WorkspaceManifestV8",
+			schemaVer: 8,
 			nested: map[string][2]string{
 				"worktree": {"internal/config/workspace_v7.go", "WorkspaceWorktreeTemplateV7"},
 			},

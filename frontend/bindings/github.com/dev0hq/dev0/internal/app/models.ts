@@ -1802,7 +1802,7 @@ export class PluginMCPToolInfo {
 }
 
 /**
- * PluginNegotiationResult reports the outcome of an explicit Protocol v6 negotiation handshake.
+ * PluginNegotiationResult reports the outcome of an explicit Protocol v7 negotiation handshake.
  */
 export class PluginNegotiationResult {
     "id": string;

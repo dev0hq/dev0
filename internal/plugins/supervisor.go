@@ -219,11 +219,11 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		negTimeout = 2 * time.Second
 	}
 	negCtx, negCancel := context.WithTimeout(ctx, negTimeout)
-	protoVer, features, negErr := s.NegotiateProtocolV6(negCtx, mp.plugin.Manifest.ID)
+	protoVer, features, negErr := s.NegotiateProtocolV7(negCtx, mp.plugin.Manifest.ID)
 	negCancel()
 	if negErr != nil {
 		if s.cfg.OnLog != nil {
-			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v6 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
+			s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("plugin protocol v7 negotiation failed (stopping plugin): %s", s.cfg.Redact(negErr.Error())))
 		}
 		_ = s.stopManaged(mp)
 		s.mu.Lock()
@@ -312,8 +312,8 @@ func (s *Supervisor) handleInboundNotification(mp *managedPlugin, method string,
 			return
 		}
 		mp.mu.Lock()
-		if mp.protocolVersion < ProtocolVersionV4 {
-			mp.protocolVersion = ProtocolVersionV4
+		if mp.protocolVersion < ProtocolVersionV5 {
+			mp.protocolVersion = ProtocolVersionV5
 		}
 		tabCopy := spec
 		mp.latestTab = &tabCopy

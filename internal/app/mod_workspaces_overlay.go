@@ -117,7 +117,7 @@ func (api *WorkspacesAPI) ListWorkspaceOverlays(projectDir string) ([]WorkspaceO
 	if err != nil {
 		return []WorkspaceOverlayInfo{}, nil
 	}
-	mf, _, err := config.LoadWorkspaceManifestV7(dir)
+	mf, _, err := config.LoadWorkspaceManifestV8(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirm
 	if err != nil {
 		return WorkspaceOverlayResult{}, err
 	}
-	mf, _, err := config.LoadWorkspaceManifestV7(dir)
+	mf, _, err := config.LoadWorkspaceManifestV8(dir)
 	if err != nil {
 		return WorkspaceOverlayResult{}, err
 	}
@@ -264,7 +264,7 @@ func (api *WorkspacesAPI) ExportDev0Bundle(projectDir, outPath string) (BundleEx
 	if dir := strings.TrimSpace(projectDir); dir != "" {
 		if validDir, derr := validateExistingLocalDir(dir); derr == nil {
 			queriesDir := ""
-			if mf, _, merr := config.LoadWorkspaceManifestV7(validDir); merr == nil && mf != nil {
+			if mf, _, merr := config.LoadWorkspaceManifestV8(validDir); merr == nil && mf != nil {
 				queriesDir = mf.QueriesDir
 				bundle.Name = mf.Name
 				bundle.Workspace = &config.TeamBundleWorkspace{

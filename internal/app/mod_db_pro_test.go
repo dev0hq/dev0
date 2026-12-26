@@ -127,15 +127,15 @@ func TestDBProEncryptedBackupV2KeyringOnlyAndV1Compat(t *testing.T) {
 		t.Fatalf("gzip close: %v", err)
 	}
 	v1Path := filepath.Join(dir, "legacy.sql.gz.enc")
-	if err := db.WriteEncryptedBackupFile(v1Path, legacyGZ.Bytes(), secrets.data[ref]); err != nil {
-		t.Fatalf("WriteEncryptedBackupFile v1: %v", err)
+	if _, err := db.WriteEncryptedBackupStreamFile(v1Path, bytes.NewReader(legacyGZ.Bytes()), secrets.data[ref]); err != nil {
+		t.Fatalf("WriteEncryptedBackupStreamFile: %v", err)
 	}
 	hdr1, err := api.InspectEncryptedDBBackup(v1Path)
-	if err != nil || hdr1.Format != "DEV0ENC1" {
-		t.Fatalf("expected DEV0ENC1 header, got %+v err=%v", hdr1, err)
+	if err != nil || hdr1.Format != "DEV0ENC2" {
+		t.Fatalf("expected DEV0ENC2 header, got %+v err=%v", hdr1, err)
 	}
 	if _, err := api.RestoreEncryptedDBBackupV2(tgtConn.ID, v1Path, ref, false); err != nil {
-		t.Fatalf("RestoreEncryptedDBBackupV2 on DEV0ENC1: %v", err)
+		t.Fatalf("RestoreEncryptedDBBackupV2 on DEV0ENC2: %v", err)
 	}
 }
 
@@ -215,7 +215,7 @@ func TestDBProBackupKeyringRefsCRUDAndDecompCap(t *testing.T) {
 	_, _ = gzw.Write([]byte(strings.Repeat("SELECT 1;\n", 100)))
 	_ = gzw.Close()
 	bombPath := filepath.Join(dir, "bomb.sql.gz.enc")
-	if err := db.WriteEncryptedBackupFile(bombPath, gz.Bytes(), "super-secret-standalone"); err != nil {
+	if _, err := db.WriteEncryptedBackupStreamFile(bombPath, bytes.NewReader(gz.Bytes()), "super-secret-standalone"); err != nil {
 		t.Fatalf("write bomb fixture: %v", err)
 	}
 	sqlMgr, _, err := api.m.state()

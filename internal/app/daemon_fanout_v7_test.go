@@ -104,7 +104,7 @@ func TestInProcessMCPHubSSEAndCapabilities(t *testing.T) {
 	}
 	_ = p.EnsureDirs()
 	cfg := config.Defaults(p)
-	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = true
 	cfg.MCP.Enabled = true
 	db, err := store.Open(p.Database)
 	if err != nil {

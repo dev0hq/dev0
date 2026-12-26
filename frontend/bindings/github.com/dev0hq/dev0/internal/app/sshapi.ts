@@ -240,10 +240,6 @@ export function TrustSSHHostChallenge(challengeID: string): $CancellablePromise<
     return $Call.ByID(3284660549, challengeID);
 }
 
-export function TrustSSHHostKey(authorizedLine: string): $CancellablePromise<void> {
-    return $Call.ByID(1769970579, authorizedLine);
-}
-
 /**
  * ValidateSSHProxyCommand validates an allowlisted ProxyCommand template and returns its canonical form and SHA-256 pin.
  */

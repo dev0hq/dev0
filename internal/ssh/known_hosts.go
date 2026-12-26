@@ -166,17 +166,6 @@ func (m *Manager) RemoveKnownHostLine(targetLine string) (string, error) {
 	return out, nil
 }
 
-// TrustKnownHostsLine validates and appends a single known_hosts line previously returned via ErrHostKeyUnknown.
-func (m *Manager) TrustKnownHostsLine(line string) error {
-	trimmed, err := validateKnownHostsLine(line)
-	if err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.appendKnownHostsLineLocked(trimmed)
-}
-
 // LookupKnownHostFingerprint returns the SHA-256 fingerprint (SHA256:...) for host:port from knownHostsPath.
 // Recognizes standard and FIDO2 (sk-*) public keys. Returns ("", nil) when the host is not yet pinned.
 func LookupKnownHostFingerprint(knownHostsPath, host string, port int) (string, error) {

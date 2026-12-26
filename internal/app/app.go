@@ -419,7 +419,7 @@ func (a *App) RunCLI(name string, args []string) (any, bool, error) {
 // IsMCPEnabled reports whether the opt-in local MCP bridge is enabled in config.json.
 func (a *App) IsMCPEnabled() bool {
 	cfg := a.getConfig()
-	return cfg.MCP.Enabled || cfg.MCPEnabled
+	return cfg.MCP.Enabled
 }
 
 // PrepareTray creates the native system tray before wailsApp.Run() so Wails v3 sees custom

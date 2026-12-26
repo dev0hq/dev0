@@ -82,11 +82,11 @@ func TestCreateSiteScaffoldEmitsValidWorkspaceManifestV4(t *testing.T) {
 		if err != nil || manifest == nil || needsMig {
 			t.Fatalf("LoadWorkspaceManifest(%s): manifest=%+v needsMig=%v err=%v", kind, manifest, needsMig, err)
 		}
-		if manifest.SchemaVersion != config.WorkspaceSchemaVersionV4 {
-			t.Fatalf("expected schemaVersion 4 for %s, got %d", kind, manifest.SchemaVersion)
+		if manifest.SchemaVersion != config.WorkspaceSchemaVersionV8 {
+			t.Fatalf("expected schemaVersion 8 for %s, got %d", kind, manifest.SchemaVersion)
 		}
 		insp, err := workspace.Inspect(site.Path, nil)
-		if err != nil || !insp.HasManifest || !insp.NeedsMigration {
+		if err != nil || !insp.HasManifest || insp.NeedsMigration {
 			t.Fatalf("workspace.Inspect(%s): insp=%+v err=%v", kind, insp, err)
 		}
 		doc, err := workspace.Doctor(site.Path, nil, nil)

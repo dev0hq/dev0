@@ -69,7 +69,6 @@ func TestExtendedDoctorNativeProxyChecks(t *testing.T) {
 	}
 	cfg := config.Defaults(paths)
 	cfg.Proxy.Engine = "native"
-	cfg.WebServer = "native"
 	cfg.Proxy.HTTPPort = 8080
 	cfg.Proxy.HTTPSPort = 8443
 
@@ -264,7 +263,7 @@ func TestExtendedDoctorV9DeprecationsCheck(t *testing.T) {
 		ID:              "legacy-v4",
 		Name:            "Legacy v4",
 		Version:         "1.0.0",
-		ProtocolVersion: plugins.ProtocolVersionV4,
+		ProtocolVersion: plugins.ProtocolVersionV5,
 		Entry:           "plug.exe",
 		SHA256:          hex.EncodeToString(sum[:]),
 	})

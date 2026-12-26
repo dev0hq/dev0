@@ -287,7 +287,6 @@ export interface Config {
   notificationsEnabled?: boolean;
   autoCheckUpdates?: boolean;
   updateChannel?: 'stable' | 'prerelease' | string;
-  mcpEnabled?: boolean;
   mcp?: MCPConfig;
   translucentBackdrop?: boolean;
   globalHotkey?: string;
@@ -299,7 +298,6 @@ export interface Config {
   servicePorts?: Record<string, number>;
   serviceBinaries?: Record<string, string>;
   siteNodeVersions?: Record<string, string>;
-  webServer?: 'nginx' | 'caddy' | 'apache' | 'native' | string;
   dnsEnabled?: boolean;
   dnsPort?: number;
   daemon?: DaemonConfig;

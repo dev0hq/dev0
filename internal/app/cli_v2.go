@@ -3,12 +3,11 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // CLIVersion is the structured JSON envelope version emitted by --cli.
-const CLIVersion = 3
-
-const legacyJSONRemovedError = "--legacy-json was removed in v3.0.0; use the JSON envelope output"
+const CLIVersion = 4
 
 // CLIEnvelope wraps every --cli JSON response in a uniform status contract.
 type CLIEnvelope struct {
@@ -19,51 +18,67 @@ type CLIEnvelope struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// ParseCLIArgs extracts the CLI subcommand and remaining arguments while detecting
-// removed --legacy-json flags from anywhere in args.
-func ParseCLIArgs(args []string) (sub string, subArgs []string, legacyJSON bool) {
-	filtered := make([]string, 0, len(args))
-	for _, arg := range args {
-		if arg == "--legacy-json" {
-			legacyJSON = true
-			continue
-		}
-		filtered = append(filtered, arg)
-	}
-	if len(filtered) == 0 {
-		return "", nil, legacyJSON
-	}
-	return filtered[0], filtered[1:], legacyJSON
-}
-
 // CLIVaultCommandName is the top-level `--cli vault` subcommand name.
 const CLIVaultCommandName = "vault"
 
 // CLIDaemonCommandName is the top-level `--cli daemon` subcommand name.
 const CLIDaemonCommandName = "daemon"
 
-// CLIPluginCommandName is the top-level `--cli plugin` subcommand name.
+// CLIPluginCommandName is the unified top-level `--cli plugin` subcommand name (also accepts `plugins`).
 const CLIPluginCommandName = "plugin"
+
+// ParseCLIArgs extracts the CLI subcommand, remaining arguments, and whether `--json` was requested.
+// The legacy `--legacy-json` flag was retired in v9.0.0.
+func ParseCLIArgs(args []string) (sub string, subArgs []string, jsonOutput bool) {
+	filtered := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "--json" {
+			jsonOutput = true
+			continue
+		}
+		filtered = append(filtered, arg)
+	}
+	if len(filtered) == 0 {
+		return "", nil, jsonOutput
+	}
+	return filtered[0], filtered[1:], jsonOutput
+}
+
+// ShouldSuppressCLIEnvelope reports whether stdout JSON envelope output should be suppressed
+// for interactive TTY commands (`attach` session and `top --watch`) unless `--json` is specified.
+func ShouldSuppressCLIEnvelope(sub string, subArgs []string, jsonOutput, isTTY bool) bool {
+	if !isTTY || jsonOutput {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(sub)) {
+	case "top":
+		for _, a := range subArgs {
+			t := strings.ToLower(strings.TrimSpace(a))
+			if t == "--watch" || t == "-w" {
+				return true
+			}
+		}
+		return false
+	case "attach":
+		for _, a := range subArgs {
+			t := strings.ToLower(strings.TrimSpace(a))
+			if t == "--list" || t == "-l" || t == "--create" || t == "--kill" {
+				return false
+			}
+		}
+		return len(subArgs) > 0
+	default:
+		return false
+	}
+}
 
 // DispatchVaultCLI runs `dev0 --cli vault <seal|unseal|status>` against App's secret store.
 func (a *App) DispatchVaultCLI(args []string) (any, error) {
 	return a.runCLIVault(args)
 }
 
-// FormatCLIResponse formats a CLI command result using the v3 JSON envelope.
-// Passing legacyJSON=true returns a structured error envelope and stderr message.
-func FormatCLIResponse(command string, res any, err error, legacyJSON bool) (stdout []byte, stderr string, exitCode int) {
-	if legacyJSON {
-		env := CLIEnvelope{
-			OK:      false,
-			Version: CLIVersion,
-			Command: command,
-			Error:   legacyJSONRemovedError,
-		}
-		data, _ := json.MarshalIndent(env, "", "  ")
-		return append(data, '\n'), legacyJSONRemovedError + "\n", 1
-	}
-
+// FormatCLIResponse formats a CLI command result using the v4 JSON envelope.
+func FormatCLIResponse(command string, res any, err error) (stdout []byte, stderr string, exitCode int) {
 	env := CLIEnvelope{
 		OK:      err == nil,
 		Version: CLIVersion,

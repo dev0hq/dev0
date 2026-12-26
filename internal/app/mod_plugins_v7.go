@@ -342,14 +342,14 @@ func (api *PluginsAPI) CallPluginMCPTool(pluginID, toolName string, args map[str
 	return res, nil
 }
 
-// PluginNegotiationResult reports the outcome of an explicit Protocol v6 negotiation handshake.
+// PluginNegotiationResult reports the outcome of an explicit Protocol v7 negotiation handshake.
 type PluginNegotiationResult struct {
 	ID              string   `json:"id"`
 	ProtocolVersion int      `json:"protocolVersion"`
 	Features        []string `json:"features,omitempty"`
 }
 
-// NegotiatePlugin runs `plugin.hello` (Protocol v6 with v5/v4 fallback, rejecting v3/v2) against a running approved plugin.
+// NegotiatePlugin runs `plugin.hello` (Protocol v7 with v6/v5 fallback, rejecting v4 and lower) against a running approved plugin.
 func (api *PluginsAPI) NegotiatePlugin(id string) (PluginNegotiationResult, error) {
 	deps, sup, err := api.m.state()
 	if err != nil {
@@ -367,7 +367,7 @@ func (api *PluginsAPI) NegotiatePlugin(id string) (PluginNegotiationResult, erro
 	}
 	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), plugins.DefaultRPCTimeout)
 	defer cancel()
-	ver, features, err := sup.NegotiateProtocolV6(ctx, plugin.Manifest.ID)
+	ver, features, err := sup.NegotiateProtocolV7(ctx, plugin.Manifest.ID)
 	if err != nil {
 		return PluginNegotiationResult{}, err
 	}
@@ -473,7 +473,7 @@ func (m *PluginsModule) streamDBQueryForHost(
 		}
 		return nil
 	}
-	total, streamErr := sup.StreamDBQueryViaPluginV6(nonNilContext(ctx), plugin.Manifest.ID, req, wrappedChunk)
+	total, streamErr := sup.StreamDBQueryViaPluginV7(nonNilContext(ctx), plugin.Manifest.ID, req, wrappedChunk)
 	if deps.EventsEmit != nil {
 		endPayload := map[string]any{
 			"pluginId":  plugin.Manifest.ID,
