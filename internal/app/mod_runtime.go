@@ -388,9 +388,42 @@ func collectDoctorDaemonStatus() *doctor.DaemonProbeResult {
 	}
 }
 
+// ProbeDaemonStatus reports live dev0d reachability, protocol version, and capabilities.
+func (api *RuntimeAPI) ProbeDaemonStatus() DaemonBridgeStatus {
+	return ProbeDaemonStatus(api.deps().Config().Daemon, "")
+}
+
+// GetDaemonOwnershipStatus queries dev0d IPC v6 ownership state across proxy, tunnels, and jobs.
+func (api *RuntimeAPI) GetDaemonOwnershipStatus() DaemonOwnershipSnapshot {
+	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+	defer cancel()
+	return GetDaemonOwnershipSnapshot(ctx, "")
+}
+
 func collectDoctorNativeProxy(deps Deps, cfg config.Config, svcs []services.ServiceStatus) (*doctor.NativeProxyProbe, map[int]ports.PortOwner) {
 	var probe *doctor.NativeProxyProbe
-	if deps.Host != nil {
+	if own := DaemonOwnershipConfigFromConfig(cfg.Daemon); cfg.Daemon.Enabled && own.OwnProxy {
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		st, err := QueryDaemonProxyStatus(ctx, "")
+		cancel()
+		if err == nil && st.Owned {
+			probe = &doctor.NativeProxyProbe{
+				Running:   st.Running,
+				Routes:    st.Routes,
+				LastError: st.LastError,
+			}
+			if st.HTTPPort > 0 {
+				probe.HTTPAddr = fmt.Sprintf("%s:%d", cfg.BindAddress, st.HTTPPort)
+			}
+			if st.HTTPSPort > 0 {
+				probe.HTTPSAddr = fmt.Sprintf("%s:%d", cfg.BindAddress, st.HTTPSPort)
+			}
+			if st.Running {
+				return probe, nil
+			}
+		}
+	}
+	if probe == nil && deps.Host != nil {
 		if modAny, ok := deps.Host.Get("sites"); ok {
 			if sm, ok := modAny.(*SitesModule); ok {
 				st := sm.nativeProxyStatus()

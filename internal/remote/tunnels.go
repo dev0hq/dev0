@@ -13,13 +13,29 @@ const (
 	maxTunnelNameLen    = 64
 )
 
-// TunnelSpec declares one local-to-remote SSH port forward bound strictly to loopback.
+// TunnelSpec declares one loopback-scoped SSH port forward (local, remote, or socks).
 type TunnelSpec struct {
 	Name       string `json:"name,omitempty"`
+	Kind       string `json:"kind,omitempty"` // local | remote | socks
 	BindAddr   string `json:"bindAddr,omitempty"`
 	LocalPort  int    `json:"localPort"`
 	RemoteHost string `json:"remoteHost,omitempty"`
 	RemotePort int    `json:"remotePort"`
+}
+
+// NormalizeTunnelKind validates and normalizes a tunnel kind (local, remote, or socks).
+// Empty defaults to "local".
+func NormalizeTunnelKind(kind string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "", "local":
+		return "local", nil
+	case "remote":
+		return "remote", nil
+	case "socks":
+		return "socks", nil
+	default:
+		return "", fmt.Errorf("invalid tunnel kind %q (use local, remote, or socks)", kind)
+	}
 }
 
 // TunnelValidationResult summarizes validation errors, port conflicts, and prod guards.
@@ -78,9 +94,14 @@ func canonicalLoopbackKey(addr string, port int) string {
 
 // NormalizeTunnelSpec applies safe loopback defaults and rejects unsafe tunnel fields.
 func NormalizeTunnelSpec(t TunnelSpec) (TunnelSpec, error) {
-	if HasControlChars(t.Name) || HasControlChars(t.BindAddr) || HasControlChars(t.RemoteHost) {
+	if HasControlChars(t.Name) || HasControlChars(t.Kind) || HasControlChars(t.BindAddr) || HasControlChars(t.RemoteHost) {
 		return TunnelSpec{}, errors.New("tunnel spec contains control characters")
 	}
+	kind, err := NormalizeTunnelKind(t.Kind)
+	if err != nil {
+		return TunnelSpec{}, err
+	}
+	t.Kind = kind
 	t.Name = strings.TrimSpace(t.Name)
 	if len(t.Name) > maxTunnelNameLen {
 		return TunnelSpec{}, fmt.Errorf("tunnel name exceeds %d characters", maxTunnelNameLen)
@@ -102,19 +123,33 @@ func NormalizeTunnelSpec(t TunnelSpec) (TunnelSpec, error) {
 	if err := ValidatePort(t.LocalPort); err != nil {
 		return TunnelSpec{}, fmt.Errorf("local %w", err)
 	}
-	if err := ValidatePort(t.RemotePort); err != nil {
-		return TunnelSpec{}, fmt.Errorf("remote %w", err)
+	if t.Kind != "socks" {
+		if err := ValidatePort(t.RemotePort); err != nil {
+			return TunnelSpec{}, fmt.Errorf("remote %w", err)
+		}
+		remoteHost := strings.TrimSpace(t.RemoteHost)
+		if remoteHost == "" {
+			remoteHost = DefaultLoopbackBind
+		}
+		validHost, err := ValidateHost(remoteHost)
+		if err != nil {
+			return TunnelSpec{}, fmt.Errorf("tunnel remote host: %w", err)
+		}
+		t.RemoteHost = validHost
+	} else {
+		if t.RemotePort != 0 {
+			if err := ValidatePort(t.RemotePort); err != nil {
+				return TunnelSpec{}, fmt.Errorf("remote %w", err)
+			}
+		}
+		if rh := strings.TrimSpace(t.RemoteHost); rh != "" {
+			validHost, err := ValidateHost(rh)
+			if err != nil {
+				return TunnelSpec{}, fmt.Errorf("tunnel remote host: %w", err)
+			}
+			t.RemoteHost = validHost
+		}
 	}
-
-	remoteHost := strings.TrimSpace(t.RemoteHost)
-	if remoteHost == "" {
-		remoteHost = DefaultLoopbackBind
-	}
-	validHost, err := ValidateHost(remoteHost)
-	if err != nil {
-		return TunnelSpec{}, fmt.Errorf("tunnel remote host: %w", err)
-	}
-	t.RemoteHost = validHost
 	return t, nil
 }
 
@@ -164,6 +199,7 @@ func ValidateTunnels(tunnels []TunnelSpec, env string, confirmProd bool) TunnelV
 }
 
 // CanonicalTunnelsString returns a deterministic sorted string for SHA-256 trust pinning.
+// Legacy/default local tunnels omit the kind prefix to preserve existing trust hashes.
 func CanonicalTunnelsString(tunnels []TunnelSpec) string {
 	if len(tunnels) == 0 {
 		return ""
@@ -175,7 +211,11 @@ func CanonicalTunnelsString(tunnels []TunnelSpec) string {
 			entries = append(entries, fmt.Sprintf("%s:%d->%s:%d", raw.BindAddr, raw.LocalPort, raw.RemoteHost, raw.RemotePort))
 			continue
 		}
-		entries = append(entries, fmt.Sprintf("%s:%d->%s:%d", norm.BindAddr, norm.LocalPort, norm.RemoteHost, norm.RemotePort))
+		entry := fmt.Sprintf("%s:%d->%s:%d", norm.BindAddr, norm.LocalPort, norm.RemoteHost, norm.RemotePort)
+		if norm.Kind != "" && norm.Kind != "local" {
+			entry = norm.Kind + ":" + entry
+		}
+		entries = append(entries, entry)
 	}
 	sort.Strings(entries)
 	return strings.Join(entries, ",")

@@ -14,7 +14,25 @@ import (
 
 const maxOwnedTunnels = 64
 
+// ErrTunnelAuthLocked indicates that the OS keyring is unavailable or locked while resolving
+// SSH credentials inside dev0d. The caller may retry tunnel.up once unlocked.
+var ErrTunnelAuthLocked = errors.New("ssh keyring unavailable or locked (retry after unlocking OS keyring)")
+
 var validTunnelIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+// normalizeTunnelKind aligns tunnel kinds across internal/daemon, internal/ssh, and internal/remote.
+func normalizeTunnelKind(kind string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "", "local":
+		return "local", nil
+	case "remote":
+		return "remote", nil
+	case "socks":
+		return "socks", nil
+	default:
+		return "", fmt.Errorf("invalid tunnel kind %q (use local, remote, or socks)", kind)
+	}
+}
 
 // TunnelUpRequest requests opening a loopback-only daemon-managed tunnel.
 // Zero credentials/keys are carried over IPC; only non-secret identifiers are accepted.
@@ -22,6 +40,7 @@ type TunnelUpRequest struct {
 	ID          string `json:"id"`
 	Name        string `json:"name,omitempty"`
 	HostID      string `json:"hostId,omitempty"`
+	Kind        string `json:"kind,omitempty"` // local | remote | socks
 	LocalAddr   string `json:"localAddr"`
 	RemoteAddr  string `json:"remoteAddr"`
 	Env         string `json:"env,omitempty"`
@@ -33,10 +52,14 @@ type TunnelRecord struct {
 	ID         string `json:"id"`
 	Name       string `json:"name,omitempty"`
 	HostID     string `json:"hostId,omitempty"`
+	Kind       string `json:"kind,omitempty"` // local | remote | socks
 	LocalAddr  string `json:"localAddr"`
 	RemoteAddr string `json:"remoteAddr"`
 	Env        string `json:"env,omitempty"`
-	State      string `json:"state"` // up | down
+	State      string `json:"state"` // up | down | auth_locked
+	AuthLocked bool   `json:"authLocked,omitempty"`
+	Retryable  bool   `json:"retryable,omitempty"`
+	LastError  string `json:"lastError,omitempty"`
 	StartedAt  string `json:"startedAt,omitempty"`
 	UpdatedAt  string `json:"updatedAt,omitempty"`
 }
@@ -122,21 +145,46 @@ func (t *TunnelOwner) Up(ctx context.Context, req TunnelUpRequest) (TunnelRecord
 	if !validTunnelIDRe.MatchString(id) {
 		return TunnelRecord{}, fmt.Errorf("invalid tunnel id %q", req.ID)
 	}
-	if hasControlChars(req.Name) || hasControlChars(req.HostID) || hasControlChars(req.RemoteAddr) || hasControlChars(req.Env) {
+	if hasControlChars(req.Name) || hasControlChars(req.HostID) || hasControlChars(req.Kind) || hasControlChars(req.LocalAddr) || hasControlChars(req.RemoteAddr) || hasControlChars(req.Env) {
 		return TunnelRecord{}, errors.New("tunnel request contains control characters")
 	}
-	localAddr, err := validateLoopbackAddrPort(req.LocalAddr)
+	kind, err := normalizeTunnelKind(req.Kind)
 	if err != nil {
 		return TunnelRecord{}, err
 	}
+	localAddr := strings.TrimSpace(req.LocalAddr)
 	remoteAddr := strings.TrimSpace(req.RemoteAddr)
-	if remoteAddr == "" {
-		return TunnelRecord{}, errors.New("tunnel remoteAddr is required")
+	switch kind {
+	case "local":
+		localAddr, err = validateLoopbackAddrPort(localAddr)
+		if err != nil {
+			return TunnelRecord{}, err
+		}
+		if remoteAddr == "" {
+			return TunnelRecord{}, errors.New("tunnel remoteAddr is required")
+		}
+	case "socks":
+		localAddr, err = validateLoopbackAddrPort(localAddr)
+		if err != nil {
+			return TunnelRecord{}, err
+		}
+		if remoteAddr == "" {
+			remoteAddr = "SOCKS5"
+		}
+	case "remote":
+		if localAddr == "" {
+			return TunnelRecord{}, errors.New("remote tunnel localAddr target is required")
+		}
+		remoteAddr, err = validateLoopbackAddrPort(remoteAddr)
+		if err != nil {
+			return TunnelRecord{}, fmt.Errorf("remote %w", err)
+		}
 	}
 	if isProdTunnelEnv(req.Env) && !req.ConfirmProd {
 		return TunnelRecord{}, fmt.Errorf("blocked: production tunnel %q requires confirmProd=true", id)
 	}
 	req.ID = id
+	req.Kind = kind
 	req.LocalAddr = localAddr
 	req.RemoteAddr = remoteAddr
 	req.Name = strings.TrimSpace(req.Name)
@@ -148,6 +196,7 @@ func (t *TunnelOwner) Up(ctx context.Context, req TunnelUpRequest) (TunnelRecord
 		ID:         req.ID,
 		Name:       req.Name,
 		HostID:     req.HostID,
+		Kind:       req.Kind,
 		LocalAddr:  req.LocalAddr,
 		RemoteAddr: req.RemoteAddr,
 		Env:        req.Env,
@@ -161,12 +210,31 @@ func (t *TunnelOwner) Up(ctx context.Context, req TunnelUpRequest) (TunnelRecord
 		}
 		hRec, hErr := hook.Up(ctx, req)
 		if hErr != nil {
+			if errors.Is(hErr, ErrTunnelAuthLocked) {
+				rec.State = "auth_locked"
+				rec.AuthLocked = true
+				rec.Retryable = true
+				rec.LastError = hErr.Error()
+				rec.StartedAt = ""
+				t.mu.Lock()
+				if _, exists := t.tunnels[rec.ID]; exists || len(t.tunnels) < maxOwnedTunnels {
+					t.tunnels[rec.ID] = rec
+				}
+				t.mu.Unlock()
+				return rec, hErr
+			}
 			return TunnelRecord{}, hErr
 		}
 		if hRec.ID != "" {
 			rec = hRec
 		}
+		if rec.Kind == "" {
+			rec.Kind = req.Kind
+		}
 		rec.State = "up"
+		rec.AuthLocked = false
+		rec.Retryable = false
+		rec.LastError = ""
 		rec.UpdatedAt = now
 		if rec.StartedAt == "" {
 			rec.StartedAt = now
@@ -211,6 +279,9 @@ func (t *TunnelOwner) Down(ctx context.Context, id string) (TunnelRecord, error)
 		}
 	}
 	rec.State = "down"
+	rec.AuthLocked = false
+	rec.Retryable = false
+	rec.LastError = ""
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	t.mu.Lock()
 	t.tunnels[cleanID] = rec

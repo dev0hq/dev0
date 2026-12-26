@@ -1,11 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Events } from '@wailsio/runtime';
+  import { Call, Events } from '@wailsio/runtime';
   import Icon from '../Icon.svelte';
   import { coreApi, getDaemonOwnershipStatus } from '../../lib/coreApi';
   import { logStore } from '../../lib/logStore.svelte';
   import type { ShellContext, StatusItemSpec } from '../../lib/moduleTypes';
   import type { WindowState } from '../../lib/types';
+
+  interface LiveDaemonProbe {
+    enabled: boolean;
+    autoStart: boolean;
+    reachable: boolean;
+    endpoint?: string;
+    version?: string;
+    protocolVersion?: number;
+    pid?: number;
+    error?: string;
+  }
 
   interface Props {
     left: StatusItemSpec[];
@@ -29,10 +40,22 @@
 
   let windowCount = $state(1);
   let syncState = $state.raw<WindowState | null>(null);
+  let liveDaemon = $state.raw<LiveDaemonProbe | null>(null);
 
   onMount(() => {
     if (!coreApi.isDesktop()) return;
     let disposed = false;
+    const probeDaemon = () => {
+      // Uses RuntimeAPI.ProbeDaemonStatus; frontend/bindings will be regenerated on integration.
+      void Call.ByName('github.com/dev0hq/dev0/internal/app.RuntimeAPI.ProbeDaemonStatus')
+        .then((res) => {
+          if (disposed || !res || typeof res !== 'object') return;
+          liveDaemon = res as LiveDaemonProbe;
+        })
+        .catch(() => {
+          if (!disposed) liveDaemon = null;
+        });
+    };
     const refresh = () => {
       void Promise.all([
         coreApi.listOpenWindows().catch(() => null),
@@ -42,8 +65,10 @@
         if (Array.isArray(list)) windowCount = list.length;
         if (state) syncState = state;
       });
+      probeDaemon();
     };
     refresh();
+    const timer = setInterval(probeDaemon, 15_000);
     const off = Events.On('shell:window-sync', refresh);
     const offV2 = Events.On('shell:window-state-v2', (event) => {
       if (disposed) return;
@@ -56,6 +81,7 @@
     });
     return () => {
       disposed = true;
+      clearInterval(timer);
       off();
       offV2();
     };
@@ -76,11 +102,23 @@
   const mailpitUnread = $derived(ctx.getData<number>('mailpitUnread', 0));
   const hasMailpitItem = $derived(right.some((item) => item.id === 'services-mailpit'));
   const daemonStatus = $derived(getDaemonOwnershipStatus(ctx.cfg));
-  const daemonTooltip = $derived(
-    daemonStatus.activeCount > 0
+  const daemonEnabled = $derived(liveDaemon ? liveDaemon.enabled : daemonStatus.enabled);
+  const daemonReachable = $derived(liveDaemon?.reachable ?? false);
+  const daemonTooltip = $derived.by(() => {
+    if (liveDaemon) {
+      if (liveDaemon.reachable) {
+        const meta = [`dev0d ${liveDaemon.version ?? ''}`.trim()];
+        if (liveDaemon.protocolVersion) meta.push(`ipc v${liveDaemon.protocolVersion}`);
+        if (liveDaemon.pid) meta.push(`pid ${liveDaemon.pid}`);
+        if (daemonStatus.activeCount > 0) meta.push(`owns: ${daemonStatus.ownedLabels.join(', ')}`);
+        return `${meta.join(' · ')} (click to configure)`;
+      }
+      return `dev0d unreachable${liveDaemon.error ? `: ${liveDaemon.error}` : ''} (click to configure)`;
+    }
+    return daemonStatus.activeCount > 0
       ? `dev0d owns: ${daemonStatus.ownedLabels.join(', ')} (click to configure)`
-      : 'dev0d daemon enabled (click to configure ownership)',
-  );
+      : 'dev0d daemon enabled (click to configure ownership)';
+  });
   const lockCount = $derived(syncState?.connectionLocks?.length ?? 0);
   const detachedCount = $derived(syncState?.detachedPanes?.length ?? 0);
   const showWindowBadge = $derived(windowCount > 1 || lockCount > 0 || detachedCount > 0);
@@ -133,10 +171,11 @@
 <footer class="statusbar">
   <div class="status-group">
     {@render statusList(left)}
-    {#if daemonStatus.enabled}
+    {#if daemonEnabled}
       <button
         class="status-link status-daemon"
-        class:status-ok={daemonStatus.activeCount > 0}
+        class:status-ok={daemonReachable}
+        class:status-warn={liveDaemon !== null && !daemonReachable}
         type="button"
         title={daemonTooltip}
         aria-label={daemonTooltip}
@@ -144,7 +183,9 @@
       >
         <Icon name="cpu" size={12} />
         <span>
-          dev0d{#if daemonStatus.activeCount > 0}<span class="status-count">
+          dev0d{#if liveDaemon && !daemonReachable}<span class="status-count">
+              · offline
+            </span>{:else if daemonStatus.activeCount > 0}<span class="status-count">
               · {daemonStatus.ownedLabels.join('/')}
             </span>{/if}
         </span>

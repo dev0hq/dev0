@@ -6,10 +6,80 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
+
+// NormalizeTunnelKind validates and normalizes an SSH tunnel kind (local, remote, or socks).
+// An empty kind defaults to "local".
+func NormalizeTunnelKind(kind string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "", "local":
+		return "local", nil
+	case "remote":
+		return "remote", nil
+	case "socks":
+		return "socks", nil
+	default:
+		return "", fmt.Errorf("invalid tunnel kind %q (use local, remote, or socks)", kind)
+	}
+}
+
+func parseLoopbackPort(addr string) (int, error) {
+	ap, err := netip.ParseAddrPort(strings.TrimSpace(addr))
+	if err != nil {
+		return 0, fmt.Errorf("loopback address %q must be host:port (127.0.0.1:port or [::1]:port)", addr)
+	}
+	if !ap.Addr().IsLoopback() || ap.Addr().Zone() != "" {
+		return 0, fmt.Errorf("address %q must bind loopback only", addr)
+	}
+	if ap.Port() == 0 {
+		return 0, fmt.Errorf("address %q requires a non-zero port", addr)
+	}
+	return int(ap.Port()), nil
+}
+
+// StartTunnelByKind launches a local (-L), remote (-R), or SOCKS5 (-D) tunnel using the
+// canonical kind field shared with internal/remote and internal/daemon.
+// Loopback-only binding is strictly enforced for local and socks listeners (and remote bind port).
+func (m *Manager) StartTunnelByKind(id, hostID, kind, localAddr, remoteAddr string) (TunnelStatus, error) {
+	normKind, err := NormalizeTunnelKind(kind)
+	if err != nil {
+		return TunnelStatus{}, err
+	}
+	switch normKind {
+	case "local":
+		port, err := parseLoopbackPort(localAddr)
+		if err != nil {
+			return TunnelStatus{}, fmt.Errorf("local tunnel %w", err)
+		}
+		if strings.TrimSpace(remoteAddr) == "" {
+			return TunnelStatus{}, fmt.Errorf("local tunnel remoteAddr is required")
+		}
+		return m.StartTunnel(id, hostID, port, strings.TrimSpace(remoteAddr))
+	case "socks":
+		port, err := parseLoopbackPort(localAddr)
+		if err != nil {
+			return TunnelStatus{}, fmt.Errorf("socks tunnel %w", err)
+		}
+		return m.StartSOCKSTunnel(id, hostID, port)
+	case "remote":
+		rport, err := parseLoopbackPort(remoteAddr)
+		if err != nil {
+			return TunnelStatus{}, fmt.Errorf("remote tunnel %w", err)
+		}
+		target := strings.TrimSpace(localAddr)
+		if target == "" {
+			return TunnelStatus{}, fmt.Errorf("remote tunnel localAddr target is required")
+		}
+		return m.StartRemoteTunnel(id, hostID, rport, target)
+	default:
+		return TunnelStatus{}, fmt.Errorf("invalid tunnel kind %q", kind)
+	}
+}
 
 type activeTunnel struct {
 	status TunnelStatus

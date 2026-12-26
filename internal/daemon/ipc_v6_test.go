@@ -169,3 +169,101 @@ func TestIPCv6NegotiationAndOwnershipRPCs(t *testing.T) {
 		t.Fatal("timed out waiting for v5 broadcast")
 	}
 }
+
+type authLockTunnelHook struct {
+	locked bool
+}
+
+func (h *authLockTunnelHook) Up(_ context.Context, req TunnelUpRequest) (TunnelRecord, error) {
+	if h.locked {
+		return TunnelRecord{}, ErrTunnelAuthLocked
+	}
+	return TunnelRecord{ID: req.ID, Kind: req.Kind, HostID: req.HostID, LocalAddr: req.LocalAddr, RemoteAddr: req.RemoteAddr, State: "up"}, nil
+}
+
+func (h *authLockTunnelHook) Down(_ context.Context, _ string) error { return nil }
+
+func TestTunnelKindsAuthLockedPoolUpsertAndWindowLocks(t *testing.T) {
+	ep := testEndpoint(t, "v6-w1")
+	ln, err := Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(ServerConfig{Version: "7.0.0-test", Endpoint: ep})
+	broker := NewDBPoolBroker()
+	hub := NewWindowSyncHub()
+	hook := &authLockTunnelHook{locked: true}
+	to := NewTunnelOwner(true, hook)
+
+	if err := RegisterIPCv5Handlers(srv, broker, hub); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterPoolBrokerUpsertHandler(srv, broker); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterWindowLockHandlers(srv, hub); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterIPCv6Handlers(srv, IPCv6Deps{Tunnels: to, Hub: hub}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() { cancel(); <-done }()
+
+	client := NewClient(ep, DefaultDialTimeout)
+
+	// Invalid kind rejected.
+	if err := client.Call(ctx, "tunnel.up", TunnelUpRequest{ID: "bad-kind", Kind: "udp", LocalAddr: "127.0.0.1:10001", RemoteAddr: "db:5432"}, nil); err == nil {
+		t.Fatal("expected invalid tunnel kind rejected")
+	}
+	// SOCKS requires loopback LocalAddr.
+	if err := client.Call(ctx, "tunnel.up", TunnelUpRequest{ID: "bad-socks", Kind: "socks", LocalAddr: "0.0.0.0:1080"}, nil); err == nil {
+		t.Fatal("expected non-loopback socks bind rejected")
+	}
+	// Remote requires loopback RemoteAddr.
+	if err := client.Call(ctx, "tunnel.up", TunnelUpRequest{ID: "bad-rem", Kind: "remote", LocalAddr: "127.0.0.1:3000", RemoteAddr: "0.0.0.0:8080"}, nil); err == nil {
+		t.Fatal("expected non-loopback remote bind rejected")
+	}
+	// Auth-locked keyring returns retryable error and records auth_locked state.
+	if err := client.Call(ctx, "tunnel.up", TunnelUpRequest{ID: "t-lock", HostID: "ssh-1", Kind: "socks", LocalAddr: "127.0.0.1:11080"}, nil); err == nil {
+		t.Fatal("expected ErrTunnelAuthLocked error over IPC")
+	}
+	var list []TunnelRecord
+	if err := client.Call(ctx, "tunnel.list", nil, &list); err != nil || len(list) != 1 || list[0].State != "auth_locked" || !list[0].AuthLocked || !list[0].Retryable {
+		t.Fatalf("expected auth_locked retryable tunnel record, got list=%+v err=%v", list, err)
+	}
+	// Retry succeeds after keyring unlock.
+	hook.locked = false
+	var rec TunnelRecord
+	if err := client.Call(ctx, "tunnel.up", TunnelUpRequest{ID: "t-lock", HostID: "ssh-1", Kind: "socks", LocalAddr: "127.0.0.1:11080"}, &rec); err != nil || rec.State != "up" || rec.Kind != "socks" || rec.RemoteAddr != "SOCKS5" {
+		t.Fatalf("expected retryable socks tunnel up, got rec=%+v err=%v", rec, err)
+	}
+
+	// db.pool.upsert populates DBPoolBroker.
+	if err := client.Call(ctx, "db.pool.upsert", PoolEntry{ID: "p1", ConnID: "c1", Driver: "sqlite", Label: "Main", ActiveConns: 1, TotalQueries: 4}, nil); err != nil {
+		t.Fatalf("db.pool.upsert: %v", err)
+	}
+	var stats PoolStats
+	if err := client.Call(ctx, "db.pool.stats", nil, &stats); err != nil || stats.TotalPools != 1 || stats.TotalQueries != 4 {
+		t.Fatalf("unexpected pool stats: %+v err=%v", stats, err)
+	}
+
+	// window.lock.{acquire,release}
+	if err := client.Call(ctx, "window.lock.acquire", ConnectionLockEntry{ConnID: "c1", Kind: "db", WindowID: "win-1"}, nil); err != nil {
+		t.Fatalf("window.lock.acquire win-1: %v", err)
+	}
+	if err := client.Call(ctx, "window.lock.acquire", ConnectionLockEntry{ConnID: "c1", Kind: "db", WindowID: "win-2"}, nil); err == nil {
+		t.Fatal("expected exclusive conflict on win-2")
+	}
+	if err := client.Call(ctx, "window.lock.acquire", ConnectionLockEntry{ConnID: "c1", Kind: "db", WindowID: "win-2", ReadOnly: true}, nil); err != nil {
+		t.Fatalf("expected read-only shared lock allowed: %v", err)
+	}
+	var rel map[string]any
+	if err := client.Call(ctx, "window.lock.release", map[string]string{"connId": "c1", "windowId": "win-1"}, &rel); err != nil || rel["released"] != true {
+		t.Fatalf("unexpected window.lock.release result: %+v err=%v", rel, err)
+	}
+}

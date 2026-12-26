@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -147,4 +149,25 @@ func (b *DBPoolBroker) Stats() PoolStats {
 		stats.TotalMemoryBytes += p.MemoryBytes
 	}
 	return stats
+}
+
+// RegisterPoolBrokerUpsertHandler registers db.pool.upsert so active processes can report
+// strictly non-secret pool telemetry into dev0d's DBPoolBroker.
+func RegisterPoolBrokerUpsertHandler(s *Server, broker *DBPoolBroker) error {
+	if s == nil {
+		return errors.New("daemon server cannot be nil")
+	}
+	if broker == nil {
+		return nil
+	}
+	return s.Register("db.pool.upsert", func(_ context.Context, params json.RawMessage) (any, error) {
+		var entry PoolEntry
+		if len(params) == 0 || json.Unmarshal(params, &entry) != nil {
+			return nil, errors.New("invalid db.pool.upsert params")
+		}
+		if err := broker.Upsert(entry); err != nil {
+			return nil, err
+		}
+		return map[string]any{"upserted": true, "poolId": strings.TrimSpace(entry.ID)}, nil
+	})
 }

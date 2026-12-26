@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/redisx"
 	"github.com/dev0hq/dev0/internal/store"
@@ -18,11 +19,14 @@ import (
 
 // DBModule owns SQL database connections, query execution, schema diff, ER diagram, imports, and scheduled backups.
 type DBModule struct {
-	mu     sync.RWMutex
-	deps   Deps
-	sqlMgr *db.Manager
-	bgWG   sync.WaitGroup
-	api    *DBAPI
+	mu         sync.RWMutex
+	deps       Deps
+	sqlMgr     *db.Manager
+	poolBroker *daemon.DBPoolBroker
+	poolMu     sync.Mutex
+	poolCounts map[string]uint64
+	bgWG       sync.WaitGroup
+	api        *DBAPI
 }
 
 // NewDBModule constructs the Database module.
@@ -124,7 +128,7 @@ func (m *DBModule) CLICommands() []CLICommand {
 		},
 		{
 			Name:    "backups",
-			Summary: "Manage DB backups: backups [list|prune] [keep]",
+			Summary: "Manage DB backups: backups [list|prune [keep]|jobs|trigger <jobId>|history [jobId] [limit]]",
 			Run: func(args []string) (any, error) {
 				action := "list"
 				if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
@@ -149,6 +153,31 @@ func (m *DBModule) CLICommands() []CLICommand {
 						return nil, err
 					}
 					return map[string]any{"removed": removed, "keep": keep}, nil
+				case "jobs":
+					ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+					defer cancel()
+					return ListDaemonJobs(ctx, "")
+				case "trigger":
+					if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+						return nil, fmt.Errorf("usage: backups trigger <jobId>")
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+					defer cancel()
+					return TriggerDaemonJob(ctx, "", strings.TrimSpace(args[1]))
+				case "history":
+					jobID := ""
+					limit := 20
+					if len(args) > 1 {
+						jobID = strings.TrimSpace(args[1])
+					}
+					if len(args) > 2 {
+						if n, nerr := strconv.Atoi(args[2]); nerr == nil && n > 0 {
+							limit = n
+						}
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+					defer cancel()
+					return ListDaemonJobHistory(ctx, "", jobID, limit)
 				default:
 					return nil, fmt.Errorf("unknown backups action %q", action)
 				}
@@ -158,76 +187,125 @@ func (m *DBModule) CLICommands() []CLICommand {
 }
 
 func (m *DBModule) Init(deps Deps) error {
+	broker := daemon.NewDBPoolBroker()
+	broker.SetOnEvict(func(poolID string) {
+		db.EvictPool(poolID)
+	})
 	m.mu.Lock()
 	m.deps = deps
 	m.sqlMgr = db.NewManager(deps.DialSSH)
+	m.poolBroker = broker
+	m.poolCounts = make(map[string]uint64)
 	m.mu.Unlock()
 	return nil
 }
 
+// Start syncs ownership awareness with dev0d's SchedulerOwner.
+// The legacy 1-hour unencrypted DumpDatabaseNow loop has been retired in favor of
+// dev0d's SchedulerOwner polling encrypted db_backup_schedules (DEV0ENC1).
 func (m *DBModule) Start(ctx context.Context) {
+	_, deps, err := m.state()
+	if err != nil || deps.Config == nil {
+		return
+	}
+	cfg := deps.Config()
+	own := DaemonOwnershipConfigFromConfig(cfg.Daemon)
+	if !cfg.Daemon.Enabled || !own.OwnScheduler {
+		return
+	}
 	m.bgWG.Add(1)
 	go func() {
 		defer m.bgWG.Done()
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		var lastDaily time.Time
-		if _, deps, err := m.state(); err == nil && deps.DB != nil {
-			if raw, ok, _ := deps.DB.GetKV("backup_last_daily"); ok {
-				if parsed, perr := time.Parse(time.RFC3339, raw); perr == nil {
-					lastDaily = parsed
-				}
-			}
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-ticker.C:
-				_, deps, err := m.state()
-				if err != nil {
-					return
-				}
-				sched := strings.ToLower(strings.TrimSpace(deps.Config().BackupSchedule))
-				if sched == "" || sched == "off" {
-					continue
-				}
-				if sched == "daily" && !lastDaily.IsZero() && now.Sub(lastDaily) < 23*time.Hour {
-					continue
-				}
-				conns, err := deps.DB.ListDBConnections()
-				if err != nil {
-					continue
-				}
-				dumped := 0
-				for _, c := range conns {
-					select {
-					case <-ctx.Done():
-						return
-					default:
-					}
-					if c.Env != "local" || c.Engine == "redis" {
-						continue
-					}
-					if _, err := m.api.DumpDatabaseNow(c.ID); err == nil {
-						dumped++
-					}
-				}
-				if sched == "daily" && dumped > 0 {
-					lastDaily = now
-					_ = deps.DB.SetKV("backup_last_daily", now.UTC().Format(time.RFC3339))
-				}
-			}
+		qCtx, cancel := context.WithTimeout(ctx, daemonListTimeout)
+		defer cancel()
+		if jobs, jErr := ListDaemonJobs(qCtx, ""); jErr == nil && deps.Log != nil {
+			deps.Log("backup", "info", fmt.Sprintf("dev0d scheduler owns %d backup job(s)", len(jobs)))
 		}
 	}()
+}
+
+func (m *DBModule) recordPoolUsage(deps Deps, conn store.DBConnection) {
+	if strings.TrimSpace(conn.ID) == "" {
+		return
+	}
+	m.mu.RLock()
+	broker := m.poolBroker
+	m.mu.RUnlock()
+	if broker == nil {
+		return
+	}
+	m.poolMu.Lock()
+	if m.poolCounts == nil {
+		m.poolCounts = make(map[string]uint64)
+	}
+	m.poolCounts[conn.ID]++
+	count := m.poolCounts[conn.ID]
+	m.poolMu.Unlock()
+
+	entry := daemon.PoolEntry{
+		ID:           conn.ID,
+		ConnID:       conn.ID,
+		Driver:       conn.Engine,
+		Label:        conn.Label,
+		ActiveConns:  1,
+		TotalQueries: count,
+		LastUsedAt:   time.Now().UTC(),
+	}
+	_ = broker.Upsert(entry)
+	if deps.Config != nil && deps.Config().Daemon.Enabled {
+		m.bgWG.Add(1)
+		go func() {
+			defer m.bgWG.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+			defer cancel()
+			_ = UpsertDaemonDBPool(ctx, "", entry)
+		}()
+	}
+}
+
+func (m *DBModule) evictPool(deps Deps, connID string) {
+	id := strings.TrimSpace(connID)
+	if id == "" {
+		return
+	}
+	m.mu.RLock()
+	broker := m.poolBroker
+	m.mu.RUnlock()
+	evicted := false
+	if broker != nil {
+		evicted = broker.Evict(id)
+	}
+	if !evicted {
+		db.EvictPool(id)
+	}
+	redisx.EvictPool(id)
+	m.poolMu.Lock()
+	delete(m.poolCounts, id)
+	m.poolMu.Unlock()
+	if deps.Config != nil && deps.Config().Daemon.Enabled {
+		m.bgWG.Add(1)
+		go func() {
+			defer m.bgWG.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+			defer cancel()
+			_ = EvictDaemonDBPool(ctx, "", id)
+		}()
+	}
 }
 
 func (m *DBModule) Close() error {
 	m.mu.Lock()
 	sqlMgr := m.sqlMgr
+	broker := m.poolBroker
 	m.sqlMgr = nil
+	m.poolBroker = nil
 	m.mu.Unlock()
 	m.bgWG.Wait()
+	if broker != nil {
+		for _, p := range broker.List() {
+			broker.Evict(p.ID)
+		}
+	}
 	if sqlMgr != nil {
 		sqlMgr.ClosePools()
 	}
@@ -287,8 +365,7 @@ func (m *DBModule) ImportProfile(raw json.RawMessage) error {
 		if err := deps.DB.SaveDBConnection(c); err != nil {
 			return fmt.Errorf("import db connection %q: %w", c.Label, err)
 		}
-		db.EvictPool(c.ID)
-		redisx.EvictPool(c.ID)
+		m.evictPool(deps, c.ID)
 	}
 	return nil
 }
@@ -355,8 +432,7 @@ func (api *DBAPI) SaveDBConnection(c store.DBConnection, password string) (store
 	if sqlMgr, _, serr := api.m.state(); serr == nil {
 		_ = sqlMgr.RollbackTx(c.ID)
 	}
-	db.EvictPool(c.ID)
-	redisx.EvictPool(c.ID)
+	api.m.evictPool(deps, c.ID)
 	return c, nil
 }
 
@@ -369,8 +445,7 @@ func (api *DBAPI) DeleteDBConnection(id string) error {
 	if c, ok, err := deps.DB.GetDBConnection(id); err == nil && ok && c.SecretRef != "" {
 		_ = deps.Secrets.Delete(c.SecretRef)
 	}
-	db.EvictPool(id)
-	redisx.EvictPool(id)
+	api.m.evictPool(deps, id)
 	return deps.DB.DeleteDBConnection(id)
 }
 
@@ -383,6 +458,7 @@ func (api *DBAPI) TestDBConnection(id string) error {
 	if err != nil {
 		return err
 	}
+	api.m.recordPoolUsage(deps, c)
 	return sqlMgr.TestConnection(c, pw)
 }
 
@@ -395,6 +471,7 @@ func (api *DBAPI) ListDBTables(id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	api.m.recordPoolUsage(deps, c)
 	return sqlMgr.ListTables(c, pw)
 }
 
@@ -407,6 +484,7 @@ func (api *DBAPI) DescribeDBTable(id, table string) ([]db.ColumnInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	api.m.recordPoolUsage(deps, c)
 	return sqlMgr.DescribeTable(c, pw, table)
 }
 
@@ -451,6 +529,7 @@ func (api *DBAPI) PreviewDBTable(connID, table string, limit, offset int) (db.Qu
 		dur = time.Since(start).Milliseconds()
 	}
 	recordSQLTraceActivity(deps, c, "PREVIEW "+table, dur, err)
+	api.m.recordPoolUsage(deps, c)
 	return res, err
 }
 
@@ -470,6 +549,7 @@ func (api *DBAPI) RunDBQuery(queryID, connID, sqlText string, limit, offset int)
 		dur = time.Since(start).Milliseconds()
 	}
 	recordSQLTraceActivity(deps, c, sqlText, dur, err)
+	api.m.recordPoolUsage(deps, c)
 	if err == nil {
 		_ = deps.DB.RecordQueryHistory(connID, sqlText, res.DurationMs)
 	}

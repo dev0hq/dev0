@@ -1,14 +1,17 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/remote"
 	"github.com/dev0hq/dev0/internal/ssh"
 	"github.com/dev0hq/dev0/internal/store"
@@ -128,12 +131,98 @@ func (m *RemotesModule) Migrations() []store.Migration {
 	}
 }
 
+type daemonRemoteTunnelController struct {
+	deps Deps
+}
+
+func (d *daemonRemoteTunnelController) useDaemon() bool {
+	if d.deps.Config == nil {
+		return false
+	}
+	cfg := d.deps.Config()
+	return cfg.Daemon.Enabled && DaemonOwnershipConfigFromConfig(cfg.Daemon).OwnTunnels
+}
+
+func (d *daemonRemoteTunnelController) sshFallback() *SSHModule {
+	if d.deps.Host == nil {
+		return nil
+	}
+	if modAny, ok := d.deps.Host.Get("ssh"); ok {
+		if sm, ok := modAny.(*SSHModule); ok {
+			return sm
+		}
+	}
+	return nil
+}
+
+func (d *daemonRemoteTunnelController) StartTunnel(id, hostID string, localPort int, remoteAddr string) (ssh.TunnelStatus, error) {
+	if d.useDaemon() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		rec, err := UpDaemonTunnel(ctx, "", daemon.TunnelUpRequest{
+			ID:         id,
+			HostID:     hostID,
+			Kind:       "local",
+			LocalAddr:  "127.0.0.1:" + strconv.Itoa(localPort),
+			RemoteAddr: remoteAddr,
+		})
+		if err == nil {
+			return ssh.TunnelStatus{ID: rec.ID, HostID: rec.HostID, Kind: rec.Kind, LocalAddr: rec.LocalAddr, RemoteAddr: rec.RemoteAddr, Active: rec.State == "up", StartedAt: rec.StartedAt}, nil
+		}
+		var ipcErr *daemon.IPCError
+		if errors.As(err, &ipcErr) || errors.Is(err, daemon.ErrTunnelAuthLocked) {
+			return ssh.TunnelStatus{}, err
+		}
+	}
+	if sm := d.sshFallback(); sm != nil {
+		return sm.StartTunnel(id, hostID, localPort, remoteAddr)
+	}
+	return ssh.TunnelStatus{}, errors.New("SSH module unavailable for remote tunnels")
+}
+
+func (d *daemonRemoteTunnelController) StopTunnel(id string) error {
+	if d.useDaemon() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		if _, err := DownDaemonTunnel(ctx, "", id); err == nil {
+			return nil
+		}
+	}
+	if sm := d.sshFallback(); sm != nil {
+		return sm.StopTunnel(id)
+	}
+	return errors.New("SSH module unavailable for remote tunnels")
+}
+
+func (d *daemonRemoteTunnelController) ListTunnels() []ssh.TunnelStatus {
+	if d.useDaemon() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+		defer cancel()
+		if recs, err := ListDaemonTunnels(ctx, ""); err == nil {
+			out := make([]ssh.TunnelStatus, 0, len(recs))
+			for _, r := range recs {
+				if r.State == "up" {
+					out = append(out, ssh.TunnelStatus{ID: r.ID, HostID: r.HostID, Kind: r.Kind, LocalAddr: r.LocalAddr, RemoteAddr: r.RemoteAddr, Active: true, StartedAt: r.StartedAt})
+				}
+			}
+			return out
+		}
+	}
+	if sm := d.sshFallback(); sm != nil {
+		return sm.ListTunnels()
+	}
+	return nil
+}
+
 func (m *RemotesModule) Init(deps Deps) error {
 	m.mu.Lock()
 	m.deps = deps
 	m.active = true
 	if m.logStreams == nil {
 		m.logStreams = make(map[string]*remoteLogStream)
+	}
+	if m.tunnelCtrl == nil {
+		m.tunnelCtrl = &daemonRemoteTunnelController{deps: deps}
 	}
 	m.mu.Unlock()
 	return nil

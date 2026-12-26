@@ -425,6 +425,13 @@ func (api *SitesAPI) SyncVhostsNow(reload bool) (vhosts.VhostSyncResult, error) 
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		if own := DaemonOwnershipConfigFromConfig(cfg.Daemon); cfg.Daemon.Enabled && own.OwnProxy {
+			if st, dErr := ReloadDaemonProxy(ctx, ""); dErr == nil && st.Owned {
+				res.Validated, res.Reloaded, res.SitesCount = true, st.Running, st.Routes
+				deps.Log("vhosts", "ok", fmt.Sprintf("reloaded %d dev0d-owned proxy route(s) (running=%v)", res.SitesCount, res.Reloaded))
+				return res, nil
+			}
+		}
 		st, pErr := api.m.syncNativeProxy(ctx, reload)
 		if pErr != nil {
 			res.Validated = false

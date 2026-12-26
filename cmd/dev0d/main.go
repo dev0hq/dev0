@@ -7,13 +7,17 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/logs"
 	"github.com/dev0hq/dev0/internal/services"
+	"github.com/dev0hq/dev0/internal/ssh"
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
@@ -23,6 +27,155 @@ type daemonRuntimeHost struct {
 	mgr    *services.Manager
 	logBuf *logs.RingBuffer
 	logIdx *logs.SessionIndex
+	paths  config.Paths
+	db     *store.DB
+	secret store.SecretStore
+	sshMgr *ssh.Manager
+	sqlMgr *db.Manager
+}
+
+type dev0TunnelHook struct {
+	sshMgr *ssh.Manager
+}
+
+func (h *dev0TunnelHook) Up(_ context.Context, req daemon.TunnelUpRequest) (daemon.TunnelRecord, error) {
+	if h == nil || h.sshMgr == nil {
+		return daemon.TunnelRecord{}, fmt.Errorf("ssh tunnel manager unavailable")
+	}
+	if req.HostID == "" {
+		return daemon.TunnelRecord{}, fmt.Errorf("tunnel hostId is required for daemon-managed SSH tunnel %q", req.ID)
+	}
+	st, err := h.sshMgr.StartTunnelByKind(req.ID, req.HostID, req.Kind, req.LocalAddr, req.RemoteAddr)
+	if err != nil {
+		return daemon.TunnelRecord{}, err
+	}
+	return daemon.TunnelRecord{
+		ID:         st.ID,
+		Name:       req.Name,
+		HostID:     st.HostID,
+		Kind:       st.Kind,
+		LocalAddr:  st.LocalAddr,
+		RemoteAddr: st.RemoteAddr,
+		Env:        req.Env,
+		State:      "up",
+		StartedAt:  st.StartedAt,
+		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+func (h *dev0TunnelHook) Down(_ context.Context, id string) error {
+	if h == nil || h.sshMgr == nil {
+		return nil
+	}
+	return h.sshMgr.StopTunnel(id)
+}
+
+func newSSHHostLookup(storeDB *store.DB, secrets store.SecretStore) ssh.HostLookup {
+	return func(id string) (store.SSHHost, string, error) {
+		if storeDB == nil {
+			return store.SSHHost{}, "", fmt.Errorf("metadata database unavailable")
+		}
+		h, ok, err := storeDB.GetSSHHost(id)
+		if err != nil {
+			return store.SSHHost{}, "", err
+		}
+		if !ok {
+			return store.SSHHost{}, "", fmt.Errorf("ssh host %q not found", id)
+		}
+		if h.SecretRef == "" {
+			return h, "", nil
+		}
+		if secrets == nil {
+			return store.SSHHost{}, "", fmt.Errorf("%w: OS keyring store unavailable", daemon.ErrTunnelAuthLocked)
+		}
+		secret, serr := secrets.Get(h.SecretRef)
+		if serr != nil {
+			if store.IsSecretNotFound(serr) {
+				if h.AuthType == "password" {
+					return store.SSHHost{}, "", fmt.Errorf("%w: missing SSH credential in OS keyring", daemon.ErrTunnelAuthLocked)
+				}
+				return h, "", nil
+			}
+			return store.SSHHost{}, "", fmt.Errorf("%w: %v", daemon.ErrTunnelAuthLocked, serr)
+		}
+		return h, secret, nil
+	}
+}
+
+func syncBackupScheduleJobs(owner *daemon.SchedulerOwner, storeDB *store.DB) []store.DBBackupSchedule {
+	if owner == nil || storeDB == nil {
+		return nil
+	}
+	scheds, err := storeDB.ListDBBackupSchedules("")
+	if err != nil {
+		return nil
+	}
+	active := make(map[string]bool, len(scheds))
+	for _, s := range scheds {
+		active[s.ID] = true
+		_ = owner.UpsertJob(daemon.ScheduledJob{
+			ID:         s.ID,
+			Name:       s.Label,
+			Schedule:   s.Cron,
+			Kind:       "backup",
+			TargetID:   s.ConnectionID,
+			Enabled:    s.Enabled,
+			LastRunAt:  s.LastRunAt,
+			LastStatus: s.LastStatus,
+		})
+	}
+	for _, j := range owner.List() {
+		if j.Kind == "backup" && !active[j.ID] {
+			owner.RemoveJob(j.ID)
+		}
+	}
+	return scheds
+}
+
+func newBackupJobTrigger(storeDB *store.DB, sqlMgr *db.Manager, secrets store.SecretStore, logFn func(source, level, msg string)) daemon.JobTriggerFunc {
+	return func(ctx context.Context, job daemon.ScheduledJob) (string, error) {
+		if storeDB == nil || sqlMgr == nil {
+			return "", fmt.Errorf("backup scheduler runtime unavailable")
+		}
+		sched, ok, err := storeDB.GetDBBackupSchedule(job.ID)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", fmt.Errorf("backup schedule %q not found", job.ID)
+		}
+		conn, ok, err := storeDB.GetDBConnection(sched.ConnectionID)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", fmt.Errorf("database connection %q not found", sched.ConnectionID)
+		}
+		dbPassword := ""
+		if conn.SecretRef != "" {
+			if secrets == nil {
+				return "", fmt.Errorf("OS keyring unavailable for connection %q", conn.Label)
+			}
+			dbPassword, err = secrets.Get(conn.SecretRef)
+			if err != nil {
+				return "", fmt.Errorf("read database credential for %q from OS keyring: %w", conn.Label, err)
+			}
+		}
+		res, runErr := db.RunScheduledEncryptedBackup(ctx, sqlMgr, conn, dbPassword, sched, secrets)
+		if runErr != nil {
+			redacted := store.Redact(runErr.Error())
+			_ = storeDB.RecordDBBackupScheduleRun(sched.ID, "error", redacted, "", time.Now().UTC().Format(time.RFC3339))
+			if logFn != nil {
+				logFn("scheduler", "err", fmt.Sprintf("scheduled encrypted backup %s failed: %s", sched.Label, redacted))
+			}
+			return "", fmt.Errorf("%s", redacted)
+		}
+		_ = storeDB.RecordDBBackupScheduleRun(sched.ID, "ok", "", res.FileName, res.ExecutedAt)
+		if logFn != nil {
+			logFn("scheduler", "ok", fmt.Sprintf("scheduled encrypted backup %s -> %s (%d rows, %d ms)", sched.Label, res.FileName, res.Rows, res.DurationMs))
+		}
+		return fmt.Sprintf("encrypted backup %s (%d rows)", res.FileName, res.Rows), nil
+	}
 }
 
 func (h *daemonRuntimeHost) ListStatuses() []services.ServiceStatus {
@@ -137,7 +290,20 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dev0d: service supervisor unavailable (continuing protocol-only): %v\n", err)
 		} else {
-			defer host.mgr.Close()
+			defer func() {
+				if host.sqlMgr != nil {
+					host.sqlMgr.ClosePools()
+				}
+				if host.sshMgr != nil {
+					host.sshMgr.Close()
+				}
+				if host.db != nil {
+					_ = host.db.Close()
+				}
+				if host.mgr != nil {
+					host.mgr.Close()
+				}
+			}()
 		}
 	}
 
@@ -149,9 +315,19 @@ func main() {
 		log.Fatalf("dev0d: register supervision handlers: %v", err)
 	}
 	broker := daemon.NewDBPoolBroker()
+	broker.SetOnEvict(func(poolID string) {
+		db.EvictPool(poolID)
+		_ = srv.Publish("db.pool.evicted", map[string]string{"poolId": poolID})
+	})
 	winHub := daemon.NewWindowSyncHub()
 	if err := daemon.RegisterIPCv5Handlers(srv, broker, winHub); err != nil {
 		log.Fatalf("dev0d: register ipc v5 handlers: %v", err)
+	}
+	if err := daemon.RegisterPoolBrokerUpsertHandler(srv, broker); err != nil {
+		log.Fatalf("dev0d: register db.pool.upsert handler: %v", err)
+	}
+	if err := daemon.RegisterWindowLockHandlers(srv, winHub); err != nil {
+		log.Fatalf("dev0d: register window.lock handlers: %v", err)
 	}
 	var ownProxy, ownTunnels, ownScheduler bool
 	if paths, pErr := config.ResolvePaths(""); pErr == nil {
@@ -161,10 +337,50 @@ func main() {
 			ownScheduler = cfg.Daemon.OwnScheduler
 		}
 	}
+	var (
+		tunnelHook daemon.TunnelOwnerHook
+		jobTrigger daemon.JobTriggerFunc
+		logFn      services.LogSink
+	)
+	if host != nil {
+		logFn = func(source, level, msg string) {
+			entry := host.logBuf.Append(source, level, msg)
+			host.logIdx.Add(entry)
+			_ = srv.Publish(daemon.EventLogLive, entry)
+		}
+		if host.sshMgr != nil {
+			tunnelHook = &dev0TunnelHook{sshMgr: host.sshMgr}
+		}
+		if host.db != nil && host.sqlMgr != nil {
+			jobTrigger = newBackupJobTrigger(host.db, host.sqlMgr, host.secret, logFn)
+		}
+	}
+	// INTEGRATOR NOTE (w1-proxy merge): wire live ProxyOwner hook here in place of nil.
+	proxyOwner := daemon.NewProxyOwner(ownProxy, nil)
+	tunnelOwner := daemon.NewTunnelOwner(ownTunnels, tunnelHook)
+	schedOwner := daemon.NewSchedulerOwner(ownScheduler, jobTrigger)
+	if host != nil && host.db != nil {
+		syncBackupScheduleJobs(schedOwner, host.db)
+		backupSched := services.NewScheduler(nil, nil, logFn)
+		backupSched.SetTickHook(func(now time.Time) {
+			if !schedOwner.IsOwned() {
+				return
+			}
+			for _, s := range syncBackupScheduleJobs(schedOwner, host.db) {
+				if db.IsBackupScheduleDue(s, now) {
+					_, _ = schedOwner.Trigger(ctx, s.ID, "scheduler")
+				}
+			}
+		})
+		if ownScheduler {
+			backupSched.Start(ctx)
+		}
+		defer backupSched.Close()
+	}
 	if err := daemon.RegisterIPCv6Handlers(srv, daemon.IPCv6Deps{
-		Proxy:     daemon.NewProxyOwner(ownProxy, nil),
-		Tunnels:   daemon.NewTunnelOwner(ownTunnels, nil),
-		Scheduler: daemon.NewSchedulerOwner(ownScheduler, nil),
+		Proxy:     proxyOwner,
+		Tunnels:   tunnelOwner,
+		Scheduler: schedOwner,
 		Hub:       winHub,
 	}); err != nil {
 		log.Fatalf("dev0d: register ipc v6 handlers: %v", err)
@@ -220,5 +436,28 @@ func initRuntimeHost(srv *daemon.Server) (*daemonRuntimeHost, error) {
 			})
 		}
 	})
-	return &daemonRuntimeHost{mgr: mgr, logBuf: logBuf, logIdx: logIdx}, nil
+	var (
+		storeDB *store.DB
+		secrets store.SecretStore
+		sshMgr  *ssh.Manager
+		sqlMgr  *db.Manager
+	)
+	if opened, dErr := store.Open(paths.Database); dErr == nil {
+		storeDB = opened
+		secrets = store.NewKeyringStore("")
+		sshMgr = ssh.NewManager(filepath.Join(paths.BaseDir, "known_hosts"), newSSHHostLookup(storeDB, secrets))
+		sqlMgr = db.NewManager(sshMgr.Dial)
+	} else {
+		fmt.Fprintf(os.Stderr, "dev0d: metadata store unavailable (tunnels/scheduler disabled): %v\n", dErr)
+	}
+	return &daemonRuntimeHost{
+		mgr:    mgr,
+		logBuf: logBuf,
+		logIdx: logIdx,
+		paths:  paths,
+		db:     storeDB,
+		secret: secrets,
+		sshMgr: sshMgr,
+		sqlMgr: sqlMgr,
+	}, nil
 }
