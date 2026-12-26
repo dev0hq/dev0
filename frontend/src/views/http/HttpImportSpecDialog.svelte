@@ -353,6 +353,9 @@
   }
   .preview-note {
     font-size: 0.7857rem;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-deep);
   }
   .hidden-file {
     display: none;
@@ -373,11 +376,6 @@
   }
   .preview-name {
     font-weight: 600;
-  }
-  .preview-note {
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-deep);
   }
   .preview-list {
     max-height: 140px;
