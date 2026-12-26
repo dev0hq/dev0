@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isProdEnv } from '../../lib/prodEnv';
   import { UiButton, UiStatusDot } from '../../components/ui';
   import type { MCPPendingWrite } from '../../lib/mcpApi';
 
@@ -10,6 +11,17 @@
   }
 
   let { pendingWrites, approverConnected, resolvingId, onResolveWrite }: Props = $props();
+
+  function isPendingProd(item: MCPPendingWrite): boolean {
+    try {
+      const parsed = JSON.parse(item.argsJSON || '{}') as Record<string, unknown>;
+      if (typeof parsed.env === 'string' && isProdEnv(parsed.env)) return true;
+      if (parsed.isProd === true) return true;
+    } catch {
+      // Ignore malformed JSON.
+    }
+    return false;
+  }
 
   function formatTime(iso: string): string {
     const dt = new Date(iso);
@@ -46,6 +58,9 @@
         <div class="pending-card">
           <div class="row-wrap">
             <strong class="mono hub-sm">{item.tool}</strong>
+            {#if isPendingProd(item)}
+              <span class="badge err mono">prod</span>
+            {/if}
             <span class="mono muted hub-xs">{formatTime(item.createdAt)}</span>
             <span class="flex-1"></span>
             <UiButton

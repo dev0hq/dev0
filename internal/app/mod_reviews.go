@@ -210,7 +210,7 @@ func (api *ReviewsAPI) TestGitAccount(acct store.GitAccount, pat string) (GitAcc
 		return GitAccountTestResult{OK: false, Error: "Access token is missing — enter an access token to test."}, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 15*time.Second)
 	defer cancel()
 	res := githost.TestAccount(ctx, acct, token)
 	return GitAccountTestResult{
@@ -261,7 +261,7 @@ func (api *ReviewsAPI) ListPullRequestsDetailed(scope string, page int) (PullReq
 		return PullRequestBatch{Items: []githost.PullRequest{}, Page: page}, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 
 	type acctResult struct {
@@ -319,7 +319,7 @@ func (api *ReviewsAPI) GetPullRequestDiff(accountID, repo string, number int) ([
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 15*time.Second)
 	defer cancel()
 	return githost.GetPullRequestDiff(ctx, acct, tok, repo, number)
 }
@@ -383,7 +383,7 @@ func (api *ReviewsAPI) ApprovePR(accountID, repo string, number int, body string
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := githost.ApprovePR(ctx, acct, tok, strings.TrimSpace(repo), number, body); err != nil {
 		return err
@@ -402,7 +402,7 @@ func (api *ReviewsAPI) RequestChangesPR(accountID, repo string, number int, body
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := githost.RequestChangesPR(ctx, acct, tok, strings.TrimSpace(repo), number, body); err != nil {
 		return err
@@ -420,7 +420,7 @@ func (api *ReviewsAPI) PostPRComment(accountID, repo string, number int, body st
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := githost.PostPRComment(ctx, acct, tok, strings.TrimSpace(repo), number, body); err != nil {
 		return err
@@ -442,7 +442,7 @@ func (api *ReviewsAPI) MergePR(accountID, repo string, number int, method string
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := githost.MergePR(ctx, acct, tok, strings.TrimSpace(repo), number, cleanMethod); err != nil {
 		return err
@@ -461,7 +461,7 @@ func (api *ReviewsAPI) GetPRChecksLogs(accountID, repo string, number int) (stri
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 25*time.Second)
 	defer cancel()
 	logs, err := githost.GetPRChecksLogs(ctx, acct, tok, strings.TrimSpace(repo), number)
 	if err != nil {
@@ -473,11 +473,11 @@ func (api *ReviewsAPI) GetPRChecksLogs(accountID, repo string, number int) (stri
 
 // GetPullRequestThread fetches the PR/MR description, conversation comments, and inline diff comments.
 func (api *ReviewsAPI) GetPullRequestThread(accountID, repo string, number int) (githost.PullRequestThread, error) {
-	_, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
 	if err != nil {
 		return githost.PullRequestThread{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	return githost.GetPullRequestThread(ctx, acct, tok, strings.TrimSpace(repo), number)
 }
@@ -491,7 +491,7 @@ func (api *ReviewsAPI) PostInlineReviewComment(accountID, repo string, number in
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := githost.PostInlineReviewComment(ctx, acct, tok, strings.TrimSpace(repo), number, path, line, side, body); err != nil {
 		return err
@@ -541,7 +541,7 @@ func (api *ReviewsAPI) CheckoutBranchWorktree(projectDir, branch string) (string
 		return "", err
 	}
 	root := matchingWWWRootFor(cleanDir, roots)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 30*time.Second)
 	defer cancel()
 	return checkoutBranchWorktreeShared(ctx, deps, "reviews", cleanDir, branch, root)
 }
@@ -556,7 +556,7 @@ func (api *ReviewsAPI) ListReviewWorktrees(projectDir string) ([]gitlocal.Worktr
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 15*time.Second)
 	defer cancel()
 	return gitlocal.ListWorktrees(ctx, cleanDir)
 }
@@ -576,7 +576,7 @@ func (api *ReviewsAPI) RemoveReviewWorktree(projectDir, worktreePath string, for
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	if err := gitlocal.RemoveWorktree(ctx, cleanRepo, cleanWT, force); err != nil {
 		return err

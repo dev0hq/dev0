@@ -16,7 +16,10 @@
     onConfirm: () => void;
     onCloseBundle: () => void;
     onCloseVault: () => void;
-    onVaultCompleted: (action: 'seal' | 'unseal', res: { secretCount: number }) => void;
+    onVaultCompleted: (
+      action: 'seal' | 'unseal' | 'rotate' | 'lock' | 'delete-key',
+      res: { secretCount: number },
+    ) => void;
     onLog: (source: string, level: string, message: string) => void;
   }
 

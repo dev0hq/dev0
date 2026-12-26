@@ -111,6 +111,12 @@ func ensureTopologySamplerStarted(m *ServicesModule, deps Deps) TopologySamplerS
 	return st
 }
 
+// StopTopologySampler stops the background sparkline sampler for m and waits for clean exit.
+// Call this from ServicesModule.Close().
+func StopTopologySampler(m *ServicesModule) TopologySamplerStatus {
+	return stopTopologySampler(m)
+}
+
 // stopTopologySampler stops the background sparkline sampler and waits for clean exit.
 func stopTopologySampler(m *ServicesModule) TopologySamplerStatus {
 	if m == nil {

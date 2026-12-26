@@ -312,52 +312,48 @@ func installPackBytes(baseDir string, entry RegistryEntry, data []byte) (string,
 	return target, nil
 }
 
-func installPluginBytes(baseDir string, entry RegistryEntry, data []byte, verifiedSHA string) (string, error) {
-	pluginsDir := filepath.Join(baseDir, PluginsDirName)
-	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
-		return "", fmt.Errorf("create %s: %w", PluginsDirName, err)
+func stagePluginBytes(baseDir string, entry RegistryEntry, data []byte, verifiedSHA string) (pluginsDir, stageDir, destDir string, err error) {
+	pluginsDir = filepath.Join(baseDir, PluginsDirName)
+	if err = os.MkdirAll(pluginsDir, 0o755); err != nil {
+		return "", "", "", fmt.Errorf("create %s: %w", PluginsDirName, err)
 	}
-	destDir := filepath.Join(pluginsDir, entry.ID)
-	if _, err := os.Lstat(destDir); err == nil {
-		return "", fmt.Errorf("plugin %q is already installed at %s", entry.ID, destDir)
-	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("stat plugin target: %w", err)
-	}
+	destDir = filepath.Join(pluginsDir, entry.ID)
 
-	stageDir, err := os.MkdirTemp(pluginsDir, ".install-"+entry.ID+"-*")
+	stageDir, err = os.MkdirTemp(pluginsDir, ".install-"+entry.ID+"-*")
 	if err != nil {
-		return "", fmt.Errorf("create plugin staging dir: %w", err)
+		return "", "", "", fmt.Errorf("create plugin staging dir: %w", err)
 	}
-	committed := false
+	ok := false
 	defer func() {
-		if !committed {
+		if !ok {
 			_ = os.RemoveAll(stageDir)
 		}
 	}()
 
 	isZip := len(data) >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 0x03 && data[3] == 0x04
 	if isZip {
-		if err := extractPluginZip(stageDir, data); err != nil {
-			return "", fmt.Errorf("extract plugin %q archive: %w", entry.ID, err)
+		if err = extractPluginZip(stageDir, data); err != nil {
+			return "", "", "", fmt.Errorf("extract plugin %q archive: %w", entry.ID, err)
 		}
-		discovered, err := LoadPluginManifest(stageDir)
+		var discovered DiscoveredPlugin
+		discovered, err = LoadPluginManifest(stageDir)
 		if err != nil {
-			return "", fmt.Errorf("validate extracted plugin %q: %w", entry.ID, err)
+			return "", "", "", fmt.Errorf("validate extracted plugin %q: %w", entry.ID, err)
 		}
 		if discovered.Manifest.ID != entry.ID {
-			return "", fmt.Errorf("archive plugin id %q does not match registry entry id %q", discovered.Manifest.ID, entry.ID)
+			return "", "", "", fmt.Errorf("archive plugin id %q does not match registry entry id %q", discovered.Manifest.ID, entry.ID)
 		}
 		if !sameStringSet(discovered.Manifest.Capabilities, entry.Capabilities) {
-			return "", fmt.Errorf("archive plugin %q capabilities do not match registry entry", entry.ID)
+			return "", "", "", fmt.Errorf("archive plugin %q capabilities do not match registry entry", entry.ID)
 		}
-		if err := VerifyPluginBinarySHA256(stageDir, discovered.Manifest); err != nil {
-			return "", fmt.Errorf("verify extracted plugin %q binary: %w", entry.ID, err)
+		if err = VerifyPluginBinarySHA256(stageDir, discovered.Manifest); err != nil {
+			return "", "", "", fmt.Errorf("verify extracted plugin %q binary: %w", entry.ID, err)
 		}
 	} else {
 		entryName := deriveBinaryEntryName(entry)
 		binPath := filepath.Join(stageDir, entryName)
-		if err := fsutil.WriteAtomicTemp(stageDir, ".plugin-bin-*.tmp", binPath, data, 0o755); err != nil {
-			return "", fmt.Errorf("write plugin binary: %w", err)
+		if err = fsutil.WriteAtomicTemp(stageDir, ".plugin-bin-*.tmp", binPath, data, 0o755); err != nil {
+			return "", "", "", fmt.Errorf("write plugin binary: %w", err)
 		}
 		manifest := PluginManifest{
 			ID:           entry.ID,
@@ -368,26 +364,42 @@ func installPluginBytes(baseDir string, entry RegistryEntry, data []byte, verifi
 			Capabilities: append([]string{}, entry.Capabilities...),
 			Description:  entry.Description,
 		}
-		if err := ValidateManifest(manifest); err != nil {
-			return "", fmt.Errorf("build plugin manifest: %w", err)
+		if err = ValidateManifest(manifest); err != nil {
+			return "", "", "", fmt.Errorf("build plugin manifest: %w", err)
 		}
-		raw, err := json.MarshalIndent(manifest, "", "  ")
+		var raw []byte
+		raw, err = json.MarshalIndent(manifest, "", "  ")
 		if err != nil {
-			return "", fmt.Errorf("marshal plugin manifest: %w", err)
+			return "", "", "", fmt.Errorf("marshal plugin manifest: %w", err)
 		}
-		if err := fsutil.WriteAtomicTemp(stageDir, ".plugin-manifest-*.tmp", filepath.Join(stageDir, ManifestFileName), raw, 0o600); err != nil {
-			return "", fmt.Errorf("write plugin manifest: %w", err)
+		if err = fsutil.WriteAtomicTemp(stageDir, ".plugin-manifest-*.tmp", filepath.Join(stageDir, ManifestFileName), raw, 0o600); err != nil {
+			return "", "", "", fmt.Errorf("write plugin manifest: %w", err)
 		}
-		if _, err := LoadPluginManifest(stageDir); err != nil {
-			return "", fmt.Errorf("validate staged plugin %q: %w", entry.ID, err)
+		if _, err = LoadPluginManifest(stageDir); err != nil {
+			return "", "", "", fmt.Errorf("validate staged plugin %q: %w", entry.ID, err)
 		}
 	}
+	ok = true
+	return pluginsDir, stageDir, destDir, nil
+}
 
-	if err := os.Rename(stageDir, destDir); err != nil {
+func installPluginBytes(baseDir string, entry RegistryEntry, data []byte, verifiedSHA string) (string, error) {
+	pluginsDir := filepath.Join(baseDir, PluginsDirName)
+	destDir := filepath.Join(pluginsDir, entry.ID)
+	if _, err := os.Lstat(destDir); err == nil {
+		return "", fmt.Errorf("plugin %q is already installed at %s", entry.ID, destDir)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat plugin target: %w", err)
+	}
+	_, stageDir, finalDest, err := stagePluginBytes(baseDir, entry, data, verifiedSHA)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(stageDir, finalDest); err != nil {
+		_ = os.RemoveAll(stageDir)
 		return "", fmt.Errorf("finalize plugin install %q: %w", entry.ID, err)
 	}
-	committed = true
-	return destDir, nil
+	return finalDest, nil
 }
 
 func deriveBinaryEntryName(entry RegistryEntry) string {

@@ -319,4 +319,18 @@ export const servicesApi = {
         windowSec: 60,
       }),
     ),
+  startTopologySampler: () =>
+    invoke(
+      'ServicesAPI',
+      'StartTopologySampler',
+      () => wailsServices.StartTopologySampler(),
+      () => ({ running: false, intervalSec: 5, samplesTaken: 0 }),
+    ),
+  stopTopologySampler: () =>
+    invoke(
+      'ServicesAPI',
+      'StopTopologySampler',
+      () => wailsServices.StopTopologySampler(),
+      () => ({ running: false, intervalSec: 5, samplesTaken: 0 }),
+    ),
 };

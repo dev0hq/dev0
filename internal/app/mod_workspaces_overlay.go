@@ -33,13 +33,14 @@ type WorkspaceOverlayInfo struct {
 
 // WorkspaceOverlayResult reports the outcome of applying a workspace overlay.
 type WorkspaceOverlayResult struct {
-	Name     string `json:"name"`
-	Env      string `json:"env,omitempty"`
-	DBConnID string `json:"dbConnId,omitempty"`
-	HTTPEnv  string `json:"httpEnv,omitempty"`
-	SafeMode bool   `json:"safeMode"`
-	IsProd   bool   `json:"isProd"`
-	Applied  bool   `json:"applied"`
+	Name       string   `json:"name"`
+	Env        string   `json:"env,omitempty"`
+	DBConnID   string   `json:"dbConnId,omitempty"`
+	HTTPEnv    string   `json:"httpEnv,omitempty"`
+	SSHTunnels []string `json:"sshTunnels,omitempty"`
+	SafeMode   bool     `json:"safeMode"`
+	IsProd     bool     `json:"isProd"`
+	Applied    bool     `json:"applied"`
 }
 
 // BundleExportResult describes a written sanitized .dev0.bundle artifact.
@@ -219,26 +220,31 @@ func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirm
 		}
 	}
 
-	if deps.EventsEmit != nil {
-		deps.EventsEmit("workspace:overlay-changed", WorkspaceOverlayResult{
-			Name:     ovName,
-			Env:      ov.Env,
-			DBConnID: ov.DBConnID,
-			HTTPEnv:  ov.HTTPEnv,
-			SafeMode: effectiveSafeMode,
-			IsProd:   isProd,
-			Applied:  true,
+	// Persist active overlay DB connection reference & emit tunnel activation intent.
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		_ = deps.DB.SetKV("active_overlay_db_conn_id", strings.TrimSpace(ov.DBConnID))
+	}
+	if len(ov.SSHTunnels) > 0 && deps.EventsEmit != nil {
+		deps.EventsEmit("workspace:overlay-tunnels", map[string]any{
+			"overlay": ovName,
+			"tunnels": ov.SSHTunnels,
 		})
 	}
-	return WorkspaceOverlayResult{
-		Name:     ovName,
-		Env:      ov.Env,
-		DBConnID: ov.DBConnID,
-		HTTPEnv:  ov.HTTPEnv,
-		SafeMode: effectiveSafeMode,
-		IsProd:   isProd,
-		Applied:  true,
-	}, nil
+
+	res := WorkspaceOverlayResult{
+		Name:       ovName,
+		Env:        ov.Env,
+		DBConnID:   ov.DBConnID,
+		HTTPEnv:    ov.HTTPEnv,
+		SSHTunnels: ov.SSHTunnels,
+		SafeMode:   effectiveSafeMode,
+		IsProd:     isProd,
+		Applied:    true,
+	}
+	if deps.EventsEmit != nil {
+		deps.EventsEmit("workspace:overlay-changed", res)
+	}
+	return res, nil
 }
 
 // ExportDev0Bundle exports a sanitized, secret-free .dev0.bundle JSON file atomically
@@ -587,6 +593,17 @@ func (api *WorkspacesAPI) ImportDev0Bundle(inPath, expectedSHA256 string) (Bundl
 			Username: tpl.User,
 			Folder:   tpl.Folder,
 			AuthType: "key",
+		}
+		if existing, ok, _ := deps.DB.GetSSHHost(id); ok {
+			if existing.AuthType != "" {
+				h.AuthType = existing.AuthType
+			}
+			h.KeyPath = existing.KeyPath
+			h.SecretRef = existing.SecretRef
+			h.JumpHostID = existing.JumpHostID
+			h.Env = existing.Env
+			h.ForwardAgent = existing.ForwardAgent
+			h.CreatedAt = existing.CreatedAt
 		}
 		if serr := deps.DB.SaveSSHHost(h); serr == nil {
 			res.ImportedSSH++

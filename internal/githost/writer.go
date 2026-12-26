@@ -43,12 +43,14 @@ func GetReviewCapabilities(acct store.GitAccount) ReviewCapabilities {
 			Notes: fmt.Sprintf("Provider %q is read-only.", acct.Provider),
 		}
 	}
+	_, canResolve := p.(ThreadResolveProvider)
 	caps := ReviewCapabilities{
 		CanApprove:        true,
 		CanRequestChanges: true,
 		CanComment:        true,
 		CanMerge:          true,
 		CanViewCILogs:     true,
+		CanResolveThreads: canResolve,
 	}
 	if provider == "gitlab" {
 		caps.Notes = "GitLab CE lacks a formal request-changes state; Request Changes posts a prefixed MR note."

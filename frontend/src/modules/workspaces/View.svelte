@@ -378,13 +378,17 @@
   onCloseBundle={() => (bundleModalOpen = false)}
   onCloseVault={() => (vaultModalOpen = false)}
   onVaultCompleted={(action, res) => {
-    ctx.pushLog(
-      'workspaces',
-      'ok',
+    const msg =
       action === 'seal'
         ? `Sealed ${res.secretCount} secret(s) into .dev0.vault`
-        : `Unsealed ${res.secretCount} secret(s) into OS Keyring`,
-    );
+        : action === 'rotate'
+          ? `Rotated passphrase for .dev0.vault (${res.secretCount} secret(s))`
+          : action === 'lock'
+            ? 'Locked workspace vault (cleared OS Keyring entries)'
+            : action === 'delete-key'
+              ? `Deleted vault key from OS Keyring (${res.secretCount} remaining)`
+              : `Unsealed ${res.secretCount} secret(s) into OS Keyring`;
+    ctx.pushLog('workspaces', 'ok', msg);
     if (inspection?.path) void inspect(inspection.path);
   }}
   onLog={(src, lvl, msg) => ctx.pushLog(src, lvl, msg)}

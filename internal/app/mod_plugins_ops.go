@@ -17,6 +17,7 @@ type RegistryBookmark struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	URL       string `json:"url"`
+	PublicKey string `json:"publicKey,omitempty"`
 	Official  bool   `json:"official,omitempty"`
 	CreatedAt string `json:"createdAt,omitempty"`
 }
@@ -232,10 +233,11 @@ func (api *PluginsAPI) UpdateFromRegistry(entry plugins.RegistryEntry) (plugins.
 // OfficialRegistryPreset returns the built-in Official dev0 Registry preset metadata.
 func (api *PluginsAPI) OfficialRegistryPreset() RegistryBookmark {
 	return RegistryBookmark{
-		ID:       "official-dev0",
-		Name:     plugins.OfficialRegistryName,
-		URL:      plugins.OfficialRegistryURL,
-		Official: true,
+		ID:        "official-dev0",
+		Name:      plugins.OfficialRegistryName,
+		URL:       plugins.OfficialRegistryURL,
+		PublicKey: plugins.OfficialRegistryPublicKey,
+		Official:  true,
 	}
 }
 

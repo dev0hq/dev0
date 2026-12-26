@@ -51,10 +51,9 @@ func (g *gitlabProvider) ListCheckRuns(ctx context.Context, acct store.GitAccoun
 		return PRChecksSummary{}, fmt.Errorf("invalid GitLab repository %q", repo)
 	}
 	encRepo := url.PathEscape(cleanRepo)
-	headers := map[string]string{"PRIVATE-TOKEN": token, "User-Agent": "dev0"}
 	var runs []CheckRun
 	headSHA := ""
-	if mrBody, merr := doCachedGET(ctx, g.httpClient(), acct.ID, fmt.Sprintf("%s/projects/%s/merge_requests/%d", base, encRepo, number), headers); merr == nil {
+	if mrBody, _, merr := g.doGETWithAuth(ctx, acct, token, fmt.Sprintf("%s/projects/%s/merge_requests/%d", base, encRepo, number)); merr == nil {
 		var mr struct {
 			SHA          string `json:"sha"`
 			HeadPipeline struct {
@@ -64,7 +63,7 @@ func (g *gitlabProvider) ListCheckRuns(ctx context.Context, acct store.GitAccoun
 		if json.Unmarshal(mrBody, &mr) == nil {
 			headSHA = strings.TrimSpace(mr.SHA)
 			if mr.HeadPipeline.ID > 0 {
-				if jBody, jerr := doCachedGET(ctx, g.httpClient(), acct.ID, fmt.Sprintf("%s/projects/%s/pipelines/%d/jobs?per_page=%d", base, encRepo, mr.HeadPipeline.ID, maxCheckRunsInspected), headers); jerr == nil {
+				if jBody, _, jerr := g.doGETWithAuth(ctx, acct, token, fmt.Sprintf("%s/projects/%s/pipelines/%d/jobs?per_page=%d", base, encRepo, mr.HeadPipeline.ID, maxCheckRunsInspected)); jerr == nil {
 					var jobs []struct {
 						ID         int64  `json:"id"`
 						Name       string `json:"name"`
@@ -90,7 +89,7 @@ func (g *gitlabProvider) ListCheckRuns(ctx context.Context, acct store.GitAccoun
 		}
 	}
 	var anns []CheckAnnotation
-	if body, aerr := doCachedGET(ctx, g.httpClient(), acct.ID, fmt.Sprintf("%s/projects/%s/merge_requests/%d/codequality_reports", base, encRepo, number), headers); aerr == nil {
+	if body, _, aerr := g.doGETWithAuth(ctx, acct, token, fmt.Sprintf("%s/projects/%s/merge_requests/%d/codequality_reports", base, encRepo, number)); aerr == nil {
 		var report struct {
 			NewErrors []struct {
 				Description string `json:"description"`

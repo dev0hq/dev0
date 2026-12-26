@@ -8,10 +8,11 @@
     loading: boolean;
     error: string;
     canComment: boolean;
+    canResolveThreads?: boolean;
     resolvedIds?: Record<string, boolean>;
     onRefresh: () => void;
     onOpenComment: () => void;
-    onToggleResolved?: (commentId: string, resolved: boolean) => void;
+    onToggleResolved?: (threadId: string, resolved: boolean) => void;
   }
 
   let {
@@ -20,6 +21,7 @@
     loading,
     error,
     canComment,
+    canResolveThreads = false,
     resolvedIds = {},
     onRefresh,
     onOpenComment,
@@ -74,15 +76,16 @@
       <div class="conv-empty muted">No conversation or inline comments yet.</div>
     {:else}
       {#each thread.comments as c (c.id)}
-        {@const isResolved = Boolean(resolvedIds[c.id])}
+        {@const tid = c.threadId || ''}
+        {@const isResolved = Boolean(tid && tid in resolvedIds ? resolvedIds[tid] : c.resolved)}
         <article class="conv-item">
           <div class="conv-item-head">
             <strong>@{c.author || 'reviewer'}</strong>
             {#if c.kind === 'inline' && c.path}
               <span class="badge mono">{c.path}{c.line ? `:${c.line}` : ''}</span>
               {#if isResolved}<span class="badge ok">resolved</span>{/if}
-              {#if onToggleResolved}
-                <UiButton size="sm" variant="ghost" onclick={() => onToggleResolved(c.id, !isResolved)}>
+              {#if onToggleResolved && canResolveThreads && tid}
+                <UiButton size="sm" variant="ghost" onclick={() => onToggleResolved(tid, !isResolved)}>
                   {isResolved ? 'Unresolve' : 'Resolve'}
                 </UiButton>
               {/if}

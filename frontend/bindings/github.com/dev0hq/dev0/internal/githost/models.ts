@@ -405,6 +405,7 @@ export class ReviewCapabilities {
     "canComment": boolean;
     "canMerge": boolean;
     "canViewCILogs": boolean;
+    "canResolveThreads": boolean;
     "notes"?: string;
 
     /** Creates a new ReviewCapabilities instance. */
@@ -424,6 +425,9 @@ export class ReviewCapabilities {
         if (!("canViewCILogs" in $$source)) {
             this["canViewCILogs"] = false;
         }
+        if (!("canResolveThreads" in $$source)) {
+            this["canResolveThreads"] = false;
+        }
 
         Object.assign(this, $$source);
     }
@@ -442,6 +446,8 @@ export class ReviewCapabilities {
  */
 export class ReviewComment {
     "id": string;
+    "threadId"?: string;
+    "resolved"?: boolean;
     "author": string;
     "body": string;
     "createdAt": string;

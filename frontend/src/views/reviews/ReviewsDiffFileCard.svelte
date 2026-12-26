@@ -14,6 +14,7 @@
     fileAnnotations: CheckAnnotation[];
     inlineComments: ReviewComment[];
     canInlineComment: boolean;
+    canResolveThreads?: boolean;
     inlineBusy: boolean;
     resolvedIds: Record<string, boolean>;
     onToggleExpand: () => void;
@@ -21,7 +22,7 @@
     onCopyText: (text: string, okMsg: string) => void;
     onSubmitInlineComment: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => Promise<boolean>;
     onQueueDraftComment: (path: string, line: number, side: 'RIGHT' | 'LEFT', body: string) => void;
-    onToggleResolved: (commentId: string, resolved: boolean) => void;
+    onToggleResolved: (threadId: string, resolved: boolean) => void;
   }
 
   let {
@@ -32,6 +33,7 @@
     fileAnnotations,
     inlineComments,
     canInlineComment,
+    canResolveThreads = false,
     inlineBusy,
     resolvedIds,
     onToggleExpand,
@@ -92,6 +94,7 @@
           {inlineComments}
           annotations={fileAnnotations}
           {canInlineComment}
+          {canResolveThreads}
           {inlineBusy}
           {resolvedIds}
           {onSubmitInlineComment}

@@ -82,6 +82,7 @@ type ReviewCapabilities struct {
 	CanComment        bool   `json:"canComment"`
 	CanMerge          bool   `json:"canMerge"`
 	CanViewCILogs     bool   `json:"canViewCILogs"`
+	CanResolveThreads bool   `json:"canResolveThreads"`
 	Notes             string `json:"notes,omitempty"`
 }
 

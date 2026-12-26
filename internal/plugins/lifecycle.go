@@ -19,7 +19,15 @@ const (
 	OfficialRegistryName = "Official dev0 Registry"
 	// OfficialRegistryURL is the opt-in HTTPS index URL for the official dev0 plugin & pack registry.
 	OfficialRegistryURL = "https://dev0hq.github.io/plugin-registry/index.json"
+	// OfficialRegistryPublicKey holds the pinned, rotatable Ed25519 public key (hex or base64)
+	// for verifying OfficialRegistryURL. Empty placeholder until the official plugin-registry
+	// signing key is published; callers should treat empty as unpinned (embedded-sig-only check).
+	// Override at build time with: -ldflags "-X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=<hex>"
+	OfficialRegistryPublicKeyPlaceholder = true
 )
+
+// OfficialRegistryPublicKey is a var (not const) so release builds can pin/rotate it via -ldflags.
+var OfficialRegistryPublicKey = ""
 
 // RegistryEntryStatus pairs a RegistryEntry with local installation and update diff metadata.
 type RegistryEntryStatus struct {
@@ -184,22 +192,55 @@ func UpdateRegistryEntry(ctx context.Context, baseDir string, entry RegistryEntr
 		}, nil
 	}
 
-	// For plugins, remove existing non-symlink install cleanly if present before installing fresh staged dir.
-	destDir := filepath.Join(baseDir, PluginsDirName, entry.ID)
-	if _, err := os.Lstat(destDir); err == nil {
-		if err := UninstallPlugin(baseDir, entry.ID); err != nil {
-			return RegistryInstallResult{}, err
-		}
-	}
-	finalDir, err := installPluginBytes(baseDir, entry, data, actual)
+	// Stage, extract, and verify the replacement BEFORE touching the existing installation.
+	pluginsDir, stageDir, destDir, err := stagePluginBytes(baseDir, entry, data, actual)
 	if err != nil {
 		return RegistryInstallResult{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
+
+	var backupDir string
+	if info, serr := os.Lstat(destDir); serr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return RegistryInstallResult{}, fmt.Errorf("refusing to replace symlink or non-directory plugin target %q", entry.ID)
+		}
+		pluginsCanon, cerr := validateLocalDir(pluginsDir)
+		if cerr != nil {
+			return RegistryInstallResult{}, fmt.Errorf("invalid %s directory: %w", PluginsDirName, cerr)
+		}
+		targetCanon, cerr := canonicalPath(destDir)
+		if cerr != nil || !isWithinDir(pluginsCanon, targetCanon) {
+			return RegistryInstallResult{}, fmt.Errorf("refusing to replace plugin %q outside %s", entry.ID, PluginsDirName)
+		}
+		backupDir = filepath.Join(pluginsDir, fmt.Sprintf(".backup-%s-%d", entry.ID, os.Getpid()))
+		_ = os.RemoveAll(backupDir)
+		if rerr := os.Rename(destDir, backupDir); rerr != nil {
+			return RegistryInstallResult{}, fmt.Errorf("stage backup for plugin %q: %w", entry.ID, rerr)
+		}
+	} else if !os.IsNotExist(serr) {
+		return RegistryInstallResult{}, fmt.Errorf("stat plugin target %q: %w", entry.ID, serr)
+	}
+
+	if err := os.Rename(stageDir, destDir); err != nil {
+		if backupDir != "" {
+			_ = os.Rename(backupDir, destDir)
+		}
+		return RegistryInstallResult{}, fmt.Errorf("finalize atomic plugin update %q: %w", entry.ID, err)
+	}
+	committed = true
+	if backupDir != "" {
+		_ = os.RemoveAll(backupDir)
 	}
 	return RegistryInstallResult{
 		ID:       entry.ID,
 		Kind:     RegistryKindPlugin,
 		Version:  entry.Version,
-		Path:     finalDir,
+		Path:     destDir,
 		SHA256:   actual,
 		Approved: false,
 	}, nil

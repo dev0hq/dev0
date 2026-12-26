@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -127,6 +128,35 @@ func (api *ReviewsAPI) ListCachedPullRequests(scope string) (PullRequestCursorBa
 	}, nil
 }
 
+const multiCursorPrefix = "multi:"
+
+func decodeMultiAccountCursor(cursor string) (map[string]string, bool) {
+	trimmed := strings.TrimSpace(cursor)
+	if !strings.HasPrefix(trimmed, multiCursorPrefix) {
+		return nil, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(trimmed, multiCursorPrefix))
+	if err != nil {
+		return nil, false
+	}
+	var m map[string]string
+	if json.Unmarshal(raw, &m) != nil || len(m) == 0 {
+		return nil, false
+	}
+	return m, true
+}
+
+func encodeMultiAccountCursor(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return multiCursorPrefix + base64.RawURLEncoding.EncodeToString(raw)
+}
+
 // ListPullRequestsCursor fetches open PRs/MRs across enabled accounts using ForgeV2 cursor pagination
 // and updates reviews_inbox_cache on first-page fetches.
 func (api *ReviewsAPI) ListPullRequestsCursor(scope, cursor string, limit int) (PullRequestCursorBatch, error) {
@@ -141,77 +171,97 @@ func (api *ReviewsAPI) ListPullRequestsCursor(scope, cursor string, limit int) (
 	if err != nil {
 		return PullRequestCursorBatch{}, err
 	}
+	cleanCursor := strings.TrimSpace(cursor)
+	perAcctCursor, isMulti := decodeMultiAccountCursor(cleanCursor)
 	enabled := make([]store.GitAccount, 0, len(accts))
 	for _, acct := range accts {
-		if acct.Enabled {
-			enabled = append(enabled, acct)
+		if !acct.Enabled {
+			continue
 		}
+		if isMulti {
+			if c, ok := perAcctCursor[acct.ID]; !ok || strings.TrimSpace(c) == "" {
+				continue
+			}
+		}
+		enabled = append(enabled, acct)
 	}
 	if len(enabled) == 0 {
 		return PullRequestCursorBatch{Items: []githost.PullRequest{}}, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 
 	type acctRes struct {
-		page githost.CursorPage
-		err  string
+		acctID string
+		page   githost.CursorPage
+		err    string
 	}
 	results := make([]acctRes, len(enabled))
 	var wg sync.WaitGroup
 	wg.Add(len(enabled))
 	for i, acct := range enabled {
-		go func(idx int, a store.GitAccount) {
+		acctCursor := cleanCursor
+		if isMulti {
+			acctCursor = perAcctCursor[acct.ID]
+		}
+		go func(idx int, a store.GitAccount, c string) {
 			defer wg.Done()
+			results[idx].acctID = a.ID
 			tok, gerr := deps.Secrets.Get(a.SecretRef)
 			if gerr != nil || tok == "" {
 				results[idx].err = fmt.Sprintf("%s: access token missing", a.Label)
 				return
 			}
-			pg, lerr := githost.ListPullRequestsCursor(ctx, a, tok, scope, cursor, limit)
+			pg, lerr := githost.ListPullRequestsCursor(ctx, a, tok, scope, c, limit)
 			if lerr != nil {
 				results[idx].err = fmt.Sprintf("%s: %v", a.Label, lerr)
 				return
 			}
 			results[idx].page = pg
-			if strings.TrimSpace(cursor) == "" {
+			if c == "" {
 				upsertReviewsInboxCache(deps, a.ID, scope, pg.Items)
 			}
-		}(i, acct)
+		}(i, acct, acctCursor)
 	}
 	wg.Wait()
 
 	out := make([]githost.PullRequest, 0)
 	errs := make([]string, 0)
-	nextCursor := ""
-	hasMore := false
+	nextMap := make(map[string]string)
 	for _, r := range results {
 		if r.err != "" {
 			errs = append(errs, r.err)
 			continue
 		}
 		out = append(out, r.page.Items...)
-		if r.page.HasMore && !hasMore {
-			hasMore = true
-			nextCursor = r.page.NextCursor
+		if r.page.HasMore && strings.TrimSpace(r.page.NextCursor) != "" {
+			nextMap[r.acctID] = strings.TrimSpace(r.page.NextCursor)
 		}
+	}
+	var nextCursor string
+	if len(nextMap) == 1 && len(enabled) == 1 {
+		for _, c := range nextMap {
+			nextCursor = c
+		}
+	} else {
+		nextCursor = encodeMultiAccountCursor(nextMap)
 	}
 	return PullRequestCursorBatch{
 		Items:      out,
 		Errors:     errs,
 		NextCursor: nextCursor,
-		HasMore:    hasMore,
+		HasMore:    nextCursor != "",
 	}, nil
 }
 
 // ListPRCheckAnnotations returns file+line CI check-run annotations for overlaying in ReviewsDiffPane.
 func (api *ReviewsAPI) ListPRCheckAnnotations(accountID, repo string, number int) ([]githost.CheckAnnotation, error) {
-	_, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
+	deps, acct, tok, err := api.resolveAccountAndToken(accountID, repo, number)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(deps.StopCtx), 20*time.Second)
 	defer cancel()
 	return githost.ListCheckAnnotations(ctx, acct, tok, strings.TrimSpace(repo), number)
 }

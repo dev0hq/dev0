@@ -128,15 +128,21 @@
   });
 
   onMount(() => {
+    void servicesApi.startTopologySampler();
     void refresh();
+    const pollTimer = setInterval(() => {
+      if (!loading) void refresh();
+    }, 5000);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => scheduleEdges()) : null;
     if (ro && graphEl) ro.observe(graphEl);
     const onResize = () => scheduleEdges();
     window.addEventListener('resize', onResize);
     return () => {
+      clearInterval(pollTimer);
       cancelAnimationFrame(rafHandle);
       ro?.disconnect();
       window.removeEventListener('resize', onResize);
+      void servicesApi.stopTopologySampler();
     };
   });
 </script>

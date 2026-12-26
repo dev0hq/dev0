@@ -455,5 +455,35 @@ func (m *PluginsModule) streamDBQueryForHost(
 	if sup == nil {
 		return 0, fmt.Errorf("plugin supervisor unavailable")
 	}
-	return sup.StreamDBQueryViaPluginV6(nonNilContext(ctx), plugin.Manifest.ID, req, onChunk)
+	streamID := strings.TrimSpace(req.StreamID)
+	if streamID == "" {
+		streamID = fmt.Sprintf("ps-%s-%d", plugin.Manifest.ID, time.Now().UnixNano())
+		req.StreamID = streamID
+	}
+	wrappedChunk := func(chunk plugins.DBQueryStreamChunk) error {
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("db:plugin-stream:chunk", map[string]any{
+				"pluginId": plugin.Manifest.ID,
+				"streamId": streamID,
+				"chunk":    chunk,
+			})
+		}
+		if onChunk != nil {
+			return onChunk(chunk)
+		}
+		return nil
+	}
+	total, streamErr := sup.StreamDBQueryViaPluginV6(nonNilContext(ctx), plugin.Manifest.ID, req, wrappedChunk)
+	if deps.EventsEmit != nil {
+		endPayload := map[string]any{
+			"pluginId":  plugin.Manifest.ID,
+			"streamId":  streamID,
+			"totalRows": total,
+		}
+		if streamErr != nil {
+			endPayload["error"] = store.Redact(streamErr.Error())
+		}
+		deps.EventsEmit("db:plugin-stream:end", endPayload)
+	}
+	return total, streamErr
 }

@@ -2071,6 +2071,7 @@ export class RegistryBookmark {
     "id": string;
     "name": string;
     "url": string;
+    "publicKey"?: string;
     "official"?: boolean;
     "createdAt"?: string;
 
@@ -3506,6 +3507,7 @@ export class WorkspaceOverlayResult {
     "env"?: string;
     "dbConnId"?: string;
     "httpEnv"?: string;
+    "sshTunnels"?: string[];
     "safeMode": boolean;
     "isProd": boolean;
     "applied": boolean;
@@ -3532,7 +3534,11 @@ export class WorkspaceOverlayResult {
      * Creates a new WorkspaceOverlayResult instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceOverlayResult {
+        const $$createField4_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sshTunnels" in $$parsedSource) {
+            $$parsedSource["sshTunnels"] = $$createField4_0($$parsedSource["sshTunnels"]);
+        }
         return new WorkspaceOverlayResult($$parsedSource as Partial<WorkspaceOverlayResult>);
     }
 }

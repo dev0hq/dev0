@@ -2,11 +2,15 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/redisx"
+	"github.com/dev0hq/dev0/internal/store"
+	"github.com/dev0hq/dev0/internal/vhosts"
 	"github.com/dev0hq/dev0/internal/workspace"
 )
 
@@ -156,6 +160,62 @@ func runTrustedWorktreeHooks(deps Deps, repoPath, workDir, phase string, hooks [
 	return nil
 }
 
+func resolveWorktreeBaseDirAndDomain(
+	cfg config.Config,
+	tpl *config.WorkspaceWorktreeTemplateV7,
+	parentDomain, slug, fallbackRoot string,
+) (baseDir, stackDomain string, err error) {
+	baseDir = fallbackRoot
+	candidateDir := strings.TrimSpace(cfg.Worktrees.BaseDir)
+	if tpl != nil && strings.TrimSpace(tpl.BaseDir) != "" {
+		candidateDir = strings.TrimSpace(tpl.BaseDir)
+	}
+	if candidateDir != "" {
+		if !filepath.IsAbs(candidateDir) {
+			candidateDir = filepath.Join(fallbackRoot, filepath.FromSlash(candidateDir))
+		}
+		cleanBase := filepath.Clean(candidateDir)
+		if err := os.MkdirAll(cleanBase, 0o755); err != nil {
+			return "", "", fmt.Errorf("create worktrees baseDir: %w", err)
+		}
+		baseDir = cleanBase
+	}
+
+	suffix := strings.Trim(strings.TrimSpace(cfg.Worktrees.DomainSuffix), ".")
+	if tpl != nil && strings.TrimSpace(tpl.DomainSuffix) != "" {
+		suffix = strings.Trim(strings.TrimSpace(tpl.DomainSuffix), ".")
+	}
+	if suffix != "" {
+		parentStem := strings.TrimSuffix(strings.ToLower(parentDomain), "."+strings.ToLower(cfg.TLD))
+		if parentStem == "" {
+			parentStem = strings.ToLower(parentDomain)
+		}
+		stackDomain = strings.ToLower(slug + "." + parentStem + "." + suffix)
+	} else {
+		stackDomain = strings.ToLower(slug + "." + parentDomain)
+	}
+	if err := vhosts.ValidateLocalDomain(stackDomain, cfg.TLD); err != nil {
+		return "", "", fmt.Errorf("derived worktree domain invalid: %w", err)
+	}
+	return baseDir, stackDomain, nil
+}
+
+func resolveWorktreeRedisConn(deps Deps, connID string) (store.DBConnection, string, error) {
+	id := strings.TrimSpace(connID)
+	if deps.DB != nil {
+		if rc, found, gerr := deps.DB.GetRedisConnection(id); gerr == nil && found {
+			pw := ""
+			if rc.SecretRef != "" && deps.Secrets != nil {
+				if sec, serr := deps.Secrets.Get(rc.SecretRef); serr == nil {
+					pw = sec
+				}
+			}
+			return rc.ToDBConnection(), pw, nil
+		}
+	}
+	return deps.ResolveDBConnection(id)
+}
+
 func cleanupWorktreeRedisPrefix(deps Deps, connID, prefix string, confirmProd bool) (int64, error) {
 	prefix = strings.TrimSpace(prefix)
 	connID = strings.TrimSpace(connID)
@@ -165,7 +225,7 @@ func cleanupWorktreeRedisPrefix(deps Deps, connID, prefix string, confirmProd bo
 	if strings.ContainsAny(prefix, "*?[]\\") {
 		return 0, fmt.Errorf("refusing Redis cleanup for unsafe prefix %q", prefix)
 	}
-	conn, pass, err := deps.ResolveDBConnection(connID)
+	conn, pass, err := resolveWorktreeRedisConn(deps, connID)
 	if err != nil {
 		return 0, err
 	}

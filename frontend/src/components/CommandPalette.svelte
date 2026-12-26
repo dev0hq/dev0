@@ -139,9 +139,12 @@
     }
     const nav = commands.find((c) => c.id === `nav-${row.hit.moduleId}`);
     if (nav) void nav.action();
-    else if (row.hit.moduleId === 'sites' && row.hit.targetId) {
-      const siteCmd = commands.find((c) => c.id === `site-open-${row.hit.targetId}`);
-      if (siteCmd) void siteCmd.action();
+    if (row.hit.targetId) {
+      if (row.hit.moduleId === 'sites') {
+        const siteCmd = commands.find((c) => c.id === `site-open-${row.hit.targetId}`);
+        if (siteCmd) void siteCmd.action();
+      }
+      window.dispatchEvent(new CustomEvent('dev0:search-navigate', { detail: row.hit }));
     }
     onClose();
   }

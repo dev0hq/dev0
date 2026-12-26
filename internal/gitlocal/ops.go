@@ -83,7 +83,20 @@ func CheckoutBranchWorktree(ctx context.Context, repoDir, branch, wwwRoot string
 		return "", errors.New("computed worktree path escapes wwwRoot")
 	}
 	if _, err := os.Stat(target); err == nil {
-		return target, nil
+		wts, lerr := ListWorktrees(ctx, cleanRepo)
+		if lerr != nil {
+			return "", fmt.Errorf("verify existing worktree %q: %w", target, lerr)
+		}
+		targetCanon := canonicalComparePath(target)
+		for _, wt := range wts {
+			if canonicalComparePath(wt.Path) == targetCanon {
+				if wt.Branch != cleanBranch {
+					return "", fmt.Errorf("existing worktree %q is on branch %q, expected %q", target, wt.Branch, cleanBranch)
+				}
+				return target, nil
+			}
+		}
+		return "", fmt.Errorf("target path %q already exists and is not a registered worktree of %q", target, cleanRepo)
 	}
 
 	hasRef := func(ref string) bool {

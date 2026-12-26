@@ -40,6 +40,12 @@ type PluginPanelUpdateEvent struct {
 	Schema   plugins.PluginPanelSchema `json:"schema"`
 }
 
+// PluginTabUpdateEvent is published whenever a Protocol v4+ plugin streams a validated ui.tab.update notification.
+type PluginTabUpdateEvent struct {
+	PluginID string                `json:"pluginId"`
+	Tab      plugins.PluginTabSpec `json:"tab"`
+}
+
 // PluginInfo combines discovered plugin metadata, approval status, digest verification, and runtime state.
 type PluginInfo struct {
 	Manifest        plugins.PluginManifest `json:"manifest"`
@@ -161,6 +167,17 @@ func (m *PluginsModule) Init(deps Deps) error {
 			Publish(d.Bus, "plugins:panel-update", ev)
 			if d.EventsEmit != nil {
 				d.EventsEmit("plugins:panel-update", ev)
+			}
+		},
+		OnTabUpdate: func(pluginID string, tab plugins.PluginTabSpec) {
+			d, _, err := m.state()
+			if err != nil {
+				return
+			}
+			ev := PluginTabUpdateEvent{PluginID: pluginID, Tab: tab}
+			Publish(d.Bus, "plugins:tab-update", ev)
+			if d.EventsEmit != nil {
+				d.EventsEmit("plugins:tab-update", ev)
 			}
 		},
 	})

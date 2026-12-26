@@ -54,6 +54,8 @@
     <TitleBar
       {ready}
       {windowName}
+      ctx={shellCtx}
+      paletteShortcut={shellCtx?.cfg?.keybindings?.palette || 'Ctrl+K'}
       popoutTitle={`dev0 — ${popoutBaseTitle}${popoutTitleSuffix ? ` · ${popoutTitleSuffix}` : ''}`}
       {onOpenPalette}
     />

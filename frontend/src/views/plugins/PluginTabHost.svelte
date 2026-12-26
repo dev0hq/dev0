@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiButton, UiEmptyState } from '../../components/ui';
   import {
     pluginsApi,
@@ -109,6 +111,18 @@
         void loadPanel();
       }
     }
+  });
+
+  onMount(() => {
+    const off = Events.On('plugins:tab-update', (ev: { data?: { pluginId?: string; tab?: { id?: string } } }) => {
+      const payload = ev?.data;
+      if (!payload || payload.pluginId !== resolvedPluginId) return;
+      if (tab?.id && payload.tab?.id && payload.tab.id !== tab.id) return;
+      void loadPanel();
+    });
+    return () => {
+      off?.();
+    };
   });
 
   async function loadPanel() {

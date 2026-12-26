@@ -49,8 +49,13 @@
   let exportNote = $state('');
   let auditQuery = $state('');
   let auditStatus = $state('all');
+  let queriedEntries = $state.raw<MCPAuditEntry[] | null>(null);
+  let queriedTotal = $state<number | null>(null);
+  let auditLoading = $state(false);
+  let querySeq = 0;
 
   const filteredAudit = $derived.by(() => {
+    if (queriedEntries !== null) return queriedEntries;
     const q = auditQuery.trim().toLowerCase();
     return auditLog.filter((entry) => {
       if (auditStatus !== 'all' && entry.status !== auditStatus) return false;
@@ -62,6 +67,56 @@
         entry.summary.toLowerCase().includes(q)
       );
     });
+  });
+
+  function formatTTL(rule: MCPToolSessionRule): string {
+    if (rule.expiresAt) {
+      const ms = new Date(rule.expiresAt).getTime() - Date.now();
+      if (!Number.isNaN(ms)) {
+        if (ms <= 0) return 'expired';
+        const mins = Math.ceil(ms / 60000);
+        return `${mins}m left`;
+      }
+    }
+    if (rule.ttlMinutes && rule.ttlMinutes > 0) return `${rule.ttlMinutes}m TTL`;
+    return rule.scope === 'once' ? 'single use' : 'session';
+  }
+
+  $effect(() => {
+    const q = auditQuery.trim();
+    const st = auditStatus;
+    if (!q && st === 'all') {
+      queriedEntries = null;
+      queriedTotal = null;
+      return;
+    }
+    const seq = ++querySeq;
+    const timer = setTimeout(() => {
+      auditLoading = true;
+      void coreApi
+        .queryMCPAuditLog({
+          query: q || undefined,
+          status: st === 'all' ? undefined : st,
+          limit: 200,
+          offset: 0,
+        })
+        .then((page) => {
+          if (seq === querySeq) {
+            queriedEntries = page.entries ?? [];
+            queriedTotal = page.total ?? page.entries?.length ?? 0;
+          }
+        })
+        .catch(() => {
+          if (seq === querySeq) {
+            queriedEntries = null;
+            queriedTotal = null;
+          }
+        })
+        .finally(() => {
+          if (seq === querySeq) auditLoading = false;
+        });
+    }, 150);
+    return () => clearTimeout(timer);
   });
 
   function formatTime(iso: string): string {
@@ -214,7 +269,7 @@
       <div class="hub-table-scroll">
         <table class="hub-table hub-sm">
           <thead>
-            <tr><th>Tool</th><th>Scope</th><th>Guard</th><th>Remaining</th><th></th></tr>
+            <tr><th>Tool</th><th>Scope</th><th>Guard</th><th>TTL / Remaining</th><th></th></tr>
           </thead>
           <tbody>
             {#each rules as rule (rule.tool)}
@@ -222,7 +277,7 @@
                 <td class="mono">{rule.tool}</td>
                 <td><span class="badge {rule.scope === 'once' ? 'warn' : 'ok'} mono">{rule.scope}</span></td>
                 <td><span class="badge off mono">{rule.nonProdOnly ? 'non-prod' : 'strict'}</span></td>
-                <td class="mono muted">{rule.usesRemaining < 0 ? 'session' : rule.usesRemaining}</td>
+                <td class="mono muted">{formatTTL(rule)}</td>
                 <td class="align-right">
                   <UiButton
                     size="sm"
@@ -249,7 +304,9 @@
       {#if exportNote}
         <span class="mono export-ok" role="status">{exportNote}</span>
       {/if}
-      <span class="badge off mono">{filteredAudit.length} / {auditLog.length} (max {MAX_AUDIT_ROWS})</span>
+      <span class="badge off mono">
+        {auditLoading ? '…' : filteredAudit.length} / {queriedTotal ?? auditLog.length} (max {MAX_AUDIT_ROWS})
+      </span>
       <UiButton
         size="sm"
         variant="ghost"

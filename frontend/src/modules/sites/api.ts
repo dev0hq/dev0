@@ -222,4 +222,31 @@ export const sitesApi = {
     ),
   teardownWorktreeStack: (stackId: string, force = false) =>
     invoke<void>('SitesAPI', 'TeardownWorktreeStack', () => wailsSites.TeardownWorktreeStack(stackId, force)),
+  getWorktreeTeardownPrompt: (stackId: string, prClosed = false) =>
+    invoke<wapp.WorktreeTeardownPrompt>(
+      'SitesAPI',
+      'GetWorktreeTeardownPrompt',
+      () => wailsSites.GetWorktreeTeardownPrompt(stackId, prClosed),
+      () => ({
+        stackId,
+        domain: '',
+        branch: '',
+        promptOnPrClose: false,
+        hasClonedDb: false,
+        hasRedisPrefix: false,
+        hasPreTeardown: false,
+        requiresConfirm: false,
+        message: 'Tear down worktree stack?',
+      }),
+    ),
+  teardownWorktreeStackWithOptions: (
+    stackId: string,
+    force = false,
+    confirmProd = false,
+    runHooks = false,
+    redisConnId = '',
+  ) =>
+    invoke<void>('SitesAPI', 'TeardownWorktreeStackWithOptions', () =>
+      wailsSites.TeardownWorktreeStackWithOptions(stackId, force, confirmProd, runHooks, redisConnId),
+    ),
 };

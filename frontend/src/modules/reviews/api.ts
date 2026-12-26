@@ -153,6 +153,7 @@ export const reviewsApi = {
         canComment: false,
         canMerge: false,
         canViewCILogs: false,
+        canResolveThreads: false,
         notes: 'Requires desktop runtime',
       }),
     ),

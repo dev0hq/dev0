@@ -395,7 +395,7 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		cleanSitePath, verr := validateDirInRoots(parent.Path, cfg.WWWRoots)
 		if verr == nil {
 			parent.Path = cleanSitePath
-			wwwRoot = cfg.WWWRoots[0]
+			wwwRoot = matchingWWWRootFor(cleanSitePath, cfg.WWWRoots)
 		} else if parent.Manual {
 			cleanSitePath, merr := validateExistingLocalDir(parent.Path)
 			if merr != nil {
@@ -428,14 +428,27 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 			}
 		}
 	}
-	stackDomain := strings.ToLower(slug + "." + parent.Domain)
-	if err := vhosts.ValidateLocalDomain(stackDomain, cfg.TLD); err != nil {
-		return store.WorktreeStack{}, fmt.Errorf("derived worktree domain invalid: %w", err)
+	if !req.CloneDB && cfg.Worktrees.AutoCloneDB {
+		req.CloneDB = true
+	}
+
+	// Enforce configured maxActive limit before provisioning a new stack.
+	existing, existingOK, _ := deps.DB.GetWorktreeStackBySiteAndBranch(parent.Domain, slug)
+	if !existingOK && cfg.Worktrees.MaxActive > 0 {
+		if activeStacks, lerr := deps.DB.ListWorktreeStacks(""); lerr == nil && len(activeStacks) >= cfg.Worktrees.MaxActive {
+			return store.WorktreeStack{}, fmt.Errorf("worktree stack limit reached (%d/%d active)", len(activeStacks), cfg.Worktrees.MaxActive)
+		}
+	}
+
+	var stackDomain string
+	wwwRoot, stackDomain, err = resolveWorktreeBaseDirAndDomain(cfg, tpl, parent.Domain, slug, wwwRoot)
+	if err != nil {
+		return store.WorktreeStack{}, err
 	}
 
 	// Reuse existing stack ID when re-provisioning the same site+branch so unique constraints hold.
 	stackID := ""
-	if existing, ok, gerr := deps.DB.GetWorktreeStackBySiteAndBranch(parent.Domain, slug); gerr == nil && ok {
+	if existingOK {
 		stackID = existing.ID
 	} else {
 		newID, ierr := store.NewSecretRef("wt")
@@ -495,6 +508,15 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		}
 	}
 
+	var createdCert bool
+	rollbackAll := func() {
+		if createdCert {
+			api.m.removeWorktreeCertFiles(deps.Paths.CertsDir, stackDomain)
+		}
+		rollbackClone()
+		rollbackWorktree()
+	}
+
 	if req.CloneDB {
 		mgr := db.NewManager(deps.DialSSH)
 		targetArg := clonedDB
@@ -512,14 +534,15 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 	var certFile, keyFile string
 	if enableTLS {
 		if deps.Paths.CertsDir == "" {
-			rollbackClone()
+			rollbackAll()
 			return store.WorktreeStack{}, fmt.Errorf("certs directory unavailable")
 		}
-		crt, key, _, terr := vhosts.EnsureSiteCert(deps.Paths.CertsDir, stackDomain, nil, cfg.TLD)
+		crt, key, created, terr := vhosts.EnsureSiteCert(deps.Paths.CertsDir, stackDomain, nil, cfg.TLD)
 		if terr != nil {
-			rollbackClone()
+			rollbackAll()
 			return store.WorktreeStack{}, fmt.Errorf("provision TLS cert: %w", terr)
 		}
+		createdCert = created
 		certFile = crt
 		keyFile = key
 	}
@@ -553,7 +576,7 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		if parentEnv, rerr := vhosts.ReadEnv(parent.Path); rerr == nil && parentEnv != "" {
 			nextEnv, aerr := vhosts.ApplyEnvRewrite(parentEnv, envOpts)
 			if aerr != nil {
-				rollbackClone()
+				rollbackAll()
 				return store.WorktreeStack{}, aerr
 			}
 			envBackup, err = vhosts.WriteEnv(wtPath, nextEnv)
@@ -564,13 +587,13 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		envBackup, err = vhosts.RewriteEnv(wtPath, envOpts)
 	}
 	if err != nil {
-		rollbackClone()
+		rollbackAll()
 		return store.WorktreeStack{}, fmt.Errorf("rewrite worktree .env: %w", err)
 	}
 	if tpl != nil && len(tpl.EnvOverrides) > 0 {
 		if curEnv, rerr := vhosts.ReadEnv(wtPath); rerr == nil {
 			if _, werr := vhosts.WriteEnv(wtPath, applyWorktreeEnvOverrides(curEnv, tpl.EnvOverrides)); werr != nil {
-				rollbackClone()
+				rollbackAll()
 				return store.WorktreeStack{}, fmt.Errorf("apply worktree template envOverrides: %w", werr)
 			}
 		}
@@ -599,7 +622,7 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 	}
 
 	if err := api.m.validateWorktreeProxyRoute(deps, stack, parent); err != nil {
-		rollbackClone()
+		rollbackAll()
 		return store.WorktreeStack{}, fmt.Errorf("validate proxy route: %w", err)
 	}
 
@@ -612,12 +635,12 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		TLSEnabled: stack.TLSEnabled,
 	}
 	if err := deps.DB.SaveRegisteredSite(regSite); err != nil {
-		rollbackClone()
+		rollbackAll()
 		return store.WorktreeStack{}, fmt.Errorf("register worktree site: %w", err)
 	}
 	if err := deps.DB.SaveWorktreeStack(stack); err != nil {
 		_ = deps.DB.DeleteRegisteredSite(stack.ID)
-		rollbackClone()
+		rollbackAll()
 		return store.WorktreeStack{}, fmt.Errorf("save worktree stack: %w", err)
 	}
 	if req.RunHooks && tpl != nil && len(tpl.PostCreate) > 0 {
