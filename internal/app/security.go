@@ -72,8 +72,8 @@ func rejectSymlink(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing to access symlink %q", filepath.Base(path))
+	if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return fmt.Errorf("refusing to access symlink or reparse point %q", filepath.Base(path))
 	}
 	return nil
 }

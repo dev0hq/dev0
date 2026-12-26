@@ -82,7 +82,7 @@ func setupDBV7Fixture(t *testing.T) (*DBAPI, *store.DB, *fakeSecretStore, string
 }
 
 func TestDBV7FKLookupAndExplainGuards(t *testing.T) {
-	api, _, _, _, localConn, prodConn := setupDBV7Fixture(t)
+	api, st, _, _, localConn, prodConn := setupDBV7Fixture(t)
 
 	fkRes, err := api.LookupDBFKValues(localConn.ID, db.FKLookupRequest{
 		RefTable:  "customers",
@@ -106,9 +106,20 @@ func TestDBV7FKLookupAndExplainGuards(t *testing.T) {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
 
-	// ExplainDBQueryPlan analyze=true MUST require confirmProd=true on production.
+	// ExplainDBQueryPlan analyze=true MUST require confirmProd=true on production (including prod-* / prod_* variants).
 	if _, err := api.ExplainDBQueryPlan(prodConn.ID, "", "SELECT * FROM customers", true, false); err == nil {
 		t.Fatal("expected confirmProd guard when analyze=true on production connection")
+	}
+	for _, env := range []string{"prod", "prod-us", "prod_main", "production-eu"} {
+		variant := prodConn
+		variant.ID = "v7-" + env
+		variant.Env = env
+		if err := st.SaveDBConnection(variant); err != nil {
+			t.Fatalf("save variant %s: %v", env, err)
+		}
+		if _, err := api.ExplainDBQueryPlan(variant.ID, "", "SELECT * FROM customers", true, false); err == nil {
+			t.Fatalf("expected confirmProd guard for env=%q when analyze=true", env)
+		}
 	}
 
 	// Confirmed analyze succeeds and rolls back.

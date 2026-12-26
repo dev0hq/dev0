@@ -136,6 +136,52 @@ func TestCloneAndDropSQLiteRoundtrip(t *testing.T) {
 	}
 }
 
+func TestCloneSQLiteFileWALSafe(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "wal-src.sqlite")
+	dstPath := filepath.Join(dir, "wal-dst.sqlite")
+
+	srcURI, err := buildSQLiteURI(srcPath, false)
+	if err != nil {
+		t.Fatalf("buildSQLiteURI: %v", err)
+	}
+	srcDB, err := sql.Open("sqlite", srcURI)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = srcDB.Close() }()
+	srcDB.SetMaxOpenConns(1)
+
+	if _, err := srcDB.Exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (body) VALUES ('first'), ('second'), ('third');`); err != nil {
+		t.Fatalf("seed wal sqlite: %v", err)
+	}
+	// Confirm WAL sidecar exists with uncheckpointed committed frames while srcDB stays open.
+	if walInfo, err := os.Stat(srcPath + "-wal"); err != nil || walInfo.Size() == 0 {
+		t.Fatalf("expected non-empty -wal file before clone, stat err=%v info=%v", err, walInfo)
+	}
+
+	if err := CloneSQLiteFile(srcPath, dstPath); err != nil {
+		t.Fatalf("CloneSQLiteFile on active WAL db: %v", err)
+	}
+
+	dstURI, err := buildSQLiteURI(dstPath, true)
+	if err != nil {
+		t.Fatalf("buildSQLiteURI dst: %v", err)
+	}
+	dstDB, err := sql.Open("sqlite", dstURI)
+	if err != nil {
+		t.Fatalf("open clone: %v", err)
+	}
+	defer func() { _ = dstDB.Close() }()
+	var count int
+	if err := dstDB.QueryRow(`SELECT COUNT(*) FROM notes`).Scan(&count); err != nil {
+		t.Fatalf("count cloned rows: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("WAL clone dropped committed rows: got %d, want 3", count)
+	}
+}
+
 func TestPostgresCloneAndDropSQLQuoting(t *testing.T) {
 	stmt, err := buildPostgresCloneSQL("app_dev", "app_wt_feat")
 	if err != nil {

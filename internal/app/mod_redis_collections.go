@@ -2,14 +2,14 @@ package app
 
 import (
 	"fmt"
-	"strings"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/redisx"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
 func checkRedisProdConfirm(c store.DBConnection, confirmProd bool, action string) error {
-	if strings.EqualFold(c.Env, "production") && !confirmProd {
+	if db.IsProdEnv(c.Env) && !confirmProd {
 		return fmt.Errorf("production Redis %s requires explicit confirmation", action)
 	}
 	return nil

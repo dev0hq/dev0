@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/redisx"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -144,8 +145,8 @@ func (api *RedisAPI) RedisRunPipeline(connID string, commands []string, confirmP
 	if err != nil {
 		return nil, err
 	}
-	effectiveRO := c.ReadOnly || (strings.EqualFold(c.Env, "production") && !confirmProd)
-	if !c.ReadOnly && strings.EqualFold(c.Env, "production") && !confirmProd {
+	effectiveRO := c.ReadOnly || (db.IsProdEnv(c.Env) && !confirmProd)
+	if !c.ReadOnly && db.IsProdEnv(c.Env) && !confirmProd {
 		// Still allow strictly read-only pipelines without confirmation; mutating ones fail inside RunPipeline or return confirm error.
 		for _, raw := range commands {
 			line := strings.TrimSpace(raw)

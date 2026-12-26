@@ -79,6 +79,7 @@ func TestRedactFastPathAndAllPatterns(t *testing.T) {
 		"bypass=true monkey=1 cooking=fast author=alice",
 		"App started with AKIA_SHORT_VALUE and gh_invalid",
 		"private-mode=enabled api_version=2",
+		"xoxo-1234567890123456 task-1234567890abcdefghij desk-abcdef12345678901234",
 	}
 	for _, s := range benign {
 		if mayContainSecret(s) {
@@ -111,6 +112,16 @@ func TestRedactFastPathAndAllPatterns(t *testing.T) {
 		{"glrt", "glrt-1234567890abcdef", "1234567890abcdef"},
 		{"gloas", "gloas-1234567890abcdef", "1234567890abcdef"},
 		{"akia", "key AKIAIOSFODNN7EXAMPLE here", "AKIAIOSFODNN7EXAMPLE"},
+		{"slack-xoxb", "slack xoxb-1234567890-abcdef123456", "abcdef123456"},
+		{"slack-xoxa", "slack xoxa-1234567890-abcdef123456", "abcdef123456"},
+		{"slack-xoxp", "slack xoxp-1234567890-abcdef123456", "abcdef123456"},
+		{"slack-xoxr", "slack xoxr-1234567890-abcdef123456", "abcdef123456"},
+		{"slack-xoxs", "slack xoxs-1234567890-abcdef123456", "abcdef123456"},
+		{"stripe-sk-live", "stripe sk_live_51AbCdEfGhIjKlMnOpQr", "51AbCdEfGhIjKlMnOpQr"},
+		{"stripe-rk-live", "stripe rk_live_51AbCdEfGhIjKlMnOpQr", "51AbCdEfGhIjKlMnOpQr"},
+		{"ai-anthropic", "key sk-ant-api03-1234567890abcdef", "1234567890abcdef"},
+		{"ai-openai-proj", "key sk-proj-1234567890abcdefghij", "1234567890abcdefghij"},
+		{"ai-openai", "key sk-1234567890abcdefghij1234", "1234567890abcdefghij1234"},
 		{"url-auth", "mysql://root:myurlpass@127.0.0.1:3306/app", "myurlpass"},
 		{"auth-bearer", "Authorization: Bearer myjwtsecret", "myjwtsecret"},
 		{"auth-basic", "authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"},

@@ -60,21 +60,22 @@ func validCronField(field string, minVal, maxVal int) bool {
 	if field == "*" {
 		return true
 	}
+	span := maxVal - minVal + 1
 	for _, part := range strings.Split(field, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			return false
 		}
-		step := 1
 		if base, stepStr, hasStep := strings.Cut(part, "/"); hasStep {
 			s, err := strconv.Atoi(stepStr)
-			if err != nil || s <= 0 {
+			if err != nil || s <= 0 || s > span {
 				return false
 			}
-			step = s
-			part = base
+			part = strings.TrimSpace(base)
+			if part == "" {
+				return false
+			}
 		}
-		_ = step
 		if part == "*" {
 			continue
 		}
@@ -98,19 +99,28 @@ func matchCronField(field string, val, minVal, maxVal int) bool {
 	if field == "*" {
 		return true
 	}
+	span := maxVal - minVal + 1
 	for _, part := range strings.Split(field, ",") {
 		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
 		step := 1
-		if base, stepStr, hasStep := strings.Cut(part, "/"); hasStep {
+		hasStep := false
+		if base, stepStr, hs := strings.Cut(part, "/"); hs {
+			hasStep = true
 			s, err := strconv.Atoi(stepStr)
-			if err != nil || s <= 0 {
-				return false
+			if err != nil || s <= 0 || s > span {
+				continue
 			}
 			step = s
-			part = base
+			part = strings.TrimSpace(base)
+			if part == "" {
+				continue
+			}
 		}
 		if part == "*" {
-			if (val-minVal)%step == 0 {
+			if val >= minVal && val <= maxVal && (val-minVal)%step == 0 {
 				return true
 			}
 			continue
@@ -118,8 +128,8 @@ func matchCronField(field string, val, minVal, maxVal int) bool {
 		if loStr, hiStr, hasRange := strings.Cut(part, "-"); hasRange {
 			lo, err1 := strconv.Atoi(loStr)
 			hi, err2 := strconv.Atoi(hiStr)
-			if err1 != nil || err2 != nil {
-				return false
+			if err1 != nil || err2 != nil || lo < minVal || hi > maxVal || lo > hi {
+				continue
 			}
 			if val >= lo && val <= hi && (val-lo)%step == 0 {
 				return true
@@ -127,7 +137,16 @@ func matchCronField(field string, val, minVal, maxVal int) bool {
 			continue
 		}
 		v, err := strconv.Atoi(part)
-		if err == nil && (v == val || (maxVal == 7 && v == 7 && val == 0)) {
+		if err != nil || v < minVal || v > maxVal {
+			continue
+		}
+		if hasStep {
+			if (val >= v && val <= maxVal && (val-v)%step == 0) || (maxVal == 7 && v == 7 && val == 0) {
+				return true
+			}
+			continue
+		}
+		if v == val || (maxVal == 7 && v == 7 && val == 0) {
 			return true
 		}
 	}

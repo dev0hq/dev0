@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,5 +124,111 @@ func TestExportMCPAuditLogRedactedJSONAndCSV(t *testing.T) {
 
 	if _, err := shell.ExportMCPAuditLog("xml"); err == nil {
 		t.Fatal("expected unsupported export format rejected")
+	}
+}
+
+func TestIsMCPArgsTargetingProdExpanded(t *testing.T) {
+	a, base := newTestApp(t)
+
+	// Shared db.IsProdEnv coverage via isMCPProdEnv.
+	for _, env := range []string{"prod", "production", "prod-us", "prod_main", "production-eu"} {
+		if !isMCPProdEnv(env) {
+			t.Errorf("expected isMCPProdEnv(%q) == true", env)
+		}
+	}
+	for _, env := range []string{"", "local", "staging", "product"} {
+		if isMCPProdEnv(env) {
+			t.Errorf("expected isMCPProdEnv(%q) == false", env)
+		}
+	}
+
+	// Register a prod SQLite DB connection for parent .env matching.
+	prodSQLite := filepath.Join(t.TempDir(), "prod.sqlite")
+	if err := a.db.SaveDBConnection(store.DBConnection{ID: "p_db", Label: "Prod SQLite", Engine: "sqlite", FilePath: prodSQLite, Env: "prod-eu"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.db.SaveDBConnection(store.DBConnection{ID: "l_db", Label: "Local SQLite", Engine: "sqlite", FilePath: filepath.Join(t.TempDir(), "dev.sqlite"), Env: "local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// service_restart
+	if !a.isMCPArgsTargetingProd("service_restart", json.RawMessage(`{"serviceId":"prod-worker"}`)) {
+		t.Error("expected service_restart prod-worker to target prod")
+	}
+	if !a.isMCPArgsTargetingProd("service_restart", json.RawMessage(`{"serviceId":"api_production"}`)) {
+		t.Error("expected service_restart api_production to target prod")
+	}
+	if a.isMCPArgsTargetingProd("service_restart", json.RawMessage(`{"serviceId":"product-api"}`)) {
+		t.Error("did not expect service_restart product-api to target prod")
+	}
+
+	// workspace_up (.env prod env)
+	wsProdEnv := filepath.Join(base, "www", "ws-prod")
+	if err := os.MkdirAll(wsProdEnv, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsProdEnv, ".env"), []byte("APP_ENV=prod-us\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsArg, _ := json.Marshal(map[string]any{"path": wsProdEnv})
+	if !a.isMCPArgsTargetingProd("workspace_up", wsArg) {
+		t.Error("expected workspace_up with APP_ENV=prod-us to target prod")
+	}
+
+	// workspace_up (non-prod .env)
+	wsLocal := filepath.Join(base, "www", "ws-local")
+	if err := os.MkdirAll(wsLocal, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsLocal, ".env"), []byte("APP_ENV=local\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsLocalArg, _ := json.Marshal(map[string]any{"path": wsLocal})
+	if a.isMCPArgsTargetingProd("workspace_up", wsLocalArg) {
+		t.Error("did not expect workspace_up with APP_ENV=local to target prod")
+	}
+
+	// workspace_up (activeOverlay pointing to prod overlay DB)
+	wsOverlay := filepath.Join(base, "www", "ws-ov")
+	if err := os.MkdirAll(wsOverlay, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsOverlay, ".dev0.json"), []byte(`{"schemaVersion":6,"name":"ov-app","overlays":{"live":{"env":"staging","dbConnId":"p_db"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := a.getConfig()
+	cfg.ActiveOverlay = "live"
+	a.setConfig(cfg)
+	wsOvArg, _ := json.Marshal(map[string]any{"path": wsOverlay})
+	if !a.isMCPArgsTargetingProd("workspace_up", wsOvArg) {
+		t.Error("expected workspace_up with activeOverlay -> p_db to target prod")
+	}
+	cfg.ActiveOverlay = ""
+	a.setConfig(cfg)
+
+	// worktree_provision (parent .env references prod SQLite DB)
+	wtSiteDir := filepath.Join(base, "www", "wt-parent")
+	if err := os.MkdirAll(wtSiteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtSiteDir, "index.php"), []byte("<?php echo 1;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtSiteDir, ".env"), []byte("APP_ENV=local\nDB_CONNECTION=sqlite\nDB_DATABASE="+prodSQLite+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !a.isMCPArgsTargetingProd("worktree_provision", json.RawMessage(`{"site":"wt-parent.test","branch":"feat/x"}`)) {
+		t.Error("expected worktree_provision with parent .env referencing prod SQLite DB to target prod")
+	}
+
+	// plugin:<id>:<tool> nested args
+	if !a.isMCPArgsTargetingProd("plugin:acme:deploy", json.RawMessage(`{"config":{"target_env":"prod-us"}}`)) {
+		t.Error("expected plugin tool with nested target_env=prod-us to target prod")
+	}
+	if !a.isMCPArgsTargetingProd("plugin:acme:migrate", json.RawMessage(`{"targets":[{"connectionId":"p_db"}]}`)) {
+		t.Error("expected plugin tool with nested connectionId=p_db to target prod")
+	}
+	if a.isMCPArgsTargetingProd("plugin:acme:deploy", json.RawMessage(`{"config":{"target_env":"staging","connectionId":"l_db"}}`)) {
+		t.Error("did not expect plugin tool with staging/l_db args to target prod")
 	}
 }

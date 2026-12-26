@@ -198,10 +198,11 @@ func TestRedisV6LuaPipelinePrefixMemAndMonitor(t *testing.T) {
 	defer stopNoRO()
 
 	conns := map[string]store.DBConnection{
-		"local-rw": {ID: "local-rw", Label: "Local", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "local", TLSMode: "disable"},
-		"prod-rw":  {ID: "prod-rw", Label: "Prod", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "production", TLSMode: "disable"},
-		"prod-ro":  {ID: "prod-ro", Label: "ProdRO", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "production", ReadOnly: true, TLSMode: "disable"},
-		"old-ro":   {ID: "old-ro", Label: "OldRO", Engine: "redis", Host: "127.0.0.1", Port: noROPort, Env: "local", ReadOnly: true, TLSMode: "disable"},
+		"local-rw":   {ID: "local-rw", Label: "Local", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "local", TLSMode: "disable"},
+		"prod-rw":    {ID: "prod-rw", Label: "Prod", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "production", TLSMode: "disable"},
+		"prod-short": {ID: "prod-short", Label: "ProdShort", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "prod-us", TLSMode: "disable"},
+		"prod-ro":    {ID: "prod-ro", Label: "ProdRO", Engine: "redis", Host: "127.0.0.1", Port: port, Env: "production", ReadOnly: true, TLSMode: "disable"},
+		"old-ro":     {ID: "old-ro", Label: "OldRO", Engine: "redis", Host: "127.0.0.1", Port: noROPort, Env: "local", ReadOnly: true, TLSMode: "disable"},
 	}
 
 	bus := NewEventBus()
@@ -256,6 +257,9 @@ func TestRedisV6LuaPipelinePrefixMemAndMonitor(t *testing.T) {
 		t.Fatal("expected confirmProd rejection for prod-rw mutating pipeline")
 	} else if strings.Contains(err.Error(), "secret_xyz") {
 		t.Fatalf("pipeline error leaked secret: %v", err)
+	}
+	if _, err := rm.api.RedisRunPipeline("prod-short", []string{"SET foo bar"}, false); err == nil {
+		t.Fatal("expected confirmProd rejection for prod-us mutating pipeline")
 	}
 	tooMany := make([]string, 101)
 	for i := range tooMany {

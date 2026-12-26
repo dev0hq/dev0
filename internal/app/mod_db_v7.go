@@ -12,11 +12,6 @@ import (
 	"github.com/dev0hq/dev0/internal/workspace"
 )
 
-func isProductionDBEnv(env string) bool {
-	e := strings.ToLower(strings.TrimSpace(env))
-	return e == "production" || e == "prod"
-}
-
 // LookupDBFKValues returns capped (<= 50) parameterized foreign-key autocomplete options.
 func (api *DBAPI) LookupDBFKValues(connID string, req db.FKLookupRequest) (db.FKLookupResult, error) {
 	sqlMgr, deps, err := api.m.state()
@@ -47,7 +42,7 @@ func (api *DBAPI) ExplainDBQueryPlan(connID, database, sqlText string, analyze, 
 	if err != nil {
 		return db.ExplainPlanResult{}, err
 	}
-	if analyze && isProductionDBEnv(c.Env) && !confirmProd {
+	if analyze && db.IsProdEnv(c.Env) && !confirmProd {
 		return db.ExplainPlanResult{}, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", c.Label)
 	}
 	if err := db.ValidateQuery(sqlText, true, true); err != nil {

@@ -93,6 +93,10 @@ var secretRules = []redactRule{
 	{re: regexp.MustCompile(`glrt-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`gloas-[A-Za-z0-9\-_]{16,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: func(string) string { return "[REDACTED]" }},
+	{re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9\-]{10,}`), repl: func(string) string { return "[REDACTED]" }},
+	{re: regexp.MustCompile(`\b(?:sk|rk)_live_[A-Za-z0-9]{16,}`), repl: func(string) string { return "[REDACTED]" }},
+	{re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9\-_]{10,}`), repl: func(string) string { return "[REDACTED]" }},
+	{re: regexp.MustCompile(`\bsk-[A-Za-z0-9\-_]{20,}`), repl: func(string) string { return "[REDACTED]" }},
 	{re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), repl: func(string) string { return "[REDACTED]" }},
 }
 
@@ -113,6 +117,39 @@ func matchFoldAt(s string, i int, lower string) bool {
 		}
 	}
 	return true
+}
+
+func isWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func hasSlackPrefixToken(s string) bool {
+	// Matches \bxox[baprs]-[A-Za-z0-9\-]{10,} (minimum length 15).
+	for i := 0; i+15 <= len(s); i++ {
+		if s[i] == 'x' && s[i+1] == 'o' && s[i+2] == 'x' && s[i+4] == '-' {
+			if i > 0 && isWordByte(s[i-1]) {
+				continue
+			}
+			switch s[i+3] {
+			case 'b', 'a', 'p', 'r', 's':
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasSKDashToken(s string) bool {
+	// Matches \bsk-ant-[A-Za-z0-9\-_]{10,} (min 17) or \bsk-[A-Za-z0-9\-_]{20,} (min 23).
+	for i := 0; i+17 <= len(s); i++ {
+		if s[i] == 's' && s[i+1] == 'k' && s[i+2] == '-' {
+			if i > 0 && isWordByte(s[i-1]) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func hasGHPrefixToken(s string) bool {
@@ -242,12 +279,17 @@ func mayContainSecret(s string) bool {
 		if strings.Contains(s, "-----BEGIN ") ||
 			strings.Contains(s, "glpat-") ||
 			strings.Contains(s, "glrt-") ||
-			strings.Contains(s, "gloas-") {
+			strings.Contains(s, "gloas-") ||
+			hasSlackPrefixToken(s) ||
+			hasSKDashToken(s) {
 			return true
 		}
 	}
 	if hasUnder {
-		if strings.Contains(s, "github_pat_") || hasGHPrefixToken(s) {
+		if strings.Contains(s, "github_pat_") ||
+			strings.Contains(s, "sk_live_") ||
+			strings.Contains(s, "rk_live_") ||
+			hasGHPrefixToken(s) {
 			return true
 		}
 	}

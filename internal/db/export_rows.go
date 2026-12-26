@@ -200,7 +200,7 @@ func formatRowsTSV(columns []string, rows [][]any) string {
 		if i > 0 {
 			b.WriteByte('\t')
 		}
-		b.WriteString(tsvReplacer.Replace(c))
+		b.WriteString(tsvReplacer.Replace(sanitizeCSVCell(c)))
 	}
 	for _, row := range rows {
 		b.WriteByte('\n')
@@ -208,7 +208,7 @@ func formatRowsTSV(columns []string, rows [][]any) string {
 			if ci > 0 {
 				b.WriteByte('\t')
 			}
-			b.WriteString(tsvReplacer.Replace(formatCellText(rowCell(row, ci))))
+			b.WriteString(tsvReplacer.Replace(sanitizeCSVCell(formatCellText(rowCell(row, ci)))))
 		}
 	}
 	return b.String()

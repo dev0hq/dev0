@@ -5,22 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
 const (
-	maxSQLiteAtomicCopyBytes = 64 << 20 // 64 MiB via fsutil.WriteAtomicTemp
-	maxSQLiteCloneBytes      = 2 << 30  // 2 GiB streaming clone safety cap
-	mysqlCloneBatchSize      = 100      // rows per batched INSERT
-	mysqlCloneTimeout        = 2 * time.Minute
+	maxSQLiteCloneBytes = 2 << 30 // 2 GiB streaming clone safety cap
+	mysqlCloneBatchSize = 100     // rows per batched INSERT
+	mysqlCloneTimeout   = 2 * time.Minute
 )
 
 // CloneResult describes an isolated database clone created for a branch worktree stack.
@@ -83,9 +80,9 @@ func canonicalSQLiteCompare(p string) string {
 	return clean
 }
 
-// CloneSQLiteFile atomically copies a SQLite database file from srcPath to dstPath.
-// Files up to 64 MiB use fsutil.WriteAtomicTemp; larger files stream to a sibling temp file,
-// sync, apply 0600 permissions, and atomically rename into place.
+// CloneSQLiteFile creates a WAL-safe, atomic snapshot clone of a SQLite database using VACUUM INTO.
+// The snapshot captures committed transactions from both the main database and any active -wal sidecar
+// without mutating or checkpointing the source, applies 0600 permissions, and atomically renames into place.
 func CloneSQLiteFile(srcPath, dstPath string) error {
 	srcAbs, err := validateSQLitePathForClone(srcPath, "source")
 	if err != nil {
@@ -106,7 +103,11 @@ func CloneSQLiteFile(srcPath, dstPath string) error {
 	if info.IsDir() {
 		return fmt.Errorf("source SQLite path %q is a directory", srcPath)
 	}
-	if info.Size() > maxSQLiteCloneBytes {
+	totalSize := info.Size()
+	if walInfo, werr := os.Stat(srcAbs + "-wal"); werr == nil && !walInfo.IsDir() {
+		totalSize += walInfo.Size()
+	}
+	if totalSize > maxSQLiteCloneBytes {
 		return fmt.Errorf("source SQLite file exceeds %d byte clone limit", maxSQLiteCloneBytes)
 	}
 
@@ -115,58 +116,66 @@ func CloneSQLiteFile(srcPath, dstPath string) error {
 		return fmt.Errorf("create target directory: %w", err)
 	}
 
-	if info.Size() <= maxSQLiteAtomicCopyBytes {
-		data, err := fsutil.ReadFileCapped(srcAbs, maxSQLiteAtomicCopyBytes)
-		if err != nil {
-			return fmt.Errorf("read source SQLite file: %w", err)
-		}
-		if err := fsutil.WriteAtomicTemp(dstDir, ".sqlite-clone.tmp-*", dstAbs, data, 0o600); err != nil {
-			return fmt.Errorf("write cloned SQLite file: %w", err)
-		}
-		return nil
-	}
-
-	src, err := os.Open(srcAbs)
-	if err != nil {
-		return fmt.Errorf("open source SQLite file: %w", err)
-	}
-	defer func() { _ = src.Close() }()
-
 	tmp, err := os.CreateTemp(dstDir, ".sqlite-clone.tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp clone file: %w", err)
 	}
 	tmpName := tmp.Name()
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("close temp clone placeholder: %w", err)
+	}
+	// VACUUM INTO requires the target path not to exist yet.
+	if err := os.Remove(tmpName); err != nil {
+		return fmt.Errorf("prepare temp clone path: %w", err)
+	}
 	cleanup := true
 	defer func() {
 		if cleanup {
 			_ = os.Remove(tmpName)
+			_ = os.Remove(tmpName + "-wal")
+			_ = os.Remove(tmpName + "-shm")
 		}
 	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod temp clone file: %w", err)
-	}
-	written, err := io.Copy(tmp, io.LimitReader(src, maxSQLiteCloneBytes+1))
+
+	srcURI, err := buildSQLiteURI(srcAbs, false)
 	if err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("copy SQLite file: %w", err)
+		return err
 	}
-	if written > maxSQLiteCloneBytes {
-		_ = tmp.Close()
-		return fmt.Errorf("source SQLite file exceeds %d byte clone limit", maxSQLiteCloneBytes)
+	srcDB, err := sql.Open("sqlite", srcURI)
+	if err != nil {
+		return fmt.Errorf("open source SQLite database: %w", err)
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync temp clone file: %w", err)
+	srcDB.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), mysqlCloneTimeout)
+	defer cancel()
+
+	// VACUUM INTO produces a self-contained snapshot including committed WAL frames.
+	_, vacErr := srcDB.ExecContext(ctx, "VACUUM INTO ?", tmpName)
+	closeErr := srcDB.Close()
+	if vacErr != nil {
+		return fmt.Errorf("vacuum clone SQLite database: %w", vacErr)
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp clone file: %w", err)
+	if closeErr != nil {
+		return fmt.Errorf("close source SQLite database: %w", closeErr)
+	}
+
+	outInfo, err := os.Stat(tmpName)
+	if err != nil {
+		return fmt.Errorf("stat cloned SQLite file: %w", err)
+	}
+	if outInfo.Size() > maxSQLiteCloneBytes {
+		return fmt.Errorf("cloned SQLite file exceeds %d byte clone limit", maxSQLiteCloneBytes)
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return fmt.Errorf("chmod temp clone file: %w", err)
 	}
 	if err := os.Rename(tmpName, dstAbs); err != nil {
 		return fmt.Errorf("commit cloned SQLite file: %w", err)
 	}
 	cleanup = false
+	_ = os.Remove(dstAbs + "-wal")
+	_ = os.Remove(dstAbs + "-shm")
 	return nil
 }
 

@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/vhosts"
 )
 
 const (
@@ -51,8 +55,249 @@ func validateMCPPolicyToolName(tool string) (string, error) {
 	return t, nil
 }
 
-// isMCPArgsTargetingProd inspects tool arguments and referenced DB/remote/worktree records
-// to detect production environments so session rules NEVER bypass prod confirmation.
+const maxMCPProdCheckDepth = 8
+
+func isProdServiceID(id string) bool {
+	low := strings.ToLower(strings.TrimSpace(id))
+	if low == "" {
+		return false
+	}
+	if isMCPProdEnv(low) {
+		return true
+	}
+	for _, seg := range strings.FieldsFunc(low, func(r rune) bool {
+		return r == '-' || r == '_' || r == ':' || r == '.' || r == '/' || r == ' '
+	}) {
+		if seg == "prod" || seg == "production" {
+			return true
+		}
+	}
+	return false
+}
+
+func isMCPEnvArgKey(key string) bool {
+	low := strings.ToLower(strings.TrimSpace(key))
+	switch low {
+	case "env", "environment", "overlay", "stage", "target", "envname", "profile":
+		return true
+	}
+	return strings.HasSuffix(low, "_env") || (len(low) > 3 && strings.HasSuffix(low, "env"))
+}
+
+func (a *App) isDBConnIDTargetingProd(connID string) bool {
+	id := strings.TrimSpace(connID)
+	if id == "" {
+		return false
+	}
+	if a.db == nil {
+		return true
+	}
+	conn, found, err := a.db.GetDBConnection(id)
+	if err != nil {
+		return true
+	}
+	return found && isMCPProdEnv(conn.Env)
+}
+
+func (a *App) isRemoteIDTargetingProd(remoteID string) bool {
+	id := strings.TrimSpace(remoteID)
+	if id == "" || a.host == nil {
+		return false
+	}
+	rmAny, found := a.host.Get("remotes")
+	if !found {
+		return false
+	}
+	rm, ok := rmAny.(*RemotesModule)
+	if !ok {
+		return false
+	}
+	boxes, err := rm.api.ListRemotes()
+	if err != nil {
+		return true
+	}
+	for _, b := range boxes {
+		if b.ID == id && isMCPProdEnv(b.Env) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) isStackIDTargetingProd(stackID string) bool {
+	id := strings.TrimSpace(stackID)
+	if id == "" || a.db == nil {
+		return false
+	}
+	wt, found, err := a.db.GetWorktreeStack(id)
+	if err != nil {
+		return true
+	}
+	if found && wt.DBConnID != "" {
+		return a.isDBConnIDTargetingProd(wt.DBConnID)
+	}
+	return false
+}
+
+func (a *App) isEnvContentTargetingProd(content, baseDir string) bool {
+	if strings.TrimSpace(content) == "" {
+		return false
+	}
+	for _, key := range []string{"APP_ENV", "ENV", "NODE_ENV", "RAILS_ENV", "GO_ENV", "MIX_ENV", "FLASK_ENV", "DJANGO_ENV", "DEV0_ENV"} {
+		if val := extractEnvValue(content, key); val != "" && isMCPProdEnv(val) {
+			return true
+		}
+	}
+	if a.db == nil {
+		return false
+	}
+	dbVal := strings.TrimSpace(extractEnvValue(content, "DB_DATABASE"))
+	if dbVal == "" {
+		return false
+	}
+	dbHost := strings.TrimSpace(extractEnvValue(content, "DB_HOST"))
+	dbConn := strings.ToLower(strings.TrimSpace(extractEnvValue(content, "DB_CONNECTION")))
+	isSQLite := dbConn == "sqlite" ||
+		strings.HasSuffix(strings.ToLower(dbVal), ".sqlite") ||
+		strings.HasSuffix(strings.ToLower(dbVal), ".sqlite3") ||
+		strings.HasSuffix(strings.ToLower(dbVal), ".db")
+	var sqliteAbs string
+	if isSQLite {
+		sqliteAbs = dbVal
+		if baseDir != "" && !filepath.IsAbs(sqliteAbs) {
+			sqliteAbs = filepath.Join(baseDir, filepath.FromSlash(sqliteAbs))
+		}
+		if c, err := canonicalPath(sqliteAbs); err == nil {
+			sqliteAbs = c
+		}
+	}
+	conns, err := a.db.ListDBConnections()
+	if err != nil {
+		return true
+	}
+	for _, conn := range conns {
+		if !isMCPProdEnv(conn.Env) {
+			continue
+		}
+		if isSQLite && strings.EqualFold(conn.Engine, "sqlite") && conn.FilePath != "" {
+			cp, err := canonicalPath(conn.FilePath)
+			if err == nil && strings.EqualFold(cp, sqliteAbs) {
+				return true
+			}
+			continue
+		}
+		if !isSQLite && dbHost != "" && conn.Host != "" && conn.DatabaseName != "" &&
+			strings.EqualFold(conn.Host, dbHost) && strings.EqualFold(conn.DatabaseName, dbVal) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) isWorkspacePathTargetingProd(dir string) bool {
+	clean := strings.TrimSpace(dir)
+	if clean == "" {
+		return false
+	}
+	if activeOv := strings.TrimSpace(a.getConfig().ActiveOverlay); activeOv != "" && isMCPProdEnv(activeOv) {
+		return true
+	}
+	if envContent, err := vhosts.ReadEnv(clean); err == nil && a.isEnvContentTargetingProd(envContent, clean) {
+		return true
+	}
+	manifest, _, err := config.LoadWorkspaceManifestV6(clean)
+	if err != nil {
+		return true
+	}
+	if manifest != nil && len(manifest.Overlays) > 0 {
+		if activeOv := strings.TrimSpace(a.getConfig().ActiveOverlay); activeOv != "" {
+			if ov, ok := manifest.Overlays[activeOv]; ok {
+				if isMCPProdEnv(ov.Env) {
+					return true
+				}
+				if ov.DBConnID != "" && a.isDBConnIDTargetingProd(ov.DBConnID) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (a *App) isMCPArgsMapTargetingProd(args map[string]any, deep bool, depth int) bool {
+	if depth > maxMCPProdCheckDepth {
+		return true
+	}
+	if v, ok := args["confirmProd"].(bool); ok && v {
+		return true
+	}
+	for k, raw := range args {
+		low := strings.ToLower(strings.TrimSpace(k))
+		switch val := raw.(type) {
+		case string:
+			trimmed := strings.TrimSpace(val)
+			if trimmed == "" {
+				continue
+			}
+			if (low == "env" || low == "environment" || low == "overlay" || (deep && isMCPEnvArgKey(low))) && isMCPProdEnv(trimmed) {
+				return true
+			}
+			switch low {
+			case "connid", "sourceconnid", "targetconnid", "dbconnid", "connectionid":
+				if a.isDBConnIDTargetingProd(trimmed) {
+					return true
+				}
+			case "stackid":
+				if a.isStackIDTargetingProd(trimmed) {
+					return true
+				}
+			case "remoteid":
+				if a.isRemoteIDTargetingProd(trimmed) {
+					return true
+				}
+			case "path", "projectdir", "workspace":
+				if deep && a.isWorkspacePathTargetingProd(trimmed) {
+					return true
+				}
+			case "serviceid":
+				if deep && isProdServiceID(trimmed) {
+					return true
+				}
+			}
+		case map[string]any:
+			if deep && a.isMCPArgsMapTargetingProd(val, true, depth+1) {
+				return true
+			}
+		case []any:
+			if deep && a.isMCPArgsSliceTargetingProd(val, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *App) isMCPArgsSliceTargetingProd(items []any, depth int) bool {
+	if depth > maxMCPProdCheckDepth {
+		return true
+	}
+	for _, item := range items {
+		switch val := item.(type) {
+		case map[string]any:
+			if a.isMCPArgsMapTargetingProd(val, true, depth+1) {
+				return true
+			}
+		case []any:
+			if a.isMCPArgsSliceTargetingProd(val, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isMCPArgsTargetingProd inspects tool arguments and referenced DB/remote/worktree/workspace/plugin
+// records to detect production environments so session rules NEVER bypass prod confirmation.
 func (a *App) isMCPArgsTargetingProd(tool string, rawArgs json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(rawArgs)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -63,49 +308,47 @@ func (a *App) isMCPArgsTargetingProd(tool string, rawArgs json.RawMessage) bool 
 		// Unparseable arguments fail closed: require explicit human approval.
 		return true
 	}
-	if v, ok := args["confirmProd"].(bool); ok && v {
+	cleanTool := strings.ToLower(strings.TrimSpace(tool))
+	isPluginTool := strings.HasPrefix(cleanTool, mcpPluginToolPrefix)
+	if a.isMCPArgsMapTargetingProd(args, isPluginTool, 0) {
 		return true
 	}
-	for _, key := range []string{"env", "environment", "overlay"} {
-		if v, ok := args[key].(string); ok && isMCPProdEnv(v) {
-			return true
-		}
-	}
-	for _, key := range []string{"connId", "sourceConnId", "targetConnId", "dbConnId"} {
-		if connID, ok := args[key].(string); ok && strings.TrimSpace(connID) != "" {
-			if a.db == nil {
+	switch cleanTool {
+	case "service_restart":
+		if serviceID, ok := args["serviceId"].(string); ok && strings.TrimSpace(serviceID) != "" {
+			sid := strings.TrimSpace(serviceID)
+			if isProdServiceID(sid) {
 				return true
 			}
-			conn, found, err := a.db.GetDBConnection(strings.TrimSpace(connID))
-			if err != nil {
-				return true
-			}
-			if found && isMCPProdEnv(conn.Env) {
-				return true
-			}
-		}
-	}
-	if stackID, ok := args["stackId"].(string); ok && strings.TrimSpace(stackID) != "" && a.db != nil {
-		if wt, found, err := a.db.GetWorktreeStack(strings.TrimSpace(stackID)); err == nil && found && wt.DBConnID != "" {
-			if conn, cFound, cerr := a.db.GetDBConnection(wt.DBConnID); cerr != nil || (cFound && isMCPProdEnv(conn.Env)) {
-				return true
-			}
-		}
-	}
-	if remoteID, ok := args["remoteId"].(string); ok && strings.TrimSpace(remoteID) != "" && a.host != nil {
-		if rmAny, found := a.host.Get("remotes"); found {
-			if rm, ok := rmAny.(*RemotesModule); ok {
-				if boxes, err := rm.api.ListRemotes(); err == nil {
-					for _, b := range boxes {
-						if b.ID == strings.TrimSpace(remoteID) && isMCPProdEnv(b.Env) {
-							return true
-						}
+			if sm := a.servicesMod(); sm != nil {
+				for _, st := range sm.ListStatuses() {
+					if strings.EqualFold(st.ID, sid) && (isProdServiceID(st.ID) || isProdServiceID(st.Name)) {
+						return true
 					}
 				}
 			}
 		}
-	}
-	if strings.EqualFold(strings.TrimSpace(tool), "http_run_collection") {
+	case "workspace_up":
+		if projectDir, ok := args["path"].(string); ok && strings.TrimSpace(projectDir) != "" {
+			if a.isWorkspacePathTargetingProd(projectDir) {
+				return true
+			}
+		}
+	case "worktree_provision":
+		if siteRef, ok := args["site"].(string); ok && strings.TrimSpace(siteRef) != "" {
+			sRef := strings.TrimSpace(siteRef)
+			if isProdServiceID(sRef) {
+				return true
+			}
+			if stm := a.sitesMod(); stm != nil {
+				if parent, err := stm.resolveWorktreeParentSite(sRef); err == nil && parent.Path != "" {
+					if a.isWorkspacePathTargetingProd(parent.Path) {
+						return true
+					}
+				}
+			}
+		}
+	case "http_run_collection":
 		if envID, ok := args["envId"].(string); ok && strings.TrimSpace(envID) != "" && a.host != nil {
 			if hmAny, found := a.host.Get("http"); found {
 				if hm, ok := hmAny.(*HTTPModule); ok {
