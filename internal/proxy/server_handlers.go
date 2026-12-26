@@ -59,6 +59,10 @@ func (s *Server) effectiveBindAddr(routeBind string) string {
 func (s *Server) httpsRedirectURL(r *http.Request) (string, bool) {
 	httpsAddr := s.HTTPSAddr()
 	if httpsAddr == "" {
+		// Never redirect to a dead HTTPS port while running in HTTP-only fallback mode.
+		if s.Running() {
+			return "", false
+		}
 		httpsAddr = s.cfg.HTTPSAddr
 	}
 	if httpsAddr == "" {

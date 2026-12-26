@@ -2,20 +2,28 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/netguard"
 )
 
 const (
-	fcgiKeepConn            = 1
-	fcgiDefaultMaxIdleConns = 8
-	fcgiDefaultIdleTimeout  = 60 * time.Second
-	fcgiStdinChunkLen       = 32 << 10
+	fcgiKeepConn = 1
+	// DefaultFastCGIMaxIdleConns is the default per-address idle FastCGI keep-alive connection cap.
+	DefaultFastCGIMaxIdleConns = 8
+	fcgiDefaultMaxIdleConns    = DefaultFastCGIMaxIdleConns
+	fcgiDefaultIdleTimeout     = 60 * time.Second
+	fcgiIdleProbeTimeout       = 1 * time.Millisecond
+	fcgiStdinChunkLen          = 32 << 10
 )
+
+var fcgiDialContext = netguard.NewDialContext(10*time.Second, 30*time.Second, true)
 
 var fcgiChunkBufPool = sync.Pool{
 	New: func() any {
@@ -43,14 +51,38 @@ func (c *FCGIClient) effectiveIdleTimeout() time.Duration {
 	return fcgiDefaultIdleTimeout
 }
 
+func isIdleFCGIConnAlive(conn net.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	var probe [1]byte
+	if err := conn.SetReadDeadline(time.Now().Add(fcgiIdleProbeTimeout)); err != nil {
+		return false
+	}
+	n, err := conn.Read(probe[:])
+	_ = conn.SetReadDeadline(time.Time{})
+	if n > 0 || err == nil {
+		// Unsolicited bytes on an idle FastCGI socket indicate a corrupt/desynced stream.
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 func (c *FCGIClient) acquireConn(ctx context.Context, addr string) (net.Conn, bool, error) {
 	if c.KeepAlive {
-		if conn := c.popIdleConn(addr); conn != nil {
-			return conn, true, nil
+		for {
+			conn := c.popIdleConn(addr)
+			if conn == nil {
+				break
+			}
+			if isIdleFCGIConnAlive(conn) {
+				return conn, true, nil
+			}
+			_ = conn.Close()
 		}
 	}
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := fcgiDialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, false, fmt.Errorf("dial fastcgi %s: %w", addr, err)
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/httpclient"
 	"github.com/dev0hq/dev0/internal/phpmgr"
 	"github.com/dev0hq/dev0/internal/proxy"
@@ -68,11 +69,15 @@ func (m *SitesModule) Start(ctx context.Context) {
 	}
 }
 
-// OnConfigChanged reacts to Settings saves by starting, reloading, or stopping the native proxy.
-func (m *SitesModule) OnConfigChanged(_, next config.Config) {
+// OnConfigChanged reacts to Settings saves by refreshing daemon ownership flags and
+// starting, reloading, or stopping the native proxy.
+func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 	_, deps, err := m.state()
 	if err != nil {
 		return
+	}
+	if !deps.InProcess && (prev.Daemon != next.Daemon || prev.Proxy != next.Proxy || prev.BindAddress != next.BindAddress) {
+		notifyDaemonConfigReload(next.Daemon)
 	}
 	if !isNativeProxyActive(next) || daemonOwnsProxy(deps, next) {
 		m.stopNativeProxy()
@@ -83,6 +88,23 @@ func (m *SitesModule) OnConfigChanged(_, next config.Config) {
 		ctx = context.Background()
 	}
 	_, _ = m.syncNativeProxy(ctx, true)
+}
+
+func notifyDaemonConfigReload(dcfg config.DaemonConfig) {
+	if !dcfg.Enabled {
+		return
+	}
+	go func() {
+		ep, err := daemon.DefaultEndpoint()
+		if err != nil || ep == "" {
+			return
+		}
+		client := daemon.NewClient(ep, 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		var out map[string]any
+		_ = client.Call(ctx, "daemon.config.reload", nil, &out)
+	}()
 }
 
 // SetProxyTap attaches or clears a tap callback invoked for every request served by the native proxy.
@@ -267,7 +289,7 @@ func (m *SitesModule) syncNativeProxy(ctx context.Context, startIfStopped bool) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	newSrv, sErr := proxy.NewServerFromConfig(cfg, routes, tapFn, func(format string, args ...any) {
+	newSrv, sErr := proxy.NewServerFromConfigWithPaths(cfg, deps.Paths, routes, tapFn, func(format string, args ...any) {
 		if deps.Log != nil {
 			deps.Log("proxy", "warn", fmt.Sprintf(format, args...))
 		}

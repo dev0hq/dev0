@@ -288,3 +288,92 @@ func TestLiveProxyHooksStartReloadFallbackAndIPCTap(t *testing.T) {
 		t.Fatalf("expected stopped status after hooks.Stop, got %+v", after)
 	}
 }
+
+func TestProxyTapRedactsQueryAndBodies(t *testing.T) {
+	ev := ProxyTapEventFromTap(proxy.TapEvent{
+		Method:   "POST",
+		URL:      "/api/login?access_token=tok123&api_key=key456&page=2&note=hello",
+		Host:     "api.test",
+		ReqBody:  []byte(`{"password":"super-secret-value","user":"alice"}`),
+		RespBody: []byte(`Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U`),
+	})
+	if strings.Contains(ev.URL, "tok123") || strings.Contains(ev.URL, "key456") {
+		t.Fatalf("expected query secrets redacted in URL, got %q", ev.URL)
+	}
+	if !strings.Contains(ev.URL, "page=2") {
+		t.Fatalf("expected non-sensitive query param preserved, got %q", ev.URL)
+	}
+	if strings.Contains(ev.ReqBody, "super-secret-value") || !strings.Contains(ev.ReqBody, "[REDACTED]") {
+		t.Fatalf("expected ReqBody secret redacted, got %q", ev.ReqBody)
+	}
+	if strings.Contains(ev.RespBody, "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U") || !strings.Contains(ev.RespBody, "[REDACTED]") {
+		t.Fatalf("expected RespBody bearer JWT redacted, got %q", ev.RespBody)
+	}
+}
+
+func TestLiveProxyHooksValidateBeforeStopAndHTTPSRetry(t *testing.T) {
+	docRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(docRoot, "index.html"), []byte("still-alive"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	httpPort := reserveFreeLoopbackPort(t)
+	busyHTTPS, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpsPort := busyHTTPS.Addr().(*net.TCPAddr).Port
+
+	var mu sync.Mutex
+	paths, _ := config.ResolvePaths(t.TempDir())
+	cfg := config.Defaults(paths)
+	cfg.Proxy.HTTPPort = httpPort
+	cfg.Proxy.HTTPSPort = httpsPort
+	routes := []proxy.Route{{Domain: "live.test", DocRoot: docRoot, Runtime: "static"}}
+
+	hooks := NewLiveProxyHooks(LiveProxyConfig{
+		LoadConfig: func() (config.Config, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return cfg, nil
+		},
+		LoadRoutes: func(config.Config) ([]proxy.Route, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]proxy.Route(nil), routes...), nil
+		},
+	})
+	defer func() { _ = hooks.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Initial start falls back to HTTP-only because busyHTTPS holds the HTTPS port.
+	st, err := hooks.Start(ctx)
+	if err != nil || !st.Running || !st.HTTPOnlyFallback {
+		t.Fatalf("expected HTTP-only fallback start, got st=%+v err=%v", st, err)
+	}
+
+	// Reload with invalid route/config change (e.g. FastCGIKeepAlive toggled + bad route) must NOT drop live listener.
+	mu.Lock()
+	cfg.Proxy.FastCGIKeepAlive = false
+	routes = []proxy.Route{{Domain: "bad domain with spaces"}}
+	mu.Unlock()
+	if _, err := hooks.Reload(ctx); err == nil {
+		t.Fatal("expected Reload to reject invalid route")
+	}
+	if after := hooks.Status(); !after.Running {
+		t.Fatalf("expected live listener preserved after invalid Reload, got %+v", after)
+	}
+
+	// Restore valid routes, release HTTPS port, and reload -> must recover HTTPS listener.
+	mu.Lock()
+	cfg.Proxy.FastCGIKeepAlive = true
+	routes = []proxy.Route{{Domain: "live.test", DocRoot: docRoot, Runtime: "static"}}
+	mu.Unlock()
+	_ = busyHTTPS.Close()
+
+	st2, err := hooks.Reload(ctx)
+	if err != nil || !st2.Running || st2.HTTPOnlyFallback || st2.HTTPSPort != httpsPort {
+		t.Fatalf("expected HTTPS retry to recover port %d, got st=%+v err=%v", httpsPort, st2, err)
+	}
+}

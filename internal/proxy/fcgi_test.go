@@ -319,3 +319,24 @@ func TestFastCGIKeepConnPoolReuseCapAndShutdown(t *testing.T) {
 		t.Fatalf("IdleCount after Close + request = %d, want 0", idle)
 	}
 }
+
+func TestFCGIKeepAliveDeadSocketProbe(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer func() { _ = c1.Close() }()
+	// Live idle connection should probe alive (timeout on read deadline).
+	if !isIdleFCGIConnAlive(c1) {
+		t.Fatal("expected live idle conn to probe alive")
+	}
+	// Closing peer should probe dead immediately.
+	_ = c2.Close()
+	if isIdleFCGIConnAlive(c1) {
+		t.Fatal("expected closed peer conn to probe dead")
+	}
+	// Unsolicited bytes on an idle FastCGI socket must be rejected.
+	d1, d2 := net.Pipe()
+	defer func() { _ = d1.Close(); _ = d2.Close() }()
+	go func() { _, _ = d2.Write([]byte("X")) }()
+	if isIdleFCGIConnAlive(d1) {
+		t.Fatal("expected dirty idle conn with unsolicited bytes to probe dead")
+	}
+}

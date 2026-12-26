@@ -43,20 +43,66 @@ func normalizeAllowedTLDs(allowedTLDs []string) []string {
 	return out
 }
 
-// EnsureLocalCA creates a name-constrained local development ECDSA Root CA inside certsDir if missing.
+func inspectLocalCA(certPath, keyPath string, requiredTLDs []string, now time.Time) (valid bool, err error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	kp, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil || len(kp.Certificate) == 0 {
+		if err == nil {
+			err = errors.New("empty CA certificate chain")
+		}
+		return false, fmt.Errorf("invalid existing local CA: %w", err)
+	}
+	caCert, err := x509.ParseCertificate(kp.Certificate[0])
+	if err != nil {
+		return false, fmt.Errorf("parse existing local CA certificate: %w", err)
+	}
+	if !caCert.IsCA {
+		return false, errors.New("existing local CA certificate is missing IsCA constraint")
+	}
+	if now.Before(caCert.NotBefore) || !caCert.NotAfter.After(now) {
+		return false, nil
+	}
+	if len(requiredTLDs) > 0 {
+		if len(caCert.PermittedDNSDomains) == 0 {
+			return false, nil
+		}
+		permitted := make(map[string]struct{}, len(caCert.PermittedDNSDomains))
+		for _, d := range caCert.PermittedDNSDomains {
+			permitted[strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")] = struct{}{}
+		}
+		for _, tld := range requiredTLDs {
+			want := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(tld)), ".")
+			if _, ok := permitted[want]; !ok {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+// EnsureLocalCA creates a name-constrained local development ECDSA Root CA inside certsDir if missing,
+// expired, or missing any requested allowed TLD in PermittedDNSDomains. Corrupt existing CA files fail closed.
 func EnsureLocalCA(certsDir string, allowedTLDs ...string) (certPath, keyPath string, err error) {
 	if err := os.MkdirAll(certsDir, 0o755); err != nil {
 		return "", "", err
 	}
+	tlds := normalizeAllowedTLDs(allowedTLDs)
 	certPath = filepath.Join(certsDir, "dev0-root-ca.crt")
 	keyPath = filepath.Join(certsDir, "dev0-root-ca.key")
 	if _, e1 := os.Stat(certPath); e1 == nil {
 		if _, e2 := os.Stat(keyPath); e2 == nil {
-			return certPath, keyPath, nil
+			valid, verr := inspectLocalCA(certPath, keyPath, tlds, time.Now())
+			if verr != nil {
+				return "", "", verr
+			}
+			if valid {
+				return certPath, keyPath, nil
+			}
 		}
 	}
 
-	tlds := normalizeAllowedTLDs(allowedTLDs)
 	permitted := make([]string, 0, len(tlds))
 	for _, t := range tlds {
 		permitted = append(permitted, "."+t)

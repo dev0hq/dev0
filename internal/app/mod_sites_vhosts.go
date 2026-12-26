@@ -298,7 +298,7 @@ func (api *SitesAPI) SetLoopbackDNS(enabled bool, port int) (vhosts.DNSStatus, e
 	var status vhosts.DNSStatus
 	if enabled {
 		domains := vhosts.CollectSiteDomains(api.m.sitesWithAliases(deps))
-		srv, serr := vhosts.NewDNSServer(port, cfg.TLD, domains)
+		srv, serr := vhosts.NewDNSServerWithBind(cfg.BindAddress, port, cfg.TLD, domains)
 		if serr != nil {
 			return vhosts.DNSStatus{}, serr
 		}
