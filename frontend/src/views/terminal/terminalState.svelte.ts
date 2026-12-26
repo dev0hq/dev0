@@ -1,6 +1,6 @@
 import type { Osc133CommandState } from '../../components/terminal/xtermOsc';
 import { coreApi } from '../../lib/coreApi';
-import { terminalApi } from '../../modules/terminal/api';
+import { terminalApi, type PTYSessionInfo } from '../../modules/terminal/api';
 import type { ExecResult, ShellOption, Site } from '../../lib/types';
 import {
   DEFAULT_SHELLS,
@@ -37,6 +37,9 @@ export function createTerminalState(deps: TerminalStateDeps) {
   let renamingTabId = $state('');
   let renameDraft = $state('');
   let confirmState = $state<TerminalConfirmState | null>(null);
+  let daemonPTYs = $state.raw<PTYSessionInfo[]>([]);
+  let daemonPTYsLoading = $state(false);
+  let daemonPTYsError = $state('');
 
   function rememberCustomDir(dir: string) {
     if (!dir || dir === '.' || deps.getSites().some((s) => s.path === dir) || customDirs.includes(dir)) return;
@@ -159,11 +162,61 @@ export function createTerminalState(deps: TerminalStateDeps) {
         detail: tab.workDir === '.' ? shellLabel(tab.shell) : `${shellLabel(tab.shell)} — ${tab.workDir}`,
         confirmLabel: 'Close tab',
         danger: true,
-        run: () => closeTabImmediate(tabId),
+        run: () => killTabSession(tabId),
       };
       return;
     }
     closeTabImmediate(tabId);
+  }
+
+  function killTabSession(tabId: string) {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const sessId = ptySessionId(tab);
+    closeTabImmediate(tabId);
+    void terminalApi
+      .killLocalPTY(sessId)
+      .then(() => refreshDaemonPTYs())
+      .catch((err) => deps.onLog('terminal', 'warn', `Failed to kill PTY ${sessId}: ${String(err)}`));
+  }
+
+  async function refreshDaemonPTYs() {
+    daemonPTYsLoading = true;
+    daemonPTYsError = '';
+    try {
+      daemonPTYs = await terminalApi.listDaemonPTYs();
+    } catch (err) {
+      daemonPTYsError = String(err);
+      daemonPTYs = [];
+    } finally {
+      daemonPTYsLoading = false;
+    }
+  }
+
+  function attachDaemonPTY(session: PTYSessionInfo) {
+    const existing = tabs.find((t) => ptySessionId(t) === session.id);
+    if (existing) {
+      mode = 'interactive';
+      selectTab(existing.id);
+      return;
+    }
+    const tab = createTab(session.workDir || '.', session.shell || currentShell, session.id, true);
+    if (!tab) return;
+    mode = 'interactive';
+    tabs = tabs.map((t) => (t.id === tab.id ? { ...t, daemonSessionId: session.id } : t));
+    persistLayout();
+  }
+
+  async function killDaemonPTY(sessionId: string) {
+    const matching = tabs.find((t) => ptySessionId(t) === sessionId);
+    if (matching) closeTabImmediate(matching.id);
+    try {
+      await terminalApi.killLocalPTY(sessionId);
+      deps.onLog('terminal', 'ok', `Killed daemon PTY ${sessionId}`);
+    } catch (err) {
+      deps.onLog('terminal', 'err', `Failed to kill daemon PTY ${sessionId}: ${String(err)}`);
+    }
+    await refreshDaemonPTYs();
   }
 
   function restartTab(tabId: string, patch?: { workDir?: string; shell?: string }) {
@@ -418,6 +471,7 @@ export function createTerminalState(deps: TerminalStateDeps) {
         finishInit(initialDir, 'powershell', matchedSite?.name, allowRestore);
       });
     void runner.loadHistory();
+    void refreshDaemonPTYs();
   }
 
   return {
@@ -502,12 +556,25 @@ export function createTerminalState(deps: TerminalStateDeps) {
     set confirmState(v: TerminalConfirmState | null) {
       confirmState = v;
     },
+    get daemonPTYs() {
+      return daemonPTYs;
+    },
+    get daemonPTYsLoading() {
+      return daemonPTYsLoading;
+    },
+    get daemonPTYsError() {
+      return daemonPTYsError;
+    },
     shellLabel,
     createTab,
     selectTab,
     toggleSplit,
     duplicateActiveTab,
     requestCloseTab,
+    killTabSession,
+    refreshDaemonPTYs,
+    attachDaemonPTY,
+    killDaemonPTY,
     restartTab,
     setTabStatus,
     setTabCwd,

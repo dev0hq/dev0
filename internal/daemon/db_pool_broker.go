@@ -91,8 +91,11 @@ func (b *DBPoolBroker) Upsert(entry PoolEntry) error {
 		entry.LastUsedAt = time.Now().UTC()
 	}
 
+	var (
+		evictedID string
+		evictCB   func(poolID string)
+	)
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if existing, exists := b.pools[id]; exists {
 		// Preserve broker-managed pinned transaction state on metadata refreshes.
 		if len(b.pins[id]) > 0 {
@@ -117,14 +120,21 @@ func (b *DBPoolBroker) Upsert(entry PoolEntry) error {
 			}
 		}
 		if oldestID == "" {
+			b.mu.Unlock()
 			return ErrPoolPinned
 		}
 		delete(b.pools, oldestID)
 		delete(b.pins, oldestID)
 		b.evicted++
+		evictedID = oldestID
+		evictCB = b.onEvict
 	}
 	entry.State = derivePoolState(entry)
 	b.pools[id] = entry
+	b.mu.Unlock()
+	if evictedID != "" && evictCB != nil {
+		evictCB(evictedID)
+	}
 	return nil
 }
 

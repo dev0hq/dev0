@@ -11,7 +11,6 @@ import (
 
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
-	"github.com/dev0hq/dev0/internal/redisx"
 	"github.com/dev0hq/dev0/internal/store"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -19,14 +18,15 @@ import (
 
 // DBModule owns SQL database connections, query execution, schema diff, ER diagram, imports, and scheduled backups.
 type DBModule struct {
-	mu         sync.RWMutex
-	deps       Deps
-	sqlMgr     *db.Manager
-	poolBroker *daemon.DBPoolBroker
-	poolMu     sync.Mutex
-	poolCounts map[string]uint64
-	bgWG       sync.WaitGroup
-	api        *DBAPI
+	mu             sync.RWMutex
+	deps           Deps
+	sqlMgr         *db.Manager
+	poolBroker     *daemon.DBPoolBroker
+	daemonEndpoint string
+	poolMu         sync.Mutex
+	poolCounts     map[string]uint64
+	bgWG           sync.WaitGroup
+	api            *DBAPI
 }
 
 // NewDBModule constructs the Database module.
@@ -225,72 +225,12 @@ func (m *DBModule) Start(ctx context.Context) {
 }
 
 func (m *DBModule) recordPoolUsage(deps Deps, conn store.DBConnection) {
-	if strings.TrimSpace(conn.ID) == "" {
-		return
-	}
-	m.mu.RLock()
-	broker := m.poolBroker
-	m.mu.RUnlock()
-	if broker == nil {
-		return
-	}
-	m.poolMu.Lock()
-	if m.poolCounts == nil {
-		m.poolCounts = make(map[string]uint64)
-	}
-	m.poolCounts[conn.ID]++
-	count := m.poolCounts[conn.ID]
-	m.poolMu.Unlock()
-
-	entry := daemon.PoolEntry{
-		ID:           conn.ID,
-		ConnID:       conn.ID,
-		Driver:       conn.Engine,
-		Label:        conn.Label,
-		ActiveConns:  1,
-		TotalQueries: count,
-		LastUsedAt:   time.Now().UTC(),
-	}
-	_ = broker.Upsert(entry)
-	if deps.Config != nil && deps.Config().Daemon.Enabled {
-		m.bgWG.Add(1)
-		go func() {
-			defer m.bgWG.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
-			defer cancel()
-			_ = UpsertDaemonDBPool(ctx, "", entry)
-		}()
-	}
+	m.reportPoolTelemetry(deps, conn, 1)
 }
 
-func (m *DBModule) evictPool(deps Deps, connID string) {
-	id := strings.TrimSpace(connID)
-	if id == "" {
-		return
-	}
-	m.mu.RLock()
-	broker := m.poolBroker
-	m.mu.RUnlock()
-	evicted := false
-	if broker != nil {
-		evicted = broker.Evict(id)
-	}
-	if !evicted {
-		db.EvictPool(id)
-	}
-	redisx.EvictPool(id)
-	m.poolMu.Lock()
-	delete(m.poolCounts, id)
-	m.poolMu.Unlock()
-	if deps.Config != nil && deps.Config().Daemon.Enabled {
-		m.bgWG.Add(1)
-		go func() {
-			defer m.bgWG.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
-			defer cancel()
-			_ = EvictDaemonDBPool(ctx, "", id)
-		}()
-	}
+func (m *DBModule) evictPool(deps Deps, connID string) error {
+	_, err := m.evictPoolV2(deps, connID, false)
+	return err
 }
 
 func (m *DBModule) Close() error {
@@ -303,7 +243,7 @@ func (m *DBModule) Close() error {
 	m.bgWG.Wait()
 	if broker != nil {
 		for _, p := range broker.List() {
-			broker.Evict(p.ID)
+			_, _ = broker.EvictV2(p.ID, true)
 		}
 	}
 	if sqlMgr != nil {
@@ -365,7 +305,9 @@ func (m *DBModule) ImportProfile(raw json.RawMessage) error {
 		if err := deps.DB.SaveDBConnection(c); err != nil {
 			return fmt.Errorf("import db connection %q: %w", c.Label, err)
 		}
-		m.evictPool(deps, c.ID)
+		if err := m.evictPool(deps, c.ID); err != nil && deps.Log != nil {
+			deps.Log("db", "warn", fmt.Sprintf("skipped pool eviction for %s: %v", c.Label, err))
+		}
 	}
 	return nil
 }
@@ -430,9 +372,11 @@ func (api *DBAPI) SaveDBConnection(c store.DBConnection, password string) (store
 		return store.DBConnection{}, err
 	}
 	if sqlMgr, _, serr := api.m.state(); serr == nil {
-		_ = sqlMgr.RollbackTx(c.ID)
+		api.m.rollbackAndUnpinTx(sqlMgr, deps, c.ID)
 	}
-	api.m.evictPool(deps, c.ID)
+	if err := api.m.evictPool(deps, c.ID); err != nil && deps.Log != nil {
+		deps.Log("db", "warn", fmt.Sprintf("skipped pool eviction for %s: %v", c.Label, err))
+	}
 	return c, nil
 }
 
@@ -441,11 +385,13 @@ func (api *DBAPI) DeleteDBConnection(id string) error {
 	if err != nil {
 		return err
 	}
-	_ = sqlMgr.RollbackTx(id)
+	api.m.rollbackAndUnpinTx(sqlMgr, deps, id)
 	if c, ok, err := deps.DB.GetDBConnection(id); err == nil && ok && c.SecretRef != "" {
 		_ = deps.Secrets.Delete(c.SecretRef)
 	}
-	api.m.evictPool(deps, id)
+	if err := api.m.evictPool(deps, id); err != nil && deps.Log != nil {
+		deps.Log("db", "warn", fmt.Sprintf("skipped pool eviction for %s: %v", id, err))
+	}
 	return deps.DB.DeleteDBConnection(id)
 }
 

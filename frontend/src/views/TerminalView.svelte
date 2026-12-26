@@ -7,6 +7,7 @@
   import { makeWindowInstanceTag } from '../lib/window';
   import { sitesApi } from '../modules/sites/api';
   import type { ProjectTask, Site } from '../lib/types';
+  import DaemonSessionsDialog from './terminal/DaemonSessionsDialog.svelte';
   import TerminalHistoryPane from './terminal/TerminalHistoryPane.svelte';
   import TerminalRunnerPane from './terminal/TerminalRunnerPane.svelte';
   import TerminalStage from './terminal/TerminalStage.svelte';
@@ -49,6 +50,7 @@
   let siteTasks = $state.raw<ProjectTask[]>([]);
   let showInteractiveHistory = $state(false);
   let runnerHistoryCollapsed = $state(false);
+  let showDaemonSessions = $state(false);
   let lastOpenSeq = 0;
   let lastDispatchSeq = 0;
   let lastActionSeq = 0;
@@ -129,6 +131,26 @@
             onSelect: () => triggerActiveTabAction('clear'),
           },
           { id: 'restart', label: 'Restart shell', icon: 'refresh', onSelect: ts.requestRestartActive },
+          ...(ts.activeTabId
+            ? [
+                {
+                  id: 'kill-session',
+                  label: 'Kill shell session',
+                  icon: 'trash',
+                  danger: true,
+                  onSelect: () => ts.killTabSession(ts.activeTabId),
+                } as UiMenuItem,
+              ]
+            : []),
+          {
+            id: 'daemon-sessions',
+            label: ts.daemonPTYs.length > 0 ? `Daemon sessions (${ts.daemonPTYs.length})…` : 'Daemon sessions…',
+            icon: 'terminal',
+            onSelect: () => {
+              showDaemonSessions = true;
+              void ts.refreshDaemonPTYs();
+            },
+          },
           {
             id: 'history-toggle',
             label: showInteractiveHistory ? 'Hide recent commands' : 'Show recent commands',
@@ -359,6 +381,20 @@
     ts.confirmState = null;
     fn?.();
   }}
+/>
+
+<DaemonSessionsDialog
+  open={showDaemonSessions}
+  sessions={ts.daemonPTYs}
+  loading={ts.daemonPTYsLoading}
+  error={ts.daemonPTYsError}
+  onClose={() => (showDaemonSessions = false)}
+  onRefresh={() => void ts.refreshDaemonPTYs()}
+  onAttach={(session) => {
+    ts.attachDaemonPTY(session);
+    showDaemonSessions = false;
+  }}
+  onKill={(id) => void ts.killDaemonPTY(id)}
 />
 
 <style>

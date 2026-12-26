@@ -22,8 +22,9 @@ const (
 	// EventPTYData is published when a detachable PTY session emits stdout/stderr bytes.
 	EventPTYData = "pty:data"
 	// EventPTYExit is published when a detachable PTY session exits.
-	EventPTYExit = "pty:exit"
-	maxMuxPTYs   = 32
+	EventPTYExit        = "pty:exit"
+	maxMuxPTYs          = 32
+	defaultPTYExitedTTL = 5 * time.Minute
 )
 
 // PTYBackend abstracts the OS PTY session manager so PTYMux is testable cross-platform.
@@ -172,6 +173,7 @@ type muxPTYSession struct {
 	cols      int
 	rows      int
 	createdAt time.Time
+	exitedAt  time.Time
 	running   bool
 	exitCode  uint32
 	ring      *scrollbackRing
@@ -199,10 +201,11 @@ func (s *muxPTYSession) info() PTYSessionInfo {
 
 // PTYMux owns detachable PTY sessions inside dev0d with a 64 KiB scrollback ring per session.
 type PTYMux struct {
-	mu       sync.Mutex
-	backend  PTYBackend
-	srv      *Server
-	sessions map[string]*muxPTYSession
+	mu        sync.Mutex
+	backend   PTYBackend
+	srv       *Server
+	exitedTTL time.Duration
+	sessions  map[string]*muxPTYSession
 }
 
 // NewPTYMux constructs a detachable PTY registry backed by backend (defaults to pty.NewStreamManager).
@@ -211,9 +214,45 @@ func NewPTYMux(backend PTYBackend, srv *Server) *PTYMux {
 		backend = pty.NewStreamManager()
 	}
 	return &PTYMux{
-		backend:  backend,
-		srv:      srv,
-		sessions: make(map[string]*muxPTYSession),
+		backend:   backend,
+		srv:       srv,
+		exitedTTL: defaultPTYExitedTTL,
+		sessions:  make(map[string]*muxPTYSession),
+	}
+}
+
+// SetExitedTTL configures how long an exited session with attached clients/subscribers is retained.
+// Exited sessions with zero clients and zero subscribers are pruned immediately.
+func (m *PTYMux) SetExitedTTL(d time.Duration) {
+	m.mu.Lock()
+	if d <= 0 {
+		m.exitedTTL = defaultPTYExitedTTL
+	} else {
+		m.exitedTTL = d
+	}
+	m.mu.Unlock()
+}
+
+func (m *PTYMux) pruneExitedLocked(now time.Time) {
+	ttl := m.exitedTTL
+	if ttl <= 0 {
+		ttl = defaultPTYExitedTTL
+	}
+	for id, sess := range m.sessions {
+		if sess.running {
+			continue
+		}
+		if len(sess.clients) == 0 && len(sess.subs) == 0 {
+			delete(m.sessions, id)
+			continue
+		}
+		if !sess.exitedAt.IsZero() && now.Sub(sess.exitedAt) >= ttl {
+			for sid, ch := range sess.subs {
+				close(ch)
+				delete(sess.subs, sid)
+			}
+			delete(m.sessions, id)
+		}
 	}
 }
 
@@ -267,6 +306,7 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	}
 
 	m.mu.Lock()
+	m.pruneExitedLocked(time.Now().UTC())
 	if _, dup := m.sessions[id]; dup {
 		m.mu.Unlock()
 		return PTYSessionInfo{}, fmt.Errorf("pty session %q already exists", id)
@@ -321,15 +361,21 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 		}
 	}
 	onExit := func(code uint32, err error) {
+		now := time.Now().UTC()
 		m.mu.Lock()
 		if cur := m.sessions[id]; cur == sess {
 			cur.running = false
 			cur.exitCode = code
+			cur.exitedAt = now
 			for sid, ch := range cur.subs {
 				close(ch)
 				delete(cur.subs, sid)
 			}
+			if len(cur.clients) == 0 {
+				delete(m.sessions, id)
+			}
 		}
+		m.pruneExitedLocked(now)
 		m.mu.Unlock()
 		if m.srv != nil {
 			ev := PTYExitEvent{ID: id, ExitCode: code}
@@ -405,7 +451,11 @@ func (m *PTYMux) Detach(p PTYAttachParams) (PTYSessionInfo, error) {
 	} else {
 		clear(sess.clients)
 	}
-	return sess.info(), nil
+	info := sess.info()
+	if !sess.running && len(sess.clients) == 0 && len(sess.subs) == 0 {
+		delete(m.sessions, id)
+	}
+	return info, nil
 }
 
 // Write forwards input bytes into the hosted PTY session.
@@ -454,6 +504,7 @@ func (m *PTYMux) Resize(p PTYResizeParams) error {
 func (m *PTYMux) List() []PTYSessionInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneExitedLocked(time.Now().UTC())
 	out := make([]PTYSessionInfo, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		out = append(out, s.info())
@@ -528,6 +579,9 @@ func (m *PTYMux) unsubscribeOutput(id string, subID uint64) {
 	m.mu.Lock()
 	if sess, ok := m.sessions[id]; ok {
 		delete(sess.subs, subID)
+		if !sess.running && len(sess.clients) == 0 && len(sess.subs) == 0 {
+			delete(m.sessions, id)
+		}
 	}
 	m.mu.Unlock()
 }

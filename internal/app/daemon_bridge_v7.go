@@ -331,11 +331,12 @@ func ReportDaemonDBPoolTelemetry(ctx context.Context, endpoint, poolID string, d
 }
 
 type daemonPTYAttach struct {
-	client *daemon.Client
-	conn   *daemon.MuxConn
-	stream *daemon.MuxStream
-	cancel context.CancelFunc
-	batch  *ptyBatchEmitter
+	client   *daemon.Client
+	clientID string
+	conn     *daemon.MuxConn
+	stream   *daemon.MuxStream
+	cancel   context.CancelFunc
+	batch    *ptyBatchEmitter
 }
 
 func (m *TerminalModule) resolveDaemonPTYClient(deps Deps) (*daemon.Client, bool) {
@@ -385,7 +386,7 @@ func detachDaemonPTYHandle(id string, r *daemonPTYAttach) {
 	}
 	if r.client != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
-		_, _ = r.client.DetachPTY(ctx, daemon.PTYAttachParams{ID: id})
+		_, _ = r.client.DetachPTY(ctx, daemon.PTYAttachParams{ID: id, ClientID: r.clientID})
 		cancel()
 	}
 }
@@ -393,7 +394,8 @@ func detachDaemonPTYHandle(id string, r *daemonPTYAttach) {
 func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessionID, workDir, shell string, env []string, cols, rows int, batch *ptyBatchEmitter) error {
 	ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
 	defer cancel()
-	if _, err := client.AttachPTY(ctx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows}); err != nil {
+	att, err := client.AttachPTY(ctx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows})
+	if err != nil {
 		cfg := deps.GetConfig()
 		_, cErr := client.CreatePTY(ctx, daemon.PTYCreateParams{
 			ID:       sessionID,
@@ -408,11 +410,20 @@ func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessio
 		if cErr != nil {
 			return cErr
 		}
+		att, err = client.AttachPTY(ctx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows})
+		if err != nil {
+			_ = client.KillPTY(ctx, sessionID)
+			return err
+		}
 	}
+	clientID := strings.TrimSpace(att.ClientID)
 	sCtx, sCancel := context.WithCancel(context.Background())
-	muxConn, muxStream, err := client.StreamPTY(sCtx, daemon.PTYAttachParams{ID: sessionID, Cols: cols, Rows: rows})
+	muxConn, muxStream, err := client.StreamPTY(sCtx, daemon.PTYAttachParams{ID: sessionID, ClientID: clientID, Cols: cols, Rows: rows})
 	if err != nil {
 		sCancel()
+		dCtx, dCancel := context.WithTimeout(context.Background(), daemon.DefaultDialTimeout)
+		_, _ = client.DetachPTY(dCtx, daemon.PTYAttachParams{ID: sessionID, ClientID: clientID})
+		dCancel()
 		return err
 	}
 	m.mu.Lock()
@@ -420,7 +431,14 @@ func attachDaemonPTY(m *TerminalModule, client *daemon.Client, deps Deps, sessio
 	if m.remotePTYs == nil {
 		m.remotePTYs = make(map[string]*daemonPTYAttach)
 	}
-	m.remotePTYs[sessionID] = &daemonPTYAttach{client: client, conn: muxConn, stream: muxStream, cancel: sCancel, batch: batch}
+	m.remotePTYs[sessionID] = &daemonPTYAttach{
+		client:   client,
+		clientID: clientID,
+		conn:     muxConn,
+		stream:   muxStream,
+		cancel:   sCancel,
+		batch:    batch,
+	}
 	m.mu.Unlock()
 	if prev != nil {
 		detachDaemonPTYHandle(sessionID, prev)

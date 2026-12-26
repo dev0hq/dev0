@@ -112,10 +112,18 @@ func (c *clientConn) send(f Frame) error {
 }
 
 type subscriber struct {
-	client *clientConn
-	topics map[string]bool // empty means all topics
-	ch     chan Frame
-	done   chan struct{}
+	client  *clientConn
+	version int
+	topics  map[string]bool // empty means all topics
+	ch      chan Frame
+	done    chan struct{}
+}
+
+func withFrameVersion(f Frame, version int) Frame {
+	if ValidateIPCv7Version(version) {
+		f.Version = version
+	}
+	return f
 }
 
 func (s *subscriber) matches(event string) bool {
@@ -438,11 +446,11 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 			return
 		}
 		if frame.Type != FrameTypeRequest {
-			_ = cc.send(NewErrorResponse("error", ErrCodeInvalidFrame, "client must send request frames"))
+			_ = cc.send(withFrameVersion(NewErrorResponse("error", ErrCodeInvalidFrame, "client must send request frames"), frame.Version))
 			return
 		}
 		if s.shuttingDown.Load() {
-			_ = cc.send(NewErrorResponse(frame.ID, ErrCodeShutdown, "daemon is shutting down"))
+			_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeShutdown, "daemon is shutting down"), frame.Version))
 			return
 		}
 		if frame.Method == "subscribe" {
@@ -451,23 +459,23 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 			}
 			if len(frame.Params) > 0 {
 				if err := json.Unmarshal(frame.Params, &params); err != nil {
-					_ = cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()))
+					_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()), frame.Version))
 					continue
 				}
 			}
 			if sub != nil {
 				s.removeSubscriber(sub)
 			}
-			sub = s.addSubscriber(cc, params.Topics)
+			sub = s.addSubscriber(cc, frame.Version, params.Topics)
 			resp, rErr := NewResponse(frame.ID, map[string]any{
 				"subscribed": true,
 				"topics":     params.Topics,
 			})
 			if rErr != nil {
-				_ = cc.send(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()))
+				_ = cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()), frame.Version))
 				continue
 			}
-			if err := cc.send(resp); err != nil {
+			if err := cc.send(withFrameVersion(resp, frame.Version)); err != nil {
 				return
 			}
 			continue
@@ -485,8 +493,7 @@ func (s *Server) handleConn(ctx context.Context, cc *clientConn) {
 			continue
 		}
 
-		resp := s.dispatch(ctx, frame)
-		resp.Version = frame.Version
+		resp := withFrameVersion(s.dispatch(ctx, frame), frame.Version)
 		if err := cc.send(resp); err != nil {
 			return
 		}
@@ -499,22 +506,23 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 		Method   string          `json:"method"`
 		Params   json.RawMessage `json:"params,omitempty"`
 	}
+	frameVer := frame.Version
 	if len(frame.Params) == 0 || json.Unmarshal(frame.Params, &params) != nil {
-		return cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "invalid stream.open params"))
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "invalid stream.open params"), frameVer))
 	}
 	method := strings.TrimSpace(params.Method)
 	s.mu.RLock()
 	handler, ok := s.streamHandlers[method]
 	s.mu.RUnlock()
 	if !ok {
-		return cc.send(NewErrorResponse(frame.ID, ErrCodeMethodNotFound, fmt.Sprintf("unknown stream method %q", method)))
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeMethodNotFound, fmt.Sprintf("unknown stream method %q", method)), frameVer))
 	}
 	streamID := strings.TrimSpace(params.StreamID)
 	if streamID == "" {
 		streamID = fmt.Sprintf("st-%d", s.streamSeq.Add(1))
 	}
 	if err := validateID(streamID); err != nil {
-		return cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()))
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, err.Error()), frameVer))
 	}
 	sCtx, sCancel := context.WithCancel(ctx)
 	cc.streamsMu.Lock()
@@ -524,28 +532,30 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 	cc.streams[streamID] = sCancel
 	cc.streamsMu.Unlock()
 
+	cleanupStream := func() {
+		sCancel()
+		cc.streamsMu.Lock()
+		delete(cc.streams, streamID)
+		cc.streamsMu.Unlock()
+	}
+
 	resp, rErr := NewResponse(frame.ID, map[string]any{
 		"streamId": streamID,
 		"method":   method,
 	})
 	if rErr != nil {
-		sCancel()
-		return cc.send(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()))
+		cleanupStream()
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInternal, rErr.Error()), frameVer))
 	}
-	if err := cc.send(resp); err != nil {
-		sCancel()
+	if err := cc.send(withFrameVersion(resp, frameVer)); err != nil {
+		cleanupStream()
 		return err
 	}
 
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		defer func() {
-			sCancel()
-			cc.streamsMu.Lock()
-			delete(cc.streams, streamID)
-			cc.streamsMu.Unlock()
-		}()
+		defer cleanupStream()
 		var seq atomic.Uint64
 		var eofSent atomic.Bool
 		send := func(payload any, eof bool) error {
@@ -556,7 +566,7 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 			if err != nil {
 				return err
 			}
-			return cc.send(chunk)
+			return cc.send(withFrameVersion(chunk, frameVer))
 		}
 		err := handler(sCtx, params.Params, send)
 		if !eofSent.Load() && sCtx.Err() == nil {
@@ -565,7 +575,7 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 				payload = map[string]string{"error": err.Error()}
 			}
 			if chunk, cErr := NewStreamChunk(streamID, seq.Add(1), payload, true); cErr == nil {
-				_ = cc.send(chunk)
+				_ = cc.send(withFrameVersion(chunk, frameVer))
 			}
 		}
 	}()
@@ -577,7 +587,7 @@ func (s *Server) handleStreamClose(cc *clientConn, frame Frame) error {
 		StreamID string `json:"streamId"`
 	}
 	if len(frame.Params) == 0 || json.Unmarshal(frame.Params, &params) != nil || strings.TrimSpace(params.StreamID) == "" {
-		return cc.send(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "streamId is required"))
+		return cc.send(withFrameVersion(NewErrorResponse(frame.ID, ErrCodeInvalidParams, "streamId is required"), frame.Version))
 	}
 	cc.streamsMu.Lock()
 	cancel, ok := cc.streams[params.StreamID]
@@ -589,7 +599,7 @@ func (s *Server) handleStreamClose(cc *clientConn, frame Frame) error {
 		cancel()
 	}
 	resp, _ := NewResponse(frame.ID, map[string]any{"closed": ok, "streamId": params.StreamID})
-	return cc.send(resp)
+	return cc.send(withFrameVersion(resp, frame.Version))
 }
 
 func (s *Server) handleHello(raw json.RawMessage) (HelloResult, error) {
@@ -672,7 +682,7 @@ func (s *Server) dispatch(ctx context.Context, frame Frame) Frame {
 	return resp
 }
 
-func (s *Server) addSubscriber(cc *clientConn, topics []string) *subscriber {
+func (s *Server) addSubscriber(cc *clientConn, version int, topics []string) *subscriber {
 	topicMap := make(map[string]bool, len(topics))
 	for _, t := range topics {
 		t = strings.TrimSpace(t)
@@ -681,10 +691,11 @@ func (s *Server) addSubscriber(cc *clientConn, topics []string) *subscriber {
 		}
 	}
 	sub := &subscriber{
-		client: cc,
-		topics: topicMap,
-		ch:     make(chan Frame, s.cfg.SubscriberBuffer),
-		done:   make(chan struct{}),
+		client:  cc,
+		version: version,
+		topics:  topicMap,
+		ch:      make(chan Frame, s.cfg.SubscriberBuffer),
+		done:    make(chan struct{}),
 	}
 	s.mu.Lock()
 	s.subs[sub] = struct{}{}
@@ -699,7 +710,7 @@ func (s *Server) addSubscriber(cc *clientConn, topics []string) *subscriber {
 			case <-sub.done:
 				return
 			case f := <-sub.ch:
-				if err := sub.client.send(f); err != nil {
+				if err := sub.client.send(withFrameVersion(f, sub.version)); err != nil {
 					_ = sub.client.conn.Close()
 					return
 				}
