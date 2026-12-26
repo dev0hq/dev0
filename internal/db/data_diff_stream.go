@@ -212,8 +212,12 @@ func openDiffCursor(ctx context.Context, handle *sql.DB, engine, table string, k
 	}
 	cols, err := rows.Columns()
 	if err != nil {
-		_ = rows.Close()
+		_ = rows.Close() //nolint:sqlclosecheck // ownership transfers to returned diffCursor.Close() on success
 		return nil, err
+	}
+	if rerr := rows.Err(); rerr != nil {
+		_ = rows.Close()
+		return nil, rerr
 	}
 	raw := make([]any, len(cols))
 	ptrs := make([]any, len(cols))

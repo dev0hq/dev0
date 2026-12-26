@@ -171,7 +171,7 @@ func TestLiveProxyHooksStartReloadFallbackAndIPCTap(t *testing.T) {
 	go func() { done <- srv.Serve(ctx, ln) }()
 	defer func() {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 	}()
 
 	client := NewClient(ep, DefaultDialTimeout)

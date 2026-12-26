@@ -201,7 +201,7 @@ func TestIPCV4HelloUpgradeHandoffAndMuxStreaming(t *testing.T) {
 	}
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck
 }
 
 func TestPTYMuxCreateAttachDetachScrollbackAndKill(t *testing.T) {
@@ -272,7 +272,7 @@ func TestPTYMuxCreateAttachDetachScrollbackAndKill(t *testing.T) {
 	}
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck
 }
 
 func TestPTYMuxCreateInvalidOverlayUnlocks(t *testing.T) {

@@ -19,6 +19,7 @@ func (d *DB) ensureRedisFolderColumn() error {
 		if err != nil {
 			return err
 		}
+		defer func() { _ = rows.Close() }()
 		hasFolder := false
 		for rows.Next() {
 			var (
@@ -30,7 +31,6 @@ func (d *DB) ensureRedisFolderColumn() error {
 				pk      int
 			)
 			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-				_ = rows.Close()
 				return err
 			}
 			if strings.EqualFold(name, "folder") {
@@ -38,7 +38,6 @@ func (d *DB) ensureRedisFolderColumn() error {
 			}
 		}
 		if err := rows.Err(); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		_ = rows.Close()

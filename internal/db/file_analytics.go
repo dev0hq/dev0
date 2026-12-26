@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -213,7 +214,7 @@ func parseCSVSource(path string, maxRows int) ([]string, [][]any, bool, error) {
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
 	header, err := r.Read()
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return nil, nil, false, fmt.Errorf("CSV file is empty")
 	}
 	if err != nil {

@@ -204,7 +204,7 @@ func parseOpenAPI3Collection(raw string) (ImportedCollection, error) {
 			if op.RequestBody != nil {
 				if jm, ok := op.RequestBody.Content["application/json"]; ok {
 					hdrs["Content-Type"] = "application/json"
-					var exVal any = jm.Example
+					exVal := jm.Example
 					if exVal == nil && len(jm.Examples) > 0 {
 						exNames := make([]string, 0, len(jm.Examples))
 						for ek := range jm.Examples {

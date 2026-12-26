@@ -300,6 +300,7 @@ func exportSanitizedHTTPCollections(deps Deps) []config.TeamBundleHTTPCollection
 	if err != nil {
 		return nil
 	}
+	defer func() { _ = rows.Close() }()
 	type colRow struct {
 		id   string
 		name string
@@ -311,7 +312,7 @@ func exportSanitizedHTTPCollections(deps Deps) []config.TeamBundleHTTPCollection
 			cols = append(cols, c)
 		}
 	}
-	_ = rows.Close()
+	_ = rows.Err()
 
 	var out []config.TeamBundleHTTPCollection
 	for _, c := range cols {
@@ -320,33 +321,36 @@ func exportSanitizedHTTPCollections(deps Deps) []config.TeamBundleHTTPCollection
 			continue
 		}
 		var reqs []config.TeamBundleHTTPRequest
-		for rrows.Next() {
-			var name, raw string
-			if rrows.Scan(&name, &raw) != nil {
-				continue
-			}
-			var r httpclient.Request
-			if json.Unmarshal([]byte(raw), &r) != nil {
-				continue
-			}
-			cleanHdrs := make(map[string]string)
-			for hk, hv := range r.Headers {
-				lower := strings.ToLower(strings.TrimSpace(hk))
-				if lower == "authorization" || lower == "cookie" || lower == "set-cookie" ||
-					strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "api-key") || strings.Contains(lower, "apikey") {
+		func() {
+			defer func() { _ = rrows.Close() }()
+			for rrows.Next() {
+				var name, raw string
+				if rrows.Scan(&name, &raw) != nil {
 					continue
 				}
-				cleanHdrs[hk] = store.Redact(hv)
+				var r httpclient.Request
+				if json.Unmarshal([]byte(raw), &r) != nil {
+					continue
+				}
+				cleanHdrs := make(map[string]string)
+				for hk, hv := range r.Headers {
+					lower := strings.ToLower(strings.TrimSpace(hk))
+					if lower == "authorization" || lower == "cookie" || lower == "set-cookie" ||
+						strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "api-key") || strings.Contains(lower, "apikey") {
+						continue
+					}
+					cleanHdrs[hk] = store.Redact(hv)
+				}
+				reqs = append(reqs, config.TeamBundleHTTPRequest{
+					Name:    store.Redact(name),
+					Method:  r.Method,
+					URL:     store.Redact(r.URL),
+					Headers: cleanHdrs,
+					Body:    store.Redact(r.Body),
+				})
 			}
-			reqs = append(reqs, config.TeamBundleHTTPRequest{
-				Name:    store.Redact(name),
-				Method:  r.Method,
-				URL:     store.Redact(r.URL),
-				Headers: cleanHdrs,
-				Body:    store.Redact(r.Body),
-			})
-		}
-		_ = rrows.Close()
+			_ = rrows.Err()
+		}()
 		out = append(out, config.TeamBundleHTTPCollection{
 			Name:     store.Redact(c.name),
 			Requests: reqs,

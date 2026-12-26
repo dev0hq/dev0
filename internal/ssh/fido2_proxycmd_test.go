@@ -46,10 +46,10 @@ func makeTestSKECDSAPubBlob(t *testing.T, app string) []byte {
 		t.Fatal(err)
 	}
 	// Uncompressed SEC1 point encoding: 0x04 || X(32) || Y(32)
-	q := make([]byte, 65)
-	q[0] = 0x04
-	priv.PublicKey.X.FillBytes(q[1:33])
-	priv.PublicKey.Y.FillBytes(q[33:65])
+	q, err := priv.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
 	appendSSHString(&buf, []byte(KeyTypeSKECDSA))
 	appendSSHString(&buf, []byte("nistp256"))

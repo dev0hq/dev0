@@ -92,7 +92,7 @@ func TestMCPHubV3CapabilitiesApprovalRelayAndSSE(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	st, token, err := hub.Start(MCPModeInteractiveWrite, 0)
 	if err != nil || !st.Running || token == "" {

@@ -360,7 +360,7 @@ func (api *HTTPAPI) SendHTTPMultipartRequest(
 	req httpclient.Request,
 	files []httpclient.MultipartFile,
 ) (httpclient.Response, error) {
-	return api.executeHTTPRequestWithJar(nil, requestID, envID, cookieScope, req, files, true, true)
+	return api.executeHTTPRequestWithJar(context.TODO(), requestID, envID, cookieScope, req, files, true, true)
 }
 
 // GraphQLWSFrameEvent carries one streamed GraphQL WS frame keyed by subscription ID.

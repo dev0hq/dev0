@@ -93,10 +93,10 @@ func syncSearchFTSIndex(db *store.DB, docs []GlobalSearchHit) {
 		_ = tx.Rollback()
 		return
 	}
+	defer func() { _ = stmt.Close() }()
 	for _, d := range docs {
 		_, _ = stmt.Exec(d.Kind+":"+d.ID, d.Title, d.Subtitle, d.Kind)
 	}
-	_ = stmt.Close()
 	_ = tx.Commit()
 }
 
@@ -360,7 +360,12 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 		}
 		// Saved SQL queries & HTTP saved requests
 		if a.db.SQL() != nil {
-			if rows, err := a.db.SQL().Query(`SELECT id, title, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC, title LIMIT 200`); err == nil {
+			func() {
+				rows, err := a.db.SQL().Query(`SELECT id, title, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC, title LIMIT 200`)
+				if err != nil {
+					return
+				}
+				defer func() { _ = rows.Close() }()
 				for rows.Next() {
 					var id, title, folder, sqlText, updatedAt string
 					if rows.Scan(&id, &title, &folder, &sqlText, &updatedAt) == nil {
@@ -374,9 +379,14 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 						addWithRecency("db_query", id, title, sub, "database", id, "query", updatedAt)
 					}
 				}
-				_ = rows.Close()
-			}
-			if rows, err := a.db.SQL().Query(`SELECT id, name, request_json, updated_at FROM http_requests ORDER BY updated_at DESC, name LIMIT 200`); err == nil {
+				_ = rows.Err()
+			}()
+			func() {
+				rows, err := a.db.SQL().Query(`SELECT id, name, request_json, updated_at FROM http_requests ORDER BY updated_at DESC, name LIMIT 200`)
+				if err != nil {
+					return
+				}
+				defer func() { _ = rows.Close() }()
 				for rows.Next() {
 					var id, name, raw, updatedAt string
 					if rows.Scan(&id, &name, &raw, &updatedAt) == nil {
@@ -392,8 +402,8 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 						addWithRecency("http_request", id, name, sub, "http", id, method, updatedAt)
 					}
 				}
-				_ = rows.Close()
-			}
+				_ = rows.Err()
+			}()
 		}
 	}
 

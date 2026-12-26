@@ -164,7 +164,7 @@ func TestDaemonServiceBackendDelegationAndFallback(t *testing.T) {
 		t.Fatalf("StopDaemonProcess: %v", err)
 	}
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck
 	case <-time.After(2 * time.Second):
 		t.Fatal("daemon did not exit")
 	}

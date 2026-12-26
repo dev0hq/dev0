@@ -90,9 +90,10 @@ func NormalizeGraphQLIntrospection(body string) (GraphQLSchemaSummary, error) {
 			}
 		}
 		sort.Strings(fields)
-		if name == queryTypeName {
+		switch name {
+		case queryTypeName:
 			summary.QueryFields = append([]string(nil), fields...)
-		} else if name == mutationTypeName {
+		case mutationTypeName:
 			summary.MutationFields = append([]string(nil), fields...)
 		}
 		summary.Types = append(summary.Types, GraphQLTypeSummary{

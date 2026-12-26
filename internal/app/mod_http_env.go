@@ -310,5 +310,5 @@ func (api *HTTPAPI) executeHTTPRequestWithJar(
 // when envID is empty) overlaid with ephemeral sessionVars, executes the request through the
 // unified cookie-jar executor, and records only the uninterpolated redacted request in http_history.
 func (api *HTTPAPI) SendHTTPRequestWithEnv(requestID, envID string, req httpclient.Request) (httpclient.Response, error) {
-	return api.executeHTTPRequestWithJar(nil, requestID, envID, "", req, nil, true, true)
+	return api.executeHTTPRequestWithJar(context.TODO(), requestID, envID, "", req, nil, true, true)
 }

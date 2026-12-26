@@ -96,7 +96,7 @@ func TestIPCv5NegotiationPoolBrokerAndWindowSync(t *testing.T) {
 	}
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck
 }
 
 func FuzzDaemonIPCv5(f *testing.F) {

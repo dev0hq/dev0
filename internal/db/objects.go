@@ -125,11 +125,11 @@ func listMSSQLObjects(ctx context.Context, handle *sql.DB, schema string) ([]DBO
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var obj DBObjectInfo
 		var typ string
 		if err := rows.Scan(&obj.Schema, &obj.Name, &typ, &obj.RowCountEst); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
 		typ = strings.TrimSpace(typ)
@@ -205,6 +205,7 @@ func listMySQLObjects(ctx context.Context, handle *sql.DB) ([]DBObjectInfo, erro
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = tblRows.Close() }()
 	for tblRows.Next() {
 		var name, tableType string
 		var obj DBObjectInfo
@@ -212,7 +213,6 @@ func listMySQLObjects(ctx context.Context, handle *sql.DB) ([]DBObjectInfo, erro
 			&name, &tableType, &obj.Engine, &obj.RowCountEst, &obj.DataBytes,
 			&obj.IndexBytes, &obj.AutoIncrement, &obj.Collation, &obj.UpdatedAt, &obj.Comment,
 		); err != nil {
-			_ = tblRows.Close()
 			return nil, err
 		}
 		obj.Name = name
@@ -305,11 +305,11 @@ func listPostgresObjects(ctx context.Context, handle *sql.DB, schema string) ([]
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = relRows.Close() }()
 	for relRows.Next() {
 		var obj DBObjectInfo
 		var relkind string
 		if err := relRows.Scan(&obj.Schema, &obj.Name, &relkind, &obj.RowCountEst, &obj.DataBytes, &obj.IndexBytes, &obj.Comment); err != nil {
-			_ = relRows.Close()
 			return nil, err
 		}
 		switch relkind {
@@ -531,7 +531,7 @@ func getObjectDDLWithHandle(ctx context.Context, handle *sql.DB, eng, schema, ki
 			}
 			return def, err
 		default:
-			return "", fmt.Errorf("Postgres does not support DDL lookup for %q", kind)
+			return "", fmt.Errorf("postgres does not support DDL lookup for %q", kind)
 		}
 	case "mssql":
 		if schema == "" {

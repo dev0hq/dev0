@@ -2,6 +2,7 @@ package redisx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -55,13 +56,13 @@ func EvalLua(ctx context.Context, conn store.DBConnection, pw, script string, ke
 // EvalLua executes a Redis Lua script using Client pooling and optional SSH tunneling.
 func (c *Client) EvalLua(ctx context.Context, conn store.DBConnection, pw, script string, keys, args []string, readOnly bool) (any, error) {
 	if strings.TrimSpace(script) == "" {
-		return nil, fmt.Errorf("Lua script is required")
+		return nil, fmt.Errorf("lua script is required")
 	}
 	if len(script) > maxLuaScriptBytes {
-		return nil, fmt.Errorf("Lua script exceeds maximum size (%d bytes)", maxLuaScriptBytes)
+		return nil, fmt.Errorf("lua script exceeds maximum size (%d bytes)", maxLuaScriptBytes)
 	}
 	if len(keys)+len(args) > maxLuaArgs {
-		return nil, fmt.Errorf("Lua script exceeds maximum key+arg count (%d)", maxLuaArgs)
+		return nil, fmt.Errorf("lua script exceeds maximum key+arg count (%d)", maxLuaArgs)
 	}
 
 	effectiveRO := readOnly || conn.ReadOnly
@@ -89,7 +90,7 @@ func (c *Client) EvalLua(ctx context.Context, conn store.DBConnection, pw, scrip
 
 	res, err := rc.Do(callCtx, doArgs...).Result()
 	if err != nil {
-		if err == redis.Nil {
+		if errors.Is(err, redis.Nil) {
 			return nil, nil
 		}
 		if effectiveRO && isUnknownCommandErr(err, "EVAL_RO") {
@@ -161,7 +162,7 @@ func (c *Client) RunPipeline(ctx context.Context, conn store.DBConnection, pw st
 		safeLine := sanitizeRedisCommandLine(line)
 		val, cmdErr := cmds[i].Result()
 		if cmdErr != nil {
-			if cmdErr == redis.Nil {
+			if errors.Is(cmdErr, redis.Nil) {
 				results[i] = PipelineCmdResult{
 					Command: safeLine,
 					OK:      true,

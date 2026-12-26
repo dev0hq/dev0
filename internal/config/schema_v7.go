@@ -28,45 +28,11 @@ type configFileV7 struct {
 
 func toConfigFileV7(cfg Config) configFileV7 {
 	v8 := toConfigFileV8(cfg)
-	return configFileV7{
-		SchemaVersion:  v8.SchemaVersion,
-		UI:             v8.UI,
-		Network:        v8.Network,
-		Runtimes:       v8.Runtimes,
-		BackupsAndLogs: v8.BackupsAndLogs,
-		Desktop:        v8.Desktop,
-		Safety:         v8.Safety,
-		MCP:            v8.MCP,
-		Modules:        v8.Modules,
-		Overrides:      v8.Overrides,
-		Daemon:         v8.Daemon,
-		Remotes:        v8.Remotes,
-		Proxy:          v8.Proxy,
-		WindowSync:     v8.WindowSync,
-		ActiveOverlay:  v8.ActiveOverlay,
-		Worktrees:      v8.Worktrees,
-	}
+	return configFileV7(v8)
 }
 
 func fromConfigFileV7(v7 configFileV7) Config {
-	return fromConfigFileV8(configFileV8{
-		SchemaVersion:  v7.SchemaVersion,
-		UI:             v7.UI,
-		Network:        v7.Network,
-		Runtimes:       v7.Runtimes,
-		BackupsAndLogs: v7.BackupsAndLogs,
-		Desktop:        v7.Desktop,
-		Safety:         v7.Safety,
-		MCP:            v7.MCP,
-		Modules:        v7.Modules,
-		Overrides:      v7.Overrides,
-		Daemon:         v7.Daemon,
-		Remotes:        v7.Remotes,
-		Proxy:          v7.Proxy,
-		WindowSync:     v7.WindowSync,
-		ActiveOverlay:  v7.ActiveOverlay,
-		Worktrees:      v7.Worktrees,
-	})
+	return fromConfigFileV8(configFileV8(v7))
 }
 
 func marshalConfigV7(cfg Config) ([]byte, error) {

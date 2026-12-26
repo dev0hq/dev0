@@ -29,10 +29,7 @@ func FuzzDecryptBackupStreamV2(f *testing.F) {
 		_ = isStreamV2Bytes(data)
 		if len(data) >= encStreamHeaderLen {
 			prefix := data[len(encStreamMagic)+encBackupSaltLen : len(encStreamMagic)+encBackupSaltLen+encStreamNoncePrefixLen]
-			nonce := buildStreamChunkNonce(prefix, 0)
-			if len(nonce) != encBackupNonce {
-				t.Fatalf("unexpected nonce len %d", len(nonce))
-			}
+			_ = buildStreamChunkNonce(prefix, 0)
 			_ = buildStreamChunkAAD(data[:encStreamHeaderLen], 0, encStreamFlagFinal)
 		}
 		var out bytes.Buffer

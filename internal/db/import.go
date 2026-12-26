@@ -80,11 +80,6 @@ func writeStmtByte(cur *strings.Builder, b byte) error {
 	return nil
 }
 
-// splitSQLStream streams SQL statements from r into emit, keeping memory O(single statement).
-func splitSQLStream(r *bufio.Reader, emit func(stmt string) error) error {
-	return splitSQLStreamForDialect(r, DialectMySQL, emit)
-}
-
 // SplitSQLStatements splits a SQL dump safely respecting quotes, escapes, comments, and DELIMITER.
 func SplitSQLStatements(sqlText string) []string {
 	return SplitSQLStatementsForDialect(sqlText, string(DialectMySQL))

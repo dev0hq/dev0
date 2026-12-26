@@ -151,10 +151,6 @@ func isParamStart(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
 
-func isParamCont(b byte) bool {
-	return isParamStart(b) || (b >= '0' && b <= '9')
-}
-
 // LexSQL tokenizes sqlText according to mode, preserving byte offsets for every token.
 // Whitespace is skipped between tokens. unclosed is true when any string, quoted identifier,
 // dollar-quote, block comment, or executable comment is left open at EOF.
@@ -610,9 +606,10 @@ func checkBalancedParensWithLexer(s string, mode sqlScanMode) error {
 		if tok.Kind != SQLTokSymbol {
 			continue
 		}
-		if tok.Raw == "(" {
+		switch tok.Raw {
+		case "(":
 			depth++
-		} else if tok.Raw == ")" {
+		case ")":
 			depth--
 			if depth < 0 {
 				return fmt.Errorf("blocked: WHERE filter has unbalanced parentheses")

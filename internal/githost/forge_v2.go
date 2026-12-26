@@ -413,9 +413,10 @@ func (g *githubProvider) ListPullRequestsCursor(ctx context.Context, acct store.
 	}
 	normScope := normalizeScope(scope)
 	q := "is:pr is:open involves:@me"
-	if normScope == "authored" {
+	switch normScope {
+	case "authored":
 		q = "is:pr is:open author:@me"
-	} else if normScope == "review" {
+	case "review":
 		q = "is:pr is:open review-requested:@me"
 	}
 	u := fmt.Sprintf("%s/search/issues?q=%s&per_page=%d&page=%d", base, url.QueryEscape(q), limit, page)

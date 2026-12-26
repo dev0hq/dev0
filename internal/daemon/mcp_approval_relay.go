@@ -332,7 +332,7 @@ func (r *MCPApprovalRelay) RequestApproval(ctx context.Context, tool string, arg
 			r.mu.Lock()
 			_, _ = r.removeLocked(id)
 			r.mu.Unlock()
-			return fmt.Errorf("%w: publish %s: %v", ErrMCPNoGUIApprover, EventMCPApprovalRequest, err)
+			return fmt.Errorf("%w: publish %s: %w", ErrMCPNoGUIApprover, EventMCPApprovalRequest, err)
 		}
 	}
 

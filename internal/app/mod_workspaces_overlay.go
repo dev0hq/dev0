@@ -336,16 +336,19 @@ func (api *WorkspacesAPI) ExportDev0Bundle(projectDir, outPath string) (BundleEx
 		}
 		if deps.DB.SQL() != nil {
 			if rows, qerr := deps.DB.SQL().Query(`SELECT title, sql_text FROM saved_queries ORDER BY title LIMIT 200`); qerr == nil {
-				for rows.Next() {
-					var title, sqlText string
-					if rows.Scan(&title, &sqlText) == nil {
-						bundle.SavedQueries = append(bundle.SavedQueries, config.TeamBundleSavedQuery{
-							Name:  store.Redact(title),
-							Query: store.Redact(sqlText),
-						})
+				func() {
+					defer func() { _ = rows.Close() }()
+					for rows.Next() {
+						var title, sqlText string
+						if rows.Scan(&title, &sqlText) == nil {
+							bundle.SavedQueries = append(bundle.SavedQueries, config.TeamBundleSavedQuery{
+								Name:  store.Redact(title),
+								Query: store.Redact(sqlText),
+							})
+						}
 					}
-				}
-				_ = rows.Close()
+					_ = rows.Err()
+				}()
 			}
 			bundle.HTTPCollections = exportSanitizedHTTPCollections(deps)
 		}

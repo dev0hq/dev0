@@ -51,13 +51,13 @@ func makeTarBytes(t *testing.T, specs []tarSpec) []byte {
 			Linkname: s.linkname,
 			Size:     int64(len(s.body)),
 		}
-		if tf != tar.TypeReg && tf != tar.TypeRegA {
+		if tf != tar.TypeReg {
 			hdr.Size = 0
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			t.Fatalf("write tar header %s: %v", s.name, err)
 		}
-		if tf == tar.TypeReg || tf == tar.TypeRegA {
+		if tf == tar.TypeReg {
 			if _, err := tw.Write([]byte(s.body)); err != nil {
 				t.Fatalf("write tar body %s: %v", s.name, err)
 			}

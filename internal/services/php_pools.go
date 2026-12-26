@@ -447,7 +447,6 @@ func (m *Manager) superviseMultiWorkerPHPPool(key, version, cleanExe string, ent
 				ranFor := time.Since(lastStart)
 				m.mu.RLock()
 				stopping := entry.stopping || m.closed || m.stopGen[genKey] != entry.gen
-				assignJob := entry.job
 				m.mu.RUnlock()
 				if stopping {
 					return
@@ -483,7 +482,7 @@ func (m *Manager) superviseMultiWorkerPHPPool(key, version, cleanExe string, ent
 				}
 				m.mu.RLock()
 				stopping = entry.stopping || m.closed || m.stopGen[genKey] != entry.gen
-				assignJob = entry.job
+				assignJob := entry.job
 				m.mu.RUnlock()
 				if stopping {
 					return

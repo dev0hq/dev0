@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -224,13 +225,16 @@ func TestSupervisorStartCallStopAndRedact(t *testing.T) {
 		},
 	}
 
+	var loggedMu sync.Mutex
 	var logged []string
 	sup := NewSupervisor(SupervisorConfig{
 		Redact: func(s string) string {
 			return strings.ReplaceAll(s, "SUPER_SECRET_VALUE", "[REDACTED]")
 		},
 		OnLog: func(_, _, msg string) {
+			loggedMu.Lock()
 			logged = append(logged, msg)
+			loggedMu.Unlock()
 		},
 		RPCTimeout:  5 * time.Second,
 		StopTimeout: 2 * time.Second,
@@ -274,8 +278,11 @@ func TestSupervisorStartCallStopAndRedact(t *testing.T) {
 	if strings.Contains(after.LastStderr, "SUPER_SECRET_VALUE") || !strings.Contains(after.LastStderr, "[REDACTED]") {
 		t.Fatalf("expected redacted stderr, got %q", after.LastStderr)
 	}
-	if len(logged) == 0 || strings.Contains(strings.Join(logged, "\n"), "SUPER_SECRET_VALUE") {
-		t.Fatalf("expected redacted log callback entries, got %+v", logged)
+	loggedMu.Lock()
+	loggedCopy := append([]string(nil), logged...)
+	loggedMu.Unlock()
+	if len(loggedCopy) == 0 || strings.Contains(strings.Join(loggedCopy, "\n"), "SUPER_SECRET_VALUE") {
+		t.Fatalf("expected redacted log callback entries, got %+v", loggedCopy)
 	}
 }
 

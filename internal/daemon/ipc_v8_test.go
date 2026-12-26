@@ -45,7 +45,7 @@ func TestIPCv8NegotiationAndConnVersionLock(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	conn, err := Dial(ctx, ep)
 	if err != nil {
@@ -110,7 +110,7 @@ func TestIPCv8StreamFlowControlCreditsAndGuaranteedEOF(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	client := NewClient(ep, time.Second)
 	mc, err := client.DialMux(ctx)
@@ -262,7 +262,7 @@ func TestDBPoolBrokerV3SharedDataPlane(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	client := NewClient(ep, time.Second)
 	var rpcStatus DataPlaneStatus
@@ -325,7 +325,7 @@ func TestMCPHubV4StreamableHTTPSessionsAndExpiry(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	st, token, err := hub.Start(MCPModeInteractiveWrite, 0)
 	if err != nil {

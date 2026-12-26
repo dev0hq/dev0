@@ -378,23 +378,24 @@ func (d *DB) DeleteDBConnectionWithSecrets(id string, secrets SecretStore) ([]st
 	var hasSchedules int
 	_ = tx.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='db_backup_schedules'`).Scan(&hasSchedules)
 	if hasSchedules > 0 {
-		rows, qerr := tx.Query(`SELECT passphrase_ref FROM db_backup_schedules WHERE connection_id = ?`, id)
-		if qerr != nil {
-			_ = tx.Rollback()
-			return nil, qerr
-		}
-		for rows.Next() {
-			var ref string
-			if serr := rows.Scan(&ref); serr == nil && strings.HasPrefix(ref, "bakpass_") {
-				bakRefs = append(bakRefs, ref)
+		rerr := func() error {
+			rows, qerr := tx.Query(`SELECT passphrase_ref FROM db_backup_schedules WHERE connection_id = ?`, id)
+			if qerr != nil {
+				return qerr
 			}
-		}
-		if rerr := rows.Err(); rerr != nil {
-			_ = rows.Close()
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var ref string
+				if serr := rows.Scan(&ref); serr == nil && strings.HasPrefix(ref, "bakpass_") {
+					bakRefs = append(bakRefs, ref)
+				}
+			}
+			return rows.Err()
+		}()
+		if rerr != nil {
 			_ = tx.Rollback()
 			return nil, rerr
 		}
-		_ = rows.Close()
 		if _, err := tx.Exec(`DELETE FROM db_backup_schedules WHERE connection_id = ?`, id); err != nil {
 			_ = tx.Rollback()
 			return nil, err

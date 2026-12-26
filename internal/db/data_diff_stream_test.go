@@ -53,8 +53,8 @@ func TestDiffTableDataStreamBeyondLegacyCapAndBidirectional(t *testing.T) {
 	}
 	// Extra row in target -> removed.
 	_, _ = stmtT.Exec(5501, "extra", "only-target")
-	_ = stmtS.Close()
-	_ = stmtT.Close()
+	defer func() { _ = stmtS.Close() }()
+	defer func() { _ = stmtT.Close() }()
 	_ = txS.Commit()
 	_ = txT.Commit()
 	_ = srcH.Close()

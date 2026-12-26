@@ -368,9 +368,10 @@ func (api *DBAPI) ListUnifiedDBSources() ([]DiscoveredDBSource, error) {
 			}
 			port := parsed.Database.Port
 			if port <= 0 {
-				if eng == "postgres" {
+				switch eng {
+				case "postgres":
 					port = 5432
-				} else if eng == "mysql" {
+				case "mysql":
 					port = 3306
 				}
 			}

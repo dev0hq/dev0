@@ -28,7 +28,7 @@ func TestDaemonFanOutFullSubscriptionsAndProxyTap(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	gotLog := make(chan logs.Entry, 1)
 	gotSvc := make(chan daemon.ServiceStateEvent, 1)

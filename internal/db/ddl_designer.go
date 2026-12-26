@@ -383,7 +383,8 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 
 		case "renametable":
 			newName := strings.TrimSpace(op.NewTableName)
-			if eng == "mssql" {
+			switch eng {
+			case "mssql":
 				if _, nerr := quoteIdent(eng, newName); nerr != nil {
 					return nil, nerr
 				}
@@ -397,7 +398,7 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 				} else {
 					curTable = newName
 				}
-			} else if eng == "postgres" || eng == "sqlite" {
+			case "postgres", "sqlite":
 				qNew, nerr := quoteIdent(eng, newName)
 				if nerr != nil {
 					return nil, nerr
@@ -408,7 +409,7 @@ func BuildTableAlterBatchSQL(engine, table string, ops []TableAlterOp) ([]string
 				} else {
 					curTable = newName
 				}
-			} else {
+			default:
 				qNew, nerr := quoteTableIdent(eng, newName)
 				if nerr != nil {
 					return nil, nerr
@@ -604,7 +605,7 @@ func (m *Manager) MaintainTables(ctx context.Context, conn store.DBConnection, p
 			} else if eng == "sqlite" {
 				stmts = append(stmts, "PRAGMA integrity_check;")
 			} else {
-				return nil, fmt.Errorf("Postgres does not support per-table CHECK TABLE")
+				return nil, fmt.Errorf("postgres does not support per-table CHECK TABLE")
 			}
 		case "truncate":
 			if eng == "sqlite" {

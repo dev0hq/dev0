@@ -260,7 +260,8 @@ func DiffRegistryUpdates(entries []RegistryEntry, installedPlugins []DiscoveredP
 	out := make([]RegistryEntryStatus, 0, len(entries))
 	for _, e := range entries {
 		st := RegistryEntryStatus{Entry: e}
-		if e.Kind == RegistryKindPlugin {
+		switch e.Kind {
+		case RegistryKindPlugin:
 			if local, ok := pluginMap[e.ID]; ok {
 				st.Installed = true
 				st.InstalledVersion = local.Manifest.Version
@@ -269,7 +270,7 @@ func DiffRegistryUpdates(entries []RegistryEntry, installedPlugins []DiscoveredP
 				st.UpdateAvailable = strings.TrimSpace(local.Manifest.Version) != strings.TrimSpace(e.Version) || st.SHAChanged
 				st.AddedCapabilities, st.RemovedCapabilities = diffCapabilities(local.Manifest.Capabilities, e.Capabilities)
 			}
-		} else if e.Kind == RegistryKindPack {
+		case RegistryKindPack:
 			if local, ok := packMap[e.ID]; ok {
 				st.Installed = true
 				st.InstalledVersion = local.Version

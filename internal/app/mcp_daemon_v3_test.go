@@ -202,7 +202,7 @@ func TestTerminalModulePersistentPTYMuxAndOverlayEnv(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	wsDir := t.TempDir()
 	manifest := `{"schemaVersion":6,"name":"demo","overlays":{"staging":{"env":"staging","safeMode":true}}}`
@@ -319,7 +319,7 @@ func TestDaemonBridgeV7IPCv7Helpers(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	if err := AcquireDaemonWindowLock(ctx, ep, daemon.ConnectionLockEntry{ConnID: "c1", Kind: "db", WindowID: "w1", LeaseTTLSeconds: 10}); err != nil {
 		t.Fatalf("AcquireDaemonWindowLock: %v", err)

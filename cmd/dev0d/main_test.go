@@ -149,25 +149,25 @@ func TestDev0dGracefulShutdownViaIPC(t *testing.T) {
 	}
 	if !ready {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("dev0d did not respond to ping on %s in time", ep)
 	}
 
 	st, err := client.Status(ctx)
 	if err != nil {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("client.Status failed: %v", err)
 	}
 	if st.Version != "8.0.0-dev" {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("expected status version 8.0.0-dev, got %q", st.Version)
 	}
 
 	if err := client.Shutdown(ctx); err != nil {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatalf("client.Shutdown RPC failed: %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestDev0dGracefulShutdownViaIPC(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 		t.Fatal("dev0d did not exit gracefully within 5s after daemon.shutdown RPC")
 	}
 }

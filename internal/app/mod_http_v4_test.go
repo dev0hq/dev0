@@ -138,19 +138,21 @@ func TestHTTPKeyringSecretsPersistAcrossRestartAndZeroPlaintextInSQLite(t *testi
 		if qerr != nil {
 			t.Fatalf("audit query %q: %v", query, qerr)
 		}
-		for rows.Next() {
-			var blob string
-			if err := rows.Scan(&blob); err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			for _, secret := range []string{authSecret, headerSecret, envSecret} {
-				if strings.Contains(blob, secret) {
-					t.Fatalf("PLAINTEXT SECRET %q FOUND IN SQLITE (%s): %s", secret, query, blob)
+		func() {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var blob string
+				if err := rows.Scan(&blob); err != nil {
+					t.Fatalf("scan: %v", err)
+				}
+				for _, secret := range []string{authSecret, headerSecret, envSecret} {
+					if strings.Contains(blob, secret) {
+						t.Fatalf("PLAINTEXT SECRET %q FOUND IN SQLITE (%s): %s", secret, query, blob)
+					}
 				}
 			}
-		}
-		_ = rows.Err()
-		_ = rows.Close()
+			_ = rows.Err()
+		}()
 	}
 
 	// Verify ToCurl redacts secrets.

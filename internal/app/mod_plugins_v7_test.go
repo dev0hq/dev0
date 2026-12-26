@@ -476,5 +476,5 @@ func TestWave1PluginV5LogsDBStreamAndCLIV3(t *testing.T) {
 	}
 
 	srvCancel()
-	<-srvDone
+	<-srvDone //nolint:errcheck
 }

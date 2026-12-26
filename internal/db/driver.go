@@ -486,14 +486,15 @@ func trimServerVersion(engine, raw string) string {
 	if v == "" {
 		return ""
 	}
-	if engine == "postgres" {
+	switch engine {
+	case "postgres":
 		if idx := strings.Index(v, " on "); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}
 		if idx := strings.Index(v, ","); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}
-	} else if engine == "mssql" {
+	case "mssql":
 		if idx := strings.IndexAny(v, "\r\n"); idx > 0 {
 			v = strings.TrimSpace(v[:idx])
 		}

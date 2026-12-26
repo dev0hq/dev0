@@ -243,6 +243,9 @@ func (m *LogsModule) reloadAlertRules(db *store.DB) {
 		r.Enabled = enabledInt != 0
 		rules = append(rules, r)
 	}
+	if err := rows.Err(); err != nil {
+		return
+	}
 	m.mu.Lock()
 	m.alertRules = rules
 	m.mu.Unlock()

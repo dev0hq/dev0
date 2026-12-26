@@ -50,7 +50,7 @@ func TestIPCv6NegotiationAndOwnershipRPCs(t *testing.T) {
 	go func() { done <- srv.Serve(ctx, ln) }()
 	defer func() {
 		cancel()
-		<-done
+		<-done //nolint:errcheck
 	}()
 
 	client := NewClient(ep, DefaultDialTimeout)
@@ -215,7 +215,7 @@ func TestTunnelKindsAuthLockedPoolUpsertAndWindowLocks(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	client := NewClient(ep, DefaultDialTimeout)
 

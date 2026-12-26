@@ -30,7 +30,7 @@ func encodeProtoBytesField(fieldNum uint64, data []byte) []byte {
 }
 
 func encodeProtoVarintField(fieldNum, val uint64) []byte {
-	tag := encodeProtoVarint((fieldNum << 3) | 0)
+	tag := encodeProtoVarint(fieldNum << 3)
 	v := encodeProtoVarint(val)
 	return append(tag, v...)
 }

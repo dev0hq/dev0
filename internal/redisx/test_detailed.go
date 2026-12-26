@@ -32,11 +32,12 @@ func isRedisTLSActive(conn store.DBConnection) bool {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	if mode == "sentinel" {
+	switch mode {
+	case "sentinel":
 		if addrs := normalizeAddrList(conn.SentinelAddrs); len(addrs) > 0 {
 			host = splitHostOrRaw(addrs[0])
 		}
-	} else if mode == "cluster" {
+	case "cluster":
 		if addrs := normalizeAddrList(conn.ClusterAddrs); len(addrs) > 0 {
 			host = splitHostOrRaw(addrs[0])
 		}

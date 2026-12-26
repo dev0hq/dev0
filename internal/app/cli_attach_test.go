@@ -115,7 +115,7 @@ func TestAttachPTYSessionReplaysScrollbackAndDetachesCleanly(t *testing.T) {
 	}
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck
 }
 
 func TestInProcessModeBypassesDaemonAndDistinguishesQuitModes(t *testing.T) {
@@ -225,5 +225,5 @@ func TestAttachPTYSessionStreamsOutputAndCapturesExit(t *testing.T) {
 	}
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck
 }

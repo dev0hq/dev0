@@ -482,6 +482,7 @@ func collectDoctorPluginApprovals(deps Deps) map[string]doctor.PluginApprovalRec
 			Capabilities: caps,
 		}
 	}
+	_ = rows.Err()
 	return out
 }
 
@@ -492,13 +493,14 @@ func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
 	sqlDB := deps.DB.SQL()
 	approvals := make(map[string]string)
 	if tRows, err := sqlDB.Query(`SELECT id, spec_sha256 FROM trusted_remotes`); err == nil {
+		defer func() { _ = tRows.Close() }()
 		for tRows.Next() {
 			var id, sha string
 			if tRows.Scan(&id, &sha) == nil {
 				approvals[id] = strings.ToLower(strings.TrimSpace(sha))
 			}
 		}
-		_ = tRows.Close()
+		_ = tRows.Err()
 	}
 
 	dRows, err := sqlDB.Query(`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json FROM remote_devboxes ORDER BY id ASC`)
@@ -541,5 +543,6 @@ func collectDoctorRemotesTrust(deps Deps) []doctor.RemoteTrustRecord {
 		}
 		out = append(out, rec)
 	}
+	_ = dRows.Err()
 	return out
 }

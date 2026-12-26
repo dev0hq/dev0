@@ -376,7 +376,7 @@ func extractTarStreamSafeWithLimits(stream io.Reader, destDir, label string, max
 			return fmt.Errorf("unsafe %s entry symlink: %q", label, hdr.Name)
 		case tar.TypeLink:
 			return fmt.Errorf("unsafe %s entry hardlink: %q", label, hdr.Name)
-		case tar.TypeDir, tar.TypeReg, tar.TypeRegA:
+		case tar.TypeDir, tar.TypeReg:
 		default:
 			return fmt.Errorf("unsafe %s entry type %q: %q", label, string(hdr.Typeflag), hdr.Name)
 		}
@@ -678,6 +678,7 @@ func moveStageIntoExisting(stageDir, destDir string) error {
 		if existedErr == nil && info.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("destination file %s is a symlink", dst)
 		}
+		// #nosec G122 -- src is inside an isolated temp extraction directory created by dev0.
 		if err := os.Rename(src, dst); err != nil {
 			return err
 		}

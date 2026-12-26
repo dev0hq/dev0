@@ -155,7 +155,7 @@ func TestMuxConnBackpressureCloseNoLeakAndVersionEcho(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); <-done }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
 
 	// Part A: Slow consumer backpressure & non-blocking close.
 	baseGoroutines := runtime.NumGoroutine()

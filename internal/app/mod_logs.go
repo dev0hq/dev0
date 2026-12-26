@@ -486,9 +486,7 @@ func (api *LogsAPI) ListLogParsers() []string {
 		add(name)
 	}
 	extras := make([]string, 0)
-	for _, name := range logs.RegisteredPluginLogParsers() {
-		extras = append(extras, name)
-	}
+	extras = append(extras, logs.RegisteredPluginLogParsers()...)
 	if pm := api.m.pluginsMod(); pm != nil {
 		for _, id := range pm.listRunningLogParserIDs() {
 			extras = append(extras, "plugin:"+id)

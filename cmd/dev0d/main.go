@@ -102,7 +102,7 @@ func newSSHHostLookup(storeDB *store.DB, secrets store.SecretStore) ssh.HostLook
 				}
 				return h, "", nil
 			}
-			return store.SSHHost{}, "", fmt.Errorf("%w: %v", daemon.ErrTunnelAuthLocked, serr)
+			return store.SSHHost{}, "", fmt.Errorf("%w: %w", daemon.ErrTunnelAuthLocked, serr)
 		}
 		return h, secret, nil
 	}

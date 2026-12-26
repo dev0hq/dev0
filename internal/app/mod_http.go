@@ -405,8 +405,13 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 		return err
 	}
 	if deps.Secrets != nil {
-		if rows, qerr := deps.DB.SQL().Query(`SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id); qerr == nil {
-			var refs []string
+		var refs []string
+		func() {
+			rows, qerr := deps.DB.SQL().Query(`SELECT secret_ref FROM http_requests WHERE collection_id = ? AND secret_ref != ''`, id)
+			if qerr != nil {
+				return
+			}
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var ref string
 				if rows.Scan(&ref) == nil && strings.TrimSpace(ref) != "" {
@@ -414,10 +419,9 @@ func (api *HTTPAPI) DeleteHTTPCollection(id string) error {
 				}
 			}
 			_ = rows.Err()
-			_ = rows.Close()
-			for _, ref := range refs {
-				_ = deps.Secrets.Delete(ref)
-			}
+		}()
+		for _, ref := range refs {
+			_ = deps.Secrets.Delete(ref)
 		}
 	}
 	tx, err := deps.DB.SQL().Begin()

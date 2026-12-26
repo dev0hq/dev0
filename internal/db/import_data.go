@@ -313,7 +313,7 @@ func (m *Manager) ImportDataFile(ctx context.Context, conn store.DBConnection, p
 				_ = cachedStmt.Close()
 				cachedStmt = nil
 			}
-			stmt, serr := tx.PrepareContext(ctx, stmtSQL)
+			stmt, serr := tx.PrepareContext(ctx, stmtSQL) //nolint:sqlclosecheck // cached across batches; closed in defer below
 			if serr != nil {
 				return serr
 			}

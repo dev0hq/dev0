@@ -10,10 +10,6 @@ const (
 	inProcessMCPNotifyQueueSize = 32
 )
 
-func (h *mcpHubState) subscribeNotify() (<-chan mcpNotification, func(), error) {
-	return h.subscribeNotifyForSession("")
-}
-
 func (a *App) newMCPEventsHandler(token string) http.Handler {
 	expected := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

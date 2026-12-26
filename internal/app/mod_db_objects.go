@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -378,7 +379,7 @@ func (api *DBAPI) runTestConnectionDetailed(sqlMgr *db.Manager, deps Deps, c sto
 		mgr := db.NewManager(func(dctx context.Context, sshHostID, network, addr string) (net.Conn, error) {
 			nc, derr := deps.DialSSH(dctx, sshHostID, network, addr)
 			if derr != nil {
-				if wrapped := wrapTOFU(derr); wrapped != derr {
+				if wrapped := wrapTOFU(derr); !errors.Is(wrapped, derr) {
 					tofuMu.Lock()
 					tofuErr = wrapped
 					tofuMu.Unlock()

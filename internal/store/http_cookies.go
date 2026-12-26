@@ -309,8 +309,13 @@ func (d *DB) ClearHTTPCookies(secrets SecretStore, scope string) error {
 			query = `SELECT secret_ref FROM http_cookies WHERE scope = ? AND secret_ref != ''`
 			args = []any{norm}
 		}
-		if rows, err := d.sql.Query(query, args...); err == nil {
-			var refs []string
+		var refs []string
+		func() {
+			rows, err := d.sql.Query(query, args...)
+			if err != nil {
+				return
+			}
+			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				var r string
 				if rows.Scan(&r) == nil && r != "" {
@@ -318,10 +323,9 @@ func (d *DB) ClearHTTPCookies(secrets SecretStore, scope string) error {
 				}
 			}
 			_ = rows.Err()
-			_ = rows.Close()
-			for _, r := range refs {
-				_ = secrets.Delete(r)
-			}
+		}()
+		for _, r := range refs {
+			_ = secrets.Delete(r)
 		}
 	}
 	if all {

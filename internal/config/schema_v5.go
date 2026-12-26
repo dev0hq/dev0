@@ -75,15 +75,6 @@ func fromConfigFileV5(v5 configFileV5) Config {
 	return cfg
 }
 
-func marshalConfigV5(cfg Config) ([]byte, error) {
-	v5 := toConfigFileV5(cfg)
-	data, err := json.MarshalIndent(v5, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal config v5: %w", err)
-	}
-	return append(data, '\n'), nil
-}
-
 func decodeConfigV5(data []byte, p Paths) (Config, error) {
 	v5 := toConfigFileV5(Defaults(p))
 	if err := json.Unmarshal(data, &v5); err != nil {
