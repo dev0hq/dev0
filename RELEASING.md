@@ -8,15 +8,15 @@
 | --- | --- | --- |
 | **Docs & GitHub Pages** (`docs/**`) | Continuous | Auto-deployed on merge to `main` via `.github/workflows/pages.yml` (no tag) |
 | **Security hotfixes** (CVEs, `govulncheck`, advisories) | Immediate (`24–48h`) | Patch `vX.Y.(Z+1)` |
-| **Bug fixes** (`v7.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
-| **New features** (`v7.x.0`) | Every `2–4 weeks` once smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/daemon/TLS changes) |
-| **Breaking changes** (`v7.0.0`+) | Rare, planned | Major `(X+1).0.0` with migration & rollback guide (`docs/migration/`) |
+| **Bug fixes** (`v8.0.x`) | Weekly batch (or immediate for regressions/crashes) | Patch `vX.Y.(Z+1)` |
+| **New features** (`v8.x.0`) | Every `2–4 weeks` once smoke-tested | Minor `vX.(Y+1).0` (`-beta.1` / `-rc.1` first for schema/daemon/TLS changes) |
+| **Breaking changes** (`v8.0.0`+) | Rare, planned | Major `(X+1).0.0` with migration & rollback guide (`docs/migration/`) |
 
-Prerelease tags containing `-` (e.g., `v7.0.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop/WinGet/Homebrew auto-updates.
+Prerelease tags containing `-` (e.g., `v8.0.0-rc.1`) are automatically marked as GitHub prereleases and skipped by Scoop/WinGet/Homebrew auto-updates.
 
 ## Release Checklist
 
-1. **Choose the next version** (e.g., `v7.0.0` or `v7.0.1`).
+1. **Choose the next version** (e.g., `v8.0.0` or `v8.0.1`).
 2. **Bump version strings** before tagging with `node scripts/bump-version.mjs X.Y.Z`:
    - `AppVersion` in `internal/app/app.go`
    - `FALLBACK_APP_VERSION` in `frontend/src/lib/version.ts`
@@ -63,19 +63,19 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/
 1. Runs `go vet`, `go test`, `govulncheck`, `npm audit --audit-level=high` (`0` vulns incl. devDeps), and frontend `check` + `build` (all third-party GitHub Actions pinned to verified 40-char commit SHAs).
 2. Builds Windows (`amd64`/`arm64`) `dev0.exe`, `dev0d.exe`, and per-user NSIS `3.13.0` installers (`dev0.nsi` bundling both binaries).
 3. Builds macOS (`arm64`/`amd64`) `.app` + `.dmg` + `.tar.gz` and Linux (`amd64`/`arm64`) `.AppImage` + `.deb` + `.tar.gz` bundling both `dev0` and `dev0d`.
-4. Generates CycloneDX 1.5 SBOMs for both Go (`sbom.cdx.json`) and frontend npm (`sbom-frontend.cdx.json`), Ed25519ph updater `manifest.json` (when `DEV0_UPDATER_PRIVKEY`/`PUBKEY` secrets are set), and `SHA256SUMS.txt`.
-5. Attests SLSA build provenance (`actions/attest-build-provenance`), publishes the GitHub Release, and updates Scoop (`dev0hq/scoop-bucket`), WinGet (`microsoft/winget-pkgs`, opt-in via repo variable `ENABLE_WINGET_PUBLISH=true` plus `WINGET_TOKEN` once the initial package PR is accepted), and Homebrew (`dev0hq/homebrew-tap` when `HOMEBREW_TAP_TOKEN` is set) on stable tags.
+4. Generates CycloneDX 1.5 SBOMs for both Go (`sbom.cdx.json`) and frontend npm (`sbom-frontend.cdx.json`), **required Ed25519ph updater `manifest.json`** (`DEV0_UPDATER_PRIVKEY`/`PUBKEY` required on stable `v8.0.0+` tags), and `SHA256SUMS.txt`.
+5. Enforces **blocking SLSA build provenance** (`actions/attest-build-provenance`) on stable tags, publishes the GitHub Release, and updates Scoop (`dev0hq/scoop-bucket`), WinGet (`microsoft/winget-pkgs`, opt-in via repo variable `ENABLE_WINGET_PUBLISH=true` plus `WINGET_TOKEN` once the initial package PR is accepted), and Homebrew (`dev0hq/homebrew-tap` when `HOMEBREW_TAP_TOKEN` is set) on stable tags.
 
 ## Post-Build Smoke Test Checklist
 
 Before announcing a stable release, verify on a clean Windows 10/11 profile:
 
 - Confirm `Get-FileHash -Algorithm SHA256` matches `SHA256SUMS.txt` and both `sbom.cdx.json` and `sbom-frontend.cdx.json` are attached.
-- Run the per-user installer (no admin prompt); confirm both `dev0.exe` and `dev0d.exe` install cleanly and `dev0d.exe -version` reports `ipc v6`.
+- Run the per-user installer (no admin prompt); confirm both `dev0.exe` and `dev0d.exe` install cleanly and `dev0d.exe -version` reports `ipc v7`.
 - Launch `dev0` non-elevated, run **Doctor**, verify `dev0d` reconnects cleanly (`Quit GUI only` vs `Quit & stop stack`), and verify `--in-process` fallback starts cleanly.
-- Verify `v3/v4/v5 → v6` upgrade creates `config.v{3,4,5}.*.bak.json` (`0600`), preserving prior `nginx`/`caddy`/`apache` choices (direct `v2` is rejected with upgrade-via-`v6.x` guidance).
+- Verify `v4/v5/v6 → v7` upgrade creates `config.v{4,5,6}.*.bak.json` (`0600`), preserving prior choices (direct `< v4` is rejected with upgrade-via-`v7.x` guidance).
 
 ## Rollback / Bad Release
 
 - Never force-push or reuse a published `v*` tag.
-- If a published release has a critical issue: mark it as a prerelease (or draft) on GitHub Releases, document the rollback drill ([`docs/migration/v6-to-v7.md`](docs/migration/v6-to-v7.md)), fix on `main`, and cut a new patch tag (`vX.Y.(Z+1)`).
+- If a published release has a critical issue: mark it as a prerelease (or draft) on GitHub Releases, document the rollback drill ([`docs/migration/v7-to-v8.md`](docs/migration/v7-to-v8.md)), fix on `main`, and cut a new patch tag (`vX.Y.(Z+1)`).

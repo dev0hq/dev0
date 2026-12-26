@@ -1,8 +1,8 @@
 # Headless Daemon (`dev0d`)
 
-Starting in **`v4.0.0`** (and upgraded to **IPC Protocol v6** in **`v7.0.0`**), `dev0d` (`cmd/dev0d`) is the **default per-user runtime host** speaking **IPC Protocol v6** (with `MinProtocolVersion = 5` negotiation; legacy v4 retired) over a local OS-authenticated stream endpoint. It opens **zero TCP listeners** and never requires Administrator or root privileges.
+Starting in **`v4.0.0`** (and upgraded to **IPC Protocol v7** in **`v8.0.0`**), `dev0d` (`cmd/dev0d`) is the **default per-user runtime host** speaking **IPC Protocol v7** (with `MinProtocolVersion = 6` negotiation; legacy v5 retired) over a local OS-authenticated stream endpoint. It opens **zero TCP listeners** and never requires Administrator or root privileges.
 
-`dev0d` owns managed local services, PHP-CGI pools, site watchers, cron/backup schedules (`ownScheduler`), reverse proxy/DNS ownership (`ownProxy`), SSH port-forward tunnels (`ownTunnels`), detachable PTY sessions (`64 KiB/session` scrollback ring), rotating session log indexing (`25 MiB` cap), shared DB pool broker metadata (`DBPoolBroker`), multi-window state sync (`WindowSyncHub` v2), and event fan-out so your stack survives GUI restarts (`<= 300 ms` reconnect).
+`dev0d` owns managed local services, PHP-CGI pools, site watchers, cron/backup schedules (`ownScheduler`), reverse proxy/DNS ownership (`ownProxy`), SSH port-forward tunnels (`ownTunnels`), persistent detachable PTY tabs (`ownPTY` via `pty_mux` / `pty.stream`), optional fail-closed MCP Hub v3 (`ownMCP`), rotating session log indexing (`25 MiB` cap), shared DB pool broker handles (`DBPoolBroker` v2), multi-window lease-heartbeat sync (`WindowSyncHub` v3), and event fan-out so your stack survives GUI restarts (`<= 300 ms` reconnect).
 
 ::: tip Emergency `--in-process` fallback
 Pass `dev0.exe --in-process` to bypass `dev0d` cleanly for troubleshooting or isolated sandbox runs. In the tray popover, choose **Quit GUI only** to leave `dev0d` running or **Quit & stop stack** to shut everything down cleanly.
@@ -22,13 +22,13 @@ Source: [`internal/daemon/transport_windows.go`](../../internal/daemon/transport
 - **Windows:** path must start with `\\.\pipe\dev0-`, contain no control chars, spaces, traversal (`..`), or forbidden pipe characters, and stay `<= 256` bytes.
 - **POSIX:** path must be absolute, contain no control chars or `..` segments, and stay `<= 104` bytes (`sun_path` limit).
 
-## IPC Protocol v6
+## IPC Protocol v7
 
-Every message is a **4-byte big-endian length prefix** followed by a strict JSON object (`DisallowUnknownFields`, no trailing data), hard-capped at **`1 MiB`** (`MaxFrameBytes`) before allocating the read buffer. Clients negotiate between `MinProtocolVersion = 5` and `ProtocolVersion = 6` via `NegotiateProtocolVersion` (`0` selects v6; v4 is retired).
+Every message is a **4-byte big-endian length prefix** followed by a strict JSON object (`DisallowUnknownFields`, no trailing data), hard-capped at **`1 MiB`** (`MaxFrameBytes`) before allocating the read buffer. Clients negotiate between `MinProtocolVersion = 6` and `ProtocolVersion = 7` via `NegotiateProtocolVersion` (`0` selects v7; **v5 is retired and cleanly rejected**).
 
 ```json
 {
-  "v": 6,
+  "v": 7,
   "type": "request",
   "id": "req-1",
   "method": "hello"
@@ -50,7 +50,7 @@ Every message is a **4-byte big-endian length prefix** followed by a strict JSON
 Source: [`cmd/dev0d/main.go`](../../cmd/dev0d/main.go).
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v6)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v7)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 ```
@@ -58,14 +58,14 @@ dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `-socket` | `string` | *(auto)* | Override the per-user Named Pipe or Unix socket path (still validated by `ValidateEndpoint`) |
-| `-version` | `bool` | `false` | Print `dev0d` version and IPC protocol version (`6`), then exit |
+| `-version` | `bool` | `false` | Print `dev0d` version and IPC protocol version (`7`), then exit |
 | `-print-endpoint` | `bool` | `false` | Print the resolved per-user IPC endpoint path and exit |
 
 `dev0d` listens until `SIGINT` or `SIGTERM`, then closes the listener, cancels active client contexts, cleans up Job Objects / process groups, and waits for all handler goroutines to drain cleanly.
 
-## Configuration (`config.json` v6)
+## Configuration (`config.json` v7)
 
-In `%AppData%\dev0\config.json` (`schemaVersion: 6`), fresh installs enable `dev0d` and multi-window sync by default with opt-in subsystem ownership toggles:
+In `%AppData%\dev0\config.json` (`schemaVersion: 7`), fresh installs enable `dev0d` and multi-window sync by default with opt-in subsystem ownership toggles:
 
 ```json
 {
@@ -75,7 +75,9 @@ In `%AppData%\dev0\config.json` (`schemaVersion: 6`), fresh installs enable `dev
     "idleTimeoutSec": 300,
     "ownProxy": false,
     "ownTunnels": false,
-    "ownScheduler": false
+    "ownScheduler": false,
+    "ownPTY": false,
+    "ownMCP": false
   },
   "windowSync": {
     "enabled": true,
@@ -92,7 +94,9 @@ In `%AppData%\dev0\config.json` (`schemaVersion: 6`), fresh installs enable `dev
 | `daemon.ownProxy` | `bool` | `false` | — | Transfer reverse proxy ownership to `dev0d` (`proxy.{status,reload}`) |
 | `daemon.ownTunnels` | `bool` | `false` | — | Keep SSH port-forward tunnels alive across GUI restarts (`tunnel.{up,down,list}`) |
 | `daemon.ownScheduler` | `bool` | `false` | — | Run cron and scheduled encrypted backups inside `dev0d` (`jobs.{list,trigger,history}`) |
-| `windowSync.enabled` | `bool` | `true` | — | Enables live multi-window state sync via `WindowSyncHub` v2 |
+| `daemon.ownPTY` | `bool` | `false` | — | Host persistent interactive PTY tabs inside `dev0d` `pty_mux` (`pty.stream`) across GUI restarts |
+| `daemon.ownMCP` | `bool` | `false` | — | Host loopback MCP Hub v3 inside `dev0d` (mutating calls fail closed with `ErrMCPNoGUIApprover` when no GUI is attached) |
+| `windowSync.enabled` | `bool` | `true` | — | Enables live multi-window state sync via `WindowSyncHub` v3 |
 | `windowSync.syncActiveWorkspace` | `bool` | `true` | — | Syncs active workspace selection across open `dev0` windows |
 
 ## Reattach, `--cli top --watch` & `--cli attach`

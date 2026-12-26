@@ -2,8 +2,8 @@
 
 `dev0` uses four JSON configuration surfaces:
 
-1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 6`)
-2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 6`) + optional path-free `.dev0.lock` (`version: 2`) + optional `.dev0.bundle` team bundle
+1. Global workbench config: `%AppData%\dev0\config.json` (`schemaVersion: 7`)
+2. Per-project workspace manifest: `<project>\.dev0.json` (`schemaVersion: 7`) + optional path-free `.dev0.lock` (`version: 2` only; `LockfileVersionV1` retired) + optional `.dev0.bundle` team bundle
 3. Custom or overridden service manifests: `%AppData%\dev0\services.d\*.json` (`ServiceManifest` v2)
 4. Optional extension packs & plugins: `%AppData%\dev0\packs.d\*.json` and `%AppData%\dev0\plugins.d\<id>\plugin.json`
 
@@ -13,25 +13,25 @@ Editor JSON Schemas: [`/schemas/dev0.v3.schema.json`](/schemas/dev0.v3.schema.js
 
 ---
 
-## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 6`)
+## 1. Global Config (`%AppData%\dev0\config.json`, `schemaVersion: 7`)
 
-Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v5.go`](../internal/config/schema_v5.go), and [`internal/config/schema_v6.go`](../internal/config/schema_v6.go). Missing files are generated automatically with safe defaults.
+Schema source: [`internal/config/config.go`](../internal/config/config.go), [`internal/config/schema_v5.go`](../internal/config/schema_v5.go), [`internal/config/schema_v6.go`](../internal/config/schema_v6.go), and [`internal/config/schema_v7.go`](../internal/config/schema_v7.go). Missing files are generated automatically with safe defaults.
 
-### Lossless `v3/v4/v5 → v6` Auto-Migration (`< v3` Rejected)
+### Lossless `v4/v5/v6 → v7` Auto-Migration (`< v4` Rejected)
 
 When `config.Load` reads `config.json`:
 
-- **Legacy `v1` and `v2` files (`schemaVersion < 3`) are rejected** with an upgrade-via-`v6.x` message; `v3`, `v4`, and `v5` files auto-migrate losslessly to `schemaVersion: 6`.
-- Preserves existing `proxy.engine` choice (mapping `network.webServer` on `v3`), explicit `false` booleans, and adds defaults for v6 fields: `daemon.ownProxy`, `daemon.ownTunnels`, `daemon.ownScheduler`, `worktrees`, and `mcp.policy`.
-- Writes a timestamped `0600` backup (`config.v{3,4,5}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 6`.
-- Unknown future versions (`schemaVersion > 6` or `< 0`) are rejected without modifying disk.
+- **Legacy `v1`, `v2`, and `v3` files (`schemaVersion < 4`) are rejected** with an upgrade-via-`v7.x` message; `v4`, `v5`, and `v6` files auto-migrate losslessly to `schemaVersion: 7`.
+- Preserves existing `proxy.engine` choice, explicit `false` booleans, and adds defaults for v7 fields: `daemon.ownPTY` (`false`) and `daemon.ownMCP` (`false`).
+- Writes a timestamped `0600` backup (`config.v{4,5,6}.<YYYYMMDD-HHMMSS>.bak.json`) via `fsutil.UniqueBackupPath` + `fsutil.WriteAtomicTemp` before atomically rewriting `config.json` with `"schemaVersion": 7`.
+- Unknown future versions (`schemaVersion > 7` or `< 0`) are rejected without modifying disk.
 - Run `dev0.exe --cli config validate` to inspect any config file **read-only** without triggering migration.
 
-### Sectioned v6 Structure (Fresh Install Defaults)
+### Sectioned v7 Structure (Fresh Install Defaults)
 
 ```json
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "ui": {
     "theme": "system",
     "accentOverride": "",
@@ -107,7 +107,9 @@ When `config.Load` reads `config.json`:
     "idleTimeoutSec": 300,
     "ownProxy": false,
     "ownTunnels": false,
-    "ownScheduler": false
+    "ownScheduler": false,
+    "ownPTY": false,
+    "ownMCP": false
   },
   "remotes": {
     "defaultTimeoutSec": 30,

@@ -1,14 +1,14 @@
-# Declarative Workspaces (`.dev0.json` v6)
+# Declarative Workspaces (`.dev0.json` v7)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v6.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, shared SQL `queriesDir`, and ephemeral **`worktree`** stack template definitions alongside path-free **`.dev0.lock` v2** lockfiles, encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v7.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
 
-## `.dev0.json` v6 Manifest
+## `.dev0.json` v7 Manifest
 
-`schemaVersion: 6` is the canonical manifest format in `v7.0.0` (existing `v3`, `v4`, and `v5` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v3` including `v2`, negative, or `> v6` are rejected):
+`schemaVersion: 7` is the canonical manifest format in `v8.0.0` (existing `v4`, `v5`, and `v6` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v4` including `v3`/`v2`, negative, or `> v7` are rejected — upgrade via `v7.x` first):
 
 ```json
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
