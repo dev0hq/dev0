@@ -237,3 +237,69 @@ func TestNativeProxyBridgeFastCGIKeepAliveAndHTTPOnlyFallback(t *testing.T) {
 		t.Fatalf("expected restarted HTTP-only proxy with FastCGIKeepAlive=false, got %+v", st2)
 	}
 }
+
+func TestNativeProxyBridgeSkipsWhenDaemonOwnsProxyAndStaticPHPPortZero(t *testing.T) {
+	baseDir := t.TempDir()
+	wwwRoot := filepath.Join(baseDir, "www")
+	staticDir := filepath.Join(wwwRoot, "static-site")
+	if err := os.MkdirAll(staticDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("static"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vhosts.InvalidateSitesCache()
+
+	cfg := config.Defaults(config.Paths{BaseDir: baseDir, CertsDir: filepath.Join(baseDir, "certs")})
+	cfg.WWWRoots = []string{wwwRoot}
+	cfg.TLD = "test"
+	cfg.BindAddress = "127.0.0.1"
+	cfg.WebServer = "native"
+	cfg.Proxy.Engine = "native"
+	cfg.Proxy.HTTPPort = reserveFreeLoopbackPort(t)
+	cfg.Proxy.HTTPSPort = reserveFreeLoopbackPort(t)
+	cfg.Daemon.Enabled = true
+	cfg.Daemon.OwnProxy = true
+
+	var curCfg atomic.Pointer[config.Config]
+	curCfg.Store(&cfg)
+
+	deps := Deps{
+		Paths:  config.Paths{BaseDir: baseDir, CertsDir: filepath.Join(baseDir, "certs")},
+		Config: func() config.Config { return *curCfg.Load() },
+		Log:    func(_, _, _ string) {},
+	}
+	mod := NewSitesModule()
+	if err := mod.Init(deps); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mod.Close() }()
+
+	// Static site route must have PHPPort=0.
+	routes := mod.buildProxyRoutes(deps, cfg, "127.0.0.1")
+	if len(routes) != 1 || routes[0].Runtime != "static" || routes[0].PHPPort != 0 {
+		t.Fatalf("expected static route with PHPPort=0, got %+v", routes)
+	}
+
+	// Start must skip launching in-process proxy when daemon owns proxy.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	mod.Start(ctx)
+	if st := mod.api.GetNativeProxyStatus(); st.Running {
+		t.Fatalf("expected in-process proxy skipped when daemon.ownProxy=true, got %+v", st)
+	}
+
+	// Turning OwnProxy off starts in-process proxy; turning it back on stops it.
+	offCfg := cfg.Clone()
+	offCfg.Daemon.OwnProxy = false
+	curCfg.Store(&offCfg)
+	mod.OnConfigChanged(cfg, offCfg)
+	if st := mod.api.GetNativeProxyStatus(); !st.Running {
+		t.Fatalf("expected in-process proxy running when daemon.ownProxy=false, got %+v", st)
+	}
+	curCfg.Store(&cfg)
+	mod.OnConfigChanged(offCfg, cfg)
+	if st := mod.api.GetNativeProxyStatus(); st.Running {
+		t.Fatalf("expected in-process proxy stopped when daemon.ownProxy=true again, got %+v", st)
+	}
+}

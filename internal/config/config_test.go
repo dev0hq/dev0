@@ -377,3 +377,23 @@ func TestProxyFastCGIKeepAliveDefaultAndOverride(t *testing.T) {
 		t.Fatal("expected explicit fastCgiKeepAlive=false to be preserved")
 	}
 }
+
+func TestNormalizeMCPDisableSyncsLegacyMirror(t *testing.T) {
+	paths, err := ResolvePaths(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Defaults(paths)
+	cfg.MCPEnabled = true
+	cfg.MCP.Enabled = false
+	norm := Normalize(cfg, paths)
+	if norm.MCP.Enabled || norm.MCPEnabled {
+		t.Fatalf("expected disabling canonical MCP.Enabled to clear legacy MCPEnabled, got mcp=%v flat=%v", norm.MCP.Enabled, norm.MCPEnabled)
+	}
+	cfg.MCP.Enabled = true
+	cfg.MCPEnabled = false
+	norm = Normalize(cfg, paths)
+	if !norm.MCP.Enabled || !norm.MCPEnabled {
+		t.Fatalf("expected canonical MCP.Enabled=true to sync legacy MCPEnabled, got mcp=%v flat=%v", norm.MCP.Enabled, norm.MCPEnabled)
+	}
+}

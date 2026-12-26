@@ -48,6 +48,10 @@ func isNativeProxyActive(cfg config.Config) bool {
 		strings.EqualFold(strings.TrimSpace(cfg.Proxy.Engine), "native")
 }
 
+func daemonOwnsProxy(deps Deps, cfg config.Config) bool {
+	return !deps.InProcess && cfg.Daemon.Enabled && DaemonOwnershipConfigFromConfig(cfg.Daemon).OwnProxy
+}
+
 func resolveNativeProxyAddrs(cfg config.Config) (bindAddr, httpAddr, httpsAddr string) {
 	return proxy.ResolveAddrs(cfg)
 }
@@ -58,7 +62,8 @@ func (m *SitesModule) Start(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	if isNativeProxyActive(deps.Config()) {
+	cfg := deps.Config()
+	if isNativeProxyActive(cfg) && !daemonOwnsProxy(deps, cfg) {
 		_, _ = m.syncNativeProxy(ctx, true)
 	}
 }
@@ -69,7 +74,7 @@ func (m *SitesModule) OnConfigChanged(_, next config.Config) {
 	if err != nil {
 		return
 	}
-	if !isNativeProxyActive(next) {
+	if !isNativeProxyActive(next) || daemonOwnsProxy(deps, next) {
 		m.stopNativeProxy()
 		return
 	}
@@ -346,11 +351,14 @@ func (m *SitesModule) buildProxyRoutes(deps Deps, cfg config.Config, bindAddr st
 			aliases = append(aliases, na)
 		}
 
-		sitePHP := ""
-		if s.Manifest != nil {
-			sitePHP = s.Manifest.PHPVersion
+		phpPort := 0
+		if !strings.EqualFold(strings.TrimSpace(s.Runtime), "static") {
+			sitePHP := ""
+			if s.Manifest != nil {
+				sitePHP = s.Manifest.PHPVersion
+			}
+			phpPort = phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
 		}
-		phpPort := phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
 
 		rt := proxy.Route{
 			Domain:      normDomain,

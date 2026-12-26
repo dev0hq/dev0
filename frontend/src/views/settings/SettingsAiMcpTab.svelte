@@ -51,7 +51,7 @@
   let errorMsg = $state('');
 
   const portError = $derived(validateMcpPort(portDraft));
-  const mcpEnabled = $derived(Boolean(draft.mcpEnabled));
+  const mcpEnabled = $derived(Boolean(draft.mcp?.enabled ?? draft.mcpEnabled));
   const approverConnected = $derived(
     (status as MCPHubStatus & { approverConnected?: boolean }).approverConnected ?? coreApi.isDesktop(),
   );
@@ -168,7 +168,14 @@
       <input
         type="checkbox"
         checked={mcpEnabled}
-        onchange={(e) => onDraftChange({ ...draft, mcpEnabled: (e.currentTarget as HTMLInputElement).checked })}
+        onchange={(e) => {
+          const checked = (e.currentTarget as HTMLInputElement).checked;
+          onDraftChange({
+            ...draft,
+            mcpEnabled: checked,
+            mcp: { ...(draft.mcp ?? { enabled: checked, mode: 'read-only' }), enabled: checked },
+          });
+        }}
       />
     </label>
   </div>
@@ -330,7 +337,7 @@
   }
   .hub-note {
     margin-left: 8px;
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
     font-size: 0.7857rem;
   }
 </style>

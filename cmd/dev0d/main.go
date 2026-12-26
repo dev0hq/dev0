@@ -531,9 +531,13 @@ func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config) []proxy.Route 
 			aliases = append(aliases, na)
 		}
 
-		sitePHP := ""
-		if s.Manifest != nil {
-			sitePHP = s.Manifest.PHPVersion
+		phpPort := 0
+		if !strings.EqualFold(strings.TrimSpace(s.Runtime), "static") {
+			sitePHP := ""
+			if s.Manifest != nil {
+				sitePHP = s.Manifest.PHPVersion
+			}
+			phpPort = phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000)
 		}
 		rt := proxy.Route{
 			Domain:      normDomain,
@@ -542,7 +546,7 @@ func loadDaemonProxyRoutes(paths config.Paths, cfg config.Config) []proxy.Route 
 			Runtime:     s.Runtime,
 			BindAddress: bindAddr,
 			ProxyPort:   s.ProxyPort,
-			PHPPort:     phpmgr.ResolvePort(versions, cfg.ActivePHP, sitePHP, 9000),
+			PHPPort:     phpPort,
 		}
 		if s.TLSEnabled {
 			certFile := filepath.Join(paths.CertsDir, s.Domain+".crt")

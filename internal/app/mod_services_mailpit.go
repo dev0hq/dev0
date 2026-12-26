@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -8,16 +9,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/mailpit"
 )
 
 func (m *ServicesModule) mailpitStatus() (running bool, port int) {
-	mgr, _, err := m.state()
-	if err != nil {
+	b := m.activeBackend()
+	if b == nil {
 		return false, 0
 	}
-	for _, st := range mgr.ListStatuses() {
+	for _, st := range b.ListStatuses() {
 		if st.ID == "mailpit" {
 			p := st.ActivePort
 			if p <= 0 {
@@ -126,9 +128,15 @@ func (api *ServicesAPI) MailpitDeleteAll() error {
 	if err != nil {
 		return err
 	}
+	if deps.Config != nil && db.IsProdEnv(deps.Config().ActiveOverlay) {
+		return errors.New("blocked: refusing to clear Mailpit inbox while production overlay is active")
+	}
 	base, err := api.m.mailpitBaseURL()
 	if err != nil {
 		return err
+	}
+	if !mailpit.IsLoopbackBaseURL(base) {
+		return errors.New("blocked: refusing to clear non-loopback Mailpit inbox without explicit confirmation")
 	}
 	if err := mailpit.DeleteAll(base); err != nil {
 		return err

@@ -55,14 +55,14 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		Path:  canon,
 		Trust: TrustStatus{Path: canon, Trusted: false, Reason: "trust store unavailable"},
 	}
-	manifest, needsMigration, err := config.LoadWorkspaceManifest(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV7(canon)
 	if err != nil {
 		return res, err
 	}
 	if manifest != nil {
 		res.HasManifest = true
 		res.NeedsMigration = needsMigration
-		res.Manifest = manifest
+		res.Manifest = manifest.ToV6().ToV5().ToV4()
 		sha, err := config.ManifestSHA256(canon)
 		if err != nil {
 			return res, err
@@ -126,7 +126,7 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		}
 	}
 
-	manifest, needsMigration, err := config.LoadWorkspaceManifest(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV7(canon)
 	currentSHA := ""
 	switch {
 	case err != nil:
@@ -140,9 +140,9 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 			currentSHA = sha
 		}
 		if needsMigration {
-			addCheck("manifest", "warn", "manifest uses v3 format; run migrate to upgrade to schemaVersion 4")
+			addCheck("manifest", "warn", "manifest uses legacy format; run migrate to upgrade to schemaVersion 7")
 		} else {
-			addCheck("manifest", "ok", "valid schemaVersion 4 manifest")
+			addCheck("manifest", "ok", "valid schemaVersion 7 manifest")
 		}
 	}
 

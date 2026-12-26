@@ -108,7 +108,7 @@ func (api *WorkspacesAPI) resolveOverlayDir(projectDir string) (string, error) {
 	return validateExistingLocalDir(dir)
 }
 
-// ListWorkspaceOverlays returns overlays declared in the active (or specified) .dev0.json v6 manifest.
+// ListWorkspaceOverlays returns overlays declared in the active (or specified) .dev0.json v7 manifest.
 func (api *WorkspacesAPI) ListWorkspaceOverlays(projectDir string) ([]WorkspaceOverlayInfo, error) {
 	deps, err := api.m.state()
 	if err != nil {
@@ -118,7 +118,7 @@ func (api *WorkspacesAPI) ListWorkspaceOverlays(projectDir string) ([]WorkspaceO
 	if err != nil {
 		return []WorkspaceOverlayInfo{}, nil
 	}
-	mf, _, err := config.LoadWorkspaceManifestV6(dir)
+	mf, _, err := config.LoadWorkspaceManifestV7(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func (api *WorkspacesAPI) ListWorkspaceOverlays(projectDir string) ([]WorkspaceO
 	return out, nil
 }
 
-// ApplyWorkspaceOverlay activates a declared overlay from .dev0.json v6.
+// ApplyWorkspaceOverlay activates a declared overlay from .dev0.json v7.
 // Production overlays require confirmProd=true and always enforce Safe Mode ON.
 func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirmProd bool) (WorkspaceOverlayResult, error) {
 	deps, err := api.m.state()
@@ -173,7 +173,7 @@ func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirm
 	if err != nil {
 		return WorkspaceOverlayResult{}, err
 	}
-	mf, _, err := config.LoadWorkspaceManifestV6(dir)
+	mf, _, err := config.LoadWorkspaceManifestV7(dir)
 	if err != nil {
 		return WorkspaceOverlayResult{}, err
 	}
@@ -260,7 +260,7 @@ func (api *WorkspacesAPI) ExportDev0Bundle(projectDir, outPath string) (BundleEx
 	if dir := strings.TrimSpace(projectDir); dir != "" {
 		if validDir, derr := validateExistingLocalDir(dir); derr == nil {
 			queriesDir := ""
-			if mf, _, merr := config.LoadWorkspaceManifestV6(validDir); merr == nil && mf != nil {
+			if mf, _, merr := config.LoadWorkspaceManifestV7(validDir); merr == nil && mf != nil {
 				queriesDir = mf.QueriesDir
 				bundle.Name = mf.Name
 				bundle.Workspace = &config.TeamBundleWorkspace{

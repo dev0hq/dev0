@@ -26,12 +26,23 @@ type RemoteTunnelController interface {
 	ListTunnels() []ssh.TunnelStatus
 }
 
+// RemoteTunnelMeta carries tunnel metadata forwarded to daemon-owned tunnel controllers.
+type RemoteTunnelMeta struct {
+	Kind        string
+	Env         string
+	ConfirmProd bool
+}
+
+type remoteTunnelMetaController interface {
+	StartTunnelWithMeta(id, hostID string, localPort int, remoteAddr string, meta RemoteTunnelMeta) (ssh.TunnelStatus, error)
+}
+
 func remoteTunnelPrefix(devboxID string) string {
-	return "remote:" + strings.TrimSpace(devboxID) + ":"
+	return "remote." + strings.TrimSpace(devboxID) + "."
 }
 
 func remoteTunnelID(devboxID string, localPort int) string {
-	return fmt.Sprintf("remote:%s:%d", strings.TrimSpace(devboxID), localPort)
+	return fmt.Sprintf("remote.%s.%d", strings.TrimSpace(devboxID), localPort)
 }
 
 func (m *RemotesModule) tunnelController(deps Deps) (RemoteTunnelController, error) {
@@ -124,7 +135,19 @@ func (api *RemotesAPI) StartRemoteTunnels(id string, confirmProd bool) ([]ssh.Tu
 		}
 		tid := remoteTunnelID(box.ID, spec.LocalPort)
 		remoteAddr := net.JoinHostPort(spec.RemoteHost, strconv.Itoa(spec.RemotePort))
-		st, serr := ctrl.StartTunnel(tid, box.SSHHostID, spec.LocalPort, remoteAddr)
+		var (
+			st   ssh.TunnelStatus
+			serr error
+		)
+		if mc, ok := ctrl.(remoteTunnelMetaController); ok {
+			st, serr = mc.StartTunnelWithMeta(tid, box.SSHHostID, spec.LocalPort, remoteAddr, RemoteTunnelMeta{
+				Kind:        spec.Kind,
+				Env:         box.Env,
+				ConfirmProd: confirmProd,
+			})
+		} else {
+			st, serr = ctrl.StartTunnel(tid, box.SSHHostID, spec.LocalPort, remoteAddr)
+		}
 		if serr != nil {
 			api.rollbackTunnels(ctrl, started)
 			return nil, fmt.Errorf("start tunnel %s (%d -> %s): %w", tid, spec.LocalPort, remoteAddr, serr)

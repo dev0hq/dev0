@@ -39,15 +39,25 @@ func (d *daemonRemoteTunnelController) sshFallback() *SSHModule {
 }
 
 func (d *daemonRemoteTunnelController) StartTunnel(id, hostID string, localPort int, remoteAddr string) (ssh.TunnelStatus, error) {
+	return d.StartTunnelWithMeta(id, hostID, localPort, remoteAddr, RemoteTunnelMeta{Kind: "local"})
+}
+
+func (d *daemonRemoteTunnelController) StartTunnelWithMeta(id, hostID string, localPort int, remoteAddr string, meta RemoteTunnelMeta) (ssh.TunnelStatus, error) {
 	if d.useDaemon() {
 		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
 		defer cancel()
+		kind := strings.TrimSpace(meta.Kind)
+		if kind == "" {
+			kind = "local"
+		}
 		rec, err := UpDaemonTunnel(ctx, "", daemon.TunnelUpRequest{
-			ID:         id,
-			HostID:     hostID,
-			Kind:       "local",
-			LocalAddr:  "127.0.0.1:" + strconv.Itoa(localPort),
-			RemoteAddr: remoteAddr,
+			ID:          id,
+			HostID:      hostID,
+			Kind:        kind,
+			LocalAddr:   "127.0.0.1:" + strconv.Itoa(localPort),
+			RemoteAddr:  remoteAddr,
+			Env:         meta.Env,
+			ConfirmProd: meta.ConfirmProd,
 		})
 		if err == nil {
 			return ssh.TunnelStatus{ID: rec.ID, HostID: rec.HostID, Kind: rec.Kind, LocalAddr: rec.LocalAddr, RemoteAddr: rec.RemoteAddr, Active: rec.State == "up", StartedAt: rec.StartedAt}, nil

@@ -183,14 +183,27 @@ func (a *App) checkMCPConnWriteGuard(connID string, confirmProd bool) error {
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if ok {
+		if conn.ReadOnly {
+			return fmt.Errorf("connection %q is marked read-only", conn.Label)
+		}
+		if isMCPProdEnv(conn.Env) && !confirmProd {
+			return fmt.Errorf("mutating MCP operation on production connection %q requires confirmProd=true", conn.Label)
+		}
+		return nil
+	}
+	rconn, rok, rerr := a.db.GetRedisConnection(connID)
+	if rerr != nil {
+		return rerr
+	}
+	if !rok {
 		return fmt.Errorf("connection %q not found", connID)
 	}
-	if conn.ReadOnly {
-		return fmt.Errorf("connection %q is marked read-only", conn.Label)
+	if rconn.ReadOnly {
+		return fmt.Errorf("connection %q is marked read-only", rconn.Label)
 	}
-	if isMCPProdEnv(conn.Env) && !confirmProd {
-		return fmt.Errorf("mutating MCP operation on production connection %q requires confirmProd=true", conn.Label)
+	if isMCPProdEnv(rconn.Env) && !confirmProd {
+		return fmt.Errorf("mutating MCP operation on production connection %q requires confirmProd=true", rconn.Label)
 	}
 	return nil
 }

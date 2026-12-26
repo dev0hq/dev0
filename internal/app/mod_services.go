@@ -130,12 +130,21 @@ func (m *ServicesModule) Start(ctx context.Context) {
 		return
 	}
 	cfg := deps.Config()
-	if !deps.InProcess && cfg.Daemon.Enabled {
-		go m.attachDaemonBridge(ctx, deps, cfg.Daemon)
-	}
-	if cfg.AutoStartServices {
-		m.prepareServiceStart("nginx", deps)
-		go func() { _ = m.activeBackend().StartAll() }()
+	useDaemon := !deps.InProcess && cfg.Daemon.Enabled
+	if useDaemon || cfg.AutoStartServices {
+		if cfg.AutoStartServices {
+			m.prepareServiceStart("nginx", deps)
+		}
+		go func() {
+			if useDaemon {
+				m.attachDaemonBridge(ctx, deps, cfg.Daemon)
+			}
+			if cfg.AutoStartServices {
+				if b := m.activeBackend(); b != nil {
+					_ = b.StartAll()
+				}
+			}
+		}()
 	}
 	m.startScheduler(ctx, deps)
 }
@@ -171,7 +180,12 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 	if err != nil {
 		return nil
 	}
-	statuses := mgr.ListStatuses()
+	var statuses []services.ServiceStatus
+	if b := m.activeBackend(); b != nil {
+		statuses = b.ListStatuses()
+	} else {
+		statuses = []services.ServiceStatus{}
+	}
 	unread := 0
 	for _, st := range statuses {
 		if st.ID == "mailpit" && st.Status == "running" {

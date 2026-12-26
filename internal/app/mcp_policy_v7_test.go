@@ -335,3 +335,83 @@ func TestIsMCPArgsTargetingProdExpanded(t *testing.T) {
 		t.Error("did not expect plugin tool with staging/l_db args to target prod")
 	}
 }
+
+func TestMCPPolicyConfigEnforcedRedisGuardAndV7Manifest(t *testing.T) {
+	a, base := newTestApp(t)
+	shell := &ShellAPI{a: a}
+	a.SetMCPApproverConnected(true)
+
+	// 1. AllowNonProdSessionRules=false disables registering and consuming session rules.
+	if _, err := shell.SetMCPToolSessionRule("db_write_query", MCPPolicyAllowSession); err != nil {
+		t.Fatalf("expected rule creation while policy allows it: %v", err)
+	}
+	cfg := a.getConfig()
+	cfg.MCP.Policy.AllowNonProdSessionRules = false
+	cfg.MCP.Policy.AuditExportMaxRows = 2
+	a.setConfig(cfg)
+	if a.tryConsumeMCPSessionRule("db_write_query", json.RawMessage(`{"sql":"INSERT INTO x VALUES (1)"}`)) {
+		t.Fatal("expected AllowNonProdSessionRules=false to block consuming existing rule")
+	}
+	if _, err := shell.SetMCPToolSessionRule("db_write_query", MCPPolicyAllowOnce); err == nil {
+		t.Fatal("expected AllowNonProdSessionRules=false to reject new rule")
+	}
+
+	// 2. AuditExportMaxRows caps exported JSON and CSV entries.
+	a.recordMCPAudit("doctor", MCPModeReadOnly, "ok", "row-1")
+	a.recordMCPAudit("doctor", MCPModeReadOnly, "ok", "row-2")
+	a.recordMCPAudit("doctor", MCPModeReadOnly, "ok", "row-3")
+	a.recordMCPAudit("doctor", MCPModeReadOnly, "ok", "row-4")
+	jsonOut, err := shell.ExportMCPAuditLog("json")
+	if err != nil {
+		t.Fatalf("ExportMCPAuditLog json: %v", err)
+	}
+	var parsed []MCPAuditEntry
+	if err := json.Unmarshal([]byte(jsonOut), &parsed); err != nil {
+		t.Fatalf("unmarshal json export: %v", err)
+	}
+	if len(parsed) != 2 {
+		t.Fatalf("expected AuditExportMaxRows=2 to cap JSON export, got %d", len(parsed))
+	}
+	csvOut, err := shell.ExportMCPAuditLog("csv")
+	if err != nil {
+		t.Fatalf("ExportMCPAuditLog csv: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(csvOut)).ReadAll()
+	if err != nil || len(rows) != 3 { // header + 2 rows
+		t.Fatalf("expected header + 2 CSV rows, got rows=%v err=%v", rows, err)
+	}
+
+	// 3. Standalone Redis connections are checked in checkMCPConnWriteGuard and isDBConnIDTargetingProd.
+	_ = a.db.SaveRedisConnection(store.RedisConnection{ID: "r_ro", Label: "RO Redis", Host: "127.0.0.1", Port: 6379, Env: "local", ReadOnly: true})
+	_ = a.db.SaveRedisConnection(store.RedisConnection{ID: "r_prod", Label: "Prod Redis", Host: "127.0.0.1", Port: 6380, Env: "production", ReadOnly: false})
+	if err := a.checkMCPConnWriteGuard("r_ro", true); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("expected read-only Redis guard error, got %v", err)
+	}
+	if err := a.checkMCPConnWriteGuard("r_prod", false); err == nil || !strings.Contains(err.Error(), "confirmProd=true") {
+		t.Fatalf("expected prod Redis guard error without confirmProd, got %v", err)
+	}
+	if err := a.checkMCPConnWriteGuard("r_prod", true); err != nil {
+		t.Fatalf("expected confirmed prod Redis write allowed, got %v", err)
+	}
+	if !a.isDBConnIDTargetingProd("r_prod") {
+		t.Fatal("expected isDBConnIDTargetingProd(r_prod) == true")
+	}
+	if a.isDBConnIDTargetingProd("r_ro") {
+		t.Fatal("expected isDBConnIDTargetingProd(r_ro) == false")
+	}
+
+	// 4. isWorkspacePathTargetingProd loads schemaVersion 7 manifests.
+	wsV7 := filepath.Join(base, "www", "ws-v7")
+	if err := os.MkdirAll(wsV7, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v7JSON := `{"schemaVersion":7,"name":"v7-app","worktree":{"redisPrefix":"wt:"},"overlays":{"prodlike":{"env":"staging","dbConnId":"r_prod"}}}`
+	if err := os.WriteFile(filepath.Join(wsV7, ".dev0.json"), []byte(v7JSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ActiveOverlay = "prodlike"
+	a.setConfig(cfg)
+	if !a.isWorkspacePathTargetingProd(wsV7) {
+		t.Fatal("expected v7 workspace manifest overlay referencing prod Redis conn to target prod")
+	}
+}

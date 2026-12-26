@@ -141,7 +141,14 @@ func (a *App) isDBConnIDTargetingProd(connID string) bool {
 	if err != nil {
 		return true
 	}
-	return found && isMCPProdEnv(conn.Env)
+	if found && isMCPProdEnv(conn.Env) {
+		return true
+	}
+	rconn, rfound, rerr := a.db.GetRedisConnection(id)
+	if rerr != nil {
+		return true
+	}
+	return rfound && isMCPProdEnv(rconn.Env)
 }
 
 func (a *App) isRemoteIDTargetingProd(remoteID string) bool {
@@ -250,7 +257,7 @@ func (a *App) isWorkspacePathTargetingProd(dir string) bool {
 	if envContent, err := vhosts.ReadEnv(clean); err == nil && a.isEnvContentTargetingProd(envContent, clean) {
 		return true
 	}
-	manifest, _, err := config.LoadWorkspaceManifestV6(clean)
+	manifest, _, err := config.LoadWorkspaceManifestV7(clean)
 	if err != nil {
 		return true
 	}
@@ -414,7 +421,7 @@ func (a *App) isMCPArgsTargetingProd(tool string, rawArgs json.RawMessage) bool 
 // tryConsumeMCPSessionRule checks whether an active in-memory non-prod session rule covers
 // this mutating call. Callers MUST enforce HasMCPApprover() (ErrMCPNoGUIApprover) first!
 func (a *App) tryConsumeMCPSessionRule(tool string, rawArgs json.RawMessage) bool {
-	if a == nil || !a.HasMCPApprover() {
+	if a == nil || !a.HasMCPApprover() || !a.getConfig().MCP.Policy.AllowNonProdSessionRules {
 		return false
 	}
 	cleanTool := strings.TrimSpace(tool)
@@ -466,6 +473,9 @@ func (a *App) SetMCPToolSessionRule(tool, scope string) (MCPToolSessionRule, err
 func (a *App) SetMCPToolSessionRuleWithTTL(tool, scope string, ttlMinutes int) (MCPToolSessionRule, error) {
 	if a == nil {
 		return MCPToolSessionRule{}, errors.New("app unavailable")
+	}
+	if !a.getConfig().MCP.Policy.AllowNonProdSessionRules {
+		return MCPToolSessionRule{}, errors.New("non-prod MCP session rules are disabled by mcp.policy.allowNonProdSessionRules")
 	}
 	cleanTool, err := validateMCPPolicyToolName(tool)
 	if err != nil {
@@ -568,6 +578,9 @@ func (a *App) ExportMCPAuditLog(format string) (string, error) {
 		h.mu.Unlock()
 	}
 	rawEntries := a.ListMCPAuditLog()
+	if maxRows := a.getConfig().MCP.Policy.AuditExportMaxRows; maxRows > 0 && len(rawEntries) > maxRows {
+		rawEntries = rawEntries[:maxRows]
+	}
 	entries := make([]MCPAuditEntry, len(rawEntries))
 	for i, e := range rawEntries {
 		entries[i] = MCPAuditEntry{

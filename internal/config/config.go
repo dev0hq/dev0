@@ -526,10 +526,8 @@ func Normalize(cfg Config, p Paths) Config {
 	if cfg.MCP.Port != 0 && (cfg.MCP.Port < 1024 || cfg.MCP.Port > 65535) {
 		cfg.MCP.Port = 0
 	}
-	if cfg.MCPEnabled || cfg.MCP.Enabled {
-		cfg.MCPEnabled = true
-		cfg.MCP.Enabled = true
-	}
+	// Keep legacy flat mirror aligned with canonical cfg.MCP.Enabled so disabling MCP persists cleanly.
+	cfg.MCPEnabled = cfg.MCP.Enabled
 	if cfg.Proxy.HTTPPort < 1 || cfg.Proxy.HTTPPort > 65535 {
 		cfg.Proxy.HTTPPort = 80
 	}

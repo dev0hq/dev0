@@ -143,8 +143,8 @@ func TestInspectDoctorAndEnvDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
-	if !insp.HasManifest || insp.NeedsMigration || insp.Trust.Trusted {
-		t.Fatalf("unexpected inspection: %+v", insp)
+	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
+		t.Fatalf("unexpected inspection (expected NeedsMigration=true for v4 manifest): %+v", insp)
 	}
 
 	report, err := Doctor(dir, map[string]ResolvedRuntime{"php": {Version: "8.3"}}, trust)

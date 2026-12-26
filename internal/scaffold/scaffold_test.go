@@ -61,7 +61,7 @@ func TestCreatePHPAndUpsertEnv(t *testing.T) {
 		t.Fatalf("unexpected parsed v4 manifest: %+v", parsed)
 	}
 	insp, err := workspace.Inspect(res.Dir, nil)
-	if err != nil || !insp.HasManifest || insp.NeedsMigration {
+	if err != nil || !insp.HasManifest || !insp.NeedsMigration {
 		t.Fatalf("workspace.Inspect failed: insp=%+v err=%v", insp, err)
 	}
 	doc, err := workspace.Doctor(res.Dir, nil, nil)
@@ -297,7 +297,7 @@ func TestCreateNewFrameworkScaffolds(t *testing.T) {
 			if !strings.Contains(string(manifest), `"schemaVersion": 4`) {
 				t.Errorf("manifest missing schemaVersion 4:\n%s", string(manifest))
 			}
-			if insp, err := workspace.Inspect(res.Dir, nil); err != nil || !insp.HasManifest || insp.NeedsMigration {
+			if insp, err := workspace.Inspect(res.Dir, nil); err != nil || !insp.HasManifest || !insp.NeedsMigration {
 				t.Errorf("workspace.Inspect(%s) failed: insp=%+v err=%v", tc.template, insp, err)
 			}
 			if doc, err := workspace.Doctor(res.Dir, nil, nil); err != nil || !doc.OK {

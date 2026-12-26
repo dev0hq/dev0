@@ -156,3 +156,57 @@ func TestWorkspaceOverlaysAndBundleRoundTrip(t *testing.T) {
 		t.Fatalf("expected 2 DB connections (original + 1 deterministic upsert), got %d err=%v", len(conns), cerr)
 	}
 }
+
+func TestWorkspaceOverlaysAndBundleV7Manifest(t *testing.T) {
+	baseDir := filepath.Join(t.TempDir(), "dev0")
+	p, err := config.ResolvePaths(baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults(p)
+	db, err := store.Open(p.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	a, err := newAppWithDepsOptions(p, cfg, db, newMemSecrets(), nil, AppOptions{InProcess: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.host.CloseAll() })
+
+	wsDir := t.TempDir()
+	manifestV7 := `{
+  "schemaVersion": 7,
+  "name": "v7-shop",
+  "domain": "v7-shop.test",
+  "worktree": {"redisPrefix": "wt:", "promptOnPrClose": true},
+  "overlays": {
+    "staging": {"env": "staging", "safeMode": true}
+  }
+}`
+	if err := os.WriteFile(filepath.Join(wsDir, config.WorkspaceManifestFilename), []byte(manifestV7), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wmAny, _ := a.host.Get("workspaces")
+	wm := wmAny.(*WorkspacesModule)
+
+	overlays, err := wm.api.ListWorkspaceOverlays(wsDir)
+	if err != nil || len(overlays) != 1 || overlays[0].Name != "staging" {
+		t.Fatalf("ListWorkspaceOverlays v7 got=%+v err=%v", overlays, err)
+	}
+	res, err := wm.api.ApplyWorkspaceOverlay(wsDir, "staging", false)
+	if err != nil || !res.Applied || res.Name != "staging" {
+		t.Fatalf("ApplyWorkspaceOverlay v7 got=%+v err=%v", res, err)
+	}
+	bundlePath := filepath.Join(t.TempDir(), "v7.dev0.bundle")
+	exp, err := wm.api.ExportDev0Bundle(wsDir, bundlePath)
+	if err != nil || exp.DigestSHA256 == "" {
+		t.Fatalf("ExportDev0Bundle v7 got=%+v err=%v", exp, err)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
 	"github.com/dev0hq/dev0/internal/store"
@@ -292,5 +293,29 @@ func TestDev0dBackupScheduleSyncAndTrigger(t *testing.T) {
 	syncBackupScheduleJobs(owner, st)
 	if len(owner.List()) != 0 {
 		t.Fatalf("expected removed schedule pruned from SchedulerOwner, got %+v", owner.List())
+	}
+}
+
+func TestLoadDaemonProxyRoutesStaticPHPPortZero(t *testing.T) {
+	base := t.TempDir()
+	wwwRoot := filepath.Join(base, "www")
+	staticDir := filepath.Join(wwwRoot, "landing")
+	if err := os.MkdirAll(staticDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths := config.Paths{
+		BaseDir:     base,
+		RuntimesDir: filepath.Join(base, "runtimes"),
+		CertsDir:    filepath.Join(base, "certs"),
+	}
+	cfg := config.Defaults(paths)
+	cfg.WWWRoots = []string{wwwRoot}
+	cfg.TLD = "test"
+	routes := loadDaemonProxyRoutes(paths, cfg)
+	if len(routes) != 1 || routes[0].Runtime != "static" || routes[0].PHPPort != 0 {
+		t.Fatalf("expected static daemon route with PHPPort=0, got %+v", routes)
 	}
 }

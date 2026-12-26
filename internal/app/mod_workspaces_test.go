@@ -56,18 +56,22 @@ func TestWorkspacesModuleLifecycleAndTrust(t *testing.T) {
 		t.Fatal("expected RequireTrusted to reject untrusted workspace")
 	}
 
-	// Inspect v3 manifest.
+	// Inspect v4 manifest (needs migration to v7).
 	insp, err := mod.api.InspectWorkspace(dir)
 	if err != nil {
 		t.Fatalf("InspectWorkspace: %v", err)
 	}
-	if !insp.HasManifest || insp.NeedsMigration || insp.Trust.Trusted {
+	if !insp.HasManifest || !insp.NeedsMigration || insp.Trust.Trusted {
 		t.Fatalf("unexpected inspect result: %+v", insp)
 	}
 
-	// Migrate v3 -> v4.
+	// Migrate v4 -> v7.
 	if err := mod.api.MigrateWorkspaceManifest(dir); err != nil {
 		t.Fatalf("MigrateWorkspaceManifest: %v", err)
+	}
+	inspV7, err := mod.api.InspectWorkspace(dir)
+	if err != nil || !inspV7.HasManifest || inspV7.NeedsMigration {
+		t.Fatalf("expected v7 manifest without NeedsMigration after migrate, got %+v err=%v", inspV7, err)
 	}
 
 	// Trust v2 manifest.
