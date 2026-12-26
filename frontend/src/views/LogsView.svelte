@@ -354,6 +354,7 @@
     onSourceChange={(next) => (source = next)}
     onSelectSingleFile={fs.selectSingleFile}
     onToggleMergedFile={fs.toggleMergedFile}
+    onRestoreWatchPaths={(paths) => void fs.restoreWatchPaths(paths)}
     onParserChange={(next) => {
       fs.selectedParser = next;
       void fs.loadFile(false);

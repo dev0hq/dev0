@@ -446,19 +446,50 @@ func (c *Client) StreamAutoClaim(conn store.DBConnection, password, key, group, 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	msgs, nextStart, err := rc.XAutoClaim(ctx, &redis.XAutoClaimArgs{
-		Stream:   key,
-		Group:    group,
-		Consumer: consumer,
-		MinIdle:  time.Duration(minIdleMs) * time.Millisecond,
-		Start:    start,
-		Count:    count,
-	}).Result()
+	rawRes, err := rc.Do(ctx, "XAUTOCLAIM", key, group, consumer, minIdleMs, start, "COUNT", count).Slice()
 	if err != nil {
 		return StreamAutoClaimResult{}, err
 	}
-	return StreamAutoClaimResult{
-		NextStart: nextStart,
-		Entries:   convertXMessages(msgs),
-	}, nil
+	res := StreamAutoClaimResult{Entries: make([]StreamEntry, 0)}
+	if len(rawRes) >= 1 {
+		res.NextStart = fmt.Sprint(rawRes[0])
+	}
+	if len(rawRes) >= 2 {
+		if items, ok := rawRes[1].([]any); ok {
+			msgs := make([]redis.XMessage, 0, len(items))
+			for _, it := range items {
+				pair, ok := it.([]any)
+				if !ok || len(pair) < 2 {
+					continue
+				}
+				msg := redis.XMessage{
+					ID:     fmt.Sprint(pair[0]),
+					Values: make(map[string]any),
+				}
+				switch fv := pair[1].(type) {
+				case []any:
+					for i := 0; i+1 < len(fv); i += 2 {
+						msg.Values[fmt.Sprint(fv[i])] = fv[i+1]
+					}
+				case map[any]any:
+					for mk, mv := range fv {
+						msg.Values[fmt.Sprint(mk)] = mv
+					}
+				case map[string]any:
+					msg.Values = fv
+				}
+				msgs = append(msgs, msg)
+			}
+			res.Entries = convertXMessages(msgs)
+		}
+	}
+	if len(rawRes) >= 3 {
+		if delItems, ok := rawRes[2].([]any); ok && len(delItems) > 0 {
+			res.DeletedIDs = make([]string, 0, len(delItems))
+			for _, d := range delItems {
+				res.DeletedIDs = append(res.DeletedIDs, fmt.Sprint(d))
+			}
+		}
+	}
+	return res, nil
 }

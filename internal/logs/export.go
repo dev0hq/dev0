@@ -12,6 +12,9 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 )
 
+// MaxExportBytes caps serialized log export payloads across JSONL, CSV, and plain text.
+const MaxExportBytes = 16 << 20 // 16 MiB
+
 // NeutralizeCSVCell prefixes spreadsheet formula triggers (=, +, -, @, \t, \r, \n)
 // with a single quote to defend against CSV formula injection.
 func NeutralizeCSVCell(cell string) string {
@@ -84,7 +87,8 @@ func formatFieldsCompact(fields map[string]string) string {
 // ExportJSONL encodes entries as redacted JSON Lines (one compact object per line).
 func ExportJSONL(entries []Entry) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
 	enc.SetEscapeHTML(false)
 	for _, raw := range entries {
 		e := redactEntryForExport(raw)
@@ -107,9 +111,14 @@ func ExportJSONL(entries []Entry) ([]byte, error) {
 			Fields:      e.Fields,
 			Fingerprint: e.Fingerprint,
 		}
+		line.Reset()
 		if err := enc.Encode(rec); err != nil {
 			return nil, fmt.Errorf("encode log jsonl: %w", err)
 		}
+		if buf.Len()+line.Len() > MaxExportBytes {
+			break
+		}
+		_, _ = buf.Write(line.Bytes())
 	}
 	return buf.Bytes(), nil
 }
@@ -121,6 +130,7 @@ func ExportCSV(entries []Entry) ([]byte, error) {
 	if err := w.Write([]string{"ts", "source", "level", "message", "details", "fields"}); err != nil {
 		return nil, fmt.Errorf("write csv header: %w", err)
 	}
+	w.Flush()
 	for _, raw := range entries {
 		e := redactEntryForExport(raw)
 		row := []string{
@@ -131,11 +141,20 @@ func ExportCSV(entries []Entry) ([]byte, error) {
 			NeutralizeCSVCell(e.Details),
 			NeutralizeCSVCell(formatFieldsCompact(e.Fields)),
 		}
-		if err := w.Write(row); err != nil {
+		var rowBuf bytes.Buffer
+		rw := csv.NewWriter(&rowBuf)
+		if err := rw.Write(row); err != nil {
 			return nil, fmt.Errorf("write csv row: %w", err)
 		}
+		rw.Flush()
+		if err := rw.Error(); err != nil {
+			return nil, fmt.Errorf("flush csv row: %w", err)
+		}
+		if buf.Len()+rowBuf.Len() > MaxExportBytes {
+			break
+		}
+		_, _ = buf.Write(rowBuf.Bytes())
 	}
-	w.Flush()
 	if err := w.Error(); err != nil {
 		return nil, fmt.Errorf("flush csv: %w", err)
 	}
@@ -150,6 +169,9 @@ func ExportPlain(entries []Entry) []byte {
 		line := e.Raw
 		if line == "" {
 			line = fmt.Sprintf("%s [%s] %s: %s", e.TS, e.Source, e.Level, e.Message)
+		}
+		if buf.Len()+len(line)+1 > MaxExportBytes {
+			break
 		}
 		buf.WriteString(line)
 		buf.WriteByte('\n')

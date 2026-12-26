@@ -130,6 +130,26 @@ export const logsApi = {
       () => wailsLogs.ExportLogs(opts as unknown as Parameters<typeof wailsLogs.ExportLogs>[0], format),
       () => '',
     ),
+  exportFileLogs: (
+    paths: string[],
+    parserName: string,
+    maxLines: number,
+    opts: LogQueryV2Options,
+    format: 'jsonl' | 'csv' | 'log',
+  ) =>
+    invoke<string>(
+      'LogsAPI',
+      'ExportFileLogs',
+      () =>
+        wailsLogs.ExportFileLogs(
+          paths,
+          parserName,
+          maxLines,
+          opts as unknown as Parameters<typeof wailsLogs.ExportFileLogs>[3],
+          format,
+        ),
+      () => '',
+    ),
   listLogWatchSet: (workspaceKey: string) =>
     invoke<LogWatchItem[]>(
       'LogsAPI',

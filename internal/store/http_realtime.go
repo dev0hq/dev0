@@ -24,10 +24,11 @@ func (d *DB) MigrateHTTPRealtimeTemplates() error {
 	if d == nil || d.sql == nil {
 		return fmt.Errorf("database unavailable")
 	}
-	return d.ApplyModuleMigrations("http_realtime", []Migration{
-		{
-			Version: 1,
-			DDL: `CREATE TABLE IF NOT EXISTS http_realtime_templates (
+	return d.httpRealtimeInit.run(func() error {
+		return d.ApplyModuleMigrations("http_realtime", []Migration{
+			{
+				Version: 1,
+				DDL: `CREATE TABLE IF NOT EXISTS http_realtime_templates (
 				id TEXT PRIMARY KEY,
 				name TEXT NOT NULL,
 				protocol TEXT NOT NULL DEFAULT 'ws',
@@ -37,7 +38,8 @@ func (d *DB) MigrateHTTPRealtimeTemplates() error {
 				updated_at TEXT NOT NULL
 			);
 			CREATE INDEX IF NOT EXISTS idx_http_realtime_templates_proto ON http_realtime_templates(protocol, name);`,
-		},
+			},
+		})
 	})
 }
 

@@ -193,6 +193,7 @@ func (api *LogsAPI) SaveLogAlertRule(rule LogAlertRule) (LogAlertRule, error) {
 	if err != nil {
 		return LogAlertRule{}, err
 	}
+	api.m.reloadAlertRules(deps.DB)
 	return rule, nil
 }
 
@@ -213,7 +214,59 @@ func (api *LogsAPI) DeleteLogAlertRule(id string) error {
 	logAlertCooldownMu.Lock()
 	delete(logAlertLastFired, clean)
 	logAlertCooldownMu.Unlock()
+	api.m.reloadAlertRules(deps.DB)
 	return err
+}
+
+func (m *LogsModule) reloadAlertRules(db *store.DB) {
+	if db == nil || db.SQL() == nil {
+		return
+	}
+	if err := ensureLogAlertRulesTable(db); err != nil {
+		return
+	}
+	rows, err := db.SQL().Query(
+		`SELECT id, name, source, min_level, pattern, enabled, cooldown_sec, created_at
+		 FROM log_alert_rules WHERE enabled = 1 ORDER BY name ASC, id ASC`,
+	)
+	if err != nil {
+		return
+	}
+	defer func() { _ = rows.Close() }()
+	rules := make([]LogAlertRule, 0)
+	for rows.Next() {
+		var r LogAlertRule
+		var enabledInt int
+		if err := rows.Scan(&r.ID, &r.Name, &r.Source, &r.MinLevel, &r.Pattern, &enabledInt, &r.CooldownSec, &r.CreatedAt); err != nil {
+			continue
+		}
+		r.Enabled = enabledInt != 0
+		rules = append(rules, r)
+	}
+	m.mu.Lock()
+	m.alertRules = rules
+	m.mu.Unlock()
+}
+
+func (m *LogsModule) evalLiveAlert(entry logs.Entry) {
+	m.mu.RLock()
+	active := m.active
+	rules := m.alertRules
+	deps := m.deps
+	m.mu.RUnlock()
+	if !active || len(rules) == 0 {
+		return
+	}
+	matches := matchLogAlertRules(rules, []logs.Entry{entry}, time.Now())
+	for _, match := range matches {
+		if deps.Notify != nil {
+			deps.Notify("dev0-alert", "Log alert: "+match.RuleName, fmt.Sprintf("[%s] %s", match.Source, store.Redact(match.Message)))
+		}
+		Publish(deps.Bus, "logs:alert-triggered", match)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("logs:alert-triggered", match)
+		}
+	}
 }
 
 // EvaluateLogAlerts checks entries against enabled saved regex rules, emitting shell
@@ -288,25 +341,52 @@ func matchLogAlertRules(rules []LogAlertRule, entries []logs.Entry, now time.Tim
 	return out
 }
 
-// ExportLogs filters the session log index (falling back to the ring buffer) and serializes
-// matches as redacted JSONL, formula-neutralized CSV, or plain log text.
+// ExportLogs filters the session log index (falling back to the ring buffer) BEFORE applying
+// limits, enforces byte caps, and serializes matches as redacted JSONL, formula-neutralized CSV, or plain log text.
 func (api *LogsAPI) ExportLogs(opts logs.QueryV2Options, format string) (string, error) {
 	buf, _, err := api.m.state()
 	if err != nil {
 		return "", err
+	}
+	filterOpts := opts
+	if filterOpts.Limit <= 0 {
+		filterOpts.Limit = 5000
 	}
 	var entries []logs.Entry
 	api.m.mu.RLock()
 	idx := api.m.idx
 	api.m.mu.RUnlock()
 	if idx != nil {
-		// Pull broad window so ExportFiltered applies exact predicate ordering and limits.
-		entries, err = idx.QueryV2(logs.QueryV2Options{Limit: 10000})
+		// QueryV2 filters every record in SessionIndex before truncating to Limit.
+		entries, err = idx.QueryV2(filterOpts)
 		if err != nil {
 			return "", err
 		}
 	} else if buf != nil {
 		entries = buf.Query("all", "all", "", 2000)
+	}
+	data, _, err := logs.ExportFiltered(entries, filterOpts, format)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// ExportFileLogs tails one or more confined log files, applies QueryV2 filtering before limiting,
+// and serializes matches as redacted JSONL, formula-neutralized CSV, or plain log text.
+func (api *LogsAPI) ExportFileLogs(paths []string, parserName string, maxLines int, opts logs.QueryV2Options, format string) (string, error) {
+	if len(paths) == 0 {
+		return "", fmt.Errorf("at least one log file path is required")
+	}
+	var entries []logs.Entry
+	var err error
+	if len(paths) == 1 {
+		entries, err = api.TailLogFile(paths[0], parserName, maxLines)
+	} else {
+		entries, err = api.TailMergedLogFiles(paths, maxLines)
+	}
+	if err != nil {
+		return "", err
 	}
 	data, _, err := logs.ExportFiltered(entries, opts, format)
 	if err != nil {

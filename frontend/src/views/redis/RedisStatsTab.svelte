@@ -212,8 +212,6 @@
       {/if}
     </section>
 
-    <RedisTelemetryBar {conn} {modules} {onLog} />
-
     <section class="rs-section">
       <div class="rs-head">
         <div class="row-gap">

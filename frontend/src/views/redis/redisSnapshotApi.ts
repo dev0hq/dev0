@@ -62,4 +62,13 @@ export const redisSnapshotApi = {
   startShardMonitor(connID: string, shardAddr: string, confirmProd: boolean): Promise<void> {
     return redisApi.redisStartShardMonitor(connID, shardAddr, confirmProd);
   },
+  stopMonitor(connID: string): Promise<void> {
+    return redisApi.redisStopMonitor(connID);
+  },
+  saveSnapshotFile(path: string, jsonl: string): Promise<void> {
+    return redisApi.redisSaveKeyspaceSnapshotFile(path, jsonl);
+  },
+  loadSnapshotFile(path: string): Promise<string> {
+    return redisApi.redisLoadKeyspaceSnapshotFile(path);
+  },
 };

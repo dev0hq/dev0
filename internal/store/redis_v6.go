@@ -11,44 +11,46 @@ func (d *DB) ensureRedisFolderColumn() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	if err := d.MigrateRedisConnections(); err != nil {
-		return err
-	}
-	rows, err := d.sql.Query(`PRAGMA table_info(redis_connections)`)
-	if err != nil {
-		return err
-	}
-	hasFolder := false
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			colType string
-			notNull int
-			dflt    any
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+	return d.redisFolderInit.run(func() error {
+		if err := d.MigrateRedisConnections(); err != nil {
+			return err
+		}
+		rows, err := d.sql.Query(`PRAGMA table_info(redis_connections)`)
+		if err != nil {
+			return err
+		}
+		hasFolder := false
+		for rows.Next() {
+			var (
+				cid     int
+				name    string
+				colType string
+				notNull int
+				dflt    any
+				pk      int
+			)
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if strings.EqualFold(name, "folder") {
+				hasFolder = true
+			}
+		}
+		if err := rows.Err(); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		if strings.EqualFold(name, "folder") {
-			hasFolder = true
-		}
-	}
-	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-	if hasFolder {
-		return nil
-	}
-	return d.ApplyModuleMigrations("redis", []Migration{
-		{
-			Version: 4,
-			DDL:     `ALTER TABLE redis_connections ADD COLUMN folder TEXT NOT NULL DEFAULT '';`,
-		},
+		if hasFolder {
+			return nil
+		}
+		return d.ApplyModuleMigrations("redis", []Migration{
+			{
+				Version: 4,
+				DDL:     `ALTER TABLE redis_connections ADD COLUMN folder TEXT NOT NULL DEFAULT '';`,
+			},
+		})
 	})
 }
 

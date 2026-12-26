@@ -342,6 +342,13 @@ export function MailpitUnread(): $CancellablePromise<number> {
     return $Call.ByID(1946421611);
 }
 
+/**
+ * MailpitWebURL returns the normalized loopback/configured Mailpit web UI base URL.
+ */
+export function MailpitWebURL(): $CancellablePromise<string> {
+    return $Call.ByID(3327897451);
+}
+
 export function ReloadManifests(): $CancellablePromise<services$0.ServiceStatus[]> {
     return $Call.ByID(2552955849).then(($result: any) => {
         return $$createType25($result);

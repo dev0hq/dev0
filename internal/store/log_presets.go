@@ -38,11 +38,13 @@ func (d *DB) MigrateLogFilterPresets() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	return d.ApplyModuleMigrations("logs", []Migration{
-		{
-			Version: 1,
-			DDL:     logFilterPresetsDDL,
-		},
+	return d.logPresetsInit.run(func() error {
+		return d.ApplyModuleMigrations("logs", []Migration{
+			{
+				Version: 1,
+				DDL:     logFilterPresetsDDL,
+			},
+		})
 	})
 }
 

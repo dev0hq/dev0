@@ -212,13 +212,23 @@ func (c *Client) StartMonitor(ctx context.Context, connID string, conn store.DBC
 		pkgMonitorMu.Unlock()
 	}
 
-	rc, err := c.open(conn, password)
+	opts, mode, err := buildUniversalOptions(conn, password, c.dial)
 	if err != nil {
 		cancel()
 		cleanupKey()
 		close(sess.done)
 		return fmt.Errorf("%s", store.Redact(err.Error()))
 	}
+	if mode == "cluster" {
+		cancel()
+		cleanupKey()
+		close(sess.done)
+		return fmt.Errorf("MONITOR is not supported in Redis Cluster mode")
+	}
+	// Disable read timeout so idle MONITOR streams do not disconnect after 6 seconds.
+	opts.ReadTimeout = -1
+	opts.PoolSize = 1
+	rc := redis.NewUniversalClient(opts)
 	single, ok := rc.(*redis.Client)
 	if !ok {
 		_ = rc.Close()

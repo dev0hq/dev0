@@ -487,4 +487,10 @@ export const redisApi = {
     invoke<void>('RedisAPI', 'RedisStartShardMonitor', () =>
       wailsRedis.RedisStartShardMonitor(connId, shardAddr, confirmProd),
     ),
+  redisSaveKeyspaceSnapshotFile: (path: string, jsonl: string) =>
+    invoke<void>('RedisAPI', 'RedisSaveKeyspaceSnapshotFile', () =>
+      wailsRedis.RedisSaveKeyspaceSnapshotFile(path, jsonl),
+    ),
+  redisLoadKeyspaceSnapshotFile: (path: string) =>
+    invoke<string>('RedisAPI', 'RedisLoadKeyspaceSnapshotFile', () => wailsRedis.RedisLoadKeyspaceSnapshotFile(path)),
 };

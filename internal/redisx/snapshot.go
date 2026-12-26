@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,7 +134,7 @@ func (c *Client) ListClusterMasterAddrs(ctx context.Context, conn store.DBConnec
 	if port <= 0 {
 		port = 6379
 	}
-	return []string{fmt.Sprintf("%s:%d", host, port)}, nil
+	return []string{net.JoinHostPort(host, strconv.Itoa(port))}, nil
 }
 
 // CaptureKeyspaceSnapshot captures a bounded, cursor-SCAN, redacted JSONL keyspace snapshot.
@@ -198,32 +199,120 @@ func (c *Client) CaptureKeyspaceSnapshot(ctx context.Context, conn store.DBConne
 			if serr != nil {
 				return SnapshotResult{}, serr
 			}
+			newKeys := make([]string, 0, len(batch))
 			for _, k := range batch {
 				if _, dup := seen[k]; dup {
 					continue
 				}
 				seen[k] = struct{}{}
-				if len(entries) >= maxKeys {
+				if len(entries)+len(newKeys) >= maxKeys {
 					truncated = true
 					break
 				}
-				typ, _ := shard.Type(cctx, k).Result()
-				ttl, _ := shard.PTTL(cctx, k).Result()
-				mem, _ := shard.MemoryUsage(cctx, k).Result()
-				entry := SnapshotKeyEntry{
-					Format:    SnapshotFormatV1,
-					Key:       k,
-					Type:      typ,
-					TTLMs:     ttl.Milliseconds(),
-					SizeBytes: mem,
-					Shard:     addr,
+				newKeys = append(newKeys, k)
+			}
+			if len(newKeys) > 0 {
+				metaPipe := shard.Pipeline()
+				typeCmds := make([]*redis.StatusCmd, len(newKeys))
+				ttlCmds := make([]*redis.DurationCmd, len(newKeys))
+				memCmds := make([]*redis.IntCmd, len(newKeys))
+				for i, k := range newKeys {
+					typeCmds[i] = metaPipe.Type(cctx, k)
+					ttlCmds[i] = metaPipe.PTTL(cctx, k)
+					memCmds[i] = metaPipe.MemoryUsage(cctx, k)
 				}
-				if typ == "string" {
-					if val, gerr := shard.GetRange(cctx, k, 0, maxSnapshotPreview+64).Result(); gerr == nil {
-						entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, val)
+				_, _ = metaPipe.Exec(cctx)
+
+				batchEntries := make([]SnapshotKeyEntry, len(newKeys))
+				valPipe := shard.Pipeline()
+				strCmds := make([]*redis.StringCmd, len(newKeys))
+				hashCmds := make([]*redis.ScanCmd, len(newKeys))
+				listCmds := make([]*redis.StringSliceCmd, len(newKeys))
+				setCmds := make([]*redis.ScanCmd, len(newKeys))
+				zsetCmds := make([]*redis.ZSliceCmd, len(newKeys))
+				streamCmds := make([]*redis.XMessageSliceCmd, len(newKeys))
+				hasValCmd := false
+				for i, k := range newKeys {
+					typ, _ := typeCmds[i].Result()
+					ttl, _ := ttlCmds[i].Result()
+					mem, _ := memCmds[i].Result()
+					batchEntries[i] = SnapshotKeyEntry{
+						Format:    SnapshotFormatV1,
+						Key:       k,
+						Type:      typ,
+						TTLMs:     ttl.Milliseconds(),
+						SizeBytes: mem,
+						Shard:     addr,
+					}
+					switch typ {
+					case "string":
+						strCmds[i] = valPipe.GetRange(cctx, k, 0, maxRedisStringBytes-1)
+						hasValCmd = true
+					case "hash":
+						hashCmds[i] = valPipe.HScan(cctx, k, 0, "*", maxRedisScanItems)
+						hasValCmd = true
+					case "list":
+						listCmds[i] = valPipe.LRange(cctx, k, 0, maxRedisScanItems-1)
+						hasValCmd = true
+					case "set":
+						setCmds[i] = valPipe.SScan(cctx, k, 0, "*", maxRedisScanItems)
+						hasValCmd = true
+					case "zset":
+						zsetCmds[i] = valPipe.ZRangeWithScores(cctx, k, 0, maxRedisScanItems-1)
+						hasValCmd = true
+					case "stream":
+						streamCmds[i] = valPipe.XRangeN(cctx, k, "-", "+", 50)
+						hasValCmd = true
 					}
 				}
-				entries = append(entries, entry)
+				if hasValCmd {
+					_, _ = valPipe.Exec(cctx)
+				}
+				for i, k := range newKeys {
+					entry := batchEntries[i]
+					switch entry.Type {
+					case "string":
+						if val, gerr := strCmds[i].Result(); gerr == nil {
+							entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, val)
+						}
+					case "hash":
+						if fields, _, herr := hashCmds[i].Result(); herr == nil {
+							m := make(map[string]string, len(fields)/2)
+							for j := 0; j+1 < len(fields); j += 2 {
+								m[fields[j]] = fields[j+1]
+							}
+							if b, merr := json.Marshal(m); merr == nil {
+								entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, string(b))
+							}
+						}
+					case "list":
+						if items, lerr := listCmds[i].Result(); lerr == nil {
+							if b, merr := json.Marshal(items); merr == nil {
+								entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, string(b))
+							}
+						}
+					case "set":
+						if members, _, serr := setCmds[i].Result(); serr == nil {
+							sort.Strings(members)
+							if b, merr := json.Marshal(members); merr == nil {
+								entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, string(b))
+							}
+						}
+					case "zset":
+						if z, zerr := zsetCmds[i].Result(); zerr == nil {
+							if b, merr := json.Marshal(z); merr == nil {
+								entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, string(b))
+							}
+						}
+					case "stream":
+						if msgs, xerr := streamCmds[i].Result(); xerr == nil {
+							if b, merr := json.Marshal(convertXMessages(msgs)); merr == nil {
+								entry.ValuePreview, entry.ValueHash, entry.Redacted = redactSnapshotPreview(k, string(b))
+							}
+						}
+					}
+					entries = append(entries, entry)
+				}
 			}
 			cursor = next
 			if cursor == 0 {
@@ -271,6 +360,29 @@ func WriteKeyspaceSnapshotFile(path, jsonl string) error {
 		return fmt.Errorf("refusing symlink snapshot path %q", clean)
 	}
 	return fsutil.WriteAtomicTemp(filepath.Dir(clean), ".dev0-rsnap-*", clean, []byte(jsonl), 0o600)
+}
+
+// ReadKeyspaceSnapshotFile reads a JSONL snapshot file safely with symlink refusal and size cap.
+func ReadKeyspaceSnapshotFile(path string) (string, error) {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." || strings.ContainsRune(clean, '\x00') {
+		return "", fmt.Errorf("invalid snapshot file path")
+	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("refusing symlink snapshot path %q", clean)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("snapshot path %q is not a regular file", clean)
+	}
+	data, err := fsutil.ReadFileCapped(clean, maxSnapshotBytes)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 func parseSnapshotJSONL(raw string) (map[string]SnapshotKeyEntry, error) {
@@ -424,8 +536,14 @@ func (c *Client) StartClusterShardMonitor(ctx context.Context, connID string, co
 		Username:     strings.TrimSpace(conn.Username),
 		Password:     password,
 		DialTimeout:  5 * time.Second,
-		ReadTimeout:  0,
+		ReadTimeout:  -1,
 		WriteTimeout: 5 * time.Second,
+	}
+	if conn.SSHHostID != "" && c.dial != nil {
+		sshHostID := conn.SSHHostID
+		opts.Dialer = func(dctx context.Context, network, addr string) (net.Conn, error) {
+			return c.dial(dctx, sshHostID, network, addr)
+		}
 	}
 	if conn.Protocol == 3 {
 		opts.Protocol = 3

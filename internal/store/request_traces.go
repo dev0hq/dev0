@@ -32,10 +32,11 @@ func (d *DB) MigrateRequestTraces() error {
 	if d == nil || d.sql == nil {
 		return fmt.Errorf("database unavailable")
 	}
-	return d.ApplyModuleMigrations("request_traces", []Migration{
-		{
-			Version: 1,
-			DDL: `CREATE TABLE IF NOT EXISTS pinned_request_traces (
+	return d.reqTracesInit.run(func() error {
+		return d.ApplyModuleMigrations("request_traces", []Migration{
+			{
+				Version: 1,
+				DDL: `CREATE TABLE IF NOT EXISTS pinned_request_traces (
 				id TEXT PRIMARY KEY,
 				exchange_id TEXT NOT NULL DEFAULT '',
 				request_id TEXT NOT NULL DEFAULT '',
@@ -50,7 +51,8 @@ func (d *DB) MigrateRequestTraces() error {
 				pinned_at TEXT NOT NULL
 			);
 			CREATE INDEX IF NOT EXISTS idx_pinned_request_traces_at ON pinned_request_traces(pinned_at DESC);`,
-		},
+			},
+		})
 	})
 }
 

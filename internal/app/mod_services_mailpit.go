@@ -41,10 +41,16 @@ func (m *ServicesModule) mailpitBaseURL() (string, error) {
 		port = 8025
 	}
 	host := strings.TrimSpace(deps.Config().BindAddress)
-	if host == "" {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
 		host = "127.0.0.1"
 	}
 	return fmt.Sprintf("http://%s", net.JoinHostPort(host, strconv.Itoa(port))), nil
+}
+
+// MailpitWebURL returns the normalized loopback/configured Mailpit web UI base URL.
+func (api *ServicesAPI) MailpitWebURL() (string, error) {
+	return api.m.mailpitBaseURL()
 }
 
 func (api *ServicesAPI) MailpitUnread() int {
@@ -167,6 +173,26 @@ func (api *ServicesAPI) MailpitExtractQuickActions(id string) ([]mailpit.Extract
 	return mailpit.ExtractQuickActions(msg.Text, msg.HTML), nil
 }
 
+func sanitizeMailpitAttachmentName(fileName, partID string) string {
+	cleanName := filepath.Base(strings.TrimSpace(fileName))
+	cleanName = strings.NewReplacer(":", "_", "/", "_", "\\", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(cleanName)
+	cleanName = strings.TrimRight(cleanName, ". ")
+	if cleanName == "" || cleanName == "." || cleanName == ".." {
+		return "attachment-" + partID + ".bin"
+	}
+	stem := cleanName
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	switch strings.ToUpper(strings.TrimSpace(stem)) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		cleanName = "_" + cleanName
+	}
+	return cleanName
+}
+
 // MailpitSaveAttachment downloads an email attachment into %AppData%\dev0\downloads\mailpit safely.
 func (api *ServicesAPI) MailpitSaveAttachment(msgID, partID, fileName string) (string, error) {
 	_, deps, err := api.m.state()
@@ -181,11 +207,7 @@ func (api *ServicesAPI) MailpitSaveAttachment(msgID, partID, fileName string) (s
 	if err != nil {
 		return "", err
 	}
-	cleanName := filepath.Base(strings.TrimSpace(fileName))
-	if cleanName == "" || cleanName == "." || cleanName == ".." {
-		cleanName = "attachment-" + partID + ".bin"
-	}
-	cleanName = strings.NewReplacer(":", "_", "/", "_", "\\", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(cleanName)
+	cleanName := sanitizeMailpitAttachmentName(fileName, partID)
 	dlDir := filepath.Join(deps.Paths.BaseDir, "downloads", "mailpit")
 	if err := os.MkdirAll(dlDir, 0o755); err != nil {
 		return "", err

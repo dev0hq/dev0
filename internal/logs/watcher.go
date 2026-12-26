@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/store"
 )
 
 const (
@@ -15,12 +17,16 @@ const (
 	WatchBackoffMin = 100 * time.Millisecond
 	// WatchBackoffMax is the idle polling ceiling reached via exponential backoff.
 	WatchBackoffMax = 2 * time.Second
+	// WatchMaxEntriesPerSec caps emitted entries per second during burst log storms.
+	WatchMaxEntriesPerSec = 200
 )
 
-// WatchBackoffConfig tunes adaptive polling backoff between active and idle states.
+// WatchBackoffConfig tunes adaptive polling backoff, rate-limiting, and optional plugin parsing.
 type WatchBackoffConfig struct {
-	MinInterval time.Duration
-	MaxInterval time.Duration
+	MinInterval      time.Duration
+	MaxInterval      time.Duration
+	MaxEntriesPerSec int
+	PluginParser     PluginLogParserFunc
 }
 
 func normalizeWatchBackoff(cfg WatchBackoffConfig) WatchBackoffConfig {
@@ -29,6 +35,9 @@ func normalizeWatchBackoff(cfg WatchBackoffConfig) WatchBackoffConfig {
 	}
 	if cfg.MaxInterval < cfg.MinInterval {
 		cfg.MaxInterval = max(WatchBackoffMax, cfg.MinInterval)
+	}
+	if cfg.MaxEntriesPerSec <= 0 {
+		cfg.MaxEntriesPerSec = WatchMaxEntriesPerSec
 	}
 	return cfg
 }
@@ -48,6 +57,10 @@ func nextWatchInterval(current time.Duration, active bool, minInterval, maxInter
 	return next
 }
 
+func isContinuationLine(line string) bool {
+	return (strings.HasPrefix(line, "#") || strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")) && strings.Contains(line, ":")
+}
+
 // WatchFile tails path incrementally using adaptive polling (100ms active -> 2s idle),
 // handling truncation and rotation cleanly without external OS watcher dependencies.
 func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)) error {
@@ -58,12 +71,14 @@ func WatchFile(ctx context.Context, path, parserName string, onEntry func(Entry)
 // spawning the watcher goroutine so lines appended immediately after watch setup are not skipped.
 func WatchFileFrom(ctx context.Context, path, parserName string, initialInfo os.FileInfo, onEntry func(Entry)) error {
 	return WatchFileWithConfig(ctx, path, parserName, initialInfo, WatchBackoffConfig{
-		MinInterval: WatchBackoffMin,
-		MaxInterval: WatchBackoffMax,
+		MinInterval:      WatchBackoffMin,
+		MaxInterval:      WatchBackoffMax,
+		MaxEntriesPerSec: WatchMaxEntriesPerSec,
 	}, onEntry)
 }
 
-// WatchFileWithConfig tails path using custom adaptive polling backoff bounds.
+// WatchFileWithConfig tails path using custom adaptive polling backoff bounds,
+// plugin: parser support, stack-trace folding, and per-second burst rate-limiting.
 func WatchFileWithConfig(ctx context.Context, path, parserName string, initialInfo os.FileInfo, backoff WatchBackoffConfig, onEntry func(Entry)) error {
 	const maxPartialBytes = 256 << 10
 	cfg := normalizeWatchBackoff(backoff)
@@ -80,6 +95,7 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 	}
 	offset := info.Size()
 	lastInfo := info
+	isPlugin := strings.HasPrefix(parserName, "plugin:")
 	parser, ok := parsers.Get(parserName)
 	if !ok {
 		parser = parsePlain
@@ -89,10 +105,114 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 
-	var partial string
+	var (
+		partial      string
+		pending      *Entry
+		detailBuf    strings.Builder
+		detailCapped bool
+		winStart     = time.Now()
+		winEmitted   int
+		winDropped   int
+	)
+
+	emit := func(e Entry) {
+		if onEntry == nil {
+			return
+		}
+		now := time.Now()
+		if now.Sub(winStart) >= time.Second {
+			if winDropped > 0 {
+				onEntry(Entry{
+					TS:          now.Format("15:04:05"),
+					TSUnixMilli: now.UnixMilli(),
+					Source:      source,
+					Level:       "warn",
+					Message:     fmt.Sprintf("rate limit: dropped %d log line(s) from %s in last second", winDropped, source),
+					Raw:         fmt.Sprintf("rate limit: dropped %d log line(s) from %s in last second", winDropped, source),
+				})
+				winDropped = 0
+			}
+			winStart = now
+			winEmitted = 0
+		}
+		if winEmitted >= cfg.MaxEntriesPerSec {
+			winDropped++
+			return
+		}
+		winEmitted++
+		onEntry(e)
+	}
+
+	flushPending := func() {
+		if pending == nil {
+			return
+		}
+		if detailBuf.Len() > 0 {
+			pending.Details = detailBuf.String()
+		}
+		emit(*pending)
+		pending = nil
+		detailBuf.Reset()
+		detailCapped = false
+	}
+
+	appendFold := func(line string) {
+		if detailCapped {
+			return
+		}
+		redacted := store.Redact(line)
+		sep := 0
+		if detailBuf.Len() > 0 {
+			sep = 1
+		}
+		rem := maxStackDetailsBytes - detailBuf.Len() - sep
+		if rem <= 0 {
+			detailCapped = true
+			return
+		}
+		if sep == 1 {
+			detailBuf.WriteByte('\n')
+		}
+		if len(redacted) > rem {
+			detailBuf.WriteString(redacted[:rem])
+			detailBuf.WriteString("... [truncated]")
+			detailCapped = true
+		} else {
+			detailBuf.WriteString(redacted)
+		}
+	}
+
+	parseBatch := func(rawLines []string) []Entry {
+		if !isPlugin {
+			out := make([]Entry, 0, len(rawLines))
+			for _, ln := range rawLines {
+				out = append(out, parser(source, ln))
+			}
+			return out
+		}
+		var (
+			parsed []Entry
+			err    error
+		)
+		if cfg.PluginParser != nil {
+			parsed, err = ParseLinesWithPluginFunc(ctx, source, rawLines, cfg.PluginParser)
+		} else {
+			parsed, err = ParseLinesWithPlugin(ctx, parserName, source, rawLines)
+		}
+		if err != nil {
+			out := make([]Entry, 0, len(rawLines))
+			for _, ln := range rawLines {
+				out = append(out, parsePlain(source, ln))
+			}
+			return out
+		}
+		return parsed
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
+			flushPending()
 			return nil
 		case <-timer.C:
 			active := false
@@ -100,6 +220,7 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 			if err == nil && st.Mode().IsRegular() {
 				size := st.Size()
 				if !os.SameFile(lastInfo, st) || size < offset {
+					flushPending()
 					offset = 0
 					partial = ""
 					lastInfo = st
@@ -131,14 +252,51 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 									partial = ""
 									lines = lines[:len(lines)-1]
 								}
+								topLines := make([]string, 0, len(lines))
 								for _, rawLine := range lines {
 									line := strings.TrimSuffix(rawLine, "\r")
 									if line == "" {
 										continue
 									}
-									e := parser(source, line)
-									if onEntry != nil {
-										onEntry(e)
+									topLines = append(topLines, line)
+								}
+								if isPlugin {
+									var batch []string
+									flushBatch := func() {
+										if len(batch) == 0 {
+											return
+										}
+										for _, e := range parseBatch(batch) {
+											flushPending()
+											ev := e
+											pending = &ev
+											if ev.Details != "" {
+												detailBuf.WriteString(ev.Details)
+											}
+										}
+										batch = batch[:0]
+									}
+									for _, ln := range topLines {
+										if (len(batch) > 0 || pending != nil) && isContinuationLine(ln) {
+											flushBatch()
+											appendFold(ln)
+											continue
+										}
+										batch = append(batch, ln)
+									}
+									flushBatch()
+								} else {
+									for _, ln := range topLines {
+										if pending != nil && isContinuationLine(ln) {
+											appendFold(ln)
+											continue
+										}
+										flushPending()
+										ev := parser(source, ln)
+										pending = &ev
+										if ev.Details != "" {
+											detailBuf.WriteString(ev.Details)
+										}
 									}
 								}
 							}
@@ -147,6 +305,10 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 						}
 					}
 				}
+			}
+			// Flush trailing folded entry once the poll tick goes idle.
+			if !active {
+				flushPending()
 			}
 			interval = nextWatchInterval(interval, active, cfg.MinInterval, cfg.MaxInterval)
 			timer.Reset(interval)

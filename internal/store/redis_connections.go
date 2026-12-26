@@ -69,13 +69,14 @@ func (d *DB) MigrateRedisConnections() error {
 	if d == nil || d.sql == nil {
 		return nil
 	}
-	if err := d.ensureDBConnRedisColumns(); err != nil {
-		return err
-	}
-	return d.ApplyModuleMigrations("redis", []Migration{
-		{
-			Version: 3,
-			DDL: `
+	return d.redisConnsInit.run(func() error {
+		if err := d.ensureDBConnRedisColumns(); err != nil {
+			return err
+		}
+		return d.ApplyModuleMigrations("redis", []Migration{
+			{
+				Version: 3,
+				DDL: `
 			CREATE TABLE IF NOT EXISTS redis_connections (
 				id TEXT PRIMARY KEY,
 				label TEXT NOT NULL,
@@ -113,7 +114,8 @@ func (d *DB) MigrateRedisConnections() error {
 			FROM db_connections
 			WHERE LOWER(engine) = 'redis';
 			DELETE FROM db_connections WHERE LOWER(engine) = 'redis';`,
-		},
+			},
+		})
 	})
 }
 
@@ -229,11 +231,26 @@ func (d *DB) ListRedisConnections() ([]RedisConnection, error) {
 	return out, rows.Err()
 }
 
-// DeleteRedisConnection removes a Redis connection profile from redis_connections.
+// DeleteRedisConnection removes a Redis connection profile and cascades redis_console_history.
 func (d *DB) DeleteRedisConnection(id string) error {
 	if err := d.MigrateRedisConnections(); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM redis_connections WHERE id = ?`, id)
-	return err
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	var hasHist int
+	_ = tx.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='redis_console_history'`).Scan(&hasHist)
+	if hasHist > 0 {
+		if _, err := tx.Exec(`DELETE FROM redis_console_history WHERE connection_id = ?`, id); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM redis_connections WHERE id = ?`, id); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }

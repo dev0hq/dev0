@@ -7,16 +7,50 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+type onceInit struct {
+	once sync.Once
+	err  error
+}
+
+func (o *onceInit) run(fn func() error) error {
+	o.once.Do(func() { o.err = fn() })
+	return o.err
+}
 
 // DB wraps the pure-Go SQLite metadata database (zero CGO required).
 type DB struct {
 	sql        *sql.DB
 	path       string
 	v3BackedUp bool
+	secrets    SecretStore
+
+	sshColsInit        onceInit
+	dbConnColsInit     onceInit
+	redisConnsInit     onceInit
+	redisFolderInit    onceInit
+	backupSchedInit    onceInit
+	logPresetsInit     onceInit
+	logWatchesInit     onceInit
+	httpCookiesInit    onceInit
+	httpRealtimeInit   onceInit
+	httpRunsInit       onceInit
+	reqTracesInit      onceInit
+	worktreeStacksInit onceInit
+}
+
+// SetSecretStore attaches an optional SecretStore used for cascading keyring cleanup
+// (e.g., removing bakpass_* backup passphrase entries when a DB connection is deleted).
+func (d *DB) SetSecretStore(s SecretStore) {
+	if d == nil {
+		return
+	}
+	d.secrets = s
 }
 
 // Path returns the filesystem path this SQLite store was opened from (empty for in-memory DBs).

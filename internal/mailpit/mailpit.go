@@ -431,7 +431,8 @@ func UnreadCount(port int) int {
 // UnreadCountForAddr queries Mailpit's local API on bindAddr:port (supporting ::1) for unread messages.
 func UnreadCountForAddr(bindAddr string, port int) int {
 	host := strings.TrimSpace(bindAddr)
-	if host == "" {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
 		host = "127.0.0.1"
 	}
 	if port <= 0 {

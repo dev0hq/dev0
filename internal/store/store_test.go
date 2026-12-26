@@ -291,3 +291,87 @@ func TestDBConnectionFolderRoundTripLegacyAndSorting(t *testing.T) {
 		}
 	}
 }
+
+type fakeSecretStore struct {
+	data map[string]string
+}
+
+func (f *fakeSecretStore) Set(k, v string) error { f.data[k] = v; return nil }
+func (f *fakeSecretStore) Get(k string) (string, error) {
+	v, ok := f.data[k]
+	if !ok {
+		return "", ErrTestNotFound
+	}
+	return v, nil
+}
+func (f *fakeSecretStore) Delete(k string) error { delete(f.data, k); return nil }
+
+var ErrTestNotFound = &testNotFoundErr{}
+
+type testNotFoundErr struct{}
+
+func (*testNotFoundErr) Error() string { return "not found" }
+
+func TestDeleteDBConnectionCascadesSchedulesAndBakpassSecrets(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(filepath.Join(dir, "cascade.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer db.Close()
+
+	secrets := &fakeSecretStore{data: map[string]string{"bakpass_1": "s3cr3t"}}
+	db.SetSecretStore(secrets)
+
+	if err := db.SaveDBConnection(DBConnection{ID: "db-c1", Label: "Main", Engine: "sqlite"}); err != nil {
+		t.Fatalf("SaveDBConnection: %v", err)
+	}
+	if err := db.SaveDBBackupSchedule(DBBackupSchedule{
+		ID:            "sched-1",
+		ConnectionID:  "db-c1",
+		Cron:          "0 2 * * *",
+		BackupDir:     dir,
+		PassphraseRef: "bakpass_1",
+		Enabled:       true,
+	}); err != nil {
+		t.Fatalf("SaveDBBackupSchedule: %v", err)
+	}
+	if err := db.DeleteDBConnection("db-c1"); err != nil {
+		t.Fatalf("DeleteDBConnection: %v", err)
+	}
+	scheds, err := db.ListDBBackupSchedules("db-c1")
+	if err != nil || len(scheds) != 0 {
+		t.Fatalf("expected backup schedules cascaded, got %+v err=%v", scheds, err)
+	}
+	if _, exists := secrets.data["bakpass_1"]; exists {
+		t.Fatalf("expected bakpass_1 keyring ref deleted on connection deletion")
+	}
+}
+
+func TestBackupDBBeforeMigrationPrefixAndPrune(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "dev0.db")
+	db, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	_ = db.SetKV("k", "v")
+	defer db.Close()
+
+	var last string
+	for i := 0; i < 7; i++ {
+		p, err := db.BackupBeforeMigration()
+		if err != nil {
+			t.Fatalf("BackupBeforeMigration %d: %v", i, err)
+		}
+		last = p
+	}
+	if !strings.HasPrefix(filepath.Base(last), "dev0.bak.") || !strings.HasSuffix(last, ".bak.db") {
+		t.Fatalf("unexpected backup name: %s", last)
+	}
+	// Verify pruned to defaultKeepDBBackups (5).
+	entries, err := filepath.Glob(filepath.Join(dir, "dev0.bak.*.bak.db"))
+	if err != nil || len(entries) != defaultKeepDBBackups {
+		t.Fatalf("expected %d retained backups, got %d (%v)", defaultKeepDBBackups, len(entries), entries)
+	}
+}

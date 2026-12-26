@@ -135,4 +135,20 @@ func TestLogsAlertsExportAndWatchSetConfinement(t *testing.T) {
 	if err != nil || len(wsItems) != 1 {
 		t.Fatalf("ListLogWatchSet: %+v (%v)", wsItems, err)
 	}
+
+	// Windows reserved attachment filename sanitization
+	for _, tc := range [][2]string{
+		{"CON", "_CON"},
+		{"con.txt", "_con.txt"},
+		{"PRN.pdf", "_PRN.pdf"},
+		{"AUX", "_AUX"},
+		{"NUL.log", "_NUL.log"},
+		{"COM1.bin", "_COM1.bin"},
+		{"LPT9.csv", "_LPT9.csv"},
+		{"report.pdf", "report.pdf"},
+	} {
+		if got := sanitizeMailpitAttachmentName(tc[0], "1"); got != tc[1] {
+			t.Fatalf("sanitizeMailpitAttachmentName(%q)=%q want %q", tc[0], got, tc[1])
+		}
+	}
 }

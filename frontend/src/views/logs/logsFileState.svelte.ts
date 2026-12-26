@@ -105,6 +105,24 @@ export function createLogsFileState(deps: LogsFileDeps) {
     void loadFile(false);
   }
 
+  async function restoreWatchPaths(paths: string[]) {
+    const unique = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean))).slice(0, MAX_MERGED_LOG_FILES);
+    if (unique.length === 0) return;
+    selectedFiles = unique;
+    await loadFile(false);
+    for (const p of unique) {
+      try {
+        await logsApi.watchLogFile(p, selectedParser);
+      } catch {
+        // Ignore individual missing/disallowed watch targets when restoring a set.
+      }
+    }
+    if (!destroyed) {
+      watchedFile = unique[0];
+      deps.onLog?.('logs', 'ok', `Restored ${unique.length} watched log file(s)`);
+    }
+  }
+
   function switchToBuffer() {
     loadFileSeq++;
     deps.setMode('buffer');
@@ -302,6 +320,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
     loadFile,
     selectSingleFile,
     toggleMergedFile,
+    restoreWatchPaths,
     switchToBuffer,
     switchToFile,
     refreshCurrent,

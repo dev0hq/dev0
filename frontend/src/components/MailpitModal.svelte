@@ -73,7 +73,14 @@
       totalCount,
       onToggleAutoPoll: () => (autoPoll = !autoPoll),
       onMarkAllRead: () => void markAllRead(),
-      onOpenWebUI: () => void coreApi.openURL('http://127.0.0.1:8025'),
+      onOpenWebUI: () => {
+        void servicesApi
+          .mailpitWebURL()
+          .then((url) => {
+            if (url) return coreApi.openURL(url);
+          })
+          .catch((err) => onLog('mailpit', 'err', String(err)));
+      },
       onClearAll: () => (confirmClear = true),
     }),
   );

@@ -222,6 +222,13 @@ export const servicesApi = {
       () => wailsServices.MailpitIsLoopback(),
       () => true,
     ),
+  mailpitWebURL: () =>
+    invoke<string>(
+      'ServicesAPI',
+      'MailpitWebURL',
+      () => wailsServices.MailpitWebURL(),
+      () => '',
+    ),
   mailpitAuditMessageHTML: (id: string) =>
     invoke<MailpitHTMLAuditReport>(
       'ServicesAPI',

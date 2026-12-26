@@ -59,9 +59,33 @@ func (api *RedisAPI) RedisDiffKeyspaceSnapshots(baselineJSONL, candidateJSONL st
 	return redisx.DiffKeyspaceSnapshots(baselineJSONL, candidateJSONL, ignoreTTLDiff)
 }
 
+// RedisSaveKeyspaceSnapshotFile atomically saves a redacted JSONL keyspace snapshot with 0600 permissions.
+func (api *RedisAPI) RedisSaveKeyspaceSnapshotFile(path, jsonl string) error {
+	if _, _, err := api.m.state(); err != nil {
+		return err
+	}
+	clean := strings.TrimSpace(path)
+	if strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
+		return fmt.Errorf("refusing UNC snapshot path")
+	}
+	return redisx.WriteKeyspaceSnapshotFile(clean, jsonl)
+}
+
+// RedisLoadKeyspaceSnapshotFile loads a JSONL keyspace snapshot file with symlink refusal and size cap.
+func (api *RedisAPI) RedisLoadKeyspaceSnapshotFile(path string) (string, error) {
+	if _, _, err := api.m.state(); err != nil {
+		return "", err
+	}
+	clean := strings.TrimSpace(path)
+	if strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
+		return "", fmt.Errorf("refusing UNC snapshot path")
+	}
+	return redisx.ReadKeyspaceSnapshotFile(clean)
+}
+
 // RedisStartShardMonitor starts a bounded (5-min auto-stop), redacted single-shard MONITOR stream
-// emitting "redis:monitor-line". Strictly gated by redisx.ValidateCommand (Safe Mode & ReadOnly)
-// and unified db.IsProdEnv confirmProd.
+// emitting "redis:monitor-line". Strictly gated by ReadOnly lock and unified db.IsProdEnv confirmProd,
+// matching RedisStartMonitor (allowed under Safe Mode because it is bounded and redacted).
 func (api *RedisAPI) RedisStartShardMonitor(connID, shardAddr string, confirmProd bool) error {
 	client, deps, err := api.m.state()
 	if err != nil {
@@ -75,7 +99,7 @@ func (api *RedisAPI) RedisStartShardMonitor(connID, shardAddr string, confirmPro
 	if err != nil {
 		return err
 	}
-	if err := redisx.ValidateCommand("MONITOR", c.ReadOnly, deps.Config().SafeModeDefault); err != nil {
+	if err := redisx.ValidateCommand("MONITOR", c.ReadOnly, false); err != nil {
 		return err
 	}
 	if err := checkRedisProdConfirm(c, confirmProd, "MONITOR"); err != nil {

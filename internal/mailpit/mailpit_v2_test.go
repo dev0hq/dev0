@@ -72,6 +72,8 @@ func TestExtractQuickActionsDecodesHTMLEntitiesAndAuditHTML(t *testing.T) {
 		<a href="https://app.test/verify?id=42&amp;token=xyz">Verify</a>
 		<a href="#"></a>
 		<a href="javascript:alert(1)">Bad</a>
+		<a href="vbscript:msgbox(1)">BadVBS</a>
+		<a href="data:text/html,<script>alert(1)</script>">BadData</a>
 		<img src="http://cdn.example.com/logo.png">
 	</body></html>`
 
@@ -87,14 +89,14 @@ func TestExtractQuickActionsDecodesHTMLEntitiesAndAuditHTML(t *testing.T) {
 	}
 
 	report := AuditHTML(htmlBody)
-	if report.Passed || report.LinkCount != 3 || report.ImageCount != 1 {
+	if report.Passed || report.LinkCount != 5 || report.ImageCount != 1 {
 		t.Fatalf("unexpected audit report: %+v", report)
 	}
 	rules := map[string]bool{}
 	for _, issue := range report.Issues {
 		rules[issue.Rule] = true
 	}
-	for _, want := range []string{"link-empty-href", "link-empty-label", "link-javascript-scheme", "img-missing-alt", "img-insecure-http"} {
+	for _, want := range []string{"link-empty-href", "link-empty-label", "link-javascript-scheme", "link-vbscript-scheme", "link-data-html-scheme", "img-missing-alt", "img-insecure-http"} {
 		if !rules[want] {
 			t.Fatalf("expected audit rule %q in %+v", want, report.Issues)
 		}

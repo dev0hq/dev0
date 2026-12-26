@@ -48,6 +48,7 @@ type ParsedQuery struct {
 	Terms          []string
 	NegateTerms    []string
 	Regexes        []*regexp.Regexp
+	NegateRegexes  []*regexp.Regexp
 }
 
 // ParseDurationOrTime parses relative lookbacks like "15m", "1h30m", "2d" or RFC3339 timestamps.
@@ -172,7 +173,7 @@ func ParseQueryPredicates(raw string, now time.Time) (ParsedQuery, error) {
 			negate = true
 			tok = tok[1:]
 		}
-		if !negate && strings.HasPrefix(tok, "/") && strings.HasSuffix(tok, "/") && len(tok) > 2 {
+		if strings.HasPrefix(tok, "/") && strings.HasSuffix(tok, "/") && len(tok) > 2 {
 			pat := tok[1 : len(tok)-1]
 			if len(pat) > maxSearchRegexBytes {
 				return ParsedQuery{}, fmt.Errorf("search regex exceeds %d byte limit", maxSearchRegexBytes)
@@ -181,7 +182,11 @@ func ParseQueryPredicates(raw string, now time.Time) (ParsedQuery, error) {
 			if err != nil {
 				return ParsedQuery{}, fmt.Errorf("invalid search regex: %w", err)
 			}
-			pq.Regexes = append(pq.Regexes, re)
+			if negate {
+				pq.NegateRegexes = append(pq.NegateRegexes, re)
+			} else {
+				pq.Regexes = append(pq.Regexes, re)
+			}
 			continue
 		}
 		if colon := strings.IndexByte(tok, ':'); colon > 0 && colon < len(tok)-1 {
@@ -189,6 +194,9 @@ func ParseQueryPredicates(raw string, now time.Time) (ParsedQuery, error) {
 			val := strings.TrimSpace(tok[colon+1:])
 			switch key {
 			case "since":
+				if negate {
+					return ParsedQuery{}, fmt.Errorf("since: predicate cannot be negated")
+				}
 				ms, err := ParseDurationOrTime(val, now)
 				if err != nil {
 					return ParsedQuery{}, err
@@ -216,8 +224,19 @@ func ParseQueryPredicates(raw string, now time.Time) (ParsedQuery, error) {
 					return ParsedQuery{}, err
 				}
 				if negate {
-					if lp.op == "=" {
+					switch lp.op {
+					case "=":
 						lp.op = "!="
+					case "!=":
+						lp.op = "="
+					case ">=":
+						lp.op = "<"
+					case ">":
+						lp.op = "<="
+					case "<=":
+						lp.op = ">"
+					case "<":
+						lp.op = ">="
 					}
 				}
 				pq.Levels = append(pq.Levels, lp)
@@ -255,7 +274,7 @@ func isFieldKey(k string) bool {
 func (pq ParsedQuery) Matches(e Entry) bool {
 	if pq.SinceUnixMilli > 0 {
 		ts := entryTimestampMilli(e)
-		if ts > 0 && ts < pq.SinceUnixMilli {
+		if ts <= 0 || ts < pq.SinceUnixMilli {
 			return false
 		}
 	}
@@ -304,13 +323,18 @@ func (pq ParsedQuery) Matches(e Entry) bool {
 			}
 		}
 		for _, neg := range pq.NegateTerms {
-			if strings.Contains(lowRaw, neg) || strings.Contains(lowMsg, neg) || strings.Contains(lowDet, neg) {
+			if strings.Contains(lowRaw, neg) || strings.Contains(lowMsg, neg) || strings.Contains(lowDet, neg) || fieldsContain(e.Fields, neg) {
 				return false
 			}
 		}
 	}
 	for _, re := range pq.Regexes {
 		if !re.MatchString(e.Raw) && !re.MatchString(e.Message) && (e.Details == "" || !re.MatchString(e.Details)) {
+			return false
+		}
+	}
+	for _, re := range pq.NegateRegexes {
+		if re.MatchString(e.Raw) || re.MatchString(e.Message) || (e.Details != "" && re.MatchString(e.Details)) {
 			return false
 		}
 	}

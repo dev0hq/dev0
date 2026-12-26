@@ -1,6 +1,11 @@
 <script lang="ts">
-  import { UiButton, UiEmptyState, UiMetaRow, UiSelect, type UiSelectItem } from '../../components/ui';
-  import { isProdEnv } from '../../modules/database/api';
+  import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
+  import { UiButton, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
+  import { isDesktop } from '../../lib/invoke';
+  import { isProdEnv } from '../../lib/prodEnv';
+  import RedisSnapshotDiffTable from './RedisSnapshotDiffTable.svelte';
   import { redisSnapshotApi, type RedisSnapshotDiffResult } from './redisSnapshotApi';
 
   interface Props {
@@ -16,6 +21,14 @@
     ) => void;
     onLog?: (source: string, level: string, message: string) => void;
   }
+
+  interface ShardMonLine {
+    seq: number;
+    ts: string;
+    line: string;
+  }
+
+  const MAX_MON_LINES = 120;
 
   let { connId, connEnv = '', connLabel = '', onGuardMutation, onLog }: Props = $props();
 
@@ -33,6 +46,53 @@
   let busy = $state(false);
   let errMsg = $state('');
   let diff = $state.raw<RedisSnapshotDiffResult | null>(null);
+
+  let monitoring = $state(false);
+  let activeMonConnId = '';
+  let lastConnId = '';
+  let monLines = $state.raw<ShardMonLine[]>([]);
+  let monSeq = 0;
+  let offMonitor: (() => void) | null = null;
+
+  function stopMonSilent(targetId: string) {
+    if (targetId) void redisSnapshotApi.stopMonitor(targetId).catch(() => undefined);
+  }
+
+  $effect(() => {
+    const id = connId;
+    if (id !== lastConnId) {
+      if (monitoring && activeMonConnId) {
+        stopMonSilent(activeMonConnId);
+        monitoring = false;
+        activeMonConnId = '';
+      }
+      lastConnId = id;
+      monLines = [];
+      errMsg = '';
+    }
+  });
+
+  onMount(() => {
+    if (isDesktop('RedisAPI')) {
+      offMonitor = Events.On('redis:monitor-line', (ev) => {
+        const payload = ev.data as { connId?: string; line?: string; timestamp?: string } | null;
+        if (!payload?.line || !activeMonConnId || payload.connId !== activeMonConnId) return;
+        const entry: ShardMonLine = {
+          seq: ++monSeq,
+          ts: payload.timestamp ? payload.timestamp.slice(11, 23) : '',
+          line: payload.line,
+        };
+        const next = [entry, ...monLines];
+        monLines = next.length > MAX_MON_LINES ? next.slice(0, MAX_MON_LINES) : next;
+      });
+    }
+  });
+
+  onDestroy(() => {
+    offMonitor?.();
+    offMonitor = null;
+    if (monitoring && activeMonConnId) stopMonSilent(activeMonConnId);
+  });
 
   async function loadShards() {
     if (!connId) return;
@@ -70,6 +130,39 @@
     }
   }
 
+  async function saveSlot(slot: 'baseline' | 'candidate') {
+    const content = slot === 'baseline' ? baselineJSONL : candidateJSONL;
+    if (!content) return;
+    errMsg = '';
+    try {
+      const fname = `redis-snapshot-${slot === 'baseline' ? 'a' : 'b'}.jsonl`;
+      const saved = await coreApi.saveFileWithDialog(
+        `Save snapshot ${slot === 'baseline' ? 'A' : 'B'}`,
+        fname,
+        'JSONL files',
+        '*.jsonl',
+        content,
+      );
+      if (saved) onLog?.('redis', 'ok', `Saved snapshot to ${saved}`);
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
+  async function loadSlot(slot: 'baseline' | 'candidate') {
+    errMsg = '';
+    try {
+      const path = await coreApi.pickFile(`Load snapshot ${slot === 'baseline' ? 'A' : 'B'}`, 'JSONL files', '*.jsonl');
+      if (!path) return;
+      const content = await redisSnapshotApi.loadSnapshotFile(path);
+      if (slot === 'baseline') baselineJSONL = content;
+      else candidateJSONL = content;
+      onLog?.('redis', 'info', `Loaded ${slot} snapshot from ${path}`);
+    } catch (err) {
+      errMsg = String(err);
+    }
+  }
+
   async function runDiff() {
     if (!baselineJSONL.trim() || !candidateJSONL.trim() || busy) return;
     busy = true;
@@ -87,11 +180,37 @@
 
   async function startShardMon(confirmProd: boolean) {
     if (!connId || !shardAddr.trim() || busy) return;
+    const targetConn = connId;
+    const targetShard = shardAddr.trim();
     busy = true;
     errMsg = '';
     try {
-      await redisSnapshotApi.startShardMonitor(connId, shardAddr.trim(), confirmProd);
-      onLog?.('redis', 'info', `Started single-shard MONITOR on ${shardAddr}`);
+      await redisSnapshotApi.startShardMonitor(targetConn, targetShard, confirmProd);
+      if (connId !== targetConn) {
+        stopMonSilent(targetConn);
+        return;
+      }
+      activeMonConnId = targetConn;
+      monitoring = true;
+      monLines = [];
+      onLog?.('redis', 'info', `Started single-shard MONITOR on ${targetShard}`);
+    } catch (err) {
+      errMsg = String(err);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function stopShardMon() {
+    const target = activeMonConnId || connId;
+    if (!target || busy) return;
+    busy = true;
+    errMsg = '';
+    try {
+      await redisSnapshotApi.stopMonitor(target);
+      monitoring = false;
+      activeMonConnId = '';
+      onLog?.('redis', 'info', 'Stopped single-shard MONITOR');
     } catch (err) {
       errMsg = String(err);
     } finally {
@@ -100,10 +219,14 @@
   }
 
   function handleShardMonitor() {
+    if (monitoring) {
+      void stopShardMon();
+      return;
+    }
     if (isProdEnv(connEnv) && onGuardMutation) {
       onGuardMutation(
         'Start single-shard MONITOR on production?',
-        `Single-shard MONITOR targets "${shardAddr}" on "${connLabel || connId}". Strictly gated by Safe Mode and auto-stops after 5 minutes.`,
+        `Single-shard MONITOR targets "${shardAddr}" on "${connLabel || connId}". Bounded, redacted, and auto-stops after 5 minutes.`,
         'Start MONITOR',
         startShardMon,
         true,
@@ -117,7 +240,7 @@
 <div class="snap-root">
   <div class="snap-bar">
     <input
-      class="input mono snap-pat"
+      class="ui-input mono snap-pat"
       type="text"
       aria-label="Snapshot key pattern"
       placeholder="*"
@@ -141,62 +264,66 @@
     <UiButton size="sm" variant="primary" disabled={busy || !baselineJSONL || !candidateJSONL} onclick={runDiff}>
       Diff
     </UiButton>
-    <UiButton size="sm" variant="ghost" disabled={!connId || !shardAddr || busy} onclick={handleShardMonitor}>
-      Monitor Shard
+    <UiButton
+      size="sm"
+      variant={monitoring ? 'danger' : 'ghost'}
+      icon={monitoring ? 'stop' : 'play'}
+      disabled={!connId || (!monitoring && !shardAddr) || busy}
+      onclick={handleShardMonitor}
+    >
+      {monitoring ? 'Stop Monitor' : 'Monitor Shard'}
     </UiButton>
   </div>
 
   <div class="snap-sub">
-    <label class="snap-opt">
-      <input type="checkbox" bind:checked={ignoreTTL} />
-      <span>Ignore TTL drift</span>
-    </label>
-    <span class="muted">Redacted JSONL snapshots · cursor SCAN only · Safe Mode + confirmProd enforced</span>
+    <div class="row-gap-sm">
+      <label class="snap-opt">
+        <input type="checkbox" bind:checked={ignoreTTL} />
+        <span>Ignore TTL drift</span>
+      </label>
+      <UiButton size="sm" variant="ghost" disabled={!baselineJSONL} onclick={() => void saveSlot('baseline')}>
+        Save A
+      </UiButton>
+      <UiButton size="sm" variant="ghost" onclick={() => void loadSlot('baseline')}>Load A</UiButton>
+      <UiButton size="sm" variant="ghost" disabled={!candidateJSONL} onclick={() => void saveSlot('candidate')}>
+        Save B
+      </UiButton>
+      <UiButton size="sm" variant="ghost" onclick={() => void loadSlot('candidate')}>Load B</UiButton>
+    </div>
+    <span class="muted">Redacted JSONL · cursor SCAN · 5-min MONITOR auto-stop</span>
   </div>
 
   {#if errMsg}
     <div class="inline-banner err" role="alert">{errMsg}</div>
   {/if}
 
-  <div class="snap-body">
-    {#if !diff}
-      <UiEmptyState
-        centered
-        icon="layers"
-        title="Keyspace snapshot diff"
-        description="Capture snapshot A and snapshot B (redacted JSONL), then click Diff to inspect added, removed, and changed keys."
-      />
-    {:else}
-      <div class="snap-summary">
-        <UiMetaRow mono items={[diff.summary, diff.truncated ? 'truncated' : null]} />
+  {#if monitoring || monLines.length > 0}
+    <div class="snap-mon">
+      <div class="snap-mon-head">
+        <UiStatusDot tone={monitoring ? 'ok' : 'off'} label="Shard MONITOR" />
+        <span class="mono muted">{monLines.length}/{MAX_MON_LINES}</span>
+        <UiButton size="sm" variant="ghost" disabled={monLines.length === 0} onclick={() => (monLines = [])}>
+          Clear
+        </UiButton>
       </div>
-      <table class="snap-table mono">
-        <thead>
-          <tr>
-            <th>Change</th>
-            <th>Key</th>
-            <th>Type</th>
-            <th>Note</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each diff.entries as e (e.key + e.change)}
-            <tr>
-              <td><span class="badge">{e.change}</span></td>
-              <td class="truncate">{e.key}</td>
-              <td>{e.typeAfter || e.typeBefore || '—'}</td>
-              <td>{e.note || '—'}</td>
-            </tr>
+      {#if monLines.length > 0}
+        <div class="snap-mon-feed mono">
+          {#each monLines as item (item.seq)}
+            <div class="snap-mon-row">
+              <span class="muted">{item.ts}</span>
+              <span class="snap-mon-cmd">{item.line}</span>
+            </div>
           {/each}
-        </tbody>
-      </table>
-    {/if}
-  </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <RedisSnapshotDiffTable {diff} />
 </div>
 
 <style>
-  .snap-root,
-  .snap-body {
+  .snap-root {
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -228,6 +355,7 @@
     font-size: 0.7143rem;
     border-bottom: 1px solid var(--border);
     background: var(--bg-deep);
+    flex-wrap: wrap;
   }
   .snap-opt {
     display: inline-flex;
@@ -235,31 +363,34 @@
     gap: 4px;
     color: var(--text-2);
   }
-  .snap-summary {
-    padding: 6px 10px;
+  .snap-mon {
+    display: flex;
+    flex-direction: column;
+    max-height: 160px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
+    flex: none;
   }
-  .snap-body {
-    overflow: auto;
-    background: var(--bg-deep);
-  }
-  .snap-table {
-    width: 100%;
-    border-collapse: collapse;
+  .snap-mon-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--border);
     font-size: 0.7857rem;
   }
-  .snap-table th,
-  .snap-table td {
-    text-align: left;
-    padding: 5px 10px;
+  .snap-mon-feed {
+    overflow-y: auto;
+    font-size: 0.7857rem;
+  }
+  .snap-mon-row {
+    display: flex;
+    gap: 8px;
+    padding: 2px 10px;
     border-bottom: 1px solid var(--border);
   }
-  .snap-table th {
-    background: var(--bg);
-    color: var(--text-2);
-    font-weight: 600;
-    position: sticky;
-    top: 0;
+  .snap-mon-cmd {
+    overflow-wrap: anywhere;
+    min-width: 0;
   }
 </style>

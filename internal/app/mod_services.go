@@ -154,6 +154,14 @@ func (m *ServicesModule) attachDaemonBridge(ctx context.Context, deps Deps, dcfg
 	EnsureDaemonReadyWithHandoff(ctx, "", AppVersion, dcfg.AutoStart, deps.Log)
 	fo, err := StartDaemonFanOutWithHandlers(ctx, "", DaemonFanOutHandlers{
 		OnLog: func(entry logs.Entry) {
+			if deps.Host != nil {
+				if modAny, ok := deps.Host.Get("logs"); ok {
+					if lm, ok := modAny.(*LogsModule); ok && lm.buf != nil {
+						lm.buf.AppendEntry(entry)
+						return
+					}
+				}
+			}
 			if deps.Log != nil {
 				deps.Log(entry.Source, entry.Level, entry.Message)
 			}
@@ -250,6 +258,10 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 
 func (m *ServicesModule) Close() error {
 	m.stopScheduler()
+	if m.api != nil {
+		m.api.MailpitStopLiveRefresh()
+	}
+	// Integrator seam: invoke m.stopTopologySampler() from w2-reviews-ws-plugins here.
 	m.mu.Lock()
 	mgr := m.svcMgr
 	fo := m.daemonFanOut
