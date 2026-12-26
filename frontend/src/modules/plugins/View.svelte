@@ -1,14 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { UiButton, UiEmptyState, UiTabs, UiToolbar, type UiTabItem } from '../../components/ui';
+  import { UiButton, UiTabs, UiToolbar, type UiTabItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
-  import PanelPreview from './PanelPreview.svelte';
-  import PluginCard from './PluginCard.svelte';
-  import PluginDbQueryDrawer from './PluginDbQueryDrawer.svelte';
   import PluginDialogs from './PluginDialogs.svelte';
   import PluginsPackList from './PluginsPackList.svelte';
+  import PluginsTabContent from './PluginsTabContent.svelte';
   import RegistryTab from './RegistryTab.svelte';
   import {
     pluginsApi,
@@ -288,80 +286,48 @@
 
   <div class="pl-body">
     {#if activeTab === 'plugins'}
-      {#if dbQueryPlugin}
-        <PluginDbQueryDrawer
-          plugin={dbQueryPlugin}
-          onClose={() => (dbQueryPlugin = null)}
-          onLog={(source, level, message) => ctx.pushLog(source, level, message)}
-        />
-      {/if}
-
-      {#if panelPlugin && panelSchema}
-        <PanelPreview
-          pluginName={panelPlugin.manifest.name}
-          schema={panelSchema}
-          loading={panelLoading}
-          busyAction={panelActionBusy}
-          onRefresh={() => panelPlugin && void openPanel(panelPlugin)}
-          onClose={() => {
-            panelPlugin = null;
-            panelSchema = null;
-          }}
-          onAction={(method, id) => void triggerPanelAction(method, id)}
-        />
-      {/if}
-
-      {#if plugins.length === 0 && !loading}
-        <UiEmptyState
-          icon={loadErr ? 'alert-circle' : 'code'}
-          title={loadErr ? 'Could not load plugins' : 'No plugins installed'}
-          description={loadErr
-            ? 'Check folder permissions or logs and try again.'
-            : 'Install extensions from the Registry tab or add approved local plugins.'}
-          centered={true}
-        >
-          {#snippet action()}
-            {#if loadErr}
-              <UiButton size="sm" icon="refresh" onclick={() => void refresh()}>Retry</UiButton>
-            {:else}
-              <UiButton size="sm" variant="primary" icon="globe" onclick={() => (activeTab = 'registry')}>
-                Browse registry
-              </UiButton>
-            {/if}
-          {/snippet}
-        </UiEmptyState>
-      {:else}
-        <div class="pl-list">
-          {#each plugins as p (p.manifest.id)}
-            <PluginCard
-              plugin={p}
-              busy={busyId === p.manifest.id}
-              panelLoading={panelLoading && panelPlugin?.manifest.id === p.manifest.id}
-              onApprove={() => (approveTarget = p)}
-              onRevoke={() => (revokeTarget = p)}
-              onStart={() =>
-                void runPluginOp(p.manifest.id, `Started plugin "${p.manifest.name}"`, () =>
-                  pluginsApi.startPlugin(p.manifest.id),
-                )}
-              onStop={() => {
-                clearPanelIf(p.manifest.id);
-                void runPluginOp(p.manifest.id, `Stopped plugin "${p.manifest.name}"`, () =>
-                  pluginsApi.stopPlugin(p.manifest.id),
-                );
-              }}
-              onOpenPanel={() => void openPanel(p)}
-              onOpenDbQuery={() => (dbQueryPlugin = p)}
-              onToggleAutoStart={(enabled) =>
-                void runPluginOp(
-                  p.manifest.id,
-                  `${enabled ? 'Enabled' : 'Disabled'} auto-start for "${p.manifest.name}"`,
-                  () => pluginsApi.setPluginAutoStart(p.manifest.id, enabled),
-                )}
-              onUninstall={() => (uninstallTarget = { kind: 'plugin', id: p.manifest.id, name: p.manifest.name })}
-            />
-          {/each}
-        </div>
-      {/if}
+      <PluginsTabContent
+        {plugins}
+        {loading}
+        {loadErr}
+        {busyId}
+        {panelPlugin}
+        {panelSchema}
+        {panelLoading}
+        {panelActionBusy}
+        {dbQueryPlugin}
+        onRefresh={() => void refresh()}
+        onBrowseRegistry={() => (activeTab = 'registry')}
+        onCloseDbQuery={() => (dbQueryPlugin = null)}
+        onLog={(source, level, message) => ctx.pushLog(source, level, message)}
+        onRefreshPanel={() => panelPlugin && void openPanel(panelPlugin)}
+        onClosePanel={() => {
+          panelPlugin = null;
+          panelSchema = null;
+        }}
+        onPanelAction={(method, id) => void triggerPanelAction(method, id)}
+        onApprove={(p) => (approveTarget = p)}
+        onRevoke={(p) => (revokeTarget = p)}
+        onStart={(p) =>
+          void runPluginOp(p.manifest.id, `Started plugin "${p.manifest.name}"`, () =>
+            pluginsApi.startPlugin(p.manifest.id),
+          )}
+        onStop={(p) => {
+          clearPanelIf(p.manifest.id);
+          void runPluginOp(p.manifest.id, `Stopped plugin "${p.manifest.name}"`, () =>
+            pluginsApi.stopPlugin(p.manifest.id),
+          );
+        }}
+        onOpenPanel={(p) => void openPanel(p)}
+        onOpenDbQuery={(p) => (dbQueryPlugin = p)}
+        onToggleAutoStart={(p, enabled) =>
+          void runPluginOp(
+            p.manifest.id,
+            `${enabled ? 'Enabled' : 'Disabled'} auto-start for "${p.manifest.name}"`,
+            () => pluginsApi.setPluginAutoStart(p.manifest.id, enabled),
+          )}
+        onUninstall={(p) => (uninstallTarget = { kind: 'plugin', id: p.manifest.id, name: p.manifest.name })}
+      />
     {:else if activeTab === 'registry'}
       <RegistryTab
         bind:indexUrl={registryUrl}
@@ -414,12 +380,6 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-  }
-  .pl-list {
-    display: flex;
-    flex-direction: column;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
   }
   .err-text {
     overflow-wrap: anywhere;

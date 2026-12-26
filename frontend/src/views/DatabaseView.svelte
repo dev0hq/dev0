@@ -9,6 +9,7 @@
   import type { QueryResultTabId } from './database/DbQueryWorkspace.svelte';
   import DbSqlActivityLog from './database/DbSqlActivityLog.svelte';
   import { buildDbToolbarMenuItems } from './database/dbToolbarMenu';
+  import DbViewToolbar from './database/DbViewToolbar.svelte';
   import DbWorkspaceHost from './database/DbWorkspaceHost.svelte';
   import DbWorkspaceTabs from './database/DbWorkspaceTabs.svelte';
   import SavedQueriesPanel from './database/SavedQueriesPanel.svelte';
@@ -17,16 +18,7 @@
   import { coreApi } from '../lib/coreApi';
   import { shouldHandleWindowEvent } from '../lib/window';
   import type { DroppedFileInfo } from '../lib/types';
-  import {
-    UiButton,
-    UiDropdownMenu,
-    UiMetaRow,
-    UiSafeModeBadge,
-    UiSplitPane,
-    UiStatusDot,
-    UiToolbar,
-    type UiMenuItem,
-  } from '../components/ui';
+  import { UiSplitPane, type UiMenuItem } from '../components/ui';
 
   interface Props {
     onLog: (source: string, level: string, message: string) => void;
@@ -161,75 +153,26 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="workbench">
-  <UiToolbar title="Database">
-    {#snippet meta()}
-      {#if ctrl.conn.active}
-        <UiStatusDot tone={ctrl.conn.activeEnvTone} label={ctrl.conn.active.label} title={ctrl.conn.active.env} />
-        <UiMetaRow
-          mono
-          items={[
-            ctrl.conn.active.engine,
-            ctrl.conn.active.engine === 'sqlite' ? null : `${ctrl.conn.active.host}:${ctrl.conn.active.port}`,
-            activeSshMeta,
-          ]}
-        />
-      {:else}
-        <span class="muted">No connection</span>
-      {/if}
-      <UiSafeModeBadge enabled={safeModeDefault} />
-    {/snippet}
-    {#snippet actions()}
-      <UiButton
-        variant="icon"
-        icon="search"
-        title="Quick jump (Ctrl+P)"
-        ariaLabel="Quick jump"
-        onclick={() => (quickJumpOpen = true)}
-      />
-      <UiButton
-        variant="icon"
-        icon="bookmark"
-        active={savedQueriesOpen}
-        title="Saved queries"
-        ariaLabel="Saved queries"
-        onclick={() => (savedQueriesOpen = !savedQueriesOpen)}
-      />
-      <UiButton
-        variant="icon"
-        icon="history"
-        active={ctrl.query.historyOpen}
-        disabled={!ctrl.conn.active}
-        title="Query history"
-        ariaLabel="Query history"
-        onclick={ctrl.query.toggleHistory}
-      />
-      {#if ctrl.query.runningId}
-        <UiButton size="sm" icon="stop" onclick={ctrl.query.cancelInFlightQuery}>Cancel</UiButton>
-      {:else}
-        <UiButton
-          variant="primary"
-          size="sm"
-          icon="play"
-          disabled={!ctrl.conn.active || !ctrl.query.sql.trim()}
-          title="Run query (Ctrl+Enter)"
-          onclick={() => {
-            ctrl.workspaceTab = 'query';
-            queryResultTab = 'results';
-            void ctrl.query.runQuery(0);
-          }}
-        >
-          Run
-        </UiButton>
-      {/if}
-      <UiDropdownMenu
-        triggerClass="btn-icon"
-        triggerIcon="more-horizontal"
-        align="end"
-        ariaLabel="Database actions"
-        items={dbToolbarMenuItems}
-      />
-    {/snippet}
-  </UiToolbar>
+  <DbViewToolbar
+    active={ctrl.conn.active}
+    activeEnvTone={ctrl.conn.activeEnvTone}
+    {activeSshMeta}
+    {safeModeDefault}
+    {savedQueriesOpen}
+    historyOpen={ctrl.query.historyOpen}
+    runningId={ctrl.query.runningId}
+    hasSql={Boolean(ctrl.query.sql.trim())}
+    menuItems={dbToolbarMenuItems}
+    onOpenQuickJump={() => (quickJumpOpen = true)}
+    onToggleSavedQueries={() => (savedQueriesOpen = !savedQueriesOpen)}
+    onToggleHistory={ctrl.query.toggleHistory}
+    onCancelQuery={ctrl.query.cancelInFlightQuery}
+    onRunQuery={() => {
+      ctrl.workspaceTab = 'query';
+      queryResultTab = 'results';
+      void ctrl.query.runQuery(0);
+    }}
+  />
 
   <DbBanners
     loadErr={ctrl.conn.loadErr}

@@ -4,12 +4,9 @@
   import { isProdEnv } from '../../lib/prodEnv';
   import type { DBConnection, ForeignKeyEdge, QueryResult } from '../../lib/types';
   import type { AnalyzedQueryPlan, QueryResultSet } from '../../modules/database/api';
-  import DbDataGrid from './DbDataGrid.svelte';
-  import DbExplainPane from './DbExplainPane.svelte';
   import type { CellPreview } from './dbHelpers';
   import DbParamPromptDialog from './DbParamPromptDialog.svelte';
-  import DbQueryMessagesPane from './DbQueryMessagesPane.svelte';
-  import DbQueryResultsToolbar from './DbQueryResultsToolbar.svelte';
+  import DbQueryResultsPane, { type PinnedResult } from './DbQueryResultsPane.svelte';
   import type { QueryMessageItem } from './dbQueryStore.svelte';
   import DbRepoQueriesPanel from './DbRepoQueriesPanel.svelte';
   import DbSqlEditorPane from './DbSqlEditorPane.svelte';
@@ -18,16 +15,6 @@
 
   export type QueryResultTabId = 'results' | 'plan' | 'messages';
   type EditorProps = ComponentProps<typeof DbSqlEditorPane>;
-
-  interface PinnedResult {
-    id: string;
-    label: string;
-    sql: string;
-    result: QueryResult;
-    resultSets: QueryResultSet[];
-    activeSet: QueryResultSet;
-    previewRows: CellPreview[][];
-  }
 
   interface Props extends Omit<EditorProps, 'sql' | 'hasActive' | 'isReadOnly'> {
     active: DBConnection | null;
@@ -246,102 +233,64 @@
         />
       {/snippet}
       {#snippet second()}
-        <div class="wb-pane qw-results">
-          <DbQueryResultsToolbar
-            {tabItems}
-            {activeResultTab}
-            {pinnedResults}
-            {activePinId}
-            {hasActive}
-            hasSql={Boolean(sql.trim())}
-            running={editorRest.running}
-            hasResult={Boolean(result)}
-            canPin={Boolean(activeResultSet && pinnedResults.length < 6)}
-            {showingRange}
-            {gridOffset}
-            {hasMoreRows}
-            {pageSize}
-            messageCount={messages.length}
-            {repoOpen}
-            {sqlFormatPlugins}
-            {formattingWithPlugin}
-            {exportItems}
-            onSelectResultTab={(v) => {
-              activePinId = '';
-              activeResultTab = (v as QueryResultTabId) || 'results';
-            }}
-            onSelectPin={(id) => (activePinId = id)}
-            onClosePin={closePin}
-            onRun={handleRunClick}
-            {onCancel}
-            onFormatWithPlugin={(plugin) => void handleFormatWithPlugin(plugin)}
-            onPinResult={pinCurrentResult}
-            onToggleRepo={() => (repoOpen = !repoOpen)}
-            {onPageGrid}
-            {onPageSizeChange}
-            {onClearMessages}
-          />
-          <div class="qw-body">
-            {#if activePin}
-              <DbDataGrid
-                {hasActive}
-                running={false}
-                result={activePin.result}
-                resultSets={activePin.resultSets}
-                activeResultSet={activePin.activeSet}
-                activeResultSetIdx={0}
-                previewRows={activePin.previewRows}
-                activeTable=""
-                pkCols={[]}
-                canEditRows={false}
-                fkByColumn={new Map<string, ForeignKeyEdge>()}
-                onResultSetChange={() => undefined}
-                {onNewConnection}
-                {onInspectCell}
-                {onEditCell}
-                {onJumpFK}
-                {onCopyCell}
-                {onCopyRowJSON}
-                {onDeleteRow}
-              />
-            {:else if activeResultTab === 'plan'}
-              <DbExplainPane
-                connId={active?.id ?? ''}
-                database={editorRest.activeDatabase}
-                {sql}
-                engine={active?.engine ?? ''}
-                isProd={isProdEnv(active?.env)}
-                connLabel={active?.label ?? ''}
-                triggerSeq={explainTriggerSeq}
-                {onLog}
-              />
-            {:else if activeResultTab === 'messages'}
-              <DbQueryMessagesPane {messages} />
-            {:else}
-              <DbDataGrid
-                {hasActive}
-                running={editorRest.running}
-                {result}
-                {resultSets}
-                {activeResultSet}
-                {activeResultSetIdx}
-                {previewRows}
-                activeTable={editorRest.activeTable}
-                {pkCols}
-                {canEditRows}
-                {fkByColumn}
-                {onResultSetChange}
-                {onNewConnection}
-                {onInspectCell}
-                {onEditCell}
-                {onJumpFK}
-                {onCopyCell}
-                {onCopyRowJSON}
-                {onDeleteRow}
-              />
-            {/if}
-          </div>
-        </div>
+        <DbQueryResultsPane
+          {tabItems}
+          {activeResultTab}
+          {pinnedResults}
+          {activePinId}
+          {activePin}
+          {hasActive}
+          hasSql={Boolean(sql.trim())}
+          running={editorRest.running}
+          {result}
+          {resultSets}
+          {activeResultSet}
+          {activeResultSetIdx}
+          {previewRows}
+          activeTable={editorRest.activeTable}
+          {pkCols}
+          {canEditRows}
+          {fkByColumn}
+          {showingRange}
+          {gridOffset}
+          {hasMoreRows}
+          {pageSize}
+          {messages}
+          {repoOpen}
+          {sqlFormatPlugins}
+          {formattingWithPlugin}
+          {exportItems}
+          connId={active?.id ?? ''}
+          activeDatabase={editorRest.activeDatabase}
+          {sql}
+          engine={active?.engine ?? ''}
+          isProd={isProdEnv(active?.env)}
+          connLabel={active?.label ?? ''}
+          {explainTriggerSeq}
+          onSelectResultTab={(v) => {
+            activePinId = '';
+            activeResultTab = (v as QueryResultTabId) || 'results';
+          }}
+          onSelectPin={(id) => (activePinId = id)}
+          onClosePin={closePin}
+          onRun={handleRunClick}
+          {onCancel}
+          onFormatWithPlugin={(plugin) => void handleFormatWithPlugin(plugin)}
+          onPinResult={pinCurrentResult}
+          onToggleRepo={() => (repoOpen = !repoOpen)}
+          {onPageGrid}
+          {onPageSizeChange}
+          {onClearMessages}
+          {onResultSetChange}
+          {onNewConnection}
+          {onInspectCell}
+          {onEditCell}
+          {onJumpFK}
+          {onCopyCell}
+          {onCopyRowJSON}
+          {onDeleteRow}
+          {onLog}
+        />
       {/snippet}
     </UiSplitPane>
   </div>
@@ -384,21 +333,12 @@
     min-height: 0;
     overflow: hidden;
   }
-  .qw-root,
-  .qw-results {
+  .qw-root {
     display: flex;
     flex-direction: column;
     flex: 1;
     height: 100%;
     min-width: 0;
     min-height: 0;
-  }
-  .qw-body {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
   }
 </style>

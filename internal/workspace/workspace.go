@@ -25,6 +25,7 @@ type Inspection struct {
 	Lock           *Lockfile                   `json:"lock,omitempty"`
 	VaultExists    bool                        `json:"vaultExists"`
 	VaultSizeBytes int64                       `json:"vaultSizeBytes,omitempty"`
+	Deprecations   []config.DeprecationNotice  `json:"deprecations,omitempty"`
 	Trust          TrustStatus                 `json:"trust"`
 }
 
@@ -63,6 +64,11 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		res.HasManifest = true
 		res.NeedsMigration = needsMigration
 		res.Manifest = manifest.ToV6().ToV5().ToV4()
+		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
+			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil && len(notices) > 0 {
+				res.Deprecations = notices
+			}
+		}
 		sha, err := config.ManifestSHA256(canon)
 		if err != nil {
 			return res, err
@@ -143,6 +149,13 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 			addCheck("manifest", "warn", "manifest uses legacy format; run migrate to upgrade to schemaVersion 7")
 		} else {
 			addCheck("manifest", "ok", "valid schemaVersion 7 manifest")
+		}
+		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
+			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil {
+				for _, n := range notices {
+					addCheck("deprecation", "warn", fmt.Sprintf("[%s] %s (removed in %s): %s", n.Code, n.Subject, n.RemoveIn, n.MigrationHint))
+				}
+			}
 		}
 	}
 

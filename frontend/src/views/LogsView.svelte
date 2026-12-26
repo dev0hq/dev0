@@ -1,19 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import ConfirmModal from '../components/ConfirmModal.svelte';
-  import { coreApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import type { LogEntry } from '../lib/types';
-  import LogsFilterBar from './logs/LogsFilterBar.svelte';
+  import LogsControlsPane from './logs/LogsControlsPane.svelte';
   import LogsList from './logs/LogsList.svelte';
-  import LogsPresetsBar from './logs/LogsPresetsBar.svelte';
   import LogsToolbar from './logs/LogsToolbar.svelte';
   import { createLogsFileState } from './logs/logsFileState.svelte';
   import {
     buildLogMoreMenuItems,
     compileLogFilter,
     filterLogEntries,
-    formatEntriesAsJSONL,
     formatEntry,
     formatSeverityFilter,
     isEditableEventTarget,
@@ -22,6 +19,12 @@
     toggleFieldPredicate,
     type ActiveLogBanner,
   } from './logs/logsHelpers';
+  import {
+    computeAvailableSources,
+    computeLogLevelCounts,
+    computeNextLogSelectionKey,
+    exportLogEntriesWithDialog,
+  } from './logs/logsViewHelpers';
 
   interface Props {
     liveLogs: LogEntry[];
@@ -141,15 +144,10 @@
   }
 
   async function exportVisibleLogs(format: 'log' | 'jsonl') {
-    if (displayedRows.length === 0) return;
     const entries = displayedRows.map((r) => r.entry);
-    const content = format === 'jsonl' ? formatEntriesAsJSONL(entries) : entries.map(formatEntry).join('\n');
-    const filename = format === 'jsonl' ? 'dev0-logs.jsonl' : 'dev0-logs.log';
-    const filterLabel = format === 'jsonl' ? 'JSON Lines' : 'Log files';
-    const pattern = format === 'jsonl' ? '*.jsonl' : '*.log;*.txt';
     try {
-      const saved = await coreApi.saveFileWithDialog('Export logs', filename, filterLabel, pattern, content);
-      if (saved) flashCopyHint(`Exported ${entries.length} ${format === 'jsonl' ? 'JSONL' : 'lines'}`);
+      const hint = await exportLogEntriesWithDialog(entries, format);
+      if (hint) flashCopyHint(hint);
     } catch (err) {
       flashCopyHint(`Export failed: ${String(err)}`);
     }
@@ -160,12 +158,11 @@
       groupedMode && mode === 'buffer'
         ? fs.errorGroups.map((g) => `grp-${g.fingerprint}`)
         : displayedRows.map((r) => r.key);
-    if (keys.length === 0) return;
-    const cur = selectedKey ? keys.indexOf(selectedKey) : -1;
-    const nextIdx = cur < 0 ? (delta > 0 ? 0 : keys.length - 1) : Math.max(0, Math.min(keys.length - 1, cur + delta));
-    selectedKey = keys[nextIdx];
+    const next = computeNextLogSelectionKey(keys, selectedKey, delta);
+    if (!next) return;
+    selectedKey = next.nextKey;
     if (logListEl && !(groupedMode && mode === 'buffer')) {
-      const targetY = nextIdx * 31;
+      const targetY = next.nextIdx * 31;
       if (targetY < logListEl.scrollTop || targetY > logListEl.scrollTop + logListEl.clientHeight - 40) {
         logListEl.scrollTop = Math.max(0, targetY - logListEl.clientHeight / 3);
       }
@@ -215,28 +212,14 @@
 
   const activeBuffer = $derived(paused ? pausedSnapshot : liveLogs);
   const baseEntries = $derived(mode === 'file' ? fs.fileEntries : activeBuffer);
-  const availableSources = $derived.by(() => {
-    const set = new Set<string>();
-    for (const e of liveLogs) if (e.source) set.add(e.source);
-    for (const e of pausedSnapshot) if (e.source) set.add(e.source);
-    if (source !== 'all') set.add(source);
-    return Array.from(set).sort();
-  });
+  const availableSources = $derived(computeAvailableSources(liveLogs, pausedSnapshot, source));
   const sourceItems = $derived([
     { value: 'all', label: 'All sources' },
     ...availableSources.map((src) => ({ value: src, label: src })),
   ]);
   const parserItems = $derived(fs.parsers.map((p) => ({ value: p, label: `${p} parser` })));
   const severityValue = $derived(formatSeverityFilter(level, minLevelMode));
-  const levelCounts = $derived.by(() => {
-    let err = 0;
-    let warn = 0;
-    for (const e of baseEntries) {
-      if (e.level === 'err') err++;
-      else if (e.level === 'warn') warn++;
-    }
-    return { err, warn };
-  });
+  const levelCounts = $derived(computeLogLevelCounts(baseEntries));
   const compiledFilter = $derived(compileLogFilter(debouncedSearch, useRegex));
   const displayedRows = $derived(
     filterLogEntries(baseEntries, mode, source, level, minLevelMode, compiledFilter, fieldFilters),
@@ -333,71 +316,30 @@
       )}
   />
 
-  <LogsFilterBar
+  <LogsControlsPane
     {mode}
+    {fs}
     {source}
     {sourceItems}
-    files={fs.files}
-    selectedFiles={fs.selectedFiles}
-    selectedParser={fs.selectedParser}
     {parserItems}
-    lineCap={fs.lineCap}
     isStreaming={isStreamingSelected}
     {severityValue}
+    {level}
+    {minLevelMode}
     bind:search
     bind:useRegex
     {fieldFilters}
-    presets={fs.presets}
-    selectedPresetId={fs.selectedPresetId}
-    savingPreset={fs.savingPreset}
     bind:searchEl
+    {activeBanner}
     onSourceChange={(next) => (source = next)}
-    onSelectSingleFile={fs.selectSingleFile}
-    onToggleMergedFile={fs.toggleMergedFile}
-    onRestoreWatchPaths={(paths) => void fs.restoreWatchPaths(paths)}
-    onParserChange={(next) => {
-      fs.selectedParser = next;
-      void fs.loadFile(false);
-    }}
-    onLineCapChange={(next) => {
-      fs.lineCap = next;
-      void fs.loadFile(false);
-    }}
-    onToggleStream={() => void fs.toggleBackendWatch()}
     onSeverityChange={setSeverity}
     {onSearchInput}
     onClearSearch={clearSearch}
     onRemoveFieldFilter={(token) => (fieldFilters = fieldFilters.filter((t) => t !== token))}
     onApplyPreset={applyPreset}
-    onDeletePreset={(id) => void fs.removePresetById(id)}
-    onSavePreset={() => void fs.savePreset(source, level, minLevelMode, search)}
+    onSavePreset={(name) => void fs.savePreset(source, level, minLevelMode, search, name)}
+    onRunBannerAction={runBannerAction}
   />
-
-  {#if mode === 'buffer'}
-    <LogsPresetsBar
-      presets={fs.presets}
-      selectedPresetId={fs.selectedPresetId}
-      savingPreset={fs.savingPreset}
-      {source}
-      {level}
-      {minLevelMode}
-      {search}
-      onApply={applyPreset}
-      onSave={(name) => void fs.savePreset(source, level, minLevelMode, search, name)}
-      onDelete={(id) => void fs.removePresetById(id)}
-    />
-  {/if}
-
-  {#if activeBanner}
-    <div class="inline-banner {activeBanner.tone} row-gap-sm" role={activeBanner.tone === 'info' ? 'status' : 'alert'}>
-      <span class="flex-1">{activeBanner.text}</span>
-      {#if activeBanner.actionLabel && activeBanner.actionKind}
-        <button class="btn btn-sm" type="button" onclick={() => runBannerAction(activeBanner.actionKind)}>
-          {activeBanner.actionLabel}
-        </button>
-      {/if}
-    </div>
-  {/if}
 
   <LogsList
     {mode}

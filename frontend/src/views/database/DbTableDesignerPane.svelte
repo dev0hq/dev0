@@ -1,11 +1,12 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiAlertDialog, UiButton, UiCodeEditor, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
+  import { UiButton, UiCodeEditor, UiEmptyState, UiTabs, type UiTabItem } from '../../components/ui';
   import { isDesktop } from '../../lib/invoke';
   import type { TableFullSchema } from '../../lib/types';
   import { copyText } from '../../lib/ui';
   import { databaseApi } from '../../modules/database/api';
   import DbDesignerColumnsTab from './DbDesignerColumnsTab.svelte';
+  import DbDesignerDirtyBar from './DbDesignerDirtyBar.svelte';
   import DbDesignerFksTab from './DbDesignerFksTab.svelte';
   import DbDesignerIndexesTab from './DbDesignerIndexesTab.svelte';
   import DbDesignerOptionsTab from './DbDesignerOptionsTab.svelte';
@@ -314,88 +315,30 @@
     {/if}
   </div>
 
-  {#if pendingCount > 0 || saveError}
-    <div class="dirty-bar row-between row-wrap" role="region" aria-label="Pending table changes">
-      <div class="row-gap row-wrap min-w-0">
-        <span class="badge warn">{pendingCount} pending change{pendingCount === 1 ? '' : 's'}</span>
-        {#if saveError}
-          <span class="field-error truncate" title={saveError}>{saveError}</span>
-        {:else if validationErrors.length > 0}
-          <span class="field-error truncate" title={validationErrors[0]}>{validationErrors[0]}</span>
-        {:else if previewBusy}
-          <span class="muted hint-sm">Updating SQL preview…</span>
-        {/if}
-      </div>
-      <div class="row-gap row-wrap">
-        <UiButton
-          size="sm"
-          variant="ghost"
-          icon="code"
-          onclick={() => {
-            activeTab = 'sql';
-            void generatePreview();
-          }}
-        >
-          Preview SQL
-        </UiButton>
-        <UiButton size="sm" variant="ghost" icon="copy" disabled={!previewStmts.length} onclick={() => void copySql()}>
-          Copy SQL
-        </UiButton>
-        {#if onOpenInQuery}
-          <UiButton
-            size="sm"
-            variant="ghost"
-            icon="external"
-            disabled={!previewStmts.length}
-            onclick={() => void openInQuery()}
-          >
-            Open in Query
-          </UiButton>
-        {/if}
-        <UiButton size="sm" disabled={saving} onclick={discardChanges}>Discard</UiButton>
-        <UiButton
-          size="sm"
-          variant="primary"
-          icon="save"
-          loading={saving}
-          disabled={isReadOnly || validationErrors.length > 0}
-          onclick={() => void requestSave()}
-        >
-          Save Changes
-        </UiButton>
-      </div>
-    </div>
-  {/if}
+  <DbDesignerDirtyBar
+    {pendingCount}
+    {saveError}
+    {validationErrors}
+    {previewBusy}
+    hasPreviewStmts={previewStmts.length > 0}
+    {saving}
+    {isReadOnly}
+    hasOpenInQuery={Boolean(onOpenInQuery)}
+    {prodConfirmOpen}
+    confirmTableLabel={table || draft.tableName}
+    executableStmts={stmtSplit.executable}
+    onPreviewSql={() => {
+      activeTab = 'sql';
+      void generatePreview();
+    }}
+    onCopySql={() => void copySql()}
+    onOpenInQuery={() => void openInQuery()}
+    onDiscard={discardChanges}
+    onSave={() => void requestSave()}
+    onCloseProdConfirm={() => (prodConfirmOpen = false)}
+    onConfirmProdSave={() => void executeSave(stmtSplit.executable, true)}
+  />
 </div>
-
-<UiAlertDialog
-  open={prodConfirmOpen}
-  title={`Apply DDL to production "${table || draft.tableName}"?`}
-  description={`Execute ${stmtSplit.executable.length} DDL statement${stmtSplit.executable.length === 1 ? '' : 's'} on this production connection? Schema changes may lock tables or alter data irreversibly.`}
-  dismissible={!saving}
-  initialFocus=".prod-cancel"
-  width="560px"
-  onClose={() => (prodConfirmOpen = false)}
->
-  {#snippet body()}
-    <div class="confirm-sql">
-      <UiCodeEditor
-        value={stmtSplit.executable.join('\n\n')}
-        lang="sql"
-        readOnly={true}
-        minHeight="100px"
-        maxHeight="220px"
-        ariaLabel="DDL statements to execute"
-      />
-    </div>
-  {/snippet}
-  {#snippet actions()}
-    <UiButton className="prod-cancel" disabled={saving} onclick={() => (prodConfirmOpen = false)}>Cancel</UiButton>
-    <UiButton variant="danger" loading={saving} onclick={() => void executeSave(stmtSplit.executable, true)}>
-      Apply to production
-    </UiButton>
-  {/snippet}
-</UiAlertDialog>
 
 <style>
   .designer-pane,
@@ -420,22 +363,5 @@
   }
   .tabs-bar :global(.ui-tabs-list.variant-underline) {
     border-bottom: none;
-  }
-  .dirty-bar {
-    padding: 8px 12px;
-    background: var(--surface);
-    border-top: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-sm);
-    z-index: var(--z-sticky);
-    flex: none;
-  }
-  .hint-sm {
-    font-size: 0.7857rem;
-  }
-  .confirm-sql {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-    background: var(--bg-deep);
   }
 </style>

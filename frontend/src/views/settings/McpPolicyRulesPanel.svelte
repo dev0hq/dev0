@@ -4,6 +4,7 @@
   import { coreApi } from '../../lib/coreApi';
   import type { MCPAuditEntry } from '../../lib/mcpApi';
   import type { MCPToolSessionRule } from '../../lib/types';
+  import McpAuditLogSection from './McpAuditLogSection.svelte';
 
   interface Props {
     auditLog: MCPAuditEntry[];
@@ -11,7 +12,6 @@
     onLog: (source: string, level: string, message: string) => void;
   }
 
-  const MAX_AUDIT_ROWS = 1000;
   const SUGGESTED_TOOLS = [
     'service_restart',
     'workspace_up',
@@ -27,17 +27,6 @@
     { value: 'session', label: 'Allow for session (non-prod)' },
   ];
 
-  const STATUS_FILTER_ITEMS: UiSelectItem[] = [
-    { value: 'all', label: 'All statuses' },
-    { value: 'ok', label: 'ok' },
-    { value: 'approved', label: 'approved' },
-    { value: 'pending', label: 'pending' },
-    { value: 'denied', label: 'denied' },
-    { value: 'timeout', label: 'timeout' },
-    { value: 'error', label: 'error' },
-    { value: 'updated', label: 'updated' },
-  ];
-
   let { auditLog, onRefresh, onLog }: Props = $props();
 
   let rules = $state.raw<MCPToolSessionRule[]>([]);
@@ -45,29 +34,6 @@
   let scopeDraft = $state<'once' | 'session'>('once');
   let ruleErr = $state('');
   let ruleBusy = $state(false);
-  let exportBusy = $state<'json' | 'csv' | ''>('');
-  let exportNote = $state('');
-  let auditQuery = $state('');
-  let auditStatus = $state('all');
-  let queriedEntries = $state.raw<MCPAuditEntry[] | null>(null);
-  let queriedTotal = $state<number | null>(null);
-  let auditLoading = $state(false);
-  let querySeq = 0;
-
-  const filteredAudit = $derived.by(() => {
-    if (queriedEntries !== null) return queriedEntries;
-    const q = auditQuery.trim().toLowerCase();
-    return auditLog.filter((entry) => {
-      if (auditStatus !== 'all' && entry.status !== auditStatus) return false;
-      if (!q) return true;
-      return (
-        entry.tool.toLowerCase().includes(q) ||
-        entry.mode.toLowerCase().includes(q) ||
-        entry.status.toLowerCase().includes(q) ||
-        entry.summary.toLowerCase().includes(q)
-      );
-    });
-  });
 
   function formatTTL(rule: MCPToolSessionRule): string {
     if (rule.expiresAt) {
@@ -80,56 +46,6 @@
     }
     if (rule.ttlMinutes && rule.ttlMinutes > 0) return `${rule.ttlMinutes}m TTL`;
     return rule.scope === 'once' ? 'single use' : 'session';
-  }
-
-  $effect(() => {
-    const q = auditQuery.trim();
-    const st = auditStatus;
-    if (!q && st === 'all') {
-      queriedEntries = null;
-      queriedTotal = null;
-      return;
-    }
-    const seq = ++querySeq;
-    const timer = setTimeout(() => {
-      auditLoading = true;
-      void coreApi
-        .queryMCPAuditLog({
-          query: q || undefined,
-          status: st === 'all' ? undefined : st,
-          limit: 200,
-          offset: 0,
-        })
-        .then((page) => {
-          if (seq === querySeq) {
-            queriedEntries = page.entries ?? [];
-            queriedTotal = page.total ?? page.entries?.length ?? 0;
-          }
-        })
-        .catch(() => {
-          if (seq === querySeq) {
-            queriedEntries = null;
-            queriedTotal = null;
-          }
-        })
-        .finally(() => {
-          if (seq === querySeq) auditLoading = false;
-        });
-    }, 150);
-    return () => clearTimeout(timer);
-  });
-
-  function formatTime(iso: string): string {
-    const dt = new Date(iso);
-    return Number.isNaN(dt.getTime())
-      ? iso
-      : dt.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  }
-
-  function badgeClass(st: string): string {
-    if (st === 'ok' || st === 'approved' || st === 'started') return 'ok';
-    if (st === 'pending') return 'warn';
-    return st === 'denied' || st === 'timeout' || st === 'error' ? 'err' : 'off';
   }
 
   async function refreshRules() {
@@ -179,35 +95,6 @@
       onLog('mcp', 'err', ruleErr);
     } finally {
       ruleBusy = false;
-    }
-  }
-
-  async function exportAudit(format: 'json' | 'csv') {
-    if (exportBusy) return;
-    exportBusy = format;
-    exportNote = '';
-    ruleErr = '';
-    try {
-      const content = await coreApi.exportMCPAuditLog(format);
-      const filename = format === 'csv' ? 'dev0-mcp-audit.csv' : 'dev0-mcp-audit.json';
-      const label = format === 'csv' ? 'CSV files' : 'JSON files';
-      const pattern = format === 'csv' ? '*.csv' : '*.json';
-      const saved = await coreApi.saveFileWithDialog(
-        'Export redacted MCP audit log',
-        filename,
-        label,
-        pattern,
-        content,
-      );
-      if (saved) {
-        exportNote = `Exported ${format.toUpperCase()}`;
-        onLog('mcp', 'ok', `Exported redacted MCP audit log (${format.toUpperCase()})`);
-      }
-    } catch (err) {
-      ruleErr = String(err);
-      onLog('mcp', 'err', ruleErr);
-    } finally {
-      exportBusy = '';
     }
   }
 
@@ -297,82 +184,7 @@
   </div>
 </section>
 
-<section class="settings-section">
-  <div class="section-head">
-    <h2 class="section-title">Redacted Audit Log (SQLite)</h2>
-    <div class="row-gap-sm">
-      {#if exportNote}
-        <span class="mono export-ok" role="status">{exportNote}</span>
-      {/if}
-      <span class="badge off mono">
-        {auditLoading ? '…' : filteredAudit.length} / {queriedTotal ?? auditLog.length} (max {MAX_AUDIT_ROWS})
-      </span>
-      <UiButton
-        size="sm"
-        variant="ghost"
-        icon="download"
-        loading={exportBusy === 'json'}
-        disabled={exportBusy !== '' || auditLog.length === 0}
-        onclick={() => void exportAudit('json')}
-      >
-        JSON
-      </UiButton>
-      <UiButton
-        size="sm"
-        variant="ghost"
-        icon="download"
-        loading={exportBusy === 'csv'}
-        disabled={exportBusy !== '' || auditLog.length === 0}
-        onclick={() => void exportAudit('csv')}
-      >
-        CSV
-      </UiButton>
-    </div>
-  </div>
-  <div class="section-body form-stack">
-    <div class="audit-filters">
-      <input
-        class="ui-input audit-search"
-        type="text"
-        aria-label="Filter MCP audit log"
-        placeholder="Filter by tool, mode, or summary…"
-        bind:value={auditQuery}
-      />
-      <UiSelect
-        items={STATUS_FILTER_ITEMS}
-        value={auditStatus}
-        compact={true}
-        mono={true}
-        ariaLabel="Filter audit log by status"
-        onValueChange={(v) => (auditStatus = v || 'all')}
-      />
-    </div>
-    {#if auditLog.length === 0}
-      <p class="form-hint">No MCP activity recorded yet. Entries persist across restarts (capped at 1,000 rows).</p>
-    {:else if filteredAudit.length === 0}
-      <p class="form-hint">No audit entries match the current filter.</p>
-    {:else}
-      <div class="hub-table-scroll">
-        <table class="hub-table hub-sm">
-          <thead>
-            <tr><th>Time</th><th>Tool</th><th>Mode</th><th>Status</th><th>Summary</th></tr>
-          </thead>
-          <tbody>
-            {#each filteredAudit as entry (entry.id)}
-              <tr>
-                <td class="mono muted nowrap">{formatTime(entry.time)}</td>
-                <td class="mono nowrap">{entry.tool}</td>
-                <td class="mono muted nowrap">{entry.mode}</td>
-                <td class="nowrap"><span class="badge {badgeClass(entry.status)} mono">{entry.status}</span></td>
-                <td class="break-word">{entry.summary}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </div>
-</section>
+<McpAuditLogSection {auditLog} {onLog} onError={(msg) => (ruleErr = msg)} />
 
 <style>
   .settings-section {
@@ -388,15 +200,13 @@
     flex-direction: column;
     gap: 12px;
   }
-  .rule-form,
-  .audit-filters {
+  .rule-form {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .rule-input,
-  .audit-search {
+  .rule-input {
     flex: 1;
     min-width: 180px;
     height: var(--input-h-sm);
@@ -430,17 +240,7 @@
   .hub-sm {
     font-size: 0.8571rem;
   }
-  .nowrap {
-    white-space: nowrap;
-  }
   .align-right {
     text-align: right;
-  }
-  .break-word {
-    word-break: break-word;
-  }
-  .export-ok {
-    font-size: 0.7857rem;
-    color: var(--teal);
   }
 </style>

@@ -25,25 +25,64 @@ func TestCheckConfigDeprecations(t *testing.T) {
 		}
 	})
 
-	t.Run("v4 config without legacy network.webServer has zero notices", func(t *testing.T) {
+	t.Run("v4 config emits forward v9 deprecation notice", func(t *testing.T) {
 		raw := []byte(`{"schemaVersion":4,"network":{"tld":"test"},"proxy":{"engine":"native"}}`)
 		notices, err := CheckConfigDeprecations(raw)
 		if err != nil {
 			t.Fatalf("CheckConfigDeprecations: %v", err)
 		}
-		if len(notices) != 0 {
-			t.Fatalf("expected 0 notices, got %+v", notices)
+		if len(notices) != 1 || notices[0].Code != "CONFIG_SCHEMA_V4_DEPRECATED" || notices[0].RemoveIn != "v9.0.0" {
+			t.Fatalf("expected CONFIG_SCHEMA_V4_DEPRECATED RemoveIn v9.0.0, got %+v", notices)
 		}
 	})
 
-	t.Run("v4 config with leftover network.webServer emits consolidation notice", func(t *testing.T) {
+	t.Run("v7 canonical config has zero deprecation notices", func(t *testing.T) {
+		paths, err := ResolvePaths(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := marshalConfigV7(Defaults(paths))
+		if err != nil {
+			t.Fatal(err)
+		}
+		notices, err := CheckConfigDeprecations(raw)
+		if err != nil {
+			t.Fatalf("CheckConfigDeprecations: %v", err)
+		}
+		if len(notices) != 0 {
+			t.Fatalf("expected 0 notices for canonical v7 config, got %+v", notices)
+		}
+	})
+
+	t.Run("v7 config with flat mirrors emits deprecation notices", func(t *testing.T) {
+		raw := []byte(`{"schemaVersion":7,"mcpEnabled":true,"webServer":"nginx","network":{"webServer":"nginx"},"proxy":{"engine":"native"}}`)
+		notices, err := CheckConfigDeprecations(raw)
+		if err != nil {
+			t.Fatalf("CheckConfigDeprecations: %v", err)
+		}
+		got := make(map[string]string, len(notices))
+		for _, n := range notices {
+			got[n.Code] = n.RemoveIn
+		}
+		if got["CONFIG_FLAT_MCP_ENABLED_DEPRECATED"] != "v9.0.0" {
+			t.Fatalf("missing CONFIG_FLAT_MCP_ENABLED_DEPRECATED v9.0.0 in %+v", notices)
+		}
+		if got["CONFIG_FLAT_WEBSERVER_DEPRECATED"] != "v9.0.0" {
+			t.Fatalf("missing CONFIG_FLAT_WEBSERVER_DEPRECATED v9.0.0 in %+v", notices)
+		}
+		if got["CONFIG_NETWORK_WEBSERVER_DEPRECATED"] != "v8.0.0" {
+			t.Fatalf("missing CONFIG_NETWORK_WEBSERVER_DEPRECATED v8.0.0 in %+v", notices)
+		}
+	})
+
+	t.Run("v4 config with leftover network.webServer emits v4 and consolidation notices", func(t *testing.T) {
 		raw := []byte(`{"schemaVersion":4,"network":{"webServer":"nginx"},"proxy":{"engine":"native"}}`)
 		notices, err := CheckConfigDeprecations(raw)
 		if err != nil {
 			t.Fatalf("CheckConfigDeprecations: %v", err)
 		}
-		if len(notices) != 1 || notices[0].Code != "CONFIG_NETWORK_WEBSERVER_DEPRECATED" || notices[0].RemoveIn != "v8.0.0" {
-			t.Fatalf("expected CONFIG_NETWORK_WEBSERVER_DEPRECATED RemoveIn v8.0.0, got %+v", notices)
+		if len(notices) != 2 || notices[0].Code != "CONFIG_SCHEMA_V4_DEPRECATED" || notices[1].Code != "CONFIG_NETWORK_WEBSERVER_DEPRECATED" {
+			t.Fatalf("expected v4 + CONFIG_NETWORK_WEBSERVER_DEPRECATED, got %+v", notices)
 		}
 	})
 }
@@ -57,12 +96,49 @@ func TestCheckWorkspaceDeprecations(t *testing.T) {
 		t.Fatalf("unexpected v3 workspace notices: %+v", v3Notices)
 	}
 
-	v4Notices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":4,"name":"modern"}`))
+	v4Notices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":4,"name":"legacy-v4"}`))
 	if err != nil {
 		t.Fatalf("CheckWorkspaceDeprecations v4: %v", err)
 	}
-	if len(v4Notices) != 0 {
-		t.Fatalf("expected 0 notices for v4 workspace, got %+v", v4Notices)
+	if len(v4Notices) != 1 || v4Notices[0].Code != "WORKSPACE_SCHEMA_V4_DEPRECATED" || v4Notices[0].RemoveIn != "v9.0.0" {
+		t.Fatalf("unexpected v4 workspace notices: %+v", v4Notices)
+	}
+
+	v7Notices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":7,"name":"modern"}`))
+	if err != nil {
+		t.Fatalf("CheckWorkspaceDeprecations v7: %v", err)
+	}
+	if len(v7Notices) != 0 {
+		t.Fatalf("expected 0 notices for v7 workspace, got %+v", v7Notices)
+	}
+}
+
+func TestV9DeprecationCatalog(t *testing.T) {
+	catalog := V9DeprecationNotices()
+	want := map[string]bool{
+		"CONFIG_SCHEMA_V4_DEPRECATED":         false,
+		"WORKSPACE_SCHEMA_V4_DEPRECATED":      false,
+		"CONFIG_FLAT_MCP_ENABLED_DEPRECATED":  false,
+		"CONFIG_FLAT_WEBSERVER_DEPRECATED":    false,
+		"DAEMON_IPC_V6_DEPRECATED":            false,
+		"PLUGIN_PROTOCOL_V4_DEPRECATED":       false,
+		"CLI_LEGACY_JSON_DEPRECATED":          false,
+		"SSH_TRUST_HOST_KEY_DEPRECATED":       false,
+		"DB_BACKUP_DEV0ENC1_WRITE_DEPRECATED": false,
+	}
+	for _, n := range catalog {
+		if n.RemoveIn != "v9.0.0" {
+			t.Fatalf("expected RemoveIn v9.0.0 for %s, got %q", n.Code, n.RemoveIn)
+		}
+		if strings.TrimSpace(n.MigrationHint) == "" {
+			t.Fatalf("expected non-empty migration hint for %s", n.Code)
+		}
+		want[n.Code] = true
+	}
+	for code, seen := range want {
+		if !seen {
+			t.Fatalf("missing v9.0.0 deprecation notice %s", code)
+		}
 	}
 }
 

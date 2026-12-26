@@ -7,7 +7,7 @@
   import { makeWindowInstanceTag, shouldHandleWindowEvent } from '../lib/window';
   import { sshApi } from '../modules/ssh/api';
   import type { SSHHost, SSHTunnelStatus } from '../lib/types';
-  import SshInspectorDrawer from './ssh/SshInspectorDrawer.svelte';
+  import SshDrawerHost from './ssh/SshDrawerHost.svelte';
   import SshModalsHost from './ssh/SshModalsHost.svelte';
   import SshSessionSidebar from './ssh/SshSessionSidebar.svelte';
   import SshToolbar from './ssh/SshToolbar.svelte';
@@ -333,58 +333,16 @@
     </UiSplitPane>
 
     {#if drawerTab !== 'none'}
-      <SshInspectorDrawer
+      <SshDrawerHost
         {drawerTab}
-        hosts={res.hosts}
+        {res}
+        {sftp}
         {activeHost}
-        sftpDir={sftp.dir}
-        sftpEntries={sftp.entries}
-        sftpLoading={sftp.loading}
-        sftpBusy={sftp.busy}
-        sftpError={sftp.error}
-        tunnels={res.tunnels}
-        savedTunnels={res.savedTunnels}
-        tunKind={res.tunKind}
-        tunLocal={res.tunLocal}
-        tunRemote={res.tunRemote}
-        tunRemotePort={res.tunRemotePort}
-        tunLocalAddr={res.tunLocalAddr}
-        tunLabel={res.tunLabel}
-        snippets={res.snippets}
-        snipName={res.snipName}
-        snipCmd={res.snipCmd}
-        snipEnvGuard={res.snipEnvGuard}
         connStateFor={hostConnState}
         {envBadgeClass}
         {envShort}
         onClose={() => (drawerTab = 'none')}
-        onSftpDirChange={(v) => (sftp.dir = v)}
-        onSftpUp={sftp.up}
-        onSftpLoad={sftp.load}
-        onSftpOpen={sftp.openEntry}
-        onSftpUpload={() => void sftp.uploadFile()}
-        onSftpDownload={(entry) => void sftp.downloadEntry(entry)}
-        onSftpMkdir={sftp.mkdir}
-        onSftpRename={sftp.renameEntry}
-        onSftpChmod={sftp.chmodEntry}
-        onSftpDelete={sftp.deleteEntry}
-        onTunKindChange={(v) => (res.tunKind = v)}
-        onTunLocalChange={(v) => (res.tunLocal = v)}
-        onTunRemoteChange={(v) => (res.tunRemote = v)}
-        onTunRemotePortChange={(v) => (res.tunRemotePort = v)}
-        onTunLocalAddrChange={(v) => (res.tunLocalAddr = v)}
-        onTunLabelChange={(v) => (res.tunLabel = v)}
-        onStartTunnel={res.startTunnel}
-        onSaveTunnelProfile={res.saveTunnelProfile}
-        onStartSavedTunnel={res.startSavedTunnel}
-        onDeleteSavedTunnel={res.deleteSavedTunnel}
-        onStopTunnel={res.stopTunnel}
-        onSnipNameChange={(v) => (res.snipName = v)}
-        onSnipCmdChange={(v) => (res.snipCmd = v)}
-        onSnipEnvGuardChange={(v) => (res.snipEnvGuard = v)}
-        onSaveSnippet={res.saveSnippet}
         onRunSnippet={tabsState.sendCommand}
-        onDeleteSnippet={res.askDeleteSnippet}
         {onLog}
       />
     {/if}

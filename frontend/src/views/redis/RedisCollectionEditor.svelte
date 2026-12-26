@@ -7,6 +7,7 @@
     type RedisListItem,
     type RedisZSetMember,
   } from '../../modules/redis/api';
+  import RedisCollectionAddBar from './RedisCollectionAddBar.svelte';
   import RedisCollectionTable from './RedisCollectionTable.svelte';
   import type { RedisCollectionType } from './redisHelpers';
   import { buildCollectionTableHandlers, loadRedisCollectionPage } from './redisOps';
@@ -281,68 +282,15 @@
   </div>
 
   {#if canWrite}
-    <form
-      class="col-add-bar"
-      onsubmit={(e) => {
-        e.preventDefault();
-        handleAddSubmit();
-      }}
-    >
-      {#if keyType === 'hash'}
-        <input
-          class="ui-input mono bar-in add-field"
-          aria-label="New hash field"
-          placeholder="Field"
-          bind:value={addPrimary}
-        />
-        <input
-          class="ui-input mono bar-in flex-1"
-          aria-label="New hash value"
-          placeholder="Value"
-          bind:value={addSecondary}
-        />
-        <UiButton size="sm" variant="primary" type="submit" icon="plus" disabled={mutating || !addPrimary}>
-          HSET
-        </UiButton>
-      {:else if keyType === 'list'}
-        <input
-          class="ui-input mono bar-in flex-1"
-          aria-label="New list value"
-          placeholder="Element value"
-          bind:value={addPrimary}
-        />
-        <UiButton size="sm" disabled={mutating || addPrimary === ''} onclick={() => pushList(true)}>LPUSH</UiButton>
-        <UiButton size="sm" variant="primary" type="submit" disabled={mutating || addPrimary === ''}>RPUSH</UiButton>
-      {:else if keyType === 'set'}
-        <input
-          class="ui-input mono bar-in flex-1"
-          aria-label="New set member"
-          placeholder="Member value"
-          bind:value={addPrimary}
-        />
-        <UiButton size="sm" variant="primary" type="submit" icon="plus" disabled={mutating || addPrimary === ''}>
-          SADD
-        </UiButton>
-      {:else}
-        <input
-          class="ui-input mono bar-in add-score"
-          type="number"
-          step="any"
-          aria-label="Sorted set score"
-          placeholder="Score"
-          bind:value={addScore}
-        />
-        <input
-          class="ui-input mono bar-in flex-1"
-          aria-label="New sorted set member"
-          placeholder="Member"
-          bind:value={addPrimary}
-        />
-        <UiButton size="sm" variant="primary" type="submit" icon="plus" disabled={mutating || addPrimary === ''}>
-          ZADD
-        </UiButton>
-      {/if}
-    </form>
+    <RedisCollectionAddBar
+      {keyType}
+      {mutating}
+      bind:addPrimary
+      bind:addSecondary
+      bind:addScore
+      onSubmit={handleAddSubmit}
+      onPushList={pushList}
+    />
   {/if}
 
   {#if errMsg}
@@ -373,8 +321,7 @@
     flex: 1;
     min-height: 0;
   }
-  .col-bar,
-  .col-add-bar {
+  .col-bar {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -383,9 +330,6 @@
     background: var(--bg);
     flex: none;
     flex-wrap: wrap;
-  }
-  .col-add-bar {
-    background: var(--surface);
   }
   .inline-form {
     display: inline-flex;
@@ -399,12 +343,6 @@
   }
   .filter-in {
     width: 140px;
-  }
-  .add-field {
-    width: 160px;
-  }
-  .add-score {
-    width: 96px;
   }
   .bar-meta {
     font-size: 0.7857rem;

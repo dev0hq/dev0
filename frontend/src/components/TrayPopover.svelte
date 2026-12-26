@@ -3,7 +3,7 @@
   import BrandMark from './BrandMark.svelte';
   import TraySitesList from './shell/TraySitesList.svelte';
   import WorkspaceSwitcher from './shell/WorkspaceSwitcher.svelte';
-  import { UiStatusDot } from './ui';
+  import TrayServicesSection from './TrayServicesSection.svelte';
   import { coreApi, runtimeApi } from '../lib/coreApi';
   import { copyText } from '../lib/ui';
   import { servicesApi } from '../modules/services/api';
@@ -28,13 +28,6 @@
   const conflictCount = $derived(services.filter((s) => s.status === 'conflict' || s.status === 'error').length);
   const mailpitRunning = $derived(services.some((s) => s.id === 'mailpit' && s.status === 'running'));
   const runningWatchers = $derived(watchers.filter((w) => w.status === 'running').length);
-
-  function serviceTone(status: string): 'ok' | 'err' | 'off' | 'idle' {
-    if (status === 'running') return 'ok';
-    if (status === 'conflict' || status === 'error') return 'err';
-    if (status === 'missing') return 'off';
-    return 'idle';
-  }
 
   function flashNotice(msg: string) {
     notice = msg;
@@ -230,41 +223,7 @@
     </button>
   </div>
 
-  <section class="pop-section">
-    <div class="sec-label">Services</div>
-    <div class="svc-list">
-      {#each services as svc (svc.id)}
-        <div class="svc-row">
-          <UiStatusDot tone={serviceTone(svc.status)} title={svc.status} />
-          <span class="svc-name" title={svc.lastError || svc.name}>{svc.name}</span>
-          <span class="svc-port mono muted">{svc.activePort ? `:${svc.activePort}` : ''}</span>
-          <div class="svc-btns">
-            {#if svc.status === 'running'}
-              <button
-                class="btn btn-sm"
-                type="button"
-                disabled={busy !== ''}
-                onclick={() => restartService(svc)}
-                title="Restart {svc.name}"
-              >
-                Restart
-              </button>
-            {/if}
-            <button
-              class="btn btn-sm"
-              type="button"
-              disabled={busy !== '' || svc.status === 'missing'}
-              onclick={() => toggleService(svc)}
-            >
-              {busy === svc.id ? '…' : svc.status === 'running' ? 'Stop' : 'Start'}
-            </button>
-          </div>
-        </div>
-      {:else}
-        <div class="muted empty">No services configured.</div>
-      {/each}
-    </div>
-  </section>
+  <TrayServicesSection {services} {busy} onRestart={restartService} onToggle={toggleService} />
 
   {#if sites.length > 0}
     <TraySitesList {sites} onCopyURL={(s) => void copySiteURL(s)} onOpenInEditor={(s) => void openInEditor(s)} />
@@ -372,55 +331,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-  }
-  .pop-section {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-height: 0;
-  }
-  .sec-label {
-    font-size: 0.7857rem;
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .svc-list {
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    max-height: 176px;
-  }
-  .svc-row {
-    display: grid;
-    grid-template-columns: auto 1fr auto auto;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 4px;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.8571rem;
-  }
-  .svc-row:last-child {
-    border-bottom: none;
-  }
-  .svc-row:hover {
-    background: var(--row-hover);
-  }
-  .svc-btns {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .svc-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .svc-port {
-    font-size: 0.7857rem;
-  }
-  .empty {
-    font-size: 0.8571rem;
-    padding: 6px;
   }
   .pop-foot {
     margin-top: auto;

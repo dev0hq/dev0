@@ -288,6 +288,50 @@ export enum Density {
 };
 
 /**
+ * DeprecationNotice describes a legacy schema or compatibility shim scheduled for future removal.
+ */
+export class DeprecationNotice {
+    "code": string;
+    "subject": string;
+    "deprecatedSince": string;
+    "removeIn": string;
+    "message": string;
+    "migrationHint": string;
+
+    /** Creates a new DeprecationNotice instance. */
+    constructor($$source: Partial<DeprecationNotice> = {}) {
+        if (!("code" in $$source)) {
+            this["code"] = "";
+        }
+        if (!("subject" in $$source)) {
+            this["subject"] = "";
+        }
+        if (!("deprecatedSince" in $$source)) {
+            this["deprecatedSince"] = "";
+        }
+        if (!("removeIn" in $$source)) {
+            this["removeIn"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("migrationHint" in $$source)) {
+            this["migrationHint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DeprecationNotice instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DeprecationNotice {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DeprecationNotice($$parsedSource as Partial<DeprecationNotice>);
+    }
+}
+
+/**
  * EditorConfig defines a user-configured IDE or text editor entry in config.json.
  */
 export class EditorConfig {

@@ -244,3 +244,49 @@ func TestPortableLockfileAndPathIndependentDrift(t *testing.T) {
 		t.Fatalf("expected version drift in portable lockfile, got %+v", repDrift)
 	}
 }
+
+func TestInspectAndDoctorV9Deprecations(t *testing.T) {
+	v4Dir := t.TempDir()
+	writeFile(t, filepath.Join(v4Dir, config.WorkspaceManifestFilename), `{"schemaVersion":4,"name":"legacy-v4"}`)
+	store := NewTrustStore(NewMemoryTrustBackend())
+
+	insp, err := Inspect(v4Dir, store)
+	if err != nil {
+		t.Fatalf("Inspect v4: %v", err)
+	}
+	if len(insp.Deprecations) != 1 || insp.Deprecations[0].Code != "WORKSPACE_SCHEMA_V4_DEPRECATED" {
+		t.Fatalf("expected WORKSPACE_SCHEMA_V4_DEPRECATED in Inspect, got %+v", insp.Deprecations)
+	}
+	doc, err := Doctor(v4Dir, nil, store)
+	if err != nil {
+		t.Fatalf("Doctor v4: %v", err)
+	}
+	foundWarn := false
+	for _, c := range doc.Checks {
+		if c.ID == "deprecation" && c.Status == "warn" && strings.Contains(c.Message, "WORKSPACE_SCHEMA_V4_DEPRECATED") {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected deprecation warn check in Doctor, got %+v", doc.Checks)
+	}
+
+	v7Dir := t.TempDir()
+	writeFile(t, filepath.Join(v7Dir, config.WorkspaceManifestFilename), `{"schemaVersion":7,"name":"modern-v7"}`)
+	insp7, err := Inspect(v7Dir, store)
+	if err != nil {
+		t.Fatalf("Inspect v7: %v", err)
+	}
+	if len(insp7.Deprecations) != 0 {
+		t.Fatalf("expected 0 deprecations for v7 manifest, got %+v", insp7.Deprecations)
+	}
+	doc7, err := Doctor(v7Dir, nil, store)
+	if err != nil {
+		t.Fatalf("Doctor v7: %v", err)
+	}
+	for _, c := range doc7.Checks {
+		if c.ID == "deprecation" {
+			t.Fatalf("expected no deprecation check for v7 manifest, got %+v", c)
+		}
+	}
+}

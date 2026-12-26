@@ -5,6 +5,7 @@ export {
     Config,
     DaemonConfig,
     Density,
+    DeprecationNotice,
     EditorConfig,
     MCPConfig,
     MCPPolicyConfig,

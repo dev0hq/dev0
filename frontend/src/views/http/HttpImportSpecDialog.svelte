@@ -11,6 +11,7 @@
   import { httpApi } from '../../modules/http/api';
   import type { HTTPCollection, ImportedCollection } from '../../lib/types';
   import { copyText } from '../../lib/ui';
+  import HttpExportSpecTab from './HttpExportSpecTab.svelte';
   import {
     downloadSpecFile,
     looksLikeCurlCommand,
@@ -281,60 +282,28 @@
         </UiButton>
       </div>
     {:else}
-      <div class="spec-row">
-        <div class="flex-1 min-w-0">
-          <UiSelect
-            fullWidth
-            compact
-            ariaLabel="Collection to export"
-            placeholder={collections.length ? 'Select collection…' : 'No collections'}
-            items={colItems}
-            value={exportColId}
-            disabled={collections.length === 0}
-            onValueChange={(v) => {
-              exportColId = v;
-              exportJson = '';
-            }}
-          />
-        </div>
-        <UiSelect
-          compact
-          ariaLabel="Export format"
-          items={EXPORT_FORMATS}
-          value={exportFormat}
-          onValueChange={(v) => {
-            exportFormat = v as 'openapi' | 'insomnia' | 'har';
-            exportJson = '';
-          }}
-        />
-        <UiButton size="sm" variant="primary" disabled={busy || !exportColId} loading={busy} onclick={generateExport}>
-          Export {exportFormat === 'har' ? 'HAR 1.2' : exportFormat === 'insomnia' ? 'Insomnia v4' : 'OpenAPI 3'}
-        </UiButton>
-      </div>
-      {#if exportJson}
-        <UiCodeEditor
-          ariaLabel={`Exported ${exportLabel} JSON`}
-          lang="json"
-          readOnly
-          minHeight="220px"
-          maxHeight="300px"
-          value={exportJson}
-        />
-      {:else}
-        <div class="empty-export muted">
-          Select a collection and generate a secret-redacted {exportLabel} JSON document.
-        </div>
-      {/if}
-      {#if errMsg}
-        <div class="field-error" role="alert">{errMsg}</div>
-      {/if}
-      <div class="spec-actions">
-        <UiButton size="sm" variant="ghost" onclick={onClose}>Close</UiButton>
-        {#if exportJson}
-          <UiButton size="sm" icon="copy" onclick={() => void copyExport()}>Copy JSON</UiButton>
-          <UiButton size="sm" variant="primary" icon="download" onclick={downloadExport}>Download .json</UiButton>
-        {/if}
-      </div>
+      <HttpExportSpecTab
+        {colItems}
+        {exportColId}
+        {exportFormat}
+        exportFormats={EXPORT_FORMATS}
+        {exportLabel}
+        {exportJson}
+        {busy}
+        {errMsg}
+        onColChange={(v) => {
+          exportColId = v;
+          exportJson = '';
+        }}
+        onFormatChange={(fmt) => {
+          exportFormat = fmt;
+          exportJson = '';
+        }}
+        onGenerate={() => void generateExport()}
+        onCopy={() => void copyExport()}
+        onDownload={downloadExport}
+        {onClose}
+      />
     {/if}
   </div>
 </UiDialog>
@@ -397,14 +366,6 @@
     min-width: 48px;
     color: var(--accent);
     flex: none;
-  }
-  .empty-export {
-    padding: 28px 16px;
-    text-align: center;
-    font-size: 0.8571rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
   }
   .spec-actions {
     display: flex;

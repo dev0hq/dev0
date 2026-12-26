@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { UiButton, UiEmptyState, UiSplitPane, UiToolbar } from '../../components/ui';
+  import { UiButton, UiSplitPane, UiToolbar } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { ShellContext } from '../../lib/moduleTypes';
   import type { Site } from '../../lib/types';
@@ -12,12 +12,9 @@
     type WorkspaceInspection,
     type WorkspaceVaultStatus,
   } from './api';
-  import WorkspaceOverlaysPanel from './WorkspaceOverlaysPanel.svelte';
   import { loadRecentWorkspaceDirs, rememberWorkspaceDir } from './workspacesHelpers';
   import { buildWorkspaceRailEntries, getTrustHookEntries, nextRailDirForArrowKey } from './workspacesViewHelpers';
-  import WorkspacesActionCard from './WorkspacesActionCard.svelte';
-  import WorkspacesDetailCard from './WorkspacesDetailCard.svelte';
-  import WorkspacesDoctorSection from './WorkspacesDoctorSection.svelte';
+  import WorkspacesDetailPane from './WorkspacesDetailPane.svelte';
   import WorkspacesModalsHost from './WorkspacesModalsHost.svelte';
   import WorkspacesSitePicker, { type WorkspaceRailEntry } from './WorkspacesSitePicker.svelte';
 
@@ -316,50 +313,24 @@
       {/snippet}
 
       {#snippet second()}
-        <div class="ws-pane">
-          {#if !inspection}
-            <UiEmptyState
-              icon={errMsg ? 'alert-circle' : 'layers'}
-              title={errMsg ? 'Could not inspect workspace' : 'Select a workspace'}
-              description={errMsg
-                ? 'Check the directory path and permissions, then retry.'
-                : 'Pick a local site from the rail or browse to a folder containing .dev0.json v6.'}
-              centered={true}
-            />
-          {:else}
-            <WorkspacesDetailCard
-              {inspection}
-              {vaultStatus}
-              isActive={isActiveWorkspace}
-              {hasOtherActive}
-              {busyAction}
-              onLifecycle={(action) => void runLifecycle(action)}
-              onConfirm={(action) => (confirmAction = action)}
-              onDoctor={() => void runDoctor()}
-              onGenerateLock={(portable) => void generateLock(portable)}
-              onOpenVault={() => (vaultModalOpen = true)}
-            />
-
-            {#if inspection.path}
-              <WorkspaceOverlaysPanel
-                projectDir={inspection.path}
-                manifestSha={inspection.manifestSha256}
-                onApplied={() => {
-                  if (inspection?.path) void inspect(inspection.path);
-                }}
-                onLog={(src, lvl, msg) => ctx.pushLog(src, lvl, msg)}
-              />
-            {/if}
-
-            {#if actionResult}
-              <WorkspacesActionCard result={actionResult} onDismiss={() => (actionResult = null)} />
-            {/if}
-
-            {#if doctor}
-              <WorkspacesDoctorSection {doctor} />
-            {/if}
-          {/if}
-        </div>
+        <WorkspacesDetailPane
+          {inspection}
+          {vaultStatus}
+          {doctor}
+          {actionResult}
+          {errMsg}
+          isActive={isActiveWorkspace}
+          {hasOtherActive}
+          {busyAction}
+          onLifecycle={(action) => void runLifecycle(action)}
+          onConfirm={(action) => (confirmAction = action)}
+          onDoctor={() => void runDoctor()}
+          onGenerateLock={(portable) => void generateLock(portable)}
+          onOpenVault={() => (vaultModalOpen = true)}
+          onOverlaysApplied={(path) => void inspect(path)}
+          onDismissResult={() => (actionResult = null)}
+          onLog={(src, lvl, msg) => ctx.pushLog(src, lvl, msg)}
+        />
       {/snippet}
     </UiSplitPane>
   </div>
@@ -399,12 +370,6 @@
     flex: 1 1 auto;
     min-height: 0;
     display: flex;
-  }
-  .ws-pane {
-    height: 100%;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
   }
   .err-text {
     overflow-wrap: anywhere;

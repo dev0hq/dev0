@@ -381,10 +381,11 @@ func collectDoctorDaemonStatus() *doctor.DaemonProbeResult {
 		return &doctor.DaemonProbeResult{Endpoint: ep, Error: err.Error()}
 	}
 	return &doctor.DaemonProbeResult{
-		Reachable: true,
-		PID:       st.PID,
-		Version:   st.Version,
-		Endpoint:  ep,
+		Reachable:       true,
+		PID:             st.PID,
+		Version:         st.Version,
+		ProtocolVersion: st.ProtocolVersion,
+		Endpoint:        ep,
 	}
 }
 
