@@ -20,7 +20,6 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 	}
 	_ = p.EnsureDirs()
 	cfg := config.Defaults(p)
-	cfg.MCPEnabled = true
 	cfg.MCP.Enabled = true
 	db, err := store.Open(p.Database)
 	if err != nil {
@@ -141,11 +140,14 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 		t.Fatalf("expected legacy 2024-11-05 negotiated, got %s", string(legBody))
 	}
 
-	// 7. Helper seam check.
-	if DaemonOwnDataPlane(config.DaemonConfig{Enabled: false}, true) {
+	// 7. Helper check.
+	if DaemonOwnDataPlane(config.DaemonConfig{Enabled: false, OwnDataPlane: true}) {
 		t.Fatal("DaemonOwnDataPlane must be false when daemon disabled")
 	}
-	if !DaemonOwnDataPlane(config.DaemonConfig{Enabled: true}, true) {
+	if DaemonOwnDataPlane(config.DaemonConfig{Enabled: true, OwnDataPlane: false}) {
+		t.Fatal("DaemonOwnDataPlane must be false when ownDataPlane disabled")
+	}
+	if !DaemonOwnDataPlane(config.DaemonConfig{Enabled: true, OwnDataPlane: true}) {
 		t.Fatal("DaemonOwnDataPlane must be true when daemon enabled and ownDataPlane true")
 	}
 }

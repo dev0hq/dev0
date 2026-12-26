@@ -12,9 +12,6 @@ import (
 )
 
 // DaemonOwnershipConfig mirrors the daemon runtime ownership toggles.
-//
-// INTEGRATOR SEAM (config.v8): populate OwnDataPlane from cfg.Daemon.OwnDataPlane
-// once internal/config adds OwnDataPlane bool to DaemonConfig.
 type DaemonOwnershipConfig struct {
 	OwnProxy     bool `json:"ownProxy"`
 	OwnTunnels   bool `json:"ownTunnels"`
@@ -35,11 +32,8 @@ func DaemonOwnMCP(cfg config.DaemonConfig) bool {
 }
 
 // DaemonOwnDataPlane reports whether the opt-in dev0d-hosted shared data plane is enabled.
-//
-// INTEGRATOR SEAM (config.v8): return cfg.Enabled && cfg.OwnDataPlane once internal/config
-// adds OwnDataPlane bool to DaemonConfig.
-func DaemonOwnDataPlane(cfg config.DaemonConfig, ownDataPlane bool) bool {
-	return cfg.Enabled && ownDataPlane
+func DaemonOwnDataPlane(cfg config.DaemonConfig) bool {
+	return cfg.Enabled && cfg.OwnDataPlane
 }
 
 // DaemonOwnershipConfigFromConfig extracts ownership toggles from config.DaemonConfig.
@@ -50,6 +44,7 @@ func DaemonOwnershipConfigFromConfig(cfg config.DaemonConfig) DaemonOwnershipCon
 		OwnScheduler: cfg.OwnScheduler,
 		OwnPTY:       DaemonOwnPTY(cfg),
 		OwnMCP:       DaemonOwnMCP(cfg),
+		OwnDataPlane: DaemonOwnDataPlane(cfg),
 	}
 }
 

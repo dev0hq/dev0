@@ -63,7 +63,7 @@ $env:E2E_SCREENSHOT_DIR = 'build/bin/e2e-screenshots'
 npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 ```
 
-## Spec Files (18 files / 63 tests)
+## Spec Files (18 files / 65 tests)
 
 | Spec file | Tests | Coverage |
 | --- | --- | --- |
@@ -84,4 +84,4 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `logs-alerts-plugins.spec.mjs` | 4 | Logs alert rules dialog, saved watch sets & export controls, and Plugin Tab host lifecycle. |
 | `plan-diff-tx.spec.mjs` | 4 | SQL Plan Diff pane reset/comparison controls, DB pinned transaction controls (`SAVEPOINT`/isolation), and Data Diff v2 / backup keyring dialogs. |
 | `redis-snapshots.spec.mjs` | 4 | Redis keyspace snapshot capture/diff table, cluster shard monitor controls, and prefix memory tree navigation. |
-| `v9.spec.mjs` | 4 | Integrated `v9`-track smoke sweep across studios, settings, deprecation surfacing, and compact/dark layout guards. |
+| `v9.spec.mjs` | 6 | Integrated `v9`-track smoke sweep across studios, settings, deprecation surfacing, flagship v9 features, and compact/dark layout guards. |

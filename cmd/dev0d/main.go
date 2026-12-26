@@ -336,12 +336,9 @@ func main() {
 		log.Fatalf("dev0d: register window.lock handlers: %v", err)
 	}
 	var (
-		ownProxy, ownTunnels, ownScheduler, ownPTY, ownMCP bool
-		initCfg                                            config.Config
+		ownProxy, ownTunnels, ownScheduler, ownPTY, ownMCP, ownDataPlane bool
+		initCfg                                                          config.Config
 	)
-	// INTEGRATOR SEAM (config.v8): replace false below with cfg.Daemon.OwnDataPlane
-	// once internal/config adds OwnDataPlane bool to DaemonConfig.
-	ownDataPlane := false
 	cfgPaths, pErr := config.ResolvePaths("")
 	if pErr == nil {
 		if cfg, cErr := config.Load(cfgPaths); cErr == nil {
@@ -351,6 +348,7 @@ func main() {
 			ownScheduler = cfg.Daemon.OwnScheduler
 			ownPTY = cfg.Daemon.Enabled && cfg.Daemon.OwnPTY
 			ownMCP = cfg.Daemon.Enabled && cfg.Daemon.OwnMCP
+			ownDataPlane = cfg.Daemon.Enabled && cfg.Daemon.OwnDataPlane
 		}
 	}
 	dataPlane := daemon.NewDataPlaneBroker(broker, ownDataPlane)
@@ -390,7 +388,7 @@ func main() {
 		if schedOwner != nil {
 			schedOwner.SetOwned(cfg.Daemon.OwnScheduler)
 		}
-		dataPlane.SetOwned(ownDataPlane)
+		dataPlane.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnDataPlane)
 		if mcpWiring != nil && mcpWiring.Hub != nil {
 			mcpWiring.Hub.SetOwned(cfg.Daemon.Enabled && cfg.Daemon.OwnMCP)
 		}
