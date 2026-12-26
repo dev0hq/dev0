@@ -151,12 +151,10 @@ test.describe('dev0 v8.0.0 flagship smoke matrix', () => {
     await assertNoHorizontalOverflow(page, 'v8 settings dark 1024x680');
 
     await page.getByRole('tab', { name: 'Appearance' }).click();
-    await page.getByRole('button', { name: 'Light' }).click().catch(async () => {
-      await page.getByRole('button', { name: 'Open command palette' }).click();
-      const dialog = page.getByRole('dialog', { name: 'Command palette' });
-      await dialog.getByLabel('Filter commands').fill('Theme: Light');
-      await dialog.getByRole('option', { name: 'Theme: Light', exact: true }).click();
-    });
+    await page.getByRole('button', { name: 'Open command palette' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Command palette' });
+    await dialog.getByLabel('Filter commands').fill('Theme: Light');
+    await dialog.getByRole('option', { name: 'Theme: Light', exact: true }).click();
     await assertNoHorizontalOverflow(page, 'v8 settings light 1024x680');
   });
 

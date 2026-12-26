@@ -42,6 +42,7 @@ async function installLogsPluginsRuntime(page) {
 
   await installMockWailsRuntime(page, handlers, {
     passthroughIds: new Set([shellIds.get('Bootstrap')].filter((v) => v !== undefined)),
+    enableModules: ['plugins'],
   });
 }
 

@@ -6,6 +6,7 @@ import {
   railButtonLocator,
   readBindingCallIds,
   waitForAppBoot,
+  workspaceTabLocator,
 } from './helpers.mjs';
 
 async function installV9Runtime(page) {
@@ -37,6 +38,7 @@ async function installV9Runtime(page) {
 
   await installMockWailsRuntime(page, handlers, {
     passthroughIds: new Set([shellIds.get('Bootstrap')].filter((v) => v !== undefined)),
+    enableModules: ['plugins'],
   });
 }
 
@@ -105,7 +107,7 @@ test.describe('dev0 v9.0.0 readiness smoke matrix', () => {
 
     await railButtonLocator(page, 'Settings').click();
     await expect(page.getByText('Host shared data plane in dev0d (opt-in)')).toBeVisible();
-    await expect(page.getByText(/IPC v8/)).toBeVisible();
+    await expect(page.getByText(/IPC v8/).first()).toBeVisible();
     await assertNoHorizontalOverflow(page, 'v9 daemon settings 1280x720');
   });
 
@@ -115,6 +117,8 @@ test.describe('dev0 v9.0.0 readiness smoke matrix', () => {
     await waitForAppBoot(page);
 
     await railButtonLocator(page, 'Databases').click();
+    await page.getByText('Local Postgres').first().click();
+    await workspaceTabLocator(page, 'Query').click();
     await expect(page.getByRole('tab', { name: 'Analytics' })).toBeVisible();
     await assertNoHorizontalOverflow(page, 'v9 databases analytics 1280x720');
   });

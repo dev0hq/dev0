@@ -51,7 +51,12 @@ export async function waitForAppBoot(page) {
   await expect(page.getByRole('navigation', { name: 'Primary modules' })).toBeVisible();
 }
 
-export async function installMockWailsRuntime(page, handlersById, { fallback = [], passthroughIds = new Set() } = {}) {
+export async function installMockWailsRuntime(
+  page,
+  handlersById,
+  { fallback = [], passthroughIds = new Set(), enableModules = [] } = {},
+) {
+  const enableSet = new Set(enableModules);
   await page.route('**/wails/runtime', async (route) => {
     let payload = {};
     try {
@@ -62,6 +67,27 @@ export async function installMockWailsRuntime(page, handlersById, { fallback = [
     const methodId = Number(payload.args?.methodID);
     const args = Array.isArray(payload.args?.args) ? payload.args.args : [];
     if (payload.object === 0 && passthroughIds.has(methodId)) {
+      if (enableSet.size > 0) {
+        const resp = await route.fetch();
+        const body = await resp.json();
+        if (body && Array.isArray(body.modules)) {
+          body.modules = body.modules.map((m) => (m && enableSet.has(m.id) ? { ...m, defaultEnabled: true } : m));
+        }
+        if (body && body.config) {
+          if (Array.isArray(body.config.disabledModules)) {
+            body.config.disabledModules = body.config.disabledModules.filter((id) => !enableSet.has(id));
+          }
+          if (Array.isArray(body.config.enabledModules)) {
+            for (const id of enableSet) {
+              if (!body.config.enabledModules.includes(id)) {
+                body.config.enabledModules.push(id);
+              }
+            }
+          }
+        }
+        await route.fulfill({ response: resp, json: body });
+        return;
+      }
       await route.continue();
       return;
     }

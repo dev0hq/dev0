@@ -112,7 +112,9 @@ test.describe('Database Plan Diff & Tx Isolation E2E', () => {
 
     await railButtonLocator(page, 'Databases').click();
     await page.getByText('local-pg').first().click();
-    await expect(page.getByRole('button', { name: /SQL Log/i })).toBeVisible();
+    await expect(
+      page.getByRole('navigation', { name: 'Database workspace views' }).getByRole('button', { name: /SQL Log/i }),
+    ).toBeVisible();
   });
 
   test('renders Database view cleanly at narrow 1024x680 viewport', async ({ page }) => {

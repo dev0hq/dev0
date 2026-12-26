@@ -40,7 +40,7 @@
         workspacesApi.activeWorkspace().catch(() => ''),
         sites !== undefined ? Promise.resolve(sites) : workspacesApi.listLocalSites(),
       ]);
-      activeDir = active || '';
+      activeDir = typeof active === 'string' ? active : '';
       if (sites === undefined) loadedSites = Array.isArray(list) ? list : [];
     } catch (err) {
       loadErr = String(err);
