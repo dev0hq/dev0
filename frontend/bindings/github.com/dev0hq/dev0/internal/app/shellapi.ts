@@ -180,6 +180,15 @@ export function PickFile(title: string, filterName: string, pattern: string): $C
     return $Call.ByID(3776702033, title, filterName, pattern);
 }
 
+/**
+ * QueryMCPAuditLog returns a filtered, paginated page of redacted MCP audit entries (exposed on ShellAPI).
+ */
+export function QueryMCPAuditLog(q: $models.MCPAuditQuery): $CancellablePromise<$models.MCPAuditPage> {
+    return $Call.ByID(8943877, q).then(($result: any) => {
+        return $$createType15($result);
+    });
+}
+
 export function QuitAndStopStack(): $CancellablePromise<void> {
     return $Call.ByID(2110181134);
 }
@@ -224,7 +233,7 @@ export function RestoreWindow(): $CancellablePromise<void> {
 
 export function SaveConfig(next: config$0.Config): $CancellablePromise<config$0.Config> {
     return $Call.ByID(3788116105, next).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType16($result);
     });
 }
 
@@ -250,6 +259,24 @@ export function SetClipboardText(text: string): $CancellablePromise<boolean> {
 export function SetMCPToolSessionRule(tool: string, scope: string): $CancellablePromise<$models.MCPToolSessionRule> {
     return $Call.ByID(1767516838, tool, scope).then(($result: any) => {
         return $$createType9($result);
+    });
+}
+
+/**
+ * SetMCPToolSessionRuleWithTTL registers a TTL-bounded non-prod session approval rule (exposed on ShellAPI).
+ */
+export function SetMCPToolSessionRuleWithTTL(tool: string, scope: string, ttlMinutes: number): $CancellablePromise<$models.MCPToolSessionRule> {
+    return $Call.ByID(1411154218, tool, scope, ttlMinutes).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+/**
+ * SetUpdateChannel switches the active update channel (exposed on ShellAPI).
+ */
+export function SetUpdateChannel(channel: string): $CancellablePromise<$models.UpdateStatus> {
+    return $Call.ByID(272015982, channel).then(($result: any) => {
+        return $$createType2($result);
     });
 }
 
@@ -326,4 +353,5 @@ const $$createType11 = $models.OpenWindowInfo.createFrom;
 const $$createType12 = $Create.Array($$createType11);
 const $$createType13 = $models.MCPPendingWrite.createFrom;
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = config$0.Config.createFrom;
+const $$createType15 = $models.MCPAuditPage.createFrom;
+const $$createType16 = config$0.Config.createFrom;

@@ -17,11 +17,11 @@ func TestCheckConfigDeprecations(t *testing.T) {
 			t.Fatalf("expected 1 notice, got %+v", notices)
 		}
 		n := notices[0]
-		if n.Code != "CONFIG_SCHEMA_V3_DEPRECATED" || n.DeprecatedSince != "v4.0.0" {
+		if n.Code != "CONFIG_SCHEMA_V3_DEPRECATED" || n.DeprecatedSince != "v4.0.0" || n.RemoveIn != "v8.0.0" {
 			t.Fatalf("unexpected notice: %+v", n)
 		}
-		if !strings.Contains(n.MigrationHint, "schemaVersion 4") {
-			t.Fatalf("expected migration hint mentioning schemaVersion 4, got %q", n.MigrationHint)
+		if !strings.Contains(n.MigrationHint, "schemaVersion 6") {
+			t.Fatalf("expected migration hint mentioning schemaVersion 6, got %q", n.MigrationHint)
 		}
 	})
 
@@ -42,8 +42,8 @@ func TestCheckConfigDeprecations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CheckConfigDeprecations: %v", err)
 		}
-		if len(notices) != 1 || notices[0].Code != "CONFIG_NETWORK_WEBSERVER_DEPRECATED" {
-			t.Fatalf("expected CONFIG_NETWORK_WEBSERVER_DEPRECATED, got %+v", notices)
+		if len(notices) != 1 || notices[0].Code != "CONFIG_NETWORK_WEBSERVER_DEPRECATED" || notices[0].RemoveIn != "v8.0.0" {
+			t.Fatalf("expected CONFIG_NETWORK_WEBSERVER_DEPRECATED RemoveIn v8.0.0, got %+v", notices)
 		}
 	})
 }
@@ -53,7 +53,7 @@ func TestCheckWorkspaceDeprecations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckWorkspaceDeprecations v3: %v", err)
 	}
-	if len(v3Notices) != 1 || v3Notices[0].Code != "WORKSPACE_SCHEMA_V3_DEPRECATED" {
+	if len(v3Notices) != 1 || v3Notices[0].Code != "WORKSPACE_SCHEMA_V3_DEPRECATED" || v3Notices[0].RemoveIn != "v8.0.0" {
 		t.Fatalf("unexpected v3 workspace notices: %+v", v3Notices)
 	}
 
@@ -63,6 +63,24 @@ func TestCheckWorkspaceDeprecations(t *testing.T) {
 	}
 	if len(v4Notices) != 0 {
 		t.Fatalf("expected 0 notices for v4 workspace, got %+v", v4Notices)
+	}
+}
+
+func TestCheckLockfileDeprecations(t *testing.T) {
+	v1Notices, err := CheckLockfileDeprecations([]byte(`{"version":1,"runtimes":{}}`))
+	if err != nil {
+		t.Fatalf("CheckLockfileDeprecations v1: %v", err)
+	}
+	if len(v1Notices) != 1 || v1Notices[0].Code != "LOCKFILE_V1_DEPRECATED" || v1Notices[0].RemoveIn != "v8.0.0" {
+		t.Fatalf("unexpected v1 lockfile notices: %+v", v1Notices)
+	}
+
+	v2Notices, err := CheckLockfileDeprecations([]byte(`{"version":2,"runtimes":{}}`))
+	if err != nil {
+		t.Fatalf("CheckLockfileDeprecations v2: %v", err)
+	}
+	if len(v2Notices) != 0 {
+		t.Fatalf("expected 0 notices for v2 lockfile, got %+v", v2Notices)
 	}
 }
 

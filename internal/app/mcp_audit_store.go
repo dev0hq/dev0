@@ -114,6 +114,196 @@ func loadMCPAuditEntriesSQL(db *store.DB, limit int) ([]MCPAuditEntry, error) {
 	return out, nil
 }
 
+// MCPAuditQuery specifies filter and pagination parameters for SQLite MCP audit queries.
+type MCPAuditQuery struct {
+	Tool   string `json:"tool,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	Status string `json:"status,omitempty"`
+	Query  string `json:"query,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+	Offset int    `json:"offset,omitempty"`
+}
+
+// MCPAuditPage returns a bounded, redacted page of MCP audit entries in newest-first order.
+type MCPAuditPage struct {
+	Entries []MCPAuditEntry `json:"entries"`
+	Total   int             `json:"total"`
+	Limit   int             `json:"limit"`
+	Offset  int             `json:"offset"`
+	HasMore bool            `json:"hasMore"`
+}
+
+const defaultMCPAuditPageLimit = 100
+
+func normalizeMCPAuditQuery(q MCPAuditQuery) MCPAuditQuery {
+	q.Tool = strings.TrimSpace(q.Tool)
+	q.Mode = strings.TrimSpace(q.Mode)
+	q.Status = strings.TrimSpace(q.Status)
+	if strings.EqualFold(q.Status, "all") {
+		q.Status = ""
+	}
+	if strings.EqualFold(q.Mode, "all") {
+		q.Mode = ""
+	}
+	q.Query = strings.ToLower(strings.TrimSpace(q.Query))
+	if q.Limit <= 0 {
+		q.Limit = defaultMCPAuditPageLimit
+	}
+	if q.Limit > maxMCPAuditRingRows {
+		q.Limit = maxMCPAuditRingRows
+	}
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	return q
+}
+
+func redactMCPAuditEntry(e MCPAuditEntry, token string) MCPAuditEntry {
+	return MCPAuditEntry{
+		ID:      scrubMCPSecret(e.ID, token),
+		Time:    scrubMCPSecret(e.Time, token),
+		Tool:    scrubMCPSecret(e.Tool, token),
+		Mode:    scrubMCPSecret(e.Mode, token),
+		Status:  scrubMCPSecret(e.Status, token),
+		Summary: scrubMCPSecret(e.Summary, token),
+	}
+}
+
+func matchesMCPAuditFilter(e MCPAuditEntry, q MCPAuditQuery) bool {
+	if q.Tool != "" && !strings.EqualFold(e.Tool, q.Tool) {
+		return false
+	}
+	if q.Mode != "" && !strings.EqualFold(e.Mode, q.Mode) {
+		return false
+	}
+	if q.Status != "" && !strings.EqualFold(e.Status, q.Status) {
+		return false
+	}
+	if q.Query != "" {
+		hay := strings.ToLower(e.Tool + " " + e.Mode + " " + e.Status + " " + e.Summary)
+		if !strings.Contains(hay, q.Query) {
+			return false
+		}
+	}
+	return true
+}
+
+// queryMCPAuditEntriesSQL returns a filtered, paginated view over the capped 1,000-row SQLite
+// mcp_audit_log ring in newest-first order, re-redacting returned fields as defense in depth.
+func queryMCPAuditEntriesSQL(db *store.DB, q MCPAuditQuery) (MCPAuditPage, error) {
+	q = normalizeMCPAuditQuery(q)
+	if db == nil || db.SQL() == nil {
+		return MCPAuditPage{Entries: []MCPAuditEntry{}, Limit: q.Limit, Offset: q.Offset}, nil
+	}
+	if err := ensureMCPAuditTable(db); err != nil {
+		return MCPAuditPage{}, fmt.Errorf("apply mcp audit migration: %w", err)
+	}
+	var conds []string
+	var args []any
+	if q.Tool != "" {
+		conds = append(conds, "LOWER(tool) = LOWER(?)")
+		args = append(args, q.Tool)
+	}
+	if q.Mode != "" {
+		conds = append(conds, "LOWER(mode) = LOWER(?)")
+		args = append(args, q.Mode)
+	}
+	if q.Status != "" {
+		conds = append(conds, "LOWER(status) = LOWER(?)")
+		args = append(args, q.Status)
+	}
+	if q.Query != "" {
+		conds = append(conds, "INSTR(LOWER(tool || ' ' || mode || ' ' || status || ' ' || summary), ?) > 0")
+		args = append(args, q.Query)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	// Restrict scans strictly to the newest maxMCPAuditRingRows ring window.
+	ringCTE := "WITH ring AS (SELECT seq, id, time, tool, mode, status, summary FROM mcp_audit_log ORDER BY seq DESC LIMIT ?)"
+	countArgs := append([]any{maxMCPAuditRingRows}, args...)
+	var total int
+	if err := db.SQL().QueryRow(ringCTE+" SELECT COUNT(*) FROM ring"+where, countArgs...).Scan(&total); err != nil {
+		return MCPAuditPage{}, fmt.Errorf("count mcp audit log: %w", err)
+	}
+	pageArgs := append(append([]any{maxMCPAuditRingRows}, args...), q.Limit, q.Offset)
+	rows, err := db.SQL().Query(ringCTE+" SELECT id, time, tool, mode, status, summary FROM ring"+where+" ORDER BY seq DESC LIMIT ? OFFSET ?", pageArgs...)
+	if err != nil {
+		return MCPAuditPage{}, fmt.Errorf("query mcp audit log page: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	entries := make([]MCPAuditEntry, 0, min(q.Limit, max(total-q.Offset, 0)))
+	for rows.Next() {
+		var e MCPAuditEntry
+		if err := rows.Scan(&e.ID, &e.Time, &e.Tool, &e.Mode, &e.Status, &e.Summary); err != nil {
+			return MCPAuditPage{}, fmt.Errorf("scan mcp audit entry: %w", err)
+		}
+		entries = append(entries, redactMCPAuditEntry(e, ""))
+	}
+	if err := rows.Err(); err != nil {
+		return MCPAuditPage{}, err
+	}
+	return MCPAuditPage{
+		Entries: entries,
+		Total:   total,
+		Limit:   q.Limit,
+		Offset:  q.Offset,
+		HasMore: q.Offset+len(entries) < total,
+	}, nil
+}
+
+// QueryMCPAuditLog returns a filtered, paginated page from the capped 1,000-row MCP audit ring,
+// scrubbed with store.Redact and the active in-memory MCP bearer token.
+func (a *App) QueryMCPAuditLog(q MCPAuditQuery) (MCPAuditPage, error) {
+	norm := normalizeMCPAuditQuery(q)
+	if a == nil {
+		return MCPAuditPage{Entries: []MCPAuditEntry{}, Limit: norm.Limit, Offset: norm.Offset}, nil
+	}
+	token := ""
+	if h := a.existingMCPHub(); h != nil {
+		h.mu.Lock()
+		token = h.token
+		h.mu.Unlock()
+	}
+	if a.db != nil && a.db.SQL() != nil {
+		page, err := queryMCPAuditEntriesSQL(a.db, norm)
+		if err != nil {
+			return MCPAuditPage{}, err
+		}
+		for i := range page.Entries {
+			page.Entries[i] = redactMCPAuditEntry(page.Entries[i], token)
+		}
+		return page, nil
+	}
+	all := a.ListMCPAuditLog()
+	matched := make([]MCPAuditEntry, 0)
+	for _, e := range all {
+		sc := redactMCPAuditEntry(e, token)
+		if matchesMCPAuditFilter(sc, norm) {
+			matched = append(matched, sc)
+		}
+	}
+	total := len(matched)
+	if norm.Offset >= total {
+		return MCPAuditPage{Entries: []MCPAuditEntry{}, Total: total, Limit: norm.Limit, Offset: norm.Offset}, nil
+	}
+	end := min(norm.Offset+norm.Limit, total)
+	return MCPAuditPage{
+		Entries: matched[norm.Offset:end],
+		Total:   total,
+		Limit:   norm.Limit,
+		Offset:  norm.Offset,
+		HasMore: end < total,
+	}, nil
+}
+
+// QueryMCPAuditLog returns a filtered, paginated page of redacted MCP audit entries (exposed on ShellAPI).
+func (s *ShellAPI) QueryMCPAuditLog(q MCPAuditQuery) (MCPAuditPage, error) {
+	return s.a.QueryMCPAuditLog(q)
+}
+
 func (a *App) hydrateMCPAudit(h *mcpHubState) {
 	if a == nil || h == nil || a.db == nil {
 		return

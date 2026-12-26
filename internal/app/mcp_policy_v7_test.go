@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -79,6 +80,108 @@ func TestMCPPolicySessionRulesNonProdAndFailClosedGuards(t *testing.T) {
 	shell.ClearMCPToolSessionRules("db_write_query")
 	if rules := shell.ListMCPToolSessionRules(); len(rules) != 0 {
 		t.Fatalf("expected rules cleared, got %+v", rules)
+	}
+}
+
+func TestMCPSessionRuleTTLExpiryAndPendingExpiresAt(t *testing.T) {
+	a, _ := newTestApp(t)
+	shell := &ShellAPI{a: a}
+	a.SetMCPApproverConnected(true)
+
+	// Set a session rule with TTL and verify ExpiresAt + TTLMinutes populated.
+	rule, err := shell.SetMCPToolSessionRuleWithTTL("db_write_query", MCPPolicyAllowSession, 15)
+	if err != nil {
+		t.Fatalf("SetMCPToolSessionRuleWithTTL: %v", err)
+	}
+	if rule.TTLMinutes != 15 || rule.ExpiresAt == "" {
+		t.Fatalf("expected TTLMinutes=15 and non-empty ExpiresAt, got %+v", rule)
+	}
+	if _, err := time.Parse(time.RFC3339, rule.ExpiresAt); err != nil {
+		t.Fatalf("invalid rule.ExpiresAt: %v", err)
+	}
+
+	// Expire the rule and verify it is rejected & pruned on consume/list.
+	h := a.mcpHub()
+	h.mu.Lock()
+	h.sessionRules["db_write_query"].ExpiresAt = time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
+	h.mu.Unlock()
+	if a.tryConsumeMCPSessionRule("db_write_query", json.RawMessage(`{"sql":"INSERT INTO x VALUES (1)"}`)) {
+		t.Fatal("expired session rule must never approve a call")
+	}
+	if rules := shell.ListMCPToolSessionRules(); len(rules) != 0 {
+		t.Fatalf("expected expired rule pruned, got %+v", rules)
+	}
+
+	// Verify pending approval payload carries server-supplied expiresAt and isProd.
+	h.mu.Lock()
+	h.writeTimeout = 120 * time.Millisecond
+	h.mu.Unlock()
+	done := make(chan bool, 1)
+	go func() {
+		done <- a.requestMCPWriteApproval("service_restart", json.RawMessage(`{"serviceId":"prod-api"}`))
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	var pw MCPPendingWrite
+	for time.Now().Before(deadline) {
+		if list := shell.ListPendingMCPWrites(); len(list) == 1 {
+			pw = list[0]
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if pw.ID == "" || pw.ExpiresAt == "" || !pw.IsProd {
+		t.Fatalf("expected pending write with server expiresAt and isProd=true, got %+v", pw)
+	}
+	_ = shell.ResolveMCPWrite(pw.ID, false)
+	<-done
+}
+
+func TestQueryMCPAuditLogFilterPaginateAndRedact(t *testing.T) {
+	a, _ := newTestApp(t)
+	shell := &ShellAPI{a: a}
+	h := a.mcpHub()
+	h.mu.Lock()
+	h.token = "live-secret-tok-777"
+	h.mu.Unlock()
+
+	a.recordMCPAudit("db_query", MCPModeReadOnly, "ok", "select users token=live-secret-tok-777")
+	a.recordMCPAudit("db_write_query", MCPModeInteractiveWrite, "denied", "password=hunter2blocked")
+	a.recordMCPAudit("db_write_query", MCPModeInteractiveWrite, "approved", "insert item ok")
+	a.recordMCPAudit("db_write_query", MCPModeInteractiveWrite, "approved", "update item ok")
+
+	page, err := shell.QueryMCPAuditLog(MCPAuditQuery{
+		Tool:   "db_write_query",
+		Status: "approved",
+		Limit:  1,
+		Offset: 0,
+	})
+	if err != nil {
+		t.Fatalf("QueryMCPAuditLog: %v", err)
+	}
+	if page.Total != 2 || len(page.Entries) != 1 || !page.HasMore {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+	if !strings.Contains(page.Entries[0].Summary, "update item") {
+		t.Fatalf("expected newest entry first, got %+v", page.Entries[0])
+	}
+
+	allPage, err := shell.QueryMCPAuditLog(MCPAuditQuery{Query: "users"})
+	if err != nil {
+		t.Fatalf("QueryMCPAuditLog search: %v", err)
+	}
+	if len(allPage.Entries) != 1 {
+		t.Fatalf("expected 1 match for users, got %+v", allPage)
+	}
+	if strings.Contains(allPage.Entries[0].Summary, "live-secret-tok-777") {
+		t.Fatalf("audit query leaked bearer token: %+v", allPage.Entries[0])
+	}
+
+	deniedPage, err := shell.QueryMCPAuditLog(MCPAuditQuery{Status: "denied"})
+	if err != nil {
+		t.Fatalf("QueryMCPAuditLog denied: %v", err)
+	}
+	if len(deniedPage.Entries) != 1 || strings.Contains(deniedPage.Entries[0].Summary, "hunter2blocked") {
+		t.Fatalf("audit query leaked password or missed entry: %+v", deniedPage)
 	}
 }
 

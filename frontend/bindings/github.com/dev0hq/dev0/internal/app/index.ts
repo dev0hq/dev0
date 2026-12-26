@@ -58,6 +58,8 @@ export {
     LogFilterPreset,
     LogQueryResult,
     MCPAuditEntry,
+    MCPAuditPage,
+    MCPAuditQuery,
     MCPHubStatus,
     MCPPendingWrite,
     MCPToolSessionRule,

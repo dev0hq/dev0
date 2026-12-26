@@ -346,3 +346,108 @@ func TestFetchNode(t *testing.T) {
 		t.Fatal("expected error on HTTP 500")
 	}
 }
+
+func TestMultiOSFeedsAndNoUnverifiedRedisFallback(t *testing.T) {
+	const validSum = "9d2c3cff5066130b4ec441a6d4e8bc53bc291ad9eaaab640ae120f912d708d27"
+
+	// Platform normalization covers windows/darwin/linux + amd64/arm64.
+	for _, tc := range []struct {
+		goos, goarch, wantOS, wantArch string
+	}{
+		{"windows", "amd64", "windows", "amd64"},
+		{"darwin", "arm64", "darwin", "arm64"},
+		{"linux", "aarch64", "linux", "arm64"},
+		{"darwin", "x64", "darwin", "amd64"},
+	} {
+		gotOS, gotArch, err := normalizeReleasePlatform(tc.goos, tc.goarch)
+		if err != nil || gotOS != tc.wantOS || gotArch != tc.wantArch {
+			t.Fatalf("normalize(%s,%s)=(%s,%s,%v)", tc.goos, tc.goarch, gotOS, gotArch, err)
+		}
+	}
+	if _, _, err := normalizeReleasePlatform("plan9", "amd64"); err == nil {
+		t.Fatal("expected unsupported OS rejected")
+	}
+
+	// Official pages adapt for darwin/linux.
+	if p := OfficialDownloadPagesForOS("darwin")["php"]; !strings.Contains(p, "php.net/downloads") {
+		t.Fatalf("unexpected darwin PHP download page: %q", p)
+	}
+	if p := OfficialDownloadPagesForOS("linux")["postgres"]; !strings.Contains(p, "postgresql.org/download/linux") {
+		t.Fatalf("unexpected linux Postgres download page: %q", p)
+	}
+
+	// Redis on darwin/linux fails closed without an unverified fallback.
+	if _, err := ResolveLatestReleaseForPlatform("redis", "darwin", "arm64"); err == nil {
+		t.Fatal("expected redis darwin/arm64 to fail closed")
+	}
+
+	// fetchGitHubZip must fail closed when checksumAsset is empty (no unverified Redis fallback).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tag_name":"v7.4.0","assets":[{"name":"redis-windows-x64.zip","browser_download_url":"https://github.com/redis-windows/redis-windows/releases/download/v7.4.0/redis-windows-x64.zip"}]}`))
+	}))
+	defer srv.Close()
+	if _, err := fetchGitHubZip(srv.Client(), srv.URL, "redis", "redis-windows/redis-windows", "windows-x64", "", ""); err == nil {
+		t.Fatal("expected fetchGitHubZip to fail closed when checksum asset is empty")
+	}
+
+	// Manifest feeds for PHP/MySQL/Postgres/Nginx enforce OS/arch match, HTTPS allowlist, and SHA-256.
+	baseRT := http.DefaultTransport
+	feedClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/php-ok.json":
+				body := `{"serviceId":"php","releases":[` +
+					`{"version":"8.4.2","os":"darwin","arch":"arm64","url":"https://www.php.net/distributions/php-8.4.2-darwin-arm64.tar.gz","sha256":"` + validSum + `"},` +
+					`{"version":"8.4.2","os":"linux","arch":"arm64","url":"https://www.php.net/distributions/php-8.4.2-linux-arm64.tar.gz","sha256":"` + validSum + `"}]}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			case "/php-nosum.json":
+				body := `{"serviceId":"php","releases":[{"version":"8.4.2","os":"darwin","arch":"arm64","url":"https://www.php.net/distributions/php-8.4.2.tar.gz","sha256":""}]}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			case "/php-badhost.json":
+				body := `{"serviceId":"php","releases":[{"version":"8.4.2","os":"darwin","arch":"arm64","url":"https://evil.example/php.tar.gz","sha256":"` + validSum + `"}]}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			}
+			return baseRT.RoundTrip(req)
+		}),
+	}
+	phpAsset, err := fetchManifestFeed(feedClient, "https://raw.githubusercontent.com/php-ok.json", "php", "darwin", "arm64", "https://www.php.net/downloads.php", runtimeManifestFeeds["php"].allowedHosts...)
+	if err != nil {
+		t.Fatalf("fetchManifestFeed php darwin/arm64: %v", err)
+	}
+	if phpAsset.Version != "8.4.2" || phpAsset.OS != "darwin" || phpAsset.Arch != "arm64" || phpAsset.SHA256 != validSum {
+		t.Fatalf("unexpected php manifest asset: %+v", phpAsset)
+	}
+	if _, err := fetchManifestFeed(feedClient, "https://raw.githubusercontent.com/php-nosum.json", "php", "darwin", "arm64", "", runtimeManifestFeeds["php"].allowedHosts...); err == nil {
+		t.Fatal("expected manifest feed without SHA-256 to fail closed")
+	}
+	if _, err := fetchManifestFeed(feedClient, "https://raw.githubusercontent.com/php-badhost.json", "php", "darwin", "arm64", "", runtimeManifestFeeds["php"].allowedHosts...); err == nil {
+		t.Fatal("expected manifest feed with untrusted host to fail closed")
+	}
+
+	// Node.js darwin/arm64 resolves osx-arm64-tar archive and verifies SHASUMS256.txt.
+	nodeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"version":"v22.13.0","lts":"Jod","files":["osx-arm64-tar"]}]`))
+	}))
+	defer nodeSrv.Close()
+	nodeClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "nodejs.org" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(validSum + "  node-v22.13.0-darwin-arm64.tar.gz\n")),
+					Header:     make(http.Header),
+				}, nil
+			}
+			return baseRT.RoundTrip(req)
+		}),
+	}
+	darwinNode, err := fetchNodeForPlatform(nodeClient, nodeSrv.URL, "https://nodejs.org", "darwin", "arm64", "https://nodejs.org/en/download")
+	if err != nil {
+		t.Fatalf("fetchNodeForPlatform darwin/arm64: %v", err)
+	}
+	if darwinNode.OS != "darwin" || darwinNode.Arch != "arm64" || !strings.HasSuffix(darwinNode.URL, "node-v22.13.0-darwin-arm64.tar.gz") {
+		t.Fatalf("unexpected darwin node asset: %+v", darwinNode)
+	}
+}

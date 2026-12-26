@@ -46,11 +46,13 @@ export class DetectedBinary {
 }
 
 /**
- * ReleaseAsset describes a verified downloadable Windows archive or binary.
+ * ReleaseAsset describes a verified downloadable archive or binary.
  */
 export class ReleaseAsset {
     "serviceId": string;
     "version": string;
+    "os"?: string;
+    "arch"?: string;
     "url": string;
     "sha256": string;
     "pageUrl": string;

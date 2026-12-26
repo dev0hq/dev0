@@ -42,6 +42,8 @@ type MCPPendingWrite struct {
 	Tool      string `json:"tool"`
 	ArgsJSON  string `json:"argsJSON"`
 	CreatedAt string `json:"createdAt"`
+	ExpiresAt string `json:"expiresAt"`
+	IsProd    bool   `json:"isProd,omitempty"`
 }
 
 // MCPHubStatus reports the live state of the opt-in loopback MCP HTTP hub.
@@ -303,6 +305,8 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 	}
 
 	approver := a.HasMCPApprover()
+	isProd := a.isMCPArgsTargetingProd(tool, raw)
+	now := time.Now().UTC()
 	h.mu.Lock()
 	id := h.nextIDLocked("wr")
 	stopCh := h.stopCh
@@ -313,7 +317,9 @@ func (a *App) requestMCPWriteApproval(tool string, args json.RawMessage) bool {
 			ID:        id,
 			Tool:      scrubMCPSecret(strings.TrimSpace(tool), h.token),
 			ArgsJSON:  scrubMCPSecret(string(raw), h.token),
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+			CreatedAt: now.Format(time.RFC3339),
+			ExpiresAt: now.Add(timeout).Format(time.RFC3339),
+			IsProd:    isProd,
 		},
 		decision: make(chan bool, 1),
 	}
