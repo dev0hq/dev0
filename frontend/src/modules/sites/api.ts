@@ -9,6 +9,7 @@ import type {
   QuickAppRequest,
   QuickAppResult,
   RegisteredSite,
+  ShareProviderStatus,
   ShareTunnelInfo,
   ShareTunnelRequest,
   Site,
@@ -130,6 +131,18 @@ export const sitesApi = {
       'ListShareProviders',
       () => wailsSites.ListShareProviders(),
       () => ['cloudflared', 'ngrok'],
+    ),
+  listShareProviderStatuses: () =>
+    invoke<ShareProviderStatus[]>(
+      'SitesAPI',
+      'ListShareProviderStatuses',
+      () => wailsSites.ListShareProviderStatuses(),
+      () => [
+        { name: 'cloudflared', binaryName: 'cloudflared', installed: true },
+        { name: 'ngrok', binaryName: 'ngrok', installed: false },
+        { name: 'zrok', binaryName: 'zrok', installed: false },
+        { name: 'localtunnel', binaryName: 'lt', installed: false },
+      ],
     ),
   startShareTunnel: (site: string, provider: string, localUrl: string) =>
     invoke<ShareTunnelInfo>('SitesAPI', 'StartShareTunnel', () =>

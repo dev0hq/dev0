@@ -1,5 +1,7 @@
+import { Events } from '@wailsio/runtime';
+import { coreApi } from '../../lib/coreApi';
 import type { ModuleSpec, ShellContext } from '../../lib/moduleTypes';
-import type { Config, Site } from '../../lib/types';
+import type { Config, ShareTunnelInfo, Site } from '../../lib/types';
 
 const loadSitesApi = () => import('./api').then((m) => m.sitesApi);
 
@@ -124,6 +126,13 @@ const sitesModule: ModuleSpec = {
         void refreshSites(ctx);
       }
     });
+    if (coreApi.isDesktop()) {
+      Events.On('share:tunnels-changed', (ev) => {
+        const list = Array.isArray(ev.data) ? (ev.data as ShareTunnelInfo[]) : null;
+        if (list) ctx.setData('shareTunnels', list);
+        else void refreshSitesState(ctx);
+      });
+    }
   },
 };
 

@@ -167,13 +167,25 @@ func TestValidateLocalURLAndProviderRegistration(t *testing.T) {
 	if err := RegisterProvider(ProviderSpec{Name: "bad-nil-regex", BinaryName: "x", BuildArgs: func(s string) []string { return []string{s} }}); err == nil {
 		t.Fatal("expected rejection for nil URLRegex")
 	}
-	env := filteredTunnelEnv([]string{"PATH=C:\\Windows", "SECRET_TOKEN=nope", "SystemRoot=C:\\Windows", "TEMP=C:\\Temp", "AWS_SECRET_ACCESS_KEY=nope"})
+	env := filteredTunnelEnv([]string{
+		"PATH=C:\\Windows",
+		"PATHEXT=.COM;.EXE;.CMD",
+		"COMSPEC=C:\\Windows\\System32\\cmd.exe",
+		"HOMEDRIVE=C:",
+		"HOMEPATH=\\Users\\dev",
+		"SECRET_TOKEN=nope",
+		"SystemRoot=C:\\Windows",
+		"TEMP=C:\\Temp",
+		"AWS_SECRET_ACCESS_KEY=nope",
+	})
 	joined := strings.Join(env, ";")
 	if strings.Contains(joined, "SECRET_TOKEN") || strings.Contains(joined, "AWS_SECRET_ACCESS_KEY") {
 		t.Fatalf("filteredTunnelEnv leaked secret env vars: %v", env)
 	}
-	if !strings.Contains(joined, "PATH=") || !strings.Contains(joined, "SystemRoot=") || !strings.Contains(joined, "TEMP=") {
-		t.Fatalf("filteredTunnelEnv dropped required env vars: %v", env)
+	for _, want := range []string{"PATH=", "PATHEXT=", "COMSPEC=", "HOMEDRIVE=", "HOMEPATH=", "SystemRoot=", "TEMP="} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("filteredTunnelEnv dropped required env var %q: %v", want, env)
+		}
 	}
 }
 
@@ -274,23 +286,33 @@ func TestBuildProviderCommandKeepsTokensOutOfArgv(t *testing.T) {
 		wantMatch string
 	}{
 		{
-			name:      "cloudflared with token",
+			name:      "cloudflared with token and host header",
 			provider:  "cloudflared",
-			localURL:  "http://127.0.0.1:8080",
-			opts:      StartOptions{Domain: "demo.example.com", AuthToken: secret},
+			localURL:  "https://127.0.0.1:443",
+			opts:      StartOptions{Domain: "demo.example.com", HostHeader: "shop.test", AuthToken: secret},
 			wantBin:   "cloudflared",
 			wantEnv:   "TUNNEL_TOKEN=" + secret,
-			wantArgs:  []string{"tunnel", "run", "--url", "http://127.0.0.1:8080"},
+			wantArgs:  []string{"tunnel", "run", "--url", "https://127.0.0.1:443", "--http-host-header", "shop.test", "--origin-server-name", "shop.test", "--no-tls-verify"},
 			wantMatch: "https://demo.example.com",
 		},
 		{
-			name:      "ngrok with domain and token",
+			name:      "cloudflared quick tunnel with .test host",
+			provider:  "cloudflared",
+			localURL:  "https://app.test",
+			opts:      StartOptions{},
+			wantBin:   "cloudflared",
+			wantEnv:   "PATH=",
+			wantArgs:  []string{"tunnel", "--url", "https://app.test", "--http-host-header", "app.test", "--origin-server-name", "app.test", "--no-tls-verify"},
+			wantMatch: "https://demo-quick.trycloudflare.com",
+		},
+		{
+			name:      "ngrok with domain host header and token",
 			provider:  "ngrok",
-			localURL:  "http://127.0.0.1:8000",
-			opts:      StartOptions{Domain: "app.ngrok-free.app", AuthToken: secret},
+			localURL:  "https://127.0.0.1:443",
+			opts:      StartOptions{Domain: "app.ngrok-free.app", HostHeader: "app.test", AuthToken: secret},
 			wantBin:   "ngrok",
 			wantEnv:   "NGROK_AUTHTOKEN=" + secret,
-			wantArgs:  []string{"http", "http://127.0.0.1:8000", "--log=stdout", "--domain=app.ngrok-free.app"},
+			wantArgs:  []string{"http", "https://127.0.0.1:443", "--log=stdout", "--log-format=logfmt", "--host-header=app.test", "--domain=app.ngrok-free.app"},
 			wantMatch: "https://app.ngrok-free.app",
 		},
 		{
@@ -304,13 +326,23 @@ func TestBuildProviderCommandKeepsTokensOutOfArgv(t *testing.T) {
 			wantMatch: "https://my-demo.share.zrok.io",
 		},
 		{
-			name:      "localtunnel test host subdomain and token",
+			name:      "zrok public https adds insecure",
+			provider:  "zrok",
+			localURL:  "https://app.test",
+			opts:      StartOptions{},
+			wantBin:   "zrok",
+			wantEnv:   "PATH=",
+			wantArgs:  []string{"share", "public", "--headless", "--insecure", "https://app.test"},
+			wantMatch: "https://my-demo.share.zrok.io",
+		},
+		{
+			name:      "localtunnel test host https subdomain and token",
 			provider:  "localtunnel",
 			localURL:  "https://shop.test",
 			opts:      StartOptions{Subdomain: "my-shop", AuthToken: secret},
 			wantBin:   "lt",
 			wantEnv:   "LOCALTUNNEL_AUTH_TOKEN=" + secret,
-			wantArgs:  []string{"--port", "443", "--local-host", "shop.test", "--subdomain", "my-shop"},
+			wantArgs:  []string{"--port", "443", "--local-host", "shop.test", "--local-https", "--allow-invalid-cert", "--subdomain", "my-shop"},
 			wantMatch: "https://my-shop.loca.lt",
 		},
 	}
@@ -371,5 +403,126 @@ func TestValidateTunnelOptionsAndJSONRedaction(t *testing.T) {
 	}
 	if strings.Contains(string(rawJSON), "TOP_SECRET") {
 		t.Fatalf("StartOptions leaked AuthToken in JSON: %s", string(rawJSON))
+	}
+	if _, err := ValidateHostHeader("bad host"); err == nil {
+		t.Fatal("expected invalid host header rejection")
+	}
+	if got, err := ValidateHostHeader("Shop.TEST"); err != nil || got != "shop.test" {
+		t.Fatalf("expected normalized host header, got %q err=%v", got, err)
+	}
+}
+
+func TestListProviderStatusesIncludesHints(t *testing.T) {
+	statuses := ListProviderStatuses()
+	found := make(map[string]ProviderStatus, len(statuses))
+	for _, s := range statuses {
+		found[s.Name] = s
+	}
+	for _, name := range []string{"cloudflared", "ngrok", "zrok", "localtunnel"} {
+		st, ok := found[name]
+		if !ok {
+			t.Fatalf("missing provider status for %q; got %+v", name, statuses)
+		}
+		if st.InstallHint == "" {
+			t.Fatalf("expected non-empty InstallHint for %q", name)
+		}
+		if st.BinaryName == "" {
+			t.Fatalf("expected non-empty BinaryName for %q", name)
+		}
+	}
+}
+
+func TestManagerOnChangeReadyAndRedactedDiagnosticError(t *testing.T) {
+	const secret = "tok_secret_value_12345"
+	readyName := fmt.Sprintf("test-ready-%d", os.Getpid())
+	failName := fmt.Sprintf("test-fail-%d", os.Getpid())
+
+	if runtime.GOOS == "windows" {
+		_ = RegisterProvider(ProviderSpec{
+			Name:       readyName,
+			BinaryName: "cmd.exe",
+			BuildArgs: func(string) []string {
+				return []string{"/c", "echo INF Registered tunnel connection connIndex=0 & ping -n 20 127.0.0.1 >nul"}
+			},
+			URLRegex:   regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
+			ReadyRegex: regexp.MustCompile(`(?i)registered tunnel connection`),
+		})
+		_ = RegisterProvider(ProviderSpec{
+			Name:       failName,
+			BinaryName: "cmd.exe",
+			BuildArgs: func(string) []string {
+				return []string{"/c", "echo ERR_NGROK_105 invalid token " + secret + " 1>&2 & exit /b 1"}
+			},
+			URLRegex: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
+		})
+	} else {
+		_ = RegisterProvider(ProviderSpec{
+			Name:       readyName,
+			BinaryName: "sh",
+			BuildArgs: func(string) []string {
+				return []string{"-c", "echo 'INF Registered tunnel connection connIndex=0'; sleep 20"}
+			},
+			URLRegex:   regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
+			ReadyRegex: regexp.MustCompile(`(?i)registered tunnel connection`),
+		})
+		_ = RegisterProvider(ProviderSpec{
+			Name:       failName,
+			BinaryName: "sh",
+			BuildArgs: func(string) []string {
+				return []string{"-c", "echo 'ERR_NGROK_105 invalid token " + secret + "' >&2; exit 1"}
+			},
+			URLRegex: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
+		})
+	}
+
+	m := NewManager()
+	defer m.Close()
+	events := make(chan TunnelInfo, 16)
+	m.SetOnChange(func(changed TunnelInfo, _ []TunnelInfo) {
+		events <- changed
+	})
+
+	if _, err := m.StartWithOptions("named.test", readyName, "https://127.0.0.1:443", StartOptions{
+		Domain:    "named.example.com",
+		AuthToken: secret,
+	}); err != nil {
+		t.Fatalf("StartWithOptions ready: %v", err)
+	}
+	sawLive := false
+	timeout := time.After(3 * time.Second)
+	for !sawLive {
+		select {
+		case ev := <-events:
+			if ev.Site == "named.test" && ev.Status == "live" && ev.PublicURL == "https://named.example.com" {
+				sawLive = true
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for named tunnel live event; list=%#v", m.List())
+		}
+	}
+	_ = m.Stop("named.test")
+
+	if _, err := m.StartWithOptions("broken.test", failName, "http://127.0.0.1:80", StartOptions{
+		AuthToken: secret,
+	}); err != nil {
+		t.Fatalf("StartWithOptions fail: %v", err)
+	}
+	sawErr := false
+	timeout = time.After(3 * time.Second)
+	for !sawErr {
+		select {
+		case ev := <-events:
+			if ev.Site == "broken.test" && ev.Status == "error" {
+				if strings.Contains(ev.LastError, secret) {
+					t.Fatalf("secret leaked in LastError: %q", ev.LastError)
+				}
+				if !strings.Contains(ev.LastError, "ERR_NGROK_105") || !strings.Contains(ev.LastError, "[REDACTED]") {
+					t.Fatalf("expected redacted ERR_NGROK_105 diagnostic, got %q", ev.LastError)
+				}
+				sawErr = true
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for error diagnostic event; list=%#v", m.List())
+		}
 	}
 }

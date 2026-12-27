@@ -48,9 +48,32 @@ func (m *SitesModule) Manifest() ModuleManifest {
 }
 
 func (m *SitesModule) Init(deps Deps) error {
+	sm := share.NewManager()
+	sm.SetOnChange(func(changed share.TunnelInfo, all []share.TunnelInfo) {
+		Publish(deps.Bus, "share:tunnels-changed", all)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("share:tunnels-changed", all)
+		}
+		if deps.OnServiceStateChanged != nil {
+			deps.OnServiceStateChanged()
+		}
+		switch changed.Status {
+		case "live":
+			if changed.PublicURL != "" {
+				deps.Log("share", "ok", fmt.Sprintf("%s tunnel live for %s: %s", changed.Provider, changed.Site, changed.PublicURL))
+				if deps.Notify != nil {
+					deps.Notify("dev0-alert", fmt.Sprintf("Share tunnel live: %s", changed.Site), changed.PublicURL)
+				}
+			} else {
+				deps.Log("share", "ok", fmt.Sprintf("%s tunnel connected for %s", changed.Provider, changed.Site))
+			}
+		case "error":
+			deps.Log("share", "err", fmt.Sprintf("%s tunnel for %s failed: %s", changed.Provider, changed.Site, changed.LastError))
+		}
+	})
 	m.mu.Lock()
 	m.deps = deps
-	m.shareM = share.NewManager()
+	m.shareM = sm
 	m.mu.Unlock()
 	_ = EnsureSitesAliasesColumn(deps.DB)
 	return nil
@@ -567,26 +590,17 @@ func (api *SitesAPI) GitCreateWorktree(repoDir, branch string) (string, error) {
 // Share Tunnels.
 func (api *SitesAPI) ListShareProviders() []string { return share.ListProviders() }
 
+// ListShareProviderStatuses reports installation availability and install hints for share CLIs.
+func (api *SitesAPI) ListShareProviderStatuses() []share.ProviderStatus {
+	return share.ListProviderStatuses()
+}
+
 func (api *SitesAPI) StartShareTunnel(site, provider, localURL string) (share.TunnelInfo, error) {
-	sm, deps, err := api.m.state()
-	if err != nil {
-		return share.TunnelInfo{}, err
-	}
-	tld := deps.Config().TLD
-	if err := share.ValidateLocalURL(localURL, tld); err != nil {
-		return share.TunnelInfo{}, err
-	}
-	info, err := sm.Start(site, provider, localURL, tld)
-	if err == nil {
-		deps.Log("share", "ok", fmt.Sprintf("started %s tunnel for %s", provider, site))
-		if deps.Notify != nil {
-			deps.Notify("dev0-alert", fmt.Sprintf("Share tunnel live: %s", site), info.PublicURL)
-		}
-		if deps.OnServiceStateChanged != nil {
-			deps.OnServiceStateChanged()
-		}
-	}
-	return info, err
+	return api.StartShareWithOptions(ShareTunnelRequest{
+		Site:     site,
+		Provider: provider,
+		LocalURL: localURL,
+	})
 }
 
 func (api *SitesAPI) StopShareTunnel(site string) error {

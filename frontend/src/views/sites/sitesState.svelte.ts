@@ -10,6 +10,7 @@ import type {
   NodeVersion,
   PHPVersion,
   ProjectTask,
+  ShareProviderStatus,
   Site,
   SiteNodeVersion,
 } from '../../lib/types';
@@ -47,6 +48,9 @@ export function createSitesState(deps: SitesStateDeps) {
   let watcherCmd = $state('npm run dev');
   let shareProvider = $state('cloudflared');
   let shareProviders = $state<string[]>(['cloudflared', 'ngrok', 'zrok', 'localtunnel']);
+  let shareProviderStatuses = $state.raw<ShareProviderStatus[]>([]);
+  let shareStarting = $state(false);
+  let shareError = $state('');
   let tunnelAuthOpen = $state(false);
   let editors = $state.raw<EditorInfo[]>([]);
   let phpVersions = $state.raw<PHPVersion[]>([]);
@@ -121,7 +125,7 @@ export function createSitesState(deps: SitesStateDeps) {
     const needEditors = force || editors.length === 0;
     const needPHP = force || phpVersions.length === 0;
     const needNode = force || nodeVersions.length === 0;
-    const [edRes, phpRes, nodeRes, dnsRes] = await Promise.allSettled([
+    const [edRes, phpRes, nodeRes, dnsRes, shareRes] = await Promise.allSettled([
       needEditors
         ? cachedFetch('meta:editors', 60_000, () => runtimeApi.listEditors(), force)
         : Promise.resolve(editors),
@@ -132,6 +136,7 @@ export function createSitesState(deps: SitesStateDeps) {
         ? cachedFetch('meta:nodeVersions', 60_000, () => servicesApi.listNodeVersions(), force)
         : Promise.resolve(nodeVersions),
       sitesApi.getDNSStatus(),
+      sitesApi.listShareProviderStatuses(),
     ]);
     if (needEditors) {
       if (edRes.status === 'fulfilled') editors = edRes.value;
@@ -153,6 +158,15 @@ export function createSitesState(deps: SitesStateDeps) {
     }
     if (dnsRes.status === 'fulfilled') {
       dnsStatus = dnsRes.value;
+    }
+    if (shareRes.status === 'fulfilled' && shareRes.value.length > 0) {
+      shareProviderStatuses = shareRes.value;
+      shareProviders = shareRes.value.map((s) => s.name);
+      const cur = shareRes.value.find((s) => s.name === shareProvider);
+      if (!cur || !cur.installed) {
+        const firstInstalled = shareRes.value.find((s) => s.installed);
+        if (firstInstalled) shareProvider = firstInstalled.name;
+      }
     }
   }
 
@@ -225,6 +239,7 @@ export function createSitesState(deps: SitesStateDeps) {
     selected = site;
     pickedEditorId = '';
     aliasesOpen = false;
+    shareError = '';
     void loadEnvForSite(site);
     void loadSiteExtras(site);
     await refreshBranchesFor(site);
@@ -459,19 +474,26 @@ export function createSitesState(deps: SitesStateDeps) {
   }
 
   async function startShare() {
-    if (!selected) return;
+    if (!selected || shareStarting) return;
     const localUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`;
+    shareStarting = true;
+    shareError = '';
     try {
       await sitesApi.startShareTunnel(selected.domain, shareProvider, localUrl);
-      deps.onRefresh();
+      deps.onLog('share', 'info', `Starting ${shareProvider} tunnel for ${selected.domain}…`);
     } catch (err) {
+      shareError = String(err);
       deps.onLog('share', 'err', String(err));
+    } finally {
+      shareStarting = false;
+      deps.onRefresh();
     }
   }
 
   async function startShareWithOpts(payload: TunnelStartPayload) {
     if (!selected) return;
     const localUrl = `${selected.tlsEnabled ? 'https' : 'http'}://${selected.domain}`;
+    shareError = '';
     await sitesApi.startShareWithOptions({
       site: selected.domain,
       provider: payload.provider,
@@ -479,14 +501,17 @@ export function createSitesState(deps: SitesStateDeps) {
       subdomain: payload.subdomain || undefined,
       domain: payload.domain || undefined,
     });
-    deps.onLog('share', 'ok', `Started ${payload.provider} tunnel for ${selected.domain}`);
+    deps.onLog('share', 'info', `Starting ${payload.provider} tunnel for ${selected.domain}…`);
     deps.onRefresh();
   }
 
   async function openTunnelAuth() {
     try {
-      const list = await sitesApi.listShareProviders();
-      if (list.length > 0) shareProviders = list;
+      const statuses = await sitesApi.listShareProviderStatuses();
+      if (statuses.length > 0) {
+        shareProviderStatuses = statuses;
+        shareProviders = statuses.map((s) => s.name);
+      }
     } catch {
       // keep default provider list
     }
@@ -651,9 +676,19 @@ export function createSitesState(deps: SitesStateDeps) {
     },
     set shareProvider(v: string) {
       shareProvider = v;
+      shareError = '';
     },
     get shareProviders() {
       return shareProviders;
+    },
+    get shareProviderStatuses() {
+      return shareProviderStatuses;
+    },
+    get shareStarting() {
+      return shareStarting;
+    },
+    get shareError() {
+      return shareError;
     },
     get tunnelAuthOpen() {
       return tunnelAuthOpen;

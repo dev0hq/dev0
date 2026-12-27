@@ -286,6 +286,9 @@
         targetBranch={st.targetBranch}
         worktreeName={st.worktreeName}
         shareProvider={st.shareProvider}
+        shareProviderStatuses={st.shareProviderStatuses}
+        shareStarting={st.shareStarting}
+        shareError={st.shareError}
         {siteMenuItems}
         onOpenSelectedSite={st.openSelectedSite}
         onOpenShell={() => void st.openShell()}

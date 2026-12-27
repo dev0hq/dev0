@@ -1,13 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import ConfirmModal from '../../components/ConfirmModal.svelte';
   import Icon from '../../components/Icon.svelte';
   import { UiSelect, UiStatusDot } from '../../components/ui';
-  import { coreApi } from '../../lib/coreApi';
   import { servicesApi } from '../../modules/services/api';
-  import { copyText } from '../../lib/ui';
   import { sitesApi } from '../../modules/sites/api';
-  import type { ProjectTask, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import type { ProjectTask, ShareProviderStatus, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import SiteSharePanel from './SiteSharePanel.svelte';
   import './siteWatchersPanel.css';
 
   interface Props {
@@ -22,6 +20,9 @@
     targetBranch: string;
     worktreeName: string;
     shareProvider: string;
+    shareProviderStatuses?: ShareProviderStatus[];
+    shareStarting?: boolean;
+    shareError?: string;
     section?: 'all' | 'watchers' | 'share';
     onWatcherNameChange: (v: string) => void;
     onWatcherCmdChange: (v: string) => void;
@@ -49,6 +50,9 @@
     targetBranch,
     worktreeName,
     shareProvider,
+    shareProviderStatuses = [],
+    shareStarting = false,
+    shareError = '',
     section = 'all',
     onWatcherNameChange,
     onWatcherCmdChange,
@@ -64,13 +68,11 @@
     onLog,
   }: Props = $props();
 
-  let shareProviders = $state<string[]>(['cloudflared', 'ngrok']);
   let pendingGit = $state<{ label: string; title: string; message: string; fn: () => Promise<string> } | null>(null);
 
   const showWatchers = $derived(section === 'all' || section === 'watchers');
   const showShare = $derived(section === 'all' || section === 'share');
   const branchItems = $derived(gitBranches.map((br) => ({ value: br, label: br })));
-  const providerItems = $derived(shareProviders.map((p) => ({ value: p, label: p })));
 
   function requestGitOp(label: string, fn: () => Promise<string>, checkDirty: boolean) {
     if (checkDirty && selected.git.dirty > 0) {
@@ -84,34 +86,6 @@
     }
     void onRunGitAction(label, fn);
   }
-
-  function isSafeHttpUrl(raw: string): boolean {
-    try {
-      const u = new URL(raw);
-      return u.protocol === 'https:' || u.protocol === 'http:';
-    } catch {
-      return false;
-    }
-  }
-
-  async function copyUrl(url: string) {
-    const ok = await copyText(url);
-    onLog('share', ok ? 'ok' : 'err', ok ? `Copied ${url}` : `Failed to copy ${url}`);
-  }
-
-  onMount(async () => {
-    try {
-      const list = await sitesApi.listShareProviders();
-      if (list.length > 0) {
-        shareProviders = list;
-        if (!list.includes(shareProvider)) {
-          onShareProviderChange(list[0]);
-        }
-      }
-    } catch (err) {
-      onLog('share', 'warn', `Failed to load share providers: ${String(err)}`);
-    }
-  });
 </script>
 
 <div class="site-panels" class:dual={section === 'all'}>
@@ -294,85 +268,19 @@
   {/if}
 
   {#if showShare}
-    <section class="wb-section" class:share-split={section === 'all'}>
-      <div class="section-head">
-        <h2 class="section-title">HTTPS share tunnel</h2>
-        <span class="mono muted sec-meta">{selected.domain}</span>
-      </div>
-
-      <div class="row-wrap form-row">
-        <UiSelect
-          items={providerItems}
-          value={shareProvider}
-          compact={true}
-          mono={true}
-          ariaLabel="Share tunnel provider"
-          onValueChange={onShareProviderChange}
-        />
-        <button class="btn btn-sm btn-primary" type="button" onclick={onStartShare}>
-          <Icon name="play" size={12} />
-          <span>Start share</span>
-        </button>
-      </div>
-
-      {#if shareTunnels.length === 0}
-        <p class="empty-hint">No active share tunnels for {selected.domain}.</p>
-      {:else}
-        <div class="flat-list">
-          {#each shareTunnels as t (t.site)}
-            <div class="list-row watcher-row">
-              <UiStatusDot tone={t.lastError ? 'err' : t.publicUrl ? 'ok' : 'idle'} />
-              <div class="list-row-main">
-                {#if t.publicUrl && isSafeHttpUrl(t.publicUrl)}
-                  <button
-                    class="link-btn mono"
-                    type="button"
-                    title="Open {t.publicUrl}"
-                    onclick={() => void coreApi.openURL(t.publicUrl).catch((err) => onLog('share', 'err', String(err)))}
-                  >
-                    {t.publicUrl}
-                  </button>
-                {:else}
-                  <span class="mono list-row-title">{t.publicUrl || t.status}</span>
-                {/if}
-                {#if t.pid > 0}
-                  <span class="mono muted list-row-sub">PID {t.pid}</span>
-                {/if}
-                {#if t.lastError}
-                  <span class="err-hint">{t.lastError}</span>
-                {/if}
-              </div>
-              <div class="row-gap-sm">
-                {#if t.publicUrl}
-                  <button
-                    class="btn-icon"
-                    type="button"
-                    title="Copy URL"
-                    aria-label="Copy {t.publicUrl}"
-                    onclick={() => void copyUrl(t.publicUrl)}
-                  >
-                    <Icon name="copy" size={13} />
-                  </button>
-                {/if}
-                <button
-                  class="btn-icon"
-                  type="button"
-                  title="Stop tunnel"
-                  aria-label="Stop tunnel for {t.site}"
-                  onclick={() =>
-                    sitesApi
-                      .stopShareTunnel(t.site)
-                      .then(onRefresh)
-                      .catch((err) => onLog('share', 'err', String(err)))}
-                >
-                  <Icon name="stop" size={13} />
-                </button>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </section>
+    <SiteSharePanel
+      {selected}
+      {shareTunnels}
+      {shareProvider}
+      {shareProviderStatuses}
+      {shareStarting}
+      {shareError}
+      splitTop={section === 'all'}
+      {onShareProviderChange}
+      {onStartShare}
+      {onRefresh}
+      {onLog}
+    />
   {/if}
 </div>
 

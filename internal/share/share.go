@@ -21,19 +21,29 @@ const (
 	maxTunnelLineBytes    = 1 << 20 // 1 MiB
 	tunnelURLOverlapBytes = 256
 	maxRecentTunnels      = 20
+	maxDiagLines          = 12
 	tunnelWaitTimeout     = 2 * time.Second
 )
 
 var allowedTunnelEnvKeys = map[string]struct{}{
 	"PATH":         {},
+	"PATHEXT":      {},
+	"COMSPEC":      {},
 	"SYSTEMROOT":   {},
 	"WINDIR":       {},
+	"OS":           {},
 	"USERPROFILE":  {},
+	"HOMEDRIVE":    {},
+	"HOMEPATH":     {},
 	"HOME":         {},
 	"APPDATA":      {},
 	"LOCALAPPDATA": {},
+	"PROGRAMDATA":  {},
 	"TEMP":         {},
 	"TMP":          {},
+	"HTTP_PROXY":   {},
+	"HTTPS_PROXY":  {},
+	"NO_PROXY":     {},
 }
 
 func filteredTunnelEnv(base []string) []string {
@@ -57,9 +67,10 @@ var (
 // StartOptions configures optional named/reserved tunnel settings and secret auth tokens.
 // AuthToken is passed strictly via provider environment variables and never in CLI argv.
 type StartOptions struct {
-	Subdomain string `json:"subdomain,omitempty"`
-	Domain    string `json:"domain,omitempty"`
-	AuthToken string `json:"-"`
+	Subdomain  string `json:"subdomain,omitempty"`
+	Domain     string `json:"domain,omitempty"`
+	HostHeader string `json:"hostHeader,omitempty"`
+	AuthToken  string `json:"-"`
 }
 
 // ValidateSubdomain validates an optional tunnel subdomain label (rejecting leading '-', dots, and spaces).
@@ -177,55 +188,15 @@ type TunnelInfo struct {
 type ProviderSpec struct {
 	Name              string
 	BinaryName        string
+	InstallHint       string
 	BuildArgs         func(localURL string) []string
 	BuildArgsWithOpts func(localURL string, opts StartOptions) ([]string, error)
 	BuildEnv          func(authToken string) []string
 	URLRegex          *regexp.Regexp
+	ReadyRegex        *regexp.Regexp
 }
 
 var providers = registry.New[ProviderSpec]()
-
-func init() {
-	_ = providers.Register("cloudflared", ProviderSpec{
-		Name:       "cloudflared",
-		BinaryName: "cloudflared",
-		BuildArgs:  func(localURL string) []string { return []string{"tunnel", "--url", localURL} },
-		BuildArgsWithOpts: func(localURL string, opts StartOptions) ([]string, error) {
-			if opts.AuthToken != "" {
-				// TUNNEL_TOKEN is injected via environment variable; never pass --token in argv.
-				return []string{"tunnel", "run", "--url", localURL}, nil
-			}
-			return []string{"tunnel", "--url", localURL}, nil
-		},
-		BuildEnv: func(authToken string) []string {
-			if authToken == "" {
-				return nil
-			}
-			return []string{"TUNNEL_TOKEN=" + authToken}
-		},
-		URLRegex: regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`),
-	})
-	_ = providers.Register("ngrok", ProviderSpec{
-		Name:       "ngrok",
-		BinaryName: "ngrok",
-		BuildArgs:  func(localURL string) []string { return []string{"http", localURL, "--log=stdout"} },
-		BuildArgsWithOpts: func(localURL string, opts StartOptions) ([]string, error) {
-			args := []string{"http", localURL, "--log=stdout"}
-			if opts.Domain != "" {
-				args = append(args, "--domain="+opts.Domain)
-			}
-			// NGROK_AUTHTOKEN is injected via environment variable; never pass --authtoken in argv.
-			return args, nil
-		},
-		BuildEnv: func(authToken string) []string {
-			if authToken == "" {
-				return nil
-			}
-			return []string{"NGROK_AUTHTOKEN=" + authToken}
-		},
-		URLRegex: regexp.MustCompile(`https://[a-z0-9.-]+\.ngrok(?:-free)?\.(?:app|dev|io)`),
-	})
-}
 
 func resolveURLRegex(base *regexp.Regexp, domain string) *regexp.Regexp {
 	if domain == "" {
@@ -238,50 +209,86 @@ func resolveURLRegex(base *regexp.Regexp, domain string) *regexp.Regexp {
 	return regexp.MustCompile(`(?:` + custom + `|` + base.String() + `)`)
 }
 
-// BuildProviderCommand validates localURL/opts and returns the executable name, argv, filtered env
-// (with secret auth tokens placed strictly in env vars), and public URL regex for providerName.
-func BuildProviderCommand(providerName, localURL string, opts StartOptions, baseEnv []string, allowedTLDs ...string) (binName string, args []string, env []string, urlRe *regexp.Regexp, err error) {
+type resolvedProviderCmd struct {
+	binName     string
+	installHint string
+	args        []string
+	env         []string
+	urlRe       *regexp.Regexp
+	readyRe     *regexp.Regexp
+	cleanSub    string
+	cleanDomain string
+	cleanToken  string
+}
+
+func buildProviderCommandFull(providerName, localURL string, opts StartOptions, baseEnv []string, allowedTLDs ...string) (resolvedProviderCmd, error) {
 	trimmedURL := strings.TrimSpace(localURL)
 	if err := ValidateLocalURL(trimmedURL, allowedTLDs...); err != nil {
-		return "", nil, nil, nil, err
+		return resolvedProviderCmd{}, err
 	}
 	cleanSub, err := ValidateSubdomain(opts.Subdomain)
 	if err != nil {
-		return "", nil, nil, nil, err
+		return resolvedProviderCmd{}, err
 	}
 	cleanDomain, err := ValidateDomain(opts.Domain)
 	if err != nil {
-		return "", nil, nil, nil, err
+		return resolvedProviderCmd{}, err
+	}
+	cleanHostHeader, err := ValidateHostHeader(opts.HostHeader)
+	if err != nil {
+		return resolvedProviderCmd{}, err
 	}
 	cleanToken, err := ValidateAuthToken(opts.AuthToken)
 	if err != nil {
-		return "", nil, nil, nil, err
+		return resolvedProviderCmd{}, err
 	}
 	cleanOpts := StartOptions{
-		Subdomain: cleanSub,
-		Domain:    cleanDomain,
-		AuthToken: cleanToken,
+		Subdomain:  cleanSub,
+		Domain:     cleanDomain,
+		HostHeader: cleanHostHeader,
+		AuthToken:  cleanToken,
 	}
 	spec, ok := providers.Get(providerName)
 	if !ok {
-		return "", nil, nil, nil, fmt.Errorf("unknown share provider %q", providerName)
+		return resolvedProviderCmd{}, fmt.Errorf("unknown share provider %q", providerName)
 	}
 	if spec.BuildArgs == nil || spec.URLRegex == nil {
-		return "", nil, nil, nil, fmt.Errorf("share provider %q is misconfigured", providerName)
+		return resolvedProviderCmd{}, fmt.Errorf("share provider %q is misconfigured", providerName)
 	}
+	var args []string
 	if spec.BuildArgsWithOpts != nil {
 		args, err = spec.BuildArgsWithOpts(trimmedURL, cleanOpts)
 		if err != nil {
-			return "", nil, nil, nil, err
+			return resolvedProviderCmd{}, err
 		}
 	} else {
 		args = spec.BuildArgs(trimmedURL)
 	}
-	env = filteredTunnelEnv(baseEnv)
+	env := filteredTunnelEnv(baseEnv)
 	if cleanToken != "" && spec.BuildEnv != nil {
 		env = append(env, spec.BuildEnv(cleanToken)...)
 	}
-	return spec.BinaryName, args, env, resolveURLRegex(spec.URLRegex, cleanDomain), nil
+	return resolvedProviderCmd{
+		binName:     spec.BinaryName,
+		installHint: spec.InstallHint,
+		args:        args,
+		env:         env,
+		urlRe:       resolveURLRegex(spec.URLRegex, cleanDomain),
+		readyRe:     spec.ReadyRegex,
+		cleanSub:    cleanSub,
+		cleanDomain: cleanDomain,
+		cleanToken:  cleanToken,
+	}, nil
+}
+
+// BuildProviderCommand validates localURL/opts and returns the executable name, argv, filtered env
+// (with secret auth tokens placed strictly in env vars), and public URL regex for providerName.
+func BuildProviderCommand(providerName, localURL string, opts StartOptions, baseEnv []string, allowedTLDs ...string) (binName string, args []string, env []string, urlRe *regexp.Regexp, err error) {
+	rc, err := buildProviderCommandFull(providerName, localURL, opts, baseEnv, allowedTLDs...)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	return rc.binName, rc.args, rc.env, rc.urlRe, nil
 }
 
 // RegisterProvider allows adding additional tunnel CLIs (e.g., localtunnel, zrok).
@@ -309,6 +316,7 @@ type runningTunnel struct {
 	cmd       *exec.Cmd
 	job       *winproc.JobObject
 	done      chan struct{}
+	diagLines []string
 	closeOnce sync.Once
 	stopped   bool
 }
@@ -348,14 +356,43 @@ func (rt *runningTunnel) terminate() error {
 
 // Manager tracks active and recent share tunnels.
 type Manager struct {
-	mu      sync.RWMutex
-	tunnels map[string]*runningTunnel
-	recent  []TunnelInfo
+	mu       sync.RWMutex
+	tunnels  map[string]*runningTunnel
+	recent   []TunnelInfo
+	onChange func(changed TunnelInfo, all []TunnelInfo)
 }
 
 // NewManager creates an empty share tunnel manager.
 func NewManager() *Manager {
 	return &Manager{tunnels: make(map[string]*runningTunnel)}
+}
+
+// SetOnChange registers a callback invoked outside the manager lock whenever tunnel state changes.
+func (m *Manager) SetOnChange(fn func(changed TunnelInfo, all []TunnelInfo)) {
+	m.mu.Lock()
+	m.onChange = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) listLocked() []TunnelInfo {
+	out := make([]TunnelInfo, 0, len(m.tunnels)+len(m.recent))
+	for _, rt := range m.tunnels {
+		out = append(out, rt.info)
+	}
+	out = append(out, m.recent...)
+	return out
+}
+
+func (m *Manager) emitChange(changed TunnelInfo) {
+	m.mu.RLock()
+	fn := m.onChange
+	if fn == nil {
+		m.mu.RUnlock()
+		return
+	}
+	snapshot := m.listLocked()
+	m.mu.RUnlock()
+	fn(changed, snapshot)
 }
 
 func (m *Manager) recordRecentLocked(info TunnelInfo) {
@@ -387,19 +424,22 @@ func (m *Manager) Start(site, providerName, localURL string, allowedTLDs ...stri
 
 // StartWithOptions launches provider with optional named subdomain/domain and env-injected auth token.
 func (m *Manager) StartWithOptions(site, providerName, localURL string, opts StartOptions, allowedTLDs ...string) (TunnelInfo, error) {
-	binName, args, env, urlRe, err := BuildProviderCommand(providerName, localURL, opts, os.Environ(), allowedTLDs...)
+	rc, err := buildProviderCommandFull(providerName, localURL, opts, os.Environ(), allowedTLDs...)
 	if err != nil {
 		return TunnelInfo{}, err
 	}
-	binPath, err := exec.LookPath(binName)
+	binPath, err := exec.LookPath(rc.binName)
 	if err != nil {
-		return TunnelInfo{}, fmt.Errorf("%s binary not found in PATH", binName)
+		if rc.installHint != "" {
+			return TunnelInfo{}, fmt.Errorf("%s binary not found in PATH — %s", rc.binName, rc.installHint)
+		}
+		return TunnelInfo{}, fmt.Errorf("%s binary not found in PATH", rc.binName)
 	}
 
 	_ = m.Stop(site)
 
-	cmd := exec.Command(binPath, args...)
-	cmd.Env = env
+	cmd := exec.Command(binPath, rc.args...)
+	cmd.Env = rc.env
 	cmd.WaitDelay = tunnelWaitTimeout
 	winproc.ConfigureHiddenProcessGroup(cmd)
 
@@ -428,15 +468,13 @@ func (m *Manager) StartWithOptions(site, providerName, localURL string, opts Sta
 		}
 	}
 
-	cleanSub, _ := ValidateSubdomain(opts.Subdomain)
-	cleanDomain, _ := ValidateDomain(opts.Domain)
 	rt := &runningTunnel{
 		info: TunnelInfo{
 			Site:      site,
 			Provider:  providerName,
 			LocalURL:  localURL,
-			Subdomain: cleanSub,
-			Domain:    cleanDomain,
+			Subdomain: rc.cleanSub,
+			Domain:    rc.cleanDomain,
 			PID:       cmd.Process.Pid,
 			StartedAt: time.Now().UTC().Format(time.RFC3339),
 			Status:    "starting",
@@ -457,30 +495,65 @@ func (m *Manager) StartWithOptions(site, providerName, localURL string, opts Sta
 	if old != nil {
 		_ = old.terminate()
 	}
+	m.emitChange(initial)
 
 	var wg sync.WaitGroup
 	onMatch := func(match string) {
+		var updated TunnelInfo
+		notify := false
 		m.mu.Lock()
 		if m.tunnels[site] == rt && rt.info.PublicURL == "" {
 			rt.info.PublicURL = match
 			if rt.info.Status == "starting" {
 				rt.info.Status = "live"
 			}
+			updated = rt.info
+			notify = true
 		}
 		m.mu.Unlock()
+		if notify {
+			m.emitChange(updated)
+		}
+	}
+	onLine := func(rawLine string) {
+		ln := redactSecret(strings.TrimSpace(rawLine), rc.cleanToken)
+		if ln == "" {
+			return
+		}
+		var updated TunnelInfo
+		notify := false
+		m.mu.Lock()
+		if m.tunnels[site] == rt {
+			rt.diagLines = append(rt.diagLines, ln)
+			if len(rt.diagLines) > maxDiagLines {
+				rt.diagLines = append([]string(nil), rt.diagLines[len(rt.diagLines)-maxDiagLines:]...)
+			}
+			if rc.readyRe != nil && rt.info.Status == "starting" && rc.readyRe.MatchString(ln) {
+				rt.info.Status = "live"
+				if rt.info.PublicURL == "" && rt.info.Domain != "" {
+					rt.info.PublicURL = "https://" + rt.info.Domain
+				}
+				updated = rt.info
+				notify = true
+			}
+		}
+		m.mu.Unlock()
+		if notify {
+			m.emitChange(updated)
+		}
 	}
 	if stdout != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			scanPipe(stdout, urlRe, onMatch)
+			scanPipe(stdout, rc.urlRe, onMatch, onLine)
 		}()
 	}
 	if stderr != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			scanPipe(stderr, urlRe, onMatch)
+			scanPipe(stderr, rc.urlRe, onMatch, onLine)
 		}()
 	}
 	go func() {
@@ -488,40 +561,55 @@ func (m *Manager) StartWithOptions(site, providerName, localURL string, opts Sta
 		wg.Wait()
 		werr := cmd.Wait()
 		rt.closeJob()
+		var finalInfo TunnelInfo
+		notify := false
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		if m.tunnels[site] == rt {
 			rt.info.PID = 0
 			delete(m.tunnels, site)
-			if rt.stopped {
-				return
+			if !rt.stopped {
+				rt.info.Status = "stopped"
+				if werr != nil && !strings.Contains(werr.Error(), "killed") {
+					rt.info.Status = "error"
+					rt.info.LastError = extractDiagnosticError(rt.diagLines, werr.Error(), rc.cleanToken)
+				} else if rt.info.PublicURL == "" && rt.info.Status != "live" {
+					rt.info.Status = "error"
+					rt.info.LastError = extractDiagnosticError(rt.diagLines, "tunnel exited before publishing a public URL", rc.cleanToken)
+				}
+				m.recordRecentLocked(rt.info)
+				finalInfo = rt.info
+				notify = true
 			}
-			rt.info.Status = "stopped"
-			if werr != nil && !strings.Contains(werr.Error(), "killed") {
-				rt.info.Status = "error"
-				rt.info.LastError = werr.Error()
-			}
-			m.recordRecentLocked(rt.info)
+		}
+		m.mu.Unlock()
+		if notify {
+			m.emitChange(finalInfo)
 		}
 	}()
 
 	return initial, nil
 }
 
-func scanPipe(r io.Reader, re *regexp.Regexp, onMatch func(string)) {
+func scanPipe(r io.Reader, re *regexp.Regexp, onMatch func(string), onLine ...func(string)) {
 	if r == nil {
 		return
+	}
+	var lineCB func(string)
+	if len(onLine) > 0 {
+		lineCB = onLine[0]
 	}
 	br := bufio.NewReaderSize(r, 64<<10)
 	var lineBuf []byte
 	for {
 		chunk, isPrefix, err := br.ReadLine()
-		if len(chunk) > 0 && re != nil {
+		if len(chunk) > 0 && (re != nil || lineCB != nil) {
 			if len(lineBuf)+len(chunk) <= maxTunnelLineBytes {
 				lineBuf = append(lineBuf, chunk...)
 			} else {
-				if m := re.Find(lineBuf); len(m) > 0 {
-					onMatch(string(m))
+				if re != nil {
+					if m := re.Find(lineBuf); len(m) > 0 {
+						onMatch(string(m))
+					}
 				}
 				if len(lineBuf) > tunnelURLOverlapBytes {
 					lineBuf = append(lineBuf[:0], lineBuf[len(lineBuf)-tunnelURLOverlapBytes:]...)
@@ -534,8 +622,10 @@ func scanPipe(r io.Reader, re *regexp.Regexp, onMatch func(string)) {
 					}
 					lineBuf = append(lineBuf, rem[:take]...)
 					rem = rem[take:]
-					if m := re.Find(lineBuf); len(m) > 0 {
-						onMatch(string(m))
+					if re != nil {
+						if m := re.Find(lineBuf); len(m) > 0 {
+							onMatch(string(m))
+						}
 					}
 					if len(rem) > 0 && len(lineBuf) > tunnelURLOverlapBytes {
 						lineBuf = append(lineBuf[:0], lineBuf[len(lineBuf)-tunnelURLOverlapBytes:]...)
@@ -549,6 +639,9 @@ func scanPipe(r io.Reader, re *regexp.Regexp, onMatch func(string)) {
 					onMatch(string(m))
 				}
 			}
+			if lineCB != nil {
+				lineCB(string(lineBuf))
+			}
 			lineBuf = lineBuf[:0]
 		}
 		if err != nil {
@@ -559,30 +652,40 @@ func scanPipe(r io.Reader, re *regexp.Regexp, onMatch func(string)) {
 
 // Stop terminates an active share tunnel.
 func (m *Manager) Stop(site string) error {
+	var stoppedInfo TunnelInfo
+	changed := false
 	m.mu.Lock()
 	rt := m.tunnels[site]
 	if rt != nil {
 		rt.stopped = true
+		stoppedInfo = rt.info
+		stoppedInfo.Status = "stopped"
+		stoppedInfo.PID = 0
 		delete(m.tunnels, site)
+		changed = true
 	}
+	prevRecent := len(m.recent)
 	m.removeRecentLocked(site)
-	m.mu.Unlock()
-	if rt == nil {
-		return nil
+	if !changed && len(m.recent) != prevRecent {
+		stoppedInfo = TunnelInfo{Site: site, Status: "stopped"}
+		changed = true
 	}
-	return rt.terminate()
+	m.mu.Unlock()
+	var err error
+	if rt != nil {
+		err = rt.terminate()
+	}
+	if changed {
+		m.emitChange(stoppedInfo)
+	}
+	return err
 }
 
 // List returns active and recent share tunnels.
 func (m *Manager) List() []TunnelInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]TunnelInfo, 0, len(m.tunnels)+len(m.recent))
-	for _, rt := range m.tunnels {
-		out = append(out, rt.info)
-	}
-	out = append(out, m.recent...)
-	return out
+	return m.listLocked()
 }
 
 // Close terminates all running share tunnels.

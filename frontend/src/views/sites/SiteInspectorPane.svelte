@@ -9,7 +9,14 @@
     type UiMenuItem,
     type UiTabItem,
   } from '../../components/ui';
-  import type { EditorInfo, ProjectTask, ShareTunnelInfo, Site, WatcherStatus } from '../../lib/types';
+  import type {
+    EditorInfo,
+    ProjectTask,
+    ShareProviderStatus,
+    ShareTunnelInfo,
+    Site,
+    WatcherStatus,
+  } from '../../lib/types';
   import type { WorktreeStack } from '../../modules/sites/api';
   import GitWriteControls from './GitWriteControls.svelte';
   import SiteInspectorHeader from './SiteInspectorHeader.svelte';
@@ -49,6 +56,9 @@
     targetBranch: string;
     worktreeName: string;
     shareProvider: string;
+    shareProviderStatuses?: ShareProviderStatus[];
+    shareStarting?: boolean;
+    shareError?: string;
     siteMenuItems: (site: Site) => UiMenuItem[];
     onOpenSelectedSite: () => void;
     onOpenShell: () => void;
@@ -105,6 +115,9 @@
     targetBranch,
     worktreeName,
     shareProvider,
+    shareProviderStatuses = [],
+    shareStarting = false,
+    shareError = '',
     siteMenuItems,
     onOpenSelectedSite,
     onOpenShell,
@@ -223,6 +236,9 @@
             {targetBranch}
             {worktreeName}
             {shareProvider}
+            {shareProviderStatuses}
+            {shareStarting}
+            {shareError}
             section={activeTab === 'share' ? 'share' : 'watchers'}
             {onWatcherNameChange}
             {onWatcherCmdChange}

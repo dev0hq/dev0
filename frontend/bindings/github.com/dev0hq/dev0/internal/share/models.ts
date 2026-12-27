@@ -6,6 +6,40 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * ProviderStatus reports whether a registered share tunnel CLI binary is installed on PATH.
+ */
+export class ProviderStatus {
+    "name": string;
+    "binaryName": string;
+    "installed": boolean;
+    "binaryPath"?: string;
+    "installHint"?: string;
+
+    /** Creates a new ProviderStatus instance. */
+    constructor($$source: Partial<ProviderStatus> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("binaryName" in $$source)) {
+            this["binaryName"] = "";
+        }
+        if (!("installed" in $$source)) {
+            this["installed"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProviderStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProviderStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ProviderStatus($$parsedSource as Partial<ProviderStatus>);
+    }
+}
+
+/**
  * TunnelInfo describes an active temporary HTTPS share tunnel for a local .test site.
  */
 export class TunnelInfo {

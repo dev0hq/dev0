@@ -163,7 +163,10 @@ export type {
   WatcherStatus,
 } from '../../bindings/github.com/dev0hq/dev0/internal/services/models';
 
-export type { TunnelInfo as ShareTunnelInfo } from '../../bindings/github.com/dev0hq/dev0/internal/share/models';
+export type {
+  ProviderStatus as ShareProviderStatus,
+  TunnelInfo as ShareTunnelInfo,
+} from '../../bindings/github.com/dev0hq/dev0/internal/share/models';
 
 export type {
   CommandResult as SSHCommandResult,
