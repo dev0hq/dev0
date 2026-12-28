@@ -92,6 +92,9 @@ func validateAnalyticsFilePath(raw string) (string, os.FileInfo, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid analytics file path: %w", err)
 	}
+	if err := rejectSymlinkAncestors(abs); err != nil {
+		return "", nil, fmt.Errorf("symlinks are refused for local analytics: %w", err)
+	}
 	linfo, err := os.Lstat(abs)
 	if err != nil {
 		return "", nil, fmt.Errorf("cannot access analytics file: %w", err)
@@ -106,6 +109,22 @@ func validateAnalyticsFilePath(raw string) (string, os.FileInfo, error) {
 		return "", nil, fmt.Errorf("analytics file exceeds %d MiB cap", MaxAnalyticsFileBytes>>20)
 	}
 	return abs, linfo, nil
+}
+
+func rejectSymlinkAncestors(abs string) error {
+	cur := filepath.Clean(abs)
+	for {
+		info, err := os.Lstat(cur)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink component %q is not allowed", cur)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return nil
 }
 
 func sanitizeAnalyticsIdent(raw string, fallback string) string {

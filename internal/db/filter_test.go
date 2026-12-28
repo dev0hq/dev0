@@ -184,6 +184,8 @@ func TestValidateWhereClause(t *testing.T) {
 		`a = '\' OR 1=1; DROP TABLE users --'`,
 		`a = '\' --'`,
 		`a = '\\'`,
+		`a = "x\" OR 1=1"`,
+		"1=1 INTO DUMPFILE '/tmp/pwn'",
 	}
 	for _, expr := range invalid {
 		if err := ValidateWhereClause(expr); err == nil {

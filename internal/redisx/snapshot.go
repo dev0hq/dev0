@@ -347,26 +347,54 @@ func (c *Client) CaptureKeyspaceSnapshot(ctx context.Context, conn store.DBConne
 	}, nil
 }
 
+func validateSnapshotPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") {
+		return "", fmt.Errorf("invalid snapshot file path")
+	}
+	if strings.HasPrefix(trimmed, `\\`) || strings.HasPrefix(trimmed, `//`) {
+		return "", fmt.Errorf("refusing UNC snapshot path")
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("refusing path traversal in snapshot path")
+		}
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid snapshot file path: %w", err)
+	}
+	cur := filepath.Clean(abs)
+	for {
+		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing symlink snapshot path %q", cur)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return filepath.Clean(abs), nil
+}
+
 // WriteKeyspaceSnapshotFile atomically writes a redacted JSONL snapshot with 0600 permissions.
 func WriteKeyspaceSnapshotFile(path, jsonl string) error {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" || clean == "." || strings.ContainsRune(clean, '\x00') {
-		return fmt.Errorf("invalid snapshot file path")
+	clean, err := validateSnapshotPath(path)
+	if err != nil {
+		return err
 	}
 	if len(jsonl) > maxSnapshotBytes {
 		return fmt.Errorf("snapshot exceeds max size (%d bytes)", maxSnapshotBytes)
-	}
-	if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlink snapshot path %q", clean)
 	}
 	return fsutil.WriteAtomicTemp(filepath.Dir(clean), ".dev0-rsnap-*", clean, []byte(jsonl), 0o600)
 }
 
 // ReadKeyspaceSnapshotFile reads a JSONL snapshot file safely with symlink refusal and size cap.
 func ReadKeyspaceSnapshotFile(path string) (string, error) {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" || clean == "." || strings.ContainsRune(clean, '\x00') {
-		return "", fmt.Errorf("invalid snapshot file path")
+	clean, err := validateSnapshotPath(path)
+	if err != nil {
+		return "", err
 	}
 	info, err := os.Lstat(clean)
 	if err != nil {

@@ -231,6 +231,22 @@ func RunScheduledEncryptedBackup(
 	if backupDir == "" || strings.ContainsAny(backupDir, "\x00\r\n") {
 		return ScheduledBackupRunResult{}, fmt.Errorf("invalid backup schedule directory")
 	}
+	if strings.HasPrefix(backupDir, `\\`) || strings.HasPrefix(backupDir, `//`) {
+		return ScheduledBackupRunResult{}, fmt.Errorf("refusing UNC backup schedule directory")
+	}
+	for _, seg := range strings.FieldsFunc(backupDir, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return ScheduledBackupRunResult{}, fmt.Errorf("refusing path traversal in backup schedule directory")
+		}
+	}
+	absBackupDir, err := filepath.Abs(backupDir)
+	if err != nil {
+		return ScheduledBackupRunResult{}, fmt.Errorf("invalid backup schedule directory: %w", err)
+	}
+	if err := rejectSymlinkAncestors(absBackupDir); err != nil {
+		return ScheduledBackupRunResult{}, fmt.Errorf("refusing symlinked backup directory: %w", err)
+	}
+	backupDir = absBackupDir
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return ScheduledBackupRunResult{}, fmt.Errorf("create backup directory: %w", err)
 	}

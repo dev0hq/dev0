@@ -45,6 +45,7 @@ type sqlScanFlags struct {
 	sawBackslashInSingle bool
 	sawHash              bool
 	sawBracket           bool
+	sawDollarQuote       bool
 }
 
 // sqlScanModeForDialect returns the canonical lexer mode for dialect.
@@ -266,16 +267,21 @@ func LexSQL(sqlText string, mode sqlScanMode) (tokens []SQLLexToken, unclosed bo
 			}
 			start := i
 			i += 2
-			closed := false
-			for i < n {
-				if sqlText[i] == '*' && i+1 < n && sqlText[i+1] == '/' {
+			commentDepth := 1
+			for i < n && commentDepth > 0 {
+				if sqlText[i] == '/' && i+1 < n && sqlText[i+1] == '*' {
+					commentDepth++
 					i += 2
-					closed = true
-					break
+					continue
+				}
+				if sqlText[i] == '*' && i+1 < n && sqlText[i+1] == '/' {
+					commentDepth--
+					i += 2
+					continue
 				}
 				i++
 			}
-			if !closed {
+			if commentDepth != 0 {
 				unclosed = true
 			}
 			tokens = append(tokens, SQLLexToken{
@@ -482,28 +488,31 @@ func LexSQL(sqlText string, mode sqlScanMode) (tokens []SQLLexToken, unclosed bo
 		}
 
 		// PostgreSQL dollar-quoted string literal ($$...$$ or $tag$...$tag$).
-		if ch == '$' && mode.dollarQuote {
+		if ch == '$' {
 			if tagLen := matchDollarTag(sqlText, i); tagLen > 0 {
-				start := i
-				tag := sqlText[i : i+tagLen]
-				i += tagLen
-				endIdx := strings.Index(sqlText[i:], tag)
-				if endIdx < 0 {
-					unclosed = true
-					i = n
-				} else {
-					i += endIdx + tagLen
+				flags.sawDollarQuote = true
+				if mode.dollarQuote {
+					start := i
+					tag := sqlText[i : i+tagLen]
+					i += tagLen
+					endIdx := strings.Index(sqlText[i:], tag)
+					if endIdx < 0 {
+						unclosed = true
+						i = n
+					} else {
+						i += endIdx + tagLen
+					}
+					tokens = append(tokens, SQLLexToken{
+						Kind:    SQLTokDollarString,
+						Raw:     sqlText[start:i],
+						Depth:   depth,
+						PrevSym: prevSym,
+						Start:   start,
+						End:     i,
+					})
+					prevSym = '$'
+					continue
 				}
-				tokens = append(tokens, SQLLexToken{
-					Kind:    SQLTokDollarString,
-					Raw:     sqlText[start:i],
-					Depth:   depth,
-					PrevSym: prevSym,
-					Start:   start,
-					End:     i,
-				})
-				prevSym = '$'
-				continue
 			}
 		}
 

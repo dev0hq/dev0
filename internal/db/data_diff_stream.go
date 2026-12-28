@@ -128,16 +128,18 @@ func validateDataDiffWhere(where string) (string, error) {
 }
 
 type diffCursor struct {
-	rows    *sql.Rows
-	cols    []string
-	raw     []any
-	ptrs    []any
-	current map[string]any
-	done    bool
-	count   int64
-	maxRows int
-	trunc   bool
-	hasher  hash.Hash
+	rows     *sql.Rows
+	cols     []string
+	raw      []any
+	ptrs     []any
+	current  map[string]any
+	buffered []map[string]any
+	bufIdx   int
+	done     bool
+	count    int64
+	maxRows  int
+	trunc    bool
+	hasher   hash.Hash
 }
 
 func isTextKeyType(typ string) bool {
@@ -240,6 +242,43 @@ func (c *diffCursor) Close() {
 	}
 }
 
+func (c *diffCursor) bufferAndClose(ctx context.Context) error {
+	if c == nil || c.rows == nil {
+		return nil
+	}
+	defer func() {
+		_ = c.rows.Close()
+		c.rows = nil
+	}()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !c.rows.Next() {
+			if err := c.rows.Err(); err != nil {
+				return err
+			}
+			break
+		}
+		if c.maxRows > 0 && len(c.buffered) >= c.maxRows {
+			c.trunc = true
+			break
+		}
+		for i := range c.raw {
+			c.raw[i] = nil
+		}
+		if err := c.rows.Scan(c.ptrs...); err != nil {
+			return err
+		}
+		rec := make(map[string]any, len(c.cols))
+		for i, col := range c.cols {
+			rec[col] = normalizeDiffCell(c.raw[i])
+		}
+		c.buffered = append(c.buffered, rec)
+	}
+	return nil
+}
+
 func (c *diffCursor) Next(ctx context.Context, colsUnion []string) error {
 	if c.done {
 		return nil
@@ -247,29 +286,40 @@ func (c *diffCursor) Next(ctx context.Context, colsUnion []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !c.rows.Next() {
-		if err := c.rows.Err(); err != nil {
+	var rec map[string]any
+	if c.rows == nil {
+		if c.bufIdx >= len(c.buffered) {
+			c.current = nil
+			c.done = true
+			return nil
+		}
+		rec = c.buffered[c.bufIdx]
+		c.bufIdx++
+	} else {
+		if !c.rows.Next() {
+			if err := c.rows.Err(); err != nil {
+				return err
+			}
+			c.current = nil
+			c.done = true
+			return nil
+		}
+		if c.maxRows > 0 && c.count >= int64(c.maxRows) {
+			c.trunc = true
+			c.current = nil
+			c.done = true
+			return nil
+		}
+		for i := range c.raw {
+			c.raw[i] = nil
+		}
+		if err := c.rows.Scan(c.ptrs...); err != nil {
 			return err
 		}
-		c.current = nil
-		c.done = true
-		return nil
-	}
-	if c.maxRows > 0 && c.count >= int64(c.maxRows) {
-		c.trunc = true
-		c.current = nil
-		c.done = true
-		return nil
-	}
-	for i := range c.raw {
-		c.raw[i] = nil
-	}
-	if err := c.rows.Scan(c.ptrs...); err != nil {
-		return err
-	}
-	rec := make(map[string]any, len(c.cols))
-	for i, col := range c.cols {
-		rec[col] = normalizeDiffCell(c.raw[i])
+		rec = make(map[string]any, len(c.cols))
+		for i, col := range c.cols {
+			rec[col] = normalizeDiffCell(c.raw[i])
+		}
 	}
 	// Hash canonical row values across the union column order for cross-side equality fingerprint.
 	vals := make([]any, len(colsUnion))
@@ -459,6 +509,13 @@ func (m *Manager) DiffTableDataStream(
 		return DataDiffStreamResult{}, scrubErrSecret(err, srcPw)
 	}
 	defer srcCur.Close()
+
+	// Avoid dual open cursors on single-connection SQLite pools during self-diff.
+	if srcHandle == tgtHandle {
+		if err := srcCur.bufferAndClose(ctx); err != nil {
+			return DataDiffStreamResult{}, scrubErrSecret(err, srcPw)
+		}
+	}
 
 	tgtCur, err := openDiffCursor(ctx, tgtHandle, tgtEng, table, keyCols, tgtTextKeys, cleanWhere, maxRows)
 	if err != nil {

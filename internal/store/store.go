@@ -14,13 +14,21 @@ import (
 )
 
 type onceInit struct {
-	once sync.Once
-	err  error
+	mu   sync.Mutex
+	done bool
 }
 
 func (o *onceInit) run(fn func() error) error {
-	o.once.Do(func() { o.err = fn() })
-	return o.err
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.done {
+		return nil
+	}
+	if err := fn(); err != nil {
+		return err
+	}
+	o.done = true
+	return nil
 }
 
 // DB wraps the pure-Go SQLite metadata database (zero CGO required).

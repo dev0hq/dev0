@@ -228,6 +228,11 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 				}
 				if size > offset {
 					if f, oerr := os.Open(path); oerr == nil {
+						fdInfo, ferr := f.Stat()
+						if ferr != nil || !os.SameFile(st, fdInfo) || !fdInfo.Mode().IsRegular() {
+							_ = f.Close()
+							continue
+						}
 						if _, serr := f.Seek(offset, io.SeekStart); serr == nil {
 							readLen := size - offset
 							if readLen > 256<<10 {

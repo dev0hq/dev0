@@ -207,6 +207,48 @@ func TestValidateQueryDialectsExecCommentsAndVerbs(t *testing.T) {
 	if err := ValidateQuery("INSERT INTO users (name) VALUES ('alice')", true, true); err == nil {
 		t.Errorf("expected Read-Only to block INSERT INTO")
 	}
+
+	// Wave 0 bypass regressions: nested block comments, dollar-quote desync,
+	// quoted PRAGMAs, bare stored procs, newly blocked verbs, and TABLE/VALUES INTO.
+	wave0BlockedBoth := []string{
+		"SELECT 1 /* /* */ ' */ ; DROP TABLE users; -- '",
+		"SELECT $a$ ; DROP TABLE users; -- $a$",
+		`PRAGMA "query_only"(0)`,
+		"PRAGMA `writable_schema`(1)",
+		"PRAGMA [wal_checkpoint](TRUNCATE)",
+		"BINLOG 'abc'",
+		"RESTART",
+		"CLONE LOCAL DATA DIRECTORY = '/tmp/x'",
+		"INSTALL PLUGIN foo SONAME 'foo.so'",
+		"UNINSTALL PLUGIN foo",
+		"DENY SELECT ON users TO public",
+		"RECONFIGURE",
+		"WRITETEXT users.bio 0x1 'x'",
+		"UPDATETEXT users.bio 0x1 0 0 'x'",
+		"ENABLE TRIGGER ALL ON users",
+		"DISABLE TRIGGER ALL ON users",
+		"RECEIVE TOP(1) * FROM q",
+		"SECURITY LABEL ON TABLE users IS 'x'",
+		"REASSIGN OWNED BY a TO b",
+		"TABLE users INTO OUTFILE '/tmp/x'",
+		"VALUES (1) INTO OUTFILE '/tmp/x'",
+	}
+	for _, q := range wave0BlockedBoth {
+		if err := ValidateQuery(q, false, true); err == nil {
+			t.Errorf("Wave 0: expected Safe Mode to block %q", q)
+		}
+		if err := ValidateQuery(q, true, false); err == nil {
+			t.Errorf("Wave 0: expected Read-Only to block %q", q)
+		}
+	}
+	for _, q := range []string{"sp_executesql N'DROP TABLE users'", "xp_cmdshell 'whoami'"} {
+		if err := ValidateQuery(q, true, false); err == nil {
+			t.Errorf("Wave 0: expected Read-Only allowlist to block %q", q)
+		}
+	}
+	if err := ValidateQuery(`WITH "delete" AS (SELECT 1) SELECT * FROM "delete"`, true, true); err != nil {
+		t.Errorf("Wave 0: expected quoted CTE name allowed, got: %v", err)
+	}
 }
 
 func TestExportCSVNeutralizesNewlineFormula(t *testing.T) {
