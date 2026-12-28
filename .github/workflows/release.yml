@@ -117,6 +117,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
           DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -152,6 +154,26 @@ jobs:
             $ldflags += " -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=$pubB64"
           } else {
             Write-Output '::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) prerelease binary.'
+          }
+          if ($env:DEV0_RUNTIME_FEED_PUBKEY -and $env:DEV0_RUNTIME_FEED_PUBKEY.Trim().Length -gt 0) {
+            $rfB64 = $env:DEV0_RUNTIME_FEED_PUBKEY.Trim() -replace '\s+', ''
+            try {
+              $rfBytes = [Convert]::FromBase64String($rfB64)
+            } catch {
+              throw 'DEV0_RUNTIME_FEED_PUBKEY is not valid base64.'
+            }
+            if ($rfBytes.Length -notin @(32, 44) -and ([System.Text.Encoding]::ASCII.GetString($rfBytes) -notmatch '-----BEGIN PUBLIC KEY-----')) {
+              throw "Invalid DEV0_RUNTIME_FEED_PUBKEY length: $($rfBytes.Length) bytes"
+            }
+            $ldflags += " -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=$rfB64"
+          } else {
+            Write-Output '::notice::DEV0_RUNTIME_FEED_PUBKEY is not configured; runtime feeds will remain unpinned.'
+          }
+          if ($env:DEV0_REGISTRY_PUBKEY -and $env:DEV0_REGISTRY_PUBKEY.Trim().Length -gt 0) {
+            $regKey = $env:DEV0_REGISTRY_PUBKEY.Trim() -replace '\s+', ''
+            $ldflags += " -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=$regKey"
+          } else {
+            Write-Output '::notice::DEV0_REGISTRY_PUBKEY is not configured; plugin registry requires explicit user pin.'
           }
           New-Item -ItemType Directory -Force -Path build\bin | Out-Null
           wails3 generate syso -arch $arch -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out "dev0_windows_$arch.syso"
@@ -250,6 +272,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -263,6 +287,15 @@ jobs:
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          fi
+          if [[ -n "${DEV0_RUNTIME_FEED_PUBKEY:-}" ]]; then
+            rf_b64="$(printf '%s' "$DEV0_RUNTIME_FEED_PUBKEY" | tr -d '[:space:]')"
+            python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_RUNTIME_FEED_PUBKEY length: {len(raw)} bytes"' "$rf_b64"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=${rf_b64}"
+          fi
+          if [[ -n "${DEV0_REGISTRY_PUBKEY:-}" ]]; then
+            reg_key="$(printf '%s' "$DEV0_REGISTRY_PUBKEY" | tr -d '[:space:]')"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=${reg_key}"
           fi
           mkdir -p build/bin dist-release
           export GOOS=darwin
@@ -423,6 +456,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           TARGET_ARCH: ${{ matrix.arch }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -435,6 +470,15 @@ jobs:
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          fi
+          if [[ -n "${DEV0_RUNTIME_FEED_PUBKEY:-}" ]]; then
+            rf_b64="$(printf '%s' "$DEV0_RUNTIME_FEED_PUBKEY" | tr -d '[:space:]')"
+            python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_RUNTIME_FEED_PUBKEY length: {len(raw)} bytes"' "$rf_b64"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=${rf_b64}"
+          fi
+          if [[ -n "${DEV0_REGISTRY_PUBKEY:-}" ]]; then
+            reg_key="$(printf '%s' "$DEV0_REGISTRY_PUBKEY" | tr -d '[:space:]')"
+            ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=${reg_key}"
           fi
           mkdir -p build/bin dist-release
           export GOOS=linux
@@ -541,6 +585,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
+          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
+          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           has_priv=0

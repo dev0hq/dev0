@@ -104,3 +104,37 @@ func TestSMTPFallbackCaptureDiagnosticsAndLoopbackLinks(t *testing.T) {
 		t.Fatalf("unexpected loopback link checks: %+v", checks)
 	}
 }
+
+func TestSMTPFallbackRejectsOversizedCommandLineAndClosesActiveConn(t *testing.T) {
+	srv := NewSMTPFallbackServer()
+	st, err := srv.Start("127.0.0.1", 0)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	conn, err := net.Dial("tcp", st.Addr)
+	if err != nil {
+		t.Fatalf("dial SMTP: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	r := bufio.NewReader(conn)
+	if _, err := r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(conn, "EHLO %s\r\n", strings.Repeat("a", maxSMTPCmdLineBytes+128))
+	resp, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatalf("expected 500 response for oversized line, got err: %v", err)
+	}
+	if !strings.HasPrefix(resp, "500 ") {
+		t.Fatalf("expected 500 Line too long, got %q", resp)
+	}
+	// Open idle client conn and ensure Stop() returns promptly by closing active conns.
+	idle, err := net.Dial("tcp", st.Addr)
+	if err != nil {
+		t.Fatalf("dial idle SMTP: %v", err)
+	}
+	defer func() { _ = idle.Close() }()
+	if err := srv.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}

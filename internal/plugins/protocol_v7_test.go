@@ -252,7 +252,10 @@ func TestRegistryRequiresEd25519SignatureByDefault(t *testing.T) {
 	if err := VerifyRegistrySignature(rawSigned, pub); err != nil {
 		t.Fatalf("VerifyRegistrySignature valid signed failed: %v", err)
 	}
-	if _, err := ParseRegistryIndexJSON(rawSigned); err != nil {
-		t.Fatalf("ParseRegistryIndexJSON valid signed failed: %v", err)
+	if _, err := ParseRegistryIndexJSONPinned(rawSigned, pub); err != nil {
+		t.Fatalf("ParseRegistryIndexJSONPinned valid signed failed: %v", err)
+	}
+	if _, err := ParseRegistryIndexJSON(rawSigned); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected unpinned ParseRegistryIndexJSON to reject self-signed index, got %v", err)
 	}
 }

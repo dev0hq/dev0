@@ -261,6 +261,9 @@ func (m *ServicesModule) Close() error {
 	if m.api != nil {
 		m.api.MailpitStopLiveRefresh()
 	}
+	if v, ok := smtpFallbackServers.LoadAndDelete(m); ok {
+		_ = v.(*mailpit.SMTPFallbackServer).Stop()
+	}
 	StopTopologySampler(m)
 	m.mu.Lock()
 	mgr := m.svcMgr

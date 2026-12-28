@@ -8,9 +8,11 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -370,12 +372,14 @@ func TestApplyCoUpdateHappyPathAndRollbacks(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		stage := t.TempDir()
+		daemonSum := sha256.Sum256([]byte("new-daemon"))
 		spec := CoUpdateSpec{
-			AppTargetPath:    filepath.Join(dir, "dev0.exe"),
-			DaemonTargetPath: filepath.Join(dir, "dev0d.exe"),
-			AppStagedPath:    filepath.Join(stage, "dev0.exe"),
-			DaemonStagedPath: filepath.Join(stage, "dev0d.exe"),
-			ExpectedVersion:  "8.1.0",
+			AppTargetPath:        filepath.Join(dir, "dev0.exe"),
+			DaemonTargetPath:     filepath.Join(dir, "dev0d.exe"),
+			AppStagedPath:        filepath.Join(stage, "dev0.exe"),
+			DaemonStagedPath:     filepath.Join(stage, "dev0d.exe"),
+			DaemonExpectedSHA256: hex.EncodeToString(daemonSum[:]),
+			ExpectedVersion:      "8.1.0",
 		}
 		_ = os.WriteFile(spec.AppTargetPath, []byte("old-app"), 0o755)
 		_ = os.WriteFile(spec.DaemonTargetPath, []byte("old-daemon"), 0o755)
@@ -474,6 +478,21 @@ func TestApplyCoUpdateHappyPathAndRollbacks(t *testing.T) {
 		}
 		if readStr(t, spec.AppTargetPath) != "old-app" || readStr(t, spec.DaemonTargetPath) != "old-daemon" {
 			t.Fatalf("expected rollback to old binaries on version mismatch")
+		}
+	})
+
+	t.Run("missing-or-wrong-daemon-sha256-fails-closed", func(t *testing.T) {
+		spec := setup(t)
+		spec.DaemonExpectedSHA256 = ""
+		if _, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{}); err == nil {
+			t.Fatal("expected error when DaemonExpectedSHA256 is empty")
+		}
+		spec.DaemonExpectedSHA256 = strings.Repeat("0", 64)
+		if _, err := ApplyCoUpdate(context.Background(), spec, CoUpdateOps{}); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+			t.Fatalf("expected SHA-256 mismatch error, got %v", err)
+		}
+		if readStr(t, spec.AppTargetPath) != "old-app" || readStr(t, spec.DaemonTargetPath) != "old-daemon" {
+			t.Fatalf("targets should stay untouched on digest failure")
 		}
 	})
 }

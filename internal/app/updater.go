@@ -9,10 +9,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -585,43 +581,8 @@ func (a *App) RestartToUpdate() error {
 			a.log("updater", "warn", fmt.Sprintf("dev0d stop before update warning: %v", err))
 		}
 	}
-	if stagedApp := w.Updater.DownloadedPath(); stagedApp != "" {
-		daemonName := "dev0d"
-		if runtime.GOOS == "windows" {
-			daemonName = "dev0d.exe"
-		}
-		stagedDaemon := filepath.Join(filepath.Dir(stagedApp), daemonName)
-		if info, err := os.Lstat(stagedDaemon); err == nil && info.Mode().IsRegular() {
-			if selfExe, selfErr := os.Executable(); selfErr == nil {
-				targetDaemon := filepath.Join(filepath.Dir(selfExe), daemonName)
-				latestVer, _ := a.cachedUpdateRelease()
-				ops := defaultCoUpdateOps("")
-				if _, coErr := ApplyCoUpdate(context.Background(), CoUpdateSpec{
-					AppTargetPath:    selfExe,
-					DaemonTargetPath: targetDaemon,
-					AppStagedPath:    stagedApp,
-					DaemonStagedPath: stagedDaemon,
-					ExpectedVersion:  latestVer,
-					ShutdownTimeout:  defaultCoUpdateShutdown,
-					RestartTimeout:   defaultCoUpdateRestart,
-				}, ops); coErr != nil {
-					if a.logBuf != nil {
-						a.log("updater", "err", fmt.Sprintf("co-update failed: %v", coErr))
-					}
-					return coErr
-				}
-				// Both binaries are already swapped atomically; relaunch the updated dev0 binary directly.
-				relaunch := exec.Command(selfExe)
-				if err := relaunch.Start(); err != nil {
-					return fmt.Errorf("relaunch updated dev0: %w", err)
-				}
-				_ = relaunch.Process.Release()
-				a.quitting.Store(true)
-				w.Quit()
-				return nil
-			}
-		}
-	}
+	// Never opportunistically swap an unverified sibling dev0d binary from the download directory.
+	// Dual-binary co-updates require an explicit signed manifest digest via ApplyCoUpdate.
 	a.quitting.Store(true)
 	return w.Updater.Restart(a.stopCtx)
 }

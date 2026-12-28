@@ -13,6 +13,7 @@
   let { pendingWrites, approverConnected, resolvingId, onResolveWrite }: Props = $props();
 
   function isPendingProd(item: MCPPendingWrite): boolean {
+    if (item.isProd === true) return true;
     try {
       const parsed = JSON.parse(item.argsJSON || '{}') as Record<string, unknown>;
       if (typeof parsed.env === 'string' && isProdEnv(parsed.env)) return true;

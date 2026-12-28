@@ -100,8 +100,8 @@ func VerifyRegistrySignature(raw []byte, pinnedPubKey []byte) error {
 }
 
 // VerifyRegistrySignatureWithOptions verifies an Ed25519 signature on raw.
-// Unless allowUnsignedDev is explicitly true, every index must be a signed JSON object with a valid
-// Ed25519 signature (matching pinnedPubKey when provided, or the embedded publicKey otherwise).
+// Unless allowUnsignedDev is explicitly true, every index must be a signed JSON object matching
+// pinnedPubKey (unpinned self-signed embedded keys are rejected to prevent attacker substitution).
 func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUnsignedDev bool) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -135,30 +135,24 @@ func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUn
 	if sigStr == "" {
 		return ErrRegistrySignatureMissing
 	}
+	if len(pinnedPubKey) == 0 {
+		return fmt.Errorf("%w: pinned Ed25519 public key is required", ErrRegistrySignatureInvalid)
+	}
 
 	sigBytes, err := decodeEd25519Signature(sigStr)
 	if err != nil {
 		return err
 	}
 
-	var verifyKey ed25519.PublicKey
-	if len(pinnedPubKey) > 0 {
-		verifyKey = ed25519.PublicKey(pinnedPubKey)
-		if strings.TrimSpace(idx.PublicKey) != "" {
-			embedded, perr := ParseEd25519PublicKey(idx.PublicKey)
-			if perr != nil {
-				return perr
-			}
-			if subtle.ConstantTimeCompare(embedded, verifyKey) != 1 {
-				return fmt.Errorf("%w: embedded public key does not match pinned key", ErrRegistrySignatureInvalid)
-			}
-		}
-	} else {
+	verifyKey := ed25519.PublicKey(pinnedPubKey)
+	if strings.TrimSpace(idx.PublicKey) != "" {
 		embedded, perr := ParseEd25519PublicKey(idx.PublicKey)
 		if perr != nil {
-			return fmt.Errorf("%w: signed registry index requires a valid publicKey", ErrRegistrySignatureInvalid)
+			return perr
 		}
-		verifyKey = embedded
+		if subtle.ConstantTimeCompare(embedded, verifyKey) != 1 {
+			return fmt.Errorf("%w: embedded public key does not match pinned key", ErrRegistrySignatureInvalid)
+		}
 	}
 
 	payload, err := CanonicalRegistryIndexBytes(idx)
@@ -172,7 +166,7 @@ func VerifyRegistrySignatureWithOptions(raw []byte, pinnedPubKey []byte, allowUn
 }
 
 // FetchSignedRegistryIndex downloads a remote registry index, enforces fail-closed Ed25519 signature
-// verification against pinnedPubKey (when provided) or embedded signature, and parses entries.
+// verification against pinnedPubKey, and parses entries using the same pinned key.
 func FetchSignedRegistryIndex(ctx context.Context, indexURL string, pinnedPubKey []byte) ([]RegistryEntry, error) {
 	data, err := fetchRegistryBytes(ctx, indexURL, MaxRegistryIndexBytes)
 	if err != nil {
@@ -181,5 +175,5 @@ func FetchSignedRegistryIndex(ctx context.Context, indexURL string, pinnedPubKey
 	if err := VerifyRegistrySignature(data, pinnedPubKey); err != nil {
 		return nil, err
 	}
-	return ParseRegistryIndexJSON(data)
+	return ParseRegistryIndexJSONPinned(data, pinnedPubKey)
 }

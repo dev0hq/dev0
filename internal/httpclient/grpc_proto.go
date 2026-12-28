@@ -54,7 +54,26 @@ func stripProtoComments(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
 	i := 0
+	var quote byte
 	for i < len(src) {
+		ch := src[i]
+		if quote != 0 {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(src) {
+				i++
+				b.WriteByte(src[i])
+			} else if ch == quote {
+				quote = 0
+			}
+			i++
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			b.WriteByte(ch)
+			i++
+			continue
+		}
 		if i+1 < len(src) && src[i] == '/' && src[i+1] == '/' {
 			for i < len(src) && src[i] != '\n' {
 				i++
@@ -72,7 +91,7 @@ func stripProtoComments(src string) string {
 			i += 2
 			continue
 		}
-		b.WriteByte(src[i])
+		b.WriteByte(ch)
 		i++
 	}
 	return b.String()
@@ -128,7 +147,11 @@ func ParseProtoSchema(source string) (*GRPCProtoSchema, error) {
 		}
 		if strings.HasPrefix(line, "message ") {
 			rest := strings.TrimSpace(strings.TrimPrefix(line, "message "))
-			name := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })[0]
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })
+			if len(parts) == 0 {
+				continue
+			}
+			name := parts[0]
 			full := qualify(name)
 			schema.Messages[full] = ProtoMessageDef{Name: full}
 			stack = append(stack, frame{kind: "message", name: name})
@@ -137,9 +160,26 @@ func ParseProtoSchema(source string) (*GRPCProtoSchema, error) {
 			}
 			continue
 		}
+		if strings.HasPrefix(line, "oneof ") && len(stack) > 0 && stack[len(stack)-1].kind == "message" {
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "oneof "))
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })
+			name := ""
+			if len(parts) > 0 {
+				name = parts[0]
+			}
+			stack = append(stack, frame{kind: "oneof", name: name})
+			if strings.Contains(line, "}") {
+				stack = stack[:len(stack)-1]
+			}
+			continue
+		}
 		if strings.HasPrefix(line, "enum ") {
 			rest := strings.TrimSpace(strings.TrimPrefix(line, "enum "))
-			name := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })[0]
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })
+			if len(parts) == 0 {
+				continue
+			}
+			name := parts[0]
 			full := qualify(name)
 			schema.Enums[full] = make(map[string]int32)
 			stack = append(stack, frame{kind: "enum", name: name})
@@ -150,7 +190,11 @@ func ParseProtoSchema(source string) (*GRPCProtoSchema, error) {
 		}
 		if strings.HasPrefix(line, "service ") {
 			rest := strings.TrimSpace(strings.TrimPrefix(line, "service "))
-			name := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })[0]
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '{' || r == ' ' || r == '\t' })
+			if len(parts) == 0 {
+				continue
+			}
+			name := parts[0]
 			full := name
 			if schema.Package != "" && !strings.Contains(name, ".") {
 				full = schema.Package + "." + name
@@ -166,7 +210,7 @@ func ParseProtoSchema(source string) (*GRPCProtoSchema, error) {
 		}
 		if len(stack) > 0 {
 			top := stack[len(stack)-1]
-			if top.kind == "message" {
+			if top.kind == "message" || top.kind == "oneof" {
 				if m := protoFieldRe.FindStringSubmatch(line); len(m) == 5 {
 					num, err := strconv.ParseUint(m[4], 10, 64)
 					if err == nil && num > 0 {

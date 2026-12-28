@@ -20,8 +20,11 @@ import (
 )
 
 const (
-	maxSMTPMessageBytes = 4 << 20 // 4 MiB per message
+	maxSMTPMessageBytes = 4 << 20  // 4 MiB per message
 	maxSMTPMessages     = 200
+	maxSMTPRetainedMem  = 64 << 20 // 64 MiB total retained raw+body memory cap
+	maxSMTPCmdLineBytes = 4096     // 4 KiB per SMTP command line
+	maxSMTPDataLineLen  = 64 << 10 // 64 KiB per DATA line
 	maxSMTPConns        = 16
 	maxLoopbackLinks    = 10
 )
@@ -65,20 +68,25 @@ type capturedSMTPMessage struct {
 
 // SMTPFallbackServer is an optional, zero-binary, pure-Go loopback-only SMTP/MIME capture engine.
 type SMTPFallbackServer struct {
-	mu       sync.Mutex
-	ln       net.Listener
-	addr     string
-	port     int
-	seq      uint64
-	messages []capturedSMTPMessage
-	sem      chan struct{}
-	stopCh   chan struct{}
-	wg       sync.WaitGroup
+	mu          sync.Mutex
+	ln          net.Listener
+	addr        string
+	port        int
+	seq         uint64
+	messages    []capturedSMTPMessage
+	retainedMem int
+	activeConns map[net.Conn]struct{}
+	sem         chan struct{}
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
 }
 
 // NewSMTPFallbackServer constructs a stopped pure-Go loopback SMTP capture engine.
 func NewSMTPFallbackServer() *SMTPFallbackServer {
-	return &SMTPFallbackServer{sem: make(chan struct{}, maxSMTPConns)}
+	return &SMTPFallbackServer{
+		sem:         make(chan struct{}, maxSMTPConns),
+		activeConns: make(map[net.Conn]struct{}),
+	}
 }
 
 // Start binds strictly to a loopback host (127.0.0.1 or ::1) and begins accepting SMTP messages.
@@ -116,7 +124,7 @@ func (s *SMTPFallbackServer) Start(host string, port int) (SMTPFallbackStatus, e
 	return s.statusLocked(), nil
 }
 
-// Stop closes the listener and waits for active SMTP handlers to exit.
+// Stop closes the listener and active client connections, then waits for handlers to exit.
 func (s *SMTPFallbackServer) Stop() error {
 	s.mu.Lock()
 	ln := s.ln
@@ -125,14 +133,21 @@ func (s *SMTPFallbackServer) Stop() error {
 	s.addr = ""
 	s.port = 0
 	s.stopCh = nil
-	s.mu.Unlock()
-	if ln == nil {
-		return nil
+	conns := make([]net.Conn, 0, len(s.activeConns))
+	for c := range s.activeConns {
+		conns = append(conns, c)
 	}
+	s.mu.Unlock()
 	if stopCh != nil {
 		close(stopCh)
 	}
-	err := ln.Close()
+	var err error
+	if ln != nil {
+		err = ln.Close()
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
 	s.wg.Wait()
 	return err
 }
@@ -187,8 +202,49 @@ func (s *SMTPFallbackServer) acceptLoop(ln net.Listener, stopCh <-chan struct{})
 	}
 }
 
+var errSMTPLineTooLong = fmt.Errorf("SMTP line exceeds maximum allowed length")
+
+func readBoundedSMTPLine(br *bufio.Reader, maxBytes int) (string, error) {
+	var buf []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(buf)+len(frag) > maxBytes {
+			return "", errSMTPLineTooLong
+		}
+		if err == nil {
+			if len(buf) == 0 {
+				return string(frag), nil
+			}
+			buf = append(buf, frag...)
+			return string(buf), nil
+		}
+		if err == bufio.ErrBufferFull {
+			buf = append(buf, frag...)
+			continue
+		}
+		buf = append(buf, frag...)
+		return string(buf), err
+	}
+}
+
 func (s *SMTPFallbackServer) handleConn(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
+	s.mu.Lock()
+	if s.ln == nil {
+		s.mu.Unlock()
+		_ = conn.Close()
+		return
+	}
+	if s.activeConns == nil {
+		s.activeConns = make(map[net.Conn]struct{})
+	}
+	s.activeConns[conn] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.activeConns, conn)
+		s.mu.Unlock()
+		_ = conn.Close()
+	}()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	rw := bufio.NewReadWriter(bufio.NewReaderSize(conn, 16<<10), bufio.NewWriter(conn))
 	writeLine := func(line string) error {
@@ -205,8 +261,11 @@ func (s *SMTPFallbackServer) handleConn(conn net.Conn) {
 		rcptTo   []string
 	)
 	for {
-		line, err := rw.ReadString('\n')
+		line, err := readBoundedSMTPLine(rw.Reader, maxSMTPCmdLineBytes)
 		if err != nil {
+			if err == errSMTPLineTooLong {
+				_ = writeLine("500 Line too long")
+			}
 			return
 		}
 		trimmed := strings.TrimRight(line, "\r\n")
@@ -243,8 +302,11 @@ func (s *SMTPFallbackServer) handleConn(conn net.Conn) {
 			var buf bytes.Buffer
 			tooBig := false
 			for {
-				dl, derr := rw.ReadString('\n')
+				dl, derr := readBoundedSMTPLine(rw.Reader, maxSMTPDataLineLen)
 				if derr != nil {
+					if derr == errSMTPLineTooLong {
+						_ = writeLine("500 Line too long")
+					}
 					return
 				}
 				dtrim := strings.TrimRight(dl, "\r\n")
@@ -412,11 +474,18 @@ func (s *SMTPFallbackServer) storeMessage(envFrom string, envTo []string, raw st
 		headers: headers,
 		raw:     raw,
 	}
+	msgMem := len(rec.raw) + len(rec.detail.Text) + len(rec.detail.HTML)
 	s.messages = append(s.messages, rec)
-	if len(s.messages) > maxSMTPMessages {
-		overflow := len(s.messages) - maxSMTPMessages
-		copy(s.messages, s.messages[overflow:])
-		s.messages = s.messages[:maxSMTPMessages]
+	s.retainedMem += msgMem
+	for len(s.messages) > maxSMTPMessages || (len(s.messages) > 1 && s.retainedMem > maxSMTPRetainedMem) {
+		ev := s.messages[0]
+		s.retainedMem -= len(ev.raw) + len(ev.detail.Text) + len(ev.detail.HTML)
+		if s.retainedMem < 0 {
+			s.retainedMem = 0
+		}
+		copy(s.messages, s.messages[1:])
+		s.messages[len(s.messages)-1] = capturedSMTPMessage{}
+		s.messages = s.messages[:len(s.messages)-1]
 	}
 	s.mu.Unlock()
 }

@@ -165,16 +165,32 @@ func ValidateRegistryEntry(e RegistryEntry) error {
 	return nil
 }
 
-// ParseRegistryIndexJSON strictly decodes and validates a signed RegistryIndex JSON payload.
-// Unsigned indexes are rejected by default in v9.0.0; use ParseRegistryIndexJSONWithOptions
-// with allowUnsignedDev=true only for explicit local development workflows.
+// ParseRegistryIndexJSON strictly decodes and validates a signed RegistryIndex JSON payload
+// verified against OfficialRegistryPublicKey (if configured).
 func ParseRegistryIndexJSON(data []byte) ([]RegistryEntry, error) {
-	return ParseRegistryIndexJSONWithOptions(data, false)
+	var pinned []byte
+	if strings.TrimSpace(OfficialRegistryPublicKey) != "" {
+		pub, err := ParseEd25519PublicKey(OfficialRegistryPublicKey)
+		if err != nil {
+			return nil, err
+		}
+		pinned = pub
+	}
+	return parseRegistryIndexJSON(data, pinned, false)
+}
+
+// ParseRegistryIndexJSONPinned strictly decodes and validates a RegistryIndex verified against pinnedPubKey.
+func ParseRegistryIndexJSONPinned(data []byte, pinnedPubKey []byte) ([]RegistryEntry, error) {
+	return parseRegistryIndexJSON(data, pinnedPubKey, false)
 }
 
 // ParseRegistryIndexJSONWithOptions strictly decodes and validates a RegistryIndex object
 // (or bare []RegistryEntry array when allowUnsignedDev=true).
 func ParseRegistryIndexJSONWithOptions(data []byte, allowUnsignedDev bool) ([]RegistryEntry, error) {
+	return parseRegistryIndexJSON(data, nil, allowUnsignedDev)
+}
+
+func parseRegistryIndexJSON(data []byte, pinnedPubKey []byte, allowUnsignedDev bool) ([]RegistryEntry, error) {
 	if len(data) > MaxRegistryIndexBytes {
 		return nil, fmt.Errorf("registry index exceeds %d byte limit", MaxRegistryIndexBytes)
 	}
@@ -196,7 +212,7 @@ func ParseRegistryIndexJSONWithOptions(data []byte, allowUnsignedDev bool) ([]Re
 			return nil, fmt.Errorf("decode registry index array: %w", err)
 		}
 	case '{':
-		if err := VerifyRegistrySignatureWithOptions(trimmed, nil, allowUnsignedDev); err != nil {
+		if err := VerifyRegistrySignatureWithOptions(trimmed, pinnedPubKey, allowUnsignedDev); err != nil {
 			return nil, err
 		}
 		var idx RegistryIndex
@@ -244,7 +260,10 @@ func FetchRegistryIndexWithOptions(ctx context.Context, indexURL string, allowUn
 	if err != nil {
 		return nil, fmt.Errorf("fetch registry index: %w", err)
 	}
-	return ParseRegistryIndexJSONWithOptions(data, allowUnsignedDev)
+	if !allowUnsignedDev {
+		return ParseRegistryIndexJSON(data)
+	}
+	return ParseRegistryIndexJSONWithOptions(data, true)
 }
 
 // InstallRegistryEntry downloads the entry artifact, verifies its SHA-256 digest strictly in constant time,

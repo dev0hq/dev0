@@ -13,6 +13,7 @@ import (
 	"github.com/dev0hq/dev0/internal/gitlocal"
 	"github.com/dev0hq/dev0/internal/store"
 	"github.com/dev0hq/dev0/internal/vhosts"
+	"github.com/dev0hq/dev0/internal/workspace"
 )
 
 // WorktreeStackRequest configures ProvisionWorktreeStack.
@@ -256,11 +257,15 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		return store.WorktreeStack{}, fmt.Errorf("rewrite worktree .env: %w", err)
 	}
 	if tpl != nil && len(tpl.EnvOverrides) > 0 {
-		if curEnv, rerr := vhosts.ReadEnv(wtPath); rerr == nil {
-			if _, werr := vhosts.WriteEnv(wtPath, applyWorktreeEnvOverrides(curEnv, tpl.EnvOverrides)); werr != nil {
-				rollbackAll()
-				return store.WorktreeStack{}, fmt.Errorf("apply worktree template envOverrides: %w", werr)
+		if st, terr := workspace.NewTrustStore(&sqliteTrustBackend{db: deps.DB.SQL()}).Verify(parent.Path); terr == nil && st.Trusted {
+			if curEnv, rerr := vhosts.ReadEnv(wtPath); rerr == nil {
+				if _, werr := vhosts.WriteEnv(wtPath, applyWorktreeEnvOverrides(curEnv, tpl.EnvOverrides)); werr != nil {
+					rollbackAll()
+					return store.WorktreeStack{}, fmt.Errorf("apply worktree template envOverrides: %w", werr)
+				}
 			}
+		} else {
+			deps.Log("worktree", "warn", fmt.Sprintf("skipped untrusted .dev0.json envOverrides for %s", stackDomain))
 		}
 	}
 

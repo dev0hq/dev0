@@ -54,12 +54,12 @@ func TestVerifyRegistrySignatureFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Valid signature verifies with pinned key and with embedded key.
+	// 1. Valid signature verifies with pinned key, and unpinned self-signed key is rejected.
 	if err := VerifyRegistrySignature(signedBytes, pub); err != nil {
 		t.Fatalf("VerifyRegistrySignature with pinned key failed: %v", err)
 	}
-	if err := VerifyRegistrySignature(signedBytes, nil); err != nil {
-		t.Fatalf("VerifyRegistrySignature with embedded key failed: %v", err)
+	if err := VerifyRegistrySignature(signedBytes, nil); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected ErrRegistrySignatureInvalid when pinned key is missing, got %v", err)
 	}
 
 	// 2. ParseEd25519PublicKey accepts hex and base64.
@@ -82,10 +82,10 @@ func TestVerifyRegistrySignatureFailClosed(t *testing.T) {
 		t.Fatalf("expected ErrRegistrySignatureInvalid for tampered entry (pinned), got %v", err)
 	}
 	if err := VerifyRegistrySignature(tamperedBytes, nil); !errors.Is(err, ErrRegistrySignatureInvalid) {
-		t.Fatalf("expected ErrRegistrySignatureInvalid for tampered entry (embedded), got %v", err)
+		t.Fatalf("expected ErrRegistrySignatureInvalid for tampered entry (unpinned), got %v", err)
 	}
-	if _, err := ParseRegistryIndexJSON(tamperedBytes); !errors.Is(err, ErrRegistrySignatureInvalid) {
-		t.Fatalf("expected ParseRegistryIndexJSON to reject tampered signed index, got %v", err)
+	if _, err := ParseRegistryIndexJSONPinned(tamperedBytes, pub); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected ParseRegistryIndexJSONPinned to reject tampered signed index, got %v", err)
 	}
 
 	// 5. Unsigned index MUST fail closed when a pinned key is required.

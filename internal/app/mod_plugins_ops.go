@@ -175,7 +175,11 @@ func (api *PluginsAPI) CheckSignedRegistryUpdates(indexURL, pinnedPublicKey stri
 		return nil, err
 	}
 	var pinnedBytes []byte
-	if trimmedKey := strings.TrimSpace(pinnedPublicKey); trimmedKey != "" {
+	trimmedKey := strings.TrimSpace(pinnedPublicKey)
+	if trimmedKey == "" {
+		trimmedKey = strings.TrimSpace(plugins.OfficialRegistryPublicKey)
+	}
+	if trimmedKey != "" {
 		pub, perr := plugins.ParseEd25519PublicKey(trimmedKey)
 		if perr != nil {
 			return nil, perr

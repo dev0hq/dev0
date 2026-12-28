@@ -2,11 +2,15 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,15 +27,19 @@ const (
 // ErrDaemonNotRunning signals that no dev0d instance is currently reachable on the IPC endpoint.
 var ErrDaemonNotRunning = errors.New("dev0d daemon is not running")
 
+var coUpdateSHA256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
 // CoUpdateSpec describes an atomic dual-binary (dev0 + dev0d) update swap.
 type CoUpdateSpec struct {
-	AppTargetPath    string
-	DaemonTargetPath string
-	AppStagedPath    string
-	DaemonStagedPath string
-	ExpectedVersion  string
-	ShutdownTimeout  time.Duration
-	RestartTimeout   time.Duration
+	AppTargetPath        string
+	DaemonTargetPath     string
+	AppStagedPath        string
+	DaemonStagedPath     string
+	AppExpectedSHA256    string
+	DaemonExpectedSHA256 string
+	ExpectedVersion      string
+	ShutdownTimeout      time.Duration
+	RestartTimeout       time.Duration
 }
 
 // CoUpdateOps injects daemon lifecycle and rename hooks for deterministic testing.
@@ -89,7 +97,11 @@ func validateCoUpdatePath(label, p string, mustExistRegular bool) (string, error
 	return abs, nil
 }
 
-func stageBinaryCopy(srcPath, targetPath string) (string, error) {
+func stageBinaryCopy(srcPath, targetPath, expectedSHA256 string) (string, error) {
+	wantHex := strings.ToLower(strings.TrimSpace(expectedSHA256))
+	if wantHex != "" && !coUpdateSHA256Re.MatchString(wantHex) {
+		return "", fmt.Errorf("invalid expected SHA-256 digest for staged binary %s", srcPath)
+	}
 	srcInfo, err := os.Lstat(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("stat staged binary %s: %w", srcPath, err)
@@ -114,7 +126,8 @@ func stageBinaryCopy(srcPath, targetPath string) (string, error) {
 	tmpPath := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
 
-	written, err := io.Copy(tmp, io.LimitReader(src, maxCoUpdateBinaryBytes+1))
+	h := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(src, maxCoUpdateBinaryBytes+1))
 	if err != nil {
 		_ = tmp.Close()
 		cleanup()
@@ -124,6 +137,14 @@ func stageBinaryCopy(srcPath, targetPath string) (string, error) {
 		_ = tmp.Close()
 		cleanup()
 		return "", fmt.Errorf("staged binary %s exceeds max size (%d bytes)", srcPath, maxCoUpdateBinaryBytes)
+	}
+	if wantHex != "" {
+		gotHex := hex.EncodeToString(h.Sum(nil))
+		if subtle.ConstantTimeCompare([]byte(gotHex), []byte(wantHex)) != 1 {
+			_ = tmp.Close()
+			cleanup()
+			return "", fmt.Errorf("staged binary %s SHA-256 mismatch: got %s, want %s", filepath.Base(srcPath), gotHex, wantHex)
+		}
 	}
 	if err := tmp.Chmod(0o755); err != nil {
 		// Best-effort on Windows where chmod only toggles readonly.
@@ -220,6 +241,9 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	if strings.EqualFold(appTarget, daemonTarget) {
 		return CoUpdateResult{}, errors.New("co-update app and daemon targets must be distinct files")
 	}
+	if !coUpdateSHA256Re.MatchString(strings.TrimSpace(spec.DaemonExpectedSHA256)) {
+		return CoUpdateResult{}, errors.New("co-update requires a valid 64-hex daemon expected SHA-256 digest")
+	}
 
 	rename := ops.RenameFunc
 	if rename == nil {
@@ -235,13 +259,13 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	}
 
 	// Stage both replacement binaries on their target filesystems before stopping dev0d.
-	appNew, err := stageBinaryCopy(appStaged, appTarget)
+	appNew, err := stageBinaryCopy(appStaged, appTarget, spec.AppExpectedSHA256)
 	if err != nil {
 		return CoUpdateResult{}, err
 	}
 	defer func() { _ = os.Remove(appNew) }()
 
-	daemonNew, err := stageBinaryCopy(daemonStaged, daemonTarget)
+	daemonNew, err := stageBinaryCopy(daemonStaged, daemonTarget, spec.DaemonExpectedSHA256)
 	if err != nil {
 		return CoUpdateResult{}, err
 	}

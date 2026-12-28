@@ -382,6 +382,14 @@ func main() {
 	}
 
 	// Loopback HTTP proxy allows loopback and blocks non-loopback.
+	regPub, regPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevRegKey := plugins.OfficialRegistryPublicKey
+	plugins.OfficialRegistryPublicKey = hex.EncodeToString(regPub)
+	t.Cleanup(func() { plugins.OfficialRegistryPublicKey = prevRegKey })
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ping":
@@ -390,7 +398,6 @@ func main() {
 			_, _ = w.Write([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
 		case "/index.json":
 			packSum := sha256.Sum256([]byte(`{"id":"reg-pack","name":"Reg Pack","version":"1.0.0"}`))
-			_, priv, _ := ed25519.GenerateKey(rand.Reader)
 			signed, _ := plugins.SignRegistryIndex(plugins.RegistryIndex{
 				SchemaVersion: 1,
 				Name:          "Test Registry",
@@ -402,7 +409,7 @@ func main() {
 					DownloadURL: "http://" + r.Host + "/pack.json",
 					SHA256:      hex.EncodeToString(packSum[:]),
 				}},
-			}, priv)
+			}, regPriv)
 			b, _ := json.Marshal(signed)
 			_, _ = w.Write(b)
 		default:
