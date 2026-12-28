@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -9,13 +10,12 @@ import (
 	"net"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"github.com/pkg/sftp"
 )
 
-const maxSFTPTransferBytes = 256 << 20 // 256 MiB binary transfer cap
+const maxSFTPTransferBytes = 2 << 30 // 2 GiB binary transfer cap
 
 func isSFTPConnectionError(err error) bool {
 	if err == nil {
@@ -244,119 +244,14 @@ func (m *Manager) SFTPChmod(hostID, remotePath string, mode uint32) error {
 	})
 }
 
-// SFTPUploadLocalFile streams a local regular file (capped at 256 MiB) to remotePath atomically.
+// SFTPUploadLocalFile streams a local regular file (capped at 2 GiB) to remotePath atomically.
 func (m *Manager) SFTPUploadLocalFile(hostID, localPath, remotePath string) error {
-	info, err := os.Lstat(localPath)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return fmt.Errorf("local upload source must be a regular file")
-	}
-	if info.Size() > maxSFTPTransferBytes {
-		return fmt.Errorf("upload exceeds %d MiB limit", maxSFTPTransferBytes>>20)
-	}
-	in, err := os.Open(localPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-
-	cleanRemote := path.Clean(strings.TrimSpace(remotePath))
-	if cleanRemote == "" || cleanRemote == "." || cleanRemote == "/" {
-		return fmt.Errorf("invalid remote destination path %q", remotePath)
-	}
-	return m.withSFTP(hostID, func(sc *sftp.Client) error {
-		if _, serr := in.Seek(0, io.SeekStart); serr != nil {
-			return serr
-		}
-		randBuf := make([]byte, 8)
-		if _, rerr := rand.Read(randBuf); rerr != nil {
-			return fmt.Errorf("generate temp upload name: %w", rerr)
-		}
-		tmpPath := path.Join(path.Dir(cleanRemote), ".dev0-up-"+hex.EncodeToString(randBuf))
-		out, err := sc.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
-		if err != nil {
-			return err
-		}
-		written, cerr := io.Copy(out, io.LimitReader(in, maxSFTPTransferBytes+1))
-		clErr := out.Close()
-		if cerr != nil {
-			_ = sc.Remove(tmpPath)
-			return cerr
-		}
-		if written > maxSFTPTransferBytes {
-			_ = sc.Remove(tmpPath)
-			return fmt.Errorf("upload exceeds %d MiB limit", maxSFTPTransferBytes>>20)
-		}
-		if clErr != nil {
-			_ = sc.Remove(tmpPath)
-			return clErr
-		}
-		if err := sc.PosixRename(tmpPath, cleanRemote); err != nil {
-			if rerr := sc.Rename(tmpPath, cleanRemote); rerr != nil {
-				_ = sc.Remove(tmpPath)
-				return rerr
-			}
-		}
-		return nil
-	})
+	_, err := m.SFTPUploadLocalFileWithProgress(context.Background(), hostID, localPath, remotePath, nil)
+	return err
 }
 
-// SFTPDownloadToLocalFile streams a remote regular file (capped at 256 MiB) to localPath atomically.
+// SFTPDownloadToLocalFile streams a remote regular file (following symlinks, capped at 2 GiB) to localPath atomically.
 func (m *Manager) SFTPDownloadToLocalFile(hostID, remotePath, localPath string) error {
-	cleanRemote := path.Clean(strings.TrimSpace(remotePath))
-	if cleanRemote == "" || cleanRemote == "." || cleanRemote == "/" {
-		return fmt.Errorf("invalid remote file path %q", remotePath)
-	}
-	return m.withSFTP(hostID, func(sc *sftp.Client) error {
-		info, err := sc.Lstat(cleanRemote)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("remote path %q is not a regular file", cleanRemote)
-		}
-		if info.Size() > maxSFTPTransferBytes {
-			return fmt.Errorf("download exceeds %d MiB limit", maxSFTPTransferBytes>>20)
-		}
-		in, err := sc.Open(cleanRemote)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = in.Close() }()
-
-		tmp, err := os.CreateTemp(filepath.Dir(localPath), ".dev0-dl-*.tmp")
-		if err != nil {
-			return err
-		}
-		tmpName := tmp.Name()
-		cleanup := true
-		defer func() {
-			if cleanup {
-				_ = os.Remove(tmpName)
-			}
-		}()
-		written, err := io.Copy(tmp, io.LimitReader(in, maxSFTPTransferBytes+1))
-		if err != nil {
-			_ = tmp.Close()
-			return err
-		}
-		if written > maxSFTPTransferBytes {
-			_ = tmp.Close()
-			return fmt.Errorf("download exceeds %d MiB limit", maxSFTPTransferBytes>>20)
-		}
-		if err := tmp.Sync(); err != nil {
-			_ = tmp.Close()
-			return err
-		}
-		if err := tmp.Close(); err != nil {
-			return err
-		}
-		if err := os.Rename(tmpName, localPath); err != nil {
-			return err
-		}
-		cleanup = false
-		return nil
-	})
+	_, err := m.SFTPDownloadToLocalFileWithProgress(context.Background(), hostID, remotePath, localPath, nil)
+	return err
 }

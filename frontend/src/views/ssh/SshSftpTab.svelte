@@ -2,9 +2,10 @@
   import Icon from '../../components/Icon.svelte';
   import { UiButton, UiDialog, UiDropdownMenu, UiFormField, type UiMenuItem } from '../../components/ui';
   import { isProdEnv } from '../../lib/prodEnv';
-  import type { SFTPEntry, SSHHost } from '../../lib/types';
+  import type { SFTPEntry, SFTPTransferProgress, SSHHost } from '../../lib/types';
   import { fileIconKind, formatSftpSize } from './sshDrawerHelpers';
   import { formatEntryOctalMode } from './sshSftpState.svelte';
+  import SshSftpTransferBar from './SshSftpTransferBar.svelte';
 
   type PromptKind = 'mkdir' | 'rename' | 'chmod';
 
@@ -22,12 +23,17 @@
     sftpLoading: boolean;
     sftpBusy?: boolean;
     sftpError: string;
+    sftpTransfers?: SFTPTransferProgress[];
+    sftpErrorEntry?: SFTPEntry | null;
     onSftpDirChange: (v: string) => void;
     onSftpUp: () => void;
     onSftpLoad: () => void;
     onSftpOpen: (entry: SFTPEntry) => void;
     onSftpUpload: () => void;
     onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpCancelTransfer?: (id: string) => void;
+    onSftpDismissTransfer?: (id: string) => void;
+    onSftpOpenTransferFolder?: (localPath: string) => void;
     onSftpMkdir: (name: string) => string | null;
     onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
     onSftpChmod: (entry: SFTPEntry, modeOctal: string) => string | null;
@@ -41,12 +47,17 @@
     sftpLoading,
     sftpBusy = false,
     sftpError,
+    sftpTransfers = [],
+    sftpErrorEntry = null,
     onSftpDirChange,
     onSftpUp,
     onSftpLoad,
     onSftpOpen,
     onSftpUpload,
     onSftpDownload,
+    onSftpCancelTransfer = () => {},
+    onSftpDismissTransfer = () => {},
+    onSftpOpenTransferFolder = () => {},
     onSftpMkdir,
     onSftpRename,
     onSftpChmod,
@@ -161,10 +172,24 @@
     {/if}
   </div>
 
+  <SshSftpTransferBar
+    transfers={sftpTransfers}
+    onCancel={onSftpCancelTransfer}
+    onDismiss={onSftpDismissTransfer}
+    onOpenFolder={onSftpOpenTransferFolder}
+  />
+
   {#if sftpError}
     <div class="drawer-err" role="alert">
       <span class="truncate">{sftpError}</span>
-      <UiButton size="sm" variant="ghost" onclick={onSftpLoad}>Retry</UiButton>
+      <span class="row-gap-sm">
+        {#if sftpErrorEntry}
+          <UiButton size="sm" variant="ghost" icon="download" onclick={() => onSftpDownload(sftpErrorEntry)}>
+            Download
+          </UiButton>
+        {/if}
+        <UiButton size="sm" variant="ghost" onclick={onSftpLoad}>Retry</UiButton>
+      </span>
     </div>
   {/if}
 
@@ -198,6 +223,17 @@
             <span class="muted sftp-size">{e.isDir ? '' : formatSftpSize(e.size)}</span>
           </button>
           <div class="sftp-row-menu">
+            {#if !e.isDir}
+              <button
+                class="btn-icon sm"
+                type="button"
+                title="Download {e.name}"
+                aria-label="Download {e.name}"
+                onclick={() => onSftpDownload(e)}
+              >
+                <Icon name="download" size={13} />
+              </button>
+            {/if}
             <UiDropdownMenu
               align="end"
               triggerClass="btn-icon sm"
@@ -327,8 +363,11 @@
     color: var(--text);
   }
   .sftp-row-menu {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
     flex: none;
-    opacity: 0.35;
+    opacity: 0.45;
     transition: opacity 0.12s ease;
   }
   .sftp-item:hover .sftp-row-menu,

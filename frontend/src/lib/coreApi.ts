@@ -114,6 +114,13 @@ export const coreApi = {
       () => wailsShell.PickDirectory(title, defaultDir),
       () => '',
     ),
+  pickSavePath: (title: string, defaultFilename = '') =>
+    invoke<string>(
+      'ShellAPI',
+      'PickSavePath',
+      () => wailsShell.PickSavePath(title, defaultFilename),
+      () => '',
+    ),
   pickFile: (title: string, filterName = '', pattern = '') =>
     invoke<string>(
       'ShellAPI',

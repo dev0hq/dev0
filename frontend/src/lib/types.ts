@@ -178,6 +178,21 @@ export type {
   TunnelStatus as SSHTunnelStatus,
 } from '../../bindings/github.com/dev0hq/dev0/internal/ssh/models';
 
+export interface SFTPTransferProgress {
+  transferId: string;
+  hostId: string;
+  direction: 'download' | 'upload' | string;
+  remotePath: string;
+  localPath: string;
+  fileName: string;
+  bytesDone: number;
+  totalBytes: number;
+  percent: number;
+  bytesPerSecond: number;
+  status: 'starting' | 'running' | 'completed' | 'cancelled' | 'error' | string;
+  error?: string;
+}
+
 export type {
   DNSStatus,
   ProjectTask,

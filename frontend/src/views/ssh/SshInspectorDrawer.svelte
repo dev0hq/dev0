@@ -3,7 +3,14 @@
   import SshSftpTab from './SshSftpTab.svelte';
   import SshSnippetsTab from './SshSnippetsTab.svelte';
   import SshTunnelsTab from './SshTunnelsTab.svelte';
-  import type { SavedTunnel, SFTPEntry, Snippet, SSHHost, SSHTunnelStatus } from '../../lib/types';
+  import type {
+    SavedTunnel,
+    SFTPEntry,
+    SFTPTransferProgress,
+    Snippet,
+    SSHHost,
+    SSHTunnelStatus,
+  } from '../../lib/types';
 
   interface Props {
     drawerTab: 'sftp' | 'tunnels' | 'snippets';
@@ -14,6 +21,8 @@
     sftpLoading?: boolean;
     sftpBusy?: boolean;
     sftpError?: string;
+    sftpTransfers?: SFTPTransferProgress[];
+    sftpErrorEntry?: SFTPEntry | null;
     tunnels: SSHTunnelStatus[];
     savedTunnels?: SavedTunnel[];
     tunKind?: 'local' | 'remote' | 'socks';
@@ -36,6 +45,9 @@
     onSftpOpen: (entry: SFTPEntry) => void;
     onSftpUpload: () => void;
     onSftpDownload: (entry: SFTPEntry) => void;
+    onSftpCancelTransfer?: (id: string) => void;
+    onSftpDismissTransfer?: (id: string) => void;
+    onSftpOpenTransferFolder?: (localPath: string) => void;
     onSftpMkdir: (name: string) => string | null;
     onSftpRename: (entry: SFTPEntry, nextName: string) => string | null;
     onSftpChmod: (entry: SFTPEntry, modeOctal: string) => string | null;
@@ -69,6 +81,8 @@
     sftpLoading = false,
     sftpBusy = false,
     sftpError = '',
+    sftpTransfers = [],
+    sftpErrorEntry = null,
     tunnels,
     savedTunnels = [],
     tunKind = 'local',
@@ -91,6 +105,9 @@
     onSftpOpen,
     onSftpUpload,
     onSftpDownload,
+    onSftpCancelTransfer = () => {},
+    onSftpDismissTransfer = () => {},
+    onSftpOpenTransferFolder = () => {},
     onSftpMkdir,
     onSftpRename,
     onSftpChmod,
@@ -131,12 +148,17 @@
       {sftpLoading}
       {sftpBusy}
       {sftpError}
+      {sftpTransfers}
+      {sftpErrorEntry}
       {onSftpDirChange}
       {onSftpUp}
       {onSftpLoad}
       {onSftpOpen}
       {onSftpUpload}
       {onSftpDownload}
+      {onSftpCancelTransfer}
+      {onSftpDismissTransfer}
+      {onSftpOpenTransferFolder}
       {onSftpMkdir}
       {onSftpRename}
       {onSftpChmod}
