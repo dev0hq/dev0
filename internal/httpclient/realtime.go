@@ -240,7 +240,7 @@ func StreamSSE(ctx context.Context, rawURL string, headers map[string]string, on
 				lineBuf = append(lineBuf, frag...)
 				return string(lineBuf), nil
 			}
-			if err == bufio.ErrBufferFull {
+			if errors.Is(err, bufio.ErrBufferFull) {
 				lineBuf = append(lineBuf, frag...)
 				continue
 			}

@@ -413,32 +413,6 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	}, nil
 }
 
-func defaultCoUpdateOps(endpoint string) CoUpdateOps {
-	return CoUpdateOps{
-		ShutdownDaemon: func(ctx context.Context) error {
-			return stopDaemonGracefully(ctx, endpoint, defaultCoUpdateShutdown)
-		},
-		StartDaemon: func(ctx context.Context, _ string) error {
-			return StartDaemonProcess(ctx, endpoint)
-		},
-		DaemonVersion: func(ctx context.Context) (string, error) {
-			ep := strings.TrimSpace(endpoint)
-			if ep == "" {
-				var err error
-				ep, err = daemon.DefaultEndpoint()
-				if err != nil {
-					return "", err
-				}
-			}
-			st, err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Status(ctx)
-			if err != nil {
-				return "", err
-			}
-			return st.Version, nil
-		},
-	}
-}
-
 func stopDaemonGracefully(ctx context.Context, endpoint string, timeout time.Duration) error {
 	ep := strings.TrimSpace(endpoint)
 	if ep == "" {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-	maxSMTPMessageBytes = 4 << 20  // 4 MiB per message
+	maxSMTPMessageBytes = 4 << 20 // 4 MiB per message
 	maxSMTPMessages     = 200
 	maxSMTPRetainedMem  = 64 << 20 // 64 MiB total retained raw+body memory cap
 	maxSMTPCmdLineBytes = 4096     // 4 KiB per SMTP command line
@@ -218,7 +219,7 @@ func readBoundedSMTPLine(br *bufio.Reader, maxBytes int) (string, error) {
 			buf = append(buf, frag...)
 			return string(buf), nil
 		}
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			buf = append(buf, frag...)
 			continue
 		}
@@ -263,7 +264,7 @@ func (s *SMTPFallbackServer) handleConn(conn net.Conn) {
 	for {
 		line, err := readBoundedSMTPLine(rw.Reader, maxSMTPCmdLineBytes)
 		if err != nil {
-			if err == errSMTPLineTooLong {
+			if errors.Is(err, errSMTPLineTooLong) {
 				_ = writeLine("500 Line too long")
 			}
 			return
@@ -304,7 +305,7 @@ func (s *SMTPFallbackServer) handleConn(conn net.Conn) {
 			for {
 				dl, derr := readBoundedSMTPLine(rw.Reader, maxSMTPDataLineLen)
 				if derr != nil {
-					if derr == errSMTPLineTooLong {
+					if errors.Is(derr, errSMTPLineTooLong) {
 						_ = writeLine("500 Line too long")
 					}
 					return
