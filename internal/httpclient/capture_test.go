@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTrafficProxyLifecycleAndCapture(t *testing.T) {
@@ -27,6 +28,13 @@ func TestTrafficProxyLifecycleAndCapture(t *testing.T) {
 		return strings.ReplaceAll(s, "my-secret-value", "[REDACTED]")
 	}
 	tp := NewTrafficProxy(redact)
+	recorded := make(chan struct{}, 8)
+	tp.SetOnRecord(func(CapturedExchange) {
+		select {
+		case recorded <- struct{}{}:
+		default:
+		}
+	})
 	if err := tp.Start("", upstream.URL); err != nil {
 		t.Fatalf("start traffic proxy: %v", err)
 	}
@@ -58,6 +66,11 @@ func TestTrafficProxyLifecycleAndCapture(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated || !strings.Contains(string(respBody), `/api/items?a=1`) {
 		t.Fatalf("unexpected proxied response: status=%d body=%s", resp.StatusCode, respBody)
+	}
+	select {
+	case <-recorded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for captured exchange")
 	}
 
 	list := tp.List(10)
@@ -150,6 +163,13 @@ func TestTrafficProxyForwardModeAndTruncationAndRingCap(t *testing.T) {
 	defer upstream.Close()
 
 	tp := NewTrafficProxy(nil)
+	recorded := make(chan struct{}, 8)
+	tp.SetOnRecord(func(CapturedExchange) {
+		select {
+		case recorded <- struct{}{}:
+		default:
+		}
+	})
 	if err := tp.Start("127.0.0.1:0", upstream.URL); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -190,6 +210,11 @@ func TestTrafficProxyForwardModeAndTruncationAndRingCap(t *testing.T) {
 	_ = resp.Body.Close()
 	if len(fullBody) != MaxCapturedBodyBytes+512 {
 		t.Fatalf("expected full proxied response (%d bytes), got %d", MaxCapturedBodyBytes+512, len(fullBody))
+	}
+	select {
+	case <-recorded:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for large captured exchange")
 	}
 	list := tp.List(1)
 	if len(list) != 1 || !list[0].Truncated {

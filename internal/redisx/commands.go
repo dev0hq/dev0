@@ -34,10 +34,18 @@ var safeModeBlockedCommands = map[string]bool{
 	"FAILOVER":     true,
 	"MONITOR":      true,
 	"KEYS":         true,
-	"DEBUG":        true,
-	"SHUTDOWN":     true,
-	"FLUSHDB":      true,
-	"FLUSHALL":     true,
+	"DEBUG":          true,
+	"SHUTDOWN":       true,
+	"FLUSHDB":        true,
+	"FLUSHALL":       true,
+	"MULTI":          true,
+	"SELECT":         true,
+	"SUBSCRIBE":      true,
+	"PSUBSCRIBE":     true,
+	"SSUBSCRIBE":     true,
+	"PSYNC":          true,
+	"SYNC":           true,
+	"RESTORE-ASKING": true,
 }
 
 var readOnlyAllowedCommands = map[string]bool{

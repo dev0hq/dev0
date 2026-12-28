@@ -76,7 +76,7 @@ func hasProxyShellMeta(s string) bool {
 			return true
 		}
 		switch c {
-		case ';', '|', '&', '$', '`', '(', ')', '{', '}', '<', '>', '*', '?', '!', '"', '\'', '\\':
+		case ';', '|', '&', '$', '`', '(', ')', '{', '}', '<', '>', '*', '?', '!', '"', '\'':
 			return true
 		}
 	}
@@ -361,6 +361,7 @@ func startProxyCommandConn(ctx context.Context, bin string, args []string, remot
 		ctx = context.Background()
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = 2 * time.Second
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -371,13 +372,21 @@ func startProxyCommandConn(ctx context.Context, bin string, args []string, remot
 		_ = stdin.Close()
 		return nil, fmt.Errorf("proxy command stdout pipe: %w", err)
 	}
+	jobObj, _ := winproc.NewJobObject()
 	if err := cmd.Start(); err != nil {
+		if jobObj != nil {
+			_ = jobObj.Close()
+		}
 		_ = stdin.Close()
 		_ = stdout.Close()
 		return nil, fmt.Errorf("start proxy command %q: %w", bin, err)
 	}
+	if jobObj != nil {
+		_ = jobObj.Assign(cmd)
+	}
 	return &proxyCmdConn{
 		cmd:        cmd,
+		jobObj:     jobObj,
 		stdin:      stdin,
 		stdout:     stdout,
 		remoteAddr: proxyAddr(remoteAddr),
@@ -391,6 +400,7 @@ func (a proxyAddr) String() string  { return string(a) }
 
 type proxyCmdConn struct {
 	cmd        *exec.Cmd
+	jobObj     *winproc.JobObject
 	stdin      io.WriteCloser
 	stdout     io.ReadCloser
 	remoteAddr net.Addr
@@ -412,6 +422,9 @@ func (c *proxyCmdConn) Close() error {
 	c.closeOnce.Do(func() {
 		_ = c.stdin.Close()
 		_ = c.stdout.Close()
+		if c.jobObj != nil {
+			_ = c.jobObj.Close()
+		}
 		if c.cmd != nil && c.cmd.Process != nil {
 			_ = c.cmd.Process.Kill()
 			err = c.cmd.Wait()

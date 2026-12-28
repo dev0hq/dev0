@@ -223,7 +223,9 @@ func (m *Manager) connectEntry(hostID string, visited map[string]bool) (*clientE
 		return nil, fmt.Errorf("resolve SSH proxy command: %w", perr)
 	}
 	if strings.TrimSpace(proxyCfg.Command) != "" {
-		conn, derr := DialProxyCommand(context.Background(), proxyCfg.Command, proxyCfg.SHA256, h.Host, h.Port, h.Username)
+		dialCtx, dialCancel := context.WithTimeout(context.Background(), handshakeTimeout)
+		defer dialCancel()
+		conn, derr := DialProxyCommand(dialCtx, proxyCfg.Command, proxyCfg.SHA256, h.Host, h.Port, h.Username)
 		if derr != nil {
 			return nil, fmt.Errorf("dial via proxy command: %w", derr)
 		}

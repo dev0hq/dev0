@@ -175,6 +175,34 @@ func redactRedisArgs(args []string) []string {
 				out[i+1] = "[REDACTED]"
 			}
 		}
+	case "XADD":
+		if len(out) >= 4 && isSensitiveRedisKey(out[1]) {
+			for i := 3; i+1 < len(out); i += 2 {
+				out[i+1] = "[REDACTED]"
+			}
+		} else {
+			for i := 3; i+1 < len(out); i += 2 {
+				if isSensitiveRedisKey(out[i]) {
+					out[i+1] = "[REDACTED]"
+				}
+			}
+		}
+	case "JSON.SET":
+		if len(out) >= 4 && (isSensitiveRedisKey(out[1]) || isSensitiveRedisKey(out[2])) {
+			out[3] = "[REDACTED]"
+		}
+	case "LPUSH", "RPUSH", "SADD", "PUBLISH":
+		if len(out) >= 3 && isSensitiveRedisKey(out[1]) {
+			for i := 2; i < len(out); i++ {
+				out[i] = "[REDACTED]"
+			}
+		}
+	case "ZADD":
+		if len(out) >= 4 && isSensitiveRedisKey(out[1]) {
+			for i := 3; i < len(out); i += 2 {
+				out[i] = "[REDACTED]"
+			}
+		}
 	}
 	return out
 }

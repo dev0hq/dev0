@@ -218,11 +218,15 @@ func (s *Supervisor) deliverStreamEventNonBlocking(mp *managedPlugin, st *active
 		return
 	default:
 	}
-	// Buffer full: cancel the stream and replace an unread event with an explicit end error.
-	_ = mp.client.Notify(MethodDBQueryStreamCancel, DBQueryStreamCancelParams{
-		StreamID: st.id,
-		Reason:   "flow-control buffer exceeded",
-	})
+	// Buffer full: cancel asynchronously so RPCClient.readLoop never deadlocks on stdio write backpressure.
+	client := mp.client
+	streamID := st.id
+	go func() {
+		_ = client.Notify(MethodDBQueryStreamCancel, DBQueryStreamCancelParams{
+			StreamID: streamID,
+			Reason:   "flow-control buffer exceeded",
+		})
+	}()
 	st.cancel()
 	if s.cfg.OnLog != nil {
 		s.cfg.OnLog(mp.plugin.Manifest.ID, "warn", fmt.Sprintf("cancelled stream %s: flow-control buffer exceeded", st.id))

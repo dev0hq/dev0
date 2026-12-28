@@ -239,8 +239,8 @@ func hasSensitiveKeywordCI(s string, hasColon bool) bool {
 // mayContainSecret is a zero-alloc conservative pre-filter for every regex in Redact.
 // It returns false only when no rule can possibly match input.
 func mayContainSecret(s string) bool {
-	// Shortest possible match across all rules is 7 bytes ("token=x").
-	if len(s) < 7 {
+	// Shortest possible match across all rules is 5 bytes ("pwd=x").
+	if len(s) < 5 {
 		return false
 	}
 	var hasColon, hasEq, hasAt, hasDash, hasUnder, hasFoldUnicode bool

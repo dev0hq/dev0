@@ -205,6 +205,9 @@ func (api *RedisAPI) RedisStartMonitor(connID string, confirmProd bool) error {
 	if err != nil {
 		return err
 	}
+	if err := redisx.ValidateCommand("MONITOR", c.ReadOnly, false); err != nil {
+		return err
+	}
 	if err := checkRedisProdConfirm(c, confirmProd, "MONITOR"); err != nil {
 		return err
 	}

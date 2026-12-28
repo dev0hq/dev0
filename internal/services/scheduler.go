@@ -303,8 +303,16 @@ func (s *Scheduler) Tick(now time.Time) {
 
 // RunNow executes job immediately inside a dedicated Job Object with timeout & overlap guard.
 func (s *Scheduler) RunNow(job ScheduledJob) (ScheduledJobRun, error) {
+	return s.RunNowContext(context.Background(), job)
+}
+
+// RunNowContext executes job immediately deriving its timeout context from parentCtx and s.stopCh.
+func (s *Scheduler) RunNowContext(parentCtx context.Context, job ScheduledJob) (ScheduledJobRun, error) {
 	if strings.TrimSpace(job.Command) == "" {
 		return ScheduledJobRun{}, fmt.Errorf("job command is required")
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
 	}
 	s.mu.Lock()
 	if s.running[job.ID] {
@@ -326,10 +334,20 @@ func (s *Scheduler) RunNow(job ScheduledJob) (ScheduledJobRun, error) {
 		timeoutSec = maxJobTimeoutSec
 	}
 	started := time.Now().UTC()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
+	stopWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-s.stopCh:
+			cancel()
+		case <-stopWatch:
+		}
+	}()
+	defer close(stopWatch)
 
 	cmd := exec.CommandContext(ctx, systemCmdExe(), systemCmdFlag(), job.Command)
+	cmd.WaitDelay = 2 * time.Second
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	s.mu.Lock()
 	binFn := s.runtimeBinDirs
@@ -353,9 +371,20 @@ func (s *Scheduler) RunNow(job ScheduledJob) (ScheduledJobRun, error) {
 	if runErr == nil && jobObj != nil {
 		_ = jobObj.Assign(cmd)
 	}
+	jobClosed := make(chan struct{})
+	if runErr == nil && jobObj != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = jobObj.Close()
+			case <-jobClosed:
+			}
+		}()
+	}
 	if runErr == nil {
 		runErr = cmd.Wait()
 	}
+	close(jobClosed)
 	if jobObj != nil {
 		_ = jobObj.Close()
 	}

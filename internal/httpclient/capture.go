@@ -189,6 +189,7 @@ func (p *TrafficProxy) loopbackDialContext(timeout time.Duration) func(context.C
 
 type cappedCaptureReader struct {
 	rc        io.ReadCloser
+	mu        sync.Mutex
 	buf       bytes.Buffer
 	limit     int
 	truncated bool
@@ -204,6 +205,7 @@ func newCappedCaptureReader(rc io.ReadCloser, limit int) *cappedCaptureReader {
 func (c *cappedCaptureReader) Read(p []byte) (int, error) {
 	n, err := c.rc.Read(p)
 	if n > 0 {
+		c.mu.Lock()
 		if rem := c.limit - c.buf.Len(); rem > 0 {
 			take := min(n, rem)
 			if take < n {
@@ -213,6 +215,7 @@ func (c *cappedCaptureReader) Read(p []byte) (int, error) {
 		} else {
 			c.truncated = true
 		}
+		c.mu.Unlock()
 	}
 	return n, err
 }
@@ -223,6 +226,8 @@ func (c *cappedCaptureReader) snapshot() (string, bool) {
 	if c == nil {
 		return "", false
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.buf.String(), c.truncated
 }
 

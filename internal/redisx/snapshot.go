@@ -94,7 +94,7 @@ func redactSnapshotPreview(key, val string) (preview, hash string, redacted bool
 	if scrubbed != val {
 		redacted = true
 	}
-	sum := sha256.Sum256([]byte(val))
+	sum := sha256.Sum256([]byte(scrubbed))
 	hash = hex.EncodeToString(sum[:8])
 	if len(scrubbed) > maxSnapshotPreview {
 		scrubbed = scrubbed[:maxSnapshotPreview] + "…"

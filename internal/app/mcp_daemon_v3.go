@@ -214,7 +214,19 @@ func (m *MCPDaemonV3) Notify(method string, params json.RawMessage) (int, error)
 		default:
 		}
 	}
+	app := m.app
 	m.mu.Unlock()
+	if app != nil {
+		if h := app.existingMCPHub(); h != nil {
+			h.mu.Lock()
+			for _, sub := range h.notifySubs {
+				if sub.send(note) {
+					delivered++
+				}
+			}
+			h.mu.Unlock()
+		}
+	}
 	return delivered, nil
 }
 
@@ -347,7 +359,23 @@ func (m *MCPDaemonV3) Stop() error {
 		close(ch)
 		delete(m.subs, id)
 	}
+	app := m.app
 	m.mu.Unlock()
+	if app != nil {
+		if h := app.existingMCPHub(); h != nil {
+			h.mu.Lock()
+			for id, sub := range h.notifySubs {
+				delete(h.notifySubs, id)
+				sub.close()
+			}
+			sessions := h.sessions
+			h.sessions = nil
+			h.mu.Unlock()
+			if sessions != nil {
+				sessions.clear()
+			}
+		}
+	}
 	if m.relay != nil {
 		m.relay.DenyAll("daemon mcp hub stopped")
 	}

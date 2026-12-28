@@ -199,13 +199,13 @@ func newUnifiedJobTrigger(
 	backupFn := newBackupJobTrigger(storeDB, sqlMgr, secrets, logFn)
 	return func(ctx context.Context, job daemon.ScheduledJob) (string, error) {
 		if job.Kind == "task" {
-			return runDaemonTaskJob(storeDB, job.ID, logFn, runtimeBinDirs)
+			return runDaemonTaskJob(ctx, storeDB, job.ID, logFn, runtimeBinDirs)
 		}
 		return backupFn(ctx, job)
 	}
 }
 
-func runDaemonTaskJob(storeDB *store.DB, jobID string, logFn func(source, level, msg string), runtimeBinDirs func() []string) (string, error) {
+func runDaemonTaskJob(ctx context.Context, storeDB *store.DB, jobID string, logFn func(source, level, msg string), runtimeBinDirs func() []string) (string, error) {
 	if storeDB == nil || storeDB.SQL() == nil {
 		return "", errors.New("metadata database unavailable")
 	}
@@ -237,7 +237,7 @@ func runDaemonTaskJob(storeDB *store.DB, jobID string, logFn func(source, level,
 	if runtimeBinDirs != nil {
 		sched.SetRuntimeBinDirs(runtimeBinDirs)
 	}
-	run, err := sched.RunNow(*target)
+	run, err := sched.RunNowContext(ctx, *target)
 	if err != nil {
 		return "", fmt.Errorf("%s", store.Redact(err.Error()))
 	}

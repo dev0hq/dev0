@@ -76,7 +76,7 @@ func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 		return
 	}
 	if !deps.InProcess && (prev.Daemon != next.Daemon || prev.Proxy != next.Proxy || prev.BindAddress != next.BindAddress) {
-		notifyDaemonConfigReload(next.Daemon)
+		notifyDaemonConfigReload(prev.Daemon, next.Daemon)
 	}
 	if !isNativeProxyActive(next) || daemonOwnsProxy(deps, next) {
 		m.stopNativeProxy()
@@ -89,8 +89,8 @@ func (m *SitesModule) OnConfigChanged(prev, next config.Config) {
 	_, _ = m.syncNativeProxy(ctx, true)
 }
 
-func notifyDaemonConfigReload(dcfg config.DaemonConfig) {
-	if !dcfg.Enabled {
+func notifyDaemonConfigReload(prevCfg, nextCfg config.DaemonConfig) {
+	if !prevCfg.Enabled && !nextCfg.Enabled {
 		return
 	}
 	go func() {

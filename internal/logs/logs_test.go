@@ -76,6 +76,10 @@ func TestJSONParserRedactsCompoundKeysAndDeepNesting(t *testing.T) {
 	if !strings.Contains(e.Raw, `"bypass":"ok"`) {
 		t.Fatalf("expected non-secret bypass field preserved, got raw=%q", e.Raw)
 	}
+	en := parseJSON("api", `{"level":"info","msg":"cfg","password":12345,"token":["a","b"]}`)
+	if strings.Contains(en.Raw, "12345") || strings.Contains(en.Raw, `"a"`) {
+		t.Fatalf("expected non-string sensitive JSON values redacted, got raw=%q", en.Raw)
+	}
 
 	// Build JSON nested deeper than maxJSONPrettyDepth (32).
 	deep := `{"password":"deepsecret"}`

@@ -287,11 +287,14 @@ func cancelOverlapped(h windows.Handle, ov *windows.Overlapped) {
 }
 
 func (l *pipeListener) waitConnect(h windows.Handle) error {
-	l.wg.Add(1)
-	defer l.wg.Done()
+	l.mu.Lock()
 	if l.closed.Load() {
+		l.mu.Unlock()
 		return net.ErrClosed
 	}
+	l.wg.Add(1)
+	l.mu.Unlock()
+	defer l.wg.Done()
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return err

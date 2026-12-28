@@ -537,6 +537,8 @@ func (api *HTTPAPI) SubscribeGraphQLWS(
 
 	frames := make([]httpclient.StreamFrame, 0, min(maxEvents, 16))
 	err = httpclient.SubscribeGraphQLWS(ctx, rawURL, headers, initPayload, query, vars, operationName, func(f httpclient.StreamFrame) {
+		f.Data = store.Redact(f.Data)
+		f.Event = store.Redact(f.Event)
 		frames = append(frames, f)
 		if len(frames) >= maxEvents {
 			cancel()
