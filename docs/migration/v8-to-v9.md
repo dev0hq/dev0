@@ -22,7 +22,7 @@
    - Windows PowerShell:
      ```powershell
      Copy-Item "$env:APPDATA\dev0\config.json" "$env:APPDATA\dev0\config.v8.manual.bak.json"
-     Copy-Item "$env:APPDATA\dev0\dev0.sqlite" "$env:APPDATA\dev0\dev0.v8.manual.bak.sqlite"
+     Copy-Item "$env:APPDATA\dev0\dev0.db" "$env:APPDATA\dev0\dev0.v8.manual.bak.db"
      ```
 4. If you have any `schemaVersion: 4` config or workspace manifest, launch `v8.4.x` once so it migrates cleanly to `v7` before installing `v9.0.0`.
 
@@ -52,7 +52,7 @@ Use this procedure if you need to revert to `v8.4.x` after upgrading:
 
 1. **Stop both processes cleanly:**
    ```powershell
-   dev0 --cli daemon stop
+   Stop-Process -Name dev0d -ErrorAction SilentlyContinue # POSIX: pkill dev0d
    Stop-Process -Name dev0 -ErrorAction SilentlyContinue
    ```
 2. **Restore your `v8` config backup atomically:**
@@ -62,7 +62,7 @@ Use this procedure if you need to revert to `v8.4.x` after upgrading:
    *(If you skipped the manual copy, pick the newest `config.v7.*.bak.json` in `%APPDATA%\dev0\`.)*
 3. **Restore the SQLite metadata backup if reverting schema-changing workspace state:**
    ```powershell
-   Copy-Item "$env:APPDATA\dev0\dev0.v8.manual.bak.sqlite" "$env:APPDATA\dev0\dev0.sqlite" -Force
+   Copy-Item "$env:APPDATA\dev0\dev0.v8.manual.bak.db" "$env:APPDATA\dev0\dev0.db" -Force
    ```
 4. **Reinstall `v8.4.x` binaries (`dev0.exe` and `dev0d.exe` together)** so IPC v7 matches on both sides.
 5. **Verify clean rollback:**

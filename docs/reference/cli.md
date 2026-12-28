@@ -15,7 +15,7 @@ Every `--cli` command emits a uniform indented JSON envelope on stdout with `CLI
 }
 ```
 
-On failure, `ok` is `false`, `error` contains the message, stdout remains valid JSON, and the process exits with code `1`. (`--legacy-json` was removed in `v3.0.0`.)
+On failure, `ok` is `false`, `error` contains the message, stdout remains valid JSON, and the process exits with code `1`. (`--legacy-json` was removed in `v9.0.0`.)
 
 ## `--cli` Commands
 
@@ -129,7 +129,7 @@ All user state stays under `%AppData%\dev0\`, separate from the executable or in
 | Command | Mode | Notes |
 | --- | --- | --- |
 | `go build -trimpath -tags production -ldflags "-H windowsgui -s -w" -o build/bin/dev0.exe .` | Desktop app | Production build, no console window |
-| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v7`) |
+| `go build -trimpath -ldflags "-s -w" -o build/bin/dev0d.exe ./cmd/dev0d` | Per-user daemon | Default runtime host (`IPC v8`) |
 | `go build -tags server -o build/bin/dev0-server.exe .` | Headless server | Binds `127.0.0.1:18080` with **no authentication** — keep loopback-only |
 | `go build -tags mcp -o build/bin/dev0-mcp.exe .` | Local AI/UI test server | Dev/testing only (`WAILS_MCP_HOST`, default `127.0.0.1`); never use for release builds |
 | `GOOS=linux go vet -tags purego ./internal/...` | Cross-OS check | Non-Windows compilation/vet verification |

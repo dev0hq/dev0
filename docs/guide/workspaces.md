@@ -1,6 +1,6 @@
 # Declarative Workspaces (`.dev0.json` v7)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v7.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v8.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
 
 ## `.dev0.json` v7 Manifest
 

@@ -92,3 +92,5 @@ pre-push:
     fe-test:
       root: frontend/
       run: npm test
+    docs-sync:
+      run: node scripts/check-docs-sync.mjs

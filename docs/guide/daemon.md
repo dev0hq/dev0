@@ -50,7 +50,7 @@ Every message is a **4-byte big-endian length prefix** followed by a strict JSON
 Source: [`cmd/dev0d/main.go`](../../cmd/dev0d/main.go).
 
 ```powershell
-dev0d.exe -version              # Print "dev0d <version> (ipc v7)" and exit
+dev0d.exe -version              # Print "dev0d <version> (ipc v8)" and exit
 dev0d.exe -print-endpoint       # Print resolved per-user IPC endpoint and exit
 dev0d.exe -socket <endpoint>    # Override per-user IPC endpoint (validated)
 ```

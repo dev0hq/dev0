@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli v3, --mcp, --sync-hosts, --in-process)"]
+    Main["main.go (bootstrap, --cli v4, --mcp, --sync-hosts, --in-process)"]
     Daemon["cmd/dev0d (default per-user runtime daemon, IPC v8, shared data plane DBPoolBroker v3, MCP Hub v4, WindowSyncHub v3)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]

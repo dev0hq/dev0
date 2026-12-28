@@ -180,7 +180,7 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.WriteTimeout = defaultWriteTimeout
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "8.0.0-dev"
+		cfg.Version = "9.0.0-dev"
 	}
 	return &Server{
 		cfg:            cfg,

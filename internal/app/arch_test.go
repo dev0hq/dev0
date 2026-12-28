@@ -777,7 +777,7 @@ func extractStructJSONTags(t *testing.T, path string, structName string) map[str
 }
 
 // TestArchJSONSchemaParity ensures published JSON schemas exist, parse as valid JSON Schema,
-// and match the Go struct json tags for config v7, workspace v7, service v2, and plugin v6.
+// and match the Go struct json tags for config v8, workspace v8, service v2/v3, and plugin v7.
 func TestArchJSONSchemaParity(t *testing.T) {
 	root := repoRoot(t)
 
@@ -818,7 +818,15 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			},
 		},
 		{
-			relPath:  "docs/public/schemas/plugin.v6.schema.json",
+			relPath:  "docs/public/schemas/service.v3.schema.json",
+			goFile:   "internal/config/services.go",
+			goStruct: "ServiceManifest",
+			nested: map[string][2]string{
+				"readiness": {"internal/config/services.go", "ServiceReadiness"},
+			},
+		},
+		{
+			relPath:  "docs/public/schemas/plugin.v7.schema.json",
 			goFile:   "internal/plugins/manifest.go",
 			goStruct: "PluginManifest",
 		},
@@ -887,20 +895,20 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			compareKeys(spec.relPath+"."+prop, sub.Properties, subTags)
 		}
 
-		if spec.relPath == "docs/public/schemas/plugin.v6.schema.json" {
+		if spec.relPath == "docs/public/schemas/plugin.v7.schema.json" {
 			var caps struct {
 				Items struct {
 					Enum []string `json:"enum"`
 				} `json:"items"`
 			}
 			if err := json.Unmarshal(doc.Properties["capabilities"], &caps); err != nil {
-				t.Fatalf("parse plugin.v6.schema.json capabilities: %v", err)
+				t.Fatalf("parse plugin.v7.schema.json capabilities: %v", err)
 			}
 			want := plugins.AllowedCapabilities()
 			got := append([]string(nil), caps.Items.Enum...)
 			sort.Strings(got)
 			if strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("plugin.v6.schema.json capabilities enum = %v, want %v", got, want)
+				t.Errorf("plugin.v7.schema.json capabilities enum = %v, want %v", got, want)
 			}
 		}
 	}

@@ -80,11 +80,11 @@ Local Windows ConPTY tabs rooted at any project directory, streamed over `pty:lo
 
 - **Workspaces (`.dev0.json` v6):** Declarative runtimes, services, routes, watchers, tasks, `overlays` (`local`/`staging`/`prod-tunneled` with `confirmProd` + Safe Mode auto-arming), `queriesDir` (`.dev0/queries/*.sql`), `worktree` stack templates, path-free `.dev0.lock` v2, `.dev0.vault` encrypted secrets, and SHA-256 verified zero-secret **`.dev0.bundle`** team bundles. See [Declarative Workspaces](/guide/workspaces).
 - **Remotes (`Devbox` v4):** Canonical `SSHHostID`-linked remote SSH devboxes with `systemd`/`supervisord`/`docker-compose`/`pm2` control, bounded redacted log streaming, and loopback-only tunnel matrices. See [Remote SSH Devboxes](/guide/remotes).
-- **Plugins (opt-in, Protocol v5):** Tier A declarative `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC plugins (`v5`/`v4`/`v3` negotiation, legacy `v2` shim retired; live `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`, `log:parser`, and `db:driver:stream`). See [Packs & Plugins](/guide/plugins).
+- **Plugins (opt-in, Protocol v7):** Tier A declarative `packs.d/` JSON packs and Tier B out-of-process stdio JSON-RPC plugins (`v7`/`v6`/`v5` negotiation, legacy `v4` retired; live `ui:tab`, `formatter:sql`, `formatter:redis`, `mcp:tool`, `log:parser`, and `db:driver:stream` with cancel/credits). See [Packs & Plugins](/guide/plugins).
 
 ## 11. Settings, Global Search v2, Multi-Window Sync v2, Doctor & Mailpit
 
 - **Settings:** Configure `theme` (`system` / `dark` / `light`), `accentOverride`, `density` (`compact` / `comfortable`), `fontSize`, `wwwRoots`, `tld`, `bindAddress`, `proxy`, `daemon` (incl. `ownProxy`/`ownTunnels`/`ownScheduler`), `worktrees`, `windowSync`, `mcp` (incl. session-scoped non-prod approval rules & redacted audit export), backups, profiles, custom editors, hooks, tray behavior, global hotkey, and updater preferences.
 - **Global Search v2 (`Ctrl+K`):** Server-backed `GlobalSearchV2` across sites, services, DB objects, Redis connections, HTTP collections, workspaces, and commands.
-- **Multi-Window Sync v2 (`v7.0.0`):** Pop out modules into independent windows synchronized via `dev0d` IPC v6 `WindowSyncHub` v2 (`window.state.{set,get}`, active workspace/overlay, detached panes, and connection lock presence).
+- **Multi-Window Sync v3 (`v9.0.0`):** Pop out modules into independent windows synchronized via `dev0d` IPC v8 `WindowSyncHub` v3 (`window.state.{set,get,push}`, lease-heartbeat locks, active workspace/overlay, detached panes, and connection lock presence).
 - **Doctor & Mailpit:** Titlebar diagnostics modal (or `dev0.exe --cli doctor`) and local unread Mailpit quick-jump inbox viewer in `ShellStatusBar`.

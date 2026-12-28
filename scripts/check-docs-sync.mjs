@@ -33,10 +33,11 @@ function walkFiles(dir, predicate, out = []) {
 
 // 1. Verify required JSON schemas exist and parse cleanly.
 const requiredSchemas = [
-  'docs/public/schemas/config.v7.schema.json',
-  'docs/public/schemas/dev0.v7.schema.json',
-  'docs/public/schemas/plugin.v6.schema.json',
+  'docs/public/schemas/config.v8.schema.json',
+  'docs/public/schemas/dev0.v8.schema.json',
+  'docs/public/schemas/plugin.v7.schema.json',
   'docs/public/schemas/service.v2.schema.json',
+  'docs/public/schemas/service.v3.schema.json',
 ];
 for (const rel of requiredSchemas) {
   if (!exists(rel)) {

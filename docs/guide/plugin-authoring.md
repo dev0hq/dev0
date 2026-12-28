@@ -288,7 +288,7 @@ Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such
   "id": "dev0-plugin-duckdb",
   "name": "DuckDB Analytics",
   "version": "1.0.0",
-  "protocolVersion": 6,
+  "protocolVersion": 7,
   "entry": "dev0-plugin-duckdb.exe",
   "sha256": "<64-char-lowercase-hex-sha256>",
   "capabilities": ["db:driver", "db:driver:stream", "ui:tab"],
@@ -301,7 +301,7 @@ Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such
 ```go
 case "plugin.hello":
     reply(req.ID, map[string]any{
-        "protocolVersion": 6,
+        "protocolVersion": 7,
         "features": []string{"db.query", "db.query.stream", "ui.tab"},
     }, "")
 case "db.query":

@@ -55,7 +55,7 @@ All responses and audit entries are automatically scrubbed through `store.Redact
 | `worktree_provision` | Requires `interactive-write` + prod DB clone guard + human approval (`v7.0.0`) |
 | `worktree_teardown` | Requires `interactive-write` + prod DB guard + human approval (`v7.0.0`) |
 | `http_run_collection` | Requires `interactive-write` + human approval (`v7.0.0`) |
-| `plugin:<id>:<tool>` | Federated Plugin Protocol v4–v6 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring |
+| `plugin:<id>:<tool>` | Federated Plugin Protocol v5–v7 `mcp:tool` calls honoring `ReadOnly`, `interactive-write`, and SQLite audit ring |
 
 ## Scoped Non-Prod Session Policies & Audit Query/Export (`v7.0.0` – `v8.0.0`)
 
