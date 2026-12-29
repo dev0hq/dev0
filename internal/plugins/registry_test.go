@@ -95,7 +95,16 @@ func TestFetchAndParseRegistryIndex(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Verify registry index rejects bare arrays and unsigned objects unconditionally.
+	// Without OfficialRegistryPublicKey configured, FetchRegistryIndex fails closed.
+	if _, err := FetchRegistryIndex(context.Background(), srv.URL+"/index.json"); !errors.Is(err, ErrRegistrySignatureInvalid) {
+		t.Fatalf("expected unpinned FetchRegistryIndex rejected with ErrRegistrySignatureInvalid, got %v", err)
+	}
+
+	// With a pinned Ed25519 key configured, unsigned objects and bare arrays fail with ErrRegistrySignatureMissing.
+	origKey := OfficialRegistryPublicKey
+	OfficialRegistryPublicKey = strings.Repeat("01", 32)
+	defer func() { OfficialRegistryPublicKey = origKey }()
+
 	if _, err := FetchRegistryIndex(context.Background(), srv.URL+"/index.json"); !errors.Is(err, ErrRegistrySignatureMissing) {
 		t.Fatalf("expected unsigned registry rejected by FetchRegistryIndex, got %v", err)
 	}
