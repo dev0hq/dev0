@@ -27,6 +27,7 @@ const (
 	defaultDBStreamCredits  = 16
 	dbStreamEventBufCap     = defaultDBStreamCredits * 2
 	dbStreamCreditBatchSize = 4
+	dbStreamClosePollEvery  = 25 * time.Millisecond
 )
 
 // ErrPluginProtocolV4Retired is returned when a plugin only speaks retired Protocol v4 (or lower).
@@ -211,9 +212,36 @@ func (s *Supervisor) CancelDBQueryStream(id, streamID, reason string) error {
 	})
 }
 
+func isLegacyStreamChunksPayload(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var legacy struct {
+		Chunks []json.RawMessage `json:"chunks"`
+	}
+	return json.Unmarshal(raw, &legacy) == nil && len(legacy.Chunks) > 0
+}
+
+func rpcClientClosedState(c *RPCClient) (bool, error) {
+	if c == nil {
+		return true, ErrClientClosed
+	}
+	c.mu.Lock()
+	closed := c.closed
+	closeErr := c.closeErr
+	c.mu.Unlock()
+	if closed && closeErr == nil {
+		closeErr = ErrClientClosed
+	}
+	return closed, closeErr
+}
+
 // StreamDBQueryViaPluginV7 invokes `db.query.stream` using incremental notification frames,
 // host flow-control credits (`db.query.stream.credit`), and cancellation (`db.query.stream.cancel`)
 // on early exit, context cancellation, or backpressure overflow.
+// Initial credits are sent only after the stream is opened (`db.query.stream` response accepted
+// or first chunk received for streamID). Plugin exit or EOF before `db.query.stream.end` returns
+// immediately after draining any buffered events.
 func (s *Supervisor) StreamDBQueryViaPluginV7(
 	ctx context.Context,
 	id string,
@@ -255,12 +283,6 @@ func (s *Supervisor) StreamDBQueryViaPluginV7(
 	st := mp.registerStream(streamID)
 	defer mp.unregisterStream(streamID, st)
 
-	// Send initial flow-control credits so credit-aware v7 plugins can start streaming.
-	_ = mp.client.Notify(MethodDBQueryStreamCredit, DBQueryStreamCreditParams{
-		StreamID: streamID,
-		Credits:  defaultDBStreamCredits,
-	})
-
 	type rpcCallOutcome struct {
 		raw json.RawMessage
 		err error
@@ -275,12 +297,75 @@ func (s *Supervisor) StreamDBQueryViaPluginV7(
 	chunkCount := 0
 	pendingCredits := 0
 	gotAnyChunk := false
+	var creditOnce sync.Once
+	sendInitialCredits := func() {
+		creditOnce.Do(func() {
+			_ = mp.client.Notify(MethodDBQueryStreamCredit, DBQueryStreamCreditParams{
+				StreamID: streamID,
+				Credits:  defaultDBStreamCredits,
+			})
+		})
+	}
 	sendCancel := func(reason string) {
 		_ = mp.client.Notify(MethodDBQueryStreamCancel, DBQueryStreamCancelParams{
 			StreamID: streamID,
 			Reason:   reason,
 		})
 	}
+	handleEvent := func(ev dbStreamEvent) (done bool, retErr error) {
+		if ev.isEnd {
+			if msg := strings.TrimSpace(ev.end.Error); msg != "" {
+				return true, errors.New(s.cfg.Redact(msg))
+			}
+			return true, nil
+		}
+		gotAnyChunk = true
+		sendInitialCredits()
+		chunkCount++
+		if chunkCount > maxDBStreamChunksV7 {
+			sendCancel("max chunks exceeded")
+			return true, fmt.Errorf("db.query.stream exceeded %d chunks cap", maxDBStreamChunksV7)
+		}
+		totalRows += len(ev.chunk.Rows)
+		if totalRows > req.MaxRows {
+			sendCancel("maxRows exceeded")
+			return true, fmt.Errorf("db.query.stream exceeded maxRows cap (%d)", req.MaxRows)
+		}
+		if onChunk != nil {
+			if err := onChunk(ev.chunk); err != nil {
+				sendCancel("consumer aborted")
+				return true, err
+			}
+		}
+		pendingCredits++
+		if pendingCredits >= dbStreamCreditBatchSize {
+			_ = mp.client.Notify(MethodDBQueryStreamCredit, DBQueryStreamCreditParams{
+				StreamID: streamID,
+				Credits:  pendingCredits,
+			})
+			pendingCredits = 0
+		}
+		return false, nil
+	}
+	drainBuffered := func() (done bool, retErr error) {
+		for {
+			select {
+			case ev := <-st.events:
+				if d, e := handleEvent(ev); d {
+					return true, e
+				}
+			default:
+				return false, nil
+			}
+		}
+	}
+
+	var pluginDone <-chan struct{}
+	if mp.done != nil {
+		pluginDone = mp.done
+	}
+	closePoll := time.NewTicker(dbStreamClosePollEvery)
+	defer closePoll.Stop()
 
 	for {
 		select {
@@ -288,53 +373,44 @@ func (s *Supervisor) StreamDBQueryViaPluginV7(
 			sendCancel("context cancelled")
 			return totalRows, fmt.Errorf("db.query.stream timed out or cancelled: %w", ctx.Err())
 		case <-st.cancelCh:
+			if d, e := drainBuffered(); d {
+				return totalRows, e
+			}
+			if closed, closeErr := rpcClientClosedState(mp.client); closed {
+				return totalRows, fmt.Errorf("db.query.stream ended unexpectedly before stream end: %w", closeErr)
+			}
+			select {
+			case <-pluginDone:
+				return totalRows, errors.New("db.query.stream ended unexpectedly: plugin exited before stream end")
+			default:
+			}
 			return totalRows, errors.New("db.query.stream cancelled due to flow-control overflow")
+		case <-pluginDone:
+			if d, e := drainBuffered(); d {
+				return totalRows, e
+			}
+			return totalRows, errors.New("db.query.stream ended unexpectedly: plugin exited before stream end")
+		case <-closePoll.C:
+			if closed, closeErr := rpcClientClosedState(mp.client); closed {
+				if d, e := drainBuffered(); d {
+					return totalRows, e
+				}
+				return totalRows, fmt.Errorf("db.query.stream ended unexpectedly before stream end: %w", closeErr)
+			}
 		case ev := <-st.events:
-			if ev.isEnd {
-				if msg := strings.TrimSpace(ev.end.Error); msg != "" {
-					return totalRows, errors.New(s.cfg.Redact(msg))
-				}
-				return totalRows, nil
-			}
-			gotAnyChunk = true
-			chunkCount++
-			if chunkCount > maxDBStreamChunksV7 {
-				sendCancel("max chunks exceeded")
-				return totalRows, fmt.Errorf("db.query.stream exceeded %d chunks cap", maxDBStreamChunksV7)
-			}
-			totalRows += len(ev.chunk.Rows)
-			if totalRows > req.MaxRows {
-				sendCancel("maxRows exceeded")
-				return totalRows, fmt.Errorf("db.query.stream exceeded maxRows cap (%d)", req.MaxRows)
-			}
-			if onChunk != nil {
-				if err := onChunk(ev.chunk); err != nil {
-					sendCancel("consumer aborted")
-					return totalRows, err
-				}
-			}
-			pendingCredits++
-			if pendingCredits >= dbStreamCreditBatchSize {
-				_ = mp.client.Notify(MethodDBQueryStreamCredit, DBQueryStreamCreditParams{
-					StreamID: streamID,
-					Credits:  pendingCredits,
-				})
-				pendingCredits = 0
+			if d, e := handleEvent(ev); d {
+				return totalRows, e
 			}
 		case out := <-rpcDone:
 			if out.err != nil {
 				sendCancel("rpc call failed")
 				return totalRows, out.err
 			}
-			if !gotAnyChunk && len(out.raw) > 0 {
-				var legacy struct {
-					Chunks []json.RawMessage `json:"chunks"`
-				}
-				if json.Unmarshal(out.raw, &legacy) == nil && len(legacy.Chunks) > 0 {
-					sendCancel("legacy payload rejected")
-					return 0, errors.New("plugin returned legacy single-shot db.query.stream chunks payload; Plugin Protocol v8 requires incremental db.query.stream.chunk/end notifications")
-				}
+			if !gotAnyChunk && isLegacyStreamChunksPayload(out.raw) {
+				sendCancel("legacy payload rejected")
+				return 0, errors.New("plugin returned legacy single-shot db.query.stream chunks payload; Plugin Protocol v8 requires incremental db.query.stream.chunk/end notifications")
 			}
+			sendInitialCredits()
 			rpcDone = nil
 		}
 	}

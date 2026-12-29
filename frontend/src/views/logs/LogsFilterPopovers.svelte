@@ -157,6 +157,8 @@
       />
       {#if isMerged}
         <span class="opt-hint muted">Merged view uses auto-detection per file.</span>
+      {:else if selectedParser.startsWith('plugin:')}
+        <span class="opt-hint muted">Plugin log parser active (timeout &amp; redaction enforced).</span>
       {/if}
     </div>
     <div class="opt-group">

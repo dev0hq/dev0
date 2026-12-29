@@ -2,7 +2,13 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -162,31 +168,121 @@ func (api *PluginsAPI) SetPluginAutoStart(id string, enabled bool) error {
 	return nil
 }
 
+type sqliteRegistryPinStore struct {
+	db *store.DB
+}
+
+func (s sqliteRegistryPinStore) LookupPin(registryID string) (ed25519.PublicKey, bool, error) {
+	if s.db == nil || s.db.SQL() == nil {
+		return nil, false, nil
+	}
+	var raw string
+	err := s.db.SQL().QueryRowContext(context.Background(),
+		`SELECT COALESCE(public_key, '') FROM plugin_registry_bookmarks WHERE url = ?`,
+		strings.TrimSpace(registryID),
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, false, nil
+	}
+	pub, err := plugins.ParseEd25519PublicKey(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	return pub, true, nil
+}
+
+func (s sqliteRegistryPinStore) SavePin(registryID string, pub ed25519.PublicKey) error {
+	if s.db == nil || s.db.SQL() == nil {
+		return fmt.Errorf("plugin database is unavailable")
+	}
+	cleanURL := strings.TrimSpace(registryID)
+	pubHex := hex.EncodeToString(pub)
+	res, err := s.db.SQL().ExecContext(context.Background(),
+		`UPDATE plugin_registry_bookmarks SET public_key = ? WHERE url = ? AND (public_key IS NULL OR public_key = '')`,
+		pubHex, cleanURL,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		id, idErr := store.NewSecretRef("reg")
+		if idErr != nil {
+			return idErr
+		}
+		name := deriveRegistryBookmarkName(cleanURL)
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := s.db.SQL().ExecContext(context.Background(),
+			`INSERT INTO plugin_registry_bookmarks (id, name, url, public_key, created_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT(url) DO UPDATE SET public_key = CASE WHEN plugin_registry_bookmarks.public_key = '' THEN excluded.public_key ELSE plugin_registry_bookmarks.public_key END`,
+			id, name, cleanURL, pubHex, now,
+		); err != nil {
+			return err
+		}
+	}
+	existing, ok, lerr := s.LookupPin(cleanURL)
+	if lerr != nil {
+		return lerr
+	}
+	if ok && subtle.ConstantTimeCompare(existing, pub) != 1 {
+		return fmt.Errorf("%w: %s", plugins.ErrRegistryKeyMismatch, cleanURL)
+	}
+	return nil
+}
+
+func deriveRegistryBookmarkName(rawURL string) string {
+	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil {
+		if host := strings.TrimSpace(u.Hostname()); host != "" {
+			return host
+		}
+	}
+	return "Custom registry"
+}
+
+func fetchRegistryEntries(ctx context.Context, deps Deps, indexURL, pinnedPublicKey string) ([]plugins.RegistryEntry, error) {
+	cleanURL := strings.TrimSpace(indexURL)
+	trimmedKey := strings.TrimSpace(pinnedPublicKey)
+	if trimmedKey != "" {
+		pub, err := plugins.ParseEd25519PublicKey(trimmedKey)
+		if err != nil {
+			return nil, err
+		}
+		return plugins.FetchSignedRegistryIndex(ctx, cleanURL, pub)
+	}
+	if cleanURL == plugins.OfficialRegistryURL && strings.TrimSpace(plugins.OfficialRegistryPublicKey) != "" {
+		pub, err := plugins.ParseEd25519PublicKey(plugins.OfficialRegistryPublicKey)
+		if err != nil {
+			return nil, err
+		}
+		return plugins.FetchSignedRegistryIndex(ctx, cleanURL, pub)
+	}
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		entries, _, err := plugins.FetchRegistryIndexWithTOFU(ctx, cleanURL, sqliteRegistryPinStore{db: deps.DB})
+		return entries, err
+	}
+	return plugins.FetchRegistryIndex(ctx, cleanURL)
+}
+
 // CheckRegistryUpdates fetches indexURL and diffs every entry against locally installed plugins and packs.
 func (api *PluginsAPI) CheckRegistryUpdates(indexURL string) ([]plugins.RegistryEntryStatus, error) {
 	return api.CheckSignedRegistryUpdates(indexURL, "")
 }
 
-// CheckSignedRegistryUpdates fetches indexURL, enforces fail-closed Ed25519 signature verification when
-// pinnedPublicKey (hex or base64) or an embedded signature is present, and diffs entries against local installs.
+// CheckSignedRegistryUpdates fetches indexURL, enforces fail-closed Ed25519 signature verification
+// against pinnedPublicKey (if supplied), OfficialRegistryPublicKey (for the official registry), or
+// the SQLite TOFU pin store (for dev and third-party registries), and diffs entries against local installs.
 func (api *PluginsAPI) CheckSignedRegistryUpdates(indexURL, pinnedPublicKey string) ([]plugins.RegistryEntryStatus, error) {
 	deps, _, err := api.m.state()
 	if err != nil {
 		return nil, err
 	}
-	var pinnedBytes []byte
-	trimmedKey := strings.TrimSpace(pinnedPublicKey)
-	if trimmedKey == "" {
-		trimmedKey = strings.TrimSpace(plugins.OfficialRegistryPublicKey)
-	}
-	if trimmedKey != "" {
-		pub, perr := plugins.ParseEd25519PublicKey(trimmedKey)
-		if perr != nil {
-			return nil, perr
-		}
-		pinnedBytes = pub
-	}
-	entries, err := plugins.FetchSignedRegistryIndex(nonNilContext(deps.StopCtx), indexURL, pinnedBytes)
+	entries, err := fetchRegistryEntries(nonNilContext(deps.StopCtx), deps, indexURL, pinnedPublicKey)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +350,7 @@ func (api *PluginsAPI) ListRegistryBookmarks() ([]RegistryBookmark, error) {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return []RegistryBookmark{}, nil
 	}
-	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, url, created_at FROM plugin_registry_bookmarks ORDER BY name, id`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, url, COALESCE(public_key, ''), created_at FROM plugin_registry_bookmarks ORDER BY name, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list registry bookmarks: %w", err)
 	}
@@ -262,7 +358,7 @@ func (api *PluginsAPI) ListRegistryBookmarks() ([]RegistryBookmark, error) {
 	out := make([]RegistryBookmark, 0)
 	for rows.Next() {
 		var b RegistryBookmark
-		if err := rows.Scan(&b.ID, &b.Name, &b.URL, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.Name, &b.URL, &b.PublicKey, &b.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan registry bookmark: %w", err)
 		}
 		out = append(out, b)
@@ -270,7 +366,8 @@ func (api *PluginsAPI) ListRegistryBookmarks() ([]RegistryBookmark, error) {
 	return out, rows.Err()
 }
 
-// SaveRegistryBookmark validates rawURL and persists a named registry bookmark in SQLite.
+// SaveRegistryBookmark validates rawURL and persists a named registry bookmark in SQLite,
+// preserving any existing TOFU-pinned public_key for that URL.
 func (api *PluginsAPI) SaveRegistryBookmark(name, rawURL string) (RegistryBookmark, error) {
 	deps, _, err := api.m.state()
 	if err != nil {
@@ -297,11 +394,12 @@ func (api *PluginsAPI) SaveRegistryBookmark(name, rawURL string) (RegistryBookma
 		URL:       cleanURL,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	if _, err := deps.DB.SQL().ExecContext(context.Background(),
+	if err := deps.DB.SQL().QueryRowContext(context.Background(),
 		`INSERT INTO plugin_registry_bookmarks (id, name, url, created_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(url) DO UPDATE SET name = excluded.name`,
+		 ON CONFLICT(url) DO UPDATE SET name = excluded.name
+		 RETURNING id, COALESCE(public_key, ''), created_at`,
 		bm.ID, bm.Name, bm.URL, bm.CreatedAt,
-	); err != nil {
+	).Scan(&bm.ID, &bm.PublicKey, &bm.CreatedAt); err != nil {
 		return RegistryBookmark{}, fmt.Errorf("save registry bookmark: %w", err)
 	}
 	return bm, nil

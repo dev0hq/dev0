@@ -133,6 +133,9 @@
       >
         {bm.name}
       </UiButton>
+      {#if bm.publicKey}
+        <span class="badge ok mono" title="TOFU-pinned Ed25519 key: {shortHash(bm.publicKey)}">TOFU</span>
+      {/if}
       <UiButton
         size="sm"
         variant="icon"

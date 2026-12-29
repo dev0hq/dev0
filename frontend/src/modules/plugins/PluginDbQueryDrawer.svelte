@@ -1,7 +1,13 @@
 <script lang="ts">
   import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
   import type { PluginInfo } from './api';
-  import { runPluginDbQuery, type PluginDbQueryResult } from './pluginDbRunner';
+  import {
+    hasDbDriverCapability,
+    hasDbStreamCapability,
+    runPluginDbQuery,
+    streamPluginDbQuery,
+    type PluginDbQueryResult,
+  } from './pluginDbRunner';
 
   interface Props {
     plugin: PluginInfo | null;
@@ -24,16 +30,22 @@
     return plugins[0] ?? null;
   });
 
+  const canQuery = $derived(activePlugin ? hasDbDriverCapability(activePlugin) : false);
+  const canStream = $derived(activePlugin ? hasDbStreamCapability(activePlugin) : false);
   const pluginItems = $derived<UiSelectItem[]>(plugins.map((p) => ({ value: p.manifest.id, label: p.manifest.name })));
 
-  async function execute() {
+  async function execute(useStream = false) {
     const target = activePlugin;
     if (!target || running) return;
     running = true;
     error = '';
     try {
-      result = await runPluginDbQuery(target.manifest.id, queryText);
-      onLog?.('plugins', 'ok', `Ran db:driver query on ${target.manifest.name} (${result.durationMs} ms)`);
+      const shouldStream = useStream || (!canQuery && canStream);
+      result = shouldStream
+        ? await streamPluginDbQuery(target.manifest.id, queryText)
+        : await runPluginDbQuery(target.manifest.id, queryText);
+      const label = shouldStream ? 'db:driver:stream' : 'db:driver';
+      onLog?.('plugins', 'ok', `Ran ${label} query on ${target.manifest.name} (${result.durationMs} ms)`);
     } catch (err) {
       error = String(err);
       onLog?.('plugins', 'err', error);
@@ -45,7 +57,7 @@
   function handleKeydown(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
-      void execute();
+      void execute(!canQuery && canStream);
     }
   }
 </script>
@@ -69,16 +81,30 @@
         <span class="muted pdr-hint">Safe Mode enforced</span>
       </div>
       <div class="row-gap-sm">
-        <UiButton
-          size="sm"
-          variant="primary"
-          icon="play"
-          loading={running}
-          disabled={running || !queryText.trim()}
-          onclick={() => void execute()}
-        >
-          Run (Ctrl+Enter)
-        </UiButton>
+        {#if canQuery}
+          <UiButton
+            size="sm"
+            variant="primary"
+            icon="play"
+            loading={running}
+            disabled={running || !queryText.trim()}
+            onclick={() => void execute(false)}
+          >
+            Run (Ctrl+Enter)
+          </UiButton>
+        {/if}
+        {#if canStream}
+          <UiButton
+            size="sm"
+            variant={canQuery ? 'ghost' : 'primary'}
+            icon="layers"
+            loading={running}
+            disabled={running || !queryText.trim()}
+            onclick={() => void execute(true)}
+          >
+            Stream
+          </UiButton>
+        {/if}
         {#if onClose}
           <UiButton variant="icon" size="sm" icon="close" ariaLabel="Close query drawer" onclick={onClose} />
         {/if}
@@ -101,7 +127,11 @@
     {#if result}
       <div class="pdr-res">
         <div class="pdr-res-meta mono muted">
-          <span>Result from {result.pluginId}</span>
+          <span>
+            {result.streamed ? 'Streamed from' : 'Result from'} {result.pluginId}{result.streamed
+              ? ` · ${result.totalRows ?? 0} rows${result.truncated ? ' (truncated)' : ''}`
+              : ''}
+          </span>
           <span>{result.durationMs} ms</span>
         </div>
         <pre class="pdr-out mono">{result.formatted}</pre>

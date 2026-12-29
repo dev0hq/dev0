@@ -120,6 +120,10 @@ func (m *PluginsModule) Migrations() []store.Migration {
 				created_at TEXT NOT NULL
 			);`,
 		},
+		{
+			Version: 3,
+			DDL:     `ALTER TABLE plugin_registry_bookmarks ADD COLUMN public_key TEXT NOT NULL DEFAULT '';`,
+		},
 	}
 }
 
@@ -533,7 +537,7 @@ func (api *PluginsAPI) ListPluginRegistry(indexURL string) ([]plugins.RegistryEn
 	if err != nil {
 		return nil, err
 	}
-	return plugins.FetchRegistryIndex(nonNilContext(deps.StopCtx), indexURL)
+	return fetchRegistryEntries(nonNilContext(deps.StopCtx), deps, indexURL, "")
 }
 
 // InstallFromRegistry downloads, verifies SHA-256 in constant time, and installs an entry without auto-enabling or auto-approving.
