@@ -777,7 +777,7 @@ func extractStructJSONTags(t *testing.T, path string, structName string) map[str
 }
 
 // TestArchJSONSchemaParity ensures published JSON schemas exist, parse as valid JSON Schema,
-// and recursively match the Go struct json tags for config v8, workspace v8, service v2/v3, and plugin v7.
+// and recursively match the Go struct json tags for config v9, workspace v9, service v2/v3, and plugin v8.
 func TestArchJSONSchemaParity(t *testing.T) {
 	root := repoRoot(t)
 
@@ -795,11 +795,11 @@ func TestArchJSONSchemaParity(t *testing.T) {
 
 	specs := []schemaSpec{
 		{
-			relPath:   "docs/public/schemas/config.v8.schema.json",
-			schemaVer: 8,
+			relPath:   "docs/public/schemas/config.v9.schema.json",
+			schemaVer: 9,
 			root: schemaNode{
-				goFile:   "internal/config/schema_v8.go",
-				goStruct: "configFileV8",
+				goFile:   "internal/config/schema_v9.go",
+				goStruct: "configFileV9",
 				nested: map[string]schemaNode{
 					"ui":      {goFile: "internal/config/schema_v8.go", goStruct: "configUISection"},
 					"network": {goFile: "internal/config/schema_v8.go", goStruct: "configNetworkSection"},
@@ -824,11 +824,11 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			},
 		},
 		{
-			relPath:   "docs/public/schemas/dev0.v8.schema.json",
-			schemaVer: 8,
+			relPath:   "docs/public/schemas/dev0.v9.schema.json",
+			schemaVer: 9,
 			root: schemaNode{
-				goFile:   "internal/config/workspace_v8.go",
-				goStruct: "WorkspaceManifestV8",
+				goFile:   "internal/config/workspace_v9.go",
+				goStruct: "WorkspaceManifestV9",
 				nested: map[string]schemaNode{
 					"runtimes": {goFile: "internal/config/workspace_base.go", goStruct: "WorkspaceRuntimes"},
 					"watchers": {goFile: "internal/config/config_clone.go", goStruct: "WatcherSpec"},
@@ -863,7 +863,7 @@ func TestArchJSONSchemaParity(t *testing.T) {
 			},
 		},
 		{
-			relPath: "docs/public/schemas/plugin.v7.schema.json",
+			relPath: "docs/public/schemas/plugin.v8.schema.json",
 			root: schemaNode{
 				goFile:   "internal/plugins/manifest.go",
 				goStruct: "PluginManifest",
@@ -971,20 +971,20 @@ func TestArchJSONSchemaParity(t *testing.T) {
 
 		checkNode(spec.relPath, doc.Properties, spec.root)
 
-		if spec.relPath == "docs/public/schemas/plugin.v7.schema.json" {
+		if spec.relPath == "docs/public/schemas/plugin.v8.schema.json" {
 			var caps struct {
 				Items struct {
 					Enum []string `json:"enum"`
 				} `json:"items"`
 			}
 			if err := json.Unmarshal(doc.Properties["capabilities"], &caps); err != nil {
-				t.Fatalf("parse plugin.v7.schema.json capabilities: %v", err)
+				t.Fatalf("parse plugin.v8.schema.json capabilities: %v", err)
 			}
 			want := plugins.AllowedCapabilities()
 			got := append([]string(nil), caps.Items.Enum...)
 			sort.Strings(got)
 			if strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("plugin.v7.schema.json capabilities enum = %v, want %v", got, want)
+				t.Errorf("plugin.v8.schema.json capabilities enum = %v, want %v", got, want)
 			}
 		}
 	}
