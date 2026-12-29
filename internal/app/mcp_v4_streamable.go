@@ -328,9 +328,10 @@ func (h *mcpHubState) subscribeNotifyForSession(sessionID string) (<-chan mcpNot
 				delete(h.notifySubs, id)
 				cur.close()
 			}
+			sessions := h.sessions
 			h.mu.Unlock()
-			if sessionID != "" && h.sessions != nil {
-				h.sessions.detachSub(sessionID, id)
+			if sessionID != "" && sessions != nil {
+				sessions.detachSub(sessionID, id)
 			}
 		})
 	}, nil

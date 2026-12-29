@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -508,5 +509,144 @@ monDone:
 	time.Sleep(100 * time.Millisecond)
 	if after := runtime.NumGoroutine(); after > baseG+4 {
 		t.Fatalf("possible goroutine leak after stream teardown: before=%d after=%d", baseG, after)
+	}
+}
+
+func TestRESP2LineCapAppErrorPreservesConnAndHonorsContext(t *testing.T) {
+	// 1. Line cap rejects oversized RESP simple strings without unbounded allocation.
+	oversized := "+" + strings.Repeat("A", maxRESPLineBytes+64) + "\r\n"
+	if _, err := readRESPValue(bufio.NewReader(strings.NewReader(oversized)), 0); err == nil || !strings.Contains(err.Error(), "maximum length") {
+		t.Fatalf("expected line-length cap error, got %v", err)
+	}
+	// Top-level error returns *respReplyError; nested array error does not.
+	if _, err := readRESPValue(bufio.NewReader(strings.NewReader("-WRONGTYPE bad\r\n")), 0); err == nil {
+		t.Fatal("expected error for -WRONGTYPE")
+	} else if _, ok := err.(*respReplyError); !ok {
+		t.Fatalf("expected *respReplyError at depth 0, got %T", err)
+	}
+	if _, err := readRESPValue(bufio.NewReader(strings.NewReader("*2\r\n-ERR boom\r\n+OK\r\n")), 0); err == nil {
+		t.Fatal("expected error for array containing error")
+	} else if _, ok := err.(*respReplyError); ok {
+		t.Fatalf("expected non-*respReplyError for nested array error, got %T", err)
+	}
+
+	// 2. Fake server counting accepted connections to prove -ERR/-WRONGTYPE preserve pooled conn
+	// and SLOW sleeps to prove caller ctx deadline is honored.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var accepts atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				r := bufio.NewReader(conn)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					line = strings.TrimRight(line, "\r\n")
+					if !strings.HasPrefix(line, "*") {
+						continue
+					}
+					var n int
+					_, _ = fmt.Sscanf(line[1:], "%d", &n)
+					args := make([]string, 0, n)
+					for range n {
+						hdr, err := r.ReadString('\n')
+						if err != nil {
+							return
+						}
+						var l int
+						_, _ = fmt.Sscanf(strings.TrimRight(hdr, "\r\n")[1:], "%d", &l)
+						buf := make([]byte, l+2)
+						for off := 0; off < len(buf); {
+							rd, err := r.Read(buf[off:])
+							if err != nil {
+								return
+							}
+							off += rd
+						}
+						args = append(args, string(buf[:l]))
+					}
+					switch strings.ToUpper(args[0]) {
+					case "BAD":
+						_, _ = fmt.Fprint(conn, "-ERR unknown command BAD\r\n")
+					case "WRONG":
+						_, _ = fmt.Fprint(conn, "-WRONGTYPE Operation against a key holding the wrong kind of value\r\n")
+					case "SLOW":
+						time.Sleep(400 * time.Millisecond)
+						_, _ = fmt.Fprint(conn, "+DONE\r\n")
+					default:
+						_, _ = fmt.Fprint(conn, "+PONG\r\n")
+					}
+				}
+			}(c)
+		}
+	}()
+
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	var port int
+	_, _ = fmt.Sscanf(portStr, "%d", &port)
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-pool", Label: "Pool Test", Host: host, Port: port, Env: "local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := newDev0DataPlaneExecutor(st, nil, nil, nil)
+	defer exec.Close()
+	ctx := context.Background()
+
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "PING"}); err != nil {
+		t.Fatalf("PING 1: %v", err)
+	}
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "BAD"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("expected -ERR, got %v", err)
+	}
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "WRONG"}); err == nil || !strings.Contains(err.Error(), "WRONGTYPE") {
+		t.Fatalf("expected -WRONGTYPE, got %v", err)
+	}
+	if _, _, err := exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "PING"}); err != nil {
+		t.Fatalf("PING 2: %v", err)
+	}
+	if got := accepts.Load(); got != 1 {
+		t.Fatalf("expected 1 pooled TCP connection preserved across -ERR/-WRONGTYPE, got %d accepts", got)
+	}
+
+	// Concurrent PINGs exercise pooledRESPConn.lastUsed under -race.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				_, _, _ = exec.ExecRedis(ctx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "PING"})
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Caller ctx deadline (80ms) must abort SLOW (400ms) well before the 8s default.
+	shortCtx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, _, err := exec.ExecRedis(shortCtx, daemon.DataPlaneRedisExecRequest{ConnID: "r-pool", Command: "SLOW"}); err == nil {
+		t.Fatal("expected short caller ctx deadline to abort SLOW command")
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+		t.Fatalf("expected SLOW aborted near 80ms caller deadline, took %v", elapsed)
 	}
 }

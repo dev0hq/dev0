@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
@@ -25,6 +28,48 @@ func TestDaemonMCPWiringCatalogAndAutoStart(t *testing.T) {
 	st := wiring.Hub.Status()
 	if !st.Owned || !st.Running || st.URL == "" {
 		t.Fatalf("expected MCP Hub auto-started when owned=true, got %+v", st)
+	}
+	autostartTok := wiring.Token()
+	if len(autostartTok) < 32 {
+		t.Fatalf("expected non-empty autostart bearer token from wiring.Token(), got len=%d", len(autostartTok))
+	}
+	if err := daemon.RegisterIPCv9Handlers(srv, daemon.IPCv9Deps{MCP: wiring.Handler}); err != nil {
+		t.Fatal(err)
+	}
+	ep := testSocketEndpoint(t)
+	ln, err := daemon.Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
+	client := daemon.NewClient(ep, 2*time.Second)
+	var tokResp struct {
+		Status daemon.MCPDaemonStatus `json:"status"`
+		Token  string                 `json:"token"`
+	}
+	if err := client.Call(ctx, "mcp.hub.token", nil, &tokResp); err != nil {
+		t.Fatalf("mcp.hub.token: %v", err)
+	}
+	if !tokResp.Status.Running || tokResp.Token != autostartTok {
+		t.Fatalf("expected mcp.hub.token to return autostart token, got running=%v match=%v", tokResp.Status.Running, tokResp.Token == autostartTok)
+	}
+	var v5 daemon.MCPHubV5Status
+	if err := client.Call(ctx, "mcp.hub.v5.status", nil, &v5); err != nil {
+		t.Fatalf("mcp.hub.v5.status: %v", err)
+	}
+	rawV5, _ := json.Marshal(v5)
+	if strings.Contains(string(rawV5), autostartTok) {
+		t.Fatal("mcp.hub.v5.status leaked bearer token")
+	}
+	if err := client.Call(ctx, "mcp.hub.stop", nil, nil); err != nil {
+		t.Fatalf("mcp.hub.stop: %v", err)
+	}
+	if wiring.Token() != "" {
+		t.Fatal("expected empty token after mcp.hub.stop")
 	}
 
 	b := &dev0dMCPBackend{version: "9.2.0-test", host: host}

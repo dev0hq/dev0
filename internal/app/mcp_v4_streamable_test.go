@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -228,5 +229,50 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 	}
 	if !DaemonOwnDataPlane(config.DaemonConfig{Enabled: true, OwnDataPlane: true}) {
 		t.Fatal("DaemonOwnDataPlane must be true when daemon enabled and ownDataPlane true")
+	}
+}
+
+func TestStopMCPLoopbackServerRaceWithSubscribeCancel(t *testing.T) {
+	p, err := config.ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.EnsureDirs()
+	cfg := config.Defaults(p)
+	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
+	db, err := store.Open(p.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	a, err := newAppWithDepsOptions(p, cfg, db, newMemSecrets(), nil, AppOptions{InProcess: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.host.CloseAll() })
+
+	h := a.mcpHub()
+	for range 50 {
+		sessID, err := h.ensureSessions().create(MCPProtocolVersionV4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, cancel, err := h.subscribeNotifyForSession(sessID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			cancel()
+		}()
+		go func() {
+			defer wg.Done()
+			_ = a.StopMCPLoopbackServer()
+		}()
+		wg.Wait()
 	}
 }

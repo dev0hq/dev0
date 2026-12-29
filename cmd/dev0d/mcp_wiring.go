@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -29,11 +30,44 @@ type DaemonMCPWiring struct {
 	Handler daemon.MCPDaemonHandler
 	Hub     *daemon.MCPHubV3
 	Close   func() error
+
+	tokenMu sync.RWMutex
+	token   string
+}
+
+func (w *DaemonMCPWiring) setToken(tok string) {
+	if w == nil {
+		return
+	}
+	w.tokenMu.Lock()
+	w.token = tok
+	w.tokenMu.Unlock()
+}
+
+// Token returns the active in-memory Bearer token for the daemon-hosted MCP hub,
+// or an empty string when stopped. Never log or persist the returned value.
+func (w *DaemonMCPWiring) Token() string {
+	if w == nil {
+		return ""
+	}
+	if w.Hub != nil {
+		return w.Hub.Token()
+	}
+	w.tokenMu.RLock()
+	defer w.tokenMu.RUnlock()
+	return w.token
+}
+
+func resolveDaemonMCPMode(cfg config.Config) string {
+	if strings.EqualFold(strings.TrimSpace(cfg.MCP.Mode), daemon.MCPModeInteractiveWrite) {
+		return daemon.MCPModeInteractiveWrite
+	}
+	return daemon.MCPModeReadOnly
 }
 
 // WireDaemonMCP constructs a Wails-free daemon.MCPHubV3 with IPC-relayed GUI approval
 // routing (mcp.approval.request / mcp.approval.resolve) and registers lifecycle RPCs
-// (`mcp.hub.start`, `mcp.hub.stop`). Mutating calls strictly fail closed with
+// (`mcp.hub.start`, `mcp.hub.stop`, `mcp.hub.token`). Mutating calls strictly fail closed with
 // daemon.ErrMCPNoGUIApprover when no GUI approver window is registered.
 func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.MCPBackend) (*DaemonMCPWiring, error) {
 	if srv == nil {
@@ -46,6 +80,14 @@ func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.M
 		IPCServer: srv,
 		Redact:    store.Redact,
 	})
+	w := &DaemonMCPWiring{
+		Handler: hub,
+		Hub:     hub,
+	}
+	w.Close = func() error {
+		w.setToken("")
+		return hub.Stop()
+	}
 	if err := srv.Register("mcp.hub.start", func(_ context.Context, params json.RawMessage) (any, error) {
 		var req struct {
 			Mode string `json:"mode,omitempty"`
@@ -60,6 +102,7 @@ func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.M
 		if err != nil {
 			return nil, err
 		}
+		w.setToken(token)
 		return map[string]any{"status": st, "token": token}, nil
 	}); err != nil {
 		return nil, err
@@ -68,25 +111,24 @@ func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.M
 		if err := hub.Stop(); err != nil {
 			return nil, err
 		}
+		w.setToken("")
 		return hub.Status(), nil
 	}); err != nil {
 		return nil, err
 	}
-	return &DaemonMCPWiring{
-		Handler: hub,
-		Hub:     hub,
-		Close:   hub.Stop,
-	}, nil
+	if err := srv.Register("mcp.hub.token", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"status": hub.Status(), "token": hub.Token()}, nil
+	}); err != nil {
+		return nil, err
+	}
+	return w, nil
 }
 
 // wireDaemonMCPFromRuntime builds a Wails-free MCP backend backed by daemonRuntimeHost
 // using the canonical mcpcore catalog and auto-starts the loopback hub when owned is true
 // (daemon.ownMCP=true).
 func wireDaemonMCPFromRuntime(srv *daemon.Server, owned bool, ver string, cfg config.Config, host *daemonRuntimeHost, logFn func(source, level, msg string)) (*DaemonMCPWiring, error) {
-	mode := daemon.MCPModeReadOnly
-	if strings.EqualFold(strings.TrimSpace(cfg.MCP.Mode), daemon.MCPModeInteractiveWrite) {
-		mode = daemon.MCPModeInteractiveWrite
-	}
+	mode := resolveDaemonMCPMode(cfg)
 	backend := &dev0dMCPBackend{
 		version: ver,
 		host:    host,
@@ -97,8 +139,12 @@ func wireDaemonMCPFromRuntime(srv *daemon.Server, owned bool, ver string, cfg co
 		return nil, err
 	}
 	if owned {
-		if _, _, startErr := wiring.Hub.Start(mode, 0); startErr != nil && logFn != nil {
-			logFn("mcp", "warn", fmt.Sprintf("daemon mcp hub autostart failed: %v", store.Redact(startErr.Error())))
+		if _, tok, startErr := wiring.Hub.Start(mode, 0); startErr != nil {
+			if logFn != nil {
+				logFn("mcp", "warn", fmt.Sprintf("daemon mcp hub autostart failed: %v", store.Redact(startErr.Error())))
+			}
+		} else {
+			wiring.setToken(tok)
 		}
 	}
 	return wiring, nil

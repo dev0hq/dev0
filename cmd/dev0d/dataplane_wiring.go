@@ -17,6 +17,7 @@ import (
 const (
 	defaultSQLStreamBatchSize = 50
 	maxSQLStreamBatchSize     = 500
+	defaultRESPExecTimeout    = 8 * time.Second
 )
 
 type dev0DataPlaneExecutor struct {
@@ -313,6 +314,9 @@ func (e *dev0DataPlaneExecutor) StreamSQL(ctx context.Context, streamID string, 
 }
 
 func (e *dev0DataPlaneExecutor) ExecRedis(ctx context.Context, req daemon.DataPlaneRedisExecRequest) (daemon.DataPlaneRedisExecResult, daemon.DataPlanePoolMeta, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	conn, pw, err := e.resolveRedisConn(req.ConnID)
 	if err != nil {
 		return daemon.DataPlaneRedisExecResult{}, daemon.DataPlanePoolMeta{}, scrubDPErr(err, "")
@@ -325,30 +329,55 @@ func (e *dev0DataPlaneExecutor) ExecRedis(ctx context.Context, req daemon.DataPl
 	if err := validateRedisCmd(args, conn.ReadOnly, safeModeDefault(req.SafeMode)); err != nil {
 		return daemon.DataPlaneRedisExecResult{}, meta, err
 	}
+	if err := ctx.Err(); err != nil {
+		return daemon.DataPlaneRedisExecResult{}, meta, err
+	}
 	p, err := e.acquireRESP(ctx, conn, pw)
 	if err != nil {
 		return daemon.DataPlaneRedisExecResult{}, meta, err
 	}
 	start := time.Now()
 	p.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		p.mu.Unlock()
+		return daemon.DataPlaneRedisExecResult{}, meta, err
+	}
 	if p.conn == nil {
 		if p.conn, p.r, err = e.openRESPConn(ctx, conn, pw); err != nil {
 			p.mu.Unlock()
 			return daemon.DataPlaneRedisExecResult{}, meta, err
 		}
 	}
-	_ = p.conn.SetDeadline(time.Now().Add(8 * time.Second))
+	c := p.conn
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		deadline = time.Now().Add(defaultRESPExecTimeout)
+	}
+	_ = c.SetDeadline(deadline)
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = c.SetDeadline(time.Now())
+		close(cancelDone)
+	})
 	var val any
-	if err = writeRESPCommand(p.conn, args); err == nil {
+	if err = writeRESPCommand(c, args); err == nil {
 		val, err = readRESPValue(p.r, 0)
 	}
-	_ = p.conn.SetDeadline(time.Time{})
+	if !stopCancel() {
+		<-cancelDone
+	}
+	_ = c.SetDeadline(time.Time{})
 	if err != nil {
-		p.closeLocked()
+		var appErr *respReplyError
+		if errors.As(err, &appErr) && ctx.Err() == nil {
+			p.lastUsed.Store(time.Now().UnixNano())
+		} else {
+			p.closeLocked()
+		}
 		p.mu.Unlock()
 		return daemon.DataPlaneRedisExecResult{}, meta, scrubDPErr(err, pw)
 	}
-	p.lastUsed = time.Now()
+	p.lastUsed.Store(time.Now().UnixNano())
 	p.mu.Unlock()
 	b, _ := json.Marshal(val)
 	return daemon.DataPlaneRedisExecResult{PoolID: conn.ID, ConnID: conn.ID, Output: string(b), DurationMs: time.Since(start).Milliseconds()}, meta, nil

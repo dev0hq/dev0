@@ -164,6 +164,20 @@ func (m *MCPHubV3) Status() MCPDaemonStatus {
 	}
 }
 
+// Token returns the active in-memory Bearer token while the hub is running,
+// or an empty string when stopped. Never log or persist the returned value.
+func (m *MCPHubV3) Token() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		return ""
+	}
+	return m.token
+}
+
 // RegisterApprover registers a GUI approver window.
 func (m *MCPHubV3) RegisterApprover(windowID string) (int, error) {
 	if m == nil || m.relay == nil {

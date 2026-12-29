@@ -62,8 +62,10 @@ func (s *Server) handleStreamOpen(ctx context.Context, cc *clientConn, frame Fra
 		fc.Close()
 		sCancel()
 		cc.streamsMu.Lock()
-		delete(cc.streams, streamID)
-		delete(cc.streamCredits, streamID)
+		if cc.streamCredits[streamID] == fc {
+			delete(cc.streams, streamID)
+			delete(cc.streamCredits, streamID)
+		}
 		cc.streamsMu.Unlock()
 	}
 
