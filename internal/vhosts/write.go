@@ -250,6 +250,17 @@ func SyncVhosts(webServer, baseDir, certsDir, bindAddr string, sites []Site, res
 	}
 }
 
+const defaultNginxServerConf = "_00-default.conf"
+
+func renderNginxDefaultServer(bindAddr string, includeTLS bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "server {\n    listen %s:80 default_server;\n    server_name _;\n    return 404 \"dev0: unknown local site $host\\n\";\n}\n", bindAddr)
+	if includeTLS {
+		fmt.Fprintf(&b, "server {\n    listen %s:443 ssl default_server;\n    server_name _;\n    ssl_reject_handshake on;\n}\n", bindAddr)
+	}
+	return b.String()
+}
+
 // SyncNginxVhosts writes conf/nginx/nginx.conf (if missing) and one sites-enabled/<domain>.conf per site.
 func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePHPPort func(Site) int) (VhostSyncResult, error) {
 	if strings.TrimSpace(bindAddr) == "" {
@@ -285,10 +296,15 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 	} else if !os.IsNotExist(lerr) {
 		return VhostSyncResult{}, fmt.Errorf("stat custom nginx template %s: %w", customTplPath, lerr)
 	}
-	keep := make(map[string]bool, len(sites))
+	keep := make(map[string]bool, len(sites)+1)
+	siteCount := 0
+	anyTLS := false
 	for _, s := range sites {
 		if err := ValidateDomain(s.Domain); err != nil {
 			continue
+		}
+		if s.TLSEnabled {
+			anyTLS = true
 		}
 		phpPort := 9000
 		if resolvePHPPort != nil {
@@ -331,9 +347,15 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		}
 		fileName := s.Domain + ".conf"
 		keep[strings.ToLower(fileName)] = true
+		siteCount++
 		if err := fsutil.WriteAtomicTemp(sitesDir, fileName+".tmp-*", filepath.Join(sitesDir, fileName), []byte(rendered), 0o644); err != nil {
 			return VhostSyncResult{}, err
 		}
+	}
+	defaultConf := renderNginxDefaultServer(formatListenAddr(validatedBind), anyTLS)
+	keep[strings.ToLower(defaultNginxServerConf)] = true
+	if err := fsutil.WriteAtomicTemp(sitesDir, defaultNginxServerConf+".tmp-*", filepath.Join(sitesDir, defaultNginxServerConf), []byte(defaultConf), 0o644); err != nil {
+		return VhostSyncResult{}, err
 	}
 	if entries, err := os.ReadDir(sitesDir); err == nil {
 		for _, e := range entries {
@@ -376,7 +398,7 @@ func SyncNginxVhosts(baseDir, certsDir, bindAddr string, sites []Site, resolvePH
 		NginxDir:    nginxDir,
 		ApacheFile:  apacheFile,
 		ApacheError: apacheErr,
-		SitesCount:  len(keep),
+		SitesCount:  siteCount,
 	}, nil
 }
 

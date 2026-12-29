@@ -137,3 +137,46 @@ func TestSyncVhostsNativeWritesNoExternalFiles(t *testing.T) {
 		t.Fatalf("native SyncVhosts should not create conf/ directory, stat err=%v", err)
 	}
 }
+
+func TestSyncNginxVhostsWritesDefaultServer(t *testing.T) {
+	base := t.TempDir()
+	sites := []Site{
+		{Domain: "alpha.test", Runtime: "php", DocRoot: filepath.Join(base, "alpha", "public")},
+	}
+	res, err := SyncNginxVhosts(base, filepath.Join(base, "certs"), "127.0.0.1", sites, nil)
+	if err != nil {
+		t.Fatalf("SyncNginxVhosts(no-tls): %v", err)
+	}
+	if res.SitesCount != 1 {
+		t.Fatalf("SitesCount = %d, want 1 (must not count _00-default.conf)", res.SitesCount)
+	}
+	defPath := filepath.Join(res.NginxDir, "sites-enabled", defaultNginxServerConf)
+	raw, err := os.ReadFile(defPath)
+	if err != nil {
+		t.Fatalf("read _00-default.conf: %v", err)
+	}
+	got := string(raw)
+	if !strings.Contains(got, "listen 127.0.0.1:80 default_server;") || strings.Contains(got, "443 ssl default_server") {
+		t.Fatalf("unexpected non-TLS _00-default.conf:\n%s", got)
+	}
+
+	// With at least one TLS site, port 443 catch-all rejects unmatched handshakes.
+	sites = append(sites, Site{Domain: "secure.test", Runtime: "php", DocRoot: filepath.Join(base, "secure", "public"), TLSEnabled: true})
+	res, err = SyncNginxVhosts(base, filepath.Join(base, "certs"), "127.0.0.1", sites, nil)
+	if err != nil {
+		t.Fatalf("SyncNginxVhosts(with-tls): %v", err)
+	}
+	if res.SitesCount != 2 {
+		t.Fatalf("SitesCount = %d, want 2", res.SitesCount)
+	}
+	raw, err = os.ReadFile(defPath)
+	if err != nil {
+		t.Fatalf("read TLS _00-default.conf: %v", err)
+	}
+	got = string(raw)
+	if !strings.Contains(got, "listen 127.0.0.1:80 default_server;") ||
+		!strings.Contains(got, "listen 127.0.0.1:443 ssl default_server;") ||
+		!strings.Contains(got, "ssl_reject_handshake on;") {
+		t.Fatalf("unexpected TLS _00-default.conf:\n%s", got)
+	}
+}
