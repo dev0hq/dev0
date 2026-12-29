@@ -50,8 +50,9 @@ export function CheckRegistryUpdates(indexURL: string): $CancellablePromise<plug
 }
 
 /**
- * CheckSignedRegistryUpdates fetches indexURL, enforces fail-closed Ed25519 signature verification when
- * pinnedPublicKey (hex or base64) or an embedded signature is present, and diffs entries against local installs.
+ * CheckSignedRegistryUpdates fetches indexURL, enforces fail-closed Ed25519 signature verification
+ * against pinnedPublicKey (if supplied), OfficialRegistryPublicKey (for the official registry), or
+ * the SQLite TOFU pin store (for dev and third-party registries), and diffs entries against local installs.
  */
 export function CheckSignedRegistryUpdates(indexURL: string, pinnedPublicKey: string): $CancellablePromise<plugins$0.RegistryEntryStatus[]> {
     return $Call.ByID(2547254807, indexURL, pinnedPublicKey).then(($result: any) => {
@@ -226,7 +227,8 @@ export function RevokePlugin(id: string): $CancellablePromise<void> {
 }
 
 /**
- * SaveRegistryBookmark validates rawURL and persists a named registry bookmark in SQLite.
+ * SaveRegistryBookmark validates rawURL and persists a named registry bookmark in SQLite,
+ * preserving any existing TOFU-pinned public_key for that URL.
  */
 export function SaveRegistryBookmark(name: string, rawURL: string): $CancellablePromise<$models.RegistryBookmark> {
     return $Call.ByID(4280830342, name, rawURL).then(($result: any) => {
