@@ -15,8 +15,6 @@ const (
 	// ProtocolVersionV7 is the v9.0.0 Plugin Protocol v7 with stream cancellation,
 	// host flow-control credits, and default-signed registries.
 	ProtocolVersionV7 = 7
-	// PluginProtocolVersion is the current active Plugin Protocol version in v9.0.0.
-	PluginProtocolVersion = ProtocolVersionV7
 
 	// Protocol v7 flow-control and cancellation notification methods.
 	MethodDBQueryStreamCancel = "db.query.stream.cancel"
@@ -32,10 +30,10 @@ const (
 )
 
 // ErrPluginProtocolV4Retired is returned when a plugin only speaks retired Protocol v4 (or lower).
-var ErrPluginProtocolV4Retired = errors.New("plugin protocol v4 was retired in v9.0.0; minimum supported protocolVersion is 5")
+var ErrPluginProtocolV4Retired = errors.New("plugin protocol v4 was retired in v9.0.0; minimum supported protocolVersion is 6")
 
 // ErrPluginProtocolV3Retired is returned when a plugin only speaks retired Protocol v3 (or lower).
-var ErrPluginProtocolV3Retired = errors.New("plugin protocol v3 was retired; minimum supported protocolVersion is 5")
+var ErrPluginProtocolV3Retired = errors.New("plugin protocol v3 was retired; minimum supported protocolVersion is 6")
 
 // DBQueryStreamCancelParams requests immediate cancellation of an active DB query stream.
 type DBQueryStreamCancelParams struct {
@@ -114,45 +112,9 @@ func (mp *managedPlugin) unregisterStream(id string, st *activeDBStream) {
 	mp.streamMu.Unlock()
 }
 
-// NegotiateProtocolV7 negotiates Plugin Protocol v7 with a running plugin, falling back
-// cleanly to v6 or v5 while rejecting retired v4 and lower plugins with explicit errors.
+// NegotiateProtocolV7 delegates to NegotiateProtocolV8 (supports v8/v7/v6, rejects <= v5).
 func (s *Supervisor) NegotiateProtocolV7(ctx context.Context, id string) (int, []string, error) {
-	mp, ok := s.get(id)
-	if !ok {
-		return 0, nil, fmt.Errorf("plugin %q is not running", id)
-	}
-	raw, err := mp.client.CallRaw(ctx, MethodPluginHello, HelloParams{
-		ProtocolVersion:    PluginProtocolVersion,
-		MinProtocolVersion: MinPluginProtocolVersion,
-		Capabilities:       append([]string(nil), mp.plugin.Manifest.Capabilities...),
-	})
-	if err != nil {
-		var rpcErr *RPCError
-		if errors.As(err, &rpcErr) && rpcErr.Code == rpcErrMethodNotFound {
-			return 0, nil, ErrPluginProtocolV4Retired
-		}
-		return 0, nil, err
-	}
-	var res HelloResult
-	if uerr := json.Unmarshal(raw, &res); uerr != nil {
-		return 0, nil, fmt.Errorf("decode plugin.hello result: %w", uerr)
-	}
-	switch res.ProtocolVersion {
-	case ProtocolVersionV7, ProtocolVersionV6, ProtocolVersionV5:
-		mp.mu.Lock()
-		mp.protocolVersion = res.ProtocolVersion
-		mp.features = append([]string(nil), res.Features...)
-		mp.mu.Unlock()
-		return res.ProtocolVersion, res.Features, nil
-	default:
-		if res.ProtocolVersion == 4 {
-			return 0, nil, ErrPluginProtocolV4Retired
-		}
-		if res.ProtocolVersion <= 3 {
-			return 0, nil, ErrPluginProtocolV3Retired
-		}
-		return 0, nil, fmt.Errorf("unsupported plugin protocolVersion %d (supported: %d..%d)", res.ProtocolVersion, MinPluginProtocolVersion, PluginProtocolVersion)
-	}
+	return s.NegotiateProtocolV8(ctx, id)
 }
 
 func (s *Supervisor) handleDBStreamNotification(mp *managedPlugin, method string, params json.RawMessage) {
@@ -370,7 +332,7 @@ func (s *Supervisor) StreamDBQueryViaPluginV7(
 				}
 				if json.Unmarshal(out.raw, &legacy) == nil && len(legacy.Chunks) > 0 {
 					sendCancel("legacy payload rejected")
-					return 0, errors.New("plugin returned legacy single-shot db.query.stream chunks payload; Plugin Protocol v7 requires incremental db.query.stream.chunk/end notifications")
+					return 0, errors.New("plugin returned legacy single-shot db.query.stream chunks payload; Plugin Protocol v8 requires incremental db.query.stream.chunk/end notifications")
 				}
 			}
 			rpcDone = nil

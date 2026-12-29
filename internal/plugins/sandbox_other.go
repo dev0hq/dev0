@@ -3,11 +3,15 @@
 package plugins
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/winproc"
 )
@@ -17,6 +21,8 @@ const (
 	DefaultPluginMemoryCapBytes uint64 = 256 << 20
 	// DefaultPluginMaxProcesses limits concurrent child processes inside a plugin sandbox (best-effort).
 	DefaultPluginMaxProcesses uint32 = 8
+	defaultWatchdogInterval          = 250 * time.Millisecond
+	defaultPluginMaxNoFile    uint64 = 1024
 )
 
 // SandboxLimits configures OS-level memory and process caps for supervised Tier B plugins.
@@ -33,10 +39,16 @@ func DefaultSandboxLimits() SandboxLimits {
 	}
 }
 
-// Sandbox applies POSIX process-group isolation and tracks child trees for clean teardown on Close.
+// Sandbox applies POSIX process-group isolation, macOS setrlimit wrapper caps,
+// and a process-group watchdog to guarantee clean teardown on Close.
 type Sandbox struct {
-	job    *winproc.JobObject
-	limits SandboxLimits
+	mu           sync.Mutex
+	job          *winproc.JobObject
+	limits       SandboxLimits
+	pgid         int
+	watchStopCh  chan struct{}
+	watchDoneCh  chan struct{}
+	watchStopped bool
 }
 
 // NewSandbox creates a POSIX process-group sandbox enforcing isolated process-group teardown.
@@ -55,12 +67,47 @@ func NewSandbox(limits SandboxLimits) (*Sandbox, error) {
 }
 
 // ConfigureCmd places cmd into its own POSIX process group so teardown terminates the entire tree.
+// On macOS (darwin), where SYS_PRLIMIT64 is unavailable, it wraps cmd in a POSIX sh trampoline that
+// sets ulimit core=0, nofile<=1024, and best-effort data segment caps before exec-ing the verified binary.
 func (s *Sandbox) ConfigureCmd(cmd *exec.Cmd) {
 	winproc.ConfigureHiddenProcessGroup(cmd)
+	if runtime.GOOS == "darwin" {
+		applyDarwinRLimitWrapper(cmd, s.Limits())
+	}
 }
 
-// Assign records cmd in the POSIX process-group tracker and applies OS resource caps
-// (SYS_PRLIMIT64 on Linux via pure-Go golang.org/x/sys/unix).
+func buildDarwinRLimitScript(limits SandboxLimits) string {
+	nofile := defaultPluginMaxNoFile
+	parts := []string{
+		"ulimit -c 0 2>/dev/null || true",
+		fmt.Sprintf("ulimit -n %d 2>/dev/null || true", nofile),
+	}
+	if limits.MemoryLimitBytes > 0 {
+		kib := limits.MemoryLimitBytes / 1024
+		if kib > 0 {
+			parts = append(parts, fmt.Sprintf("ulimit -d %d 2>/dev/null || true", kib))
+		}
+	}
+	parts = append(parts, `exec "$@"`)
+	return strings.Join(parts, "; ")
+}
+
+func applyDarwinRLimitWrapper(cmd *exec.Cmd, limits SandboxLimits) {
+	if cmd == nil || cmd.Path == "" || len(cmd.Args) == 0 {
+		return
+	}
+	if cmd.Path == "/bin/sh" && len(cmd.Args) >= 3 && cmd.Args[1] == "-c" && strings.Contains(cmd.Args[2], "ulimit -c 0") {
+		return
+	}
+	origArgs := append([]string(nil), cmd.Args...)
+	origArgs[0] = cmd.Path
+	script := buildDarwinRLimitScript(limits)
+	cmd.Path = "/bin/sh"
+	cmd.Args = append([]string{"/bin/sh", "-c", script, "--"}, origArgs...)
+}
+
+// Assign records cmd in the POSIX process-group tracker, applies OS resource caps
+// (SYS_PRLIMIT64 on Linux via pure-Go golang.org/x/sys/unix), and starts the process-group watchdog.
 func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 	if s == nil || s.job == nil {
 		return nil
@@ -70,8 +117,43 @@ func (s *Sandbox) Assign(cmd *exec.Cmd) error {
 	}
 	if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
 		applyChildPrlimit(cmd.Process.Pid, s.limits)
+		s.startWatchdog(cmd.Process.Pid)
 	}
 	return nil
+}
+
+func (s *Sandbox) startWatchdog(pgid int) {
+	if pgid <= 0 {
+		return
+	}
+	s.mu.Lock()
+	if s.watchStopped || s.watchStopCh != nil {
+		s.mu.Unlock()
+		return
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	s.pgid = pgid
+	s.watchStopCh = stopCh
+	s.watchDoneCh = doneCh
+	s.mu.Unlock()
+
+	go func() {
+		defer close(doneCh)
+		ticker := time.NewTicker(defaultWatchdogInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				if err := syscall.Kill(-pgid, 0); err != nil {
+					// Process group already exited.
+					return
+				}
+			}
+		}
+	}()
 }
 
 // Limits returns the configured resource caps for this sandbox.
@@ -82,9 +164,30 @@ func (s *Sandbox) Limits() SandboxLimits {
 	return s.limits
 }
 
-// Close terminates the isolated process group cleanly.
+// Close stops the process-group watchdog and terminates the isolated process group cleanly.
 func (s *Sandbox) Close() error {
-	if s == nil || s.job == nil {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.watchStopped = true
+	stopCh := s.watchStopCh
+	doneCh := s.watchDoneCh
+	pgid := s.pgid
+	s.pgid = 0
+	s.watchStopCh = nil
+	s.watchDoneCh = nil
+	s.mu.Unlock()
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if doneCh != nil {
+		<-doneCh
+	}
+	if pgid > 0 {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}
+	if s.job == nil {
 		return nil
 	}
 	return s.job.Close()

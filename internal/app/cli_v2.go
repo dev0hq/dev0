@@ -7,7 +7,7 @@ import (
 )
 
 // CLIVersion is the structured JSON envelope version emitted by --cli.
-const CLIVersion = 4
+const CLIVersion = 5
 
 // CLIEnvelope wraps every --cli JSON response in a uniform status contract.
 type CLIEnvelope struct {
@@ -77,7 +77,19 @@ func (a *App) DispatchVaultCLI(args []string) (any, error) {
 	return a.runCLIVault(args)
 }
 
-// FormatCLIResponse formats a CLI command result using the v4 JSON envelope.
+// CLIDBCommandName is the top-level `--cli db` subcommand name.
+const CLIDBCommandName = "db"
+
+// CLIMailCommandName is the top-level `--cli mail` subcommand name.
+const CLIMailCommandName = "mail"
+
+// CLIAnalyticsCommandName is the top-level `--cli analytics` subcommand name.
+const CLIAnalyticsCommandName = "analytics"
+
+// CLISchemaCommandName is the top-level `--cli schema` subcommand name.
+const CLISchemaCommandName = "schema"
+
+// FormatCLIResponse formats a CLI command result using the v5 JSON envelope.
 func FormatCLIResponse(command string, res any, err error) (stdout []byte, stderr string, exitCode int) {
 	env := CLIEnvelope{
 		OK:      err == nil,

@@ -208,6 +208,9 @@ func main() {
 		return
 	}
 
+	if exe, exeErr := os.Executable(); exeErr == nil {
+		_, _ = app.CleanupOrphanedBackupExecutables(filepath.Dir(exe))
+	}
 	var appSvc *app.App
 	instanceKey, err := app.LoadOrCreateInstanceKey()
 	if err != nil {

@@ -16,19 +16,24 @@ func TestPluginProtocolV5CapabilitiesAndManifestValidation(t *testing.T) {
 		ID:              "v5-stream",
 		Name:            "V5 Stream Plugin",
 		Version:         "1.0.0",
-		ProtocolVersion: ProtocolVersionV5,
+		ProtocolVersion: ProtocolVersionV6,
 		Entry:           "bin/plugin.exe",
 		SHA256:          strings.Repeat("b", 64),
 		Capabilities:    []string{CapLogParser, CapDBDriverStream},
 	}
 	if err := ValidateManifest(m); err != nil {
-		t.Fatalf("ValidateManifest v5: %v", err)
+		t.Fatalf("ValidateManifest v6: %v", err)
 	}
-	if m.EffectiveProtocolVersion() != ProtocolVersionV5 {
-		t.Fatalf("expected EffectiveProtocolVersion 5, got %d", m.EffectiveProtocolVersion())
+	if m.EffectiveProtocolVersion() != ProtocolVersionV6 {
+		t.Fatalf("expected EffectiveProtocolVersion 6, got %d", m.EffectiveProtocolVersion())
 	}
 
-	// Retired v4, v3 and v2 manifests are rejected cleanly.
+	// Retired v5, v4, v3 and v2 manifests are rejected cleanly.
+	v5 := m
+	v5.ProtocolVersion = 5
+	if err := ValidateManifest(v5); !errors.Is(err, ErrPluginProtocolV5Retired) {
+		t.Fatalf("expected ErrPluginProtocolV5Retired for v5 manifest, got %v", err)
+	}
 	v4 := m
 	v4.ProtocolVersion = 4
 	if err := ValidateManifest(v4); !errors.Is(err, ErrPluginProtocolV4Retired) {
@@ -142,8 +147,8 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Negotiate v7/v6/v5 cleanly.
-	for _, want := range []int{ProtocolVersionV7, ProtocolVersionV6, ProtocolVersionV5} {
+	// Negotiate v8/v7/v6 cleanly.
+	for _, want := range []int{ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6} {
 		sup, cleanup := newMock([]string{CapLogParser, CapDBDriverStream}, want, false)
 		got, _, err := sup.NegotiateProtocolV7(ctx, "p5")
 		if err != nil || got != want {
@@ -153,7 +158,14 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 		cleanup()
 	}
 
-	// Reject legacy v4, v3, missing plugin.hello (-32601), and v2.
+	// Reject legacy v5, v4, v3, missing plugin.hello (-32601), and v2.
+	supV5, cleanupV5 := newMock([]string{CapReadSites}, ProtocolVersionV5, false)
+	if _, _, err := supV5.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV5Retired) {
+		cleanupV5()
+		t.Fatalf("expected ErrPluginProtocolV5Retired on protocolVersion=5, got %v", err)
+	}
+	cleanupV5()
+
 	supV4, cleanupV4 := newMock([]string{CapReadSites}, ProtocolVersionV4, false)
 	if _, _, err := supV4.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV4Retired) {
 		cleanupV4()
@@ -169,9 +181,9 @@ func TestPluginProtocolV5NegotiationLogParserAndDBStream(t *testing.T) {
 	cleanupV3()
 
 	supMissing, cleanupMissing := newMock([]string{CapReadSites}, 2, true)
-	if _, _, err := supMissing.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV4Retired) {
+	if _, _, err := supMissing.NegotiateProtocolV7(ctx, "p5"); !errors.Is(err, ErrPluginProtocolV5Retired) {
 		cleanupMissing()
-		t.Fatalf("expected ErrPluginProtocolV4Retired on -32601, got %v", err)
+		t.Fatalf("expected ErrPluginProtocolV5Retired on -32601, got %v", err)
 	}
 	cleanupMissing()
 
@@ -259,11 +271,11 @@ func TestSupervisorStartNegotiatesV5AndPreservesFeatures(t *testing.T) {
 			return
 		}
 		idCopy := req.ID
-		res, _ := json.Marshal(HelloResult{ProtocolVersion: ProtocolVersionV5, Features: []string{"log:parser", "db:driver:stream"}})
+		res, _ := json.Marshal(HelloResult{ProtocolVersion: ProtocolVersionV6, Features: []string{"log:parser", "db:driver:stream"}})
 		_ = enc.Encode(RPCResponse{JSONRPC: "2.0", ID: &idCopy, Result: res})
 	}()
 	ver, features, err := sup.NegotiateProtocolV7(context.Background(), "feat-v5")
-	if err != nil || ver != ProtocolVersionV5 || len(features) != 2 {
+	if err != nil || ver != ProtocolVersionV6 || len(features) != 2 {
 		t.Fatalf("NegotiateProtocolV7: ver=%d features=%v err=%v", ver, features, err)
 	}
 	// Verify status snapshot reflects negotiated version and features without needing cmd.Process.
@@ -271,7 +283,7 @@ func TestSupervisorStartNegotiatesV5AndPreservesFeatures(t *testing.T) {
 	gotVer := mp.protocolVersion
 	gotFeats := append([]string(nil), mp.features...)
 	mp.mu.Unlock()
-	if gotVer != ProtocolVersionV5 || len(gotFeats) != 2 || gotFeats[0] != "log:parser" {
+	if gotVer != ProtocolVersionV6 || len(gotFeats) != 2 || gotFeats[0] != "log:parser" {
 		t.Fatalf("unexpected managedPlugin state: ver=%d features=%v", gotVer, gotFeats)
 	}
 }

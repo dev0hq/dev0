@@ -95,12 +95,9 @@ func TestFetchAndParseRegistryIndex(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	entries, err := FetchRegistryIndexWithOptions(context.Background(), srv.URL+"/index.json", true)
-	if err != nil || len(entries) != 1 || entries[0].ID != "demo-pack" {
-		t.Fatalf("FetchRegistryIndexWithOptions valid: entries=%+v err=%v", entries, err)
-	}
+	// Verify registry index rejects bare arrays and unsigned objects unconditionally.
 	if _, err := FetchRegistryIndex(context.Background(), srv.URL+"/index.json"); !errors.Is(err, ErrRegistrySignatureMissing) {
-		t.Fatalf("expected unsigned registry rejected by default FetchRegistryIndex, got %v", err)
+		t.Fatalf("expected unsigned registry rejected by FetchRegistryIndex, got %v", err)
 	}
 
 	if _, err := FetchRegistryIndex(context.Background(), srv.URL+"/big.json"); err == nil {
@@ -111,7 +108,7 @@ func TestFetchAndParseRegistryIndex(t *testing.T) {
 		t.Fatal("expected redirect to plain HTTP non-loopback host to be rejected")
 	}
 
-	// Local file:// index array.
+	// Local file:// unsigned bare array must be rejected.
 	tmpFile := filepath.Join(t.TempDir(), "registry.json")
 	arrBytes, err := json.Marshal(idx.Entries)
 	if err != nil {
@@ -120,16 +117,23 @@ func TestFetchAndParseRegistryIndex(t *testing.T) {
 	if err := os.WriteFile(tmpFile, arrBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fileEntries, err := FetchRegistryIndexWithOptions(context.Background(), toFileURL(tmpFile), true)
-	if err != nil || len(fileEntries) != 1 {
-		t.Fatalf("FetchRegistryIndexWithOptions file://: entries=%+v err=%v", fileEntries, err)
+	if _, err := FetchRegistryIndex(context.Background(), toFileURL(tmpFile)); !errors.Is(err, ErrRegistrySignatureMissing) {
+		t.Fatalf("expected bare array file:// registry rejected, got %v", err)
 	}
 
-	// Reject unknown fields and pack requesting capabilities.
-	if _, err := ParseRegistryIndexJSONWithOptions([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","downloadUrl":"https://example.com/p.json","sha256":"`+strings.Repeat("a", 64)+`","extra":true}]`), true); err == nil {
-		t.Fatal("expected unknown field in registry entry to be rejected")
+	// Reject unknown fields and pack requesting capabilities via ValidateRegistryEntry.
+	if _, err := ParseRegistryIndexJSON([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","downloadUrl":"https://example.com/p.json","sha256":"` + strings.Repeat("a", 64) + `","extra":true}]`)); err == nil {
+		t.Fatal("expected bare array / unknown field in registry entry to be rejected")
 	}
-	if _, err := ParseRegistryIndexJSONWithOptions([]byte(`[{"id":"p","name":"P","kind":"pack","version":"1.0.0","capabilities":["db:driver"],"downloadUrl":"https://example.com/p.json","sha256":"`+strings.Repeat("a", 64)+`"}]`), true); err == nil {
+	if err := ValidateRegistryEntry(RegistryEntry{
+		ID:           "p",
+		Name:         "P",
+		Kind:         RegistryKindPack,
+		Version:      "1.0.0",
+		Capabilities: []string{CapDBDriver},
+		DownloadURL:  "https://example.com/p.json",
+		SHA256:       strings.Repeat("a", 64),
+	}); err == nil {
 		t.Fatal("expected pack with capabilities to be rejected")
 	}
 }

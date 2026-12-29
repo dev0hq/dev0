@@ -835,6 +835,34 @@ jobs:
         with:
           subject-path: ${{ steps.slsa-subjects.outputs.subject_path }}
 
+      - name: Sign and verify release artifacts (Cosign/Sigstore keyless, conditional)
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! command -v cosign >/dev/null 2>&1; then
+            echo "::notice::cosign is not available on runner; skipping Sigstore keyless bundle signing (Ed25519ph + SLSA remain active)."
+            exit 0
+          fi
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            echo "::notice::GitHub OIDC id-token environment is not available; skipping Sigstore keyless bundle signing."
+            exit 0
+          fi
+          targets=("dist-release/SHA256SUMS.txt")
+          if [[ -f dist-release/manifest.json ]]; then
+            targets+=("dist-release/manifest.json")
+          fi
+          if [[ -f dist-release/manifest-dev0d.json ]]; then
+            targets+=("dist-release/manifest-dev0d.json")
+          fi
+          issuer="https://token.actions.githubusercontent.com"
+          identity_re="^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@"
+          for target in "${targets[@]}"; do
+            bundle="${target}.sigstore.json"
+            cosign sign-blob --yes --bundle "$bundle" "$target"
+            cosign verify-blob --bundle "$bundle" --certificate-identity-regexp "$identity_re" --certificate-oidc-issuer "$issuer" "$target"
+          done
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:

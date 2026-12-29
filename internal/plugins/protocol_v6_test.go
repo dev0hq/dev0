@@ -79,12 +79,12 @@ func newV6MockSupervisor(t *testing.T, caps []string, replyProto int, handler fu
 }
 
 func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
-	if PluginProtocolVersion != 7 || MinPluginProtocolVersion != 5 {
+	if PluginProtocolVersion != 8 || MinPluginProtocolVersion != 6 {
 		t.Fatalf("unexpected protocol constants: current=%d min=%d", PluginProtocolVersion, MinPluginProtocolVersion)
 	}
 	ctx := context.Background()
 
-	// v7 manifest accepted and EffectiveProtocolVersion == 7; omitted defaults to 5.
+	// v8 manifest accepted and EffectiveProtocolVersion == 8; omitted defaults to 6.
 	m := PluginManifest{
 		ID:              "v6-ok",
 		Name:            "V6 Stream",
@@ -95,19 +95,19 @@ func TestPluginProtocolV6NegotiationAndRetirement(t *testing.T) {
 		Capabilities:    []string{CapDBDriverStream},
 	}
 	if err := ValidateManifest(m); err != nil {
-		t.Fatalf("ValidateManifest v7: %v", err)
+		t.Fatalf("ValidateManifest v8: %v", err)
 	}
-	if m.EffectiveProtocolVersion() != 7 {
-		t.Fatalf("expected EffectiveProtocolVersion 7, got %d", m.EffectiveProtocolVersion())
+	if m.EffectiveProtocolVersion() != 8 {
+		t.Fatalf("expected EffectiveProtocolVersion 8, got %d", m.EffectiveProtocolVersion())
 	}
 	omitted := m
 	omitted.ProtocolVersion = 0
-	if omitted.EffectiveProtocolVersion() != 5 {
-		t.Fatalf("expected omitted protocolVersion to default to 5, got %d", omitted.EffectiveProtocolVersion())
+	if omitted.EffectiveProtocolVersion() != 6 {
+		t.Fatalf("expected omitted protocolVersion to default to 6, got %d", omitted.EffectiveProtocolVersion())
 	}
 
-	// Negotiate v7, v6, v5 cleanly.
-	for _, want := range []int{ProtocolVersionV7, ProtocolVersionV6, ProtocolVersionV5} {
+	// Negotiate v8, v7, v6 cleanly.
+	for _, want := range []int{ProtocolVersionV8, ProtocolVersionV7, ProtocolVersionV6} {
 		sup, cleanup := newV6MockSupervisor(t, []string{CapDBDriverStream}, want, func(enc *json.Encoder, req RPCRequest) {
 			id := req.ID
 			_ = enc.Encode(RPCResponse{
