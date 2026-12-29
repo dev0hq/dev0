@@ -63,7 +63,7 @@ $env:E2E_SCREENSHOT_DIR = 'build/bin/e2e-screenshots'
 npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 ```
 
-## Spec Files (18 files / 65 tests)
+## Spec Files (24 files / 95 tests)
 
 | Spec file | Tests | Coverage |
 | --- | --- | --- |
@@ -85,3 +85,9 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `plan-diff-tx.spec.mjs` | 4 | SQL Plan Diff pane reset/comparison controls, DB pinned transaction controls (`SAVEPOINT`/isolation), and Data Diff v2 / backup keyring dialogs. |
 | `redis-snapshots.spec.mjs` | 4 | Redis keyspace snapshot capture/diff table, cluster shard monitor controls, and prefix memory tree navigation. |
 | `v9.spec.mjs` | 6 | Integrated `v9`-track smoke sweep across studios, settings, deprecation surfacing, flagship v9 features, and compact/dark layout guards. |
+| `mail-fallback.spec.mjs` | 5 | Zero-binary pure-Go SMTP fallback workbench, inbox command palette access, unread statusbar state, narrow viewport, and tab switching. |
+| `plan-drift.spec.mjs` | 5 | SQLite Plan Drift Diff workspace tab, Query/Diff round-trip, connection tree, narrow viewport, and landmark preservation. |
+| `file-analytics.spec.mjs` | 5 | Pure-Go File Analytics SQL tab under Database Query workspace, overflow guards at `1280x720` and `1024x680`, and tablist persistence. |
+| `grpc-streaming.spec.mjs` | 5 | Live gRPC streaming mode rendering, Reflect button presence, HTTP mode cycling (`gRPC`/`Traffic`/`Client`), and narrow viewport guards. |
+| `daemon-dataplane.spec.mjs` | 5 | `daemon.ownDataPlane` opt-in toggle, IPC v8 status copy, enable gating, AI & MCP Hub round-trip, and narrow viewport layout. |
+| `v10-readiness.spec.mjs` | 5 | Integrated `v10.0.0` readiness matrix sweep across studios, light/dark theme switching, landmarks at `1024x680`, and Settings upgrade prep. |

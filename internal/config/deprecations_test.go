@@ -160,6 +160,48 @@ func TestCheckLockfileDeprecations(t *testing.T) {
 	}
 }
 
+func TestV10DeprecationCatalog(t *testing.T) {
+	catalog := V10DeprecationNotices()
+	want := map[string]bool{
+		"CONFIG_SCHEMA_V5_DEPRECATED":         false,
+		"WORKSPACE_SCHEMA_V5_DEPRECATED":      false,
+		"DAEMON_IPC_V7_DEPRECATED":            false,
+		"PLUGIN_PROTOCOL_V5_DEPRECATED":       false,
+		"PLUGIN_UNPINNED_REGISTRY_DEPRECATED": false,
+		"MCP_LEGACY_EVENTS_SSE_DEPRECATED":    false,
+	}
+	for _, n := range catalog {
+		if n.RemoveIn != "v10.0.0" {
+			t.Fatalf("expected RemoveIn v10.0.0 for %s, got %q", n.Code, n.RemoveIn)
+		}
+		if strings.TrimSpace(n.MigrationHint) == "" {
+			t.Fatalf("expected non-empty migration hint for %s", n.Code)
+		}
+		want[n.Code] = true
+	}
+	for code, seen := range want {
+		if !seen {
+			t.Fatalf("missing v10.0.0 deprecation notice %s", code)
+		}
+	}
+
+	cfgNotices, err := CheckConfigDeprecations([]byte(`{"schemaVersion":5,"ui":{"theme":"dark"}}`))
+	if err != nil {
+		t.Fatalf("CheckConfigDeprecations v5: %v", err)
+	}
+	if len(cfgNotices) != 1 || cfgNotices[0].Code != "CONFIG_SCHEMA_V5_DEPRECATED" || cfgNotices[0].RemoveIn != "v10.0.0" {
+		t.Fatalf("expected CONFIG_SCHEMA_V5_DEPRECATED v10.0.0, got %+v", cfgNotices)
+	}
+
+	wsNotices, err := CheckWorkspaceDeprecations([]byte(`{"schemaVersion":5,"name":"legacy-v5"}`))
+	if err != nil {
+		t.Fatalf("CheckWorkspaceDeprecations v5: %v", err)
+	}
+	if len(wsNotices) != 1 || wsNotices[0].Code != "WORKSPACE_SCHEMA_V5_DEPRECATED" || wsNotices[0].RemoveIn != "v10.0.0" {
+		t.Fatalf("expected WORKSPACE_SCHEMA_V5_DEPRECATED v10.0.0, got %+v", wsNotices)
+	}
+}
+
 func TestValidateFileRejectsV3InV8(t *testing.T) {
 	paths, err := ResolvePaths(t.TempDir())
 	if err != nil {

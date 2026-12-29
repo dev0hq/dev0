@@ -315,6 +315,21 @@ jobs:
           fi
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          max_dev0_bytes=$((48 * 1024 * 1024))
+          max_dev0d_bytes=$((25 * 1024 * 1024))
+          dev0_bytes=$(wc -c < build/bin/dev0 | tr -d '[:space:]')
+          dev0d_bytes=$(wc -c < build/bin/dev0d | tr -d '[:space:]')
+          dev0_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0_bytes")
+          dev0d_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0d_bytes")
+          echo "Stripped binary sizes (darwin/${TARGET_ARCH}): dev0=${dev0_mb} MB (limit 48 MB), dev0d=${dev0d_mb} MB (limit 25 MB)"
+          if (( dev0_bytes > max_dev0_bytes )); then
+            echo "::error::macOS dev0 binary exceeds stripped size budget: ${dev0_mb} MB > 48 MB"
+            exit 1
+          fi
+          if (( dev0d_bytes > max_dev0d_bytes )); then
+            echo "::error::macOS dev0d binary exceeds stripped size budget: ${dev0d_mb} MB > 25 MB"
+            exit 1
+          fi
           file build/bin/dev0 build/bin/dev0d
           file build/bin/dev0 | grep -q "$clang_arch"
           file build/bin/dev0d | grep -q "$clang_arch"
@@ -486,6 +501,21 @@ jobs:
           export CGO_ENABLED=1
           go build -trimpath -tags production -ldflags "$ldflags" -o build/bin/dev0 .
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${version}" -o build/bin/dev0d ./cmd/dev0d
+          max_dev0_bytes=$((48 * 1024 * 1024))
+          max_dev0d_bytes=$((25 * 1024 * 1024))
+          dev0_bytes=$(stat -c%s build/bin/dev0)
+          dev0d_bytes=$(stat -c%s build/bin/dev0d)
+          dev0_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0_bytes")
+          dev0d_mb=$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.2f}")' "$dev0d_bytes")
+          echo "Stripped binary sizes (linux/${TARGET_ARCH}): dev0=${dev0_mb} MB (limit 48 MB), dev0d=${dev0d_mb} MB (limit 25 MB)"
+          if (( dev0_bytes > max_dev0_bytes )); then
+            echo "::error::Linux dev0 binary exceeds stripped size budget: ${dev0_mb} MB > 48 MB"
+            exit 1
+          fi
+          if (( dev0d_bytes > max_dev0d_bytes )); then
+            echo "::error::Linux dev0d binary exceeds stripped size budget: ${dev0d_mb} MB > 25 MB"
+            exit 1
+          fi
           expected_elf="x86-64"
           appimage_arch="x86_64"
           appimagetool_sha256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
@@ -756,7 +786,7 @@ jobs:
       - name: Upload staged release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release/*
           if-no-files-found: error
 
@@ -773,21 +803,37 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release
+
+      - name: Select SLSA attestation subjects
+        id: slsa-subjects
+        run: |
+          set -euo pipefail
+          {
+            echo "subject_path<<EOF"
+            echo "dist-release/dev0-*"
+            echo "dist-release/dev0d-*"
+            if [[ -f dist-release/manifest.json ]]; then
+              echo "dist-release/manifest.json"
+            else
+              echo "::notice::Skipping manifest.json SLSA subject (unsigned prerelease)." >&2
+            fi
+            if [[ -f dist-release/manifest-dev0d.json ]]; then
+              echo "dist-release/manifest-dev0d.json"
+            else
+              echo "::notice::Skipping manifest-dev0d.json SLSA subject (unsigned prerelease)." >&2
+            fi
+            echo "dist-release/sbom.cdx.json"
+            echo "dist-release/sbom-frontend.cdx.json"
+            echo "dist-release/SHA256SUMS.txt"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance (SLSA)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        continue-on-error: ${{ contains(github.ref_name, '-') }}
         with:
-          subject-path: |
-            dist-release/dev0-*
-            dist-release/dev0d-*
-            dist-release/manifest.json
-            dist-release/manifest-dev0d.json
-            dist-release/sbom.cdx.json
-            dist-release/sbom-frontend.cdx.json
-            dist-release/SHA256SUMS.txt
+          subject-path: ${{ steps.slsa-subjects.outputs.subject_path }}
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
@@ -812,7 +858,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release
 
       - name: Update dev0hq/scoop-bucket manifest
@@ -924,7 +970,7 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: windows-release-artifacts
+          name: release-artifacts
           path: dist-release
 
       - name: Update dev0hq/homebrew-tap cask
