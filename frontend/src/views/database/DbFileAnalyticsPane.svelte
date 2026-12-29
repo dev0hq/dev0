@@ -1,6 +1,8 @@
 <script lang="ts">
   import { UiButton, UiCodeEditor, UiEmptyState, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { coreApi } from '../../lib/coreApi';
   import { databaseApi, type AnalyticsSourceSummary, type FileAnalyticsResult } from '../../modules/database/api';
+  import { formatAnalyticsCSV, formatAnalyticsJSON } from './fileAnalyticsExport';
 
   interface Props {
     onLog?: (source: string, level: string, message: string) => void;
@@ -23,8 +25,11 @@
   ];
 
   let nextId = 2;
+  let reqSeq = 0;
   let sources = $state<SourceRow[]>([{ id: 1, table: 'data', path: '', format: 'auto' }]);
   let sql = $state('SELECT * FROM data LIMIT 50');
+  let maxRows = $state(500);
+  let timeoutSec = $state(15);
   let busy = $state(false);
   let errMsg = $state('');
   let inspected = $state.raw<Record<number, AnalyticsSourceSummary>>({});
@@ -40,21 +45,42 @@
     sources = sources.filter((s) => s.id !== id);
   }
 
-  async function inspectRow(row: SourceRow) {
-    if (!row.path.trim()) return;
-    errMsg = '';
+  async function pickSourceFile(row: SourceRow) {
     try {
-      const info = await databaseApi.inspectAnalyticsFile(row.path.trim(), row.format);
-      inspected = { ...inspected, [row.id]: info };
-      onLog?.('db', 'info', `Inspected ${info.format}: ${info.rowCount} rows, ${info.columns.length} columns`);
+      const picked = await coreApi.pickFile('Select analytics file', 'CSV / JSONL', '*.csv;*.jsonl;*.ndjson;*.json');
+      if (!picked) return;
+      sources = sources.map((s) => (s.id === row.id ? { ...s, path: picked } : s));
     } catch (err) {
       errMsg = String(err);
     }
   }
 
+  async function inspectRow(row: SourceRow) {
+    if (!row.path.trim()) return;
+    const seq = ++reqSeq;
+    errMsg = '';
+    try {
+      const info = await databaseApi.inspectAnalyticsFile(row.path.trim(), row.format);
+      if (seq !== reqSeq) return;
+      inspected = { ...inspected, [row.id]: info };
+      onLog?.('db', 'info', `Inspected ${info.format}: ${info.rowCount} rows, ${info.columns.length} columns`);
+    } catch (err) {
+      if (seq === reqSeq) errMsg = String(err);
+    }
+  }
+
+  function cancelQuery() {
+    reqSeq++;
+    busy = false;
+    onLog?.('db', 'info', 'Cancelled file analytics query');
+  }
+
   async function runQuery() {
     const valid = sources.filter((s) => s.path.trim() !== '');
     if (valid.length === 0 || !sql.trim() || busy) return;
+    const seq = ++reqSeq;
+    const rowCap = Math.max(1, Math.min(5000, Math.round(Number(maxRows) || 500)));
+    const timeCap = Math.max(1, Math.min(60, Math.round(Number(timeoutSec) || 15)));
     busy = true;
     errMsg = '';
     try {
@@ -65,15 +91,33 @@
           format: s.format,
         })),
         sql: sql.trim(),
-        maxRows: 500,
-        timeoutSec: 15,
+        maxRows: rowCap,
+        timeoutSec: timeCap,
       });
+      if (seq !== reqSeq) return;
       result = res;
       onLog?.('db', 'ok', `File analytics returned ${res.rowCount} row(s) in ${res.durationMs} ms`);
     } catch (err) {
-      errMsg = String(err);
+      if (seq === reqSeq) errMsg = String(err);
     } finally {
-      busy = false;
+      if (seq === reqSeq) busy = false;
+    }
+  }
+
+  async function exportResult(fmt: 'csv' | 'json') {
+    if (!result) return;
+    try {
+      const content = fmt === 'csv' ? formatAnalyticsCSV(result) : formatAnalyticsJSON(result);
+      const saved = await coreApi.saveFileWithDialog(
+        `Export analytics ${fmt.toUpperCase()}`,
+        `analytics-result.${fmt}`,
+        fmt.toUpperCase(),
+        `*.${fmt}`,
+        content,
+      );
+      if (saved) onLog?.('db', 'ok', `Exported analytics ${fmt.toUpperCase()} to ${saved}`);
+    } catch (err) {
+      errMsg = String(err);
     }
   }
 
@@ -88,13 +132,39 @@
   <div class="fa-sources">
     <div class="fa-head">
       <span class="fa-title">Local File SQL Analytics</span>
-      <span class="mono muted fa-hint">Pure-Go SQLite in-memory · Read-only · No CGO/Docker · 64 MiB cap</span>
+      <span class="mono muted fa-hint">Pure-Go SQLite · Read-only · 64 MiB cap</span>
+      <label class="fa-lim mono muted">
+        Rows
+        <input
+          class="ui-input mono fa-num"
+          type="number"
+          min="1"
+          max="5000"
+          bind:value={maxRows}
+          aria-label="Max rows"
+        />
+      </label>
+      <label class="fa-lim mono muted">
+        Timeout (s)
+        <input
+          class="ui-input mono fa-num"
+          type="number"
+          min="1"
+          max="60"
+          bind:value={timeoutSec}
+          aria-label="Timeout seconds"
+        />
+      </label>
       <UiButton size="sm" variant="ghost" icon="plus" disabled={sources.length >= 8} onclick={addSource}>
         Add file
       </UiButton>
-      <UiButton size="sm" variant="primary" icon="play" disabled={busy || !sql.trim()} onclick={() => void runQuery()}>
-        Run SQL
-      </UiButton>
+      {#if busy}
+        <UiButton size="sm" variant="default" onclick={cancelQuery}>Cancel</UiButton>
+      {:else}
+        <UiButton size="sm" variant="primary" icon="play" disabled={!sql.trim()} onclick={() => void runQuery()}>
+          Run SQL
+        </UiButton>
+      {/if}
     </div>
 
     {#each sources as row (row.id)}
@@ -121,6 +191,7 @@
           onValueChange={(v) => (row.format = v as SourceRow['format'])}
           className="fa-fmt"
         />
+        <UiButton size="sm" variant="ghost" onclick={() => void pickSourceFile(row)}>Browse</UiButton>
         <UiButton size="sm" variant="default" disabled={!row.path.trim()} onclick={() => void inspectRow(row)}>
           Inspect
         </UiButton>
@@ -159,8 +230,12 @@
         description="Mount exported files as temporary tables and run read-only SELECT/WITH queries without Docker or DuckDB."
       />
     {:else}
-      <div class="fa-meta mono muted">
-        {result.rowCount} row(s){result.truncated ? ' (truncated)' : ''} · {result.durationMs} ms
+      <div class="fa-meta-bar mono muted">
+        <span>{result.rowCount} row(s){result.truncated ? ' (truncated)' : ''} · {result.durationMs} ms</span>
+        <div class="row-gap-sm">
+          <UiButton size="sm" variant="ghost" onclick={() => void exportResult('csv')}>Export CSV</UiButton>
+          <UiButton size="sm" variant="ghost" onclick={() => void exportResult('json')}>Export JSON</UiButton>
+        </div>
       </div>
       <div class="fa-table-wrap">
         <table class="fa-table mono">
@@ -235,8 +310,28 @@
     width: 120px;
     flex: none;
   }
-  .fa-schema,
-  .fa-meta {
+  .fa-lim {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7143rem;
+  }
+  .fa-num {
+    width: 64px;
+    height: var(--input-h-sm);
+    padding: 0 6px;
+  }
+  .fa-meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.7143rem;
+    padding: 3px 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+  }
+  .fa-schema {
     font-size: 0.7143rem;
     padding: 0 2px;
   }

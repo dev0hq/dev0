@@ -3,7 +3,6 @@ package mailpit
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -12,9 +11,7 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
-	"net/http"
 	"net/mail"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -61,10 +58,12 @@ type LoopbackLinkCheck struct {
 }
 
 type capturedSMTPMessage struct {
-	summary MessageSummary
-	detail  MessageDetail
-	headers map[string][]string
-	raw     string
+	summary     MessageSummary
+	detail      MessageDetail
+	headers     map[string][]string
+	raw         string
+	attachments map[string][]byte
+	attTypes    map[string]string
 }
 
 // SMTPFallbackServer is an optional, zero-binary, pure-Go loopback-only SMTP/MIME capture engine.
@@ -80,6 +79,48 @@ type SMTPFallbackServer struct {
 	sem         chan struct{}
 	stopCh      chan struct{}
 	wg          sync.WaitGroup
+	onChangeSeq uint64
+	onChange    func()
+}
+
+// SetOnChange registers a callback invoked after message mutations; returns an unregister func.
+func (s *SMTPFallbackServer) SetOnChange(fn func()) func() {
+	s.mu.Lock()
+	s.onChangeSeq++
+	id := s.onChangeSeq
+	s.onChange = fn
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		if s.onChangeSeq == id {
+			s.onChange = nil
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *SMTPFallbackServer) emitChange(fn func()) {
+	if fn != nil {
+		fn()
+	}
+}
+
+func msgMemSize(m capturedSMTPMessage) int {
+	n := len(m.raw) + len(m.detail.Text) + len(m.detail.HTML)
+	for _, b := range m.attachments {
+		n += len(b)
+	}
+	return n
+}
+
+func (s *SMTPFallbackServer) removeAtLocked(i int) {
+	s.retainedMem -= msgMemSize(s.messages[i])
+	if s.retainedMem < 0 {
+		s.retainedMem = 0
+	}
+	copy(s.messages[i:], s.messages[i+1:])
+	s.messages[len(s.messages)-1] = capturedSMTPMessage{}
+	s.messages = s.messages[:len(s.messages)-1]
 }
 
 // NewSMTPFallbackServer constructs a stopped pure-Go loopback SMTP capture engine.
@@ -352,7 +393,18 @@ func decodePartBody(raw []byte, cte string) []byte {
 	return raw
 }
 
-func parseMIMEBody(ct string, cte string, body []byte, textOut, htmlOut *string, atts *[]Attachment, depth int) {
+func decodeAttachmentBytes(raw []byte, cte string) []byte {
+	// mime/multipart already decodes quoted-printable; only base64 needs explicit decoding.
+	if strings.EqualFold(strings.TrimSpace(cte), "base64") {
+		cleaned := strings.ReplaceAll(strings.ReplaceAll(string(raw), "\r", ""), "\n", "")
+		if dec, err := base64.StdEncoding.DecodeString(cleaned); err == nil {
+			return dec
+		}
+	}
+	return raw
+}
+
+func parseMIMEBody(ct, cte string, body []byte, textOut, htmlOut *string, atts *[]Attachment, attData *map[string][]byte, attTypes *map[string]string, depth int) {
 	if depth > 6 {
 		return
 	}
@@ -380,43 +432,50 @@ func parseMIMEBody(ct string, cte string, body []byte, textOut, htmlOut *string,
 				pCT = "text/plain"
 			}
 			if fn := p.FileName(); fn != "" {
-				*atts = append(*atts, Attachment{
-					PartID:      fmt.Sprintf("%d-%d", depth, i),
-					FileName:    fn,
-					ContentType: pCT,
-					Size:        int64(len(pdata)),
-				})
+				partID := fmt.Sprintf("%d-%d", depth, i)
+				decoded := decodeAttachmentBytes(pdata, p.Header.Get("Content-Transfer-Encoding"))
+				*atts = append(*atts, Attachment{PartID: partID, FileName: fn, ContentType: pCT, Size: int64(len(decoded))})
+				if attData != nil && len(decoded) <= maxSMTPMessageBytes {
+					if *attData == nil {
+						*attData = make(map[string][]byte)
+					}
+					(*attData)[partID] = append([]byte(nil), decoded...)
+				}
+				if attTypes != nil {
+					if *attTypes == nil {
+						*attTypes = make(map[string]string)
+					}
+					(*attTypes)[partID] = pCT
+				}
 				continue
 			}
-			parseMIMEBody(pCT, p.Header.Get("Content-Transfer-Encoding"), pdata, textOut, htmlOut, atts, depth+1)
+			parseMIMEBody(pCT, p.Header.Get("Content-Transfer-Encoding"), pdata, textOut, htmlOut, atts, attData, attTypes, depth+1)
 		}
 		return
 	}
 	decoded := string(decodePartBody(body, cte))
-	switch strings.ToLower(mediaType) {
-	case "text/html":
+	if strings.EqualFold(mediaType, "text/html") {
 		if *htmlOut == "" {
 			*htmlOut = decoded
 		}
-	default:
-		if *textOut == "" {
-			*textOut = decoded
-		}
+	} else if *textOut == "" {
+		*textOut = decoded
 	}
 }
 
 func (s *SMTPFallbackServer) storeMessage(envFrom string, envTo []string, raw string) {
 	msg, err := mail.ReadMessage(strings.NewReader(raw))
 	headers := make(map[string][]string)
-	from := envFrom
-	to := strings.Join(envTo, ", ")
+	from, to := envFrom, strings.Join(envTo, ", ")
 	cc, subject, textBody, htmlBody := "", "", "", ""
-	var atts []Attachment
+	var (
+		atts     []Attachment
+		attData  map[string][]byte
+		attTypes map[string]string
+	)
 	if err == nil {
 		for k, v := range msg.Header {
-			cp := make([]string, len(v))
-			copy(cp, v)
-			headers[k] = cp
+			headers[k] = append([]string(nil), v...)
 		}
 		if v := msg.Header.Get("From"); v != "" {
 			from = v
@@ -424,14 +483,13 @@ func (s *SMTPFallbackServer) storeMessage(envFrom string, envTo []string, raw st
 		if v := msg.Header.Get("To"); v != "" {
 			to = v
 		}
-		cc = msg.Header.Get("Cc")
-		subject = msg.Header.Get("Subject")
+		cc, subject = msg.Header.Get("Cc"), msg.Header.Get("Subject")
 		bodyBytes, _ := io.ReadAll(io.LimitReader(msg.Body, maxSMTPMessageBytes))
 		ct := msg.Header.Get("Content-Type")
 		if ct == "" {
 			ct = "text/plain; charset=utf-8"
 		}
-		parseMIMEBody(ct, msg.Header.Get("Content-Transfer-Encoding"), bodyBytes, &textBody, &htmlBody, &atts, 0)
+		parseMIMEBody(ct, msg.Header.Get("Content-Transfer-Encoding"), bodyBytes, &textBody, &htmlBody, &atts, &attData, &attTypes, 0)
 	} else {
 		textBody = raw
 	}
@@ -450,45 +508,26 @@ func (s *SMTPFallbackServer) storeMessage(envFrom string, envTo []string, raw st
 	id := fmt.Sprintf("local-%d", s.seq)
 	rec := capturedSMTPMessage{
 		summary: MessageSummary{
-			ID:          id,
-			From:        from,
-			To:          to,
-			Cc:          cc,
-			Subject:     subject,
-			Snippet:     snippetSrc,
-			Attachments: len(atts),
-			Read:        false,
-			Created:     now,
-			Size:        len(raw),
+			ID: id, From: from, To: to, Cc: cc, Subject: subject,
+			Snippet: snippetSrc, Attachments: len(atts), Read: false, Created: now, Size: len(raw),
 		},
 		detail: MessageDetail{
-			ID:          id,
-			From:        from,
-			To:          to,
-			Cc:          cc,
-			Subject:     subject,
-			Created:     now,
-			Attachments: atts,
-			Text:        textBody,
-			HTML:        htmlBody,
+			ID: id, From: from, To: to, Cc: cc, Subject: subject,
+			Created: now, Attachments: atts, Text: textBody, HTML: htmlBody,
 		},
-		headers: headers,
-		raw:     raw,
+		headers:     headers,
+		raw:         raw,
+		attachments: attData,
+		attTypes:    attTypes,
 	}
-	msgMem := len(rec.raw) + len(rec.detail.Text) + len(rec.detail.HTML)
 	s.messages = append(s.messages, rec)
-	s.retainedMem += msgMem
+	s.retainedMem += msgMemSize(rec)
 	for len(s.messages) > maxSMTPMessages || (len(s.messages) > 1 && s.retainedMem > maxSMTPRetainedMem) {
-		ev := s.messages[0]
-		s.retainedMem -= len(ev.raw) + len(ev.detail.Text) + len(ev.detail.HTML)
-		if s.retainedMem < 0 {
-			s.retainedMem = 0
-		}
-		copy(s.messages, s.messages[1:])
-		s.messages[len(s.messages)-1] = capturedSMTPMessage{}
-		s.messages = s.messages[:len(s.messages)-1]
+		s.removeAtLocked(0)
 	}
+	cb := s.onChange
 	s.mu.Unlock()
+	s.emitChange(cb)
 }
 
 // SearchMessages filters locally captured messages newest-first.
@@ -572,151 +611,52 @@ func (s *SMTPFallbackServer) GetHeaders(id string) (map[string][]string, error) 
 // MarkRead sets read status on one captured message.
 func (s *SMTPFallbackServer) MarkRead(id string, read bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range s.messages {
 		if s.messages[i].summary.ID == id {
 			s.messages[i].summary.Read = read
+			cb := s.onChange
+			s.mu.Unlock()
+			s.emitChange(cb)
 			return nil
 		}
 	}
+	s.mu.Unlock()
 	return fmt.Errorf("local SMTP message %q not found", id)
 }
 
 // MarkAllRead marks all captured messages as read.
 func (s *SMTPFallbackServer) MarkAllRead() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range s.messages {
 		s.messages[i].summary.Read = true
 	}
+	cb := s.onChange
+	s.mu.Unlock()
+	s.emitChange(cb)
 }
 
 // Delete removes one captured message by ID.
 func (s *SMTPFallbackServer) Delete(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range s.messages {
 		if s.messages[i].summary.ID == id {
-			s.messages = append(s.messages[:i], s.messages[i+1:]...)
+			s.removeAtLocked(i)
+			cb := s.onChange
+			s.mu.Unlock()
+			s.emitChange(cb)
 			return nil
 		}
 	}
+	s.mu.Unlock()
 	return fmt.Errorf("local SMTP message %q not found", id)
 }
 
 // DeleteAll clears all locally captured SMTP messages.
 func (s *SMTPFallbackServer) DeleteAll() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.messages = nil
-}
-
-// DiagnoseHeaders inspects MIME, Message-ID, Date, SPF, and DKIM headers purely offline (zero DNS).
-func DiagnoseHeaders(msgID string, headers map[string][]string) MessageDiagnostics {
-	get := func(name string) string {
-		for k, v := range headers {
-			if strings.EqualFold(k, name) && len(v) > 0 {
-				return strings.TrimSpace(v[0])
-			}
-		}
-		return ""
-	}
-	diag := MessageDiagnostics{
-		MessageID:    msgID,
-		MIMEValid:    true,
-		ContentType:  get("Content-Type"),
-		HasMessageID: get("Message-ID") != "",
-		HasDate:      get("Date") != "",
-		SPFStatus:    "none",
-		DKIMStatus:   "none",
-	}
-	if diag.ContentType == "" {
-		diag.ContentType = "text/plain"
-	} else if _, _, err := mime.ParseMediaType(diag.ContentType); err != nil {
-		diag.MIMEValid = false
-		diag.Warnings = append(diag.Warnings, "Invalid Content-Type header: "+err.Error())
-	}
-	if !diag.HasMessageID {
-		diag.Warnings = append(diag.Warnings, "Missing Message-ID header")
-	}
-	if !diag.HasDate {
-		diag.Warnings = append(diag.Warnings, "Missing Date header")
-	}
-	if spf := get("Received-SPF"); spf != "" {
-		low := strings.ToLower(spf)
-		if strings.HasPrefix(low, "fail") || strings.HasPrefix(low, "softfail") {
-			diag.SPFStatus = "warn"
-			diag.Warnings = append(diag.Warnings, "SPF header reports "+strings.Fields(spf)[0])
-		} else {
-			diag.SPFStatus = "present"
-		}
-	} else if authRes := strings.ToLower(get("Authentication-Results")); strings.Contains(authRes, "spf=") {
-		diag.SPFStatus = "present"
-	}
-	if dkim := get("DKIM-Signature"); dkim != "" {
-		hasV := strings.Contains(dkim, "v=")
-		hasD := strings.Contains(dkim, "d=")
-		hasS := strings.Contains(dkim, "s=")
-		hasB := strings.Contains(dkim, "b=")
-		if hasV && hasD && hasS && hasB {
-			diag.DKIMStatus = "present"
-		} else {
-			diag.DKIMStatus = "invalid"
-			diag.Warnings = append(diag.Warnings, "DKIM-Signature missing required tags (v, d, s, b)")
-		}
-	}
-	return diag
-}
-
-// CheckLoopbackLinks extracts URLs from text/HTML and probes ONLY loopback URLs safely (no redirects).
-func CheckLoopbackLinks(ctx context.Context, text, html string) []LoopbackLinkCheck {
-	combined := text + "\n" + html
-	seen := make(map[string]bool)
-	var out []LoopbackLinkCheck
-	client := &http.Client{
-		Timeout: 2 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	for _, raw := range actionURLRe.FindAllString(combined, 32) {
-		if len(out) >= maxLoopbackLinks {
-			break
-		}
-		clean := strings.TrimRight(raw, `.,;:)'"`)
-		if seen[clean] {
-			continue
-		}
-		seen[clean] = true
-		u, err := url.Parse(clean)
-		if err != nil || u.Host == "" {
-			continue
-		}
-		if !IsLoopbackBaseURL(clean) {
-			out = append(out, LoopbackLinkCheck{URL: clean, Loopback: false, OK: false, Error: "skipped non-loopback host"})
-			continue
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodHead, clean, nil)
-		if err != nil {
-			out = append(out, LoopbackLinkCheck{URL: clean, Loopback: true, OK: false, Error: err.Error()})
-			continue
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			out = append(out, LoopbackLinkCheck{URL: clean, Loopback: true, OK: false, Error: err.Error()})
-			continue
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		out = append(out, LoopbackLinkCheck{
-			URL:        clean,
-			Loopback:   true,
-			StatusCode: resp.StatusCode,
-			OK:         resp.StatusCode >= 200 && resp.StatusCode < 400,
-		})
-	}
-	return out
+	s.retainedMem = 0
+	cb := s.onChange
+	s.mu.Unlock()
+	s.emitChange(cb)
 }

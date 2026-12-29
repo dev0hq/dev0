@@ -541,7 +541,11 @@ func (api *DBAPI) ImportDBTableData(req db.ImportDataRequest) (db.ImportDataResu
 	if err != nil {
 		return db.ImportDataResult{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	parentCtx := deps.StopCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 	defer cancel()
 	res, err := sqlMgr.ImportDataFile(ctx, c, pw, req)
 	if err == nil {

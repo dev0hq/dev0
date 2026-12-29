@@ -4,13 +4,15 @@
   import { dbPlanDiffApi, type ExplainPlanDiff } from './dbPlanDiffApi';
 
   interface Props {
+    connId?: string;
     baselinePlan?: ExplainPlanResult | null;
     candidatePlan?: ExplainPlanResult | null;
     onLog?: (source: string, level: string, message: string) => void;
   }
 
-  let { baselinePlan = null, candidatePlan = null, onLog }: Props = $props();
+  let { connId = '', baselinePlan = null, candidatePlan = null, onLog }: Props = $props();
 
+  let mode = $state<'diff' | 'drift'>('diff');
   let busy = $state(false);
   let errMsg = $state('');
   let diff = $state.raw<ExplainPlanDiff | null>(null);
@@ -52,7 +54,13 @@
 <div class="pdiff-root">
   <div class="pdiff-bar">
     <div class="row-gap-sm min-w-0">
-      {#if diff}
+      <UiButton size="sm" variant={mode === 'diff' ? 'default' : 'ghost'} onclick={() => (mode = 'diff')}>
+        Compare Plans
+      </UiButton>
+      <UiButton size="sm" variant={mode === 'drift' ? 'default' : 'ghost'} onclick={() => (mode = 'drift')}>
+        Drift &amp; Alerts
+      </UiButton>
+      {#if mode === 'diff' && diff}
         <span class="badge mono" class:err={diff.verdict === 'regression'} class:ok={diff.verdict === 'improved'}>
           {diff.verdict}
         </span>
@@ -64,77 +72,85 @@
             `seq scans ${diff.baselineSeqScans}->${diff.candidateSeqScans}`,
           ]}
         />
-      {:else}
+      {:else if mode === 'diff'}
         <span class="muted pdiff-meta">
           Compare two captured EXPLAIN plans for cost, row, seq-scan, and index regressions
         </span>
       {/if}
     </div>
-    <UiButton
-      size="sm"
-      variant="primary"
-      icon="zap"
-      loading={busy}
-      disabled={busy || !baselinePlan || !candidatePlan}
-      onclick={runDiff}
-    >
-      Compare Plans
-    </UiButton>
-  </div>
-
-  {#if errMsg}
-    <div class="inline-banner err" role="alert">{errMsg}</div>
-  {/if}
-
-  {#if diff}
-    <div class="inline-banner" class:warn={diff.verdict === 'regression'}>
-      {diff.summary}
-    </div>
-  {/if}
-
-  <div class="pdiff-body">
-    {#if !diff}
-      <UiEmptyState
-        centered
-        icon="layers"
-        title="No plan comparison yet"
-        description="Capture a baseline and candidate EXPLAIN plan, then click Compare Plans."
-      />
-    {:else}
-      <table class="pdiff-table mono">
-        <thead>
-          <tr>
-            <th>Status</th>
-            <th>Relation / Key</th>
-            <th>Baseline Op</th>
-            <th>Candidate Op</th>
-            <th>Cost Δ</th>
-            <th>Rows Δ</th>
-            <th>Index</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each diff.nodeDiffs as nd (nd.key)}
-            <tr class:is-reg={nd.change === 'regressed'} class:is-imp={nd.change === 'improved'}>
-              <td><span class="badge">{nd.change}</span></td>
-              <td class="truncate">{nd.relation || nd.key}</td>
-              <td>{nd.opBaseline || '—'}</td>
-              <td>{nd.opCandidate || '—'}</td>
-              <td>{fmtDelta(nd.costDelta)}</td>
-              <td>{fmtDelta(nd.rowsDelta)}</td>
-              <td>
-                {nd.indexRemoved
-                  ? `−${nd.indexBaseline}`
-                  : nd.indexAdded
-                    ? `+${nd.indexCandidate}`
-                    : nd.indexCandidate || '—'}
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+    {#if mode === 'diff'}
+      <UiButton
+        size="sm"
+        variant="primary"
+        icon="zap"
+        loading={busy}
+        disabled={busy || !baselinePlan || !candidatePlan}
+        onclick={runDiff}
+      >
+        Compare Plans
+      </UiButton>
     {/if}
   </div>
+
+  {#if mode === 'drift'}
+    {#await import('./DbPlanDriftSection.svelte') then mod}
+      <mod.default {connId} {onLog} />
+    {/await}
+  {:else}
+    {#if errMsg}
+      <div class="inline-banner err" role="alert">{errMsg}</div>
+    {/if}
+
+    {#if diff}
+      <div class="inline-banner" class:warn={diff.verdict === 'regression'}>
+        {diff.summary}
+      </div>
+    {/if}
+
+    <div class="pdiff-body">
+      {#if !diff}
+        <UiEmptyState
+          centered
+          icon="layers"
+          title="No plan comparison yet"
+          description="Capture a baseline and candidate EXPLAIN plan, then click Compare Plans."
+        />
+      {:else}
+        <table class="pdiff-table mono">
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Relation / Key</th>
+              <th>Baseline Op</th>
+              <th>Candidate Op</th>
+              <th>Cost Δ</th>
+              <th>Rows Δ</th>
+              <th>Index</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each diff.nodeDiffs as nd (nd.key)}
+              <tr class:is-reg={nd.change === 'regressed'} class:is-imp={nd.change === 'improved'}>
+                <td><span class="badge">{nd.change}</span></td>
+                <td class="truncate">{nd.relation || nd.key}</td>
+                <td>{nd.opBaseline || '—'}</td>
+                <td>{nd.opCandidate || '—'}</td>
+                <td>{fmtDelta(nd.costDelta)}</td>
+                <td>{fmtDelta(nd.rowsDelta)}</td>
+                <td>
+                  {nd.indexRemoved
+                    ? `−${nd.indexBaseline}`
+                    : nd.indexAdded
+                      ? `+${nd.indexCandidate}`
+                      : nd.indexCandidate || '—'}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>

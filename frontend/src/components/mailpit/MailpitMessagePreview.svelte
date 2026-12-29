@@ -1,5 +1,6 @@
 <script lang="ts">
   import { UiButton, UiDropdownMenu, type UiMenuItem } from '../ui';
+  import type { MailpitLoopbackLinkCheck, MailpitMessageDiagnostics } from '../../modules/services/api';
   import type { MailpitExtractedAction, MailpitMessageDetail } from '../../lib/types';
   import { EMAIL_IFRAME_CSP, formatMailSize } from './mailpitHelpers';
 
@@ -8,12 +9,18 @@
     selectedRaw: string;
     selectedHeaders: Record<string, string[]> | null;
     quickActions: MailpitExtractedAction[];
+    diagnostics: MailpitMessageDiagnostics | null;
+    linkChecks: MailpitLoopbackLinkCheck[] | null;
+    diagBusy: boolean;
+    linksBusy: boolean;
     savingAttachment: string;
     viewMode: 'text' | 'html' | 'headers' | 'raw';
     hasExternalImages: boolean;
     messageMenuItems: UiMenuItem[];
     onToggleHtml: () => void;
     onShowHeaders: () => void;
+    onDiagnose: () => void;
+    onCheckLinks: () => void;
     onCopyField: (text: string, label: string) => void;
     onSaveAttachment: (msgId: string, partId: string, fileName: string) => void;
   }
@@ -23,12 +30,18 @@
     selectedRaw,
     selectedHeaders,
     quickActions,
+    diagnostics,
+    linkChecks,
+    diagBusy,
+    linksBusy,
     savingAttachment,
     viewMode,
     hasExternalImages,
     messageMenuItems,
     onToggleHtml,
     onShowHeaders,
+    onDiagnose,
+    onCheckLinks,
     onCopyField,
     onSaveAttachment,
   }: Props = $props();
@@ -91,6 +104,12 @@
             {viewMode === 'html' ? 'Text' : 'HTML'}
           </UiButton>
         {/if}
+        <UiButton size="sm" variant="ghost" loading={diagBusy} disabled={diagBusy} onclick={onDiagnose}>
+          Diagnose
+        </UiButton>
+        <UiButton size="sm" variant="ghost" loading={linksBusy} disabled={linksBusy} onclick={onCheckLinks}>
+          Check links
+        </UiButton>
         <UiButton size="sm" variant="ghost" onclick={onShowHeaders}>
           {viewMode === 'headers' ? 'Body' : 'Headers'}
         </UiButton>
@@ -117,6 +136,52 @@
         />
       </div>
     </div>
+    {#if diagnostics || linkChecks}
+      <div class="diag-strip mono">
+        {#if diagnostics}
+          <div class="diag-row">
+            <span class="badge" class:ok={diagnostics.mimeValid} class:err={!diagnostics.mimeValid}>
+              MIME {diagnostics.mimeValid ? 'ok' : 'invalid'}
+            </span>
+            <span
+              class="badge"
+              class:ok={diagnostics.spfStatus === 'present'}
+              class:warn={diagnostics.spfStatus === 'warn'}
+            >
+              SPF {diagnostics.spfStatus}
+            </span>
+            <span
+              class="badge"
+              class:ok={diagnostics.dkimStatus === 'present'}
+              class:err={diagnostics.dkimStatus === 'invalid'}
+            >
+              DKIM {diagnostics.dkimStatus}
+            </span>
+            <span class="muted">{diagnostics.contentType}</span>
+            {#if diagnostics.warnings?.length}
+              <span class="text-warn">{diagnostics.warnings.join(' · ')}</span>
+            {/if}
+          </div>
+        {/if}
+        {#if linkChecks}
+          <div class="diag-links">
+            {#if linkChecks.length === 0}
+              <span class="muted">No links detected in message body.</span>
+            {:else}
+              {#each linkChecks as lc (lc.url)}
+                <div class="diag-row">
+                  <span class="badge" class:ok={lc.ok} class:err={lc.loopback && !lc.ok} class:off={!lc.loopback}>
+                    {!lc.loopback ? 'skip' : lc.ok ? `${lc.statusCode}` : lc.statusCode || 'err'}
+                  </span>
+                  <span class="truncate">{lc.url}</span>
+                  {#if lc.error}<span class="muted">({lc.error})</span>{/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
     {#if viewMode === 'raw'}
       <pre class="ptext">{selectedRaw || '(empty raw message)'}</pre>
     {:else if viewMode === 'headers'}
@@ -167,6 +232,29 @@
     flex-wrap: wrap;
     gap: 4px;
     margin-top: 4px;
+  }
+  .diag-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-ctx);
+    font-size: 0.7857rem;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  .diag-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .diag-links {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
   .csp-note {
     padding: 5px 14px;

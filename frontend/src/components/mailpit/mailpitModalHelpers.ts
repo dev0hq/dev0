@@ -1,6 +1,14 @@
 import type { Component } from 'svelte';
-import { servicesApi, type MailpitHTMLAuditReport } from '../../modules/services/api';
+import { servicesApi, type MailpitHTMLAuditReport, type SMTPFallbackStatus } from '../../modules/services/api';
 import type { MailpitMessageDetail, MailpitMessageSummary } from '../../lib/types';
+
+export const EMPTY_SMTP_FALLBACK: SMTPFallbackStatus = {
+  running: false,
+  addr: '',
+  port: 0,
+  messageCount: 0,
+  unreadCount: 0,
+};
 
 export type MailpitAuditDialogComponent = Component<{
   open: boolean;
@@ -16,12 +24,25 @@ export async function loadMailpitAuditDialog(): Promise<MailpitAuditDialogCompon
   return mod.default;
 }
 
-export async function fetchMailpitInboxMeta(): Promise<{ tags: string[]; isLoopback: boolean }> {
-  const [tags, isLoopback] = await Promise.all([
+export async function fetchMailpitInboxMeta(): Promise<{
+  tags: string[];
+  isLoopback: boolean;
+  fallbackStatus: SMTPFallbackStatus;
+}> {
+  const [tags, isLoopback, fallbackStatus] = await Promise.all([
     servicesApi.mailpitListTags().catch(() => [] as string[]),
     servicesApi.mailpitIsLoopback().catch(() => true),
+    servicesApi.getSMTPFallbackStatus().catch(() => EMPTY_SMTP_FALLBACK),
   ]);
-  return { tags, isLoopback };
+  return { tags, isLoopback, fallbackStatus };
+}
+
+export async function toggleSMTPFallbackEngine(running: boolean, port = 1025): Promise<SMTPFallbackStatus> {
+  if (running) {
+    await servicesApi.stopSMTPFallback();
+    return EMPTY_SMTP_FALLBACK;
+  }
+  return servicesApi.startSMTPFallback(port);
 }
 
 export async function fetchMailpitPage(search: string, selectedTag: string, start: number, pageSize: number) {

@@ -3,15 +3,26 @@
   import MailpitMessagePreview from './mailpit/MailpitMessagePreview.svelte';
   import MailpitModalHeader from './mailpit/MailpitModalHeader.svelte';
   import type { UiMenuItem } from './ui';
+  import type {
+    MailpitLoopbackLinkCheck,
+    MailpitMessageDiagnostics,
+    SMTPFallbackStatus,
+  } from '../modules/services/api';
   import type { MailpitExtractedAction, MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
 
   interface Props {
     isLoopback: boolean;
+    fallbackStatus: SMTPFallbackStatus;
+    fallbackBusy: boolean;
     messages: MailpitMessageSummary[];
     selected: MailpitMessageDetail | null;
     selectedRaw: string;
     selectedHeaders: Record<string, string[]> | null;
     quickActions: MailpitExtractedAction[];
+    diagnostics: MailpitMessageDiagnostics | null;
+    linkChecks: MailpitLoopbackLinkCheck[] | null;
+    diagBusy: boolean;
+    linksBusy: boolean;
     savingAttachment: string;
     viewMode: 'text' | 'html' | 'headers' | 'raw';
     hasExternalImages: boolean;
@@ -26,6 +37,7 @@
     errorMsg: string;
     inboxMenuItems: UiMenuItem[];
     messageMenuItems: UiMenuItem[];
+    onToggleFallback: () => void;
     onAudit: () => void;
     onRefreshHeader: () => void;
     onClose: () => void;
@@ -37,17 +49,25 @@
     onOpenMessage: (id: string) => void;
     onToggleHtml: () => void;
     onShowHeaders: () => void;
+    onDiagnose: () => void;
+    onCheckLinks: () => void;
     onCopyField: (text: string, label: string) => void;
     onSaveAttachment: (msgId: string, partId: string, fileName: string) => void;
   }
 
   let {
     isLoopback,
+    fallbackStatus,
+    fallbackBusy,
     messages,
     selected,
     selectedRaw,
     selectedHeaders,
     quickActions,
+    diagnostics,
+    linkChecks,
+    diagBusy,
+    linksBusy,
     savingAttachment,
     viewMode,
     hasExternalImages,
@@ -62,6 +82,7 @@
     errorMsg,
     inboxMenuItems,
     messageMenuItems,
+    onToggleFallback,
     onAudit,
     onRefreshHeader,
     onClose,
@@ -73,6 +94,8 @@
     onOpenMessage,
     onToggleHtml,
     onShowHeaders,
+    onDiagnose,
+    onCheckLinks,
     onCopyField,
     onSaveAttachment,
   }: Props = $props();
@@ -81,18 +104,23 @@
 <div class="modal-inner">
   <MailpitModalHeader
     {isLoopback}
+    {fallbackStatus}
+    {fallbackBusy}
     {totalCount}
     {unreadCount}
     {autoPoll}
     {busy}
     canAudit={Boolean(selected?.html)}
     {inboxMenuItems}
+    {onToggleFallback}
     {onAudit}
     onRefresh={onRefreshHeader}
     {onClose}
   />
   {#if errorMsg}
-    <div class="inline-banner err" role="alert">{errorMsg} — start Mailpit in Services to capture local emails.</div>
+    <div class="inline-banner err" role="alert">
+      {errorMsg} — start Mailpit in Services or click Start SMTP for zero-binary capture.
+    </div>
   {/if}
   <div class="mbody">
     <MailpitMessageList
@@ -117,12 +145,18 @@
       {selectedRaw}
       {selectedHeaders}
       {quickActions}
+      {diagnostics}
+      {linkChecks}
+      {diagBusy}
+      {linksBusy}
       {savingAttachment}
       {viewMode}
       {hasExternalImages}
       {messageMenuItems}
       {onToggleHtml}
       {onShowHeaders}
+      {onDiagnose}
+      {onCheckLinks}
       {onCopyField}
       {onSaveAttachment}
     />

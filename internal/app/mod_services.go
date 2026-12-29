@@ -239,14 +239,23 @@ func (m *ServicesModule) Bootstrap(_ context.Context) any {
 		statuses = []services.ServiceStatus{}
 	}
 	unread := 0
+	mailpitRunning := false
 	for _, st := range statuses {
 		if st.ID == "mailpit" && st.Status == "running" {
+			mailpitRunning = true
 			port := st.ActivePort
 			if port <= 0 {
 				port = 8025
 			}
 			unread = mailpit.UnreadCountForAddr(deps.Config().BindAddress, port)
 			break
+		}
+	}
+	if !mailpitRunning {
+		if v, ok := smtpFallbackServers.Load(m); ok {
+			if st := v.(*mailpit.SMTPFallbackServer).Status(); st.Running {
+				unread = st.UnreadCount
+			}
 		}
 	}
 	return map[string]any{

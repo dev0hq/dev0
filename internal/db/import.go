@@ -124,10 +124,15 @@ func (m *Manager) ImportSQLFile(conn store.DBConnection, password, filePath stri
 // ImportSQLReader streams and executes SQL statements from src using dialect-aware splitting
 // with O(single statement) memory and no 64 MiB total-stream cap.
 func (m *Manager) ImportSQLReader(conn store.DBConnection, password, sourceLabel string, src io.Reader) (ImportResult, error) {
+	return m.ImportSQLReaderContext(context.Background(), conn, password, sourceLabel, src)
+}
+
+// ImportSQLReaderContext streams and executes SQL statements from src bound to parentCtx.
+func (m *Manager) ImportSQLReaderContext(parentCtx context.Context, conn store.DBConnection, password, sourceLabel string, src io.Reader) (ImportResult, error) {
 	if src == nil {
 		return ImportResult{}, fmt.Errorf("SQL reader is required")
 	}
-	return m.importSQLReader(conn, password, sourceLabel, src)
+	return m.importSQLReader(parentCtx, conn, password, sourceLabel, src)
 }
 
 // ImportSQLText executes raw SQL dump content (used by both file picker and drag-and-drop).
@@ -141,11 +146,14 @@ func (m *Manager) ImportSQLText(conn store.DBConnection, password, sourceLabel, 
 	return m.ImportSQLReader(conn, password, sourceLabel, strings.NewReader(sqlText))
 }
 
-func (m *Manager) importSQLReader(conn store.DBConnection, password, sourceLabel string, src io.Reader) (ImportResult, error) {
+func (m *Manager) importSQLReader(parentCtx context.Context, conn store.DBConnection, password, sourceLabel string, src io.Reader) (ImportResult, error) {
 	if conn.ReadOnly {
 		return ImportResult{}, fmt.Errorf("connection %q is read-only", conn.Label)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 2*time.Minute)
 	defer cancel()
 
 	start := time.Now()

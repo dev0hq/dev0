@@ -319,11 +319,16 @@ func (api *ServicesAPI) MailpitSaveAttachment(msgID, partID, fileName string) (s
 	if err != nil {
 		return "", err
 	}
-	base, err := api.m.mailpitBaseURL()
-	if err != nil {
-		return "", err
+	var data []byte
+	if api.m.useSMTPFallback() {
+		data, _, err = api.m.smtpFallback().GetAttachment(msgID, partID)
+	} else {
+		base, berr := api.m.mailpitBaseURL()
+		if berr != nil {
+			return "", berr
+		}
+		data, _, err = mailpit.DownloadAttachment(base, msgID, partID)
 	}
-	data, _, err := mailpit.DownloadAttachment(base, msgID, partID)
 	if err != nil {
 		return "", err
 	}

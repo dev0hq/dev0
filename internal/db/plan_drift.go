@@ -270,6 +270,9 @@ func SavePlanDriftSnapshotFile(path string, snap PlanDriftSnapshot) error {
 		return fmt.Errorf("plan drift snapshot exceeds %d MiB cap", maxPlanDriftBytes>>20)
 	}
 	dir := filepath.Dir(clean)
+	if fi, lerr := os.Lstat(clean); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("snapshot path must not be a symlink")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

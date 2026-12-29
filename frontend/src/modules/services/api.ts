@@ -14,6 +14,33 @@ export interface MailpitHTMLAuditReport {
   passed: boolean;
   issues: MailpitHTMLAuditIssue[];
 }
+
+export interface SMTPFallbackStatus {
+  running: boolean;
+  addr: string;
+  port: number;
+  messageCount: number;
+  unreadCount: number;
+}
+
+export interface MailpitMessageDiagnostics {
+  messageId: string;
+  mimeValid: boolean;
+  contentType: string;
+  hasMessageId: boolean;
+  hasDate: boolean;
+  spfStatus: string;
+  dkimStatus: string;
+  warnings?: string[];
+}
+
+export interface MailpitLoopbackLinkCheck {
+  url: string;
+  loopback: boolean;
+  statusCode?: number;
+  ok: boolean;
+  error?: string;
+}
 import type {
   ComposerStatus,
   MailpitExtractedAction,
@@ -249,6 +276,27 @@ export const servicesApi = {
       'MailpitStopLiveRefresh',
       () => wailsServices.MailpitStopLiveRefresh(),
       () => undefined,
+    ),
+  startSMTPFallback: (port = 1025) =>
+    invoke<SMTPFallbackStatus>('ServicesAPI', 'StartSMTPFallback', () => wailsServices.StartSMTPFallback(port)),
+  stopSMTPFallback: () => invoke<void>('ServicesAPI', 'StopSMTPFallback', () => wailsServices.StopSMTPFallback()),
+  getSMTPFallbackStatus: () =>
+    invoke<SMTPFallbackStatus>(
+      'ServicesAPI',
+      'GetSMTPFallbackStatus',
+      () => wailsServices.GetSMTPFallbackStatus(),
+      () => ({ running: false, addr: '', port: 0, messageCount: 0, unreadCount: 0 }),
+    ),
+  mailpitDiagnoseMessage: (id: string) =>
+    invoke<MailpitMessageDiagnostics>('ServicesAPI', 'MailpitDiagnoseMessage', () =>
+      wailsServices.MailpitDiagnoseMessage(id),
+    ),
+  mailpitCheckLoopbackLinks: (id: string) =>
+    invoke<MailpitLoopbackLinkCheck[]>(
+      'ServicesAPI',
+      'MailpitCheckLoopbackLinks',
+      () => wailsServices.MailpitCheckLoopbackLinks(id),
+      () => [],
     ),
   listScheduledJobs: () =>
     invoke<ScheduledJob[]>(

@@ -4,6 +4,7 @@
   import { PAGE_SIZE } from './mailpit/mailpitHelpers';
   import { fetchMailpitLazyContent, makeMailpitInboxMenu, makeMailpitMessageMenu } from './mailpitModalMenus';
   import { startMailpitLiveRefresh } from './mailpit/mailpitLive';
+  import { createMailpitExtras } from './mailpit/mailpitExtras.svelte';
   import {
     buildMailpitSearchQuery,
     computeUnreadAfterToggle,
@@ -11,13 +12,11 @@
     fetchMailpitPage,
     findSelectedSummary,
     hasExternalImagesInHTML,
-    loadMailpitAuditDialog,
     nextMailpitMessageId,
-    type MailpitAuditDialogComponent,
   } from './mailpit/mailpitModalHelpers';
   import { UiDialog } from './ui';
   import { copyText } from '../lib/ui';
-  import { servicesApi, type MailpitHTMLAuditReport } from '../modules/services/api';
+  import { servicesApi } from '../modules/services/api';
   import type { MailpitExtractedAction, MailpitMessageDetail, MailpitMessageSummary } from '../lib/types';
 
   interface Props {
@@ -49,16 +48,21 @@
   let confirmDeleteSearch = $state(false);
   let deleteTarget = $state<MailpitMessageDetail | null>(null);
 
-  let auditOpen = $state(false);
-  let auditLoading = $state(false);
-  let auditError = $state('');
-  let auditReport = $state<MailpitHTMLAuditReport | null>(null);
-  let AuditDialogComp = $state.raw<MailpitAuditDialogComponent | null>(null);
-
   let listSeq = 0;
   let msgSeq = 0;
   let lastUnread: number | null = null;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const extras = createMailpitExtras({
+    isOpen: () => open,
+    getSelectedId: () => selected?.id ?? null,
+    getMsgSeq: () => msgSeq,
+    onLog: (src, lvl, msg) => onLog(src, lvl, msg),
+    onError: (msg) => (errorMsg = msg),
+    onRefreshAfterToggle: async () => {
+      await Promise.all([refresh(true, 0), refreshMeta()]);
+    },
+  });
 
   const selectedSummary = $derived(findSelectedSummary(messages, selected));
   const hasExternalImages = $derived(hasExternalImagesInHTML(selected?.html));
@@ -95,6 +99,7 @@
     if (!open) return;
     tags = meta.tags;
     isLoopback = meta.isLoopback;
+    extras.fallbackStatus = meta.fallbackStatus;
   }
 
   async function refresh(notify = false, start = pageStart) {
@@ -135,6 +140,7 @@
     selectedRaw = '';
     selectedHeaders = null;
     quickActions = [];
+    extras.resetMessage();
     try {
       const [detail, actions] = await Promise.all([
         servicesApi.mailpitGetMessage(id),
@@ -152,22 +158,6 @@
       }
     } catch (err) {
       if (seq === msgSeq && open) onLog('mailpit', 'err', String(err));
-    }
-  }
-
-  async function openAuditDialog() {
-    if (!selected?.html) return;
-    if (!AuditDialogComp) AuditDialogComp = await loadMailpitAuditDialog();
-    auditOpen = true;
-    auditLoading = true;
-    auditError = '';
-    auditReport = null;
-    try {
-      auditReport = await servicesApi.mailpitAuditMessageHTML(selected.id);
-    } catch (err) {
-      auditError = String(err);
-    } finally {
-      auditLoading = false;
     }
   }
 
@@ -240,7 +230,7 @@
   }
 
   function handleModalKeydown(e: KeyboardEvent) {
-    if (!open || confirmClear || confirmDeleteSearch || deleteTarget || auditOpen) return;
+    if (!open || confirmClear || confirmDeleteSearch || deleteTarget || extras.auditOpen) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const nextId = nextMailpitMessageId(messages, selected?.id, e.key);
@@ -268,13 +258,14 @@
       selectedTag = '';
       selected = null;
       selectedRaw = '';
+      extras.resetMessage();
       viewMode = 'text';
       search = '';
       pageStart = 0;
       totalCount = 0;
       unreadCount = 0;
       autoPoll = false;
-      auditOpen = false;
+      extras.auditOpen = false;
       confirmDeleteSearch = false;
       errorMsg = '';
       busy = false;
@@ -304,15 +295,21 @@
   height="min(620px, calc(100dvh - 36px))"
   padding="0"
   overflow="hidden"
-  dismissible={!confirmClear && !confirmDeleteSearch && !deleteTarget && !auditOpen}
+  dismissible={!confirmClear && !confirmDeleteSearch && !deleteTarget && !extras.auditOpen}
 >
   <MailpitModalContent
     {isLoopback}
+    fallbackStatus={extras.fallbackStatus}
+    fallbackBusy={extras.fallbackBusy}
     {messages}
     {selected}
     {selectedRaw}
     {selectedHeaders}
     {quickActions}
+    diagnostics={extras.diagnostics}
+    linkChecks={extras.linkChecks}
+    diagBusy={extras.diagBusy}
+    linksBusy={extras.linksBusy}
     {savingAttachment}
     {viewMode}
     {hasExternalImages}
@@ -327,7 +324,8 @@
     {errorMsg}
     {inboxMenuItems}
     {messageMenuItems}
-    onAudit={() => void openAuditDialog()}
+    onToggleFallback={() => void extras.toggleFallback()}
+    onAudit={() => void extras.openAudit(Boolean(selected?.html))}
     onRefreshHeader={() => {
       void refresh();
       void refreshMeta();
@@ -350,18 +348,20 @@
     onOpenMessage={(id) => void openMsg(id)}
     onToggleHtml={() => (viewMode = viewMode === 'html' ? 'text' : 'html')}
     onShowHeaders={() => void showHeaders()}
+    onDiagnose={() => void extras.runCheck('diag')}
+    onCheckLinks={() => void extras.runCheck('links')}
     onCopyField={(text, label) => void copyField(text, label)}
     onSaveAttachment={(msgId, partId, fileName) => void saveAttachment(msgId, partId, fileName)}
   />
 </UiDialog>
 
 <MailpitModalDialogs
-  {AuditDialogComp}
-  {auditOpen}
+  AuditDialogComp={extras.AuditDialogComp}
+  auditOpen={extras.auditOpen}
   auditSubject={selected?.subject ?? ''}
-  {auditReport}
-  {auditLoading}
-  {auditError}
+  auditReport={extras.auditReport}
+  auditLoading={extras.auditLoading}
+  auditError={extras.auditError}
   {deleteTarget}
   {confirmDeleteSearch}
   {confirmClear}
@@ -369,7 +369,7 @@
   {totalCount}
   {activeSearchQuery}
   {onLog}
-  onCloseAudit={() => (auditOpen = false)}
+  onCloseAudit={() => (extras.auditOpen = false)}
   onCancelDelete={() => (deleteTarget = null)}
   onDeletedMessage={async (id) => {
     if (selected?.id === id) selected = null;
