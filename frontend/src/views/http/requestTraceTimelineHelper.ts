@@ -34,9 +34,10 @@ export function normalizeSpanKind(raw: string): TraceSpanKind {
   return raw === 'http' || raw === 'sql' || raw === 'redis' || raw === 'log' || raw === 'mail' ? raw : 'log';
 }
 
-export function buildLocalTraceTimeline(
-  detail: RequestTraceDetail & { redisCommands?: RedisActivityLike[] },
-): { totalMs: number; rows: TraceSpanRow[] } {
+export function buildLocalTraceTimeline(detail: RequestTraceDetail & { redisCommands?: RedisActivityLike[] }): {
+  totalMs: number;
+  rows: TraceSpanRow[];
+} {
   const baseStart = detail.summary.startedAtMs || 0;
   const reqDur = Math.max(1, detail.summary.durationMs || 0);
   let maxEnd = reqDur;

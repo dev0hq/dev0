@@ -128,7 +128,8 @@
       <div class="pdr-res">
         <div class="pdr-res-meta mono muted">
           <span>
-            {result.streamed ? 'Streamed from' : 'Result from'} {result.pluginId}{result.streamed
+            {result.streamed ? 'Streamed from' : 'Result from'}
+            {result.pluginId}{result.streamed
               ? ` · ${result.totalRows ?? 0} rows${result.truncated ? ' (truncated)' : ''}`
               : ''}
           </span>

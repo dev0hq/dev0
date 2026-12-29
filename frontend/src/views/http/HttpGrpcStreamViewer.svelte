@@ -44,7 +44,11 @@
     const text =
       viewTab === 'raw'
         ? (frame.payloadBase64 ?? '')
-        : JSON.stringify(viewTab === 'wire' ? (frame.decodedFields ?? []) : (frame.decodedJson ?? frame.decodedFields ?? {}), null, 2);
+        : JSON.stringify(
+            viewTab === 'wire' ? (frame.decodedFields ?? []) : (frame.decodedJson ?? frame.decodedFields ?? {}),
+            null,
+            2,
+          );
     try {
       await navigator.clipboard.writeText(text);
       onLog?.('grpc', 'ok', `Copied stream frame #${frame.index}`);
@@ -127,7 +131,11 @@
             <UiButton size="sm" variant="ghost" onclick={() => void copyFrame(activeFrame)}>Copy</UiButton>
           </div>
           {#if viewTab === 'json'}
-            <pre class="gsv-pre mono">{JSON.stringify(activeFrame.decodedJson ?? activeFrame.decodedFields ?? {}, null, 2)}</pre>
+            <pre class="gsv-pre mono">{JSON.stringify(
+                activeFrame.decodedJson ?? activeFrame.decodedFields ?? {},
+                null,
+                2,
+              )}</pre>
           {:else if viewTab === 'wire'}
             <pre class="gsv-pre mono">{JSON.stringify(activeFrame.decodedFields ?? [], null, 2)}</pre>
           {:else}

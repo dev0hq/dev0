@@ -14,8 +14,6 @@
     type TraceSpanRow,
   } from './requestTraceTimelineHelper';
 
-  export type { TraceSpanJumpTarget };
-
   interface Props {
     detail: RequestTraceDetail & { redisCommands?: RedisActivityLike[] };
     onJumpToSpan?: (target: TraceSpanJumpTarget) => void;
@@ -148,15 +146,19 @@
         variant="ghost"
         icon="download"
         disabled={Boolean(exporting) || !detail.summary.id}
-        onclick={() => void exportTrace('otlp')}>OTLP</UiButton
+        onclick={() => void exportTrace('otlp')}
       >
+        OTLP
+      </UiButton>
       <UiButton
         size="sm"
         variant="ghost"
         icon="download"
         disabled={Boolean(exporting) || !detail.summary.id}
-        onclick={() => void exportTrace('chrome')}>Chrome</UiButton
+        onclick={() => void exportTrace('chrome')}
       >
+        Chrome
+      </UiButton>
       <span class="tl-total mono muted" title={loadErr || undefined}>
         {Math.round(timeline.totalMs)} ms{loadErr ? ' (!)' : ''}
       </span>
@@ -282,24 +284,59 @@
     flex: none;
     color: var(--text-2);
   }
-  .kind-http { color: var(--accent); }
-  .kind-sql { color: var(--teal); }
-  .kind-redis { color: var(--red); }
-  .kind-mail { color: var(--text); }
-  .tl-err .tl-kind { color: var(--red); }
-  .tl-label { min-width: 0; flex: 1; color: var(--text); }
+  .kind-http {
+    color: var(--accent);
+  }
+  .kind-sql {
+    color: var(--teal);
+  }
+  .kind-redis {
+    color: var(--red);
+  }
+  .kind-mail {
+    color: var(--text);
+  }
+  .tl-err .tl-kind {
+    color: var(--red);
+  }
+  .tl-label {
+    min-width: 0;
+    flex: 1;
+    color: var(--text);
+  }
   .tl-track-col {
     height: 16px;
     background: var(--bg-deep);
     border-radius: var(--radius-xs);
     overflow: hidden;
   }
-  .tl-svg { display: block; width: 100%; height: 100%; }
-  .svg-bar { fill: var(--accent); }
-  .bar-sql { fill: var(--teal); }
-  .bar-redis { fill: var(--accent); opacity: 0.85; }
-  .bar-log { fill: var(--text-2); }
-  .bar-mail { fill: var(--text); }
-  .bar-err { fill: var(--red); }
-  .tl-meta { text-align: right; font-size: 0.7143rem; white-space: nowrap; }
+  .tl-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .svg-bar {
+    fill: var(--accent);
+  }
+  .bar-sql {
+    fill: var(--teal);
+  }
+  .bar-redis {
+    fill: var(--accent);
+    opacity: 0.85;
+  }
+  .bar-log {
+    fill: var(--text-2);
+  }
+  .bar-mail {
+    fill: var(--text);
+  }
+  .bar-err {
+    fill: var(--red);
+  }
+  .tl-meta {
+    text-align: right;
+    font-size: 0.7143rem;
+    white-space: nowrap;
+  }
 </style>

@@ -353,16 +353,76 @@
 </div>
 
 <style>
-  .grpc-root { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }
-  .grpc-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  .grpc-target { flex: 1; min-width: 200px; }
-  .grpc-opt { display: inline-flex; align-items: center; gap: 4px; font-size: 0.7857rem; color: var(--text-2); white-space: nowrap; }
-  .grpc-grid { display: grid; grid-template-columns: 220px 1fr; flex: 1; min-height: 0; overflow: hidden; }
-  .grpc-timeout { width: 58px; flex: none; height: var(--input-h-sm); padding: 0 6px; }
-  .grpc-main { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; min-height: 0; overflow: hidden; }
-  .grpc-row { display: grid; grid-template-columns: 1fr 1fr 110px; gap: 8px; }
-  :global(.grpc-fmt) { min-width: 0; }
-  .grpc-editor { height: 140px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; flex: none; }
-  .grpc-meta { flex: none; resize: none; }
-  .grpc-loading { padding: 12px; font-size: 0.7857rem; }
+  .grpc-root {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .grpc-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .grpc-target {
+    flex: 1;
+    min-width: 200px;
+  }
+  .grpc-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7857rem;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .grpc-grid {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .grpc-timeout {
+    width: 58px;
+    flex: none;
+    height: var(--input-h-sm);
+    padding: 0 6px;
+  }
+  .grpc-main {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .grpc-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 110px;
+    gap: 8px;
+  }
+  :global(.grpc-fmt) {
+    min-width: 0;
+  }
+  .grpc-editor {
+    height: 140px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    flex: none;
+  }
+  .grpc-meta {
+    flex: none;
+    resize: none;
+  }
+  .grpc-loading {
+    padding: 12px;
+    font-size: 0.7857rem;
+  }
 </style>
