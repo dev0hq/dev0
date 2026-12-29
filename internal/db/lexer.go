@@ -39,13 +39,15 @@ type sqlScanMode struct {
 	bracketIdent    bool // [ident] quotes identifiers with ']' escaped as ']]' (MSSQL/SQLite)
 	dollarQuote     bool // $$...$$ / $tag$...$tag$ quotes strings (PostgreSQL)
 	execComment     bool // /*! ... */ conditional comments execute their body (MySQL/MariaDB)
+	nestedComments  bool // /* /* ... */ */ nests block comments (PostgreSQL/MSSQL only)
 }
 
 type sqlScanFlags struct {
-	sawBackslashInSingle bool
-	sawHash              bool
-	sawBracket           bool
-	sawDollarQuote       bool
+	sawBackslashInSingle  bool
+	sawHash               bool
+	sawBracket            bool
+	sawDollarQuote        bool
+	sawNestedBlockComment bool
 }
 
 // sqlScanModeForDialect returns the canonical lexer mode for dialect.
@@ -58,6 +60,7 @@ func sqlScanModeForDialect(dialect SQLDialect) sqlScanMode {
 			bracketIdent:    false,
 			dollarQuote:     false,
 			execComment:     true,
+			nestedComments:  false,
 		}
 	case DialectPostgres:
 		// PostgreSQL standard_conforming_strings=on: plain '...' treats '\' literally; E'...' enables escapes.
@@ -67,6 +70,7 @@ func sqlScanModeForDialect(dialect SQLDialect) sqlScanMode {
 			bracketIdent:    false,
 			dollarQuote:     true,
 			execComment:     false,
+			nestedComments:  true,
 		}
 	case DialectMSSQL:
 		return sqlScanMode{
@@ -75,6 +79,7 @@ func sqlScanModeForDialect(dialect SQLDialect) sqlScanMode {
 			bracketIdent:    true,
 			dollarQuote:     false,
 			execComment:     false,
+			nestedComments:  true,
 		}
 	default: // DialectSQLite
 		return sqlScanMode{
@@ -83,6 +88,7 @@ func sqlScanModeForDialect(dialect SQLDialect) sqlScanMode {
 			bracketIdent:    true,
 			dollarQuote:     false,
 			execComment:     false,
+			nestedComments:  false,
 		}
 	}
 }
@@ -270,9 +276,12 @@ func LexSQL(sqlText string, mode sqlScanMode) (tokens []SQLLexToken, unclosed bo
 			commentDepth := 1
 			for i < n && commentDepth > 0 {
 				if sqlText[i] == '/' && i+1 < n && sqlText[i+1] == '*' {
-					commentDepth++
-					i += 2
-					continue
+					flags.sawNestedBlockComment = true
+					if mode.nestedComments {
+						commentDepth++
+						i += 2
+						continue
+					}
 				}
 				if sqlText[i] == '*' && i+1 < n && sqlText[i+1] == '/' {
 					commentDepth--

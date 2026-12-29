@@ -149,6 +149,9 @@ func readPQColMeta(r *tcReader) (pqColMeta, error) {
 			if err != nil {
 				return m, err
 			}
+			if cnt > maxParquetColEncodings {
+				return m, fmt.Errorf("parquet column encodings count %d exceeds cap %d", cnt, maxParquetColEncodings)
+			}
 			for range cnt {
 				v, err := r.readZigZagI32()
 				if err != nil {
@@ -160,6 +163,9 @@ func readPQColMeta(r *tcReader) (pqColMeta, error) {
 			_, cnt, err := r.readListHeader()
 			if err != nil {
 				return m, err
+			}
+			if cnt > maxParquetSchemaPathDepth {
+				return m, fmt.Errorf("parquet path_in_schema depth %d exceeds cap %d", cnt, maxParquetSchemaPathDepth)
 			}
 			for range cnt {
 				s, err := r.readString()
@@ -231,6 +237,9 @@ func readPQFileMeta(data []byte) (pqFileMeta, error) {
 			if err != nil {
 				return fm, err
 			}
+			if cnt > maxParquetRowGroups {
+				return fm, fmt.Errorf("parquet row group count %d exceeds cap %d", cnt, maxParquetRowGroups)
+			}
 			for range cnt {
 				rg, err := readPQRowGroup(r)
 				if err != nil {
@@ -266,6 +275,9 @@ func readPQRowGroup(r *tcReader) (pqRowGroup, error) {
 			_, cnt, err := r.readListHeader()
 			if err != nil {
 				return rg, err
+			}
+			if cnt > maxAnalyticsColumns {
+				return rg, fmt.Errorf("parquet row group column count %d exceeds cap %d", cnt, maxAnalyticsColumns)
 			}
 			for range cnt {
 				cc, err := readPQColChunk(r)

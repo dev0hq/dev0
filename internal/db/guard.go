@@ -281,12 +281,16 @@ func isWritePragma(tokens []sqlToken) bool {
 	return false
 }
 
+func isSafeModeBlockedVerb(upper string) bool {
+	return safeModeBlockedVerbs[upper] || strings.HasPrefix(upper, "SP_") || strings.HasPrefix(upper, "XP_") || upper == "EXEC" || upper == "EXECUTE"
+}
+
 func hasWhereAtDepth(tokens []sqlToken, startIdx, targetDepth int) bool {
 	for i := startIdx; i < len(tokens); i++ {
 		if tokens[i].depth < targetDepth {
 			break
 		}
-		if tokens[i].depth == targetDepth && tokens[i].upper == "WHERE" {
+		if !tokens[i].quoted && tokens[i].depth == targetDepth && tokens[i].upper == "WHERE" {
 			return true
 		}
 	}
@@ -411,8 +415,15 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 			return fmt.Errorf("blocked by read-only lock: %s is not an allowed read-only statement", first)
 		}
 	}
-	if safeMode && safeModeBlockedVerbs[first] {
+	if safeMode && isSafeModeBlockedVerb(first) {
 		return fmt.Errorf("blocked by Safe Mode: %s requires disabling Safe Mode or explicit unlock", first)
+	}
+	if safeMode {
+		for i := 1; i < len(tokens) && tokens[i].prevSym == '.'; i++ {
+			if isSafeModeBlockedVerb(tokens[i].upper) {
+				return fmt.Errorf("blocked by Safe Mode: %s requires disabling Safe Mode or explicit unlock", tokens[i].upper)
+			}
+		}
 	}
 	if safeMode && (first == "DELETE" || first == "UPDATE") {
 		if !hasWhereAtDepth(tokens, 1, baseDepth) {
@@ -441,7 +452,7 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 			if readOnly && readOnlyBlockedVerbs[tok.upper] {
 				return fmt.Errorf("blocked by read-only lock: CTE contains %s", tok.upper)
 			}
-			if safeMode && safeModeBlockedVerbs[tok.upper] {
+			if safeMode && isSafeModeBlockedVerb(tok.upper) {
 				return fmt.Errorf("blocked by Safe Mode: CTE contains %s", tok.upper)
 			}
 			if safeMode && (tok.upper == "DELETE" || tok.upper == "UPDATE") {
@@ -455,7 +466,10 @@ func validateStatement(tokens []sqlToken, readOnly, safeMode bool) error {
 }
 
 // stripLeadingSQLComments removes leading whitespace and SQL comments (--, #, /* ... */).
-func stripLeadingSQLComments(s string) string {
+// Nested block comments are only honored for PostgreSQL/MSSQL via stripLeadingSQLCommentsWithNesting.
+func stripLeadingSQLComments(s string) string { return stripLeadingSQLCommentsWithNesting(s, false) }
+
+func stripLeadingSQLCommentsWithNesting(s string, nestedComments bool) string {
 	i := 0
 	for i < len(s) {
 		ch := s[i]
@@ -488,7 +502,7 @@ func stripLeadingSQLComments(s string) string {
 			i += 2
 			depth := 1
 			for i < len(s) && depth > 0 {
-				if s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
+				if nestedComments && s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
 					depth++
 					i += 2
 					continue
@@ -510,8 +524,10 @@ func stripLeadingSQLComments(s string) string {
 	return s[i:]
 }
 
-func firstSQLVerb(s string) string {
-	body := stripLeadingSQLComments(s)
+func firstSQLVerb(s string) string { return firstSQLVerbWithNesting(s, false) }
+
+func firstSQLVerbWithNesting(s string, nestedComments bool) string {
+	body := stripLeadingSQLCommentsWithNesting(s, nestedComments)
 	end := 0
 	for end < len(body) {
 		c := body[end]
@@ -531,12 +547,12 @@ func eqFoldLimit(s string) bool {
 	return (s[0]|0x20) == 'l' && (s[1]|0x20) == 'i' && (s[2]|0x20) == 'm' && (s[3]|0x20) == 'i' && (s[4]|0x20) == 't'
 }
 
-// hasTopLevelLimit reports whether sql contains a LIMIT keyword outside strings, comments, and parentheses.
-func hasTopLevelLimit(sql string) bool {
-	stmts, _ := scanAndSplitSQL(sql)
+// hasTopLevelLimitWithMode reports whether sql contains an unquoted LIMIT keyword outside strings, comments, and parentheses.
+func hasTopLevelLimitWithMode(sql string, mode sqlScanMode) bool {
+	stmts, _, _ := scanAndSplitSQLWithMode(sql, mode)
 	for _, st := range stmts {
 		for _, tok := range st.tokens {
-			if tok.depth == 0 && eqFoldLimit(tok.upper) {
+			if !tok.quoted && tok.depth == 0 && eqFoldLimit(tok.upper) {
 				return true
 			}
 		}
@@ -568,56 +584,70 @@ func ValidateQuery(sqlText string, readOnly, safeMode bool) error {
 	if !readOnly && !safeMode {
 		return nil
 	}
-	baseMode := sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: false, dollarQuote: false}
+	baseMode := sqlScanMode{}
 	flags, err := validateQueryWithMode(trimmed, baseMode, readOnly, safeMode)
 	if err != nil {
 		return err
 	}
-	if !flags.sawBackslashInSingle && !flags.sawHash && !flags.sawBracket && !flags.sawDollarQuote {
+	if !flags.sawBackslashInSingle && !flags.sawHash && !flags.sawBracket && !flags.sawDollarQuote && !flags.sawNestedBlockComment {
 		return nil
 	}
 	var extraModes []sqlScanMode
 	if flags.sawBackslashInSingle || flags.sawHash {
-		extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: true, bracketIdent: false})
+		extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: true})
 		if flags.sawBackslashInSingle && flags.sawHash {
 			extraModes = append(extraModes,
-				sqlScanMode{backslashEscape: true, hashComment: false, bracketIdent: false},
-				sqlScanMode{backslashEscape: false, hashComment: true, bracketIdent: false},
+				sqlScanMode{backslashEscape: true},
+				sqlScanMode{hashComment: true},
 			)
 		}
 	}
 	if flags.sawBracket {
-		extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: true})
+		extraModes = append(extraModes, sqlScanMode{bracketIdent: true})
 		if flags.sawBackslashInSingle {
-			extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: false, bracketIdent: true})
+			extraModes = append(extraModes, sqlScanMode{backslashEscape: true, bracketIdent: true})
 		}
 		if flags.sawHash {
-			extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: true, bracketIdent: true})
+			extraModes = append(extraModes, sqlScanMode{hashComment: true, bracketIdent: true})
 		}
 	}
 	if flags.sawDollarQuote {
-		extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: false, dollarQuote: true})
+		extraModes = append(extraModes, sqlScanMode{dollarQuote: true})
 		if flags.sawBackslashInSingle || flags.sawHash {
-			extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: true, bracketIdent: false, dollarQuote: true})
+			extraModes = append(extraModes, sqlScanMode{backslashEscape: true, hashComment: true, dollarQuote: true})
 		}
 		if flags.sawBracket {
-			extraModes = append(extraModes, sqlScanMode{backslashEscape: false, hashComment: false, bracketIdent: true, dollarQuote: true})
+			extraModes = append(extraModes, sqlScanMode{bracketIdent: true, dollarQuote: true})
 		}
 	}
-	for _, m := range extraModes {
-		if _, err := validateQueryWithMode(trimmed, m, readOnly, safeMode); err != nil {
+	if flags.sawNestedBlockComment {
+		extraModes = append(extraModes, sqlScanMode{nestedComments: true})
+	}
+	checked := map[sqlScanMode]bool{baseMode: true}
+	for i := 0; i < len(extraModes); i++ {
+		m := extraModes[i]
+		if checked[m] {
+			continue
+		}
+		checked[m] = true
+		mf, err := validateQueryWithMode(trimmed, m, readOnly, safeMode)
+		if err != nil {
 			return err
+		}
+		if (flags.sawNestedBlockComment || mf.sawNestedBlockComment) && !m.nestedComments {
+			m.nestedComments = true
+			extraModes = append(extraModes, m)
 		}
 	}
 	return nil
 }
 
-// hasTopLevelMSSQLBound reports whether sql already contains TOP, OFFSET, or FETCH at top level.
+// hasTopLevelMSSQLBound reports whether sql already contains unquoted TOP, OFFSET, or FETCH at top level.
 func hasTopLevelMSSQLBound(sql string) bool {
 	stmts, _, _ := scanAndSplitSQLWithMode(sql, sqlScanModeForDialect(DialectMSSQL))
 	for _, st := range stmts {
 		for _, tok := range st.tokens {
-			if tok.depth == 0 && (tok.upper == "TOP" || tok.upper == "OFFSET" || tok.upper == "FETCH") {
+			if !tok.quoted && tok.depth == 0 && (tok.upper == "TOP" || tok.upper == "OFFSET" || tok.upper == "FETCH") {
 				return true
 			}
 		}
@@ -625,12 +655,13 @@ func hasTopLevelMSSQLBound(sql string) bool {
 	return false
 }
 
-// hasTopLevelOrderBy reports whether sql contains an ORDER BY clause at parenthesis depth 0.
+// hasTopLevelOrderBy reports whether sql contains an unquoted ORDER BY clause at parenthesis depth 0.
 func hasTopLevelOrderBy(sql string, mode sqlScanMode) bool {
 	stmts, _, _ := scanAndSplitSQLWithMode(sql, mode)
 	for _, st := range stmts {
 		for i := 0; i+1 < len(st.tokens); i++ {
-			if st.tokens[i].depth == 0 && st.tokens[i].upper == "ORDER" && st.tokens[i+1].upper == "BY" {
+			if !st.tokens[i].quoted && !st.tokens[i+1].quoted &&
+				st.tokens[i].depth == 0 && st.tokens[i].upper == "ORDER" && st.tokens[i+1].upper == "BY" {
 				return true
 			}
 		}
@@ -655,7 +686,9 @@ func InjectPaginationForEngine(engine, sqlText string, limit, offset int) string
 		offset = 0
 	}
 	trimmed := strings.TrimRight(strings.TrimSpace(sqlText), ";")
-	verb := firstSQLVerb(trimmed)
+	dialect := NormalizeSQLDialect(engine)
+	mode := sqlScanModeForDialect(dialect)
+	verb := firstSQLVerbWithNesting(trimmed, mode.nestedComments)
 	switch verb {
 	case "SHOW", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC", "TABLE", "VALUES":
 		return sqlText
@@ -663,23 +696,22 @@ func InjectPaginationForEngine(engine, sqlText string, limit, offset int) string
 	default:
 		return sqlText
 	}
-	dialect := NormalizeSQLDialect(engine)
 	if dialect == DialectMSSQL {
 		if hasTopLevelMSSQLBound(trimmed) {
 			return trimmed
 		}
-		if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, sqlScanModeForDialect(DialectMSSQL)); unclosed || len(stmts) > 1 {
+		if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, mode); unclosed || len(stmts) > 1 {
 			return sqlText
 		}
-		if !hasTopLevelOrderBy(trimmed, sqlScanModeForDialect(DialectMSSQL)) {
+		if !hasTopLevelOrderBy(trimmed, mode) {
 			return fmt.Sprintf("%s ORDER BY (SELECT NULL) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
 		}
 		return fmt.Sprintf("%s OFFSET %d ROWS FETCH NEXT %d ROWS ONLY", trimmed, offset, limit)
 	}
-	if hasTopLevelLimit(trimmed) {
+	if hasTopLevelLimitWithMode(trimmed, mode) {
 		return trimmed
 	}
-	if stmts, unclosed := scanAndSplitSQL(trimmed); unclosed || len(stmts) > 1 {
+	if stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, mode); unclosed || len(stmts) > 1 {
 		return sqlText
 	}
 	return fmt.Sprintf("%s LIMIT %d OFFSET %d", trimmed, limit, offset)
