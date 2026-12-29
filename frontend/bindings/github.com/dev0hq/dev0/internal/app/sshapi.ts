@@ -135,12 +135,12 @@ export function RunSSHCommandChecked(hostID: string, command: string, confirmPro
     });
 }
 
-export function SFTPChmod(hostID: string, path: string, mode: number): $CancellablePromise<void> {
-    return $Call.ByID(1338708436, hostID, path, mode);
+export function SFTPChmod(hostID: string, path: string, mode: number, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1338708436, hostID, path, mode, confirmProd);
 }
 
-export function SFTPDelete(hostID: string, path: string, isDir: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3654150808, hostID, path, isDir);
+export function SFTPDelete(hostID: string, path: string, isDir: boolean, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3654150808, hostID, path, isDir, confirmProd);
 }
 
 export function SFTPDownloadFile(hostID: string, remotePath: string, localPath: string): $CancellablePromise<void> {
@@ -160,8 +160,8 @@ export function SFTPList(hostID: string, dir: string): $CancellablePromise<ssh$0
     });
 }
 
-export function SFTPMkdir(hostID: string, dir: string): $CancellablePromise<void> {
-    return $Call.ByID(1863430746, hostID, dir);
+export function SFTPMkdir(hostID: string, dir: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1863430746, hostID, dir, confirmProd);
 }
 
 export function SFTPReadFile(hostID: string, path: string): $CancellablePromise<string> {
@@ -177,8 +177,8 @@ export function SFTPReadText(hostID: string, remotePath: string): $CancellablePr
     });
 }
 
-export function SFTPRename(hostID: string, oldPath: string, newPath: string): $CancellablePromise<void> {
-    return $Call.ByID(3240432673, hostID, oldPath, newPath);
+export function SFTPRename(hostID: string, oldPath: string, newPath: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3240432673, hostID, oldPath, newPath, confirmProd);
 }
 
 export function SFTPUploadFile(hostID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
@@ -188,12 +188,12 @@ export function SFTPUploadFile(hostID: string, localPath: string, remotePath: st
 /**
  * SFTPUploadFileWithID uploads a local regular file while emitting ssh:sftp-progress events.
  */
-export function SFTPUploadFileWithID(transferID: string, hostID: string, localPath: string, remotePath: string): $CancellablePromise<void> {
-    return $Call.ByID(841477741, transferID, hostID, localPath, remotePath);
+export function SFTPUploadFileWithID(transferID: string, hostID: string, localPath: string, remotePath: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(841477741, transferID, hostID, localPath, remotePath, confirmProd);
 }
 
-export function SFTPWriteFile(hostID: string, path: string, content: string): $CancellablePromise<void> {
-    return $Call.ByID(3286722488, hostID, path, content);
+export function SFTPWriteFile(hostID: string, path: string, content: string, confirmProd: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3286722488, hostID, path, content, confirmProd);
 }
 
 /**
