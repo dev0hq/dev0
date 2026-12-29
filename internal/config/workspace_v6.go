@@ -136,7 +136,28 @@ func (m WorkspaceManifestV6) Validate() error {
 	if m.SchemaVersion != WorkspaceSchemaVersionV6 {
 		return fmt.Errorf("unsupported workspace schemaVersion %d (expected %d)", m.SchemaVersion, WorkspaceSchemaVersionV6)
 	}
-	if err := m.ToV5().Validate(); err != nil {
+	if err := validateWorkspaceBase(workspaceBaseFields{
+		Name:      m.Name,
+		Domain:    m.Domain,
+		Runtime:   m.Runtime,
+		Editor:    m.Editor,
+		ProxyPort: m.ProxyPort,
+		DocRoot:   m.DocRoot,
+		Runtimes:  m.Runtimes,
+		Services:  m.Services,
+		Watchers:  m.Watchers,
+		Tasks:     m.Tasks,
+		Database:  m.Database,
+		Env:       m.Env,
+		Routes:    m.Routes,
+		Hooks:     m.Hooks,
+		LogFiles:  m.LogFiles,
+		Remote:    m.Remote,
+		Proxy:     m.Proxy,
+	}); err != nil {
+		return err
+	}
+	if err := validateWorkspaceOverlays(m.Overlays); err != nil {
 		return err
 	}
 	if err := validateRelativeWorkspacePath("queriesDir", m.QueriesDir); err != nil {
@@ -199,9 +220,8 @@ func AdaptWorkspaceManifestV5(v5 WorkspaceManifestV5) *WorkspaceManifestV6 {
 	return out
 }
 
-// ParseWorkspaceManifestV6 decodes .dev0.json bytes into WorkspaceManifestV6, losslessly
-// auto-adapting v4 and v5 manifests (returning needsMigration=true).
-// Manifests below v4, negative, or above v6 are rejected.
+// ParseWorkspaceManifestV6 decodes .dev0.json bytes into WorkspaceManifestV6.
+// Manifests below v6, negative, or above v6 are rejected (v5 direct adaptation retired in v10.0.0).
 func ParseWorkspaceManifestV6(data []byte) (*WorkspaceManifestV6, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -210,31 +230,20 @@ func ParseWorkspaceManifestV6(data []byte) (*WorkspaceManifestV6, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV5 {
+	if version < WorkspaceSchemaVersionMin {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
 	if version > WorkspaceSchemaVersionV6 {
 		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV6)
 	}
-	if version == WorkspaceSchemaVersionV6 {
-		var m WorkspaceManifestV6
-		if err := json.Unmarshal(data, &m); err != nil {
-			return nil, false, fmt.Errorf("parse workspace manifest v6: %w", err)
-		}
-		if err := m.Validate(); err != nil {
-			return nil, false, fmt.Errorf("validate workspace manifest v6: %w", err)
-		}
-		return &m, false, nil
+	var m WorkspaceManifestV6
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false, fmt.Errorf("parse workspace manifest v6: %w", err)
 	}
-	v5, _, err := ParseWorkspaceManifestV5(data)
-	if err != nil {
-		return nil, true, err
+	if err := m.Validate(); err != nil {
+		return nil, false, fmt.Errorf("validate workspace manifest v6: %w", err)
 	}
-	adapted := AdaptWorkspaceManifestV5(*v5)
-	if err := adapted.Validate(); err != nil {
-		return nil, true, fmt.Errorf("validate adapted workspace manifest v6: %w", err)
-	}
-	return adapted, true, nil
+	return &m, false, nil
 }
 
 // LoadWorkspaceManifestV6 loads <projectDir>/.dev0.json as WorkspaceManifestV6,

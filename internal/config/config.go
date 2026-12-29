@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentSchemaVersion is the active on-disk schema version for config.json.
-const CurrentSchemaVersion = 8
+const CurrentSchemaVersion = 9
 
 // Update channel values persisted under desktop.updateChannel.
 const (
@@ -283,6 +283,8 @@ func Defaults(p Paths) Config {
 			Enabled:        true,
 			AutoStart:      true,
 			IdleTimeoutSec: 300,
+			OwnMCP:         true,
+			OwnDataPlane:   true,
 		},
 		Remotes: RemotesConfig{
 			DefaultTimeoutSec: 30,
@@ -307,9 +309,9 @@ func Defaults(p Paths) Config {
 	}
 }
 
-// Load reads config.json layered over defaults. Missing config.json creates a default v8 file.
-// v5, v6, and v7 sectioned files are backed up and atomically migrated to schemaVersion 8 while preserving
-// the user's chosen proxy engine. Legacy files (< v5) are rejected with an upgrade-via-v8.x error.
+// Load reads config.json layered over defaults. Missing config.json creates a default v9 file.
+// v6, v7, and v8 sectioned files are backed up and atomically migrated to schemaVersion 9 while preserving
+// the user's chosen proxy engine. Legacy files (< v6) are rejected with an upgrade-via-v9.x error.
 func Load(p Paths) (Config, error) {
 	if err := p.EnsureDirs(); err != nil {
 		return Config{}, err
@@ -335,18 +337,18 @@ func Load(p Paths) (Config, error) {
 	if version < 0 {
 		return Config{}, fmt.Errorf("invalid config schemaVersion %d", version)
 	}
-	if version < 5 {
+	if version < 6 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
 	if version == CurrentSchemaVersion {
-		cfg, err := decodeConfigV8(data, p)
+		cfg, err := decodeConfigV9(data, p)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 		}
 		return Normalize(cfg, p), nil
 	}
-	// Migrate v5/v6/v7 sectioned JSON losslessly to canonical v8 format, preserving the existing engine choice.
-	cfg, err := migrateConfigToV8(data, version, p)
+	// Migrate v6/v7/v8 sectioned JSON losslessly to canonical v9 format, preserving the existing engine choice.
+	cfg, err := migrateConfigToV9(data, version, p)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", p.ConfigFile, err)
 	}
@@ -470,7 +472,7 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("invalid node version %q for site %q", ver, siteKey)
 		}
 	}
-	return validateConfigV8(cfg)
+	return validateConfigV9(cfg)
 }
 
 // Normalize enforces safe defaults and valid bounds on user-edited config values.
@@ -625,17 +627,17 @@ func Normalize(cfg Config, p Paths) Config {
 	} else {
 		cfg.ServiceBinaries = nil
 	}
-	normalizeConfigV8(&cfg)
+	normalizeConfigV9(&cfg)
 	return cfg
 }
 
-// Save writes config.json in canonical schemaVersion 8 format atomically via temp file, fsync, and rename.
+// Save writes config.json in canonical schemaVersion 9 format atomically via temp file, fsync, and rename.
 func Save(p Paths, cfg Config) error {
 	if err := p.EnsureDirs(); err != nil {
 		return err
 	}
 	cfg = Normalize(cfg, p)
-	data, err := marshalConfigV8(cfg)
+	data, err := marshalConfigV9(cfg)
 	if err != nil {
 		return err
 	}

@@ -3,79 +3,31 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestWorkspaceManifestV5ParseAndMigrate(t *testing.T) {
-	cases := []struct {
-		name        string
-		raw         string
-		wantMigrate bool
-		wantErr     bool
+func TestWorkspaceManifestV5RetiredAndOverlayHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
 	}{
-		{
-			name:    "v4 rejected",
-			raw:     `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`,
-			wantErr: true,
-		},
-		{
-			name:        "v5 valid overlays",
-			raw:         `{"schemaVersion":5,"name":"v5-app","overlays":{"local":{"env":"local","dbConnId":"db-local"},"prod":{"env":"production","dbConnId":"db-prod","safeMode":true,"sshTunnels":["bastion"]}}}`,
-			wantMigrate: false,
-		},
-		{
-			name:    "v3 rejected",
-			raw:     `{"schemaVersion":3,"name":"old"}`,
-			wantErr: true,
-		},
-		{
-			name:    "v2 rejected",
-			raw:     `{"schemaVersion":2,"name":"old"}`,
-			wantErr: true,
-		},
-		{
-			name:    "v1 rejected",
-			raw:     `{"schemaVersion":1,"name":"old"}`,
-			wantErr: true,
-		},
-		{
-			name:    "v6 rejected",
-			raw:     `{"schemaVersion":6,"name":"future"}`,
-			wantErr: true,
-		},
-		{
-			name:    "overlay with inline credential rejected",
-			raw:     `{"schemaVersion":5,"name":"bad","overlays":{"prod":{"dbConnId":"mysql://user:secret@host/db"}}}`,
-			wantErr: true,
-		},
-		{
-			name:    "invalid overlay name rejected",
-			raw:     `{"schemaVersion":5,"name":"bad","overlays":{"../escape":{"env":"dev"}}}`,
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range cases {
+		{"v5 rejected", `{"schemaVersion":5,"name":"v5-app"}`},
+		{"v4 rejected", `{"schemaVersion":4,"name":"v4-app","domain":"v4.test"}`},
+		{"v3 rejected", `{"schemaVersion":3,"name":"old"}`},
+		{"v2 rejected", `{"schemaVersion":2,"name":"old"}`},
+		{"v1 rejected", `{"schemaVersion":1,"name":"old"}`},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mf, needMig, err := ParseWorkspaceManifestV5([]byte(tc.raw))
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error, got mf=%+v", mf)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if needMig != tc.wantMigrate {
-				t.Fatalf("needsMigration want %v got %v", tc.wantMigrate, needMig)
-			}
-			if mf.SchemaVersion != WorkspaceSchemaVersionV5 {
-				t.Fatalf("expected schemaVersion 5, got %d", mf.SchemaVersion)
+			if _, _, err := ParseWorkspaceManifestV5([]byte(tc.raw)); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+				t.Fatalf("expected upgrade via v9.x error for %s, got %v", tc.raw, err)
 			}
 		})
 	}
 
+	if err := (WorkspaceOverlay{DBConnID: "mysql://user:secret@host/db"}).Validate(); err == nil {
+		t.Fatal("expected inline credential in overlay rejected")
+	}
 	if !IsProdOverlay("prod", WorkspaceOverlay{Env: "local"}) {
 		t.Fatal("expected prod name recognized as prod overlay")
 	}
@@ -86,13 +38,12 @@ func TestWorkspaceManifestV5ParseAndMigrate(t *testing.T) {
 		t.Fatal("did not expect staging classified as prod")
 	}
 
-	// File migration rejects v4 manifests.
 	dir := t.TempDir()
 	wsPath := filepath.Join(dir, WorkspaceManifestFilename)
-	if err := os.WriteFile(wsPath, []byte(`{"schemaVersion":4,"name":"mig-app","domain":"mig.test"}`), 0o644); err != nil {
+	if err := os.WriteFile(wsPath, []byte(`{"schemaVersion":5,"name":"mig-app","domain":"mig.test"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := MigrateWorkspaceFileV5(dir); err == nil {
-		t.Fatal("expected MigrateWorkspaceFileV5 to reject v4")
+	if err := MigrateWorkspaceFileV5(dir); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+		t.Fatalf("expected MigrateWorkspaceFileV5 to reject v5, got %v", err)
 	}
 }

@@ -186,39 +186,39 @@ func V9DeprecationNotices() []DeprecationNotice {
 	}
 }
 
-// ConfigV5DeprecationNotice returns the forward v10.0.0 removal notice for config.json schemaVersion 5.
+// ConfigV5DeprecationNotice returns the v10.0.0 removal notice for config.json schemaVersion 5.
 func ConfigV5DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "CONFIG_SCHEMA_V5_DEPRECATED",
 		Subject:         "config.json (schemaVersion: 5)",
 		DeprecatedSince: "v9.4.0",
 		RemoveIn:        "v10.0.0",
-		Message:         "config.json schemaVersion 5 direct auto-migration shim is scheduled for removal in v10.0.0.",
+		Message:         "config.json schemaVersion 5 direct auto-migration shim was removed in v10.0.0.",
 		MigrationHint:   "Open Settings and save (or upgrade via dev0 v9.x once) to auto-migrate config.json to schemaVersion 8+ before upgrading to v10.0.0.",
 	}
 }
 
-// WorkspaceV5DeprecationNotice returns the forward v10.0.0 removal notice for .dev0.json schemaVersion 5.
+// WorkspaceV5DeprecationNotice returns the v10.0.0 removal notice for .dev0.json schemaVersion 5.
 func WorkspaceV5DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "WORKSPACE_SCHEMA_V5_DEPRECATED",
 		Subject:         ".dev0.json (schemaVersion: 5)",
 		DeprecatedSince: "v9.4.0",
 		RemoveIn:        "v10.0.0",
-		Message:         "Workspace manifest .dev0.json schemaVersion 5 auto-adapt shim is scheduled for removal in v10.0.0.",
+		Message:         "Workspace manifest .dev0.json schemaVersion 5 auto-adapt shim was removed in v10.0.0.",
 		MigrationHint:   `Run "dev0 --cli workspace migrate <dir>" in v9.x to upgrade to schemaVersion 8+ before upgrading to v10.0.0.`,
 	}
 }
 
-// DaemonIPCv7DeprecationNotice returns the forward v10.0.0 removal notice for dev0d IPC Protocol v7.
+// DaemonIPCv7DeprecationNotice returns the v10.0.0 removal notice for dev0d IPC Protocol v7.
 func DaemonIPCv7DeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "DAEMON_IPC_V7_DEPRECATED",
 		Subject:         "dev0d IPC Protocol v7",
 		DeprecatedSince: "v9.4.0",
 		RemoveIn:        "v10.0.0",
-		Message:         "dev0d IPC Protocol v7 compatibility is scheduled for removal in v10.0.0 (MinProtocolVersion becomes 8).",
-		MigrationHint:   "Restart dev0d from the matching v9.x/v10.0 binary so client and daemon negotiate IPC Protocol v8+.",
+		Message:         "dev0d IPC Protocol v7 compatibility was removed in v10.0.0 (MinProtocolVersion is 8).",
+		MigrationHint:   "Restart dev0d from the matching v9.x/v10.0 binary so client and daemon negotiate IPC Protocol v8+ (v9 default).",
 	}
 }
 
@@ -246,14 +246,14 @@ func UnpinnedPluginRegistryDeprecationNotice() DeprecationNotice {
 	}
 }
 
-// LegacyMCPEventsSSEDeprecationNotice returns the forward v10.0.0 removal notice for legacy /mcp/events SSE transport.
+// LegacyMCPEventsSSEDeprecationNotice returns the v10.0.0 removal notice for legacy /mcp/events SSE transport.
 func LegacyMCPEventsSSEDeprecationNotice() DeprecationNotice {
 	return DeprecationNotice{
 		Code:            "MCP_LEGACY_EVENTS_SSE_DEPRECATED",
 		Subject:         "Legacy /mcp/events SSE endpoint",
 		DeprecatedSince: "v9.4.0",
 		RemoveIn:        "v10.0.0",
-		Message:         "Legacy /mcp/events SSE transport is scheduled for removal in v10.0.0 in favor of unified Streamable HTTP.",
+		Message:         "Legacy /mcp/events SSE transport was removed in v10.0.0 in favor of unified Streamable HTTP.",
 		MigrationHint:   "Configure MCP clients to use the unified Streamable HTTP endpoint (/mcp) with Last-Event-ID support.",
 	}
 }

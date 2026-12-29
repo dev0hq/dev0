@@ -14,10 +14,10 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 )
 
-// TestMigrationV5ToV8UpgradeAndRollbackDrill exercises a realistic v5 -> v8 upgrade
+// TestMigrationV8ToV9UpgradeAndRollbackDrill exercises a realistic v8 -> v9 upgrade
 // preserving proxy engine choice (caddy), SQLite state, explicit false flags,
-// timestamped 0600 backup, daemon.ownDataPlane safe opt-in default, and rollback drill.
-func TestMigrationV5ToV8UpgradeAndRollbackDrill(t *testing.T) {
+// timestamped 0600 backup, and rollback drill, while rejecting v5 and older configs.
+func TestMigrationV8ToV9UpgradeAndRollbackDrill(t *testing.T) {
 	baseDir := filepath.Join(t.TempDir(), "dev0")
 	paths, err := config.ResolvePaths(baseDir)
 	if err != nil {
@@ -28,8 +28,8 @@ func TestMigrationV5ToV8UpgradeAndRollbackDrill(t *testing.T) {
 	}
 
 	wwwDir := filepath.Join(baseDir, "projects")
-	v5Raw := []byte(`{
-  "schemaVersion": 5,
+	v8Raw := []byte(`{
+  "schemaVersion": 8,
   "ui": {
     "theme": "dark",
     "accentOverride": "#38bdf8",
@@ -45,12 +45,12 @@ func TestMigrationV5ToV8UpgradeAndRollbackDrill(t *testing.T) {
     "dnsPort": 5353
   },
   "proxy": {"engine": "caddy", "httpPort": 8080, "httpsPort": 8443},
-  "daemon": {"enabled": false, "autoStart": false, "idleTimeoutSec": 600},
+  "daemon": {"enabled": false, "autoStart": false, "idleTimeoutSec": 600, "ownDataPlane": false, "ownMCP": false},
   "safety": {"safeModeDefault": false},
   "desktop": {"minimizeToTray": false, "notificationsEnabled": false}
 }`)
-	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v5-*.tmp", paths.ConfigFile, v5Raw, 0o600); err != nil {
-		t.Fatalf("write v5 config: %v", err)
+	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v8-*.tmp", paths.ConfigFile, v8Raw, 0o600); err != nil {
+		t.Fatalf("write v8 config: %v", err)
 	}
 
 	seedDB, err := store.Open(paths.Database)
@@ -66,24 +66,24 @@ func TestMigrationV5ToV8UpgradeAndRollbackDrill(t *testing.T) {
 
 	cfg, err := config.Load(paths)
 	if err != nil {
-		t.Fatalf("config.Load v5->v8: %v", err)
+		t.Fatalf("config.Load v8->v9: %v", err)
 	}
-	if cfg.SchemaVersion != config.CurrentSchemaVersion || config.CurrentSchemaVersion != 8 {
-		t.Fatalf("expected schemaVersion 8, got %d", cfg.SchemaVersion)
+	if cfg.SchemaVersion != config.CurrentSchemaVersion || config.CurrentSchemaVersion != 9 {
+		t.Fatalf("expected schemaVersion 9, got %d", cfg.SchemaVersion)
 	}
 	if cfg.Proxy.Engine != "caddy" {
 		t.Fatalf("expected caddy preserved, got proxy.engine=%q", cfg.Proxy.Engine)
 	}
-	if cfg.Daemon.Enabled || cfg.Daemon.IdleTimeoutSec != 600 || cfg.Daemon.OwnDataPlane {
+	if cfg.Daemon.Enabled || cfg.Daemon.IdleTimeoutSec != 600 || cfg.Daemon.OwnDataPlane || cfg.Daemon.OwnMCP {
 		t.Fatalf("unexpected migrated daemon config: %+v", cfg.Daemon)
 	}
 	if cfg.SafeModeDefault || cfg.MinimizeToTray || cfg.NotificationsEnabled {
-		t.Fatal("expected explicit false booleans preserved across v5->v8")
+		t.Fatal("expected explicit false booleans preserved across v8->v9")
 	}
 
-	backups, err := filepath.Glob(filepath.Join(paths.BaseDir, "config.v5.*.bak.json"))
+	backups, err := filepath.Glob(filepath.Join(paths.BaseDir, "config.v8.*.bak.json"))
 	if err != nil || len(backups) != 1 {
-		t.Fatalf("expected 1 v5 backup file, got %v err=%v", backups, err)
+		t.Fatalf("expected 1 v8 backup file, got %v err=%v", backups, err)
 	}
 	if runtime.GOOS != "windows" {
 		if info, sErr := os.Stat(backups[0]); sErr != nil || info.Mode().Perm() != 0o600 {
@@ -91,20 +91,20 @@ func TestMigrationV5ToV8UpgradeAndRollbackDrill(t *testing.T) {
 		}
 	}
 	bakBytes, err := fsutil.ReadFileCapped(backups[0], 1<<20)
-	if err != nil || string(bakBytes) != string(v5Raw) {
+	if err != nil || string(bakBytes) != string(v8Raw) {
 		t.Fatalf("backup mismatch: err=%v", err)
 	}
 
 	diskBytes, err := fsutil.ReadFileCapped(paths.ConfigFile, 1<<20)
 	if err != nil {
-		t.Fatalf("read migrated v8 config: %v", err)
+		t.Fatalf("read migrated v9 config: %v", err)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(diskBytes, &doc); err != nil {
-		t.Fatalf("unmarshal v8 config: %v", err)
+		t.Fatalf("unmarshal v9 config: %v", err)
 	}
-	if doc["schemaVersion"] != float64(8) {
-		t.Fatalf("expected on-disk schemaVersion 8, got %v", doc["schemaVersion"])
+	if doc["schemaVersion"] != float64(9) {
+		t.Fatalf("expected on-disk schemaVersion 9, got %v", doc["schemaVersion"])
 	}
 
 	reloaded, err := config.Load(paths)
@@ -112,20 +112,22 @@ func TestMigrationV5ToV8UpgradeAndRollbackDrill(t *testing.T) {
 		t.Fatalf("reload mismatch: err=%v got=%+v want=%+v", err, reloaded, cfg)
 	}
 
-	// Rollback drill restores original v5 backup cleanly.
+	// Rollback drill restores original v8 backup cleanly.
 	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "rollback-*.tmp", paths.ConfigFile, bakBytes, 0o600); err != nil {
 		t.Fatalf("rollback write: %v", err)
 	}
 	rep, err := config.ValidateFile(paths)
-	if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != 5 {
-		t.Fatalf("expected clean v5 validation after rollback, got rep=%+v err=%v", rep, err)
+	if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != 8 {
+		t.Fatalf("expected clean v8 validation after rollback, got rep=%+v err=%v", rep, err)
 	}
 
-	// Legacy v4 config is explicitly rejected in v9.0.0.
-	if err := fsutil.WriteAtomicTemp(paths.BaseDir, "v4-*.tmp", paths.ConfigFile, []byte(`{"schemaVersion":4}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
-		t.Fatalf("expected v4 rejected with upgrade-via-v8.x error, got %v", err)
+	// Legacy v5 and v4 configs are explicitly rejected in v10.0.0.
+	for _, old := range []string{`{"schemaVersion":5}`, `{"schemaVersion":4}`} {
+		if err := fsutil.WriteAtomicTemp(paths.BaseDir, "old-*.tmp", paths.ConfigFile, []byte(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Load(paths); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+			t.Fatalf("expected %s rejected with upgrade-via-v9.x error, got %v", old, err)
+		}
 	}
 }

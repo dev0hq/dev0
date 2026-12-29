@@ -45,51 +45,33 @@ type configFileV6 struct {
 }
 
 func toConfigFileV6(cfg Config) configFileV6 {
-	v5 := toConfigFileV5(cfg)
-	ver := v5.SchemaVersion
+	v8 := toConfigFileV8(cfg)
+	ver := v8.SchemaVersion
 	if ver <= 0 {
 		ver = CurrentSchemaVersion
 	}
 	return configFileV6{
 		SchemaVersion:  ver,
-		UI:             v5.UI,
-		Network:        v5.Network,
-		Runtimes:       v5.Runtimes,
-		BackupsAndLogs: v5.BackupsAndLogs,
-		Desktop:        v5.Desktop,
-		Safety:         v5.Safety,
-		MCP:            v5.MCP,
-		Modules:        v5.Modules,
-		Overrides:      v5.Overrides,
-		Daemon:         v5.Daemon,
-		Remotes:        v5.Remotes,
-		Proxy:          v5.Proxy,
-		WindowSync:     v5.WindowSync,
-		ActiveOverlay:  v5.ActiveOverlay,
+		UI:             v8.UI,
+		Network:        v8.Network,
+		Runtimes:       v8.Runtimes,
+		BackupsAndLogs: v8.BackupsAndLogs,
+		Desktop:        v8.Desktop,
+		Safety:         v8.Safety,
+		MCP:            v8.MCP,
+		Modules:        v8.Modules,
+		Overrides:      v8.Overrides,
+		Daemon:         v8.Daemon,
+		Remotes:        v8.Remotes,
+		Proxy:          v8.Proxy,
+		WindowSync:     v8.WindowSync,
+		ActiveOverlay:  v8.ActiveOverlay,
 		Worktrees:      cfg.Worktrees,
 	}
 }
 
 func fromConfigFileV6(v6 configFileV6) Config {
-	cfg := fromConfigFileV5(configFileV5{
-		SchemaVersion:  v6.SchemaVersion,
-		UI:             v6.UI,
-		Network:        v6.Network,
-		Runtimes:       v6.Runtimes,
-		BackupsAndLogs: v6.BackupsAndLogs,
-		Desktop:        v6.Desktop,
-		Safety:         v6.Safety,
-		MCP:            v6.MCP,
-		Modules:        v6.Modules,
-		Overrides:      v6.Overrides,
-		Daemon:         v6.Daemon,
-		Remotes:        v6.Remotes,
-		Proxy:          v6.Proxy,
-		WindowSync:     v6.WindowSync,
-		ActiveOverlay:  v6.ActiveOverlay,
-	})
-	cfg.Worktrees = v6.Worktrees
-	return cfg
+	return fromConfigFileV8(configFileV8(v6))
 }
 
 func marshalConfigV6(cfg Config) ([]byte, error) {
@@ -124,24 +106,12 @@ func decodeConfigV6(data []byte, p Paths) (Config, error) {
 	return fromConfigFileV6(v6), nil
 }
 
-// migrateConfigToV6 losslessly upgrades schemaVersion 5 config JSON bytes to v6.
-// Legacy v4 and below migration was retired in v9.0.0.
+// migrateConfigToV6 rejects legacy schemaVersion < 6 (v5 direct migration retired in v10.0.0).
 func migrateConfigToV6(data []byte, version int, p Paths) (Config, error) {
-	if version < 5 {
+	if version < 6 {
 		return Config{}, errConfigLegacyUnsupported(version)
 	}
-	def := Defaults(p)
-	if version != 5 {
-		return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
-	}
-	cfg, err := decodeConfigV5(data, p)
-	if err != nil {
-		return Config{}, err
-	}
-	cfg.Worktrees = def.Worktrees
-	cfg.MCP.Policy = def.MCP.Policy
-	cfg.SchemaVersion = CurrentSchemaVersion
-	return Normalize(cfg, p), nil
+	return Config{}, fmt.Errorf("unsupported migration source schemaVersion %d", version)
 }
 
 func validateConfigV6(cfg Config) error {

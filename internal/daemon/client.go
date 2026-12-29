@@ -250,7 +250,7 @@ func (c *Client) DialMux(ctx context.Context) (*MuxConn, error) {
 // FrameVersion returns the wire protocol version used for outbound frames on m.
 func (m *MuxConn) FrameVersion() int {
 	v := int(m.frameVersion.Load())
-	if !ValidateIPCv8Version(v) {
+	if !ValidateIPCv9Version(v) {
 		return ProtocolVersion
 	}
 	return v
@@ -258,8 +258,8 @@ func (m *MuxConn) FrameVersion() int {
 
 // SetFrameVersion overrides the outbound wire protocol version if v is supported.
 func (m *MuxConn) SetFrameVersion(v int) error {
-	if !ValidateIPCv8Version(v) {
-		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d); upgrade via dev0 v8.x", ErrInvalidFrame, v, MinProtocolVersion, ProtocolVersion)
+	if !ValidateIPCv9Version(v) {
+		return fmt.Errorf("%w: unsupported protocol version %d (supported: %d..%d); upgrade via dev0 v9.x", ErrInvalidFrame, v, MinProtocolVersion, ProtocolVersion)
 	}
 	m.frameVersion.Store(int64(v))
 	return nil
@@ -393,7 +393,7 @@ func (m *MuxConn) readLoop() {
 			m.errMu.Unlock()
 			return
 		}
-		if ValidateIPCv8Version(f.Version) && int64(f.Version) < m.frameVersion.Load() {
+		if ValidateIPCv9Version(f.Version) && int64(f.Version) < m.frameVersion.Load() {
 			m.frameVersion.Store(int64(f.Version))
 		}
 		switch f.Type {
@@ -481,13 +481,19 @@ func (m *MuxConn) Call(ctx context.Context, method string, params any, out any) 
 	}
 }
 
-// OpenStream opens a multiplexed IPC v8 stream over m concurrently with other streams/calls.
+// OpenStream opens a multiplexed IPC v9 stream over m using DefaultStreamInitialCredits.
 func (m *MuxConn) OpenStream(ctx context.Context, method string, params any) (*MuxStream, error) {
-	return m.OpenStreamWithCredits(ctx, method, params, 0)
+	return m.OpenStreamWithCredits(ctx, method, params, DefaultStreamInitialCredits)
 }
 
-// OpenStreamWithCredits opens a multiplexed IPC v8 stream with explicit credit-based flow control.
+// OpenStreamWithCredits opens a multiplexed IPC v9 stream with mandatory credit-based flow control.
 func (m *MuxConn) OpenStreamWithCredits(ctx context.Context, method string, params any, initialCredits int) (*MuxStream, error) {
+	if initialCredits < 0 {
+		return nil, fmt.Errorf("%w: initialCredits must be >= 0", ErrInvalidFrame)
+	}
+	if initialCredits == 0 {
+		initialCredits = DefaultStreamInitialCredits
+	}
 	streamID := fmt.Sprintf("st-%d", m.seq.Add(1))
 	entry := &muxStreamEntry{
 		ch:   make(chan Frame, defaultSubscriberBuffer),

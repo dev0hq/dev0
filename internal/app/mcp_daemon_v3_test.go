@@ -199,14 +199,15 @@ func TestMCPDaemonHubFailClosedAndSSENotifications(t *testing.T) {
 		t.Fatalf("expected GetMCPHubStatus to mirror daemon hub, got %+v", liveSt)
 	}
 
-	// Subscribe to SSE /mcp/events and verify both MCP v3/v4 notifications arrive with event: message and id:.
+	// Subscribe to unified Streamable HTTP GET /mcp and verify both MCP notifications arrive with event: message and id:.
 	sseCtx, sseCancel := context.WithCancel(context.Background())
 	defer sseCancel()
-	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL+"/events", nil)
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL, nil)
 	sseReq.Header.Set("Authorization", "Bearer "+token)
+	sseReq.Header.Set("Accept", "text/event-stream")
 	sseResp, err := http.DefaultClient.Do(sseReq)
 	if err != nil || sseResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /mcp/events failed: resp=%v err=%v", sseResp, err)
+		t.Fatalf("GET /mcp SSE failed: resp=%v err=%v", sseResp, err)
 	}
 	defer func() { _ = sseResp.Body.Close() }()
 

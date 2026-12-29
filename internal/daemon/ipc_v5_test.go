@@ -38,17 +38,20 @@ func TestIPCv5NegotiationPoolBrokerAndWindowSync(t *testing.T) {
 	go func() { done <- srv.Serve(ctx, ln) }()
 
 	client := NewClient(ep, DefaultDialTimeout)
-	// Negotiate v8
-	h8, err := client.Hello(ctx, HelloParams{ClientProtocol: 8, RequestedCapabilities: []string{"db.pool", "window.sync"}})
-	if err != nil || h8.ProtocolVersion != 8 || h8.MinProtocolVersion != 7 {
+	// Negotiate v9
+	h9, err := client.Hello(ctx, HelloParams{ClientProtocol: 9, RequestedCapabilities: []string{"db.pool", "window.sync"}})
+	if err != nil || h9.ProtocolVersion != 9 || h9.MinProtocolVersion != 8 {
+		t.Fatalf("unexpected v9 handshake: res=%+v err=%v", h9, err)
+	}
+	// Negotiate v8 backward compat
+	h8, err := client.Hello(ctx, HelloParams{ClientProtocol: 8})
+	if err != nil || h8.ProtocolVersion != 8 || h8.ServerProtocolVersion != 9 {
 		t.Fatalf("unexpected v8 handshake: res=%+v err=%v", h8, err)
 	}
-	// Negotiate v7 backward compat
-	h7, err := client.Hello(ctx, HelloParams{ClientProtocol: 7})
-	if err != nil || h7.ProtocolVersion != 7 || h7.ServerProtocolVersion != 8 {
-		t.Fatalf("unexpected v7 handshake: res=%+v err=%v", h7, err)
+	// Reject retired v7, v6, and v5
+	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 7}); err == nil {
+		t.Fatal("expected v7 handshake rejected")
 	}
-	// Reject retired v6 and v5
 	if _, err := client.Hello(ctx, HelloParams{ClientProtocol: 6}); err == nil {
 		t.Fatal("expected v6 handshake rejected")
 	}

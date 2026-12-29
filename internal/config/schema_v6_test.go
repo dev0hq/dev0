@@ -11,19 +11,13 @@ import (
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-func TestSchemaV6MigrationFromV5V6AndRejectsBelowV5(t *testing.T) {
+func TestSchemaV6MigrationToV9AndRejectsBelowV6(t *testing.T) {
 	cases := []struct {
 		name      string
 		version   int
 		payload   string
 		wantProxy string
 	}{
-		{
-			name:      "v5 preserves caddy windowSync and overlay",
-			version:   5,
-			payload:   `{"schemaVersion":5,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":80,"httpsPort":443},"windowSync":{"enabled":false,"syncActiveWorkspace":false},"activeOverlay":"staging"}`,
-			wantProxy: "caddy",
-		},
 		{
 			name:      "v6 preserves apache and defaults ownMCP/ownPTY/ownDataPlane false",
 			version:   6,
@@ -52,8 +46,8 @@ func TestSchemaV6MigrationFromV5V6AndRejectsBelowV5(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 8 {
-				t.Fatalf("expected schemaVersion 8, got %d", cfg.SchemaVersion)
+			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 9 {
+				t.Fatalf("expected schemaVersion 9, got %d", cfg.SchemaVersion)
 			}
 			if cfg.Proxy.Engine != tc.wantProxy {
 				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
@@ -95,19 +89,20 @@ func TestSchemaV6MigrationFromV5V6AndRejectsBelowV5(t *testing.T) {
 			if err := json.Unmarshal(rawDisk, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if doc["schemaVersion"] != float64(8) {
-				t.Fatalf("expected on-disk schemaVersion 8, got %v", doc["schemaVersion"])
+			if doc["schemaVersion"] != float64(9) {
+				t.Fatalf("expected on-disk schemaVersion 9, got %v", doc["schemaVersion"])
 			}
 		})
 	}
 
-	// Reject < v5 including v4, v3, and v2 with clear upgrade-via-v8.x error.
+	// Reject < v6 including v5, v4, v3, and v2 with clear upgrade-via-v9.x error.
 	for _, legacy := range []string{
 		`{"theme":"dark"}`,
 		`{"schemaVersion":1,"theme":"dark"}`,
 		`{"schemaVersion":2,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"caddy"}}`,
 		`{"schemaVersion":3,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1","webServer":"apache"}}`,
 		`{"schemaVersion":4,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"native"}}`,
+		`{"schemaVersion":5,"ui":{"theme":"dark"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy"}}`,
 	} {
 		p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
 		if err != nil {
@@ -119,11 +114,11 @@ func TestSchemaV6MigrationFromV5V6AndRejectsBelowV5(t *testing.T) {
 		if err := fsutil.WriteAtomicTemp(p.BaseDir, "legacy-*.tmp", p.ConfigFile, []byte(legacy), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v8.x") {
-			t.Fatalf("expected upgrade via v8.x error for %s, got %v", legacy, err)
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+			t.Fatalf("expected upgrade via v9.x error for %s, got %v", legacy, err)
 		}
-		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v8.x") {
-			t.Fatalf("expected ValidateFile upgrade via v8.x error for %s, got rep=%+v err=%v", legacy, rep, err)
+		if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v9.x") {
+			t.Fatalf("expected ValidateFile upgrade via v9.x error for %s, got rep=%+v err=%v", legacy, rep, err)
 		}
 	}
 }

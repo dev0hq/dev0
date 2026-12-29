@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	// MCPProtocolVersionV5 is the MCP Streamable HTTP 2025-06-18 protocol revision.
+	MCPProtocolVersionV5 = "2025-06-18"
 	// MCPProtocolVersionV4 is the MCP Streamable HTTP 2025-03-26 protocol revision.
 	MCPProtocolVersionV4 = "2025-03-26"
 	// MCPProtocolVersionLegacy is the legacy 2024-11-05 MCP protocol revision retained for negotiation.
@@ -25,6 +27,11 @@ const (
 	defaultSessionTTL = 30 * time.Minute
 	mcpSessionIDBytes = 16
 )
+
+// SupportedMCPProtocolVersions returns the Streamable HTTP MCP protocol revisions accepted by dev0d v10.
+func SupportedMCPProtocolVersions() []string {
+	return []string{MCPProtocolVersionV5, MCPProtocolVersionV4, MCPProtocolVersionLegacy}
+}
 
 type mcpSessionSub struct {
 	sessionID string
@@ -92,9 +99,11 @@ func negotiateMCPProtocolVersion(rawParams json.RawMessage) string {
 			return MCPProtocolVersionLegacy
 		case MCPProtocolVersionV4:
 			return MCPProtocolVersionV4
+		case MCPProtocolVersionV5:
+			return MCPProtocolVersionV5
 		}
 	}
-	return MCPProtocolVersionV4
+	return MCPProtocolVersionV5
 }
 
 func generateMCPSessionID() (string, error) {

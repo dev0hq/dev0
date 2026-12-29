@@ -189,8 +189,9 @@ func AdaptWorkspaceManifestV7(v7 WorkspaceManifestV7) *WorkspaceManifestV8 {
 }
 
 // ParseWorkspaceManifestV8 decodes .dev0.json bytes into WorkspaceManifestV8, losslessly
-// auto-adapting v5, v6, and v7 manifests (returning needsMigration=true).
-// Manifests below v5, negative, or above v8 are rejected.
+// auto-adapting v6 and v7 manifests (returning needsMigration=true) and projecting v9 manifests
+// onto WorkspaceManifestV8 for compatibility with callers not yet migrated to WorkspaceManifestV9.
+// Manifests below v6, negative, or above v9 are rejected (v5 direct adaptation retired in v10.0.0).
 func ParseWorkspaceManifestV8(data []byte) (*WorkspaceManifestV8, bool, error) {
 	version, err := peekWorkspaceSchemaVersion(data)
 	if err != nil {
@@ -199,11 +200,18 @@ func ParseWorkspaceManifestV8(data []byte) (*WorkspaceManifestV8, bool, error) {
 	if version < 0 {
 		return nil, false, fmt.Errorf("invalid workspace schemaVersion %d", version)
 	}
-	if version < WorkspaceSchemaVersionV5 {
+	if version < WorkspaceSchemaVersionMin {
 		return nil, false, errWorkspaceLegacyUnsupported(version)
 	}
-	if version > WorkspaceSchemaVersionV8 {
-		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV8)
+	if version > WorkspaceSchemaVersionV9 {
+		return nil, false, fmt.Errorf("unsupported workspace schemaVersion %d (max supported: %d)", version, WorkspaceSchemaVersionV9)
+	}
+	if version == WorkspaceSchemaVersionV9 {
+		v9, _, err := ParseWorkspaceManifestV9(data)
+		if err != nil {
+			return nil, false, err
+		}
+		return v9.ToV8(), false, nil
 	}
 	if version == WorkspaceSchemaVersionV8 {
 		var m WorkspaceManifestV8
@@ -249,9 +257,9 @@ func LoadWorkspaceManifest(projectDir string) (*WorkspaceManifestV8, bool, error
 	return LoadWorkspaceManifestV8(projectDir)
 }
 
-// MigrateWorkspaceFile delegates to MigrateWorkspaceFileV8.
+// MigrateWorkspaceFile delegates to MigrateWorkspaceFileV9.
 func MigrateWorkspaceFile(projectDir string) error {
-	return MigrateWorkspaceFileV8(projectDir)
+	return MigrateWorkspaceFileV9(projectDir)
 }
 
 // MigrateWorkspaceFileV8 upgrades a v5/v6/v7 <projectDir>/.dev0.json to canonical v8 JSON

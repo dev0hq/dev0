@@ -2,81 +2,30 @@ package config
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dev0hq/dev0/internal/fsutil"
 )
 
-func TestSchemaV5MigrationToV8(t *testing.T) {
-	cases := []struct {
-		name      string
-		version   int
-		payload   string
-		wantProxy string
-	}{
-		{
-			name:      "v5 preserves caddy and false flags",
-			version:   5,
-			payload:   `{"schemaVersion":5,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":80,"httpsPort":443},"safety":{"safeModeDefault":false},"desktop":{"minimizeToTray":false}}`,
-			wantProxy: "caddy",
-		},
+func TestSchemaV5RejectedInV10(t *testing.T) {
+	p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := p.EnsureDirs(); err != nil {
-				t.Fatal(err)
-			}
-			if err := fsutil.WriteAtomicTemp(p.BaseDir, "seed-*.tmp", p.ConfigFile, []byte(tc.payload), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			rep, err := ValidateFile(p)
-			if err != nil || !rep.Valid || !rep.NeedsMigrate || rep.SchemaVersion != tc.version {
-				t.Fatalf("ValidateFile got rep=%+v err=%v", rep, err)
-			}
-			cfg, err := Load(p)
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-			if cfg.SchemaVersion != CurrentSchemaVersion || CurrentSchemaVersion != 8 {
-				t.Fatalf("expected schemaVersion 8, got %d", cfg.SchemaVersion)
-			}
-			if cfg.Proxy.Engine != tc.wantProxy {
-				t.Fatalf("expected proxy.engine %q, got %q", tc.wantProxy, cfg.Proxy.Engine)
-			}
-			if !cfg.WindowSync.Enabled || !cfg.WindowSync.SyncActiveWorkspace {
-				t.Fatalf("expected v5 WindowSync defaults enabled, got %+v", cfg.WindowSync)
-			}
-			if cfg.SafeModeDefault {
-				t.Fatal("expected SafeModeDefault=false preserved from v5")
-			}
-			pattern := filepath.Join(p.BaseDir, "config.v"+string(rune('0'+tc.version))+".*.bak.json")
-			baks, err := filepath.Glob(pattern)
-			if err != nil || len(baks) != 1 {
-				t.Fatalf("expected 1 backup matching %s, got %v err=%v", pattern, baks, err)
-			}
-			rawBak, err := os.ReadFile(baks[0])
-			if err != nil || string(rawBak) != tc.payload {
-				t.Fatalf("backup mismatch: err=%v got=%q", err, string(rawBak))
-			}
-			rawDisk, err := os.ReadFile(p.ConfigFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var doc map[string]any
-			if err := json.Unmarshal(rawDisk, &doc); err != nil {
-				t.Fatal(err)
-			}
-			if doc["schemaVersion"] != float64(CurrentSchemaVersion) {
-				t.Fatalf("expected on-disk schemaVersion %d, got %v", CurrentSchemaVersion, doc["schemaVersion"])
-			}
-		})
+	if err := p.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"schemaVersion":5,"ui":{"theme":"light"},"network":{"bindAddress":"127.0.0.1"},"proxy":{"engine":"caddy","httpPort":80,"httpsPort":443}}`
+	if err := fsutil.WriteAtomicTemp(p.BaseDir, "seed-*.tmp", p.ConfigFile, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := ValidateFile(p); err == nil || rep.Valid || !strings.Contains(rep.Error, "upgrade via v9.x") {
+		t.Fatalf("expected v5 ValidateFile rejected with upgrade via v9.x, got rep=%+v err=%v", rep, err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "upgrade via v9.x") {
+		t.Fatalf("expected v5 Load rejected with upgrade via v9.x, got %v", err)
 	}
 }
 

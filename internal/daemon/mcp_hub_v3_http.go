@@ -208,38 +208,14 @@ func (m *MCPHubV3) eventsHandler(token string) http.Handler {
 			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
 			return
 		}
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
 		presented, ok := parseBearerToken(r.Header.Get("Authorization"))
 		if !ok || subtle.ConstantTimeCompare([]byte(presented), expected) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-			return
-		}
-		ch, cancel, err := m.subscribeNotify()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-			return
-		}
-		defer cancel()
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Connection", "keep-alive")
-		w.WriteHeader(http.StatusOK)
-		flusher.Flush()
-		m.streamEventsLoop(w, flusher, r, "", ch)
+		http.Error(w, "legacy /mcp/events SSE endpoint retired in v10.0.0; use GET /mcp with Accept: text/event-stream and Last-Event-ID", http.StatusGone)
 	})
-}
-
-func (m *MCPHubV3) subscribeNotify() (<-chan mcpHubNotification, func(), error) {
-	return m.subscribeNotifyForSession("")
 }
 
 func (m *MCPHubV3) processRequestForSession(ctx context.Context, frame []byte, token, sessionID string) (map[string]any, bool) {

@@ -34,32 +34,32 @@ func FuzzConfigSchemaV7(f *testing.F) {
 		}
 		data := []byte(raw)
 		if ver == CurrentSchemaVersion {
-			cfg, err := decodeConfigV8(data, p)
-			if err == nil && validateConfigV8(cfg) == nil {
+			cfg, err := decodeConfigV9(data, p)
+			if err == nil && validateConfigV9(cfg) == nil {
 				cp := cfg.Clone()
-				normalizeConfigV8(&cp)
-				if out, merr := marshalConfigV8(cp); merr == nil {
-					if _, derr := decodeConfigV8(out, p); derr != nil {
-						t.Fatalf("decodeConfigV8 failed to round-trip: %v", derr)
+				normalizeConfigV9(&cp)
+				if out, merr := marshalConfigV9(cp); merr == nil {
+					if _, derr := decodeConfigV9(out, p); derr != nil {
+						t.Fatalf("decodeConfigV9 failed to round-trip: %v", derr)
 					}
 				}
 			}
 		} else {
-			cfg, err := migrateConfigToV8(data, ver, p)
+			cfg, err := migrateConfigToV9(data, ver, p)
 			if err == nil {
-				if ver < 5 {
-					t.Fatalf("migrateConfigToV8 accepted legacy schemaVersion %d", ver)
+				if ver < 6 {
+					t.Fatalf("migrateConfigToV9 accepted legacy schemaVersion %d", ver)
 				}
 				if cfg.SchemaVersion != CurrentSchemaVersion {
-					t.Fatalf("migrateConfigToV8 produced schemaVersion %d, want %d", cfg.SchemaVersion, CurrentSchemaVersion)
+					t.Fatalf("migrateConfigToV9 produced schemaVersion %d, want %d", cfg.SchemaVersion, CurrentSchemaVersion)
 				}
-				if validateConfigV8(cfg) == nil {
-					out, merr := marshalConfigV8(cfg)
+				if validateConfigV9(cfg) == nil {
+					out, merr := marshalConfigV9(cfg)
 					if merr != nil {
-						t.Fatalf("marshalConfigV8 failed on validated migrated config: %v", merr)
+						t.Fatalf("marshalConfigV9 failed on validated migrated config: %v", merr)
 					}
-					if _, derr := decodeConfigV8(out, p); derr != nil {
-						t.Fatalf("decodeConfigV8 failed to round-trip migrated config: %v", derr)
+					if _, derr := decodeConfigV9(out, p); derr != nil {
+						t.Fatalf("decodeConfigV9 failed to round-trip migrated config: %v", derr)
 					}
 				}
 			}

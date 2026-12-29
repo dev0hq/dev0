@@ -32,20 +32,20 @@ func FuzzConfigSchemaV8(f *testing.F) {
 		_, _ = CheckConfigDeprecations(data)
 		switch {
 		case ver == CurrentSchemaVersion:
-			cfg, dErr := decodeConfigV8(data, paths)
+			cfg, dErr := decodeConfigV9(data, paths)
 			if dErr == nil {
 				_ = Validate(cfg)
 			}
-		case ver >= 5 && ver <= 7:
-			cfg, mErr := migrateConfigToV8(data, ver, paths)
+		case ver >= 6 && ver <= 8:
+			cfg, mErr := migrateConfigToV9(data, ver, paths)
 			if mErr == nil {
 				if cfg.SchemaVersion != CurrentSchemaVersion {
 					t.Fatalf("migrated config schemaVersion = %d, want %d", cfg.SchemaVersion, CurrentSchemaVersion)
 				}
 				_ = Validate(cfg)
 			}
-		case ver < 5:
-			if _, mErr := migrateConfigToV8(data, ver, paths); mErr == nil {
+		case ver < 6:
+			if _, mErr := migrateConfigToV9(data, ver, paths); mErr == nil {
 				t.Fatalf("expected version %d to be rejected", ver)
 			}
 		}
