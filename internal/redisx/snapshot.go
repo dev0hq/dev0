@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -347,6 +348,20 @@ func (c *Client) CaptureKeyspaceSnapshot(ctx context.Context, conn store.DBConne
 	}, nil
 }
 
+func isDarwinSystemRootSymlink(p string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	if p != "/var" && p != "/tmp" && p != "/etc" {
+		return false
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		return false
+	}
+	return strings.TrimPrefix(filepath.Clean(target), "/") == "private"+p
+}
+
 func validateSnapshotPath(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.ContainsAny(trimmed, "\x00\r\n") {
@@ -364,10 +379,13 @@ func validateSnapshotPath(raw string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid snapshot file path: %w", err)
 	}
-	cur := filepath.Clean(abs)
+	cleanAbs := filepath.Clean(abs)
+	cur := cleanAbs
 	for {
 		if info, lerr := os.Lstat(cur); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("refusing symlink snapshot path %q", cur)
+			if cur == cleanAbs || !isDarwinSystemRootSymlink(cur) {
+				return "", fmt.Errorf("refusing symlink snapshot path %q", cur)
+			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -375,7 +393,7 @@ func validateSnapshotPath(raw string) (string, error) {
 		}
 		cur = parent
 	}
-	return filepath.Clean(abs), nil
+	return cleanAbs, nil
 }
 
 // WriteKeyspaceSnapshotFile atomically writes a redacted JSONL snapshot with 0600 permissions.

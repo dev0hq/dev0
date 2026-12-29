@@ -24,7 +24,21 @@ func testDataPlaneEndpoint(t *testing.T, name string) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf(`\\.\pipe\dev0-dp-test-%s-%d`, name, time.Now().UnixNano())
 	}
-	return filepath.Join(t.TempDir(), name+".sock")
+	dir, err := os.MkdirTemp("", "d0-*")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	sock := filepath.Join(dir, name+".sock")
+	if len(sock) > 95 {
+		_ = os.RemoveAll(dir)
+		dir, err = os.MkdirTemp("/tmp", "d0-*")
+		if err != nil {
+			t.Fatalf("mkdtemp /tmp: %v", err)
+		}
+		sock = filepath.Join(dir, "d.sock")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return sock
 }
 
 func startFakeRESPServer(t *testing.T, expectedPassword string) (store.RedisConnection, func(string), func(string, string), func()) {

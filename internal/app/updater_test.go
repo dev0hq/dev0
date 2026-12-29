@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -533,9 +534,24 @@ func TestStopDaemonGracefullyWaitsForPIDExit(t *testing.T) {
 	origAlive := processAliveFn
 	t.Cleanup(func() { processAliveFn = origAlive })
 
-	tmpEp := filepath.Join(t.TempDir(), "dev0d-coupdate.sock")
-	if strings.Contains(strings.ToLower(os.Getenv("OS")), "windows") {
+	var tmpEp string
+	if runtime.GOOS == "windows" {
 		tmpEp = `\\.\pipe\dev0-test-coupdate-` + strings.ReplaceAll(filepath.Base(t.TempDir()), " ", "")
+	} else {
+		dir, err := os.MkdirTemp("", "d0u-*")
+		if err != nil {
+			t.Fatalf("mkdtemp: %v", err)
+		}
+		tmpEp = filepath.Join(dir, "d.sock")
+		if len(tmpEp) > 95 {
+			_ = os.RemoveAll(dir)
+			dir, err = os.MkdirTemp("/tmp", "d0u-*")
+			if err != nil {
+				t.Fatalf("mkdtemp /tmp: %v", err)
+			}
+			tmpEp = filepath.Join(dir, "d.sock")
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	}
 	ln, err := daemon.Listen(tmpEp)
 	if err != nil {

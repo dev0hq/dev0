@@ -67,7 +67,21 @@ func testSocketEndpoint(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		return fmt.Sprintf(`\\.\pipe\dev0-test-%d`, time.Now().UnixNano())
 	}
-	return filepath.Join(t.TempDir(), "dev0d.sock")
+	dir, err := os.MkdirTemp("", "d0-*")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	sock := filepath.Join(dir, "d.sock")
+	if len(sock) > 95 {
+		_ = os.RemoveAll(dir)
+		dir, err = os.MkdirTemp("/tmp", "d0-*")
+		if err != nil {
+			t.Fatalf("mkdtemp /tmp: %v", err)
+		}
+		sock = filepath.Join(dir, "d.sock")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return sock
 }
 
 func TestDev0dVersionAndFallbackVersion(t *testing.T) {

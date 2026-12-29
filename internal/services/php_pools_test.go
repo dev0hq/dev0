@@ -405,3 +405,14 @@ func TestDiscoverHomebrewPHPBinsAndFPMArgs(t *testing.T) {
 		t.Fatalf("unexpected php-fpm conf:\n%s", conf)
 	}
 }
+
+func TestResolvePHPPoolBinaryPreservesExplicitPaths(t *testing.T) {
+	unc := `\\evil\share\php-cgi.exe`
+	if got := ResolvePHPPoolBinary(unc); got != unc {
+		t.Fatalf("expected UNC path preserved verbatim, got %q", got)
+	}
+	missing := filepath.Join(t.TempDir(), "does-not-exist-php-bin")
+	if got := ResolvePHPPoolBinary(missing); got != missing {
+		t.Fatalf("expected missing explicit path preserved verbatim, got %q", got)
+	}
+}

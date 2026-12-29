@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -113,12 +114,29 @@ func validateAnalyticsFilePath(raw string) (string, os.FileInfo, error) {
 	return abs, linfo, nil
 }
 
+func isDarwinSystemRootSymlink(p string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	if p != "/var" && p != "/tmp" && p != "/etc" {
+		return false
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		return false
+	}
+	return strings.TrimPrefix(filepath.Clean(target), "/") == "private"+p
+}
+
 func rejectSymlinkAncestors(abs string) error {
-	cur := filepath.Clean(abs)
+	cleanAbs := filepath.Clean(abs)
+	cur := cleanAbs
 	for {
 		info, err := os.Lstat(cur)
 		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symlink component %q is not allowed", cur)
+			if cur == cleanAbs || !isDarwinSystemRootSymlink(cur) {
+				return fmt.Errorf("symlink component %q is not allowed", cur)
+			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

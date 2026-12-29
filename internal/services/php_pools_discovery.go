@@ -43,6 +43,9 @@ func discoverHomebrewPHPBinsIn(root string) []string {
 func ResolvePHPPoolBinary(candidate string) string {
 	raw := strings.TrimSpace(candidate)
 	if raw != "" {
+		if isUNCOrDevicePath(raw) {
+			return raw
+		}
 		if st, err := os.Stat(raw); err == nil && !st.IsDir() {
 			return raw
 		}
@@ -50,11 +53,13 @@ func ResolvePHPPoolBinary(candidate string) string {
 	if runtime.GOOS == "windows" {
 		return raw
 	}
-	if raw != "" && strings.EqualFold(filepath.Base(raw), "php-cgi") {
-		dir := filepath.Dir(raw)
-		for _, cand := range []string{filepath.Join(dir, "php-fpm"), filepath.Join(filepath.Dir(dir), "sbin", "php-fpm")} {
-			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-				return cand
+	if raw != "" {
+		if strings.EqualFold(filepath.Base(raw), "php-cgi") {
+			dir := filepath.Dir(raw)
+			for _, cand := range []string{filepath.Join(dir, "php-fpm"), filepath.Join(filepath.Dir(dir), "sbin", "php-fpm")} {
+				if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+					return cand
+				}
 			}
 		}
 		return raw

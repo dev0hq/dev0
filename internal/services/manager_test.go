@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -56,10 +57,12 @@ func TestSetBinaryOverrideValidation(t *testing.T) {
 	if err := mgr.SetBinaryOverride("svc", tmp); err == nil {
 		t.Fatal("expected directory rejection")
 	}
-	txtFile := filepath.Join(tmp, "script.bat")
-	_ = os.WriteFile(txtFile, []byte("echo hi"), 0o644)
-	if err := mgr.SetBinaryOverride("svc", txtFile); err == nil {
-		t.Fatal("expected non-.exe/.com rejection on Windows")
+	if runtime.GOOS == "windows" {
+		txtFile := filepath.Join(tmp, "script.bat")
+		_ = os.WriteFile(txtFile, []byte("echo hi"), 0o644)
+		if err := mgr.SetBinaryOverride("svc", txtFile); err == nil {
+			t.Fatal("expected non-.exe/.com rejection on Windows")
+		}
 	}
 	exeFile := filepath.Join(tmp, "app.exe")
 	_ = os.WriteFile(exeFile, []byte("MZ"), 0o755)
