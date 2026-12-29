@@ -315,17 +315,19 @@ func sanitizeSlug(name string) string {
 
 func detectProjectRuntime(dir string, m *config.ProjectManifest) (runtime, docRoot string, proxyPort int) {
 	docRoot = dir
-	if m != nil && m.Runtime != "" {
-		if m.DocRoot != "" {
-			if safeDocRoot, err := resolveSafeDocRoot(dir, m.DocRoot); err == nil {
-				docRoot = safeDocRoot
-			}
-		}
-		return m.Runtime, docRoot, m.ProxyPort
-	}
 	exists := func(rel string) bool {
 		_, err := os.Stat(filepath.Join(dir, rel))
 		return err == nil
+	}
+	if m != nil && m.Runtime != "" {
+		if strings.TrimSpace(m.DocRoot) != "" {
+			if safeDocRoot, err := resolveSafeDocRoot(dir, m.DocRoot); err == nil {
+				docRoot = safeDocRoot
+			}
+		} else if strings.EqualFold(m.Runtime, "php") && exists("public/index.php") {
+			docRoot = filepath.Join(dir, "public")
+		}
+		return m.Runtime, docRoot, m.ProxyPort
 	}
 	if exists("public/index.php") {
 		return "php", filepath.Join(dir, "public"), 0

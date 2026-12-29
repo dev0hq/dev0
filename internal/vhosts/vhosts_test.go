@@ -252,3 +252,36 @@ func TestRunElevatedHelperRejectsDisallowedFlags(t *testing.T) {
 		t.Fatal("expected empty elevated arg rejection")
 	}
 }
+
+func TestDetectProjectRuntimePHPPublicFallbackWithManifest(t *testing.T) {
+	dir := t.TempDir()
+	pubDir := filepath.Join(dir, "public")
+	if err := os.MkdirAll(pubDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pubDir, "index.php"), []byte("<?php echo 'ok';"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty docRoot with runtime=php should still select public/ when public/index.php exists.
+	if err := os.WriteFile(filepath.Join(dir, ".dev0.json"), []byte(`{"schemaVersion":8,"name":"leap","runtime":"php","phpVersion":"8.4.27"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := BuildSiteFromPath("", "", dir, "", 0, false, "test", t.TempDir(), false)
+	if s.Runtime != "php" || s.DocRoot != pubDir {
+		t.Fatalf("expected php docRoot=%q, got runtime=%q docRoot=%q", pubDir, s.Runtime, s.DocRoot)
+	}
+
+	// Explicit docRoot="." must be respected even when public/index.php exists.
+	if err := os.WriteFile(filepath.Join(dir, ".dev0.json"), []byte(`{"schemaVersion":8,"name":"leap","runtime":"php","docRoot":"."}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantDir := dir
+	if resolved, rerr := filepath.EvalSymlinks(dir); rerr == nil {
+		wantDir = resolved
+	}
+	s = BuildSiteFromPath("", "", dir, "", 0, false, "test", t.TempDir(), false)
+	if s.Runtime != "php" || filepath.Clean(s.DocRoot) != filepath.Clean(wantDir) {
+		t.Fatalf("expected explicit docRoot=%q, got runtime=%q docRoot=%q", wantDir, s.Runtime, s.DocRoot)
+	}
+}

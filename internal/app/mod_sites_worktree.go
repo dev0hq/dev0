@@ -316,7 +316,7 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 
 	vhosts.InvalidateSitesCache()
 	api.m.refreshRunningDNSDomains(deps)
-	api.m.reloadNativeProxyIfRunning()
+	api.m.autoSyncWebServer(true)
 	if req.RunHooks && tpl != nil && len(tpl.PostCreate) > 0 {
 		if herr := runTrustedWorktreeHooks(deps, parent.Path, wtPath, "postCreate", tpl.PostCreate); herr != nil {
 			return stack, herr
@@ -453,7 +453,7 @@ func (api *SitesAPI) TeardownWorktreeStackWithOptions(stackID string, force, con
 
 	vhosts.InvalidateSitesCache()
 	api.m.refreshRunningDNSDomains(deps)
-	api.m.reloadNativeProxyIfRunning()
+	api.m.autoSyncWebServer(true)
 	deps.Log("worktree", "ok", fmt.Sprintf("tore down worktree stack %s", stack.Domain))
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/dev0hq/dev0/internal/config"
@@ -115,10 +116,28 @@ func (m *ServicesModule) OnConfigChanged(prev, next config.Config) {
 	}
 }
 
+func activeExternalWebEngine(cfg config.Config) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.Proxy.Engine)) {
+	case "caddy":
+		return "caddy"
+	case "apache":
+		return "apache"
+	default:
+		return "nginx"
+	}
+}
+
 func (m *ServicesModule) prepareServiceStart(id string, deps Deps) {
 	if id == "nginx" && deps.Paths.BaseDir != "" {
 		if _, _, err := vhosts.EnsureNginxBaseFiles(deps.Paths.BaseDir); err != nil {
 			deps.Log("nginx", "warn", fmt.Sprintf("failed to prepare nginx base config: %v", err))
+		}
+	}
+	if (id == "nginx" || id == "caddy" || id == "apache") && deps.Host != nil {
+		if modAny, ok := deps.Host.Get("sites"); ok {
+			if sm, ok := modAny.(*SitesModule); ok {
+				sm.autoSyncWebServer(false)
+			}
 		}
 	}
 }
@@ -132,7 +151,7 @@ func (m *ServicesModule) Start(ctx context.Context) {
 	useDaemon := !deps.InProcess && cfg.Daemon.Enabled
 	if useDaemon || cfg.AutoStartServices {
 		if cfg.AutoStartServices {
-			m.prepareServiceStart("nginx", deps)
+			m.prepareServiceStart(activeExternalWebEngine(cfg), deps)
 		}
 		go func() {
 			if useDaemon {
@@ -529,7 +548,7 @@ func (api *ServicesAPI) StartAllServices() []services.ServiceStatus {
 	if err != nil {
 		return []services.ServiceStatus{}
 	}
-	api.m.prepareServiceStart("nginx", deps)
+	api.m.prepareServiceStart(activeExternalWebEngine(deps.Config()), deps)
 	list := api.m.activeBackend().StartAll()
 	if deps.OnServiceStateChanged != nil {
 		deps.OnServiceStateChanged()
