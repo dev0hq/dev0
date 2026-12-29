@@ -77,10 +77,29 @@ export interface GRPCUnaryResponse {
   warnings?: string[];
 }
 
+export interface GRPCProtoFieldDef {
+  name: string;
+  type: string;
+  number: number;
+  repeated?: boolean;
+  oneof?: string;
+  mapKey?: string;
+  mapValue?: string;
+}
+
 export interface GRPCProtoSchemaSummary {
   package?: string;
-  messages: Array<{ name: string; fields: Array<{ name: string; type: string; number: number; repeated?: boolean }> }>;
+  messages: Array<{ name: string; fields: GRPCProtoFieldDef[] }>;
   services: GRPCServiceInfo[];
+}
+
+export interface GRPCStreamFrame {
+  index: number;
+  payloadBase64?: string;
+  payloadBytes: number;
+  decodedFields?: GRPCWireField[];
+  decodedJson?: Record<string, unknown>;
+  receivedMs: number;
 }
 
 export interface GRPCStreamRequest {
@@ -109,14 +128,7 @@ export interface GRPCStreamResult {
   grpcMessage?: string;
   headers: Record<string, string>;
   trailers: Record<string, string>;
-  frames: Array<{
-    index: number;
-    payloadBase64?: string;
-    payloadBytes: number;
-    decodedFields?: GRPCWireField[];
-    decodedJson?: Record<string, unknown>;
-    receivedMs: number;
-  }>;
+  frames: GRPCStreamFrame[];
   frameCount: number;
   totalBytes: number;
   truncated?: boolean;
@@ -169,7 +181,7 @@ export function streamResultToResponse(sres: GRPCStreamResult): GRPCUnaryRespons
     grpcMessage: sres.grpcMessage || `${sres.frameCount} stream frame(s)`,
     headers: sres.headers,
     trailers: sres.trailers,
-    payloadBase64: JSON.stringify(sres.frames, null, 2),
+    payloadBase64: last?.payloadBase64,
     payloadBytes: sres.totalBytes,
     decodedFields: last?.decodedFields,
     decodedJson: last?.decodedJson,
@@ -177,4 +189,77 @@ export function streamResultToResponse(sres: GRPCStreamResult): GRPCUnaryRespons
     truncated: sres.truncated,
     warnings: sres.warnings,
   };
+}
+
+export function findReflectedMethod(
+  services: GRPCServiceInfo[],
+  serviceName: string,
+  methodName: string,
+): GRPCMethodInfo | undefined {
+  const svc = services.find((s) => s.name === serviceName);
+  return svc?.methods?.find((m) => m.name === methodName);
+}
+
+function defaultScalarValue(typeName: string): unknown {
+  switch (typeName) {
+    case 'string':
+      return '';
+    case 'bytes':
+      return '';
+    case 'bool':
+      return false;
+    case 'float':
+    case 'double':
+      return 0.0;
+    case 'int32':
+    case 'int64':
+    case 'uint32':
+    case 'uint64':
+    case 'sint32':
+    case 'sint64':
+    case 'fixed32':
+    case 'fixed64':
+    case 'sfixed32':
+    case 'sfixed64':
+      return 0;
+    default:
+      return null;
+  }
+}
+
+export function buildProtoSampleJSON(summary: GRPCProtoSchemaSummary, messageType: string): string {
+  const clean = messageType.replace(/^\./, '').trim();
+  const findMsg = (name: string) =>
+    summary.messages.find((m) => m.name === name) ??
+    summary.messages.find((m) => summary.package && m.name === `${summary.package}.${name}`) ??
+    summary.messages.find((m) => m.name.endsWith(`.${name}`));
+
+  const buildObj = (name: string, depth: number, visited: Set<string>): Record<string, unknown> => {
+    const msg = findMsg(name);
+    if (!msg || depth > 4 || visited.has(msg.name)) return {};
+    const nextVisited = new Set(visited);
+    nextVisited.add(msg.name);
+    const out: Record<string, unknown> = {};
+    const pickedOneof = new Set<string>();
+    for (const f of msg.fields ?? []) {
+      if (f.oneof) {
+        if (pickedOneof.has(f.oneof)) continue;
+        pickedOneof.add(f.oneof);
+      }
+      if (f.mapKey && f.mapValue) {
+        const keySample = f.mapKey === 'bool' ? 'true' : f.mapKey === 'string' ? 'key' : '1';
+        const valMsg = findMsg(f.mapValue);
+        out[f.name] = {
+          [keySample]: valMsg ? buildObj(valMsg.name, depth + 1, nextVisited) : (defaultScalarValue(f.mapValue) ?? ''),
+        };
+        continue;
+      }
+      const nested = findMsg(f.type);
+      const val = nested ? buildObj(nested.name, depth + 1, nextVisited) : (defaultScalarValue(f.type) ?? '');
+      out[f.name] = f.repeated ? [val] : val;
+    }
+    return out;
+  };
+
+  return JSON.stringify(buildObj(clean, 0, new Set()), null, 2);
 }

@@ -8,12 +8,12 @@ import (
 	"math"
 )
 
-// Pure-Go minimal Parquet reader/writer subset (ZERO external dependencies).
-// Supports flat schemas with PLAIN encoding and UNCOMPRESSED pages for:
+// Pure-Go Parquet reader/writer subset with SNAPPY/ZSTD page compression and
+// PLAIN / RLE_DICTIONARY encoding for flat schemas:
 // BOOLEAN, INT32, INT64, FLOAT, DOUBLE, and BYTE_ARRAY (UTF-8 strings / raw bytes),
 // with REQUIRED or OPTIONAL (maxDefLevel=1, RLE/bit-packed hybrid) repetition.
-// Compressed codecs (SNAPPY, GZIP, ZSTD, etc.), dictionary pages, and nested
-// schemas fail loudly with explicit diagnostic errors.
+// Other compressed codecs (GZIP, LZO, BROTLI, LZ4) and nested schemas fail loudly
+// with explicit diagnostic errors.
 
 const (
 	parquetMagic              = "PAR1"
@@ -38,8 +38,13 @@ const (
 	pqRepOptional int32 = 1
 
 	pqCodecUncompressed int32 = 0
-	pqEncPlain          int32 = 0
-	pqEncRLE            int32 = 3
+	pqCodecSnappy       int32 = 1
+	pqCodecZstd         int32 = 6
+
+	pqEncPlain     int32 = 0
+	pqEncPlainDict int32 = 2
+	pqEncRLE       int32 = 3
+	pqEncRLEDict   int32 = 8
 
 	pqPageData   int32 = 0
 	pqPageDict   int32 = 2

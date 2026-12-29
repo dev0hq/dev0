@@ -1,32 +1,32 @@
 <script lang="ts">
+  import { UiButton } from '../../components/ui';
   import { httpApi, type RequestTraceDetail } from '../../modules/http/api';
+  import { downloadSpecFile } from './httpSpecHelpers';
+  import {
+    buildLocalTraceTimeline,
+    canJumpTraceSpan,
+    makeTraceSpanJumpTarget,
+    normalizeSpanKind,
+    traceBarRect,
+    type RedisActivityLike,
+    type TraceSpanJumpTarget,
+    type TraceSpanKind,
+    type TraceSpanRow,
+  } from './requestTraceTimelineHelper';
 
-  interface RedisActivityLike {
-    id: string;
-    timestampMs: number;
-    command: string;
-    durationMs: number;
-    error?: string;
-  }
+  export type { TraceSpanJumpTarget };
 
   interface Props {
     detail: RequestTraceDetail & { redisCommands?: RedisActivityLike[] };
+    onJumpToSpan?: (target: TraceSpanJumpTarget) => void;
+    onLog?: (source: string, level: string, message: string) => void;
   }
 
-  interface SpanRow {
-    id: string;
-    kind: 'http' | 'sql' | 'redis' | 'log' | 'mail';
-    label: string;
-    offsetMs: number;
-    durationMs: number;
-    meta: string;
-    isError?: boolean;
-  }
-
-  let { detail }: Props = $props();
-  let filterKind = $state<'all' | 'http' | 'sql' | 'redis' | 'log' | 'mail'>('all');
-  let remoteTimeline = $state.raw<{ traceId: string; totalMs: number; rows: SpanRow[] } | null>(null);
+  let { detail, onJumpToSpan, onLog }: Props = $props();
+  let filterKind = $state<'all' | TraceSpanKind>('all');
+  let remoteTimeline = $state.raw<{ traceId: string; totalMs: number; rows: TraceSpanRow[] } | null>(null);
   let loadErr = $state('');
+  let exporting = $state<'otlp' | 'chrome' | ''>('');
   let fetchSeq = 0;
 
   $effect(() => {
@@ -41,14 +41,16 @@
       .getRequestTraceTimeline(traceId)
       .then((res) => {
         if (seq !== fetchSeq) return;
-        const rows: SpanRow[] = (res.spans ?? []).map((s) => ({
+        const rows: TraceSpanRow[] = (res.spans ?? []).map((s) => ({
           id: s.id,
-          kind: (['http', 'sql', 'redis', 'log', 'mail'].includes(s.kind) ? s.kind : 'log') as SpanRow['kind'],
+          kind: normalizeSpanKind(s.kind),
           label: s.label,
           offsetMs: s.offsetMs,
           durationMs: s.durationMs,
           meta: s.meta,
           isError: Boolean(s.isError),
+          connId: s.connId || undefined,
+          targetRef: s.targetRef || undefined,
         }));
         remoteTimeline = { traceId, totalMs: Math.max(1, res.totalMs || 1), rows };
       })
@@ -59,110 +61,79 @@
       });
   });
 
-  const timeline = $derived.by(() => {
-    if (remoteTimeline && remoteTimeline.traceId === detail.summary.id) {
-      return { totalMs: remoteTimeline.totalMs, rows: remoteTimeline.rows };
-    }
-    const baseStart = detail.summary.startedAtMs || 0;
-    const reqDur = Math.max(1, detail.summary.durationMs || 0);
-    let maxEnd = reqDur;
-    const trunc = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-
-    const rows: SpanRow[] = [
-      {
-        id: `http-${detail.summary.id}`,
-        kind: 'http',
-        label: `${detail.summary.method} ${detail.summary.host || ''}`.trim(),
-        offsetMs: 0,
-        durationMs: reqDur,
-        meta: `${detail.summary.statusCode || 'ERR'} · ${reqDur} ms`,
-        isError: detail.summary.statusCode >= 400 || detail.summary.statusCode === 0,
-      },
-    ];
-
-    for (const q of detail.sqlQueries ?? []) {
-      const start = baseStart > 0 && q.timestampMs > baseStart ? q.timestampMs - baseStart : 0;
-      const dur = Math.max(1, q.durationMs || 0);
-      if (start + dur > maxEnd) maxEnd = start + dur;
-      rows.push({
-        id: `sql-${q.id}`,
-        kind: 'sql',
-        label: trunc(q.query, 58),
-        offsetMs: start,
-        durationMs: dur,
-        meta: `${q.durationMs} ms`,
-        isError: Boolean(q.error),
-      });
-    }
-
-    for (const r of detail.redisCommands ?? []) {
-      const start = baseStart > 0 && r.timestampMs > baseStart ? r.timestampMs - baseStart : 0;
-      const dur = Math.max(1, r.durationMs || 0);
-      if (start + dur > maxEnd) maxEnd = start + dur;
-      rows.push({
-        id: `redis-${r.id}`,
-        kind: 'redis',
-        label: trunc(r.command, 58),
-        offsetMs: start,
-        durationMs: dur,
-        meta: `${r.durationMs} ms`,
-        isError: Boolean(r.error),
-      });
-    }
-
-    for (const entry of detail.logs ?? []) {
-      const start = baseStart > 0 && (entry.tsUnixMilli ?? 0) > baseStart ? (entry.tsUnixMilli ?? 0) - baseStart : 0;
-      if (start > maxEnd) maxEnd = start;
-      const lvl = entry.level.toLowerCase();
-      rows.push({
-        id: `log-${entry.id}`,
-        kind: 'log',
-        label: `${entry.source}: ${trunc(entry.message, 48)}`,
-        offsetMs: start,
-        durationMs: 1,
-        meta: `+${Math.round(start)} ms`,
-        isError: lvl === 'err' || lvl === 'error' || lvl === 'fatal',
-      });
-    }
-
-    for (const mail of detail.emails ?? []) {
-      const parsed = mail.created ? Date.parse(mail.created) : NaN;
-      const start = baseStart > 0 && Number.isFinite(parsed) && parsed > baseStart ? parsed - baseStart : 0;
-      if (start > maxEnd) maxEnd = start;
-      rows.push({
-        id: `mail-${mail.id}`,
-        kind: 'mail',
-        label: trunc(mail.subject || '(no subject)', 56),
-        offsetMs: start,
-        durationMs: 1,
-        meta: `+${Math.round(start)} ms`,
-      });
-    }
-
-    const rank: Record<SpanRow['kind'], number> = { http: 0, sql: 1, redis: 2, log: 3, mail: 4 };
-    rows.sort((a, b) => a.offsetMs - b.offsetMs || rank[a.kind] - rank[b.kind] || a.id.localeCompare(b.id));
-    return { totalMs: Math.max(1, maxEnd), rows };
-  });
+  const timeline = $derived(
+    remoteTimeline && remoteTimeline.traceId === detail.summary.id
+      ? { totalMs: remoteTimeline.totalMs, rows: remoteTimeline.rows }
+      : buildLocalTraceTimeline(detail),
+  );
 
   const visibleRows = $derived(
     filterKind === 'all' ? timeline.rows : timeline.rows.filter((r) => r.kind === filterKind),
   );
 
-  function countKind(kind: SpanRow['kind']): number {
+  function countKind(kind: TraceSpanKind): number {
     return timeline.rows.filter((r) => r.kind === kind).length;
   }
 
-  function barRect(offset: number, dur: number, total: number): { x: number; w: number } {
-    const x = Math.min(98, Math.max(0, (offset / total) * 100));
-    const w = Math.min(100 - x, Math.max(1.5, (dur / total) * 100));
-    return { x, w };
+  function jumpToSpan(row: TraceSpanRow) {
+    if (!canJumpTraceSpan(row)) return;
+    const target = makeTraceSpanJumpTarget(row);
+    if (onJumpToSpan) {
+      onJumpToSpan(target);
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('dev0:trace-jump', { detail: target }));
+    }
+  }
+
+  async function exportTrace(format: 'otlp' | 'chrome') {
+    const traceId = detail.summary.id;
+    if (!traceId || exporting) return;
+    exporting = format;
+    loadErr = '';
+    try {
+      const json =
+        format === 'otlp'
+          ? await httpApi.exportRequestTraceOTLP(traceId)
+          : await httpApi.exportRequestTraceChrome(traceId);
+      const ext = format === 'otlp' ? '.otlp.json' : '.chrome-trace.json';
+      downloadSpecFile(traceId, json, ext);
+      onLog?.('trace', 'ok', `Exported ${traceId}${ext}`);
+    } catch (err) {
+      loadErr = String(err);
+      onLog?.('trace', 'err', String(err));
+    } finally {
+      exporting = '';
+    }
   }
 </script>
+
+{#snippet spanInner(row: TraceSpanRow, bar: { x: number; w: number })}
+  <span class="tl-label-col">
+    <span class="tl-kind mono kind-{row.kind}">{row.kind.toUpperCase()}</span>
+    <span class="tl-label truncate" title={row.targetRef || row.label}>{row.label}</span>
+  </span>
+  <span class="tl-track-col">
+    <svg class="tl-svg" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+      <line x1="25" y1="0" x2="25" y2="12" stroke="var(--border)" stroke-width="0.35" />
+      <line x1="50" y1="0" x2="50" y2="12" stroke="var(--border)" stroke-width="0.35" />
+      <line x1="75" y1="0" x2="75" y2="12" stroke="var(--border)" stroke-width="0.35" />
+      <rect
+        x={bar.x}
+        y="2.5"
+        width={bar.w}
+        height="7"
+        rx="1"
+        class={[`svg-bar bar-${row.kind}`, { 'bar-err': Boolean(row.isError) }]}
+      />
+    </svg>
+  </span>
+  <span class="tl-meta mono muted">{row.meta}</span>
+{/snippet}
 
 <div class="tl-root" aria-label="Unified request-to-data trace timeline">
   <div class="tl-filters">
     {#each ['all', 'http', 'sql', 'redis', 'log', 'mail'] as const as kind (kind)}
-      {const count = $derived(kind === 'all' ? timeline.rows.length : countKind(kind))}
+      {@const count = kind === 'all' ? timeline.rows.length : countKind(kind)}
       <button
         type="button"
         class={['tl-pill mono', { active: Boolean(filterKind === kind) }]}
@@ -171,9 +142,25 @@
         {kind.toUpperCase()} ({count})
       </button>
     {/each}
-    <span class="tl-total mono muted" title={loadErr || undefined}>
-      {Math.round(timeline.totalMs)} ms span{loadErr ? ' (local)' : ''}
-    </span>
+    <div class="tl-actions">
+      <UiButton
+        size="sm"
+        variant="ghost"
+        icon="download"
+        disabled={Boolean(exporting) || !detail.summary.id}
+        onclick={() => void exportTrace('otlp')}>OTLP</UiButton
+      >
+      <UiButton
+        size="sm"
+        variant="ghost"
+        icon="download"
+        disabled={Boolean(exporting) || !detail.summary.id}
+        onclick={() => void exportTrace('chrome')}>Chrome</UiButton
+      >
+      <span class="tl-total mono muted" title={loadErr || undefined}>
+        {Math.round(timeline.totalMs)} ms{loadErr ? ' (!)' : ''}
+      </span>
+    </div>
   </div>
 
   <div class="tl-axis mono muted">
@@ -184,29 +171,21 @@
 
   <div class="tl-rows">
     {#each visibleRows as row (row.id)}
-      {const bar = $derived(barRect(row.offsetMs, row.durationMs, timeline.totalMs))}
-      <div class={['tl-row', { 'tl-err': Boolean(row.isError) }]}>
-        <div class="tl-label-col">
-          <span class="tl-kind mono kind-{row.kind}">{row.kind.toUpperCase()}</span>
-          <span class="tl-label truncate" title={row.label}>{row.label}</span>
+      {@const bar = traceBarRect(row.offsetMs, row.durationMs, timeline.totalMs)}
+      {#if canJumpTraceSpan(row)}
+        <button
+          type="button"
+          class={['tl-row tl-jumpable', { 'tl-err': Boolean(row.isError) }]}
+          title={row.kind === 'sql' ? 'Jump to DB EXPLAIN' : 'Jump to Redis key inspector'}
+          onclick={() => jumpToSpan(row)}
+        >
+          {@render spanInner(row, bar)}
+        </button>
+      {:else}
+        <div class={['tl-row', { 'tl-err': Boolean(row.isError) }]}>
+          {@render spanInner(row, bar)}
         </div>
-        <div class="tl-track-col">
-          <svg class="tl-svg" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
-            <line x1="25" y1="0" x2="25" y2="12" stroke="var(--border)" stroke-width="0.35" />
-            <line x1="50" y1="0" x2="50" y2="12" stroke="var(--border)" stroke-width="0.35" />
-            <line x1="75" y1="0" x2="75" y2="12" stroke="var(--border)" stroke-width="0.35" />
-            <rect
-              x={bar.x}
-              y="2.5"
-              width={bar.w}
-              height="7"
-              rx="1"
-              class={[`svg-bar bar-${row.kind}`, { 'bar-err': Boolean(row.isError) }]}
-            />
-          </svg>
-        </div>
-        <span class="tl-meta mono muted">{row.meta}</span>
-      </div>
+      {/if}
     {/each}
   </div>
 </div>
@@ -229,6 +208,12 @@
     background: var(--surface);
     flex-wrap: wrap;
   }
+  .tl-actions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
   .tl-pill {
     border: 1px solid var(--border);
     border-radius: var(--radius-xs);
@@ -245,8 +230,8 @@
     border-color: var(--accent);
   }
   .tl-total {
-    margin-left: auto;
     font-size: 0.7143rem;
+    padding-left: 4px;
   }
   .tl-axis {
     display: flex;
@@ -268,8 +253,18 @@
     align-items: center;
     gap: 8px;
     padding: 5px 8px;
+    border: 0;
     border-bottom: 1px solid var(--border);
+    background: transparent;
+    width: 100%;
+    text-align: left;
     font-size: 0.7857rem;
+  }
+  .tl-jumpable {
+    cursor: pointer;
+  }
+  .tl-jumpable:hover {
+    background: var(--surface-2);
   }
   .tl-row:last-child {
     border-bottom: none;
@@ -287,59 +282,24 @@
     flex: none;
     color: var(--text-2);
   }
-  .kind-http {
-    color: var(--accent);
-  }
-  .kind-sql {
-    color: var(--teal);
-  }
-  .kind-redis {
-    color: var(--red);
-  }
-  .kind-mail {
-    color: var(--text);
-  }
-  .tl-err .tl-kind {
-    color: var(--red);
-  }
-  .tl-label {
-    min-width: 0;
-    flex: 1;
-    color: var(--text);
-  }
+  .kind-http { color: var(--accent); }
+  .kind-sql { color: var(--teal); }
+  .kind-redis { color: var(--red); }
+  .kind-mail { color: var(--text); }
+  .tl-err .tl-kind { color: var(--red); }
+  .tl-label { min-width: 0; flex: 1; color: var(--text); }
   .tl-track-col {
     height: 16px;
     background: var(--bg-deep);
     border-radius: var(--radius-xs);
     overflow: hidden;
   }
-  .tl-svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-  .svg-bar {
-    fill: var(--accent);
-  }
-  .bar-sql {
-    fill: var(--teal);
-  }
-  .bar-redis {
-    fill: var(--accent);
-    opacity: 0.85;
-  }
-  .bar-log {
-    fill: var(--text-2);
-  }
-  .bar-mail {
-    fill: var(--text);
-  }
-  .bar-err {
-    fill: var(--red);
-  }
-  .tl-meta {
-    text-align: right;
-    font-size: 0.7143rem;
-    white-space: nowrap;
-  }
+  .tl-svg { display: block; width: 100%; height: 100%; }
+  .svg-bar { fill: var(--accent); }
+  .bar-sql { fill: var(--teal); }
+  .bar-redis { fill: var(--accent); opacity: 0.85; }
+  .bar-log { fill: var(--text-2); }
+  .bar-mail { fill: var(--text); }
+  .bar-err { fill: var(--red); }
+  .tl-meta { text-align: right; font-size: 0.7143rem; white-space: nowrap; }
 </style>

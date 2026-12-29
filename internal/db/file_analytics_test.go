@@ -195,10 +195,10 @@ func TestFileAnalyticsParquetRejectsCompressedCodecAndBadMagic(t *testing.T) {
 	}
 	defer func() { _ = f.Close() }()
 	cc := fm.rowGroups[0].columns[0]
-	cc.meta.codec = 1 // SNAPPY
+	cc.meta.codec = 2 // GZIP (still unsupported)
 	_, cerr := readColumnChunkValues(f, sz, cc, leaves[0], 1)
-	if cerr == nil || !strings.Contains(cerr.Error(), "SNAPPY") {
-		t.Fatalf("expected explicit SNAPPY unsupported error, got: %v", cerr)
+	if cerr == nil || !strings.Contains(cerr.Error(), "GZIP") {
+		t.Fatalf("expected explicit GZIP unsupported error, got: %v", cerr)
 	}
 }
 

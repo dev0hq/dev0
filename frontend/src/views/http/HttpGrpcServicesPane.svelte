@@ -38,7 +38,7 @@
         <div class="grpc-svc">
           <div class="grpc-svc-name mono truncate">{svc.name}</div>
           {#each svc.methods ?? [] as m (m.fullMethod)}
-            {const sb = $derived(streamBadge(m))}
+            {@const sb = streamBadge(m)}
             <button
               type="button"
               class={['grpc-method mono', { active: Boolean(service === svc.name && method === m.name) }]}

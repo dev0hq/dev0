@@ -216,6 +216,15 @@ func encodePlainColumn(rows [][]any, colIdx int, phys int32) ([]byte, []bool) {
 
 // WriteParquetBytes encodes columns and rows into a minimal uncompressed PLAIN-encoded Parquet payload.
 func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
+	return WriteParquetBytesWithOptions(columns, rows, ParquetWriteOptions{})
+}
+
+// WriteParquetBytesWithOptions encodes columns and rows into a Parquet v2 payload using optional
+// SNAPPY/ZSTD page compression and RLE_DICTIONARY encoding.
+func WriteParquetBytesWithOptions(columns []string, rows [][]any, opts ParquetWriteOptions) ([]byte, error) {
+	if !isSupportedParquetCodec(opts.Codec) {
+		return nil, fmt.Errorf("unsupported parquet write codec %s (use uncompressed, snappy, or zstd)", parquetCodecName(opts.Codec))
+	}
 	if len(columns) == 0 {
 		return nil, fmt.Errorf("parquet export requires at least one column")
 	}
@@ -233,49 +242,12 @@ func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
 			chunk := rows[start:end]
 			rg := pqRowGroup{numRows: int64(len(chunk)), columns: make([]pqColChunk, len(columns))}
 			for ci, colName := range columns {
-				valBytes, present := encodePlainColumn(chunk, ci, colTypes[ci])
-				defBytes := encodeDefLevelsRLE1(present)
-				pageBodyLen := len(defBytes) + len(valBytes)
-				pageBodyI32, err := safeInt32(int64(pageBodyLen))
+				cc, err := writeParquetColumnChunk(&out, colName, chunk, ci, colTypes[ci], opts)
 				if err != nil {
 					return nil, err
 				}
-				chunkLenI32, err := safeInt32(int64(len(chunk)))
-				if err != nil {
-					return nil, err
-				}
-
-				var ph tcWriter
-				ph.writeI32(1, pqPageData)
-				ph.writeI32(2, pageBodyI32)
-				ph.writeI32(3, pageBodyI32)
-				ph.beginStruct(5)
-				ph.writeI32(1, chunkLenI32)
-				ph.writeI32(2, pqEncPlain)
-				ph.writeI32(3, pqEncRLE)
-				ph.writeI32(4, pqEncRLE)
-				ph.endStruct()
-				ph.buf.WriteByte(0)
-
-				pageOffset := int64(out.Len())
-				out.Write(ph.buf.Bytes())
-				out.Write(defBytes)
-				out.Write(valBytes)
-				totalChunkSz := int64(ph.buf.Len() + pageBodyLen)
-				rg.totalByteSize += totalChunkSz
-				rg.columns[ci] = pqColChunk{
-					fileOffset: pageOffset,
-					meta: pqColMeta{
-						physType:            colTypes[ci],
-						encodings:           []int32{pqEncPlain, pqEncRLE},
-						pathInSchema:        []string{colName},
-						codec:               pqCodecUncompressed,
-						numValues:           int64(len(chunk)),
-						totalUncompressedSz: totalChunkSz,
-						totalCompressedSz:   totalChunkSz,
-						dataPageOffset:      pageOffset,
-					},
-				}
+				rg.totalByteSize += cc.meta.totalCompressedSz
+				rg.columns[ci] = cc
 			}
 			rowGroups = append(rowGroups, rg)
 		}
@@ -332,6 +304,9 @@ func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
 			fw.writeI64(6, cc.meta.totalUncompressedSz)
 			fw.writeI64(7, cc.meta.totalCompressedSz)
 			fw.writeI64(9, cc.meta.dataPageOffset)
+			if cc.meta.dictPageOffset > 0 {
+				fw.writeI64(10, cc.meta.dictPageOffset)
+			}
 			fw.endStruct()
 			fw.endStruct()
 		}
@@ -356,11 +331,16 @@ func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
 
 // WriteParquetFile writes columns and rows atomically to path via fsutil.WriteAtomicTemp (0600).
 func WriteParquetFile(path string, columns []string, rows [][]any) error {
+	return WriteParquetFileWithOptions(path, columns, rows, ParquetWriteOptions{})
+}
+
+// WriteParquetFileWithOptions writes columns and rows atomically to path with Parquet v2 codec/dictionary options.
+func WriteParquetFileWithOptions(path string, columns []string, rows [][]any, opts ParquetWriteOptions) error {
 	clean, err := validateAnalyticsOutputPath(path)
 	if err != nil {
 		return err
 	}
-	data, err := WriteParquetBytes(columns, rows)
+	data, err := WriteParquetBytesWithOptions(columns, rows, opts)
 	if err != nil {
 		return err
 	}
@@ -442,10 +422,13 @@ func readColumnChunkValues(f *os.File, fileSz int64, cc pqColChunk, schemaElem p
 	if maxValues < 0 || maxValues > maxAnalyticsRows {
 		return nil, fmt.Errorf("invalid parquet maxValues (%d)", maxValues)
 	}
-	if cc.meta.codec != pqCodecUncompressed {
-		return nil, fmt.Errorf("parquet compression codec %s is not supported by pure-Go minimal reader (use uncompressed Parquet or NDJSON)", parquetCodecName(cc.meta.codec))
+	if !isSupportedParquetCodec(cc.meta.codec) {
+		return nil, fmt.Errorf("parquet compression codec %s is not supported by pure-Go minimal reader (supported: UNCOMPRESSED, SNAPPY, ZSTD)", parquetCodecName(cc.meta.codec))
 	}
 	offset := cc.meta.dataPageOffset
+	if cc.meta.dictPageOffset > 0 && (offset <= 0 || cc.meta.dictPageOffset < offset) {
+		offset = cc.meta.dictPageOffset
+	}
 	if offset <= 0 {
 		offset = cc.fileOffset
 	}
@@ -460,7 +443,11 @@ func readColumnChunkValues(f *os.File, fileSz int64, cc pqColChunk, schemaElem p
 		return nil, err
 	}
 	isOptional := schemaElem.hasRep && schemaElem.repType == pqRepOptional
-	var out []any
+	var (
+		out      []any
+		dictVals []any
+		hasDict  bool
+	)
 	pos := 0
 	for pos < len(buf) && len(out) < maxValues {
 		ph, hdrLen, err := readPQPageHeader(buf[pos:])
@@ -476,14 +463,41 @@ func readColumnChunkValues(f *os.File, fileSz int64, cc pqColChunk, schemaElem p
 
 		switch ph.pageType {
 		case pqPageDict:
-			return nil, fmt.Errorf("parquet dictionary-encoded pages are not supported by pure-Go minimal reader")
+			if hasDict {
+				return nil, fmt.Errorf("duplicate parquet dictionary page in column chunk")
+			}
+			if ph.dict.encoding != pqEncPlain && ph.dict.encoding != pqEncPlainDict {
+				return nil, fmt.Errorf("unsupported parquet dictionary page encoding %d", ph.dict.encoding)
+			}
+			nDict := int(ph.dict.numValues)
+			if nDict < 0 || nDict > maxAnalyticsRows {
+				return nil, fmt.Errorf("invalid parquet dictionary numValues (%d)", ph.dict.numValues)
+			}
+			rawDict, derr := decompressParquetPage(cc.meta.codec, pageData, int(ph.uncompressedSz))
+			if derr != nil {
+				return nil, derr
+			}
+			allPresent := make([]bool, nDict)
+			for i := range allPresent {
+				allPresent[i] = true
+			}
+			dictVals, err = readPlainColumnValues(rawDict, cc.meta.physType, allPresent)
+			if err != nil {
+				return nil, fmt.Errorf("decode parquet dictionary values: %w", err)
+			}
+			hasDict = true
 		case pqPageData:
-			if ph.dataV1.encoding != pqEncPlain {
-				return nil, fmt.Errorf("unsupported parquet data page encoding %d (only PLAIN supported)", ph.dataV1.encoding)
+			enc := ph.dataV1.encoding
+			if enc != pqEncPlain && enc != pqEncRLEDict && enc != pqEncPlainDict {
+				return nil, fmt.Errorf("unsupported parquet data page encoding %d (supported: PLAIN, RLE_DICTIONARY)", enc)
 			}
 			nVals := int(ph.dataV1.numValues)
 			if nVals < 0 || nVals > maxAnalyticsRows {
 				return nil, fmt.Errorf("invalid parquet page numValues (%d)", ph.dataV1.numValues)
+			}
+			pageData, err = decompressParquetPage(cc.meta.codec, pageData, int(ph.uncompressedSz))
+			if err != nil {
+				return nil, err
 			}
 			var present []bool
 			valStart := 0
@@ -508,17 +522,20 @@ func readColumnChunkValues(f *os.File, fileSz int64, cc pqColChunk, schemaElem p
 					present[i] = true
 				}
 			}
-			vals, err := readPlainColumnValues(pageData[valStart:], cc.meta.physType, present)
+			var vals []any
+			if enc == pqEncPlain {
+				vals, err = readPlainColumnValues(pageData[valStart:], cc.meta.physType, present)
+			} else {
+				vals, err = decodeDictColumnValues(dictVals, pageData[valStart:], present)
+			}
 			if err != nil {
 				return nil, err
 			}
 			out = append(out, vals...)
 		case pqPageDataV2:
-			if ph.dataV2.isCompressed {
-				return nil, fmt.Errorf("compressed parquet data page v2 is not supported by pure-Go minimal reader")
-			}
-			if ph.dataV2.encoding != pqEncPlain {
-				return nil, fmt.Errorf("unsupported parquet data page v2 encoding %d (only PLAIN supported)", ph.dataV2.encoding)
+			enc := ph.dataV2.encoding
+			if enc != pqEncPlain && enc != pqEncRLEDict && enc != pqEncPlainDict {
+				return nil, fmt.Errorf("unsupported parquet data page v2 encoding %d (supported: PLAIN, RLE_DICTIONARY)", enc)
 			}
 			nVals := int(ph.dataV2.numValues)
 			if nVals < 0 || nVals > maxAnalyticsRows {
@@ -542,7 +559,23 @@ func readColumnChunkValues(f *os.File, fileSz int64, cc pqColChunk, schemaElem p
 					present[i] = true
 				}
 			}
-			vals, err := readPlainColumnValues(pageData[repLen+defLen:], cc.meta.physType, present)
+			rawVals := pageData[repLen+defLen:]
+			if ph.dataV2.isCompressed && cc.meta.codec != pqCodecUncompressed {
+				expected := int(ph.uncompressedSz) - repLen - defLen
+				if expected < 0 {
+					return nil, fmt.Errorf("invalid parquet v2 uncompressed size (%d)", ph.uncompressedSz)
+				}
+				rawVals, err = decompressParquetPage(cc.meta.codec, rawVals, expected)
+				if err != nil {
+					return nil, err
+				}
+			}
+			var vals []any
+			if enc == pqEncPlain {
+				vals, err = readPlainColumnValues(rawVals, cc.meta.physType, present)
+			} else {
+				vals, err = decodeDictColumnValues(dictVals, rawVals, present)
+			}
 			if err != nil {
 				return nil, err
 			}

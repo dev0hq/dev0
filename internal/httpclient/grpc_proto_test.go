@@ -79,3 +79,78 @@ func TestDecodePackedProtoFieldStringifiesNaNAndInf(t *testing.T) {
 		t.Fatalf("json.Marshal double packed vals failed: %v", err)
 	}
 }
+
+func TestProtoMapAndOneofRoundTripAndConflict(t *testing.T) {
+	proto := `
+syntax = "proto3";
+package acme.v2;
+message Meta {
+  string label = 1;
+}
+message Envelope {
+  map<string, int32> counts = 1;
+  map<int32, Meta> by_id = 2;
+  oneof choice {
+    string text = 3;
+    int32 code = 4;
+  }
+}
+`
+	schema, err := ParseProtoSchema(proto)
+	if err != nil {
+		t.Fatalf("ParseProtoSchema: %v", err)
+	}
+	raw, err := EncodeProtoJSONWithSchema(schema, "Envelope", `{
+		"counts": {"alpha": 2, "beta": -1},
+		"by_id": {"0": {"label": "zero"}, "7": {"label": "seven"}},
+		"text": "hello"
+	}`)
+	if err != nil {
+		t.Fatalf("EncodeProtoJSONWithSchema: %v", err)
+	}
+	dec, err := DecodeProtoWireWithSchema(schema, "Envelope", raw)
+	if err != nil {
+		t.Fatalf("DecodeProtoWireWithSchema: %v", err)
+	}
+	counts, ok := dec["counts"].(map[string]any)
+	if !ok || counts["alpha"] != int64(2) || counts["beta"] != int64(-1) {
+		t.Fatalf("unexpected counts map: %#v", dec["counts"])
+	}
+	byID, ok := dec["by_id"].(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected by_id map: %#v", dec["by_id"])
+	}
+	zeroMeta, ok := byID["0"].(map[string]any)
+	if !ok || zeroMeta["label"] != "zero" {
+		t.Fatalf("expected default-zero map key 0 decoded, got %#v", byID)
+	}
+	if dec["text"] != "hello" {
+		t.Fatalf("expected oneof text='hello', got %#v", dec["text"])
+	}
+
+	// Setting both branches of oneof must fail loudly.
+	if _, err := EncodeProtoJSONWithSchema(schema, "Envelope", `{"text":"a","code":1}`); err == nil {
+		t.Fatal("expected oneof conflict error when both text and code are set")
+	}
+
+	// Summary exposes oneof and map metadata for UI auto-fill.
+	summary := schema.Summary()
+	foundOneof := false
+	foundMap := false
+	for _, m := range summary.Messages {
+		if m.Name != "acme.v2.Envelope" {
+			continue
+		}
+		for _, f := range m.Fields {
+			if f.Name == "text" && f.Oneof == "choice" {
+				foundOneof = true
+			}
+			if f.Name == "counts" && f.MapKey == "string" && f.MapValue == "int32" {
+				foundMap = true
+			}
+		}
+	}
+	if !foundOneof || !foundMap {
+		t.Fatalf("expected oneof & map metadata in summary: foundOneof=%v foundMap=%v summary=%+v", foundOneof, foundMap, summary)
+	}
+}

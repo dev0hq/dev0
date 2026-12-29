@@ -29,6 +29,7 @@ type pqColMeta struct {
 	totalUncompressedSz int64
 	totalCompressedSz   int64
 	dataPageOffset      int64
+	dictPageOffset      int64
 }
 
 type pqColChunk struct {
@@ -66,11 +67,18 @@ type pqDataPageHeaderV2 struct {
 	isCompressed  bool
 }
 
+type pqDictPageHeader struct {
+	numValues int32
+	encoding  int32
+	isSorted  bool
+}
+
 type pqPageHeader struct {
 	pageType       int32
 	uncompressedSz int32
 	compressedSz   int32
 	dataV1         pqDataPageHeader
+	dict           pqDictPageHeader
 	dataV2         pqDataPageHeaderV2
 }
 
@@ -188,6 +196,8 @@ func readPQColMeta(r *tcReader) (pqColMeta, error) {
 			m.totalCompressedSz, err = r.readZigZag()
 		case 9:
 			m.dataPageOffset, err = r.readZigZag()
+		case 10:
+			m.dictPageOffset, err = r.readZigZag()
 		default:
 			err = r.skip(ft, 1)
 		}
@@ -391,6 +401,38 @@ func readPQPageHeader(data []byte) (pqPageHeader, int, error) {
 						return ph, 0, err
 					}
 					ph.dataV1.repEnc = v
+				default:
+					if err := r.skip(st, 2); err != nil {
+						return ph, 0, err
+					}
+				}
+			}
+			r.popStruct()
+		case 7:
+			r.pushStruct()
+			for {
+				sf, st, sstop, serr := r.readFieldHeader()
+				if serr != nil {
+					return ph, 0, serr
+				}
+				if sstop {
+					break
+				}
+				switch sf {
+				case 1:
+					v, err := r.readZigZagI32()
+					if err != nil {
+						return ph, 0, err
+					}
+					ph.dict.numValues = v
+				case 2:
+					v, err := r.readZigZagI32()
+					if err != nil {
+						return ph, 0, err
+					}
+					ph.dict.encoding = v
+				case 3:
+					ph.dict.isSorted = (st == tcBoolTrue)
 				default:
 					if err := r.skip(st, 2); err != nil {
 						return ph, 0, err

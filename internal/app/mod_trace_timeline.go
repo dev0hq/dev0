@@ -455,6 +455,35 @@ func FormatTraceChromeJSON(detail RequestTraceDetail) ([]byte, error) {
 	return json.MarshalIndent(payload, "", "  ")
 }
 
+func marshalCappedTrace(detail RequestTraceDetail, maxBytes int, formatFn func(RequestTraceDetail) ([]byte, error)) ([]byte, error) {
+	raw, err := formatFn(detail)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= maxBytes {
+		return raw, nil
+	}
+	for _, caps := range [][3]int{{10, 10, 5}, {5, 5, 2}, {2, 2, 1}, {0, 0, 0}} {
+		d := detail
+		d.Logs = d.Logs[:min(len(d.Logs), caps[0])]
+		d.SQLQueries = d.SQLQueries[:min(len(d.SQLQueries), caps[1])]
+		d.RedisCommands = d.RedisCommands[:min(len(d.RedisCommands), caps[1])]
+		d.Emails = d.Emails[:min(len(d.Emails), caps[2])]
+		d.Summary.LogCount = len(d.Logs)
+		d.Summary.SQLCount = len(d.SQLQueries)
+		d.Summary.RedisCount = len(d.RedisCommands)
+		d.Summary.MailCount = len(d.Emails)
+		raw, err = formatFn(d)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) <= maxBytes {
+			return raw, nil
+		}
+	}
+	return nil, fmt.Errorf("trace exceeds %d KiB limit", maxBytes>>10)
+}
+
 // ExportRequestTraceOTLP serializes a redacted, size-bounded OpenTelemetry OTLP/JSON document for traceID.
 func (api *HTTPAPI) ExportRequestTraceOTLP(traceID string) (string, error) {
 	detail, err := api.GetRequestTraceDetail(traceID)
@@ -462,13 +491,7 @@ func (api *HTTPAPI) ExportRequestTraceOTLP(traceID string) (string, error) {
 		return "", err
 	}
 	detail = redactTraceDetail(detail)
-	_, raw, err := trimTraceDetailToCap(detail, maxTraceBundleBytes, func(d RequestTraceDetail) any {
-		b, merr := FormatTraceOTLPJSON(d)
-		if merr != nil {
-			return map[string]any{}
-		}
-		return json.RawMessage(b)
-	})
+	raw, err := marshalCappedTrace(detail, maxTraceBundleBytes, FormatTraceOTLPJSON)
 	if err != nil {
 		return "", fmt.Errorf("otlp trace export: %w", err)
 	}
@@ -482,13 +505,7 @@ func (api *HTTPAPI) ExportRequestTraceChrome(traceID string) (string, error) {
 		return "", err
 	}
 	detail = redactTraceDetail(detail)
-	_, raw, err := trimTraceDetailToCap(detail, maxTraceBundleBytes, func(d RequestTraceDetail) any {
-		b, merr := FormatTraceChromeJSON(d)
-		if merr != nil {
-			return map[string]any{}
-		}
-		return json.RawMessage(b)
-	})
+	raw, err := marshalCappedTrace(detail, maxTraceBundleBytes, FormatTraceChromeJSON)
 	if err != nil {
 		return "", fmt.Errorf("chrome trace export: %w", err)
 	}
