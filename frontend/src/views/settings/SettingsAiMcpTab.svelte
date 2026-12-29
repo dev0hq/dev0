@@ -52,6 +52,8 @@
 
   const portError = $derived(validateMcpPort(portDraft));
   const mcpEnabled = $derived(Boolean(draft.mcp?.enabled));
+  const daemonOwned = $derived(Boolean(draft.daemon?.enabled && draft.daemon?.ownMCP));
+  const hubOwnerLabel = $derived(daemonOwned ? 'dev0d · ' : '');
   const approverConnected = $derived(
     (status as MCPHubStatus & { approverConnected?: boolean }).approverConnected ?? coreApi.isDesktop(),
   );
@@ -83,18 +85,20 @@
     if (busy || (start && (!mcpEnabled || Boolean(portError)))) return;
     busy = true;
     errorMsg = '';
+    const targetLabel = daemonOwned ? 'dev0d MCP hub' : 'loopback MCP hub';
     try {
       if (start) {
         const portNum = portDraft.trim() ? Number(portDraft.trim()) : 0;
         savePref('mcpHubPort', portDraft.trim());
+        // Backend routes start/stop/status to dev0d IPC (mcp.hub.*) when daemon.ownMCP is enabled.
         const [nextStatus, token] = await mcpApi.startMCPLoopbackServerOnPort(selectedMode, portNum);
         status = nextStatus;
         sessionToken = token ?? '';
-        onLog('mcp', 'ok', `Started loopback MCP hub at ${nextStatus.url} (${nextStatus.mode})`);
+        onLog('mcp', 'ok', `Started ${targetLabel} at ${nextStatus.url} (${nextStatus.mode})`);
       } else {
         await mcpApi.stopMCPLoopbackServer();
         sessionToken = '';
-        onLog('mcp', 'info', 'Stopped loopback MCP hub');
+        onLog('mcp', 'info', `Stopped ${targetLabel}`);
       }
       await refreshAll();
     } catch (err) {
@@ -152,7 +156,10 @@
 <section class="settings-section">
   <div class="section-head">
     <h2 class="section-title">Local MCP Bridge</h2>
-    <UiStatusDot tone={status.running ? 'ok' : 'off'} label={status.running ? `Running (${status.mode})` : 'Stopped'} />
+    <UiStatusDot
+      tone={status.running ? 'ok' : 'off'}
+      label={status.running ? `${hubOwnerLabel}Running (${status.mode})` : `${hubOwnerLabel}Stopped`}
+    />
   </div>
   <div class="check-list">
     <label class="check-row">
@@ -180,6 +187,14 @@
   </div>
 
   <div class="section-body form-stack">
+    {#if daemonOwned}
+      <div class="inline-banner" role="status">
+        <span>
+          Hosted by <code>dev0d</code> (<code>daemon.ownMCP</code> enabled). Start, stop, status, and approvals route
+          through the background daemon IPC hub.
+        </span>
+      </div>
+    {/if}
     {#if !mcpEnabled}
       <div class="inline-banner warn" role="status">
         <span>Enable the MCP bridge toggle above and save settings before starting the loopback HTTP hub.</span>

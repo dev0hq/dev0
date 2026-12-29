@@ -389,8 +389,17 @@ func TestMCPHubV4StreamableHTTPSessionsAndExpiry(t *testing.T) {
 		t.Fatalf("Notify failed: n=%d err=%v", n, err)
 	}
 	sc := bufio.NewScanner(getResp.Body)
-	if !sc.Scan() || !strings.Contains(sc.Text(), MCPNotifyToolsListChanged) {
-		t.Fatalf("expected tools/list_changed on GET /mcp, got %q", sc.Text())
+	var sseLines []string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			break
+		}
+		sseLines = append(sseLines, line)
+	}
+	joined := strings.Join(sseLines, "\n")
+	if !strings.Contains(joined, "event: message") || !strings.Contains(joined, "id: ") || !strings.Contains(joined, MCPNotifyToolsListChanged) {
+		t.Fatalf("expected event: message + id + tools/list_changed on GET /mcp, got %q", joined)
 	}
 
 	// 5. DELETE /mcp terminates session; subsequent requests with old ID return 404.

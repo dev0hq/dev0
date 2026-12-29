@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/dev0hq/dev0/internal/mcpcore"
 )
 
 func (m *MCPHubV3) rpcHandler(token string) http.Handler {
@@ -83,6 +85,7 @@ func (m *MCPHubV3) rpcHandler(token string) http.Handler {
 			proto := negotiateMCPProtocolVersion(peek.Params)
 			newID, sErr := m.ensureSessions().create(proto)
 			if sErr == nil {
+				sessID = newID
 				w.Header().Set(MCPSessionHeader, newID)
 			}
 		} else if sessID != "" {
@@ -92,7 +95,7 @@ func (m *MCPHubV3) rpcHandler(token string) http.Handler {
 			}
 			w.Header().Set(MCPSessionHeader, sessID)
 		}
-		resp, notify := m.processRequest(r.Context(), body, token)
+		resp, notify := m.processRequestForSession(r.Context(), body, token, sessID)
 		if notify {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -137,6 +140,28 @@ func (m *MCPHubV3) serveSSEStream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
+	m.streamEventsLoop(w, flusher, r, sessID, ch)
+}
+
+func (m *MCPHubV3) streamEventsLoop(w http.ResponseWriter, flusher http.Flusher, r *http.Request, sessID string, ch <-chan mcpHubNotification) {
+	resSubs := m.ensureResSubs()
+	var maxReplayed uint64
+	if lastID := strings.TrimSpace(r.Header.Get("Last-Event-ID")); lastID != "" {
+		for _, ev := range m.ensureReplay().Since(lastID) {
+			if ev.Seq > maxReplayed {
+				maxReplayed = ev.Seq
+			}
+			if uri := mcpcore.ExtractNotificationURI(ev.Data); uri != "" && strings.Contains(string(ev.Data), MCPNotifyResourcesUpdated) {
+				if !resSubs.ShouldDeliver(sessID, uri) {
+					continue
+				}
+			}
+			if _, err := w.Write(mcpcore.FormatSSEMessage(ev)); err != nil { //nolint:gosec // G705: text/event-stream JSON payload with X-Content-Type-Options: nosniff
+				return
+			}
+			flusher.Flush()
+		}
+	}
 	for {
 		select {
 		case <-r.Context().Done():
@@ -145,11 +170,24 @@ func (m *MCPHubV3) serveSSEStream(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			raw, err := json.Marshal(note)
-			if err != nil {
+			if maxReplayed > 0 && note.seq > 0 && note.seq <= maxReplayed {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", raw); err != nil {
+			raw := note.raw
+			if len(raw) == 0 {
+				var err error
+				raw, err = json.Marshal(note)
+				if err != nil {
+					continue
+				}
+			}
+			frame := mcpcore.FormatSSEMessage(mcpcore.SSEEvent{
+				Seq:   note.seq,
+				ID:    note.eventID,
+				Event: "message",
+				Data:  raw,
+			})
+			if _, err := w.Write(frame); err != nil {
 				return
 			}
 			flusher.Flush()
@@ -196,24 +234,7 @@ func (m *MCPHubV3) eventsHandler(token string) http.Handler {
 		w.Header().Set("Connection", "keep-alive")
 		w.WriteHeader(http.StatusOK)
 		flusher.Flush()
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case note, ok := <-ch:
-				if !ok {
-					return
-				}
-				raw, err := json.Marshal(note)
-				if err != nil {
-					continue
-				}
-				if _, err := fmt.Fprintf(w, "data: %s\n\n", raw); err != nil {
-					return
-				}
-				flusher.Flush()
-			}
-		}
+		m.streamEventsLoop(w, flusher, r, "", ch)
 	})
 }
 
@@ -221,7 +242,7 @@ func (m *MCPHubV3) subscribeNotify() (<-chan mcpHubNotification, func(), error) 
 	return m.subscribeNotifyForSession("")
 }
 
-func (m *MCPHubV3) processRequest(ctx context.Context, frame []byte, token string) (map[string]any, bool) {
+func (m *MCPHubV3) processRequestForSession(ctx context.Context, frame []byte, token, sessionID string) (map[string]any, bool) {
 	var req struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      any             `json:"id,omitempty"`
@@ -277,7 +298,31 @@ func (m *MCPHubV3) processRequest(ctx context.Context, frame []byte, token strin
 				"serverInfo": map[string]any{"name": "dev0d-mcp", "version": ver},
 			},
 		}, false
-	case "resources/subscribe", "resources/unsubscribe":
+	case "resources/subscribe":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if len(bytes.TrimSpace(req.Params)) == 0 || json.Unmarshal(req.Params, &p) != nil || strings.TrimSpace(p.URI) == "" {
+			return errResp(-32602, "invalid params"), false
+		}
+		uri := strings.TrimSpace(p.URI)
+		if !m.isKnownResourceURI(uri) {
+			return errResp(-32002, "resource not found: "+uri), false
+		}
+		if err := m.ensureResSubs().Subscribe(sessionID, uri); err != nil {
+			return errResp(-32602, err.Error()), false
+		}
+		return map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}}, false
+	case "resources/unsubscribe":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if len(bytes.TrimSpace(req.Params)) == 0 || json.Unmarshal(req.Params, &p) != nil || strings.TrimSpace(p.URI) == "" {
+			return errResp(-32602, "invalid params"), false
+		}
+		if err := m.ensureResSubs().Unsubscribe(sessionID, strings.TrimSpace(p.URI)); err != nil {
+			return errResp(-32602, err.Error()), false
+		}
 		return map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{}}, false
 	case "tools/list":
 		if m.backend == nil {

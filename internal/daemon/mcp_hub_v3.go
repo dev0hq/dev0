@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dev0hq/dev0/internal/mcpcore"
 )
 
 // MCPToolSpec describes an MCP tool exposed by a Wails-free MCPBackend.
@@ -72,6 +74,9 @@ type mcpHubNotification struct {
 	JSONRPC string          `json:"jsonrpc"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
+	seq     uint64
+	eventID string
+	raw     []byte
 }
 
 // MCPHubV3 is a Wails-free loopback-only Streamable HTTP + SSE MCP v3 server for dev0d.
@@ -93,6 +98,8 @@ type MCPHubV3 struct {
 	subs     map[uint64]*mcpSessionSub
 	subSeq   uint64
 	sessions *mcpSessionStore
+	replay   *mcpcore.SSEReplayRing
+	resSubs  *mcpcore.ResourceSubTracker
 }
 
 // NewMCPHubV3 constructs a Wails-free daemon-hosted MCP Hub v3/v4 controller.
@@ -105,6 +112,9 @@ func NewMCPHubV3(cfg MCPHubV3Config) *MCPHubV3 {
 	if timeout <= 0 {
 		timeout = defaultMCPApprovalTimeout
 	}
+	resSubs := mcpcore.NewResourceSubTracker()
+	sessions := newMCPSessionStore(defaultSessionTTL)
+	sessions.setOnDelete(resSubs.DeleteSession)
 	return &MCPHubV3{
 		owned:    cfg.Owned,
 		mode:     mode,
@@ -114,7 +124,9 @@ func NewMCPHubV3(cfg MCPHubV3Config) *MCPHubV3 {
 		redactFn: cfg.Redact,
 		timeout:  timeout,
 		subs:     make(map[uint64]*mcpSessionSub),
-		sessions: newMCPSessionStore(defaultSessionTTL),
+		sessions: sessions,
+		replay:   mcpcore.NewSSEReplayRing(mcpcore.DefaultReplayRingSize),
+		resSubs:  resSubs,
 	}
 }
 
@@ -212,9 +224,25 @@ func (m *MCPHubV3) Notify(method string, params json.RawMessage) (int, error) {
 		Method:  clean,
 		Params:  params,
 	}
+	raw, err := json.Marshal(note)
+	if err != nil {
+		return 0, err
+	}
+	ev := m.ensureReplay().Append("message", raw)
+	note.seq = ev.Seq
+	note.eventID = ev.ID
+	note.raw = ev.Data
+	uri := ""
+	if clean == MCPNotifyResourcesUpdated {
+		uri = mcpcore.ExtractNotificationURI(ev.Data)
+	}
+	resSubs := m.ensureResSubs()
 	delivered := 0
 	m.mu.Lock()
 	for _, sub := range m.subs {
+		if clean == MCPNotifyResourcesUpdated && !resSubs.ShouldDeliver(sub.sessionID, uri) {
+			continue
+		}
 		if sub.send(note) {
 			delivered++
 		}
@@ -331,9 +359,17 @@ func (m *MCPHubV3) Stop() error {
 		sub.close()
 	}
 	sessions := m.sessions
+	replay := m.replay
+	resSubs := m.resSubs
 	m.mu.Unlock()
 	if sessions != nil {
 		sessions.clear()
+	}
+	if replay != nil {
+		replay.Clear()
+	}
+	if resSubs != nil {
+		resSubs.Clear()
 	}
 	if m.relay != nil {
 		m.relay.DenyAll("daemon mcp hub stopped")

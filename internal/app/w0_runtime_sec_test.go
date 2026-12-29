@@ -76,10 +76,10 @@ func TestRunCLISiteTaskRequiresTrustStore(t *testing.T) {
 	}
 }
 
-func TestMCPDaemonV3HandlersRejectBadHostAndOrigin(t *testing.T) {
-	ctrl := NewMCPDaemonV3(MCPDaemonV3Config{Owned: true, Mode: MCPModeReadOnly})
-	rpc := ctrl.rpcHandler("tok")
-	events := ctrl.eventsHandler("tok")
+func TestMCPLoopbackHandlersRejectBadHostAndOrigin(t *testing.T) {
+	a, _ := newTestApp(t)
+	rpc := a.NewMCPLoopbackHandler("tok")
+	events := a.newMCPEventsHandler("tok")
 
 	for _, tc := range []struct {
 		name   string

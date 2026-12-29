@@ -203,8 +203,17 @@ waitReq2:
 		t.Fatalf("Notify got n=%d err=%v", n, err)
 	}
 	sc := bufio.NewScanner(sseResp.Body)
-	if !sc.Scan() || !strings.Contains(sc.Text(), MCPNotifyToolsListChanged) {
-		t.Fatalf("expected tools/list_changed SSE frame, got %q", sc.Text())
+	var sseLines []string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			break
+		}
+		sseLines = append(sseLines, line)
+	}
+	joined := strings.Join(sseLines, "\n")
+	if !strings.Contains(joined, "event: message") || !strings.Contains(joined, "id: ") || !strings.Contains(joined, MCPNotifyToolsListChanged) {
+		t.Fatalf("expected event: message + id + tools/list_changed SSE frame, got %q", joined)
 	}
 }
 

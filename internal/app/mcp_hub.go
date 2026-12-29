@@ -12,10 +12,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/mcpcore"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
 const (
+	// MCPNotifyToolsListChanged notifies MCP v3/v4 clients that the available tool catalog changed.
+	MCPNotifyToolsListChanged = daemon.MCPNotifyToolsListChanged
+	// MCPNotifyResourcesUpdated notifies MCP v3/v4 clients that a subscribed resource changed.
+	MCPNotifyResourcesUpdated = daemon.MCPNotifyResourcesUpdated
+
 	maxMCPAuditEntries     = maxMCPAuditRingRows
 	maxMCPAuditSummaryLen  = 512
 	defaultMCPWriteTimeout = 60 * time.Second
@@ -85,6 +92,9 @@ type mcpHubState struct {
 	notifySubs       map[uint64]*mcpNotifySub
 	notifySeq        uint64
 	sessions         *mcpHTTPSessionStore
+	replay           *mcpcore.SSEReplayRing
+	resSubs          *mcpcore.ResourceSubTracker
+	daemonEndpoint   string
 }
 
 var (

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/mcpcore"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
@@ -81,29 +82,6 @@ type mcpResourceSpec struct {
 	MimeType    string `json:"mimeType"`
 }
 
-func mcpResources() []mcpResourceSpec {
-	return []mcpResourceSpec{
-		{
-			URI:         "dev0://sites",
-			Name:        "Local Sites",
-			Description: "Discovered local .test sites (JSON, secret-redacted).",
-			MimeType:    "application/json",
-		},
-		{
-			URI:         "dev0://services",
-			Name:        "Services Status",
-			Description: "Live managed service and PHP pool statuses (JSON, secret-redacted).",
-			MimeType:    "application/json",
-		},
-		{
-			URI:         "dev0://logs/recent",
-			Name:        "Recent Logs",
-			Description: "Last 100 secret-redacted dev0 log entries (JSON).",
-			MimeType:    "application/json",
-		},
-	}
-}
-
 type mcpPromptArg struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -117,35 +95,24 @@ type mcpPromptSpec struct {
 }
 
 func mcpPrompts() []mcpPromptSpec {
-	return []mcpPromptSpec{
-		{
-			Name:        "diagnose_site",
-			Description: "Diagnose a local dev0 site using status, services, and recent logs.",
-			Arguments: []mcpPromptArg{
-				{
-					Name:        "domain",
-					Description: "Optional local site domain (for example, app.test).",
-					Required:    false,
-				},
-			},
-		},
-		{
-			Name:        "inspect_slow_query",
-			Description: "Inspect a slow SQL query under read-only Safe Mode guidelines.",
-			Arguments: []mcpPromptArg{
-				{
-					Name:        "connId",
-					Description: "Saved database connection ID.",
-					Required:    true,
-				},
-				{
-					Name:        "sql",
-					Description: "SQL query to analyze (read-only).",
-					Required:    true,
-				},
-			},
-		},
+	src := mcpcore.AllPrompts()
+	out := make([]mcpPromptSpec, len(src))
+	for i, p := range src {
+		args := make([]mcpPromptArg, len(p.Arguments))
+		for j, a := range p.Arguments {
+			args[j] = mcpPromptArg{
+				Name:        a.Name,
+				Description: a.Description,
+				Required:    a.Required,
+			}
+		}
+		out[i] = mcpPromptSpec{
+			Name:        p.Name,
+			Description: p.Description,
+			Arguments:   args,
+		}
 	}
+	return out
 }
 
 func lookupMCPTool(name string) (mcpToolSpec, bool) {
@@ -180,6 +147,10 @@ func (a *App) ServeMCPWithPolicy(in io.Reader, out io.Writer, policy MCPPolicy) 
 }
 
 func (a *App) processMCPFrame(frame []byte, policy MCPPolicy) (mcpResponse, bool) {
+	return a.processMCPFrameWithSession(frame, policy, "")
+}
+
+func (a *App) processMCPFrameWithSession(frame []byte, policy MCPPolicy, sessionID string) (mcpResponse, bool) {
 	var req mcpRequest
 	if err := json.Unmarshal(frame, &req); err != nil {
 		return mcpResponse{
@@ -191,10 +162,14 @@ func (a *App) processMCPFrame(frame []byte, policy MCPPolicy) (mcpResponse, bool
 	if req.ID == nil && strings.HasPrefix(req.Method, "notifications/") {
 		return mcpResponse{}, true
 	}
-	return a.handleMCPRequestWithPolicy(req, policy), false
+	return a.handleMCPRequestWithSession(req, policy, sessionID), false
 }
 
 func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpResponse {
+	return a.handleMCPRequestWithSession(req, policy, "")
+}
+
+func (a *App) handleMCPRequestWithSession(req mcpRequest, policy MCPPolicy, sessionID string) mcpResponse {
 	switch req.Method {
 	case "initialize":
 		proto := negotiateAppMCPProtocolVersion(req.Params)
@@ -211,12 +186,38 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 				"serverInfo": map[string]any{"name": "dev0-mcp", "version": AppVersion},
 			},
 		}
-	case "resources/subscribe", "resources/unsubscribe":
-		return mcpResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  map[string]any{},
+	case "resources/subscribe":
+		if len(bytes.TrimSpace(req.Params)) == 0 {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: "invalid params"}}
 		}
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || strings.TrimSpace(p.URI) == "" {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: "invalid params"}}
+		}
+		uri := strings.TrimSpace(p.URI)
+		if !mcpcore.IsKnownResourceURI(uri) {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32002, Message: "resource not found: " + store.Redact(uri)}}
+		}
+		if err := a.mcpHub().ensureResSubs().Subscribe(sessionID, uri); err != nil {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: store.Redact(err.Error())}}
+		}
+		return mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
+	case "resources/unsubscribe":
+		if len(bytes.TrimSpace(req.Params)) == 0 {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: "invalid params"}}
+		}
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil || strings.TrimSpace(p.URI) == "" {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: "invalid params"}}
+		}
+		if err := a.mcpHub().ensureResSubs().Unsubscribe(sessionID, strings.TrimSpace(p.URI)); err != nil {
+			return mcpResponse{JSONRPC: "2.0", ID: req.ID, Error: &mcpError{Code: -32602, Message: store.Redact(err.Error())}}
+		}
+		return mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
 	case "tools/list":
 		return mcpResponse{
 			JSONRPC: "2.0",
@@ -318,7 +319,7 @@ func (a *App) handleMCPRequestWithPolicy(req mcpRequest, policy MCPPolicy) mcpRe
 		return mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"prompts": append(mcpPrompts(), mcpV6Prompts()...)},
+			Result:  map[string]any{"prompts": mcpPrompts()},
 		}
 	case "prompts/get":
 		if len(bytes.TrimSpace(req.Params)) == 0 {
@@ -393,59 +394,7 @@ func (a *App) readMCPResource(uri string) (any, error) {
 }
 
 func getMCPPrompt(name string, args map[string]string) (map[string]any, error) {
-	switch name {
-	case "diagnose_site":
-		domain := ""
-		if args != nil {
-			domain = strings.TrimSpace(args["domain"])
-		}
-		target := "the local dev0 sites"
-		if domain != "" {
-			target = fmt.Sprintf("local site %q", store.Redact(domain))
-		}
-		text := fmt.Sprintf(
-			"Diagnose %s using read-only dev0 MCP resources and tools: read dev0://sites, dev0://services, and dev0://logs/recent, run doctor if needed, and summarize root causes plus next steps.",
-			target,
-		)
-		return map[string]any{
-			"description": "Diagnose a local dev0 site using status, services, and recent logs.",
-			"messages": []map[string]any{
-				{
-					"role":    "user",
-					"content": map[string]any{"type": "text", "text": text},
-				},
-			},
-		}, nil
-	case "inspect_slow_query":
-		connID := ""
-		sqlText := ""
-		if args != nil {
-			connID = strings.TrimSpace(args["connId"])
-			sqlText = strings.TrimSpace(args["sql"])
-		}
-		if connID == "" || sqlText == "" {
-			return nil, fmt.Errorf("connId and sql arguments are required")
-		}
-		text := fmt.Sprintf(
-			"Inspect this SQL query on connection %q using read-only Safe Mode analysis (for example, EXPLAIN via db_query without mutating data). Identify missing indexes, full scans, and optimization options:\n\n%s",
-			store.Redact(connID),
-			store.Redact(sqlText),
-		)
-		return map[string]any{
-			"description": "Inspect a slow SQL query under read-only Safe Mode guidelines.",
-			"messages": []map[string]any{
-				{
-					"role":    "user",
-					"content": map[string]any{"type": "text", "text": text},
-				},
-			},
-		}, nil
-	default:
-		if res, handled, err := getMCPV6Prompt(name, args); handled {
-			return res, err
-		}
-		return nil, fmt.Errorf("unknown prompt %q", name)
-	}
+	return mcpcore.RenderPrompt(name, args, store.Redact)
 }
 
 // NewMCPLoopbackHandler returns an opt-in loopback-only Streamable HTTP handler for MCP JSON-RPC.
@@ -549,6 +498,7 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 		if peek.Method == "initialize" {
 			proto := negotiateAppMCPProtocolVersion(peek.Params)
 			if newID, sErr := a.mcpHub().ensureSessions().create(proto); sErr == nil {
+				sessID = newID
 				w.Header().Set(MCPSessionHeader, newID)
 			}
 		} else if sessID != "" {
@@ -559,7 +509,7 @@ func (a *App) NewMCPLoopbackHandlerWithPolicy(token string, policy MCPPolicy) ht
 			w.Header().Set(MCPSessionHeader, sessID)
 		}
 
-		resp, notify := a.processMCPFrame(body, policy)
+		resp, notify := a.processMCPFrameWithSession(body, policy, sessID)
 		if notify {
 			w.WriteHeader(http.StatusAccepted)
 			return

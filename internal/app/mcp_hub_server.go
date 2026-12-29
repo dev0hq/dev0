@@ -10,8 +10,148 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/mcpcore"
 	"github.com/dev0hq/dev0/internal/store"
 )
+
+func (a *App) useDaemonMCP() bool {
+	return a != nil && DaemonOwnMCP(a.getConfig().Daemon)
+}
+
+func (a *App) daemonMCPEndpoint() (string, error) {
+	if h := a.existingMCPHub(); h != nil {
+		h.mu.Lock()
+		ep := strings.TrimSpace(h.daemonEndpoint)
+		h.mu.Unlock()
+		if ep != "" {
+			return ep, nil
+		}
+	}
+	return daemon.DefaultEndpoint()
+}
+
+func daemonMCPStatusToHub(st daemon.MCPDaemonStatus, pendingCount, auditCount int) MCPHubStatus {
+	mode := strings.TrimSpace(st.Mode)
+	if mode == "" {
+		mode = MCPModeReadOnly
+	}
+	return MCPHubStatus{
+		Running:           st.Running,
+		URL:               st.URL,
+		Mode:              mode,
+		AuditCount:        auditCount,
+		PendingCount:      pendingCount,
+		ApproverConnected: st.ApproverConnected,
+		Error:             st.Error,
+	}
+}
+
+func (a *App) getDaemonMCPHubStatus() MCPHubStatus {
+	ep, err := a.daemonMCPEndpoint()
+	if err != nil {
+		return MCPHubStatus{Mode: MCPModeReadOnly, Error: store.Redact(err.Error())}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+	defer cancel()
+	client := daemon.NewClient(ep, daemon.DefaultDialTimeout)
+	var v4 daemon.MCPHubV4Status
+	if err := client.Call(ctx, "mcp.hub.v4.status", nil, &v4); err != nil {
+		var v3 daemon.MCPDaemonStatus
+		if err2 := client.Call(ctx, "mcp.status", nil, &v3); err2 != nil {
+			return MCPHubStatus{Mode: MCPModeReadOnly, Error: store.Redact(err.Error())}
+		}
+		v4.MCPDaemonStatus = v3
+	}
+	var pending []daemon.MCPApprovalRequest
+	_ = client.Call(ctx, "mcp.approval.pending", nil, &pending)
+	auditCount := 0
+	if h := a.existingMCPHub(); h != nil {
+		h.mu.Lock()
+		auditCount = len(h.audit)
+		h.mu.Unlock()
+	}
+	return daemonMCPStatusToHub(v4.MCPDaemonStatus, len(pending), auditCount)
+}
+
+func (a *App) startDaemonMCPHub(mode string, port int) (MCPHubStatus, string, error) {
+	ep, err := a.daemonMCPEndpoint()
+	if err != nil {
+		return MCPHubStatus{Mode: mode, Error: store.Redact(err.Error())}, "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+	defer cancel()
+	var ack struct {
+		Status daemon.MCPDaemonStatus `json:"status"`
+		Token  string                 `json:"token"`
+	}
+	if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.hub.start", map[string]any{
+		"mode": mode,
+		"port": port,
+	}, &ack); err != nil {
+		return a.getDaemonMCPHubStatus(), "", err
+	}
+	st := daemonMCPStatusToHub(ack.Status, 0, 0)
+	a.emitMCPHubUpdated(st)
+	return st, ack.Token, nil
+}
+
+func (a *App) stopDaemonMCPHub() error {
+	ep, err := a.daemonMCPEndpoint()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+	defer cancel()
+	var st daemon.MCPDaemonStatus
+	if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.hub.stop", nil, &st); err != nil {
+		return err
+	}
+	a.emitMCPHubUpdated(daemonMCPStatusToHub(st, 0, 0))
+	return nil
+}
+
+func (a *App) listDaemonPendingMCPWrites() []MCPPendingWrite {
+	ep, err := a.daemonMCPEndpoint()
+	if err != nil {
+		return []MCPPendingWrite{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+	defer cancel()
+	var reqs []daemon.MCPApprovalRequest
+	if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.approval.pending", nil, &reqs); err != nil {
+		return []MCPPendingWrite{}
+	}
+	out := make([]MCPPendingWrite, len(reqs))
+	for i, r := range reqs {
+		out[i] = MCPPendingWrite{
+			ID:        r.ID,
+			Tool:      r.Tool,
+			ArgsJSON:  r.ArgsJSON,
+			CreatedAt: r.CreatedAt,
+			ExpiresAt: r.ExpiresAt,
+			IsProd:    r.IsProd,
+		}
+	}
+	return out
+}
+
+func (a *App) resolveDaemonMCPWrite(id string, approve bool) error {
+	ep, err := a.daemonMCPEndpoint()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+	defer cancel()
+	if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.approval.resolve", map[string]any{
+		"id":      id,
+		"approve": approve,
+	}, nil); err != nil {
+		return err
+	}
+	a.emitMCPHubUpdated(a.getDaemonMCPHubStatus())
+	return nil
+}
 
 // StartMCPLoopbackServer starts the opt-in loopback Streamable HTTP MCP hub on an ephemeral
 // 127.0.0.1:0 port with a freshly generated in-memory Bearer token. The full token is returned
@@ -35,6 +175,9 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 	normalizedMode, err := normalizeMCPHubMode(mode)
 	if err != nil {
 		return a.GetMCPHubStatus(), "", err
+	}
+	if a.useDaemonMCP() {
+		return a.startDaemonMCPHub(normalizedMode, port)
 	}
 
 	h := a.mcpHub()
@@ -154,6 +297,9 @@ func (a *App) StartMCPLoopbackServerOnPort(mode string, port int) (MCPHubStatus,
 // StopMCPLoopbackServer gracefully shuts down the loopback MCP hub, wipes the in-memory token,
 // and denies all pending write approvals.
 func (a *App) StopMCPLoopbackServer() error {
+	if a.useDaemonMCP() {
+		return a.stopDaemonMCPHub()
+	}
 	h := a.existingMCPHub()
 	if h == nil {
 		return nil
@@ -179,6 +325,8 @@ func (a *App) StopMCPLoopbackServer() error {
 	}
 	sessions := h.sessions
 	h.sessions = nil
+	replay := h.replay
+	resSubs := h.resSubs
 	var stopEntries []MCPAuditEntry
 	for _, id := range append([]string(nil), h.pendingOrder...) {
 		if item, removed := h.removePendingLocked(id); removed {
@@ -199,6 +347,12 @@ func (a *App) StopMCPLoopbackServer() error {
 	h.mu.Unlock()
 	if sessions != nil {
 		sessions.clear()
+	}
+	if replay != nil {
+		replay.Clear()
+	}
+	if resSubs != nil {
+		resSubs.Clear()
 	}
 	for _, entry := range stopEntries {
 		a.persistMCPAudit(entry)
@@ -227,6 +381,9 @@ func (a *App) StopMCPLoopbackServer() error {
 
 // GetMCPHubStatus returns a snapshot of the loopback MCP hub state without exposing the token.
 func (a *App) GetMCPHubStatus() MCPHubStatus {
+	if a.useDaemonMCP() {
+		return a.getDaemonMCPHubStatus()
+	}
 	h := a.mcpHub()
 	if h == nil {
 		return MCPHubStatus{Mode: MCPModeReadOnly}
@@ -260,6 +417,9 @@ func (a *App) ListMCPAuditLog() []MCPAuditEntry {
 
 // ListPendingMCPWrites returns all currently pending mutating MCP tool calls awaiting approval.
 func (a *App) ListPendingMCPWrites() []MCPPendingWrite {
+	if a.useDaemonMCP() {
+		return a.listDaemonPendingMCPWrites()
+	}
 	h := a.existingMCPHub()
 	if h == nil {
 		return []MCPPendingWrite{}
@@ -280,6 +440,9 @@ func (a *App) ResolveMCPWrite(id string, approve bool) error {
 	trimmed := strings.TrimSpace(id)
 	if trimmed == "" {
 		return errors.New("pending write id is required")
+	}
+	if a.useDaemonMCP() {
+		return a.resolveDaemonMCPWrite(trimmed, approve)
 	}
 	h := a.existingMCPHub()
 	if h == nil {
@@ -374,8 +537,22 @@ func (a *App) broadcastMCPNotification(method string, params json.RawMessage) in
 	}
 	delivered := 0
 	if h := a.existingMCPHub(); h != nil {
+		if raw, err := json.Marshal(note); err == nil {
+			ev := h.ensureReplay().Append("message", raw)
+			note.seq = ev.Seq
+			note.eventID = ev.ID
+			note.raw = ev.Data
+		}
+		uri := ""
+		if method == MCPNotifyResourcesUpdated && len(note.raw) > 0 {
+			uri = mcpcore.ExtractNotificationURI(note.raw)
+		}
+		resSubs := h.ensureResSubs()
 		h.mu.Lock()
 		for _, sub := range h.notifySubs {
+			if method == MCPNotifyResourcesUpdated && !resSubs.ShouldDeliver(sub.sessionID, uri) {
+				continue
+			}
 			if sub.send(note) {
 				delivered++
 			}
