@@ -303,12 +303,12 @@ func (m *MCPHubV3) SetOwned(own bool) {
 	}
 }
 
-// StatusV4 returns MCPHubV4Status including active Streamable HTTP 2025-03-26 session count.
+// StatusV4 returns MCPHubV4Status including the active Streamable HTTP protocol version and session count.
 func (m *MCPHubV3) StatusV4() MCPHubV4Status {
 	st := m.Status()
 	return MCPHubV4Status{
 		MCPDaemonStatus: st,
-		ProtocolVersion: MCPProtocolVersionV4,
+		ProtocolVersion: MCPProtocolVersionV5,
 		ActiveSessions:  m.sessions.count(),
 	}
 }

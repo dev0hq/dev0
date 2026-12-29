@@ -148,7 +148,12 @@ func (s *Sandbox) startWatchdog(pgid int) {
 				return
 			case <-ticker.C:
 				if err := syscall.Kill(-pgid, 0); err != nil {
-					// Process group already exited.
+					// Process group already exited; clear pgid to avoid PID-reuse SIGKILL in Close().
+					s.mu.Lock()
+					if s.pgid == pgid {
+						s.pgid = 0
+					}
+					s.mu.Unlock()
 					return
 				}
 			}

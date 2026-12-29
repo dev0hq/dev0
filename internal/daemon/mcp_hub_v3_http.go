@@ -38,7 +38,7 @@ func (m *MCPHubV3) rpcHandler(token string) http.Handler {
 		}
 		switch r.Method {
 		case http.MethodGet:
-			if !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+			if !wantsSSEResponse(r.Header.Get("Accept")) {
 				w.Header().Set("Allow", "GET, POST, DELETE")
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
