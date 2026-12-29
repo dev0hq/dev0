@@ -113,8 +113,11 @@ func (a *App) runCoreCLI(name string, args []string) (any, bool, error) {
 		res, err := a.runCLIDaemon(args)
 		return res, true, err
 	case CLIDBCommandName:
-		res, err := a.runCLIDB(args)
-		return res, true, err
+		if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "plan-check") {
+			res, err := a.runCLIDBPlanCheck(args[1:])
+			return res, true, err
+		}
+		return nil, false, nil
 	case CLIMailCommandName:
 		res, err := a.runCLIMail(args)
 		return res, true, err

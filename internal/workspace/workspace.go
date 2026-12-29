@@ -56,14 +56,14 @@ func Inspect(projectDir string, trust *TrustStore) (Inspection, error) {
 		Path:  canon,
 		Trust: TrustStatus{Path: canon, Trusted: false, Reason: "trust store unavailable"},
 	}
-	manifest, needsMigration, err := config.LoadWorkspaceManifestV8(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV9(canon)
 	if err != nil {
 		return res, err
 	}
 	if manifest != nil {
 		res.HasManifest = true
 		res.NeedsMigration = needsMigration
-		res.Manifest = manifest
+		res.Manifest = manifest.ToV8()
 		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
 			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil && len(notices) > 0 {
 				res.Deprecations = notices
@@ -103,7 +103,7 @@ func Validate(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	manifest, _, err := config.LoadWorkspaceManifest(canon)
+	manifest, _, err := config.LoadWorkspaceManifestV9(canon)
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 		}
 	}
 
-	manifest, needsMigration, err := config.LoadWorkspaceManifestV8(canon)
+	manifest, needsMigration, err := config.LoadWorkspaceManifestV9(canon)
 	currentSHA := ""
 	switch {
 	case err != nil:
@@ -146,9 +146,9 @@ func Doctor(projectDir string, currentRuntimes map[string]ResolvedRuntime, trust
 			currentSHA = sha
 		}
 		if needsMigration {
-			addCheck("manifest", "warn", "manifest uses legacy format; run migrate to upgrade to schemaVersion 8")
+			addCheck("manifest", "warn", "manifest uses legacy format; run migrate to upgrade to schemaVersion 9")
 		} else {
-			addCheck("manifest", "ok", "valid schemaVersion 8 manifest")
+			addCheck("manifest", "ok", "valid schemaVersion 9 manifest")
 		}
 		if raw, rerr := fsutil.ReadFileCapped(filepath.Join(canon, ".dev0.json"), maxEnvFileBytes); rerr == nil {
 			if notices, nerr := config.CheckWorkspaceDeprecations(raw); nerr == nil {

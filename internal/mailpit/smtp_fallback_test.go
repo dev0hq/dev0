@@ -191,6 +191,16 @@ func TestSMTPFallbackAttachmentBytesDeleteBySearchAndOnChange(t *testing.T) {
 	if tags := srv.ListTags(); len(tags) != 0 {
 		t.Fatalf("expected empty tags, got %v", tags)
 	}
+	// Empty or whitespace-only query must NOT wipe the inbox.
+	if deleted := srv.DeleteBySearch(""); deleted != 0 {
+		t.Fatalf("expected empty DeleteBySearch to delete 0, got %d", deleted)
+	}
+	if deleted := srv.DeleteBySearch("   "); deleted != 0 {
+		t.Fatalf("expected whitespace DeleteBySearch to delete 0, got %d", deleted)
+	}
+	if rem := srv.SearchMessages("", 0, 10); rem.Total != 2 {
+		t.Fatalf("expected both messages preserved after empty DeleteBySearch, got %+v", rem)
+	}
 	if deleted := srv.DeleteBySearch("Invoice"); deleted != 1 {
 		t.Fatalf("expected 1 deleted message, got %d", deleted)
 	}

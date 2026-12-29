@@ -28,18 +28,27 @@ func NormalizeTunnelKind(kind string) (string, error) {
 	}
 }
 
-func parseLoopbackPort(addr string) (int, error) {
+func parseLoopbackAddrPort(addr string) (string, int, error) {
 	ap, err := netip.ParseAddrPort(strings.TrimSpace(addr))
 	if err != nil {
-		return 0, fmt.Errorf("loopback address %q must be host:port (127.0.0.1:port or [::1]:port)", addr)
+		return "", 0, fmt.Errorf("loopback address %q must be host:port (127.0.0.1:port or [::1]:port)", addr)
 	}
-	if !ap.Addr().IsLoopback() || ap.Addr().Zone() != "" {
-		return 0, fmt.Errorf("address %q must bind loopback only", addr)
+	ip := ap.Addr()
+	if !ip.IsLoopback() || ip.Zone() != "" {
+		return "", 0, fmt.Errorf("address %q must bind loopback only", addr)
 	}
 	if ap.Port() == 0 {
-		return 0, fmt.Errorf("address %q requires a non-zero port", addr)
+		return "", 0, fmt.Errorf("address %q requires a non-zero port", addr)
 	}
-	return int(ap.Port()), nil
+	if ip.Is4In6() {
+		ip = ip.Unmap()
+	}
+	return ip.String(), int(ap.Port()), nil
+}
+
+func parseLoopbackPort(addr string) (int, error) {
+	_, port, err := parseLoopbackAddrPort(addr)
+	return port, err
 }
 
 // StartTunnelByKind launches a local (-L), remote (-R), or SOCKS5 (-D) tunnel using the
@@ -52,22 +61,22 @@ func (m *Manager) StartTunnelByKind(id, hostID, kind, localAddr, remoteAddr stri
 	}
 	switch normKind {
 	case "local":
-		port, err := parseLoopbackPort(localAddr)
+		bindHost, port, err := parseLoopbackAddrPort(localAddr)
 		if err != nil {
 			return TunnelStatus{}, fmt.Errorf("local tunnel %w", err)
 		}
 		if strings.TrimSpace(remoteAddr) == "" {
 			return TunnelStatus{}, fmt.Errorf("local tunnel remoteAddr is required")
 		}
-		return m.StartTunnel(id, hostID, port, strings.TrimSpace(remoteAddr))
+		return m.startTunnel(id, hostID, bindHost, port, strings.TrimSpace(remoteAddr))
 	case "socks":
-		port, err := parseLoopbackPort(localAddr)
+		bindHost, port, err := parseLoopbackAddrPort(localAddr)
 		if err != nil {
 			return TunnelStatus{}, fmt.Errorf("socks tunnel %w", err)
 		}
-		return m.StartSOCKSTunnel(id, hostID, port)
+		return m.startSOCKSTunnel(id, hostID, bindHost, port)
 	case "remote":
-		rport, err := parseLoopbackPort(remoteAddr)
+		bindHost, rport, err := parseLoopbackAddrPort(remoteAddr)
 		if err != nil {
 			return TunnelStatus{}, fmt.Errorf("remote tunnel %w", err)
 		}
@@ -75,7 +84,7 @@ func (m *Manager) StartTunnelByKind(id, hostID, kind, localAddr, remoteAddr stri
 		if target == "" {
 			return TunnelStatus{}, fmt.Errorf("remote tunnel localAddr target is required")
 		}
-		return m.StartRemoteTunnel(id, hostID, rport, target)
+		return m.startRemoteTunnel(id, hostID, bindHost, rport, target)
 	default:
 		return TunnelStatus{}, fmt.Errorf("invalid tunnel kind %q", kind)
 	}
@@ -124,12 +133,19 @@ func (at *activeTunnel) closeAll() error {
 
 // StartTunnel binds a local loopback listener and forwards connections to remoteAddr through hostID.
 func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr string) (TunnelStatus, error) {
+	return m.startTunnel(id, hostID, "127.0.0.1", localPort, remoteAddr)
+}
+
+func (m *Manager) startTunnel(id, hostID, bindHost string, localPort int, remoteAddr string) (TunnelStatus, error) {
 	if _, err := m.Connect(hostID); err != nil {
 		return TunnelStatus{}, err
 	}
 	_ = m.StopTunnel(id)
+	if bindHost == "" {
+		bindHost = "127.0.0.1"
+	}
 
-	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+	localAddr := net.JoinHostPort(bindHost, strconv.Itoa(localPort))
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", localAddr)
 	if err != nil {
@@ -211,6 +227,10 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 // StartRemoteTunnel binds a remote loopback listener (-R) forwarding to localAddr on this machine.
 // localAddr must be a loopback host:port (127.0.0.1:port or [::1]:port) to prevent exposing LAN targets.
 func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr string) (TunnelStatus, error) {
+	return m.startRemoteTunnel(id, hostID, "127.0.0.1", remotePort, localAddr)
+}
+
+func (m *Manager) startRemoteTunnel(id, hostID, bindHost string, remotePort int, localAddr string) (TunnelStatus, error) {
 	if remotePort < 1 || remotePort > 65535 {
 		return TunnelStatus{}, fmt.Errorf("invalid remote port %d", remotePort)
 	}
@@ -223,8 +243,11 @@ func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr
 		return TunnelStatus{}, err
 	}
 	_ = m.StopTunnel(id)
+	if bindHost == "" {
+		bindHost = "127.0.0.1"
+	}
 
-	remoteBind := net.JoinHostPort("127.0.0.1", strconv.Itoa(remotePort))
+	remoteBind := net.JoinHostPort(bindHost, strconv.Itoa(remotePort))
 	ln, err := client.Listen("tcp", remoteBind)
 	if err != nil {
 		return TunnelStatus{}, err
@@ -305,12 +328,19 @@ func (m *Manager) StartRemoteTunnel(id, hostID string, remotePort int, localAddr
 
 // StartSOCKSTunnel opens a local SOCKS5 dynamic proxy (-D) forwarding CONNECT traffic over SSH.
 func (m *Manager) StartSOCKSTunnel(id, hostID string, localPort int) (TunnelStatus, error) {
+	return m.startSOCKSTunnel(id, hostID, "127.0.0.1", localPort)
+}
+
+func (m *Manager) startSOCKSTunnel(id, hostID, bindHost string, localPort int) (TunnelStatus, error) {
 	if _, err := m.Connect(hostID); err != nil {
 		return TunnelStatus{}, err
 	}
 	_ = m.StopTunnel(id)
+	if bindHost == "" {
+		bindHost = "127.0.0.1"
+	}
 
-	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+	localAddr := net.JoinHostPort(bindHost, strconv.Itoa(localPort))
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "tcp", localAddr)
 	if err != nil {

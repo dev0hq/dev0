@@ -123,6 +123,22 @@ func (m *SitesModule) sitesWithAliases(deps Deps) []vhosts.Site {
 	return sites
 }
 
+// syncWebServerForStart writes vhost configuration for an explicitly started external web server
+// ("nginx", "caddy", or "apache") even when the active proxy engine is "native".
+func (m *SitesModule) syncWebServerForStart(server string) {
+	_, deps, err := m.state()
+	if err != nil || deps.Paths.BaseDir == "" || deps.Config == nil {
+		return
+	}
+	target := strings.ToLower(strings.TrimSpace(server))
+	if target != "nginx" && target != "caddy" && target != "apache" {
+		return
+	}
+	if _, sErr := m.api.GenerateWebServerConfig(target); sErr != nil && deps.Log != nil {
+		deps.Log("vhosts", "warn", fmt.Sprintf("auto-sync %s vhosts failed: %v", target, sErr))
+	}
+}
+
 func (m *SitesModule) autoSyncWebServer(reload bool) {
 	_, deps, err := m.state()
 	if err != nil || deps.Paths.BaseDir == "" || deps.Config == nil {

@@ -203,3 +203,48 @@ func TestCLIV5MailAnalyticsAndSchemaExport(t *testing.T) {
 		t.Fatalf("expected exported schema file, res=%+v err=%v", expRes, err)
 	}
 }
+
+func TestCLIV5DBSubcommandPassthroughAndSymlinkRefusal(t *testing.T) {
+	a, _ := newTestApp(t)
+	dm := testMod[*DBModule](t, a, "database")
+	if err := a.db.ApplyModuleMigrations(dm.Manifest().ID, dm.Migrations()); err != nil {
+		t.Fatal(err)
+	}
+	if err := dm.Init(a.host.deps); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dm.Close() })
+
+	// DBModule's `db list` must NOT be shadowed by runCLIDB's plan-check wrapper.
+	if _, ok, err := a.RunCLI("db", []string{"list"}); !ok || err != nil {
+		t.Fatalf("expected db list passthrough to succeed, got ok=%v err=%v", ok, err)
+	}
+	// Empty `db` defaults to DBModule's `list`.
+	if _, ok, err := a.RunCLI("db", nil); !ok || err != nil {
+		t.Fatalf("expected db (no args) passthrough to succeed, got ok=%v err=%v", ok, err)
+	}
+	// Unknown subcommand surfaces DBModule's error message listing all subcommands.
+	if _, ok, err := a.RunCLI("db", []string{"bogus"}); !ok || err == nil || !strings.Contains(err.Error(), "databases") {
+		t.Fatalf("expected DBModule unknown subcommand error, got ok=%v err=%v", ok, err)
+	}
+
+	// Verify symlink refusal on --queries and --req @file when symlink creation is supported.
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.json")
+	if err := os.WriteFile(target, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink creation unavailable in this environment: %v", err)
+	}
+	if _, err := readCLIRegularFileCapped(link, maxCLIPlanQueriesBytes); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection from readCLIRegularFileCapped, got %v", err)
+	}
+	if _, ok, err := a.RunCLI("db", []string{"plan-check", "--conn", "ci-sqlite", "--queries", link}); !ok || err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection on --queries, got ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := a.RunCLI("analytics", []string{"query", "--req", "@" + link}); !ok || err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection on --req @file, got ok=%v err=%v", ok, err)
+	}
+}

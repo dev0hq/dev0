@@ -31,17 +31,32 @@ func (a *App) dbMod() *DBModule {
 	return nil
 }
 
+func readCLIRegularFileCapped(path string, maxBytes int64) ([]byte, error) {
+	clean := strings.TrimSpace(path)
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing symlink or non-regular file %q", clean)
+	}
+	return fsutil.ReadFileCapped(clean, maxBytes)
+}
+
 func (a *App) runCLIDB(args []string) (any, error) {
-	if len(args) == 0 {
-		return nil, fmt.Errorf("usage: dev0 --cli db plan-check --conn <id> [--queries <file.json>] [--baseline <file.json>]")
-	}
-	sub := strings.ToLower(strings.TrimSpace(args[0]))
-	switch sub {
-	case "plan-check":
+	if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "plan-check") {
 		return a.runCLIDBPlanCheck(args[1:])
-	default:
-		return nil, fmt.Errorf("unknown db subcommand %q (use plan-check)", args[0])
 	}
+	dm := a.dbMod()
+	if dm == nil {
+		return nil, moduleDisabledError("database")
+	}
+	for _, cmd := range dm.CLICommands() {
+		if strings.EqualFold(cmd.Name, CLIDBCommandName) && cmd.Run != nil {
+			return cmd.Run(args)
+		}
+	}
+	return nil, moduleDisabledError("database")
 }
 
 // runCLIDBPlanCheck executes a persisted/file-backed EXPLAIN plan drift check as a CI gate.
@@ -91,7 +106,7 @@ func (a *App) runCLIDBPlanCheck(args []string) (any, error) {
 	}
 	var tracked []db.PlanDriftQueryEntry
 	if queriesPath != "" {
-		raw, err := fsutil.ReadFileCapped(queriesPath, maxCLIPlanQueriesBytes)
+		raw, err := readCLIRegularFileCapped(queriesPath, maxCLIPlanQueriesBytes)
 		if err != nil {
 			return nil, fmt.Errorf("read tracked queries: %w", err)
 		}
@@ -296,7 +311,7 @@ func parseCLIAnalyticsRequest(args []string) (db.FileAnalyticsRequest, string, e
 			var data []byte
 			var err error
 			if strings.HasPrefix(rawArg, "@") {
-				data, err = fsutil.ReadFileCapped(strings.TrimPrefix(rawArg, "@"), maxCLIAnalyticsReqSize)
+				data, err = readCLIRegularFileCapped(strings.TrimPrefix(rawArg, "@"), maxCLIAnalyticsReqSize)
 				if err != nil {
 					return req, "", fmt.Errorf("read analytics request file: %w", err)
 				}

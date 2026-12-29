@@ -115,16 +115,31 @@ func TestSFTPWritesRejectProdHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]error{
-		"SFTPWriteFile":  sm.api.SFTPWriteFile(host.ID, "/tmp/x", "hi"),
-		"SFTPMkdir":      sm.api.SFTPMkdir(host.ID, "/tmp/d"),
-		"SFTPRename":     sm.api.SFTPRename(host.ID, "/tmp/a", "/tmp/b"),
-		"SFTPDelete":     sm.api.SFTPDelete(host.ID, "/tmp/a", false),
-		"SFTPChmod":      sm.api.SFTPChmod(host.ID, "/tmp/a", 0o644),
-		"SFTPUploadFile": sm.api.SFTPUploadFile(host.ID, localFile, "/tmp/u"),
+		"SFTPWriteFile":        sm.api.SFTPWriteFile(host.ID, "/tmp/x", "hi", false),
+		"SFTPMkdir":            sm.api.SFTPMkdir(host.ID, "/tmp/d", false),
+		"SFTPRename":           sm.api.SFTPRename(host.ID, "/tmp/a", "/tmp/b", false),
+		"SFTPDelete":           sm.api.SFTPDelete(host.ID, "/tmp/a", false, false),
+		"SFTPChmod":            sm.api.SFTPChmod(host.ID, "/tmp/a", 0o644, false),
+		"SFTPUploadFile":       sm.api.SFTPUploadFile(host.ID, localFile, "/tmp/u"),
+		"SFTPUploadFileWithID": sm.api.SFTPUploadFileWithID("tx-1", host.ID, localFile, "/tmp/u", false),
 	}
 	for name, err := range cases {
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "production") {
 			t.Errorf("%s: expected production confirmation error, got %v", name, err)
+		}
+	}
+	// With confirmProd=true, the guard must allow proceeding (failing later on unconnected SSH host, not prod guard).
+	confirmed := map[string]error{
+		"SFTPWriteFile":        sm.api.SFTPWriteFile(host.ID, "/tmp/x", "hi", true),
+		"SFTPMkdir":            sm.api.SFTPMkdir(host.ID, "/tmp/d", true),
+		"SFTPRename":           sm.api.SFTPRename(host.ID, "/tmp/a", "/tmp/b", true),
+		"SFTPDelete":           sm.api.SFTPDelete(host.ID, "/tmp/a", false, true),
+		"SFTPChmod":            sm.api.SFTPChmod(host.ID, "/tmp/a", 0o644, true),
+		"SFTPUploadFileWithID": sm.api.SFTPUploadFileWithID("tx-2", host.ID, localFile, "/tmp/u", true),
+	}
+	for name, err := range confirmed {
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "production") {
+			t.Errorf("%s(confirmProd=true): must bypass prod guard, got %v", name, err)
 		}
 	}
 }

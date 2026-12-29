@@ -231,6 +231,8 @@ func WatchFileWithConfig(ctx context.Context, path, parserName string, initialIn
 						fdInfo, ferr := f.Stat()
 						if ferr != nil || !os.SameFile(st, fdInfo) || !fdInfo.Mode().IsRegular() {
 							_ = f.Close()
+							interval = nextWatchInterval(interval, true, cfg.MinInterval, cfg.MaxInterval)
+							timer.Reset(interval)
 							continue
 						}
 						if _, serr := f.Seek(offset, io.SeekStart); serr == nil {

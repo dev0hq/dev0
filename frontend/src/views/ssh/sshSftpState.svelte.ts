@@ -256,7 +256,7 @@ export function createSftpState(deps: SftpControllerDeps) {
       error = '';
       errorDownloadEntry = null;
       try {
-        await sshApi.sftpUploadFileWithId(transferId, host.id, localPath, remotePath);
+        await sshApi.sftpUploadFileWithId(transferId, host.id, localPath, remotePath, isProdEnv(host.env));
         const cur = transfers.find((t) => t.transferId === transferId);
         if (cur && cur.status !== 'completed') {
           transfers = upsertSftpTransfer(transfers, { ...cur, status: 'completed', percent: 100 });
@@ -364,7 +364,7 @@ export function createSftpState(deps: SftpControllerDeps) {
         confirmLabel: 'Create folder',
       },
       async () => {
-        await sshApi.sftpMkdir(host.id, target);
+        await sshApi.sftpMkdir(host.id, target, isProdEnv(host.env));
         deps.onLog('sftp', 'ok', `Created directory ${target} on ${host.label}`);
         await load();
       },
@@ -390,7 +390,7 @@ export function createSftpState(deps: SftpControllerDeps) {
         confirmLabel: 'Rename',
       },
       async () => {
-        await sshApi.sftpRename(host.id, entry.path, target);
+        await sshApi.sftpRename(host.id, entry.path, target, isProdEnv(host.env));
         deps.onLog('sftp', 'ok', `Renamed ${entry.path} to ${target} on ${host.label}`);
         await load();
       },
@@ -415,7 +415,7 @@ export function createSftpState(deps: SftpControllerDeps) {
         confirmLabel: 'Apply chmod',
       },
       async () => {
-        await sshApi.sftpChmod(host.id, entry.path, parsed);
+        await sshApi.sftpChmod(host.id, entry.path, parsed, isProdEnv(host.env));
         deps.onLog('sftp', 'ok', `Changed mode of ${entry.path} to ${formatted} on ${host.label}`);
         await load();
       },
@@ -438,7 +438,7 @@ export function createSftpState(deps: SftpControllerDeps) {
         alwaysConfirm: true,
       },
       async () => {
-        await sshApi.sftpDelete(host.id, entry.path, entry.isDir);
+        await sshApi.sftpDelete(host.id, entry.path, entry.isDir, isProdEnv(host.env));
         if (file === entry.path) {
           file = '';
           content = '';

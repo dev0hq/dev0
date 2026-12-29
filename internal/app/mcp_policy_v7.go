@@ -257,14 +257,21 @@ func (a *App) isWorkspacePathTargetingProd(dir string) bool {
 	if envContent, err := vhosts.ReadEnv(clean); err == nil && a.isEnvContentTargetingProd(envContent, clean) {
 		return true
 	}
-	manifest, _, err := config.LoadWorkspaceManifestV8(clean)
+	manifest, _, err := config.LoadWorkspaceManifestV9(clean)
 	if err != nil {
 		return true
 	}
-	if manifest != nil && len(manifest.Overlays) > 0 {
-		if activeOv := strings.TrimSpace(a.getConfig().ActiveOverlay); activeOv != "" {
+	if manifest != nil {
+		activeOv := strings.TrimSpace(manifest.ActiveOverlay)
+		if activeOv == "" {
+			activeOv = strings.TrimSpace(a.getConfig().ActiveOverlay)
+		}
+		if activeOv != "" {
+			if isMCPProdEnv(activeOv) {
+				return true
+			}
 			if ov, ok := manifest.Overlays[activeOv]; ok {
-				if isMCPProdEnv(ov.Env) {
+				if isMCPProdEnv(ov.Env) || config.IsProdOverlay(activeOv, ov) {
 					return true
 				}
 				if ov.DBConnID != "" && a.isDBConnIDTargetingProd(ov.DBConnID) {

@@ -417,4 +417,19 @@ func TestMCPPolicyConfigEnforcedRedisGuardAndV7Manifest(t *testing.T) {
 	if !a.isWorkspacePathTargetingProd(wsV7) {
 		t.Fatal("expected v7 workspace manifest overlay referencing prod Redis conn to target prod")
 	}
+
+	// 5. v9 workspace manifest with per-workspace activeOverlay="prod" triggers prod guard even when global ActiveOverlay is empty.
+	wsV9 := filepath.Join(base, "www", "ws-v9")
+	if err := os.MkdirAll(wsV9, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v9JSON := `{"schemaVersion":9,"name":"v9-app","activeOverlay":"prod","overlays":{"prod":{"env":"production"}}}`
+	if err := os.WriteFile(filepath.Join(wsV9, ".dev0.json"), []byte(v9JSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ActiveOverlay = ""
+	a.setConfig(cfg)
+	if !a.isWorkspacePathTargetingProd(wsV9) {
+		t.Fatal("expected v9 workspace manifest activeOverlay=prod to target prod")
+	}
 }

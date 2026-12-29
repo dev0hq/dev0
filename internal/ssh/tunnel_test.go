@@ -20,3 +20,23 @@ func TestStartRemoteTunnelRejectsNonLoopbackLocalAddr(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLoopbackAddrPortPreservesIPv6(t *testing.T) {
+	host, port, err := parseLoopbackAddrPort("[::1]:5432")
+	if err != nil || host != "::1" || port != 5432 {
+		t.Fatalf("expected (::1, 5432, nil), got (%q, %d, %v)", host, port, err)
+	}
+	host, port, err = parseLoopbackAddrPort("127.0.0.1:8080")
+	if err != nil || host != "127.0.0.1" || port != 8080 {
+		t.Fatalf("expected (127.0.0.1, 8080, nil), got (%q, %d, %v)", host, port, err)
+	}
+	host, port, err = parseLoopbackAddrPort("[::ffff:127.0.0.1]:9000")
+	if err != nil || host != "127.0.0.1" || port != 9000 {
+		t.Fatalf("expected unmapped (127.0.0.1, 9000, nil), got (%q, %d, %v)", host, port, err)
+	}
+	for _, bad := range []string{"[::1]:0", "[fe80::1%eth0]:22", "0.0.0.0:80"} {
+		if _, _, err := parseLoopbackAddrPort(bad); err == nil {
+			t.Errorf("expected rejection for %q", bad)
+		}
+	}
+}

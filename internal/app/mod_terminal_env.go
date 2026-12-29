@@ -38,9 +38,9 @@ func buildTerminalEnvForDeps(deps Deps, workDir string) []string {
 		wsDir = site.Path
 	}
 
-	var wsManifest *config.WorkspaceManifestV8
+	var wsManifest *config.WorkspaceManifestV9
 	if wsDir != "" {
-		if mf, _, mErr := config.LoadWorkspaceManifest(wsDir); mErr == nil {
+		if mf, _, mErr := config.LoadWorkspaceManifestV9(wsDir); mErr == nil {
 			wsManifest = mf
 		}
 	}
@@ -105,17 +105,22 @@ func buildTerminalEnvForDeps(deps Deps, workDir string) []string {
 	}
 
 	// 4. Inject active workspace overlay metadata (non-secret, redacted, safe-mode aware).
-	if activeOv := strings.TrimSpace(cfg.ActiveOverlay); activeOv != "" && isSafeInjectedEnvKey("DEV0_OVERLAY") {
+	activeOv := ""
+	if wsManifest != nil {
+		activeOv = strings.TrimSpace(wsManifest.ActiveOverlay)
+	}
+	if activeOv == "" {
+		activeOv = strings.TrimSpace(cfg.ActiveOverlay)
+	}
+	if activeOv != "" && isSafeInjectedEnvKey("DEV0_OVERLAY") {
 		extra["DEV0_OVERLAY"] = store.Redact(activeOv)
-		if wsDir != "" {
-			if mf6, _, err := config.LoadWorkspaceManifestV6(wsDir); err == nil && mf6 != nil {
-				if ov, ok := mf6.Overlays[activeOv]; ok {
-					if envVal := strings.TrimSpace(ov.Env); envVal != "" {
-						extra["DEV0_OVERLAY_ENV"] = store.Redact(envVal)
-					}
-					if ov.SafeMode || config.IsProdOverlay(activeOv, ov) {
-						extra["DEV0_SAFE_MODE"] = "1"
-					}
+		if wsManifest != nil {
+			if ov, ok := wsManifest.Overlays[activeOv]; ok {
+				if envVal := strings.TrimSpace(ov.Env); envVal != "" {
+					extra["DEV0_OVERLAY_ENV"] = store.Redact(envVal)
+				}
+				if ov.SafeMode || config.IsProdOverlay(activeOv, ov) {
+					extra["DEV0_SAFE_MODE"] = "1"
 				}
 			}
 		}
@@ -150,7 +155,7 @@ func matchSiteForDir(sites []vhosts.Site, dir string) (vhosts.Site, bool) {
 	return best, bestLen >= 0
 }
 
-func resolveSiteNodeSpec(cfg config.Config, site vhosts.Site, hasSite bool, workDir, wsDir string, mf *config.WorkspaceManifestV8) string {
+func resolveSiteNodeSpec(cfg config.Config, site vhosts.Site, hasSite bool, workDir, wsDir string, mf *config.WorkspaceManifestV9) string {
 	if len(cfg.SiteNodeVersions) > 0 {
 		keys := make([]string, 0, 4)
 		if hasSite {

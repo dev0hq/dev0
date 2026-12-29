@@ -272,4 +272,27 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 			t.Fatalf("expected no deprecation check for v8 manifest, got %+v", c)
 		}
 	}
+
+	v9Dir := t.TempDir()
+	writeFile(t, filepath.Join(v9Dir, config.WorkspaceManifestFilename), `{"schemaVersion":9,"name":"modern-v9","activeOverlay":"staging","overlays":{"staging":{"env":"staging"}}}`)
+	insp9, err := Inspect(v9Dir, store)
+	if err != nil {
+		t.Fatalf("Inspect v9: %v", err)
+	}
+	if !insp9.HasManifest || insp9.NeedsMigration {
+		t.Fatalf("expected v9 Inspect HasManifest=true NeedsMigration=false, got %+v", insp9)
+	}
+	doc9, err := Doctor(v9Dir, nil, store)
+	if err != nil {
+		t.Fatalf("Doctor v9: %v", err)
+	}
+	foundOK := false
+	for _, c := range doc9.Checks {
+		if c.ID == "manifest" && c.Status == "ok" && strings.Contains(c.Message, "schemaVersion 9") {
+			foundOK = true
+		}
+	}
+	if !foundOK {
+		t.Fatalf("expected Doctor manifest ok check for schemaVersion 9, got %+v", doc9.Checks)
+	}
 }

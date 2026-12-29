@@ -161,3 +161,34 @@ func TestBuildTerminalEnvPerSitePathAndTrustedWorkspaceEnv(t *testing.T) {
 		t.Fatalf("expected RunLocalCommand output to contain shop.test-staging, got %q (exit=%d)", res.Output, res.ExitCode)
 	}
 }
+
+func TestBuildTerminalEnvV9WorkspaceActiveOverlay(t *testing.T) {
+	tmp := t.TempDir()
+	siteDir := filepath.Join(tmp, "www", "prodapp")
+	if err := os.MkdirAll(siteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v9Manifest := `{"schemaVersion":9,"name":"prodapp","activeOverlay":"prod","overlays":{"prod":{"env":"production"}}}`
+	if err := os.WriteFile(filepath.Join(siteDir, config.WorkspaceManifestFilename), []byte(v9Manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults(config.Paths{BaseDir: tmp, RuntimesDir: filepath.Join(tmp, "runtimes")})
+	cfg.ActiveOverlay = ""
+	deps := Deps{
+		Paths:  config.Paths{BaseDir: tmp, RuntimesDir: filepath.Join(tmp, "runtimes")},
+		Config: func() config.Config { return cfg },
+		ListSites: func() []vhosts.Site {
+			return []vhosts.Site{{ID: "s-prod", Name: "prodapp", Domain: "prodapp.test", Path: siteDir}}
+		},
+	}
+	env := buildTerminalEnvForDeps(deps, siteDir)
+	if got, _ := envValue(env, "DEV0_OVERLAY"); got != "prod" {
+		t.Fatalf("DEV0_OVERLAY = %q, want prod", got)
+	}
+	if got, _ := envValue(env, "DEV0_OVERLAY_ENV"); got != "production" {
+		t.Fatalf("DEV0_OVERLAY_ENV = %q, want production", got)
+	}
+	if got, _ := envValue(env, "DEV0_SAFE_MODE"); got != "1" {
+		t.Fatalf("DEV0_SAFE_MODE = %q, want 1", got)
+	}
+}

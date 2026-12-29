@@ -136,6 +136,38 @@ func TestSchemaV9RejectsBelowV6AndMigratesV6V7V8(t *testing.T) {
 			t.Fatalf("expected backup matching %s*.bak.json for v%d migration", wantPrefix, tc.srcVer)
 		}
 	}
+
+	// Omitted daemon.ownMCP / daemon.ownDataPlane in v7/v8 MUST stay false during v9 migration.
+	for _, srcVer := range []int{7, 8} {
+		p, err := ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.EnsureDirs(); err != nil {
+			t.Fatal(err)
+		}
+		raw := map[string]any{
+			"schemaVersion": srcVer,
+			"ui":            map[string]any{"theme": "dark", "density": "compact", "fontSize": 13},
+			"network":       map[string]any{"tld": "test", "bindAddress": "127.0.0.1", "wwwRoots": []string{p.BaseDir}},
+			"daemon": map[string]any{
+				"enabled":        true,
+				"autoStart":      true,
+				"idleTimeoutSec": 300,
+			},
+		}
+		b, _ := json.MarshalIndent(raw, "", "  ")
+		if err := os.WriteFile(p.ConfigFile, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(p)
+		if err != nil {
+			t.Fatalf("v%d omitted-flags Load: %v", srcVer, err)
+		}
+		if cfg.Daemon.OwnMCP || cfg.Daemon.OwnDataPlane {
+			t.Fatalf("v%d migration flipped omitted flags to true: %+v", srcVer, cfg.Daemon)
+		}
+	}
 }
 
 func TestWorkspaceManifestV9RejectsBelowV6MigratesV6V7V8AndActiveOverlay(t *testing.T) {

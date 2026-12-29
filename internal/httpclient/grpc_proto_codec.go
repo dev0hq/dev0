@@ -227,7 +227,12 @@ func decodePackedProtoField(schema *GRPCProtoSchema, def ProtoFieldDef, raw []by
 			case "sfixed32":
 				vals = append(vals, int64(int32(u)))
 			case "float":
-				vals = append(vals, math.Float32frombits(u))
+				f := float64(math.Float32frombits(u))
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					vals = append(vals, strconv.FormatFloat(f, 'g', -1, 32))
+				} else {
+					vals = append(vals, float32(f))
+				}
 			default:
 				vals = append(vals, uint64(u))
 			}
@@ -241,7 +246,12 @@ func decodePackedProtoField(schema *GRPCProtoSchema, def ProtoFieldDef, raw []by
 			case "sfixed64":
 				vals = append(vals, int64(u))
 			case "double":
-				vals = append(vals, math.Float64frombits(u))
+				f := math.Float64frombits(u)
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					vals = append(vals, strconv.FormatFloat(f, 'g', -1, 64))
+				} else {
+					vals = append(vals, f)
+				}
 			default:
 				vals = append(vals, u)
 			}
