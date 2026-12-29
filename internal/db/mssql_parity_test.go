@@ -102,14 +102,16 @@ func TestDumpTLSPassthroughBackupExtAndCleanupTimeout(t *testing.T) {
 	}
 
 	var hadDeadline bool
-	cleanupMSSQLOption(func(ctx context.Context, stmt string) (sql.Result, error) {
+	if err := cleanupMSSQLOption(func(ctx context.Context, stmt string) (sql.Result, error) {
 		dl, ok := ctx.Deadline()
 		hadDeadline = ok && time.Until(dl) > 0 && time.Until(dl) <= mssqlCleanupTimeout+time.Second
 		if stmt != "SET SHOWPLAN_XML OFF" {
 			t.Fatalf("unexpected cleanup stmt: %q", stmt)
 		}
 		return nil, nil
-	}, "SET SHOWPLAN_XML OFF")
+	}, "SET SHOWPLAN_XML OFF"); err != nil {
+		t.Fatalf("cleanupMSSQLOption: %v", err)
+	}
 	if !hadDeadline {
 		t.Fatal("expected cleanupMSSQLOption to pass a timeout-bounded context")
 	}
