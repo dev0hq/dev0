@@ -6,8 +6,10 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -311,5 +313,93 @@ func TestBuildAndVerifyMultiOSManifest(t *testing.T) {
 	}
 	if err := verifyManifest(m, dir, pub); err != nil {
 		t.Fatalf("verifyManifest multi-OS: %v", err)
+	}
+}
+
+func TestVerifyManifest_CoUpdateMetadata(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	appName := "dev0-v10.2.0-windows-amd64.exe"
+	daemonName := "dev0d-v10.2.0-windows-amd64.exe"
+	appBody := []byte("app-binary-bytes")
+	daemonBody := []byte("daemon-binary-bytes")
+	if err := os.WriteFile(filepath.Join(dir, appName), appBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, daemonName), daemonBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "https://github.com/dev0hq/dev0/releases/download/v10.2.0"
+	appManifest, err := buildManifest("10.2.0", "stable", "", prefix, []string{filepath.Join(dir, appName)}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemonManifest, err := buildManifest("10.2.0", "stable", "", prefix, []string{filepath.Join(dir, daemonName)}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appSum := sha256.Sum256(appBody)
+	daemonSum := sha256.Sum256(daemonBody)
+	appEntry := appManifest.Artifacts[0]
+	appEntry.SHA256 = hex.EncodeToString(appSum[:])
+	daemonEntry := daemonManifest.Artifacts[0]
+	daemonEntry.SHA256 = hex.EncodeToString(daemonSum[:])
+
+	appManifest.Metadata = &manifestMetadata{
+		CoUpdate: []coUpdatePair{{
+			Platform: "windows",
+			Arch:     "amd64",
+			App:      appEntry,
+			Daemon:   daemonEntry,
+		}},
+	}
+	if err := verifyManifest(appManifest, dir, pub); err != nil {
+		t.Fatalf("expected valid coUpdate manifest, got %v", err)
+	}
+
+	// Bad daemon SHA-256 fails.
+	badSHA := *appManifest
+	badSHAPair := appManifest.Metadata.CoUpdate[0]
+	badSHAPair.Daemon.SHA256 = strings.Repeat("0", 64)
+	badSHA.Metadata = &manifestMetadata{CoUpdate: []coUpdatePair{badSHAPair}}
+	if err := verifyManifest(&badSHA, dir, pub); err == nil || !strings.Contains(err.Error(), "sha256 digest mismatch") {
+		t.Fatalf("expected daemon sha256 mismatch, got %v", err)
+	}
+
+	// Missing daemon SHA-256 fails.
+	missingSHA := *appManifest
+	missingPair := appManifest.Metadata.CoUpdate[0]
+	missingPair.Daemon.SHA256 = ""
+	missingSHA.Metadata = &manifestMetadata{CoUpdate: []coUpdatePair{missingPair}}
+	if err := verifyManifest(&missingSHA, dir, pub); err == nil || !strings.Contains(err.Error(), "missing valid 64-hex sha256") {
+		t.Fatalf("expected missing sha256 error, got %v", err)
+	}
+
+	// Mismatched top-level app entry fails.
+	mismatchApp := *appManifest
+	mismatchPair := appManifest.Metadata.CoUpdate[0]
+	mismatchPair.App.URL = prefix + "/other.exe"
+	mismatchApp.Metadata = &manifestMetadata{CoUpdate: []coUpdatePair{mismatchPair}}
+	if err := verifyManifest(&mismatchApp, dir, pub); err == nil || !strings.Contains(err.Error(), "does not match top-level artifact") {
+		t.Fatalf("expected app mismatch error, got %v", err)
+	}
+
+	// Duplicate platform/arch pair fails.
+	dup := *appManifest
+	dup.Metadata = &manifestMetadata{CoUpdate: []coUpdatePair{appManifest.Metadata.CoUpdate[0], appManifest.Metadata.CoUpdate[0]}}
+	if err := verifyManifest(&dup, dir, pub); err == nil || !strings.Contains(err.Error(), "duplicate coUpdate pair") {
+		t.Fatalf("expected duplicate pair error, got %v", err)
+	}
+
+	// Wrong public key rejects daemon signature.
+	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyManifest(appManifest, dir, otherPub); err == nil {
+		t.Fatal("expected verification failure with wrong public key")
 	}
 }
