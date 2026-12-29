@@ -415,19 +415,10 @@ func (e *dev0DataPlaneExecutor) StreamRedisPubSub(ctx context.Context, streamID 
 	if err != nil {
 		return meta, 0, 0, err
 	}
-	for _, pair := range []struct {
-		cmd  string
-		list []string
-	}{{"SUBSCRIBE", chans}, {"PSUBSCRIBE", pats}} {
-		if len(pair.list) > 0 {
-			if err := writeRESPCommand(c, append([]string{pair.cmd}, pair.list...)); err != nil {
-				_ = c.Close()
-				return meta, 0, 0, scrubDPErr(err, pw)
-			}
-		}
-	}
-	ready := &daemon.DataPlaneStreamEvent{StreamID: streamID, Kind: "ready", Payload: fmt.Sprintf("channels=%d patterns=%d", len(chans), len(pats)), Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
-	return e.pumpRESPStream(psCtx, c, r, send, func(v any) (daemon.DataPlaneStreamEvent, bool) {
+	stopAck := context.AfterFunc(psCtx, func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(6 * time.Second))
+	var early []daemon.DataPlaneStreamEvent
+	parsePubSub := func(v any) (daemon.DataPlaneStreamEvent, bool) {
 		arr, ok := v.([]any)
 		if !ok || len(arr) < 3 {
 			return daemon.DataPlaneStreamEvent{}, false
@@ -443,5 +434,54 @@ func (e *dev0DataPlaneExecutor) StreamRedisPubSub(ctx context.Context, streamID 
 			ev.Channel, ev.Payload = fmt.Sprint(arr[1]), fmt.Sprint(arr[2])
 		}
 		return ev, true
-	}, meta, ready)
+	}
+	for _, pair := range []struct {
+		cmd  string
+		ack  string
+		list []string
+	}{{"SUBSCRIBE", "subscribe", chans}, {"PSUBSCRIBE", "psubscribe", pats}} {
+		if len(pair.list) == 0 {
+			continue
+		}
+		if err := writeRESPCommand(c, append([]string{pair.cmd}, pair.list...)); err != nil {
+			stopAck()
+			_ = c.Close()
+			return meta, 0, 0, scrubDPErr(err, pw)
+		}
+		remaining := len(pair.list)
+		for remaining > 0 {
+			v, rErr := readRESPValue(r, 0)
+			if rErr != nil {
+				stopAck()
+				_ = c.Close()
+				return meta, 0, 0, scrubDPErr(rErr, pw)
+			}
+			if arr, ok := v.([]any); ok && len(arr) > 0 && strings.EqualFold(fmt.Sprint(arr[0]), pair.ack) {
+				remaining--
+				continue
+			}
+			if ev, ok := parsePubSub(v); ok && len(early) < streamEventQueueCap {
+				early = append(early, ev)
+			}
+		}
+	}
+	stopAck()
+	_ = c.SetDeadline(time.Time{})
+	ready := daemon.DataPlaneStreamEvent{StreamID: streamID, Kind: "ready", Payload: fmt.Sprintf("channels=%d patterns=%d", len(chans), len(pats)), Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err := send(ready); err != nil {
+		_ = c.Close()
+		return meta, 0, 0, err
+	}
+	var preEvents uint64 = 1
+	var preBytes int64
+	for _, ev := range early {
+		if err := send(ev); err != nil {
+			_ = c.Close()
+			return meta, preEvents, preBytes, err
+		}
+		preEvents++
+		preBytes += int64(len(ev.Line) + len(ev.Payload))
+	}
+	meta, evCount, byteCount, err := e.pumpRESPStream(psCtx, c, r, send, parsePubSub, meta, nil)
+	return meta, preEvents + evCount, preBytes + byteCount, err
 }
