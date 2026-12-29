@@ -236,6 +236,7 @@ func (m *DBModule) evictPool(deps Deps, connID string) error {
 
 func (m *DBModule) Close() error {
 	dbPlanDriftStores.Delete(m)
+	CleanupDBCDCSessions(m)
 	m.mu.Lock()
 	sqlMgr := m.sqlMgr
 	broker := m.poolBroker

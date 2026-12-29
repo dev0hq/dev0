@@ -141,6 +141,7 @@ export class PTYSessionInfo {
     "attachedCount": number;
     "running": boolean;
     "exitCode"?: number;
+    "exitError"?: string;
     "scrollbackBytes": number;
 
     /** Creates a new PTYSessionInfo instance. */

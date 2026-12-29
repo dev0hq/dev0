@@ -65,7 +65,8 @@ export function GetDNSStatus(): $CancellablePromise<vhosts$0.DNSStatus> {
 }
 
 /**
- * GetNativeProxyStatus returns the current status of the built-in Go reverse proxy.
+ * GetNativeProxyStatus returns the current status of the built-in Go reverse proxy,
+ * querying dev0d IPC v6 `proxy.status` when daemon.ownProxy is active.
  */
 export function GetNativeProxyStatus(): $CancellablePromise<$models.NativeProxyStatus> {
     return $Call.ByID(2434416839).then(($result: any) => {
