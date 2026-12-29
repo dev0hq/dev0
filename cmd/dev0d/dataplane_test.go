@@ -337,8 +337,8 @@ func TestDev0dLiveDataPlaneSQLRedisCreditsAndTeardown(t *testing.T) {
 	defer func() { sqlMS.Close(); _ = sqlMC.Close() }()
 	fr1 := <-sqlMS.Chunks()
 	var ch1 daemon.DataPlaneSQLStreamChunk
-	if err := json.Unmarshal(fr1.Params, &ch1); err != nil || len(ch1.Rows) != 2 || ch1.TotalRows != 6 {
-		t.Fatalf("unexpected first SQL stream chunk: %+v err=%v", ch1, err)
+	if err := json.Unmarshal(fr1.Params, &ch1); err != nil || len(ch1.Rows) != 2 || ch1.RowIndex != 0 || ch1.Done || ch1.TotalRows != 0 || len(ch1.Columns) != 2 {
+		t.Fatalf("unexpected first cursor SQL stream chunk: %+v err=%v", ch1, err)
 	}
 	select {
 	case <-sqlMS.Chunks():
@@ -349,6 +349,7 @@ func TestDev0dLiveDataPlaneSQLRedisCreditsAndTeardown(t *testing.T) {
 		t.Fatalf("GrantCredits SQL: %v", err)
 	}
 	totalRows := len(ch1.Rows)
+	var finalChunk daemon.DataPlaneSQLStreamChunk
 	for fr := range sqlMS.Chunks() {
 		if fr.EOF {
 			continue
@@ -358,9 +359,12 @@ func TestDev0dLiveDataPlaneSQLRedisCreditsAndTeardown(t *testing.T) {
 			t.Fatal(err)
 		}
 		totalRows += len(ch.Rows)
+		if ch.Done {
+			finalChunk = ch
+		}
 	}
-	if totalRows != 6 {
-		t.Fatalf("expected 6 streamed rows total, got %d", totalRows)
+	if totalRows != 6 || !finalChunk.Done || finalChunk.TotalRows != 6 {
+		t.Fatalf("expected 6 streamed rows total with done=true/totalRows=6, got rows=%d final=%+v", totalRows, finalChunk)
 	}
 
 	// 3. Live Redis exec honors KeyringStore auth, Safe Mode, ReadOnly, and scrubs secrets.
@@ -648,5 +652,91 @@ func TestRESP2LineCapAppErrorPreservesConnAndHonorsContext(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
 		t.Fatalf("expected SLOW aborted near 80ms caller deadline, took %v", elapsed)
+	}
+}
+
+func TestStreamSQLCursorEdgeCasesAndCancel(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	sqlitePath := filepath.Join(tmp, "cursor.sqlite")
+	if err := os.WriteFile(sqlitePath, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sqlMgr := db.NewManager(nil)
+	t.Cleanup(sqlMgr.ClosePools)
+	conn := store.DBConnection{ID: "sql-cur", Label: "Cursor DB", Engine: "sqlite", FilePath: sqlitePath, Env: "local"}
+	roConn := store.DBConnection{ID: "sql-cur-ro", Label: "Cursor RO", Engine: "sqlite", FilePath: sqlitePath, Env: "local", ReadOnly: true}
+	if err := st.SaveDBConnection(conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveDBConnection(roConn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlMgr.RunQuery("seed", conn, "", "CREATE TABLE nums (n INTEGER PRIMARY KEY)", false, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	exec := newDev0DataPlaneExecutor(st, nil, sqlMgr, nil)
+	defer exec.Close()
+	ctx := context.Background()
+
+	// 1. 0 rows emits single done chunk with columns.
+	var emptyChunks []daemon.DataPlaneSQLStreamChunk
+	_, _, _, err = exec.StreamSQL(ctx, "s-empty", daemon.DataPlaneSQLQueryRequest{ConnID: conn.ID, SQL: "SELECT n FROM nums", BatchSize: 5}, func(ch daemon.DataPlaneSQLStreamChunk) error {
+		emptyChunks = append(emptyChunks, ch)
+		return nil
+	})
+	if err != nil || len(emptyChunks) != 1 || !emptyChunks[0].Done || emptyChunks[0].TotalRows != 0 || len(emptyChunks[0].Columns) != 1 {
+		t.Fatalf("unexpected empty cursor stream: chunks=%+v err=%v", emptyChunks, err)
+	}
+
+	// 2. Write statement uses ExecContext and returns affected_rows chunk.
+	var writeChunks []daemon.DataPlaneSQLStreamChunk
+	_, _, _, err = exec.StreamSQL(ctx, "s-write", daemon.DataPlaneSQLQueryRequest{ConnID: conn.ID, SQL: "INSERT INTO nums (n) VALUES (1),(2),(3)"}, func(ch daemon.DataPlaneSQLStreamChunk) error {
+		writeChunks = append(writeChunks, ch)
+		return nil
+	})
+	if err != nil || len(writeChunks) != 1 || !writeChunks[0].Done || writeChunks[0].AffectedRows != 3 {
+		t.Fatalf("unexpected write cursor stream: chunks=%+v err=%v", writeChunks, err)
+	}
+
+	// 3. ReadOnly and SafeMode guards enforced before query execution.
+	if _, _, _, err := exec.StreamSQL(ctx, "s-ro", daemon.DataPlaneSQLQueryRequest{ConnID: roConn.ID, SQL: "DELETE FROM nums WHERE n = 1"}, func(daemon.DataPlaneSQLStreamChunk) error { return nil }); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("expected read-only guard error, got %v", err)
+	}
+	safeOn := true
+	if _, _, _, err := exec.StreamSQL(ctx, "s-safe", daemon.DataPlaneSQLQueryRequest{ConnID: conn.ID, SQL: "DROP TABLE nums", SafeMode: &safeOn}, func(daemon.DataPlaneSQLStreamChunk) error { return nil }); err == nil || !strings.Contains(err.Error(), "Safe Mode") {
+		t.Fatalf("expected Safe Mode guard error, got %v", err)
+	}
+
+	// 4. Mid-stream cancellation on a 200-row recursive CTE stops cursor after batch 1.
+	sCtx, cancel := context.WithCancel(ctx)
+	var seen int
+	_, _, _, err = exec.StreamSQL(sCtx, "s-cancel", daemon.DataPlaneSQLQueryRequest{
+		ConnID:    conn.ID,
+		SQL:       "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 200) SELECT x FROM cnt",
+		BatchSize: 5,
+		Limit:     200,
+	}, func(ch daemon.DataPlaneSQLStreamChunk) error {
+		seen++
+		if ch.Done || ch.TotalRows != 0 || len(ch.Rows) != 5 {
+			t.Fatalf("expected unbuffered first batch of 5 rows with Done=false TotalRows=0, got %+v", ch)
+		}
+		cancel()
+		return sCtx.Err()
+	})
+	if err == nil || seen != 1 {
+		t.Fatalf("expected cancel after 1 batch, got seen=%d err=%v", seen, err)
+	}
+
+	// 5. dpReturnsResultRows matches query vs exec statements (comments, literals, RETURNING).
+	if !dpReturnsResultRows("-- comment\nSELECT 1") || !dpReturnsResultRows("/* block */ WITH x AS (SELECT 1) SELECT * FROM x") || !dpReturnsResultRows("INSERT INTO t VALUES (1) RETURNING id") {
+		t.Fatal("expected query statements and RETURNING to return rows")
+	}
+	if dpReturnsResultRows("INSERT INTO t VALUES ('SELECT 1')") || dpReturnsResultRows("UPDATE t SET v = 'RETURNING'") {
+		t.Fatal("expected plain DML with keywords inside string literals not to return rows")
 	}
 }

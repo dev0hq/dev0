@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -250,67 +251,31 @@ func (e *dev0DataPlaneExecutor) ExecSQL(ctx context.Context, req daemon.DataPlan
 	}, meta, nil
 }
 
-func (e *dev0DataPlaneExecutor) StreamSQL(ctx context.Context, streamID string, req daemon.DataPlaneSQLQueryRequest, send func(daemon.DataPlaneSQLStreamChunk) error) (daemon.DataPlanePoolMeta, uint64, int64, error) {
-	conn, pw, err := e.resolveSQLConn(req.ConnID, req.Database)
-	if err != nil {
-		return daemon.DataPlanePoolMeta{}, 0, 0, scrubDPErr(err, "")
-	}
-	meta := dpPoolMeta(conn, "")
-	sCtx, cancel := context.WithCancel(ctx)
-	e.trackCancel(streamID, cancel)
-	defer func() { cancel(); e.untrackCancel(streamID) }()
-	stop := context.AfterFunc(sCtx, func() { e.sqlMgr.CancelQuery(streamID) })
-	defer stop()
+const (
+	dpMaxRedisPrettyBytes = 64 << 10
+	dpMaxRedisOutputBytes = 128 << 10
+)
 
-	type outcomeT struct {
-		res db.QueryResult
-		err error
-	}
-	outCh := make(chan outcomeT, 1)
-	go func() {
-		r, qErr := e.sqlMgr.RunQueryWithTimeout(streamID, conn, pw, req.SQL, safeModeDefault(req.SafeMode), req.Limit, req.Offset, req.TimeoutSec)
-		outCh <- outcomeT{res: r, err: qErr}
-	}()
-	var out outcomeT
-	select {
-	case <-sCtx.Done():
-		e.sqlMgr.CancelQuery(streamID)
-		<-outCh
-		return meta, 0, 0, sCtx.Err()
-	case out = <-outCh:
-	}
-	if out.err != nil {
-		return meta, 0, 0, scrubDPErr(out.err, pw)
-	}
-	batch := min(max(req.BatchSize, 0), maxSQLStreamBatchSize)
-	if batch == 0 {
-		batch = defaultSQLStreamBatchSize
-	}
-	total := len(out.res.Rows)
-	if total == 0 {
-		return meta, 1, 0, send(daemon.DataPlaneSQLStreamChunk{StreamID: streamID, Columns: out.res.Columns, AffectedRows: out.res.AffectedRows, DurationMs: out.res.DurationMs, Truncated: out.res.Truncated, Warning: out.res.Warning, Done: true})
-	}
-	var events uint64
-	var nbytes int64
-	for i := 0; i < total; i += batch {
-		if sCtx.Err() != nil {
-			return meta, events, nbytes, sCtx.Err()
+func dpFormatRedisJSON(val any) string {
+	raw, err := json.Marshal(val)
+	if err != nil {
+		s := fmt.Sprint(val)
+		if len(s) > dpMaxRedisOutputBytes {
+			return s[:dpMaxRedisOutputBytes] + "\n... [truncated]"
 		}
-		end := min(i+batch, total)
-		ch := daemon.DataPlaneSQLStreamChunk{StreamID: streamID, Rows: out.res.Rows[i:end], RowIndex: i, TotalRows: total, Done: end == total}
-		if i == 0 {
-			ch.Columns = out.res.Columns
-		}
-		if end == total {
-			ch.AffectedRows, ch.DurationMs, ch.Truncated, ch.Warning = out.res.AffectedRows, out.res.DurationMs, out.res.Truncated, out.res.Warning
-		}
-		if err := send(ch); err != nil {
-			return meta, events, nbytes, err
-		}
-		events++
-		nbytes += int64(end - i)
+		return s
 	}
-	return meta, events, nbytes, nil
+	out := string(raw)
+	if len(raw) <= dpMaxRedisPrettyBytes {
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, raw, "", "  ") == nil {
+			out = pretty.String()
+		}
+	}
+	if len(out) > dpMaxRedisOutputBytes {
+		return out[:dpMaxRedisOutputBytes] + "\n... [truncated]"
+	}
+	return out
 }
 
 func (e *dev0DataPlaneExecutor) ExecRedis(ctx context.Context, req daemon.DataPlaneRedisExecRequest) (daemon.DataPlaneRedisExecResult, daemon.DataPlanePoolMeta, error) {
@@ -379,8 +344,7 @@ func (e *dev0DataPlaneExecutor) ExecRedis(ctx context.Context, req daemon.DataPl
 	}
 	p.lastUsed.Store(time.Now().UnixNano())
 	p.mu.Unlock()
-	b, _ := json.Marshal(val)
-	return daemon.DataPlaneRedisExecResult{PoolID: conn.ID, ConnID: conn.ID, Output: string(b), DurationMs: time.Since(start).Milliseconds()}, meta, nil
+	return daemon.DataPlaneRedisExecResult{PoolID: conn.ID, ConnID: conn.ID, Output: dpFormatRedisJSON(val), DurationMs: time.Since(start).Milliseconds()}, meta, nil
 }
 
 func (e *dev0DataPlaneExecutor) StreamRedisMonitor(ctx context.Context, streamID string, req daemon.DataPlaneRedisMonitorRequest, send func(daemon.DataPlaneStreamEvent) error) (daemon.DataPlanePoolMeta, uint64, int64, error) {

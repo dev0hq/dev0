@@ -21,6 +21,9 @@ type RedisModule struct {
 	mu                sync.RWMutex
 	deps              Deps
 	client            *redisx.Client
+	daemonEndpoint    string
+	daemonMonitors    map[string]*daemonRedisMonitor
+	monitorWG         sync.WaitGroup
 	dbOverrides       map[string]int
 	telemetryCancel   context.CancelFunc
 	telemetryConnID   string
@@ -152,6 +155,7 @@ func (m *RedisModule) resolveConn(deps Deps, connID string) (store.DBConnection,
 
 func (m *RedisModule) Close() error {
 	m.stopTelemetry()
+	m.stopAllDaemonMonitors()
 	m.mu.Lock()
 	client := m.client
 	m.client = nil
@@ -250,7 +254,7 @@ func (api *RedisAPI) RedisExecConfirmed(connID, commandLine string, confirmProd 
 		safeMode = true
 	}
 	start := time.Now()
-	out, execErr := client.Exec(c, pw, commandLine, safeMode)
+	out, execErr := api.m.execRedisCommand(deps, client, connID, c, pw, commandLine, safeMode)
 	durMs := time.Since(start).Milliseconds()
 	api.m.recordConsoleHistory(deps, connID, commandLine, execErr == nil)
 	recordRedisTraceActivity(deps, connID, commandLine, durMs, execErr)
@@ -568,27 +572,26 @@ func (a *App) handleRedisPubSubStream(conn *application.StreamConn) {
 		}
 	}()
 
-	subErr := client.Subscribe(
-		subCtx,
-		c,
-		pw,
-		channels,
-		patterns,
-		func(ch, pat []string) {
-			sendRedisPubSubCtrl(conn, &writeMu, redisPubSubCtrlMsg{
-				Type:     "ready",
-				Channels: ch,
-				Patterns: pat,
-			})
-		},
-		func(msg redisx.PubSubMessage) {
-			ring.Push(msg)
-			select {
-			case notify <- struct{}{}:
-			default:
-			}
-		},
-	)
+	var subErr error
+	onReady := func(ch, pat []string) {
+		sendRedisPubSubCtrl(conn, &writeMu, redisPubSubCtrlMsg{
+			Type:     "ready",
+			Channels: ch,
+			Patterns: pat,
+		})
+	}
+	onMsg := func(msg redisx.PubSubMessage) {
+		ring.Push(msg)
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
+	if handled, dpErr := rm.runDaemonRedisPubSub(subCtx, deps, openMsg.ConnID, channels, patterns, onReady, onMsg); handled {
+		subErr = dpErr
+	} else {
+		subErr = client.Subscribe(subCtx, c, pw, channels, patterns, onReady, onMsg)
+	}
 	cancel()
 	<-flushDone
 
