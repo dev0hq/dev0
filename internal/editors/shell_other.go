@@ -3,6 +3,7 @@
 package editors
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,7 +39,7 @@ func OpenStackShell(folderPath string, extraPathDirs []string, extraEnv map[stri
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", "-a", "Terminal", clean)
+		cmd = exec.CommandContext(context.Background(), "open", "-a", "Terminal", clean)
 	case "linux":
 		candidates := []struct {
 			bin  string
@@ -51,7 +52,7 @@ func OpenStackShell(folderPath string, extraPathDirs []string, extraEnv map[stri
 		}
 		for _, c := range candidates {
 			if p, err := exec.LookPath(c.bin); err == nil {
-				cmd = exec.Command(p, c.args...)
+				cmd = exec.CommandContext(context.Background(), p, c.args...)
 				break
 			}
 		}

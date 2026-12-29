@@ -20,6 +20,7 @@ const (
 
 	// Protocol v7 flow-control and cancellation notification methods.
 	MethodDBQueryStreamCancel = "db.query.stream.cancel"
+	// #nosec G101 -- JSON-RPC method identifier, not a credential.
 	MethodDBQueryStreamCredit = "db.query.stream.credit"
 
 	maxDBStreamDuration     = 2 * time.Minute

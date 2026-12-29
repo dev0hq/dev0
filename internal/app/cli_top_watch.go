@@ -379,7 +379,9 @@ func readTopWatchKeys(r io.Reader, out chan<- string) {
 		if n > 0 {
 			for i := 0; i < n; i++ {
 				b := buf[i]
+				// #nosec G602 -- Guarded by i+2 < n above.
 				if b == 0x1b && i+2 < n && buf[i+1] == '[' {
+					// #nosec G602 -- Guarded by i+2 < n above.
 					switch buf[i+2] {
 					case 'A':
 						out <- "UP"

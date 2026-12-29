@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ type RegisteredSite struct {
 
 // ListRegisteredSites returns all manually registered sites sorted by domain.
 func (d *DB) ListRegisteredSites() ([]RegisteredSite, error) {
-	rows, err := d.sql.Query(`SELECT id, domain, path, runtime, proxy_port, tls_enabled, created_at FROM sites ORDER BY domain`)
+	rows, err := d.sql.QueryContext(context.Background(), `SELECT id, domain, path, runtime, proxy_port, tls_enabled, created_at FROM sites ORDER BY domain`)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +57,7 @@ func (d *DB) SaveRegisteredSite(s RegisteredSite) error {
 	if s.TLSEnabled {
 		tlsInt = 1
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO sites (id, domain, path, runtime, proxy_port, tls_enabled, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -71,7 +72,7 @@ func (d *DB) SaveRegisteredSite(s RegisteredSite) error {
 func (d *DB) GetRegisteredSite(id string) (RegisteredSite, bool, error) {
 	var s RegisteredSite
 	var tlsInt int
-	err := d.sql.QueryRow(`SELECT id, domain, path, runtime, proxy_port, tls_enabled, created_at FROM sites WHERE id = ?`, id).
+	err := d.sql.QueryRowContext(context.Background(), `SELECT id, domain, path, runtime, proxy_port, tls_enabled, created_at FROM sites WHERE id = ?`, id).
 		Scan(&s.ID, &s.Domain, &s.Path, &s.Runtime, &s.ProxyPort, &tlsInt, &s.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RegisteredSite{}, false, nil
@@ -85,6 +86,6 @@ func (d *DB) GetRegisteredSite(id string) (RegisteredSite, bool, error) {
 
 // DeleteRegisteredSite removes a manually registered site by ID.
 func (d *DB) DeleteRegisteredSite(id string) error {
-	_, err := d.sql.Exec(`DELETE FROM sites WHERE id = ?`, id)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM sites WHERE id = ?`, id)
 	return err
 }

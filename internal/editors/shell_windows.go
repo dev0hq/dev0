@@ -3,6 +3,7 @@
 package editors
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,9 +47,9 @@ func OpenStackShell(folderPath string, extraPathDirs []string, extraEnv map[stri
 	psExe := systemPowerShellExe()
 	var cmd *exec.Cmd
 	if wt, err := exec.LookPath("wt.exe"); err == nil {
-		cmd = exec.Command(wt, "-d", clean, psExe, "-NoExit")
+		cmd = exec.CommandContext(context.Background(), wt, "-d", clean, psExe, "-NoExit")
 	} else {
-		cmd = exec.Command(psExe, "-NoExit")
+		cmd = exec.CommandContext(context.Background(), psExe, "-NoExit")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000010} // CREATE_NEW_CONSOLE
 	}
 	cmd.Dir = clean

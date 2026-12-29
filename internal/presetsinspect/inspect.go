@@ -2,6 +2,7 @@ package presetsinspect
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -156,7 +157,7 @@ func ListMinIOBuckets(endpoint, accessKey, secretKey string) ([]S3Bucket, error)
 		return nil, err
 	}
 	u.Path = "/"
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +203,7 @@ func ListMinIOObjects(endpoint, bucket, prefix, accessKey, secretKey string) ([]
 		q.Set("prefix", p)
 	}
 	u.RawQuery = q.Encode()
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +243,7 @@ func ListMeilisearchIndexes(endpoint, apiKey string) ([]MeiliIndex, error) {
 		return nil, err
 	}
 	u.Path = "/indexes"
-	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +285,7 @@ func SearchMeilisearchIndex(endpoint, indexUID, query, apiKey string) (MeiliSear
 	}
 	u.Path = "/indexes/" + url.PathEscape(uid) + "/search"
 	body, _ := json.Marshal(map[string]any{"q": query, "limit": maxSearchHits})
-	req, err := http.NewRequest(http.MethodPost, u.String(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return MeiliSearchResult{}, err
 	}

@@ -151,7 +151,7 @@ func (api *SitesAPI) QuickCreateApp(req scaffold.Request) (scaffold.Result, erro
 	if req.CreateDB && res.DBName != "" {
 		if strings.EqualFold(req.DBEngine, "sqlite") || req.DBEngine == "" {
 			dbPath := filepath.Join(res.Dir, res.DBName+".sqlite")
-			if f, ferr := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o644); ferr == nil {
+			if f, ferr := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600); ferr == nil {
 				_ = f.Close()
 				if deps.SaveDBConnection != nil {
 					if _, dErr := deps.SaveDBConnection(store.DBConnection{

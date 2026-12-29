@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ func (d *DB) ListLogWatchSets(workspaceKey string) ([]LogWatchItem, error) {
 		return nil, err
 	}
 	ws := normalizeWorkspaceKey(workspaceKey)
-	rows, err := d.sql.Query(
+	rows, err := d.sql.QueryContext(context.Background(),
 		`SELECT workspace_key, path, parser, created_at
 		 FROM log_watch_sets
 		 WHERE workspace_key = ?
@@ -118,17 +119,17 @@ func (d *DB) SaveLogWatchSet(workspaceKey string, items []LogWatchItem) error {
 		}
 	}
 
-	tx, err := d.sql.Begin()
+	tx, err := d.sql.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(`DELETE FROM log_watch_sets WHERE workspace_key = ?`, ws); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM log_watch_sets WHERE workspace_key = ?`, ws); err != nil {
 		return err
 	}
 	for _, item := range clean {
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO log_watch_sets (workspace_key, path, parser, created_at) VALUES (?, ?, ?, ?)`,
 			item.WorkspaceKey, item.Path, item.Parser, item.CreatedAt,
 		); err != nil {
@@ -146,7 +147,7 @@ func (d *DB) DeleteLogWatchItem(workspaceKey, path string) error {
 	if err := d.MigrateLogWatchSets(); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`DELETE FROM log_watch_sets WHERE workspace_key = ? AND path = ?`,
 		normalizeWorkspaceKey(workspaceKey), strings.TrimSpace(path),
 	)

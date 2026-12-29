@@ -83,7 +83,7 @@ func Listen(endpoint string) (net.Listener, error) {
 		}
 		// Probe whether another live daemon is accepting on the socket before unlinking.
 		d := net.Dialer{Timeout: staleProbeTimeout}
-		if conn, dErr := d.Dial("unix", clean); dErr == nil {
+		if conn, dErr := d.DialContext(context.Background(), "unix", clean); dErr == nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("%w: %s", ErrEndpointInUse, clean)
 		}
@@ -94,7 +94,8 @@ func Listen(endpoint string) (net.Listener, error) {
 		return nil, err
 	}
 
-	ln, err := net.Listen("unix", clean)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", clean)
 	if err != nil {
 		return nil, err
 	}

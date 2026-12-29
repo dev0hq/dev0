@@ -297,7 +297,7 @@ func (api *PluginsAPI) ApprovePlugin(id string) (PluginApproval, error) {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return PluginApproval{}, fmt.Errorf("plugin database is unavailable")
 	}
-	if _, err := deps.DB.SQL().Exec(
+	if _, err := deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO plugin_approvals (id, sha256, capabilities_json, approved_at) VALUES (?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET sha256 = excluded.sha256, capabilities_json = excluded.capabilities_json, approved_at = excluded.approved_at`,
 		approval.ID, approval.SHA256, string(capsJSON), approval.ApprovedAt,
@@ -330,7 +330,7 @@ func (api *PluginsAPI) RevokePlugin(id string) error {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return fmt.Errorf("plugin database is unavailable")
 	}
-	if _, err := deps.DB.SQL().Exec(`DELETE FROM plugin_approvals WHERE id = ?`, cleanID); err != nil {
+	if _, err := deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM plugin_approvals WHERE id = ?`, cleanID); err != nil {
 		return fmt.Errorf("revoke plugin approval: %w", err)
 	}
 	if deps.Log != nil {

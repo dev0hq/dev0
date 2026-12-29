@@ -264,7 +264,8 @@ func (p *TrafficProxy) Start(listenAddr, targetURL string) error {
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen traffic proxy %s: %w", addr, err)
 	}

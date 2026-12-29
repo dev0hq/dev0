@@ -1,6 +1,7 @@
 package editors
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -290,7 +291,7 @@ func LaunchEditor(editor EditorInfo, folderPath string) error {
 			}
 		}
 	}
-	cmd := exec.Command(edPath, args...)
+	cmd := exec.CommandContext(context.Background(), edPath, args...)
 	cmd.Dir = cleanFolder
 	if err := cmd.Start(); err != nil {
 		return err

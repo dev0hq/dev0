@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -79,23 +80,23 @@ func syncSearchFTSIndex(db *store.DB, docs []GlobalSearchHit) {
 		return
 	}
 	sqlDB := db.SQL()
-	_, err := sqlDB.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS search_v2_fts USING fts5(doc_key UNINDEXED, title, subtitle, kind, tokenize='unicode61')`)
+	_, err := sqlDB.ExecContext(context.Background(), `CREATE VIRTUAL TABLE IF NOT EXISTS search_v2_fts USING fts5(doc_key UNINDEXED, title, subtitle, kind, tokenize='unicode61')`)
 	if err != nil {
 		return // FTS5 unavailable in this SQLite build; caller falls back to in-memory scoring.
 	}
-	tx, err := sqlDB.Begin()
+	tx, err := sqlDB.BeginTx(context.Background(), nil)
 	if err != nil {
 		return
 	}
-	_, _ = tx.Exec(`DELETE FROM search_v2_fts`)
-	stmt, err := tx.Prepare(`INSERT INTO search_v2_fts (doc_key, title, subtitle, kind) VALUES (?, ?, ?, ?)`)
+	_, _ = tx.ExecContext(context.Background(), `DELETE FROM search_v2_fts`)
+	stmt, err := tx.PrepareContext(context.Background(), `INSERT INTO search_v2_fts (doc_key, title, subtitle, kind) VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		_ = tx.Rollback()
 		return
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, d := range docs {
-		_, _ = stmt.Exec(d.Kind+":"+d.ID, d.Title, d.Subtitle, d.Kind)
+		_, _ = stmt.ExecContext(context.Background(), d.Kind+":"+d.ID, d.Title, d.Subtitle, d.Kind)
 	}
 	_ = tx.Commit()
 }
@@ -361,7 +362,7 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 		// Saved SQL queries & HTTP saved requests
 		if a.db.SQL() != nil {
 			func() {
-				rows, err := a.db.SQL().Query(`SELECT id, title, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC, title LIMIT 200`)
+				rows, err := a.db.SQL().QueryContext(context.Background(), `SELECT id, title, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC, title LIMIT 200`)
 				if err != nil {
 					return
 				}
@@ -382,7 +383,7 @@ func (a *App) GlobalSearchV2(query string, limit int) []GlobalSearchHit {
 				_ = rows.Err()
 			}()
 			func() {
-				rows, err := a.db.SQL().Query(`SELECT id, name, request_json, updated_at FROM http_requests ORDER BY updated_at DESC, name LIMIT 200`)
+				rows, err := a.db.SQL().QueryContext(context.Background(), `SELECT id, name, request_json, updated_at FROM http_requests ORDER BY updated_at DESC, name LIMIT 200`)
 				if err != nil {
 					return
 				}

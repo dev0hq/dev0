@@ -2,6 +2,7 @@ package share
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -438,7 +439,7 @@ func (m *Manager) StartWithOptions(site, providerName, localURL string, opts Sta
 
 	_ = m.Stop(site)
 
-	cmd := exec.Command(binPath, rc.args...)
+	cmd := exec.CommandContext(context.Background(), binPath, rc.args...)
 	cmd.Env = rc.env
 	cmd.WaitDelay = tunnelWaitTimeout
 	winproc.ConfigureHiddenProcessGroup(cmd)

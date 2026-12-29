@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -370,7 +371,7 @@ func (api *WorkspacesAPI) ExportDev0Bundle(projectDir, outPath string) (BundleEx
 			}
 		}
 		if deps.DB.SQL() != nil {
-			if rows, qerr := deps.DB.SQL().Query(`SELECT title, sql_text FROM saved_queries ORDER BY title LIMIT 200`); qerr == nil {
+			if rows, qerr := deps.DB.SQL().QueryContext(context.Background(), `SELECT title, sql_text FROM saved_queries ORDER BY title LIMIT 200`); qerr == nil {
 				func() {
 					defer func() { _ = rows.Close() }()
 					for rows.Next() {

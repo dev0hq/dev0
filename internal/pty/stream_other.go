@@ -3,6 +3,7 @@
 package pty
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -320,7 +321,8 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 	s.mu.Unlock()
 
 	shellExe := resolvePOSIXShell(shellID)
-	cmd := exec.Command(shellExe)
+	// Background context: PTY session lifetime is managed explicitly by session close/kill.
+	cmd := exec.CommandContext(context.Background(), shellExe)
 	cmd.Dir = dir
 	cmd.Env = ensureTermEnv(env)
 

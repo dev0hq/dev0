@@ -55,11 +55,11 @@ func (api *HTTPAPI) ExportInsomniaCollection(collectionID string) (string, error
 	}
 
 	var colName string
-	if err := deps.DB.SQL().QueryRow(`SELECT name FROM http_collections WHERE id = ?`, cid).Scan(&colName); err != nil {
+	if err := deps.DB.SQL().QueryRowContext(context.Background(), `SELECT name FROM http_collections WHERE id = ?`, cid).Scan(&colName); err != nil {
 		return "", fmt.Errorf("collection %q not found: %w", cid, err)
 	}
 
-	rows, err := deps.DB.SQL().Query(`SELECT name, request_json FROM http_requests WHERE collection_id = ? ORDER BY name`, cid)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT name, request_json FROM http_requests WHERE collection_id = ? ORDER BY name`, cid)
 	if err != nil {
 		return "", err
 	}
@@ -260,10 +260,10 @@ func (api *HTTPAPI) ExportHARCollection(collectionID string) (string, error) {
 		return "", fmt.Errorf("collection id required")
 	}
 	var colName string
-	if err := deps.DB.SQL().QueryRow(`SELECT name FROM http_collections WHERE id = ?`, cid).Scan(&colName); err != nil {
+	if err := deps.DB.SQL().QueryRowContext(context.Background(), `SELECT name FROM http_collections WHERE id = ?`, cid).Scan(&colName); err != nil {
 		return "", fmt.Errorf("collection %q not found: %w", cid, err)
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT name, request_json FROM http_requests WHERE collection_id = ? ORDER BY name`, cid)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT name, request_json FROM http_requests WHERE collection_id = ? ORDER BY name`, cid)
 	if err != nil {
 		return "", err
 	}

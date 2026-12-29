@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -57,14 +58,14 @@ func persistMCPAuditEntrySQL(db *store.DB, entry MCPAuditEntry) error {
 	summary := truncateMCPSummary(store.Redact(strings.TrimSpace(entry.Summary)))
 
 	sqlDB := db.SQL()
-	if _, err := sqlDB.Exec(
+	if _, err := sqlDB.ExecContext(context.Background(),
 		`INSERT OR REPLACE INTO mcp_audit_log (id, time, tool, mode, status, summary)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		entry.ID, entry.Time, tool, mode, status, summary,
 	); err != nil {
 		return fmt.Errorf("insert mcp audit entry: %w", err)
 	}
-	if _, err := sqlDB.Exec(
+	if _, err := sqlDB.ExecContext(context.Background(),
 		`DELETE FROM mcp_audit_log WHERE seq NOT IN (
 			SELECT seq FROM mcp_audit_log ORDER BY seq DESC LIMIT ?
 		)`,
@@ -86,7 +87,7 @@ func loadMCPAuditEntriesSQL(db *store.DB, limit int) ([]MCPAuditEntry, error) {
 	if limit <= 0 || limit > maxMCPAuditRingRows {
 		limit = maxMCPAuditRingRows
 	}
-	rows, err := db.SQL().Query(
+	rows, err := db.SQL().QueryContext(context.Background(),
 		`SELECT id, time, tool, mode, status, summary FROM (
 			SELECT seq, id, time, tool, mode, status, summary
 			FROM mcp_audit_log
@@ -224,11 +225,11 @@ func queryMCPAuditEntriesSQL(db *store.DB, q MCPAuditQuery) (MCPAuditPage, error
 	ringCTE := "WITH ring AS (SELECT seq, id, time, tool, mode, status, summary FROM mcp_audit_log ORDER BY seq DESC LIMIT ?)"
 	countArgs := append([]any{maxMCPAuditRingRows}, args...)
 	var total int
-	if err := db.SQL().QueryRow(ringCTE+" SELECT COUNT(*) FROM ring"+where, countArgs...).Scan(&total); err != nil {
+	if err := db.SQL().QueryRowContext(context.Background(), ringCTE+" SELECT COUNT(*) FROM ring"+where, countArgs...).Scan(&total); err != nil {
 		return MCPAuditPage{}, fmt.Errorf("count mcp audit log: %w", err)
 	}
 	pageArgs := append(append([]any{maxMCPAuditRingRows}, args...), q.Limit, q.Offset)
-	rows, err := db.SQL().Query(ringCTE+" SELECT id, time, tool, mode, status, summary FROM ring"+where+" ORDER BY seq DESC LIMIT ? OFFSET ?", pageArgs...)
+	rows, err := db.SQL().QueryContext(context.Background(), ringCTE+" SELECT id, time, tool, mode, status, summary FROM ring"+where+" ORDER BY seq DESC LIMIT ? OFFSET ?", pageArgs...)
 	if err != nil {
 		return MCPAuditPage{}, fmt.Errorf("query mcp audit log page: %w", err)
 	}

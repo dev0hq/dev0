@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -521,7 +522,7 @@ func (m *TerminalModule) persistRunnerHistory(deps Deps, res pty.ExecResult) {
 	}
 	redactedOut := store.Redact(truncateUTF8Bytes(res.Output, maxPersistedRunnerOutput))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := sqlDB.Exec(
+	_, err := sqlDB.ExecContext(context.Background(),
 		`INSERT INTO terminal_runner_history (work_dir, command, output, exit_code, duration_ms, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		redactedDir, redactedCmd, redactedOut, res.ExitCode, res.DurationMs, now,
@@ -529,7 +530,7 @@ func (m *TerminalModule) persistRunnerHistory(deps Deps, res pty.ExecResult) {
 	if err != nil {
 		return
 	}
-	_, _ = sqlDB.Exec(
+	_, _ = sqlDB.ExecContext(context.Background(),
 		`DELETE FROM terminal_runner_history
 		 WHERE id NOT IN (SELECT id FROM terminal_runner_history ORDER BY id DESC LIMIT ?)`,
 		maxPersistedRunnerHistory,
@@ -550,7 +551,7 @@ func (m *TerminalModule) loadRunnerHistory(deps Deps, includeOutput bool) ([]pty
 		 ORDER BY id DESC
 		 LIMIT ?`
 	}
-	rows, err := deps.DB.SQL().Query(query, maxPersistedRunnerHistory)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), query, maxPersistedRunnerHistory)
 	if err != nil {
 		return nil, false
 	}

@@ -109,12 +109,12 @@ func openServiceLogWithRotation(logPath string, maxBytes int64, keep int) (*os.F
 	if info, err := os.Stat(logPath); err == nil && info.Size() > maxBytes {
 		backup := fsutil.UniqueBackupPath(logPath)
 		if err := os.Rename(logPath, backup); err != nil {
-			if tf, terr := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644); terr == nil {
+			if tf, terr := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); terr == nil {
 				return tf, nil
 			}
 		} else {
 			fsutil.PruneBackups(dir, filepath.Base(logPath)+".bak-", keep)
 		}
 	}
-	return os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	return os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }

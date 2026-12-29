@@ -87,7 +87,7 @@ func (api *PluginsAPI) UninstallPlugin(id string) error {
 		return err
 	}
 	if deps.DB != nil && deps.DB.SQL() != nil {
-		_, _ = deps.DB.SQL().Exec(`DELETE FROM plugin_approvals WHERE id = ?`, cleanID)
+		_, _ = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM plugin_approvals WHERE id = ?`, cleanID)
 	}
 	if deps.Log != nil {
 		deps.Log("plugins", "ok", fmt.Sprintf("uninstalled plugin %s", cleanID))
@@ -149,7 +149,7 @@ func (api *PluginsAPI) SetPluginAutoStart(id string, enabled bool) error {
 	if enabled {
 		val = 1
 	}
-	res, err := deps.DB.SQL().Exec(`UPDATE plugin_approvals SET auto_start = ? WHERE id = ?`, val, cleanID)
+	res, err := deps.DB.SQL().ExecContext(context.Background(), `UPDATE plugin_approvals SET auto_start = ? WHERE id = ?`, val, cleanID)
 	if err != nil {
 		return fmt.Errorf("update plugin auto-start: %w", err)
 	}
@@ -216,7 +216,7 @@ func (api *PluginsAPI) UpdateFromRegistry(entry plugins.RegistryEntry) (plugins.
 			_ = sup.Stop(entry.ID)
 		}
 		if deps.DB != nil && deps.DB.SQL() != nil {
-			_, _ = deps.DB.SQL().Exec(`DELETE FROM plugin_approvals WHERE id = ?`, entry.ID)
+			_, _ = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM plugin_approvals WHERE id = ?`, entry.ID)
 		}
 	}
 	res, err := plugins.UpdateRegistryEntry(nonNilContext(deps.StopCtx), deps.Paths.BaseDir, entry)
@@ -254,7 +254,7 @@ func (api *PluginsAPI) ListRegistryBookmarks() ([]RegistryBookmark, error) {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return []RegistryBookmark{}, nil
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, name, url, created_at FROM plugin_registry_bookmarks ORDER BY name, id`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, url, created_at FROM plugin_registry_bookmarks ORDER BY name, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list registry bookmarks: %w", err)
 	}
@@ -297,7 +297,7 @@ func (api *PluginsAPI) SaveRegistryBookmark(name, rawURL string) (RegistryBookma
 		URL:       cleanURL,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	if _, err := deps.DB.SQL().Exec(
+	if _, err := deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO plugin_registry_bookmarks (id, name, url, created_at) VALUES (?, ?, ?, ?)
 		 ON CONFLICT(url) DO UPDATE SET name = excluded.name`,
 		bm.ID, bm.Name, bm.URL, bm.CreatedAt,
@@ -316,6 +316,6 @@ func (api *PluginsAPI) DeleteRegistryBookmark(id string) error {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return fmt.Errorf("plugin database is unavailable")
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM plugin_registry_bookmarks WHERE id = ?`, strings.TrimSpace(id))
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM plugin_registry_bookmarks WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }

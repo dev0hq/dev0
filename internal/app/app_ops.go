@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -479,7 +480,7 @@ func (a *App) OpenPath(target string) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("explorer.exe", filepath.Clean(dir))
+		cmd := exec.CommandContext(context.Background(), "explorer.exe", filepath.Clean(dir))
 		if err := cmd.Start(); err != nil {
 			return err
 		}
@@ -495,7 +496,7 @@ func (a *App) OpenAbsoluteDir(dir string) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("explorer.exe", clean)
+		cmd := exec.CommandContext(context.Background(), "explorer.exe", clean)
 		if err := cmd.Start(); err != nil {
 			return err
 		}

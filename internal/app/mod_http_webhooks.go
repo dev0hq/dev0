@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -106,7 +107,7 @@ func (api *HTTPAPI) DeleteWebhookEvent(eventID string) error {
 	}
 	wh.DeleteEvent(eventID)
 	if deps.DB != nil && deps.DB.SQL() != nil {
-		_, _ = deps.DB.SQL().Exec(`DELETE FROM http_webhooks WHERE id = ?`, eventID)
+		_, _ = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM http_webhooks WHERE id = ?`, eventID)
 	}
 	return nil
 }
@@ -115,7 +116,7 @@ func (api *HTTPAPI) ClearWebhooks() {
 	if wh, deps, err := api.m.server(); err == nil {
 		wh.Clear()
 		if deps.DB != nil && deps.DB.SQL() != nil {
-			_, _ = deps.DB.SQL().Exec(`DELETE FROM http_webhooks`)
+			_, _ = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM http_webhooks`)
 		}
 	}
 }

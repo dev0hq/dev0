@@ -60,15 +60,15 @@ func (m *ServicesModule) startScheduler(ctx context.Context, deps Deps) {
 			if deps.DB == nil || deps.DB.SQL() == nil {
 				return
 			}
-			_, _ = deps.DB.SQL().Exec(
+			_, _ = deps.DB.SQL().ExecContext(context.WithoutCancel(ctx),
 				`INSERT INTO scheduled_job_runs (id, job_id, started_at, finished_at, exit_code, status, output) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 				run.ID, run.JobID, run.StartedAt, run.FinishedAt, run.ExitCode, run.Status, store.Redact(run.Output),
 			)
-			_, _ = deps.DB.SQL().Exec(
+			_, _ = deps.DB.SQL().ExecContext(context.WithoutCancel(ctx),
 				`UPDATE scheduled_jobs SET last_run_at=?, last_status=?, last_error=? WHERE id=?`,
 				run.FinishedAt, run.Status, store.Redact(errText), run.JobID,
 			)
-			_, _ = deps.DB.SQL().Exec(
+			_, _ = deps.DB.SQL().ExecContext(context.WithoutCancel(ctx),
 				`DELETE FROM scheduled_job_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_job_runs WHERE job_id=? ORDER BY finished_at DESC LIMIT 30)`,
 				run.JobID, run.JobID,
 			)
@@ -190,7 +190,7 @@ func (api *ServicesAPI) ListScheduledJobs() []services.ScheduledJob {
 	if err != nil || deps.DB == nil || deps.DB.SQL() == nil {
 		return []services.ScheduledJob{}
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error FROM scheduled_jobs ORDER BY name ASC`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error FROM scheduled_jobs ORDER BY name ASC`)
 	if err != nil {
 		return []services.ScheduledJob{}
 	}
@@ -252,7 +252,7 @@ func (api *ServicesAPI) SaveScheduledJob(job services.ScheduledJob) (services.Sc
 	if job.Enabled {
 		en = 1
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO scheduled_jobs (id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET name=excluded.name, site=excluded.site, command=excluded.command, work_dir=excluded.work_dir, schedule=excluded.schedule, timeout_sec=excluded.timeout_sec, enabled=excluded.enabled`,
@@ -271,10 +271,10 @@ func (api *ServicesAPI) DeleteScheduledJob(id string) error {
 		return nil
 	}
 	cleanID := strings.TrimSpace(id)
-	if _, err = deps.DB.SQL().Exec(`DELETE FROM scheduled_job_runs WHERE job_id = ?`, cleanID); err != nil {
+	if _, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM scheduled_job_runs WHERE job_id = ?`, cleanID); err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM scheduled_jobs WHERE id = ?`, cleanID)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM scheduled_jobs WHERE id = ?`, cleanID)
 	return err
 }
 
@@ -301,15 +301,15 @@ func (api *ServicesAPI) RunScheduledJobNow(id string) (services.ScheduledJobRun,
 	if sched == nil {
 		sched = services.NewScheduler(nil, func(run services.ScheduledJobRun, errText string) {
 			if deps.DB != nil && deps.DB.SQL() != nil {
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`INSERT INTO scheduled_job_runs (id, job_id, started_at, finished_at, exit_code, status, output) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 					run.ID, run.JobID, run.StartedAt, run.FinishedAt, run.ExitCode, run.Status, store.Redact(run.Output),
 				)
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`UPDATE scheduled_jobs SET last_run_at=?, last_status=?, last_error=? WHERE id=?`,
 					run.FinishedAt, run.Status, store.Redact(errText), run.JobID,
 				)
-				_, _ = deps.DB.SQL().Exec(
+				_, _ = deps.DB.SQL().ExecContext(context.Background(),
 					`DELETE FROM scheduled_job_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_job_runs WHERE job_id=? ORDER BY finished_at DESC LIMIT 30)`,
 					run.JobID, run.JobID,
 				)
@@ -351,7 +351,7 @@ func (api *ServicesAPI) ListScheduledJobRuns(jobID string, limit int) []services
 		q = `SELECT id, job_id, started_at, finished_at, exit_code, status, output FROM scheduled_job_runs WHERE job_id = ? ORDER BY finished_at DESC LIMIT ?`
 		args = []any{strings.TrimSpace(jobID), limit}
 	}
-	rows, err := deps.DB.SQL().Query(q, args...)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), q, args...)
 	if err != nil {
 		return []services.ScheduledJobRun{}
 	}

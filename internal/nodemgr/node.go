@@ -282,6 +282,7 @@ func parseSemverParts(v string) ([3]int, bool) {
 			}
 			break
 		}
+		// #nosec G602 -- Guarded by i >= 3 break above (parts is [3]int).
 		parts[i] = n
 		found = true
 	}

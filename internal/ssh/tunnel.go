@@ -130,7 +130,8 @@ func (m *Manager) StartTunnel(id, hostID string, localPort int, remoteAddr strin
 	_ = m.StopTunnel(id)
 
 	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
-	ln, err := net.Listen("tcp", localAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", localAddr)
 	if err != nil {
 		return TunnelStatus{}, err
 	}
@@ -310,7 +311,8 @@ func (m *Manager) StartSOCKSTunnel(id, hostID string, localPort int) (TunnelStat
 	_ = m.StopTunnel(id)
 
 	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
-	ln, err := net.Listen("tcp", localAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", localAddr)
 	if err != nil {
 		return TunnelStatus{}, err
 	}

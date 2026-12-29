@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -135,7 +136,7 @@ func (api *LogsAPI) ListLogAlertRules() ([]LogAlertRule, error) {
 	if err := ensureLogAlertRulesTable(deps.DB); err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(
+	rows, err := deps.DB.SQL().QueryContext(context.Background(),
 		`SELECT id, name, source, min_level, pattern, enabled, cooldown_sec, created_at
 		 FROM log_alert_rules ORDER BY name ASC, id ASC`,
 	)
@@ -202,7 +203,7 @@ func (api *LogsAPI) SaveLogAlertRule(rule LogAlertRule) (LogAlertRule, error) {
 	rule.ID = strings.TrimSpace(rule.ID)
 	if rule.ID == "" {
 		var count int
-		_ = deps.DB.SQL().QueryRow(`SELECT COUNT(*) FROM log_alert_rules`).Scan(&count)
+		_ = deps.DB.SQL().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM log_alert_rules`).Scan(&count)
 		if count >= maxLogAlertRules {
 			return LogAlertRule{}, fmt.Errorf("maximum of %d log alert rules reached", maxLogAlertRules)
 		}
@@ -217,7 +218,7 @@ func (api *LogsAPI) SaveLogAlertRule(rule LogAlertRule) (LogAlertRule, error) {
 		enabledInt = 1
 	}
 	rule.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO log_alert_rules (id, name, source, min_level, pattern, enabled, cooldown_sec, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
@@ -249,7 +250,7 @@ func (api *LogsAPI) DeleteLogAlertRule(id string) error {
 		return err
 	}
 	clean := strings.TrimSpace(id)
-	_, err = deps.DB.SQL().Exec(`DELETE FROM log_alert_rules WHERE id = ?`, clean)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM log_alert_rules WHERE id = ?`, clean)
 	logAlertCooldownMu.Lock()
 	delete(logAlertLastFired, clean)
 	logAlertCooldownMu.Unlock()
@@ -264,7 +265,7 @@ func (m *LogsModule) reloadAlertRules(db *store.DB) {
 	if err := ensureLogAlertRulesTable(db); err != nil {
 		return
 	}
-	rows, err := db.SQL().Query(
+	rows, err := db.SQL().QueryContext(context.Background(),
 		`SELECT id, name, source, min_level, pattern, enabled, cooldown_sec, created_at
 		 FROM log_alert_rules WHERE enabled = 1 ORDER BY name ASC, id ASC`,
 	)

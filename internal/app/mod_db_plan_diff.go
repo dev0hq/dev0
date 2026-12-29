@@ -29,7 +29,7 @@ func ensurePlanDriftTables(deps Deps) error {
 	if deps.DB == nil || deps.DB.SQL() == nil {
 		return nil
 	}
-	_, err := deps.DB.SQL().Exec(`
+	_, err := deps.DB.SQL().ExecContext(context.Background(), `
 		CREATE TABLE IF NOT EXISTS db_plan_drift_baselines (
 			conn_id TEXT PRIMARY KEY,
 			snapshot_json TEXT NOT NULL,
@@ -67,7 +67,7 @@ func (m *DBModule) driftStore(deps Deps) *planDriftStore {
 
 func (ds *planDriftStore) hydrateLocked(deps Deps) {
 	ds.hydrated = true
-	if rows, err := deps.DB.SQL().Query(`SELECT conn_id, snapshot_json FROM db_plan_drift_baselines`); err == nil {
+	if rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT conn_id, snapshot_json FROM db_plan_drift_baselines`); err == nil {
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var connID, raw string
@@ -83,7 +83,7 @@ func (ds *planDriftStore) hydrateLocked(deps Deps) {
 			deps.Log("db", "warn", fmt.Sprintf("plan drift baseline hydrate error: %v", err))
 		}
 	}
-	if rows, err := deps.DB.SQL().Query(
+	if rows, err := deps.DB.SQL().QueryContext(context.Background(),
 		`SELECT report_json FROM db_plan_drift_alerts ORDER BY id DESC LIMIT ?`, maxPlanDriftRing,
 	); err == nil {
 		defer func() { _ = rows.Close() }()
@@ -119,7 +119,7 @@ func persistPlanDriftBaseline(deps Deps, connID string, snap db.PlanDriftSnapsho
 	if err != nil {
 		return
 	}
-	_, _ = deps.DB.SQL().Exec(
+	_, _ = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO db_plan_drift_baselines(conn_id, snapshot_json, updated_at) VALUES(?, ?, ?)
 		 ON CONFLICT(conn_id) DO UPDATE SET snapshot_json = excluded.snapshot_json, updated_at = excluded.updated_at`,
 		connID, string(raw), time.Now().UTC().Format(time.RFC3339),
@@ -137,11 +137,11 @@ func persistPlanDriftAlert(deps Deps, connID string, rep db.PlanDriftReport) {
 	if err != nil {
 		return
 	}
-	_, _ = deps.DB.SQL().Exec(
+	_, _ = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO db_plan_drift_alerts(conn_id, verdict, report_json, created_at) VALUES(?, ?, ?, ?)`,
 		connID, rep.Verdict, string(raw), time.Now().UTC().Format(time.RFC3339),
 	)
-	_, _ = deps.DB.SQL().Exec(
+	_, _ = deps.DB.SQL().ExecContext(context.Background(),
 		`DELETE FROM db_plan_drift_alerts WHERE id NOT IN (SELECT id FROM db_plan_drift_alerts ORDER BY id DESC LIMIT ?)`,
 		maxPlanDriftRing,
 	)

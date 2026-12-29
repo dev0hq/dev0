@@ -65,7 +65,7 @@ func upsertReviewsInboxCache(deps Deps, accountID, scope string, items []githost
 	if err != nil {
 		return
 	}
-	_, _ = deps.DB.SQL().Exec(
+	_, _ = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO reviews_inbox_cache (cache_key, account_id, scope, payload_json, updated_at)
 		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(cache_key) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at`,
@@ -77,7 +77,7 @@ func deleteReviewsInboxCacheForAccount(deps Deps, accountID string) {
 	if deps.DB == nil || deps.DB.SQL() == nil || strings.TrimSpace(accountID) == "" {
 		return
 	}
-	_, _ = deps.DB.SQL().Exec(`DELETE FROM reviews_inbox_cache WHERE account_id = ?`, strings.TrimSpace(accountID))
+	_, _ = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM reviews_inbox_cache WHERE account_id = ?`, strings.TrimSpace(accountID))
 }
 
 // ListCachedPullRequests hydrates the PR/MR inbox instantaneously from SQLite reviews_inbox_cache
@@ -94,7 +94,7 @@ func (api *ReviewsAPI) ListCachedPullRequests(scope string) (PullRequestCursorBa
 	if s == "" {
 		s = "all"
 	}
-	rows, err := deps.DB.SQL().Query(
+	rows, err := deps.DB.SQL().QueryContext(context.Background(),
 		`SELECT payload_json, updated_at FROM reviews_inbox_cache WHERE scope = ? ORDER BY updated_at DESC`,
 		s,
 	)

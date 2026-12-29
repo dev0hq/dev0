@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -111,7 +112,7 @@ func (d *DB) BackupBeforeMigration() (string, error) {
 		return "", nil
 	}
 	if d.sql != nil {
-		_, _ = d.sql.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`)
+		_, _ = d.sql.ExecContext(context.Background(), `PRAGMA wal_checkpoint(TRUNCATE);`)
 	}
 	return BackupDBBeforeMigration(d.path)
 }

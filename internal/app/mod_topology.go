@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"sort"
@@ -77,7 +78,8 @@ func probeLoopbackLatencyMs(bindAddr string, port int) int64 {
 	}
 	host := normalizeProbeHost(bindAddr)
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), topologyProbeTimeout)
+	d := net.Dialer{Timeout: topologyProbeTimeout}
+	conn, err := d.DialContext(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return 0
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -205,7 +206,7 @@ type sqliteTrustBackend struct {
 
 func (b *sqliteTrustBackend) Get(canonicalPath string) (workspace.TrustRecord, bool, error) {
 	var rec workspace.TrustRecord
-	err := b.db.QueryRow(
+	err := b.db.QueryRowContext(context.Background(),
 		`SELECT path, manifest_sha256, approved_at FROM trusted_workspaces WHERE path = ?`,
 		canonicalPath,
 	).Scan(&rec.Path, &rec.ManifestSHA256, &rec.ApprovedAt)
@@ -219,7 +220,7 @@ func (b *sqliteTrustBackend) Get(canonicalPath string) (workspace.TrustRecord, b
 }
 
 func (b *sqliteTrustBackend) Put(rec workspace.TrustRecord) error {
-	_, err := b.db.Exec(
+	_, err := b.db.ExecContext(context.Background(),
 		`INSERT INTO trusted_workspaces (path, manifest_sha256, approved_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(path) DO UPDATE SET manifest_sha256 = excluded.manifest_sha256, approved_at = excluded.approved_at`,
@@ -229,7 +230,7 @@ func (b *sqliteTrustBackend) Put(rec workspace.TrustRecord) error {
 }
 
 func (b *sqliteTrustBackend) Delete(canonicalPath string) error {
-	_, err := b.db.Exec(`DELETE FROM trusted_workspaces WHERE path = ?`, canonicalPath)
+	_, err := b.db.ExecContext(context.Background(), `DELETE FROM trusted_workspaces WHERE path = ?`, canonicalPath)
 	return err
 }
 

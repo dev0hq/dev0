@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -100,7 +101,7 @@ func (m *Manager) startManifestWithGen(mf config.ServiceManifest, gen uint64, ma
 		return fail("error", err)
 	}
 
-	cmd := exec.Command(st.BinaryPath, args...)
+	cmd := exec.CommandContext(context.Background(), st.BinaryPath, args...)
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	cmd.Dir = filepath.Dir(st.BinaryPath)
 	var vaultEnv map[string]string

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func (d *DB) SaveHTTPRun(rec HTTPRunRecord) (HTTPRunRecord, error) {
 	}
 	rec.StepsJSON = steps
 
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`INSERT INTO http_collection_runs (
 			id, collection_id, collection_name, environment_id,
 			total_steps, executed_steps, passed_steps, failed_steps,
@@ -108,13 +109,13 @@ func (d *DB) SaveHTTPRun(rec HTTPRunRecord) (HTTPRunRecord, error) {
 		return HTTPRunRecord{}, fmt.Errorf("save http run: %w", err)
 	}
 
-	_, _ = d.sql.Exec(
+	_, _ = d.sql.ExecContext(context.Background(),
 		`DELETE FROM http_collection_runs WHERE collection_id = ? AND id NOT IN (
 			SELECT id FROM http_collection_runs WHERE collection_id = ? ORDER BY executed_at DESC, rowid DESC LIMIT ?
 		)`,
 		rec.CollectionID, rec.CollectionID, maxHTTPRunsPerCollection,
 	)
-	_, _ = d.sql.Exec(
+	_, _ = d.sql.ExecContext(context.Background(),
 		`DELETE FROM http_collection_runs WHERE id NOT IN (
 			SELECT id FROM http_collection_runs ORDER BY executed_at DESC, rowid DESC LIMIT ?
 		)`,
@@ -147,7 +148,7 @@ func (d *DB) ListHTTPRuns(collectionID string, limit int) ([]HTTPRunRecord, erro
 			FROM http_collection_runs WHERE collection_id = ? ORDER BY executed_at DESC, rowid DESC LIMIT ?`
 		args = []any{cid, limit}
 	}
-	rows, err := d.sql.Query(query, args...)
+	rows, err := d.sql.QueryContext(context.Background(), query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list http runs: %w", err)
 	}
@@ -178,7 +179,7 @@ func (d *DB) GetHTTPRun(id string) (HTTPRunRecord, error) {
 	}
 	var r HTTPRunRecord
 	var aborted int
-	err := d.sql.QueryRow(
+	err := d.sql.QueryRowContext(context.Background(),
 		`SELECT id, collection_id, collection_name, environment_id, total_steps, executed_steps, passed_steps, failed_steps,
 			total_assertions, passed_assertions, failed_assertions, duration_ms, aborted, executed_at, steps_json
 			FROM http_collection_runs WHERE id = ?`,
@@ -203,9 +204,9 @@ func (d *DB) ClearHTTPRuns(collectionID string) error {
 	}
 	cid := strings.TrimSpace(collectionID)
 	if cid == "" {
-		_, err := d.sql.Exec(`DELETE FROM http_collection_runs`)
+		_, err := d.sql.ExecContext(context.Background(), `DELETE FROM http_collection_runs`)
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM http_collection_runs WHERE collection_id = ?`, cid)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM http_collection_runs WHERE collection_id = ?`, cid)
 	return err
 }

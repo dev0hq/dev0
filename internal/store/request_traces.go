@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -83,7 +84,7 @@ func (d *DB) SavePinnedTrace(rec PinnedTraceRecord) (PinnedTraceRecord, error) {
 	rec.DetailJSON = detail
 	rec.PinnedAt = time.Now().UTC().Format(time.RFC3339Nano)
 
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`INSERT INTO pinned_request_traces (
 			id, exchange_id, request_id, method, url, host,
 			status_code, duration_ms, captured_at, started_at_ms, detail_json, pinned_at
@@ -106,7 +107,7 @@ func (d *DB) SavePinnedTrace(rec PinnedTraceRecord) (PinnedTraceRecord, error) {
 	if err != nil {
 		return PinnedTraceRecord{}, fmt.Errorf("save pinned trace: %w", err)
 	}
-	_, _ = d.sql.Exec(
+	_, _ = d.sql.ExecContext(context.Background(),
 		`DELETE FROM pinned_request_traces WHERE id NOT IN (
 			SELECT id FROM pinned_request_traces ORDER BY pinned_at DESC, rowid DESC LIMIT ?
 		)`,
@@ -123,7 +124,7 @@ func (d *DB) ListPinnedTraces(limit int) ([]PinnedTraceRecord, error) {
 	if limit <= 0 || limit > maxPinnedRequestTraces {
 		limit = maxPinnedRequestTraces
 	}
-	rows, err := d.sql.Query(
+	rows, err := d.sql.QueryContext(context.Background(),
 		`SELECT id, exchange_id, request_id, method, url, host, status_code, duration_ms, captured_at, started_at_ms, detail_json, pinned_at
 		 FROM pinned_request_traces ORDER BY pinned_at DESC, rowid DESC LIMIT ?`,
 		limit,
@@ -152,7 +153,7 @@ func (d *DB) GetPinnedTrace(id string) (PinnedTraceRecord, error) {
 		return PinnedTraceRecord{}, err
 	}
 	var r PinnedTraceRecord
-	err := d.sql.QueryRow(
+	err := d.sql.QueryRowContext(context.Background(),
 		`SELECT id, exchange_id, request_id, method, url, host, status_code, duration_ms, captured_at, started_at_ms, detail_json, pinned_at
 		 FROM pinned_request_traces WHERE id = ?`,
 		strings.TrimSpace(id),
@@ -171,6 +172,6 @@ func (d *DB) DeletePinnedTrace(id string) error {
 	if err := d.MigrateRequestTraces(); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM pinned_request_traces WHERE id = ?`, strings.TrimSpace(id))
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM pinned_request_traces WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -95,7 +96,7 @@ func (d *DB) UpsertHTTPCookie(secrets SecretStore, rec HTTPCookieRecord) (HTTPCo
 	}
 
 	var existingID, existingRef string
-	_ = d.sql.QueryRow(
+	_ = d.sql.QueryRowContext(context.Background(),
 		`SELECT id, secret_ref FROM http_cookies WHERE scope = ? AND domain = ? AND path = ? AND name = ?`,
 		rec.Scope, rec.Domain, rec.Path, rec.Name,
 	).Scan(&existingID, &existingRef)
@@ -136,7 +137,7 @@ func (d *DB) UpsertHTTPCookie(secrets SecretStore, rec HTTPCookieRecord) (HTTPCo
 	rec.SecretRef = storedRef
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`INSERT INTO http_cookies (id, scope, domain, path, name, value, secret_ref, is_sensitive, secure, http_only, same_site, expires_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(scope, domain, path, name) DO UPDATE SET
@@ -164,7 +165,7 @@ func (d *DB) UpsertHTTPCookie(secrets SecretStore, rec HTTPCookieRecord) (HTTPCo
 }
 
 func (d *DB) pruneHTTPCookies(secrets SecretStore, scope string) {
-	rows, err := d.sql.Query(
+	rows, err := d.sql.QueryContext(context.Background(),
 		`SELECT id, secret_ref FROM http_cookies WHERE scope = ? ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?`,
 		scope, maxHTTPCookiesPerScope,
 	)
@@ -191,7 +192,7 @@ func (d *DB) pruneHTTPCookies(secrets SecretStore, scope string) {
 		}
 	}
 	for _, id := range ids {
-		_, _ = d.sql.Exec(`DELETE FROM http_cookies WHERE id = ?`, id)
+		_, _ = d.sql.ExecContext(context.Background(), `DELETE FROM http_cookies WHERE id = ?`, id)
 	}
 }
 
@@ -202,7 +203,7 @@ func (d *DB) ListHTTPCookies(scope string) ([]HTTPCookieRecord, error) {
 		return nil, err
 	}
 	norm := normalizeCookieScope(scope)
-	rows, err := d.sql.Query(
+	rows, err := d.sql.QueryContext(context.Background(),
 		`SELECT id, scope, domain, path, name, value, secret_ref, is_sensitive, secure, http_only, same_site, expires_at, updated_at
 		 FROM http_cookies WHERE scope = ? ORDER BY domain ASC, path ASC, name ASC`,
 		norm,
@@ -260,10 +261,10 @@ func (d *DB) DeleteHTTPCookie(secrets SecretStore, id string) error {
 		return fmt.Errorf("cookie id is required")
 	}
 	var ref string
-	if secrets != nil && d.sql.QueryRow(`SELECT secret_ref FROM http_cookies WHERE id = ?`, cleanID).Scan(&ref) == nil && ref != "" {
+	if secrets != nil && d.sql.QueryRowContext(context.Background(), `SELECT secret_ref FROM http_cookies WHERE id = ?`, cleanID).Scan(&ref) == nil && ref != "" {
 		_ = secrets.Delete(ref)
 	}
-	_, err := d.sql.Exec(`DELETE FROM http_cookies WHERE id = ?`, cleanID)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM http_cookies WHERE id = ?`, cleanID)
 	return err
 }
 
@@ -280,13 +281,13 @@ func (d *DB) DeleteHTTPCookieByKey(secrets SecretStore, scope, domain, path, nam
 	}
 	normName := strings.TrimSpace(name)
 	var ref string
-	if secrets != nil && d.sql.QueryRow(
+	if secrets != nil && d.sql.QueryRowContext(context.Background(),
 		`SELECT secret_ref FROM http_cookies WHERE scope = ? AND domain = ? AND path = ? AND name = ?`,
 		normScope, normDomain, normPath, normName,
 	).Scan(&ref) == nil && ref != "" {
 		_ = secrets.Delete(ref)
 	}
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`DELETE FROM http_cookies WHERE scope = ? AND domain = ? AND path = ? AND name = ?`,
 		normScope, normDomain, normPath, normName,
 	)
@@ -311,7 +312,7 @@ func (d *DB) ClearHTTPCookies(secrets SecretStore, scope string) error {
 		}
 		var refs []string
 		func() {
-			rows, err := d.sql.Query(query, args...)
+			rows, err := d.sql.QueryContext(context.Background(), query, args...)
 			if err != nil {
 				return
 			}
@@ -329,9 +330,9 @@ func (d *DB) ClearHTTPCookies(secrets SecretStore, scope string) error {
 		}
 	}
 	if all {
-		_, err := d.sql.Exec(`DELETE FROM http_cookies`)
+		_, err := d.sql.ExecContext(context.Background(), `DELETE FROM http_cookies`)
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM http_cookies WHERE scope = ?`, norm)
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM http_cookies WHERE scope = ?`, norm)
 	return err
 }

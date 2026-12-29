@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -121,7 +122,7 @@ func (d *DB) SaveWorktreeStack(s WorktreeStack) error {
 	if s.TLSEnabled {
 		tlsInt = 1
 	}
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO worktree_stacks (`+worktreeStackColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -160,7 +161,7 @@ func (d *DB) GetWorktreeStack(id string) (WorktreeStack, bool, error) {
 	if err := d.MigrateWorktreeStacks(); err != nil {
 		return WorktreeStack{}, false, err
 	}
-	row := d.sql.QueryRow(`SELECT `+worktreeStackColumns+` FROM worktree_stacks WHERE id = ?`, strings.TrimSpace(id))
+	row := d.sql.QueryRowContext(context.Background(), `SELECT `+worktreeStackColumns+` FROM worktree_stacks WHERE id = ?`, strings.TrimSpace(id))
 	s, err := scanWorktreeStack(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorktreeStack{}, false, nil
@@ -181,7 +182,7 @@ func (d *DB) GetWorktreeStackBySiteAndBranch(siteRef, branchOrSlug string) (Work
 	}
 	sr := strings.ToLower(strings.TrimSpace(siteRef))
 	br := strings.TrimSpace(branchOrSlug)
-	row := d.sql.QueryRow(`
+	row := d.sql.QueryRowContext(context.Background(), `
 		SELECT `+worktreeStackColumns+` FROM worktree_stacks
 		WHERE (LOWER(site_id) = ? OR LOWER(site_domain) = ?)
 		  AND (branch = ? OR LOWER(slug) = LOWER(?))
@@ -210,9 +211,9 @@ func (d *DB) ListWorktreeStacks(siteFilter string) ([]WorktreeStack, error) {
 		err  error
 	)
 	if filter == "" {
-		rows, err = d.sql.Query(`SELECT ` + worktreeStackColumns + ` FROM worktree_stacks ORDER BY created_at DESC, domain ASC`)
+		rows, err = d.sql.QueryContext(context.Background(), `SELECT `+worktreeStackColumns+` FROM worktree_stacks ORDER BY created_at DESC, domain ASC`)
 	} else {
-		rows, err = d.sql.Query(`
+		rows, err = d.sql.QueryContext(context.Background(), `
 			SELECT `+worktreeStackColumns+` FROM worktree_stacks
 			WHERE LOWER(site_id) = ? OR LOWER(site_domain) = ? OR LOWER(domain) = ?
 			ORDER BY created_at DESC, domain ASC`, filter, filter, filter)
@@ -241,6 +242,6 @@ func (d *DB) DeleteWorktreeStack(id string) error {
 	if err := d.MigrateWorktreeStacks(); err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM worktree_stacks WHERE id = ?`, strings.TrimSpace(id))
+	_, err := d.sql.ExecContext(context.Background(), `DELETE FROM worktree_stacks WHERE id = ?`, strings.TrimSpace(id))
 	return err
 }

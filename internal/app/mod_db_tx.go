@@ -399,7 +399,7 @@ func (api *DBAPI) ListUnifiedDBSources() ([]DiscoveredDBSource, error) {
 
 	// 2. Discover remote devbox SQL database tunnels from remote_devboxes (if table exists).
 	if deps.DB != nil && deps.DB.SQL() != nil {
-		rows, qerr := deps.DB.SQL().Query(`SELECT id, name, environment, tunnels_json FROM remote_devboxes ORDER BY name`)
+		rows, qerr := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, name, environment, tunnels_json FROM remote_devboxes ORDER BY name`)
 		if qerr == nil {
 			defer func() { _ = rows.Close() }()
 			for rows.Next() {

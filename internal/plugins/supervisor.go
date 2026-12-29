@@ -157,7 +157,8 @@ func (s *Supervisor) Start(ctx context.Context, plugin DiscoveredPlugin) (Plugin
 		return PluginStatus{}, err
 	}
 
-	cmd := exec.Command(entryPath)
+	// Background context: plugin process is long-lived and must outlive the Start RPC context.
+	cmd := exec.CommandContext(context.Background(), entryPath)
 	cmd.Dir = plugin.Dir
 	cmd.Env = minimalPluginEnv()
 

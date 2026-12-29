@@ -11,6 +11,7 @@ import (
 	"github.com/dev0hq/dev0/internal/store"
 )
 
+// #nosec G101 -- Display placeholder masking redacted secret values.
 const httpSecretPlaceholder = "••••••••"
 
 type httpRequestSecretBundle struct {
@@ -132,6 +133,7 @@ func persistHTTPRequestSecrets(deps Deps, existingRef string, req httpclient.Req
 				return httpclient.Request{}, err
 			}
 		}
+		// #nosec G117 -- Stored exclusively in OS keyring via deps.Secrets.Set.
 		raw, err := json.Marshal(bundle)
 		if err != nil {
 			return httpclient.Request{}, err

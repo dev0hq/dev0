@@ -558,7 +558,7 @@ func (api *SSHAPI) ListSavedTunnels() ([]SavedTunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := deps.DB.SQL().Query(`SELECT id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at FROM ssh_saved_tunnels ORDER BY label`)
+	rows, err := deps.DB.SQL().QueryContext(context.Background(), `SELECT id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at FROM ssh_saved_tunnels ORDER BY label`)
 	if err != nil {
 		return nil, err
 	}
@@ -594,7 +594,7 @@ func (api *SSHAPI) SaveTunnelProfile(t SavedTunnel) (SavedTunnel, error) {
 	if t.CreatedAt == "" {
 		t.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	_, err = deps.DB.SQL().Exec(
+	_, err = deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO ssh_saved_tunnels (id, label, host_id, kind, local_port, remote_port, remote_addr, local_addr, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET label=excluded.label, host_id=excluded.host_id, kind=excluded.kind,
@@ -609,7 +609,7 @@ func (api *SSHAPI) DeleteTunnelProfile(id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = deps.DB.SQL().Exec(`DELETE FROM ssh_saved_tunnels WHERE id = ?`, id)
+	_, err = deps.DB.SQL().ExecContext(context.Background(), `DELETE FROM ssh_saved_tunnels WHERE id = ?`, id)
 	return err
 }
 

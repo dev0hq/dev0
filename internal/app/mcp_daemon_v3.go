@@ -290,7 +290,8 @@ func (m *MCPDaemonV3) Start(mode string, port int) (daemon.MCPDaemonStatus, stri
 	if port > 0 {
 		listenAddr = fmt.Sprintf("127.0.0.1:%d", port)
 	}
-	ln, err := net.Listen("tcp", listenAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", listenAddr)
 	if err != nil {
 		return m.Status(), "", fmt.Errorf("bind daemon mcp v3 on %s: %w", listenAddr, err)
 	}

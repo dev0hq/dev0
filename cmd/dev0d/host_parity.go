@@ -70,7 +70,7 @@ func newSSHProxyCommandLookup(storeDB *store.DB) ssh.ProxyCommandLookup {
 			return ssh.ProxyCommandConfig{}, nil
 		}
 		var cmd, sha string
-		err := storeDB.SQL().QueryRow(
+		err := storeDB.SQL().QueryRowContext(context.Background(),
 			`SELECT proxy_command, proxy_command_sha256 FROM ssh_host_options WHERE host_id = ?`,
 			cleanID,
 		).Scan(&cmd, &sha)
@@ -96,7 +96,7 @@ func loadDaemonSiteAliasesMap(storeDB *store.DB) map[string][]string {
 	if storeDB == nil || storeDB.SQL() == nil {
 		return out
 	}
-	rows, err := storeDB.SQL().Query(`SELECT id, aliases_json FROM sites`)
+	rows, err := storeDB.SQL().QueryContext(context.Background(), `SELECT id, aliases_json FROM sites`)
 	if err != nil {
 		return out
 	}
@@ -139,7 +139,7 @@ func loadDaemonTaskJobs(storeDB *store.DB) []services.ScheduledJob {
 	if storeDB == nil || storeDB.SQL() == nil {
 		return nil
 	}
-	rows, err := storeDB.SQL().Query(`SELECT id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error FROM scheduled_jobs ORDER BY name ASC`)
+	rows, err := storeDB.SQL().QueryContext(context.Background(), `SELECT id, name, site, command, work_dir, schedule, timeout_sec, enabled, last_run_at, last_status, last_error FROM scheduled_jobs ORDER BY name ASC`)
 	if err != nil {
 		// Table may not exist yet on fresh installs before GUI module migrations run.
 		return nil
@@ -221,15 +221,15 @@ func runDaemonTaskJob(ctx context.Context, storeDB *store.DB, jobID string, logF
 		return "", fmt.Errorf("scheduled job %q not found", jobID)
 	}
 	sched := services.NewScheduler(nil, func(run services.ScheduledJobRun, errText string) {
-		_, _ = storeDB.SQL().Exec(
+		_, _ = storeDB.SQL().ExecContext(context.WithoutCancel(ctx),
 			`INSERT INTO scheduled_job_runs (id, job_id, started_at, finished_at, exit_code, status, output) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			run.ID, run.JobID, run.StartedAt, run.FinishedAt, run.ExitCode, run.Status, store.Redact(run.Output),
 		)
-		_, _ = storeDB.SQL().Exec(
+		_, _ = storeDB.SQL().ExecContext(context.WithoutCancel(ctx),
 			`UPDATE scheduled_jobs SET last_run_at=?, last_status=?, last_error=? WHERE id=?`,
 			run.FinishedAt, run.Status, store.Redact(errText), run.JobID,
 		)
-		_, _ = storeDB.SQL().Exec(
+		_, _ = storeDB.SQL().ExecContext(context.WithoutCancel(ctx),
 			`DELETE FROM scheduled_job_runs WHERE job_id=? AND id NOT IN (SELECT id FROM scheduled_job_runs WHERE job_id=? ORDER BY finished_at DESC LIMIT 30)`,
 			run.JobID, run.JobID,
 		)

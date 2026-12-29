@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -98,7 +99,7 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
 	conn.SetMaxOpenConns(1)
-	if err := conn.Ping(); err != nil {
+	if err := conn.PingContext(context.Background()); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("ping sqlite %s: %w", path, err)
 	}
@@ -125,7 +126,7 @@ type Migration struct {
 }
 
 func (d *DB) migrate() error {
-	if _, err := d.sql.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+	if _, err := d.sql.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
 		applied_at TEXT NOT NULL
 	);`); err != nil {
@@ -227,7 +228,7 @@ func (d *DB) migrate() error {
 
 	for _, m := range migrations {
 		var exists int
-		if err := d.sql.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, m.Version).Scan(&exists); err != nil {
+		if err := d.sql.QueryRowContext(context.Background(), `SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, m.Version).Scan(&exists); err != nil {
 			return fmt.Errorf("check migration %d: %w", m.Version, err)
 		}
 		if exists > 0 {
@@ -239,15 +240,15 @@ func (d *DB) migrate() error {
 				d.v3BackedUp = true
 			}
 		}
-		tx, err := d.sql.Begin()
+		tx, err := d.sql.BeginTx(context.Background(), nil)
 		if err != nil {
 			return fmt.Errorf("begin migration %d: %w", m.Version, err)
 		}
-		if _, err := tx.Exec(m.DDL); err != nil {
+		if _, err := tx.ExecContext(context.Background(), m.DDL); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("exec migration %d: %w", m.Version, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.Version, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.Version, time.Now().UTC().Format(time.RFC3339)); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("record migration %d: %w", m.Version, err)
 		}
@@ -277,7 +278,7 @@ func (d *DB) ApplyModuleMigrations(moduleID string, migrations []Migration) erro
 			return fmt.Errorf("module %q migration version must be > 0 (got %d)", id, m.Version)
 		}
 		var exists int
-		if err := d.sql.QueryRow(
+		if err := d.sql.QueryRowContext(context.Background(),
 			`SELECT COUNT(1) FROM module_migrations WHERE module_id = ? AND version = ?`,
 			id, m.Version,
 		).Scan(&exists); err != nil {
@@ -292,15 +293,15 @@ func (d *DB) ApplyModuleMigrations(moduleID string, migrations []Migration) erro
 				d.v3BackedUp = true
 			}
 		}
-		tx, err := d.sql.Begin()
+		tx, err := d.sql.BeginTx(context.Background(), nil)
 		if err != nil {
 			return fmt.Errorf("begin %s migration %d: %w", id, m.Version, err)
 		}
-		if _, err := tx.Exec(m.DDL); err != nil {
+		if _, err := tx.ExecContext(context.Background(), m.DDL); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("exec %s migration %d: %w", id, m.Version, err)
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO module_migrations (module_id, version, applied_at) VALUES (?, ?, ?)`,
 			id, m.Version, time.Now().UTC().Format(time.RFC3339),
 		); err != nil {
@@ -316,7 +317,7 @@ func (d *DB) ApplyModuleMigrations(moduleID string, migrations []Migration) erro
 
 // SetKV stores a simple persisted UI or app state entry.
 func (d *DB) SetKV(key, value string) error {
-	_, err := d.sql.Exec(
+	_, err := d.sql.ExecContext(context.Background(),
 		`INSERT INTO kv_state (key, value, updated_at) VALUES (?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		key, value, time.Now().UTC().Format(time.RFC3339),
@@ -327,7 +328,7 @@ func (d *DB) SetKV(key, value string) error {
 // GetKV reads a persisted state entry, returning ("", false, nil) if absent.
 func (d *DB) GetKV(key string) (string, bool, error) {
 	var val string
-	err := d.sql.QueryRow(`SELECT value FROM kv_state WHERE key = ?`, key).Scan(&val)
+	err := d.sql.QueryRowContext(context.Background(), `SELECT value FROM kv_state WHERE key = ?`, key).Scan(&val)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

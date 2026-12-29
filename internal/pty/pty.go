@@ -174,9 +174,9 @@ func (l *LocalShell) Run(workDir, command string) (ExecResult, error) {
 
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command(resolvePowerShellPath(), "-NoProfile", "-Command", cmdStr)
+		cmd = exec.CommandContext(ctx, resolvePowerShellPath(), "-NoProfile", "-Command", cmdStr)
 	} else {
-		cmd = exec.Command("sh", "-c", cmdStr)
+		cmd = exec.CommandContext(ctx, "sh", "-c", cmdStr)
 	}
 	winproc.ConfigureHiddenProcessGroup(cmd)
 	if env := l.resolveEnv(dir); len(env) > 0 {

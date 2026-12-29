@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -151,7 +152,7 @@ func (d *DB) SaveRedisConnection(c RedisConnection) error {
 	}
 	sentinels := marshalAddrList(c.SentinelAddrs)
 	clusters := marshalAddrList(c.ClusterAddrs)
-	_, err := d.sql.Exec(`
+	_, err := d.sql.ExecContext(context.Background(), `
 		INSERT INTO redis_connections (
 			id, label, host, port, username, database_index, secret_ref, ssh_host_id,
 			env, read_only, tls_mode, mode, master_name, sentinel_addrs, cluster_addrs, protocol, created_at
@@ -177,7 +178,7 @@ func (d *DB) GetRedisConnection(id string) (RedisConnection, bool, error) {
 	var c RedisConnection
 	var ro int
 	var sentinels, clusters string
-	err := d.sql.QueryRow(`
+	err := d.sql.QueryRowContext(context.Background(), `
 		SELECT id, label, host, port, username, database_index, secret_ref, ssh_host_id,
 		       env, read_only, tls_mode, mode, master_name, sentinel_addrs, cluster_addrs, protocol, created_at
 		FROM redis_connections WHERE id = ?`, id).
@@ -203,7 +204,7 @@ func (d *DB) ListRedisConnections() ([]RedisConnection, error) {
 	if err := d.MigrateRedisConnections(); err != nil {
 		return nil, err
 	}
-	rows, err := d.sql.Query(`
+	rows, err := d.sql.QueryContext(context.Background(), `
 		SELECT id, label, host, port, username, database_index, secret_ref, ssh_host_id,
 		       env, read_only, tls_mode, mode, master_name, sentinel_addrs, cluster_addrs, protocol, created_at
 		FROM redis_connections ORDER BY env, label`)
@@ -236,19 +237,19 @@ func (d *DB) DeleteRedisConnection(id string) error {
 	if err := d.MigrateRedisConnections(); err != nil {
 		return err
 	}
-	tx, err := d.sql.Begin()
+	tx, err := d.sql.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
 	var hasHist int
-	_ = tx.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='redis_console_history'`).Scan(&hasHist)
+	_ = tx.QueryRowContext(context.Background(), `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='redis_console_history'`).Scan(&hasHist)
 	if hasHist > 0 {
-		if _, err := tx.Exec(`DELETE FROM redis_console_history WHERE connection_id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM redis_console_history WHERE connection_id = ?`, id); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM redis_connections WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM redis_connections WHERE id = ?`, id); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

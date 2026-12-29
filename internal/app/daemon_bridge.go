@@ -346,7 +346,7 @@ func StartDaemonProcess(ctx context.Context, endpoint string) error {
 	if strings.TrimSpace(endpoint) != "" {
 		args = append(args, "-socket", ep)
 	}
-	cmd := exec.Command(bin, args...)
+	cmd := exec.CommandContext(context.Background(), bin, args...)
 	winproc.ConfigureHiddenWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("launch dev0d: %w", err)

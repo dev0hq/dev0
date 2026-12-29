@@ -122,7 +122,7 @@ type sqliteRemoteTrustBackend struct {
 
 func (b *sqliteRemoteTrustBackend) Get(id string) (remote.TrustRecord, bool, error) {
 	var rec remote.TrustRecord
-	err := b.db.QueryRow(
+	err := b.db.QueryRowContext(context.Background(),
 		`SELECT id, spec_sha256, approved_at FROM trusted_remotes WHERE id = ?`,
 		id,
 	).Scan(&rec.ID, &rec.SpecSHA256, &rec.ApprovedAt)
@@ -136,7 +136,7 @@ func (b *sqliteRemoteTrustBackend) Get(id string) (remote.TrustRecord, bool, err
 }
 
 func (b *sqliteRemoteTrustBackend) Put(rec remote.TrustRecord) error {
-	_, err := b.db.Exec(
+	_, err := b.db.ExecContext(context.Background(),
 		`INSERT INTO trusted_remotes (id, spec_sha256, approved_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET spec_sha256 = excluded.spec_sha256, approved_at = excluded.approved_at`,
@@ -146,7 +146,7 @@ func (b *sqliteRemoteTrustBackend) Put(rec remote.TrustRecord) error {
 }
 
 func (b *sqliteRemoteTrustBackend) Delete(id string) error {
-	_, err := b.db.Exec(`DELETE FROM trusted_remotes WHERE id = ?`, id)
+	_, err := b.db.ExecContext(context.Background(), `DELETE FROM trusted_remotes WHERE id = ?`, id)
 	return err
 }
 
@@ -168,7 +168,7 @@ func loadRemoteDevbox(deps Deps, id string) (remote.Devbox, error) {
 	}
 	var box remote.Devbox
 	var servicesJSON, tunnelsJSON string
-	err = sqlDB.QueryRow(
+	err = sqlDB.QueryRowContext(context.Background(),
 		`SELECT id, name, host, port, username, env, supervisor, ssh_host_id, services_json, tunnels_json, updated_at, schema_version, ssh_host_fingerprint
 		 FROM remote_devboxes WHERE id = ?`,
 		cleanID,

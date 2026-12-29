@@ -53,6 +53,7 @@ func topologicalOrder(manifests []config.ServiceManifest) ([]config.ServiceManif
 			return append([]config.ServiceManifest(nil), manifests...), fmt.Errorf("cyclic dependsOn detected among services")
 		}
 		placed[pick] = true
+		// #nosec G602 -- pick is an index into manifests (same len as placed/indegree).
 		out = append(out, manifests[pick])
 		for _, nextIdx := range dependents[pick] {
 			indegree[nextIdx]--

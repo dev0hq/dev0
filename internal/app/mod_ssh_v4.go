@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ func loadSSHHostOptions(db *store.DB, hostID string) (SSHHostOptions, error) {
 		return SSHHostOptions{HostID: cleanID}, nil
 	}
 	var opts SSHHostOptions
-	err := db.SQL().QueryRow(
+	err := db.SQL().QueryRowContext(context.Background(),
 		`SELECT host_id, proxy_command, proxy_command_sha256, key_type, updated_at FROM ssh_host_options WHERE host_id = ?`,
 		cleanID,
 	).Scan(&opts.HostID, &opts.ProxyCommand, &opts.ProxyCommandSHA256, &opts.KeyType, &opts.UpdatedAt)
@@ -148,7 +149,7 @@ func (api *SSHAPI) SaveSSHHostOptions(opts SSHHostOptions) (SSHHostOptions, erro
 		out.ProxyCommandSHA256 = spec.SHA256
 		out.ProxyTemplate = spec.Template
 	}
-	if _, err := deps.DB.SQL().Exec(
+	if _, err := deps.DB.SQL().ExecContext(context.Background(),
 		`INSERT INTO ssh_host_options (host_id, proxy_command, proxy_command_sha256, key_type, updated_at)
 		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(host_id) DO UPDATE SET

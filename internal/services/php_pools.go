@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -169,7 +170,8 @@ func (m *Manager) startPHPPoolWithGen(version, cgiExe string, port, workers int,
 	var lbLn net.Listener
 	workerPorts := []int{port}
 	if workers > 1 {
-		ln, lerr := net.Listen("tcp", listenAddr)
+		var lc net.ListenConfig
+		ln, lerr := lc.Listen(context.Background(), "tcp", listenAddr)
 		if lerr != nil {
 			m.log("php:"+key, "warn", fmt.Sprintf("bind multi-worker PHP %s listener %s: %v", version, listenAddr, lerr))
 			return fail("conflict", fmt.Errorf("port %d already occupied on %s: %w", port, bindAddr, lerr))
@@ -207,7 +209,7 @@ func (m *Manager) startPHPPoolWithGen(version, cgiExe string, port, workers int,
 
 	cmds := make([]*exec.Cmd, 0, len(workerPorts))
 	for _, wp := range workerPorts {
-		c := exec.Command(cleanExe, "-b", net.JoinHostPort(bindAddr, strconv.Itoa(wp)))
+		c := exec.CommandContext(context.Background(), cleanExe, "-b", net.JoinHostPort(bindAddr, strconv.Itoa(wp)))
 		winproc.ConfigureHiddenProcessGroup(c)
 		c.Dir = filepath.Dir(cleanExe)
 		c.Env = workerEnv

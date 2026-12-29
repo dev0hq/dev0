@@ -3,6 +3,7 @@ package mailpit
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -151,7 +152,8 @@ func (s *SMTPFallbackServer) Start(host string, port int) (SMTPFallbackStatus, e
 		return s.statusLocked(), nil
 	}
 	addr := net.JoinHostPort(ip.String(), fmt.Sprintf("%d", port))
-	ln, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		return SMTPFallbackStatus{}, err
 	}
