@@ -133,7 +133,7 @@
 <div class="tl-root" aria-label="Unified request-to-data trace timeline">
   <div class="tl-filters">
     {#each ['all', 'http', 'sql', 'redis', 'log', 'mail'] as const as kind (kind)}
-      {@const count = kind === 'all' ? timeline.rows.length : countKind(kind)}
+      {const count = $derived(kind === 'all' ? timeline.rows.length : countKind(kind))}
       <button
         type="button"
         class={['tl-pill mono', { active: Boolean(filterKind === kind) }]}
@@ -171,7 +171,7 @@
 
   <div class="tl-rows">
     {#each visibleRows as row (row.id)}
-      {@const bar = traceBarRect(row.offsetMs, row.durationMs, timeline.totalMs)}
+      {const bar = $derived(traceBarRect(row.offsetMs, row.durationMs, timeline.totalMs))}
       {#if canJumpTraceSpan(row)}
         <button
           type="button"

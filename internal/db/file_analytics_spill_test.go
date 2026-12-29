@@ -1,8 +1,11 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +72,59 @@ func TestAnalyticsSpillDBBelowAndAboveThreshold(t *testing.T) {
 	}
 	if _, statErr := os.Stat(capturedPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected spill file removed after callback error, got %v", statErr)
+	}
+}
+
+func TestRunAnalyticsQueryRowsSpillsAndCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "spill_src.csv")
+	if err := os.WriteFile(csvPath, []byte("id,name\n1,Alice\n2,Bob\n3,Carol\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Isolate temp dir so we can assert zero leaked dev0-analytics-spill-*.sqlite files.
+	tmpDir := t.TempDir()
+	t.Setenv("TMP", tmpDir)
+	t.Setenv("TEMP", tmpDir)
+	t.Setenv("TMPDIR", tmpDir)
+
+	var got []any
+	_, _, err := runAnalyticsQueryRowsWithThreshold(context.Background(), FileAnalyticsRequest{
+		Sources: []AnalyticsSourceSpec{{Table: "items", Path: csvPath, Format: "csv"}},
+		SQL:     "SELECT name FROM items ORDER BY CAST(id AS INTEGER)",
+	}, 8, func(_ []string, row []any) error {
+		got = append(got, row[0])
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("runAnalyticsQueryRowsWithThreshold: %v", err)
+	}
+	if len(got) != 3 || got[0] != "Alice" || got[2] != "Carol" {
+		t.Fatalf("unexpected spilled query rows: %#v", got)
+	}
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "dev0-analytics-spill-") {
+			t.Fatalf("leaked spill temp file: %s", e.Name())
+		}
+	}
+
+	// Error path (invalid SQL after spilling) must also clean up temp spill files.
+	if _, _, err := runAnalyticsQueryRowsWithThreshold(context.Background(), FileAnalyticsRequest{
+		Sources: []AnalyticsSourceSpec{{Table: "items", Path: csvPath, Format: "csv"}},
+		SQL:     "SELECT nonexistent_col FROM items",
+	}, 8, func([]string, []any) error { return nil }); err == nil {
+		t.Fatal("expected SQL error for nonexistent_col")
+	}
+	entries, err = os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "dev0-analytics-spill-") {
+			t.Fatalf("leaked spill temp file after query error: %s", e.Name())
+		}
 	}
 }

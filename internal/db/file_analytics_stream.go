@@ -300,6 +300,10 @@ func streamParquetToSQLite(ctx context.Context, conn *sql.DB, table, path string
 }
 
 func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, onRow func(cols []string, row []any) error) ([]AnalyticsSourceSummary, []string, error) {
+	return runAnalyticsQueryRowsWithThreshold(parentCtx, req, AnalyticsSpillThresholdBytes, onRow)
+}
+
+func runAnalyticsQueryRowsWithThreshold(parentCtx context.Context, req FileAnalyticsRequest, spillThreshold int64, onRow func(cols []string, row []any) error) ([]AnalyticsSourceSummary, []string, error) {
 	if len(req.Sources) == 0 {
 		return nil, nil, fmt.Errorf("at least one analytics source file is required")
 	}
@@ -326,12 +330,16 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 	ctx, cancel := context.WithTimeout(parentCtx, timeDurationSec(sec))
 	defer cancel()
 
-	mem, err := sql.Open("sqlite", ":memory:")
+	totalBytes, err := SumAnalyticsSourceBytes(req.Sources)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open in-memory analytics engine: %w", err)
+		return nil, nil, err
 	}
-	defer func() { _ = mem.Close() }()
-	mem.SetMaxOpenConns(1)
+	spillHandle, err := OpenAnalyticsSpillDB(totalBytes, spillThreshold)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = spillHandle.Close() }()
+	mem := spillHandle.DB
 
 	seenTables := make(map[string]bool, len(req.Sources))
 	summaries := make([]AnalyticsSourceSummary, 0, len(req.Sources))

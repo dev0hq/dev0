@@ -288,7 +288,7 @@
         />
       </div>
       {#if showProto && protoBarComp}
-        {@const ProtoBar = protoBarComp}
+        {const ProtoBar = $derived(protoBarComp)}
         <ProtoBar
           {protoSchema}
           {inputType}
@@ -330,7 +330,7 @@
         bind:value={metadataText}></textarea>
       {#if streamMode || streamResult || liveFrames.length > 0}
         {#if streamViewerComp}
-          {@const StreamViewer = streamViewerComp}
+          {const StreamViewer = $derived(streamViewerComp)}
           <StreamViewer
             frames={liveFrames}
             result={streamResult}
