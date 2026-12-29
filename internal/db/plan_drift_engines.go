@@ -39,9 +39,19 @@ func readSQLiteSchemaObjects(ctx context.Context, handle *sql.DB) ([]SchemaObjec
 
 func readPostgresSchemaObjects(ctx context.Context, handle *sql.DB) ([]SchemaObjectFingerprint, error) {
 	rows, err := handle.QueryContext(ctx, `
-		SELECT 'table' AS type, table_schema || '.' || table_name AS name, table_name AS tbl_name, '' AS sql
-		FROM information_schema.tables
-		WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_type = 'BASE TABLE'
+		SELECT 'table' AS type,
+		       t.table_schema || '.' || t.table_name AS name,
+		       t.table_name AS tbl_name,
+		       COALESCE((
+		           SELECT string_agg(
+		               c.column_name || ':' || c.data_type || ':' || c.is_nullable || ':' || COALESCE(c.column_default, ''),
+		               ',' ORDER BY c.ordinal_position
+		           )
+		           FROM information_schema.columns c
+		           WHERE c.table_schema = t.table_schema AND c.table_name = t.table_name
+		       ), '') AS sql
+		FROM information_schema.tables t
+		WHERE t.table_schema NOT IN ('pg_catalog', 'information_schema') AND t.table_type = 'BASE TABLE'
 		UNION ALL
 		SELECT 'view' AS type, table_schema || '.' || table_name AS name, table_name AS tbl_name, COALESCE(view_definition, '') AS sql
 		FROM information_schema.views
@@ -87,15 +97,40 @@ func readMSSQLSchemaObjects(ctx context.Context, handle *sql.DB) ([]SchemaObject
 	rows, err := handle.QueryContext(ctx, `
 		SELECT TOP (@p1) x.type, x.name, x.tbl_name, x.sql_text
 		FROM (
-			SELECT 'table' AS type, s.name + '.' + t.name AS name, t.name AS tbl_name, '' AS sql_text
+			SELECT 'table' AS type,
+			       s.name + '.' + t.name AS name,
+			       t.name AS tbl_name,
+			       COALESCE(STUFF((
+			           SELECT ',' + c.name + ':' + ty.name + '(' + CAST(c.max_length AS varchar(16)) + '):' +
+			                  CAST(c.is_nullable AS varchar(1)) + ':' + COALESCE(dc.definition, '')
+			           FROM sys.columns c
+			           JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+			           LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
+			           WHERE c.object_id = t.object_id
+			           ORDER BY c.column_id
+			           FOR XML PATH(''), TYPE
+			       ).value('.', 'nvarchar(max)'), 1, 1, ''), '') AS sql_text
 			FROM sys.tables t
 			JOIN sys.schemas s ON s.schema_id = t.schema_id
 			UNION ALL
-			SELECT 'view' AS type, s.name + '.' + v.name AS name, v.name AS tbl_name, '' AS sql_text
+			SELECT 'view' AS type,
+			       s.name + '.' + v.name AS name,
+			       v.name AS tbl_name,
+			       COALESCE(OBJECT_DEFINITION(v.object_id), '') AS sql_text
 			FROM sys.views v
 			JOIN sys.schemas s ON s.schema_id = v.schema_id
 			UNION ALL
-			SELECT 'index' AS type, s.name + '.' + t.name + '.' + i.name AS name, t.name AS tbl_name, COALESCE(i.type_desc, '') AS sql_text
+			SELECT 'index' AS type,
+			       s.name + '.' + t.name + '.' + i.name AS name,
+			       t.name AS tbl_name,
+			       COALESCE(i.type_desc, '') + ':' + COALESCE(STUFF((
+			           SELECT ',' + c.name + CASE WHEN ic.is_included_column = 1 THEN '[inc]' ELSE '' END
+			           FROM sys.index_columns ic
+			           JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+			           WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id
+			           ORDER BY ic.is_included_column, ic.key_ordinal, ic.index_column_id
+			           FOR XML PATH(''), TYPE
+			       ).value('.', 'nvarchar(max)'), 1, 1, ''), '') AS sql_text
 			FROM sys.indexes i
 			JOIN sys.tables t ON t.object_id = i.object_id
 			JOIN sys.schemas s ON s.schema_id = t.schema_id

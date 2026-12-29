@@ -5,6 +5,7 @@
   import { coreApi } from '../../lib/coreApi';
   import { isDesktop } from '../../lib/invoke';
   import { isProdEnv } from '../../lib/prodEnv';
+  import { redisApi } from '../../modules/redis/api';
   import RedisSnapshotDiffTable from './RedisSnapshotDiffTable.svelte';
   import RedisSnapshotMonitorPanel, { type ShardMonLine } from './RedisSnapshotMonitorPanel.svelte';
   import { redisSnapshotApi, type RedisSnapshotDiffResult } from './redisSnapshotApi';
@@ -135,14 +136,10 @@
     errMsg = '';
     try {
       const fname = `redis-snapshot-${slot === 'baseline' ? 'a' : 'b'}.jsonl`;
-      const saved = await coreApi.saveFileWithDialog(
-        `Save snapshot ${slot === 'baseline' ? 'A' : 'B'}`,
-        fname,
-        'JSONL files',
-        '*.jsonl',
-        content,
-      );
-      if (saved) onLog?.('redis', 'ok', `Saved snapshot to ${saved}`);
+      const path = await coreApi.pickSavePath(`Save snapshot ${slot === 'baseline' ? 'A' : 'B'}`, fname);
+      if (!path) return;
+      await redisApi.redisSaveKeyspaceSnapshotFile(path, content);
+      onLog?.('redis', 'ok', `Saved snapshot (0600) to ${path}`);
     } catch (err) {
       errMsg = String(err);
     }

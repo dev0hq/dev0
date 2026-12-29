@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,5 +55,22 @@ func TestDBAPIFileAnalytics(t *testing.T) {
 	}
 	if m.api.CancelFileAnalyticsQuery("missing-qid") {
 		t.Fatal("expected false for unknown query id")
+	}
+
+	// Duplicate QueryID must fail safely without deleting the live entry.
+	_, liveCancel := context.WithCancel(context.Background())
+	defer liveCancel()
+	liveEntry := &analyticsCancelEntry{cancel: liveCancel}
+	activeAnalyticsCancels.Store("dup-qid", liveEntry)
+	defer activeAnalyticsCancels.CompareAndDelete("dup-qid", liveEntry)
+	if _, err := m.api.RunFileAnalyticsQuery(db.FileAnalyticsRequest{
+		QueryID: "dup-qid",
+		Sources: []db.AnalyticsSourceSpec{{Table: "ev", Path: csvPath}},
+		SQL:     "SELECT 1",
+	}); err == nil {
+		t.Fatal("expected duplicate queryId error")
+	}
+	if !m.api.CancelFileAnalyticsQuery("dup-qid") {
+		t.Fatal("expected original dup-qid entry to remain cancellable")
 	}
 }

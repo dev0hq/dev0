@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,8 +34,8 @@ type CDCSourceSpec struct {
 	CursorColumn   string `json:"cursorColumn,omitempty"`
 	PollIntervalMs int    `json:"pollIntervalMs,omitempty"`
 	MaxBatch       int    `json:"maxBatch,omitempty"`
-	RedactSecrets  bool   `json:"redactSecrets"`
-	StreamKey      string `json:"streamKey,omitempty"` // Redis XREAD stream key
+	RedactSecrets  *bool  `json:"redactSecrets,omitempty"` // nil defaults to true
+	StreamKey      string `json:"streamKey,omitempty"`     // Redis XREAD stream key
 }
 
 // CDCEvent represents one normalized insert, update, delete, snapshot, or stream event.
@@ -81,23 +82,24 @@ type cdcRowSnapshot struct {
 // CDCFeed polls a SQL database table (via SQLite PRAGMA data_version + PK delta or safe RO SQL polling)
 // or an injected Redis stream hook, retaining a bounded ring of redacted CDCEvents.
 type CDCFeed struct {
-	mu           sync.Mutex
-	spec         CDCSourceSpec
-	handle       *sql.DB
-	redisHook    CDCRedisHook
-	running      bool
-	cancel       context.CancelFunc
-	done         chan struct{}
-	seq          uint64
-	dropped      uint64
-	events       []CDCEvent
-	initialized  bool
-	lastDataVer  int64
-	lastCursor   string
-	rowCache     map[string]cdcRowSnapshot
-	truncated    bool
-	lastPollAtMs int64
-	lastError    string
+	mu            sync.Mutex
+	spec          CDCSourceSpec
+	handle        *sql.DB
+	redisHook     CDCRedisHook
+	running       bool
+	cancel        context.CancelFunc
+	done          chan struct{}
+	seq           uint64
+	dropped       uint64
+	events        []CDCEvent
+	initialized   bool
+	lastDataVer   int64
+	lastCursor    string
+	lastCursorVal any
+	rowCache      map[string]cdcRowSnapshot
+	truncated     bool
+	lastPollAtMs  int64
+	lastError     string
 }
 
 // AcquireHandle exposes pooled *sql.DB acquisition for local CDC feeds.
@@ -168,6 +170,10 @@ func NewCDCFeed(spec CDCSourceSpec, handle *sql.DB, hook CDCRedisHook) (*CDCFeed
 		redisHook: hook,
 		rowCache:  make(map[string]cdcRowSnapshot),
 	}, nil
+}
+
+func (f *CDCFeed) shouldRedact() bool {
+	return f.spec.RedactSecrets == nil || *f.spec.RedactSecrets
 }
 
 func (f *CDCFeed) sourceName() string {
@@ -363,7 +369,7 @@ func (f *CDCFeed) pollRedisStream(ctx context.Context) ([]CDCEvent, error) {
 	}
 	out := make([]CDCEvent, 0, len(rawEvents))
 	for _, ev := range rawEvents {
-		if f.spec.RedactSecrets && ev.Row != nil {
+		if f.shouldRedact() && ev.Row != nil {
 			ev.Row = redactCDCRow(ev.Row)
 		}
 		if ev.Op == "" {
@@ -379,17 +385,22 @@ func (f *CDCFeed) pollSQLiteDelta(ctx context.Context, now int64) ([]CDCEvent, e
 	if err := f.handle.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&dataVer); err != nil {
 		return nil, fmt.Errorf("read sqlite data_version: %w", err)
 	}
-	// Note: PRAGMA data_version detects cross-connection commits cleanly; on the first run
-	// (or when forced via PollOnce before any external change) we also perform a bounded diff
-	// so same-connection test writes still surface immediately.
 	f.mu.Lock()
 	prevInit := f.initialized
 	prevVer := f.lastDataVer
+	f.mu.Unlock()
+	if prevInit && dataVer == prevVer {
+		return nil, nil
+	}
+
+	events, err := f.diffTableSnapshot(ctx, now, !prevInit)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
 	f.lastDataVer = dataVer
 	f.mu.Unlock()
-	_ = prevVer
-
-	return f.diffTableSnapshot(ctx, now, !prevInit)
+	return events, nil
 }
 
 func (f *CDCFeed) pollSQLFallback(ctx context.Context, now int64) ([]CDCEvent, error) {
@@ -409,31 +420,37 @@ func (f *CDCFeed) pollSQLFallback(ctx context.Context, now int64) ([]CDCEvent, e
 	}
 	f.mu.Lock()
 	cursor := f.lastCursor
+	cursorVal := f.lastCursorVal
 	f.mu.Unlock()
+	hasCursor := cursorVal != nil || cursor != ""
+	var boundCursor any = cursorVal
+	if boundCursor == nil && cursor != "" {
+		boundCursor = cursor
+	}
 
 	var query string
 	var args []any
 	switch {
 	case isMSSQL(f.spec.Engine):
-		if cursor == "" {
+		if !hasCursor {
 			query = fmt.Sprintf("SELECT TOP %d * FROM %s ORDER BY %s ASC", f.spec.MaxBatch, qTbl, qCur)
 		} else {
 			query = fmt.Sprintf("SELECT TOP %d * FROM %s WHERE %s > @p1 ORDER BY %s ASC", f.spec.MaxBatch, qTbl, qCur, qCur)
-			args = append(args, cursor)
+			args = append(args, boundCursor)
 		}
 	case f.spec.Engine == "postgres":
-		if cursor == "" {
+		if !hasCursor {
 			query = fmt.Sprintf("SELECT * FROM %s ORDER BY %s ASC LIMIT %d", qTbl, qCur, f.spec.MaxBatch)
 		} else {
 			query = fmt.Sprintf("SELECT * FROM %s WHERE %s > $1 ORDER BY %s ASC LIMIT %d", qTbl, qCur, qCur, f.spec.MaxBatch)
-			args = append(args, cursor)
+			args = append(args, boundCursor)
 		}
 	default:
-		if cursor == "" {
+		if !hasCursor {
 			query = fmt.Sprintf("SELECT * FROM %s ORDER BY %s ASC LIMIT %d", qTbl, qCur, f.spec.MaxBatch)
 		} else {
 			query = fmt.Sprintf("SELECT * FROM %s WHERE %s > ? ORDER BY %s ASC LIMIT %d", qTbl, qCur, qCur, f.spec.MaxBatch)
-			args = append(args, cursor)
+			args = append(args, boundCursor)
 		}
 	}
 	if err := ValidateQuery(query, true, true); err != nil {
@@ -457,6 +474,7 @@ func (f *CDCFeed) pollSQLFallback(ctx context.Context, now int64) ([]CDCEvent, e
 			return out, err
 		}
 		if v, ok := rowMap[f.spec.CursorColumn]; ok && v != nil {
+			f.lastCursorVal = v
 			f.lastCursor = fmt.Sprint(v)
 		}
 		pk := ""
@@ -465,7 +483,7 @@ func (f *CDCFeed) pollSQLFallback(ctx context.Context, now int64) ([]CDCEvent, e
 				pk = fmt.Sprint(pv)
 			}
 		}
-		if f.spec.RedactSecrets {
+		if f.shouldRedact() {
 			rowMap = redactCDCRow(rowMap)
 		}
 		op := "insert"
@@ -489,11 +507,19 @@ func (f *CDCFeed) diffTableSnapshot(ctx context.Context, now int64, isInitial bo
 		return nil, err
 	}
 	limit := min(f.spec.MaxBatch, maxCDCSnapshotRows)
+	orderClause := ""
+	if f.spec.PKColumn != "" {
+		qPK, err := quoteIdent(f.spec.Engine, f.spec.PKColumn)
+		if err != nil {
+			return nil, err
+		}
+		orderClause = " ORDER BY " + qPK + " ASC"
+	}
 	var query string
 	if isMSSQL(f.spec.Engine) {
-		query = fmt.Sprintf("SELECT TOP %d * FROM %s", limit+1, qTbl)
+		query = fmt.Sprintf("SELECT TOP %d * FROM %s%s", limit+1, qTbl, orderClause)
 	} else {
-		query = fmt.Sprintf("SELECT * FROM %s LIMIT %d", qTbl, limit+1)
+		query = fmt.Sprintf("SELECT * FROM %s%s LIMIT %d", qTbl, orderClause, limit+1)
 	}
 	if err := ValidateQuery(query, true, true); err != nil {
 		return nil, err
@@ -530,7 +556,7 @@ func (f *CDCFeed) diffTableSnapshot(ctx context.Context, now int64, isInitial bo
 			}
 		}
 		rawHash := hashCDCRow(rowMap)
-		if f.spec.RedactSecrets {
+		if f.shouldRedact() {
 			rowMap = redactCDCRow(rowMap)
 		}
 		current[pk] = cdcRowSnapshot{hash: rawHash, row: rowMap}
@@ -540,19 +566,27 @@ func (f *CDCFeed) diffTableSnapshot(ctx context.Context, now int64, isInitial bo
 		return nil, err
 	}
 
+	curPKs := make([]string, 0, len(current))
+	for pk := range current {
+		curPKs = append(curPKs, pk)
+	}
+	sort.Strings(curPKs)
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.truncated = truncated
 	out := make([]CDCEvent, 0)
 	if isInitial {
-		for pk, cur := range current {
+		for _, pk := range curPKs {
+			cur := current[pk]
 			out = append(out, f.appendLocked(CDCEvent{Op: "snapshot", PK: pk, Row: cur.row, CapturedAtMs: now}))
 		}
 		f.rowCache = current
 		f.initialized = true
 		return out, nil
 	}
-	for pk, cur := range current {
+	for _, pk := range curPKs {
+		cur := current[pk]
 		prev, existed := f.rowCache[pk]
 		if !existed {
 			out = append(out, f.appendLocked(CDCEvent{Op: "insert", PK: pk, Row: cur.row, CapturedAtMs: now}))
@@ -560,10 +594,16 @@ func (f *CDCFeed) diffTableSnapshot(ctx context.Context, now int64, isInitial bo
 			out = append(out, f.appendLocked(CDCEvent{Op: "update", PK: pk, Before: prev.row, Row: cur.row, CapturedAtMs: now}))
 		}
 	}
-	for pk, prev := range f.rowCache {
+	delPKs := make([]string, 0)
+	for pk := range f.rowCache {
 		if _, exists := current[pk]; !exists {
-			out = append(out, f.appendLocked(CDCEvent{Op: "delete", PK: pk, Before: prev.row, CapturedAtMs: now}))
+			delPKs = append(delPKs, pk)
 		}
+	}
+	sort.Strings(delPKs)
+	for _, pk := range delPKs {
+		prev := f.rowCache[pk]
+		out = append(out, f.appendLocked(CDCEvent{Op: "delete", PK: pk, Before: prev.row, CapturedAtMs: now}))
 	}
 	f.rowCache = current
 	return out, nil
@@ -595,12 +635,30 @@ func hashCDCRow(row map[string]any) string {
 	return hex.EncodeToString(sum[:12])
 }
 
+var cdcSecretKeyParts = []string{
+	"password", "passwd", "pwd", "secret", "token",
+	"api_key", "apikey", "access_key", "accesskey",
+	"private_key", "privatekey", "client_secret",
+	"authorization", "auth_token", "authtoken",
+	"bearer", "cookie", "credential", "session_id",
+	"sessionid", "jwt", "dsn", "connection_string",
+	"ssn", "refresh_token", "id_token",
+}
+
+func isCDCSecretKey(key string) bool {
+	low := strings.ToLower(key)
+	for _, part := range cdcSecretKeyParts {
+		if strings.Contains(low, part) {
+			return true
+		}
+	}
+	return false
+}
+
 func redactCDCRow(row map[string]any) map[string]any {
 	out := make(map[string]any, len(row))
 	for k, v := range row {
-		low := strings.ToLower(k)
-		if strings.Contains(low, "password") || strings.Contains(low, "secret") ||
-			strings.Contains(low, "token") || strings.Contains(low, "api_key") || strings.Contains(low, "apikey") {
+		if isCDCSecretKey(k) {
 			out[k] = "[REDACTED]"
 			continue
 		}

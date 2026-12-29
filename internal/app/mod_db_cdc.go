@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,16 +11,20 @@ import (
 	"github.com/dev0hq/dev0/internal/db"
 )
 
-// DBCDCStartRequest configures an opt-in local CDC polling session over an existing DB connection.
+const maxActiveCDCSessions = 16
+
+// DBCDCStartRequest configures an opt-in local CDC polling session over an existing DB connection
+// or an injected Redis stream hook (when StreamKey is set).
 type DBCDCStartRequest struct {
 	SessionID      string `json:"sessionId,omitempty"`
 	ConnID         string `json:"connId"`
 	Table          string `json:"table"`
+	StreamKey      string `json:"streamKey,omitempty"`
 	PKColumn       string `json:"pkColumn,omitempty"`
 	CursorColumn   string `json:"cursorColumn,omitempty"`
 	PollIntervalMs int    `json:"pollIntervalMs,omitempty"`
 	MaxBatch       int    `json:"maxBatch,omitempty"`
-	RedactSecrets  bool   `json:"redactSecrets"`
+	RedactSecrets  *bool  `json:"redactSecrets,omitempty"` // nil defaults to true
 }
 
 // DBCDCPollResult bundles newly observed CDC events and the latest feed status.
@@ -33,90 +38,163 @@ type cdcSessionEntry struct {
 	release func()
 }
 
-var dbCDCSessions sync.Map // map[*DBModule]*sync.Map[sessionID]*cdcSessionEntry
+type cdcSessionRegistry struct {
+	mu        sync.Mutex
+	sessions  map[string]*cdcSessionEntry
+	redisHook db.CDCRedisHook
+}
 
-func (m *DBModule) cdcMap() *sync.Map {
+var dbCDCSessions sync.Map // map[*DBModule]*cdcSessionRegistry
+
+func (m *DBModule) cdcRegistry() *cdcSessionRegistry {
 	if v, ok := dbCDCSessions.Load(m); ok {
-		return v.(*sync.Map)
+		return v.(*cdcSessionRegistry)
 	}
-	fresh := &sync.Map{}
+	fresh := &cdcSessionRegistry{sessions: make(map[string]*cdcSessionEntry)}
 	actual, _ := dbCDCSessions.LoadOrStore(m, fresh)
-	return actual.(*sync.Map)
+	return actual.(*cdcSessionRegistry)
+}
+
+// RegisterDBCDCRedisHook installs an optional Redis stream adapter for CDC sessions on m.
+func RegisterDBCDCRedisHook(m *DBModule, hook db.CDCRedisHook) {
+	reg := m.cdcRegistry()
+	reg.mu.Lock()
+	reg.redisHook = hook
+	reg.mu.Unlock()
 }
 
 // CleanupDBCDCSessions stops and releases all active CDC polling sessions for m.
-// Called by DBModule.Close() (wiring note provided for integrator).
+// Called by DBModule.Close().
 func CleanupDBCDCSessions(m *DBModule) {
-	if v, ok := dbCDCSessions.LoadAndDelete(m); ok {
-		sm := v.(*sync.Map)
-		sm.Range(func(k, val any) bool {
-			if entry, ok := val.(*cdcSessionEntry); ok && entry != nil {
-				entry.feed.Stop()
-				if entry.release != nil {
-					entry.release()
-				}
-			}
-			sm.Delete(k)
-			return true
-		})
+	v, ok := dbCDCSessions.LoadAndDelete(m)
+	if !ok {
+		return
+	}
+	reg := v.(*cdcSessionRegistry)
+	reg.mu.Lock()
+	entries := make([]*cdcSessionEntry, 0, len(reg.sessions))
+	for k, entry := range reg.sessions {
+		if entry != nil {
+			entries = append(entries, entry)
+		}
+		delete(reg.sessions, k)
+	}
+	reg.redisHook = nil
+	reg.mu.Unlock()
+	for _, entry := range entries {
+		entry.feed.Stop()
+		if entry.release != nil {
+			entry.release()
+		}
 	}
 }
 
-// StartDBCDCSession starts an opt-in pure-Go local CDC watcher (SQLite PRAGMA data_version delta
-// or safe RO SQL polling fallback) against connID.
+func stopCDCEntry(entry *cdcSessionEntry) {
+	if entry == nil {
+		return
+	}
+	entry.feed.Stop()
+	if entry.release != nil {
+		entry.release()
+	}
+}
+
+// StartDBCDCSession starts an opt-in pure-Go local CDC watcher (SQLite PRAGMA data_version delta,
+// safe RO SQL polling fallback, or injected Redis stream hook) against connID or streamKey.
 func (api *DBAPI) StartDBCDCSession(req DBCDCStartRequest) (db.CDCStatus, error) {
 	sqlMgr, deps, err := api.m.state()
 	if err != nil {
 		return db.CDCStatus{}, err
 	}
-	cid := strings.TrimSpace(req.ConnID)
-	if cid == "" {
-		return db.CDCStatus{}, fmt.Errorf("connection id is required")
+	reg := api.m.cdcRegistry()
+	redact := true
+	if req.RedactSecrets != nil {
+		redact = *req.RedactSecrets
 	}
-	conn, pw, err := deps.ResolveConn(cid)
-	if err != nil {
-		return db.CDCStatus{}, err
-	}
-	handle, release, err := sqlMgr.AcquireHandle(conn, pw)
-	if err != nil {
-		return db.CDCStatus{}, err
-	}
-	sid := strings.TrimSpace(req.SessionID)
-	if sid == "" {
-		sid = fmt.Sprintf("cdc-%s-%d", cid, time.Now().UnixMilli())
+	streamKey := strings.TrimSpace(req.StreamKey)
+	var (
+		handle  *sql.DB
+		release func()
+		engine  string
+		hook    db.CDCRedisHook
+		sid     = strings.TrimSpace(req.SessionID)
+	)
+	if streamKey != "" {
+		reg.mu.Lock()
+		hook = reg.redisHook
+		reg.mu.Unlock()
+		if hook == nil {
+			return db.CDCStatus{}, fmt.Errorf("redis CDC hook is not configured")
+		}
+		engine = "redis"
+		if sid == "" {
+			sid = fmt.Sprintf("cdc-redis-%d", time.Now().UnixMilli())
+		}
+	} else {
+		cid := strings.TrimSpace(req.ConnID)
+		if cid == "" {
+			return db.CDCStatus{}, fmt.Errorf("connection id is required")
+		}
+		conn, pw, err := deps.ResolveConn(cid)
+		if err != nil {
+			return db.CDCStatus{}, err
+		}
+		handle, release, err = sqlMgr.AcquireHandle(conn, pw)
+		if err != nil {
+			return db.CDCStatus{}, err
+		}
+		engine = conn.Engine
+		if sid == "" {
+			sid = fmt.Sprintf("cdc-%s-%d", cid, time.Now().UnixMilli())
+		}
 	}
 	spec := db.CDCSourceSpec{
 		SessionID:      sid,
-		Engine:         conn.Engine,
+		Engine:         engine,
 		Table:          req.Table,
+		StreamKey:      streamKey,
 		PKColumn:       req.PKColumn,
 		CursorColumn:   req.CursorColumn,
 		PollIntervalMs: req.PollIntervalMs,
 		MaxBatch:       req.MaxBatch,
-		RedactSecrets:  req.RedactSecrets,
+		RedactSecrets:  &redact,
 	}
-	feed, err := db.NewCDCFeed(spec, handle, nil)
+	feed, err := db.NewCDCFeed(spec, handle, hook)
 	if err != nil {
-		release()
+		if release != nil {
+			release()
+		}
 		return db.CDCStatus{}, err
 	}
-	sm := api.m.cdcMap()
-	if oldVal, loaded := sm.LoadAndDelete(sid); loaded {
-		if old, ok := oldVal.(*cdcSessionEntry); ok && old != nil {
-			old.feed.Stop()
-			if old.release != nil {
-				old.release()
-			}
+	reg.mu.Lock()
+	old, replacing := reg.sessions[sid]
+	if !replacing && len(reg.sessions) >= maxActiveCDCSessions {
+		reg.mu.Unlock()
+		if release != nil {
+			release()
 		}
+		return db.CDCStatus{}, fmt.Errorf("maximum active CDC sessions reached (%d)", maxActiveCDCSessions)
 	}
-	sm.Store(sid, &cdcSessionEntry{feed: feed, release: release})
+	entry := &cdcSessionEntry{feed: feed, release: release}
+	reg.sessions[sid] = entry
+	reg.mu.Unlock()
+
+	if old != nil {
+		stopCDCEntry(old)
+	}
 	parentCtx := deps.StopCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	if err := feed.Start(parentCtx); err != nil {
-		sm.Delete(sid)
-		release()
+		reg.mu.Lock()
+		if reg.sessions[sid] == entry {
+			delete(reg.sessions, sid)
+		}
+		reg.mu.Unlock()
+		if release != nil {
+			release()
+		}
 		return db.CDCStatus{}, err
 	}
 	return feed.Status(), nil
@@ -131,17 +209,17 @@ func (api *DBAPI) StopDBCDCSession(sessionID string) error {
 	if sid == "" {
 		return fmt.Errorf("session id is required")
 	}
-	sm := api.m.cdcMap()
-	v, ok := sm.LoadAndDelete(sid)
+	reg := api.m.cdcRegistry()
+	reg.mu.Lock()
+	entry, ok := reg.sessions[sid]
+	if ok {
+		delete(reg.sessions, sid)
+	}
+	reg.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("CDC session %q not found", sid)
 	}
-	if entry, ok := v.(*cdcSessionEntry); ok && entry != nil {
-		entry.feed.Stop()
-		if entry.release != nil {
-			entry.release()
-		}
-	}
+	stopCDCEntry(entry)
 	return nil
 }
 
@@ -151,11 +229,14 @@ func (api *DBAPI) PollDBCDCSession(sessionID string) (DBCDCPollResult, error) {
 	if err != nil {
 		return DBCDCPollResult{}, err
 	}
-	v, ok := api.m.cdcMap().Load(strings.TrimSpace(sessionID))
+	sid := strings.TrimSpace(sessionID)
+	reg := api.m.cdcRegistry()
+	reg.mu.Lock()
+	entry, ok := reg.sessions[sid]
+	reg.mu.Unlock()
 	if !ok {
 		return DBCDCPollResult{}, fmt.Errorf("CDC session %q not found", sessionID)
 	}
-	entry := v.(*cdcSessionEntry)
 	parentCtx := deps.StopCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -171,11 +252,14 @@ func (api *DBAPI) ListDBCDCEvents(sessionID string, sinceSeq uint64, limit int) 
 	if _, _, err := api.m.state(); err != nil {
 		return nil, err
 	}
-	v, ok := api.m.cdcMap().Load(strings.TrimSpace(sessionID))
+	sid := strings.TrimSpace(sessionID)
+	reg := api.m.cdcRegistry()
+	reg.mu.Lock()
+	entry, ok := reg.sessions[sid]
+	reg.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("CDC session %q not found", sessionID)
 	}
-	entry := v.(*cdcSessionEntry)
 	return entry.feed.EventsSince(sinceSeq, limit), nil
 }
 
@@ -184,12 +268,18 @@ func (api *DBAPI) ListDBCDCSessions() []db.CDCStatus {
 	if _, _, err := api.m.state(); err != nil {
 		return []db.CDCStatus{}
 	}
-	out := make([]db.CDCStatus, 0)
-	api.m.cdcMap().Range(func(_, val any) bool {
-		if entry, ok := val.(*cdcSessionEntry); ok && entry != nil {
-			out = append(out, entry.feed.Status())
+	reg := api.m.cdcRegistry()
+	reg.mu.Lock()
+	entries := make([]*cdcSessionEntry, 0, len(reg.sessions))
+	for _, entry := range reg.sessions {
+		if entry != nil {
+			entries = append(entries, entry)
 		}
-		return true
-	})
+	}
+	reg.mu.Unlock()
+	out := make([]db.CDCStatus, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, entry.feed.Status())
+	}
 	return out
 }

@@ -11,7 +11,10 @@
 
   let { connId = '', onLog }: Props = $props();
 
-  let sqliteConns = $state<UiSelectItem[]>([]);
+  const SUPPORTED_DRIFT_ENGINES = new Set(['sqlite', 'postgres', 'mysql', 'mariadb', 'mssql']);
+
+  let supportedConns = $state<UiSelectItem[]>([]);
+  let engineByConn = $state.raw<Record<string, string>>({});
   let selectedConnId = $state('');
   let label = $state('baseline');
   let queryName = $state('');
@@ -23,6 +26,7 @@
   let reqSeq = 0;
 
   const activeConnId = $derived(connId || selectedConnId);
+  const activeEngine = $derived((engineByConn[activeConnId] || 'sqlite').toLowerCase());
 
   async function loadMeta() {
     const seq = ++reqSeq;
@@ -32,10 +36,16 @@
         databaseApi.listDBPlanDriftAlerts().catch(() => [] as PlanDriftReport[]),
       ]);
       if (seq !== reqSeq) return;
+      const engMap: Record<string, string> = {};
       const items = conns
-        .filter((c) => c.engine.toLowerCase() === 'sqlite')
-        .map((c) => ({ value: c.id, label: c.label || c.id }));
-      sqliteConns = items;
+        .filter((c) => SUPPORTED_DRIFT_ENGINES.has(c.engine.toLowerCase()))
+        .map((c) => {
+          const eng = c.engine.toLowerCase();
+          engMap[c.id] = eng;
+          return { value: c.id, label: `${c.label || c.id} (${eng})` };
+        });
+      engineByConn = engMap;
+      supportedConns = items;
       if (!connId && !selectedConnId && items.length > 0) selectedConnId = items[0].value;
       alerts = alertList;
       if (activeConnId) {
@@ -75,7 +85,7 @@
       {
         name: queryName.trim() || 'tracked_query',
         sql,
-        plan: { engine: 'sqlite', analyzed: false, flat: [], root: [] },
+        plan: { engine: activeEngine, analyzed: false, flat: [], root: [] },
       },
     ];
   }
@@ -92,7 +102,7 @@
         true,
       );
       baseline = snap;
-      onLog?.('db', 'ok', `Saved SQLite plan drift baseline (${snap.objects.length} objects)`);
+      onLog?.('db', 'ok', `Saved ${snap.engine || activeEngine} plan drift baseline (${snap.objects.length} objects)`);
     } catch (err) {
       errMsg = String(err);
     } finally {
@@ -150,8 +160,8 @@
     {#if !connId}
       <UiSelect
         compact
-        ariaLabel="SQLite connection"
-        items={sqliteConns}
+        ariaLabel="Database connection"
+        items={supportedConns}
         value={selectedConnId}
         onValueChange={(v) => (selectedConnId = v)}
         className="drift-conn"
@@ -207,7 +217,7 @@
         .length} objects · {baseline.queries?.length ?? 0} tracked queries · {baseline.capturedAt}
     </div>
   {:else if activeConnId}
-    <div class="drift-base mono muted">No baseline saved for this SQLite connection yet.</div>
+    <div class="drift-base mono muted">No baseline saved for this {activeEngine} connection yet.</div>
   {/if}
 
   <div class="drift-list">
@@ -216,7 +226,7 @@
         centered
         icon="layers"
         title="No drift checks recorded"
-        description="Save a SQLite schema/plan baseline, then run Check Drift to persist regression alerts."
+        description="Save a schema/plan baseline (SQLite, PostgreSQL, MySQL, MariaDB, MSSQL), then run Check Drift to persist regression alerts."
       />
     {:else}
       {#each alerts as a, idx (`${a.candidateId}-${idx}`)}

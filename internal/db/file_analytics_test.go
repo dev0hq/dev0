@@ -444,3 +444,36 @@ func TestFileAnalyticsParquetHardening(t *testing.T) {
 		t.Fatalf("unexpected decoded rows across row groups: first=%v r2048=%v r2049=%v", allRows[0], allRows[parquetRowGroupRows], allRows[parquetRowGroupRows+1])
 	}
 }
+
+func TestFileAnalyticsZeroRowColumnsAndStreamingExportCap(t *testing.T) {
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "empty_query.csv")
+	if err := os.WriteFile(csvPath, []byte("id,name,score\n1,Alice,9.5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := FileAnalyticsRequest{
+		Sources: []AnalyticsSourceSpec{{Table: "items", Path: csvPath}},
+		SQL:     "SELECT id, name FROM items WHERE 1 = 0",
+	}
+	res, err := RunFileAnalyticsQuery(context.Background(), req)
+	if err != nil {
+		t.Fatalf("RunFileAnalyticsQuery 0-row: %v", err)
+	}
+	if res.RowCount != 0 || len(res.Columns) != 2 || res.Columns[0] != "id" || res.Columns[1] != "name" {
+		t.Fatalf("expected 0-row column metadata [id name], got %+v", res)
+	}
+	pqOut := filepath.Join(dir, "zero.parquet")
+	saved, count, err := ExportFileAnalyticsParquet(context.Background(), req, pqOut)
+	if err != nil || count != 0 || saved == "" {
+		t.Fatalf("ExportFileAnalyticsParquet 0-row: saved=%q count=%d err=%v", saved, count, err)
+	}
+	info, err := InspectAnalyticsFile(pqOut, "parquet")
+	if err != nil || len(info.Columns) != 2 || info.RowCount != 0 {
+		t.Fatalf("InspectAnalyticsFile 0-row parquet: info=%+v err=%v", info, err)
+	}
+	var cwBuf strings.Builder
+	cw := &cappedExportWriter{w: &cwBuf, limit: 5}
+	if _, err := cw.Write([]byte("123456")); err == nil {
+		t.Fatal("expected cappedExportWriter to reject write exceeding limit")
+	}
+}

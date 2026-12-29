@@ -2,7 +2,6 @@ package db
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/csv"
@@ -15,7 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/store"
 )
 
@@ -301,19 +299,19 @@ func streamParquetToSQLite(ctx context.Context, conn *sql.DB, table, path string
 	return cols, total, truncated, err
 }
 
-func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, onRow func(cols []string, row []any) error) ([]AnalyticsSourceSummary, int64, error) {
+func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, onRow func(cols []string, row []any) error) ([]AnalyticsSourceSummary, []string, error) {
 	if len(req.Sources) == 0 {
-		return nil, 0, fmt.Errorf("at least one analytics source file is required")
+		return nil, nil, fmt.Errorf("at least one analytics source file is required")
 	}
 	if len(req.Sources) > maxAnalyticsSources {
-		return nil, 0, fmt.Errorf("at most %d analytics sources are allowed per query", maxAnalyticsSources)
+		return nil, nil, fmt.Errorf("at most %d analytics sources are allowed per query", maxAnalyticsSources)
 	}
 	sqlText := strings.TrimSpace(req.SQL)
 	if sqlText == "" {
-		return nil, 0, fmt.Errorf("SQL query is required")
+		return nil, nil, fmt.Errorf("SQL query is required")
 	}
 	if err := ValidateQuery(sqlText, true, true); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -330,7 +328,7 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 
 	mem, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		return nil, 0, fmt.Errorf("open in-memory analytics engine: %w", err)
+		return nil, nil, fmt.Errorf("open in-memory analytics engine: %w", err)
 	}
 	defer func() { _ = mem.Close() }()
 	mem.SetMaxOpenConns(1)
@@ -339,26 +337,26 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 	summaries := make([]AnalyticsSourceSummary, 0, len(req.Sources))
 	for i, src := range req.Sources {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		abs, info, err := validateAnalyticsFilePath(src.Path)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		fmtName, err := detectAnalyticsFormat(abs, src.Format)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		table := strings.TrimSpace(src.Table)
 		if table == "" {
 			table = sanitizeAnalyticsIdent(strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs)), fmt.Sprintf("t%d", i+1))
 		}
 		if !validAnalyticsTableRe.MatchString(table) {
-			return nil, 0, fmt.Errorf("invalid table alias %q", table)
+			return nil, nil, fmt.Errorf("invalid table alias %q", table)
 		}
 		lowTable := strings.ToLower(table)
 		if seenTables[lowTable] {
-			return nil, 0, fmt.Errorf("duplicate table alias %q", table)
+			return nil, nil, fmt.Errorf("duplicate table alias %q", table)
 		}
 		seenTables[lowTable] = true
 
@@ -376,7 +374,7 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 			fmtName, cols, rowCount, truncated, err = streamJSONLToSQLite(ctx, mem, table, abs, fmtName, maxAnalyticsRows)
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		summaries = append(summaries, AnalyticsSourceSummary{
 			Table:     table,
@@ -390,21 +388,21 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 	}
 
 	if _, err := mem.ExecContext(ctx, `PRAGMA query_only = ON`); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	qRows, err := mem.QueryContext(ctx, sqlText)
 	if err != nil {
-		return nil, 0, fmt.Errorf("analytics query failed: %s", store.Redact(err.Error()))
+		return nil, nil, fmt.Errorf("analytics query failed: %s", store.Redact(err.Error()))
 	}
 	defer func() { _ = qRows.Close() }()
 
 	outCols, err := qRows.Columns()
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	for qRows.Next() {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return nil, outCols, err
 		}
 		vals := make([]any, len(outCols))
 		ptrs := make([]any, len(outCols))
@@ -412,7 +410,7 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 			ptrs[i] = &vals[i]
 		}
 		if err := qRows.Scan(ptrs...); err != nil {
-			return nil, 0, err
+			return nil, outCols, err
 		}
 		for i, v := range vals {
 			if b, ok := v.([]byte); ok {
@@ -421,15 +419,15 @@ func runAnalyticsQueryRows(parentCtx context.Context, req FileAnalyticsRequest, 
 		}
 		if err := onRow(outCols, vals); err != nil {
 			if errors.Is(err, errAnalyticsStop) {
-				return summaries, 0, nil
+				return summaries, outCols, nil
 			}
-			return nil, 0, err
+			return nil, outCols, err
 		}
 	}
 	if err := qRows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("analytics scan failed: %s", store.Redact(err.Error()))
+		return nil, outCols, fmt.Errorf("analytics scan failed: %s", store.Redact(err.Error()))
 	}
-	return summaries, 0, nil
+	return summaries, outCols, nil
 }
 
 var errAnalyticsStop = errors.New("analytics stream stop")
@@ -466,27 +464,64 @@ func StreamFileAnalyticsNDJSON(parentCtx context.Context, req FileAnalyticsReque
 	return count, nil
 }
 
-// ExportFileAnalyticsNDJSON writes query results atomically to outPath as NDJSON via fsutil.WriteAtomicTemp.
+type cappedExportWriter struct {
+	w       io.Writer
+	written int64
+	limit   int64
+}
+
+func (c *cappedExportWriter) Write(p []byte) (int, error) {
+	if c.written+int64(len(p)) > c.limit {
+		return 0, fmt.Errorf("NDJSON export exceeds %d MiB cap", c.limit>>20)
+	}
+	n, err := c.w.Write(p)
+	c.written += int64(n)
+	return n, err
+}
+
+// ExportFileAnalyticsNDJSON streams query results directly to a temp file and renames atomically
+// to outPath as NDJSON with 0600 permissions (no full-result bytes.Buffer accumulation).
 func ExportFileAnalyticsNDJSON(parentCtx context.Context, req FileAnalyticsRequest, outPath string) (string, int, error) {
 	clean, err := validateAnalyticsOutputPath(outPath)
 	if err != nil {
 		return "", 0, err
 	}
-	var buf bytes.Buffer
-	count, err := StreamFileAnalyticsNDJSON(parentCtx, req, &buf)
-	if err != nil {
-		return "", count, err
-	}
-	if buf.Len() > MaxAnalyticsFileBytes {
-		return "", count, fmt.Errorf("NDJSON export exceeds %d MiB cap", MaxAnalyticsFileBytes>>20)
-	}
 	dir := filepath.Dir(clean)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", 0, err
+	}
+	tmp, err := os.CreateTemp(dir, "analytics-*.ndjson.tmp")
+	if err != nil {
+		return "", 0, err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return "", 0, err
+	}
+	cw := &cappedExportWriter{w: tmp, limit: MaxAnalyticsFileBytes}
+	count, err := StreamFileAnalyticsNDJSON(parentCtx, req, cw)
+	if err != nil {
+		_ = tmp.Close()
 		return "", count, err
 	}
-	if err := fsutil.WriteAtomicTemp(dir, "analytics-*.ndjson.tmp", clean, buf.Bytes(), 0o600); err != nil {
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
 		return "", count, err
 	}
+	if err := tmp.Close(); err != nil {
+		return "", count, err
+	}
+	if err := os.Rename(tmpName, clean); err != nil {
+		return "", count, err
+	}
+	cleanup = false
 	return clean, count, nil
 }
 
@@ -500,12 +535,8 @@ func ExportFileAnalyticsParquet(parentCtx context.Context, req FileAnalyticsRequ
 	if maxRows <= 0 || maxRows > maxAnalyticsRows {
 		maxRows = maxAnalyticsRows
 	}
-	var cols []string
 	var rows [][]any
-	_, _, err = runAnalyticsQueryRows(parentCtx, req, func(c []string, row []any) error {
-		if len(cols) == 0 {
-			cols = append([]string(nil), c...)
-		}
+	_, cols, err := runAnalyticsQueryRows(parentCtx, req, func(_ []string, row []any) error {
 		if len(rows) >= maxRows {
 			return errAnalyticsStop
 		}

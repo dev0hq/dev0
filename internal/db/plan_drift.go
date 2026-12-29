@@ -301,13 +301,24 @@ func ComparePlanDriftSnapshots(baseline, candidate PlanDriftSnapshot) PlanDriftR
 // SavePlanDriftSnapshotFile writes a snapshot JSON atomically via fsutil.WriteAtomicTemp (0600).
 func SavePlanDriftSnapshotFile(path string, snap PlanDriftSnapshot) error {
 	clean := strings.TrimSpace(path)
-	if clean == "" || strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
+	if clean == "" || strings.ContainsAny(clean, "\x00\r\n") || strings.HasPrefix(clean, `\\`) || strings.HasPrefix(clean, `//`) {
 		return fmt.Errorf("invalid snapshot path")
 	}
 	for _, seg := range strings.FieldsFunc(clean, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if seg == ".." {
 			return fmt.Errorf("snapshot path must not traverse parent directories")
 		}
+	}
+	abs, err := filepath.Abs(clean)
+	if err != nil {
+		return fmt.Errorf("invalid snapshot path: %w", err)
+	}
+	dir := filepath.Dir(abs)
+	if err := rejectSymlinkAncestors(dir); err != nil {
+		return fmt.Errorf("snapshot path ancestor must not be a symlink: %w", err)
+	}
+	if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return fmt.Errorf("snapshot path must not be a symlink")
 	}
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -316,14 +327,10 @@ func SavePlanDriftSnapshotFile(path string, snap PlanDriftSnapshot) error {
 	if len(data) > maxPlanDriftBytes {
 		return fmt.Errorf("plan drift snapshot exceeds %d MiB cap", maxPlanDriftBytes>>20)
 	}
-	dir := filepath.Dir(clean)
-	if fi, lerr := os.Lstat(clean); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("snapshot path must not be a symlink")
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return fsutil.WriteAtomicTemp(dir, "plan-drift-*.tmp", clean, data, 0o600)
+	return fsutil.WriteAtomicTemp(dir, "plan-drift-*.tmp", abs, data, 0o600)
 }
 
 // LoadPlanDriftSnapshotFile reads a bounded plan drift snapshot JSON file.

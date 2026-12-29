@@ -344,14 +344,10 @@ func RunFileAnalyticsQuery(parentCtx context.Context, req FileAnalyticsRequest) 
 	}
 	start := time.Now()
 	var (
-		outCols    []string
 		resultRows = make([][]any, 0)
 		truncated  bool
 	)
-	summaries, _, err := runAnalyticsQueryRows(parentCtx, req, func(cols []string, row []any) error {
-		if len(outCols) == 0 {
-			outCols = append([]string(nil), cols...)
-		}
+	summaries, outCols, err := runAnalyticsQueryRows(parentCtx, req, func(_ []string, row []any) error {
 		if len(resultRows) >= maxRows {
 			truncated = true
 			return errAnalyticsStop
@@ -361,6 +357,9 @@ func RunFileAnalyticsQuery(parentCtx context.Context, req FileAnalyticsRequest) 
 	})
 	if err != nil {
 		return FileAnalyticsResult{}, err
+	}
+	if outCols == nil {
+		outCols = []string{}
 	}
 	return FileAnalyticsResult{
 		Columns:    outCols,

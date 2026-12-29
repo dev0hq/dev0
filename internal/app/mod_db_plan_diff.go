@@ -3,9 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -300,17 +298,20 @@ func (api *DBAPI) SaveDBPlanDriftSnapshotFile(connID, filePath string) (string, 
 	if !ok || snap.ID == "" {
 		return "", fmt.Errorf("no baseline plan drift snapshot recorded for connection %q", cid)
 	}
-	rawAbs, err := filepath.Abs(strings.TrimSpace(filePath))
+	rawPath := strings.TrimSpace(filePath)
+	if rawPath == "" || strings.ContainsAny(rawPath, "\x00\r\n") || strings.HasPrefix(rawPath, `\\`) || strings.HasPrefix(rawPath, `//`) {
+		return "", fmt.Errorf("invalid snapshot path")
+	}
+	for _, seg := range strings.FieldsFunc(rawPath, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("snapshot path must not traverse parent directories")
+		}
+	}
+	if err := db.SavePlanDriftSnapshotFile(rawPath, snap); err != nil {
+		return "", err
+	}
+	rawAbs, err := filepath.Abs(rawPath)
 	if err != nil {
-		return "", err
-	}
-	if err := rejectSymlink(rawAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if err := rejectSymlink(filepath.Dir(rawAbs)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if err := db.SavePlanDriftSnapshotFile(rawAbs, snap); err != nil {
 		return "", err
 	}
 	if deps.Log != nil {

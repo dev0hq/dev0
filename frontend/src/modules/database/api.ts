@@ -1,4 +1,5 @@
 import * as wailsDB from '../../../bindings/github.com/dev0hq/dev0/internal/app/dbapi';
+import type * as wapp from '../../../bindings/github.com/dev0hq/dev0/internal/app/models';
 import type * as wdb from '../../../bindings/github.com/dev0hq/dev0/internal/db/models';
 import type * as wstore from '../../../bindings/github.com/dev0hq/dev0/internal/store/models';
 import type * as wws from '../../../bindings/github.com/dev0hq/dev0/internal/workspace/models';
@@ -745,6 +746,43 @@ export const databaseApi = {
     invoke<FileAnalyticsResult>('DBAPI', 'RunFileAnalyticsQuery', () =>
       wailsDB.RunFileAnalyticsQuery(req as unknown as wdb.FileAnalyticsRequest),
     ),
+  cancelFileAnalyticsQuery: (queryId: string) =>
+    invoke<boolean>(
+      'DBAPI',
+      'CancelFileAnalyticsQuery',
+      () => wailsDB.CancelFileAnalyticsQuery(queryId),
+      () => false,
+    ),
+  exportFileAnalyticsNDJSON: (req: FileAnalyticsRequest, outPath: string) =>
+    invoke<FileAnalyticsExportResult>('DBAPI', 'ExportFileAnalyticsNDJSON', () =>
+      wailsDB.ExportFileAnalyticsNDJSON(req as unknown as wdb.FileAnalyticsRequest, outPath),
+    ),
+  exportFileAnalyticsParquet: (req: FileAnalyticsRequest, outPath: string) =>
+    invoke<FileAnalyticsExportResult>('DBAPI', 'ExportFileAnalyticsParquet', () =>
+      wailsDB.ExportFileAnalyticsParquet(req as unknown as wdb.FileAnalyticsRequest, outPath),
+    ),
+  startDBCDCSession: (req: DBCDCStartRequest) =>
+    invoke<CDCStatus>('DBAPI', 'StartDBCDCSession', () =>
+      wailsDB.StartDBCDCSession(req as unknown as wapp.DBCDCStartRequest),
+    ),
+  stopDBCDCSession: (sessionId: string) =>
+    invoke<void>('DBAPI', 'StopDBCDCSession', () => wailsDB.StopDBCDCSession(sessionId)),
+  pollDBCDCSession: (sessionId: string) =>
+    invoke<DBCDCPollResult>('DBAPI', 'PollDBCDCSession', () => wailsDB.PollDBCDCSession(sessionId)),
+  listDBCDCEvents: (sessionId: string, sinceSeq: number, limit = 200) =>
+    invoke<CDCEvent[]>(
+      'DBAPI',
+      'ListDBCDCEvents',
+      () => wailsDB.ListDBCDCEvents(sessionId, sinceSeq, limit),
+      () => [],
+    ),
+  listDBCDCSessions: () =>
+    invoke<CDCStatus[]>(
+      'DBAPI',
+      'ListDBCDCSessions',
+      () => wailsDB.ListDBCDCSessions(),
+      () => [],
+    ),
   captureDBPlanDriftSnapshot: (
     connId: string,
     label: string,
@@ -783,7 +821,7 @@ export const databaseApi = {
 export interface AnalyticsSourceSpec {
   table: string;
   path: string;
-  format?: 'auto' | 'csv' | 'jsonl' | 'redis_jsonl';
+  format?: 'auto' | 'csv' | 'jsonl' | 'redis_jsonl' | 'parquet';
 }
 
 export interface AnalyticsSourceSummary {
@@ -797,6 +835,7 @@ export interface AnalyticsSourceSummary {
 }
 
 export interface FileAnalyticsRequest {
+  queryId?: string;
   sources: AnalyticsSourceSpec[];
   sql: string;
   maxRows?: number;
@@ -810,4 +849,26 @@ export interface FileAnalyticsResult {
   truncated?: boolean;
   durationMs: number;
   sources: AnalyticsSourceSummary[];
+}
+
+export interface FileAnalyticsExportResult {
+  path: string;
+  format: string;
+  rowCount: number;
+}
+
+export type CDCEvent = wdb.CDCEvent;
+export type CDCStatus = wdb.CDCStatus;
+export type DBCDCPollResult = wapp.DBCDCPollResult;
+
+export interface DBCDCStartRequest {
+  sessionId?: string;
+  connId: string;
+  table: string;
+  streamKey?: string;
+  pkColumn?: string;
+  cursorColumn?: string;
+  pollIntervalMs?: number;
+  maxBatch?: number;
+  redactSecrets?: boolean | null;
 }
