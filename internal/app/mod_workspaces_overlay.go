@@ -17,6 +17,38 @@ import (
 
 const activeOverlayKVKey = "active_workspace_overlay"
 
+func workspaceOverlayKVKey(dir string) string {
+	clean := strings.ToLower(filepath.Clean(strings.TrimSpace(dir)))
+	sum := sha256.Sum256([]byte(clean))
+	return activeOverlayKVKey + ":" + hex.EncodeToString(sum[:6])
+}
+
+func resolveSavedWorkspaceOverlay(deps Deps, dir string) string {
+	if deps.DB != nil && deps.DB.SQL() != nil && strings.TrimSpace(dir) != "" {
+		if val, ok, err := deps.DB.GetKV(workspaceOverlayKVKey(dir)); err == nil && ok {
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
+}
+
+func syncGlobalActiveOverlay(deps Deps, ovName string, enforceSafeMode bool) error {
+	if deps.Config != nil && deps.SaveConfig != nil {
+		next := deps.Config().Clone()
+		next.ActiveOverlay = ovName
+		if enforceSafeMode {
+			next.SafeModeDefault = true
+		}
+		if _, err := deps.SaveConfig(next); err != nil {
+			return err
+		}
+	}
+	if deps.DB != nil && deps.DB.SQL() != nil {
+		_ = deps.DB.SetKV(activeOverlayKVKey, ovName)
+	}
+	return nil
+}
+
 // WorkspaceOverlayInfo summarizes a declarative overlay from .dev0.json v6.
 type WorkspaceOverlayInfo struct {
 	Name       string   `json:"name"`
@@ -124,9 +156,16 @@ func (api *WorkspacesAPI) ListWorkspaceOverlays(projectDir string) ([]WorkspaceO
 	if mf == nil || len(mf.Overlays) == 0 {
 		return []WorkspaceOverlayInfo{}, nil
 	}
-	activeName := ""
-	if deps.Config != nil {
-		activeName = strings.TrimSpace(deps.Config().ActiveOverlay)
+	activeName := resolveSavedWorkspaceOverlay(deps, dir)
+	if activeName == "" && deps.DB != nil && deps.DB.SQL() != nil {
+		if _, hasKey, _ := deps.DB.GetKV(workspaceOverlayKVKey(dir)); !hasKey && deps.Config != nil {
+			api.m.mu.RLock()
+			isActiveDir := api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, dir)
+			api.m.mu.RUnlock()
+			if isActiveDir {
+				activeName = strings.TrimSpace(deps.Config().ActiveOverlay)
+			}
+		}
 	}
 	out := make([]WorkspaceOverlayInfo, 0, len(mf.Overlays))
 	for name, ov := range mf.Overlays {
@@ -155,15 +194,12 @@ func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirm
 	}
 	ovName := strings.TrimSpace(name)
 	if ovName == "" {
-		if deps.Config != nil && deps.SaveConfig != nil {
-			next := deps.Config().Clone()
-			next.ActiveOverlay = ""
-			if _, serr := deps.SaveConfig(next); serr != nil {
-				return WorkspaceOverlayResult{}, serr
-			}
+		if dir, derr := api.resolveOverlayDir(projectDir); derr == nil && dir != "" && deps.DB != nil && deps.DB.SQL() != nil {
+			_ = deps.DB.SetKV(workspaceOverlayKVKey(dir), "")
+			_ = deps.DB.SetKV("active_overlay_db_conn_id:"+workspaceOverlayKVKey(dir), "")
 		}
-		if deps.DB != nil && deps.DB.SQL() != nil {
-			_ = deps.DB.SetKV(activeOverlayKVKey, "")
+		if err := syncGlobalActiveOverlay(deps, "", false); err != nil {
+			return WorkspaceOverlayResult{}, err
 		}
 		return WorkspaceOverlayResult{Applied: true}, nil
 	}
@@ -192,19 +228,12 @@ func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirm
 		return WorkspaceOverlayResult{}, fmt.Errorf("blocked: production overlay %q requires explicit confirmation", ovName)
 	}
 	effectiveSafeMode := ov.SafeMode || isProd
-
-	if deps.Config != nil && deps.SaveConfig != nil {
-		next := deps.Config().Clone()
-		next.ActiveOverlay = ovName
-		if effectiveSafeMode {
-			next.SafeModeDefault = true
-		}
-		if _, serr := deps.SaveConfig(next); serr != nil {
-			return WorkspaceOverlayResult{}, serr
-		}
-	}
+	wsKey := workspaceOverlayKVKey(dir)
 	if deps.DB != nil && deps.DB.SQL() != nil {
-		_ = deps.DB.SetKV(activeOverlayKVKey, ovName)
+		_ = deps.DB.SetKV(wsKey, ovName)
+	}
+	if err := syncGlobalActiveOverlay(deps, ovName, effectiveSafeMode); err != nil {
+		return WorkspaceOverlayResult{}, err
 	}
 
 	// Switch active HTTP environment if HTTP module is enabled and matches overlay.HTTPEnv.
@@ -218,15 +247,21 @@ func (api *WorkspacesAPI) ApplyWorkspaceOverlay(projectDir, name string, confirm
 		}
 	}
 
-	// Persist active overlay DB connection reference & emit tunnel activation intent.
+	// Persist active overlay DB connection reference & publish/emit tunnel activation intent.
 	if deps.DB != nil && deps.DB.SQL() != nil {
 		_ = deps.DB.SetKV("active_overlay_db_conn_id", strings.TrimSpace(ov.DBConnID))
+		_ = deps.DB.SetKV("active_overlay_db_conn_id:"+wsKey, strings.TrimSpace(ov.DBConnID))
 	}
-	if len(ov.SSHTunnels) > 0 && deps.EventsEmit != nil {
-		deps.EventsEmit("workspace:overlay-tunnels", map[string]any{
-			"overlay": ovName,
-			"tunnels": ov.SSHTunnels,
-		})
+	if len(ov.SSHTunnels) > 0 {
+		tunnelEvt := map[string]any{
+			"projectDir": dir,
+			"overlay":    ovName,
+			"tunnels":    ov.SSHTunnels,
+		}
+		Publish(deps.Bus, "workspace:overlay-tunnels", tunnelEvt)
+		if deps.EventsEmit != nil {
+			deps.EventsEmit("workspace:overlay-tunnels", tunnelEvt)
+		}
 	}
 
 	res := WorkspaceOverlayResult{

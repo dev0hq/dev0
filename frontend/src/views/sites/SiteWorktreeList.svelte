@@ -1,9 +1,11 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiAlertDialog, UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
+  import { UiAlertDialog, UiButton, UiEmptyState, UiFormField, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
+  import type { DBConnection } from '../../lib/types';
+  import { databaseApi } from '../../modules/database/api';
   import { sitesApi, type WorktreeStack } from '../../modules/sites/api';
-  import { isSafeHostname } from './sitesViewHelpers';
+  import { isProdDbEnv, isSafeHostname } from './sitesViewHelpers';
 
   interface Props {
     stacks: WorktreeStack[];
@@ -22,8 +24,21 @@
   let teardownHasPre = $state(false);
   let forceTeardown = $state(false);
   let runPreHooks = $state(false);
+  let redisConnId = $state('');
+  let confirmProdTeardown = $state(false);
+  let redisConnections = $state.raw<DBConnection[]>([]);
   let busyId = $state('');
   let errMsg = $state('');
+
+  const redisConnItems = $derived<UiSelectItem[]>([
+    { value: '', label: 'Skip Redis prefix cleanup' },
+    ...redisConnections.map((c) => ({
+      value: c.id,
+      label: `${c.label}${c.env ? ` (${c.env})` : ''}${isProdDbEnv(c.env) ? ' [PROD]' : ''}`,
+    })),
+  ]);
+  const selectedRedisConn = $derived(redisConnections.find((c) => c.id === redisConnId) ?? null);
+  const selectedRedisIsProd = $derived(Boolean(selectedRedisConn && isProdDbEnv(selectedRedisConn.env)));
 
   const visibleStacks = $derived.by(() => {
     if (showAll || !selectedDomain) return stacks;
@@ -40,43 +55,42 @@
     void coreApi.openURL(url).catch((err) => onLog('worktree', 'err', String(err)));
   }
 
+  function resetTeardown() {
+    teardownTarget = null; forceTeardown = false; runPreHooks = false; redisConnId = ''; confirmProdTeardown = false; errMsg = '';
+  }
+
   async function openTeardown(stack: WorktreeStack) {
-    errMsg = '';
-    forceTeardown = false;
-    runPreHooks = false;
+    resetTeardown();
     teardownHasPre = false;
     teardownMessage = `Tear down "${stack.domain}"?`;
     teardownTarget = stack;
+    if (stack.redisPrefix) {
+      void databaseApi.listDBConnections().then((list) => {
+        redisConnections = list.filter((c) => c.engine.toLowerCase() === 'redis');
+      }).catch(() => { redisConnections = []; });
+    }
     try {
       const prompt = await sitesApi.getWorktreeTeardownPrompt(stack.id, false);
       if (teardownTarget?.id === stack.id) {
         teardownMessage = prompt.message || teardownMessage;
         teardownHasPre = Boolean(prompt.hasPreTeardown);
       }
-    } catch {
-      // Fall back to default confirmation copy.
-    }
+    } catch { /* default copy */ }
   }
 
   async function confirmTeardown() {
     const tgt = teardownTarget;
     if (!tgt || busyId) return;
-    busyId = tgt.id;
-    errMsg = '';
+    busyId = tgt.id; errMsg = '';
     try {
-      await sitesApi.teardownWorktreeStackWithOptions(tgt.id, forceTeardown, false, runPreHooks, '');
+      await sitesApi.teardownWorktreeStackWithOptions(tgt.id, forceTeardown, confirmProdTeardown, runPreHooks, redisConnId);
       onLog('worktree', 'ok', `Tore down worktree stack ${tgt.domain}`);
-      teardownTarget = null;
-      forceTeardown = false;
-      runPreHooks = false;
+      resetTeardown();
       onRefresh();
     } catch (err) {
-      const msg = String(err);
-      errMsg = msg;
+      const msg = String(err); errMsg = msg;
       onLog('worktree', 'err', `Teardown failed for ${tgt.domain}: ${msg}`);
-    } finally {
-      busyId = '';
-    }
+    } finally { busyId = ''; }
   }
 </script>
 
@@ -186,12 +200,7 @@
   description={teardownMessage ||
     'This removes the linked Git worktree, leaf TLS certificate, registered site route, and metadata record.'}
   dismissible={busyId === ''}
-  onClose={() => {
-    teardownTarget = null;
-    forceTeardown = false;
-    runPreHooks = false;
-    errMsg = '';
-  }}
+  onClose={resetTeardown}
 >
   {#snippet body()}
     {#if teardownTarget}
@@ -208,6 +217,26 @@
           <div><strong>Redis prefix:</strong> {teardownTarget.redisPrefix}</div>
         {/if}
       </div>
+    {/if}
+    {#if teardownTarget?.redisPrefix}
+      <UiFormField label="Redis prefix cleanup connection (optional)" forId="wt-td-redis-conn">
+        <UiSelect
+          id="wt-td-redis-conn"
+          fullWidth
+          items={redisConnItems}
+          value={redisConnId}
+          onValueChange={(next) => {
+            redisConnId = next;
+            confirmProdTeardown = false;
+          }}
+        />
+      </UiFormField>
+      {#if selectedRedisIsProd}
+        <label class="wt-check">
+          <input type="checkbox" bind:checked={confirmProdTeardown} />
+          <span>Confirm production Redis prefix cleanup</span>
+        </label>
+      {/if}
     {/if}
     {#if teardownHasPre}
       <label class="wt-check">

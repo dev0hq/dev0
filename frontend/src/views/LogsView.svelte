@@ -3,6 +3,7 @@
   import ConfirmModal from '../components/ConfirmModal.svelte';
   import { copyText } from '../lib/ui';
   import type { LogEntry } from '../lib/types';
+  import { logsApi } from '../modules/logs/api';
   import LogsControlsPane from './logs/LogsControlsPane.svelte';
   import LogsList from './logs/LogsList.svelte';
   import LogsToolbar from './logs/LogsToolbar.svelte';
@@ -54,6 +55,9 @@
   let searchEl: HTMLInputElement | undefined = $state();
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let v2Entries = $state.raw<LogEntry[] | null>(null);
+  let v2Err = $state('');
+  let v2Seq = 0;
 
   const fs = createLogsFileState({
     getMode: () => mode,
@@ -210,20 +214,17 @@
     }
   }
 
+  const hasV2Query = $derived(/(?:^|\s)(?:since|level|source|status):/i.test(debouncedSearch.trim()));
+  const useV2 = $derived(hasV2Query && mode === 'buffer');
   const activeBuffer = $derived(paused ? pausedSnapshot : liveLogs);
-  const baseEntries = $derived(mode === 'file' ? fs.fileEntries : activeBuffer);
+  const baseEntries = $derived(mode === 'file' ? fs.fileEntries : useV2 && v2Entries !== null ? v2Entries : activeBuffer);
   const availableSources = $derived(computeAvailableSources(liveLogs, pausedSnapshot, source));
-  const sourceItems = $derived([
-    { value: 'all', label: 'All sources' },
-    ...availableSources.map((src) => ({ value: src, label: src })),
-  ]);
+  const sourceItems = $derived([{ value: 'all', label: 'All sources' }, ...availableSources.map((src) => ({ value: src, label: src }))]);
   const parserItems = $derived(fs.parsers.map((p) => ({ value: p, label: `${p} parser` })));
   const severityValue = $derived(formatSeverityFilter(level, minLevelMode));
   const levelCounts = $derived(computeLogLevelCounts(baseEntries));
-  const compiledFilter = $derived(compileLogFilter(debouncedSearch, useRegex));
-  const displayedRows = $derived(
-    filterLogEntries(baseEntries, mode, source, level, minLevelMode, compiledFilter, fieldFilters),
-  );
+  const compiledFilter = $derived(useV2 ? compileLogFilter('', false) : compileLogFilter(debouncedSearch, useRegex));
+  const displayedRows = $derived(filterLogEntries(baseEntries, mode, useV2 ? 'all' : source, useV2 ? 'all' : level, useV2 ? false : minLevelMode, compiledFilter, fieldFilters));
   const hasActiveFilter = $derived(
     Boolean(
       search ||
@@ -265,6 +266,14 @@
     else if (kind === 'refreshPresets') void fs.refreshPresets();
     else if (kind === 'stopWatch') void fs.toggleBackendWatch();
   }
+
+  $effect(() => {
+    if (!useV2 || paused) { v2Seq++; v2Entries = null; v2Err = ''; return; }
+    void liveLogs.length;
+    const seq = ++v2Seq;
+    const opts = { query: debouncedSearch.trim(), source: source !== 'all' ? source : '', level: !minLevelMode && level !== 'all' ? level : '', minLevel: minLevelMode && level !== 'all' ? level : '', limit: 500 };
+    void logsApi.queryLogsV2(opts).then((res) => { if (seq === v2Seq) { v2Entries = res.entries ?? []; v2Err = res.error ?? ''; } }).catch((err) => { if (seq === v2Seq) { v2Entries = []; v2Err = String(err); } });
+  });
 
   $effect(() => {
     if (groupedMode && mode === 'buffer') {
@@ -340,6 +349,10 @@
     onSavePreset={(name) => void fs.savePreset(source, level, minLevelMode, search, name)}
     onRunBannerAction={runBannerAction}
   />
+
+  {#if v2Err && mode === 'buffer' && hasV2Query}
+    <div class="inline-banner err" role="alert">{v2Err}</div>
+  {/if}
 
   <LogsList
     {mode}

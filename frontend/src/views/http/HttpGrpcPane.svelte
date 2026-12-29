@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { Events } from '@wailsio/runtime';
   import { UiButton, UiCodeEditor, UiSelect, type UiSelectItem } from '../../components/ui';
+  import { isDesktop } from '../../lib/invoke';
   import HttpGrpcResponsePane from './HttpGrpcResponsePane.svelte';
   import HttpGrpcServicesPane from './HttpGrpcServicesPane.svelte';
   import {
@@ -7,6 +10,7 @@
     parseGRPCMetadata,
     streamResultToResponse,
     type GRPCServiceInfo,
+    type GRPCStreamResult,
     type GRPCUnaryResponse,
   } from './httpGrpcApi';
 
@@ -44,7 +48,39 @@
   let outputType = $state('');
   let streamMode = $state(false);
   let maxMessages = $state(50);
+  let liveFrames = $state.raw<GRPCStreamResult['frames']>([]);
   let reqSeq = 0;
+  let offStreamFrame: (() => void) | null = null;
+
+  onMount(() => {
+    if (!isDesktop('HTTPAPI')) return;
+    offStreamFrame = Events.On('grpc:stream-frame', (ev) => {
+      const data = ev.data as { requestId?: string; frame?: GRPCStreamResult['frames'][number] } | null;
+      if (!data?.frame || !activeReqId || data.requestId !== activeReqId) return;
+      const nextFrames = [...liveFrames, data.frame];
+      liveFrames = nextFrames;
+      resp = {
+        target: target.trim(),
+        fullMethod: `/${service.trim()}/${method.trim()}`,
+        httpStatus: 200,
+        grpcStatus: 0,
+        grpcStatusStr: 'STREAMING',
+        grpcMessage: `${nextFrames.length} live frame(s)`,
+        headers: resp?.headers ?? {},
+        trailers: resp?.trailers ?? {},
+        payloadBase64: JSON.stringify(nextFrames, null, 2),
+        payloadBytes: nextFrames.reduce((acc, f) => acc + (f.payloadBytes || 0), 0),
+        decodedFields: data.frame.decodedFields,
+        decodedJson: data.frame.decodedJson,
+        durationMs: data.frame.receivedMs,
+      };
+    });
+  });
+
+  onDestroy(() => {
+    offStreamFrame?.();
+    offStreamFrame = null;
+  });
 
   $effect(() => {
     if (showProto && !protoBarComp) {
@@ -128,6 +164,7 @@
         payload,
       };
       if (streamMode) {
+        liveFrames = [];
         const sres = await httpGrpcApi.invokeServerStream({
           ...common,
           maxMessages: Math.min(200, Math.max(1, Number(maxMessages) || 50)),
@@ -136,6 +173,7 @@
           outputType,
         });
         if (seq !== reqSeq) return;
+        liveFrames = sres.frames ?? [];
         resp = streamResultToResponse(sres);
         onLog?.(
           'grpc',
@@ -144,7 +182,12 @@
         );
         return;
       }
-      const res = await httpGrpcApi.invokeUnary(common);
+      const res = await httpGrpcApi.invokeUnary({
+        ...common,
+        protoSchema: protoSchema || undefined,
+        inputType: inputType || undefined,
+        outputType: outputType || undefined,
+      });
       if (seq !== reqSeq) return;
       resp = res;
       onLog?.(

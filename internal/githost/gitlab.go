@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -211,6 +212,55 @@ func (g *gitlabProvider) currentUser(ctx context.Context, acct store.GitAccount,
 	return u.ID, u.Username, nil
 }
 
+func (g *gitlabProvider) doGETHeadersOnce(ctx context.Context, reqURL string, headers map[string]string) ([]byte, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := g.httpClient().Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, nil, &httpStatusError{
+			StatusCode: resp.StatusCode,
+			Host:       req.Host,
+			Body:       store.Redact(string(body)),
+		}
+	}
+	return body, resp.Header.Clone(), nil
+}
+
+func (g *gitlabProvider) fetchMRsWithNextPage(ctx context.Context, acct store.GitAccount, token, reqURL string) ([]gitlabMRItem, string, error) {
+	mode := g.preferredAuthMode(acct.ID, token)
+	body, hdrs, err := g.doGETHeadersOnce(ctx, reqURL, gitlabHeadersForMode(token, mode))
+	if err != nil && mode == gitlabAuthPrivateToken && isHTTPStatus(err, http.StatusUnauthorized) {
+		bearerBody, bearerHdrs, bearerErr := g.doGETHeadersOnce(ctx, reqURL, gitlabHeadersForMode(token, gitlabAuthBearer))
+		if bearerErr == nil {
+			glAuthCache.setMode(acct.ID, token, gitlabAuthBearer)
+			body, hdrs, err = bearerBody, bearerHdrs, nil
+		} else {
+			err = bearerErr
+		}
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var mrs []gitlabMRItem
+	if err := json.Unmarshal(body, &mrs); err != nil {
+		return nil, "", err
+	}
+	return mrs, strings.TrimSpace(hdrs.Get("X-Next-Page")), nil
+}
+
 func (g *gitlabProvider) fetchMRs(ctx context.Context, acct store.GitAccount, token, reqURL string) ([]gitlabMRItem, error) {
 	body, _, err := g.doGETWithAuth(ctx, acct, token, reqURL)
 	if err != nil {
@@ -262,42 +312,53 @@ func (g *gitlabProvider) ListPRs(ctx context.Context, acct store.GitAccount, tok
 }
 
 func (g *gitlabProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	items, _, err := g.ListPRsPageWithLimit(ctx, acct, token, scope, page, 30)
+	return items, err
+}
+
+func (g *gitlabProvider) ListPRsPageWithLimit(ctx context.Context, acct store.GitAccount, token, scope string, page, limit int) ([]PullRequest, string, error) {
 	if page < 1 {
 		page = 1
 	}
+	limit = normalizeCursorLimit(limit)
 	base, err := g.apiBase(acct)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	normScope := normalizeScope(scope)
 
-	var mrs []gitlabMRItem
+	var (
+		mrs      []gitlabMRItem
+		nextPage string
+	)
 	switch normScope {
 	case "authored":
-		u := fmt.Sprintf("%s/merge_requests?state=opened&per_page=30&page=%d&scope=created_by_me", base, page)
-		mrs, err = g.fetchMRs(ctx, acct, token, u)
+		u := fmt.Sprintf("%s/merge_requests?state=opened&per_page=%d&page=%d&scope=created_by_me", base, limit, page)
+		mrs, nextPage, err = g.fetchMRsWithNextPage(ctx, acct, token, u)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	case "review":
 		userID, _, uerr := g.currentUser(ctx, acct, token, base)
 		if uerr != nil {
-			return nil, uerr
+			return nil, "", uerr
 		}
 		var revMRs, assignedMRs []gitlabMRItem
+		var revNext, assignedNext string
 		var revErr, assignedErr error
 		if userID > 0 {
-			revURL := fmt.Sprintf("%s/merge_requests?state=opened&scope=all&reviewer_id=%d&per_page=30&page=%d", base, userID, page)
-			revMRs, revErr = g.fetchMRs(ctx, acct, token, revURL)
+			revURL := fmt.Sprintf("%s/merge_requests?state=opened&scope=all&reviewer_id=%d&per_page=%d&page=%d", base, userID, limit, page)
+			revMRs, revNext, revErr = g.fetchMRsWithNextPage(ctx, acct, token, revURL)
 		}
-		assignedURL := fmt.Sprintf("%s/merge_requests?state=opened&scope=assigned_to_me&per_page=30&page=%d", base, page)
-		assignedMRs, assignedErr = g.fetchMRs(ctx, acct, token, assignedURL)
+		assignedURL := fmt.Sprintf("%s/merge_requests?state=opened&scope=assigned_to_me&per_page=%d&page=%d", base, limit, page)
+		assignedMRs, assignedNext, assignedErr = g.fetchMRsWithNextPage(ctx, acct, token, assignedURL)
 		if revErr != nil && assignedErr != nil {
-			return nil, revErr
+			return nil, "", revErr
 		}
 		if userID == 0 && assignedErr != nil {
-			return nil, assignedErr
+			return nil, "", assignedErr
 		}
+		nextPage = firstNonEmpty(revNext, assignedNext)
 		seen := make(map[string]struct{}, len(revMRs)+len(assignedMRs))
 		dedup := make([]gitlabMRItem, 0, len(revMRs)+len(assignedMRs))
 		addUnique := func(items []gitlabMRItem) {
@@ -317,14 +378,14 @@ func (g *gitlabProvider) ListPRsPage(ctx context.Context, acct store.GitAccount,
 		addUnique(assignedMRs)
 		mrs = dedup
 	default: // "all"
-		u := fmt.Sprintf("%s/merge_requests?state=opened&scope=all&per_page=30&page=%d", base, page)
-		mrs, err = g.fetchMRs(ctx, acct, token, u)
+		u := fmt.Sprintf("%s/merge_requests?state=opened&scope=all&per_page=%d&page=%d", base, limit, page)
+		mrs, nextPage, err = g.fetchMRsWithNextPage(ctx, acct, token, u)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 
-	return gitlabMRsToPullRequests(mrs, acct.ID, normScope), nil
+	return gitlabMRsToPullRequests(mrs, acct.ID, normScope), nextPage, nil
 }
 
 func (g *gitlabProvider) GetDiff(ctx context.Context, acct store.GitAccount, token, repo string, number int) ([]DiffFile, error) {

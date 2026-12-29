@@ -222,6 +222,7 @@ func (api *WorkspacesAPI) WorkspaceDown(projectDir string) (WorkspaceActionResul
 	wasActive := api.m.activeDir != "" && sameWorkspacePath(api.m.activeDir, canon)
 	api.m.mu.RUnlock()
 	if wasActive {
+		_ = syncGlobalActiveOverlay(deps, "", false)
 		if serr := api.m.setActiveWorkspace(deps, ""); serr != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("clear active workspace: %v", serr))
 		}
@@ -305,6 +306,8 @@ func (api *WorkspacesAPI) WorkspaceSwitch(projectDir string) (WorkspaceActionRes
 	if serr := api.m.setActiveWorkspace(deps, res.Path); serr != nil {
 		res.Errors = append(res.Errors, fmt.Sprintf("persist active workspace: %v", serr))
 	}
+	nextOverlay := resolveSavedWorkspaceOverlay(deps, res.Path)
+	_ = syncGlobalActiveOverlay(deps, nextOverlay, false)
 	res.Active = true
 	if deps.OnMCPResourceUpdated != nil {
 		deps.OnMCPResourceUpdated("dev0://workspace/active")

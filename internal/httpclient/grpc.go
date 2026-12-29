@@ -82,16 +82,19 @@ type GRPCReflectionResult struct {
 
 // GRPCUnaryRequest describes a pure-Go HTTP/2 gRPC unary invocation.
 type GRPCUnaryRequest struct {
-	RequestID  string            `json:"requestId,omitempty"`
-	Target     string            `json:"target"`
-	Service    string            `json:"service"`
-	Method     string            `json:"method"`
-	Plaintext  bool              `json:"plaintext,omitempty"`
-	SkipVerify bool              `json:"skipVerify,omitempty"`
-	TimeoutSec int               `json:"timeoutSec,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
-	PayloadFmt string            `json:"payloadFmt,omitempty"` // empty | base64 | hex | json
-	Payload    string            `json:"payload,omitempty"`
+	RequestID   string            `json:"requestId,omitempty"`
+	Target      string            `json:"target"`
+	Service     string            `json:"service"`
+	Method      string            `json:"method"`
+	Plaintext   bool              `json:"plaintext,omitempty"`
+	SkipVerify  bool              `json:"skipVerify,omitempty"`
+	TimeoutSec  int               `json:"timeoutSec,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+	PayloadFmt  string            `json:"payloadFmt,omitempty"` // empty | base64 | hex | json
+	Payload     string            `json:"payload,omitempty"`
+	ProtoSchema string            `json:"protoSchema,omitempty"`
+	InputType   string            `json:"inputType,omitempty"`
+	OutputType  string            `json:"outputType,omitempty"`
 }
 
 // GRPCWireField is one decoded protobuf wire field for schema-less inspection.
@@ -119,6 +122,7 @@ type GRPCUnaryResponse struct {
 	PayloadBase64 string            `json:"payloadBase64,omitempty"`
 	PayloadBytes  int               `json:"payloadBytes"`
 	DecodedFields []GRPCWireField   `json:"decodedFields,omitempty"`
+	DecodedJSON   map[string]any    `json:"decodedJson,omitempty"`
 	DurationMs    int64             `json:"durationMs"`
 	Truncated     bool              `json:"truncated,omitempty"`
 	Warnings      []string          `json:"warnings,omitempty"`
@@ -514,7 +518,19 @@ func InvokeGRPCUnary(parentCtx context.Context, req GRPCUnaryRequest, redact fun
 	if svc == "" || method == "" || strings.ContainsAny(svc+method, " \t\r\n?#") {
 		return GRPCUnaryResponse{}, fmt.Errorf("valid gRPC service and method are required")
 	}
-	payload, err := encodeGRPCPayload(req.PayloadFmt, req.Payload)
+	var schema *GRPCProtoSchema
+	if strings.TrimSpace(req.ProtoSchema) != "" {
+		schema, err = ParseProtoSchema(req.ProtoSchema)
+		if err != nil {
+			return GRPCUnaryResponse{}, fmt.Errorf("invalid .proto schema: %w", err)
+		}
+	}
+	var payload []byte
+	if schema != nil && strings.TrimSpace(req.InputType) != "" && strings.EqualFold(strings.TrimSpace(req.PayloadFmt), "json") && strings.TrimSpace(req.Payload) != "" {
+		payload, err = EncodeProtoJSONWithSchema(schema, req.InputType, req.Payload)
+	} else {
+		payload, err = encodeGRPCPayload(req.PayloadFmt, req.Payload)
+	}
 	if err != nil {
 		return GRPCUnaryResponse{}, err
 	}
@@ -559,6 +575,18 @@ func InvokeGRPCUnary(parentCtx context.Context, req GRPCUnaryRequest, redact fun
 		}
 		warnings = append(warnings, "wire decode: "+msg)
 	}
+	var decodedJSON map[string]any
+	if schema != nil && strings.TrimSpace(req.OutputType) != "" {
+		if obj, derr := DecodeProtoWireWithSchema(schema, req.OutputType, respBytes); derr == nil {
+			decodedJSON = obj
+		} else {
+			msg := derr.Error()
+			if redact != nil {
+				msg = redact(msg)
+			}
+			warnings = append(warnings, "schema decode: "+msg)
+		}
+	}
 	return GRPCUnaryResponse{
 		Target:        u.String(),
 		FullMethod:    fullMethod,
@@ -571,6 +599,7 @@ func InvokeGRPCUnary(parentCtx context.Context, req GRPCUnaryRequest, redact fun
 		PayloadBase64: base64.StdEncoding.EncodeToString(respBytes),
 		PayloadBytes:  len(respBytes),
 		DecodedFields: decoded,
+		DecodedJSON:   decodedJSON,
 		DurationMs:    time.Since(start).Milliseconds(),
 		Truncated:     truncated,
 		Warnings:      warnings,

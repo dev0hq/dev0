@@ -563,6 +563,7 @@ func (c *Client) StartClusterShardMonitor(ctx context.Context, connID string, co
 		Addr:         want,
 		Username:     strings.TrimSpace(conn.Username),
 		Password:     password,
+		PoolSize:     1,
 		DialTimeout:  5 * time.Second,
 		ReadTimeout:  -1,
 		WriteTimeout: 5 * time.Second,
@@ -582,6 +583,16 @@ func (c *Client) StartClusterShardMonitor(ctx context.Context, connID string, co
 		opts.TLSConfig = resolveRedisTLS(conn, want, false)
 	}
 	single := redis.NewClient(opts)
+	pingCtx, pingCancel := context.WithTimeout(monCtx, 5*time.Second)
+	pingErr := single.Ping(pingCtx).Err()
+	pingCancel()
+	if pingErr != nil {
+		_ = single.Close()
+		cancel()
+		cleanupKey()
+		close(sess.done)
+		return fmt.Errorf("shard monitor handshake failed: %w", pingErr)
+	}
 	ch := make(chan string, monitorChannelCap)
 	cmd := single.Monitor(monCtx, ch)
 	cmd.Start()

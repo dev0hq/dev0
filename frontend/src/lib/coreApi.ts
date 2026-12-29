@@ -38,6 +38,7 @@ export interface DaemonOwnershipStatus {
   ownScheduler: boolean;
   ownPTY: boolean;
   ownMCP: boolean;
+  ownDataPlane: boolean;
   ownedLabels: string[];
   activeCount: number;
 }
@@ -51,12 +52,14 @@ export function getDaemonOwnershipStatus(cfg?: Pick<Config, 'daemon'> | null): D
   const ownScheduler = enabled && Boolean(d?.ownScheduler);
   const ownPTY = enabled && Boolean(d?.ownPTY);
   const ownMCP = enabled && Boolean(d?.ownMCP);
+  const ownDataPlane = enabled && Boolean(d?.ownDataPlane);
   const ownedLabels: string[] = [];
   if (ownProxy) ownedLabels.push('proxy');
   if (ownTunnels) ownedLabels.push('tunnels');
   if (ownScheduler) ownedLabels.push('scheduler');
   if (ownPTY) ownedLabels.push('pty');
   if (ownMCP) ownedLabels.push('mcp');
+  if (ownDataPlane) ownedLabels.push('data');
   return {
     enabled,
     autoStart,
@@ -65,6 +68,7 @@ export function getDaemonOwnershipStatus(cfg?: Pick<Config, 'daemon'> | null): D
     ownScheduler,
     ownPTY,
     ownMCP,
+    ownDataPlane,
     ownedLabels,
     activeCount: ownedLabels.length,
   };

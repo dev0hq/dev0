@@ -50,6 +50,7 @@
   let monitoring = $state(false);
   let activeMonConnId = '';
   let lastConnId = '';
+  let shardsSeq = 0;
   let monLines = $state.raw<ShardMonLine[]>([]);
   let monSeq = 0;
   let offMonitor: (() => void) | null = null;
@@ -67,8 +68,9 @@
         activeMonConnId = '';
       }
       lastConnId = id;
-      monLines = [];
-      errMsg = '';
+      shards = []; shardAddr = ''; diff = null; baselineJSONL = ''; candidateJSONL = ''; monLines = []; errMsg = '';
+      shardsSeq++;
+      if (id) void loadShards(id);
     }
   });
 
@@ -94,15 +96,17 @@
     if (monitoring && activeMonConnId) stopMonSilent(activeMonConnId);
   });
 
-  async function loadShards() {
-    if (!connId) return;
+  async function loadShards(targetId = connId) {
+    if (!targetId) return;
+    const seq = ++shardsSeq;
     errMsg = '';
     try {
-      const list = await redisSnapshotApi.listClusterShards(connId);
+      const list = await redisSnapshotApi.listClusterShards(targetId);
+      if (seq !== shardsSeq || targetId !== connId) return;
       shards = list ?? [];
       if (!shardAddr && shards.length > 0) shardAddr = shards[0];
     } catch (err) {
-      errMsg = String(err);
+      if (seq === shardsSeq && targetId === connId) errMsg = String(err);
     }
   }
 
@@ -254,7 +258,7 @@
       onValueChange={(v) => (shardAddr = v)}
       className="snap-shard"
     />
-    <UiButton size="sm" variant="ghost" disabled={!connId || busy} onclick={loadShards}>Shards</UiButton>
+    <UiButton size="sm" variant="ghost" disabled={!connId || busy} onclick={() => void loadShards()}>Shards</UiButton>
     <UiButton size="sm" variant="default" disabled={!connId || busy} onclick={() => capture('baseline')}>
       Capture A
     </UiButton>

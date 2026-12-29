@@ -238,6 +238,7 @@
                   <div class="tr-row-sub mono muted">
                     <span>{t.durationMs} ms</span>
                     <span>SQL {t.sqlCount}</span>
+                    <span>Redis {t.redisCount ?? 0}</span>
                     <span>Log {t.logCount}</span>
                     <span>Mail {t.mailCount}</span>
                   </div>

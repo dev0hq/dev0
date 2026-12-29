@@ -528,9 +528,17 @@ func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
 	}
 	logByReq := make(map[string][]int)
 	logByTime := make([]int, 0, len(logSnap))
+	logLowRaw := make([]string, len(logSnap))
+	logLowDetails := make([]string, len(logSnap))
 	for idx, e := range logSnap {
 		for _, rid := range logEntryRequestIDFields(e) {
 			logByReq[rid] = append(logByReq[rid], idx)
+		}
+		if e.Raw != "" {
+			logLowRaw[idx] = strings.ToLower(e.Raw)
+		}
+		if e.Details != "" {
+			logLowDetails[idx] = strings.ToLower(e.Details)
 		}
 		if e.TSUnixMilli > 0 {
 			logByTime = append(logByTime, idx)
@@ -595,13 +603,22 @@ func (api *HTTPAPI) ListRequestTraces(limit int) []RequestTraceSummary {
 		}
 		summary.RedisCount = len(seenRedis)
 
-		// Count correlated log entries (capped at maxTraceItemsPerRequest, deduplicated).
+		// Count correlated log entries (aligned with logEntryMatchesRequestID, capped at maxTraceItemsPerRequest, deduplicated).
 		seenLog := make(map[int]struct{})
 		if reqKey != "" {
 			for _, idx := range logByReq[reqKey] {
 				seenLog[idx] = struct{}{}
 				if len(seenLog) >= maxTraceItemsPerRequest {
 					break
+				}
+			}
+			for idx := 0; idx < len(logSnap) && len(seenLog) < maxTraceItemsPerRequest; idx++ {
+				if _, already := seenLog[idx]; already {
+					continue
+				}
+				if (logLowRaw[idx] != "" && strings.Contains(logLowRaw[idx], reqKey)) ||
+					(logLowDetails[idx] != "" && strings.Contains(logLowDetails[idx], reqKey)) {
+					seenLog[idx] = struct{}{}
 				}
 			}
 		}

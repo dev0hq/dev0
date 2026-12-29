@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RequestTraceDetail } from '../../modules/http/api';
+  import { httpApi, type RequestTraceDetail } from '../../modules/http/api';
 
   interface RedisActivityLike {
     id: string;
@@ -25,8 +25,44 @@
 
   let { detail }: Props = $props();
   let filterKind = $state<'all' | 'http' | 'sql' | 'redis' | 'log' | 'mail'>('all');
+  let remoteTimeline = $state.raw<{ traceId: string; totalMs: number; rows: SpanRow[] } | null>(null);
+  let loadErr = $state('');
+  let fetchSeq = 0;
+
+  $effect(() => {
+    const traceId = detail.summary.id;
+    if (!traceId) {
+      remoteTimeline = null;
+      return;
+    }
+    const seq = ++fetchSeq;
+    loadErr = '';
+    void httpApi
+      .getRequestTraceTimeline(traceId)
+      .then((res) => {
+        if (seq !== fetchSeq) return;
+        const rows: SpanRow[] = (res.spans ?? []).map((s) => ({
+          id: s.id,
+          kind: (['http', 'sql', 'redis', 'log', 'mail'].includes(s.kind) ? s.kind : 'log') as SpanRow['kind'],
+          label: s.label,
+          offsetMs: s.offsetMs,
+          durationMs: s.durationMs,
+          meta: s.meta,
+          isError: Boolean(s.isError),
+        }));
+        remoteTimeline = { traceId, totalMs: Math.max(1, res.totalMs || 1), rows };
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq) return;
+        remoteTimeline = null;
+        loadErr = String(err);
+      });
+  });
 
   const timeline = $derived.by(() => {
+    if (remoteTimeline && remoteTimeline.traceId === detail.summary.id) {
+      return { totalMs: remoteTimeline.totalMs, rows: remoteTimeline.rows };
+    }
     const baseStart = detail.summary.startedAtMs || 0;
     const reqDur = Math.max(1, detail.summary.durationMs || 0);
     let maxEnd = reqDur;
@@ -131,7 +167,9 @@
         {kind.toUpperCase()} ({count})
       </button>
     {/each}
-    <span class="tl-total mono muted">{Math.round(timeline.totalMs)} ms span</span>
+    <span class="tl-total mono muted" title={loadErr || undefined}>
+      {Math.round(timeline.totalMs)} ms span{loadErr ? ' (local)' : ''}
+    </span>
   </div>
 
   <div class="tl-axis mono muted">

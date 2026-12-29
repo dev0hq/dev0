@@ -526,6 +526,91 @@ func DecodeProtoWireWithSchema(schema *GRPCProtoSchema, messageType string, raw 
 	return decodeProtoMsgWithSchema(schema, msg, raw, 0)
 }
 
+func decodeEnumValue(ev map[string]int32, raw uint64) any {
+	for name, num := range ev {
+		if int64(num) == int64(raw) {
+			return name
+		}
+	}
+	return int32(raw)
+}
+
+func decodePackedProtoField(schema *GRPCProtoSchema, def ProtoFieldDef, raw []byte) ([]any, bool) {
+	switch def.Type {
+	case "bool", "int32", "int64", "uint32", "uint64", "sint32", "sint64":
+	case "fixed32", "sfixed32", "float", "fixed64", "sfixed64", "double":
+	default:
+		if _, ok := schema.lookupEnum(def.Type); !ok {
+			return nil, false
+		}
+	}
+	if len(raw) == 0 {
+		return nil, true
+	}
+	var vals []any
+	for len(raw) > 0 && len(vals) < 1024 {
+		switch def.Type {
+		case "fixed32", "sfixed32", "float":
+			if len(raw) < 4 {
+				return nil, false
+			}
+			u := binary.LittleEndian.Uint32(raw[:4])
+			raw = raw[4:]
+			switch def.Type {
+			case "sfixed32":
+				vals = append(vals, int64(int32(u)))
+			case "float":
+				vals = append(vals, math.Float32frombits(u))
+			default:
+				vals = append(vals, uint64(u))
+			}
+		case "fixed64", "sfixed64", "double":
+			if len(raw) < 8 {
+				return nil, false
+			}
+			u := binary.LittleEndian.Uint64(raw[:8])
+			raw = raw[8:]
+			switch def.Type {
+			case "sfixed64":
+				vals = append(vals, int64(u))
+			case "double":
+				vals = append(vals, math.Float64frombits(u))
+			default:
+				vals = append(vals, u)
+			}
+		default:
+			u, n := binary.Uvarint(raw)
+			if n <= 0 {
+				return nil, false
+			}
+			raw = raw[n:]
+			switch def.Type {
+			case "bool":
+				vals = append(vals, u != 0)
+			case "int32":
+				vals = append(vals, int64(int32(u)))
+			case "int64":
+				vals = append(vals, int64(u))
+			case "sint32":
+				vals = append(vals, int64(int32((u>>1)^-(u&1))))
+			case "sint64":
+				vals = append(vals, int64((u>>1)^-(u&1)))
+			case "uint32":
+				vals = append(vals, uint64(uint32(u)))
+			case "uint64":
+				vals = append(vals, u)
+			default:
+				if ev, ok := schema.lookupEnum(def.Type); ok {
+					vals = append(vals, decodeEnumValue(ev, u))
+				} else {
+					vals = append(vals, u)
+				}
+			}
+		}
+	}
+	return vals, true
+}
+
 func decodeProtoMsgWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, raw []byte, depth int) (map[string]any, error) {
 	if depth > maxGRPCWireDepth {
 		return nil, fmt.Errorf("decode depth exceeds %d", maxGRPCWireDepth)
@@ -545,6 +630,15 @@ func decodeProtoMsgWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, raw 
 		if hasDef {
 			key = def.Name
 		}
+		if hasDef && def.Repeated && wf.WireType == "bytes" {
+			if rawPacked, berr := base64.StdEncoding.DecodeString(wf.Base64); berr == nil {
+				if packed, ok := decodePackedProtoField(schema, def, rawPacked); ok {
+					existing, _ := out[key].([]any)
+					out[key] = append(existing, packed...)
+					continue
+				}
+			}
+		}
 		var val any
 		switch {
 		case hasDef && def.Type == "bool" && wf.Uint64 != nil:
@@ -553,9 +647,28 @@ func decodeProtoMsgWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, raw 
 			val = wf.String
 		case hasDef && def.Type == "bytes":
 			val = wf.Base64
-		case hasDef && (def.Type == "sint32" || def.Type == "sint64") && wf.Uint64 != nil:
+		case hasDef && def.Type == "int32" && wf.Uint64 != nil:
+			val = int64(int32(*wf.Uint64))
+		case hasDef && def.Type == "int64" && wf.Uint64 != nil:
+			val = int64(*wf.Uint64)
+		case hasDef && def.Type == "uint32" && wf.Uint64 != nil:
+			val = uint64(uint32(*wf.Uint64))
+		case hasDef && def.Type == "uint64" && wf.Uint64 != nil:
+			val = *wf.Uint64
+		case hasDef && def.Type == "sint32" && wf.Uint64 != nil:
+			u := *wf.Uint64
+			val = int64(int32((u >> 1) ^ -(u & 1)))
+		case hasDef && def.Type == "sint64" && wf.Uint64 != nil:
 			u := *wf.Uint64
 			val = int64((u >> 1) ^ -(u & 1))
+		case hasDef && def.Type == "sfixed32" && wf.Uint64 != nil:
+			val = int64(int32(*wf.Uint64))
+		case hasDef && def.Type == "sfixed64" && wf.Uint64 != nil:
+			val = int64(*wf.Uint64)
+		case hasDef && def.Type == "fixed32" && wf.Uint64 != nil:
+			val = uint64(uint32(*wf.Uint64))
+		case hasDef && def.Type == "fixed64" && wf.Uint64 != nil:
+			val = *wf.Uint64
 		case hasDef && def.Type == "float" && wf.Float32 != nil:
 			val = *wf.Float32
 		case hasDef && def.Type == "double" && wf.Float64 != nil:
@@ -574,17 +687,7 @@ func decodeProtoMsgWithSchema(schema *GRPCProtoSchema, msg ProtoMessageDef, raw 
 			}
 		case hasDef && wf.Uint64 != nil:
 			if ev, ok := schema.lookupEnum(def.Type); ok {
-				matched := false
-				for name, num := range ev {
-					if int64(num) == int64(*wf.Uint64) {
-						val = name
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					val = *wf.Uint64
-				}
+				val = decodeEnumValue(ev, *wf.Uint64)
 			} else {
 				val = *wf.Uint64
 			}

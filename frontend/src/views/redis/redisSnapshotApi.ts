@@ -65,9 +65,6 @@ export const redisSnapshotApi = {
   stopMonitor(connID: string): Promise<void> {
     return redisApi.redisStopMonitor(connID);
   },
-  saveSnapshotFile(path: string, jsonl: string): Promise<void> {
-    return redisApi.redisSaveKeyspaceSnapshotFile(path, jsonl);
-  },
   loadSnapshotFile(path: string): Promise<string> {
     return redisApi.redisLoadKeyspaceSnapshotFile(path);
   },

@@ -20,7 +20,8 @@ export function createLogsFileState(deps: LogsFileDeps) {
   let loadingFile = $state(false);
   let listErr = $state('');
   let tailErr = $state('');
-  let watchedFile = $state('');
+  let watchedFiles = $state.raw<string[]>([]);
+  const watchedFile = $derived(watchedFiles[0] ?? '');
   let errorGroups = $state.raw<ErrorGroup[]>([]);
   let groupErr = $state('');
   let presets = $state.raw<LogFilterPreset[]>([]);
@@ -110,16 +111,24 @@ export function createLogsFileState(deps: LogsFileDeps) {
     if (unique.length === 0) return;
     selectedFiles = unique;
     await loadFile(false);
+    const active: string[] = [];
     for (const p of unique) {
       try {
         await logsApi.watchLogFile(p, selectedParser);
+        if (destroyed) {
+          void logsApi.stopLogFileWatch(p);
+          continue;
+        }
+        active.push(p);
       } catch {
         // Ignore individual missing/disallowed watch targets when restoring a set.
       }
     }
     if (!destroyed) {
-      watchedFile = unique[0];
-      deps.onLog?.('logs', 'ok', `Restored ${unique.length} watched log file(s)`);
+      const prevExtras = watchedFiles.filter((p) => !active.includes(p));
+      for (const prev of prevExtras) void logsApi.stopLogFileWatch(prev);
+      watchedFiles = active;
+      deps.onLog?.('logs', 'ok', `Restored ${active.length} watched log file(s)`);
     }
   }
 
@@ -152,25 +161,27 @@ export function createLogsFileState(deps: LogsFileDeps) {
   async function toggleBackendWatch() {
     const targetFile = selectedFile;
     if (!targetFile) return;
-    if (watchedFile === targetFile) {
+    if (watchedFiles.includes(targetFile)) {
       try {
         await logsApi.stopLogFileWatch(targetFile);
       } catch {
         // Ignore teardown watch error.
       }
       if (!destroyed) {
-        watchedFile = '';
+        watchedFiles = watchedFiles.filter((p) => p !== targetFile);
         deps.onLog?.('logs', 'info', 'Stopped streaming log file into App events');
       }
       return;
     }
-    if (watchedFile) {
-      const prevFile = watchedFile;
-      watchedFile = '';
-      try {
-        await logsApi.stopLogFileWatch(prevFile);
-      } catch {
-        // Ignore teardown watch error.
+    if (watchedFiles.length > 0) {
+      const prevList = [...watchedFiles];
+      watchedFiles = [];
+      for (const prevFile of prevList) {
+        try {
+          await logsApi.stopLogFileWatch(prevFile);
+        } catch {
+          // Ignore teardown watch error.
+        }
       }
     }
     try {
@@ -179,7 +190,7 @@ export function createLogsFileState(deps: LogsFileDeps) {
         void logsApi.stopLogFileWatch(targetFile);
         return;
       }
-      watchedFile = targetFile;
+      watchedFiles = [targetFile];
       deps.onLog?.('logs', 'ok', `Streaming ${fileBasename(targetFile)} into App events`);
     } catch (err) {
       if (!destroyed) tailErr = String(err);
@@ -246,7 +257,9 @@ export function createLogsFileState(deps: LogsFileDeps) {
 
   function dispose() {
     destroyed = true;
-    if (watchedFile) void logsApi.stopLogFileWatch(watchedFile);
+    const toStop = [...watchedFiles];
+    watchedFiles = [];
+    for (const p of toStop) void logsApi.stopLogFileWatch(p);
   }
 
   return {

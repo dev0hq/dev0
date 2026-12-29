@@ -313,15 +313,15 @@ func (api *SitesAPI) ProvisionWorktreeStack(req WorktreeStackRequest) (store.Wor
 		rollbackAll()
 		return store.WorktreeStack{}, fmt.Errorf("save worktree stack: %w", err)
 	}
+
+	vhosts.InvalidateSitesCache()
+	api.m.refreshRunningDNSDomains(deps)
+	api.m.reloadNativeProxyIfRunning()
 	if req.RunHooks && tpl != nil && len(tpl.PostCreate) > 0 {
 		if herr := runTrustedWorktreeHooks(deps, parent.Path, wtPath, "postCreate", tpl.PostCreate); herr != nil {
 			return stack, herr
 		}
 	}
-
-	vhosts.InvalidateSitesCache()
-	api.m.refreshRunningDNSDomains(deps)
-	api.m.reloadNativeProxyIfRunning()
 	deps.Log("worktree", "ok", fmt.Sprintf("provisioned %s -> %s (dbCloned=%v tls=%v)", stack.Domain, filepath.Base(stack.WorktreePath), req.CloneDB, stack.TLSEnabled))
 	return stack, nil
 }
@@ -387,7 +387,7 @@ func (api *SitesAPI) TeardownWorktreeStackWithOptions(stackID string, force, con
 				}
 				deps.Log("worktree", "warn", fmt.Sprintf("skipping DB drop for %s: %v", stack.Domain, rerr))
 			} else {
-				if db.IsProdEnv(conn.Env) {
+				if db.IsProdEnv(conn.Env) && !confirmProd {
 					return fmt.Errorf("refusing to drop cloned database on production connection %q (env=%q)", conn.Label, conn.Env)
 				}
 				dropConn = conn

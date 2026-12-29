@@ -207,8 +207,13 @@ func InvokeGRPCServerStream(parentCtx context.Context, req GRPCStreamRequest, on
 			onFrame(sf)
 		}
 	}
-	if len(frames) >= maxMsgs {
-		truncated = true
+	if !truncated && len(frames) >= maxMsgs {
+		// Only mark truncated when more stream data remains after hitting maxMsgs.
+		var probe [1]byte
+		pn, perr := resp.Body.Read(probe[:])
+		if pn > 0 || (perr != nil && perr != io.EOF) {
+			truncated = true
+		}
 	}
 
 	gStatus, gMsg := grpcStatusFromResponse(resp.Header, resp.Trailer)

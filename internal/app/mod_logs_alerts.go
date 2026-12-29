@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/logs"
@@ -55,7 +56,45 @@ type LogAlertMatch struct {
 var (
 	logAlertCooldownMu sync.Mutex
 	logAlertLastFired  = make(map[string]time.Time)
+
+	logAlertRegexMu    sync.RWMutex
+	logAlertRegexGen   atomic.Uint64
+	logAlertRegexCache = make(map[string]*regexp.Regexp)
 )
+
+func compiledAlertRegex(pattern string) (*regexp.Regexp, error) {
+	logAlertRegexMu.RLock()
+	re, ok := logAlertRegexCache[pattern]
+	logAlertRegexMu.RUnlock()
+	if ok {
+		return re, nil
+	}
+	re, err := regexp.Compile("(?i)" + pattern)
+	if err != nil {
+		return nil, err
+	}
+	logAlertRegexMu.Lock()
+	logAlertRegexCache[pattern] = re
+	logAlertRegexMu.Unlock()
+	return re, nil
+}
+
+func precompileAlertRules(gen uint64, rules []LogAlertRule) {
+	next := make(map[string]*regexp.Regexp, len(rules))
+	for _, r := range rules {
+		if !r.Enabled || r.Pattern == "" {
+			continue
+		}
+		if re, err := regexp.Compile("(?i)" + r.Pattern); err == nil {
+			next[r.Pattern] = re
+		}
+	}
+	logAlertRegexMu.Lock()
+	if gen >= logAlertRegexGen.Load() {
+		logAlertRegexCache = next
+	}
+	logAlertRegexMu.Unlock()
+}
 
 func ensureLogAlertRulesTable(db *store.DB) error {
 	if db == nil || db.SQL() == nil {
@@ -249,6 +288,8 @@ func (m *LogsModule) reloadAlertRules(db *store.DB) {
 	m.mu.Lock()
 	m.alertRules = rules
 	m.mu.Unlock()
+	gen := logAlertRegexGen.Add(1)
+	go precompileAlertRules(gen, rules)
 }
 
 func (m *LogsModule) evalLiveAlert(entry logs.Entry) {
@@ -302,7 +343,7 @@ func matchLogAlertRules(rules []LogAlertRule, entries []logs.Entry, now time.Tim
 		if !rule.Enabled {
 			continue
 		}
-		re, err := regexp.Compile("(?i)" + rule.Pattern)
+		re, err := compiledAlertRegex(rule.Pattern)
 		if err != nil {
 			continue
 		}
