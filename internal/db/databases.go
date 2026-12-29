@@ -42,6 +42,10 @@ var (
 		"postgres":           true,
 		"template0":          true,
 		"template1":          true,
+		"master":             true,
+		"tempdb":             true,
+		"model":              true,
+		"msdb":               true,
 	}
 	charsetRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	collationRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -263,6 +267,13 @@ func buildCreateDatabaseSQL(eng, name, charset, collation string) (string, error
 		}
 		if col != "" {
 			fmt.Fprintf(&b, " LC_COLLATE '%s'", col)
+		}
+	case "mssql":
+		if cs != "" {
+			return "", fmt.Errorf("MSSQL does not support CHARACTER SET on CREATE DATABASE; specify a collation instead")
+		}
+		if col != "" {
+			fmt.Fprintf(&b, " COLLATE %s", col)
 		}
 	default:
 		return "", fmt.Errorf("unsupported database engine %q", eng)

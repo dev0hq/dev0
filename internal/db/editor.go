@@ -483,16 +483,46 @@ func (m *Manager) GetTableDetails(conn store.DBConnection, password, table strin
 			}
 			_ = rows.Err()
 		}
+	case "mssql":
+		if createSQL, idxs, err := getMSSQLTableDDL(ctx, handle, table, qTbl); err == nil {
+			out.DDL = createSQL
+			for _, idx := range idxs {
+				out.Indexes = append(out.Indexes, idx.Name)
+			}
+		}
+		schemaName, tblName := splitMSSQLTable(table)
+		if rows, err := handle.QueryContext(ctx, `
+			SELECT t.name
+			FROM sys.triggers t
+			JOIN sys.tables tbl ON tbl.object_id = t.parent_id
+			JOIN sys.schemas s ON s.schema_id = tbl.schema_id
+			WHERE s.name = @p1 AND tbl.name = @p2 AND t.is_ms_shipped = 0
+			ORDER BY t.name`, schemaName, tblName); err == nil {
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var name string
+				if rows.Scan(&name) == nil {
+					out.Triggers = append(out.Triggers, name)
+				}
+			}
+			_ = rows.Err()
+		}
 	}
 	return out, nil
 }
 
-func formatSQLLiteralPreview(v any) string {
+func formatSQLLiteralPreviewForEngine(engine string, v any) string {
 	if v == nil {
 		return "NULL"
 	}
 	switch val := v.(type) {
 	case bool:
+		if isMSSQL(engine) {
+			if val {
+				return "1"
+			}
+			return "0"
+		}
 		if val {
 			return "TRUE"
 		}
@@ -527,7 +557,7 @@ func PreviewBatchEditsSQL(engine, table string, edits []RowEdit) (string, error)
 			if err != nil {
 				return "", err
 			}
-			fmt.Fprintf(&sb, "UPDATE %s SET %s = %s WHERE %s;\n", qTbl, qCol, formatSQLLiteralPreview(e.NewVal), where)
+			fmt.Fprintf(&sb, "UPDATE %s SET %s = %s WHERE %s;\n", qTbl, qCol, formatSQLLiteralPreviewForEngine(engine, e.NewVal), where)
 		case "delete":
 			where, err := formatPKWherePreview(engine, e.Key)
 			if err != nil {
@@ -551,7 +581,7 @@ func PreviewBatchEditsSQL(engine, table string, edits []RowEdit) (string, error)
 					return "", err
 				}
 				qCols = append(qCols, qk)
-				vals = append(vals, formatSQLLiteralPreview(e.Values[k]))
+				vals = append(vals, formatSQLLiteralPreviewForEngine(engine, e.Values[k]))
 			}
 			fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES (%s);\n", qTbl, strings.Join(qCols, ", "), strings.Join(vals, ", "))
 		default:
@@ -581,7 +611,7 @@ func formatPKWherePreview(engine string, pkValues map[string]any) (string, error
 				return "", err
 			}
 		}
-		parts = append(parts, fmt.Sprintf("%s = %s", qk, formatSQLLiteralPreview(pkValues[k])))
+		parts = append(parts, fmt.Sprintf("%s = %s", qk, formatSQLLiteralPreviewForEngine(engine, pkValues[k])))
 	}
 	return strings.Join(parts, " AND "), nil
 }

@@ -209,7 +209,7 @@ func TestDBProBackupKeyringRefsCRUDAndDecompCap(t *testing.T) {
 		t.Fatal("expected secret stored in OS keyring")
 	}
 
-	// Verify decompression cap rejects oversized payload.
+	// Verify decompression cap rejects oversized payload with the explicit safety limit error (not io.ErrClosedPipe).
 	var gz bytes.Buffer
 	gzw := gzip.NewWriter(&gz)
 	_, _ = gzw.Write([]byte(strings.Repeat("SELECT 1;\n", 100)))
@@ -224,6 +224,41 @@ func TestDBProBackupKeyringRefsCRUDAndDecompCap(t *testing.T) {
 	}
 	if _, err := restoreEncryptedBackupWithCap(sqlMgr, tgtConn, "", bombPath, "super-secret-standalone", 128); err == nil || !strings.Contains(err.Error(), "safety limit") {
 		t.Fatalf("expected decompression cap error, got %v", err)
+	}
+
+	// Verify zero plaintext temp files exist in dir after streaming backup + restore round-trip.
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TEMP", dir)
+	t.Setenv("TMP", dir)
+	zeroOut := filepath.Join(dir, "zero-plain.sql.gz.enc")
+	if _, err := api.ExportEncryptedDBBackupV2(srcConn.ID, db.SQLExportOptions{
+		OutPath:            zeroOut,
+		IncludeDropTable:   true,
+		IncludeCreateTable: true,
+		IncludeData:        true,
+	}, ref.PassphraseRef); err != nil {
+		t.Fatalf("ExportEncryptedDBBackupV2 zero-plain: %v", err)
+	}
+	freshFile := filepath.Join(dir, "fresh-restored.sqlite")
+	freshConn := store.DBConnection{ID: "p-fresh", Label: "Fresh", Engine: "sqlite", FilePath: freshFile, Env: "local"}
+	if err := api.m.deps.DB.SaveDBConnection(freshConn); err != nil {
+		t.Fatalf("save fresh conn: %v", err)
+	}
+	if _, err := api.RestoreEncryptedDBBackupV2(freshConn.ID, zeroOut, ref.PassphraseRef, false); err != nil {
+		t.Fatalf("RestoreEncryptedDBBackupV2 fresh: %v", err)
+	}
+	checkRes, err := api.RunDBQuery("", freshConn.ID, "SELECT id, name FROM users ORDER BY id", 10, 0)
+	if err != nil || len(checkRes.Rows) != 2 || checkRes.Rows[1][1] != "Bob" {
+		t.Fatalf("restored fresh DB mismatch: res=%+v err=%v", checkRes, err)
+	}
+	// Check no plaintext staging files remain.
+	entries, err := filepath.Glob(filepath.Join(dir, "*stage*"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected staging files: %v (err=%v)", entries, err)
+	}
+	restoreEntries, err := filepath.Glob(filepath.Join(dir, "*enc2restore*"))
+	if err != nil || len(restoreEntries) != 0 {
+		t.Fatalf("unexpected plaintext restore files: %v (err=%v)", restoreEntries, err)
 	}
 
 	// Delete removes both SQLite row and OS keyring entry.

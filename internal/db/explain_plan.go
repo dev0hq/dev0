@@ -170,7 +170,9 @@ func ExplainQueryPlan(ctx context.Context, handle *sql.DB, engine, sqlStr string
 	if trimmed == "" {
 		return ExplainPlanResult{}, fmt.Errorf("query is empty")
 	}
-	stmts, unclosed := scanAndSplitSQL(trimmed)
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	mode := sqlScanModeForDialect(NormalizeSQLDialect(eng))
+	stmts, unclosed, _ := scanAndSplitSQLWithMode(trimmed, mode)
 	if unclosed {
 		return ExplainPlanResult{}, fmt.Errorf("blocked: SQL contains unterminated string literal or comment")
 	}
@@ -180,7 +182,6 @@ func ExplainQueryPlan(ctx context.Context, handle *sql.DB, engine, sqlStr string
 	if err := ValidateQuery(trimmed, true, true); err != nil {
 		return ExplainPlanResult{}, err
 	}
-	eng := strings.ToLower(strings.TrimSpace(engine))
 	stmt := strings.TrimRight(trimmed, "; \t\r\n")
 	if analyze && firstSQLVerb(stmt) == "EXPLAIN" {
 		return ExplainPlanResult{}, fmt.Errorf("pass the underlying SELECT/WITH query without an EXPLAIN prefix")

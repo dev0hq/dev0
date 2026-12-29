@@ -272,37 +272,20 @@ func RunScheduledEncryptedBackup(
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	tmpFile, err := os.CreateTemp(backupDir, ".dev0-schedstage-*.sql.gz")
-	if err != nil {
-		return ScheduledBackupRunResult{}, fmt.Errorf("create staging dump file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() { _ = os.Remove(tmpPath) }()
+	prefix := EncryptedBackupPrefix(conn.Label)
+	now := time.Now().UTC()
+	outPath := uniqueEncryptedBackupPath(backupDir, prefix, now)
 
 	start := time.Now()
-	expRes, err := mgr.ExportSQLAdvanced(runCtx, conn, dbPassword, SQLExportOptions{
+	expRes, err := mgr.ExportEncryptedSQLStream(runCtx, conn, dbPassword, SQLExportOptions{
 		IncludeDropTable:   true,
 		IncludeCreateTable: true,
 		IncludeData:        true,
 		Gzip:               true,
-		OutPath:            tmpPath,
-	}, nil)
+		OutPath:            outPath,
+	}, passphrase, nil)
 	if err != nil {
 		return ScheduledBackupRunResult{}, scrubErrSecret(scrubErrSecret(err, dbPassword), passphrase)
-	}
-
-	inFile, err := os.Open(tmpPath)
-	if err != nil {
-		return ScheduledBackupRunResult{}, fmt.Errorf("open staged gzip dump: %w", err)
-	}
-	defer func() { _ = inFile.Close() }()
-
-	prefix := EncryptedBackupPrefix(conn.Label)
-	now := time.Now().UTC()
-	outPath := uniqueEncryptedBackupPath(backupDir, prefix, now)
-	if _, err := WriteEncryptedBackupStreamFile(outPath, inFile, passphrase); err != nil {
-		return ScheduledBackupRunResult{}, scrubErrSecret(err, passphrase)
 	}
 
 	retention := sched.Retention
@@ -313,16 +296,12 @@ func RunScheduledEncryptedBackup(
 	}
 	fsutil.PruneBackups(backupDir, prefix, retention)
 
-	var encBytes int64
-	if st, serr := os.Stat(outPath); serr == nil {
-		encBytes = st.Size()
-	}
 	return ScheduledBackupRunResult{
 		ScheduleID: sched.ID,
 		OutPath:    outPath,
 		FileName:   filepath.Base(outPath),
 		Rows:       expRes.Rows,
-		Bytes:      encBytes,
+		Bytes:      expRes.Bytes,
 		DurationMs: time.Since(start).Milliseconds(),
 		ExecutedAt: now.Format(time.RFC3339),
 	}, nil

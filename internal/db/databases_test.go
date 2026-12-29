@@ -140,8 +140,8 @@ func TestCreateAndDropDatabaseValidation(t *testing.T) {
 		t.Fatalf("expected clear SQLite error, got %v", err)
 	}
 
-	// System DBs blocked on DropDatabase.
-	for _, sysDB := range []string{"mysql", "information_schema", "performance_schema", "sys", "postgres", "template0", "template1", "MYSQL"} {
+	// System DBs blocked on DropDatabase (MySQL, Postgres, and MSSQL).
+	for _, sysDB := range []string{"mysql", "information_schema", "performance_schema", "sys", "postgres", "template0", "template1", "master", "tempdb", "model", "msdb", "MYSQL", "MASTER"} {
 		pg := store.DBConnection{Label: "PG", Engine: "postgres"}
 		err := mgr.DropDatabase(context.Background(), pg, "", sysDB)
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "system database") {
@@ -157,6 +157,17 @@ func TestCreateAndDropDatabaseValidation(t *testing.T) {
 	pgSQL, err := buildCreateDatabaseSQL("postgres", "analytics_db", "UTF8", "en_US.UTF-8")
 	if err != nil || pgSQL != `CREATE DATABASE "analytics_db" ENCODING 'UTF8' LC_COLLATE 'en_US.UTF-8';` {
 		t.Fatalf("unexpected postgres SQL: %q (%v)", pgSQL, err)
+	}
+	msSQL, err := buildCreateDatabaseSQL("mssql", "analytics_db", "", "Latin1_General_CI_AS")
+	if err != nil || msSQL != "CREATE DATABASE [analytics_db] COLLATE Latin1_General_CI_AS;" {
+		t.Fatalf("unexpected mssql SQL: %q (%v)", msSQL, err)
+	}
+	msSQLPlain, err := buildCreateDatabaseSQL("mssql", "analytics_db", "", "")
+	if err != nil || msSQLPlain != "CREATE DATABASE [analytics_db];" {
+		t.Fatalf("unexpected plain mssql SQL: %q (%v)", msSQLPlain, err)
+	}
+	if _, err := buildCreateDatabaseSQL("mssql", "analytics_db", "utf8mb4", ""); err == nil {
+		t.Fatal("expected error when MSSQL CREATE DATABASE specifies charset")
 	}
 	if _, err := buildCreateDatabaseSQL("mysql", "bad; DROP TABLE x", "", ""); err == nil {
 		t.Fatal("expected unsafe database name error")
