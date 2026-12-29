@@ -79,6 +79,9 @@ func (ds *planDriftStore) hydrateLocked(deps Deps) {
 				ds.baselines[connID] = snap
 			}
 		}
+		if err := rows.Err(); err != nil && deps.Log != nil {
+			deps.Log("db", "warn", fmt.Sprintf("plan drift baseline hydrate error: %v", err))
+		}
 	}
 	if rows, err := deps.DB.SQL().Query(
 		`SELECT report_json FROM db_plan_drift_alerts ORDER BY id DESC LIMIT ?`, maxPlanDriftRing,
@@ -94,6 +97,9 @@ func (ds *planDriftStore) hydrateLocked(deps Deps) {
 			if json.Unmarshal([]byte(raw), &rep) == nil {
 				rev = append(rev, rep)
 			}
+		}
+		if err := rows.Err(); err != nil && deps.Log != nil {
+			deps.Log("db", "warn", fmt.Sprintf("plan drift alert hydrate error: %v", err))
 		}
 		ds.alerts = make([]db.PlanDriftReport, 0, len(rev))
 		for i := len(rev) - 1; i >= 0; i-- {
