@@ -74,12 +74,12 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `v8.spec.mjs` | 4 | Clean `v8.0.0` studio sweep (HTTP, Database, Redis), Command Palette filter/`Escape` close, Settings dark/light layout guard at `1024x680`, and shell navigation/statusbar accessibility check. |
 | `worktrees.spec.mjs` | 3 | Worktree badges & sidebar filter, Launch Worktree Stack dialog domain/clone preview, and production DB refusal banner with disabled launch. |
 | `backups-explain.spec.mjs` | 3 | Visual `EXPLAIN` plan & sequential scan warning, named SQL parameter prompt, and `.dev0/queries` repo SQL drawer + Backup Schedules tab. |
-| `mcp-plugins.spec.mjs` | 3 | Wildcard MCP rule blocking & non-prod session rules, filtered redacted MCP audit log JSON/CSV export, and IPC v6 daemon ownership toggles + Request Trace drawer from HTTP Traffic. |
+| `mcp-plugins.spec.mjs` | 3 | Wildcard MCP rule blocking & non-prod session rules, filtered redacted MCP audit log JSON/CSV export, and daemon ownership toggles (legacy `IPC v6` spec label) + Request Trace drawer from HTTP Traffic. |
 | `updater-settings.spec.mjs` | 3 | Ed25519 trust badge & update check flow, unsigned checksum-only badge & signature error surface, and About metadata / auto-check toggle / global hotkey field. |
 | `redis-studio.spec.mjs` | 3 | Redis toolbar modes & connection selector, Stats & Slowlog / Lua & Pipeline tab sweep, and filtered prefix memory pattern controls. |
 | `http-studio.spec.mjs` | 3 | Keyring-backed persistent Cookie Jar dialog, REST/GraphQL/WS/SSE protocol switcher, and Multipart body builder. |
 | `reviews-ci.spec.mjs` | 3 | PR list & scope switcher, structured CI Checks panel with expandable run annotations, and Files/Conversation tab switching. |
-| `daemon-settings.spec.mjs` | 4 | Daemon ownership toggles (`ownProxy`, `ownTunnels`, `ownScheduler`, `ownPTY`, `ownMCP`), IPC v8 status copy, update channel selector, and MCP settings guards. |
+| `daemon-settings.spec.mjs` | 4 | Daemon ownership toggles (`ownProxy`, `ownTunnels`, `ownScheduler`, `ownPTY`, `ownMCP`), IPC protocol status copy, update channel selector, and MCP settings guards. |
 | `grpc-graphql.spec.mjs` | 4 | Pure-Go gRPC tester pane (`Fields`/`Headers`/`Trailers`/`Raw`, cancel/timeout), GraphQL WS subscription pane, and unified HTTP tab controls. |
 | `logs-alerts-plugins.spec.mjs` | 4 | Logs alert rules dialog, saved watch sets & export controls, and Plugin Tab host lifecycle. |
 | `plan-diff-tx.spec.mjs` | 4 | SQL Plan Diff pane reset/comparison controls, DB pinned transaction controls (`SAVEPOINT`/isolation), and Data Diff v2 / backup keyring dialogs. |
@@ -89,5 +89,5 @@ npx --prefix e2e playwright test --config e2e/playwright.config.mjs
 | `plan-drift.spec.mjs` | 5 | SQLite Plan Drift Diff workspace tab, Query/Diff round-trip, connection tree, narrow viewport, and landmark preservation. |
 | `file-analytics.spec.mjs` | 5 | Pure-Go File Analytics SQL tab under Database Query workspace, overflow guards at `1280x720` and `1024x680`, and tablist persistence. |
 | `grpc-streaming.spec.mjs` | 5 | Live gRPC streaming mode rendering, Reflect button presence, HTTP mode cycling (`gRPC`/`Traffic`/`Client`), and narrow viewport guards. |
-| `daemon-dataplane.spec.mjs` | 5 | `daemon.ownDataPlane` opt-in toggle, IPC v8 status copy, enable gating, AI & MCP Hub round-trip, and narrow viewport layout. |
+| `daemon-dataplane.spec.mjs` | 5 | `daemon.ownDataPlane` toggle, IPC protocol status copy (currently asserts `/IPC v8/` pending UI text bump), enable gating, AI & MCP Hub round-trip, and narrow viewport layout. |
 | `v10-readiness.spec.mjs` | 5 | Integrated `v10.0.0` readiness matrix sweep across studios, light/dark theme switching, landmarks at `1024x680`, and Settings upgrade prep. |

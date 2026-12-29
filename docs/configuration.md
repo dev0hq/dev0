@@ -68,6 +68,7 @@ When `config.Load` reads `config.json`:
     "minimizeToTray": true,
     "notificationsEnabled": true,
     "autoCheckUpdates": false,
+    "updateChannel": "stable",
     "globalHotkey": ""
   },
   "safety": {
@@ -120,7 +121,8 @@ When `config.Load` reads `config.json`:
     "engine": "native",
     "httpPort": 80,
     "httpsPort": 443,
-    "trafficCapture": false
+    "trafficCapture": false,
+    "fastCgiKeepAlive": true
   },
   "windowSync": {
     "enabled": true,
@@ -166,6 +168,7 @@ When `config.Load` reads `config.json`:
 | `desktop` | `minimizeToTray` | `bool` | `true` | Hide `main` window to tray on close |
 | `desktop` | `notificationsEnabled` | `bool` | `true` | Native OS notifications |
 | `desktop` | `autoCheckUpdates` | `bool` | `false` | Periodic GitHub Releases check |
+| `desktop` | `updateChannel` | `"stable" \| "prerelease"` | `"stable"` | Release channel checked by the in-app updater |
 | `desktop` | `globalHotkey` | `string` | `""` | System-wide shortcut accelerator |
 | `safety` | `safeModeDefault` | `bool` | `true` | Default Redis/DB/MCP safe mode state |
 | `mcp` | `enabled` | `bool` | `false` | Enables opt-in `dev0 --mcp` and loopback MCP HTTP Hub |
@@ -184,9 +187,9 @@ When `config.Load` reads `config.json`:
 | `daemon` | `ownProxy` | `bool` | `false` | Transfer reverse proxy listener ownership to `dev0d` (`proxy.{status,reload}`) |
 | `daemon` | `ownTunnels` | `bool` | `false` | Keep loopback SSH port-forward tunnels alive inside `dev0d` (`tunnel.{up,down,list}`) |
 | `daemon` | `ownScheduler` | `bool` | `false` | Run cron and scheduled encrypted backups inside `dev0d` (`jobs.{list,trigger,history}`) |
-| `daemon.ownPTY` | `bool` | `false` | Host persistent detachable PTY sessions in `dev0d` `pty_mux` (`pty.stream`, cap `32`) |
-| `daemon.ownMCP` | `bool` | `true` | Host unified Wails-free MCP Hub in `dev0d` (mutating calls fail closed without GUI approver) |
-| `daemon.ownDataPlane` | `bool` | `true` | Host live DB/Redis pools and credit-flow-controlled streams in `dev0d` (`DBPoolBroker` v3) |
+| `daemon` | `ownPTY` | `bool` | `false` | Host persistent detachable PTY sessions in `dev0d` `pty_mux` (`pty.stream`, cap `32`) |
+| `daemon` | `ownMCP` | `bool` | `true` | Host unified Wails-free MCP Hub in `dev0d` (mutating calls fail closed without GUI approver) |
+| `daemon` | `ownDataPlane` | `bool` | `true` | Host live DB/Redis pools and credit-flow-controlled streams in `dev0d` (`DBPoolBroker` v3) |
 | `mcp` | `policy` | `object` | `allowNonProdSessionRules: true`, `60`, `1000` | Bounds in-memory non-prod session rules and audit export rows (`maxSessionRuleTtlMin: 0–1440`, `auditExportMaxRows: 0–50000`) |
 | `worktrees` | `autoCloneDb` / `autoCleanup` / `maxActive` | `bool` / `bool` / `int` | `false` / `true` / `10` | Ephemeral worktree stack defaults (`baseDir`, `domainSuffix`, `maxActive: 0–100`) |
 | `remotes` | `defaultTimeoutSec` | `int` | `30` | Default SSH command timeout for remote devboxes (`0–3600`) |
@@ -195,6 +198,7 @@ When `config.Load` reads `config.json`:
 | `proxy` | `httpPort` | `int` | `80` | Loopback HTTP listener port (`1–65535`) |
 | `proxy` | `httpsPort` | `int` | `443` | Loopback HTTPS listener port (`1–65535`) |
 | `proxy` | `trafficCapture` | `bool` | `false` | Opt-in HTTP traffic capture tap (`256 KiB` cap) |
+| `proxy` | `fastCgiKeepAlive` | `bool` | `true` | Reuse FastCGI PHP connections in the native proxy (`FCGI_KEEP_CONN` pool) |
 | `windowSync` | `enabled` | `bool` | `true` | Enables live multi-window sync via `dev0d` IPC v9 (`WindowSyncHub` v3) |
 | `windowSync` | `syncActiveWorkspace` | `bool` | `true` | Syncs active workspace selection across open `dev0` windows |
 | *(root)* | `activeOverlay` | `string` | `""` | Optional active `.dev0.json` v9 overlay name (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) |

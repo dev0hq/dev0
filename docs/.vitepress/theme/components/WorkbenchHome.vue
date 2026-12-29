@@ -199,8 +199,8 @@ async function copySnippet() {
 }
 
 const metrics = [
-  { label: 'dev0.exe (Wave 3)', value: '46.21 MiB', note: 'stripped (48,452,096 B) · budget ≤ 48 MiB' },
-  { label: 'dev0d.exe (Wave 3)', value: '23.25 MiB', note: 'stripped (24,374,272 B) · IPC v9 · budget ≤ 25 MiB' },
+  { label: 'dev0.exe (v10.0.0)', value: '46.21 MiB', note: 'stripped (48,452,096 B) · budget ≤ 48 MiB' },
+  { label: 'dev0d.exe (v10.0.0)', value: '23.25 MiB', note: 'stripped (24,374,272 B) · IPC v9 · budget ≤ 25 MiB' },
   { label: 'Eager index.js', value: '23.91 kB gz', note: '73.29 kB raw · 0 Svelte warnings · budget ≤ 80 kB / ≤ 26 kB gz' },
   { label: 'Fuzz targets & E2E', value: '72 / 24', note: '4×18 shard fuzz · 216/216 unit tests (38 files)' },
   { label: 'Idle PrivWS (v1.x ref)', value: '109.5 MB', note: 'Incl. 6 WebView2 procs (vs 6.6 MB Laragon Win32)' },

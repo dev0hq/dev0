@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -73,7 +73,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -171,6 +171,25 @@ jobs:
           }
           if ($env:DEV0_REGISTRY_PUBKEY -and $env:DEV0_REGISTRY_PUBKEY.Trim().Length -gt 0) {
             $regKey = $env:DEV0_REGISTRY_PUBKEY.Trim() -replace '\s+', ''
+            $regValid = $false
+            if ($regKey -match '^[0-9A-Fa-f]{64}$') {
+              $regValid = $true
+            } elseif ($regKey -match '^[A-Za-z0-9+/]+={0,2}$' -or $regKey -match '^[A-Za-z0-9_-]+={0,2}$') {
+              $regPad = $regKey.Replace('-', '+').Replace('_', '/')
+              switch ($regPad.Length % 4) {
+                2 { $regPad += '==' }
+                3 { $regPad += '=' }
+              }
+              try {
+                $regBytes = [Convert]::FromBase64String($regPad)
+                if ($regBytes.Length -eq 32) { $regValid = $true }
+              } catch {
+                $regValid = $false
+              }
+            }
+            if (-not $regValid) {
+              throw 'DEV0_REGISTRY_PUBKEY must be a 32-byte Ed25519 public key encoded as 64 hex chars or base64.'
+            }
             $ldflags += " -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=$regKey"
           } else {
             Write-Output '::notice::DEV0_REGISTRY_PUBKEY is not configured; plugin registry requires explicit user pin.'
@@ -249,7 +268,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -287,15 +306,36 @@ jobs:
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          else
+            echo "::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) prerelease binary."
           fi
-          if [[ -n "${DEV0_RUNTIME_FEED_PUBKEY:-}" ]]; then
-            rf_b64="$(printf '%s' "$DEV0_RUNTIME_FEED_PUBKEY" | tr -d '[:space:]')"
+          rf_b64="$(printf '%s' "${DEV0_RUNTIME_FEED_PUBKEY:-}" | tr -d '[:space:]')"
+          if [[ -n "$rf_b64" ]]; then
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_RUNTIME_FEED_PUBKEY length: {len(raw)} bytes"' "$rf_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=${rf_b64}"
+          else
+            echo "::notice::DEV0_RUNTIME_FEED_PUBKEY is not configured; runtime feeds will remain unpinned."
           fi
-          if [[ -n "${DEV0_REGISTRY_PUBKEY:-}" ]]; then
-            reg_key="$(printf '%s' "$DEV0_REGISTRY_PUBKEY" | tr -d '[:space:]')"
+          reg_key="$(printf '%s' "${DEV0_REGISTRY_PUBKEY:-}" | tr -d '[:space:]')"
+          if [[ -n "$reg_key" ]]; then
+            python3 - "$reg_key" <<'PY'
+          import base64, re, sys
+          k = sys.argv[1]
+          if re.fullmatch(r"[0-9A-Fa-f]{64}", k):
+            sys.exit(0)
+          if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", k) or re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", k):
+            pad = k + "=" * ((4 - len(k) % 4) % 4)
+            try:
+              raw = base64.b64decode(pad.replace("-", "+").replace("_", "/"), validate=True)
+              if len(raw) == 32:
+                sys.exit(0)
+            except Exception:
+              pass
+          raise SystemExit("DEV0_REGISTRY_PUBKEY must be a 32-byte Ed25519 public key encoded as 64 hex chars or base64.")
+          PY
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=${reg_key}"
+          else
+            echo "::notice::DEV0_REGISTRY_PUBKEY is not configured; plugin registry requires explicit user pin."
           fi
           mkdir -p build/bin dist-release
           export GOOS=darwin
@@ -437,7 +477,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -485,15 +525,36 @@ jobs:
             pub_b64="$(printf '%s' "$DEV0_UPDATER_PUBKEY" | tr -d '[:space:]')"
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_UPDATER_PUBKEY length: {len(raw)} bytes"' "$pub_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/app.UpdaterPublicKeyBase64=${pub_b64}"
+          else
+            echo "::notice::DEV0_UPDATER_PUBKEY is not configured; building unsigned (checksum-only) prerelease binary."
           fi
-          if [[ -n "${DEV0_RUNTIME_FEED_PUBKEY:-}" ]]; then
-            rf_b64="$(printf '%s' "$DEV0_RUNTIME_FEED_PUBKEY" | tr -d '[:space:]')"
+          rf_b64="$(printf '%s' "${DEV0_RUNTIME_FEED_PUBKEY:-}" | tr -d '[:space:]')"
+          if [[ -n "$rf_b64" ]]; then
             python3 -c 'import base64, sys; raw = base64.b64decode(sys.argv[1], validate=True); assert len(raw) in (32, 44) or b"-----BEGIN PUBLIC KEY-----" in raw, f"Invalid DEV0_RUNTIME_FEED_PUBKEY length: {len(raw)} bytes"' "$rf_b64"
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/downloader.RuntimeFeedPublicKeyBase64=${rf_b64}"
+          else
+            echo "::notice::DEV0_RUNTIME_FEED_PUBKEY is not configured; runtime feeds will remain unpinned."
           fi
-          if [[ -n "${DEV0_REGISTRY_PUBKEY:-}" ]]; then
-            reg_key="$(printf '%s' "$DEV0_REGISTRY_PUBKEY" | tr -d '[:space:]')"
+          reg_key="$(printf '%s' "${DEV0_REGISTRY_PUBKEY:-}" | tr -d '[:space:]')"
+          if [[ -n "$reg_key" ]]; then
+            python3 - "$reg_key" <<'PY'
+          import base64, re, sys
+          k = sys.argv[1]
+          if re.fullmatch(r"[0-9A-Fa-f]{64}", k):
+            sys.exit(0)
+          if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", k) or re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", k):
+            pad = k + "=" * ((4 - len(k) % 4) % 4)
+            try:
+              raw = base64.b64decode(pad.replace("-", "+").replace("_", "/"), validate=True)
+              if len(raw) == 32:
+                sys.exit(0)
+            except Exception:
+              pass
+          raise SystemExit("DEV0_REGISTRY_PUBKEY must be a 32-byte Ed25519 public key encoded as 64 hex chars or base64.")
+          PY
             ldflags="${ldflags} -X github.com/dev0hq/dev0/internal/plugins.OfficialRegistryPublicKey=${reg_key}"
+          else
+            echo "::notice::DEV0_REGISTRY_PUBKEY is not configured; plugin registry requires explicit user pin."
           fi
           mkdir -p build/bin dist-release
           export GOOS=linux
@@ -565,7 +626,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -615,8 +676,6 @@ jobs:
           TAG: ${{ github.ref_name }}
           DEV0_UPDATER_PRIVKEY: ${{ secrets.DEV0_UPDATER_PRIVKEY }}
           DEV0_UPDATER_PUBKEY: ${{ secrets.DEV0_UPDATER_PUBKEY }}
-          DEV0_RUNTIME_FEED_PUBKEY: ${{ secrets.DEV0_RUNTIME_FEED_PUBKEY }}
-          DEV0_REGISTRY_PUBKEY: ${{ secrets.DEV0_REGISTRY_PUBKEY }}
         run: |
           set -euo pipefail
           has_priv=0
@@ -834,6 +893,9 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ steps.slsa-subjects.outputs.subject_path }}
+
+      - name: Install Cosign (Sigstore keyless signing)
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign and verify release artifacts (Cosign/Sigstore keyless, conditional)
         env:

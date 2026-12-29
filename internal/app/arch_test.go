@@ -682,6 +682,19 @@ func TestArchVersionParity(t *testing.T) {
 		appVer,
 		"FALLBACK_APP_VERSION",
 	)
+	fePkgData, err := os.ReadFile(filepath.Join(root, "frontend", "package.json"))
+	if err != nil {
+		t.Fatalf("read frontend/package.json: %v", err)
+	}
+	var fePkg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(fePkgData, &fePkg); err != nil {
+		t.Fatalf("parse frontend/package.json: %v", err)
+	}
+	if fePkg.Version != appVer {
+		t.Errorf("frontend/package.json version = %q, want %q (AppVersion=%q)", fePkg.Version, appVer, appVer)
+	}
 	checkMatch(
 		"build/windows/installer/dev0.nsi",
 		`!define\s+APP_VERSION\s+"([^"]+)"`,

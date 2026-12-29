@@ -75,8 +75,8 @@ Place each plugin inside `%AppData%\dev0\plugins.d\<plugin-id>\plugin.json`:
 | `formatter:sql` | `FormatSQLViaPlugin` — invokes `formatter.sql` (`512 KiB` input cap, `1 MiB` output cap) |
 | `formatter:redis` | `FormatRedisViaPlugin` — invokes `formatter.redis` (`512 KiB` input cap, `1 MiB` output cap) |
 | `mcp:tool` | `ListMCPToolsViaPlugin` (`mcp.tools.list`, max `64` tools) and `CallMCPToolViaPlugin` (`mcp.tools.call`) |
-| `log:parser` | `ParseLogsViaPlugin` (`log.parse`, max `1000` lines / `16 KiB` per line) — Protocol v5 |
-| `db:driver:stream` | Incremental streaming notifications (`db.query.stream.chunk` / `db.query.stream.end`, bounded per-frame + total row/timeout caps, Safe Mode enforced) — Protocol v6 |
+| `log:parser` | `ParseLogsViaPlugin` (`log.parse`, max `1000` lines / `16 KiB` per line) — Protocol `v6–v8` (introduced in retired `v5`) |
+| `db:driver:stream` | Incremental streaming notifications (`db.query.stream.{chunk,end,cancel,credit}`, bounded per-frame + total row/timeout caps, Safe Mode enforced) — Protocol `v6–v8` |
 
 ---
 
@@ -288,7 +288,7 @@ Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such
   "id": "dev0-plugin-duckdb",
   "name": "DuckDB Analytics",
   "version": "1.0.0",
-  "protocolVersion": 7,
+  "protocolVersion": 8,
   "entry": "dev0-plugin-duckdb.exe",
   "sha256": "<64-char-lowercase-hex-sha256>",
   "capabilities": ["db:driver", "db:driver:stream", "ui:tab"],
@@ -301,7 +301,7 @@ Keep `dev0` core **`CGO_ENABLED=0`** by running embedded analytical engines such
 ```go
 case "plugin.hello":
     reply(req.ID, map[string]any{
-        "protocolVersion": 7,
+        "protocolVersion": 8,
         "features": []string{"db.query", "db.query.stream", "ui.tab"},
     }, "")
 case "db.query":

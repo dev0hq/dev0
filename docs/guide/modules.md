@@ -4,7 +4,7 @@
 
 ## 1. Services & Stack Topology
 
-Manage Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and any custom `services.d/*.json` daemon (`ServiceManifest` v2), plus the pure-Go **native** reverse proxy (default on fresh installs).
+Manage Nginx, PHP-CGI/FPM, MySQL/MariaDB, PostgreSQL, Redis, Mailpit, and any custom `services.d/*.json` daemon (`ServiceManifest` v3), plus the pure-Go **native** reverse proxy (default on fresh installs).
 
 ![dev0 Services view in dark theme](../assets/services-dark.png)
 
@@ -38,7 +38,7 @@ Multi-tab SSH client with bastion host support, TOFU `known_hosts` verification,
 - Passwords and passphrases live in Windows Credential Manager.
 - Interactive terminals stream over `pty:ssh`.
 
-## 5. Databases (`v7.0.0` HeidiSQL Workbench & DB Pro v2)
+## 5. Databases (HeidiSQL Workbench & DB Pro)
 
 Explore **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, and **SQLite** databases directly or tunneled over SSH (`internal/db/`, `frontend/src/views/database/`).
 
@@ -49,14 +49,14 @@ Explore **MySQL / MariaDB**, **PostgreSQL**, **Microsoft SQL Server (MSSQL)**, a
 - **Database Pro v1 + v2 (`v6.0.0` – `v7.0.0`):** MariaDB (`3306`) & MSSQL (`1433`) drivers, row-level **Data Diff & Sync**, **AES-256-GCM `.sql.gz.enc` backups**, **`Ctrl+P` Quick Jump**, grid selection stats, **inline FK lookup autocomplete & `Ctrl+Click` jump**, **visual multi-engine `EXPLAIN` viewer** (`confirmProd` on `ANALYZE`), **`.dev0/queries/*.sql` repo SQL**, **scheduled encrypted backups**, **parameterized query prompts**, **pinned result tabs**, and **`formatter:sql` plugin** action.
 - **Safe Mode** is enabled by default and blocks destructive DDL; marking a connection **Read-only** blocks writes, and **Production** targets enforce `confirmProd`.
 
-## 6. Redis (`v7.0.0` Redis v2 + Plugin Formatters)
+## 6. Redis (Redis Studio v3 & Plugin Formatters)
 
 Cursor-based `SCAN` namespace browser, key/TTL editor, and safe-mode console backed by dedicated `redis_connections` (`standalone`, `sentinel`, `cluster`, opt-in RESP3).
 
 - **Redis v2 (`v6.0.0` – `v7.0.0`):** Folder grouping, pre-save draft connection testing (`RedisTestConnectionDraft`), **Lua script & Pipeline batch runner**, `:` prefix memory tree (`RedisAnalyzePrefixMemory`), bounded live **`MONITOR`** streaming (`confirmProd` required on prod, 200-line client cap, 5-min auto-stop), and **`formatter:redis` plugin** action.
 - Uses `SCAN` instead of blocking `KEYS`; Safe Mode blocks `FLUSHDB`, `FLUSHALL`, `CONFIG`, `SHUTDOWN`, `DEBUG`, `SLAVEOF`, `REPLICAOF`, `EVAL`, `EVALSHA`, and `SCRIPT`.
 
-## 7. HTTP & Webhooks (`v7.0.0` HTTP Studio v3 & Request Trace)
+## 7. HTTP & Webhooks (HTTP Studio v4 & Request Trace)
 
 Local API request tester, GraphQL/WS/SSE realtime client, opt-in loopback traffic inspector, webhook catcher/replayer, and local Request Trace correlation drawer.
 
