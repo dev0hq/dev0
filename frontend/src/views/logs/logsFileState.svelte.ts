@@ -28,9 +28,12 @@ export function createLogsFileState(deps: LogsFileDeps) {
   let presetErr = $state('');
   let selectedPresetId = $state('');
   let savingPreset = $state(false);
+  let v2Entries = $state.raw<LogEntry[] | null>(null);
+  let v2Err = $state('');
 
   let destroyed = false;
   let loadFileSeq = 0;
+  let v2Seq = 0;
 
   const selectedFile = $derived(selectedFiles[0] ?? '');
   const isMerged = $derived(selectedFiles.length > 1);
@@ -255,6 +258,34 @@ export function createLogsFileState(deps: LogsFileDeps) {
     }
   }
 
+  function clearV2Query() {
+    v2Seq++;
+    v2Entries = null;
+    v2Err = '';
+  }
+
+  async function runV2Query(query: string, source: string, level: string, minLevelMode: boolean) {
+    const seq = ++v2Seq;
+    try {
+      const res = await logsApi.queryLogsV2({
+        query: query.trim(),
+        source: source !== 'all' ? source : '',
+        level: !minLevelMode && level !== 'all' ? level : '',
+        minLevel: minLevelMode && level !== 'all' ? level : '',
+        limit: 500,
+      });
+      if (seq === v2Seq) {
+        v2Entries = res.entries ?? [];
+        v2Err = res.error ?? '';
+      }
+    } catch (err) {
+      if (seq === v2Seq) {
+        v2Entries = [];
+        v2Err = String(err);
+      }
+    }
+  }
+
   function dispose() {
     destroyed = true;
     const toStop = [...watchedFiles];
@@ -329,6 +360,12 @@ export function createLogsFileState(deps: LogsFileDeps) {
     get savingPreset() {
       return savingPreset;
     },
+    get v2Entries() {
+      return v2Entries;
+    },
+    get v2Err() {
+      return v2Err;
+    },
     refreshFiles,
     loadFile,
     selectSingleFile,
@@ -342,6 +379,8 @@ export function createLogsFileState(deps: LogsFileDeps) {
     refreshGroups,
     savePreset,
     removePresetById,
+    runV2Query,
+    clearV2Query,
     dispose,
   };
 }

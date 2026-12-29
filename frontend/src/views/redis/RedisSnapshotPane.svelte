@@ -68,26 +68,26 @@
         activeMonConnId = '';
       }
       lastConnId = id;
-      shards = []; shardAddr = ''; diff = null; baselineJSONL = ''; candidateJSONL = ''; monLines = []; errMsg = '';
+      shards = [];
+      shardAddr = '';
+      diff = null;
+      baselineJSONL = '';
+      candidateJSONL = '';
+      monLines = [];
+      errMsg = '';
       shardsSeq++;
       if (id) void loadShards(id);
     }
   });
 
   onMount(() => {
-    if (isDesktop('RedisAPI')) {
-      offMonitor = Events.On('redis:monitor-line', (ev) => {
-        const payload = ev.data as { connId?: string; line?: string; timestamp?: string } | null;
-        if (!payload?.line || !activeMonConnId || payload.connId !== activeMonConnId) return;
-        const entry: ShardMonLine = {
-          seq: ++monSeq,
-          ts: payload.timestamp ? payload.timestamp.slice(11, 23) : '',
-          line: payload.line,
-        };
-        const next = [entry, ...monLines];
-        monLines = next.length > MAX_MON_LINES ? next.slice(0, MAX_MON_LINES) : next;
-      });
-    }
+    if (!isDesktop('RedisAPI')) return;
+    offMonitor = Events.On('redis:monitor-line', (ev) => {
+      const p = ev.data as { connId?: string; line?: string; timestamp?: string } | null;
+      if (!p?.line || !activeMonConnId || p.connId !== activeMonConnId) return;
+      const next = [{ seq: ++monSeq, ts: p.timestamp ? p.timestamp.slice(11, 23) : '', line: p.line }, ...monLines];
+      monLines = next.length > MAX_MON_LINES ? next.slice(0, MAX_MON_LINES) : next;
+    });
   });
 
   onDestroy(() => {

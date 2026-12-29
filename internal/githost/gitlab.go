@@ -261,18 +261,6 @@ func (g *gitlabProvider) fetchMRsWithNextPage(ctx context.Context, acct store.Gi
 	return mrs, strings.TrimSpace(hdrs.Get("X-Next-Page")), nil
 }
 
-func (g *gitlabProvider) fetchMRs(ctx context.Context, acct store.GitAccount, token, reqURL string) ([]gitlabMRItem, error) {
-	body, _, err := g.doGETWithAuth(ctx, acct, token, reqURL)
-	if err != nil {
-		return nil, err
-	}
-	var mrs []gitlabMRItem
-	if err := json.Unmarshal(body, &mrs); err != nil {
-		return nil, err
-	}
-	return mrs, nil
-}
-
 func gitlabMRsToPullRequests(mrs []gitlabMRItem, accountID, scope string) []PullRequest {
 	out := make([]PullRequest, 0, len(mrs))
 	for _, mr := range mrs {

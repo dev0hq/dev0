@@ -1,6 +1,14 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiAlertDialog, UiButton, UiEmptyState, UiFormField, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import {
+    UiAlertDialog,
+    UiButton,
+    UiEmptyState,
+    UiFormField,
+    UiSelect,
+    UiStatusDot,
+    type UiSelectItem,
+  } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { DBConnection } from '../../lib/types';
   import { databaseApi } from '../../modules/database/api';
@@ -37,8 +45,7 @@
       label: `${c.label}${c.env ? ` (${c.env})` : ''}${isProdDbEnv(c.env) ? ' [PROD]' : ''}`,
     })),
   ]);
-  const selectedRedisConn = $derived(redisConnections.find((c) => c.id === redisConnId) ?? null);
-  const selectedRedisIsProd = $derived(Boolean(selectedRedisConn && isProdDbEnv(selectedRedisConn.env)));
+  const selectedRedisIsProd = $derived(isProdDbEnv(redisConnections.find((c) => c.id === redisConnId)?.env ?? ''));
 
   const visibleStacks = $derived.by(() => {
     if (showAll || !selectedDomain) return stacks;
@@ -56,7 +63,12 @@
   }
 
   function resetTeardown() {
-    teardownTarget = null; forceTeardown = false; runPreHooks = false; redisConnId = ''; confirmProdTeardown = false; errMsg = '';
+    teardownTarget = null;
+    forceTeardown = false;
+    runPreHooks = false;
+    redisConnId = '';
+    confirmProdTeardown = false;
+    errMsg = '';
   }
 
   async function openTeardown(stack: WorktreeStack) {
@@ -65,9 +77,14 @@
     teardownMessage = `Tear down "${stack.domain}"?`;
     teardownTarget = stack;
     if (stack.redisPrefix) {
-      void databaseApi.listDBConnections().then((list) => {
-        redisConnections = list.filter((c) => c.engine.toLowerCase() === 'redis');
-      }).catch(() => { redisConnections = []; });
+      void databaseApi
+        .listDBConnections()
+        .then((list) => {
+          redisConnections = list.filter((c) => c.engine.toLowerCase() === 'redis');
+        })
+        .catch(() => {
+          redisConnections = [];
+        });
     }
     try {
       const prompt = await sitesApi.getWorktreeTeardownPrompt(stack.id, false);
@@ -75,22 +92,34 @@
         teardownMessage = prompt.message || teardownMessage;
         teardownHasPre = Boolean(prompt.hasPreTeardown);
       }
-    } catch { /* default copy */ }
+    } catch {
+      /* default copy */
+    }
   }
 
   async function confirmTeardown() {
     const tgt = teardownTarget;
     if (!tgt || busyId) return;
-    busyId = tgt.id; errMsg = '';
+    busyId = tgt.id;
+    errMsg = '';
     try {
-      await sitesApi.teardownWorktreeStackWithOptions(tgt.id, forceTeardown, confirmProdTeardown, runPreHooks, redisConnId);
+      await sitesApi.teardownWorktreeStackWithOptions(
+        tgt.id,
+        forceTeardown,
+        confirmProdTeardown,
+        runPreHooks,
+        redisConnId,
+      );
       onLog('worktree', 'ok', `Tore down worktree stack ${tgt.domain}`);
       resetTeardown();
       onRefresh();
     } catch (err) {
-      const msg = String(err); errMsg = msg;
+      const msg = String(err);
+      errMsg = msg;
       onLog('worktree', 'err', `Teardown failed for ${tgt.domain}: ${msg}`);
-    } finally { busyId = ''; }
+    } finally {
+      busyId = '';
+    }
   }
 </script>
 
@@ -249,22 +278,11 @@
       <span>Force teardown (ignore dirty files or missing DB connection)</span>
     </label>
     {#if errMsg}
-      <div class="wt-err" role="alert">{errMsg}</div>
+      <div class="inline-banner err" role="alert">{errMsg}</div>
     {/if}
   {/snippet}
   {#snippet actions()}
-    <UiButton
-      size="sm"
-      variant="ghost"
-      disabled={busyId !== ''}
-      onclick={() => {
-        teardownTarget = null;
-        forceTeardown = false;
-        errMsg = '';
-      }}
-    >
-      Cancel
-    </UiButton>
+    <UiButton size="sm" variant="ghost" disabled={busyId !== ''} onclick={resetTeardown}>Cancel</UiButton>
     <UiButton size="sm" variant="danger" icon="trash" loading={busyId !== ''} onclick={() => void confirmTeardown()}>
       Teardown stack
     </UiButton>
@@ -383,14 +401,5 @@
   }
   .wt-check input[type='checkbox'] {
     accent-color: var(--accent);
-  }
-  .wt-err {
-    padding: 8px 10px;
-    border: 1px solid var(--red-border);
-    border-radius: var(--radius-md);
-    background: var(--red-bg);
-    color: var(--red);
-    font-size: 0.8571rem;
-    overflow-wrap: anywhere;
   }
 </style>
