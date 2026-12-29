@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -523,14 +524,16 @@ func TestRESP2LineCapAppErrorPreservesConnAndHonorsContext(t *testing.T) {
 		t.Fatalf("expected line-length cap error, got %v", err)
 	}
 	// Top-level error returns *respReplyError; nested array error does not.
+	var replyErr *respReplyError
 	if _, err := readRESPValue(bufio.NewReader(strings.NewReader("-WRONGTYPE bad\r\n")), 0); err == nil {
 		t.Fatal("expected error for -WRONGTYPE")
-	} else if _, ok := err.(*respReplyError); !ok {
+	} else if !errors.As(err, &replyErr) {
 		t.Fatalf("expected *respReplyError at depth 0, got %T", err)
 	}
+	replyErr = nil
 	if _, err := readRESPValue(bufio.NewReader(strings.NewReader("*2\r\n-ERR boom\r\n+OK\r\n")), 0); err == nil {
 		t.Fatal("expected error for array containing error")
-	} else if _, ok := err.(*respReplyError); ok {
+	} else if errors.As(err, &replyErr) {
 		t.Fatalf("expected non-*respReplyError for nested array error, got %T", err)
 	}
 

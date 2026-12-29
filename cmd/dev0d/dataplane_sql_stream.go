@@ -344,11 +344,7 @@ func streamSQLRows(
 		if totalBytes >= dpMaxStreamBytes {
 			truncated = true
 			warning = fmt.Sprintf("result truncated at %d MiB", dpMaxStreamBytes>>20)
-			if hasPending {
-				// Current batch + pending row exceed cap; drop lookahead once cap reached? Keep within cap.
-				pendingRow = nil
-				hasPending = false
-			}
+			// Drop any pending lookahead row once the byte cap is reached and exit loop.
 			break
 		}
 	}

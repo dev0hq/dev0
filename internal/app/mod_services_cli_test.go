@@ -248,8 +248,12 @@ func TestPrepareServiceStartRespectsNativeProxyEngine(t *testing.T) {
 	}
 	host := NewModuleHost(deps)
 	deps.Host = host
-	host.Register(sitesMod)
-	host.Register(svcMod)
+	if err := host.Register(sitesMod); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Register(svcMod); err != nil {
+		t.Fatal(err)
+	}
 	if err := sitesMod.Init(deps); err != nil {
 		t.Fatal(err)
 	}

@@ -43,22 +43,6 @@ func readCLIRegularFileCapped(path string, maxBytes int64) ([]byte, error) {
 	return fsutil.ReadFileCapped(clean, maxBytes)
 }
 
-func (a *App) runCLIDB(args []string) (any, error) {
-	if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "plan-check") {
-		return a.runCLIDBPlanCheck(args[1:])
-	}
-	dm := a.dbMod()
-	if dm == nil {
-		return nil, moduleDisabledError("database")
-	}
-	for _, cmd := range dm.CLICommands() {
-		if strings.EqualFold(cmd.Name, CLIDBCommandName) && cmd.Run != nil {
-			return cmd.Run(args)
-		}
-	}
-	return nil, moduleDisabledError("database")
-}
-
 // runCLIDBPlanCheck executes a persisted/file-backed EXPLAIN plan drift check as a CI gate.
 // It returns a non-nil error (exit code 1 via FormatCLIResponse) on regression while keeping
 // the full PlanDriftReport in envelope.Data; clean/non-regression drift exits 0.
