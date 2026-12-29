@@ -16,7 +16,7 @@ import (
 	"github.com/dev0hq/dev0/internal/config"
 	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/db"
-	"github.com/dev0hq/dev0/internal/redisx"
+	"github.com/dev0hq/dev0/internal/redisguard"
 	"github.com/dev0hq/dev0/internal/remote"
 	"github.com/dev0hq/dev0/internal/store"
 )
@@ -437,7 +437,14 @@ func (b *dev0dMCPBackend) execRedisTool(connID, cmdText string, readOnly, confir
 	if b.host == nil || b.host.db == nil {
 		return "", errors.New("daemon redis runtime unavailable")
 	}
-	if err := redisx.ValidateCommand(cmdText, readOnly, true); err != nil {
+	args, err := redisguard.TokenizeCommand(strings.TrimSpace(cmdText))
+	if err != nil {
+		if readOnly {
+			return "", fmt.Errorf("MCP read-only policy rejected command: %w", err)
+		}
+		return "", fmt.Errorf("MCP Safe Mode rejected command: %w", err)
+	}
+	if err := redisguard.ValidateArgs(args, readOnly, true); err != nil {
 		if readOnly {
 			return "", fmt.Errorf("MCP read-only policy rejected command: %w", err)
 		}
@@ -462,13 +469,27 @@ func (b *dev0dMCPBackend) execRedisTool(connID, cmdText string, readOnly, confir
 	if rconn.SecretRef != "" && b.host.secret != nil {
 		pw, _ = b.host.secret.Get(rconn.SecretRef)
 	}
-	var dial redisx.DialFunc
+	var dial respDialFunc
 	if b.host.sshMgr != nil {
 		dial = b.host.sshMgr.Dial
 	}
-	client := redisx.NewClient(dial)
-	defer client.ClosePools()
-	return client.Exec(rconn.ToDBConnection(), pw, cmdText, true)
+	exec := &dev0DataPlaneExecutor{dial: dial}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRESPExecTimeout)
+	defer cancel()
+	c, r, err := exec.openRESPConn(ctx, rconn.ToDBConnection(), pw)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(defaultRESPExecTimeout))
+	if err := writeRESPCommand(c, args); err != nil {
+		return "", scrubDPErr(err, pw)
+	}
+	val, err := readRESPValue(r, 0)
+	if err != nil {
+		return "", scrubDPErr(err, pw)
+	}
+	return dpFormatRedisJSON(val), nil
 }
 
 type daemonRemoteTrustBackend struct{ db *sql.DB }

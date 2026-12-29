@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -278,5 +282,95 @@ func TestDaemonMCPAuditPersistenceRulesAndDBExplain(t *testing.T) {
 	var listed []daemonMCPToolSessionRule
 	if err := client.Call(ctx, "mcp.policy.rule.list", nil, &listed); err != nil || len(listed) != 0 {
 		t.Fatalf("expected once rule consumed, got %+v err=%v", listed, err)
+	}
+}
+
+func TestDaemonMCPExecRedisToolUsesRESP2(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				r := bufio.NewReader(c)
+				hdr, err := r.ReadString('\n')
+				if err != nil || !strings.HasPrefix(hdr, "*") {
+					return
+				}
+				n, err := strconv.Atoi(strings.TrimRight(hdr[1:], "\r\n"))
+				if err != nil {
+					return
+				}
+				args := make([]string, 0, n)
+				for range n {
+					lh, err := r.ReadString('\n')
+					if err != nil || !strings.HasPrefix(lh, "$") {
+						return
+					}
+					l, err := strconv.Atoi(strings.TrimRight(lh[1:], "\r\n"))
+					if err != nil {
+						return
+					}
+					buf := make([]byte, l+2)
+					for off := 0; off < len(buf); {
+						rd, err := r.Read(buf[off:])
+						if err != nil {
+							return
+						}
+						off += rd
+					}
+					args = append(args, string(buf[:l]))
+				}
+				reply := strings.Join(args, "|")
+				_, _ = fmt.Fprintf(c, "$%d\r\n%s\r\n", len(reply), reply)
+			}(conn)
+		}
+	}()
+
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-dev", Label: "Dev Redis", Host: "127.0.0.1", Port: port, Env: "local", TLSMode: "disable"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-ro", Label: "RO Redis", Host: "127.0.0.1", Port: port, Env: "local", ReadOnly: true, TLSMode: "disable"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-prod", Label: "Prod Redis", Host: "127.0.0.1", Port: port, Env: "production", TLSMode: "disable"}); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &dev0dMCPBackend{host: &daemonRuntimeHost{db: st}}
+	got, err := b.execRedisTool("r-dev", `GET "user:1"`, true, false)
+	if err != nil || got != `"GET|user:1"` {
+		t.Fatalf("read-only GET got=%q err=%v", got, err)
+	}
+	if _, err := b.execRedisTool("r-dev", "SET a 1", true, false); err == nil || !strings.Contains(err.Error(), "MCP read-only policy rejected") {
+		t.Fatalf("expected read-only rejection, got %v", err)
+	}
+	if _, err := b.execRedisTool("r-dev", "FLUSHALL", false, true); err == nil || !strings.Contains(err.Error(), "MCP Safe Mode rejected") {
+		t.Fatalf("expected Safe Mode rejection, got %v", err)
+	}
+	if _, err := b.execRedisTool("r-ro", "SET a 1", false, false); err == nil || !strings.Contains(err.Error(), "marked read-only") {
+		t.Fatalf("expected read-only conn rejection, got %v", err)
+	}
+	if _, err := b.execRedisTool("r-prod", "SET a 1", false, false); err == nil || !strings.Contains(err.Error(), "confirmProd=true") {
+		t.Fatalf("expected prod confirm guard, got %v", err)
+	}
+	got, err = b.execRedisTool("r-prod", `SET "k:1" "hello world"`, false, true)
+	if err != nil || got != `"SET|k:1|hello world"` {
+		t.Fatalf("confirmed prod SET got=%q err=%v", got, err)
 	}
 }
