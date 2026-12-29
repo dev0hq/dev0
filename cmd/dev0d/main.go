@@ -266,16 +266,21 @@ func (t *daemonOwnershipTargets) reload(rCtx context.Context, cfg config.Config,
 		}
 	}
 	if t.mcpWiring != nil && t.mcpWiring.Hub != nil {
-		if enabled && cfg.Daemon.OwnMCP && !t.mcpWiring.Hub.Status().Running {
-			mode := resolveDaemonMCPMode(cfg)
-			if _, tok, startErr := t.mcpWiring.Hub.Start(mode, 0); startErr != nil {
-				if t.logFn != nil {
-					t.logFn("mcp", "warn", fmt.Sprintf("daemon mcp hub start on reload failed: %v", store.Redact(startErr.Error())))
+		if enabled && cfg.Daemon.OwnMCP {
+			if !t.mcpWiring.Hub.Status().Running {
+				mode := resolveDaemonMCPMode(cfg)
+				if _, tok, startErr := t.mcpWiring.Hub.Start(mode, 0); startErr != nil {
+					if t.logFn != nil {
+						t.logFn("mcp", "warn", fmt.Sprintf("daemon mcp hub start on reload failed: %v", store.Redact(startErr.Error())))
+					}
+				} else {
+					t.mcpWiring.setToken(tok)
 				}
-			} else {
-				t.mcpWiring.setToken(tok)
 			}
-		} else if (!enabled || !cfg.Daemon.OwnMCP) && !t.mcpWiring.Hub.Status().Running {
+		} else {
+			if t.mcpWiring.Hub.Status().Running {
+				_ = t.mcpWiring.Hub.Stop()
+			}
 			t.mcpWiring.setToken("")
 		}
 	}

@@ -539,4 +539,16 @@ func TestDev0dOwnershipGatesAndReload(t *testing.T) {
 	if ptyMux.IsEnabled() || mcpWiring.Hub.Status().Running || mcpWiring.Token() != "" {
 		t.Fatalf("expected ptyMux disabled and MCPHub stopped/token cleared on reload, pty=%v hub=%+v tokLen=%d", ptyMux.IsEnabled(), mcpWiring.Hub.Status(), len(mcpWiring.Token()))
 	}
+
+	// Re-enable OwnMCP, then flip Daemon.Enabled=false: running MCPHub must stop and clear token.
+	enabledCfg.Daemon.OwnMCP = true
+	targets.reload(context.Background(), enabledCfg, nil)
+	if !mcpWiring.Hub.Status().Running || mcpWiring.Token() == "" {
+		t.Fatalf("expected MCPHub running again with token, hub=%+v tokLen=%d", mcpWiring.Hub.Status(), len(mcpWiring.Token()))
+	}
+	enabledCfg.Daemon.Enabled = false
+	res = targets.reload(context.Background(), enabledCfg, nil)
+	if mcpWiring.Hub.Status().Running || mcpWiring.Hub.Status().Owned || mcpWiring.Token() != "" || res["ownMcp"] != false {
+		t.Fatalf("expected MCPHub stopped and token cleared when daemon.Enabled=false, hub=%+v tokLen=%d res=%+v", mcpWiring.Hub.Status(), len(mcpWiring.Token()), res)
+	}
 }
