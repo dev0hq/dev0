@@ -88,17 +88,17 @@ func readPQSchemaElem(r *tcReader) (pqSchemaElem, error) {
 		}
 		switch fid {
 		case 1:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return e, err
 			}
-			e.hasType, e.physType = true, int32(v)
+			e.hasType, e.physType = true, v
 		case 3:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return e, err
 			}
-			e.hasRep, e.repType = true, int32(v)
+			e.hasRep, e.repType = true, v
 		case 4:
 			s, err := r.readString()
 			if err != nil {
@@ -106,17 +106,17 @@ func readPQSchemaElem(r *tcReader) (pqSchemaElem, error) {
 			}
 			e.name = s
 		case 5:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return e, err
 			}
-			e.hasChildren, e.numChildren = true, int32(v)
+			e.hasChildren, e.numChildren = true, v
 		case 6:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return e, err
 			}
-			e.convertedType = int32(v)
+			e.convertedType = v
 		default:
 			if err := r.skip(ft, 1); err != nil {
 				return e, err
@@ -139,22 +139,22 @@ func readPQColMeta(r *tcReader) (pqColMeta, error) {
 		}
 		switch fid {
 		case 1:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return m, err
 			}
-			m.physType = int32(v)
+			m.physType = v
 		case 2:
 			_, cnt, err := r.readListHeader()
 			if err != nil {
 				return m, err
 			}
 			for range cnt {
-				v, err := r.readZigZag()
+				v, err := r.readZigZagI32()
 				if err != nil {
 					return m, err
 				}
-				m.encodings = append(m.encodings, int32(v))
+				m.encodings = append(m.encodings, v)
 			}
 		case 3:
 			_, cnt, err := r.readListHeader()
@@ -169,11 +169,11 @@ func readPQColMeta(r *tcReader) (pqColMeta, error) {
 				m.pathInSchema = append(m.pathInSchema, s)
 			}
 		case 4:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return m, err
 			}
-			m.codec = int32(v)
+			m.codec = v
 		case 5:
 			m.numValues, err = r.readZigZag()
 		case 6:
@@ -204,11 +204,11 @@ func readPQFileMeta(data []byte) (pqFileMeta, error) {
 		}
 		switch fid {
 		case 1:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return fm, err
 			}
-			fm.version = int32(v)
+			fm.version = v
 		case 2:
 			_, cnt, err := r.readListHeader()
 			if err != nil {
@@ -327,23 +327,23 @@ func readPQPageHeader(data []byte) (pqPageHeader, int, error) {
 		}
 		switch fid {
 		case 1:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return ph, 0, err
 			}
-			ph.pageType = int32(v)
+			ph.pageType = v
 		case 2:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return ph, 0, err
 			}
-			ph.uncompressedSz = int32(v)
+			ph.uncompressedSz = v
 		case 3:
-			v, err := r.readZigZag()
+			v, err := r.readZigZagI32()
 			if err != nil {
 				return ph, 0, err
 			}
-			ph.compressedSz = int32(v)
+			ph.compressedSz = v
 		case 5:
 			r.pushStruct()
 			for {
@@ -356,29 +356,29 @@ func readPQPageHeader(data []byte) (pqPageHeader, int, error) {
 				}
 				switch sf {
 				case 1:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV1.numValues = int32(v)
+					ph.dataV1.numValues = v
 				case 2:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV1.encoding = int32(v)
+					ph.dataV1.encoding = v
 				case 3:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV1.defEnc = int32(v)
+					ph.dataV1.defEnc = v
 				case 4:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV1.repEnc = int32(v)
+					ph.dataV1.repEnc = v
 				default:
 					if err := r.skip(st, 2); err != nil {
 						return ph, 0, err
@@ -398,35 +398,35 @@ func readPQPageHeader(data []byte) (pqPageHeader, int, error) {
 				}
 				switch sf {
 				case 1:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV2.numValues = int32(v)
+					ph.dataV2.numValues = v
 				case 2:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV2.numNulls = int32(v)
+					ph.dataV2.numNulls = v
 				case 4:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV2.encoding = int32(v)
+					ph.dataV2.encoding = v
 				case 5:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV2.defByteLength = int32(v)
+					ph.dataV2.defByteLength = v
 				case 6:
-					v, err := r.readZigZag()
+					v, err := r.readZigZagI32()
 					if err != nil {
 						return ph, 0, err
 					}
-					ph.dataV2.repByteLength = int32(v)
+					ph.dataV2.repByteLength = v
 				case 7:
 					ph.dataV2.isCompressed = (st == tcBoolTrue)
 				default:
@@ -445,7 +445,7 @@ func readPQPageHeader(data []byte) (pqPageHeader, int, error) {
 }
 
 func openParquetMeta(path string) (*os.File, pqFileMeta, []pqSchemaElem, int64, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: path validated by validateAnalyticsFilePath
 	if err != nil {
 		return nil, pqFileMeta{}, nil, 0, err
 	}

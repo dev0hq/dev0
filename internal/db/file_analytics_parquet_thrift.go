@@ -89,8 +89,31 @@ func (w *tcWriter) writeUvarint(v uint64) {
 	w.buf.Write(tmp[:n])
 }
 
+func safeInt32(v int64) (int32, error) {
+	if v < math.MinInt32 || v > math.MaxInt32 {
+		return 0, fmt.Errorf("parquet integer %d overflows int32", v)
+	}
+	return int32(v), nil
+}
+
+func safeInt16(v int64) (int16, error) {
+	if v < math.MinInt16 || v > math.MaxInt16 {
+		return 0, fmt.Errorf("parquet integer %d overflows int16", v)
+	}
+	return int16(v), nil
+}
+
+func (r *tcReader) readZigZagI32() (int32, error) {
+	v, err := r.readZigZag()
+	if err != nil {
+		return 0, err
+	}
+	return safeInt32(v)
+}
+
 func (w *tcWriter) writeZigZag(v int64) {
-	w.writeUvarint(uint64((v << 1) ^ (v >> 63)))
+	uv := uint64(v)                           //nolint:gosec // intentional two's-complement zigzag bit encoding
+	w.writeUvarint((uv << 1) ^ uint64(v>>63)) //nolint:gosec // intentional arithmetic sign mask
 }
 
 func (w *tcWriter) writeFieldHeader(fid int16, tcType byte) {
@@ -139,11 +162,14 @@ func (w *tcWriter) endStruct() {
 
 func (w *tcWriter) writeListHeader(fid int16, elemType byte, count int) {
 	w.writeFieldHeader(fid, tcList)
+	if count < 0 {
+		count = 0
+	}
 	if count < 15 {
 		w.buf.WriteByte((byte(count) << 4) | elemType)
 	} else {
 		w.buf.WriteByte(0xF0 | elemType)
-		w.writeUvarint(uint64(count))
+		w.writeUvarint(uint64(count)) //nolint:gosec // count >= 0 checked above
 	}
 }
 
@@ -195,7 +221,11 @@ func (r *tcReader) readFieldHeader() (fid int16, tcType byte, stop bool, err err
 		if zerr != nil {
 			return 0, 0, false, zerr
 		}
-		fid = int16(raw)
+		f16, serr := safeInt16(raw)
+		if serr != nil {
+			return 0, 0, false, serr
+		}
+		fid = f16
 	} else {
 		fid = r.lastFid + delta
 	}
@@ -223,11 +253,13 @@ func (r *tcReader) readString() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if ln > uint64(len(r.data)-r.pos) {
+	rem := r.data[r.pos:]
+	if ln > uint64(len(rem)) {
 		return "", io.ErrUnexpectedEOF
 	}
-	s := string(r.data[r.pos : r.pos+int(ln)])
-	r.pos += int(ln)
+	n := int(ln) //nolint:gosec // bounded by len(rem)
+	s := string(rem[:n])
+	r.pos += n
 	return s, nil
 }
 
@@ -275,10 +307,11 @@ func (r *tcReader) skip(tcType byte, depth int) error {
 		if err != nil {
 			return err
 		}
-		if ln > uint64(len(r.data)-r.pos) {
+		rem := r.data[r.pos:]
+		if ln > uint64(len(rem)) {
 			return io.ErrUnexpectedEOF
 		}
-		r.pos += int(ln)
+		r.pos += int(ln) //nolint:gosec // bounded by len(rem)
 		return nil
 	case tcList, 10: // list / set
 		et, cnt, err := r.readListHeader()

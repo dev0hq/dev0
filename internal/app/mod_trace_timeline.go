@@ -337,11 +337,12 @@ func FormatTraceOTLPJSON(detail RequestTraceDetail) ([]byte, error) {
 		sID := hexHashID("span:"+sp.ID, 8)
 		parentID := rootSpanID
 		kind := 3 // CLIENT
-		if sp.Kind == "http" {
+		switch sp.Kind {
+		case "http":
 			sID = rootSpanID
 			parentID = ""
 			kind = 2 // SERVER
-		} else if sp.Kind == "log" {
+		case "log":
 			kind = 1 // INTERNAL
 		}
 		startNs := baseNs + sp.OffsetMs*1_000_000

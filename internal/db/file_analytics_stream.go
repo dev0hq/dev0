@@ -75,7 +75,7 @@ func insertAnalyticsBatch(ctx context.Context, conn *sql.DB, insertSQL string, b
 
 // streamCSVToSQLite streams a CSV file into SQLite in bounded batches (constant RAM).
 func streamCSVToSQLite(ctx context.Context, conn *sql.DB, table, path string, maxRows int) ([]string, int, bool, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: path validated by validateAnalyticsFilePath
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -141,7 +141,7 @@ func streamCSVToSQLite(ctx context.Context, conn *sql.DB, table, path string, ma
 
 // inspectJSONLSchema scans keys in streaming fashion without retaining row values in memory.
 func inspectJSONLSchema(ctx context.Context, path, mode string, maxRows int) (string, []string, []string, int, bool, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: path validated by validateAnalyticsFilePath
 	if err != nil {
 		return "", nil, nil, 0, false, err
 	}
@@ -210,7 +210,7 @@ func streamJSONLToSQLite(ctx context.Context, conn *sql.DB, table, path, mode st
 		return "", nil, 0, false, err
 	}
 
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: path validated by validateAnalyticsFilePath
 	if err != nil {
 		return "", nil, 0, false, err
 	}

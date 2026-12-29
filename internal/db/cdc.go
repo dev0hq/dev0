@@ -300,7 +300,9 @@ func (f *CDCFeed) appendLocked(ev CDCEvent) CDCEvent {
 	f.events = append(f.events, ev)
 	if len(f.events) > maxCDCEvents {
 		overflow := len(f.events) - maxCDCEvents
-		f.dropped += uint64(overflow)
+		if overflow > 0 {
+			f.dropped += uint64(overflow)
+		}
 		copy(f.events, f.events[overflow:])
 		f.events = f.events[:maxCDCEvents]
 	}

@@ -28,7 +28,7 @@ func encodeDefLevelsRLE1(present []bool) []byte {
 		for j < len(present) && ((present[j] && val == 1) || (!present[j] && val == 0)) {
 			j++
 		}
-		runLen := uint64(j - i)
+		runLen := uint64(j - i) //nolint:gosec // j > i guaranteed by loop
 		var hdr [binary.MaxVarintLen64]byte
 		n := binary.PutUvarint(hdr[:], runLen<<1)
 		body.Write(hdr[:n])
@@ -37,7 +37,7 @@ func encodeDefLevelsRLE1(present []bool) []byte {
 	}
 	var out bytes.Buffer
 	var sz [4]byte
-	binary.LittleEndian.PutUint32(sz[:], uint32(body.Len()))
+	binary.LittleEndian.PutUint32(sz[:], uint32(body.Len())) //nolint:gosec // bounded by page size
 	out.Write(sz[:])
 	out.Write(body.Bytes())
 	return out.Bytes()
@@ -179,7 +179,7 @@ func encodePlainColumn(rows [][]any, colIdx int) ([]byte, []bool, int32, int32) 
 				s = fmt.Sprint(tv)
 			}
 			var ln [4]byte
-			binary.LittleEndian.PutUint32(ln[:], uint32(len(s)))
+			binary.LittleEndian.PutUint32(ln[:], uint32(len(s))) //nolint:gosec // bounded by MaxAnalyticsFileBytes
 			valBuf.Write(ln[:])
 			valBuf.WriteString(s)
 		}
@@ -228,13 +228,21 @@ func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
 				}
 				defBytes := encodeDefLevelsRLE1(present)
 				pageBodyLen := len(defBytes) + len(valBytes)
+				pageBodyI32, err := safeInt32(int64(pageBodyLen))
+				if err != nil {
+					return nil, err
+				}
+				chunkLenI32, err := safeInt32(int64(len(chunk)))
+				if err != nil {
+					return nil, err
+				}
 
 				var ph tcWriter
 				ph.writeI32(1, pqPageData)
-				ph.writeI32(2, int32(pageBodyLen))
-				ph.writeI32(3, int32(pageBodyLen))
+				ph.writeI32(2, pageBodyI32)
+				ph.writeI32(3, pageBodyI32)
 				ph.beginStruct(5)
-				ph.writeI32(1, int32(len(chunk)))
+				ph.writeI32(1, chunkLenI32)
 				ph.writeI32(2, pqEncPlain)
 				ph.writeI32(3, pqEncRLE)
 				ph.writeI32(4, pqEncRLE)
@@ -273,7 +281,11 @@ func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
 	fw.fidStack = append(fw.fidStack, fw.lastFid)
 	fw.lastFid = 0
 	fw.writeString(4, "dev0_schema")
-	fw.writeI32(5, int32(len(columns)))
+	numColsI32, err := safeInt32(int64(len(columns)))
+	if err != nil {
+		return nil, err
+	}
+	fw.writeI32(5, numColsI32)
 	fw.endStruct()
 	for ci, name := range columns {
 		fw.fidStack = append(fw.fidStack, fw.lastFid)
@@ -325,7 +337,10 @@ func WriteParquetBytes(columns []string, rows [][]any) ([]byte, error) {
 	footer := fw.buf.Bytes()
 	out.Write(footer)
 	var flen [4]byte
-	binary.LittleEndian.PutUint32(flen[:], uint32(len(footer)))
+	if len(footer) > maxParquetFooterBytes {
+		return nil, fmt.Errorf("parquet footer exceeds %d MiB cap", maxParquetFooterBytes>>20)
+	}
+	binary.LittleEndian.PutUint32(flen[:], uint32(len(footer))) //nolint:gosec // bounded by maxParquetFooterBytes
 	out.Write(flen[:])
 	out.WriteString(parquetMagic)
 	return out.Bytes(), nil
@@ -375,13 +390,13 @@ func readPlainColumnValues(valBytes []byte, physType int32, present []bool) ([]a
 			if pos+4 > len(valBytes) {
 				return nil, io.ErrUnexpectedEOF
 			}
-			out[i] = int64(int32(binary.LittleEndian.Uint32(valBytes[pos : pos+4])))
+			out[i] = int64(int32(binary.LittleEndian.Uint32(valBytes[pos : pos+4]))) //nolint:gosec // intentional two's-complement int32 decode
 			pos += 4
 		case pqTypeInt64:
 			if pos+8 > len(valBytes) {
 				return nil, io.ErrUnexpectedEOF
 			}
-			out[i] = int64(binary.LittleEndian.Uint64(valBytes[pos : pos+8]))
+			out[i] = int64(binary.LittleEndian.Uint64(valBytes[pos : pos+8])) //nolint:gosec // intentional two's-complement int64 decode
 			pos += 8
 		case pqTypeFloat:
 			if pos+4 > len(valBytes) {
