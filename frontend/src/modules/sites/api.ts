@@ -24,6 +24,10 @@ export interface WorktreeStackRequest {
   dbConnId?: string;
   enableTls?: boolean;
   redisPrefix?: string;
+  redisConnId?: string;
+  confirmProd?: boolean;
+  runHooks?: boolean;
+  skipTemplate?: boolean;
 }
 
 export interface WorktreeStack {

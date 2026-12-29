@@ -773,9 +773,7 @@ export const databaseApi = {
       () => null,
     ),
   saveDBPlanDriftSnapshotFile: (connId: string, filePath: string) =>
-    invoke<string>('DBAPI', 'SaveDBPlanDriftSnapshotFile', () =>
-      wailsDB.SaveDBPlanDriftSnapshotFile(connId, filePath),
-    ),
+    invoke<string>('DBAPI', 'SaveDBPlanDriftSnapshotFile', () => wailsDB.SaveDBPlanDriftSnapshotFile(connId, filePath)),
   loadDBPlanDriftSnapshotFile: (connId: string, filePath: string) =>
     invoke<wdb.PlanDriftSnapshot>('DBAPI', 'LoadDBPlanDriftSnapshotFile', () =>
       wailsDB.LoadDBPlanDriftSnapshotFile(connId, filePath),
