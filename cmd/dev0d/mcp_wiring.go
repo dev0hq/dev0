@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,31 @@ const (
 	maxDaemonMCPDBTriggers = 200
 )
 
+var daemonSupportedTools = map[string]bool{
+	"services_status":        true,
+	"sites_list":             true,
+	"logs_tail":              true,
+	"service_restart":        true,
+	"db_list_databases":      true,
+	"db_list_objects":        true,
+	"db_table_schema":        true,
+	"db_query":               true,
+	"db_write_query":         true,
+	"db_explain":             true,
+	"db_diff_schema":         true,
+	"git_worktree_list":      true,
+	"redis_cmd":              true,
+	"redis_write_cmd":        true,
+	"remote_services_status": true,
+}
+
+var daemonSupportedResources = map[string]bool{
+	"dev0://sites":             true,
+	"dev0://services":          true,
+	"dev0://logs/recent":       true,
+	"dev0://site/{domain}/env": true,
+}
+
 // DaemonMCPWiring holds the Wails-free daemon-hosted MCP Hub v3/v4 controller and shutdown hook.
 // Callers in cmd/dev0d/main.go pass Handler into daemon.IPCv7Deps{MCP: wiring.Handler}
 // and defer wiring.Close().
@@ -33,6 +59,28 @@ type DaemonMCPWiring struct {
 
 	tokenMu sync.RWMutex
 	token   string
+	audit   *daemonMCPAuditStore
+	rules   *daemonMCPSessionRuleStore
+	loadCfg func() config.Config
+}
+
+// TryConsumeSessionRule checks and consumes an active non-prod session rule only when a GUI
+// approver is connected and the call does not target a production environment.
+func (w *DaemonMCPWiring) TryConsumeSessionRule(tool string, rawArgs json.RawMessage, isProd bool) bool {
+	if w == nil || w.Hub == nil || w.rules == nil || !w.Hub.HasApprover() || isProd {
+		return false
+	}
+	if w.loadCfg != nil && !w.loadCfg().MCP.Policy.AllowNonProdSessionRules {
+		return false
+	}
+	scope, ok := w.rules.tryConsume(tool)
+	if !ok {
+		return false
+	}
+	if w.audit != nil {
+		w.audit.record(tool, daemon.MCPModeInteractiveWrite, "approved", fmt.Sprintf("allowed by non-prod %s session rule", scope))
+	}
+	return true
 }
 
 func (w *DaemonMCPWiring) setToken(tok string) {
@@ -80,11 +128,26 @@ func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.M
 		IPCServer: srv,
 		Redact:    store.Redact,
 	})
+	audit := &daemonMCPAuditStore{srv: srv}
+	rules := &daemonMCPSessionRuleStore{}
+	loadCfg := func() config.Config {
+		return config.Config{MCP: config.MCPConfig{Policy: config.MCPPolicyConfig{AllowNonProdSessionRules: true}}}
+	}
+	if dbBackend, ok := backend.(*dev0dMCPBackend); ok {
+		audit.db = dbBackend.hostDB()
+		dbBackend.auditStore = audit
+		loadCfg = dbBackend.loadConfig
+	}
 	w := &DaemonMCPWiring{
 		Handler: hub,
 		Hub:     hub,
+		audit:   audit,
+		rules:   rules,
+		loadCfg: loadCfg,
 	}
+	audit.tokenFn = w.Token
 	w.Close = func() error {
+		rules.clear("")
 		w.setToken("")
 		return hub.Stop()
 	}
@@ -103,21 +166,77 @@ func WireDaemonMCP(srv *daemon.Server, owned bool, mode string, backend daemon.M
 			return nil, err
 		}
 		w.setToken(token)
+		audit.record("mcp_hub", st.Mode, "started", "listening at "+st.URL)
 		return map[string]any{"status": st, "token": token}, nil
 	}); err != nil {
 		return nil, err
 	}
 	if err := srv.Register("mcp.hub.stop", func(_ context.Context, _ json.RawMessage) (any, error) {
+		prev := hub.Status()
 		if err := hub.Stop(); err != nil {
 			return nil, err
 		}
+		rules.clear("")
 		w.setToken("")
+		if prev.Running {
+			audit.record("mcp_hub", prev.Mode, "stopped", "daemon MCP hub stopped")
+		}
 		return hub.Status(), nil
 	}); err != nil {
 		return nil, err
 	}
 	if err := srv.Register("mcp.hub.token", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return map[string]any{"status": hub.Status(), "token": hub.Token()}, nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := srv.Register("mcp.audit.list", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Limit  int `json:"limit,omitempty"`
+			Offset int `json:"offset,omitempty"`
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &req); err != nil {
+				return nil, errors.New("invalid mcp.audit.list params")
+			}
+		}
+		entries, total := audit.list(req.Limit, req.Offset)
+		return map[string]any{"entries": entries, "total": total}, nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := srv.Register("mcp.policy.rule.set", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Tool       string `json:"tool"`
+			Scope      string `json:"scope"`
+			TTLMinutes int    `json:"ttlMinutes,omitempty"`
+		}
+		if len(params) == 0 || json.Unmarshal(params, &req) != nil {
+			return nil, errors.New("invalid mcp.policy.rule.set params")
+		}
+		rule, err := rules.set(w.loadCfg(), req.Tool, req.Scope, req.TTLMinutes)
+		if err != nil {
+			return nil, err
+		}
+		audit.record("mcp_policy", hub.Status().Mode, "updated", fmt.Sprintf("set non-prod %s rule for %s (ttl %dm)", rule.Scope, rule.Tool, rule.TTLMinutes))
+		return rule, nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := srv.Register("mcp.policy.rule.list", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return rules.list(), nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := srv.Register("mcp.policy.rule.clear", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Tool string `json:"tool,omitempty"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &req)
+		}
+		rules.clear(req.Tool)
+		return map[string]any{"cleared": true}, nil
 	}); err != nil {
 		return nil, err
 	}
@@ -151,23 +270,34 @@ func wireDaemonMCPFromRuntime(srv *daemon.Server, owned bool, ver string, cfg co
 }
 
 type dev0dMCPBackend struct {
-	version string
-	host    *daemonRuntimeHost
-	logFn   func(source, level, msg string)
+	version    string
+	host       *daemonRuntimeHost
+	logFn      func(source, level, msg string)
+	auditStore *daemonMCPAuditStore
+}
+
+func (b *dev0dMCPBackend) hostDB() *store.DB {
+	if b == nil || b.host == nil {
+		return nil
+	}
+	return b.host.db
 }
 
 func (b *dev0dMCPBackend) Version() string { return b.version }
 
 func (b *dev0dMCPBackend) ListTools() []daemon.MCPToolSpec {
 	src := mcpcore.AllTools()
-	out := make([]daemon.MCPToolSpec, len(src))
-	for i, t := range src {
-		out[i] = daemon.MCPToolSpec{
+	out := make([]daemon.MCPToolSpec, 0, len(daemonSupportedTools))
+	for _, t := range src {
+		if !daemonSupportedTools[t.Name] {
+			continue
+		}
+		out = append(out, daemon.MCPToolSpec{
 			Name:        t.Name,
 			Description: t.Description,
 			InputSchema: t.InputSchema,
 			Mutating:    t.Mutating,
-		}
+		})
 	}
 	return out
 }
@@ -344,11 +474,22 @@ func (b *dev0dMCPBackend) CallTool(ctx context.Context, name string, args map[st
 		if connID == "" || sqlText == "" {
 			return nil, errors.New("connId and sql are required")
 		}
+		if err := db.ValidateQuery(sqlText, true, true); err != nil {
+			return nil, fmt.Errorf("MCP read-only policy rejected query: %w", err)
+		}
 		conn, pw, err := b.loadDBConn(connID)
 		if err != nil {
 			return nil, err
 		}
-		return b.host.sqlMgr.ExplainQueryPlan(ctx, conn, pw, sqlText, boolArg("analyze"), boolArg("confirmProd"))
+		analyze := boolArg("analyze")
+		confirmProd := boolArg("confirmProd")
+		if analyze && db.IsProdEnv(conn.Env) && !confirmProd {
+			return nil, fmt.Errorf("blocked: EXPLAIN ANALYZE on production connection %q requires explicit confirmation", conn.Label)
+		}
+		target := db.WithDatabase(conn, strArg("database"))
+		explainCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return b.host.sqlMgr.ExplainQueryPlan(explainCtx, target, pw, sqlText, analyze, confirmProd)
 	case "db_diff_schema":
 		srcID := strArg("sourceConnId")
 		tgtID := strArg("targetConnId")
@@ -396,8 +537,24 @@ func (b *dev0dMCPBackend) CallTool(ctx context.Context, name string, args map[st
 			}
 		}
 		return map[string]any{"stacks": stacks, "gitWorktrees": gitWTs}, nil
-	case "doctor", "redis_cmd", "redis_write_cmd", "mailpit_list", "workspace_up",
-		"topology_get", "remote_services_status", "proxy_recent_requests",
+	case "redis_cmd":
+		connID := strArg("connId")
+		cmdText := strArg("command")
+		if connID == "" || cmdText == "" {
+			return nil, errors.New("connId and command are required")
+		}
+		return b.execRedisTool(connID, cmdText, true, false)
+	case "redis_write_cmd":
+		connID := strArg("connId")
+		cmdText := strArg("command")
+		if connID == "" || cmdText == "" {
+			return nil, errors.New("connId and command are required")
+		}
+		return b.execRedisTool(connID, cmdText, false, boolArg("confirmProd"))
+	case "remote_services_status":
+		return b.readRemoteServicesStatus(strArg("remoteId"))
+	case "doctor", "mailpit_list", "workspace_up",
+		"topology_get", "proxy_recent_requests",
 		"worktree_provision", "worktree_teardown", "http_run_collection":
 		return nil, fmt.Errorf("tool %q requires the dev0 desktop runtime or --in-process mode", name)
 	default:
@@ -407,14 +564,17 @@ func (b *dev0dMCPBackend) CallTool(ctx context.Context, name string, args map[st
 
 func (b *dev0dMCPBackend) ListResources() []daemon.MCPResourceSpec {
 	src := mcpcore.AllResources()
-	out := make([]daemon.MCPResourceSpec, len(src))
-	for i, r := range src {
-		out[i] = daemon.MCPResourceSpec{
+	out := make([]daemon.MCPResourceSpec, 0, len(daemonSupportedResources))
+	for _, r := range src {
+		if !daemonSupportedResources[r.URI] {
+			continue
+		}
+		out = append(out, daemon.MCPResourceSpec{
 			URI:         r.URI,
 			Name:        r.Name,
 			Description: r.Description,
 			MimeType:    r.MimeType,
-		}
+		})
 	}
 	return out
 }
@@ -446,53 +606,6 @@ func (b *dev0dMCPBackend) ReadResource(ctx context.Context, uri string) (any, er
 	return nil, fmt.Errorf("resource not found: %s", uri)
 }
 
-func redactEnvSnapshot(content, domain string) map[string]any {
-	env := make(map[string]string)
-	redactedCount := 0
-	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-		trimmed := strings.TrimPrefix(strings.TrimSpace(line), "export ")
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(trimmed, "=")
-		if !ok {
-			continue
-		}
-		key := strings.TrimSpace(k)
-		if key == "" {
-			continue
-		}
-		val := strings.TrimSpace(v)
-		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-			val = val[1 : len(val)-1]
-		}
-		upper := strings.ToUpper(key)
-		sensitive := strings.HasSuffix(upper, "_KEY") || upper == "KEY"
-		for _, needle := range []string{"SECRET", "PASSWORD", "PASSWD", "PASS", "PWD", "TOKEN", "API_KEY", "APIKEY", "APP_KEY", "PRIVATE", "AUTH", "CREDENTIAL", "DSN", "SIGNING", "SALT", "SESSION", "COOKIE", "CSRF", "CERT", "WEBHOOK", "BEARER", "OAUTH", "ENCRYPTION"} {
-			if strings.Contains(upper, needle) {
-				sensitive = true
-				break
-			}
-		}
-		if sensitive {
-			env[key] = "[REDACTED]"
-			redactedCount++
-			continue
-		}
-		sc := store.Redact(val)
-		if sc != val {
-			redactedCount++
-		}
-		env[key] = sc
-	}
-	return map[string]any{
-		"domain":        domain,
-		"exists":        content != "",
-		"env":           env,
-		"redactedCount": redactedCount,
-	}
-}
-
 func (b *dev0dMCPBackend) ListPrompts() []daemon.MCPPromptSpec {
 	src := mcpcore.AllPrompts()
 	out := make([]daemon.MCPPromptSpec, len(src))
@@ -518,33 +631,57 @@ func (b *dev0dMCPBackend) GetPrompt(name string, args map[string]string) (map[st
 	return mcpcore.RenderPrompt(name, args, store.Redact)
 }
 
-func (b *dev0dMCPBackend) IsProdCall(_ string, rawArgs json.RawMessage) bool {
-	if len(rawArgs) == 0 {
+func (b *dev0dMCPBackend) IsProdCall(tool string, rawArgs json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(rawArgs)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return false
 	}
 	var args map[string]any
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
+	if err := json.Unmarshal(trimmed, &args); err != nil {
 		return true
 	}
 	if v, ok := args["confirmProd"].(bool); ok && v {
 		return true
 	}
-	for _, key := range []string{"env", "environment", "overlay", "serviceId"} {
-		if val, ok := args[key].(string); ok && db.IsProdEnv(val) {
-			return true
+	for k, raw := range args {
+		val, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		s := strings.TrimSpace(val)
+		if s == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "env", "environment", "overlay":
+			if db.IsProdEnv(s) {
+				return true
+			}
+		case "serviceid":
+			if isProdServiceID(s) {
+				return true
+			}
+		case "connid", "sourceconnid", "targetconnid", "dbconnid", "connectionid":
+			if b.isConnIDProd(s) {
+				return true
+			}
+		case "stackid":
+			if b.isStackIDProd(s) {
+				return true
+			}
+		case "remoteid":
+			if b.isRemoteIDProd(s) {
+				return true
+			}
 		}
 	}
-	for _, key := range []string{"connId", "sourceConnId", "targetConnId", "dbConnId"} {
-		if connID, ok := args[key].(string); ok && strings.TrimSpace(connID) != "" {
-			if b.host == nil || b.host.db == nil {
-				return true
-			}
-			conn, found, err := b.host.db.GetDBConnection(strings.TrimSpace(connID))
-			if err != nil {
-				return true
-			}
-			if found && db.IsProdEnv(conn.Env) {
-				return true
+	if strings.EqualFold(strings.TrimSpace(tool), "service_restart") && b.host != nil && b.host.mgr != nil {
+		if sid, ok := args["serviceId"].(string); ok && strings.TrimSpace(sid) != "" {
+			cleanSID := strings.TrimSpace(sid)
+			for _, st := range b.host.mgr.ListStatuses() {
+				if strings.EqualFold(st.ID, cleanSID) && (isProdServiceID(st.ID) || isProdServiceID(st.Name)) {
+					return true
+				}
 			}
 		}
 	}
@@ -552,6 +689,9 @@ func (b *dev0dMCPBackend) IsProdCall(_ string, rawArgs json.RawMessage) bool {
 }
 
 func (b *dev0dMCPBackend) Audit(tool, mode, status, summary string) {
+	if b.auditStore != nil {
+		b.auditStore.record(tool, mode, status, summary)
+	}
 	if b.logFn != nil {
 		b.logFn("mcp", "info", fmt.Sprintf("tool=%s mode=%s status=%s %s", store.Redact(tool), mode, status, store.Redact(summary)))
 	}

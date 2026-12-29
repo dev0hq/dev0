@@ -73,11 +73,32 @@ func TestDaemonMCPWiringCatalogAndAutoStart(t *testing.T) {
 	}
 
 	b := &dev0dMCPBackend{version: "9.2.0-test", host: host}
-	if len(b.ListTools()) != 23 {
-		t.Fatalf("expected 23 canonical tools in dev0d backend, got %d", len(b.ListTools()))
+	tools := b.ListTools()
+	if len(tools) != 15 {
+		t.Fatalf("expected 15 supported tools in dev0d backend, got %d", len(tools))
 	}
-	if len(b.ListResources()) != 6 {
-		t.Fatalf("expected 6 canonical resources in dev0d backend, got %d", len(b.ListResources()))
+	toolNames := make(map[string]bool, len(tools))
+	for _, ts := range tools {
+		toolNames[ts.Name] = true
+	}
+	for _, unsupported := range []string{"doctor", "mailpit_list", "workspace_up", "topology_get", "proxy_recent_requests", "worktree_provision", "worktree_teardown", "http_run_collection"} {
+		if toolNames[unsupported] {
+			t.Fatalf("dev0d ListTools must not advertise unsupported tool %q", unsupported)
+		}
+	}
+	for _, supported := range []string{"redis_cmd", "redis_write_cmd", "remote_services_status", "db_explain"} {
+		if !toolNames[supported] {
+			t.Fatalf("dev0d ListTools missing supported tool %q", supported)
+		}
+	}
+	resources := b.ListResources()
+	if len(resources) != 4 {
+		t.Fatalf("expected 4 supported resources in dev0d backend, got %d", len(resources))
+	}
+	for _, r := range resources {
+		if r.URI == "dev0://topology" || r.URI == "dev0://workspace/active" {
+			t.Fatalf("dev0d ListResources must not advertise unsupported resource %q", r.URI)
+		}
 	}
 	if len(b.ListPrompts()) != 5 {
 		t.Fatalf("expected 5 canonical prompts in dev0d backend, got %d", len(b.ListPrompts()))
@@ -125,5 +146,137 @@ func TestDaemonMCPBackendIsProdCallChecksDBConn(t *testing.T) {
 	}
 	if !b.IsProdCall("db_write_query", json.RawMessage(`{invalid`)) {
 		t.Fatal("expected invalid JSON args fail-closed as prod")
+	}
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-prod", Label: "Prod Redis", Host: "127.0.0.1", Port: 6379, Env: "production"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveRedisConnection(store.RedisConnection{ID: "r-dev", Label: "Dev Redis", Host: "127.0.0.1", Port: 6379, Env: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.IsProdCall("redis_write_cmd", json.RawMessage(`{"connId":"r-prod","command":"SET a 1"}`)) {
+		t.Fatal("expected prod Redis connId flagged as prod")
+	}
+	if b.IsProdCall("redis_write_cmd", json.RawMessage(`{"connId":"r-dev","command":"SET a 1"}`)) {
+		t.Fatal("expected local Redis connId not flagged as prod")
+	}
+	if !b.IsProdCall("custom_tool", json.RawMessage(`{"connectionId":"r-prod"}`)) {
+		t.Fatal("expected connectionId alias checked for prod Redis conn")
+	}
+	if !b.IsProdCall("service_restart", json.RawMessage(`{"serviceId":"nginx-prod"}`)) {
+		t.Fatal("expected isProdServiceID to flag nginx-prod")
+	}
+	if b.IsProdCall("service_restart", json.RawMessage(`{"serviceId":"nginx-local"}`)) {
+		t.Fatal("expected nginx-local not flagged as prod")
+	}
+}
+
+func TestDaemonMCPAuditPersistenceRulesAndDBExplain(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "dev0.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	sqlMgr := db.NewManager(nil)
+	t.Cleanup(sqlMgr.ClosePools)
+
+	dbFile := filepath.Join(tmp, "explain.db")
+	edb, err := store.Open(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edb.SQL().Exec(`CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = edb.Close()
+	if err := st.SaveDBConnection(store.DBConnection{ID: "c-exp", Label: "Explain", Engine: "sqlite", FilePath: dbFile, Env: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveDBConnection(store.DBConnection{ID: "c-exp-prod", Label: "Explain Prod", Engine: "sqlite", FilePath: dbFile, Env: "production"}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := daemon.NewServer(daemon.ServerConfig{Version: "10.1.0-test"})
+	cfg := config.Config{MCP: config.MCPConfig{
+		Mode:   daemon.MCPModeInteractiveWrite,
+		Policy: config.MCPPolicyConfig{AllowNonProdSessionRules: true, MaxSessionRuleTTLMin: 15},
+	}}
+	host := &daemonRuntimeHost{db: st, sqlMgr: sqlMgr}
+	wiring, err := wireDaemonMCPFromRuntime(srv, true, "10.1.0-test", cfg, host, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wiring.Close() }()
+
+	// Persist redacted audit entry into SQLite mcp_audit_log and verify mcp.audit.list.
+	b := &dev0dMCPBackend{host: host, auditStore: wiring.audit}
+	tok := wiring.Token()
+	b.Audit("db_query", daemon.MCPModeReadOnly, "ok", "ran with token="+tok+" password=supersecretvalue999")
+	var rowSummary string
+	if err := st.SQL().QueryRow(`SELECT summary FROM mcp_audit_log WHERE tool='db_query' ORDER BY seq DESC LIMIT 1`).Scan(&rowSummary); err != nil {
+		t.Fatalf("expected daemon audit row in sqlite: %v", err)
+	}
+	if strings.Contains(rowSummary, tok) || strings.Contains(rowSummary, "supersecretvalue999") || !strings.Contains(rowSummary, "[REDACTED]") {
+		t.Fatalf("expected secrets and bearer token redacted in sqlite audit, got %q", rowSummary)
+	}
+
+	// db_explain enforces db.ValidateQuery and prod analyze guard.
+	if _, err := b.CallTool(context.Background(), "db_explain", map[string]any{"connId": "c-exp", "sql": "DELETE FROM widgets"}); err == nil {
+		t.Fatal("expected db_explain to reject mutating SQL via db.ValidateQuery")
+	}
+	if _, err := b.CallTool(context.Background(), "db_explain", map[string]any{"connId": "c-exp-prod", "sql": "SELECT * FROM widgets", "analyze": true}); err == nil {
+		t.Fatal("expected db_explain analyze=true on prod to require confirmProd=true")
+	}
+	if _, err := b.CallTool(context.Background(), "db_explain", map[string]any{"connId": "c-exp", "sql": "SELECT * FROM widgets"}); err != nil {
+		t.Fatalf("expected db_explain SELECT to succeed: %v", err)
+	}
+
+	// Register IPC handlers and verify mcp.audit.list + mcp.policy.rule.{set,list,clear}.
+	ep := testSocketEndpoint(t)
+	ln, err := daemon.Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() { cancel(); <-done }() //nolint:errcheck
+
+	client := daemon.NewClient(ep, 2*time.Second)
+	var auditResp struct {
+		Entries []daemonMCPAuditEntry `json:"entries"`
+		Total   int                   `json:"total"`
+	}
+	if err := client.Call(ctx, "mcp.audit.list", map[string]any{"limit": 10}, &auditResp); err != nil {
+		t.Fatalf("mcp.audit.list: %v", err)
+	}
+	if auditResp.Total == 0 || len(auditResp.Entries) == 0 {
+		t.Fatalf("expected persisted entries from mcp.audit.list, got %+v", auditResp)
+	}
+
+	var rule daemonMCPToolSessionRule
+	if err := client.Call(ctx, "mcp.policy.rule.set", map[string]any{"tool": "db_write_query", "scope": "once", "ttlMinutes": 5}, &rule); err != nil {
+		t.Fatalf("mcp.policy.rule.set: %v", err)
+	}
+	if rule.Tool != "db_write_query" || rule.UsesRemaining != 1 || !rule.NonProdOnly {
+		t.Fatalf("unexpected rule returned: %+v", rule)
+	}
+	// Headless / prod calls must never consume session rule.
+	if wiring.TryConsumeSessionRule("db_write_query", nil, false) {
+		t.Fatal("session rule must not fire without GUI approver")
+	}
+	if _, err := wiring.Hub.RegisterApprover("win-1"); err != nil {
+		t.Fatal(err)
+	}
+	if wiring.TryConsumeSessionRule("db_write_query", nil, true) {
+		t.Fatal("session rule must never fire on prod call")
+	}
+	if !wiring.TryConsumeSessionRule("db_write_query", nil, false) {
+		t.Fatal("expected non-prod once rule to consume with GUI approver")
+	}
+	var listed []daemonMCPToolSessionRule
+	if err := client.Call(ctx, "mcp.policy.rule.list", nil, &listed); err != nil || len(listed) != 0 {
+		t.Fatalf("expected once rule consumed, got %+v err=%v", listed, err)
 	}
 }

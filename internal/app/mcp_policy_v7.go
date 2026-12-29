@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/vhosts"
 )
 
@@ -492,6 +494,23 @@ func (a *App) SetMCPToolSessionRuleWithTTL(tool, scope string, ttlMinutes int) (
 	if err != nil {
 		return MCPToolSessionRule{}, err
 	}
+	if a.useDaemonMCP() {
+		ep, epErr := a.daemonMCPEndpoint()
+		if epErr != nil {
+			return MCPToolSessionRule{}, epErr
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		var rule MCPToolSessionRule
+		if callErr := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.policy.rule.set", map[string]any{
+			"tool":       cleanTool,
+			"scope":      normScope,
+			"ttlMinutes": ttlMinutes,
+		}, &rule); callErr != nil {
+			return MCPToolSessionRule{}, callErr
+		}
+		return rule, nil
+	}
 	ttl := a.resolveMCPSessionRuleTTL(ttlMinutes)
 	now := time.Now().UTC()
 	uses := -1
@@ -522,6 +541,22 @@ func (a *App) SetMCPToolSessionRuleWithTTL(tool, scope string, ttlMinutes int) (
 
 // ListMCPToolSessionRules returns all active (non-expired) in-memory session-scoped MCP approval rules.
 func (a *App) ListMCPToolSessionRules() []MCPToolSessionRule {
+	if a.useDaemonMCP() {
+		ep, err := a.daemonMCPEndpoint()
+		if err != nil {
+			return []MCPToolSessionRule{}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), daemonListTimeout)
+		defer cancel()
+		var rules []MCPToolSessionRule
+		if err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.policy.rule.list", nil, &rules); err != nil {
+			return []MCPToolSessionRule{}
+		}
+		if rules == nil {
+			return []MCPToolSessionRule{}
+		}
+		return rules
+	}
 	h := a.existingMCPHub()
 	if h == nil {
 		return []MCPToolSessionRule{}
@@ -543,11 +578,18 @@ func (a *App) ListMCPToolSessionRules() []MCPToolSessionRule {
 
 // ClearMCPToolSessionRules clears one tool's session rule, or all rules when tool is empty.
 func (a *App) ClearMCPToolSessionRules(tool string) {
+	trimmed := strings.TrimSpace(tool)
+	if a.useDaemonMCP() {
+		if ep, err := a.daemonMCPEndpoint(); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+			_ = daemon.NewClient(ep, daemon.DefaultDialTimeout).Call(ctx, "mcp.policy.rule.clear", map[string]any{"tool": trimmed}, nil)
+			cancel()
+		}
+	}
 	h := a.existingMCPHub()
 	if h == nil {
 		return
 	}
-	trimmed := strings.TrimSpace(tool)
 	h.mu.Lock()
 	if trimmed == "" {
 		h.sessionRules = nil

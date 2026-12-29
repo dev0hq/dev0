@@ -18,7 +18,7 @@ func FuzzMCPv4Streamable(f *testing.F) {
 		}
 		_ = mcpWantsSSEResponse(accept)
 		ver := negotiateAppMCPProtocolVersion(json.RawMessage(rawParams))
-		if ver != MCPProtocolVersionV4 && ver != MCPProtocolVersionLegacy {
+		if ver != MCPProtocolVersionV5 && ver != MCPProtocolVersionV4 && ver != MCPProtocolVersionLegacy {
 			t.Fatalf("unexpected negotiated MCP protocol version: %q", ver)
 		}
 		store := newMCPHTTPSessionStore(defaultMCPSessionTTL)

@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	// MCPProtocolVersionV5 is the MCP Streamable HTTP 2025-06-18 protocol revision.
+	MCPProtocolVersionV5 = "2025-06-18"
 	// MCPProtocolVersionV4 is the MCP Streamable HTTP 2025-03-26 protocol revision.
 	MCPProtocolVersionV4 = "2025-03-26"
 	// MCPProtocolVersionLegacy is the legacy 2024-11-05 MCP protocol revision retained for negotiation.
@@ -89,9 +91,11 @@ func negotiateAppMCPProtocolVersion(rawParams json.RawMessage) string {
 			return MCPProtocolVersionLegacy
 		case MCPProtocolVersionV4:
 			return MCPProtocolVersionV4
+		case MCPProtocolVersionV5:
+			return MCPProtocolVersionV5
 		}
 	}
-	return MCPProtocolVersionV4
+	return MCPProtocolVersionV5
 }
 
 func (s *mcpHTTPSessionStore) pruneLocked(now time.Time) {
@@ -291,37 +295,44 @@ func (h *mcpHubState) ensureSessions() *mcpHTTPSessionStore {
 }
 
 func (h *mcpHubState) subscribeNotifyForSession(sessionID string) (<-chan mcpNotification, func(), error) {
+	_, ch, cancel, err := h.subscribeNotifyWithKey(sessionID)
+	return ch, cancel, err
+}
+
+func (h *mcpHubState) subscribeNotifyWithKey(sessionID string) (string, <-chan mcpNotification, func(), error) {
 	if h == nil {
-		return nil, nil, errors.New("mcp hub unavailable")
+		return "", nil, nil, errors.New("mcp hub unavailable")
 	}
+	resSubs := h.ensureResSubs()
+	subKey, isStateless := resSubs.ResolveConnKey(sessionID)
 	h.mu.Lock()
 	if h.notifySubs == nil {
 		h.notifySubs = make(map[uint64]*mcpNotifySub)
 	}
 	if len(h.notifySubs) >= maxInProcessMCPNotifySubs {
 		h.mu.Unlock()
-		return nil, nil, errors.New("too many mcp event subscribers")
+		return "", nil, nil, errors.New("too many mcp event subscribers")
 	}
 	h.notifySeq++
 	id := h.notifySeq
-	sub := &mcpNotifySub{sessionID: strings.TrimSpace(sessionID), ch: make(chan mcpNotification, inProcessMCPNotifyQueueSize)}
+	sub := &mcpNotifySub{sessionID: subKey, ch: make(chan mcpNotification, inProcessMCPNotifyQueueSize)}
 	h.notifySubs[id] = sub
 	h.mu.Unlock()
 
-	if sessionID != "" {
-		if !h.ensureSessions().attachSub(sessionID, id, sub) {
+	if !isStateless {
+		if !h.ensureSessions().attachSub(subKey, id, sub) {
 			h.mu.Lock()
 			if cur, ok := h.notifySubs[id]; ok {
 				delete(h.notifySubs, id)
 				cur.close()
 			}
 			h.mu.Unlock()
-			return nil, nil, errors.New("mcp session not found")
+			return "", nil, nil, errors.New("mcp session not found")
 		}
 	}
 
 	var once sync.Once
-	return sub.ch, func() {
+	return subKey, sub.ch, func() {
 		once.Do(func() {
 			h.mu.Lock()
 			if cur, ok := h.notifySubs[id]; ok {
@@ -329,9 +340,14 @@ func (h *mcpHubState) subscribeNotifyForSession(sessionID string) (<-chan mcpNot
 				cur.close()
 			}
 			sessions := h.sessions
+			rs := h.resSubs
 			h.mu.Unlock()
-			if sessionID != "" && sessions != nil {
-				sessions.detachSub(sessionID, id)
+			if isStateless {
+				if rs != nil {
+					rs.DeleteSession(subKey)
+				}
+			} else if sessions != nil {
+				sessions.detachSub(subKey, id)
 			}
 		})
 	}, nil
@@ -351,7 +367,7 @@ func (a *App) serveInProcessMCPSSE(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ch, cancel, err := h.subscribeNotifyForSession(sessID)
+	subKey, ch, cancel, err := h.subscribeNotifyWithKey(sessID)
 	if err != nil {
 		status := http.StatusServiceUnavailable
 		if strings.Contains(err.Error(), "not found") {
@@ -380,7 +396,7 @@ func (a *App) serveInProcessMCPSSE(w http.ResponseWriter, r *http.Request) {
 				maxReplayed = ev.Seq
 			}
 			if uri := mcpcore.ExtractNotificationURI(ev.Data); uri != "" && strings.Contains(string(ev.Data), MCPNotifyResourcesUpdated) {
-				if !resSubs.ShouldDeliver(sessID, uri) {
+				if !resSubs.ShouldDeliver(subKey, uri) {
 					continue
 				}
 			}

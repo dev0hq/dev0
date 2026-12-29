@@ -41,8 +41,8 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 	}
 	defer func() { _ = a.StopMCPLoopbackServer() }()
 
-	// 1. Initialize negotiates 2025-03-26 and sets Mcp-Session-Id.
-	initReq, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
+	// 1. Initialize negotiates 2025-06-18 by default and sets Mcp-Session-Id.
+	initReq, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`))
 	initReq.Header.Set("Authorization", "Bearer "+token)
 	initReq.Header.Set("Content-Type", "application/json")
 	initResp, err := http.DefaultClient.Do(initReq)
@@ -52,8 +52,33 @@ func TestInProcessMCPHubV4StreamableHTTPSessionsAndModes(t *testing.T) {
 	initBody, _ := io.ReadAll(initResp.Body)
 	_ = initResp.Body.Close()
 	sessID := initResp.Header.Get(MCPSessionHeader)
-	if initResp.StatusCode != http.StatusOK || sessID == "" || !strings.Contains(string(initBody), MCPProtocolVersionV4) {
-		t.Fatalf("unexpected v4 initialize: status=%d sess=%q body=%s", initResp.StatusCode, sessID, string(initBody))
+	if initResp.StatusCode != http.StatusOK || sessID == "" || !strings.Contains(string(initBody), MCPProtocolVersionV5) {
+		t.Fatalf("unexpected v5 initialize: status=%d sess=%q body=%s", initResp.StatusCode, sessID, string(initBody))
+	}
+
+	// 1b. Retired /mcp/events endpoint is no longer registered (404).
+	evReq, _ := http.NewRequest(http.MethodGet, st.URL+"/events", nil)
+	evReq.Header.Set("Authorization", "Bearer "+token)
+	evResp, err := http.DefaultClient.Do(evReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = evResp.Body.Close()
+	if evResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected retired /mcp/events to return 404, got %d", evResp.StatusCode)
+	}
+
+	// 1c. 2025-03-26 negotiation remains accepted.
+	v4Req, _ := http.NewRequest(http.MethodPost, st.URL, strings.NewReader(`{"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
+	v4Req.Header.Set("Authorization", "Bearer "+token)
+	v4Resp, err := http.DefaultClient.Do(v4Req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v4Body, _ := io.ReadAll(v4Resp.Body)
+	_ = v4Resp.Body.Close()
+	if !strings.Contains(string(v4Body), MCPProtocolVersionV4) {
+		t.Fatalf("expected 2025-03-26 negotiated, got %s", string(v4Body))
 	}
 
 	// 2. Host & Origin loopback defense.
@@ -274,5 +299,63 @@ func TestStopMCPLoopbackServerRaceWithSubscribeCancel(t *testing.T) {
 			_ = a.StopMCPLoopbackServer()
 		}()
 		wg.Wait()
+	}
+}
+
+func TestInProcessStatelessSSEPerConnectionKeys(t *testing.T) {
+	p, err := config.ResolvePaths(filepath.Join(t.TempDir(), "dev0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.EnsureDirs()
+	cfg := config.Defaults(p)
+	cfg.MCP.Enabled = true
+	cfg.Daemon.OwnMCP = false
+	db, err := store.Open(p.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	a, err := newAppWithDepsOptions(p, cfg, db, newMemSecrets(), nil, AppOptions{InProcess: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.host.CloseAll() })
+
+	h := a.mcpHub()
+	k1, ch1, cancel1, err := h.subscribeNotifyWithKey("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, ch2, cancel2, err := h.subscribeNotifyWithKey("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k1 == "" || k2 == "" || k1 == k2 {
+		t.Fatalf("expected distinct non-empty stateless SSE keys, got k1=%q k2=%q", k1, k2)
+	}
+	// Restricting k1 to dev0://sites must NOT suppress dev0://services for k2.
+	if err := h.ensureResSubs().Subscribe(k1, "dev0://sites"); err != nil {
+		t.Fatal(err)
+	}
+	a.NotifyMCPResourcesUpdated("dev0://services")
+	select {
+	case <-ch1:
+		t.Fatal("k1 should not receive unsubscribed dev0://services")
+	default:
+	}
+	select {
+	case note := <-ch2:
+		if !strings.Contains(string(note.Params), "dev0://services") {
+			t.Fatalf("unexpected note for k2: %+v", note)
+		}
+	default:
+		t.Fatal("expected k2 to receive dev0://services independently of k1")
+	}
+	cancel1()
+	cancel2()
+	if h.ensureResSubs().SessionCount() != 0 {
+		t.Fatalf("expected stateless tracker entries cleaned up on cancel, got %d", h.ensureResSubs().SessionCount())
 	}
 }

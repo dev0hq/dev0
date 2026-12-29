@@ -139,14 +139,23 @@ func TestInProcessMCPHubSSEAndCapabilities(t *testing.T) {
 		t.Fatalf("in-process initialize missing capabilities: %s", buf.String())
 	}
 
-	// Verify GET /mcp/events receives NotifyMCPToolsListChanged & NotifyMCPResourcesUpdated.
+	// Verify retired /mcp/events returns 404 and unified GET /mcp receives notifications.
+	retiredReq, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, st.URL+"/events", nil)
+	retiredReq.Header.Set("Authorization", "Bearer "+token)
+	retiredResp, err := http.DefaultClient.Do(retiredReq)
+	if err != nil || retiredResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected retired GET /mcp/events to return 404, got resp=%v err=%v", retiredResp, err)
+	}
+	_ = retiredResp.Body.Close()
+
 	sseCtx, sseCancel := context.WithCancel(context.Background())
 	defer sseCancel()
-	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL+"/events", nil)
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, st.URL, nil)
 	sseReq.Header.Set("Authorization", "Bearer "+token)
+	sseReq.Header.Set("Accept", "text/event-stream")
 	sseResp, err := http.DefaultClient.Do(sseReq)
 	if err != nil || sseResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /mcp/events failed: resp=%v err=%v", sseResp, err)
+		t.Fatalf("GET /mcp SSE failed: resp=%v err=%v", sseResp, err)
 	}
 	defer func() { _ = sseResp.Body.Close() }()
 
