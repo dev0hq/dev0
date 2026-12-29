@@ -4,7 +4,7 @@ vars:
   APP_NAME: dev0
   BIN_DIR: build/bin
   VERSION:
-    sh: git describe --tags --always --dirty 2>/dev/null || echo "9.0.0"
+    sh: git describe --tags --always --dirty 2>/dev/null || echo "10.0.0"
   CLEAN_VERSION: '{{trimPrefix "v" .VERSION}}'
   BASE_VERSION: '{{(splitList "-" .CLEAN_VERSION) | first}}'
 

@@ -4,12 +4,12 @@
 
 ```mermaid
 flowchart TD
-    Main["main.go (bootstrap, --cli v4, --mcp, --sync-hosts, --in-process)"]
-    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v8, shared data plane DBPoolBroker v3, MCP Hub v4, WindowSyncHub v3)"]
+    Main["main.go (bootstrap, --cli v5, --mcp, --sync-hosts, --in-process)"]
+    Daemon["cmd/dev0d (default per-user runtime daemon, IPC v9, live DBPoolBroker v3, unified mcpcore Hub, WindowSyncHub v3)"]
     Shell["internal/app (App, ShellAPI, RuntimeAPI, ModuleHost, EventBus, capability interfaces)"]
     Mods["Backend Modules (services, sites, logs, ssh, db, redis, http, reviews, terminal, settings, workspaces, plugins, remotes)"]
-    Core["Core & Foundation (config v7, bundle, store, registry, fsutil, winproc)"]
-    Sub["Subsystems (daemon, remote, proxy, services, vhosts, workspace, plugins v6, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
+    Core["Core & Foundation (config v9, bundle, store, registry, fsutil, winproc)"]
+    Sub["Subsystems (daemon, mcpcore, remote, proxy, services, vhosts, workspace, plugins v8, db, redisx, ssh, httpclient, githost ForgeV2, share, pty, ...)"]
     FE["frontend/src (App.svelte thin shell + lazy overlays + auto-discovered modules/* + views/*)"]
     Bind["frontend/bindings (wails3 generated TS RPC & models) + HandleStream"]
 
@@ -50,6 +50,12 @@ flowchart TD
    - High-throughput live feeds use `HandleStream`: `pty:local`, `pty:ssh`, `logs:live`, `redis:pubsub`, `http:ws`, and `http:sse`.
 
 See [AGENTS.md](../AGENTS.md) for the complete directory map.
+
+## What Changed in `v10.0.0`
+
+- **IPC v9 & Default Daemon Ownership:** `MinProtocolVersion = 8` (retires `v7`), mandatory per-stream credits on all multiplexed streams, `daemon.ownDataPlane` & `daemon.ownMCP` enabled by default on fresh installs (`--in-process` fallback preserved), live `DBPoolBroker` v3 pools/streams inside `dev0d`, and unified Wails-free `internal/mcpcore/` Hub (Streamable HTTP `2025-03-26` / `2025-06-18` with `Last-Event-ID`, legacy `/mcp/events` retired).
+- **Schema v9, Plugin v8 & CLI v5:** Lossless `v6/v7/v8 → v9` `config.json` & `.dev0.json` auto-migration with `0600` backups (retires direct `v5`, rejects `< v6`), per-workspace `activeOverlay`, and unified `service.v3.schema.json`; Plugin Protocol v8 (`MinPluginProtocolVersion = 6`, retires `v5`, mandatory Ed25519/TOFU registries, macOS sandbox); CLI v5 (`daemon stop`, `db plan-check`, `mail`, `analytics`, `schema export`).
+- **Wave 0–3 Security, Data & Quality Milestones:** Closed Wave 0 P0/P1 SQL/updater/registry/proxy/parser/OOM/race issues; streaming zero-plaintext `DEV0ENC2`, MSSQL parity, zero-binary SMTP fallback & gRPC v2 live streams; streaming Parquet/NDJSON analytics, pure-Go local CDC, Timeline v2 (OTLP/Chrome-Trace), and multi-engine persisted Plan Drift; `noctx` enabled, `0` Svelte 5.63 warnings (`--fail-on-warnings`), `72` fuzz targets (`4×18`), `38` FE unit files (`216/216`), `24` E2E specs, paired signed `dev0 + dev0d` co-updates, and Cosign/Sigstore integration.
 
 ## What Changed in `v9.0.0`
 

@@ -8,26 +8,23 @@
 | --- | --- | --- | --- | --- |
 | Runtime model | Native Windows binaries (Job Objects) | Native Windows binaries | Native Windows binaries | Linux VM / WSL 2 containers |
 | Desktop shell | Go + Wails + system WebView2 | Native Windows GUI | Native control panel | Electron + daemon |
-| Binary / stack footprint | `45.74 MiB` `dev0.exe` + `22.91 MiB` `dev0d.exe` (stripped release `v9.0.0`; `62.81 MiB` / `32.70 MiB` unstripped); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
+| Binary / stack footprint | `46.21 MiB` `dev0.exe` + `23.25 MiB` `dev0d.exe` (stripped Wave 3 baseline toward `v10.0.0`); downloads only needed runtimes | Lightweight app; bundles or adds runtimes | Heavy all-in-one bundle | Large installer + VM disk + idle daemon RAM |
 | Custom services | Declarative `services.d/*.json` | Manual / menu-based | Fixed stack | `docker-compose.yml` |
 | Auto `.test` + local TLS | Built-in (`--sync-hosts`, per-user CA trust) | Built-in | Manual config | Manual proxy / certs |
 | Built-in DB, Redis, SSH & PR tools | Yes | External tools (HeidiSQL, Cmder) | phpMyAdmin only | Separate tools |
 | Least-privilege GUI | Never runs GUI as Admin | Often needs Admin | Often needs Admin | Privileged backend service |
 
-## Measured `v9.0.0` Engineering Footprint
+## Measured `v10.0.0` Pre-Release Engineering Footprint (Wave 3 Baseline)
 
-| Metric | Measured (`v9.0.0` `amd64`) | Notes |
+| Metric | Measured (`amd64`, `25da94e`) | Notes |
 | --- | --- | --- |
-| `dev0.exe` binary size (stripped) | `45.74 MiB` *(47,965,696 B)* | `-trimpath -tags production -ldflags "-s -w -H windowsgui"`; within `<= 48 MB` budget (`v8.0.0`: `44.79 MiB`) |
-| `dev0.exe` binary size (unstripped) | `62.81 MiB` *(65,866,240 B)* | Within `<= 65 MB` budget (`v8.0.0`: `61.53 MiB`) |
-| `dev0d.exe` binary size (stripped) | `22.91 MiB` *(24,019,456 B)* | `-trimpath -ldflags "-s -w"`; within `<= 25 MB` budget (`v8.0.0`: `22.59 MiB`) |
-| `dev0d.exe` binary size (unstripped) | `32.70 MiB` *(34,289,152 B)* | `IPC Protocol v8`, persistent PTY, MCP Hub v4, `WindowSyncHub` v3, `DBPoolBroker` v3 shared data plane |
-| `dev0-server-ci.exe` (unstripped) | `62.55 MiB` *(65,593,344 B)* | `-tags server` headless E2E binary |
-| Eager `index.js` chunk | `72.30 kB` raw / `23.96 kB` gz (`23.72 kB` optimal) | Within `<= 80 kB / <= 26 kB` gz CI budget; new `v9.0` panes lazy-loaded (`4.36–5.07 kB` each) |
-| Weekly Go fuzz targets | `60` | 4-way sharded matrix (`15` targets/shard) + PR `5s` touched-package smoke |
-| Frontend & E2E suites | `156/156` unit tests (`27` suites) · `18` E2E specs (`65` tests) | Adds `daemon-settings`, `grpc-graphql`, `logs-alerts-plugins`, `plan-diff-tx`, `redis-snapshots`, and `v9` specs |
-| Generated Wails v3 surface | `16` services / `671` methods / `373` models | `3` enums, `0` events (`frontend/bindings/`) |
-| Modularity ceilings (`arch_test.go`) | `0` Go files `> 800 LOC`, `0` `.svelte` files `> 450 LOC` | Zero grandfathered exceptions; `90%` soft warnings (`720`/`405`) |
+| `dev0.exe` binary size (stripped) | `46.21 MiB` *(48,452,096 B)* | `-trimpath -tags production -ldflags "-s -w -H windowsgui"`; within `<= 48 MiB` budget (`v9.0.0`: `45.74 MiB`) |
+| `dev0d.exe` binary size (stripped) | `23.25 MiB` *(24,374,272 B)* | `-trimpath -ldflags "-s -w"`; within `<= 25 MiB` budget (`IPC v9`, live data plane, unified `mcpcore` Hub) |
+| Eager `index.js` chunk | `73.29 kB` raw / `23.91 kB` gz | Within `<= 80 kB / <= 26 kB` gz CI budget |
+| Weekly Go fuzz targets | `72` | 4-way sharded matrix (`18` targets/shard) + PR `5s` touched-package smoke |
+| Frontend & E2E suites | `216/216` unit tests (`38` files) · `24` E2E specs | `svelte-check --fail-on-warnings`: **`0` errors, `0` warnings** |
+| Generated Wails v3 surface | `16` services / `689` methods / `379` models | `frontend/bindings/` (re-checked after Wave 4 integration) |
+| Modularity ceilings (`arch_test.go`) | `440` Go files (`<= 800`), `341` `.svelte` files (`<= 450`) | Zero grandfathered exceptions; `noctx` enabled, `golangci-lint` `0 issues.` |
 
 ## Historical Process Memory Baseline (`v1.x` Local Snapshot)
 

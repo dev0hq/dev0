@@ -1,14 +1,14 @@
-# Declarative Workspaces (`.dev0.json` v7)
+# Declarative Workspaces (`.dev0.json` v9)
 
-Declarative workspaces (`internal/workspace`, `internal/config/workspace_v8.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval.
+Declarative workspaces (`internal/workspace`, `internal/config/workspace_v9.go`, `internal/config/bundle.go`) let repositories check in versioned runtime, service, proxy, remote, route, watcher, task, **overlay**, per-workspace `activeOverlay`, shared SQL `queriesDir`, and declarative **`worktree`** stack template definitions (`postCreate`/`preTeardown` SHA-256 trusted hooks, default `cloneDb`/`redisPrefix`, Redis prefix cleanup, PR-close teardown metadata) alongside path-free **`.dev0.lock` v2** lockfiles (`LockfileVersionV1` retired in `v8.0.0`), encrypted **`.dev0.vault`** secret bundles, and zero-secret **`.dev0.bundle`** team bundles — all guarded by fail-closed SHA-256 trust approval. Schema: [`/schemas/dev0.v9.schema.json`](/schemas/dev0.v9.schema.json).
 
-## `.dev0.json` v7 Manifest
+## `.dev0.json` v9 Manifest
 
-`schemaVersion: 8` is the canonical manifest format in `v9.0.0` (existing `v5`, `v6`, and `v7` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v5` including `v4`/`v3`/`v2` are rejected — upgrade via `v8.4.x` first):
+`schemaVersion: 9` is the canonical manifest format in `v10.0.0` (existing `v6`, `v7`, and `v8` manifests auto-adapt losslessly in memory with `needsMigration: true`; manifests `< v6` including `v5`–`v2` are rejected — upgrade via `v9.x` first):
 
 ```json
 {
-  "schemaVersion": 8,
+  "schemaVersion": 9,
   "name": "My App",
   "domain": "myapp.test",
   "runtime": "php",
@@ -80,10 +80,10 @@ Declarative workspaces (`internal/workspace`, `internal/config/workspace_v8.go`,
 
 ### Environment Overlays (`local`, `staging`, `prod-tunneled`)
 
-`overlays` lets a single `.dev0.json` v7 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
+`overlays` lets a single `.dev0.json` v9 declare non-secret target profiles (`env`, `dbConnId`, `httpEnv`, `sshTunnels`, `safeMode`). Credentials stay strictly in the OS keyring — inline URI credentials (`://user:pass@`) and control characters are rejected on validation.
 
 - **Production guardrail (`IsProdOverlay`):** overlays whose name or `env` is `prod`, `production`, or `live` require explicit `confirmProd = true` confirmation and auto-arm **Safe Mode** by default when applying via `ApplyWorkspaceOverlay`.
-- **Active overlay:** persisted optionally in `config.json` `activeOverlay` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`).
+- **Active overlay:** persisted per workspace in `.dev0.json` v9 (`activeOverlay`) or globally in `config.json` `activeOverlay` (validated against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`).
 
 ### Key Sections
 

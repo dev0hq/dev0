@@ -48,7 +48,7 @@
       <text x="42" y="194" class="d0-box-title">main.go</text>
       <text x="42" y="214" class="d0-box-sub">Wails v3 bootstrap &amp; CSP</text>
       <text x="42" y="234" class="d0-box-meta">--cli · --sync-hosts · --mcp</text>
-      <text x="42" y="250" class="d0-box-meta">dev0d (IPC v8) · --in-process</text>
+      <text x="42" y="250" class="d0-box-meta">dev0d (IPC v9) · --in-process</text>
 
       <rect x="304" y="168" width="552" height="98" rx="6" class="d0-box" />
       <text x="322" y="194" class="d0-box-title">internal/app</text>
@@ -78,7 +78,7 @@
       <!-- Core & Foundation -->
       <rect x="616" y="306" width="240" height="106" rx="6" class="d0-box d0-box-teal" />
       <text x="634" y="330" class="d0-box-title">Core &amp; Foundation</text>
-      <text x="634" y="352" class="d0-box-sub">config · store</text>
+      <text x="634" y="352" class="d0-box-sub">config v9 · store · mcpcore</text>
       <line x1="634" y1="364" x2="838" y2="364" class="d0-inner-rule" />
       <text x="634" y="382" class="d0-box-meta">Pure (zero internal/* imports):</text>
       <text x="634" y="399" class="d0-box-sub">registry · fsutil · winproc</text>
