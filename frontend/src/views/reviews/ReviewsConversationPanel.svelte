@@ -76,8 +76,8 @@
       <div class="conv-empty muted">No conversation or inline comments yet.</div>
     {:else}
       {#each thread.comments as c (c.id)}
-        {@const tid = c.threadId || ''}
-        {@const isResolved = Boolean(tid && tid in resolvedIds ? resolvedIds[tid] : c.resolved)}
+        {const tid = $derived(c.threadId || '')}
+        {const isResolved = $derived(Boolean(tid && tid in resolvedIds ? resolvedIds[tid] : c.resolved))}
         <article class="conv-item">
           <div class="conv-item-head">
             <strong>@{c.author || 'reviewer'}</strong>

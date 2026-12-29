@@ -119,8 +119,8 @@
 
 {#snippet diffPane()}
   {#if ctrl.selectedPR}
-    {@const matchedSite = ctrl.matchedSiteByPR.get(ctrl.selectedPR.id) ?? null}
-    {@const activeStack = ctrl.actions.findStackForPR(ctrl.selectedPR, matchedSite)}
+    {const matchedSite = $derived(ctrl.matchedSiteByPR.get(ctrl.selectedPR.id) ?? null)}
+    {const activeStack = $derived(ctrl.actions.findStackForPR(ctrl.selectedPR, matchedSite))}
     <ReviewsDiffPane
       selectedPR={ctrl.selectedPR}
       {matchedSite}

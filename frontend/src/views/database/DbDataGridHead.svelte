@@ -53,9 +53,9 @@
       </th>
     {/if}
     {#each visibleColIndices as cIdx (cIdx)}
-      {@const col = columns[cIdx]}
-      {@const sortMeta = isTableMode ? getColumnSortMeta(col, sorts, sortCol, sortDir) : { dir: '', rank: 0 }}
-      {@const customW = colWidths[col]}
+      {const col = $derived(columns[cIdx])}
+      {const sortMeta = $derived(isTableMode ? getColumnSortMeta(col, sorts, sortCol, sortDir) : { dir: '', rank: 0 })}
+      {const customW = $derived(colWidths[col])}
       <th
         class="mono"
         style={customW ? `width:${customW}px;min-width:${customW}px;max-width:${customW}px` : undefined}

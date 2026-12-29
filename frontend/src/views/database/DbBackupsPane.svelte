@@ -193,10 +193,10 @@
         </UiEmptyState>
       {:else}
         {#each visibleBackups as b (b.path)}
-          {@const ext = backupExtTag(b.name)}
-          {@const encrypted = isEncryptedBackup(b.name)}
-          {@const sqlDump = isSQLDump(b.name)}
-          {@const isActiveMatch = matchesActiveDB(b, active)}
+          {const ext = $derived(backupExtTag(b.name))}
+          {const encrypted = $derived(isEncryptedBackup(b.name))}
+          {const sqlDump = $derived(isSQLDump(b.name))}
+          {const isActiveMatch = $derived(matchesActiveDB(b, active))}
           <div class="list-row">
             <div class="list-row-main">
               <div class="row-gap-sm min-w-0">

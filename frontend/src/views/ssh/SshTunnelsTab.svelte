@@ -166,7 +166,7 @@
 
 <div class="wt-drawer-body ssh-tunnels-tab">
   {#if activeHost}
-    {@const activeConn = connStateFor(activeHost.id)}
+    {const activeConn = $derived(connStateFor(activeHost.id))}
     <div class="host-strip">
       <UiStatusDot tone={connTone(activeConn)} title={activeConn} />
       <strong class="truncate">{activeHost.label}</strong>
@@ -177,18 +177,25 @@
   {/if}
 
   <div class="kind-seg" role="group" aria-label="Tunnel forward mode">
-    <button type="button" class="kind-btn" class:active={tunKind === 'local'} onclick={() => onTunKindChange('local')}>
+    <button
+      type="button"
+      class={['kind-btn', { active: Boolean(tunKind === 'local') }]}
+      onclick={() => onTunKindChange('local')}
+    >
       Local -L
     </button>
     <button
       type="button"
-      class="kind-btn"
-      class:active={tunKind === 'remote'}
+      class={['kind-btn', { active: Boolean(tunKind === 'remote') }]}
       onclick={() => onTunKindChange('remote')}
     >
       Remote -R
     </button>
-    <button type="button" class="kind-btn" class:active={tunKind === 'socks'} onclick={() => onTunKindChange('socks')}>
+    <button
+      type="button"
+      class={['kind-btn', { active: Boolean(tunKind === 'socks') }]}
+      onclick={() => onTunKindChange('socks')}
+    >
       SOCKS5 -D
     </button>
   </div>
@@ -277,8 +284,8 @@
     <div class="section-label">Saved profiles ({savedTunnels.length})</div>
     <div class="saved-list">
       {#each savedTunnels as p (p.id)}
-        {@const ph = hostForId(p.hostId)}
-        {@const running = isSavedActive(p.id)}
+        {const ph = $derived(hostForId(p.hostId))}
+        {const running = $derived(isSavedActive(p.id))}
         <div class="list-row drawer-item">
           <div class="list-row-main">
             <div class="tun-head">
@@ -333,7 +340,7 @@
       <div class="drawer-empty">No active port forwards.</div>
     {:else}
       {#each tunnels as t (t.id)}
-        {@const th = hostForId(t.hostId)}
+        {const th = $derived(hostForId(t.hostId))}
         <div class="list-row drawer-item">
           <div class="list-row-main">
             <div class="tun-head">

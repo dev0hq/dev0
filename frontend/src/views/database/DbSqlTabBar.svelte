@@ -40,8 +40,8 @@
 
 <div class="sql-strip flex-1 min-w-0" role="tablist" aria-label="SQL editor tabs">
   {#each sqlTabs as tab (tab.id)}
-    {@const active = tab.id === activeSqlTabId}
-    <div class="sql-tab" class:active>
+    {const active = $derived(tab.id === activeSqlTabId)}
+    <div class={['sql-tab', { active: Boolean(active) }]}>
       {#if editingTabId === tab.id}
         <input
           class="ui-input tab-rename"
@@ -84,7 +84,7 @@
     />
   {/if}
   {#if activeDatabase}<span class="badge warn mono" title="Active database context">{activeDatabase}</span>{/if}
-  {#if paneLabel}<span class="pane-lbl mono" class:muted={!draggingSQL}>{paneLabel}</span>{/if}
+  {#if paneLabel}<span class={['pane-lbl mono', { muted: Boolean(!draggingSQL) }]}>{paneLabel}</span>{/if}
   {#if !draggingSQL && result}<UiMetaRow mono items={[`${result.rowCount} rows`, `${result.durationMs} ms`]} />{/if}
 </div>
 

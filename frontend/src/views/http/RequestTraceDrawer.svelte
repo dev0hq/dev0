@@ -223,8 +223,7 @@
               {#each traces as t (t.id)}
                 <button
                   type="button"
-                  class="list-row tr-row"
-                  class:sel-row={selectedId === t.id}
+                  class={['list-row tr-row', { 'sel-row': Boolean(selectedId === t.id) }]}
                   onclick={() => {
                     selectedId = t.id;
                     void loadDetail(t.id);

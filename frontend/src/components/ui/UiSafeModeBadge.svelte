@@ -23,10 +23,10 @@
     <button
       {...props}
       type="button"
-      class="ui-safe-badge"
-      class:compact
-      class:safe-on={enabled}
-      class:safe-off={!enabled}
+      class={[
+        'ui-safe-badge',
+        { compact: Boolean(compact), 'safe-on': Boolean(enabled), 'safe-off': Boolean(!enabled) },
+      ]}
       aria-label={resolvedAriaLabel}
       {onclick}
     >

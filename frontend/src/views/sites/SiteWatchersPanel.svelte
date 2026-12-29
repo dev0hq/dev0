@@ -88,7 +88,7 @@
   }
 </script>
 
-<div class="site-panels" class:dual={section === 'all'}>
+<div class={['site-panels', { dual: Boolean(section === 'all') }]}>
   {#if showWatchers}
     <section class="wb-section">
       <div class="section-head">

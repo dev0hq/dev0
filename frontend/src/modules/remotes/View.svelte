@@ -171,7 +171,7 @@
             {/snippet}
           </UiEmptyState>
         {:else}
-          {@const box = ctrl.selected}
+          {const box = $derived(ctrl.selected)}
           <div class="rm-scroll">
             <RemoteDetailPanel
               devbox={box}

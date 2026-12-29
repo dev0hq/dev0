@@ -49,9 +49,9 @@
   railBadge: { tone: 'ok' | 'warn' | 'err'; title?: string } | null,
   shortcutIdx: number | null,
 )}
-  {@const CustomIcon = mod.iconComponent}
-  {@const showAlertDot = Boolean(railBadge && railBadge.tone !== 'ok')}
-  {@const showOverflowHint = expanded && shortcutIdx !== null && shortcutIdx >= 9}
+  {const CustomIcon = $derived(mod.iconComponent)}
+  {const showAlertDot = $derived(Boolean(railBadge && railBadge.tone !== 'ok'))}
+  {const showOverflowHint = $derived(expanded && shortcutIdx !== null && shortcutIdx >= 9)}
   {#if CustomIcon}
     <CustomIcon size={16} />
   {:else}
@@ -68,23 +68,24 @@
 {/snippet}
 
 {#snippet railItem(mod: ModuleSpec, shortcutIdx: number | null)}
-  {@const rawBadge = mod.badge?.(ctx) ?? null}
-  {@const railBadge = rawBadge && rawBadge.tone !== 'ok' ? rawBadge : null}
-  {@const hint = shortcutHint(shortcutIdx)}
-  {@const tipParts = [
-    `${mod.label} (${hint})`,
-    coreApi.isDesktop() && isPopoutModule(mod.id) ? 'Right-click to pop out' : '',
-    railBadge?.title ?? '',
-  ].filter(Boolean)}
-  {@const tipContent = tipParts.join(' — ')}
+  {const rawBadge = $derived(mod.badge?.(ctx) ?? null)}
+  {const railBadge = $derived(rawBadge && rawBadge.tone !== 'ok' ? rawBadge : null)}
+  {const hint = $derived(shortcutHint(shortcutIdx))}
+  {const tipParts = $derived(
+    [
+      `${mod.label} (${hint})`,
+      coreApi.isDesktop() && isPopoutModule(mod.id) ? 'Right-click to pop out' : '',
+      railBadge?.title ?? '',
+    ].filter(Boolean),
+  )}
+  {const tipContent = $derived(tipParts.join(' — '))}
   {#if coreApi.isDesktop() && isPopoutModule(mod.id)}
     <UiContextMenu items={buildRailCtxItems(mod, onSelectView)}>
       <UiTooltip side="right" disabled={expanded && !railBadge?.title} content={tipContent}>
         {#snippet child({ props })}
           <button
             {...props}
-            class="rail-btn"
-            class:active={activeView === mod.id}
+            class={['rail-btn', { active: Boolean(activeView === mod.id) }]}
             type="button"
             aria-current={activeView === mod.id ? 'page' : undefined}
             aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
@@ -100,8 +101,7 @@
       {#snippet child({ props })}
         <button
           {...props}
-          class="rail-btn"
-          class:active={activeView === mod.id}
+          class={['rail-btn', { active: Boolean(activeView === mod.id) }]}
           type="button"
           aria-current={activeView === mod.id ? 'page' : undefined}
           aria-label={railBadge?.title ? `${mod.label} (${railBadge.title})` : mod.label}
@@ -114,10 +114,10 @@
   {/if}
 {/snippet}
 
-<nav class="rail" class:expanded aria-label="Primary modules">
+<nav class={['rail', { expanded: Boolean(expanded) }]} aria-label="Primary modules">
   {#each indexedGroups as group, groupIdx (group.id)}
     {#if expanded && group.label}
-      <div class="rail-group-head" class:first={groupIdx === 0}>{group.label}</div>
+      <div class={['rail-group-head', { first: Boolean(groupIdx === 0) }]}>{group.label}</div>
     {:else if groupIdx > 0}
       <div class="rail-sep" role="separator"></div>
     {/if}

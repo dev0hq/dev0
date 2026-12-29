@@ -280,8 +280,7 @@
                 oninput={(e) => updateTunnel(idx, { name: (e.currentTarget as HTMLInputElement).value })}
               />
               <input
-                class="ui-input mono"
-                class:invalid={!isLoopbackBind(t.bindAddr)}
+                class={['ui-input mono', { invalid: Boolean(!isLoopbackBind(t.bindAddr)) }]}
                 type="text"
                 placeholder="127.0.0.1"
                 aria-label="Local loopback bind"

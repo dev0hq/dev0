@@ -162,8 +162,12 @@
 <div class="tl-root" aria-label="Unified request-to-data trace timeline">
   <div class="tl-filters">
     {#each ['all', 'http', 'sql', 'redis', 'log', 'mail'] as const as kind (kind)}
-      {@const count = kind === 'all' ? timeline.rows.length : countKind(kind)}
-      <button type="button" class="tl-pill mono" class:active={filterKind === kind} onclick={() => (filterKind = kind)}>
+      {const count = $derived(kind === 'all' ? timeline.rows.length : countKind(kind))}
+      <button
+        type="button"
+        class={['tl-pill mono', { active: Boolean(filterKind === kind) }]}
+        onclick={() => (filterKind = kind)}
+      >
         {kind.toUpperCase()} ({count})
       </button>
     {/each}
@@ -180,8 +184,8 @@
 
   <div class="tl-rows">
     {#each visibleRows as row (row.id)}
-      {@const bar = barRect(row.offsetMs, row.durationMs, timeline.totalMs)}
-      <div class="tl-row" class:tl-err={row.isError}>
+      {const bar = $derived(barRect(row.offsetMs, row.durationMs, timeline.totalMs))}
+      <div class={['tl-row', { 'tl-err': Boolean(row.isError) }]}>
         <div class="tl-label-col">
           <span class="tl-kind mono kind-{row.kind}">{row.kind.toUpperCase()}</span>
           <span class="tl-label truncate" title={row.label}>{row.label}</span>
@@ -197,8 +201,7 @@
               width={bar.w}
               height="7"
               rx="1"
-              class="svg-bar bar-{row.kind}"
-              class:bar-err={row.isError}
+              class={[`svg-bar bar-${row.kind}`, { 'bar-err': Boolean(row.isError) }]}
             />
           </svg>
         </div>

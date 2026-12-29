@@ -129,8 +129,8 @@
     {#if viewMode === 'tree'}
       {#each slicedTree as node (node.id)}
         {#if node.kind === 'folder'}
-          {@const isExpanded = expandedFolders.has(node.id)}
-          {@const allFolderSel = node.keys.length > 0 && node.keys.every((k) => selectedSet.has(k))}
+          {const isExpanded = $derived(expandedFolders.has(node.id))}
+          {const allFolderSel = $derived(node.keys.length > 0 && node.keys.every((k) => selectedSet.has(k)))}
           <div class="tree-row-wrap" style={`padding-left: ${node.depth * 12}px`}>
             {#if canDelete && showCheckboxes}
               <input
@@ -155,8 +155,8 @@
             </button>
           </div>
         {:else}
-          {@const k = node.item}
-          {@const ttl = formatTTL(k.ttlMs)}
+          {const k = $derived(node.item)}
+          {const ttl = $derived(formatTTL(k.ttlMs))}
           <div class="tree-row-wrap" style={`padding-left: ${node.depth * 12}px`}>
             {#if canDelete && showCheckboxes}
               <input
@@ -168,8 +168,7 @@
               />
             {/if}
             <button
-              class="list-row key-row"
-              class:sel-row={detail?.key === k.key}
+              class={['list-row key-row', { 'sel-row': Boolean(detail?.key === k.key) }]}
               type="button"
               aria-pressed={detail?.key === k.key}
               onclick={() => onInspect(k.key)}
@@ -196,8 +195,7 @@
             />
           {/if}
           <button
-            class="list-row key-row"
-            class:sel-row={detail?.key === k.key}
+            class={['list-row key-row', { 'sel-row': Boolean(detail?.key === k.key) }]}
             type="button"
             aria-pressed={detail?.key === k.key}
             onclick={() => onInspect(k.key)}

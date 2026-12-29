@@ -119,9 +119,7 @@
 </script>
 
 <div
-  class="ui-code-editor {className}"
-  class:is-readonly={readOnly}
-  class:has-max-height={Boolean(maxHeight)}
+  class={[`ui-code-editor ${className}`, { 'is-readonly': Boolean(readOnly), 'has-max-height': Boolean(maxHeight) }]}
   style:min-height={minHeight || undefined}
   style:max-height={maxHeight || undefined}
   bind:this={hostEl}

@@ -156,7 +156,7 @@
       />
     {:else if p.activeResultTab === 'analytics'}
       {#if analyticsComp}
-        {@const AnalyticsPane = analyticsComp}
+        {const AnalyticsPane = $derived(analyticsComp)}
         <AnalyticsPane onLog={p.onLog} />
       {:else}
         <div class="muted" style="padding: 16px; font-size: 0.7857rem;">Loading analytics…</div>

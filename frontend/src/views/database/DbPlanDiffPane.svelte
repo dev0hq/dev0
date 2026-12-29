@@ -61,7 +61,12 @@
         Drift &amp; Alerts
       </UiButton>
       {#if mode === 'diff' && diff}
-        <span class="badge mono" class:err={diff.verdict === 'regression'} class:ok={diff.verdict === 'improved'}>
+        <span
+          class={[
+            'badge mono',
+            { err: Boolean(diff.verdict === 'regression'), ok: Boolean(diff.verdict === 'improved') },
+          ]}
+        >
           {diff.verdict}
         </span>
         <UiMetaRow
@@ -102,7 +107,7 @@
     {/if}
 
     {#if diff}
-      <div class="inline-banner" class:warn={diff.verdict === 'regression'}>
+      <div class={['inline-banner', { warn: Boolean(diff.verdict === 'regression') }]}>
         {diff.summary}
       </div>
     {/if}
@@ -130,7 +135,7 @@
           </thead>
           <tbody>
             {#each diff.nodeDiffs as nd (nd.key)}
-              <tr class:is-reg={nd.change === 'regressed'} class:is-imp={nd.change === 'improved'}>
+              <tr class={{ 'is-reg': Boolean(nd.change === 'regressed'), 'is-imp': Boolean(nd.change === 'improved') }}>
                 <td><span class="badge">{nd.change}</span></td>
                 <td class="truncate">{nd.relation || nd.key}</td>
                 <td>{nd.opBaseline || '—'}</td>

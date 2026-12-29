@@ -158,7 +158,7 @@
       <tbody>
         {#if keyType === 'hash'}
           {#each hashFields as row (row.field)}
-            {@const rowId = `h:${row.field}`}
+            {const rowId = $derived(`h:${row.field}`)}
             <tr>
               <td class="mono col-key cell-trunc" title={row.field}>{row.field}</td>
               <td class="mono cell-val">
@@ -195,7 +195,7 @@
           {/each}
         {:else if keyType === 'list'}
           {#each listItems as row (row.index)}
-            {@const rowId = `l:${row.index}`}
+            {const rowId = $derived(`l:${row.index}`)}
             <tr>
               <td class="mono muted col-idx">{row.index}</td>
               <td class="mono cell-val">
@@ -243,7 +243,7 @@
           {/each}
         {:else}
           {#each zsetMembers as row (row.member)}
-            {@const rowId = `z:${row.member}`}
+            {const rowId = $derived(`z:${row.member}`)}
             <tr>
               <td class="mono muted col-idx">{row.rank}</td>
               <td class="mono col-score">

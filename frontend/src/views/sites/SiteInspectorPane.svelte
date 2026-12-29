@@ -187,8 +187,7 @@
               <UiStatusDot tone="warn" label="Unsaved" />
             {/if}
             <button
-              class="btn btn-sm"
-              class:btn-primary={envDirty}
+              class={['btn btn-sm', { 'btn-primary': Boolean(envDirty) }]}
               type="button"
               disabled={envLoading || Boolean(envLoadError)}
               onclick={onSaveEnv}
@@ -278,7 +277,11 @@
             }
           }}
         />
-        <div class="status-note mono truncate" class:is-error={statusError} role="status" title={statusMsg}>
+        <div
+          class={['status-note mono truncate', { 'is-error': Boolean(statusError) }]}
+          role="status"
+          title={statusMsg}
+        >
           {statusMsg}
         </div>
       {/if}

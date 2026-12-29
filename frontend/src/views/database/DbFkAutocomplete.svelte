@@ -157,13 +157,12 @@
       onkeydown={handleListKeydown}
     >
       {#each options as opt, i (String(opt.value) + ':' + i)}
-        {@const valStr = formatValue(opt.value)}
+        {const valStr = $derived(formatValue(opt.value))}
         <button
           type="button"
           role="option"
           aria-selected={i === activeIdx}
-          class="fk-ac-item"
-          class:active={i === activeIdx}
+          class={['fk-ac-item', { active: Boolean(i === activeIdx) }]}
           title={onJumpFK ? `Click to select ${valStr}, Ctrl+Click to jump to ${fk.toTable}` : `Select ${valStr}`}
           onmouseenter={() => (activeIdx = i)}
           onclick={(e) => handleOptionClick(e, opt)}

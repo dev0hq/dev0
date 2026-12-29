@@ -72,8 +72,8 @@
     {:else}
       <ul class="preset-list" aria-label="Available service presets">
         {#each presets as preset (preset.id)}
-          {@const installed = installedSet.has(preset.id.toLowerCase())}
-          {@const installing = installingId === preset.id}
+          {const installed = $derived(installedSet.has(preset.id.toLowerCase()))}
+          {const installing = $derived(installingId === preset.id)}
           <li class="preset-row">
             <div class="preset-info">
               <div class="preset-head">

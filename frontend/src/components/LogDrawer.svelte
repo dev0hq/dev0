@@ -61,8 +61,7 @@
   <section class="log-drawer" aria-label="System log drawer">
     {#if onResizeHeight}
       <div
-        class="resize-grip"
-        class:dragging
+        class={['resize-grip', { dragging: Boolean(dragging) }]}
         role="separator"
         aria-orientation="horizontal"
         aria-label="Resize system log drawer"

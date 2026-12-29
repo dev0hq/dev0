@@ -251,8 +251,7 @@
 
         {#snippet second()}
           <section
-            class="db-main-pane"
-            class:drop-active={ctrl.ops.draggingSQL}
+            class={['db-main-pane', { 'drop-active': Boolean(ctrl.ops.draggingSQL) }]}
             data-file-drop-target
             aria-label="Database workbench and dump dropzone"
             ondragenter={ctrl.ops.handleSQLDragEnter}

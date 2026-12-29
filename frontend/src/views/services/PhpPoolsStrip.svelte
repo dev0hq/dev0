@@ -41,7 +41,7 @@
     </div>
     <div class="pools-rows">
       {#each phpPools as pool (pool.version)}
-        {@const workers = poolWorkers(pool)}
+        {const workers = $derived(poolWorkers(pool))}
         <div class="pool-row">
           <div class="pool-main">
             {#if pool.status === 'running'}

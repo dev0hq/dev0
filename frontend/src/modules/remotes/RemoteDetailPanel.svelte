@@ -195,7 +195,7 @@
     {:else}
       <div class="rm-svc-list">
         {#each serviceRows as row (row.name)}
-          {@const running = isServiceRunning(row.live)}
+          {const running = $derived(isServiceRunning(row.live))}
           <div class="rm-svc-row">
             <div class="rm-svc-main">
               <div class="row-gap-sm">

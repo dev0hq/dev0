@@ -211,9 +211,9 @@
       </UiEmptyState>
     {:else}
       {#each filteredPRs as pr (pr.id)}
-        {@const matchedSite = matchedSiteByPR.get(pr.id) ?? null}
-        {@const menuItems = prMenuItems(pr, matchedSite)}
-        <div class="list-row pr-row" class:sel-row={selectedPRId === pr.id}>
+        {const matchedSite = $derived(matchedSiteByPR.get(pr.id) ?? null)}
+        {const menuItems = $derived(prMenuItems(pr, matchedSite))}
+        <div class={['list-row pr-row', { 'sel-row': Boolean(selectedPRId === pr.id) }]}>
           <div class="list-row-main">
             <div class="pr-title-line">
               <span class="pr-title truncate">{pr.title}</span>

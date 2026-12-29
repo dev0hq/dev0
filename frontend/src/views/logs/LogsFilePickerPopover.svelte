@@ -33,8 +33,7 @@
   {#snippet trigger({ props })}
     <button
       {...props}
-      class="btn btn-sm mono file-trigger"
-      class:is-active={isMerged}
+      class={['btn btn-sm mono file-trigger', { 'is-active': Boolean(isMerged) }]}
       type="button"
       disabled={files.length === 0}
       title={isMerged
@@ -62,9 +61,9 @@
   </div>
   <div class="file-checklist" role="group" aria-label="Merge up to 8 log files">
     {#each files as f (f)}
-      {@const checked = selectedSet.has(f)}
-      {@const atCap = !checked && selectedFiles.length >= MAX_MERGED_LOG_FILES}
-      <div class="file-item" class:selected={checked}>
+      {const checked = $derived(selectedSet.has(f))}
+      {const atCap = $derived(!checked && selectedFiles.length >= MAX_MERGED_LOG_FILES)}
+      <div class={['file-item', { selected: Boolean(checked) }]}>
         <input
           type="checkbox"
           {checked}

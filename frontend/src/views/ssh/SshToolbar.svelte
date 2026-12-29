@@ -67,8 +67,7 @@
   {#snippet actions()}
     <div class="ssh-seg" role="group" aria-label="SSH inspector panels">
       <button
-        class="ssh-seg-btn"
-        class:active={drawerTab === 'sftp'}
+        class={['ssh-seg-btn', { active: Boolean(drawerTab === 'sftp') }]}
         type="button"
         aria-pressed={drawerTab === 'sftp'}
         onclick={() => onToggleDrawer('sftp')}
@@ -76,8 +75,7 @@
         SFTP
       </button>
       <button
-        class="ssh-seg-btn"
-        class:active={drawerTab === 'tunnels'}
+        class={['ssh-seg-btn', { active: Boolean(drawerTab === 'tunnels') }]}
         type="button"
         aria-pressed={drawerTab === 'tunnels'}
         onclick={() => onToggleDrawer('tunnels')}
@@ -85,8 +83,7 @@
         Tunnels{#if tunnelsCount > 0}&nbsp;({tunnelsCount}){/if}
       </button>
       <button
-        class="ssh-seg-btn"
-        class:active={drawerTab === 'snippets'}
+        class={['ssh-seg-btn', { active: Boolean(drawerTab === 'snippets') }]}
         type="button"
         aria-pressed={drawerTab === 'snippets'}
         onclick={() => onToggleDrawer('snippets')}

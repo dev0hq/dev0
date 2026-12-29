@@ -168,8 +168,8 @@
   />
 {:else}
   {#each entries as item (`${item.entry.kind}:${item.entry.id}`)}
-    {@const entry = item.entry}
-    {@const home = safeHomepage(entry.homepage)}
+    {const entry = $derived(item.entry)}
+    {const home = $derived(safeHomepage(entry.homepage))}
     <article class="reg-card">
       <div class="reg-head">
         <div class="reg-title-row">

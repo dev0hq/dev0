@@ -1,19 +1,12 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import {
-    UiAlertDialog,
-    UiButton,
-    UiEmptyState,
-    UiFormField,
-    UiSelect,
-    UiStatusDot,
-    type UiSelectItem,
-  } from '../../components/ui';
+  import { UiButton, UiEmptyState, UiStatusDot } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import type { DBConnection } from '../../lib/types';
   import { databaseApi } from '../../modules/database/api';
   import { sitesApi, type WorktreeStack } from '../../modules/sites/api';
-  import { isProdDbEnv, isSafeHostname } from './sitesViewHelpers';
+  import SiteWorktreeTeardownDialog from './SiteWorktreeTeardownDialog.svelte';
+  import { isSafeHostname } from './sitesViewHelpers';
 
   interface Props {
     stacks: WorktreeStack[];
@@ -30,22 +23,7 @@
   let teardownTarget = $state<WorktreeStack | null>(null);
   let teardownMessage = $state('');
   let teardownHasPre = $state(false);
-  let forceTeardown = $state(false);
-  let runPreHooks = $state(false);
-  let redisConnId = $state('');
-  let confirmProdTeardown = $state(false);
   let redisConnections = $state.raw<DBConnection[]>([]);
-  let busyId = $state('');
-  let errMsg = $state('');
-
-  const redisConnItems = $derived<UiSelectItem[]>([
-    { value: '', label: 'Skip Redis prefix cleanup' },
-    ...redisConnections.map((c) => ({
-      value: c.id,
-      label: `${c.label}${c.env ? ` (${c.env})` : ''}${isProdDbEnv(c.env) ? ' [PROD]' : ''}`,
-    })),
-  ]);
-  const selectedRedisIsProd = $derived(isProdDbEnv(redisConnections.find((c) => c.id === redisConnId)?.env ?? ''));
 
   const visibleStacks = $derived.by(() => {
     if (showAll || !selectedDomain) return stacks;
@@ -64,11 +42,6 @@
 
   function resetTeardown() {
     teardownTarget = null;
-    forceTeardown = false;
-    runPreHooks = false;
-    redisConnId = '';
-    confirmProdTeardown = false;
-    errMsg = '';
   }
 
   async function openTeardown(stack: WorktreeStack) {
@@ -94,31 +67,6 @@
       }
     } catch {
       /* default copy */
-    }
-  }
-
-  async function confirmTeardown() {
-    const tgt = teardownTarget;
-    if (!tgt || busyId) return;
-    busyId = tgt.id;
-    errMsg = '';
-    try {
-      await sitesApi.teardownWorktreeStackWithOptions(
-        tgt.id,
-        forceTeardown,
-        confirmProdTeardown,
-        runPreHooks,
-        redisConnId,
-      );
-      onLog('worktree', 'ok', `Tore down worktree stack ${tgt.domain}`);
-      resetTeardown();
-      onRefresh();
-    } catch (err) {
-      const msg = String(err);
-      errMsg = msg;
-      onLog('worktree', 'err', `Teardown failed for ${tgt.domain}: ${msg}`);
-    } finally {
-      busyId = '';
     }
   }
 </script>
@@ -160,7 +108,7 @@
   {:else}
     <div class="flat-list wt-list">
       {#each visibleStacks as stack (stack.id)}
-        {@const url = `${stack.tlsEnabled ? 'https' : 'http'}://${stack.domain}`}
+        {const url = $derived(`${stack.tlsEnabled ? 'https' : 'http'}://${stack.domain}`)}
         <div class="wt-row">
           <div class="wt-main min-w-0">
             <div class="wt-top">
@@ -211,7 +159,7 @@
               size="sm"
               variant="danger"
               icon="trash"
-              disabled={busyId === stack.id}
+              disabled={teardownTarget?.id === stack.id}
               onclick={() => void openTeardown(stack)}
             >
               Teardown
@@ -223,71 +171,18 @@
   {/if}
 </section>
 
-<UiAlertDialog
-  open={teardownTarget !== null}
-  title={`Teardown "${teardownTarget?.domain ?? ''}"?`}
-  description={teardownMessage ||
-    'This removes the linked Git worktree, leaf TLS certificate, registered site route, and metadata record.'}
-  dismissible={busyId === ''}
+<SiteWorktreeTeardownDialog
+  target={teardownTarget}
+  message={teardownMessage}
+  hasPre={teardownHasPre}
+  {redisConnections}
   onClose={resetTeardown}
->
-  {#snippet body()}
-    {#if teardownTarget}
-      <div class="wt-td-details mono">
-        <div><strong>Worktree:</strong> {teardownTarget.worktreePath}</div>
-        {#if teardownTarget.clonedDb}
-          <div class="wt-td-warn">
-            <strong>Cloned DB (will be dropped):</strong>
-            {teardownTarget.clonedDb}
-            {#if teardownTarget.dbEngine}({teardownTarget.dbEngine}){/if}
-          </div>
-        {/if}
-        {#if teardownTarget.redisPrefix}
-          <div><strong>Redis prefix:</strong> {teardownTarget.redisPrefix}</div>
-        {/if}
-      </div>
-    {/if}
-    {#if teardownTarget?.redisPrefix}
-      <UiFormField label="Redis prefix cleanup connection (optional)" forId="wt-td-redis-conn">
-        <UiSelect
-          id="wt-td-redis-conn"
-          fullWidth
-          items={redisConnItems}
-          value={redisConnId}
-          onValueChange={(next) => {
-            redisConnId = next;
-            confirmProdTeardown = false;
-          }}
-        />
-      </UiFormField>
-      {#if selectedRedisIsProd}
-        <label class="wt-check">
-          <input type="checkbox" bind:checked={confirmProdTeardown} />
-          <span>Confirm production Redis prefix cleanup</span>
-        </label>
-      {/if}
-    {/if}
-    {#if teardownHasPre}
-      <label class="wt-check">
-        <input type="checkbox" bind:checked={runPreHooks} />
-        <span>Run trusted <code>preTeardown</code> hooks before removal</span>
-      </label>
-    {/if}
-    <label class="wt-check">
-      <input type="checkbox" bind:checked={forceTeardown} />
-      <span>Force teardown (ignore dirty files or missing DB connection)</span>
-    </label>
-    {#if errMsg}
-      <div class="inline-banner err" role="alert">{errMsg}</div>
-    {/if}
-  {/snippet}
-  {#snippet actions()}
-    <UiButton size="sm" variant="ghost" disabled={busyId !== ''} onclick={resetTeardown}>Cancel</UiButton>
-    <UiButton size="sm" variant="danger" icon="trash" loading={busyId !== ''} onclick={() => void confirmTeardown()}>
-      Teardown stack
-    </UiButton>
-  {/snippet}
-</UiAlertDialog>
+  onDone={() => {
+    resetTeardown();
+    onRefresh();
+  }}
+  {onLog}
+/>
 
 <style>
   .wt-section {
@@ -375,31 +270,5 @@
     align-items: center;
     gap: 6px;
     flex: none;
-  }
-  .wt-td-details {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-deep);
-    font-size: 0.7857rem;
-    color: var(--text-2);
-    overflow-wrap: anywhere;
-  }
-  .wt-td-warn {
-    color: var(--red);
-  }
-  .wt-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.8571rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .wt-check input[type='checkbox'] {
-    accent-color: var(--accent);
   }
 </style>

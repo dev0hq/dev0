@@ -59,22 +59,16 @@
     return id === 'all' ? allNodes.length : allNodes.filter((n) => groupOfKind(n.kind) === id).length;
   }
 
-  function registerNodeEl(node: HTMLButtonElement, id: string) {
-    nodeEls.set(id, node);
-    scheduleEdges();
-    return {
-      update(nextId: string) {
-        if (nextId !== id) {
+  function registerNodeEl(id: string) {
+    return (node: HTMLButtonElement) => {
+      nodeEls.set(id, node);
+      scheduleEdges();
+      return () => {
+        if (nodeEls.get(id) === node) {
           nodeEls.delete(id);
-          id = nextId;
-          nodeEls.set(id, node);
           scheduleEdges();
         }
-      },
-      destroy() {
-        nodeEls.delete(id);
-        scheduleEdges();
-      },
+      };
     };
   }
 
@@ -150,8 +144,7 @@
       {#each TOPOLOGY_FILTERS as opt (opt.id)}
         <button
           type="button"
-          class="topo-chip"
-          class:active={kindFilter === opt.id}
+          class={['topo-chip', { active: Boolean(kindFilter === opt.id) }]}
           aria-pressed={kindFilter === opt.id}
           onclick={() => (kindFilter = opt.id)}
         >
@@ -189,8 +182,7 @@
       {#each conflicts as c, i (`${c.kind}:${c.resource}:${i}`)}
         <button
           type="button"
-          class="topo-conflict-row"
-          class:err={c.severity === 'error'}
+          class={['topo-conflict-row', { err: Boolean(c.severity === 'error') }]}
           onclick={() => selectConflict(c)}
         >
           <Icon name="alert-triangle" size={13} />
@@ -251,22 +243,28 @@
                 <div class="topo-col-empty muted">Empty</div>
               {:else}
                 {#each col.nodes as node (node.id)}
-                  {@const cSev = conflictMap.get(node.id)}
-                  {@const isWorktree = node.kind === 'worktree'}
-                  {@const spark = buildSparklineSummary(sparklines[node.id]?.samples, {
-                    width: 84,
-                    height: 18,
-                    pad: 2,
-                  })}
+                  {const cSev = $derived(conflictMap.get(node.id))}
+                  {const isWorktree = $derived(node.kind === 'worktree')}
+                  {const spark = $derived(
+                    buildSparklineSummary(sparklines[node.id]?.samples, {
+                      width: 84,
+                      height: 18,
+                      pad: 2,
+                    }),
+                  )}
                   <button
                     type="button"
-                    class="topo-node"
-                    class:is-worktree={isWorktree}
-                    class:selected={selectedId === node.id}
-                    class:has-conflict={Boolean(cSev)}
-                    class:conflict-err={cSev === 'error'}
+                    class={[
+                      'topo-node',
+                      {
+                        'is-worktree': Boolean(isWorktree),
+                        selected: Boolean(selectedId === node.id),
+                        'has-conflict': Boolean(cSev),
+                        'conflict-err': Boolean(cSev === 'error'),
+                      },
+                    ]}
                     aria-pressed={selectedId === node.id}
-                    use:registerNodeEl={node.id}
+                    {@attach registerNodeEl(node.id)}
                     onclick={() => (selectedId = selectedId === node.id ? '' : node.id)}
                   >
                     <div class="topo-node-top">
@@ -276,7 +274,7 @@
                         <span class="topo-wt-pill mono">wt</span>
                       {/if}
                       {#if cSev}
-                        <span class="topo-warn-ico" class:err={cSev === 'error'} aria-label="Conflict">
+                        <span class={['topo-warn-ico', { err: Boolean(cSev === 'error') }]} aria-label="Conflict">
                           <Icon name="alert-triangle" size={12} />
                         </span>
                       {/if}
@@ -309,7 +307,7 @@
                             <circle cx={dot.x} cy={dot.y} r="2" fill="var(--red)" />
                           {/each}
                         </svg>
-                        <span class="topo-spark-stat mono" class:err={spark.hasErrors}>
+                        <span class={['topo-spark-stat mono', { err: Boolean(spark.hasErrors) }]}>
                           {#if spark.hasErrors}
                             {spark.totalErrors}e
                           {:else}

@@ -65,7 +65,7 @@
       onValueChange={p.onSelectResultTab}
     />
     {#each p.pinnedResults as pin (pin.id)}
-      <div class="pin-tab" class:active={p.activePinId === pin.id}>
+      <div class={['pin-tab', { active: Boolean(p.activePinId === pin.id) }]}>
         <button type="button" class="pin-btn mono" title={pin.sql} onclick={() => p.onSelectPin(pin.id)}>
           {pin.label}
         </button>

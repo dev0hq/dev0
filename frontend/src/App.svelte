@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import TitleBar from './components/TitleBar.svelte';
-  import ToastStack from './components/ToastStack.svelte';
+  import AppOverlays from './components/shell/AppOverlays.svelte';
   import ShellRail from './components/shell/ShellRail.svelte';
   import ShellSkeleton from './components/shell/ShellSkeleton.svelte';
   import ShellStatusBar from './components/shell/ShellStatusBar.svelte';
-  import ShellV7Drawers from './components/shell/ShellV7Drawers.svelte';
   import { createShellActions } from './components/shell/shellActions';
   import {
     applyShellAppearance,
@@ -274,12 +273,12 @@
 
 {#if windowMode === 'popover' && popoverModulePromise}
   {#await popoverModulePromise then mod}
-    {@const Popover = mod.default}
+    {const Popover = $derived(mod.default)}
     <Popover />
   {/await}
 {:else if windowMode === 'module' && popoutModuleId && popoutModulePromise}
   {#await popoutModulePromise then mod}
-    {@const Popout = mod.default}
+    {const Popout = $derived(mod.default)}
     <Popout
       ready={Boolean(payload)}
       windowName={currentWindowName}
@@ -327,9 +326,7 @@
         <ShellSkeleton {railExpanded} />
       {:else}
         <div
-          class="shell"
-          class:log-collapsed={!drawerVisible}
-          class:rail-expanded={railExpanded}
+          class={['shell', { 'log-collapsed': Boolean(!drawerVisible), 'rail-expanded': Boolean(railExpanded) }]}
           style:grid-template-rows={drawerVisible ? `1fr ${logDrawerHeight}px` : undefined}
         >
           <ShellRail
@@ -344,16 +341,16 @@
           />
           <main class="main">
             {#if activeSpec && !activeSpec.keepAlive}
-              {@const ActiveView = loadedViews[activeSpec.id]}
+              {const ActiveView = $derived(loadedViews[activeSpec.id])}
               {#if ActiveView}<ActiveView ctx={shellCtx} />{/if}
             {/if}
             {#each keepAliveVisible as mod (mod.id)}
-              {@const KeptView = loadedViews[mod.id]}
-              <div class="view-keep" class:hidden={activeView !== mod.id}><KeptView ctx={shellCtx} /></div>
+              {const KeptView = $derived(loadedViews[mod.id])}
+              <div class={['view-keep', { hidden: Boolean(activeView !== mod.id) }]}><KeptView ctx={shellCtx} /></div>
             {/each}
           </main>
           {#if overlays.logDrawer}
-            {@const LogDrawerComp = overlays.logDrawer}
+            {const LogDrawerComp = $derived(overlays.logDrawer)}
             <LogDrawerComp
               collapsed={!drawerVisible}
               shortcut={cfg?.keybindings?.logs || 'Ctrl+`'}
@@ -373,23 +370,24 @@
           showLogToggle={activeView !== 'logs'}
           onToggleLogs={toggleLogs}
         />
-        {#each allModals as modal (modal.id)}
-          {#if openModals[modal.id] && loadedModals[modal.id]}
-            {@const ModalComp = loadedModals[modal.id]}
-            <ModalComp ctx={shellCtx} onClose={() => closeModal(modal.id)} />
-          {/if}
-        {/each}
       {/if}
     </div>
-    {#if overlays.palette}
-      {@const PaletteComp = overlays.palette}
-      <PaletteComp open={paletteOpen} {commands} onClose={() => (paletteOpen = false)} />
-    {/if}
-    {#if overlays.mcpModal}
-      {@const McpModalComp = overlays.mcpModal}
-      <McpModalComp onLog={pushLog} />
-    {/if}
-    <ShellV7Drawers on={bus.on} onLog={pushLog} />
-    <ToastStack items={toast.items} onDismiss={toast.dismiss} onPause={toast.pause} onResume={toast.resume} />
+    <AppOverlays
+      {overlays}
+      {paletteOpen}
+      {commands}
+      toasts={toast.items}
+      shellCtx={payload && cfg ? shellCtx : null}
+      {allModals}
+      {openModals}
+      {loadedModals}
+      onCloseModal={closeModal}
+      onClosePalette={() => (paletteOpen = false)}
+      onLog={pushLog}
+      onBus={bus.on}
+      onDismissToast={toast.dismiss}
+      onPauseToast={toast.pause}
+      onResumeToast={toast.resume}
+    />
   </TooltipProvider>
 {/if}

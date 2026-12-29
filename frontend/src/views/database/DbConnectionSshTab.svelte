@@ -188,7 +188,9 @@
             <span>Auth: <strong>{AUTH_LABELS[selectedHost.authType] ?? selectedHost.authType}</strong></span>
             <span>Jump: <strong>{selectedJump}</strong></span>
             <span>
-              Forward agent: <strong class:badge={selectedHost.forwardAgent} class:warn={selectedHost.forwardAgent}>
+              Forward agent: <strong
+                class={{ badge: Boolean(selectedHost.forwardAgent), warn: Boolean(selectedHost.forwardAgent) }}
+              >
                 {selectedHost.forwardAgent ? 'On' : 'Off'}
               </strong>
             </span>

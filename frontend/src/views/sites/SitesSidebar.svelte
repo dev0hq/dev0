@@ -65,8 +65,7 @@
   {#if onWorktreeFilterChange}
     <div class="wt-filter-bar" role="group" aria-label="Filter sites by worktree stacks">
       <button
-        class="wt-chip"
-        class:active={worktreeFilter === 'all'}
+        class={['wt-chip', { active: Boolean(worktreeFilter === 'all') }]}
         type="button"
         aria-pressed={worktreeFilter === 'all'}
         onclick={() => onWorktreeFilterChange('all')}
@@ -74,8 +73,7 @@
         All ({sites.length})
       </button>
       <button
-        class="wt-chip"
-        class:active={worktreeFilter === 'worktrees'}
+        class={['wt-chip', { active: Boolean(worktreeFilter === 'worktrees') }]}
         type="button"
         aria-pressed={worktreeFilter === 'worktrees'}
         onclick={() => onWorktreeFilterChange('worktrees')}
@@ -108,10 +106,10 @@
       </UiEmptyState>
     {:else}
       {#each filteredSites as site (site.domain)}
-        {@const phpPort = resolveSitePHPPort(site, phpVersions)}
-        {@const isWorktree = worktreeDomainSet.has(site.domain.toLowerCase())}
-        {@const childCount = worktreeCountByParent.get(site.domain.toLowerCase()) ?? 0}
-        <div class="list-row site-row" class:sel-row={selected?.domain === site.domain}>
+        {const phpPort = $derived(resolveSitePHPPort(site, phpVersions))}
+        {const isWorktree = $derived(worktreeDomainSet.has(site.domain.toLowerCase()))}
+        {const childCount = $derived(worktreeCountByParent.get(site.domain.toLowerCase()) ?? 0)}
+        <div class={['list-row site-row', { 'sel-row': Boolean(selected?.domain === site.domain) }]}>
           <button
             class="list-row-main site-pick-btn"
             type="button"
@@ -138,7 +136,9 @@
               </span>
               <span class="site-tls-wrap" title={site.tlsEnabled ? 'HTTPS enabled' : 'HTTP only'}>
                 <UiStatusDot tone={site.tlsEnabled ? 'ok' : 'idle'} />
-                <span class="mono tls-tag" class:is-https={site.tlsEnabled}>{site.tlsEnabled ? 'HTTPS' : 'HTTP'}</span>
+                <span class={['mono tls-tag', { 'is-https': Boolean(site.tlsEnabled) }]}>
+                  {site.tlsEnabled ? 'HTTPS' : 'HTTP'}
+                </span>
               </span>
               {#if site.git.isRepo}
                 <span class="site-git-dot" title="{site.git.branch} ({site.git.summary})">

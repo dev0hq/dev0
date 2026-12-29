@@ -96,9 +96,9 @@
       {#each groupedHosts as [groupName, items] (groupName)}
         <div class="wb-group-label">{groupName}</div>
         {#each items as h (h.id)}
-          {@const hConn = connStateFor(h.id)}
+          {const hConn = $derived(connStateFor(h.id))}
           <UiContextMenu items={contextMenuItems ? contextMenuItems(h) : []} disabled={disableContextMenu}>
-            <div class="list-row wt-host" class:sel-row={h.id === selectedId}>
+            <div class={['list-row wt-host', { 'sel-row': Boolean(h.id === selectedId) }]}>
               <button
                 class="wt-host-main"
                 type="button"

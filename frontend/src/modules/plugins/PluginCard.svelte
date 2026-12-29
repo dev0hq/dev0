@@ -109,7 +109,7 @@
   });
 </script>
 
-<article class="pl-row" class:expanded>
+<article class={['pl-row', { expanded: Boolean(expanded) }]}>
   <div class="pl-row-head">
     <button class="pl-row-main" type="button" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
       {#if p.running || stateTone(p) !== 'off'}

@@ -128,7 +128,7 @@
   <div class="wt-tabbar">
     <div class="wt-tabs" role="tablist" aria-label="Open SSH session tabs">
       {#each tabs as tab, idx (tab.tabId)}
-        <div class="wt-tab" class:active={tab.tabId === activeTabId}>
+        <div class={['wt-tab', { active: Boolean(tab.tabId === activeTabId) }]}>
           <button
             id="ssh-tab-{tab.tabId}"
             class="wt-tab-btn"
@@ -163,7 +163,7 @@
       <button class="wt-mode-btn reconnect" type="button" onclick={() => onReconnectTab(activeTab)}>Reconnect</button>
     {/if}
     {#if activeTab && onPopOutHost}
-      {@const tabHost = hosts.find((h) => h.id === activeTab.hostId) ?? null}
+      {const tabHost = $derived(hosts.find((h) => h.id === activeTab.hostId) ?? null)}
       {#if tabHost}
         <UiButton
           variant="icon"
@@ -177,8 +177,7 @@
     {/if}
     {#if activeTab && activeTab.mode === 'pty'}
       <button
-        class="wt-mode-btn"
-        class:active={quickbarOpen}
+        class={['wt-mode-btn', { active: Boolean(quickbarOpen) }]}
         type="button"
         aria-pressed={quickbarOpen}
         title="Toggle quick-command bar (Ctrl+Shift+S)"
@@ -220,16 +219,15 @@
       />
     {:else}
       {#each tabs as tab (tab.tabId)}
-        {@const sessId = ptySessionId(tab)}
+        {const sessId = $derived(ptySessionId(tab))}
         <div
           id="ssh-panel-{tab.tabId}"
-          class="wt-pane"
-          class:hidden={tab.tabId !== activeTabId}
+          class={['wt-pane', { hidden: Boolean(tab.tabId !== activeTabId) }]}
           role="tabpanel"
           aria-labelledby="ssh-tab-{tab.tabId}"
         >
           {#if tab.ptyMounted}
-            <div class="wt-subpane" class:hidden={tab.mode !== 'pty'}>
+            <div class={['wt-subpane', { hidden: Boolean(tab.mode !== 'pty') }]}>
               {#key sessId}
                 <XTermPane
                   streamName="pty:ssh"

@@ -167,13 +167,17 @@
 
 {#snippet statusList(items: StatusItemSpec[])}
   {#each items as item (item.id)}
-    {@const tone = item.tone?.(ctx) ?? 'muted'}
+    {const tone = $derived(item.tone?.(ctx) ?? 'muted')}
     {#if item.onClick}
       <button
-        class="status-link"
-        class:status-ok={tone === 'ok'}
-        class:status-warn={tone === 'warn'}
-        class:status-err={tone === 'err'}
+        class={[
+          'status-link',
+          {
+            'status-ok': Boolean(tone === 'ok'),
+            'status-warn': Boolean(tone === 'warn'),
+            'status-err': Boolean(tone === 'err'),
+          },
+        ]}
         type="button"
         title={item.tooltip?.(ctx)}
         onclick={() => item.onClick?.(ctx)}
@@ -182,9 +186,11 @@
       </button>
     {:else}
       <span
-        class:status-ok={tone === 'ok'}
-        class:status-warn={tone === 'warn'}
-        class:status-err={tone === 'err'}
+        class={{
+          'status-ok': Boolean(tone === 'ok'),
+          'status-warn': Boolean(tone === 'warn'),
+          'status-err': Boolean(tone === 'err'),
+        }}
         title={item.tooltip?.(ctx)}
       >
         {item.label(ctx)}
@@ -198,9 +204,10 @@
     {@render statusList(left)}
     {#if daemonEnabled}
       <button
-        class="status-link status-daemon"
-        class:status-ok={daemonReachable}
-        class:status-warn={liveDaemon !== null && !daemonReachable}
+        class={[
+          'status-link status-daemon',
+          { 'status-ok': Boolean(daemonReachable), 'status-warn': Boolean(liveDaemon !== null && !daemonReachable) },
+        ]}
         type="button"
         title={daemonTooltip}
         aria-label={daemonTooltip}
@@ -238,8 +245,7 @@
     {/if}
     {#if showLogToggle && onToggleLogs}
       <button
-        class="status-link status-logs"
-        class:active={!logCollapsed}
+        class={['status-link status-logs', { active: Boolean(!logCollapsed) }]}
         type="button"
         aria-expanded={!logCollapsed}
         aria-label={`Toggle system log drawer (${logs.length} entries)`}

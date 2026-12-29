@@ -76,11 +76,10 @@
             <span class="muted hint-text">Add columns first to build an index.</span>
           {:else}
             {#each availableColumns as col (col)}
-              {@const selected = draftCols.includes(col)}
+              {const selected = $derived(draftCols.includes(col))}
               <button
                 type="button"
-                class="col-chip mono"
-                class:active={selected}
+                class={['col-chip mono', { active: Boolean(selected) }]}
                 aria-pressed={selected}
                 onclick={() => (draftCols = toggleChip(draftCols, col))}
               >
@@ -102,7 +101,7 @@
     {:else}
       <div class="stack-sm">
         {#each indexes as idx (idx.key)}
-          <div class="idx-card" class:is-new={!idx.origName}>
+          <div class={['idx-card', { 'is-new': Boolean(!idx.origName) }]}>
             <div class="idx-row">
               <div class="row-gap-sm flex-1 min-w-0">
                 {#if idx.primary}
@@ -145,11 +144,10 @@
             </div>
             <div class="chips-wrap" role="group" aria-label={`Columns for index ${idx.name}`}>
               {#each availableColumns as col (col)}
-                {@const selected = idx.columns.includes(col)}
+                {const selected = $derived(idx.columns.includes(col))}
                 <button
                   type="button"
-                  class="col-chip mono"
-                  class:active={selected}
+                  class={['col-chip mono', { active: Boolean(selected) }]}
                   aria-pressed={selected}
                   disabled={readOnly || idx.primary}
                   onclick={() => toggleExistingCol(idx, col)}

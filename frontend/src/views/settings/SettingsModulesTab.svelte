@@ -45,7 +45,7 @@
   </div>
   <div class="check-list">
     {#each modules as mod (mod.id)}
-      <label class="check-row" class:row-disabled={Boolean(mod.required)}>
+      <label class={['check-row', { 'row-disabled': Boolean(mod.required) }]}>
         <span class="check-row-meta">
           <span class="check-row-title">{mod.label}</span>
           <span class="check-row-desc">{mod.description}</span>

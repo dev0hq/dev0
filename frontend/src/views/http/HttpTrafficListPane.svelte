@@ -92,8 +92,7 @@
       {#each filteredExchanges as ex (ex.id)}
         <button
           type="button"
-          class="list-row tx-row"
-          class:sel-row={selectedId === ex.id}
+          class={['list-row tx-row', { 'sel-row': Boolean(selectedId === ex.id) }]}
           onclick={() => onSelect(ex.id)}
         >
           <span class="mono method-tag tone-{methodBadgeTone(ex.method)}">{ex.method}</span>

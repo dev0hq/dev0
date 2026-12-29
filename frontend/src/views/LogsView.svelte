@@ -13,7 +13,6 @@
     filterLogEntries,
     formatEntry,
     formatSeverityFilter,
-    isEditableEventTarget,
     parseSeverityFilter,
     resolveActiveLogBanner,
     toggleFieldPredicate,
@@ -24,6 +23,7 @@
     computeLogLevelCounts,
     computeNextLogSelectionKey,
     exportLogEntriesWithDialog,
+    handleLogsViewKeydown,
   } from './logs/logsViewHelpers';
 
   interface Props {
@@ -170,44 +170,20 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
-    if (confirmClear) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl && e.key.toLowerCase() === 'f' && searchEl) {
-      e.preventDefault();
-      searchEl.focus();
-      searchEl.select();
-      return;
-    }
-    if (ctrl || e.altKey || isEditableEventTarget(e.target)) return;
-    const key = e.key.toLowerCase();
-    if (e.key === ' ' && mode === 'buffer') {
-      e.preventDefault();
-      togglePause();
-    } else if (key === 'j' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      stepSelection(1);
-    } else if (key === 'k' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      stepSelection(-1);
-    } else if (e.key === 'Enter' && selectedKey) {
-      e.preventDefault();
-      expandedKey = expandedKey === selectedKey ? null : selectedKey;
-    } else if (key === 'g' && mode === 'buffer') {
-      e.preventDefault();
-      toggleGrouped();
-    } else if (key === 'c') {
-      e.preventDefault();
-      const row = selectedKey ? displayedRows.find((r) => r.key === selectedKey) : null;
-      if (row) void copyContent(formatEntry(row.entry), 'line');
-      else if (displayedRows.length > 0) {
-        void copyContent(
-          displayedRows.map((r) => formatEntry(r.entry)).join('\n'),
-          `${displayedRows.length} line${displayedRows.length === 1 ? '' : 's'}`,
-        );
-      }
-    } else if (e.key === 'Escape' && selectedKey) {
-      selectedKey = null;
-    }
+    handleLogsViewKeydown(e, {
+      confirmClear,
+      mode,
+      searchEl,
+      selectedKey,
+      expandedKey,
+      displayedRows,
+      onTogglePause: togglePause,
+      onStepSelection: stepSelection,
+      onSetExpandedKey: (next) => (expandedKey = next),
+      onSetSelectedKey: (next) => (selectedKey = next),
+      onToggleGrouped: toggleGrouped,
+      onCopyContent: (text, label) => void copyContent(text, label),
+    });
   }
 
   const hasV2Query = $derived(/(?:^|\s)(?:since|level|source|status):/i.test(debouncedSearch.trim()));

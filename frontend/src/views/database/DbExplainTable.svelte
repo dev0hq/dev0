@@ -27,11 +27,11 @@
     </thead>
     <tbody>
       {#each rows as item (item.node.id)}
-        <tr class:seq-row={item.isSeqScan}>
+        <tr class={{ 'seq-row': Boolean(item.isSeqScan) }}>
           <td>
             <div class="op-cell" style={`padding-left: ${item.depth * 16}px`}>
               {#if item.depth > 0}<span class="muted mono" aria-hidden="true">└</span>{/if}
-              <span class="op-badge mono" class:warn={item.isSeqScan} class:ok={item.isIndexScan}>
+              <span class={['op-badge mono', { warn: Boolean(item.isSeqScan), ok: Boolean(item.isIndexScan) }]}>
                 {item.node.op}
               </span>
               {#if item.hasWarning}
@@ -54,7 +54,7 @@
               </span>
               {#if item.costPct > 0}
                 <div class="bar-track" aria-hidden="true">
-                  <div class="bar-fill" class:warn={item.isSeqScan} style={`width: ${item.costPct}%`}></div>
+                  <div class={['bar-fill', { warn: Boolean(item.isSeqScan) }]} style={`width: ${item.costPct}%`}></div>
                 </div>
               {/if}
             </div>

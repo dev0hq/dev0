@@ -268,7 +268,7 @@
 </section>
 
 {#if traceOpen && traceComp && selected}
-  {@const TraceDrawer = traceComp}
+  {const TraceDrawer = $derived(traceComp)}
   <TraceDrawer open={traceOpen} initialTraceId={selected.id} onClose={() => (traceOpen = false)} {onLog} />
 {/if}
 

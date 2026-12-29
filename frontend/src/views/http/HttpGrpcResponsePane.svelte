@@ -35,7 +35,7 @@
     />
   {:else}
     <div class="grpc-resp-head">
-      <span class="badge mono" class:ok={resp.grpcStatus === 0} class:err={resp.grpcStatus !== 0}>
+      <span class={['badge mono', { ok: Boolean(resp.grpcStatus === 0), err: Boolean(resp.grpcStatus !== 0) }]}>
         {resp.grpcStatusStr} ({resp.grpcStatus})
       </span>
       <UiMetaRow

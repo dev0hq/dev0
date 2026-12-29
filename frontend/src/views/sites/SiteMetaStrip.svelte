@@ -104,8 +104,7 @@
 
     <div class="alias-summary">
       <button
-        class="btn btn-sm btn-ghost alias-toggle"
-        class:active={aliasesOpen}
+        class={['btn btn-sm btn-ghost alias-toggle', { active: Boolean(aliasesOpen) }]}
         type="button"
         aria-expanded={aliasesOpen}
         onclick={onToggleAliases}

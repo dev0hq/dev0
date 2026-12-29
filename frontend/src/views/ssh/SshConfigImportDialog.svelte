@@ -170,7 +170,7 @@
         <div class="cfg-empty muted">No concrete host entries found in ~/.ssh/config.</div>
       {:else}
         {#each entries as entry (entry.alias)}
-          {@const exists = existingLabels.has(entry.alias.toLowerCase())}
+          {const exists = $derived(existingLabels.has(entry.alias.toLowerCase()))}
           <label class="cfg-row">
             <input
               type="checkbox"

@@ -69,7 +69,7 @@
     {:else}
       <div class="preset-list">
         {#each presets as p (p.id)}
-          <div class="preset-row" class:selected={selectedPresetId === p.id}>
+          <div class={['preset-row', { selected: Boolean(selectedPresetId === p.id) }]}>
             <button
               class="preset-apply"
               type="button"
@@ -138,7 +138,7 @@
     contentClass="log-pop-menu"
   >
     {#snippet trigger({ props })}
-      <button {...props} class="btn btn-sm filter-trigger" class:is-active={isStreaming} type="button">
+      <button {...props} class={['btn btn-sm filter-trigger', { 'is-active': Boolean(isStreaming) }]} type="button">
         {#if isStreaming}<UiStatusDot tone="ok" />{/if}
         <span>File options</span>
         <Icon name="chevron-down" size={12} />

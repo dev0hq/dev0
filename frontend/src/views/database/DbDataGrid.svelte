@@ -226,8 +226,8 @@
     <div class="inline-banner warn"><span>{props.activeResultSet?.warning || props.result.warning}</span></div>
   {/if}
   {#if props.activeResultSet}
-    {@const activeSet = props.activeResultSet}
-    {@const colSpanAll = visibleColIndices.length + 1 + (props.selectable ? 1 : 0)}
+    {const activeSet = $derived(props.activeResultSet)}
+    {const colSpanAll = $derived(visibleColIndices.length + 1 + (props.selectable ? 1 : 0))}
     <div
       class="grid-scroll"
       bind:this={scrollEl}

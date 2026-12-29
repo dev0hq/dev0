@@ -96,14 +96,13 @@
       <div class="ws-rail-empty muted">No matching workspaces.</div>
     {:else}
       {#each filteredEntries as entry (entry.path.toLowerCase())}
-        {@const selected = samePath(projectDir, entry.path)}
-        {@const active = samePath(activeWorkspaceDir, entry.path)}
+        {const selected = $derived(samePath(projectDir, entry.path))}
+        {const active = $derived(samePath(activeWorkspaceDir, entry.path))}
         <button
           type="button"
           role="option"
           aria-selected={selected}
-          class="ws-rail-row"
-          class:selected
+          class={['ws-rail-row', { selected: Boolean(selected) }]}
           title={entry.path}
           onclick={() => onInspect(entry.path)}
         >

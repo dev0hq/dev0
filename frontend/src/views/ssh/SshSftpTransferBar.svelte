@@ -159,8 +159,7 @@
     font-size: 0.7143rem;
     color: var(--text-2);
   }
-  .tx-pct.is-ok,
-  .tx-meta.is-ok {
+  .tx-pct.is-ok {
     color: var(--green);
   }
   .tx-pct.is-err,

@@ -34,7 +34,7 @@
   {#if hosts.length > 0}
     <div class="wt-quick-grid">
       {#each hosts.slice(0, 6) as h (h.id)}
-        {@const cardConn = connStateFor(h.id)}
+        {const cardConn = $derived(connStateFor(h.id))}
         <div class="wt-card">
           <div class="wt-card-top">
             <UiStatusDot tone={connTone(cardConn)} title={cardConn} />

@@ -227,7 +227,7 @@
     onRunCommand={() => void ts.runCmd()}
   />
 
-  <div class="wb-pane flex-1" class:hidden={ts.mode !== 'interactive'}>
+  <div class={['wb-pane flex-1', { hidden: Boolean(ts.mode !== 'interactive') }]}>
     <TerminalTabBar
       tabs={ts.tabs}
       activeTabId={ts.activeTabId}

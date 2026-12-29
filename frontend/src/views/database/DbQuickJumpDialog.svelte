@@ -155,8 +155,7 @@
               role="option"
               aria-selected={item.idx === activeIdx}
               data-qj-idx={item.idx}
-              class="list-row qj-item"
-              class:sel-row={item.idx === activeIdx}
+              class={['list-row qj-item', { 'sel-row': Boolean(item.idx === activeIdx) }]}
               onmouseenter={() => (activeIdx = item.idx)}
               onclick={() => selectHit(item.hit)}
             >

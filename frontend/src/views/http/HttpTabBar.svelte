@@ -16,8 +16,8 @@
 
 <div class="http-tabs-bar" role="tablist" aria-label="HTTP request tabs">
   {#each tabs as tab (tab.id)}
-    {@const active = tab.id === activeTabId}
-    <div class="http-tab" class:active>
+    {const active = $derived(tab.id === activeTabId)}
+    <div class={['http-tab', { active: Boolean(active) }]}>
       <button type="button" role="tab" class="http-tab-btn" aria-selected={active} onclick={() => onSelect(tab.id)}>
         <span class="mono tab-method tone-{methodBadgeTone(tab.method)}">{tab.method}</span>
         <span class="tab-title truncate" title={tab.title}>{tab.title}</span>

@@ -1,20 +1,12 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
-  import { UiButton, UiDialog, UiDropdownMenu, UiFormField, type UiMenuItem } from '../../components/ui';
+  import { UiButton, UiDropdownMenu, type UiMenuItem } from '../../components/ui';
   import { isProdEnv } from '../../lib/prodEnv';
   import type { SFTPEntry, SFTPTransferProgress, SSHHost } from '../../lib/types';
   import { fileIconKind, formatSftpSize } from './sshDrawerHelpers';
   import { formatEntryOctalMode } from './sshSftpState.svelte';
+  import SshSftpPromptDialog, { type SftpPromptState } from './SshSftpPromptDialog.svelte';
   import SshSftpTransferBar from './SshSftpTransferBar.svelte';
-
-  type PromptKind = 'mkdir' | 'rename' | 'chmod';
-
-  interface PromptState {
-    kind: PromptKind;
-    entry: SFTPEntry | null;
-    value: string;
-    error: string;
-  }
 
   interface Props {
     activeHost: SSHHost | null;
@@ -64,7 +56,7 @@
     onSftpDelete,
   }: Props = $props();
 
-  let prompt = $state<PromptState | null>(null);
+  let prompt = $state<SftpPromptState | null>(null);
 
   function openMkdirPrompt() {
     prompt = { kind: 'mkdir', entry: null, value: '', error: '' };
@@ -120,20 +112,6 @@
     );
     return items;
   }
-
-  const promptTitle = $derived.by(() => {
-    if (!prompt) return '';
-    if (prompt.kind === 'mkdir') return 'New remote folder';
-    if (prompt.kind === 'rename') return `Rename "${prompt.entry?.name ?? ''}"`;
-    return `Chmod "${prompt.entry?.name ?? ''}"`;
-  });
-
-  const promptLabel = $derived.by(() => {
-    if (!prompt) return '';
-    if (prompt.kind === 'mkdir') return 'Folder name';
-    if (prompt.kind === 'rename') return 'New name';
-    return 'Octal mode (e.g. 0644, 0755)';
-  });
 </script>
 
 <div class="wt-drawer-body">
@@ -207,7 +185,7 @@
       <div class="drawer-empty">Directory is empty.</div>
     {:else}
       {#each sftpEntries as e (e.path)}
-        {@const kind = fileIconKind(e)}
+        {const kind = $derived(fileIconKind(e))}
         <div class="sftp-item">
           <button
             class="sftp-row mono"
@@ -249,34 +227,14 @@
   </div>
 </div>
 
-<UiDialog open={prompt !== null} title={promptTitle} width="400px" onClose={() => (prompt = null)}>
-  {#if prompt}
-    <form
-      class="sftp-prompt-form"
-      onsubmit={(e) => {
-        e.preventDefault();
-        submitPrompt();
-      }}
-    >
-      <UiFormField label={promptLabel} forId="sftp-prompt-input" error={prompt.error || undefined}>
-        <input
-          id="sftp-prompt-input"
-          class="ui-input mono w-full"
-          type="text"
-          spellcheck="false"
-          value={prompt.value}
-          oninput={(e) => {
-            if (prompt) prompt = { ...prompt, value: (e.currentTarget as HTMLInputElement).value, error: '' };
-          }}
-        />
-      </UiFormField>
-      <div class="sftp-prompt-actions">
-        <UiButton size="sm" variant="ghost" onclick={() => (prompt = null)}>Cancel</UiButton>
-        <UiButton type="submit" size="sm" variant="primary" disabled={!prompt.value.trim()}>Apply</UiButton>
-      </div>
-    </form>
-  {/if}
-</UiDialog>
+<SshSftpPromptDialog
+  {prompt}
+  onClose={() => (prompt = null)}
+  onChangeValue={(value) => {
+    if (prompt) prompt = { ...prompt, value, error: '' };
+  }}
+  onSubmit={submitPrompt}
+/>
 
 <style>
   .wt-drawer-body {
@@ -394,15 +352,5 @@
   }
   .fi-code {
     color: var(--teal);
-  }
-  .sftp-prompt-form {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .sftp-prompt-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
   }
 </style>

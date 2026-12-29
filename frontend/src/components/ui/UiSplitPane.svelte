@@ -109,8 +109,7 @@
 
 <div
   bind:this={containerEl}
-  class="ui-split {direction} {className}"
-  class:dragging
+  class={[`ui-split ${direction} ${className}`, { dragging: Boolean(dragging) }]}
   style:grid-template-columns={direction === 'horizontal' ? `${size}px 1px minmax(0, 1fr)` : undefined}
   style:grid-template-rows={direction === 'vertical' ? `${size}px 1px minmax(0, 1fr)` : undefined}
 >

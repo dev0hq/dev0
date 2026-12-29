@@ -140,20 +140,25 @@
       <div class="diag-strip mono">
         {#if diagnostics}
           <div class="diag-row">
-            <span class="badge" class:ok={diagnostics.mimeValid} class:err={!diagnostics.mimeValid}>
+            <span class={['badge', { ok: Boolean(diagnostics.mimeValid), err: Boolean(!diagnostics.mimeValid) }]}>
               MIME {diagnostics.mimeValid ? 'ok' : 'invalid'}
             </span>
             <span
-              class="badge"
-              class:ok={diagnostics.spfStatus === 'present'}
-              class:warn={diagnostics.spfStatus === 'warn'}
+              class={[
+                'badge',
+                { ok: Boolean(diagnostics.spfStatus === 'present'), warn: Boolean(diagnostics.spfStatus === 'warn') },
+              ]}
             >
               SPF {diagnostics.spfStatus}
             </span>
             <span
-              class="badge"
-              class:ok={diagnostics.dkimStatus === 'present'}
-              class:err={diagnostics.dkimStatus === 'invalid'}
+              class={[
+                'badge',
+                {
+                  ok: Boolean(diagnostics.dkimStatus === 'present'),
+                  err: Boolean(diagnostics.dkimStatus === 'invalid'),
+                },
+              ]}
             >
               DKIM {diagnostics.dkimStatus}
             </span>
@@ -170,7 +175,12 @@
             {:else}
               {#each linkChecks as lc (lc.url)}
                 <div class="diag-row">
-                  <span class="badge" class:ok={lc.ok} class:err={lc.loopback && !lc.ok} class:off={!lc.loopback}>
+                  <span
+                    class={[
+                      'badge',
+                      { ok: Boolean(lc.ok), err: Boolean(lc.loopback && !lc.ok), off: Boolean(!lc.loopback) },
+                    ]}
+                  >
                     {!lc.loopback ? 'skip' : lc.ok ? `${lc.statusCode}` : lc.statusCode || 'err'}
                   </span>
                   <span class="truncate">{lc.url}</span>

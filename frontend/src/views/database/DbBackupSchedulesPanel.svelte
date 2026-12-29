@@ -239,7 +239,7 @@
           <div class="list-row-main">
             <div class="row-gap-sm min-w-0">
               <span class="list-row-title truncate">{s.label}</span>
-              <span class="badge mono" class:off={!s.enabled}>{s.enabled ? 'enabled' : 'paused'}</span>
+              <span class={['badge mono', { off: Boolean(!s.enabled) }]}>{s.enabled ? 'enabled' : 'paused'}</span>
               {#if s.lastStatus === 'ok'}
                 <span class="badge ok mono">last: ok</span>
               {:else if s.lastStatus === 'error'}

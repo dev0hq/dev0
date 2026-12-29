@@ -285,7 +285,7 @@
         />
       </div>
       {#if showProto && protoBarComp}
-        {@const ProtoBar = protoBarComp}
+        {const ProtoBar = $derived(protoBarComp)}
         <ProtoBar
           {protoSchema}
           {inputType}

@@ -227,7 +227,7 @@
         onSendShortcut={handleSendShortcut}
       />
       {#if mpBuilderComp}
-        {@const MpBuilder = mpBuilderComp}
+        {const MpBuilder = $derived(mpBuilderComp)}
         <MpBuilder
           files={client.multipartFiles}
           onChange={(next) => client.setMultipartFiles(next)}
@@ -323,7 +323,7 @@
 </section>
 
 {#if cookieJarComp}
-  {@const CookieJar = cookieJarComp}
+  {const CookieJar = $derived(cookieJarComp)}
   <CookieJar
     open={cookieJarOpen}
     scope={client.activeEnvId ? `env:${client.activeEnvId}` : 'default'}

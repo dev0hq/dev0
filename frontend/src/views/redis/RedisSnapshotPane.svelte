@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Events } from '@wailsio/runtime';
-  import { UiButton, UiSelect, UiStatusDot, type UiSelectItem } from '../../components/ui';
+  import { UiButton, UiSelect, type UiSelectItem } from '../../components/ui';
   import { coreApi } from '../../lib/coreApi';
   import { isDesktop } from '../../lib/invoke';
   import { isProdEnv } from '../../lib/prodEnv';
   import RedisSnapshotDiffTable from './RedisSnapshotDiffTable.svelte';
+  import RedisSnapshotMonitorPanel, { type ShardMonLine } from './RedisSnapshotMonitorPanel.svelte';
   import { redisSnapshotApi, type RedisSnapshotDiffResult } from './redisSnapshotApi';
 
   interface Props {
@@ -20,12 +21,6 @@
       includeReadOnly?: boolean,
     ) => void;
     onLog?: (source: string, level: string, message: string) => void;
-  }
-
-  interface ShardMonLine {
-    seq: number;
-    ts: string;
-    line: string;
   }
 
   const MAX_MON_LINES = 120;
@@ -302,25 +297,7 @@
   {/if}
 
   {#if monitoring || monLines.length > 0}
-    <div class="snap-mon">
-      <div class="snap-mon-head">
-        <UiStatusDot tone={monitoring ? 'ok' : 'off'} label="Shard MONITOR" />
-        <span class="mono muted">{monLines.length}/{MAX_MON_LINES}</span>
-        <UiButton size="sm" variant="ghost" disabled={monLines.length === 0} onclick={() => (monLines = [])}>
-          Clear
-        </UiButton>
-      </div>
-      {#if monLines.length > 0}
-        <div class="snap-mon-feed mono">
-          {#each monLines as item (item.seq)}
-            <div class="snap-mon-row">
-              <span class="muted">{item.ts}</span>
-              <span class="snap-mon-cmd">{item.line}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <RedisSnapshotMonitorPanel {monitoring} lines={monLines} maxLines={MAX_MON_LINES} onClear={() => (monLines = [])} />
   {/if}
 
   <RedisSnapshotDiffTable {diff} />
@@ -366,35 +343,5 @@
     align-items: center;
     gap: 4px;
     color: var(--text-2);
-  }
-  .snap-mon {
-    display: flex;
-    flex-direction: column;
-    max-height: 160px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg);
-    flex: none;
-  }
-  .snap-mon-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.7857rem;
-  }
-  .snap-mon-feed {
-    overflow-y: auto;
-    font-size: 0.7857rem;
-  }
-  .snap-mon-row {
-    display: flex;
-    gap: 8px;
-    padding: 2px 10px;
-    border-bottom: 1px solid var(--border);
-  }
-  .snap-mon-cmd {
-    overflow-wrap: anywhere;
-    min-width: 0;
   }
 </style>

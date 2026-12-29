@@ -157,7 +157,7 @@
           </UiEmptyState>
         {:else}
           {#each whEvents as ev (ev.id)}
-            <div class="wh-row-wrap" class:sel-row={whSelected?.id === ev.id}>
+            <div class={['wh-row-wrap', { 'sel-row': Boolean(whSelected?.id === ev.id) }]}>
               <button class="list-row wh-row" type="button" onclick={() => selectWebhook(ev)}>
                 <span class="mono method-tag tone-{methodBadgeTone(ev.method)}">{ev.method}</span>
                 <span class="mono wh-path" title={ev.path}>{ev.path}</span>
@@ -193,7 +193,7 @@
           description="Select a captured event on the left to inspect or replay it."
         />
       {:else}
-        {@const activeEvent = whSelected}
+        {const activeEvent = $derived(whSelected)}
         <UiSplitPane
           direction="vertical"
           storageKey="httpWhDetailSplit"

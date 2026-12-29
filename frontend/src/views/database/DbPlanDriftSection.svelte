@@ -223,10 +223,14 @@
         <div class="drift-item">
           <div class="drift-item-head">
             <span
-              class="badge mono"
-              class:err={a.verdict === 'regression'}
-              class:warn={a.verdict === 'drift'}
-              class:ok={a.verdict === 'clean'}
+              class={[
+                'badge mono',
+                {
+                  err: Boolean(a.verdict === 'regression'),
+                  warn: Boolean(a.verdict === 'drift'),
+                  ok: Boolean(a.verdict === 'clean'),
+                },
+              ]}
             >
               {a.verdict}
             </span>

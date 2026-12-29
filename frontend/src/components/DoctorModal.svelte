@@ -196,7 +196,7 @@
         <UiButton variant="icon" size="sm" icon="close" title="Close" ariaLabel="Close diagnostics" onclick={onClose} />
       </div>
     </div>
-    <div class="body" class:dimmed={busy && Boolean(report)}>
+    <div class={['body', { dimmed: Boolean(busy && Boolean(report)) }]}>
       {#if errorMsg}
         <div class="wb-empty" role="alert">
           <p class="wb-empty-desc">{errorMsg}</p>
@@ -223,7 +223,7 @@
         <div class="storage-summary mono muted">{storageSummary}</div>
         <div class="check-list">
           {#each report.checks as chk (chk.id)}
-            {@const fix = chk.status !== 'ok' && onNavigate ? actionFor(chk) : null}
+            {const fix = $derived(chk.status !== 'ok' && onNavigate ? actionFor(chk) : null)}
             <div class="check-row">
               <div class="check-row-meta">
                 <span class="check-row-title">{chk.title}</span>

@@ -170,8 +170,7 @@
     <div class="head-btns">
       {#if mailpitRunning || mailpitUnread > 0}
         <button
-          class="btn btn-sm"
-          class:pill-warn={mailpitUnread > 0}
+          class={['btn btn-sm', { 'pill-warn': Boolean(mailpitUnread > 0) }]}
           type="button"
           title="Open Mailpit inbox"
           onclick={() => void coreApi.openModuleWindow('mailpit')}
@@ -213,8 +212,7 @@
       onOpenWorkspaces={coreApi.isDesktop() ? () => void coreApi.openModuleWindow('workspaces') : undefined}
     />
     <button
-      class="btn btn-sm"
-      class:btn-primary={!allRunning}
+      class={['btn btn-sm', { 'btn-primary': Boolean(!allRunning) }]}
       type="button"
       onclick={() => void runAll(!allRunning)}
       disabled={Boolean(busy) || services.length === 0}

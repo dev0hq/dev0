@@ -235,8 +235,7 @@
           <span class="muted">Unchanged: {diffResult.summary.unchanged}</span>
           <span class="muted">Rows: {diffResult.totalSourceRows}/{diffResult.totalTargetRows}</span>
           <span
-            class:text-ok={hashesMatch}
-            class:text-warn={!hashesMatch}
+            class={{ 'text-ok': Boolean(hashesMatch), 'text-warn': Boolean(!hashesMatch) }}
             title={`src=${diffResult.sourceHash}\ntgt=${diffResult.targetHash}`}
           >
             Hash: {hashesMatch ? 'match' : `${diffResult.sourceHash.slice(0, 8)}≠${diffResult.targetHash.slice(0, 8)}`}

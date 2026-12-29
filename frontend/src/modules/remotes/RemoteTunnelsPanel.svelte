@@ -95,9 +95,11 @@
         </thead>
         <tbody>
           {#each tunnels as t, idx (`${t.bindAddr}:${t.localPort}:${idx}`)}
-            {@const loopOk = isLoopbackBind(t.bindAddr)}
-            {@const portOk = t.localPort >= 1 && t.localPort <= 65535 && t.remotePort >= 1 && t.remotePort <= 65535}
-            {@const running = isTunnelRunning(t.localPort)}
+            {const loopOk = $derived(isLoopbackBind(t.bindAddr))}
+            {const portOk = $derived(
+              t.localPort >= 1 && t.localPort <= 65535 && t.remotePort >= 1 && t.remotePort <= 65535,
+            )}
+            {const running = $derived(isTunnelRunning(t.localPort))}
             <tr>
               <td>
                 <span class="row-gap-sm">

@@ -73,8 +73,8 @@
     />
   {:else}
     {#each collections as col (col.id)}
-      {@const reqs = requestsIn(col.id)}
-      {@const isCollapsed = Boolean(collapsed[col.id])}
+      {const reqs = $derived(requestsIn(col.id))}
+      {const isCollapsed = $derived(Boolean(collapsed[col.id]))}
       <div class="col-group">
         <div class="col-head">
           <button type="button" class="col-toggle" onclick={() => onToggleCol(col.id)}>
@@ -103,7 +103,7 @@
         </div>
         {#if !isCollapsed}
           {#each reqs as req (req.id)}
-            <div class="req-row-wrap" class:sel-row={selectedRequestId === req.id}>
+            <div class={['req-row-wrap', { 'sel-row': Boolean(selectedRequestId === req.id) }]}>
               <button type="button" class="list-row req-row" onclick={() => onSelectSaved(req)}>
                 <span class="mono m-tag tone-{methodBadgeTone(req.request.method)}">{req.request.method}</span>
                 <span class="req-name truncate" title={req.name}>{req.name}</span>
@@ -125,7 +125,7 @@
       <div class="col-group">
         <div class="col-head"><span class="col-name muted unfiled-lbl">Saved Requests</span></div>
         {#each unfiledRequests as req (req.id)}
-          <div class="req-row-wrap" class:sel-row={selectedRequestId === req.id}>
+          <div class={['req-row-wrap', { 'sel-row': Boolean(selectedRequestId === req.id) }]}>
             <button type="button" class="list-row req-row" onclick={() => onSelectSaved(req)}>
               <span class="mono m-tag tone-{methodBadgeTone(req.request.method)}">{req.request.method}</span>
               <span class="req-name truncate" title={req.name}>{req.name}</span>
