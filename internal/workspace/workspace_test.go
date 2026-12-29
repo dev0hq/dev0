@@ -260,6 +260,9 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Inspect v8: %v", err)
 	}
+	if !insp8.HasManifest || insp8.NeedsMigration {
+		t.Fatalf("expected v8 Inspect HasManifest=true NeedsMigration=false, got %+v", insp8)
+	}
 	if len(insp8.Deprecations) != 0 {
 		t.Fatalf("expected 0 deprecations for v8 manifest, got %+v", insp8.Deprecations)
 	}
@@ -267,10 +270,17 @@ func TestInspectAndDoctorV9Deprecations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Doctor v8: %v", err)
 	}
+	foundV8OK := false
 	for _, c := range doc8.Checks {
 		if c.ID == "deprecation" {
 			t.Fatalf("expected no deprecation check for v8 manifest, got %+v", c)
 		}
+		if c.ID == "manifest" && c.Status == "ok" && strings.Contains(c.Message, "schemaVersion 8") {
+			foundV8OK = true
+		}
+	}
+	if !foundV8OK {
+		t.Fatalf("expected Doctor manifest ok check for schemaVersion 8, got %+v", doc8.Checks)
 	}
 
 	v9Dir := t.TempDir()
