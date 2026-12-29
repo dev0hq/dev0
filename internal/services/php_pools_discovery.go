@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/fsutil"
 	"github.com/dev0hq/dev0/internal/winproc"
 )
 
@@ -82,9 +83,10 @@ func phpPoolWorkerArgs(key, cleanExe, bindAddr string, workerPort, maxChildren i
 		return []string{"-b", addr}, nil
 	}
 	_ = os.MkdirAll(logsDir, 0o750)
-	confPath := filepath.Join(logsDir, fmt.Sprintf("php-fpm-%s-%d.conf", strings.TrimSuffix(safePHPPoolLogName(key), ".log"), workerPort))
+	base := fmt.Sprintf("php-fpm-%s-%d.conf", strings.TrimSuffix(safePHPPoolLogName(key), ".log"), workerPort)
+	confPath := filepath.Join(logsDir, base)
 	conf := fmt.Sprintf("[global]\ndaemonize = no\nerror_log = /dev/stderr\n\n[www]\nlisten = %s\npm = ondemand\npm.max_children = %d\npm.process_idle_timeout = 10s\nclear_env = no\n", addr, ClampPHPPoolWorkers(maxChildren))
-	if err := os.WriteFile(confPath, []byte(conf), 0o600); err != nil {
+	if err := fsutil.WriteAtomicTemp(logsDir, "php-fpm-*.conf.tmp", confPath, []byte(conf), 0o600); err != nil {
 		return nil, fmt.Errorf("write php-fpm config: %w", err)
 	}
 	return []string{"-F", "-y", confPath}, nil
