@@ -24,8 +24,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dev0hq/dev0/internal/config"
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -495,4 +497,79 @@ func TestApplyCoUpdateHappyPathAndRollbacks(t *testing.T) {
 			t.Fatalf("targets should stay untouched on digest failure")
 		}
 	})
+}
+
+func TestCleanupOrphanedBackupExecutables(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"dev0.exe.bak-1735440000123456789",
+		"dev0d.exe.bak-1735440000987654321",
+		"dev0.exe.bak-keepme",
+		"other.exe.bak-1735440000111111111",
+		"dev0.exe",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "dev0.exe.bak-1735440000222222222"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := CleanupOrphanedBackupExecutables(dir, "dev0.exe", "dev0d.exe")
+	if err != nil {
+		t.Fatalf("CleanupOrphanedBackupExecutables: %v", err)
+	}
+	if removed != 2 {
+		t.Fatalf("removed = %d, want 2", removed)
+	}
+	for _, keep := range []string{"dev0.exe", "dev0.exe.bak-keepme", "other.exe.bak-1735440000111111111", "dev0.exe.bak-1735440000222222222"} {
+		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+			t.Fatalf("expected %s kept, got err=%v", keep, err)
+		}
+	}
+}
+
+func TestStopDaemonGracefullyWaitsForPIDExit(t *testing.T) {
+	origAlive := processAliveFn
+	t.Cleanup(func() { processAliveFn = origAlive })
+
+	tmpEp := filepath.Join(t.TempDir(), "dev0d-coupdate.sock")
+	if strings.Contains(strings.ToLower(os.Getenv("OS")), "windows") {
+		tmpEp = `\\.\pipe\dev0-test-coupdate-` + strings.ReplaceAll(filepath.Base(t.TempDir()), " ", "")
+	}
+	ln, err := daemon.Listen(tmpEp)
+	if err != nil {
+		t.Fatalf("daemon.Listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := daemon.NewServer(daemon.ServerConfig{Version: "9.1.0", Endpoint: tmpEp})
+	if err := srv.Register("daemon.shutdown", func(context.Context, json.RawMessage) (any, error) {
+		go func() { time.Sleep(10 * time.Millisecond); cancel() }()
+		return map[string]bool{"ok": true}, nil
+	}); err != nil {
+		t.Fatalf("Register daemon.shutdown: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+
+	var checks atomic.Int32
+	processAliveFn = func(pid int) bool {
+		if pid != os.Getpid() {
+			return false
+		}
+		return checks.Add(1) <= 2
+	}
+	if err := stopDaemonGracefully(context.Background(), tmpEp, 2*time.Second); err != nil {
+		t.Fatalf("stopDaemonGracefully: %v", err)
+	}
+	if checks.Load() < 3 {
+		t.Fatalf("expected stopDaemonGracefully to wait until PID exited, checks=%d", checks.Load())
+	}
+	cancel()
+	<-done //nolint:errcheck
+
+	if err := StartDaemonAtPath(context.Background(), filepath.Join(t.TempDir(), "missing-dev0d"), tmpEp); err == nil {
+		t.Fatal("expected StartDaemonAtPath to fail for missing binary")
+	}
 }

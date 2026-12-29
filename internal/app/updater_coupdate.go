@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/dev0hq/dev0/internal/daemon"
+	"github.com/dev0hq/dev0/internal/winproc"
 )
 
 const (
@@ -27,7 +29,10 @@ const (
 // ErrDaemonNotRunning signals that no dev0d instance is currently reachable on the IPC endpoint.
 var ErrDaemonNotRunning = errors.New("dev0d daemon is not running")
 
-var coUpdateSHA256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+var (
+	coUpdateSHA256Re = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	processAliveFn   = isProcessAlive
+)
 
 // CoUpdateSpec describes an atomic dual-binary (dev0 + dev0d) update swap.
 type CoUpdateSpec struct {
@@ -413,6 +418,143 @@ func ApplyCoUpdate(ctx context.Context, spec CoUpdateSpec, ops CoUpdateOps) (CoU
 	}, nil
 }
 
+// StartDaemonAtPath launches the explicit dev0d binary at daemonPath detached and waits for IPC readiness.
+func StartDaemonAtPath(ctx context.Context, daemonPath, endpoint string) error {
+	cleanBin, err := validateCoUpdatePath("daemon executable", daemonPath, true)
+	if err != nil {
+		return err
+	}
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" {
+		ep, err = daemon.DefaultEndpoint()
+		if err != nil {
+			return err
+		}
+	}
+	client := daemon.NewClient(ep, daemon.DefaultDialTimeout)
+	if client.Ping(ctx) == nil {
+		return nil
+	}
+	args := []string{}
+	if strings.TrimSpace(endpoint) != "" {
+		args = append(args, "-socket", ep)
+	}
+	// #nosec G204 -- cleanBin is validated by validateCoUpdatePath as a regular non-symlink local file.
+	cmd := exec.CommandContext(context.Background(), cleanBin, args...)
+	winproc.ConfigureHiddenWindow(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("launch dev0d (%s): %w", cleanBin, err)
+	}
+	_ = cmd.Process.Release()
+
+	waitBudget := daemonBootWait
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 && rem < waitBudget {
+			waitBudget = rem
+		}
+	}
+	deadline := time.Now().Add(waitBudget)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		pCtx, cancel := context.WithTimeout(ctx, daemon.DefaultDialTimeout)
+		pErr := client.Ping(pCtx)
+		cancel()
+		if pErr == nil {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("dev0d (%s) started but did not respond on %s within %s", cleanBin, ep, waitBudget)
+}
+
+// DefaultCoUpdateOps returns CoUpdateOps wired to explicit daemonPath launches and PID-verified shutdown.
+func DefaultCoUpdateOps(endpoint string) CoUpdateOps {
+	return CoUpdateOps{
+		ShutdownDaemon: func(ctx context.Context) error {
+			return stopDaemonGracefully(ctx, endpoint, defaultCoUpdateShutdown)
+		},
+		StartDaemon: func(ctx context.Context, daemonPath string) error {
+			return StartDaemonAtPath(ctx, daemonPath, endpoint)
+		},
+		DaemonVersion: func(ctx context.Context) (string, error) {
+			ep := strings.TrimSpace(endpoint)
+			if ep == "" {
+				var err error
+				ep, err = daemon.DefaultEndpoint()
+				if err != nil {
+					return "", err
+				}
+			}
+			st, err := daemon.NewClient(ep, daemon.DefaultDialTimeout).Status(ctx)
+			if err != nil {
+				return "", err
+			}
+			return st.Version, nil
+		},
+	}
+}
+
+// CleanupOrphanedBackupExecutables removes orphaned `<prefix>.bak-<digits>` files left behind
+// after Windows/POSIX binary swaps (best-effort; files still held open by the OS are skipped).
+func CleanupOrphanedBackupExecutables(targetDir string, prefixes ...string) (int, error) {
+	dir := strings.TrimSpace(targetDir)
+	if dir == "" {
+		return 0, nil
+	}
+	if len(prefixes) == 0 {
+		prefixes = []string{"dev0.exe", "dev0d.exe", "dev0", "dev0d"}
+	}
+	normPrefixes := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		if clean := strings.ToLower(strings.TrimSpace(p)); clean != "" {
+			normPrefixes = append(normPrefixes, clean+".bak-")
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := entry.Name()
+		low := strings.ToLower(name)
+		matched := false
+		for _, pref := range normPrefixes {
+			if strings.HasPrefix(low, pref) {
+				stamp := low[len(pref):]
+				if isAllASCIIDigits(stamp) {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func stopDaemonGracefully(ctx context.Context, endpoint string, timeout time.Duration) error {
 	ep := strings.TrimSpace(endpoint)
 	if ep == "" {
@@ -428,21 +570,25 @@ func stopDaemonGracefully(ctx context.Context, endpoint string, timeout time.Dur
 	sCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := daemon.NewClient(ep, daemon.DefaultDialTimeout)
-	if _, err := client.Status(sCtx); err != nil {
+	status, err := client.Status(sCtx)
+	if err != nil {
 		return nil // not running or unreachable; safe to proceed
 	}
+	pid := status.PID
 	if err := client.Shutdown(sCtx); err != nil {
 		return fmt.Errorf("shutdown dev0d: %w", err)
 	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, err := client.Status(sCtx); err != nil {
+		_, statusErr := client.Status(sCtx)
+		pidAlive := pid > 0 && processAliveFn(pid)
+		if statusErr != nil && !pidAlive {
 			return nil
 		}
 		select {
 		case <-sCtx.Done():
-			return fmt.Errorf("dev0d did not exit within %s", timeout)
+			return fmt.Errorf("dev0d (pid %d) did not exit within %s", pid, timeout)
 		case <-ticker.C:
 		}
 	}

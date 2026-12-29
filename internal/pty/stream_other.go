@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	maxPTYSessions  = 16
 	ptyGraceWait    = 250 * time.Millisecond
 	defaultTermType = "xterm-256color"
 	minPTYCols      = 20
@@ -314,9 +313,9 @@ func (s *StreamManager) StartWithShellBytes(id, workDir, shellID string, env []s
 
 	s.mu.Lock()
 	_, replacing := s.sessions[id]
-	if !replacing && len(s.sessions) >= maxPTYSessions {
+	if !replacing && len(s.sessions) >= MaxSessions {
 		s.mu.Unlock()
-		return fmt.Errorf("maximum active terminal sessions (%d) reached", maxPTYSessions)
+		return fmt.Errorf("maximum active terminal sessions (%d) reached", MaxSessions)
 	}
 	s.mu.Unlock()
 

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -21,9 +22,13 @@ const (
 	EventPTYData = "pty:data"
 	// EventPTYExit is published when a detachable PTY session exits.
 	EventPTYExit        = "pty:exit"
-	maxMuxPTYs          = 32
+	maxMuxPTYs          = pty.MaxSessions
+	maxRetainedPTYExits = 64
 	defaultPTYExitedTTL = 5 * time.Minute
 )
+
+// ErrPTYMuxDisabled is returned when pty.create is called while daemon.ownPTY is false.
+var ErrPTYMuxDisabled = errors.New("pty mux is disabled (enable daemon.ownPTY)")
 
 // PTYBackend abstracts the OS PTY session manager so PTYMux is testable cross-platform.
 type PTYBackend interface {
@@ -47,6 +52,7 @@ type PTYSessionInfo struct {
 	AttachedCount   int    `json:"attachedCount"`
 	Running         bool   `json:"running"`
 	ExitCode        uint32 `json:"exitCode,omitempty"`
+	ExitError       string `json:"exitError,omitempty"`
 	ScrollbackBytes int    `json:"scrollbackBytes"`
 }
 
@@ -174,6 +180,7 @@ type muxPTYSession struct {
 	exitedAt  time.Time
 	running   bool
 	exitCode  uint32
+	exitErr   string
 	ring      *scrollbackRing
 	clients   map[string]struct{}
 	subs      map[uint64]chan []byte
@@ -193,6 +200,7 @@ func (s *muxPTYSession) info() PTYSessionInfo {
 		AttachedCount:   len(s.clients),
 		Running:         s.running,
 		ExitCode:        s.exitCode,
+		ExitError:       s.exitErr,
 		ScrollbackBytes: s.ring.Len(),
 	}
 }
@@ -200,10 +208,13 @@ func (s *muxPTYSession) info() PTYSessionInfo {
 // PTYMux owns detachable PTY sessions inside dev0d with a 64 KiB scrollback ring per session.
 type PTYMux struct {
 	mu         sync.Mutex
+	enabled    bool
 	backend    PTYBackend
 	srv        *Server
 	exitedTTL  time.Duration
 	sessions   map[string]*muxPTYSession
+	lastExits  map[string]PTYExitEvent
+	exitOrder  []string
 	reaperStop chan struct{}
 	reaperDone chan struct{}
 }
@@ -214,10 +225,72 @@ func NewPTYMux(backend PTYBackend, srv *Server) *PTYMux {
 		backend = pty.NewStreamManager()
 	}
 	return &PTYMux{
+		enabled:   true,
 		backend:   backend,
 		srv:       srv,
 		exitedTTL: defaultPTYExitedTTL,
 		sessions:  make(map[string]*muxPTYSession),
+		lastExits: make(map[string]PTYExitEvent),
+	}
+}
+
+// SetEnabled controls whether new hosted PTY sessions may be created (tied to daemon.ownPTY).
+func (m *PTYMux) SetEnabled(enabled bool) {
+	m.mu.Lock()
+	m.enabled = enabled
+	m.mu.Unlock()
+}
+
+// IsEnabled reports whether PTYMux accepts new hosted PTY sessions.
+func (m *PTYMux) IsEnabled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.enabled
+}
+
+// ExitEvent returns the recorded exit code/error for session id if it has exited.
+func (m *PTYMux) ExitEvent(id string) (PTYExitEvent, bool) {
+	cleanID := strings.TrimSpace(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if sess, ok := m.sessions[cleanID]; ok && !sess.running {
+		return PTYExitEvent{ID: cleanID, ExitCode: sess.exitCode, Error: sess.exitErr}, true
+	}
+	if ev, ok := m.lastExits[cleanID]; ok {
+		return ev, true
+	}
+	return PTYExitEvent{}, false
+}
+
+// DecodePTYExitEvent extracts a PTYExitEvent from an EOF pty.stream frame payload.
+// Empty or non-exit payloads fall back to exit code 0 for sessionID.
+func DecodePTYExitEvent(raw json.RawMessage, sessionID string) PTYExitEvent {
+	fallback := PTYExitEvent{ID: strings.TrimSpace(sessionID)}
+	if len(raw) == 0 {
+		return fallback
+	}
+	var ev PTYExitEvent
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return fallback
+	}
+	if ev.ID == "" {
+		ev.ID = fallback.ID
+	}
+	return ev
+}
+
+func (m *PTYMux) recordExitLocked(ev PTYExitEvent) {
+	if m.lastExits == nil {
+		m.lastExits = make(map[string]PTYExitEvent)
+	}
+	if _, exists := m.lastExits[ev.ID]; !exists {
+		m.exitOrder = append(m.exitOrder, ev.ID)
+	}
+	m.lastExits[ev.ID] = ev
+	for len(m.exitOrder) > maxRetainedPTYExits {
+		oldest := m.exitOrder[0]
+		m.exitOrder = m.exitOrder[1:]
+		delete(m.lastExits, oldest)
 	}
 }
 
@@ -349,6 +422,10 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	}
 
 	m.mu.Lock()
+	if !m.enabled {
+		m.mu.Unlock()
+		return PTYSessionInfo{}, ErrPTYMuxDisabled
+	}
 	m.pruneExitedLocked(time.Now().UTC())
 	if _, dup := m.sessions[id]; dup {
 		m.mu.Unlock()
@@ -405,10 +482,16 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 	}
 	onExit := func(code uint32, err error) {
 		now := time.Now().UTC()
+		ev := PTYExitEvent{ID: id, ExitCode: code}
+		if err != nil {
+			ev.Error = err.Error()
+		}
 		m.mu.Lock()
+		m.recordExitLocked(ev)
 		if cur := m.sessions[id]; cur == sess {
 			cur.running = false
 			cur.exitCode = code
+			cur.exitErr = ev.Error
 			cur.exitedAt = now
 			for sid, ch := range cur.subs {
 				close(ch)
@@ -421,10 +504,6 @@ func (m *PTYMux) Create(p PTYCreateParams) (PTYSessionInfo, error) {
 		m.pruneExitedLocked(now)
 		m.mu.Unlock()
 		if m.srv != nil {
-			ev := PTYExitEvent{ID: id, ExitCode: code}
-			if err != nil {
-				ev.Error = err.Error()
-			}
 			_ = m.srv.Publish(EventPTYExit+":"+id, ev)
 		}
 	}

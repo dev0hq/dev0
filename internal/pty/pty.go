@@ -20,6 +20,10 @@ import (
 )
 
 const (
+	// MaxSessions is the shared maximum number of concurrent interactive PTY sessions
+	// across StreamManager and daemon.PTYMux.
+	MaxSessions = 32
+
 	defaultExecTimeout    = 60 * time.Second
 	execWaitDelay         = 3 * time.Second
 	maxExecOutputBytes    = 256 * 1024

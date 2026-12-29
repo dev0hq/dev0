@@ -623,8 +623,55 @@ jobs:
             "dist-release/dev0-${TAG}-linux-amd64.tar.gz" \
             "dist-release/dev0-${TAG}-linux-arm64.tar.gz"
           go run ./scripts/sign-update \
+            -version "$version" \
+            -channel "$channel" \
+            -url-prefix "$url_prefix" \
+            -out dist-release/manifest-dev0d.json \
+            "dist-release/dev0d-${TAG}-windows-amd64.exe" \
+            "dist-release/dev0d-${TAG}-windows-arm64.exe" \
+            "dist-release/dev0d-${TAG}-darwin-arm64.tar.gz" \
+            "dist-release/dev0d-${TAG}-darwin-amd64.tar.gz" \
+            "dist-release/dev0d-${TAG}-linux-amd64.tar.gz" \
+            "dist-release/dev0d-${TAG}-linux-arm64.tar.gz"
+          python3 - <<'PY'
+          import hashlib, json, os
+          def sha256_hex(path):
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+            return h.hexdigest()
+          with open("dist-release/manifest.json", "r", encoding="utf-8") as f:
+            app_manifest = json.load(f)
+          with open("dist-release/manifest-dev0d.json", "r", encoding="utf-8") as f:
+            daemon_manifest = json.load(f)
+          daemon_by_key = {(a["platform"], a["arch"]): a for a in daemon_manifest["artifacts"]}
+          pairs = []
+          for a in app_manifest["artifacts"]:
+            key = (a["platform"], a["arch"])
+            d = daemon_by_key[key]
+            app_entry = dict(a, sha256=sha256_hex(os.path.join("dist-release", a["filename"])))
+            daemon_entry = dict(d, sha256=sha256_hex(os.path.join("dist-release", d["filename"])))
+            pairs.append({
+              "platform": a["platform"],
+              "arch": a["arch"],
+              "app": app_entry,
+              "daemon": daemon_entry,
+            })
+          meta = app_manifest.get("metadata") or {}
+          meta["coUpdate"] = pairs
+          app_manifest["metadata"] = meta
+          with open("dist-release/manifest.json", "w", encoding="utf-8") as f:
+            json.dump(app_manifest, f, indent=2)
+            f.write("\n")
+          PY
+          go run ./scripts/sign-update \
             -verify \
             -manifest dist-release/manifest.json \
+            -dir dist-release
+          go run ./scripts/sign-update \
+            -verify \
+            -manifest dist-release/manifest-dev0d.json \
             -dir dist-release
 
       - name: Generate Go-module CycloneDX SBOM (sbom.cdx.json)
@@ -737,6 +784,7 @@ jobs:
             dist-release/dev0-*
             dist-release/dev0d-*
             dist-release/manifest.json
+            dist-release/manifest-dev0d.json
             dist-release/sbom.cdx.json
             dist-release/sbom-frontend.cdx.json
             dist-release/SHA256SUMS.txt

@@ -369,4 +369,27 @@ func TestTunnelMatrixValidationAndProdGuard(t *testing.T) {
 			t.Errorf("expected prod env %q with confirmProd=true to pass, got %+v", prodEnv, prodOK)
 		}
 	}
+
+	// Remote (-R) tunnels key on RemoteHost:RemotePort, not LocalPort.
+	remoteSameLocal := ValidateTunnels([]TunnelSpec{
+		{Kind: "remote", BindAddr: "127.0.0.1", LocalPort: 3000, RemoteHost: "127.0.0.1", RemotePort: 8081},
+		{Kind: "remote", BindAddr: "127.0.0.1", LocalPort: 3000, RemoteHost: "127.0.0.1", RemotePort: 8082},
+		{Kind: "local", BindAddr: "127.0.0.1", LocalPort: 3000, RemoteHost: "127.0.0.1", RemotePort: 5432},
+	}, "dev", false)
+	if !remoteSameLocal.Valid || len(remoteSameLocal.Conflicts) != 0 {
+		t.Fatalf("expected distinct -R remote ports sharing LocalPort to validate, got %+v", remoteSameLocal)
+	}
+	remoteDup := ValidateTunnels([]TunnelSpec{
+		{Kind: "remote", BindAddr: "127.0.0.1", LocalPort: 3000, RemoteHost: "127.0.0.1", RemotePort: 8081},
+		{Kind: "remote", BindAddr: "localhost", LocalPort: 3001, RemoteHost: "localhost", RemotePort: 8081},
+	}, "dev", false)
+	if remoteDup.Valid || len(remoteDup.Conflicts) != 1 {
+		t.Fatalf("expected duplicate -R remote endpoint conflict, got %+v", remoteDup)
+	}
+	if TunnelEndpointKey(TunnelSpec{Kind: "remote", LocalPort: 3000, RemotePort: 8081}) != "remote:127.0.0.1:8081" {
+		t.Fatalf("unexpected remote TunnelEndpointKey")
+	}
+	if TunnelEndpointKey(TunnelSpec{Kind: "local", LocalPort: 3000, RemotePort: 8081}) != "127.0.0.1:3000" {
+		t.Fatalf("unexpected local TunnelEndpointKey")
+	}
 }

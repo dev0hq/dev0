@@ -370,3 +370,38 @@ func TestStopPHPPoolAwaitsDoneChannel(t *testing.T) {
 		t.Fatal("StopPHPPool did not return after entry.done closed")
 	}
 }
+
+func TestDiscoverHomebrewPHPBinsAndFPMArgs(t *testing.T) {
+	root := t.TempDir()
+	bin83 := filepath.Join(root, "php@8.3", "bin")
+	sbin84 := filepath.Join(root, "php@8.4", "sbin")
+	for _, d := range []string{bin83, sbin84} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := discoverHomebrewPHPBinsIn(root)
+	if len(got) != 2 || got[0] != sbin84 || got[1] != bin83 {
+		t.Fatalf("unexpected Homebrew PHP bins: %v", got)
+	}
+	if !isPHPFPMBinary("/opt/homebrew/opt/php@8.3/sbin/php-fpm") || !isPHPFPMBinary("php-fpm8.3") || isPHPFPMBinary("php-cgi.exe") {
+		t.Fatal("isPHPFPMBinary classification mismatch")
+	}
+	cgiArgs, err := phpPoolWorkerArgs("8.3", "/usr/bin/php-cgi", "127.0.0.1", 9083, 2, t.TempDir())
+	if err != nil || len(cgiArgs) != 2 || cgiArgs[0] != "-b" || cgiArgs[1] != "127.0.0.1:9083" {
+		t.Fatalf("unexpected php-cgi args: %v err=%v", cgiArgs, err)
+	}
+	logsDir := t.TempDir()
+	fpmArgs, err := phpPoolWorkerArgs("8.3", "/opt/homebrew/opt/php@8.3/sbin/php-fpm", "127.0.0.1", 9083, 2, logsDir)
+	if err != nil || len(fpmArgs) != 3 || fpmArgs[0] != "-F" || fpmArgs[1] != "-y" {
+		t.Fatalf("unexpected php-fpm args: %v err=%v", fpmArgs, err)
+	}
+	confBytes, err := os.ReadFile(fpmArgs[2])
+	if err != nil {
+		t.Fatalf("read generated php-fpm conf: %v", err)
+	}
+	conf := string(confBytes)
+	if !strings.Contains(conf, "daemonize = no") || !strings.Contains(conf, "listen = 127.0.0.1:9083") || !strings.Contains(conf, "pm.max_children = 2") {
+		t.Fatalf("unexpected php-fpm conf:\n%s", conf)
+	}
+}

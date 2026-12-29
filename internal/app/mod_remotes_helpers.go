@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 
@@ -43,18 +44,19 @@ func (d *daemonRemoteTunnelController) StartTunnel(id, hostID string, localPort 
 }
 
 func (d *daemonRemoteTunnelController) StartTunnelWithMeta(id, hostID string, localPort int, remoteAddr string, meta RemoteTunnelMeta) (ssh.TunnelStatus, error) {
+	kind, err := remote.NormalizeTunnelKind(meta.Kind)
+	if err != nil {
+		return ssh.TunnelStatus{}, err
+	}
+	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
 	if d.useDaemon() {
 		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
 		defer cancel()
-		kind := strings.TrimSpace(meta.Kind)
-		if kind == "" {
-			kind = "local"
-		}
 		rec, err := UpDaemonTunnel(ctx, "", daemon.TunnelUpRequest{
 			ID:          id,
 			HostID:      hostID,
 			Kind:        kind,
-			LocalAddr:   "127.0.0.1:" + strconv.Itoa(localPort),
+			LocalAddr:   localAddr,
 			RemoteAddr:  remoteAddr,
 			Env:         meta.Env,
 			ConfirmProd: meta.ConfirmProd,
@@ -68,7 +70,18 @@ func (d *daemonRemoteTunnelController) StartTunnelWithMeta(id, hostID string, lo
 		}
 	}
 	if sm := d.sshFallback(); sm != nil {
-		return sm.StartTunnel(id, hostID, localPort, remoteAddr)
+		if kind == "local" {
+			return sm.StartTunnel(id, hostID, localPort, remoteAddr)
+		}
+		mgr, _, sErr := sm.state()
+		if sErr != nil {
+			return ssh.TunnelStatus{}, sErr
+		}
+		st, tErr := mgr.StartTunnelByKind(id, hostID, kind, localAddr, remoteAddr)
+		if tErr != nil {
+			return ssh.TunnelStatus{}, wrapTOFU(tErr)
+		}
+		return st, nil
 	}
 	return ssh.TunnelStatus{}, errors.New("SSH module unavailable for remote tunnels")
 }
