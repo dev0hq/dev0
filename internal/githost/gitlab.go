@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -212,38 +211,11 @@ func (g *gitlabProvider) currentUser(ctx context.Context, acct store.GitAccount,
 	return u.ID, u.Username, nil
 }
 
-func (g *gitlabProvider) doGETHeadersOnce(ctx context.Context, reqURL string, headers map[string]string) ([]byte, http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := g.httpClient().Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return nil, nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, &httpStatusError{
-			StatusCode: resp.StatusCode,
-			Host:       req.Host,
-			Body:       store.Redact(string(body)),
-		}
-	}
-	return body, resp.Header.Clone(), nil
-}
-
 func (g *gitlabProvider) fetchMRsWithNextPage(ctx context.Context, acct store.GitAccount, token, reqURL string) ([]gitlabMRItem, string, error) {
 	mode := g.preferredAuthMode(acct.ID, token)
-	body, hdrs, err := g.doGETHeadersOnce(ctx, reqURL, gitlabHeadersForMode(token, mode))
+	body, hdrs, err := doCachedGETWithHeaders(ctx, g.httpClient(), acct.ID, reqURL, gitlabHeadersForMode(token, mode))
 	if err != nil && mode == gitlabAuthPrivateToken && isHTTPStatus(err, http.StatusUnauthorized) {
-		bearerBody, bearerHdrs, bearerErr := g.doGETHeadersOnce(ctx, reqURL, gitlabHeadersForMode(token, gitlabAuthBearer))
+		bearerBody, bearerHdrs, bearerErr := doCachedGETWithHeaders(ctx, g.httpClient(), acct.ID, reqURL, gitlabHeadersForMode(token, gitlabAuthBearer))
 		if bearerErr == nil {
 			glAuthCache.setMode(acct.ID, token, gitlabAuthBearer)
 			body, hdrs, err = bearerBody, bearerHdrs, nil

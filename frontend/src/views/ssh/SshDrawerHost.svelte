@@ -31,6 +31,7 @@
   sftpBusy={sftp.busy}
   sftpError={sftp.error}
   sftpTransfers={sftp.transfers}
+  sftpSelectedPaths={sftp.selectedPaths}
   sftpErrorEntry={sftp.errorDownloadEntry}
   tunnels={res.tunnels}
   savedTunnels={res.savedTunnels}
@@ -54,8 +55,14 @@
   onSftpOpen={sftp.openEntry}
   onSftpUpload={() => void sftp.uploadFile()}
   onSftpDownload={(entry) => void sftp.downloadEntry(entry)}
+  onSftpDownloadSelected={() => void sftp.downloadSelected()}
+  onSftpToggleSelect={sftp.toggleSelectEntry}
+  onSftpSelectAll={sftp.selectAllFiles}
+  onSftpClearSelection={sftp.clearSelection}
   onSftpCancelTransfer={sftp.cancelTransfer}
   onSftpDismissTransfer={sftp.dismissTransfer}
+  onSftpClearFinished={sftp.clearFinishedTransfers}
+  onSftpRetryTransfer={(t) => void sftp.retryTransfer(t)}
   onSftpOpenTransferFolder={sftp.openTransferFolder}
   onSftpMkdir={sftp.mkdir}
   onSftpRename={sftp.renameEntry}

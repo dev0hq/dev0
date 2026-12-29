@@ -193,3 +193,58 @@ func TestDiffTableDataStreamCollationSafeOrder(t *testing.T) {
 		t.Fatalf("unexpected summary for NOCASE diff: %+v", res.Summary)
 	}
 }
+
+func TestDiffTableDataStreamSelfDiffBounded(t *testing.T) {
+	if got := effectiveSelfDiffLimit(0, maxSelfDiffBufferRows); got != maxSelfDiffBufferRows {
+		t.Fatalf("expected default self-diff cap %d, got %d", maxSelfDiffBufferRows, got)
+	}
+	if got := effectiveSelfDiffLimit(maxSelfDiffBufferRows+999, maxSelfDiffBufferRows); got != maxSelfDiffBufferRows {
+		t.Fatalf("expected clamped self-diff cap %d, got %d", maxSelfDiffBufferRows, got)
+	}
+	if got := effectiveSelfDiffLimit(250, maxSelfDiffBufferRows); got != 250 {
+		t.Fatalf("expected explicit self-diff cap 250, got %d", got)
+	}
+
+	dir := t.TempDir()
+	conn := seedDiffSQLite(t, filepath.Join(dir, "self.sqlite"), `
+		CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);
+		INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');
+	`)
+	mgr := NewManager(nil)
+	defer mgr.ClosePools()
+
+	// Same-handle self-diff with explicit small bound truncates cleanly with identical hashes.
+	res, err := mgr.DiffTableDataStream(context.Background(), conn, "", conn, "", DataDiffStreamOptions{
+		Table:   "items",
+		MaxRows: 3,
+	})
+	if err != nil {
+		t.Fatalf("bounded self-diff failed: %v", err)
+	}
+	if !res.Truncated {
+		t.Fatal("expected Truncated=true when self-diff exceeds bounded window")
+	}
+	if res.TotalSourceRows != 3 || res.TotalTargetRows != 3 {
+		t.Fatalf("expected 3 rows per side, got src=%d tgt=%d", res.TotalSourceRows, res.TotalTargetRows)
+	}
+	if res.SourceHash == "" || res.SourceHash != res.TargetHash || res.Summary.Unchanged != 3 {
+		t.Fatalf("expected identical self-diff hashes & 3 unchanged rows, got %+v", res)
+	}
+
+	// Verify bufferAndClose strictly respects limit even when cursor.maxRows is 0.
+	handle, err := openSQLite(conn, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	cur, err := openDiffCursor(context.Background(), handle, "sqlite", "items", []string{"id"}, nil, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cur.bufferAndClose(context.Background(), 2); err != nil {
+		t.Fatalf("bufferAndClose: %v", err)
+	}
+	if len(cur.buffered) != 2 || !cur.trunc || cur.rows != nil {
+		t.Fatalf("expected 2 buffered rows, trunc=true, closed rows; got len=%d trunc=%v rowsNil=%v", len(cur.buffered), cur.trunc, cur.rows == nil)
+	}
+}

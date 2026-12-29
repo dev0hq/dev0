@@ -106,17 +106,23 @@ func (a *azureDevOpsProvider) ListPRs(ctx context.Context, acct store.GitAccount
 }
 
 func (a *azureDevOpsProvider) ListPRsPage(ctx context.Context, acct store.GitAccount, token, scope string, page int) ([]PullRequest, error) {
+	items, _, err := a.ListPRsPageWithLimit(ctx, acct, token, scope, page, defaultCursorLimit)
+	return items, err
+}
+
+func (a *azureDevOpsProvider) ListPRsPageWithLimit(ctx context.Context, acct store.GitAccount, token, scope string, page, limit int) ([]PullRequest, string, error) {
 	if page < 1 {
 		page = 1
 	}
+	limit = normalizeCursorLimit(limit)
 	base, err := a.apiBase(acct)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	params := url.Values{}
 	params.Set("searchCriteria.status", "active")
-	params.Set("$top", "30")
-	params.Set("$skip", fmt.Sprintf("%d", (page-1)*30))
+	params.Set("$top", fmt.Sprintf("%d", limit))
+	params.Set("$skip", fmt.Sprintf("%d", (page-1)*limit))
 	params.Set("api-version", "7.1")
 
 	normScope := normalizeScope(scope)
@@ -133,9 +139,9 @@ func (a *azureDevOpsProvider) ListPRsPage(ctx context.Context, acct store.GitAcc
 	}
 
 	reqURL := fmt.Sprintf("%s/_apis/git/pullrequests?%s", base, params.Encode())
-	body, err := doCachedGET(ctx, a.httpClient(), acct.ID, reqURL, a.authHeaders(token))
+	body, respHdr, err := doCachedGETWithHeaders(ctx, a.httpClient(), acct.ID, reqURL, a.authHeaders(token))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var parsed struct {
 		Value []struct {
@@ -160,7 +166,7 @@ func (a *azureDevOpsProvider) ListPRsPage(ctx context.Context, acct store.GitAcc
 		} `json:"value"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse Azure DevOps pull requests: %w", err)
+		return nil, "", fmt.Errorf("parse Azure DevOps pull requests: %w", err)
 	}
 	out := make([]PullRequest, 0, len(parsed.Value))
 	for _, it := range parsed.Value {
@@ -190,7 +196,11 @@ func (a *azureDevOpsProvider) ListPRsPage(ctx context.Context, acct store.GitAcc
 			Scope:      normScope,
 		})
 	}
-	return out, nil
+	nextCursor := ""
+	if strings.TrimSpace(respHdr.Get("X-Ms-Continuationtoken")) != "" || len(out) >= limit {
+		nextCursor = formatPageCursor(page + 1)
+	}
+	return out, nextCursor, nil
 }
 
 func (a *azureDevOpsProvider) GetDiff(ctx context.Context, acct store.GitAccount, token, repo string, number int) ([]DiffFile, error) {

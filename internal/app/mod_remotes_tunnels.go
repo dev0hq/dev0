@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"strings"
 
+	"github.com/dev0hq/dev0/internal/daemon"
 	"github.com/dev0hq/dev0/internal/remote"
 	"github.com/dev0hq/dev0/internal/ssh"
 )
@@ -29,12 +31,87 @@ type RemoteTunnelController interface {
 // RemoteTunnelMeta carries tunnel metadata forwarded to daemon-owned tunnel controllers.
 type RemoteTunnelMeta struct {
 	Kind        string
+	BindAddr    string
 	Env         string
 	ConfirmProd bool
 }
 
 type remoteTunnelMetaController interface {
 	StartTunnelWithMeta(id, hostID string, localPort int, remoteAddr string, meta RemoteTunnelMeta) (ssh.TunnelStatus, error)
+}
+
+func normalizeLoopbackIPHost(host string) string {
+	h := strings.TrimSpace(host)
+	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if h == "" || strings.EqualFold(h, "localhost") {
+		return remote.DefaultLoopbackBind
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+		return ip.String()
+	}
+	return h
+}
+
+func remoteTunnelEndpoints(spec remote.TunnelSpec) (kind, bindHost, localAddr, remoteAddr string, err error) {
+	kind, err = remote.NormalizeTunnelKind(spec.Kind)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	bindHost = normalizeLoopbackIPHost(spec.BindAddr)
+	localAddr = net.JoinHostPort(bindHost, strconv.Itoa(spec.LocalPort))
+	switch kind {
+	case "socks":
+		return kind, bindHost, localAddr, "", nil
+	case "remote":
+		remoteHost := normalizeLoopbackIPHost(spec.RemoteHost)
+		remoteAddr = net.JoinHostPort(remoteHost, strconv.Itoa(spec.RemotePort))
+		return kind, bindHost, localAddr, remoteAddr, nil
+	default:
+		remoteAddr = net.JoinHostPort(spec.RemoteHost, strconv.Itoa(spec.RemotePort))
+		return kind, bindHost, localAddr, remoteAddr, nil
+	}
+}
+
+func startDaemonRemoteTunnel(d *daemonRemoteTunnelController, id, hostID string, spec remote.TunnelSpec, env string, confirmProd bool) (ssh.TunnelStatus, error) {
+	kind, _, localAddr, remoteAddr, err := remoteTunnelEndpoints(spec)
+	if err != nil {
+		return ssh.TunnelStatus{}, err
+	}
+	if d.useDaemon() {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonMutateTimeout)
+		defer cancel()
+		rec, err := UpDaemonTunnel(ctx, "", daemon.TunnelUpRequest{
+			ID:          id,
+			HostID:      hostID,
+			Kind:        kind,
+			LocalAddr:   localAddr,
+			RemoteAddr:  remoteAddr,
+			Env:         env,
+			ConfirmProd: confirmProd,
+		})
+		if err == nil {
+			return ssh.TunnelStatus{ID: rec.ID, HostID: rec.HostID, Kind: rec.Kind, LocalAddr: rec.LocalAddr, RemoteAddr: rec.RemoteAddr, Active: rec.State == "up", StartedAt: rec.StartedAt}, nil
+		}
+		var ipcErr *daemon.IPCError
+		if errors.As(err, &ipcErr) || errors.Is(err, daemon.ErrTunnelAuthLocked) {
+			return ssh.TunnelStatus{}, err
+		}
+	}
+	if sm := d.sshFallback(); sm != nil {
+		mgr, _, sErr := sm.state()
+		if sErr != nil {
+			return ssh.TunnelStatus{}, sErr
+		}
+		st, tErr := mgr.StartTunnelByKind(id, hostID, kind, localAddr, remoteAddr)
+		if tErr != nil {
+			return ssh.TunnelStatus{}, wrapTOFU(tErr)
+		}
+		return st, nil
+	}
+	return ssh.TunnelStatus{}, errors.New("SSH module unavailable for remote tunnels")
 }
 
 func remoteTunnelPrefix(devboxID string) string {
@@ -142,14 +219,21 @@ func (api *RemotesAPI) StartRemoteTunnels(id string, confirmProd bool) ([]ssh.Tu
 			return nil, fmt.Errorf("refusing non-loopback bind address %q", spec.BindAddr)
 		}
 		tid := remoteTunnelIDForSpec(box.ID, spec)
-		remoteAddr := net.JoinHostPort(spec.RemoteHost, strconv.Itoa(spec.RemotePort))
+		kind, bindHost, _, remoteAddr, eerr := remoteTunnelEndpoints(spec)
+		if eerr != nil {
+			api.rollbackTunnels(ctrl, started)
+			return nil, fmt.Errorf("normalize tunnel %s: %w", tid, eerr)
+		}
 		var (
 			st   ssh.TunnelStatus
 			serr error
 		)
-		if mc, ok := ctrl.(remoteTunnelMetaController); ok {
+		if dc, ok := ctrl.(*daemonRemoteTunnelController); ok {
+			st, serr = startDaemonRemoteTunnel(dc, tid, box.SSHHostID, spec, box.Env, confirmProd)
+		} else if mc, ok := ctrl.(remoteTunnelMetaController); ok {
 			st, serr = mc.StartTunnelWithMeta(tid, box.SSHHostID, spec.LocalPort, remoteAddr, RemoteTunnelMeta{
-				Kind:        spec.Kind,
+				Kind:        kind,
+				BindAddr:    bindHost,
 				Env:         box.Env,
 				ConfirmProd: confirmProd,
 			})

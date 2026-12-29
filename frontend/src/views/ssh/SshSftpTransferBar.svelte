@@ -1,21 +1,32 @@
 <script lang="ts">
   import Icon from '../../components/Icon.svelte';
   import type { SFTPTransferProgress } from '../../lib/types';
-  import { formatBytesCompact, formatTransferEta, formatTransferSpeed, isTerminalTransfer } from './sshTransferHelpers';
+  import {
+    formatBytesCompact,
+    formatTransferEta,
+    formatTransferSpeed,
+    isTerminalTransfer,
+    summarizeTransferQueue,
+  } from './sshTransferHelpers';
 
   interface Props {
     transfers: SFTPTransferProgress[];
     onCancel: (transferId: string) => void;
     onDismiss: (transferId: string) => void;
+    onClearFinished?: () => void;
+    onRetry?: (transfer: SFTPTransferProgress) => void;
     onOpenFolder: (localPath: string) => void;
   }
 
-  let { transfers, onCancel, onDismiss, onOpenFolder }: Props = $props();
+  let { transfers, onCancel, onDismiss, onClearFinished, onRetry, onOpenFolder }: Props = $props();
+
+  const summary = $derived(summarizeTransferQueue(transfers));
 
   function statusLabel(t: SFTPTransferProgress): string {
     if (t.status === 'completed') return 'Done';
     if (t.status === 'cancelled') return 'Cancelled';
     if (t.status === 'error') return 'Failed';
+    if (t.status === 'queued') return 'Queued';
     if (t.status === 'starting') return 'Starting…';
     if (t.totalBytes > 0) return `${Math.min(100, Math.round(t.percent))}%`;
     return formatBytesCompact(t.bytesDone);
@@ -41,7 +52,15 @@
 </script>
 
 {#if transfers.length > 0}
-  <div class="sftp-transfers" aria-label="SFTP transfers">
+  <div class="sftp-transfers" aria-label="SFTP transfer queue">
+    <div class="tx-queue-head mono">
+      <span>
+        Queue · {summary.active} active{#if summary.queued > 0} · {summary.queued} queued{/if}{#if summary.terminal > 0} · {summary.terminal} done{/if}
+      </span>
+      {#if summary.terminal > 0 && onClearFinished}
+        <button class="tx-clear-btn mono" type="button" onclick={onClearFinished}>Clear done</button>
+      {/if}
+    </div>
     {#each transfers as t (t.transferId)}
       <div class="tx-card" data-status={t.status}>
         <div class="tx-head">
@@ -64,6 +83,17 @@
                 <Icon name="close" size={12} />
               </button>
             {:else}
+              {#if (t.status === 'error' || t.status === 'cancelled') && onRetry}
+                <button
+                  class="btn-icon sm"
+                  type="button"
+                  title="Retry transfer"
+                  aria-label="Retry transfer {t.fileName}"
+                  onclick={() => onRetry(t)}
+                >
+                  <Icon name="refresh" size={12} />
+                </button>
+              {/if}
               {#if t.direction === 'download' && t.status === 'completed' && t.localPath}
                 <button
                   class="btn-icon sm"
@@ -124,6 +154,25 @@
     flex-direction: column;
     gap: 6px;
     flex: none;
+  }
+  .tx-queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 0.7143rem;
+    color: var(--muted);
+  }
+  .tx-clear-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 0.7143rem;
+    padding: 0;
+    cursor: pointer;
+  }
+  .tx-clear-btn:hover {
+    color: var(--text);
   }
   .tx-card {
     display: flex;

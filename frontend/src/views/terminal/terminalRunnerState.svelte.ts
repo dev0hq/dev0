@@ -16,17 +16,31 @@ export function createTerminalRunnerState(deps: RunnerStateDeps) {
   let running = $state(false);
   let history = $state.raw<ExecResult[]>([]);
   let historyError = $state('');
+  let historyPreview = $state(false);
+  let historyPreviewLoading = $state(false);
   let historyIdx = $state(-1);
   let commandDraftBeforeHistory = $state('');
 
-  async function loadHistory() {
+  async function loadHistory(includeOutput = historyPreview) {
     try {
       historyError = '';
-      history = stripHistoryOutputs(await terminalApi.localCommandHistory());
+      if (includeOutput) {
+        historyPreviewLoading = true;
+        history = await terminalApi.localCommandHistoryWithPreview(true);
+      } else {
+        history = stripHistoryOutputs(await terminalApi.localCommandHistory());
+      }
     } catch (err) {
       historyError = String(err);
       deps.onLog('terminal', 'err', `Failed to load command history: ${historyError}`);
+    } finally {
+      if (includeOutput) historyPreviewLoading = false;
     }
+  }
+
+  async function toggleHistoryPreview() {
+    historyPreview = !historyPreview;
+    await loadHistory(historyPreview);
   }
 
   function selectHistoryItem(item: ExecResult) {
@@ -124,7 +138,14 @@ export function createTerminalRunnerState(deps: RunnerStateDeps) {
     get historyError() {
       return historyError;
     },
+    get historyPreview() {
+      return historyPreview;
+    },
+    get historyPreviewLoading() {
+      return historyPreviewLoading;
+    },
     loadHistory,
+    toggleHistoryPreview,
     selectHistoryItem,
     runCmd,
     copyOutput,

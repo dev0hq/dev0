@@ -3,7 +3,13 @@ import { isProdEnv } from '../../lib/prodEnv';
 import { sshApi } from '../../modules/ssh/api';
 import type { SFTPEntry, SFTPTransferProgress, SSHHost } from '../../lib/types';
 import type { ConfirmState } from './sshHelpers';
-import { parentLocalDir, sanitizeDownloadName, upsertSftpTransfer } from './sshTransferHelpers';
+import {
+  clearTerminalTransfers,
+  parentLocalDir,
+  sanitizeDownloadName,
+  toggleSelectedPath,
+  upsertSftpTransfer,
+} from './sshTransferHelpers';
 
 export interface SftpControllerDeps {
   getActiveHost: () => SSHHost | null;
@@ -69,10 +75,12 @@ export function createSftpState(deps: SftpControllerDeps) {
   let editModalOpen = $state(false);
   let editMtime = $state(0);
   let transfers = $state.raw<SFTPTransferProgress[]>([]);
+  let selectedPaths = $state.raw<string[]>([]);
   let errorDownloadEntry = $state<SFTPEntry | null>(null);
   let seq = 0;
   let txSeq = 0;
   let lastSyncedHostId = '';
+  let cancelledQueuedIds = new Set<string>();
 
   function resetForHostChange(curId: string, isSftpOpen: boolean) {
     if (hostId && curId !== hostId) {
@@ -80,12 +88,14 @@ export function createSftpState(deps: SftpControllerDeps) {
       hostId = '';
       dir = '.';
       entries = [];
+      selectedPaths = [];
       error = '';
       errorDownloadEntry = null;
       file = '';
       content = '';
       editModalOpen = false;
       transfers = [];
+      cancelledQueuedIds = new Set();
     }
     if (isSftpOpen && curId && curId !== lastSyncedHostId) {
       lastSyncedHostId = curId;
@@ -107,8 +117,31 @@ export function createSftpState(deps: SftpControllerDeps) {
     transfers = transfers.filter((t) => t.transferId !== transferId);
   }
 
+  function clearFinishedTransfers() {
+    transfers = clearTerminalTransfers(transfers);
+  }
+
   function cancelTransfer(transferId: string) {
+    const target = transfers.find((t) => t.transferId === transferId);
+    if (target?.status === 'queued') {
+      cancelledQueuedIds.add(transferId);
+      transfers = upsertSftpTransfer(transfers, { ...target, status: 'cancelled' });
+      return;
+    }
     void sshApi.cancelSftpTransfer(transferId).catch((err) => deps.onLog('sftp', 'warn', String(err)));
+  }
+
+  function toggleSelectEntry(path: string) {
+    selectedPaths = toggleSelectedPath(selectedPaths, path);
+  }
+
+  function selectAllFiles() {
+    const filePaths = entries.filter((e) => !e.isDir).map((e) => e.path);
+    selectedPaths = selectedPaths.length === filePaths.length ? [] : filePaths;
+  }
+
+  function clearSelection() {
+    selectedPaths = [];
   }
 
   function openTransferFolder(localPath: string) {
@@ -135,6 +168,7 @@ export function createSftpState(deps: SftpControllerDeps) {
         editModalOpen = false;
       }
       hostId = targetHostId;
+      selectedPaths = [];
       entries = [...list].sort((a, b) => {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -290,20 +324,8 @@ export function createSftpState(deps: SftpControllerDeps) {
     void executeUpload();
   }
 
-  async function downloadEntry(entry: SFTPEntry) {
-    const host = deps.getActiveHost();
-    if (!host || entry.isDir) return;
-    // Yield one tick so bits-ui DropdownMenu closes cleanly before the native OS dialog opens.
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-    let localPath: string;
-    try {
-      localPath = await coreApi.pickSavePath(`Save "${entry.name}"`, sanitizeDownloadName(entry.name));
-    } catch (err) {
-      if (!/cancel/i.test(String(err))) deps.onLog('sftp', 'err', String(err));
-      return;
-    }
-    if (!localPath.trim()) return;
-    const transferId = `sftp-dl-${Date.now()}-${++txSeq}`;
+  async function runDownloadTransfer(host: SSHHost, entry: SFTPEntry, localPath: string, transferId: string) {
+    if (cancelledQueuedIds.delete(transferId)) return;
     const seed: SFTPTransferProgress = {
       transferId,
       hostId: host.id,
@@ -318,33 +340,160 @@ export function createSftpState(deps: SftpControllerDeps) {
       status: 'starting',
       error: '',
     };
-    transfers = upsertSftpTransfer(transfers, seed);
+    transfers = upsertSftpTransfer(transfers, seed, 8);
     error = '';
     errorDownloadEntry = null;
     try {
       await sshApi.sftpDownloadFileWithId(transferId, host.id, entry.path, localPath);
       const cur = transfers.find((t) => t.transferId === transferId);
       if (cur && cur.status !== 'completed') {
-        transfers = upsertSftpTransfer(transfers, {
-          ...cur,
-          status: 'completed',
-          bytesDone: cur.totalBytes || entry.size,
-          totalBytes: cur.totalBytes || entry.size,
-          percent: 100,
-        });
+        transfers = upsertSftpTransfer(
+          transfers,
+          {
+            ...cur,
+            status: 'completed',
+            bytesDone: cur.totalBytes || entry.size,
+            totalBytes: cur.totalBytes || entry.size,
+            percent: 100,
+          },
+          8,
+        );
       }
       deps.onLog('sftp', 'ok', `Downloaded ${entry.name} to ${localPath}`);
     } catch (err) {
       const msg = String(err);
       if (/cancel/i.test(msg)) {
-        transfers = upsertSftpTransfer(transfers, { ...seed, status: 'cancelled' });
+        transfers = upsertSftpTransfer(transfers, { ...seed, status: 'cancelled' }, 8);
         deps.onLog('sftp', 'info', `Download cancelled: ${entry.name}`);
         return;
       }
-      transfers = upsertSftpTransfer(transfers, { ...seed, status: 'error', error: msg });
+      transfers = upsertSftpTransfer(transfers, { ...seed, status: 'error', error: msg }, 8);
       error = msg;
       deps.onLog('sftp', 'err', msg);
     }
+  }
+
+  async function downloadEntry(entry: SFTPEntry) {
+    const host = deps.getActiveHost();
+    if (!host || entry.isDir) return;
+    // Yield one tick so bits-ui DropdownMenu closes cleanly before the native OS dialog opens.
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    let localPath: string;
+    try {
+      localPath = await coreApi.pickSavePath(`Save "${entry.name}"`, sanitizeDownloadName(entry.name));
+    } catch (err) {
+      if (!/cancel/i.test(String(err))) deps.onLog('sftp', 'err', String(err));
+      return;
+    }
+    if (!localPath.trim()) return;
+    const transferId = `sftp-dl-${Date.now()}-${++txSeq}`;
+    await runDownloadTransfer(host, entry, localPath, transferId);
+  }
+
+  async function downloadSelected() {
+    const host = deps.getActiveHost();
+    if (!host || selectedPaths.length === 0) return;
+    const targets = entries.filter((e) => !e.isDir && selectedPaths.includes(e.path));
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      await downloadEntry(targets[0]);
+      selectedPaths = [];
+      return;
+    }
+    let destDir: string;
+    try {
+      destDir = await coreApi.pickDirectory(`Save ${targets.length} files from ${host.label}`, '');
+    } catch (err) {
+      if (!/cancel/i.test(String(err))) deps.onLog('sftp', 'err', String(err));
+      return;
+    }
+    if (!destDir.trim()) return;
+    const queue = targets.map((entry) => {
+      const localPath = joinLocalPath(destDir, sanitizeDownloadName(entry.name));
+      const transferId = `sftp-dl-${Date.now()}-${++txSeq}`;
+      return { entry, localPath, transferId };
+    });
+    for (const item of queue) {
+      transfers = upsertSftpTransfer(
+        transfers,
+        {
+          transferId: item.transferId,
+          hostId: host.id,
+          direction: 'download',
+          remotePath: item.entry.path,
+          localPath: item.localPath,
+          fileName: sanitizeDownloadName(item.entry.name),
+          bytesDone: 0,
+          totalBytes: item.entry.size > 0 ? item.entry.size : 0,
+          percent: 0,
+          bytesPerSecond: 0,
+          status: 'queued',
+          error: '',
+        },
+        8,
+      );
+    }
+    selectedPaths = [];
+    for (const item of queue) {
+      if (deps.getActiveHost()?.id !== host.id) break;
+      await runDownloadTransfer(host, item.entry, item.localPath, item.transferId);
+    }
+  }
+
+  async function retryTransfer(transfer: SFTPTransferProgress) {
+    const host = deps.getActiveHost();
+    if (!host || host.id !== transfer.hostId) return;
+    if (transfer.direction === 'download') {
+      const fakeEntry: SFTPEntry = {
+        name: transfer.fileName,
+        path: transfer.remotePath,
+        size: transfer.totalBytes,
+        isDir: false,
+        mode: '',
+        modTime: '',
+      };
+      await runDownloadTransfer(host, fakeEntry, transfer.localPath, transfer.transferId);
+      return;
+    }
+    const execUpload = async () => {
+      const next: SFTPTransferProgress = {
+        ...transfer,
+        bytesDone: 0,
+        percent: 0,
+        bytesPerSecond: 0,
+        status: 'starting',
+        error: '',
+      };
+      transfers = upsertSftpTransfer(transfers, next, 8);
+      try {
+        await sshApi.sftpUploadFileWithId(
+          transfer.transferId,
+          host.id,
+          transfer.localPath,
+          transfer.remotePath,
+          isProdEnv(host.env),
+        );
+        const cur = transfers.find((t) => t.transferId === transfer.transferId);
+        if (cur && cur.status !== 'completed') {
+          transfers = upsertSftpTransfer(transfers, { ...cur, status: 'completed', percent: 100 }, 8);
+        }
+        await load();
+      } catch (err) {
+        transfers = upsertSftpTransfer(transfers, { ...next, status: 'error', error: String(err) }, 8);
+      }
+    };
+    if (isProdEnv(host.env)) {
+      deps.onConfirm({
+        title: `Retry upload to production (${host.label})?`,
+        message: 'Confirm re-uploading this file over SFTP. This host is tagged production.',
+        detail: `${transfer.localPath} → ${transfer.remotePath}`,
+        confirmLabel: 'Upload file',
+        danger: true,
+        run: execUpload,
+      });
+      return;
+    }
+    await execUpload();
   }
 
   function mkdir(name: string): string | null {
@@ -500,20 +649,29 @@ export function createSftpState(deps: SftpControllerDeps) {
     get transfers() {
       return transfers;
     },
+    get selectedPaths() {
+      return selectedPaths;
+    },
     get errorDownloadEntry() {
       return errorDownloadEntry;
     },
     resetForHostChange,
     handleTransferProgress,
     dismissTransfer,
+    clearFinishedTransfers,
     cancelTransfer,
+    retryTransfer,
     openTransferFolder,
+    toggleSelectEntry,
+    selectAllFiles,
+    clearSelection,
     markSynced,
     load,
     up,
     openEntry,
     uploadFile,
     downloadEntry,
+    downloadSelected,
     mkdir,
     renameEntry,
     chmodEntry,
