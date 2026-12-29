@@ -62,7 +62,7 @@ linters:
           - gosec
         text: "G103:"
       # G115: Bounded integer conversions in wire parsers, binary framing, and Windows syscalls.
-      - path: (_windows\.go$|^internal/httpclient/grpc(_proto|_wire)?\.go$|^internal/(proxy/fcgi|pty/stream_other|downloader/extract|db/backup_enc_stream|db/data_diff_stream|daemon/ipc|redisx/cluster|services/php_pools_runtime)\.go$)
+      - path: (_windows\.go$|^internal/httpclient/grpc(_proto|_proto_codec|_transport|_wire)?\.go$|^internal/(proxy/fcgi|pty/stream_other|downloader/extract(_stage)?|db/backup_enc_stream|db/data_diff_stream|daemon/ipc|redisx/cluster|services/php_pools_runtime)\.go$)
         linters:
           - gosec
         text: "G115:"
@@ -77,12 +77,12 @@ linters:
           - gosec
         text: "G204:"
       # G301: Non-secret scaffold/runtime/vhost/config directories intentionally use 0750/0755.
-      - path: ^(scripts/sign-update/main|internal/(app/(app_ops|cli_v19|lifecycle|mod_services_mailpit|mod_sites_scaffold|mod_sites_worktree_templates|updater_coupdate)|config/(config|presets)|db/backup|downloader/extract|importer/importer|nodemgr/composer|phpmgr/dlls|plugins/(lifecycle|registry)|scaffold/(scaffold|wordpress)|services/(supervisor|telemetry)|ssh/known_hosts|vhosts/(apache|caddy|tls|write)|workspace/queries))\.go$
+      - path: ^(scripts/sign-update/main|internal/(app/(app_ops|cli_v19|lifecycle|mod_services_mailpit|mod_sites_scaffold|mod_sites_worktree_templates|updater_coupdate)|config/(config|presets)|db/backup|downloader/extract(_stage)?|importer/importer|nodemgr/composer|phpmgr/dlls|plugins/(lifecycle|registry)|scaffold/(scaffold|wordpress)|services/(supervisor|telemetry)|ssh/known_hosts|vhosts/(apache|caddy|tls|write)|workspace/queries))\.go$
         linters:
           - gosec
         text: "G301:"
       # G304: Local config/log/archive/workspace file reads guarded by ResolvePaths/Lstat/confinement.
-      - path: ^(main|scripts/sign-update/main|internal/(app/(lifecycle|mod_sites_scaffold|updater_coupdate)|db/(backup|backup_enc_stream|dump|file_analytics|import)|doctor/(doctor|proc_other)|downloader/extract|fsutil/fsutil|gitlocal/gitlocal|logs/(tail|watcher)|nodemgr/composer|plugins/(manifest|registry)|ports/syswin_other|proxy/server_handlers|services/telemetry|ssh/(client|keygen|sftp_transfer)|store/backup|vhosts/tls|winproc/telemetry_other|workspace/lockfile))\.go$
+      - path: ^(main|scripts/sign-update/main|internal/(app/(lifecycle|mod_sites_scaffold|updater_coupdate)|db/(backup|backup_enc_stream|dump|file_analytics|import)|doctor/(doctor|proc_other)|downloader/extract(_stage)?|fsutil/fsutil|gitlocal/gitlocal|logs/(tail|watcher)|nodemgr/composer|plugins/(manifest|registry)|ports/syswin_other|proxy/server_handlers|services/telemetry|ssh/(client|keygen|sftp_transfer)|store/backup|vhosts/tls|winproc/telemetry_other|workspace/lockfile))\.go$
         linters:
           - gosec
         text: "G304:"
@@ -92,7 +92,7 @@ linters:
           - gosec
         text: "G306:"
       # G402: Opt-in user-configured TLS InsecureSkipVerify / loopback dev endpoints.
-      - path: ^internal/(db/driver|redisx/redisx|httpclient/(capture|grpc|httpclient|realtime))\.go$
+      - path: ^internal/(db/driver|redisx/redisx|httpclient/(capture|grpc(_transport)?|httpclient|realtime))\.go$
         linters:
           - gosec
         text: "G402:"
